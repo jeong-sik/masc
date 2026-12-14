@@ -297,34 +297,62 @@ let test_spawn_refusal_outlook () =
     ; "empty argv", Process_eio.Empty_argv, "same input fails again"
     ]
 
-(* #28072: the piped spawn every official-client runtime uses hands back the
-   parent's pipe ends with the child's already closed, so EOF on stdin
+(* #28072: the streaming spawn every official-client runtime uses hands back
+   the parent's ends with the child's already closed, so EOF on stdin
    reaches the child and EOF on stdout reaches the parent. *)
-let test_spawn_piped_child_round_trips () =
+let test_spawn_streaming_child_round_trips () =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
-  match Process_eio.spawn_piped_child ~sw (Eio.Stdenv.process_mgr env) [ "cat" ] with
+  match Process_eio.spawn_streaming_child ~sw (Eio.Stdenv.process_mgr env) [ "cat" ] with
   | Error refusal -> failf "cat did not start: %s" (Process_eio.spawn_refusal_to_string refusal)
   | Ok child ->
-    Eio.Flow.copy_string "piped" child.Process_eio.to_stdin;
-    Eio.Flow.close child.Process_eio.to_stdin;
+    Process_eio.write_line child.Process_eio.to_stdin "streamed";
+    Process_eio.close_stdin child.Process_eio.to_stdin;
     let out = Eio.Buf_read.parse_exn ~max_size:1024 Eio.Buf_read.take_all child.Process_eio.from_stdout in
-    check string "stdout carries stdin" "piped" out;
+    check string "stdout carries stdin" "streamed\n" out;
     (match Eio.Process.await child.Process_eio.process with
      | `Exited 0 -> ()
      | `Exited code -> failf "cat exited %d" code
      | `Signaled signal -> failf "cat was signaled %d" signal)
 
+(* #59455: the child's stdin holds a message far larger than a pipe would
+   while the child has not read a byte, so a large protocol answer leaves in
+   one write. A pipe here takes 512 bytes per write on macOS (eio writes
+   non-blocking) and 64 KiB on Linux, and the write below would wait for a
+   reader that never comes. *)
+let unread_message_bytes = 128 * 1024
+let unread_write_deadline_s = 5.0
+
+let test_spawn_streaming_child_stdin_holds_an_unread_large_message () =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  match Process_eio.spawn_streaming_child ~sw (Eio.Stdenv.process_mgr env) [ "sleep"; "30" ] with
+  | Error refusal -> failf "sleep did not start: %s" (Process_eio.spawn_refusal_to_string refusal)
+  | Ok child ->
+    let message = String.make unread_message_bytes 'm' in
+    let wrote =
+      Eio.Time.with_timeout (Eio.Stdenv.clock env) unread_write_deadline_s (fun () ->
+        Process_eio.write_line child.Process_eio.to_stdin message;
+        Ok ())
+    in
+    Eio.Process.signal child.Process_eio.process Sys.sigkill;
+    ignore (Eio.Process.await child.Process_eio.process : Eio.Process.exit_status);
+    (match wrote with
+     | Ok () -> ()
+     | Error `Timeout ->
+       failf "a %d-byte write to an unread stdin did not finish in %.0f s"
+         unread_message_bytes unread_write_deadline_s)
+
 (* #28072: a cwd open that fails with an errno eio does not name as an
    [Eio.Fs] error reaches the caller as a typed [Spawn_failed], not as an
    exception past the refusal boundary. *)
-let test_spawn_piped_child_refuses_a_file_cwd_with_its_errno () =
+let test_spawn_streaming_child_refuses_a_file_cwd_with_its_errno () =
   let file = Filename.temp_file "masc-process-eio-cwd-" ".txt" in
   Fun.protect ~finally:(fun () -> Sys.remove file) @@ fun () ->
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   match
-    Process_eio.spawn_piped_child ~sw (Eio.Stdenv.process_mgr env)
+    Process_eio.spawn_streaming_child ~sw (Eio.Stdenv.process_mgr env)
       ~cwd:Eio.Path.(Eio.Stdenv.fs env / file)
       [ "true" ]
   with
@@ -334,12 +362,12 @@ let test_spawn_piped_child_refuses_a_file_cwd_with_its_errno () =
     failf "expected Spawn_failed ENOTDIR, got %s" (Process_eio.spawn_refusal_to_string refusal)
   | Ok _ -> fail "a file was accepted as the child's cwd"
 
-(* The piped spawn refuses a program PATH does not have before it forks. *)
-let test_spawn_piped_child_names_the_missing_program () =
+(* The streaming spawn refuses a program PATH does not have before it forks. *)
+let test_spawn_streaming_child_names_the_missing_program () =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   match
-    Process_eio.spawn_piped_child ~sw (Eio.Stdenv.process_mgr env)
+    Process_eio.spawn_streaming_child ~sw (Eio.Stdenv.process_mgr env)
       [ "masc-process-eio-definitely-missing-program" ]
   with
   | Error (Process_eio.Executable_not_found program) ->
@@ -1989,11 +2017,13 @@ let () =
            test_case "exit-reason-classifies-the-timeout-status" `Quick
              test_exit_reason_classifies_the_timeout_status;
            test_case "spawn-refusal-outlook" `Quick test_spawn_refusal_outlook;
-           test_case "spawn-piped-child-round-trips" `Quick test_spawn_piped_child_round_trips;
-           test_case "spawn-piped-child-refuses-a-file-cwd-with-its-errno" `Quick
-             test_spawn_piped_child_refuses_a_file_cwd_with_its_errno;
-           test_case "spawn-piped-child-names-the-missing-program" `Quick
-             test_spawn_piped_child_names_the_missing_program;
+           test_case "spawn-streaming-child-round-trips" `Quick test_spawn_streaming_child_round_trips;
+           test_case "spawn-streaming-child-stdin-holds-an-unread-large-message" `Quick
+             test_spawn_streaming_child_stdin_holds_an_unread_large_message;
+           test_case "spawn-streaming-child-refuses-a-file-cwd-with-its-errno" `Quick
+             test_spawn_streaming_child_refuses_a_file_cwd_with_its_errno;
+           test_case "spawn-streaming-child-names-the-missing-program" `Quick
+             test_spawn_streaming_child_names_the_missing_program;
             test_case "run_argv_with_stdin_held_open-handles-early-closed-pipe"
               `Quick
               test_run_argv_with_stdin_held_open_handles_early_closed_pipe;

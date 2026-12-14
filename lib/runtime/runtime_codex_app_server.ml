@@ -3032,7 +3032,7 @@ let drain_stderr flow tail =
 let terminate_spawned_process ~sw ~clock proc stdin_w =
   let owning_switch_cancelled = Eio.Fiber.is_cancelled () in
   Eio.Cancel.protect (fun () ->
-    (try Eio.Flow.close stdin_w with
+    (try Process_eio.close_stdin stdin_w with
      | exn -> (* cancel-guard-ok: the whole process-termination body runs under Eio.Cancel.protect, so the ambient cancellation cannot fire inside it even where Eio.Process.await suspends. *)
        Log.Runtime_agent.debug
          "Codex app-server stdin close failed: %s"
@@ -3141,7 +3141,7 @@ let with_spawned_client ?(on_context_submission = fun _ -> ()) ~mgr ~clock ~cwd 
   Eio.Switch.run (fun sw ->
     let stderr_tail = Stderr.create ~limit:stderr_tail_bytes in
     match
-      Process_eio.spawn_piped_child ~sw mgr ~cwd ~env:environment (client_argv config)
+      Process_eio.spawn_streaming_child ~sw mgr ~cwd ~env:environment (client_argv config)
     with
     | Error refusal -> Error (Spawn_refused refusal)
     | Ok { Process_eio.process = proc; to_stdin = stdin_w; from_stdout = stdout_r; from_stderr = stderr_r } ->
@@ -3178,8 +3178,7 @@ let with_spawned_client ?(on_context_submission = fun _ -> ()) ~mgr ~clock ~cwd 
                       | None -> "<unknown>"));
               payload)
           in
-          Eio.Flow.copy_string payload stdin_w;
-          Eio.Flow.copy_string "\n" stdin_w);
+          Process_eio.write_line stdin_w payload);
       Runtime_official_client_tool.notify_response_sent on_response_sent;
       (* Outside the write deadline: a completed frame must not become an
          input-write failure because the callback is slow. *)

@@ -2684,7 +2684,7 @@ type t =
   ; signal_term : unit -> unit
   ; signal_close : unit -> unit
   ; await_reaped : unit -> unit
-  ; to_stdin : [ Eio.Flow.sink_ty | Eio.Resource.close_ty ] Eio.Resource.t
+  ; to_stdin : Process_eio.stdin_writer
   ; write_mutex : Eio.Mutex.t
   ; outbound_queue : Yojson.Safe.t Eio.Stream.t
   ; outbound_queued : int Atomic.t
@@ -2865,13 +2865,13 @@ let append_stderr t chunk =
 ;;
 
 let send_json t json =
-  let line = Yojson.Safe.to_string json ^ "\n" in
+  let line = Yojson.Safe.to_string json in
   Eio.Mutex.use_rw ~protect:true t.write_mutex (fun () ->
     if Atomic.get t.closed
     then Error Client_closed
     else (
       try
-        Eio.Flow.copy_string line t.to_stdin;
+        Process_eio.write_line t.to_stdin line;
         Ok ()
       with
       | (Out_of_memory | Stack_overflow | Sys.Break | Eio.Cancel.Cancelled _) as exn -> raise exn
@@ -2900,7 +2900,7 @@ let close_internal ~await_reap t =
   then (
     Atomic.set t.alive false;
     Eio.Cancel.protect (fun () ->
-      (try Eio.Resource.close t.to_stdin with
+      (try Process_eio.close_stdin t.to_stdin with
        | Eio.Io _ | Unix.Unix_error _ | Invalid_argument _ -> ());
       (try t.signal_term () with
        | Eio.Io _ | Unix.Unix_error _ -> ());
@@ -3258,7 +3258,7 @@ let rpc_call_decoded
 ;;
 
 let send_json_bounded t ~timeout_s json =
-  let line = Yojson.Safe.to_string json ^ "\n" in
+  let line = Yojson.Safe.to_string json in
   let write_result =
     Eio.Time.with_timeout t.clock timeout_s (fun () ->
       Eio.Mutex.use_rw ~protect:true t.write_mutex (fun () ->
@@ -3268,7 +3268,7 @@ let send_json_bounded t ~timeout_s json =
           match
             Eio.Time.with_timeout t.clock timeout_s (fun () ->
               try
-                Eio.Flow.copy_string line t.to_stdin;
+                Process_eio.write_line t.to_stdin line;
                 Ok (Ok ())
               with
               | (Out_of_memory | Stack_overflow | Sys.Break | Eio.Cancel.Cancelled _) as exn ->
@@ -3713,7 +3713,7 @@ let start ~sw ~proc_mgr ~clock ?fs ~(config : config) ?mcp_server ?native_postur
               | None -> Eio.Promise.resolve resolve_spawned (Error Client_closed)
               | Some _ -> ())
             else (
-              match Process_eio.spawn_piped_child ~sw:child_sw proc_mgr ?cwd:cwd_path ~env argv with
+              match Process_eio.spawn_streaming_child ~sw:child_sw proc_mgr ?cwd:cwd_path ~env argv with
               | Error refusal ->
                 Eio.Promise.resolve resolve_spawned (Error (Spawn_refused refusal))
               | Ok { Process_eio.process; to_stdin; from_stdout; from_stderr } ->

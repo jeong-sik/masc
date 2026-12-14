@@ -313,27 +313,43 @@ val spawn_child :
     [Eio.Fs.E] is a [Spawn_failed] with that errno. Other exceptions,
     cancellation included, propagate. *)
 
-type 'tag piped_child =
+type stdin_writer
+(** The parent's end of a streaming child's stdin. It takes whole lines
+    only, so no caller can send a message through [Eio.Flow.copy_string],
+    which cuts it into 4 KiB writes and lets every runnable fiber run before
+    each one. *)
+
+val write_line : stdin_writer -> string -> unit
+(** [write_line stdin line] writes [line] and a newline in one
+    [Eio.Flow.write]. It returns once the kernel holds every byte and raises
+    what the write raises. *)
+
+val close_stdin : stdin_writer -> unit
+(** Closes the parent's end, so the child reads end of file. *)
+
+type 'tag streaming_child =
   { process : 'tag Eio.Process.ty Eio.Resource.t
-  ; to_stdin : [ Eio.Flow.sink_ty | Eio.Resource.close_ty ] Eio.Resource.t
-      (** The parent's write end of the child's stdin. *)
+  ; to_stdin : stdin_writer
   ; from_stdout : [ Eio.Flow.source_ty | Eio.Resource.close_ty ] Eio.Resource.t
   ; from_stderr : [ Eio.Flow.source_ty | Eio.Resource.close_ty ] Eio.Resource.t
   }
 
-val spawn_piped_child :
+val spawn_streaming_child :
   sw:Eio.Switch.t ->
   [> ([> `Generic ] as 'tag) Eio.Process.mgr_ty ] Eio.Resource.t ->
   ?cwd:Eio.Fs.dir_ty Eio.Path.t ->
   ?env:string array ->
   string list ->
-  ('tag piped_child, spawn_refusal) result
-(** Three [Eio.Process.pipe]s and {!spawn_child} as one refusal boundary. A
-    pipe that cannot be made ([EMFILE], [ENFILE], [ENOMEM]) is a
-    [Spawn_failed] with its errno, so its outlook comes from
-    {!unix_error_spawn_outlook} like a fork failure's. On [Ok] the child's
-    pipe ends are already closed in the parent; every pipe end belongs to
-    [sw]. *)
+  ('tag streaming_child, spawn_refusal) result
+(** A child that streams a protocol over stdin and stdout. Each of the two is
+    a stream socket pair whose buffers hold 1 MiB, so one large message goes
+    out in one write; a macOS pipe written non-blocking takes 512 bytes at a
+    time (#59455). stderr is an [Eio.Process.pipe]. The ends and
+    {!spawn_child} are one refusal boundary: an end that cannot be made
+    ([EMFILE], [ENFILE], [ENOBUFS], [ENOMEM], [EACCES]) is a [Spawn_failed]
+    with its errno, so its outlook comes from {!unix_error_spawn_outlook}
+    like a fork failure's. On [Ok] the child's ends are already closed in
+    the parent; every end belongs to [sw]. *)
 
 type stdio_refusal =
   | Runtime_unavailable of string

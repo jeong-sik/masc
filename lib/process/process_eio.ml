@@ -365,24 +365,80 @@ let child_pipe ~sw mgr ~executable =
   | exception Eio.Io (Eio.Exn.X (Eio_unix.Unix_error (error, _, _)), _) ->
     Error (Spawn_failed { executable; error })
 
-type 'tag piped_child =
+(* macOS takes at most 512 bytes per write into a pipe whose writer is
+   non-blocking (measured 2026-12-14 on Darwin 27.2: the same pipe takes
+   64 KiB from a blocking writer), and eio makes both ends of every pipe
+   non-blocking (eio_posix low_level.ml [pipe]). A 550 KB MCP [tools/list]
+   answer then went out in about 1,078 writes, each waiting for the client
+   to read and for this domain to resume the writing fiber; under load that
+   chain reached the client's 30 s MCP timeout (#59455). A stream socket
+   holds what SO_SNDBUF/SO_RCVBUF say whatever its blocking mode, so stdin
+   and stdout are socket pairs sized to take such an answer in one write.
+   Linux caps the request at net.core.wmem_max / rmem_max (doubled), still
+   above its 64 KiB pipe. *)
+let stream_buffer_bytes = 1 lsl 20
+
+(* One socket pair carrying one direction: [writer] sends, [reader]
+   receives. [socketpair(2)] can fail with EACCES besides the descriptor and
+   memory errnos; eio raises that one as [Fs.Permission_denied]
+   (eio_posix err.ml [wrap]). [setsockopt] is called here, so its errno
+   (ENOBUFS above kern.ipc.maxsockbuf) arrives raw. Every one refuses the
+   spawn with its errno, like a pipe that cannot be made. *)
+let child_stream ~sw ~executable =
+  let refused error = Error (Spawn_failed { executable; error }) in
+  let sized end_ option =
+    Eio_unix.Fd.use_exn "setsockopt" (Eio_unix.Resource.fd end_) (fun fd ->
+      Unix.setsockopt_int fd option stream_buffer_bytes)
+  in
+  match Eio_unix.Net.socketpair_stream ~sw () with
+  | exception Unix.Unix_error (error, _, _) -> refused error
+  | exception Eio.Io (Eio.Exn.X (Eio_unix.Unix_error (error, _, _)), _) -> refused error
+  | exception
+      Eio.Io (Eio.Fs.E (Eio.Fs.Permission_denied (Eio_unix.Unix_error (error, _, _))), _) ->
+    refused error
+  | writer, reader ->
+    (match
+       sized writer Unix.SO_SNDBUF;
+       sized reader Unix.SO_RCVBUF
+     with
+     | () -> Ok (writer, reader)
+     | exception Unix.Unix_error (error, _, _) -> refused error)
+
+type stdin_writer = [ Eio.Flow.sink_ty | Eio.Resource.close_ty ] Eio.Resource.t
+
+let line_end = Cstruct.of_string "\n"
+
+(* One [Eio.Flow.write] per line. [Eio.Flow.copy_string] reads its string
+   through a 4 KiB buffer ([Eio.Flow.Pi.simple_copy]), and eio_posix yields
+   to every runnable fiber before each write (low_level.ml
+   [do_nonblocking]), so a 550 KB line waited behind the rest of the domain
+   about 135 times. [write] hands the whole line to one writev, and the
+   socket buffer takes it at once. *)
+let write_line (stdin : stdin_writer) line =
+  Eio.Flow.write stdin [ Cstruct.of_string line; line_end ]
+
+let close_stdin (stdin : stdin_writer) = Eio.Flow.close stdin
+
+type 'tag streaming_child =
   { process : 'tag Eio.Process.ty Eio.Resource.t
-  ; to_stdin : [ Eio.Flow.sink_ty | Eio.Resource.close_ty ] Eio.Resource.t
+  ; to_stdin : stdin_writer
   ; from_stdout : [ Eio.Flow.source_ty | Eio.Resource.close_ty ] Eio.Resource.t
   ; from_stderr : [ Eio.Flow.source_ty | Eio.Resource.close_ty ] Eio.Resource.t
   }
 
-(* The three pipes and the spawn are one refusal boundary: a pipe that cannot
-   be made refuses the child exactly like a fork that cannot run. The child's
-   ends are closed here once it holds its copies; the parent's ends belong to
-   [sw], which also closes every pipe made before a refusal. *)
-let spawn_piped_child ~sw mgr ?cwd ?env argv =
+(* The two socket pairs, the stderr pipe and the spawn are one refusal
+   boundary: an end that cannot be made refuses the child exactly like a
+   fork that cannot run. The child's ends are closed here once it holds its
+   copies; the parent's ends belong to [sw], which also closes every end
+   made before a refusal. stderr stays a pipe: it carries diagnostics a
+   daemon fiber drains, never a protocol answer. *)
+let spawn_streaming_child ~sw mgr ?cwd ?env argv =
   match argv with
   | [] -> Error Empty_argv
   | executable :: _ ->
     let ( let* ) = Result.bind in
-    let* stdin_r, stdin_w = child_pipe ~sw mgr ~executable in
-    let* stdout_r, stdout_w = child_pipe ~sw mgr ~executable in
+    let* stdin_w, stdin_r = child_stream ~sw ~executable in
+    let* stdout_w, stdout_r = child_stream ~sw ~executable in
     let* stderr_r, stderr_w = child_pipe ~sw mgr ~executable in
     let* process =
       spawn_child ~sw mgr ?cwd ~stdin:stdin_r ~stdout:stdout_w ~stderr:stderr_w ?env argv
@@ -390,7 +446,13 @@ let spawn_piped_child ~sw mgr ?cwd ?env argv =
     Eio.Flow.close stdin_r;
     Eio.Flow.close stdout_w;
     Eio.Flow.close stderr_w;
-    Ok { process; to_stdin = stdin_w; from_stdout = stdout_r; from_stderr = stderr_r }
+    Ok
+      { process
+      ; to_stdin = (stdin_w :> stdin_writer)
+      ; from_stdout =
+          (stdout_r :> [ Eio.Flow.source_ty | Eio.Resource.close_ty ] Eio.Resource.t)
+      ; from_stderr = stderr_r
+      }
 
 (* True while the child does not exist yet. [phase_ref] moves to [Command]
    right after [Eio.Process.spawn] returns, so an exception seen in [Spawn]

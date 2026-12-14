@@ -60,7 +60,13 @@ answer says whether a secret is on file and never what it is.
 enter it against any one of them, and Gmail, Drive, Docs, Sheets, Slides,
 Calendar, Chat and Contacts all read it. A client belongs to an authorization
 server rather than to a resource, and all eight sit behind the same
-`accounts.google.com`.
+`accounts.google.com`. The app form shows Google's personal setup shortcut
+and the steps people miss.
+
+**With several Google accounts** the app stays one. Add each account under
+Audience → Test users and sign each one in on its own Keeper: a Keeper holds
+one account per service. A group and its cables bring the results to one
+Keeper.
 
 ### In order
 
@@ -469,8 +475,13 @@ Drop a TOML into `config/identity/` and rebuild. No OCaml. The file name and
 | `refresh_token_file` | absolute container path for the refresh token |
 | `renew_before_sec` | how far before expiry to exchange again |
 | `client_group` | which app to share; defaults to `id` |
-| `[authorize_params]` | anything the service asks for beyond the specs |
 | `callback` | `"loopback"` for a service that accepts only an RFC 8252 redirect (`http://127.0.0.1:<port>/api/v1/keepers/oauth/callback`); `"https"` for a service that refuses plain `http://` loopback redirects and requires an `https://` callback (via `MASC_HTTP_BASE_URL` or an `https://` request, e.g. Slack and Calendly); absent follows the address the request arrived on (falling back to `MASC_HTTP_BASE_URL` or the bound loopback address). Measure `"loopback"` or `"https"` before writing it. |
+| `[authorize_params]` | anything the service asks for beyond the specs |
+| `[client_setup]` | for a service whose app you make yourself: `url` is the https page that makes it, `notes` what that page does not tell you. The dashboard's app form lists them below the Callback URL |
+
+Write the two tables last. A key below a table header belongs to that table:
+`callback` written under `[authorize_params]` is sent to the service as an
+authorize parameter, and under `[client_setup]` the file is refused.
 
 Not in the file: the authorize, token and registration endpoints, the scopes,
 and whether a secret is needed. All of that comes from what the service

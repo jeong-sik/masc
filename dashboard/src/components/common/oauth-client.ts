@@ -1,7 +1,9 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import { isDismissEscape, isUnmodifiedKeyDown } from '../../lib/keyboard'
+import type { OAuthClientSetup } from '../../lib/oauth-client-setup'
 import { copyToClipboard } from './copyable-code'
+import './oauth-client.css'
 
 export interface OAuthClientDraft {
   readonly provider: string
@@ -11,6 +13,8 @@ export interface OAuthClientDraft {
   readonly scopes: string
   readonly callbackUrl: string | null
   readonly callbackProblem: string | null
+  /** The provider's own instructions for making the app, when it declares them. */
+  readonly setup: OAuthClientSetup | null
 }
 
 // A reply can move a service between lists or remove the picker altogether.
@@ -109,6 +113,17 @@ export function OAuthClientForm({ draft, busy, focus, onEdit, onSubmit, onClose 
       `}
       ${!draft.callbackUrl && draft.callbackProblem && html`
         <div className="ap-error" role="alert">${draft.callbackProblem}</div>
+      `}
+      ${draft.setup && html`
+        <ol className="ap-oauth-guide" aria-label=${`${draft.providerLabel} 앱 만드는 순서`}>
+          <li>
+            <a href=${draft.setup.url} target="_blank" rel="noopener noreferrer">
+              ${draft.providerLabel} 앱 만들기 페이지 열기 ↗
+            </a>
+          </li>
+          ${draft.setup.notes.map((note, index) => html`<li key=${index}>${note}</li>`)}
+          <li>만든 Client ID와 Client Secret을 아래에 붙여 넣고 저장하세요.</li>
+        </ol>
       `}
       <label className="ap-field">
         <span>OAuth Client ID</span>

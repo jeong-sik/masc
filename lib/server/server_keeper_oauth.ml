@@ -372,6 +372,18 @@ let keywords_json (provider : Provider.t) =
   `List (List.map (fun word -> `String word) provider.Provider.keywords)
 ;;
 
+let client_setup_fields (provider : Provider.t) =
+  match provider.Provider.client_setup with
+  | None -> []
+  | Some { Provider.url; notes } ->
+    [ ( "client_setup"
+      , `Assoc
+          [ "url", `String url
+          ; "notes", `List (List.map (fun note -> `String note) notes)
+          ] )
+    ]
+;;
+
 let attached_tools_json ?request_authority ~base_path ~keeper () =
   (* Read once for the listing. The screen this feeds carries the on/off
      switch, so what it shows must be the store's answer — an unreadable
@@ -407,6 +419,7 @@ let attached_tools_json ?request_authority ~base_path ~keeper () =
                  ; "attached", `Bool false
                  ; "app_state", app_state ~base_path ~provider |> app_state_to_json
                  ]
+                 @ client_setup_fields provider
                  @ row_callback_fields ?request_authority provider
                  @ [ ( "also_on"
                   , `List
@@ -424,6 +437,7 @@ let attached_tools_json ?request_authority ~base_path ~keeper () =
                  ; "attached", `Bool true
                  ; "app_state", app_state ~base_path ~provider |> app_state_to_json
                  ]
+                 @ client_setup_fields provider
                  @ row_callback_fields ?request_authority provider
                  @ switch_fields provider.Provider.id
                  @ [ ( "also_on"

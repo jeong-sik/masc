@@ -658,6 +658,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                                 ? null
                                 : (prov.callback_url ?? oauthCallbackUrl),
                               callbackProblem: prov.callback_problem ?? null,
+                              setup: prov.client_setup ?? null,
                             })
                           }}
                         >

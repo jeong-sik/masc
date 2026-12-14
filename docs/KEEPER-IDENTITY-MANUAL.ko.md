@@ -58,6 +58,11 @@ Keeper 의 GitHub 요청을 그 기기에서 보냅니다. 그래서 그 기기�
 하나 만들고 어느 한 곳에 넣으면 Gmail·Drive·Docs·Sheets·Slides·Calendar·Chat·
 Contacts 가 다 그걸 읽습니다. 클라이언트는 원래 서비스가 아니라 인증 서버에 속하는
 것이고, 여덟 개가 같은 `accounts.google.com` 을 쓰기 때문입니다.
+`앱 설정` 창에 Google 이 안내하는 개인용 바로가기와 빠뜨리기 쉬운 단계가 나옵니다.
+
+**Google 계정이 여러 개면** 앱은 그대로 하나입니다. 계정마다 Audience 의 Test users 에
+넣고, 계정마다 다른 Keeper 로 로그인합니다. Keeper 하나는 서비스 하나에 계정 하나만
+들고 있기 때문입니다. 결과는 그룹과 케이블로 한 Keeper 에게 모읍니다.
 
 ### 순서
 
@@ -439,8 +444,13 @@ admin 토큰으로 `POST /api/v1/keepers/oauth/disconnect` 를 보냅니다. 본
 | `refresh_token_file` | refresh token 이 들어갈 컨테이너 절대 경로 |
 | `renew_before_sec` | 만료 몇 초 전에 갱신할지 |
 | `client_group` | 앱을 나눠 쓸 이름. 안 적으면 `id` |
-| `[authorize_params]` | 그 서비스가 추가로 요구하는 항목 |
 | `callback` | RFC 8252 redirect(`http://127.0.0.1:<port>/api/v1/keepers/oauth/callback`)만 받는 서비스면 `"loopback"`, 평문 `http://` loopback 을 거절하고 `https://` 콜백(`MASC_HTTP_BASE_URL` 또는 `https://` 요청 주소)이 필요한 서비스면 `"https"`(예: Slack·Calendly). 없으면 요청이 들어온 주소(없으면 `MASC_HTTP_BASE_URL` 또는 바인딩 loopback)를 씁니다. 적기 전에 직접 재 보세요. |
+| `[authorize_params]` | 그 서비스가 추가로 요구하는 항목 |
+| `[client_setup]` | 앱을 직접 만들어야 하는 서비스의 안내. `url` 은 앱을 만드는 https 페이지, `notes` 는 그 페이지가 알려 주지 않는 주의할 점입니다. 대시보드 `앱 설정` 창이 Callback URL 아래에 순서대로 보여줍니다 |
+
+두 표는 맨 끝에 적으세요. 표 머리 아래에 적은 항목은 그 표에 들어갑니다.
+`[authorize_params]` 아래의 `callback` 은 서비스에 authorize 인자로 보내지고,
+`[client_setup]` 아래에 적으면 파일을 읽지 않습니다.
 
 여기 적지 않는 것: authorize·token·등록 주소, 권한 목록, 비밀키가 필요한지 여부.
 전부 서비스가 스스로 내놓는 문서에서 가져오니 이 파일에서 낡을 수가 없습니다.

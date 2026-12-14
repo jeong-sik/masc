@@ -82,7 +82,7 @@ module paths are excluded from the run.
 | `writer_budget` | `proofs/writer_budget/WriterBudgetLaws.v` | `lib/keeper/keeper_memory_budget_laws.{ml,mli}` | `lib/keeper/keeper_memory_os_render.ml`, `keeper_memory_source_current.ml`, `keeper_memory_commit_notifications.ml`, `keeper_compaction.ml`, `keeper_tool_memory_validation.ml`, `keeper_memory_writers.ml`, `lib/librarian/librarian_machine.ml` | 72 |
 | `memory_balance` | `proofs/memory_balance/MemoryBalanceLaws.v` | `lib/memory_balance_laws/memory_balance_laws.{ml,mli}` | `lib/masc_tui/ui/memory_flow.ml`, `lib/server/server_memory_balance.ml`, `server_world_balance.ml`, `lib/keeper/keeper_memory_journal_trend.ml` and `lib/librarian/librarian_history_effects.ml`, `lib/librarian/librarian_snapshot_change.ml` | 96 |
 | `memory_support` | `proofs/memory_support/MemorySupportLaws.v` | `lib/memory_balance_laws/memory_support_laws.{ml,mli}` | `lib/librarian/librarian_history_inventory.ml`, `lib/keeper/keeper_memory_support_queue.ml` | 40 |
-| `verification_report` | `proofs/verification_report/VerificationReportLaws.v` | `lib/dashboard_rocq/verification_report_laws.{ml,mli}` | `lib/dashboard_rocq/dashboard_rocq.ml`, `rocq_registry.ml`, `lib/server/server_verification_watch.ml` and `lib/masc_tui/protocol/wire_rocq.ml` | 24 |
+| `verification_report` | `proofs/verification_report/VerificationReportLaws.v` | `lib/dashboard_rocq/verification_report_laws.{ml,mli}` | `lib/dashboard_rocq/dashboard_rocq.ml`, `rocq_registry.ml`, `lib/server/server_verification_watch.ml`, `lib/masc_tui/protocol/wire_rocq.ml` and `lib/masc_tui/store/update_http_work.ml` | 33 |
 
 ### Verification reports
 
@@ -105,6 +105,16 @@ bindings, followed only by batches without drift. Loss, a failed read
 or a changed binding requires new coverage. Recovery invalidates all
 topics of that source. The proof assumes correct kernel hints and source
 scans. It does not establish delivery by the kernel or a connected client.
+
+`Reply.accepts` compares a returned ticket with the outstanding TUI
+request. The ticket pairs the workspace epoch with the request generation.
+`fresh_iff` characterizes the histories that can leave a fresh answer.
+A matching successful response must follow a request without intervening
+invalidation, replacement or settlement. Further replies alone cannot
+renew an invalidated result. A fresh observation can report stale proof
+inputs. The client supplies ticket equality and the pending read from
+`Observed` and must avoid reusing tickets while a reply can still arrive.
+Workspace changes are separate session incidents.
 See [the operator guide](../docs/guides/ROCQ-VERIFICATION.md).
 
 ### Turn log

@@ -21,6 +21,7 @@
   update_reply_skill_read)
  (libraries
   masc.shared_types
+  masc.rocq_registry
   masc_tui_core
   masc_tui_keymap
   masc_tui_protocol

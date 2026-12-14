@@ -400,3 +400,147 @@ Proof. reflexivity. Qed.
 
 End Worker.
 End Refresh.
+
+Module Reply.
+(** Abstract client freshness. [Fresh] means a current comparison was
+    received, even when the comparison itself says STALE or NOT_RUN.
+    A ticket pairs the workspace epoch with the request generation.
+    Tickets must be distinct while older answers can still arrive. *)
+Section Client.
+Context {Ticket : Type} (same : Ticket -> Ticket -> bool).
+Hypothesis equality : forall x y, same x y = true <-> x = y.
+
+Inductive slot := Idle | Reading (ticket : Ticket) (changed : bool) | Fresh (ticket : Ticket).
+Inductive event := Issued (ticket : Ticket) | Invalidated | Answer (ticket : Ticket) (ok : bool).
+
+Definition accepts (pending : option Ticket) (incoming : Ticket) :=
+  match pending with
+  | Some ticket => same ticket incoming
+  | None => false
+  end.
+
+Definition outstanding state :=
+  match state with
+  | Reading ticket _ => Some ticket
+  | Idle | Fresh _ => None
+  end.
+
+Definition step state e :=
+  match e with
+  | Issued ticket => Reading ticket false
+  | Invalidated =>
+    match state with
+    | Reading ticket _ => Reading ticket true
+    | Idle | Fresh _ => Idle
+    end
+  | Answer ticket ok =>
+    if accepts (outstanding state) ticket then
+      match state with
+      | Reading _ false => if ok then Fresh ticket else Idle
+      | Idle | Reading _ true | Fresh _ => Idle
+      end
+    else state
+  end.
+
+Definition run trace := fold_left step trace Idle.
+Definition foreign ticket e :=
+  exists other ok, e = Answer other ok /\ ticket <> other.
+Definition answer e := exists ticket ok, e = Answer ticket ok.
+
+Theorem accepts_iff pending incoming :
+  accepts pending incoming = true <-> pending = Some incoming.
+Proof.
+  destruct pending; simpl; [rewrite equality; intuition congruence|intuition discriminate].
+Qed.
+
+Theorem consumed_once state ticket ok :
+  outstanding (step state (Answer ticket ok)) <> Some ticket.
+Proof.
+  destruct state as [|t changed|]; simpl; try discriminate.
+  destruct (same t ticket) eqn:E.
+  - destruct changed, ok; discriminate.
+  - simpl. intros H. inversion H; subst.
+    rewrite (proj2 (equality _ _) eq_refl) in E. discriminate.
+Qed.
+
+Theorem repeated_answer state ticket first second :
+  step (step state (Answer ticket first)) (Answer ticket second) =
+  step state (Answer ticket first).
+Proof.
+  remember (step state (Answer ticket first)) as after.
+  assert (H : outstanding after <> Some ticket) by (subst; apply consumed_once).
+  unfold step at 1. destruct (accepts _ _) eqn:E; [apply accepts_iff in E; contradiction|reflexivity].
+Qed.
+
+Theorem invalidated_reply state ticket ok :
+  step (step state Invalidated) (Answer ticket ok) <> Fresh ticket.
+Proof.
+  destruct state as [|t changed|]; simpl; try discriminate.
+  destruct (same t ticket); discriminate.
+Qed.
+
+Lemma run_snoc trace e : run (trace ++ [e]) = step (run trace) e.
+Proof. unfold run. rewrite fold_left_app. reflexivity. Qed.
+
+Lemma foreign_keeps ticket tail :
+  Forall (foreign ticket) tail ->
+  fold_left step tail (Reading ticket false) = Reading ticket false.
+Proof.
+  induction 1 as [|e rest [other [ok [-> N]]] _ IH]; [reflexivity|].
+  simpl. destruct (same ticket other) eqn:E; [apply equality in E; contradiction|exact IH].
+Qed.
+
+Theorem waiting_iff trace ticket :
+  run trace = Reading ticket false <->
+  exists prefix tail, trace = prefix ++ Issued ticket :: tail /\ Forall (foreign ticket) tail.
+Proof.
+  split.
+  - induction trace as [|e trace IH] using rev_ind; [discriminate|].
+    rewrite run_snoc. destruct e as [t| |t ok].
+    + simpl. intros H. inversion H; subst. exists trace, []. split; [reflexivity|constructor].
+    + destruct (run trace); discriminate.
+    + destruct (run trace) as [|g changed|g]; simpl; try discriminate.
+      destruct (same g t) eqn:E; [destruct changed, ok; discriminate|].
+      intros H. inversion H; subst. destruct (IH eq_refl) as [prefix [tail [-> F]]].
+      exists prefix, (tail ++ [Answer t ok]). split.
+      * rewrite <- app_assoc. reflexivity.
+      * apply Forall_app. split; [exact F|]. constructor; [|constructor].
+        exists t, ok. split; [reflexivity|]. intros ->.
+        rewrite (proj2 (equality _ _) eq_refl) in E. discriminate.
+  - intros [prefix [tail [-> F]]]. unfold run. rewrite fold_left_app.
+    exact (foreign_keeps ticket tail F).
+Qed.
+
+Lemma answers_keep ticket tail :
+  Forall answer tail ->
+  fold_left step tail (Fresh ticket) = Fresh ticket.
+Proof.
+  induction 1 as [|e rest [other [ok ->]] _ IH]; [reflexivity|exact IH].
+Qed.
+
+Theorem fresh_iff trace ticket :
+  run trace = Fresh ticket <->
+  exists prefix early late,
+    trace = prefix ++ Issued ticket :: early ++ Answer ticket true :: late /\
+    Forall (foreign ticket) early /\ Forall answer late.
+Proof.
+  split.
+  - induction trace as [|e trace IH] using rev_ind; [discriminate|].
+    rewrite run_snoc. destruct e as [t| |t ok]; [discriminate|destruct (run trace); discriminate|].
+    destruct (run trace) as [|g changed|g] eqn:R; simpl; [discriminate| |].
+    + destruct (same g t) eqn:E; [|discriminate].
+      destruct changed, ok; try discriminate.
+      intros H. inversion H; subst. apply equality in E. subst g.
+      apply waiting_iff in R. destruct R as [prefix [early [-> F]]].
+      exists prefix, early, []. rewrite <- app_assoc. simpl. auto.
+    + intros H. destruct (IH H) as [prefix [early [late [-> [F L]]]]].
+      exists prefix, early, (late ++ [Answer t ok]). split.
+      * rewrite <- app_assoc. simpl. rewrite <- app_assoc. reflexivity.
+      * split; [exact F|]. apply Forall_app. split; [exact L|].
+        constructor; [exists t, ok; reflexivity|constructor].
+  - intros [prefix [early [late [-> [F L]]]]]. unfold run.
+    rewrite fold_left_app. simpl. rewrite fold_left_app, (foreign_keeps ticket early F).
+    simpl. rewrite (proj2 (equality _ _) eq_refl). exact (answers_keep ticket late L).
+Qed.
+End Client.
+End Reply.

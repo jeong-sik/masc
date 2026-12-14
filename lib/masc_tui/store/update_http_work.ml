@@ -594,6 +594,17 @@ let verification_summary ~now
         ~source:Health.Source_client_http ~ko:"검증 요약 조회"
         ~en:"Verification summary fetch" err m
 
+let accepts_verification_reply (m : Model.t) generation =
+  let pending =
+    match m.work.verification_specs with
+    | Observed.Loading read | Value { reading = Reading read; _ } ->
+        Some (read.epoch, m.work.verification_specs_generation)
+    | Value { reading = Idle | Read_failed _; _ }
+    | Absent | Unreported | Failed _ -> None
+  in
+  let same (epoch, id) (other, incoming) = Epoch.equal epoch other && Int.equal id incoming in
+  Verification_report_laws.Reply.accepts same pending (m.epoch, generation)
+
 let verification_specs ~now ~generation
     (result : (Wire_work.verification_specs, Msg.http_error) result)
     (m : Model.t) =
@@ -601,7 +612,7 @@ let verification_specs ~now ~generation
   match result with
   | Error (Msg.Workspace_mismatch _ as err) ->
       Update_incident.record_http_incident ~now ~source:Health.Source_client_http ~context:request err m
-  | Ok _ | Error _ when generation <> m.work.verification_specs_generation -> (m, [])
+  | Ok _ | Error _ when not (accepts_verification_reply m generation) -> (m, [])
   | Ok specs ->
       ( {
           m with

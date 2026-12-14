@@ -59,10 +59,15 @@ let test_publication () =
   let mono_clock = Eio.Stdenv.mono_clock env in
   let decoder = Observer.create_stream_decoder () in
   let signal = Eio.Condition.create () and count = ref 0 in
+  let available = ref false in
+  let coverage = function
+    | Server_rocq_source_events.Available -> available := true
+    | Starting | Stopped | Unavailable _ -> available := false
+  in
   let callback (event : Masc.Sse.external_event) =
     Observer.feed_chunk decoder event.ext_frame |> List.iter (fun (delivery : Observer.delivery) ->
       match delivery.decoded with
-      | Event (Observation_changed {topic = `Verification_specs; scope = `Workspace}) ->
+      | Event (Observation_changed {topic = `Verification_specs; scope = `Workspace}) when !available ->
         incr count;
         Eio.Condition.broadcast signal
       | _ -> ())
@@ -80,15 +85,19 @@ let test_publication () =
   Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id ~callback ();
   Eio.Switch.on_release sw (fun () -> Masc.Sse.unsubscribe_external id);
   Server_dashboard_observation_broadcast.install ~state ~sw ~mono_clock;
-  (match refresh (fun () -> Server_rocq_source_events.start ~sw ~mono_clock ~report:ignore) with
+  (match refresh (fun () -> Server_rocq_source_events.start ~sw ~mono_clock ~report:coverage) with
    | R.Not_run [_] -> () | _ -> fail "publication has not happened");
   write "artifacts/rocq/next" report;
   let publish () = Unix.rename (path "artifacts/rocq/next") (path "artifacts/rocq/verified.json") in
   (match refresh publish with
    | R.Verified {results = [_, 3]; _} -> () | _ -> fail "published receipt");
-  match refresh (fun () -> write "proofs/demo/Demo.v" "new proof") with
-  | R.Stale (INPUTS_CHANGED, [_]) -> ()
-  | _ -> fail "source edit invalidates the published result"
+  let proof = "proofs/demo/Demo.v" in
+  (match refresh (fun () -> write proof "new proof") with
+   | R.Stale (INPUTS_CHANGED, [_]) -> ()
+   | _ -> fail "source edit invalidates the published result");
+  match refresh (fun () -> write proof proof) with
+  | R.Verified {results = [_, 3]; _} -> ()
+  | _ -> fail "restoring the input suffices without republishing"
 ;;
 
 let test_lifecycle () =

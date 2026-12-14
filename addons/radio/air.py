@@ -2466,11 +2466,20 @@ class AirEngine:
                     mark_effect()
                 return result
 
-        if approval is None:
-            if track_id:
-                self.scripts.check_unreserved(ch.id, track_id, ts)
+        def check_inputs(at: float):
+            self.check_queue(actor, ch.id, at, queue_revision)
+            self._check_intro(ch.id, track, previous_id, now=at)
             if req_row:
-                self.scripts.check_request_available(ch.id, req_row["id"], ts)
+                self.store.check_listener_request(req_row["id"], ch.id, track_id)
+            if approval is not None:
+                self.scripts.check_approval(approval, at)
+            else:
+                if track_id:
+                    self.scripts.check_unreserved(ch.id, track_id, at)
+                if req_row:
+                    self.scripts.check_request_available(ch.id, req_row["id"], at)
+
+        check_inputs(ts)
         # Only the broadcast clock schedules lookups for committed segments.
         audio_key = f"speak:{ch.id}:{speaker}:{ts}:{os.urandom(6).hex()}"
         renderer = self.speaker_voice(speaker, dialogue=effective_thread_id is not None)
@@ -2495,9 +2504,7 @@ class AirEngine:
         def eligible():
             at = float(self.clock()) if now is None else now
             check_presenter(at)
-            self._check_intro(ch.id, track, previous_id, now=at)
-            if approval is not None:
-                self.scripts.check_approval(approval, at)
+            check_inputs(at)
             # The host may prepare an introduction while the channel is paused.
             return self.store.mode() != PlaybackMode.REHEARSAL
 
@@ -2526,8 +2533,7 @@ class AirEngine:
                 }
 
             with self.store.transaction():
-                self.check_queue(actor, ch_post.id, post_ts, queue_revision)
-                self._check_intro(ch.id, track, previous_id, now=post_ts)
+                check_inputs(post_ts)
                 voice_seg = self.store.enqueue_segment(
                     channel=ch_post.id,
                     programme_key=issued,
@@ -2565,8 +2571,6 @@ class AirEngine:
                 if approval is None or (clean_guest and self._preparation_wired(clean_guest)):
                     created_ask = self._announce(voice_seg, clean_guest, clean_prompt, post_ts)
                 if req_row:
-                    if approval is None:
-                        self.scripts.check_request_available(ch_post.id, req_row["id"], post_ts)
                     self.store.attach_listener_request(req_row["id"], track_seg or voice_seg)
                 takeover = self._reclaim_fill(ch_post, turn, post_ts)
         except BaseException:
@@ -2836,6 +2840,14 @@ class AirEngine:
         speaker = ask["guest"]
         speaker_name = st.participant_credit(speaker)
 
+        def check_callout(station: StationConfig, at: float):
+            if clean_callout is None:
+                return
+            busy = self.busy_hosts(station, at, ch_id)
+            available = station.active_panelists(ch_id, at, exclude=speaker, busy=busy)
+            if not any(p["handle"] == clean_callout for p in available):
+                raise ValueError(f"'{clean_callout}' is not an available co-panelist on channel '{ch_id}'")
+
         clean_callout: str | None = None
         if callout_guest is not None:
             clean_callout = handle(callout_guest)
@@ -2843,14 +2855,7 @@ class AirEngine:
                 raise ValueError("Cannot call out yourself as the next panel guest")
             if clean_callout == ask["host"]:
                 raise ValueError("Host already holds the next turn; omit callout_guest to return to the host")
-            extra_busy = self.busy_hosts(st, ts, ch_id)
-            eligible_co = {
-                p["handle"]
-                for p in st.active_panelists(ch_id, ts, exclude=speaker, busy=extra_busy)
-                if p["handle"] != ask["host"]
-            }
-            if clean_callout not in eligible_co:
-                raise ValueError(f"'{clean_callout}' is not an available co-panelist on channel '{ch_id}'")
+            check_callout(st, ts)
 
         issued = self._programme_key(ch, ts)
         audio_key = f"panel-reply:{aid}:{os.urandom(8).hex()}"
@@ -2872,6 +2877,7 @@ class AirEngine:
 
         def eligible():
             check = float(self.clock()) if now is None else now
+            check_callout(self.config.station, check)
             current = self.store.get_panel_ask(aid)
             return bool(current and current["guest"] == speaker and
                         (self.question_live(current, check) or
@@ -2897,15 +2903,7 @@ class AirEngine:
                 raise ValueError("Programme changed during panel speech synthesis")
             if not ch_post.enabled:
                 raise ValueError(f"Channel '{ch_id}' was disabled while synthesizing")
-            if clean_callout is not None:
-                extra_busy_post = self.busy_hosts(st_post, post_ts, ch_id)
-                eligible_post = {
-                    p["handle"]
-                    for p in st_post.active_panelists(ch_id, post_ts, exclude=speaker, busy=extra_busy_post)
-                    if p["handle"] != ask["host"]
-                }
-                if clean_callout not in eligible_post:
-                    raise ValueError(f"'{clean_callout}' is no longer available as a co-panelist on channel '{ch_id}'")
+            check_callout(st_post, post_ts)
             if self.store.mode() == PlaybackMode.REHEARSAL:
                 raise ValueError("Rehearsal started while rendering the panel reply")
             if not audio_file:
@@ -3166,6 +3164,8 @@ class AirEngine:
             if not (self.store.mode() == PlaybackMode.LIVE and latest and latest["relief_host"] == speaker
                     and self.standby_current(latest, at)):
                 return False
+            if track_id:
+                self.scripts.check_unreserved(ch_id, track_id, at)
             self._check_intro(ch_id, track, previous_id, now=at)
             return True
 

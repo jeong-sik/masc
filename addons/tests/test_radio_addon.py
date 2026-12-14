@@ -2292,7 +2292,7 @@ models = ["supertonic"]
             first.assert_called_once()
             runtime.assert_not_called()
 
-    async def _assert_no_new_provider(self, operation, revoke):
+    def _enable_speaker_fallback(self):
         from voice import DialogueVoices
 
         self.cfg_path.write_text(MULTI_CHANNEL_TOML + """
@@ -2304,6 +2304,7 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.config.reload_strict()
         self.air.dialogue_voice = DialogueVoices(self.config, None, audio_dir=self.store.audio_dir)
 
+    async def _assert_no_new_provider(self, operation, revoke):
         async def unavailable(*args, **kwargs):
             revoke()
             return None, 0
@@ -2318,6 +2319,7 @@ models = ["runtime", "eleven_flash_v2_5"]
     async def test_standby_fallback_requires_a_current_offer(self):
         from models import StandbyState
 
+        self._enable_speaker_fallback()
         for reason in ("decline", "expires", "return"):
             with self.subTest(reason=reason):
                 ch = self.config.station.channel("main")
@@ -2343,6 +2345,7 @@ models = ["runtime", "eleven_flash_v2_5"]
     async def test_named_bulletin_fallback_stops_on_dismissal(self):
         from models import NewsroomKind, NewsroomStatus
 
+        self._enable_speaker_fallback()
         item = self.store.create_newsroom_item(kind=NewsroomKind.BULLETIN, author="host-a",
                                                title="소식", body="공연은 내일입니다.", now=self.now)
 
@@ -2355,12 +2358,56 @@ models = ["runtime", "eleven_flash_v2_5"]
         )
 
     async def test_host_fallback_cannot_cross_a_programme_change(self):
+        self._enable_speaker_fallback()
+
         def next_show():
             self.now += 86400
 
         await self._assert_no_new_provider(
             self.air.speak(actor="host-a", consent=True, text="다음 곡입니다."), next_show,
         )
+
+    async def test_fallback_honors_the_presenters_queue_revision(self):
+        self._enable_speaker_fallback()
+        revision = self.air.queue_revision("host-a", "main", self.now)
+
+        async def another_recording(*args, **kwargs):
+            self.store.enqueue_segment(channel="main", kind=SegmentKind.SPOT, title="Station", duration=12, now=self.now)
+            return None, 0
+
+        with patch.object(VoiceSynthesizer, "synthesize", side_effect=another_recording) as synth:
+            result = await self._call_keeper("host-a", "radio_speak", {
+                "channel": "main", "text": "이어서 신청곡입니다.", "consent": True, "queue_revision": revision,
+            })
+            synth.assert_awaited_once()
+        self.assertEqual(result["structuredContent"]["code"], "queue_changed")
+        self.assertEqual([seg["kind"] for seg in self.store.queued_segments("main")], [SegmentKind.SPOT])
+
+    async def test_fallback_stops_if_a_listener_request_was_handled(self):
+        self._enable_speaker_fallback()
+        req = self.store.add_listener_request(channel="main", listener_name="청취자", query_text="편지를 읽어주세요.")
+
+        def dismiss():
+            self.store.update_listener_request(req["id"], status=RequestStatus.DISMISSED)
+
+        await self._assert_no_new_provider(
+            self.air.speak(actor="host-a", consent=True, text="잘 들었습니다.", request_id=req["id"]), dismiss,
+        )
+
+    async def test_fallback_stops_when_the_requested_co_panelist_takes_another_channel(self):
+        self.now = _kst_ts(15, 59)
+        aid = await self._profiled_guest()
+
+        async def handover(*args, **kwargs):
+            self.now = _kst_ts(16, 0)
+            return None, 0
+
+        with patch.object(VoiceSynthesizer, "synthesize", side_effect=handover) as synth:
+            with self.assertRaises(ValueError):
+                await self.air.panel_reply(actor="guest-c", ask_id=aid, decision=ReplyDecision.ACCEPT,
+                                           consent=True, text="건반은 어때요?", callout_guest="host-b")
+            synth.assert_awaited_once()
+        self.assertEqual(self.store.get_panel_ask(aid)["state"], AskState.OPEN)
 
     async def test_withdrawal_stops_a_new_paid_reply_after_an_unavailable_runtime(self):
         aid = await self._profiled_guest()

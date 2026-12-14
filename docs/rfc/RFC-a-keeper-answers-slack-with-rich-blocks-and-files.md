@@ -68,7 +68,7 @@ Slack 이 블록을 거절하면 Keeper 는 `invalid_blocks` 한 낱말만 받�
 | 블록 + 파일 | 거절한다. 도구 입구(`keeper_tool_in_process_runtime.ml:2812-2819`)와 승인 뒤 다시 보낼 때(`keeper_connector_post_replay.ml:244-248`) 두 곳이다. 파일 올리기 요청에 `blocks` 칸이 없다(`lib/gate/slack_rest_client.ml:941-977`) |
 | 답 스트림 | 청크는 `markdown_text`·`task_update`·`plan_update` 셋이다(`lib/gate/slack_chat_stream.ml:25-28`). 도구를 부를 때 스트림에 글이 있으면 그 스트림을 멈추고 지운다(`keeper_chat_slack.ml:2366-2368`, `:1553-1586`). 카드만 있는 스트림은 남는다. 끝에 붙는 블록은 링크·이미지·오디오·피드백 버튼뿐이다(`keeper_chat_slack.ml:2430-2466`) |
 | 답에 쓴 마크다운 표 | 표로 그려진다(§6) |
-| 턴이 만든 이미지 | 스트림이 끝난 뒤 파일로 따로 올린다(`keeper_chat_slack.ml:1346-1378`) |
+| 턴이 만든 이미지 | 턴 종료 시 `flush_pending_media` 로 파일을 먼저 올리고 최종 답과 스트림을 마무리한다(`keeper_chat_slack.ml:2428-2457`, `:2184-2193`) |
 | 받은 이미지 | Socket Mode ack 3초 안에 2초 예산으로 내려받는다(`server_slack_in_process_gateway.ml:633-636`). triggered 길에서만 받는다 |
 | 받은 그 밖의 파일 | 한 줄 메타데이터다. 첨부 저장소는 txt·csv·json 같은 형식을 모르는 형식으로 거절한다(`lib/attachment_store/attachment_store.ml:1472-1476`) |
 | 버튼 클릭 | 피드백 버튼과 도구 승인 버튼만 읽는다. 나머지는 `Ignored_event "block_actions"` 다(`slack_gateway_state.ml:828`) |
@@ -90,7 +90,7 @@ masc 는 블록 종류 허용 목록을 만들지 않는다. 판정은 Slack 이
 
 결과의 effect 분류는 반응 도구의 규칙을 따른다(`keeper_tool_in_process_runtime.ml:2242-2247`).
 
-- 거절(`invalid_blocks` 같은 `ok:false`)과 rate limit 은 `Proven_pre_effect` 다. 메시지가 생기지 않았다.
+- 아직 아무 단계도 적용되지 않았고 현재 호출의 거절(`invalid_blocks` 등)이나 rate limit 으로 메시지가 생기지 않았음을 확인하면 `Proven_pre_effect` 다.
 - `internal_error`·`fatal_error` 와 전송 실패는 `Effect_outcome_unknown` 이다. 메시지가 생겼는지 모른다.
 
 `ok:true` 인데 `warning` 이나 `response_metadata.messages` 가 있으면 그것도 결과에 싣는다.
@@ -104,9 +104,20 @@ masc 는 블록 종류 허용 목록을 만들지 않는다. 판정은 Slack 이
 - **이미지**: 채널에 공유하지 않고 올린다(`channel_id` 없이 `completeUploadExternal`). 받은 file id 로 `image` 블록(`slack_file {id}`)을 만들어 블록 뒤에 붙인다. 보내는 것은 `chat.postMessage` 한 번이다.
 - **그 밖의 파일**: `completeUploadExternal` 에 `blocks` 를 실어 파일과 블록을 한 메시지로 공유한다. 이 호출에는 메시지 `text` 칸이 없다. 그래서 `content` 는 맨 앞 `markdown` 블록이 된다. `initial_comment` 는 보내지 않는다. 보내면 `blocks` 가 무시된다.
 
+템플릿을 채우고 본문과 이미지 자리를 더한 **최종 블록 수**를 파일을 올리기 전에 센다.
+[메시지당 50개](https://docs.slack.dev/reference/block-kit/blocks/)를 넘으면 필요한 개수와 한도를 돌려주고 전송을 시작하지 않는다.
+기존 `limit_blocks_for_slack` 은 초과분을 버리고 앞 49개에 생략 안내를 붙인다(`keeper_chat_slack.ml:347-352`).
+이 경로에서 50개에 이미지를 하나 더하면 원래의 마지막 블록과 이미지가 함께 사라질 수 있다.
+승인 뒤 다시 보낼 때와 §3.4의 도구에도 같은 계산을 적용한다.
+
 두 방법 모두 층 0 에서 잰다(§5).
 공유하지 않은 파일의 `slack_file` 이 채널 사람에게 보이는지, `completeUploadExternal` 의 `blocks` 가 `data_table` 을 받는지를 잰다.
-안 되면 파일은 블록 메시지 바로 뒤 같은 스레드의 답으로 올린다.
+층 0 에서 지원되지 않는 조합으로 확인되면 블록 메시지를 먼저 올리고 파일은 같은 스레드의 답으로 올린다.
+첫 호출이 시간 초과로 끝나 게시 여부가 불분명하면 이 방식으로 곧바로 다시 보내지 않는다.
+
+두 단계 중 하나라도 성공하면 결과에 게시된 메시지의 `ts`, 확인한 파일 ID, 실패한 단계와 이유를 남긴다.
+예를 들어 블록 게시 후 파일만 거절되면 전체 결과는 기존 `fail_partial` 을 따라 `Effect_outcome_unknown` 으로 돌려준다(`keeper_tool_in_process_runtime.ml:1740-1749`).
+재시도는 전송되지 않았다고 확인한 파일만 기존 스레드에 보낸다. 파일이 이미 공유됐는지 모르면 확인할 때까지 멈춘다.
 
 ### 3.3 템플릿
 
@@ -233,12 +244,14 @@ Builder 안의 JSON 을 그대로 옮기지 않는다. 사용 조건을 확인�
 - `attachment_ids` 는 턴이 끝난 뒤 자동으로 올리는 미디어와 같은 규칙이다. 이 Keeper 가 읽을 수 있는 `Model_generated` 첨부만 받는다(`keeper_chat_slack.ml:1127-1184`). 사람이 올린 파일이나 다른 대화의 첨부를 다른 곳에 옮기려면 Gate 를 거치는 `keeper_surface_post` 를 쓴다.
 - 블록은 `keeper_surface_post` 와 같이 비밀값 가리기(`Keeper_secret_redaction.redact_json`)를 거친다.
 
-시도가 다시 시작되면 모델이 같은 도구를 또 부를 수 있다. 그러면 블록 메시지가 두 번 올라간다.
+§3.2의 한 작업 안에서 일부만 보낸 경우를 처리해도, 턴을 다시 시작하면 모델이 같은 도구를 새로 부를 수 있다. 그러면 블록 메시지가 두 번 올라간다.
 `keeper_surface_post` 와 반응 도구도 지금 같은 성질이다. 이 RFC 는 따로 막지 않는다.
 
 ### 3.5 받은 파일을 턴 시작 때 모두 내려받는다
 
-- ack 할 때는 파일의 id·이름·크기·종류·`url_private_download` 만 operation 에 싣는다. 3초 창 안의 2초 예산을 지운다.
+- ack 할 때는 파일 ID와 받은 메타데이터만 operation 에 싣는다. 3초 창 안의 2초 예산을 지운다.
+  - `inbound_file_download_url` 로 `url_private_download` 를 먼저 고르고, 없으면 `url_private` 를 쓴다(`slack_gateway_state.ml:43-46`).
+  - ID만 올 수도 있다(`slack_gateway_state.ml:488-524`). 두 주소가 모두 없으면 해당 파일은 ID와 「다운로드 주소 없음」을 남기고 다음 파일을 처리한다.
 - 턴을 시작할 때 그 앱의 봇 토큰으로 내려받는다. Discord 도 턴 시작 때 받는다(`lib/server/server_routes_http_keeper_stream.ml:663`).
   - Discord 는 원래 메시지를 다시 읽어 주소를 새로 받는다. Slack 의 `url_private` 는 토큰으로 받는 주소라 다시 읽지 않는다.
   - 내려받기 전에 그 채널이 아직 그 Keeper 에 연결돼 있는지는 Discord 처럼 확인한다(`server_discord_inbound_media.ml:126`).
@@ -251,7 +264,7 @@ Builder 안의 JSON 을 그대로 옮기지 않는다. 사용 조건을 확인�
 
 **바뀌는 자료 모양.**
 
-- operation 의 `connector_attachments` 항목은 지금 `{kind:"slack_image", attachment_id}` 하나다(`lib/keeper/keeper_chat_operation_payload.ml:463-475`). 이것을 `{kind:"slack_file", file_id, name, mimetype, size, url}` 로 바꾼다.
+- operation 의 `connector_attachments` 항목은 지금 `{kind:"slack_image", attachment_id}` 하나다(`lib/keeper/keeper_chat_operation_payload.ml:463-475`). 이것을 `{kind:"slack_file", file_id, name, mimetype, size, url}` 로 바꾼다. `kind` 와 `file_id` 는 필수이고 나머지 필드의 미수신 값은 `null` 이다.
 - hard cut 이다. 옛 `slack_image` 항목 reader 는 만들지 않는다. 층 5b 의 changelog 에 Fresh state required 를 적는다. 업그레이드 때 큐에 남은 Slack operation 은 strict reader 가 거절한다.
 - 턴 시작 로더는 지금 이미지만 받는다(`server_routes_http_keeper_stream.ml:731-735`). 문서와 `Text` 를 받게 넓힌다.
 
@@ -281,7 +294,7 @@ Keeper 가 같은 `action_id` 로 버튼을 만들어도 승인이 되지 않는
 - 버튼을 누른 뒤 Keeper 가 원래 메시지를 고치는 도구는 만들지 않는다. `once` 처리만 masc 가 한다.
 - 누를 수 있는 사람을 한 사람으로 좁히는 빈칸(`approver`)은 넣지 않는다. 필요해지면 더한다.
 - Discord·Telegram 템플릿은 다음 일이다.
-- 주변 메시지와 기록 읽기 길의 파일은 다음 일이다. 둘 다 지금도 한 줄 메타데이터만 싣는다.
+- 주변 메시지는 파일 정보를 한 줄씩 덧붙인다(`server_slack_in_process_gateway.ml:1707`). 기록 조회는 파일 필드를 읽지 않고 메시지 본문만 전달한다(`slack_rest_client.ml:415-422`, `server_slack_poll_lane.ml:339-341`). 두 경로의 파일 다운로드는 다음 일이다.
 - 워크스페이스가 자기 템플릿을 더하는 폴더는 만들지 않는다(§8).
 - 공유 앱·Discord 토큰을 TOML 로 옮기는 일은 #59126 이 했다(병합).
 
@@ -293,7 +306,7 @@ PR 하나는 출력 20k 토큰 안이다. native stack 으로 쌓는다.
 |---|---|---|
 | 0 | 이 RFC. 시험 앱에 `files:read`·`files:write` 를 더해 남은 실측을 한다(§8 앞 세 줄, §6 의 세션 스레드 줄) | §6 표의 「재지 못함」 줄이 채워진다 |
 | 1 | 거절 이유 돌려주기(§3.1) | 일부러 `alert` 블록을 보낸 Keeper 결과에 json-pointer 문장이 있다 |
-| 2 | 블록 + 파일(§3.2) | `data_table` 과 PNG 한 장이 한 메시지에 보인다 |
+| 2 | 블록 + 파일(§3.2) | `data_table` 과 PNG 한 장이 한 메시지에 보인다. 블록 49개와 이미지 한 개는 보존하고 50개와 이미지 한 개는 업로드 전에 거절한다. 본문 게시 뒤 파일만 거절되면 해당 파일 재시도 후에도 본문은 한 번만 보인다 |
 | 3 | 템플릿 읽기·검사·채우기, 읽기 도구, seed 8개(§3.3) | seed 8개를 예시로 채워 보낸 결과가 모두 `ok` 다 |
 | 4 | 턴을 끝내지 않는 블록 도구(§3.4) | 한 턴에서 표 메시지를 올리고, 거절된 블록을 고쳐 다시 올리고, 최종 답까지 낸다. `<!channel>` 을 넣은 블록이 아무도 울리지 않고, `broadcast` 요소를 넣은 블록은 거절된다 |
 | 5 | 받은 파일(§3.5). 저장소 `Text` 형식은 5a, Slack 내려받기 자리 옮기기는 5b 다 | PDF·CSV·PNG 를 보낸 턴에서 Keeper 가 셋의 내용을 말한다 |

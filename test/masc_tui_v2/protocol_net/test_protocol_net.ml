@@ -7720,6 +7720,267 @@ let test_revalidated_get () =
     Eio.Switch.fail sw Exit
   with Exit -> ()
 
+let gzip_compress_fixture data =
+  let length = String.length data in
+  let input = De.bigstring_create De.io_buffer_size in
+  let output = De.bigstring_create De.io_buffer_size in
+  let window = De.Lz77.make_window ~bits:15 in
+  let queue = De.Queue.create 0x1000 in
+  let encoded = Buffer.create (max 64 (length / 4)) in
+  let consumed = ref 0 in
+  let refill buffer =
+    let take = min (Bigstringaf.length buffer) (length - !consumed) in
+    Bigstringaf.blit_from_string data ~src_off:!consumed buffer ~dst_off:0 ~len:take;
+    consumed := !consumed + take;
+    take
+  in
+  let flush buffer written =
+    Buffer.add_string encoded (Bigstringaf.substring buffer ~off:0 ~len:written)
+  in
+  Gz.Higher.compress ~level:4 ~w:window ~q:queue ~refill ~flush ()
+    (Gz.Higher.configuration Gz.Unix (fun () -> 0l))
+    input output;
+  Buffer.contents encoded
+
+let test_get_raw_etag_and_gzip () =
+  Eio_main.run @@ fun env ->
+  Eio.Time.with_timeout_exn env#clock 8.0 @@ fun () ->
+  try Eio.Switch.run @@ fun sw ->
+    let listener =
+      Eio.Net.listen ~sw ~backlog:8 env#net
+        (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))
+    in
+    let port =
+      match Eio.Net.listening_addr listener with
+      | `Tcp (_, port) -> port
+      | `Unix _ -> Alcotest.fail "expected loopback"
+    in
+    let plain_patchbay =
+      {|{"data":{"patchbay":{"items":["a","b","c","d","e","f","g","h","i","j"]}}}|}
+    in
+    let gz_patchbay = gzip_compress_fixture plain_patchbay in
+    let plain_goals_v1 = {|{"data":{"goals":[{"id":"g1","rev":1}]}}|} in
+    let plain_goals_v2 = {|{"data":{"goals":[{"id":"g1","rev":2}]}}|} in
+    let gz_goals_v2 = gzip_compress_fixture plain_goals_v2 in
+    let plain_goals_ws2 = {|{"data":{"goals":[{"id":"ws2"}]}}|} in
+    let plain_goals_tok2 = {|{"data":{"goals":[{"id":"tok2"}]}}|} in
+    let png_bytes = "\x89PNG\r\n\x1a\nfake-binary-attachment" in
+    let tag_p1 = {|W/"pb-1"|} in
+    let tag_g1 = {|W/"g-1"|} in
+    let tag_g2 = {|W/"g-2"|} in
+    let tag_stale = {|W/"g-stale"|} in
+    let pre_started, mark_pre_started = Eio.Promise.create () in
+    let pre_release, release_pre = Eio.Promise.create () in
+    let serve ?(before_reply = fun () -> ()) ~expected_path ~expected_inm
+        ~expected_accept_gzip ~status ?etag ?(cache_control = "private, no-cache")
+        ?(gzip_header = false) body =
+      Eio.Switch.run @@ fun conn ->
+      let rec accept_request () =
+        let flow, _ = Eio.Net.accept ~sw:conn listener in
+        let reader = Eio.Buf_read.of_flow flow ~max_size:8192 in
+        match Eio.Buf_read.line reader with
+        | request_line -> flow, reader, request_line
+        | exception End_of_file ->
+            Eio.Flow.close flow;
+            accept_request ()
+      in
+      let flow, reader, request_line = accept_request () in
+      let observed_path =
+        match String.split_on_char ' ' request_line with
+        | _ :: req_path :: _ -> req_path
+        | [] | [_] -> ""
+      in
+      Alcotest.(check string) "request path" expected_path observed_path;
+      let rec read_headers inm has_gzip content_length =
+        match String.trim (Eio.Buf_read.line reader) with
+        | "" -> inm, has_gzip, content_length
+        | line -> (
+            match String.index_opt line ':' with
+            | None -> read_headers inm has_gzip content_length
+            | Some idx ->
+                let name =
+                  String.lowercase_ascii (String.trim (String.sub line 0 idx))
+                in
+                let value =
+                  String.trim
+                    (String.sub line (idx + 1) (String.length line - idx - 1))
+                in
+                let inm =
+                  if String.equal name "if-none-match" then Some value else inm
+                in
+                let has_gzip =
+                  has_gzip
+                  || (String.equal name "accept-encoding"
+                      && String.equal (String.lowercase_ascii value) "gzip")
+                in
+                let content_length =
+                  if String.equal name "content-length" then
+                    Option.value ~default:content_length (int_of_string_opt value)
+                  else content_length
+                in
+                read_headers inm has_gzip content_length)
+      in
+      let inm, has_gzip, content_length = read_headers None false 0 in
+      if content_length > 0 then
+        ignore (Eio.Buf_read.take content_length reader : string);
+      Alcotest.(check (option string)) ("If-None-Match on " ^ expected_path)
+        expected_inm inm;
+      Alcotest.(check bool) ("Accept-Encoding: gzip on " ^ expected_path)
+        expected_accept_gzip has_gzip;
+      before_reply ();
+      let etag_line =
+        match etag with
+        | None -> ""
+        | Some t -> Printf.sprintf "ETag: %s\r\n" t
+      in
+      let enc_line =
+        if gzip_header then "Content-Encoding: gzip\r\n" else ""
+      in
+      let len_line =
+        if String.starts_with ~prefix:"304" status then ""
+        else Printf.sprintf "Content-Length: %d\r\n" (String.length body)
+      in
+      Eio.Flow.copy_string
+        (Printf.sprintf
+           "HTTP/1.1 %s\r\n%s%sCache-Control: %s\r\n%sConnection: close\r\n\r\n%s"
+           status etag_line enc_line cache_control len_line body)
+        flow
+    in
+    Eio.Fiber.fork ~sw (fun () ->
+      (* 1. Initial gzipped GET /graphql?op=patchbay -> cached under tag_p1 *)
+      serve ~expected_path:"/graphql?op=patchbay" ~expected_inm:None
+        ~expected_accept_gzip:true ~status:"200 OK" ~etag:tag_p1
+        ~gzip_header:true gz_patchbay;
+      (* 2. Repeat GET /graphql?op=patchbay -> sends If-None-Match, gets 304 (even with Content-Encoding: gzip) *)
+      serve ~expected_path:"/graphql?op=patchbay" ~expected_inm:(Some tag_p1)
+        ~expected_accept_gzip:true ~status:"304 Not Modified" ~etag:tag_p1
+        ~gzip_header:true "";
+      (* 3. Initial GET /graphql?op=goals -> cached under tag_g1 *)
+      serve ~expected_path:"/graphql?op=goals" ~expected_inm:None
+        ~expected_accept_gzip:true ~status:"200 OK" ~etag:tag_g1
+        plain_goals_v1;
+      (* 4. In-flight pre-mutation GET /graphql?op=goals stalls while POST runs *)
+      Eio.Fiber.fork ~sw (fun () ->
+        serve
+          ~before_reply:(fun () ->
+            Eio.Promise.resolve mark_pre_started ();
+            Eio.Promise.await pre_release)
+          ~expected_path:"/graphql?op=goals" ~expected_inm:(Some tag_g1)
+          ~expected_accept_gzip:true ~status:"200 OK" ~etag:tag_stale
+          plain_goals_v1);
+      Eio.Promise.await pre_started;
+      (* 5. POST /api/v1/goals/mutate advances mutation_gen without clearing ETags *)
+      serve ~expected_path:"/api/v1/goals/mutate" ~expected_inm:None
+        ~expected_accept_gzip:true ~status:"200 OK" {|{"ok":true}|};
+      (* 6. Unrelated /graphql?op=patchbay still sends tag_p1 and hits 304 *)
+      serve ~expected_path:"/graphql?op=patchbay" ~expected_inm:(Some tag_p1)
+        ~expected_accept_gzip:true ~status:"304 Not Modified" ~etag:tag_p1 "";
+      (* 7. Mutated /graphql?op=goals sends tag_g1, gets gzipped 200 + tag_g2 *)
+      serve ~expected_path:"/graphql?op=goals" ~expected_inm:(Some tag_g1)
+        ~expected_accept_gzip:true ~status:"200 OK" ~etag:tag_g2
+        ~gzip_header:true gz_goals_v2;
+      (* 8. After late pre-mutation GET settles with tag_stale, next GET MUST send tag_g2 *)
+      serve ~expected_path:"/graphql?op=goals" ~expected_inm:(Some tag_g2)
+        ~expected_accept_gzip:true ~status:"304 Not Modified" ~etag:tag_g2 "";
+      (* 9. Caller with tighter max_body_bytes bypasses oversized cached body *)
+      serve ~expected_path:"/graphql?op=goals" ~expected_inm:None
+        ~expected_accept_gzip:true ~status:"200 OK" plain_goals_v2;
+      (* 10. Workspace guard change clears ETag cache immediately *)
+      serve ~expected_path:"/graphql?op=goals" ~expected_inm:None
+        ~expected_accept_gzip:true ~status:"200 OK" ~etag:tag_g2
+        plain_goals_ws2;
+      (* 11. Credential change clears ETag cache immediately *)
+      serve ~expected_path:"/graphql?op=goals" ~expected_inm:None
+        ~expected_accept_gzip:true ~status:"200 OK" ~etag:tag_g2
+        plain_goals_tok2;
+      (* 12. Explicit If-None-Match header bypasses cache *)
+      serve ~expected_path:"/graphql?op=goals" ~expected_inm:(Some {|W/"manual"|})
+        ~expected_accept_gzip:true ~status:"200 OK" ~etag:tag_g2
+        plain_goals_tok2;
+      (* 13. Mismatched 304 falls back to unconditional GET *)
+      serve ~expected_path:"/graphql?op=goals" ~expected_inm:(Some tag_g2)
+        ~expected_accept_gzip:true ~status:"304 Not Modified" ~etag:tag_g1 "";
+      serve ~expected_path:"/graphql?op=goals" ~expected_inm:None
+        ~expected_accept_gzip:true ~status:"200 OK" ~etag:tag_g1
+        plain_goals_v1;
+      (* 14. Binary get_attachment_bytes sends NO Accept-Encoding: gzip and bypasses ETag cache *)
+      serve ~expected_path:"/api/v1/attachments/att-1" ~expected_inm:None
+        ~expected_accept_gzip:false ~status:"200 OK" ~etag:tag_p1 png_bytes;
+      serve ~expected_path:"/api/v1/attachments/att-1" ~expected_inm:None
+        ~expected_accept_gzip:false ~status:"200 OK" ~etag:tag_p1 png_bytes);
+    let io = Io_domain.start ~sw ~env in
+    let guard_ws1 =
+      { Http_client.expected_instance = Some "inst-1"
+      ; expected_workspace = Some "ws-1" }
+    in
+    let guard_ws2 =
+      { Http_client.expected_instance = Some "inst-1"
+      ; expected_workspace = Some "ws-2" }
+    in
+    let ep_a =
+      Http_client.make_endpoint ~host:"127.0.0.1" ~port
+        ~bearer_token:"tok-a" ~guard:guard_ws1 ()
+    in
+    let ep_ws2 = Http_client.with_guard ep_a guard_ws2 in
+    let ep_b =
+      Http_client.with_credential ep_ws2 (Http_client.Bearer_token "tok-b")
+    in
+    let expect_ok label expected = function
+      | Ok body -> Alcotest.(check string) label expected body
+      | Error err ->
+          Alcotest.failf "%s failed: %s" label (Http_client.http_error_to_string err)
+    in
+    expect_ok "gzipped patchbay 200" plain_patchbay
+      (Http_client.get_raw ~io ~clock:env#clock ep_a ~path:"/graphql?op=patchbay");
+    expect_ok "patchbay 304 reuse" plain_patchbay
+      (Http_client.get_raw ~io ~clock:env#clock ep_a ~path:"/graphql?op=patchbay");
+    expect_ok "goals v1 200" plain_goals_v1
+      (Http_client.get_raw ~io ~clock:env#clock ep_a ~path:"/graphql?op=goals");
+    let pre_flight =
+      Eio.Fiber.fork_promise ~sw (fun () ->
+        Http_client.get_raw ~io ~clock:env#clock ep_a ~path:"/graphql?op=goals")
+    in
+    Eio.Promise.await pre_started;
+    expect_ok "POST mutation" {|{"ok":true}|}
+      (Http_client.post_raw ~io ~clock:env#clock ~content_type:"application/json"
+         ~body:"{}" ep_a ~path:"/api/v1/goals/mutate");
+    expect_ok "unrelated patchbay stays 304 after POST" plain_patchbay
+      (Http_client.get_raw ~io ~clock:env#clock ep_a ~path:"/graphql?op=patchbay");
+    expect_ok "mutated goals refreshes via gzipped 200" plain_goals_v2
+      (Http_client.get_raw ~io ~clock:env#clock ep_a ~path:"/graphql?op=goals");
+    Eio.Promise.resolve release_pre ();
+    expect_ok "late pre-mutation flight returns its own body" plain_goals_v1
+      (Eio.Promise.await_exn pre_flight);
+    expect_ok "late pre-mutation flight did not poison ETag cache" plain_goals_v2
+      (Http_client.get_raw ~io ~clock:env#clock ep_a ~path:"/graphql?op=goals");
+    (match
+       Http_client.get_raw ~io ~clock:env#clock ~max_body_bytes:8 ep_a
+         ~path:"/graphql?op=goals"
+     with
+     | Error (Http_client.Transport (Health.Protocol_error _)) -> ()
+     | Ok body -> Alcotest.failf "expected max_body_bytes refusal, got %s" body
+     | Error err ->
+         Alcotest.failf "expected Protocol_error for max_body_bytes, got %s"
+           (Http_client.http_error_to_string err));
+    expect_ok "workspace switch clears ETag cache" plain_goals_ws2
+      (Http_client.get_raw ~io ~clock:env#clock ep_ws2 ~path:"/graphql?op=goals");
+    expect_ok "credential switch clears ETag cache" plain_goals_tok2
+      (Http_client.get_raw ~io ~clock:env#clock ep_b ~path:"/graphql?op=goals");
+    expect_ok "explicit If-None-Match bypasses cache" plain_goals_tok2
+      (Http_client.get_raw ~io ~clock:env#clock
+         ~extra_headers:[ "If-None-Match", {|W/"manual"|} ] ep_b
+         ~path:"/graphql?op=goals");
+    expect_ok "mismatched 304 falls back to unconditional GET" plain_goals_v1
+      (Http_client.get_raw ~io ~clock:env#clock ep_b ~path:"/graphql?op=goals");
+    expect_ok "attachment read 1" png_bytes
+      (Http_client.get_attachment_bytes ~io ~clock:env#clock ep_b
+         ~path:"/api/v1/attachments/att-1");
+    expect_ok "attachment read 2 stays unconditional & uncompressed" png_bytes
+      (Http_client.get_attachment_bytes ~io ~clock:env#clock ep_b
+         ~path:"/api/v1/attachments/att-1");
+    Eio.Switch.fail sw Exit
+  with Exit -> ()
+
 let test_timeout_diagnostics_and_sanitization () =
   (* 1. sanitize_timeout_path strips query strings & fragments cleanly *)
   Alcotest.(check string) "strip query string"
@@ -11018,6 +11279,8 @@ let () =
           Alcotest.test_case "timeout_diagnostics_and_sanitization" `Quick
             test_timeout_diagnostics_and_sanitization;
           Alcotest.test_case "conditional GET revalidates the stored response" `Quick test_revalidated_get;
+          Alcotest.test_case "get_raw ETag 304, gzip decode, mutation & scope isolation" `Quick
+            test_get_raw_etag_and_gzip;
           Alcotest.test_case "io_domain_isolation_and_shutdown" `Quick
             test_io_domain_isolation_and_shutdown;
           Alcotest.test_case "worker_pool_and_voice_runner" `Quick

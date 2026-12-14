@@ -10,6 +10,14 @@ exception Closed
 
 type t
 
+val id : t -> int
+(** Unique monotonic identifier for this IO domain instance. *)
+
+val on_close : t -> (unit -> unit) -> unit
+(** Register a synchronous cleanup callback executed at most once when this IO
+    domain closes (or immediately if it has already closed). Callbacks must not
+    perform blocking Eio operations. *)
+
 val start : sw:Eio.Switch.t -> env:Eio_unix.Stdenv.base -> t
 (** Spawn the IO domain bound to [sw]. Finishing [sw] cancels all active HTTP
     requests and SSE streams on the IO domain, drains queued jobs so no waiter

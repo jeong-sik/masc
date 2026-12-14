@@ -146,6 +146,14 @@ val get_raw :
   endpoint ->
   path:string ->
   (string, http_error) result
+(** Buffered [GET] with automatic [Accept-Encoding: gzip] negotiation (unless
+    [extra_headers] sets [Accept-Encoding]) and bounded per-{!Io_domain.t}
+    [If-None-Match] / [304 Not Modified] revalidation keyed by endpoint,
+    credential, workspace guard, path, and sanitized [extra_headers].
+    Cacheable [200 OK] responses carrying a single valid [ETag] are reused on a
+    matching, cacheable [304]; credential or workspace/instance guard changes
+    immediately clear the cache, and callers supplying explicit [If-None-Match]
+    or [Cache-Control: no-store] bypass caching. *)
 
 type 'a revalidation_slot
 val revalidation_slot : unit -> 'a revalidation_slot

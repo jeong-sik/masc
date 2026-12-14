@@ -551,17 +551,284 @@ let is_unsafe_method : Masc_http_client.Pool.http_method -> bool = function
   | `GET | `HEAD -> false
   | `POST | `PUT | `DELETE | `PATCH -> true
 
-(* Without [timeout_sec] the request has no wall-clock window. *)
-let request_raw ~io ~clock ?timeout_sec ~max_body_bytes ?extra_headers
-    ?content_type ~method_ ?body ep ~path =
-  let url = build_url ep ~path in
-  let headers =
-    build_headers ?extra:extra_headers ?content_type
-      ~unsafe:(is_unsafe_method method_) ep
+let has_header_ci target headers =
+  List.exists
+    (fun (name, _) -> String.equal (String.lowercase_ascii (String.trim name)) target)
+    headers
+
+let with_accept_gzip ~accept_gzip extra_headers =
+  let base = Option.value ~default:[] extra_headers in
+  if accept_gzip && not (has_header_ci "accept-encoding" base) then
+    Some (("Accept-Encoding", "gzip") :: base)
+  else extra_headers
+
+type entity_tag = string
+
+(* A validator must name one representation. In particular, a wildcard or
+   a list from a response must never become an If-None-Match request. *)
+let response_entity_tag headers =
+  let values = List.filter_map (fun (name, value) ->
+    if String.equal (String.lowercase_ascii name) "etag" then Some (String.trim value) else None) headers in
+  match values with
+  | [tag] ->
+    let first = if String.starts_with ~prefix:"W/" tag then 2 else 0 in
+    let last = String.length tag - 1 in
+    let rec opaque i =
+      i = last || (tag.[i] <> '"' && Char.code tag.[i] > 0x20
+        && Char.code tag.[i] <> 0x7f && opaque (i + 1)) in
+    if last > first && tag.[first] = '"' && tag.[last] = '"' && opaque (first + 1)
+    then Some tag else None
+  | [] | _ :: _ :: _ -> None
+
+let cacheable headers =
+  not (List.exists (fun (name, value) ->
+    String.equal (String.lowercase_ascii name) "cache-control" &&
+    List.exists (fun directive -> String.equal (String.lowercase_ascii (String.trim directive)) "no-store")
+      (String.split_on_char ',' value)) headers)
+
+let equal_workspace_guard a b =
+  Option.equal String.equal a.expected_instance b.expected_instance
+  && Option.equal String.equal a.expected_workspace b.expected_workspace
+
+type raw_cache_key = {
+  rk_scheme : string;
+  rk_host : string;
+  rk_port : int;
+  rk_credential : credential;
+  rk_guard : workspace_guard;
+  rk_path : string;
+  rk_extra_headers : (string * string) list;
+}
+
+module Raw_cache_key = struct
+  type t = raw_cache_key
+
+  let equal a b =
+    String.equal a.rk_scheme b.rk_scheme
+    && String.equal a.rk_host b.rk_host
+    && a.rk_port = b.rk_port
+    && equal_credential a.rk_credential b.rk_credential
+    && equal_workspace_guard a.rk_guard b.rk_guard
+    && String.equal a.rk_path b.rk_path
+    && List.equal
+         (fun (k1, v1) (k2, v2) -> String.equal k1 k2 && String.equal v1 v2)
+         a.rk_extra_headers b.rk_extra_headers
+
+  let hash = Hashtbl.hash
+end
+
+module Raw_cache_tbl = Hashtbl.Make (Raw_cache_key)
+
+type raw_cache_entry = {
+  rce_etag : entity_tag;
+  rce_body : string;
+  rce_last_used : int;
+}
+
+type raw_cache_slot = {
+  rc_version : int;
+  rc_entry : raw_cache_entry option;
+}
+
+type raw_etag_cache = {
+  mu : Stdlib.Mutex.t;
+  mutable mutation_gen : int;
+  mutable evict_gen : int;
+  mutable next_version : int;
+  mutable next_tick : int;
+  mutable total_bytes : int;
+  mutable entry_count : int;
+  mutable last_credential : credential option;
+  mutable last_workspace : string option;
+  mutable last_instance : string option;
+  slots : raw_cache_slot Raw_cache_tbl.t;
+}
+
+let raw_etag_max_entries = 128
+let raw_etag_max_entry_bytes = 2 * 1024 * 1024
+let raw_etag_max_total_bytes = 16 * 1024 * 1024
+let raw_etag_max_tombstones = 256
+
+let raw_etag_caches_mu = Stdlib.Mutex.create ()
+let raw_etag_caches : (int, raw_etag_cache) Hashtbl.t = Hashtbl.create 4
+
+let create_raw_etag_cache () = {
+  mu = Stdlib.Mutex.create ();
+  mutation_gen = 0;
+  evict_gen = 0;
+  next_version = 0;
+  next_tick = 0;
+  total_bytes = 0;
+  entry_count = 0;
+  last_credential = None;
+  last_workspace = None;
+  last_instance = None;
+  slots = Raw_cache_tbl.create 32;
+}
+
+let remove_raw_etag_cache io_id =
+  Stdlib.Mutex.protect raw_etag_caches_mu (fun () ->
+      Hashtbl.remove raw_etag_caches io_id)
+
+let raw_etag_cache_for io =
+  let io_id = Io_domain.id io in
+  let cache, created =
+    Stdlib.Mutex.protect raw_etag_caches_mu (fun () ->
+        match Hashtbl.find_opt raw_etag_caches io_id with
+        | Some cache -> cache, false
+        | None ->
+            let cache = create_raw_etag_cache () in
+            Hashtbl.replace raw_etag_caches io_id cache;
+            cache, true)
   in
-  Io_domain.run io (fun () ->
-      Masc_http_client.request ~clock ?timeout_sec
-        ~max_body_bytes ~method_ ~url ~headers ?body ())
+  if created then
+    Io_domain.on_close io (fun () -> remove_raw_etag_cache io_id);
+  cache
+
+let clear_raw_etag_cache_locked cache =
+  Raw_cache_tbl.clear cache.slots;
+  cache.total_bytes <- 0;
+  cache.entry_count <- 0;
+  cache.mutation_gen <- cache.mutation_gen + 1;
+  cache.evict_gen <- cache.evict_gen + 1
+
+let clear_raw_etag_cache cache =
+  Stdlib.Mutex.protect cache.mu (fun () -> clear_raw_etag_cache_locked cache)
+
+let bump_raw_etag_mutation_gen io =
+  let io_id = Io_domain.id io in
+  let cache_opt =
+    Stdlib.Mutex.protect raw_etag_caches_mu (fun () ->
+        Hashtbl.find_opt raw_etag_caches io_id)
+  in
+  match cache_opt with
+  | None -> ()
+  | Some cache ->
+      Stdlib.Mutex.protect cache.mu (fun () ->
+          cache.mutation_gen <- cache.mutation_gen + 1)
+
+let sync_scope_locked cache ep =
+  let credential_changed =
+    match cache.last_credential with
+    | None -> false
+    | Some prev -> not (equal_credential prev ep.credential)
+  in
+  let workspace_changed =
+    match cache.last_workspace, ep.guard.expected_workspace with
+    | Some prev, Some cur -> not (String.equal prev cur)
+    | None, (Some _ | None) | Some _, None -> false
+  in
+  let instance_changed =
+    match cache.last_instance, ep.guard.expected_instance with
+    | Some prev, Some cur -> not (String.equal prev cur)
+    | None, (Some _ | None) | Some _, None -> false
+  in
+  if credential_changed || workspace_changed || instance_changed then
+    clear_raw_etag_cache_locked cache;
+  cache.last_credential <- Some ep.credential;
+  (match ep.guard.expected_workspace with
+   | Some _ as ws -> cache.last_workspace <- ws
+   | None ->
+       if credential_changed || instance_changed then
+         cache.last_workspace <- None);
+  (match ep.guard.expected_instance with
+   | Some _ as inst -> cache.last_instance <- inst
+   | None ->
+       if credential_changed || workspace_changed then
+         cache.last_instance <- None)
+
+let alloc_version_locked cache =
+  cache.next_version <- cache.next_version + 1;
+  cache.next_version
+
+let alloc_tick_locked cache =
+  cache.next_tick <- cache.next_tick + 1;
+  cache.next_tick
+
+let remove_entry_accounting_locked cache slot =
+  match slot.rc_entry with
+  | None -> ()
+  | Some entry ->
+      cache.entry_count <- max 0 (cache.entry_count - 1);
+      cache.total_bytes <- max 0 (cache.total_bytes - String.length entry.rce_body)
+
+let slot_matches_locked cache ~key ~observed_version ~start_evict_gen =
+  match Raw_cache_tbl.find_opt cache.slots key with
+  | None -> observed_version = 0 && cache.evict_gen = start_evict_gen
+  | Some slot -> slot.rc_version = observed_version
+
+let prune_tombstones_locked cache =
+  if Raw_cache_tbl.length cache.slots > raw_etag_max_tombstones then begin
+    let removed = ref false in
+    Raw_cache_tbl.filter_map_inplace
+      (fun _key slot ->
+        match slot.rc_entry with
+        | Some _ -> Some slot
+        | None ->
+            removed := true;
+            None)
+      cache.slots;
+    if !removed then cache.evict_gen <- cache.evict_gen + 1
+  end
+
+let evict_lru_locked cache ~keep_key =
+  let rec loop () =
+    if
+      cache.entry_count > raw_etag_max_entries
+      || cache.total_bytes > raw_etag_max_total_bytes
+    then begin
+      let oldest = ref None in
+      Raw_cache_tbl.iter
+        (fun k slot ->
+          if not (Raw_cache_key.equal k keep_key) then
+            match slot.rc_entry with
+            | None -> ()
+            | Some entry -> (
+                match !oldest with
+                | None -> oldest := Some (k, slot, entry.rce_last_used)
+                | Some (_, _, best_tick) when entry.rce_last_used < best_tick ->
+                    oldest := Some (k, slot, entry.rce_last_used)
+                | Some _ -> ()))
+        cache.slots;
+      match !oldest with
+      | None -> ()
+      | Some (victim_key, victim_slot, _) ->
+          remove_entry_accounting_locked cache victim_slot;
+          Raw_cache_tbl.remove cache.slots victim_key;
+          cache.evict_gen <- cache.evict_gen + 1;
+          loop ()
+    end
+  in
+  loop ()
+
+let sanitize_extra_headers_for_cache extra =
+  List.filter_map
+    (fun (k, v) ->
+      match sanitize_header_name k with
+      | None -> None
+      | Some clean_k ->
+          Some (String.lowercase_ascii clean_k, sanitize_header_value v))
+    extra
+  |> List.sort (fun (k1, v1) (k2, v2) ->
+         match String.compare k1 k2 with
+         | 0 -> String.compare v1 v2
+         | c -> c)
+
+(* Without [timeout_sec] the request has no wall-clock window. *)
+let request_raw ~io ~clock ?timeout_sec ~max_body_bytes ?(accept_gzip = false)
+    ?extra_headers ?content_type ~method_ ?body ep ~path =
+  let url = build_url ep ~path in
+  let extra = with_accept_gzip ~accept_gzip extra_headers in
+  let unsafe = is_unsafe_method method_ in
+  let headers =
+    build_headers ?extra ?content_type ~unsafe ep
+  in
+  Fun.protect
+    ~finally:(fun () -> if unsafe then bump_raw_etag_mutation_gen io)
+    (fun () ->
+      Io_domain.run io (fun () ->
+          Masc_http_client.request ~clock ?timeout_sec
+            ~max_body_bytes ~method_ ~url ~headers ?body ()))
 
 let response_of_sent ~accept_not_modified ep ~path = function
   | Error failure ->
@@ -579,16 +846,17 @@ let response_of_sent ~accept_not_modified ep ~path = function
       |> Result.map (fun _ -> resp)
 
 let send_response ~io ~clock ?(timeout_sec = default_raw_timeout_sec)
-    ?(max_body_bytes = default_max_body_bytes) ?(accept_not_modified = false) ?extra_headers ?content_type
+    ?(max_body_bytes = default_max_body_bytes) ?(accept_not_modified = false)
+    ?(accept_gzip = true) ?extra_headers ?content_type
     ~method_ ?body ep ~path =
-  request_raw ~io ~clock ~timeout_sec ~max_body_bytes ?extra_headers
-    ?content_type ~method_ ?body ep ~path
+  request_raw ~io ~clock ~timeout_sec ~max_body_bytes ~accept_gzip
+    ?extra_headers ?content_type ~method_ ?body ep ~path
   |> response_of_sent ~accept_not_modified ep ~path
 
-let send_raw ~io ~clock ?timeout_sec ?max_body_bytes ?extra_headers ?content_type
-    ~method_ ?body ep ~path =
-  send_response ~io ~clock ?timeout_sec ?max_body_bytes ?extra_headers ?content_type
-    ~method_ ?body ep ~path
+let send_raw ~io ~clock ?timeout_sec ?max_body_bytes ?accept_gzip ?extra_headers
+    ?content_type ~method_ ?body ep ~path =
+  send_response ~io ~clock ?timeout_sec ?max_body_bytes ?accept_gzip
+    ?extra_headers ?content_type ~method_ ?body ep ~path
   |> Result.map (fun (resp : Masc_http_client.response) -> resp.body)
 
 let decode_body ~decode body =
@@ -600,10 +868,174 @@ let decode_body ~decode body =
   | exception Yojson.Json_error msg ->
       Error (Decode_error ("invalid JSON: " ^ msg))
 
-let get_raw ~io ~clock ?timeout_sec ?max_body_bytes ?extra_headers ep ~path =
-  send_raw ~io ~clock ?timeout_sec ?max_body_bytes ?extra_headers ~method_:`GET ep ~path
-
-type entity_tag = string
+let get_raw ~io ~clock ?(timeout_sec = default_raw_timeout_sec)
+    ?(max_body_bytes = default_max_body_bytes) ?(extra_headers = []) ep ~path =
+  let sanitized_extra = sanitize_extra_headers_for_cache extra_headers in
+  let etag_eligible =
+    not (has_header_ci "if-none-match" sanitized_extra)
+    && cacheable sanitized_extra
+  in
+  if not etag_eligible then
+    send_raw ~io ~clock ~timeout_sec ~max_body_bytes ~extra_headers ~method_:`GET
+      ep ~path
+  else
+    let cache = raw_etag_cache_for io in
+    let key = {
+      rk_scheme = ep.scheme;
+      rk_host = ep.host;
+      rk_port = ep.port;
+      rk_credential = ep.credential;
+      rk_guard = ep.guard;
+      rk_path = path;
+      rk_extra_headers = sanitized_extra;
+    } in
+    let start_gen, start_evict_gen, observed_version, candidate =
+      Stdlib.Mutex.protect cache.mu (fun () ->
+          sync_scope_locked cache ep;
+          let slot_opt = Raw_cache_tbl.find_opt cache.slots key in
+          let observed_version =
+            match slot_opt with None -> 0 | Some slot -> slot.rc_version
+          in
+          let candidate =
+            match slot_opt with
+            | Some { rc_entry = Some entry; _ }
+              when String.length entry.rce_body <= max_body_bytes ->
+                Some (entry.rce_etag, entry.rce_body)
+            | Some _ | None -> None
+          in
+          cache.mutation_gen, cache.evict_gen, observed_version, candidate)
+    in
+    let finish_response ~observed_version ~start_evict_gen
+        (resp : Masc_http_client.response) =
+      let body_len = String.length resp.body in
+      let tag_opt =
+        if
+          resp.status = 200
+          && cacheable resp.headers
+          && body_len <= raw_etag_max_entry_bytes
+        then response_entity_tag resp.headers
+        else None
+      in
+      Stdlib.Mutex.protect cache.mu (fun () ->
+          if
+            cache.mutation_gen = start_gen
+            && slot_matches_locked cache ~key ~observed_version ~start_evict_gen
+          then
+            let prev_opt = Raw_cache_tbl.find_opt cache.slots key in
+            match tag_opt with
+            | Some tag ->
+                Option.iter (remove_entry_accounting_locked cache) prev_opt;
+                let entry = {
+                  rce_etag = tag;
+                  rce_body = resp.body;
+                  rce_last_used = alloc_tick_locked cache;
+                } in
+                let next_slot = {
+                  rc_version = alloc_version_locked cache;
+                  rc_entry = Some entry;
+                } in
+                Raw_cache_tbl.replace cache.slots key next_slot;
+                cache.entry_count <- cache.entry_count + 1;
+                cache.total_bytes <- cache.total_bytes + body_len;
+                evict_lru_locked cache ~keep_key:key;
+                prune_tombstones_locked cache
+            | None -> (
+                match prev_opt with
+                | Some prev when Option.is_some prev.rc_entry ->
+                    remove_entry_accounting_locked cache prev;
+                    let next_slot = {
+                      rc_version = alloc_version_locked cache;
+                      rc_entry = None;
+                    } in
+                    Raw_cache_tbl.replace cache.slots key next_slot;
+                    prune_tombstones_locked cache
+                | Some _ | None -> ()));
+      resp.body
+    in
+    let discard_slot () =
+      Stdlib.Mutex.protect cache.mu (fun () ->
+          if
+            cache.mutation_gen = start_gen
+            && slot_matches_locked cache ~key ~observed_version ~start_evict_gen
+          then begin
+            Option.iter (remove_entry_accounting_locked cache)
+              (Raw_cache_tbl.find_opt cache.slots key);
+            let next_version = alloc_version_locked cache in
+            Raw_cache_tbl.replace cache.slots key
+              { rc_version = next_version; rc_entry = None };
+            next_version, cache.evict_gen
+          end else
+            observed_version, cache.evict_gen)
+    in
+    let touch_304 tag =
+      Stdlib.Mutex.protect cache.mu (fun () ->
+          if
+            cache.mutation_gen = start_gen
+            && slot_matches_locked cache ~key ~observed_version ~start_evict_gen
+          then
+            match Raw_cache_tbl.find_opt cache.slots key with
+            | Some ({ rc_entry = Some entry; _ } as slot)
+              when String.equal entry.rce_etag tag ->
+                Raw_cache_tbl.replace cache.slots key
+                  { slot with rc_entry = Some { entry with rce_last_used = alloc_tick_locked cache } }
+            | Some _ | None -> ())
+    in
+    let handle_error = function
+      | Workspace_mismatch _ as err ->
+          clear_raw_etag_cache cache;
+          Error err
+      | (Transport _ | Http_error _ | Decode_error _) as err -> Error err
+    in
+    match candidate with
+    | None -> (
+        match
+          send_response ~io ~clock ~timeout_sec ~max_body_bytes ~extra_headers
+            ~accept_not_modified:false ~method_:`GET ep ~path
+        with
+        | Error err -> handle_error err
+        | Ok resp -> Ok (finish_response ~observed_version ~start_evict_gen resp))
+    | Some (tag, cached_body) -> (
+        let started = Clock.Mono.now () in
+        let cond_headers = ("If-None-Match", tag) :: extra_headers in
+        match
+          send_response ~io ~clock ~timeout_sec ~max_body_bytes
+            ~extra_headers:cond_headers ~accept_not_modified:true ~method_:`GET
+            ep ~path
+        with
+        | Error err -> handle_error err
+        | Ok resp when resp.status = 304 ->
+            if
+              cacheable resp.headers
+              && Option.equal String.equal (response_entity_tag resp.headers) (Some tag)
+            then begin
+              touch_304 tag;
+              Ok cached_body
+            end else begin
+              let next_version, next_evict_gen = discard_slot () in
+              let remaining =
+                timeout_sec -. Clock.Mono.seconds_since (Clock.Mono.now ()) ~since:started
+              in
+              if timeout_sec > 0. && remaining <= 0. then
+                let expired =
+                  Masc_http_client.Pool.Timed_out { after_seconds = timeout_sec }
+                in
+                Error
+                  (Transport
+                     (transport_error_of_failure ~path
+                        (Masc_http_client.Request_failed expired)))
+              else
+                match
+                  send_response ~io ~clock ~timeout_sec:remaining ~max_body_bytes
+                    ~extra_headers ~accept_not_modified:false ~method_:`GET ep
+                    ~path
+                with
+                | Error err -> handle_error err
+                | Ok fresh ->
+                    Ok
+                      (finish_response ~observed_version:next_version
+                         ~start_evict_gen:next_evict_gen fresh)
+            end
+        | Ok resp -> Ok (finish_response ~observed_version ~start_evict_gen resp))
 
 type 'a saved_response = { version : int; representation : (entity_tag * 'a) option }
 type 'a revalidation_slot = 'a saved_response Atomic.t
@@ -613,28 +1045,6 @@ let revalidation_slot () = Atomic.make { version = 0; representation = None }
 type 'a revalidated =
   | Unchanged of 'a
   | Body of string * ('a option -> unit)
-
-(* A validator must name one representation. In particular, a wildcard or
-   a list from a response must never become an If-None-Match request. *)
-let response_entity_tag headers =
-  let values = List.filter_map (fun (name, value) ->
-    if String.equal (String.lowercase_ascii name) "etag" then Some (String.trim value) else None) headers in
-  match values with
-  | [tag] ->
-    let first = if String.starts_with ~prefix:"W/" tag then 2 else 0 in
-    let last = String.length tag - 1 in
-    let rec opaque i =
-      i = last || (tag.[i] <> '"' && Char.code tag.[i] > 0x20
-        && Char.code tag.[i] <> 0x7f && opaque (i + 1)) in
-    if last > first && tag.[first] = '"' && tag.[last] = '"' && opaque (first + 1)
-    then Some tag else None
-  | _ -> None
-
-let cacheable headers =
-  not (List.exists (fun (name, value) ->
-    String.equal (String.lowercase_ascii name) "cache-control" &&
-    List.exists (fun directive -> String.equal (String.lowercase_ascii (String.trim directive)) "no-store")
-      (String.split_on_char ',' value)) headers)
 
 let get_revalidated ~io ~clock ~timeout_sec ~slot ep ~path =
   let request ~timeout_sec tag =
@@ -772,8 +1182,8 @@ let post_raw ~io ~clock ?timeout_sec ?extra_headers ~content_type ~body ep ~path
 
 let post_response_until_answer ~io ~clock ?extra_headers ~content_type ~body ep
     ~path =
-  request_raw ~io ~clock ~max_body_bytes:default_max_body_bytes ?extra_headers
-    ~content_type ~method_:`POST ~body ep ~path
+  request_raw ~io ~clock ~max_body_bytes:default_max_body_bytes ~accept_gzip:true
+    ?extra_headers ~content_type ~method_:`POST ~body ep ~path
   |> response_of_sent ~accept_not_modified:false ep ~path
 
 let put_raw ~io ~clock ?timeout_sec ?extra_headers ~content_type ~body ep ~path =
@@ -811,11 +1221,14 @@ let post_stream ~io ~clock ?(idle_timeout_sec = 120.0) ?header_timeout_sec
     on_response ~status ~headers
   in
   match
-    Io_domain.run io (fun () ->
-        Masc_http_client.request_stream
-          ~retention:Masc_http_client.Pool.Discard_body ~clock ~idle_timeout_sec
-          ?header_timeout_seconds:header_timeout_sec ~method_:`POST ~url
-          ~headers ~body ~on_response ~on_chunk ())
+    Fun.protect
+      ~finally:(fun () -> bump_raw_etag_mutation_gen io)
+      (fun () ->
+        Io_domain.run io (fun () ->
+            Masc_http_client.request_stream
+              ~retention:Masc_http_client.Pool.Discard_body ~clock ~idle_timeout_sec
+              ?header_timeout_seconds:header_timeout_sec ~method_:`POST ~url
+              ~headers ~body ~on_response ~on_chunk ()))
   with
   | exception Invalid_event_stream detail -> Error (Decode_error detail)
   | Error failure ->
@@ -931,6 +1344,6 @@ let upload_attachment_file ~io ~clock ?(timeout_sec = 30.0) ~path ep =
 
 let get_attachment_bytes ~io ~clock ?(timeout_sec = 20.0)
     ?(max_body_bytes = max_video_attachment_upload_bytes) ep ~path =
-  get_raw ~io ~clock ~timeout_sec ~max_body_bytes
+  send_raw ~io ~clock ~timeout_sec ~max_body_bytes ~accept_gzip:false
     ~extra_headers:[ ("Accept", "image/png, image/*;q=0.9, */*;q=0.5") ]
-    ep ~path
+    ~method_:`GET ep ~path

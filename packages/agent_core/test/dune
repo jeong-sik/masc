@@ -695,6 +695,11 @@
  (modules test_secret_redactor)
  (libraries llm_provider alcotest))
 
+(test
+ (name test_wire_observer)
+ (modules test_wire_observer)
+ (libraries llm_provider alcotest))
+
 ; Compile these external consumers against the installed/public CMI boundary.
 ; They must not import the private implementation modules behind Agent_core.
 (tests

@@ -96,6 +96,14 @@ type oauth_pending_login = {
   reads : oauth_reads;
 }
 
+(** A row of the identity tab, by what it names. Rows come and go as
+    accounts are attached and detached, so a selection kept by position would
+    slide onto another row. *)
+type identity_row =
+  | Identity_row_service of string
+  | Identity_row_account of { provider : string; account : string }
+  | Identity_row_github
+
 type keeper_state = {
   trace_section : trace_section;
   runtime_trace_scroll_offset : int;
@@ -169,7 +177,7 @@ type keeper_state = {
   github_identity : Wire_keeper_context.github_identity_observation Observed.t;
   github_auth_denied : bool;
   github_login : github_login_session;
-  identity_selected_idx : int;
+  identity_selected : identity_row option;  (** [None]: the first row. *)
   identity_scroll_offset : int;
 }
 
@@ -661,7 +669,16 @@ val clear_epoch_logins : t -> t
 (** Drop process-local OAuth attempts and pending tool and note reads, and
     invalidate note write ordering when leaving the epoch. *)
 
+val identity_row_index : rows:identity_row list -> identity_row option -> int option
+(** Where the selected row stands among [rows]: the first row when none was
+    picked, [None] when the picked row is not among them. *)
+
 val move_identity_selection :
-  keeper:string -> count:int -> delta:int -> t -> t
+  keeper:string -> rows:identity_row list -> delta:int -> t -> t
+(** Moves from the selected row by [delta] within [rows] and keeps the row it
+    lands on, not its position. From a row that went, a key lands on the
+    first row. *)
+
+val select_identity_row : keeper:string -> identity_row -> t -> t
 val move_identity_scroll :
   keeper:string -> ?max_scroll:int -> delta:int -> t -> t

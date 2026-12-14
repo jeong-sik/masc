@@ -116,19 +116,22 @@ let refresh ~now (m : Model.t) =
         Update_nav.refresh_open_memory_diagram ~now next
       else (next, [])
     in
-    let oauth_refresh_cmd =
+    (* The OAuth refresh the selected identity row asks for, and what to say
+       when its row reaches no account. *)
+    let oauth_refresh_cmd, refresh_note =
       match active_keeper_for_tab Nav.Keeper_identity next with
-      | None -> []
+      | None -> ([], None)
       | Some keeper -> (
-          let ks =
-            Keeper_context_store.get_keeper ~keeper next.keeper_context
-          in
-          let entries = Update_nav.keeper_identity_entries next ~name:keeper in
-          match
-            List.nth_opt entries
-              (Update_nav.clamp_index (List.length entries)
-                 ks.identity_selected_idx)
-          with
+          match Update_nav.selected_identity_entry next ~name:keeper with
+          (* A service with account rows refreshes on each account's row. *)
+          | Some
+              (Update_nav.Identity_oauth
+                 { provider; accounts = Update_nav.Account_rows_follow _; _ }) ->
+              ( [],
+                Some
+                  (Say.make
+                     ~ko:(provider ^ " 도구 갱신은 아래 계정 줄에서 합니다")
+                     ~en:("Refresh " ^ provider ^ " tools from an account row below")) )
           | Some
               (Update_nav.Identity_oauth
                  {
@@ -137,39 +140,40 @@ let refresh ~now (m : Model.t) =
                    accounts = Update_nav.Default_only | Update_nav.Accounts_unlisted _;
                    _;
                  }) ->
-              [
-                Cmd.Http_post
-                  {
-                    epoch = next.epoch;
-                    req =
-                      Cmd.Post_oauth_identity_refresh
-                        { keeper; provider; account = Wire_keeper_context.default_account };
-                  };
-              ]
+              ( [
+                  Cmd.Http_post
+                    {
+                      epoch = next.epoch;
+                      req =
+                        Cmd.Post_oauth_identity_refresh
+                          { keeper; provider; account = Wire_keeper_context.default_account };
+                    };
+                ],
+                None )
           | Some (Update_nav.Identity_oauth_account { provider; account; _ }) ->
-              [
-                Cmd.Http_post
-                  {
-                    epoch = next.epoch;
-                    req =
-                      Cmd.Post_oauth_identity_refresh
-                        {
-                          keeper;
-                          provider;
-                          account = Wire_keeper_context.oauth_account_name account;
-                        };
-                  };
-              ]
-          (* A service with account rows refreshes on each account's row. *)
-          | Some
-              ( Update_nav.Identity_oauth { attached = false; _ }
-              | Update_nav.Identity_oauth { accounts = Update_nav.Account_rows_follow; _ }
-              | Update_nav.Identity_github )
+              ( [
+                  Cmd.Http_post
+                    {
+                      epoch = next.epoch;
+                      req =
+                        Cmd.Post_oauth_identity_refresh
+                          {
+                            keeper;
+                            provider;
+                            account = Wire_keeper_context.oauth_account_name account;
+                          };
+                    };
+                ],
+                None )
+          | Some (Update_nav.Identity_oauth { attached = false; _ } | Update_nav.Identity_github)
           | None ->
-              [])
+              ([], None))
     in
+    let refreshing = Say.make ~ko:"현재 화면 새로고침 중" ~en:"Refreshing active view" in
     ( Model.with_toast ~now ~level:Model.Toast_info
-        (Say.make ~ko:"현재 화면 새로고침 중" ~en:"Refreshing active view")
+        (match refresh_note with
+        | None -> refreshing
+        | Some note -> Say.concat ~sep:" · " [ refreshing; note ])
         next
     , view_cmds @ probe_cmd @ diagram_cmds @ oauth_refresh_cmd )
 
@@ -481,15 +485,7 @@ let unbind_connector ~now (m : Model.t) =
       match Rbac.decide m.auth_session Rbac.Admin_only with
       | Rbac.Denied reason -> rbac_denied_toast ~now reason m
       | Rbac.Allowed ->
-      let ks =
-        Keeper_context_store.get_keeper ~keeper m.keeper_context
-      in
-      let entries = Update_nav.keeper_identity_entries m ~name:keeper in
-      match
-        List.nth_opt entries
-          (Update_nav.clamp_index (List.length entries)
-             ks.identity_selected_idx)
-      with
+      match Update_nav.selected_identity_entry m ~name:keeper with
       | Some
           (Update_nav.Identity_oauth
              {
@@ -507,7 +503,7 @@ let unbind_connector ~now (m : Model.t) =
          account is disconnected from its own row. *)
       | Some
           (Update_nav.Identity_oauth
-             { provider; accounts = Update_nav.Account_rows_follow; _ }) ->
+             { provider; accounts = Update_nav.Account_rows_follow _; _ }) ->
           ( Model.with_toast ~now ~level:Model.Toast_info
               (Say.make
                  ~ko:
@@ -600,15 +596,7 @@ let entity_approve_or_assign ~now (m : Model.t) =
   else
     match active_keeper_for_tab Nav.Keeper_identity m with
     | Some keeper -> (
-        let ks =
-          Keeper_context_store.get_keeper ~keeper m.keeper_context
-        in
-        let entries = Update_nav.keeper_identity_entries m ~name:keeper in
-        match
-          List.nth_opt entries
-            (Update_nav.clamp_index (List.length entries)
-               ks.identity_selected_idx)
-        with
+        match Update_nav.selected_identity_entry m ~name:keeper with
         | Some
             ( Update_nav.Identity_oauth { provider; enabled; _ }
             | Update_nav.Identity_oauth_account { provider; enabled; _ } ) -> (
@@ -868,10 +856,6 @@ let account_login ~now (m : Model.t) =
       match Rbac.decide m.auth_session Rbac.Admin_only with
       | Rbac.Denied reason -> rbac_denied_toast ~now reason m
       | Rbac.Allowed ->
-      let ks =
-        Keeper_context_store.get_keeper ~keeper m.keeper_context
-      in
-      let entries = Update_nav.keeper_identity_entries m ~name:keeper in
       let default_login provider =
         ( Model.with_toast ~now ~level:Model.Toast_info
             (Say.make
@@ -883,11 +867,7 @@ let account_login ~now (m : Model.t) =
               { epoch = m.epoch; req = Cmd.Post_oauth_login { keeper; provider } };
           ] )
       in
-      match
-        List.nth_opt entries
-          (Update_nav.clamp_index (List.length entries)
-             ks.identity_selected_idx)
-      with
+      match Update_nav.selected_identity_entry m ~name:keeper with
       | Some (Update_nav.Identity_oauth { provider; _ }) -> default_login provider
       | Some (Update_nav.Identity_oauth_account { provider; account; _ }) ->
           let account = Wire_keeper_context.oauth_account_name account in

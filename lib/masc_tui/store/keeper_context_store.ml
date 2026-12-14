@@ -87,6 +87,14 @@ type oauth_pending_login = {
   reads : oauth_reads;
 }
 
+(** A row of the identity tab, by what it names. Rows come and go as
+    accounts are attached and detached, so a selection kept by position would
+    slide onto another row. *)
+type identity_row =
+  | Identity_row_service of string
+  | Identity_row_account of { provider : string; account : string }
+  | Identity_row_github
+
 type keeper_state = {
   trace_section : trace_section;
   runtime_trace_scroll_offset : int;
@@ -158,7 +166,7 @@ type keeper_state = {
   github_identity : Wire_keeper_context.github_identity_observation Observed.t;
   github_auth_denied : bool;
   github_login : github_login_session;
-  identity_selected_idx : int;
+  identity_selected : identity_row option;  (** [None]: the first row. *)
   identity_scroll_offset : int;
 }
 
@@ -237,7 +245,7 @@ let empty_keeper_state =
     github_identity = Observed.unreported;
     github_auth_denied = false;
     github_login = empty_github_login;
-    identity_selected_idx = 0;
+    identity_selected = None;
     identity_scroll_offset = 0;
   }
 
@@ -2766,14 +2774,41 @@ let clear_epoch_logins t =
         t.by_keeper;
   }
 
-let move_identity_selection ~keeper ~count ~delta t =
+let equal_identity_row a b =
+  match (a, b) with
+  | Identity_row_service x, Identity_row_service y -> String.equal x y
+  | Identity_row_account x, Identity_row_account y ->
+      String.equal x.provider y.provider && String.equal x.account y.account
+  | Identity_row_github, Identity_row_github -> true
+  | Identity_row_service _, (Identity_row_account _ | Identity_row_github)
+  | Identity_row_account _, (Identity_row_service _ | Identity_row_github)
+  | Identity_row_github, (Identity_row_service _ | Identity_row_account _) ->
+      false
+
+let identity_row_index ~rows selected =
+  match selected with
+  | None -> ( match rows with [] -> None | _ :: _ -> Some 0)
+  | Some row ->
+      let rec go i = function
+        | [] -> None
+        | r :: rest -> if equal_identity_row r row then Some i else go (i + 1) rest
+      in
+      go 0 rows
+
+let move_identity_selection ~keeper ~rows ~delta t =
   update_keeper ~keeper
     (fun ks ->
-      let identity_selected_idx =
-        Store_scroll.clamp_index count (ks.identity_selected_idx + delta)
+      let next =
+        match identity_row_index ~rows ks.identity_selected with
+        | Some current -> Store_scroll.clamp_index (List.length rows) (current + delta)
+        (* The selected row went: a key lands on the first row. *)
+        | None -> 0
       in
-      { ks with identity_selected_idx })
+      { ks with identity_selected = List.nth_opt rows next })
     t
+
+let select_identity_row ~keeper row t =
+  update_keeper ~keeper (fun ks -> { ks with identity_selected = Some row }) t
 
 let move_identity_scroll ~keeper ?(max_scroll = 0) ~delta t =
   update_keeper ~keeper

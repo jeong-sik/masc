@@ -20,3 +20,9 @@
 open Masc_tui_keymap
 
 val apply_move : Model.t -> Keymap.move_dir -> Model.t * Cmd.t list
+
+val settle_identity_selection : before:Model.t -> Model.t -> name:string -> Model.t
+(** Keeps Keeper [name]'s identity selection on what it named after a reply
+    changed the tab's rows ([before] is the model the reply arrived on): a
+    selected account's row that went moves the selection to its service's
+    row, and the scroll moves as far as the selection did. *)

@@ -513,8 +513,12 @@ or `c` straight into Chat), the top sub-tab bar syncs to all **6 Keeper tabs**
    A service held under an account other than `default`, or with an account
    whose tool list does not read, lists each account on a row under the
    service's row. `r` and `U` act on the selected account's row; on the
-   service's row they reach no account. `l` on the `default` row logs it in;
-   a login under another account starts from the dashboard's Keeper settings.
+   service's row they reach no account. `l` on the service's row or the
+   `default` row logs `default` in; the service's row says `no default` when
+   `default` is not held. A login under another account starts from the
+   dashboard's Keeper settings. The selection stays on the row it names as rows
+   come and go; when an account's row goes, it moves to the service's row, and
+   when the service's row goes, nothing is selected until a key moves.
    When the account folders cannot be listed, the service's row says so and
    acts on `default`.
 

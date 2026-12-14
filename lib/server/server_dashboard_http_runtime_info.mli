@@ -54,6 +54,12 @@ val runtime_resolution_json : Workspace.config -> Yojson.Safe.t
     Reached unqualified through the
     [Server_dashboard_http_core] runtime consumer. *)
 
+type shell_fleet
+
+val shell_runtime_resolution : Workspace.config -> Yojson.Safe.t * shell_fleet option
+(** Full runtime projection and the observation for its paired light view.
+    The observation belongs to this publication only. *)
+
 val light_runtime_resolution_json :
   ?profile_snapshot:Keeper_types_profile.keeper_profile_snapshot ->
   Workspace.config -> Yojson.Safe.t
@@ -61,6 +67,13 @@ val light_runtime_resolution_json :
     [/api/v1/dashboard/shell?light=true].  This keeps the shell health strip
     aligned with [/health] fleet safety without running git probes or other
     heavy runtime-resolution checks on the header hot path. *)
+
+val shell_light_runtime_resolution :
+  profiles:Server_routes_http_runtime_health_fleet.shell_profiles ->
+  fleet:shell_fleet option ->
+  Workspace.config -> Yojson.Safe.t
+(** Complete the shell pair, reading independently when the full section
+    could not supply a matching observation. *)
 
 val server_workspace_mismatch_for_tests :
   server_repo_path:string -> Workspace.config -> bool

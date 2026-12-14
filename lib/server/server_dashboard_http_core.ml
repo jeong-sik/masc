@@ -366,21 +366,23 @@ type shell_inputs =
   { status : Yojson.Safe.t
   ; tasks : shell_tasks
   ; persisted_keepers : int option
-  ; profiles : Keeper_types_profile.keeper_profile_snapshot
+  ; profiles : Server_routes_http_runtime_health_fleet.shell_profiles
+  ; fleet : Server_dashboard_http_runtime_info.shell_fleet option
   ; turns_24h : int option
   ; cost_24h : float option
   ; groups : Yojson.Safe.t
   ; paths : Yojson.Safe.t
   }
 
-let shell_resolutions ~light ~profile_snapshot ~count_running ~project config =
+let shell_resolutions ~light ~fleet ~profiles ~count_running ~project config =
   if light then (
-    let runtime, elapsed =
+    let (runtime, _), elapsed =
       project "runtime_resolution" (fun () ->
-        Server_dashboard_http_runtime_info.light_runtime_resolution_json ~profile_snapshot config)
+        Server_dashboard_http_runtime_info.shell_light_runtime_resolution ~profiles ~fleet config,
+        None)
     in
     let active = Option.value ~default:0 (json_assoc_int_opt "keeper_fibers" runtime) in
-    (active, 0), (`Null, 0), (runtime, elapsed))
+    (active, 0), (`Null, 0), (runtime, elapsed), None)
   else (
     let keepers = count_running () in
     (* Only these two projections can overlap. A failure in one section,
@@ -390,16 +392,16 @@ let shell_resolutions ~light ~profile_snapshot ~count_running ~project config =
       Cancel_safe.protect
         ~on_exn:(fun exn ->
           Log.Dashboard.error "dashboard %s section failed: %s" label (Printexc.to_string exn);
-          `Null, 0)
+          (`Null, None), 0)
         (fun () -> project label read)
     in
-    let resolved, runtime =
+    let ((resolved, _), resolve_ms), ((runtime, fleet), runtime_ms) =
       Eio.Fiber.pair
-        (section "config_resolution" (fun () -> Config_dir_resolver.(resolve () |> to_json)))
+        (section "config_resolution" (fun () -> Config_dir_resolver.(resolve () |> to_json), None))
         (section "runtime_resolution" (fun () ->
-           Server_dashboard_http_runtime_info.runtime_resolution_json config))
+           Server_dashboard_http_runtime_info.shell_runtime_resolution config))
     in
-    keepers, resolved, runtime)
+    keepers, (resolved, resolve_ms), (runtime, runtime_ms), fleet)
 ;;
 
 let render_shell ?timing ~light ~inputs (config : Workspace.config) =
@@ -451,7 +453,7 @@ let render_shell ?timing ~light ~inputs (config : Workspace.config) =
           "dashboard shell %s projection failed: %s"
           label
           (Printexc.to_string exn);
-        `Null)
+        `Null, None)
   in
   match
     (* Cold workspaces lazily materialize workspace/keeper state on first access.
@@ -476,17 +478,18 @@ let render_shell ?timing ~light ~inputs (config : Workspace.config) =
     let persisted_keepers, persisted_keepers_ms =
       common "persisted_keepers" (fun () -> keeper_count config) (fun s -> s.persisted_keepers)
     in
-    let profile_snapshot, configured_keepers_ms =
+    let profiles, configured_keepers_ms =
       common "configured_keepers"
-        (fun () -> Keeper_types_profile.read_keeper_profile_snapshot ~base_path:config.base_path)
+        (fun () -> Server_routes_http_runtime_health_fleet.read_shell_profiles config)
         (fun s -> s.profiles)
     in
+    let profile_snapshot = Server_routes_http_runtime_health_fleet.shell_profile_snapshot profiles in
     let configured_names = Keeper_types_profile.snapshot_configured_keeper_names profile_snapshot in
     let configured_keepers = List.length configured_names in
     let (active_keepers, keepers_ms),
         (config_resolution_json, config_resolution_ms),
-        (runtime_resolution_json, runtime_resolution_ms) =
-      shell_resolutions ~light ~profile_snapshot
+        (runtime_resolution_json, runtime_resolution_ms), fleet =
+      shell_resolutions ~light ~profiles ~fleet:(Option.bind inputs (fun s -> s.fleet))
         ~count_running:(fun () -> measure_ms "keepers" (fun () -> running_keeper_count config))
         ~project:measure_json_projection config
     in
@@ -529,8 +532,8 @@ let render_shell ?timing ~light ~inputs (config : Workspace.config) =
     in
     shell_projection_trace_finish trace Shell_trace_finished;
     let paths = shared (fun () -> dashboard_shell_paths_json config) (fun s -> s.paths) in
-    { status = status_json; tasks; persisted_keepers; profiles = profile_snapshot
-    ; turns_24h; cost_24h; groups; paths },
+    { status = status_json; tasks; persisted_keepers; profiles
+    ; fleet; turns_24h; cost_24h; groups; paths },
     (`Assoc
       [ "generated_at", `String (Masc_domain.now_iso ())
       ; "status", status_json

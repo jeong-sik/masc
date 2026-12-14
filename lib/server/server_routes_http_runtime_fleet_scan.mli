@@ -28,6 +28,11 @@ val read_keeper_metas :
     defaults come from [profile_snapshot] when given, otherwise from each
     Keeper's live profile load. *)
 
+val with_matching_profiles :
+  keeper_meta_reading -> Keeper_types_profile.keeper_profile_snapshot -> keeper_meta_reading option
+(** Use the light view's profile overlay on the same raw metadata only
+    when it declares the same population. No boot decision is shared. *)
+
 val boot_path_bootable_names : keeper_meta_reading -> string list
 (** Declared Keepers the boot path does not exclude and whose profile loads.
     For a reading taken without a profile snapshot ([read_keeper_metas] with

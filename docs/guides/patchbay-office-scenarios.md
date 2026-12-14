@@ -121,7 +121,7 @@ flowchart LR
 - `owner_of_subject` 가 늘 `None` 을 돌려준다. `route_owner` 로 가는 케이블은 원 담당자를 찾지 않고 쉬는 구성원 하나를 고른다. 반려를 원 작성자에게 돌려주는 동작은 이 시험의 범위 밖이다.
 - 깨움의 순서와 어느 사건으로 깨웠는지는 비교하지 않는다. Keeper, 케이블, 깨움 방식과 개수만 본다.
 - 깨움을 틱마다 합치는 일과 깨어난 Keeper 가 하는 일은 엔진 밖이다(6절).
-- 같은 사건이 두 번 오는 경우는 걷지 않는다. 엔진은 두 번 다 전한다. Keeper 로 바로 가는 케이블은 받는 Keeper 의 큐가 사건 id 로 한 번만 받는다(`test/test_patchbay_runtime.ml`). `dispatch_one` 은 구성원 상태가 그대로면 같은 사건에 같은 구성원을 고른다(`test/test_patchbay_core.ml`). 그 구성원의 큐가 두 번째를 받지 않는다. 처음 받은 구성원이 그 줄을 아직 읽지 않아 바쁜 상태이고 쉬는 구성원이 따로 있으면, 두 번째는 그 쉬는 구성원에게 간다(`chosen_member` 에서 읽음).
+- 같은 사건이 두 번 오는 경우는 걷지 않는다. 엔진은 두 번 다 전한다. Keeper 로 바로 가는 케이블은 받는 Keeper 의 큐가 사건 id 로 한 번만 받는다(`test/test_patchbay_runtime.ml`). `dispatch_one` 은 그 사건을 이미 받은 구성원(`took_event`)이 있으면 상태가 바뀌었어도 그 구성원을 먼저 고른다(`chosen_member`, `test/test_patchbay_runtime.ml` `test_an_event_routed_again_reaches_the_member_that_took_it`). 그 구성원의 큐가 두 번째를 받지 않는다. 다만 그 구성원의 큐나 턴 기록을 읽지 못해 받았는지 알 수 없을 때에만 다른 구성원이 한 번 더 받을 수 있다.
 
 이 시험도 실패하는지 확인하려고 픽스처를 일부러 깨 봤다. dune 없이 ocamlfind 로 컴파일한 시험이고, 2026-12-11 에 지금 픽스처로 다시 쟀다.
 

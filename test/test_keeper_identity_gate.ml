@@ -184,8 +184,13 @@ let transports_of_post send =
   ; endpoint_post = never_endpoint_post
   }
 
+(* [Sys.opaque_identity] makes each call build its own record. With
+   [create] inlined and every field constant, the compiler may build the
+   record once and hand that one block to every call; the log tells
+   invocations apart by [==], so two calls would be one invocation. *)
 let invocation () =
-  Agent_core.Tool_contract.Invocation.create ~tool_use_id:"identity-call-fixture" ~turn:1
+  Agent_core.Tool_contract.Invocation.create ~tool_use_id:"identity-call-fixture"
+    ~turn:(Sys.opaque_identity 1)
     ~completion:Agent_core.Tool_contract.Continue_after_success
     ~schedule:{ planned_index = 0; batch_index = 0; batch_size = 1;
                 execution_mode = Agent_core.Tool_contract.Serial }
@@ -589,6 +594,8 @@ let test_a_deferral_reaches_the_observers_as_deferred () =
     Eio_main.run @@ fun env ->
     Fs_compat.set_fs (Eio.Stdenv.fs env);
     Log.init ~base_path ();
+    check Alcotest.bool "a sibling with the same tool-use ID cannot take the decision" true
+      (Option.is_none (Log.consume_disposition ~invocation:(invocation ()) ()));
     let hooks = Masc.Keeper_hooks_agent_core.make_hooks
       ~config:(Masc.Workspace.default_config base_path) ~meta_ref:(ref (meta ()))
       ~turn_ctx_cell:(Log.create_turn_ctx_cell ()) ~trace_id:"identity-approval" ~keeper_turn_id:1 () in
@@ -1100,6 +1107,8 @@ let test_shared_images_are_retained_for_one_call () =
     check str "same bytes as the other Keeper's capture" other.sha256 meta_image.sha256;
     check Alcotest.bool "no new attachment pin for matching bytes" false
       (Attachment_store.has_ephemeral_pin attachments ~keeper:keeper_name ~sha256:other.sha256);
+    check Alcotest.int "same tool_use_id in a different invocation cannot see it" 0
+      (List.length (Log.peek_mcp_images ~invocation:(invocation ()) ()));
     let hooks = Masc.Keeper_hooks_agent_core.make_hooks
       ~config:(Masc.Workspace.default_config base_path) ~meta_ref:(ref (meta ()))
       ~turn_ctx_cell:(Log.create_turn_ctx_cell ()) ~trace_id:"identity-image" ~keeper_turn_id:1 () in

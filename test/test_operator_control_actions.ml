@@ -156,7 +156,8 @@ let test_task_inject_executes_after_confirmation () =
 
 let test_pending_confirmation_mutations_invalidate_snapshot_views () =
   Eio_main.run @@ fun env ->
-  Eio_guard.enable ();
+  (* Scoped: a later test of this run takes its mutexes before Eio runs. *)
+  Masc_test_deps.with_server_eio_ready @@ fun () ->
   ensure_fs env;
   Eio.Switch.run @@ fun sw ->
   let base_dir = temp_dir () in
@@ -488,6 +489,297 @@ let test_operator_task_recovery_tool_is_strict_and_executes_exact_cas () =
   Alcotest.(check string) "task recovered to todo" "todo"
     (Masc_domain.task_status_to_string task.task_status)
 
+let test_operator_task_recovery_reconciles_awaiting_verification_repair () =
+  let prompts = Filename.concat (Masc_test_deps.find_project_root ()) "config/prompts" in
+  Prompt_registry.set_markdown_dir prompts;
+  Prompt_registry.load_prompts_from_directory prompts;
+  Masc_test_deps.init_unified_tool_registry ();
+  let base_dir = temp_dir () in
+  Fun.protect
+    ~finally:(fun () ->
+      Fs_compat.clear_fs ();
+      cleanup_dir base_dir;
+      Config_dir_resolver.reset ())
+    (fun () ->
+      Masc_test_deps.with_process_env Env_config_core.base_path_env_key (Some base_dir) (fun () ->
+        Masc_test_deps.with_process_env Env_config_core.config_dir_env_key
+          (Some (Filename.concat base_dir ".masc/config")) (fun () ->
+            Config_dir_resolver.reset ();
+            Eio_main.run @@ fun env ->
+            ensure_fs env;
+            Eio.Switch.run @@ fun sw ->
+            let config = Workspace.default_config base_dir in
+            ignore (Workspace.init config ~agent_name:(Some "producer"));
+            ignore
+              (Workspace.add_task
+                 config
+                 ~title:"Awaiting verification repair"
+                 ~priority:1
+                 ~description:"verify stuck repair resolution");
+            let verification_id = "vrf-operator-repair-58498" in
+            let task_id = "task-001" in
+            let producer = "producer" in
+            let backlog =
+              match Workspace.read_backlog_r config with
+              | Ok b -> b
+              | Error detail -> Alcotest.fail detail
+            in
+            Workspace.write_backlog
+              config
+              { backlog with
+                tasks =
+                  List.map
+                    (fun (task : Masc_domain.task) ->
+                       { task with
+                         task_status =
+                           Masc_domain.AwaitingVerification
+                             { assignee = producer
+                             ; started_at = "2026-12-13T00:00:00Z"
+                             ; submitted_at = "2026-12-13T00:01:00Z"
+                             ; verification_id
+                             }
+                       })
+                    backlog.tasks
+              };
+            let output =
+              `Assoc
+                [ "completion_note", `String "submitted evidence"
+                ; "evidence_refs", `List []
+                ; "required_artifacts", `List []
+                ; ( "submitted_evidence"
+                  , `List
+                      [ Workspace_verification_store.submitted_evidence_item_to_yojson
+                          (Workspace_verification_store.Evidence_note "fixture note")
+                      ] )
+                ]
+            in
+            (match
+               Verification.create_request
+                 ~base_path:config.base_path
+                 ~task_id
+                 ~worker:producer
+                 ~request_id:verification_id
+                 ~criteria:[]
+                 ~output
+                 ()
+             with
+             | Ok _ -> ()
+             | Error detail -> Alcotest.fail detail);
+            let task =
+              match Workspace.get_tasks_raw config with
+              | [ task ] -> task
+              | tasks -> Alcotest.failf "expected one task, got %d" (List.length tasks)
+            in
+            let registry_path =
+              Filename.concat (Workspace.masc_dir config) "operator-recovery-runs.jsonl"
+            in
+            let registry = Verification_run_registry.replay registry_path in
+            let previous_reviewer = Atomic.get Task.Anti_rationalization.run_llm_reviewer_fn in
+            let previous_slots = Atomic.get Workspace_hooks.get_verifier_exact_lane_slots_fn in
+            Fun.protect
+              ~finally:(fun () ->
+                Atomic.set Task.Anti_rationalization.run_llm_reviewer_fn previous_reviewer;
+                Atomic.set Workspace_hooks.get_verifier_exact_lane_slots_fn previous_slots)
+              (fun () ->
+                Atomic.set Workspace_hooks.get_verifier_exact_lane_slots_fn (fun () ->
+                  Ok [ "fixture-reviewer", Types_core.Catalog_slot ]);
+                Atomic.set Task.Anti_rationalization.run_llm_reviewer_fn
+                  (fun ~base_path:_ ?sw:_ ?execution_owner ~evaluator_runtime:_ ~candidate_kind:_
+                       ~prompt:_ ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_
+                       ~on_tool_result:_ ~attempt_continuation:_ ~on_runtime_attempt_error:_ () ->
+                    (match execution_owner with
+                     | Some owner ->
+                       (match
+                          owner.Task.Anti_rationalization.on_execution_ready
+                            ~runtime_id:"fixture-official"
+                            ~execution:Types_core.Official_session
+                        with
+                        | Ok () -> ()
+                        | Error detail -> Alcotest.fail detail)
+                     | None -> Alcotest.fail "attempt 0 missing execution_owner");
+                    raise (Eio.Cancel.Cancelled Exit));
+                (match
+                   Completion_authority_agent.For_testing.process_original_once
+                     ~registry
+                     ~config
+                     ~sw
+                     ~clock:(Eio.Stdenv.clock env)
+                     ~task
+                     ~assignee:producer
+                     ~verification_id
+                 with
+                 | exception Eio.Cancel.Cancelled Exit -> ()
+                 | exception exn -> raise exn
+                 | Ok () | Error _ -> Alcotest.fail "attempt 0 cancellation did not propagate");
+                Atomic.set Task.Anti_rationalization.run_llm_reviewer_fn
+                  (fun ~base_path:_ ?sw:_ ?execution_owner:_ ~evaluator_runtime:_ ~candidate_kind:_
+                       ~prompt:_ ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_
+                       ~on_tool_result:_ ~attempt_continuation:_ ~on_runtime_attempt_error:_ () ->
+                    Alcotest.fail "repair-required original must not invoke a reviewer");
+                (* Observe the stuck original into both the file-backed registry and
+                   the process-global registry read by masc_operator_snapshot. *)
+                List.iter
+                  (fun target_registry ->
+                     match
+                       Completion_authority_agent.For_testing.process_original_once
+                         ~registry:target_registry
+                         ~config
+                         ~sw
+                         ~clock:(Eio.Stdenv.clock env)
+                         ~task
+                         ~assignee:producer
+                         ~verification_id
+                     with
+                     | Error detail ->
+                       Alcotest.(check string) "stuck original stalls in repair"
+                         "original official-client session requires operator reconciliation"
+                         detail
+                     | Ok () -> Alcotest.fail "stuck verification unexpectedly committed")
+                  [ registry; Verification_run_registry.global () ];
+                let ctx : _ Operator_tool.context =
+                  { config
+                  ; agent_name = "operator"
+                  ; sw
+                  ; clock = Eio.Stdenv.clock env
+                  ; proc_mgr = Some (Eio.Stdenv.process_mgr env)
+                  ; net = Some (Eio.Stdenv.net env)
+                  ; delegated_dispatch = None
+                  ; mcp_session_id = None
+                  }
+                in
+                let snapshot =
+                  match
+                    Operator_tool.dispatch ctx ~name:"masc_operator_snapshot" ~args:(`Assoc [])
+                  with
+                  | Some result when Tool_result.is_success result -> Tool_result.data result
+                  | Some result -> Alcotest.fail (Tool_result.message result)
+                  | None -> Alcotest.fail "operator snapshot dispatch missing"
+                in
+                let awaiting =
+                  Yojson.Safe.Util.(snapshot |> member "workspace" |> member "awaiting_verification")
+                in
+                let observed_version =
+                  Yojson.Safe.Util.(awaiting |> member "backlog_version" |> to_int)
+                in
+                let observed_item =
+                  match Yojson.Safe.Util.(awaiting |> member "items" |> to_list) with
+                  | [ item ] -> item
+                  | items ->
+                    Alcotest.failf
+                      "expected one awaiting_verification item, got %d"
+                      (List.length items)
+                in
+                Alcotest.(check string) "snapshot exposes stuck verification_id" verification_id
+                  Yojson.Safe.Util.(observed_item |> member "verification_id" |> to_string);
+                Alcotest.(check string) "snapshot exposes execution_repair_required state"
+                  "execution_repair_required"
+                  Yojson.Safe.Util.(observed_item |> member "review_state" |> to_string);
+                let dispatch_resolve args =
+                  match
+                    Operator_tool.dispatch
+                      ctx
+                      ~name:"masc_operator_task_recovery_resolve"
+                      ~args
+                  with
+                  | Some result -> result
+                  | None -> Alcotest.fail "operator task recovery dispatch missing"
+                in
+                let omitted_vid =
+                  dispatch_resolve
+                    (`Assoc
+                      [ "task_id", `String task_id
+                      ; "expected_assignee", `String producer
+                      ; "expected_version", `Int observed_version
+                      ; "reason", `String "missing verification id for awaiting_verification"
+                      ])
+                in
+                Alcotest.(check bool)
+                  "awaiting_verification refused without expected_verification_id"
+                  true
+                  (Tool_result.is_failed omitted_vid);
+                let blank_vid =
+                  dispatch_resolve
+                    (`Assoc
+                      [ "task_id", `String task_id
+                      ; "expected_assignee", `String producer
+                      ; "expected_version", `Int observed_version
+                      ; "expected_verification_id", `String "   "
+                      ; "reason", `String "blank verification id"
+                      ])
+                in
+                Alcotest.(check bool) "blank expected_verification_id rejected" true
+                  (Tool_result.is_failed blank_vid);
+                let resolved =
+                  dispatch_resolve
+                    (`Assoc
+                      [ "task_id", `String task_id
+                      ; "expected_assignee", `String producer
+                      ; "expected_version", `Int observed_version
+                      ; "expected_verification_id", `String verification_id
+                      ; "reason", `String "server hard exit left unsettled review original"
+                      ])
+                in
+                Alcotest.(check bool) "exact verification reconciliation succeeds" true
+                  (Tool_result.is_success resolved);
+                let data = Tool_result.data resolved in
+                Alcotest.(check string) "result schema names verification reconciliation"
+                  "workspace.task.operator_verification_reconciliation.result.v1"
+                  Yojson.Safe.Util.(data |> member "schema" |> to_string);
+                Alcotest.(check string) "task remains awaiting_verification until re-verified"
+                  "awaiting_verification"
+                  Yojson.Safe.Util.(data |> member "status" |> to_string);
+                Alcotest.(check int) "reconciled attempt is 0" 0
+                  Yojson.Safe.Util.(data |> member "reconciled_attempt" |> to_int);
+                Alcotest.(check bool) "audit recorded" true
+                  Yojson.Safe.Util.(data |> member "audit" |> member "recorded" |> to_bool);
+                Atomic.set Task.Anti_rationalization.run_llm_reviewer_fn
+                  (fun ~base_path:_ ?sw:_ ?execution_owner:_ ~evaluator_runtime:_ ~candidate_kind:_
+                       ~prompt:_ ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_
+                       ~on_tool_result:_ ~attempt_continuation:_ ~on_runtime_attempt_error:_ () ->
+                    Ok
+                      { Task.Anti_rationalization.selected_runtime_id = "fixture-reviewer"
+                      ; evaluator_execution = None
+                      ; verdict = Some (Task.Anti_rationalization.Approve "re-verified cleanly")
+                      });
+                (match
+                   Completion_authority_agent.For_testing.process_original_once
+                     ~registry
+                     ~config
+                     ~sw
+                     ~clock:(Eio.Stdenv.clock env)
+                     ~task
+                     ~assignee:producer
+                     ~verification_id
+                 with
+                 | Ok () -> ()
+                 | Error detail -> Alcotest.fail detail);
+                let final_task =
+                  match Workspace.get_tasks_raw config with
+                  | [ t ] -> t
+                  | tasks -> Alcotest.failf "expected one task, got %d" (List.length tasks)
+                in
+                Alcotest.(check string)
+                  "task cleanly left awaiting_verification after fresh review"
+                  "done"
+                  (Masc_domain.task_status_to_string final_task.task_status);
+                (match
+                   Verification_run_registry.get
+                     (Verification_run_registry.replay registry_path)
+                     ~verification_id
+                 with
+                 | Some
+                     { status =
+                         Verification_run_registry.Completed
+                           { outcome = Verification_run_registry.Approved { reason }; _ }
+                     ; _
+                     } ->
+                   Alcotest.(check string)
+                     "durable registry recorded approval after reconciliation"
+                     "re-verified cleanly"
+                     reason
+                 | Some _ | None ->
+                   Alcotest.fail "durable registry missing Approved run after reconciliation")))))
+
 (* review_queue / deferred_queue / review_summary fields were emitted for
    a retired dashboard surface; the producers (split_review_items,
    *_review_item) were also removed. Review decisions still reach the UI
@@ -578,6 +870,10 @@ let () =
             "task recovery tool is strict and exact"
             `Quick
             test_operator_task_recovery_tool_is_strict_and_executes_exact_cas
+        ; Alcotest.test_case
+            "task recovery tool reconciles repair-required awaiting_verification"
+            `Quick
+            test_operator_task_recovery_reconciles_awaiting_verification_repair
         ] )
     ; ( "confirmation"
       , [ Alcotest.test_case

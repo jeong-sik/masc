@@ -38,6 +38,41 @@ let with_connection run =
   run ~clock connection (Socket.socket connection) peer
 ;;
 
+(* A TCP loopback connection, whose close can reset the peer.
+   [serve handler] is what the accept loop does with an accepted flow: it
+   runs [handler] on the bounded socket in a switch of its own and closes the
+   flow when [handler] has returned. *)
+let with_tcp_connection run =
+  Eio_main.run @@ fun env ->
+  Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) patience_s @@ fun () ->
+  Eio.Switch.run @@ fun sw ->
+  let clock = Eio_mock.Clock.make () in
+  let net = Eio.Stdenv.net env in
+  let listening =
+    Eio.Net.listen net ~sw ~reuse_addr:true ~backlog:1 (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))
+  in
+  (* The peer's receive buffer is set before it connects, so the window it
+     offers is small: what the server writes past it stays queued at the
+     server, where a cut finds it. *)
+  let peer =
+    let fd = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
+    Unix.setsockopt_int fd Unix.SO_RCVBUF (4 * kib);
+    Unix.connect fd (Eio_unix.Net.sockaddr_to_unix (Eio.Net.listening_addr listening));
+    Eio_unix.Net.import_socket_stream ~sw ~close_unix:true fd
+  in
+  let accepted, client_addr = Eio.Net.accept ~sw listening in
+  small_send_buffer accepted;
+  let serve handler =
+    Eio.Switch.run (fun connection_sw ->
+      let connection =
+        Socket.wrap ~sw:connection_sw ~clock ~listener_tag:"test" client_addr accepted
+      in
+      handler (Socket.socket connection));
+    Eio.Flow.close accepted
+  in
+  run ~clock ~serve peer
+;;
+
 (* [length] bytes that differ from place to place, so bytes that arrive out
    of order or twice do not compare equal. *)
 let patterned length = String.init length (fun i -> Char.chr ((i * 7 + (i / 251)) land 0xff))
@@ -150,6 +185,46 @@ let test_piece_not_taken_by_a_half_closed_peer_is_cut () =
   check bool "one second short of the bound the write waits" true (pending sent);
   Eio_mock.Clock.set_time clock bound;
   check ending "at the bound the write ended" Ended (Eio.Promise.await_exn sent)
+;;
+
+type peer_end =
+  | Peer_reset
+  | Peer_closed  (** The stream ended whole: what the server queued was delivered. *)
+
+let peer_end =
+  testable
+    (fun f -> function
+       | Peer_reset -> Fmt.string f "reset"
+       | Peer_closed -> Fmt.string f "end of stream")
+    ( = )
+;;
+
+(* Reads [peer] to its end. *)
+let rec end_of peer chunk =
+  match Eio.Flow.single_read peer chunk with
+  | (_ : int) -> end_of peer chunk
+  | exception End_of_file -> Peer_closed
+  | exception Eio.Io (Eio.Net.E (Eio.Net.Connection_reset _), _) -> Peer_reset
+;;
+
+(* Over TCP. The server queued more than the peer took before the cut. When
+   the accepted socket is closed the peer is reset and the rest is dropped;
+   a close that kept the queue would deliver it and end the stream whole,
+   however long the peer took. *)
+let test_cut_connection_is_reset_when_closed () =
+  with_tcp_connection @@ fun ~clock ~serve peer ->
+  serve (fun socket ->
+    Eio.Switch.run @@ fun sw ->
+    let sent =
+      ending_of ~sw (fun () -> Eio.Flow.write socket [ Cstruct.create (16 * 1024 * kib) ])
+    in
+    (* Its first byte at the peer shows the write has reached the kernel.
+       A cut before that found an empty queue on Linux: the FIN went out
+       first and the peer read the end of the stream. *)
+    let (_ : int) = Eio.Flow.single_read peer (Cstruct.create 1) in
+    Eio_mock.Clock.set_time clock bound;
+    check ending "at the bound the write ended" Ended (Eio.Promise.await_exn sent));
+  check peer_end "the peer is reset" Peer_reset (end_of peer (Cstruct.create (64 * kib)))
 ;;
 
 (* A write of three pieces to a peer that takes one piece a minute. The
@@ -429,6 +504,8 @@ let () =
             test_piece_not_taken_is_cut_at_the_bound
         ; test_case "a piece a half-closed peer does not take is cut at the bound" `Quick
             test_piece_not_taken_by_a_half_closed_peer_is_cut
+        ; test_case "a cut connection is reset when it is closed" `Quick
+            test_cut_connection_is_reset_when_closed
         ; test_case "a slow reader of every piece is not cut" `Quick
             test_slow_reader_of_every_piece_is_not_cut
         ; test_case "a write to a closed peer ends" `Quick test_write_to_a_closed_peer_ends

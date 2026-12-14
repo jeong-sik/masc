@@ -24,7 +24,7 @@ let discord_channel ~guild_id ~channel_id ~parent_channel_id ~thread_id
 ;;
 
 let slack_channel ~team_id ~channel_id ~thread_ts ~user_id =
-  slack ~team_id ~channel_id ~thread_ts ~user_id |> Result.get_ok
+  slack ~sender_team_id:None ~team_id ~channel_id ~thread_ts ~user_id |> Result.get_ok
 ;;
 
 let imessage_channel ~chat_identifier ~chat_guid ~user_id =
@@ -57,6 +57,15 @@ let test_codec_roundtrip () =
        ~channel_id:"general"
        ~thread_ts:(Some "1710000000.000001")
        ~user_id:"U1");
+  (* The writer's own workspace, another than the app's in Slack Connect. *)
+  roundtrip
+    (slack
+       ~sender_team_id:(Some "TEAM2")
+       ~team_id:(Some "TEAM1")
+       ~channel_id:"general"
+       ~thread_ts:None
+       ~user_id:"U1"
+     |> Result.get_ok);
   roundtrip (unrouted "connector not captured at submission")
 
 let expect_error label json =
@@ -100,7 +109,16 @@ let test_smart_constructors_reject_blank_coordinates () =
   assert (
     Result.is_error
       (slack
+         ~sender_team_id:None
          ~team_id:(Some " ")
+         ~channel_id:"C"
+         ~thread_ts:None
+         ~user_id:"U"));
+  assert (
+    Result.is_error
+      (slack
+         ~sender_team_id:(Some " ")
+         ~team_id:None
          ~channel_id:"C"
          ~thread_ts:None
          ~user_id:"U"))

@@ -1002,6 +1002,10 @@ guest's own accepted exchanges scheduled before this question in `thread_history
 A late reply scheduled after the question stays out of its history. Use the host's
 actual `text` to respond when `question` is a summary. Lines with a null
 `started_at` are private until playout. Other guests cannot read those lines.
+If a guest withdraws a line, the station also cancels their unplayed replies
+prepared with that line in their private history. If withdrawal interrupts
+recording, read the open invitation again before replying. An independent
+question already queued before that line can still play.
 
 For several quick turns, send the first question with `ask_guest`, continue
 on the returned `thread_id`, and attach the song to the closing line. Each

@@ -1,0 +1,60 @@
+; Stops a direct Eio_unix.run_in_systhread under lib/ from coming back
+; (docs/rfc/RFC-main-domain-scheduler-latency.md, section 7.7). The rule is
+; part of `dune build @check`, which the pull request type-check runs.
+;
+; source_tree with an always-sandbox hands the tool lib/'s source files only.
+; The build directory also holds the ppx output (*.pp.ml, binary) and the
+; generated modules written beside the sources, which are not code anyone
+; edits.
+;
+; The two allowed paths: Systhread_host itself starts the host domain's
+; threads with the call, and the TUI is its own process, with no server main
+; domain to protect.
+
+(data_only_dirs fixtures)
+
+(executable
+ (name direct_systhread_check)
+ (libraries compiler-libs.common))
+
+(rule
+ (alias check)
+ (deps
+  (source_tree %{workspace_root}/lib)
+  (sandbox always))
+ (action
+  (run
+   %{exe:direct_systhread_check.exe}
+   %{workspace_root}/lib
+   --allow
+   fs_compat/systhread_host.ml
+   --allow
+   masc_tui/)))
+
+; The tool's own refusals, pinned: fixtures/lib holds each way to write the
+; call or hide its module path, code that only looks like it, an allowed
+; directory and an allowed path that no longer exists. A change that makes
+; the tool miss one changes fixtures.out, and the diff below fails.
+
+(rule
+ (targets fixtures.out)
+ (deps
+  (source_tree fixtures)
+  (sandbox always))
+ (action
+  (with-accepted-exit-codes
+   1
+   (with-stderr-to
+    fixtures.out
+    (run
+     %{exe:direct_systhread_check.exe}
+     fixtures/lib
+     --allow
+     masc_tui/
+     --allow
+     gone.ml)))))
+
+(rule
+ (alias check)
+ (action
+  (diff fixtures.expected fixtures.out)))

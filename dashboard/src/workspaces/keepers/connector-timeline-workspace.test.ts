@@ -502,6 +502,40 @@ describe('Keeper workspace connector timeline', () => {
     linked.getByText('이 링크를 보는 동안 Patchbay를 모두 표시합니다.')
   })
 
+  it('hides untemplated tool calls by the saved choice, explains hidden matches, and reveals them on a tools link', async () => {
+    const key = timelinePreferenceKey(authSession.value)!
+    network({ activity: () => activityPage([incoming]) })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    await view.findByText('#1 · art revision')
+    expect(view.getByRole('article', { name: 'art · Notion · misc' })).toBeTruthy()
+    const select = view.getByRole('combobox', { name: '원문 전용 호출 표시' }) as HTMLSelectElement
+    fireEvent.change(select, { target: { value: 'hidden' } })
+    await waitFor(() => expect(view.queryByRole('article', { name: 'art · Notion · misc' })).toBeNull())
+    expect(view.getByText('#1 · art revision')).toBeTruthy()
+    expect(view.getByText('#product-reviews')).toBeTruthy()
+    expect(select.options[1]?.textContent).toBe('원문 전용 숨김 · 1건')
+    expect(JSON.parse(window.localStorage.getItem(key)!).rawTools).toBe('hidden')
+
+    // Filtering to Notion names the hidden untemplated call and offers a one-click restore.
+    fireEvent.click(view.getByRole('button', { name: '서비스' }))
+    fireEvent.click(view.getByRole('button', { name: 'Notion' }))
+    fireEvent.click(view.getByRole('button', { name: '완료' }))
+    fireEvent.click(await view.findByRole('button', { name: '원문 전용 모두로 변경' }))
+    await view.findByRole('article', { name: 'art · Notion · misc' })
+    expect(JSON.parse(window.localStorage.getItem(key)!).rawTools).toBe('all')
+    view.unmount()
+
+    // Direct tools link reveals untemplated calls without overwriting saved preference.
+    const saved = { compact: false, webhooks: 'all', patches: 'all', rawTools: 'hidden', filters: {} }
+    window.localStorage.setItem(key, JSON.stringify(saved))
+    resetRouterForTests(connectorTimelinePath({ kind: 'tools', keeper: 'art' }))
+    const linked = render(html`<${route} />`)
+    await linked.findByRole('article', { name: 'art · Notion · misc' })
+    linked.getByText('이 링크를 보는 동안 원문 전용 호출을 모두 표시합니다.')
+    expect(JSON.parse(window.localStorage.getItem(key)!)).toEqual(saved)
+  })
+
   it('interleaves the latest signal per patch and the original pending route without reusing local cable IDs', async () => {
     const cable = (lastFiredAt: number | null, toJack: string) => ({
       id: 'send', lastFiredAt, fromJack: 'domain:tasks.out.task_done', toJack,

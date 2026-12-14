@@ -174,7 +174,7 @@ def station_interval(data_dir: Path | None, slot: MusicSlot) -> Interval | None:
             if _verified(path, digest, stamp):
                 item = Interval(folder, digest, title, stamp, approval, after, manual)
                 if slot.rotation is None:
-                    return item
+                    return item if item.read_slice(0, 0) is not None else None
                 playable[digest] = item
         except (ValueError, OSError):
             continue

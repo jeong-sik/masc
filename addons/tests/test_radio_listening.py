@@ -591,6 +591,22 @@ class ListeningTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([row["id"] for row in track["alternatives"]], ["ABCDEFGHIJK"])
         self.assertEqual((await self.client.get("/track/" + LOCAL)).status, 404)
 
+    async def test_withdrawal_while_checking_a_standalone_cue_hides_the_interval(self):
+        import listening
+        self.hub.stage.cue("host-a", {"channel": "main", "mode": "audio", "title": "무대",
+                                      "duration": 90, "apple_music": SONG[6:]})
+        original = listening._verified
+
+        def withdraw(path, digest, stamp):
+            self.catalog.write_text("[]")
+            return original(path, digest, stamp)
+
+        with patch.object(listening, "_verified", side_effect=withdraw):
+            data = await (await self.client.get("/on-air?ch=main")).json()
+        self.assertEqual((await self.client.get(self.url)).status, 404)
+        self.assertNotIn("station_music", data["stage"])
+        self.assertIsNone(self.store.interval_rotation("main"))
+
     async def test_standalone_cue_authorizes_only_while_it_is_the_music_source(self):
         cue = self.hub.stage.cue("host-a", {"channel": "main", "mode": "audio", "title": "무대",
                                           "duration": 90, "apple_music": SONG[6:]})

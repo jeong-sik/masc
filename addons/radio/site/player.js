@@ -24,7 +24,6 @@
   const VOICE_FETCH_TIMEOUT_MS = 12000;
   const VOICE_CACHE_MAX = 4;
   const PROVIDER_READY_MS = 8000;
-  const MEDIA_ERR_NETWORK = 2;
 
   let tuned = false;
   let awaitingTuneAt = null;
@@ -2817,7 +2816,7 @@
           playbackClock(stage),
           muteVaultForAudio,
           keepEmbedForStageOrSeg,
-          force || (retryNetwork && vaultVideo?.error?.code === MEDIA_ERR_NETWORK),
+          force || (retryNetwork && Boolean(vaultVideo?.error)),
         );
       } else {
         stopVaultVideo();
@@ -2926,7 +2925,7 @@
       // The next poll then has a connected route for the song already playing.
       const sameApplePlayer = route?.provider === "apple_music" && route.connected && mkOwner === seq;
       const continuing = !restartDirect && directAnnounced && directAudioPlaying && !directAudio.paused && !directAudio.ended;
-      const retryDirect = retryNetwork && directAudioActive && directAudio?.error?.code === MEDIA_ERR_NETWORK;
+      const retryDirect = retryNetwork && directAudioActive && Boolean(directAudio?.error);
       if (!retryDirect && (!force || continuing || paused || keepStation) && (!directAnnounced || directAnnounced.channel === activeChannelId)
           && seg.id === activeSegId && stageYtKey === activeStageYtId
           && desiredDeckKey === activeDeckKey && (activeRoute === (route?.key || null) || sameApplePlayer)) {

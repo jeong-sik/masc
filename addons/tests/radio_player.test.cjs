@@ -3130,28 +3130,52 @@ test("unavailable navigation storage does not prevent tuning or stopping", () =>
   assert.equal(radio.toggleTune(), false);
 });
 
-test("after one missed poll only a deck with a network failure rejoins the live clock", async () => {
+test("after one missed poll only a deck with a media error rejoins the live clock", async t => {
   const live = at => ({ state: "live", playing: song(at), stage: stage(at) });
-  for (const failed of [["audio"], ["video"], ["audio", "video"], []]) {
+  for (const code of [2, 4]) { // MEDIA_ERR_NETWORK and pre-metadata MEDIA_ERR_SRC_NOT_SUPPORTED
+    for (const failed of [["audio"], ["video"], ["audio", "video"], []]) {
+      const r = receiver();
+      t.after(() => r.radio.stop());
+      r.radio.sync(live(5));
+      await flush();
+      if (!failed.length) r.audio.paused = r.video.paused = true;
+      for (const kind of failed) {
+        const deck = r[kind];
+        deck.paused = true;
+        deck.error = { code };
+        deck.onerror?.();
+      }
+      r.advance(3);
+      r.radio.sync(live(8), 0, { retryNetwork: true });
+      await flush();
+      r.advance(3);
+      r.radio.sync(live(11));
+      await flush();
+      for (const kind of ["audio", "video"]) {
+        assert.deepEqual(r[kind].plays, failed.includes(kind) ? [5, 8] : [5], `${code}:${kind}`);
+      }
+    }
+  }
+  for (const kind of ["audio", "video"]) {
     const r = receiver();
+    t.after(() => r.radio.stop());
+    const deck = r[kind];
+    deck.readyState = 0;
     r.radio.sync(live(5));
     await flush();
-    if (!failed.length) r.audio.paused = r.video.paused = true;
-    for (const kind of failed) {
-      const deck = r[kind];
-      deck.paused = true;
-      deck.error = { code: 2 }; // MediaError.MEDIA_ERR_NETWORK
-      deck.onerror?.();
-    }
+    assert.deepEqual(deck.plays, [], `${kind} waits for metadata`);
+    deck.error = { code: 4 };
+    deck.onerror?.();
     r.advance(3);
     r.radio.sync(live(8), 0, { retryNetwork: true });
+    deck.error = null;
+    deck.readyState = 1;
+    deck.loadedmetadata?.();
     await flush();
     r.advance(3);
     r.radio.sync(live(11));
     await flush();
-    for (const kind of ["audio", "video"]) {
-      assert.deepEqual(r[kind].plays, failed.includes(kind) ? [5, 8] : [5], kind);
-    }
+    assert.deepEqual(deck.plays, [8], `pre-metadata ${kind}`);
   }
 });
 

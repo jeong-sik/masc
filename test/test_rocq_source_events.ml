@@ -168,6 +168,23 @@ let guards () =
   check bool "do not follow a substituted report parent" false (watched (scan ()) "old/verified.json")
 ;;
 
+let control_spelling () =
+  with_checkout @@ fun root ->
+  prepare root;
+  publish root;
+  let fixed = Filename.concat root "proofs/verify.sh" in
+  let renamed = Filename.concat root "proofs/VERIFY.sh" in
+  Unix.rename fixed renamed;
+  observe @@ fun initial update ->
+  if Sys.file_exists fixed then (
+    (* The fixed name still resolves on a case-insensitive checkout. *)
+    verified initial;
+    stale Inputs_changed (update (fun () -> write renamed "new verifier")))
+  else (
+    stale Unreadable_source initial;
+    verified (update (fun () -> Unix.rename renamed fixed)))
+;;
+
 let aliases () =
   with_checkout @@ fun root ->
   prepare root;
@@ -181,6 +198,40 @@ let aliases () =
   stale Inputs_changed (update (fun () -> write original "different"))
 ;;
 
+let recovery () =
+  with_checkout @@ fun parent ->
+  Unix.symlink parent parent;
+  let root = Filename.concat parent "current" in
+  Masc_test_deps.with_process_env "MASC_LAUNCH_SOURCE_ROOT" (Some root) @@ fun () ->
+  Eio_main.run @@ fun env ->
+  let signal = Eio.Condition.create () and recovered = ref false in
+  let changed () = Eio.Condition.broadcast signal in
+  let remove = Dashboard_observation_commit.subscribe (function
+    | Process `Verification_specs when ready () -> recovered := true; changed ()
+    | _ -> ()) in
+  Fun.protect ~finally:remove @@ fun () ->
+  let await predicate =
+    Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5. (fun () ->
+      while not (predicate ()) do Eio.Condition.await_no_mutex signal done) in
+  let health () =
+    Server_health_rollup.operator_summary
+      ~sections:[ "rocq_source_observation", Source.health_json () ]
+      ~runtime_startup_degradation:(`Assoc []) ~keeper_config_schema_status:"ok"
+      ~keeper_config_schema_blocking:false ~keeper_config_schema_terminal_reason:""
+      ~keeper_config_operator_action_required:false in
+  Eio.Switch.run @@ fun sw ->
+  Source.start ~sw ~mono_clock:(Eio.Stdenv.mono_clock env) ~report:(fun _ -> changed ());
+  await (fun () -> (health ()).operator_action_required);
+  check bool "failed observer has no confirmed coverage" false !recovered;
+  Unix.unlink parent;
+  Unix.mkdir parent 0o700;
+  prepare root;
+  publish root;
+  await (fun () -> !recovered);
+  check bool "recovery clears operator action" false (health ()).operator_action_required;
+  verified (R.snapshot ())
+;;
+
 let () =
   run "rocq_source_events"
     [ "observation",
@@ -188,5 +239,7 @@ let () =
       ; test_case "proof, extraction, verifier, roster and special files" `Quick inputs
       ; test_case "missing and replaced checkout" `Quick checkout
       ; test_case "guard scope, unrelated writes and symlink barriers" `Quick guards
-      ; test_case "one native binding per inode retains path coverage" `Quick aliases ] ]
+      ; test_case "the fixed verifier path follows filesystem name resolution" `Quick control_spelling
+      ; test_case "one native binding per inode retains path coverage" `Quick aliases
+      ; test_case "coverage failure reaches health and recovery reissues" `Quick recovery ] ]
 ;;

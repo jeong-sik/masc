@@ -518,8 +518,10 @@ let attached_tools_json ?request_authority ~base_path ~keeper () =
               Keeper_identity_tools.load ~base_path ~keeper_name:keeper
                 ~provider_id:provider.Provider.id ~account:Keeper_oauth_account.default
             with
+            (* The default account's catalog does not read. The other
+               accounts are still listed, so they can be seen and detached. *)
             | Error problem ->
-              `Assoc [ "provider", `String id; "problem", `String problem ]
+              `Assoc [ "provider", `String id; "problem", `String problem; accounts ]
             | Ok None ->
               `Assoc
                 ([ "provider", `String id

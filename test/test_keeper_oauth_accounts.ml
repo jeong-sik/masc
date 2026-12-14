@@ -380,7 +380,7 @@ let test_the_service_row_has_each_account () =
   in
   Unix.mkdir (Filename.dirname broken) 0o700;
   Out_channel.with_open_bin broken (fun channel -> Out_channel.output_string channel "{ not");
-  let row =
+  let row () =
     match Server_keeper_oauth.attached_tools_json ~base_path ~keeper () with
     | `List rows ->
       (match
@@ -393,7 +393,7 @@ let test_the_service_row_has_each_account () =
        | None -> Alcotest.fail "no row for the service")
     | _ -> Alcotest.fail "the listing is not a list"
   in
-  let accounts =
+  let accounts row =
     match Yojson.Safe.Util.member "accounts" row with
     | `List accounts ->
       List.map
@@ -408,7 +408,18 @@ let test_the_service_row_has_each_account () =
     | _ -> Alcotest.fail "the row has no accounts"
   in
   check (list string) "default first, then by name, each with its tools or its problem"
-    [ "default:0"; "home:problem"; "work:2" ] accounts
+    [ "default:0"; "home:problem"; "work:2" ] (accounts (row ()));
+  (* The default account's catalog breaks: the row is a problem row, and the
+     other accounts are still on it to be seen and detached. *)
+  Out_channel.with_open_bin
+    (Identity_tools.catalog_path ~base_path ~keeper_name:keeper ~provider_id:provider.Provider.id
+       ~account:Account.default)
+    (fun channel -> Out_channel.output_string channel "{ not");
+  let broken_row = row () in
+  check bool "the row says what is wrong" true
+    (Yojson.Safe.Util.member "problem" broken_row <> `Null);
+  check (list string) "and still lists every account"
+    [ "default:problem"; "home:problem"; "work:2" ] (accounts broken_row)
 ;;
 
 let () =

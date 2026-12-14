@@ -153,6 +153,7 @@ let test_poison_stimulus_intake_does_not_crash_and_stays_dropped () =
    | Keeper_heartbeat_stimulus_intake.Stimulus_ask_retry_later _
    | Keeper_heartbeat_stimulus_intake.Stimulus_ask_missing _
    | Keeper_heartbeat_stimulus_intake.Stimulus_job_unavailable _
+   | Keeper_heartbeat_stimulus_intake.Stimulus_invalid_verdict _
    | Keeper_heartbeat_stimulus_intake.Stimulus_completion_rejection_obsolete
    | Keeper_heartbeat_stimulus_intake.Stimulus_completion_rejection_retry_later _
    | Keeper_heartbeat_stimulus_intake.Stimulus_ask_not_answered _ ->
@@ -176,6 +177,7 @@ let test_poison_stimulus_intake_does_not_crash_and_stays_dropped () =
    | Keeper_heartbeat_stimulus_intake.Stimulus_ask_retry_later _
    | Keeper_heartbeat_stimulus_intake.Stimulus_ask_missing _
    | Keeper_heartbeat_stimulus_intake.Stimulus_job_unavailable _
+   | Keeper_heartbeat_stimulus_intake.Stimulus_invalid_verdict _
    | Keeper_heartbeat_stimulus_intake.Stimulus_completion_rejection_obsolete
    | Keeper_heartbeat_stimulus_intake.Stimulus_completion_rejection_retry_later _
    | Keeper_heartbeat_stimulus_intake.Stimulus_ask_not_answered _ ->
@@ -489,6 +491,32 @@ let test_missing_or_malformed_delivered_evidence_preserves_active_rejection () =
     | None | Some _ -> fail "uncertain old rejection lost its retry outcome") [false;true]
 ;;
 
+let test_legacy_outcome_intake () =
+  with_intake_sources ~max_events:1 @@ fun ~seed ~seed_board:_ ~intake ~pending ->
+  let outcome task producer arrived_at =
+    let row : Keeper_event_queue.task_outcome =
+      { to_task_id=task; to_verification_id="approval-" ^ task; to_producer=producer
+      ; to_authority=Masc_domain.Human_operator {operator_id="judge"} } in
+    { Keeper_event_queue.post_id=Keeper_event_queue.task_outcome_post_id row
+    ; payload=Keeper_event_queue.Task_outcome row; urgency=Immediate; arrived_at }
+  in
+  let legacy = outcome "task-legacy" " intake-sources " 1. in
+  let transferred = outcome "task-elsewhere" "original-producer" 2. in
+  seed legacy;
+  seed transferred;
+  let selected = intake () in
+  check (list string) "only the canonical source enters the turn"
+    [transferred.post_id] (admitted_ids selected);
+  check int "one observation" 1 (List.length selected.pending_board_events);
+  check bool "the original padded source stays pending" true
+    (List.exists (fun (s : Keeper_event_queue_state.pending_selection) -> s.source = legacy) (pending ()));
+  match selected.event_queue_intake_error with
+  | Some (Keeper_heartbeat_stimulus_intake.Invalid_verdict _ as error) ->
+    check bool "producer ambiguity does not crash the cycle" false
+      (Keeper_heartbeat_stimulus_intake.event_queue_intake_error_counts_as_cycle_failure error)
+  | None | Some _ -> fail "missing old producer conflict"
+;;
+
 let test_unread_rejection_authority_retains_source_and_allows_siblings () =
   with_intake_sources ~max_events:1 @@ fun ~seed ~seed_board ~intake ~pending ->
   let config,_task_id,_verification_id,stimulus = prepare_intake_rejection () in
@@ -512,6 +540,7 @@ let test_unread_rejection_authority_retains_source_and_allows_siblings () =
       | Keeper_heartbeat_stimulus_intake.Connector_read_failed _
       | Keeper_heartbeat_stimulus_intake.Connector_item_missing _
       | Keeper_heartbeat_stimulus_intake.Ask_read_failed _
+      | Keeper_heartbeat_stimulus_intake.Invalid_verdict _
       | Keeper_heartbeat_stimulus_intake.Job_result_unavailable _) ->
     fail "unread canonical authority lost its typed retry outcome"
 ;;
@@ -959,6 +988,8 @@ let () =
             test_superseded_rejection_is_retired_before_projection
         ; test_case "missing or malformed delivered evidence preserves active old rejection" `Quick
             test_missing_or_malformed_delivered_evidence_preserves_active_rejection
+        ; test_case "retain a legacy approval and admit a transferred sibling" `Quick
+            test_legacy_outcome_intake
         ; test_case "unread rejection authority retains source and allows siblings" `Quick
             test_unread_rejection_authority_retains_source_and_allows_siblings
         ] )

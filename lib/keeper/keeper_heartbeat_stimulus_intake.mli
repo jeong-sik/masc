@@ -10,7 +10,6 @@
     excluding later independent readable work.
     An unready input remains queued without blocking later ready work. *)
 
-open Keeper_types
 open Keeper_meta_contract
 open Keeper_types_profile
 
@@ -48,6 +47,7 @@ type stimulus_intake_result =
   | Stimulus_job_unavailable of Keeper_owned_job_identity.Job_id.t * Keeper_owned_job_store.error
   | Stimulus_completion_rejection_obsolete
   | Stimulus_completion_rejection_retry_later of string
+  | Stimulus_invalid_verdict of string
 
 (** Pure boundary for one rendered Board event. An unavailable source is
     retained; established absence yields an empty observation. *)
@@ -76,6 +76,7 @@ type event_queue_intake_error =
   | Ask_read_failed of Keeper_ask_store.read_error
   | Job_result_unavailable of Keeper_owned_job_identity.Job_id.t * Keeper_owned_job_store.error
   | Completion_rejection_read_failed of string
+  | Invalid_verdict of string
 
 (** Map one durable event-queue payload to its typed turn trigger. A payload
     with no dedicated trigger returns [None]; completion-authority rejection
@@ -88,7 +89,9 @@ val event_queue_intake_error_reason_label : event_queue_intake_error -> string
 
 (** Only durable selection corruption/read failures count as a crashed cycle.
     Connector, unread-Ask, job result and completion rejection authority reads
-    retain their source for retry. An unknown Board audience remains pending
+    retain their source for retry. An invalid legacy verdict requires
+    source repair and cannot contribute an observation, trigger or turn ACK.
+    An unknown Board audience remains pending
     without claiming automatic recovery. These conditions retain
     the exact source without advancing Keeper failure state. A missing or
     unanswered Ask source is not a retry: the heartbeat loop acknowledges it

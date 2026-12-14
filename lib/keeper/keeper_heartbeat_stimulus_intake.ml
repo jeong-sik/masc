@@ -9,7 +9,6 @@
     - the bounded-batch intake function ([heartbeat_event_intake]) that reads
       one durable snapshot. *)
 
-open Keeper_types
 open Keeper_meta_contract
 open Keeper_types_profile
 
@@ -34,6 +33,7 @@ type stimulus_intake_result =
   | Stimulus_job_unavailable of Keeper_owned_job_identity.Job_id.t * Keeper_owned_job_store.error
   | Stimulus_completion_rejection_obsolete
   | Stimulus_completion_rejection_retry_later of string
+  | Stimulus_invalid_verdict of string
 
 type event_queue_intake_error =
   | Pending_selection_failed of string
@@ -43,6 +43,7 @@ type event_queue_intake_error =
   | Ask_read_failed of Keeper_ask_store.read_error
   | Job_result_unavailable of Keeper_owned_job_identity.Job_id.t * Keeper_owned_job_store.error
   | Completion_rejection_read_failed of string
+  | Invalid_verdict of string
 
 let event_queue_intake_error_to_string = function
   | Pending_selection_failed detail ->
@@ -55,6 +56,7 @@ let event_queue_intake_error_to_string = function
     "connector attention item missing: " ^ event_id
   | Ask_read_failed error ->
     "ask answer intake retry: " ^ Keeper_ask_store.read_error_to_string error
+  | Invalid_verdict detail -> "invalid Task verdict for intake: " ^ detail
   | Completion_rejection_read_failed detail ->
     "completion rejection authority intake retry: " ^ detail
   | Job_result_unavailable (job_id,error) ->
@@ -72,6 +74,7 @@ let event_queue_intake_error_reason_label = function
   | Connector_read_failed _ -> "event_queue_connector_read_failed"
   | Connector_item_missing _ -> "event_queue_connector_item_missing"
   | Ask_read_failed _ -> "event_queue_ask_read_failed"
+  | Invalid_verdict _ -> "event_queue_invalid_verdict"
   | Completion_rejection_read_failed _ -> "event_queue_completion_rejection_read_failed"
   | Job_result_unavailable _ -> "event_queue_job_result_unavailable"
 ;;
@@ -80,7 +83,7 @@ let event_queue_intake_error_counts_as_cycle_failure = function
   | Pending_selection_failed _ -> true
   | Connector_read_failed _ | Connector_item_missing _
   | Board_unavailable _ | Ask_read_failed _
-  | Completion_rejection_read_failed _
+  | Completion_rejection_read_failed _ | Invalid_verdict _
   | Job_result_unavailable _ -> false
 ;;
 
@@ -112,7 +115,7 @@ let completion_rejection_intake ~config ~(meta_after_triage : keeper_meta) stim
 (* A Board read that answers no row names a swept post or an id that does not
    parse, and reading again gives the same answer. The stimulus is consumed so
    it cannot be reselected on every snapshot. *)
-let pending_board_events_of_stimulus_result ~(config : Workspace_utils.config) ~meta_after_triage stim =
+let pending_board_events_of_checked_stimulus ~(config : Workspace_utils.config) ~meta_after_triage stim =
   let base_path = config.base_path in
   match stim.Keeper_event_queue.payload with
   | Keeper_event_queue.Completion_authority_rejected rejection ->
@@ -155,6 +158,12 @@ let pending_board_events_of_stimulus_result ~(config : Workspace_utils.config) ~
       meta_after_triage.name
       (Keeper_world_observation_board_signal.unavailable_to_string unavailable);
     classify_pending_board_event_result read_result
+;;
+
+let pending_board_events_of_stimulus_result ~config ~meta_after_triage stim =
+  match Keeper_verdict_input.check stim with
+  | Error detail -> Stimulus_invalid_verdict detail
+  | Ok () -> pending_board_events_of_checked_stimulus ~config ~meta_after_triage stim
 ;;
 
 let record_event_queue_stimulus_turn_finished
@@ -416,18 +425,7 @@ let observe_single_heartbeat_stimulus
          | Keeper_event_queue.Composition_cancelled _ -> "cancelled")
         meta_after_triage.name;
       pending_board_events_of_stimulus_result ~config:ctx.config ~meta_after_triage stim
-    | Keeper_event_queue.Task_outcome outcome ->
-      (* The approval twin of the rejection log line beside it: a verdict the
-         Keeper submitted evidence for has landed, surfaced as a
-         pending_board_event so this turn acts on it instead of the producer
-         discovering its closed task by projection drift. *)
-      Log.Keeper.info
-        "turn entry: task outcome observed task_id=%s verification_id=%s \
-         authority_kind=%s (keeper=%s)"
-        outcome.to_task_id
-        outcome.to_verification_id
-        (Masc_domain.completion_authority_kind outcome.to_authority)
-        meta_after_triage.name;
+    | Keeper_event_queue.Task_outcome _ ->
       pending_board_events_of_stimulus_result ~config:ctx.config ~meta_after_triage stim
     | Keeper_event_queue.Workspace_message message ->
       (* The transcript row committed at the delivery boundary carries the
@@ -446,6 +444,7 @@ let observe_single_heartbeat_stimulus
   | Stimulus_connector_retry_later _ | Stimulus_connector_missing _
   | Stimulus_ask_retry_later _ | Stimulus_ask_missing _
   | Stimulus_completion_rejection_obsolete | Stimulus_completion_rejection_retry_later _
+  | Stimulus_invalid_verdict _
   | Stimulus_ask_not_answered _ | Stimulus_job_unavailable _ -> intake_result
   | Stimulus_observed _ ->
     Otel_metric_store.inc_counter
@@ -1158,9 +1157,9 @@ let heartbeat_event_intake
                  match Connector_item_map.find_opt event_id items with
                  | None -> [] | Some item -> [event_id, item])) !connector_snapshot
            in
-           let retain_ask error =
+           let retain_for_retry error =
              Log.Keeper.warn
-               "turn entry: retaining unavailable ask answer keeper=%s: %s"
+               "turn entry: retaining unavailable stimulus keeper=%s: %s"
                keeper_name (event_queue_intake_error_to_string error);
              let first_withdrawn = match first_withdrawn with
                | None -> Some (selection, error)
@@ -1201,7 +1200,7 @@ let heartbeat_event_intake
                 ask_snapshot := Some (Ok snapshot);
                 loop remaining observations_rev selections_rev first_withdrawn (selection :: rest)
               | Ok (Keeper_event_queue_persistence.Ack_withheld (Ask_recheck_unreadable error)) ->
-                retain_ask (Ask_read_failed error)
+                retain_for_retry (Ask_read_failed error)
               | Error message ->
                 let failure_detail =
                   "failed to acknowledge terminal ask answer source ("
@@ -1262,18 +1261,14 @@ let heartbeat_event_intake
               let rest = List.filter (fun (selection : Keeper_event_queue_state.pending_selection) ->
                 Option.is_none (connector_attention_event_id selection.source)) rest in
               loop remaining observations_rev selections_rev first_withdrawn rest
-            | Stimulus_ask_retry_later error -> retain_ask (Ask_read_failed error)
+            | Stimulus_ask_retry_later error -> retain_for_retry (Ask_read_failed error)
             | Stimulus_ask_missing ask_id ->
               ack_terminal_ask ~ask_id ("ask answer source missing: " ^ ask_id)
             | Stimulus_ask_not_answered ask_id ->
               ack_terminal_ask ~ask_id ("ask source has no recorded answer: " ^ ask_id)
             | Stimulus_completion_rejection_retry_later detail ->
-              let error = Completion_rejection_read_failed detail in
-              Log.Keeper.warn "turn entry: retaining unread completion rejection keeper=%s: %s"
-                keeper_name detail;
-              let first_withdrawn = match first_withdrawn with
-                | None -> Some (selection,error) | Some _ as kept -> kept in
-              loop remaining observations_rev selections_rev first_withdrawn rest
+              retain_for_retry (Completion_rejection_read_failed detail)
+            | Stimulus_invalid_verdict detail -> retain_for_retry (Invalid_verdict detail)
             | Stimulus_completion_rejection_obsolete ->
               (match Keeper_registry_event_queue.ack_pending_result
                  ~base_path keeper_name ~selection with

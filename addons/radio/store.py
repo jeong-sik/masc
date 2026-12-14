@@ -469,22 +469,7 @@ CREATE TABLE IF NOT EXISTS signals (
 );
 CREATE INDEX IF NOT EXISTS idx_signals_due ON signals(delivered_at, terminal_error, next_attempt_at, priority);
 CREATE INDEX IF NOT EXISTS idx_signals_coalesce ON signals(coalesce_key, delivered_at, terminal_error);
--- A reservation can outlive the last preparation retry, so there may be
--- no subsequent delivery attempt to observe a withdrawal or a decision.
-CREATE TRIGGER IF NOT EXISTS retire_panel_reservation AFTER UPDATE OF state ON panel_asks
-WHEN OLD.state='open' AND NEW.state<>'open'
-BEGIN
-    UPDATE signals SET terminal_error='panel_' || NEW.state
-    WHERE delivered_at IS NULL AND terminal_error IN ('panel_reserved', 'panel_waiting_for_air')
-      AND kind='radio_panel_ask' AND json_extract(payload_json, '$.ask_id')=NEW.id;
-END;
 """
-
-
-# A reservation is not a transport-ready event. Keep it out of the ordinary
-# delivery queue (terminal_error IS NULL), including on a worker rollback.
-# Only a dispatcher that durably claims the reservation can send it.
-_PENDING_SIGNAL = "delivered_at IS NULL AND (terminal_error IS NULL OR terminal_error='panel_reserved')"
 
 
 def _signal_priority(kind: SignalKind | str) -> int:
@@ -603,6 +588,10 @@ class RadioStore:
             self.db.execute("ALTER TABLE signals ADD COLUMN return_binding TEXT")
         if "live_retry_base" not in signals:
             self.db.execute("ALTER TABLE signals ADD COLUMN live_retry_base INTEGER")
+        if "reserved" not in signals:
+            # 1: a prepared panel invitation that no attempt has handed to the
+            # transport. A row written before this column may have been sent.
+            self.db.execute("ALTER TABLE signals ADD COLUMN reserved INTEGER NOT NULL DEFAULT 0")
 
     def configure_returns(self, station: StationConfig, outputs: set[str]):
         """A named return line may be shared by a host and panelist with the same handle."""
@@ -1894,8 +1883,8 @@ class RadioStore:
             # An undelivered panel cue for a stopped channel would wake the
             # guest after release. Leave existing delivery receipts intact.
             self.db.execute(
-                f"""UPDATE signals SET terminal_error = 'panel_withdrawn'
-                   WHERE {_PENDING_SIGNAL} AND kind = ?
+                """UPDATE signals SET terminal_error = 'panel_withdrawn'
+                   WHERE delivered_at IS NULL AND terminal_error IS NULL AND kind = ?
                      AND json_extract(payload_json, '$.channel') = ?""",
                 (SignalKind.PANEL_ASK.value, cid),
             )
@@ -1934,7 +1923,7 @@ class RadioStore:
             )
             self.db.execute(
                 f"""UPDATE signals SET terminal_error = 'panel_expired'
-                    WHERE {_PENDING_SIGNAL} AND kind = ?
+                    WHERE delivered_at IS NULL AND terminal_error IS NULL AND kind = ?
                       AND json_extract(payload_json, '$.ask_id') IN ({placeholders})""",
                 (SignalKind.PANEL_ASK.value, *ids),
             )
@@ -3578,19 +3567,6 @@ class RadioStore:
     def _signal_id(binding: str, kind: SignalKind, dedup_key: str) -> str:
         return identity("radio-sig-v2", binding, kind.value, dedup_key)
 
-    def aired_reservations(self) -> list[dict]:
-        """The previous clock could play a question without opening its reservation."""
-        rows = self.db.execute(
-            """SELECT a.* FROM signals s
-               JOIN panel_asks a ON a.id=json_extract(s.payload_json, '$.ask_id')
-               JOIN segments q ON q.id=a.ask_segment_id AND q.channel=a.channel
-               WHERE s.delivered_at IS NULL AND s.terminal_error IN ('panel_reserved', 'panel_waiting_for_air')
-                 AND s.live_retry_base IS NULL AND s.kind=? AND a.state='open'
-                 AND q.started_at IS NOT NULL AND q.status IN ('playing','finished')""",
-            (SignalKind.PANEL_ASK,),
-        )
-        return [dict(row) for row in rows]
-
     def activate_prepared_invitation(self, guest: str, dedup_key: str, now: float, *, outputs: set[str]) -> bool:
         """At playout, keep any delivery that could already have reached Patchbay."""
         panel = binding_id("panel", guest)
@@ -3605,12 +3581,9 @@ class RadioStore:
             # Start one live budget without replacing the wire, event or
             # cumulative attempt count, even for a send already in flight.
             cur = self.db.execute(
-                """UPDATE signals SET next_attempt_at=?, live_retry_base=attempts,
-                       terminal_error=CASE WHEN terminal_error IN ('panel_reserved','panel_waiting_for_air')
-                                           THEN 'panel_reserved' END
+                """UPDATE signals SET next_attempt_at=?, terminal_error=NULL, live_retry_base=attempts
                    WHERE id=? AND delivered_at IS NULL AND live_retry_base IS NULL
-                     AND (terminal_error IS NULL OR terminal_error IN
-                          ('panel_reserved', 'panel_waiting_for_air', 'superseded', 'max_attempts'))""",
+                     AND (terminal_error IS NULL OR terminal_error IN ('superseded', 'max_attempts'))""",
                 (now, sig_id),
             )
             if cur.rowcount and panel not in outputs and self._share_unsent_invitation(sig_id, now, outputs):
@@ -3628,7 +3601,7 @@ class RadioStore:
         with self.transaction():
             row = self.db.execute(
                 """SELECT binding, return_binding, payload_json FROM signals
-                   WHERE id=? AND kind=? AND terminal_error='panel_reserved'
+                   WHERE id=? AND kind=? AND reserved=1 AND terminal_error IS NULL
                      AND live_retry_base IS NOT NULL AND delivered_at IS NULL""",
                 (signal_id, SignalKind.PANEL_ASK),
             ).fetchone()
@@ -3685,13 +3658,13 @@ class RadioStore:
                 """
                 INSERT INTO signals(
                     id, binding, kind, priority, coalesce_key, payload_json,
-                    created_at, attempts, next_attempt_at, terminal_error
+                    created_at, attempts, next_attempt_at, reserved
                 ) VALUES(?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET terminal_error=NULL, next_attempt_at=excluded.next_attempt_at
                 WHERE delivered_at IS NULL AND terminal_error=?
                 """,
                 (sig_id, binding, kind.value, prio, coalesce_key, json.dumps(payload, ensure_ascii=False),
-                 ts, ts, "panel_reserved" if kind == SignalKind.PANEL_ASK and payload.get("prepare") is True else None, restore_reason),
+                 ts, ts, int(kind == SignalKind.PANEL_ASK and payload.get("prepare") is True), restore_reason),
             )
             inserted = cur.rowcount == 1
             # Signal identity always includes the original role. Save the wire
@@ -3710,7 +3683,7 @@ class RadioStore:
 
     def pending_signals_count(self) -> int:
         row = self.db.execute(
-            f"SELECT COUNT(*) AS c FROM signals WHERE {_PENDING_SIGNAL}"
+            "SELECT COUNT(*) AS c FROM signals WHERE delivered_at IS NULL AND terminal_error IS NULL"
         ).fetchone()
         return int(row["c"]) if row else 0
 
@@ -3722,9 +3695,9 @@ class RadioStore:
         if self.mode() != PlaybackMode.LIVE:
             exclude = exclude.union(LIVE_ONLY_SIGNALS)
         rows = self.db.execute(
-            f"""
+            """
             SELECT * FROM signals
-            WHERE {_PENDING_SIGNAL} AND next_attempt_at <= ?
+            WHERE delivered_at IS NULL AND terminal_error IS NULL AND next_attempt_at <= ?
               AND kind NOT IN (SELECT value FROM json_each(?))
               AND COALESCE(NULLIF(return_binding, ''), binding) NOT IN (SELECT value FROM json_each(?))
               AND (kind != ? OR (? AND json_type(payload_json, '$.prepare')='true') OR NOT EXISTS (
@@ -3737,39 +3710,39 @@ class RadioStore:
             (now, json.dumps(sorted(exclude)), json.dumps(sorted(busy)), SignalKind.PANEL_ASK,
              prepare_panel, max(1, min(int(limit), 50))),
         ).fetchall()
-        return [dict(r, panel_unsent=r["terminal_error"] == "panel_reserved") for r in rows]
+        return [dict(r) for r in rows]
 
     def hold_signal(self, signal: dict, now: float, *, expired: bool, outputs: set[str]):
         """Waiting on playout or a missing output does not consume an attempt."""
         # Reinstallation can also occur after the question starts but before
         # the first send. Let the pump reserve the new destination separately.
-        if (not expired and signal.get("panel_unsent") and self.mode() == PlaybackMode.LIVE
+        if (not expired and signal["reserved"] and self.mode() == PlaybackMode.LIVE
                 and self._share_unsent_invitation(signal["id"], now, outputs)):
             return
         self.db.execute(
-            f"""UPDATE signals SET terminal_error=CASE WHEN ? THEN 'superseded' ELSE terminal_error END,
-                       next_attempt_at=?
-               WHERE id=? AND {_PENDING_SIGNAL}""",
-            (expired, now + 1.0, signal["id"]),
+            """UPDATE signals SET terminal_error=?, next_attempt_at=?
+               WHERE id=? AND delivered_at IS NULL AND terminal_error IS NULL""",
+            ("superseded" if expired else None, now + 1.0, signal["id"]),
         )
 
     def begin_signal_delivery(self, signal: dict) -> bool:
-        """Commit to this destination before handing the first send to the transport."""
-        if not signal.get("panel_unsent"):
+        """Record that this row may reach the transport before the send starts."""
+        if not signal["reserved"]:
             return self.db.execute(
-                "SELECT 1 FROM signals WHERE id=? AND delivered_at IS NULL AND terminal_error IS NULL",
+                """UPDATE signals SET reserved=0
+                   WHERE id=? AND delivered_at IS NULL AND terminal_error IS NULL""",
                 (signal["id"],),
-            ).fetchone() is not None
+            ).rowcount == 1
+        # Another job may have claimed or retired it since selection.
         return self.db.execute(
-            """UPDATE signals SET terminal_error=NULL
-               WHERE id=? AND binding=? AND return_binding IS ? AND terminal_error='panel_reserved'
-                 AND delivered_at IS NULL AND attempts=?""",
-            (signal["id"], signal["binding"], signal.get("return_binding"), signal["attempts"]),
+            """UPDATE signals SET reserved=0
+               WHERE id=? AND reserved=1 AND attempts=? AND delivered_at IS NULL AND terminal_error IS NULL""",
+            (signal["id"], signal["attempts"]),
         ).rowcount == 1
 
     def signal_pending(self, signal_id: str) -> bool:
         return self.db.execute(
-            f"SELECT 1 FROM signals WHERE id=? AND {_PENDING_SIGNAL}",
+            "SELECT 1 FROM signals WHERE id=? AND delivered_at IS NULL AND terminal_error IS NULL",
             (signal_id,),
         ).fetchone() is not None
 
@@ -3805,42 +3778,36 @@ class RadioStore:
         )
 
     def fail_signal(self, signal_id: str, now: float, *, terminal: str | None = None,
-                    unsent_attempt: int | None = None):
+                    reserved_attempt: int | None = None):
+        """reserved_attempt names a claimed attempt that failed before sending."""
         with self.transaction():
             row = self.db.execute(
-                f"""SELECT kind, attempts, live_retry_base FROM signals
-                   WHERE id=? AND {_PENDING_SIGNAL}""", (signal_id,),
+                """SELECT attempts, live_retry_base FROM signals
+                   WHERE id=? AND delivered_at IS NULL AND terminal_error IS NULL""", (signal_id,),
             ).fetchone()
             if row is None:
                 return
-            reserved = row["kind"] == SignalKind.PANEL_ASK and unsent_attempt == row["attempts"]
+            if reserved_attempt == row["attempts"]:
+                # Nothing reached the transport, so the invitation can still
+                # move to the shared cue at airtime.
+                self.db.execute("UPDATE signals SET reserved=1 WHERE id=?", (signal_id,))
             attempts = row["attempts"] + 1
             failures = attempts - (row["live_retry_base"] or 0)
-            if reserved and terminal is None:
-                # The guest may have closed the invitation while we were connecting.
-                decision = self.db.execute(
-                    """SELECT a.state FROM signals s JOIN panel_asks a
-                       ON a.id=json_extract(s.payload_json, '$.ask_id')
-                       WHERE s.id=? AND a.state<>'open'""", (signal_id,),
-                ).fetchone()
-                if decision is not None:
-                    terminal = f"panel_{decision['state']}"
             if terminal is not None:
                 self.db.execute(
                     "UPDATE signals SET attempts = ?, terminal_error = ? WHERE id = ?",
                     (attempts, terminal[:120], signal_id),
                 )
             elif failures >= MAX_SIGNAL_ATTEMPTS:
-                wait_for_air = reserved and row["live_retry_base"] is None
                 self.db.execute(
-                    "UPDATE signals SET attempts = ?, terminal_error = ? WHERE id = ?",
-                    (attempts, "panel_waiting_for_air" if wait_for_air else "max_attempts", signal_id),
+                    "UPDATE signals SET attempts = ?, terminal_error = 'max_attempts' WHERE id = ?",
+                    (attempts, signal_id),
                 )
             else:
                 backoff = min(300.0, float(2 ** min(failures, 8)))
                 self.db.execute(
-                    "UPDATE signals SET attempts = ?, next_attempt_at = ?, terminal_error=? WHERE id = ?",
-                    (attempts, now + backoff, "panel_reserved" if reserved else None, signal_id),
+                    "UPDATE signals SET attempts = ?, next_attempt_at = ? WHERE id = ?",
+                    (attempts, now + backoff, signal_id),
                 )
 
     AUDIO_RETENTION_SECONDS = 7 * 24 * 3600
@@ -3905,8 +3872,8 @@ class RadioStore:
 
     def _withdraw_panel_notice(self, kind: SignalKind, ask_id: str):
         self.db.execute(
-            f"""UPDATE signals SET terminal_error='panel_withdrawn'
-               WHERE kind=? AND {_PENDING_SIGNAL}
+            """UPDATE signals SET terminal_error='panel_withdrawn'
+               WHERE kind=? AND delivered_at IS NULL AND terminal_error IS NULL
                  AND json_extract(payload_json, '$.ask_id')=?""",
             (kind.value, ask_id),
         )

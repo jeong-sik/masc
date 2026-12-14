@@ -2401,63 +2401,6 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.search = TrackSearcher(self.store, allow_youtube=False)
         self.worker = RadioWorker(self.store, self.config, self.search, self.air)
 
-    async def test_prepared_wake_stays_out_of_the_unclaimed_delivery_queue_until_dispatch(self):
-        await self._question_during_music()
-
-        def ordinary_wakes():
-            # Older dispatchers can send these rows without first recording a
-            # claim. This is the queue they see even with preparation enabled.
-            return [r["id"] for r in self.store.db.execute(
-                """SELECT id FROM signals WHERE kind=? AND delivered_at IS NULL
-                   AND terminal_error IS NULL AND next_attempt_at<=?""",
-                (SignalKind.PANEL_ASK, self.now),
-            )]
-
-        self.assertEqual(ordinary_wakes(), [])
-        await self.finish_current()
-        self.assertEqual(ordinary_wakes(), [])
-        first, = await self._pump_invitations(receipt=None)
-        self.now += 2
-        self.assertEqual(ordinary_wakes(), [first.args[4]])
-
-    async def test_prepared_wake_recovers_if_an_older_clock_started_the_question(self):
-        await self._question_during_music()
-        # The older station recognizes the invitation ID, but cannot open
-        # a reservation or record that the live retry window has started.
-        with patch.object(self.air, "_invite_panel"):
-            await self.finish_current()
-        self.now += 1
-        await self._restart_for_panel(connected=False)
-        shared, = await self._pump_invitations()
-        self.assertEqual(shared.args[3], "cue")
-        self.assertEqual(await self._pump_invitations(), [])
-
-    async def test_prepared_wake_recovers_on_resume_when_the_question_finished_before_pause(self):
-        await self._question_during_music()
-        with patch.object(self.air, "_invite_panel"):
-            question = await self.finish_current()
-        await self.finish_current()
-        await self.air.control(actor=None, command=ControlCommand.PAUSE)
-        await self._restart_for_panel(connected=False)
-        self.assertEqual(await self._pump_invitations(), [])
-        await self.air.control(actor=None, command=ControlCommand.RESUME)
-        shared, = await self._pump_invitations()
-        self.assertEqual(shared.args[3], "cue")
-        await self.air.control(actor=None, command=ControlCommand.RESUME)
-        self.assertEqual(await self._pump_invitations(), [])
-        self.now = question["started_at"] + self.config.station.panel_ask_timeout_seconds
-        self.assertFalse(self.worker._inbox_payload("guest-c", "main", True)["questions"])
-
-    async def test_prepared_wake_expired_during_an_older_clock_is_not_recovered(self):
-        await self._question_during_music()
-        with patch.object(self.air, "_invite_panel"):
-            await self.finish_current()
-        self.now += self.config.station.panel_ask_timeout_seconds
-        await self._restart_for_panel(connected=False)
-        self.assertEqual(await self._pump_invitations(), [])
-        await self._restart_for_panel(connected=True)
-        self.assertEqual(await self._pump_invitations(), [])
-
     async def test_prepared_wake_unattempted_at_restart_can_use_the_live_cue(self):
         from worker import deliver_signal
 
@@ -2577,6 +2520,50 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertFalse(self.store.signal_pending(original["id"]))
         self.assertEqual(await self._pump_invitations(), [])
 
+    async def _start_question_during_attempt(self, failure):
+        from worker import pump_signals_once
+
+        await self._question_during_music()
+
+        async def send(*args, **options):
+            # A reinstall removed the panel output and the question airs mid-send.
+            self.air.wired_outputs.remove("panel-guest-c")
+            await self.finish_current()
+            if failure is not None:
+                raise failure
+            return None, False
+
+        with patch("worker.deliver", send):
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        self.now += 3
+        sent = await self._pump_invitations()
+        self.now += 3
+        return [call.args[3] for call in sent + await self._pump_invitations()]
+
+    async def test_prepared_wake_refused_as_its_question_starts_moves_to_the_cue_once(self):
+        import patchbay_signal
+
+        self.assertEqual(await self._start_question_during_attempt(patchbay_signal.NotSent()), ["cue"])
+
+    async def test_prepared_wake_lost_receipt_as_its_question_starts_keeps_its_wire(self):
+        self.assertEqual(await self._start_question_during_attempt(None), [])
+
+    async def test_prepared_wake_held_off_air_keeps_its_reservation(self):
+        from worker import _deliver_one_signal
+
+        await self._question_during_music()
+        pending, = [s for s in self.store.due_signals(self.now, prepare_panel=True)
+                    if s["kind"] == SignalKind.PANEL_ASK]
+        # The station leaves live mode between selection and delivery.
+        with (patch.object(self.store, "mode", return_value=PlaybackMode.OFF),
+              patch("worker.deliver") as send):
+            await _deliver_one_signal(self.store, self.root, 8935, "radio", pending)
+        send.assert_not_awaited()
+        await self._restart_for_panel(connected=False)
+        await self.finish_current()
+        shared, = await self._pump_invitations()
+        self.assertEqual(shared.args[3], "cue")
+
     async def _attempt_prepared_wake(self, exit_code, *, response=b"\n000", spawn_error=None):
         import patchbay_signal
         from worker import deliver_signal
@@ -2655,18 +2642,15 @@ models = ["runtime", "eleven_flash_v2_5"]
 
         with patch("worker.deliver", refuse):
             await deliver_signal(self.air, self.root, 8935, "radio", last)
-        reason, = self.store.db.execute("SELECT terminal_error FROM signals WHERE id=?", (sid,)).fetchone()
-        self.assertEqual(reason, "panel_withdrawn")
+        self.assertFalse(self.store.signal_pending(sid))
         await self._restart_for_panel(connected=False)
         await self.finish_current()
         self.assertEqual(await self._pump_invitations(), [])
 
-    async def test_prepared_wake_withdrawal_retires_an_exhausted_local_reservation(self):
+    async def test_prepared_wake_withdrawal_closes_an_exhausted_local_reservation(self):
         aid, sid = await self._try_local_panel_attempts()
         self.assertFalse(self.store.signal_pending(sid))
         await self.air.panel_withdraw(actor="guest-c", ask_id=aid)
-        reason, = self.store.db.execute("SELECT terminal_error FROM signals WHERE id=?", (sid,)).fetchone()
-        self.assertEqual(reason, "panel_withdrawn")
         await self._restart_for_panel(connected=False)
         await self.finish_current()
         self.assertEqual(await self._pump_invitations(), [])

@@ -2238,7 +2238,7 @@ async def _deliver_one_signal(
     except NotSent:
         # Only undo a reservation made by this send. A previous timeout
         # still pins the original route even if the next connection fails.
-        store.fail_signal(sig["id"], clock(), unsent_attempt=sig["attempts"] if sig.get("panel_unsent") else None)
+        store.fail_signal(sig["id"], clock(), reserved_attempt=sig["attempts"] if sig["reserved"] else None)
         return
     except asyncio.CancelledError:
         raise

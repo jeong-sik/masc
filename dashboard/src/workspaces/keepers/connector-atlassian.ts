@@ -99,8 +99,8 @@ export function rovoData(outer: Row, name: string) {
     if (data?.[field] != null && data[field] !== outer[field]) return null
     companions[field] = outer[field]
   }
-  if (!Object.keys(companions).length) return outer.data
   if (name === 'atlassian_listJiraIssueComments' && Array.isArray(outer.data)) return { ...companions, comments: outer.data }
+  if (!Object.keys(companions).length) return outer.data
   return data && { ...data, ...companions }
 }
 
@@ -382,7 +382,7 @@ function issueComments(value: unknown, envelope: Row | null, input?: unknown) {
     const author = item.author?.name
     const scope = item.restrictions?.join(' · ')
     const title = parent ?? 'Jira 댓글'
-    return { kind: 'message', title, href, comment: item, metadata: meta({
+    return { kind: 'reference', title, href, comment: item, people: item.author ? [item.author] : [], metadata: meta({
       author, updated: date(item.created), access: scope, type: item.parentId ? '답글' : '댓글',
     }) }
   })

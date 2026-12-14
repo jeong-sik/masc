@@ -53,6 +53,15 @@ describe('Rovo read projections', () => {
       .toMatchObject({ items: [{ href: null }] })
   })
 
+  it('keeps the page outside a bare data array for direct and delegated reads', () => {
+    for (const envelope of [{ data: [], total: 4, isLast: false }, { data: [{ body: 'Hi' }], total: 4, isLast: true }]) {
+      for (const page of [connectorResult(commentTool, envelope, args), read({ ...call, name: 'listJiraIssueComments' }, envelope)]) {
+        expect(page).toMatchObject({ page: { total: 4, more: !envelope.isLast } })
+        expect(page?.kind === 'list' && page.items).toHaveLength(envelope.data.length)
+      }
+    }
+  })
+
   it('keeps reply, visibility, byline, document formatting and page evidence for a standalone thread', () => {
     const author = { displayName: 'Min', avatarUrls: { '48x48': site + '/user.png' }, webUrl: site + '/people/min' }
     const adf = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Rehearsal' }] }] }
@@ -74,6 +83,9 @@ describe('Rovo read projections', () => {
     expect(photos()).toHaveLength(0)
     fireEvent.click(view.getByRole('button', { name: '프로필 사진 보기' }))
     expect(photos()).toHaveLength(2)
+    fireEvent.click(view.getByRole('radio', { name: '표' }))
+    expect(photos()).toHaveLength(2)
+    fireEvent.click(view.getByRole('radio', { name: '카드' }))
     fireEvent.click(view.getByRole('button', { name: '사진 숨기기' }))
     expect(photos()).toHaveLength(0)
     expect(view.getByText('Bring snacks').closest('details')?.open).toBe(false)

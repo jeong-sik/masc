@@ -217,8 +217,18 @@
   width: 100%;
 }
 
+.storage-oauth {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.storage-oauth .storage-preset-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr));
+}
+
 .storage-oauth-keeper {
   display: flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   align-items: center;
   gap: var(--sp-2);
   font-size: var(--fs-12);
@@ -227,6 +237,7 @@
 
 .storage-oauth-keeper select {
   min-width: 10rem;
+  max-width: 100%;
 }
 
 .storage-oauth-banner a {

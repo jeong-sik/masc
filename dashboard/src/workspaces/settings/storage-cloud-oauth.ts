@@ -443,7 +443,7 @@ export function StorageCloudOAuth() {
   }
 
   return html`
-    <section className="storage-quick" aria-label="클라우드 드라이브 OAuth 연결">
+    <section className="storage-quick storage-oauth" aria-label="클라우드 드라이브 OAuth 연결">
       <div className="storage-row">
         <div>
           <h3><${Cloud} size=${16} aria-hidden="true" /> 클라우드 드라이브 OAuth 연결</h3>
@@ -536,7 +536,9 @@ export function StorageCloudOAuth() {
                         : needsApp
                           ? html`<span className="storage-permission">OAuth 앱 설정 필요</span>`
                           : editableApp
-                            ? html`<span className="storage-permission">OAuth 바로 가능</span>`
+                            ? html`<span className="storage-permission">
+                                ${canConnectNow ? 'OAuth 바로 가능' : '대상 Keeper 필요'}
+                              </span>`
                             : html`<span className="storage-warning">상태 확인 필요</span>`}
               </div>
 

@@ -194,6 +194,17 @@ describe('Cloud Drive OAuth inside Settings -> Storage', () => {
     resetAuthStateForTests()
   })
 
+  it('shows that Dropbox needs a Keeper when the list is empty', async () => {
+    const server = setupCloudOAuthHost()
+    server.keepers = []
+    const view = render(html`<${SharedStoragePanel} />`)
+    const section = within(await view.findByRole('region', { name: '클라우드 드라이브 OAuth 연결' }))
+    const card = section.getByText('Dropbox').closest('[data-oauth-provider]')
+    expect(card?.textContent).toContain('대상 Keeper 필요')
+    expect(card?.textContent).not.toContain('OAuth 바로 가능')
+    expect(section.queryByRole('button', { name: 'Dropbox OAuth로 바로 연결' })).toBeNull()
+  })
+
   it('lists only cloud drive OAuth providers, configures Google Drive app once, and enables one-touch login', async () => {
     const server = setupCloudOAuthHost()
     const view = render(html`<${SharedStoragePanel} />`)

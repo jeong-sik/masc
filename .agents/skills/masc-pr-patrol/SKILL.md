@@ -288,7 +288,7 @@ gh api repos/jeong-sik/masc/pulls/<맨 위 PR>/merge-async/<details.uuid>   # �
 
 - 병합 직전에 스택 구성과 모든 head·리뷰를 다시 읽는다.
 - 접수는 완료가 아니다. `merged` 상태와 병합 커밋을 읽는다. 결과를 읽기 전에는 다시 보내지 않는다.
-- 스택이 아닌 PR 은 `gh pr merge --squash --match-head-commit <SHA> --repo jeong-sik/masc` 를 쓴다.
+- 스택이 아닌 PR 은 `gh pr merge <PR 번호> --squash --match-head-commit <SHA> --repo jeong-sik/masc` 를 쓴다(번호를 빼면 현재 가지의 PR 을 고르므로 저장소 밖에서는 번호가 필요하다).
 - `--auto`·`--admin` 을 쓰지 않는다.
 
 ## Release/Tag 검증

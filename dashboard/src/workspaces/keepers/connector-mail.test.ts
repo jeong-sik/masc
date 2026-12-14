@@ -83,6 +83,17 @@ describe('Local mail reading', () => {
     expect(fetch).not.toHaveBeenCalled()
   })
 
+  it('keeps adjacent and nested lines separate in an HTML-only message', () => {
+    const view = show('microsoft_get_message', { ...mail, body: {
+      contentType: 'html',
+      content: '<div>Room 3</div><div>14 people<div>Doors open 19:00</div><div>20:00 show starts</div></div>',
+    } })
+    fireEvent.click(view.getByRole('button', { name: 'Entry 여기서 보기' }))
+    for (const line of ['Room 3', '14 people', 'Doors open 19:00', '20:00 show starts']) {
+      expect(getComputedStyle(view.getByText(line)).display).toBe('block')
+    }
+  })
+
   it('keeps mixed text and HTML in order and switches only matching alternatives', () => {
     const plain = (content: string) => ({ mime_type: 'text/plain', body: { content } })
     const markup = (content: string) => ({ mime_type: 'text/html', body: { content } })
@@ -105,6 +116,43 @@ describe('Local mail reading', () => {
     fireEvent.click(view.getByRole('radio', { name: '표' }))
     expect(view.getByRole('table').textContent).toMatch(/<b>Intro<\/b>\s+Body\s+End/)
     expect(view.getByRole('table').textContent).not.toMatch(/<i>|<strong>/)
+  })
+
+  it.each([
+    { mimeType: 'text/plain', body: { data: Buffer.from([0xff]).toString('base64url') } },
+    { mimeType: 'text/plain', body: { data: '', size: 1 } },
+    { mime_type: 'text/html', body: { base64_url_content: Buffer.from('truncated').toString('base64url'), size: 20 } },
+  ])('marks a missing message part in place in both views (%#)', part => {
+    const view = show('gmail_get_message', { id: 'm', payload: { headers, mimeType: 'multipart/mixed', parts: [
+      { mimeType: 'text/plain', body: { content: 'Before' } },
+      part,
+      { mimeType: 'multipart/alternative', parts: [
+        { mimeType: 'text/plain', body: { content: 'After' } },
+        { mimeType: 'text/html', body: { content: '<b>Formatted</b>' } },
+      ] },
+    ] } })
+    fireEvent.click(view.getByRole('button', { name: 'Entry 여기서 보기' }))
+    const contents = () => view.container.querySelector('.cm-content')?.textContent
+    expect(contents()).toMatch(/Before\s*본문 일부를 표시할 수 없습니다\.\s*After/)
+    fireEvent.click(view.getByRole('button', { name: '서식 보기' }))
+    expect(contents()).toMatch(/Before\s*본문 일부를 표시할 수 없습니다\.\s*Formatted/)
+    expect(contents()).not.toContain('truncated')
+  })
+
+  it('uses a readable alternative without marking blank parts or attachments as missing text', () => {
+    const invalid = { mimeType: 'text/plain', body: { data: '_w' } }
+    const view = show('gmail_get_message', { id: 'm', payload: { headers, mimeType: 'multipart/mixed', parts: [
+      { ...invalid, filename: 'agenda.txt' },
+      { mimeType: 'text/plain', body: { data: '', size: 0 } },
+      { mimeType: 'multipart/alternative', parts: [
+        invalid,
+        { mimeType: 'text/html', body: { content: '<strong>Doors</strong>' } },
+      ] },
+    ] } })
+    fireEvent.click(view.getByRole('button', { name: 'Entry 여기서 보기' }))
+    expect(view.getByText('Doors').tagName).toBe('STRONG')
+    expect(view.getByText('agenda.txt')).toBeTruthy()
+    expect(view.queryByText('본문 일부를 표시할 수 없습니다.')).toBeNull()
   })
 
   it('marks unnamed attachments on cards and in the table without rendering handles or file contents', () => {

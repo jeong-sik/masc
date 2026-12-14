@@ -54,9 +54,11 @@ export function ConnectorLetter({ item, mail }: { readonly item: ConnectorItem; 
             ${formatted ? '일반 텍스트 보기' : '서식 보기'}
           </button>`}
         </div>
-        ${parts ? parts.map((part, i) => part.format === 'html'
-          ? html`<${ConnectorProse} key=${i} source=${part.text} format="html" />`
-          : html`<div key=${i} className="cm-plain">${part.text}</div>`)
+        ${parts ? parts.map((part, i) => part.format === 'missing'
+          ? html`<small key=${i}>본문 일부를 표시할 수 없습니다.</small>`
+          : part.format === 'html'
+            ? html`<${ConnectorProse} key=${i} source=${part.text} format="html" />`
+            : html`<div key=${i} className="cm-plain">${part.text}</div>`)
           : html`<div className="cm-plain">${item.excerpt}</div>`}
       </div>`}
       ${(files.length > 0 || mail.hasAttachment) && html`<div className="cm-attachments">

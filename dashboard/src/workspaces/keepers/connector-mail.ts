@@ -11,7 +11,9 @@ const gmailLabels = new Map([
   ['CATEGORY_SOCIAL', '소셜'], ['CATEGORY_UPDATES', '업데이트'], ['CATEGORY_FORUMS', '포럼'],
 ])
 
-type Segment = { readonly format: 'text' | 'html'; readonly text: string }
+type Segment =
+  | { readonly format: 'text' | 'html'; readonly text: string }
+  | { readonly format: 'missing'; readonly text?: never }
 interface MailBody {
   readonly parts: readonly Segment[]
   readonly formatted?: readonly Segment[]
@@ -59,16 +61,18 @@ function attachment(part: Row, body?: Row | null): ConnectorFile | undefined {
   return { name, bytes, inline }
 }
 
+// null marks an unreadable body, distinct from an empty or omitted part.
 function decodeText(body: Row) {
   if (typeof body.content === 'string' && body.content.trim()) return body.content
   const encoded = body.base64_url_content ?? body.data
-  if (typeof encoded !== 'string' || !/^[A-Za-z0-9_-]+={0,2}$/.test(encoded)) return
+  if (typeof encoded !== 'string') return
+  if (encoded && !/^[A-Za-z0-9_-]+={0,2}$/.test(encoded)) return null
   try {
     const raw = atob(encoded.replaceAll('-', '+').replaceAll('_', '/'))
-    if (body.size != null && body.size !== raw.length) return
+    if (body.size != null && body.size !== raw.length) return null
     const text = new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(raw, c => c.charCodeAt(0)))
     return isSecretJsonValue(text) ? undefined : text
-  } catch { return }
+  } catch { return null }
 }
 
 function bodyViews(plain?: string, markup?: string, mime?: MailBody): MailBody | undefined {
@@ -89,7 +93,8 @@ function bodyViews(plain?: string, markup?: string, mime?: MailBody): MailBody |
 function multipart(children: MailBody[], alternative: boolean): MailBody | undefined {
   if (children.length < 2) return children[0]
   if (alternative) {
-    const normal = children.find(child => child.parts.some(p => p.format === 'text')) ?? children[0]!
+    const normal = children.find(child => child.parts.some(p => p.format === 'text'))
+      ?? children.find(child => child.parts.some(p => p.format === 'html')) ?? children[0]!
     const rich = children.find(child => child.formatted || child.parts.some(p => p.format === 'html'))
     return !rich || rich === normal ? normal : { parts: normal.parts, formatted: rich.formatted ?? rich.parts }
   }
@@ -122,13 +127,13 @@ function messageParts(payload: Row | null) {
       }
       return multipart(children, mime === 'multipart/alternative')
     }
-    if (!body) return
-    if (mime === 'text/plain') return bodyViews(bodyText(decodeText(body)))
-    if (mime === 'text/html') return bodyViews(undefined, asString(decodeText(body)))
-    return undefined
+    if (!body || (mime !== 'text/plain' && mime !== 'text/html')) return
+    const text = decodeText(body)
+    if (text === null) return { parts: [{ format: 'missing' }] }
+    return mime === 'text/plain' ? bodyViews(bodyText(text)) : bodyViews(undefined, asString(text))
   }
   const body = read(payload)
-  return { body, files, unnamed }
+  return { body: body?.parts.some(p => p.format !== 'missing') ? body : undefined, files, unnamed }
 }
 
 function sentTime(row: Row) {
@@ -158,8 +163,9 @@ function email(service: 'gmail' | 'resend' | 'microsoft') {
     const markup = asString(row.htmlBody) ?? asString(row.html)
       ?? (kind === 'html' ? asString(outlook?.content) : undefined)
     const body = bodyViews(plain, markup, gmail?.body)
-    const text = body?.parts.filter(p => p.format === 'text').map(p => p.text).join('\n\n') || undefined
-    const htmlOnly = !text && body?.parts.length === 1 ? body.parts[0]?.text : undefined
+    const readable = body?.parts.filter(p => p.format !== 'missing')
+    const text = readable?.filter(p => p.format === 'text').map(p => p.text).join('\n\n') || undefined
+    const htmlOnly = !text && readable?.length === 1 ? readable[0]?.text : undefined
     const excerpt = asString(row.snippet) ?? asString(row.bodyPreview) ?? text
     const sender = from.label ?? header(payload, 'from')
     if (!subject && !sender && !excerpt && !body && !gmail?.unnamed && !gmail?.files.length) return null

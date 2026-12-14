@@ -104,13 +104,17 @@ async def deliver(
     config = f'header = "X-MASC-Signature: sha256={signature}"\ndata-binary = {json.dumps(body)}\n'
     # A busy local server can retain an event before its receipt reaches us.
     # Keep the exact same signed event on retry and give that receipt longer.
-    child = await asyncio.create_subprocess_exec(
-        curl, "--disable", "--silent", "--noproxy", "*", "--connect-timeout", "5",
-        "--max-time", "20" if retry else "5", "--max-filesize", "2048",
-        "--header", "Content-Type: application/json", "--write-out", "\\n%{http_code}", "--config", "-",
-        f"http://127.0.0.1:{port}/api/v1/lane-webhooks/{installation}/{binding}",
-        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
-    )
+    try:
+        child = await asyncio.create_subprocess_exec(
+            curl, "--disable", "--silent", "--noproxy", "*", "--connect-timeout", "5",
+            "--max-time", "20" if retry else "5", "--max-filesize", "2048",
+            "--header", "Content-Type: application/json", "--write-out", "\\n%{http_code}", "--config", "-",
+            f"http://127.0.0.1:{port}/api/v1/lane-webhooks/{installation}/{binding}",
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+        )
+    except OSError as exc:
+        # Only communicate() below supplies the signed request to curl.
+        raise NotSent("Could not start curl") from exc
     try:
         output, _ = await child.communicate(config.encode())
     finally:

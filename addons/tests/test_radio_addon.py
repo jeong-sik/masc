@@ -2577,7 +2577,7 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertFalse(self.store.signal_pending(original["id"]))
         self.assertEqual(await self._pump_invitations(), [])
 
-    async def _attempt_prepared_wake(self, exit_code, *, response=b"\n000"):
+    async def _attempt_prepared_wake(self, exit_code, *, response=b"\n000", spawn_error=None):
         import patchbay_signal
         from worker import deliver_signal
 
@@ -2588,13 +2588,37 @@ models = ["runtime", "eleven_flash_v2_5"]
             returncode = exit_code
 
             async def communicate(self, _config):
+                if isinstance(response, OSError):
+                    raise response
                 return response, b""
 
         with (patch.object(patchbay_signal, "signing_key", return_value=b"k" * 32),
               patch.object(patchbay_signal.shutil, "which", return_value="curl"),
-              patch.object(patchbay_signal.asyncio, "create_subprocess_exec", return_value=NoResponse())):
+              patch.object(patchbay_signal.asyncio, "create_subprocess_exec",
+                           side_effect=spawn_error, return_value=NoResponse())):
             await deliver_signal(self.air, self.root, 8935, "radio", pending)
         return pending["id"]
+
+    async def test_prepared_wake_can_switch_if_curl_cannot_start(self):
+        await self._question_during_music()
+        await self._attempt_prepared_wake(None, spawn_error=FileNotFoundError())
+        await self._restart_for_panel(connected=False)
+        self.assertEqual(await self._pump_invitations(), [])
+        await self.finish_current()
+        shared, = await self._pump_invitations()
+        self.assertEqual(shared.args[3], "cue")
+        self.assertEqual(await self._pump_invitations(), [])
+
+    async def test_prepared_wake_cannot_switch_after_a_pipe_error(self):
+        await self._question_during_music()
+        original = await self._attempt_prepared_wake(1, response=BrokenPipeError())
+        await self._restart_for_panel(connected=False)
+        await self.finish_current()
+        self.assertEqual(await self._pump_invitations(), [])
+        self.now += 1
+        await self._restart_for_panel(connected=True)
+        retry, = await self._pump_invitations()
+        self.assertEqual(retry.args[3:5], ("panel-guest-c", original))
 
     async def test_prepared_wake_can_switch_after_connection_refused(self):
         await self._question_during_music()

@@ -82,4 +82,102 @@ describe('Local mail reading', () => {
     expect(view.container.querySelector('form,img,iframe,input')).toBeNull()
     expect(fetch).not.toHaveBeenCalled()
   })
+
+  it('keeps mixed text and HTML in order and switches only matching alternatives', () => {
+    const plain = (content: string) => ({ mime_type: 'text/plain', body: { content } })
+    const markup = (content: string) => ({ mime_type: 'text/html', body: { content } })
+    const view = show('gmail_get_thread', { messages: [
+      { id: 'a', subject: 'Entry', payload: { mime_type: 'multipart/mixed', parts: [
+        plain('<b>Intro</b>'),
+        { mime_type: 'multipart/alternative', parts: [plain('Body'), markup('<strong>Rich</strong>')] },
+        markup('<i>Aside</i>'), plain('End'),
+      ] } },
+      { id: 'b', subject: 'Other' },
+    ] })
+    fireEvent.click(view.getByRole('button', { name: 'Entry 여기서 보기' }))
+    const contents = () => view.container.querySelector('.cm-content')?.textContent
+    expect(contents()).toMatch(/<b>Intro<\/b>\s*Body\s*Aside\s*End/)
+    expect(view.queryByText('Rich')).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: '서식 보기' }))
+    expect(contents()).toMatch(/<b>Intro<\/b>\s*Rich\s*Aside\s*End/)
+    expect(view.getByText('Rich').tagName).toBe('STRONG')
+    expect(view.queryByText('Body')).toBeNull()
+    fireEvent.click(view.getByRole('radio', { name: '표' }))
+    expect(view.getByRole('table').textContent).toMatch(/<b>Intro<\/b>\s+Body\s+End/)
+    expect(view.getByRole('table').textContent).not.toMatch(/<i>|<strong>/)
+  })
+
+  it('marks unnamed attachments on cards and in the table without rendering handles or file contents', () => {
+    const parts = [
+      { headers: [{ name: 'Content-Disposition', value: 'Attachment; size=6' }], body: { content: 'hidden-file' } },
+      { body: { attachment_id: 'private-handle', content: 'hidden-file' } },
+      { body: { attachmentId: 'private-handle', content: 'hidden-file' } },
+    ]
+    const messages = parts.map((part, i) => ({
+      id: String(i), payload: { mimeType: 'text/plain', ...part },
+    }))
+    const view = show('gmail_list_messages', { messages })
+    expect(view.getAllByText('첨부 있음')).toHaveLength(parts.length)
+    expect(view.container.textContent).not.toMatch(/private-handle|hidden-file/)
+    fireEvent.click(view.getByRole('radio', { name: '표' }))
+    expect(view.getAllByText('첨부 있음')).toHaveLength(parts.length)
+    expect(view.container.textContent).not.toMatch(/private-handle|hidden-file/)
+  })
+
+  it('opens an HTML-only message even without headers and rejects a malformed sibling', () => {
+    const body = { id: 'b', payload: { mime_type: 'text/html', body: { content: '<p>Body</p>' } } }
+    const view = show('gmail_get_message', body)
+    fireEvent.click(view.getByRole('button', { name: '제목 없음 여기서 보기' }))
+    expect(view.getByText('Body').tagName).toBe('P')
+    const mixed = { structuredContent: { messages: [body, { id: 'bad' }] } }
+    expect(connectorResult('gmail_list_messages', JSON.stringify(mixed))).toBeNull()
+  })
+
+  it('keeps Outlook categories literal even when they coincide with Gmail system labels', () => {
+    const view = show('microsoft_list_messages', { value: [
+      { id: 'm', subject: 'A', categories: ['UNREAD', 'STARRED', 'SENT'] },
+      { id: 'n', subject: 'B', isRead: true },
+    ] })
+    for (const tag of ['UNREAD', 'STARRED', 'SENT', '읽음']) expect(view.getByText(tag)).toBeTruthy()
+    expect(view.queryByRole('img', { name: '별표' })).toBeNull()
+    expect(view.container.textContent).not.toMatch(/읽지 않음|보낸편지함/)
+    fireEvent.click(view.getByRole('radio', { name: '표' }))
+    expect(view.getByRole('table').textContent).not.toMatch(/읽지 않음|보낸편지함/)
+  })
+
+  it('disambiguates Outlook contacts only when expanded, even without a body, and omits Bcc', () => {
+    const contact = (address: string) => ({ emailAddress: { name: 'Alex', address } })
+    const view = show('microsoft_get_message', {
+      id: 'm', subject: 'Entry', from: contact('sender@example.org'),
+      toRecipients: [contact('one@example.org'), contact('two@example.org')],
+      ccRecipients: [contact('copy@example.org')], bccRecipients: [contact('private@example.org')],
+    })
+    expect(view.getByText('Alex')).toBeTruthy()
+    expect(view.container.textContent).not.toContain('@')
+    fireEvent.click(view.getByRole('button', { name: 'Entry 여기서 보기' }))
+    for (const who of ['sender', 'one', 'two', 'copy']) expect(view.container.textContent).toContain(who + '@example.org')
+    expect(view.container.textContent).not.toContain('private@example.org')
+    fireEvent.click(view.getByRole('button', { name: 'Entry 접기' }))
+    expect(view.container.textContent).not.toContain('@')
+  })
+
+  it('combines a normalized text body with a single MIME HTML alternative', () => {
+    const view = show('gmail_get_message', { id: 'm', subject: 'Entry', plaintextBody: 'Plain', payload: {
+      mimeType: 'text/html', body: { content: '<i>Formatted</i>' },
+    } })
+    fireEvent.click(view.getByRole('button', { name: 'Entry 여기서 보기' }))
+    expect(view.getByText('Plain')).toBeTruthy()
+    fireEvent.click(view.getByRole('button', { name: '서식 보기' }))
+    expect(view.getByText('Formatted').tagName).toBe('I')
+  })
+
+  it('allows opening just the Outlook sender address when no other details are present', () => {
+    const view = show('microsoft_get_message', {
+      id: 'm', sender: { emailAddress: { name: 'Alex', address: 'sender@example.org' } },
+    })
+    expect(view.getByText('Alex')).toBeTruthy()
+    expect(view.container.textContent).not.toContain('@')
+    fireEvent.click(view.getByRole('button', { name: '제목 없음 여기서 보기' }))
+    expect(view.getByText('sender@example.org')).toBeTruthy()
+  })
 })

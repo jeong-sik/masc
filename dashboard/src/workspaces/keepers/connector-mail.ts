@@ -5,8 +5,23 @@ import {
   type ConnectorFile, type ConnectorItem, type Registration, type Row, type Template,
 } from './connector-model'
 
+const gmailLabels = new Map([
+  ['INBOX', '받은편지함'], ['SENT', '보낸편지함'], ['DRAFT', '임시보관'], ['IMPORTANT', '중요'],
+  ['SPAM', '스팸'], ['TRASH', '휴지통'], ['CATEGORY_PERSONAL', '기본'], ['CATEGORY_PROMOTIONS', '프로모션'],
+  ['CATEGORY_SOCIAL', '소셜'], ['CATEGORY_UPDATES', '업데이트'], ['CATEGORY_FORUMS', '포럼'],
+])
+
+type Segment = { readonly format: 'text' | 'html'; readonly text: string }
+interface MailBody {
+  readonly parts: readonly Segment[]
+  readonly formatted?: readonly Segment[]
+}
+
 export interface Letter {
-  readonly formatted?: string
+  readonly body?: MailBody
+  readonly senderAddress?: string
+  readonly recipientDetails?: string
+  readonly starred: boolean
   readonly labels: readonly string[]
   readonly cc?: string
   readonly sent?: string
@@ -20,12 +35,19 @@ function header(part: Row | null, key: string) {
   return asString(asRecord(entry)?.value)
 }
 
+function contact(value: unknown) {
+  const email = asRecord(asRecord(value)?.emailAddress)
+  const name = asString(value) ?? asString(email?.name)
+  const address = asString(email?.address)
+  return { label: name ?? address, address: name && address !== name ? address : undefined }
+}
+
 function recipients(values: unknown) {
-  if (!Array.isArray(values)) return asString(values)
-  return values.map(value => {
-    const contact = asRecord(asRecord(value)?.emailAddress)
-    return asString(value) ?? asString(contact?.name) ?? asString(contact?.address)
-  }).filter(Boolean).join(', ')
+  const contacts = (Array.isArray(values) ? values : [values]).map(contact).filter(c => c.label)
+  const label = contacts.map(c => c.label).join(', ')
+  const details = contacts.some(c => c.address)
+    ? contacts.map(c => c.address ? `${c.label} <${c.address}>` : c.label).join(', ') : undefined
+  return { label, details }
 }
 
 function attachment(part: Row, body?: Row | null): ConnectorFile | undefined {
@@ -49,32 +71,64 @@ function decodeText(body: Row) {
   } catch { return }
 }
 
-// The normalized Gmail connector returns body.content. The REST shape
-// uses body.data. A named part or an attachment is never message text.
+function bodyViews(plain?: string, markup?: string, mime?: MailBody): MailBody | undefined {
+  // A flat field can complement a single MIME part, never replace an ordered group.
+  if (mime) {
+    if ((!plain && !markup) || mime.parts.length > 1 || (mime.formatted?.length ?? 0) > 1) return mime
+    const part = mime.parts[0]
+    if (part?.format === 'text') plain ??= part.text
+    markup ??= part?.format === 'html' ? part.text : mime.formatted?.[0]?.text
+  }
+  const rich: Segment[] | undefined = markup ? [{ format: 'html', text: markup }] : undefined
+  if (plain) return { parts: [{ format: 'text', text: plain }], formatted: rich }
+  return rich && { parts: rich }
+}
+
+// Only alternatives represent the same content. Keep mixed siblings in
+// both views, with each segment's own rendering rules.
+function multipart(children: MailBody[], alternative: boolean): MailBody | undefined {
+  if (children.length < 2) return children[0]
+  if (alternative) {
+    const normal = children.find(child => child.parts.some(p => p.format === 'text')) ?? children[0]!
+    const rich = children.find(child => child.formatted || child.parts.some(p => p.format === 'html'))
+    return !rich || rich === normal ? normal : { parts: normal.parts, formatted: rich.formatted ?? rich.parts }
+  }
+  return {
+    parts: children.flatMap(c => c.parts),
+    formatted: children.some(c => c.formatted) ? children.flatMap(c => c.formatted ?? c.parts) : undefined,
+  }
+}
+
 function messageParts(payload: Row | null) {
-  const pending = payload ? [payload] : []
   const files: ConnectorFile[] = []
-  let plain: string | undefined, markup: string | undefined
-  while (pending.length) {
-    const part = pending.pop()!
+  let unnamed = false
+  function read(part: Row | null): MailBody | undefined {
+    if (!part || hasError(part)) return
     const body = asRecord(part.body)
-    if (hasError(part) || hasError(body)) continue
+    if (hasError(body)) return
     const file = attachment(part, body)
-    if (file) { files.push(file); continue }
+    if (file) { files.push(file); return }
     if (/^attachment(?:\s*;|$)/i.test(header(part, 'content-disposition') ?? '')
-      || body?.attachment_id || body?.attachmentId) continue
+      || body?.attachment_id || body?.attachmentId) {
+      unnamed = true
+      return
+    }
     const mime = asString(part.mime_type ?? part.mimeType)?.split(';')[0]?.trim().toLowerCase()
     if ((!mime || mime.startsWith('multipart/')) && Array.isArray(part.parts)) {
-      for (let i = part.parts.length - 1; i >= 0; i--) {
-        const child = asRecord(part.parts[i])
-        if (child) pending.push(child)
+      const children: MailBody[] = []
+      for (const raw of part.parts) {
+        const child = read(asRecord(raw))
+        if (child) children.push(child)
       }
+      return multipart(children, mime === 'multipart/alternative')
     }
-    if (!body) continue
-    if (mime === 'text/plain' && !plain?.trim()) plain = decodeText(body)
-    if (mime === 'text/html' && !markup?.trim()) markup = decodeText(body)
+    if (!body) return
+    if (mime === 'text/plain') return bodyViews(bodyText(decodeText(body)))
+    if (mime === 'text/html') return bodyViews(undefined, asString(decodeText(body)))
+    return undefined
   }
-  return { plain, markup, files }
+  const body = read(payload)
+  return { body, files, unnamed }
 }
 
 function sentTime(row: Row) {
@@ -93,18 +147,22 @@ function email(service: 'gmail' | 'resend' | 'microsoft') {
     const payload = asRecord(row.payload)
     const outlook = asRecord(row.body)
     if (!asString(row.id) || hasError(payload) || hasError(outlook)) return null
-    const from = asRecord(asRecord(row.from)?.emailAddress)
+    const from = contact(asString(row.sender) ?? asString(row.from_) ?? row.from ?? row.sender)
+    const to = recipients(row.toRecipients ?? row.to)
+    const cc = recipients(row.ccRecipients ?? row.cc)
     const subject = asString(row.subject) ?? header(payload, 'subject') ?? asString(row.display_title)
     const gmail = service === 'gmail' ? messageParts(payload) : undefined
     const kind = asString(outlook?.contentType)?.toLowerCase()
-    const plain = bodyText(row.plaintextBody) ?? bodyText(row.text) ?? bodyText(gmail?.plain)
+    const plain = bodyText(row.plaintextBody) ?? bodyText(row.text)
       ?? (kind === 'text' ? bodyText(outlook?.content) : undefined)
-    const markup = asString(row.htmlBody) ?? asString(row.html) ?? asString(gmail?.markup)
+    const markup = asString(row.htmlBody) ?? asString(row.html)
       ?? (kind === 'html' ? asString(outlook?.content) : undefined)
-    const excerpt = asString(row.snippet) ?? asString(row.bodyPreview) ?? plain
-    const sender = asString(row.sender) ?? asString(row.from_) ?? asString(row.from) ?? asString(from?.name)
-      ?? asString(from?.address) ?? header(payload, 'from')
-    if (!subject && !sender && !excerpt) return null
+    const body = bodyViews(plain, markup, gmail?.body)
+    const text = body?.parts.filter(p => p.format === 'text').map(p => p.text).join('\n\n') || undefined
+    const htmlOnly = !text && body?.parts.length === 1 ? body.parts[0]?.text : undefined
+    const excerpt = asString(row.snippet) ?? asString(row.bodyPreview) ?? text
+    const sender = from.label ?? header(payload, 'from')
+    if (!subject && !sender && !excerpt && !body && !gmail?.unnamed && !gmail?.files.length) return null
     const href = service === 'gmail' ? serviceLink(row.display_url ?? row.viewUrl ?? envelope?.viewUrl, 'mail.google.com')
       : service === 'microsoft' ? serviceLink(row.webLink, 'outlook.office.com', 'outlook.office365.com', 'outlook.live.com')
         : serviceLink(row.url, 'resend.com')
@@ -118,26 +176,30 @@ function email(service: 'gmail' | 'resend' | 'microsoft') {
         if (file) files.push({ ...file, inline: true })
       }
     }
+    const hasAttachment = !!gmail?.unnamed || (!files.length && (row.has_attachment === true || row.hasAttachments === true))
     const values = row.labels ?? row.label_ids ?? row.labelIds ?? row.categories
     const labels = Array.isArray(values) ? values.flatMap(raw => asString(raw) ?? []) : []
+    const tags = gmail ? labels.filter(label => label !== 'UNREAD' && label !== 'STARRED')
+      .map(label => gmailLabels.get(label) ?? label) : labels
+    const starred = !!gmail && labels.includes('STARRED')
     const read = row.is_read ?? row.isRead
-    const unread = typeof read === 'boolean' ? !read : labels.includes('UNREAD') ? true : undefined
+    const unread = typeof read === 'boolean' ? !read : gmail && labels.includes('UNREAD') ? true : undefined
     const sent = sentTime(row) ?? header(payload, 'date')
     return {
       kind: 'mail', title: subject ?? '제목 없음', href, excerpt, files,
-      bodyText: plain ?? markup, bodyFormat: !plain && markup ? 'html' : undefined,
-      textLabel: plain || markup ? '메일 본문' : '메일 미리보기',
+      bodyText: text ?? htmlOnly, bodyFormat: htmlOnly ? 'html' : undefined,
+      textLabel: body ? '메일 본문' : '메일 미리보기',
       mail: {
-        formatted: plain ? markup : undefined,
-        labels: labels.filter(label => label !== 'UNREAD'), sent, unread,
-        hasAttachment: row.has_attachment === true || row.hasAttachments === true,
-        cc: recipients(row.ccRecipients ?? row.cc) || header(payload, 'cc'),
+        body, labels: tags, sent, unread, starred, hasAttachment,
+        senderAddress: from.address, recipientDetails: to.details,
+        cc: cc.details ?? (cc.label || header(payload, 'cc')),
       },
       metadata: meta({
-        sender, recipient: recipients(row.toRecipients ?? row.to) || header(payload, 'to'),
-        messages: nonnegativeInt(envelope?.messageCount), attachments: files.length ? String(files.length) : undefined,
+        sender, recipient: to.label || header(payload, 'to'),
+        messages: nonnegativeInt(envelope?.messageCount),
+        attachments: hasAttachment ? '첨부 있음' : files.length ? String(files.length) : undefined,
         status: row.last_event ?? (unread === undefined ? undefined : unread ? '읽지 않음' : '읽음'),
-        updated: date(sent), labels: labels.join(', '),
+        updated: date(sent), labels: (starred ? ['별표', ...tags] : tags).join(', '),
       }),
     }
   }

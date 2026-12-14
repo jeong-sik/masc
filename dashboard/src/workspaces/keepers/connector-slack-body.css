@@ -7,6 +7,7 @@
   color: var(--fg-1);
 }
 .csl-body > :not(.udiff-shell,.rich-code-card) { white-space: pre-wrap; }
+.connector-results[data-service="slack"] .connector-grid .dtable td { white-space: pre-wrap; }
 .csl-body > * + * { margin-block-start: .45em; }
 .csl-body a { color: var(--info-fg); text-decoration: underline; text-underline-offset: .15em; }
 .csl-body mark { background: var(--info-soft); color: var(--info-fg); border-radius: 3px; }

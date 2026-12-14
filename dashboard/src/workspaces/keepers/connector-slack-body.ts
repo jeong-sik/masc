@@ -2,7 +2,7 @@ import { createElement, type ReactNode } from 'react'
 import { html } from '../../lib/html'
 import { unifiedDiffStats } from '../../components/common/unified-diff'
 import { ConnectorCode } from './connector-prose'
-import type { MessageBlock, SlackRun } from './connector-slack-text'
+import type { MessageBlock, SlackList, SlackRun } from './connector-slack-text'
 import './connector-slack-body.css'
 
 function renderRuns(runs: readonly SlackRun[]) {
@@ -19,13 +19,16 @@ function renderRuns(runs: readonly SlackRun[]) {
   })
 }
 
+function renderList(list: SlackList, key: number): ReactNode {
+  return createElement(list.ordered ? 'ol' : 'ul', { key, start: list.ordered ? list.start : undefined },
+    list.rows.map(({ runs, nested }, i) => html`<li key=${i}>${renderRuns(runs)}${nested.map(renderList)}</li>`))
+}
+
 export function ConnectorSlackBody({ blocks }: { readonly blocks: readonly MessageBlock[] }) {
   return html`<div className="csl-body" dir="auto">
     ${blocks.map((block, i) => {
       switch (block.type) {
-        case 'list':
-          return createElement(block.ordered ? 'ol' : 'ul', { key: i, start: block.ordered ? block.start : undefined },
-            block.rows.map((row, j) => html`<li key=${j}>${renderRuns(row)}</li>`))
+        case 'list': return renderList(block, i)
         case 'quote': return html`<blockquote key=${i}>${renderRuns(block.runs)}</blockquote>`
         case 'section': return html`<div key=${i}>${renderRuns(block.runs)}</div>`
         case 'code': {

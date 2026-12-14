@@ -11,10 +11,17 @@ export type SlackRun = {
   readonly href?: string
 }
 
+export type SlackList = {
+  readonly type: 'list'
+  readonly rows: { runs: SlackRun[]; nested: SlackList[] }[]
+  readonly ordered: boolean
+  readonly start: number
+}
+
 export type MessageBlock =
   | { readonly type: 'section' | 'quote'; readonly runs: readonly SlackRun[] }
   | { readonly type: 'code'; readonly text: string }
-  | { readonly type: 'list'; readonly rows: readonly SlackRun[][]; readonly ordered: boolean; readonly start: number }
+  | SlackList
 
 const icons = new Map([
   ['+1', '👍'], ['thumbsup', '👍'], ['eyes', '👀'], ['heart', '❤️'], ['tada', '🎉'],
@@ -35,13 +42,14 @@ function unescapeSlack(text: string) {
 function link(target: string, label: string | undefined, active: boolean): SlackRun {
   const href = active ? serviceLink(target, 'github.com', 'docs.google.com', 'drive.google.com',
     '.atlassian.net', 'www.notion.so', 'notion.so', 'app.asana.com', 'www.figma.com') : null
-  return { text: label ?? target, href: href ?? undefined }
+  const text = !active && label && label !== target ? label + ' (' + target + ')' : label ?? target
+  return { text, href: href ?? undefined }
 }
 
 // Only recognize Slack delimiters, never pass a message to an HTML parser.
 function inline(text: string, active: boolean): SlackRun[] {
   const result: SlackRun[] = []
-  const tokens = /`([^`\n]+)`|<(https:\/\/[^\s<>|]+)(?:\|([^<>\n]+))?>|<([#@])[\w-]+\|([^<>\n]+)>|<!((?:here|channel|everyone))>|(?<![\p{L}\p{N}_])([*_~])([^\s*_~\n](?:[^*_~\n]*?[^\s*_~\n])?)\7(?![\p{L}\p{N}_])|:([+\w-]+):/gu
+  const tokens = /`([^`\n]+)`|<(https:\/\/[^\s<>|]+)(?:\|([^<>\n]+))?>|<([#@])[\w-]+\|([^<>\n]+)>|<!((?:here|channel|everyone))>|(?<![\p{L}\p{N}_])([*_~])([^\s*_~\n](?:[^*_~\n]*?[^\s*_~\n])?)\7(?:(?![\p{L}\p{N}_])|(?=\p{Script=Hangul}))|:([+\w-]+):/gu
   let offset = 0
   for (const match of text.matchAll(tokens)) {
     if (offset < match.index) result.push({ text: unescapeSlack(text.slice(offset, match.index)) })
@@ -80,10 +88,15 @@ function mrkdwn(text: string, active: boolean) {
   let offset = 0
   while (offset < text.length) {
     const start = text.indexOf('```', offset)
-    const end = start < 0 ? -1 : text.indexOf('```', start + 3)
-    if (end < 0) { prose(text.slice(offset)); break }
+    if (start < 0) { prose(text.slice(offset)); break }
     prose(text.slice(offset, start).replace(/\r?\n$/, ''))
-    const value = text.slice(start + 3, end).replace(/^\r?\n/, '').replace(/\r?\n$/, '')
+    const end = text.indexOf('```', start + 3)
+    if (end < 0) {
+      blocks.push({ type: 'section', runs: [{ text: text.slice(start) }] })
+      break
+    }
+    // The diff reader already consumes the final line terminator.
+    const value = text.slice(start + 3, end).replace(/^\r?\n/, '')
     blocks.push({ type: 'code', text: unescapeSlack(value) })
     offset = end + 3
     if (text[offset] === '\n') offset++
@@ -91,7 +104,7 @@ function mrkdwn(text: string, active: boolean) {
   return blocks
 }
 
-function richRuns(raw: unknown) {
+function richRuns(raw: unknown, preformatted = false) {
   if (!Array.isArray(raw)) return
   const runs: SlackRun[] = []
   for (const value of raw) {
@@ -102,9 +115,11 @@ function richRuns(raw: unknown) {
       code: style?.code === true, strike: style?.strike === true }
     if (item.type === 'text' && typeof item.text === 'string') runs.push({ text: item.text, ...marks })
     else if (item.type === 'link' && asString(item.url)) {
-      runs.push({ ...link(asString(item.url)!, asString(item.text), true), ...marks })
-    } else if (item.type === 'emoji' && asString(item.name)) runs.push({ text: slackEmoji(asString(item.name)!) })
-    else return
+      runs.push({ ...link(asString(item.url)!, asString(item.text), !preformatted && !marks.code), ...marks })
+    } else if (item.type === 'emoji' && asString(item.name)) {
+      const name = asString(item.name)!
+      runs.push({ text: preformatted || marks.code ? ':' + name + ':' : slackEmoji(name), ...marks })
+    } else return
   }
   return runs
 }
@@ -126,23 +141,33 @@ function richBlocks(raw: unknown) {
       continue
     }
     if (block.type !== 'rich_text' || !Array.isArray(block.elements)) return
+    const lists: SlackList[] = []
     for (const element of block.elements) {
       const item = asRecord(element)
       if (!item || hasError(item)) return
       if (item.type === 'rich_text_list') {
         if (!Array.isArray(item.elements) || !['ordered', 'bullet'].includes(asString(item.style, ''))) return
-        const rows: SlackRun[][] = []
+        // A nested list needs a real parent. Never allocate padding from the wire value.
+        const depth = item.indent ?? 0
+        if (typeof depth !== 'number' || !Number.isSafeInteger(depth) || depth < 0 || depth > lists.length) return
+        const rows: SlackList['rows'] = []
         for (const child of item.elements) {
           const section = asRecord(child)
           if (!section || hasError(section) || section.type !== 'rich_text_section') return
           const runs = richRuns(section.elements)
-          if (!runs) return
-          rows.push(runs)
+          if (!runs?.some(run => run.text.trim())) return
+          rows.push({ runs, nested: [] })
         }
         const start = typeof item.offset === 'number' && Number.isSafeInteger(item.offset) ? item.offset + 1 : 1
-        blocks.push({ type: 'list', ordered: item.style === 'ordered', rows, start })
+        const parent = depth ? lists[depth - 1]?.rows.at(-1)?.nested : blocks
+        if (!parent) return
+        const list: SlackList = { type: 'list', ordered: item.style === 'ordered', rows, start }
+        parent.push(list)
+        lists.length = depth
+        lists.push(list)
       } else {
-        const runs = richRuns(item.elements)
+        lists.length = 0
+        const runs = richRuns(item.elements, item.type === 'rich_text_preformatted')
         if (!runs) return
         if (item.type === 'rich_text_preformatted') blocks.push({ type: 'code', text: runs.map(r => r.text).join('') })
         else if (item.type === 'rich_text_quote') blocks.push({ type: 'quote', runs })
@@ -154,17 +179,22 @@ function richBlocks(raw: unknown) {
   return blocks
 }
 
-function plain(blocks: readonly MessageBlock[]) {
+function plain(blocks: readonly MessageBlock[], indent = ''): string {
   const join = (runs: readonly SlackRun[]) => runs.map(run => run.text).join('')
-  return blocks.map(block => block.type === 'list' ? block.rows.map(join).join('\n')
-    : block.type === 'code' ? block.text : join(block.runs)).join('\n')
+  return blocks.map(block => {
+    if (block.type !== 'list') return block.type === 'code' ? block.text : join(block.runs)
+    return block.rows.map(({ runs, nested }, i) =>
+      indent + (block.ordered ? block.start + i + '. ' : '- ') + join(runs)
+      + (nested.length ? '\n' + plain(nested, indent + '  ') : '')).join('\n')
+  }).join('\n')
 }
 
 export function slackText(row: Row, transcript: boolean) {
-  const original = asString(row.text)
+  const original = typeof row.text === 'string' && row.text.trim() ? row.text : undefined
   const rich = richBlocks(row.blocks)
-  const blocks = rich?.length && plain(rich).trim() ? rich
-    : original && row.mrkdwn !== false ? mrkdwn(original, !transcript) : undefined
+  const text = rich?.length && plain(rich)
+  if (text && text.trim()) return { excerpt: text, message: rich }
+  const blocks = original && row.mrkdwn !== false ? mrkdwn(original, !transcript) : undefined
   const excerpt = blocks?.length ? plain(blocks) || original : original
   return { excerpt, message: blocks?.length ? blocks : undefined }
 }

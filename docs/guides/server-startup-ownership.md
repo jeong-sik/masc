@@ -18,9 +18,8 @@ after `scripts/install-local-build.sh`:
 
 1. It asks the kernel which process holds the workspace lease and which
    port that process announces: a server locks the byte of its port on
-   `<lease>.single-user-server`, or on `<lease>.account-server` when it is
-   the account server, once its listener is bound. Only the lease owner that
-   announces the selected port is asked to stop. What answers on the port
+   `<lease>.account-server` once its listener is bound. Only the lease owner
+   that announces the selected port is asked to stop. What answers on the port
    decides nothing: restart reads from it only the version, on the compact
    `/health`, after the kernel named the server. A lease owner that
    announces another port is refused with that port. A lease owner that

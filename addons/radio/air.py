@@ -1896,8 +1896,11 @@ class AirEngine:
 
         if started_fill and (self._next_boundary is None or cur["ends_at"] < self._next_boundary):
             self._next_boundary = cur["ends_at"]
-        if self.breaks and not has_queued and not has_open_panel and playing_at(cur, now):
-            self._prepare_station_break(ch, st, cur, now, key, slot_end)
+        if self.breaks:
+            if not has_queued and not has_open_panel and playing_at(cur, now):
+                self._prepare_station_break(ch, st, cur, now, key, slot_end)
+            else:
+                self.breaks.upcoming.pop(ch.id, None)
         if stop_grace or waiting_for_review:
             return local_action
         if self._covered_handover(ch, shift_row, cur, now):
@@ -2003,19 +2006,29 @@ class AirEngine:
                                now: float, key: str, slot_end: int) -> None:
         """Choose off-queue, without consuming rotation history or reserving airtime."""
         reel = self.breaks
+        if not reel:
+            return
         boundary = current["ends_at"]
-        if (not reel or reel.suspended or boundary - now > VOICE_LOOKAHEAD_SECONDS
+        if (reel.suspended or boundary - now > VOICE_LOOKAHEAD_SECONDS
                 or (ch.shows and boundary >= slot_end)
-                or self.store.next_queued(ch.id)):
+                or self.store.next_queued(ch.id)
+                or self.store.count_open_panel_asks(ch.id)):
+            reel.upcoming.pop(ch.id, None)
             return
         plan = reel.upcoming.get(ch.id)
-        if plan and (plan.after, plan.boundary, plan.programme) == (current["id"], boundary, key):
-            return
+        same_slot = bool(plan and (plan.after, plan.boundary, plan.programme) == (current["id"], boundary, key))
         after_notice = (self._spot_streak[ch.id] > 0 if ch.id in self._spot_streak else
                         self.store.follows_station_notice(ch.id, key, playing_id=current["id"]))
-        clip = self._select_station_break(reel, ch, st, boundary, slot_end, queued=None, after_notice=after_notice)
-        if clip:
-            reel.upcoming[ch.id] = PreparedBreak(current["id"], boundary, key, clip)
+        clip = self._select_station_break(
+            reel, ch, st, boundary, slot_end, queued=None, after_notice=after_notice,
+            preferred=plan.clip if same_slot else None,
+        )
+        if clip is None:
+            reel.upcoming.pop(ch.id, None)
+            return
+        if same_slot and clip == plan.clip:
+            return
+        reel.upcoming[ch.id] = PreparedBreak(current["id"], boundary, key, clip)
 
     def _select_station_break(self, reel: StationBreaks, ch: ChannelConfig, st: StationConfig,
                               now: float, slot_end: int, queued: dict | None, *,
@@ -3214,6 +3227,9 @@ class AirEngine:
             if (not plan or plan.after != current["id"] or plan.boundary != boundary
                     or self.breaks.suspended or plan.programme != self._programme_key(ch, now)
                     or self.store.count_open_panel_asks(ch.id)
+                    or (plan.clip.rotation.minute is not None
+                        and bool(self.store.list_listener_requests(
+                            channel=ch.id, status=RequestStatus.PENDING, limit=1)))
                     or (self.stage_active_fn and self.stage_active_fn(ch.id, now))):
                 return None
             return plan.segment_id, plan.clip.filename

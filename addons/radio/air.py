@@ -73,6 +73,8 @@ from voice import DialogueChime, DialogueVoices, SpeechTiming, VoiceSynthesizer,
 
 LOG = logging.getLogger("radio.air")
 HANDOVER_SECONDS = 4 * 60
+# The aired turns of one panel conversation that a host or guest reads.
+THREAD_HISTORY_TURNS = 10
 
 
 def _safe_unlink(path: Path):
@@ -1116,7 +1118,8 @@ class AirEngine:
                     and line["speaker"] == ask["host"] and line["thread_id"] == ask["thread_id"]
                     and self._question_can_air(ch, line, now))
 
-    def inbox_history(self, ask: dict, now: float, *, preparing: bool, limit: int = 10) -> list[dict]:
+    def inbox_history(self, ask: dict, now: float, *, preparing: bool,
+                      limit: int = THREAD_HISTORY_TURNS) -> list[dict]:
         history = self.store.aired_thread_history(ask["channel"], ask["thread_id"], limit)
         if not preparing:
             return history

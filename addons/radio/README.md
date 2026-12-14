@@ -108,6 +108,14 @@ participating Keepers through Patchbay cables.
   pairs and flags an in-progress reply with `answer_playing`.
   Its `gap_seconds` measures the interval from
   the end of the question to the start of the answer, including interludes.
+  `radio_status.channel.panel_thread` lists the latest ten started turns of
+  that exchange's conversation, oldest first. A guest reads the turns of its
+  own conversation the same way as `thread_history`. A turn with status
+  `skipped` or `failed` may not have been heard in full. A withdrawn answer
+  shows without text while its conversation is still listed. The list holds
+  one conversation and switches when another conversation's answer airs.
+  It is empty while the slot has no exchange, except that a continuous
+  programme keeps the previous slot's conversation while it can be continued.
   A started clip gives no guarantee of playback on a listener's device.
   A handover in `channel.active_shift.previous_show_handover` also includes
   the preceding slot's `panel_recap` for review.

@@ -2,11 +2,53 @@ module Schema = Graphql.Schema
 module Arg = Schema.Arg
 module Storage = Keeper_storage
 module Name = Keeper_id.Keeper_name
+module Disk = Keeper_disk_pressure
 open Result.Syntax
 
 type backend_kind =
   | Backend_local
   | Backend_s3
+
+type volume =
+  { snapshot : Disk.disk_snapshot
+  ; shares_workspace_disk : bool option
+  }
+
+type located_folder =
+  { base_path : string
+  ; folder : Storage.inspection
+  }
+
+let device path =
+  match Unix.stat path with
+  | stats -> Some stats.Unix.st_dev
+  | exception Unix.Unix_error _ -> None
+;;
+
+(* A bucket has no local filesystem to measure. Only a local folder still at
+   its registered identity is measured: statvfs on whatever sits at an
+   unverified path describes some other disk. A failed probe is logged by
+   [Disk.probe_directory] and leaves the volume unknown, and so does a
+   filesystem that reports no size, which has nothing to fill. The registered
+   folder may be a network or cloud mount, so the statvfs and both stats run
+   off the request fiber together. *)
+let measure { base_path; folder } =
+  match folder.backend with
+  | Storage.S3_inspection (_ : Storage.s3_target) -> None
+  | Storage.Local_inspection when not folder.directory_verified -> None
+  | Storage.Local_inspection ->
+    Eio_guard.run_in_systhread ~label:"graphql_shared_storage.volume" (fun () ->
+      match Disk.probe_directory folder.path with
+      | Disk.Probe_error (_ : string) -> None
+      | Disk.Snapshot snapshot when snapshot.total_bytes <= 0 -> None
+      | Disk.Snapshot snapshot ->
+        let shares_workspace_disk =
+          match device folder.path, device (Config_dir_resolver.masc_root ~base_path) with
+          | Some folder_device, Some workspace_device -> Some (folder_device = workspace_device)
+          | None, (Some _ | None) | Some _, None -> None
+        in
+        Some { snapshot; shares_workspace_disk })
+;;
 
 let make_field ~read =
   let access =
@@ -83,37 +125,68 @@ let make_field ~read =
             ~resolve:(fun _ (g : Storage.lane_grant) -> g.permission)
         ]
   in
+  let level =
+    Schema.enum "SharedStorageVolumeLevel"
+      ~values:
+        [ Schema.enum_value "ROOMY" ~value:Disk.Roomy
+        ; Schema.enum_value "LOW" ~value:Disk.Low
+        ; Schema.enum_value "CRITICAL" ~value:Disk.Critical
+        ]
+  in
+  (* Byte counts exceed GraphQL's 32-bit Int, so they travel as decimal
+     strings like RuntimeStoreComplete.bytes. *)
+  let volume =
+    Schema.obj "SharedStorageVolume"
+      ~fields:
+        [ Schema.field "totalBytes" ~typ:(Schema.non_null Schema.string) ~args:[]
+            ~resolve:(fun _ (v : volume) -> Int.to_string v.snapshot.total_bytes)
+        ; Schema.field "availableBytes" ~typ:(Schema.non_null Schema.string) ~args:[]
+            ~resolve:(fun _ (v : volume) -> Int.to_string v.snapshot.available_bytes)
+        ; Schema.field "usedPercent" ~typ:(Schema.non_null Schema.float) ~args:[]
+            ~resolve:(fun _ (v : volume) -> v.snapshot.capacity_percent)
+        ; Schema.field "level" ~typ:(Schema.non_null level) ~args:[]
+            ~resolve:(fun _ (v : volume) -> Disk.space_level v.snapshot)
+        ; Schema.field "sharesWorkspaceDisk" ~typ:Schema.bool ~args:[]
+            ~doc:"True when the folder and the workspace .masc are on one filesystem, so they draw on one free space. False for different filesystems, which can still share a pool such as an APFS container. Null when either could not be read."
+            ~resolve:(fun _ (v : volume) -> v.shares_workspace_disk)
+        ]
+  in
   let folder =
     Schema.obj "SharedStorageFolder"
       ~fields:
         [ Schema.field "name" ~typ:(Schema.non_null Schema.string) ~args:[]
-            ~resolve:(fun _ (f : Storage.inspection) -> f.name)
+            ~resolve:(fun _ (o : located_folder) -> o.folder.name)
         ; Schema.field "path" ~typ:(Schema.non_null Schema.string) ~args:[]
-            ~resolve:(fun _ (f : Storage.inspection) -> f.path)
+            ~resolve:(fun _ (o : located_folder) -> o.folder.path)
         ; Schema.field "backend" ~typ:(Schema.non_null backend_enum) ~args:[]
-            ~resolve:(fun _ (f : Storage.inspection) ->
-              match f.backend with
+            ~resolve:(fun _ (o : located_folder) ->
+              match o.folder.backend with
               | Storage.Local_inspection -> Backend_local
               | Storage.S3_inspection _ -> Backend_s3)
         ; Schema.field "s3" ~typ:s3_info ~args:[]
-            ~resolve:(fun _ (f : Storage.inspection) ->
-              match f.backend with
+            ~resolve:(fun _ (o : located_folder) ->
+              match o.folder.backend with
               | Storage.Local_inspection -> None
               | Storage.S3_inspection s3 -> Some s3)
         ; Schema.field "revision" ~typ:(Schema.non_null Schema.string) ~args:[]
-            ~resolve:(fun _ (f : Storage.inspection) -> f.revision)
+            ~resolve:(fun _ (o : located_folder) -> o.folder.revision)
         ; Schema.field "directoryVerified" ~typ:(Schema.non_null Schema.bool) ~args:[]
-            ~resolve:(fun _ (f : Storage.inspection) -> f.directory_verified)
+            ~resolve:(fun _ (o : located_folder) -> o.folder.directory_verified)
         ; Schema.field "grants" ~typ:(Schema.non_null (Schema.list (Schema.non_null grant)))
-            ~args:[] ~resolve:(fun _ (f : Storage.inspection) -> f.checked_grants)
+            ~args:[] ~resolve:(fun _ (o : located_folder) -> o.folder.checked_grants)
         ; Schema.field "laneGrants" ~typ:(Schema.non_null (Schema.list (Schema.non_null lane_grant)))
-            ~args:[] ~resolve:(fun _ (f : Storage.inspection) -> f.lane_grants)
+            ~args:[] ~resolve:(fun _ (o : located_folder) -> o.folder.lane_grants)
+        ; Schema.field "volume" ~typ:volume ~args:[]
+            ~doc:"The filesystem holding the folder, as statvfs reports it, measured when this field is read. Null for a bucket, when the directory is not verified, the probe failed or the filesystem reports no size. A folder a cloud app syncs on this computer reports the local disk, not the cloud plan; a network or FUSE mount reports what its filesystem reports."
+            ~resolve:(fun _ (o : located_folder) -> measure o)
         ]
   in
   Schema.io_field "sharedStorage"
     ~doc:"Operator-only local folder registrations and saved grants. Checks directory and Keeper identity without listing files or observing cloud sync."
     ~typ:(Schema.non_null (Schema.list (Schema.non_null folder)))
-    ~args:[] ~resolve:(fun info () -> read info.Schema.ctx)
+    ~args:[] ~resolve:(fun info () ->
+      let* base_path, folders = read info.Schema.ctx in
+      Ok (List.map (fun folder -> { base_path; folder }) folders))
 ;;
 
 type action = Allow_read | Allow_read_write | Revoke

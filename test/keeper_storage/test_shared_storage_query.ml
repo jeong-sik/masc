@@ -125,6 +125,32 @@ let run ~base_path ?(caller = Masc_test_deps.operator_caller ())
   Yojson.Safe.from_string response.body
 ;;
 
+let test_volume ~base_path (_ : query) =
+  let path = Filename.concat base_path "volume" in
+  Unix.mkdir path 0o700;
+  Result.get_ok (Storage.set ~base_path ~name:"volume" ~path ~grants:[]);
+  let volume () =
+    match rows (run ~base_path
+        "{ sharedStorage { volume { totalBytes availableBytes usedPercent level sharesWorkspaceDisk } } }") with
+    | [row] -> Json.member "volume" row
+    | _ -> Alcotest.fail "expected one registration"
+  in
+  let measured = volume () in
+  let bytes field = Json.member field measured |> Json.to_string |> int_of_string in
+  let total = bytes "totalBytes" and available = bytes "availableBytes" in
+  let used = Json.member "usedPercent" measured |> Json.to_number in
+  let check = Alcotest.(check bool) in
+  check "statvfs of the folder's disk" true
+    (total > 0 && 0 <= available && available <= total && 0.0 <= used && used <= 100.0);
+  check "a level from the host disk thresholds" true
+    (List.mem (Json.member "level" measured) [`String "ROOMY"; `String "LOW"; `String "CRITICAL"]);
+  check "a folder inside the workspace shares the .masc disk" true
+    (Json.member "sharesWorkspaceDisk" measured = `Bool true);
+  Unix.rename path (path ^ ".old");
+  Unix.mkdir path 0o700;
+  check "a replaced directory is not measured" true (volume () = `Null)
+;;
+
 let revision ~base_path =
   match rows (run ~base_path "{ sharedStorage { revision } }") with
   | [row] -> Json.member "revision" row |> Json.to_string
@@ -844,6 +870,7 @@ let () =
   Alcotest.run "Shared storage"
     [ "query",
       [ Alcotest.test_case "admin inventory and identity checks" `Quick (with_workspace test_query)
+      ; Alcotest.test_case "measure a verified folder's disk" `Quick (with_workspace test_volume)
       ; Alcotest.test_case "failed inventory" `Quick (with_workspace test_failure)
       ; Alcotest.test_case "assign, transfer, downgrade, revoke and refuse stale edits" `Quick
           (with_workspace test_assign)

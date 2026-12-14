@@ -3211,6 +3211,7 @@ type SharedStorageFolder {
   directoryVerified: Boolean!
   grants: [SharedStorageGrant!]!
   laneGrants: [SharedStorageAddonGrant!]!
+  volume: SharedStorageVolume
 }
 
 type SharedStorageGrant {
@@ -3323,6 +3324,20 @@ enum SharedStorageS3Provider {
   CLOUDFLARE_R2
   AWS_S3
   S3_COMPATIBLE
+}
+
+type SharedStorageVolume {
+  totalBytes: String!
+  availableBytes: String!
+  usedPercent: Float!
+  level: SharedStorageVolumeLevel!
+  sharesWorkspaceDisk: Boolean
+}
+
+enum SharedStorageVolumeLevel {
+  ROOMY
+  LOW
+  CRITICAL
 }
 
 union SkillCatalog = SkillCatalogReady | SkillCatalogUnready

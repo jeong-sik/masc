@@ -262,3 +262,62 @@
 .storage-editor label.storage-s3-checkbox:has(:checked) {
   background: transparent;
 }
+
+/* Disk holding a folder: the same reading as the host storage card. */
+.storage-volume {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  margin-top: var(--sp-2);
+}
+
+.storage-volume-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  font-size: var(--fs-12);
+}
+
+.storage-volume-top strong {
+  color: var(--fg-1);
+  font-size: var(--fs-13);
+}
+
+.storage-volume-total {
+  color: var(--fg-3);
+}
+
+.storage-volume-pct {
+  font-weight: 600;
+  color: var(--fg-2);
+}
+
+.storage-volume-pct[data-tone="ok"] { color: var(--ok-fg); }
+.storage-volume-pct[data-tone="warn"] { color: var(--warn-fg); }
+.storage-volume-pct[data-tone="bad"] { color: var(--err-fg); }
+
+.storage-volume-track {
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-3);
+  overflow: hidden;
+}
+
+.storage-volume-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--fg-3);
+  transition: width 160ms var(--ease);
+}
+
+.storage-volume-fill[data-tone="ok"] { background: var(--ok); }
+.storage-volume-fill[data-tone="warn"] { background: var(--warn); }
+.storage-volume-fill[data-tone="bad"] { background: var(--err); }
+
+.storage-volume-note {
+  margin: 0;
+  color: var(--fg-3);
+  font-size: var(--fs-12);
+}

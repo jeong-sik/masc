@@ -32,6 +32,21 @@ let critical_space_available_pct = 5.0
 let critical_space_available_bytes = 2 * 1024 * 1024 * 1024
 let enospc_recent_window_sec = 900.0
 
+type space_level =
+  | Roomy
+  | Low
+  | Critical
+
+let space_level (s : disk_snapshot) =
+  if
+    s.available_percent <= critical_space_available_pct
+    || s.available_bytes <= critical_space_available_bytes
+  then Critical
+  else if s.available_percent <= low_space_available_pct
+  then Low
+  else Roomy
+;;
+
 let health_status_to_string = function
   | Healthy -> "healthy"
   | Low_space -> "low_space"
@@ -58,13 +73,10 @@ let classify_health ?now ~enospc_observations ~last_enospc_ts snapshot =
     match snapshot with
     | Probe_error _ -> Probe_unavailable
     | Snapshot s ->
-      if
-        s.available_percent <= critical_space_available_pct
-        || s.available_bytes <= critical_space_available_bytes
-      then Critical_space
-      else if s.available_percent <= low_space_available_pct
-      then Low_space
-      else Healthy)
+      (match space_level s with
+       | Critical -> Critical_space
+       | Low -> Low_space
+       | Roomy -> Healthy))
 ;;
 
 (* Wire vocabulary read by [Server_health_rollup] via [Health_status.of_string_opt]. *)
@@ -86,13 +98,10 @@ let status_reasons_of snapshot health =
     match snapshot with
     | Probe_error _ -> [ "disk_probe_unavailable" ]
     | Snapshot s ->
-      if
-        s.available_percent <= critical_space_available_pct
-        || s.available_bytes <= critical_space_available_bytes
-      then [ "critical_disk_space" ]
-      else if s.available_percent <= low_space_available_pct
-      then [ "low_disk_space" ]
-      else []
+      (match space_level s with
+       | Critical -> [ "critical_disk_space" ]
+       | Low -> [ "low_disk_space" ]
+       | Roomy -> [])
   in
   match health with
   | Healthy -> []
@@ -190,8 +199,7 @@ let snapshot_of_statvfs ~path ~total_bytes:total_64 ~used_bytes:used_64 ~availab
     }
 ;;
 
-let probe_uncached path =
-  let path = nearest_existing_path path in
+let probe_directory path =
   try
     match
       Eio_guard.run_in_systhread ~label:"keeper_disk_pressure.statvfs" (fun () ->
@@ -220,7 +228,7 @@ let probe_path ?now path =
     when String.equal cached.path path && now -. cached.at < snapshot_ttl_sec () ->
     cached.result
   | Some _ | None ->
-    let result = probe_uncached path in
+    let result = probe_directory (nearest_existing_path path) in
     (match result with
      | Snapshot _ -> Atomic.set cache (Some { path; at = now; result })
      | Probe_error _ -> ());

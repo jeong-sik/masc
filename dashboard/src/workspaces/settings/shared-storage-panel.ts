@@ -19,6 +19,7 @@ import {
 import { StorageCloudOAuth } from './storage-cloud-oauth'
 import { StorageQuickConnect } from './storage-quick-connect'
 import { StorageS3Connect } from './storage-s3-connect'
+import { VolumeMeter } from './storage-volume-meter'
 import './shared-storage.css'
 
 const example = 'masc storage set studio "/path/to/synced/Studio" --unassigned'
@@ -136,6 +137,7 @@ function FolderCard({ folder, controls }: { readonly folder: SharedFolder; reado
           ${s3Info.endpoint} · 리전 ${s3Info.region} · 키 <code>${s3Info.accessKeyHint}</code>
         </p>
       `}
+      <${VolumeMeter} folder=${folder} />
       ${!folder.directoryVerified && html`
         <p className="storage-warning">
           ${isS3
@@ -436,7 +438,7 @@ export function SharedStoragePanel({ keeper, addon, workerState }: {
       ${folders?.map(folder => html`
         <${FolderCard} key=${folder.name} folder=${folder} controls=${controlsFor(folder)} />
       `)}
-      <p className="storage-note">경로 상태는 서버의 로컬 폴더를 기준으로 합니다. 클라우드 동기화 상태는 각 앱에서 확인하세요.</p>
+      <p className="storage-note">경로 상태는 서버의 로컬 폴더를 기준으로 합니다. 용량은 그 폴더가 놓인 파일 시스템이 서버에 알려 준 값입니다. 클라우드 동기화 상태와 요금제 용량은 각 앱에서 확인하세요.</p>
       ${!addon && !keeper && allowed && html`<${StorageCloudOAuth} />`}
       ${!addon && html`<${RegistrationGuide} expanded=${observed?.length === 0 && presets.length === 0} />`}
     </section>

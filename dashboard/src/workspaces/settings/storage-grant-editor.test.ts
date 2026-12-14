@@ -16,7 +16,7 @@ const reader: StorageGrant = { keeperName: keeper.keeperName, access: 'READ', id
 const studio: SharedFolder = {
   backend: 'LOCAL',
   s3: null,
-  laneGrants: [],
+  laneGrants: [], volume: null,
   name: 'studio', path: '/Volumes/Dropbox/Studio', revision: 'r1', directoryVerified: true, grants: [],
 }
 

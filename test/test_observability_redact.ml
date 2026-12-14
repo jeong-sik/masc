@@ -553,8 +553,169 @@ let test_truncate_json_document_keeps_json_parseable () =
   Alcotest.(check bool) "marks the cut" true
     (String_util.contains_substring out "_truncated")
 
+(* An object whose long member came first kept that shrunk member and dropped
+   every member after it, so a tool call log lost the [exit_code], [ok],
+   [is_error] and [error] that followed its [output] (#59449 regression). The
+   members after a shrunk one keep the bytes they need. *)
+let object_members_of_json_string out =
+  match Yojson.Safe.from_string out with
+  | `Assoc fields -> fields
+  | other ->
+    Alcotest.fail ("expected an object, got " ^ Yojson.Safe.to_string other)
+  | exception Yojson.Json_error e ->
+    Alcotest.fail ("stored value is not JSON: " ^ e)
+
+let test_truncate_json_document_keeps_members_after_a_shrunk_one () =
+  let doc =
+    `Assoc
+      [ ("output", `String (String.make 6000 'x'))
+      ; ("exit_code", `Int 0)
+      ; ("ok", `Bool true)
+      ; ("is_error", `Bool false)
+      ; ("error", `Null)
+      ]
+    |> Yojson.Safe.to_string
+  in
+  let out = Observability_redact.truncate_json_document ~max_len:4000 doc in
+  Alcotest.(check bool)
+    (Printf.sprintf "within budget (%d bytes)" (String.length out))
+    true (String.length out <= 4000);
+  let fields = object_members_of_json_string out in
+  Alcotest.(check (list string)) "member order is kept"
+    [ "output"; "exit_code"; "ok"; "is_error"; "error"; "_truncated" ]
+    (List.map fst fields);
+  (match List.assoc_opt "output" fields with
+   | Some (`String cut) ->
+     Alcotest.(check bool)
+       (Printf.sprintf "the long output is cut (%d bytes)" (String.length cut))
+       true (String.length cut < 6000)
+   | _ -> Alcotest.fail "output is missing or not a string");
+  Alcotest.(check (option int)) "keeps exit_code" (Some 0)
+    (match List.assoc_opt "exit_code" fields with
+     | Some (`Int n) -> Some n
+     | _ -> None);
+  Alcotest.(check (option bool)) "keeps ok" (Some true)
+    (match List.assoc_opt "ok" fields with
+     | Some (`Bool b) -> Some b
+     | _ -> None);
+  Alcotest.(check (option bool)) "keeps is_error" (Some false)
+    (match List.assoc_opt "is_error" fields with
+     | Some (`Bool b) -> Some b
+     | _ -> None);
+  Alcotest.(check bool) "keeps a null error" true
+    (match List.assoc_opt "error" fields with Some `Null -> true | _ -> false)
+
+(* A small object after a long member stays whole, and so does an empty
+   string after it. *)
+let test_truncate_json_document_keeps_a_trailing_object_after_a_shrunk_one () =
+  let doc =
+    `Assoc
+      [ ("stdout", `String (String.make 500 'y'))
+      ; ("result", `Assoc [ ("status", `String "ok"); ("count", `Int 3) ])
+      ; ("stderr", `String "")
+      ]
+    |> Yojson.Safe.to_string
+  in
+  let out = Observability_redact.truncate_json_document ~max_len:300 doc in
+  Alcotest.(check bool)
+    (Printf.sprintf "within budget (%d bytes)" (String.length out))
+    true (String.length out <= 300);
+  let fields = object_members_of_json_string out in
+  Alcotest.(check (list string)) "member order is kept"
+    [ "stdout"; "result"; "stderr"; "_truncated" ]
+    (List.map fst fields);
+  (match List.assoc_opt "stdout" fields with
+   | Some (`String cut) ->
+     Alcotest.(check bool)
+       (Printf.sprintf "the long stdout is cut (%d bytes)" (String.length cut))
+       true (String.length cut < 500)
+   | _ -> Alcotest.fail "stdout is missing or not a string");
+  Alcotest.(check string) "keeps the trailing object whole"
+    "{\"status\":\"ok\",\"count\":3}"
+    (match List.assoc_opt "result" fields with
+     | Some v -> Yojson.Safe.to_string v
+     | None -> "(missing)");
+  Alcotest.(check string) "keeps the empty stderr" "\"\""
+    (match List.assoc_opt "stderr" fields with
+     | Some v -> Yojson.Safe.to_string v
+     | None -> "(missing)")
+
+(* Several long members share the budget: each shrunk one leaves the rest at
+   most half of what is left, so all of them stay and the document fits. *)
+let test_truncate_json_document_shares_the_budget_among_long_members () =
+  let doc =
+    `Assoc
+      (List.init 5 (fun i ->
+           (Printf.sprintf "m%d" i, `String (String.make 1000 'z'))))
+    |> Yojson.Safe.to_string
+  in
+  let out = Observability_redact.truncate_json_document ~max_len:1000 doc in
+  Alcotest.(check bool)
+    (Printf.sprintf "within budget (%d bytes)" (String.length out))
+    true (String.length out <= 1000);
+  let fields = object_members_of_json_string out in
+  Alcotest.(check (list string)) "every member stays"
+    [ "m0"; "m1"; "m2"; "m3"; "m4"; "_truncated" ]
+    (List.map fst fields);
+  List.iter
+    (fun (key, value) ->
+      if String.equal key "_truncated" then
+        Alcotest.(check bool) "the marker closes the object" true
+          (value = `Bool true)
+      else
+        match value with
+        | `String cut ->
+          Alcotest.(check bool)
+            (Printf.sprintf "%s is cut (%d bytes)" key (String.length cut))
+            true (String.length cut < 1000)
+        | _ -> Alcotest.fail (key ^ " is not a string"))
+    fields
+
 (* A non-JSON output keeps the historical byte preview so nothing that used to
    be readable changes shape. *)
+(* A shrunk member whose value is an object or an array marks the cut inside
+   that value, and the objects around it take no second marker, even when a
+   member follows it. *)
+let test_truncate_json_document_marks_only_the_cut_node () =
+  let doc =
+    `Assoc
+      [ ( "result",
+          `Assoc [ ( "items", `List [ `String (String.make 500 'q') ] ) ] )
+      ; ("exit_code", `Int 0)
+      ]
+    |> Yojson.Safe.to_string
+  in
+  let out = Observability_redact.truncate_json_document ~max_len:300 doc in
+  Alcotest.(check bool)
+    (Printf.sprintf "within budget (%d bytes)" (String.length out))
+    true (String.length out <= 300);
+  let fields = object_members_of_json_string out in
+  Alcotest.(check (list string)) "root keeps both members and no marker"
+    [ "result"; "exit_code" ]
+    (List.map fst fields);
+  (match List.assoc_opt "result" fields with
+   | Some (`Assoc result_fields) ->
+     Alcotest.(check (list string)) "result carries no second marker" [ "items" ]
+       (List.map fst result_fields);
+     (match List.assoc_opt "items" result_fields with
+      | Some (`List items) ->
+        (match items with
+         | [ `String cut; marker ] ->
+           Alcotest.(check bool)
+             (Printf.sprintf "the item is cut (%d bytes)" (String.length cut))
+             true (String.length cut < 500);
+           Alcotest.(check string) "the list ends with the marker element"
+             {|{"_truncated":true}|}
+             (Yojson.Safe.to_string marker)
+         | _ -> Alcotest.fail "the list does not keep its item and the marker")
+      | _ -> Alcotest.fail "result.items missing or not a list")
+   | _ -> Alcotest.fail "result missing or not an object");
+  Alcotest.(check (option int)) "keeps exit_code" (Some 0)
+    (match List.assoc_opt "exit_code" fields with
+     | Some (`Int n) -> Some n
+     | _ -> None)
+;;
+
 let test_truncate_json_document_passes_non_json_through () =
   let raw = String.make 5000 'x' in
   let out = Observability_redact.truncate_json_document ~max_len:4000 raw in
@@ -842,6 +1003,18 @@ let () =
             `Quick test_truncate_json_document_wrapped_list_uses_remaining_budget;
           Alcotest.test_case "truncate_json_document single oversized list item"
             `Quick test_truncate_json_document_single_oversized_list_item;
+          Alcotest.test_case
+            "truncate_json_document keeps members after a shrunk one" `Quick
+            test_truncate_json_document_keeps_members_after_a_shrunk_one;
+          Alcotest.test_case
+            "truncate_json_document keeps a trailing object after a shrunk one"
+            `Quick
+            test_truncate_json_document_keeps_a_trailing_object_after_a_shrunk_one;
+          Alcotest.test_case
+            "truncate_json_document shares the budget among long members" `Quick
+            test_truncate_json_document_shares_the_budget_among_long_members;
+          Alcotest.test_case "truncate_json_document marks only the cut node" `Quick
+            test_truncate_json_document_marks_only_the_cut_node;
           Alcotest.test_case "redact_json_strings redacts keys" `Quick
             test_redact_json_strings_redacts_keys;
           Alcotest.test_case "extended secret patterns and headers" `Quick

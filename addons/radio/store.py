@@ -341,6 +341,8 @@ CREATE TABLE IF NOT EXISTS news_initial_conflicts (
     channel TEXT NOT NULL,
     url TEXT NOT NULL,
     published_at REAL NOT NULL,
+    sources_json TEXT NOT NULL,
+    withdrawn_at REAL,
     PRIMARY KEY(channel, url)
 );
 CREATE INDEX IF NOT EXISTS idx_newsroom_ch_status ON newsroom_items(channel, status, priority DESC, created_at DESC);
@@ -2820,7 +2822,7 @@ class RadioStore:
                 times.add(current["published_at"])
                 if len(times) == 1 and not copies:
                     return None, False
-                if len(times) == 1 and " ".join(current["title"].split()) not in titles:
+                if len(times) == len(titles) == 1 and " ".join(current["title"].split()) not in titles:
                     retired = self.db.execute(
                         """SELECT n.title FROM news_corrections c JOIN newsroom_items n ON c.item_id=n.id
                             WHERE n.channel=? AND json_extract(c.source_json, '$.url')=?
@@ -2830,17 +2832,22 @@ class RadioStore:
                         return None, True
             else:
                 initial = self.db.execute(
-                    "SELECT published_at FROM news_initial_conflicts WHERE channel=? AND url=?", (channel, url),
+                    "SELECT published_at,withdrawn_at FROM news_initial_conflicts WHERE channel=? AND url=?",
+                    (channel, url),
                 ).fetchone()
                 if initial:
+                    if initial["withdrawn_at"] is not None:
+                        return None, False
                     if not complete:
                         return None, True
                     times.add(initial["published_at"])
             if len(titles) != 1 or len(times) != 1:
                 if not current:
                     self.db.execute(
-                        "INSERT OR IGNORE INTO news_initial_conflicts(channel,url,published_at) VALUES (?,?,?)",
-                        (channel, url, min(c["published_at"] for c in copies)),
+                        """INSERT OR IGNORE INTO news_initial_conflicts(channel,url,published_at,sources_json)
+                           VALUES (?,?,?,?)""",
+                        (channel, url, min(c["published_at"] for c in copies),
+                         json.dumps(sorted({c["source_id"] for c in copies}))),
                     )
                 elif not current["held"]:
                     self._archive_lead(current, now, withdraw)
@@ -2932,6 +2939,15 @@ class RadioStore:
                 WHERE n.status IN ('pending','approved','queued') OR c.item_id IS NOT NULL"""
         ).fetchall()
         with self.transaction():
+            # A first disputed edition has no newsroom item to dismiss yet.
+            for hold in self.db.execute(
+                "SELECT channel,url,sources_json FROM news_initial_conflicts WHERE withdrawn_at IS NULL",
+            ).fetchall():
+                if not set(sources.get(hold["channel"], ())).intersection(json.loads(hold["sources_json"])):
+                    self.db.execute(
+                        "UPDATE news_initial_conflicts SET withdrawn_at=? WHERE channel=? AND url=?",
+                        (now, hold["channel"], hold["url"]),
+                    )
             for row in rows:
                 allowed = sources.get(row["channel"], ())
                 chosen = self.selected_feed(row["id"], row, allowed, commit_at=now)

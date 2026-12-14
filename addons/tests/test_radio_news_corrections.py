@@ -183,6 +183,30 @@ class NewsCorrectionTests(NewsDeskCase):
         clear = await self.refresh("Open", identifier=2)
         self.assertEqual(clear["refresh"]["new_items"], 1)
 
+    async def test_removing_every_source_withdraws_a_first_seen_conflict_too(self):
+        self.cross_post()
+        await self.refresh("Open", culture="Closed", identifier=2)
+        selection = self.feeds.read_bytes()
+        self.feeds.unlink()
+        sync_feeds(self.air, self.root)
+        self.feeds.write_bytes(selection)
+        restored = await self.refresh("Open", identifier=2)
+        self.assertFalse(restored["leads"])
+        self.assertEqual(restored["refresh"]["new_items"], 0)
+
+    async def test_two_stale_but_disagreeing_copies_cannot_leave_a_third_reading_queued(self):
+        self.cross_post()
+        await self.refresh("Delayed")
+        current, = (await self.refresh("Closed"))["leads"]
+        self.recommend["item_id"] = self.item = current["id"]
+        queued = await self.queue_behind_presenter()
+        conflicting = await self.refresh("New edition 1", culture="Delayed")
+        self.assertEqual(conflicting["refresh"]["conflicts"], 1)
+        self.assertEqual(self.store.get_segment(queued["id"])["status"], "cancelled")
+        self.clock.advance(8)
+        await self.air.tick()
+        self.assertIsNone(self.store.get_segment(queued["id"])["started_at"])
+
     async def test_only_feeds_carrying_the_revised_title_can_extend_its_window(self):
         deadline = self.store.get_newsroom_item(self.item)["source"]["expires_at"]
         self.cross_post()

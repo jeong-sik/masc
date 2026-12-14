@@ -148,6 +148,7 @@ import type {
   ConnectorLocation,
   RetainedChatImage,
   CheckpointInventoryData,
+  KeeperAttachedAccount,
   KeeperAttachedProvider,
   KeeperActiveTurn,
   KeeperActiveTurnPreview,
@@ -3647,6 +3648,19 @@ export interface KeeperAttachedToolsSnapshot {
   readonly callbackUrl: string | null
 }
 
+function decodeKeeperAttachedAccounts(raw: unknown): readonly KeeperAttachedAccount[] {
+  if (!Array.isArray(raw)) return []
+  return raw.filter(isRecord).flatMap((entry): KeeperAttachedAccount[] => {
+    const account = asStr(entry.account)
+    if (!account) return []
+    const problem = asStr(entry.problem)
+    if (problem) return [{ kind: 'unreadable', account, problem }]
+    return typeof entry.tool_count === 'number' && Number.isInteger(entry.tool_count) && entry.tool_count >= 0
+      ? [{ kind: 'held', account, toolCount: entry.tool_count }]
+      : [{ kind: 'unreadable', account, problem: '도구 수를 읽지 못했습니다.' }]
+  })
+}
+
 function decodeKeeperAttachedProviders(raw: unknown): readonly KeeperAttachedProvider[] {
   const list = isRecord(raw) && Array.isArray(raw.providers) ? raw.providers : []
   return list.filter(isRecord).map((p) => {
@@ -3662,6 +3676,8 @@ function decodeKeeperAttachedProviders(raw: unknown): readonly KeeperAttachedPro
       tools: Array.isArray(p.tools)
         ? p.tools.filter((x): x is string => typeof x === 'string')
         : undefined,
+      accounts: decodeKeeperAttachedAccounts(p.accounts),
+      accounts_problem: asStr(p.accounts_problem) ?? undefined,
       problem: asStr(p.problem) ?? undefined,
       switch_problem: asStr(p.switch_problem) ?? undefined,
       callback_url: cb ? (asStr(cb.url) ?? undefined) : undefined,

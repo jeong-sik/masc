@@ -341,6 +341,104 @@ describe('Keeper connections', () => {
     expect(document.activeElement).toBe(stay ? view.getByRole('heading', { name: 'OAuth 연결' }) : other)
   })
 
+  // The attached-tools reply as the server gives it, and every write with its body.
+  function setupAccounts(reply: () => unknown) {
+    const writes: Array<{ path: string, body: unknown }> = []
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/config/schema')) return envelope(CONTEXT_AND_RUNTIME_SCHEMA)
+      if (url.includes('/scheduled-automation')) return json({ status: 'ok', requests: [], request_count: 0 })
+      if (url.endsWith('/webhooks')) return json({ keeper: 'alpha', complete: true, connections: [] })
+      if (url.includes('/graphql')) return json({ data: { gateConnectors: [] } })
+      if (url.includes('/attached-tools')) return json({ providers: reply() })
+      const path = new URL(url, 'http://localhost').pathname
+      if (init?.method === 'POST') writes.push({ path, body: JSON.parse(String(init.body)) })
+      if (path.endsWith('/oauth-login')) {
+        return json({ authorize_url: 'https://example.invalid/authorize', attempt_id: 'attempt-1', expires_in: 60 })
+      }
+      return json({ ok: true })
+    })
+    return { view: renderAlpha().view, writes }
+  }
+
+  it('shows each account of a service and detaches one by its name', async () => {
+    const accounts = [
+      { account: 'default', tool_count: 3, discovered_at: 1 },
+      { account: 'home', problem: 'catalog unreadable' },
+      { account: 'work', tool_count: 2, discovered_at: 1 },
+    ]
+    const { view, writes } = setupAccounts(() => [{ ...slack, attached: true, enabled: true, tools: ['a', 'b', 'c'], accounts }])
+    const chips = within(await view.findByRole('list', { name: 'Slack 계정' }))
+    const items = chips.getAllByRole('listitem')
+    expect(items.map(item => item.querySelector('.kp-identity-account-name')?.textContent)).toEqual(['default', 'home', 'work'])
+    expect(items.map(item => item.querySelector('.kp-identity-account-note')?.textContent?.trim())).toEqual([
+      '· 도구 3개',
+      '· ⚠ catalog unreadable',
+      '· 도구 2개',
+    ])
+    expect(items.map(item => within(item).getAllByRole('button').map(button => button.textContent?.trim()))).toEqual([
+      ['갱신', '해제'],
+      ['갱신', '해제'],
+      ['갱신', '해제'],
+    ])
+    expect(view.getByText('연결됨 · 계정 3개')).toBeTruthy()
+    // The row's own detach would reach default alone, so with several accounts each chip has its own.
+    expect(view.queryByRole('button', { name: 'Slack 연결 해제' })).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: 'Slack work 계정 연결 해제' }))
+    fireEvent.click(await view.findByRole('button', { name: 'Slack default 계정 연결 해제' }))
+    await waitFor(() => expect(writes).toHaveLength(2))
+    expect(writes).toEqual([
+      { path: '/api/v1/keepers/oauth/disconnect', body: { keeper: 'alpha', provider: 'slack', account: 'work' } },
+      { path: '/api/v1/keepers/oauth/disconnect', body: { keeper: 'alpha', provider: 'slack' } },
+    ])
+  })
+
+  it('lists a service held only under another account as connected, not as one to connect', async () => {
+    const { view } = setupAccounts(() => [{ ...slack, accounts: [{ account: 'work', tool_count: 2, discovered_at: 1 }] }])
+    expect(await view.findByRole('list', { name: 'Slack 계정' })).toBeTruthy()
+    expect(view.queryByRole('button', { name: /미연결 서비스/ })).toBeNull()
+    expect(view.queryByRole('button', { name: 'Slack 연결' })).toBeNull()
+    expect(view.getByRole('button', { name: 'Slack 계정 추가' })).toBeTruthy()
+  })
+
+  it('names a new account before its login opens, refusing a name the server would not take', async () => {
+    const popup = { closed: false, close: vi.fn(), location: { href: '' } }
+    vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
+    const { view, writes } = setupAccounts(() => [{
+      ...slack,
+      attached: true,
+      enabled: true,
+      tools: [],
+      accounts: [{ account: 'default', tool_count: 0, discovered_at: 1 }],
+    }])
+    // One account: the row keeps its own refresh and detach, and draws no chips.
+    expect(await view.findByRole('button', { name: 'Slack 연결 해제' })).toBeTruthy()
+    expect(view.queryByRole('list', { name: 'Slack 계정' })).toBeNull()
+    const opener = view.getByRole('button', { name: 'Slack 계정 추가' })
+    fireEvent.click(opener)
+    const form = within(view.getByRole('form', { name: 'Slack 계정 추가' }))
+    const name = form.getByLabelText('계정 이름')
+    fireEvent.input(name, { target: { value: 'Work' } })
+    fireEvent.click(form.getByRole('button', { name: '로그인' }))
+    expect(form.getByRole('alert').textContent).toContain('영문 소문자')
+    expect(name.getAttribute('aria-invalid')).toBe('true')
+    expect(writes).toEqual([])
+    fireEvent.input(name, { target: { value: 'work' } })
+    fireEvent.click(form.getByRole('button', { name: '로그인' }))
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0]).toEqual({ path: '/api/v1/keepers/alpha/oauth-login', body: { provider: 'slack', account: 'work' } })
+    expect(view.queryByRole('form', { name: 'Slack 계정 추가' })).toBeNull()
+  })
+
+  it('returns focus to the add button when naming an account is cancelled', async () => {
+    const { view } = setupAccounts(() => [{ ...slack, attached: true, enabled: true, tools: [], accounts: [] }])
+    const opener = await view.findByRole('button', { name: 'Slack 계정 추가' })
+    fireEvent.click(opener)
+    fireEvent.click(within(view.getByRole('form', { name: 'Slack 계정 추가' })).getByRole('button', { name: '취소' }))
+    expect(view.queryByRole('form', { name: 'Slack 계정 추가' })).toBeNull()
+    expect(document.activeElement).toBe(opener)
+  })
+
   it('keeps the shared app form accessible after a delayed rejection and an IME Escape', async () => {
     let answer!: (response: Response) => void
     const reply = new Promise<Response>(resolve => { answer = resolve })

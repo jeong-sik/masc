@@ -152,3 +152,10 @@ module Receipt :
 
   val route : Verdict.evidence -> Verdict.evidence -> action
  end
+
+module Occurrence :
+ sig
+  val select : count_class -> bool -> bool -> selection_decision
+
+  val restore : ('a1 -> bool) -> 'a1 -> 'a1 option -> 'a1 option
+ end

@@ -114,3 +114,34 @@ let for_routed_occurrence
 ;;
 
 let for_occurrence = for_routed_occurrence ~patchbay_route:None
+
+let verify_source ~(expected : Keeper_event_queue.stimulus) durable =
+  let module State = Keeper_event_queue_state in
+  let module Q = Keeper_event_queue in
+  let post_id, urgency, arrived_at, matches, surface =
+    match durable with
+    | State.Full_source source ->
+      source.post_id, source.urgency, source.arrived_at, (( = ) source), "full"
+    | State.Compact_source witness ->
+      let matches source = String.equal (State.source_snapshot_ref source) witness.source_ref in
+      witness.post_id, witness.urgency, witness.arrived_at, matches, "compact"
+  in
+  let restored =
+    match Q.scheduled_wake expected with
+    | Some wake
+      when String.equal expected.post_id post_id
+           && not (String.equal "" post_id)
+           && String.equal post_id wake.occurrence_id
+           && Float.is_finite arrived_at ->
+      let current = {expected with urgency; arrived_at} in
+      let legacy = match wake.result_delivery with
+        | Some _ -> None
+        | None -> Some {current with payload = Schedule_due {wake with occurrence_id = ""}} in
+      Keeper_event_queue_transition_laws.Occurrence.restore matches current legacy
+    | None | Some _ -> None
+  in
+  match restored with
+  | Some row -> Ok row
+  | None ->
+    Error (Printf.sprintf "scheduled keeper wake %s source conflicts occurrence=%s" surface expected.post_id)
+;;

@@ -28,6 +28,10 @@ val read_keeper_metas :
     defaults come from [profile_snapshot] when given, otherwise from each
     Keeper's live profile load. *)
 
+val running_persisted_count : keeper_meta_reading -> int
+(** Count running Keepers only among the readable persisted entries, using
+    the live registry phase of the identity in each metadata record. *)
+
 val with_matching_profiles :
   keeper_meta_reading -> Keeper_types_profile.keeper_profile_snapshot -> keeper_meta_reading option
 (** Use the light view's profile overlay on the same raw metadata only

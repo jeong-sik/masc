@@ -384,7 +384,6 @@ let shell_resolutions ~light ~fleet ~profiles ~count_running ~project config =
     let active = Option.value ~default:0 (json_assoc_int_opt "keeper_fibers" runtime) in
     (active, 0), (`Null, 0), (runtime, elapsed), None)
   else (
-    let keepers = count_running () in
     (* Only these two projections can overlap. A failure in one section,
        including timing it, leaves the other result intact. Cancellation
        still unwinds the pair. *)
@@ -401,6 +400,9 @@ let shell_resolutions ~light ~fleet ~profiles ~count_running ~project config =
         (section "runtime_resolution" (fun () ->
            Server_dashboard_http_runtime_info.shell_runtime_resolution config))
     in
+    (* The full fleet has already read the persisted entries. A missing
+       or failed runtime section leaves the independent count available. *)
+    let keepers = count_running fleet in
     keepers, (resolved, resolve_ms), (runtime, runtime_ms), fleet)
 ;;
 
@@ -490,7 +492,11 @@ let render_shell ?timing ~light ~inputs (config : Workspace.config) =
         (config_resolution_json, config_resolution_ms),
         (runtime_resolution_json, runtime_resolution_ms), fleet =
       shell_resolutions ~light ~profiles ~fleet:(Option.bind inputs (fun s -> s.fleet))
-        ~count_running:(fun () -> measure_ms "keepers" (fun () -> running_keeper_count config))
+        ~count_running:(fun fleet ->
+          measure_ms "keepers" (fun () ->
+            match Option.bind fleet (Server_routes_http_runtime_health_fleet.paired_running_count ~config) with
+            | Some count -> count
+            | None -> running_keeper_count config))
         ~project:measure_json_projection config
     in
     let (scorecard_24h_json, turns_24h, cost_24h), scorecard_24h_ms =

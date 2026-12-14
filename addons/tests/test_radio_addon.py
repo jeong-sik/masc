@@ -5763,6 +5763,38 @@ models = ["runtime", "eleven_flash_v2_5"]
             [("host-a", "어떤 장면이 남았어요?"), ("guest-c", "비 오는 정류장이요.")],
         )
 
+    async def test_panel_thread_leaves_out_an_answer_cut_off_on_air(self):
+        first = await self.air.speak(
+            actor="host-a", channel="main", text="어떤 장면이 남았어요?", consent=True, ask_guest="guest-c",
+        )
+        await self.air.panel_reply(
+            actor="guest-c", ask_id=first["panel_ask"]["ask_id"],
+            decision=ReplyDecision.ACCEPT, consent=True, text="비 오는 정류장이요.",
+        )
+        self.assertTrue((await self.finish_current())["is_panel"])
+        second = await self.air.speak(
+            actor="host-a", channel="main", text="그 정류장은 어디였나요?", consent=True,
+            ask_guest="guest-c", thread_id=first["panel_ask"]["thread_id"],
+        )
+        self.assertEqual((await self.finish_current())["id"], second["voice_segment"]["id"])
+        await self.air.panel_reply(
+            actor="guest-c", ask_id=second["panel_ask"]["ask_id"],
+            decision=ReplyDecision.ACCEPT, consent=True, text="바닷가 마을이요.",
+        )
+        cut = await self.finish_current()
+        self.assertEqual(cut["text"], "바닷가 마을이요.")
+        self.now += 1
+        self.store.finish_segment(cut["id"], SegmentStatus.SKIPPED, self.now)
+        reply = await self._call_keeper("host-a", "radio_status", {"channel": "main"})
+        status = reply["structuredContent"]["channel"]
+        self.assertEqual(status["panel_recap"]["answers_interrupted"], 1)
+        # Listeners may not have heard the cut answer, so the host does not read it.
+        self.assertEqual(
+            [(s["speaker"], s["text"]) for s in status["panel_thread"]],
+            [("host-a", "어떤 장면이 남았어요?"), ("guest-c", "비 오는 정류장이요."),
+             ("host-a", "그 정류장은 어디였나요?")],
+        )
+
     async def test_panel_recap_excludes_failed_voice_synthesis(self):
         asked = await self.air.speak(
             actor="host-a", channel="main", text="어떤 소리죠?", consent=True, ask_guest="guest-c",

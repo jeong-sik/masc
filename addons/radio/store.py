@@ -2054,13 +2054,17 @@ class RadioStore:
     def aired_thread_history(self, channel: str, thread_id: str, limit: int) -> list[dict]:
         # A fresh conversation rarely fills the history window. Look up that
         # thread directly to avoid scanning every programme on this channel.
+        # A turn cut off on air (skipped) or whose audio never played (failed)
+        # may not have been heard, so only playing and finished turns count.
+        # panel_recap counts the interrupted ones.
         rows = self.db.execute(
             """
             SELECT * FROM segments INDEXED BY idx_segments_thread
             WHERE thread_id = ? AND channel = ? AND started_at IS NOT NULL
+              AND status IN (?, ?)
             ORDER BY started_at DESC, rowid DESC LIMIT ?
             """,
-            (thread_id, channel, limit),
+            (thread_id, channel, SegmentStatus.PLAYING.value, SegmentStatus.FINISHED.value, limit),
         ).fetchall()
         return [self._row_to_segment(r) for r in reversed(rows)]
 

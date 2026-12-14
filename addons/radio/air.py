@@ -73,7 +73,8 @@ from voice import DialogueChime, DialogueVoices, SpeechTiming, VoiceSynthesizer,
 
 LOG = logging.getLogger("radio.air")
 HANDOVER_SECONDS = 4 * 60
-# The aired turns of one panel conversation that a host or guest reads.
+# At most this many aired turns of one panel conversation, the newest kept.
+# A guest reads them as thread_history and a host as panel_thread.
 THREAD_HISTORY_TURNS = 10
 
 

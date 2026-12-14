@@ -829,8 +829,9 @@ the programme still has time for another break after the recording ends.
 Scheduled announcements, queued material, interrupted plays and changes of
 presenter, programme or worker still require a fresh decision. A search
 verifies a recording. It never reserves a slot. Check what is playing again
-before speaking about the previous song. If a final station break fills the
-rest of the programme, `no_airtime` ends submissions for this slot.
+before speaking about the previous song. After a station break, `no_airtime`
+means the line, song introduction or guest handoff no longer fits. A shorter
+signoff can still end exactly on the hour.
 
 Use `scripts/install-radio.py` for all Lane deployments. Publish from the local
 `main` branch at the current remote `origin/main` commit. The installer checks

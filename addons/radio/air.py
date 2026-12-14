@@ -2310,13 +2310,20 @@ class AirEngine:
         if self._shutting_down or self._host_turns.get(channel) is not turn:
             raise ValueError("Channel stopped while preparing the broadcast")
 
-    def _check_presenter_opening(self, ch: ChannelConfig, now: float):
+    def _check_presenter_opening(self, ch: ChannelConfig, now: float, *,
+                                 duration: float | None = None, handoff: bool = False):
         if not ch.shows:
             return
-        _, _, end = ch.current_show(now, self.config.station.tz())
         current = self.current_air(ch, now)
-        if current and current["ends_at"] >= end and self._idle_notice(current):
-            raise Refusal("no_airtime", "The station break fills the rest of this programme.")
+        if not current or not self._idle_notice(current):
+            return
+        _, _, end = ch.current_show(now, self.config.station.tz())
+        start = current["ends_at"] + self.store.reserved_seconds(ch.id)
+        # A goodbye can end on the hour. An introduction or question needs
+        # another clock tick for the song or the guest, as in ScriptDesk.
+        finish = start if duration is None else start + max(1.0, duration)
+        if start >= end or finish > end or (handoff and finish + AIR_TICK_SECONDS >= end):
+            raise Refusal("no_airtime", "There is no room for this turn after the station break.")
 
     async def speak(
         self,
@@ -2557,7 +2564,8 @@ class AirEngine:
 
             with self.store.transaction():
                 check_inputs(post_ts)
-                self._check_presenter_opening(ch_post, post_ts)
+                self._check_presenter_opening(ch_post, post_ts, duration=dur,
+                                              handoff=track is not None or clean_guest is not None)
                 voice_seg = self.store.enqueue_segment(
                     channel=ch_post.id,
                     programme_key=issued,

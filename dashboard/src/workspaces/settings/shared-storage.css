@@ -243,3 +243,22 @@
 .storage-oauth-banner a {
   text-decoration: none;
 }
+
+.storage-s3-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.storage-editor label.storage-s3-checkbox {
+  flex: 1 1 auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: var(--fs-12);
+  color: var(--fg-2);
+}
+
+.storage-editor label.storage-s3-checkbox:has(:checked) {
+  background: transparent;
+}

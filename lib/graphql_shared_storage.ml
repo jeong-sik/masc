@@ -4,12 +4,53 @@ module Storage = Keeper_storage
 module Name = Keeper_id.Keeper_name
 open Result.Syntax
 
+type backend_kind =
+  | Backend_local
+  | Backend_s3
+
 let make_field ~read =
   let access =
     Schema.enum "SharedStorageAccess"
       ~values:
         [ Schema.enum_value "READ" ~value:Storage.Read
         ; Schema.enum_value "READ_WRITE" ~value:Storage.Read_write
+        ]
+  in
+  let backend_enum =
+    Schema.enum "SharedStorageBackend"
+      ~values:
+        [ Schema.enum_value "LOCAL" ~value:Backend_local
+        ; Schema.enum_value "S3" ~value:Backend_s3
+        ]
+  in
+  let s3_provider_out =
+    Schema.enum "SharedStorageS3Provider"
+      ~values:
+        [ Schema.enum_value "CLOUDFLARE_R2" ~value:S3_sigv4.Cloudflare_r2
+        ; Schema.enum_value "AWS_S3" ~value:S3_sigv4.Aws_s3
+        ; Schema.enum_value "S3_COMPATIBLE" ~value:S3_sigv4.S3_compatible
+        ]
+  in
+  let s3_info =
+    Schema.obj "SharedStorageS3Info"
+      ~fields:
+        [ Schema.field "provider" ~typ:(Schema.non_null s3_provider_out) ~args:[]
+            ~resolve:(fun _ (t : Storage.s3_target) -> t.config.provider)
+        ; Schema.field "endpoint" ~typ:(Schema.non_null Schema.string) ~args:[]
+            ~resolve:(fun _ (t : Storage.s3_target) -> t.config.endpoint)
+        ; Schema.field "region" ~typ:(Schema.non_null Schema.string) ~args:[]
+            ~resolve:(fun _ (t : Storage.s3_target) -> t.config.region)
+        ; Schema.field "bucket" ~typ:(Schema.non_null Schema.string) ~args:[]
+            ~resolve:(fun _ (t : Storage.s3_target) -> t.config.bucket)
+        ; Schema.field "prefix" ~typ:Schema.string ~args:[]
+            ~resolve:(fun _ (t : Storage.s3_target) -> t.config.prefix)
+        ; Schema.field "pathStyle" ~typ:(Schema.non_null Schema.bool) ~args:[]
+            ~resolve:(fun _ (t : Storage.s3_target) ->
+              match t.config.addressing with
+              | S3_sigv4.Path_style -> true
+              | S3_sigv4.Virtual_hosted -> false)
+        ; Schema.field "accessKeyHint" ~typ:(Schema.non_null Schema.string) ~args:[]
+            ~resolve:(fun _ (t : Storage.s3_target) -> t.access_key_hint)
         ]
   in
   let identity =
@@ -49,6 +90,16 @@ let make_field ~read =
             ~resolve:(fun _ (f : Storage.inspection) -> f.name)
         ; Schema.field "path" ~typ:(Schema.non_null Schema.string) ~args:[]
             ~resolve:(fun _ (f : Storage.inspection) -> f.path)
+        ; Schema.field "backend" ~typ:(Schema.non_null backend_enum) ~args:[]
+            ~resolve:(fun _ (f : Storage.inspection) ->
+              match f.backend with
+              | Storage.Local_inspection -> Backend_local
+              | Storage.S3_inspection _ -> Backend_s3)
+        ; Schema.field "s3" ~typ:s3_info ~args:[]
+            ~resolve:(fun _ (f : Storage.inspection) ->
+              match f.backend with
+              | Storage.Local_inspection -> None
+              | Storage.S3_inspection s3 -> Some s3)
         ; Schema.field "revision" ~typ:(Schema.non_null Schema.string) ~args:[]
             ~resolve:(fun _ (f : Storage.inspection) -> f.revision)
         ; Schema.field "directoryVerified" ~typ:(Schema.non_null Schema.bool) ~args:[]
@@ -81,6 +132,37 @@ type remove_outcome =
   | Removed
   | Remove_registration_changed
   | Remove_unconfirmed
+
+type s3_connect_outcome =
+  | S3_connected
+  | S3_outcome_already_registered
+  | S3_outcome_invalid_name
+  | S3_outcome_invalid_config
+  | S3_outcome_endpoint_refused
+  | S3_outcome_auth_failed
+  | S3_outcome_bucket_not_found
+  | S3_outcome_connection_failed
+  | S3_outcome_unconfirmed
+
+type s3_probe_outcome =
+  | S3_probe_reachable
+  | S3_probe_not_found
+  | S3_probe_not_s3
+  | S3_probe_credentials_unavailable
+  | S3_probe_endpoint_refused
+  | S3_probe_auth_failed
+  | S3_probe_bucket_not_found
+  | S3_probe_connection_failed
+
+type s3_connect_reply =
+  { connect_outcome : s3_connect_outcome
+  ; connect_detail : string option
+  }
+
+type s3_probe_reply =
+  { probe_outcome : s3_probe_outcome
+  ; probe_detail : string option
+  }
 
 let parse_action action revision =
   match action, revision with
@@ -118,6 +200,55 @@ let remove_outcome = function
   | Error Storage.Registration_changed -> Ok Remove_registration_changed
   | Error Storage.Change_unconfirmed -> Ok Remove_unconfirmed
   | Error ((Storage.Invalid_name | Invalid_grants | Invalid_config | Registry_unavailable | Keeper_changed | Folder_unavailable | Denied) as error) ->
+      Error (Storage.error_message error)
+;;
+
+let s3_connect_reply = function
+  | Ok () -> Ok { connect_outcome = S3_connected; connect_detail = None }
+  | Error Storage.S3_already_registered ->
+      Ok { connect_outcome = S3_outcome_already_registered; connect_detail = None }
+  | Error Storage.S3_invalid_name ->
+      Ok { connect_outcome = S3_outcome_invalid_name; connect_detail = None }
+  | Error (Storage.S3_invalid_config err) ->
+      Ok { connect_outcome = S3_outcome_invalid_config
+         ; connect_detail = Some (S3_sigv4.config_error_to_string err)
+         }
+  | Error (Storage.S3_probe (Keeper_s3_client.Endpoint_refused detail)) ->
+      Ok { connect_outcome = S3_outcome_endpoint_refused; connect_detail = Some detail }
+  | Error (Storage.S3_probe Keeper_s3_client.Auth_failed) ->
+      Ok { connect_outcome = S3_outcome_auth_failed; connect_detail = None }
+  | Error (Storage.S3_probe Keeper_s3_client.Bucket_not_found) ->
+      Ok { connect_outcome = S3_outcome_bucket_not_found; connect_detail = None }
+  | Error (Storage.S3_probe (Keeper_s3_client.Connection_failed detail)) ->
+      Ok { connect_outcome = S3_outcome_connection_failed; connect_detail = Some detail }
+  | Error (Storage.S3_storage Storage.Change_unconfirmed) ->
+      Ok { connect_outcome = S3_outcome_unconfirmed; connect_detail = None }
+  | Error (Storage.S3_storage ((Storage.Invalid_name | Invalid_grants | Invalid_config
+                               | Registry_unavailable | Registration_changed
+                               | Keeper_changed | Folder_unavailable | Denied) as error)) ->
+      Error (Storage.error_message error)
+;;
+
+let s3_probe_reply = function
+  | Ok () -> Ok { probe_outcome = S3_probe_reachable; probe_detail = None }
+  | Error Storage.Probe_not_found ->
+      Ok { probe_outcome = S3_probe_not_found; probe_detail = None }
+  | Error Storage.Probe_not_s3 ->
+      Ok { probe_outcome = S3_probe_not_s3; probe_detail = None }
+  | Error Storage.Probe_credentials_unavailable ->
+      Ok { probe_outcome = S3_probe_credentials_unavailable; probe_detail = None }
+  | Error (Storage.Probe_failed (Keeper_s3_client.Endpoint_refused detail)) ->
+      Ok { probe_outcome = S3_probe_endpoint_refused; probe_detail = Some detail }
+  | Error (Storage.Probe_failed Keeper_s3_client.Auth_failed) ->
+      Ok { probe_outcome = S3_probe_auth_failed; probe_detail = None }
+  | Error (Storage.Probe_failed Keeper_s3_client.Bucket_not_found) ->
+      Ok { probe_outcome = S3_probe_bucket_not_found; probe_detail = None }
+  | Error (Storage.Probe_failed (Keeper_s3_client.Connection_failed detail)) ->
+      Ok { probe_outcome = S3_probe_connection_failed; probe_detail = Some detail }
+  | Error (Storage.Probe_storage ((Storage.Invalid_name | Invalid_grants | Invalid_config
+                                  | Registry_unavailable | Change_unconfirmed
+                                  | Registration_changed | Keeper_changed
+                                  | Folder_unavailable | Denied) as error)) ->
       Error (Storage.error_message error)
 ;;
 
@@ -315,5 +446,95 @@ let make_grant_fields ~authorize =
           ~name ~expected_revision
         |> remove_outcome)
   in
-  [candidates; addons; presets], [change; change_addon; register_preset; remove_folder]
+  let s3_provider_arg =
+    Arg.enum "SharedStorageS3Provider"
+      ~values:
+        [ Schema.enum_value "CLOUDFLARE_R2" ~value:S3_sigv4.Cloudflare_r2
+        ; Schema.enum_value "AWS_S3" ~value:S3_sigv4.Aws_s3
+        ; Schema.enum_value "S3_COMPATIBLE" ~value:S3_sigv4.S3_compatible
+        ]
+  in
+  let s3_connect_outcome_enum =
+    Schema.enum "SharedStorageS3ConnectOutcome"
+      ~values:
+        [ Schema.enum_value "CONNECTED" ~value:S3_connected
+        ; Schema.enum_value "ALREADY_REGISTERED" ~value:S3_outcome_already_registered
+        ; Schema.enum_value "INVALID_NAME" ~value:S3_outcome_invalid_name
+        ; Schema.enum_value "INVALID_CONFIG" ~value:S3_outcome_invalid_config
+        ; Schema.enum_value "ENDPOINT_REFUSED" ~value:S3_outcome_endpoint_refused
+        ; Schema.enum_value "AUTH_FAILED" ~value:S3_outcome_auth_failed
+        ; Schema.enum_value "BUCKET_NOT_FOUND" ~value:S3_outcome_bucket_not_found
+        ; Schema.enum_value "CONNECTION_FAILED" ~value:S3_outcome_connection_failed
+        ; Schema.enum_value "UNCONFIRMED" ~value:S3_outcome_unconfirmed
+        ]
+  in
+  let s3_connect_result_obj =
+    Schema.obj "SharedStorageS3ConnectResult"
+      ~fields:
+        [ Schema.field "outcome" ~typ:(Schema.non_null s3_connect_outcome_enum) ~args:[]
+            ~resolve:(fun _ (r : s3_connect_reply) -> r.connect_outcome)
+        ; Schema.field "detail" ~typ:Schema.string ~args:[]
+            ~resolve:(fun _ (r : s3_connect_reply) -> r.connect_detail)
+        ]
+  in
+  let s3_probe_outcome_enum =
+    Schema.enum "SharedStorageS3ProbeOutcome"
+      ~values:
+        [ Schema.enum_value "REACHABLE" ~value:S3_probe_reachable
+        ; Schema.enum_value "NOT_FOUND" ~value:S3_probe_not_found
+        ; Schema.enum_value "NOT_S3" ~value:S3_probe_not_s3
+        ; Schema.enum_value "CREDENTIALS_UNAVAILABLE" ~value:S3_probe_credentials_unavailable
+        ; Schema.enum_value "ENDPOINT_REFUSED" ~value:S3_probe_endpoint_refused
+        ; Schema.enum_value "AUTH_FAILED" ~value:S3_probe_auth_failed
+        ; Schema.enum_value "BUCKET_NOT_FOUND" ~value:S3_probe_bucket_not_found
+        ; Schema.enum_value "CONNECTION_FAILED" ~value:S3_probe_connection_failed
+        ]
+  in
+  let s3_probe_result_obj =
+    Schema.obj "SharedStorageS3ProbeResult"
+      ~fields:
+        [ Schema.field "outcome" ~typ:(Schema.non_null s3_probe_outcome_enum) ~args:[]
+            ~resolve:(fun _ (r : s3_probe_reply) -> r.probe_outcome)
+        ; Schema.field "detail" ~typ:Schema.string ~args:[]
+            ~resolve:(fun _ (r : s3_probe_reply) -> r.probe_detail)
+        ]
+  in
+  let register_s3 =
+    let field = "registerSharedStorageS3" in
+    Schema.io_field field
+      ~doc:"Validate, live-probe via AWS SigV4, and register an S3 or Cloudflare R2 bucket as an unassigned shared storage. Stores credentials exclusively in server-owned 0600 files."
+      ~typ:(Schema.non_null s3_connect_result_obj)
+      ~args:Arg.[ arg "accessKeyId" ~typ:(non_null string)
+                ; arg "bucket" ~typ:(non_null string)
+                ; arg "endpoint" ~typ:(non_null string)
+                ; arg "name" ~typ:(non_null string)
+                ; arg "pathStyle" ~typ:bool
+                ; arg "prefix" ~typ:string
+                ; arg "provider" ~typ:(non_null s3_provider_arg)
+                ; arg "region" ~typ:(non_null string)
+                ; arg "secretAccessKey" ~typ:(non_null string) ]
+      ~resolve:(fun info () access_key_id bucket endpoint name path_style prefix provider region secret_access_key ->
+        let* config, _ = authorize info.Schema.ctx ~parent:"Mutation" ~field in
+        let addressing =
+          Option.map
+            (fun ps -> if ps then S3_sigv4.Path_style else S3_sigv4.Virtual_hosted)
+            path_style
+        in
+        Storage.set_s3 ~base_path:config.Workspace.base_path
+          ~name ~provider ~endpoint ~region ~bucket ?prefix ?addressing
+          ~access_key_id ~secret_access_key ()
+        |> s3_connect_reply)
+  in
+  let test_s3 =
+    let field = "testSharedStorageS3" in
+    Schema.io_field field
+      ~doc:"Run an on-demand SigV4 connectivity check against an existing S3 or Cloudflare R2 shared storage registration."
+      ~typ:(Schema.non_null s3_probe_result_obj)
+      ~args:Arg.[ arg "storage" ~typ:(non_null string) ]
+      ~resolve:(fun info () storage ->
+        let* config, _ = authorize info.Schema.ctx ~parent:"Mutation" ~field in
+        Storage.test_s3 ~base_path:config.Workspace.base_path ~name:storage
+        |> s3_probe_reply)
+  in
+  [candidates; addons; presets], [change; change_addon; register_preset; remove_folder; register_s3; test_s3]
 ;;

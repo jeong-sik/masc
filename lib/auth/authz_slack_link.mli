@@ -35,8 +35,10 @@ val attempts : int
 
 (** [link zone ~person ~draw identity] links the Slack account of
     [identity] to [person], as the human principal [person], and gives the id
-    of the link. [draw ()] gives 32 random lowercase hex characters for the
-    id ({!Random_id.hex} in the server).
+    of the link. [draw ()] gives the text of the id, which {!Authz_id} takes
+    when it is 1 to 255 bytes of ASCII letters, digits, [.], [_], [:] and
+    [-], and not [.] or [..]. The server draws 64 random lowercase hex
+    characters ({!Random_id.hex} of 32 bytes).
 
     The account comes only from a verified ID token
     ({!Oidc_slack.verified_identity}): a link lets that Slack account act as

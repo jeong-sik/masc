@@ -75,7 +75,7 @@ let add_routes ~sw ~clock router =
        (fun state actor request reqd ->
          Server_discord_operator_reply.handle_status ~state ~actor request reqd)
 
-  |> Server_route.post (Server_route.Tool_actor { tool_name = Keeper_tool_name.(to_string Keeper_delegate) }) "/api/v1/keepers/chat/stream" (fun state submitted_by request reqd ->
+  |> Server_route.post (Server_route.Tool_actor { tool_name = Keeper_access.turn_tool_name }) "/api/v1/keepers/chat/stream" (fun state submitted_by request reqd ->
          Http.Request.read_body_async reqd (fun body_str ->
            let admitted_body =
              try

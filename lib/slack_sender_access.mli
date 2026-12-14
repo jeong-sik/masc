@@ -4,8 +4,11 @@
 
 (** Who a Keeper answers through a Slack app (user decision 2026-12-14): a
     Slack account a live link names ({!Authz_slack_link.owner}), whose masc
-    person may send the Keeper a turn ({!Keeper_access.check} with
-    [Slack_linked_person] and [Private_mutate]), as on the dashboard.
+    person may send the Keeper a turn as on the dashboard: the person holds
+    the permission the dashboard's turn route needs
+    ({!Keeper_access.turn_tool_name}) under their role and permission set,
+    and {!Keeper_access.check} with [Slack_linked_person] allows
+    [Private_mutate].
 
     A Slack account is the pair of its own workspace and its user id, the
     pair a Sign in with Slack ID token names, and so the pair a link holds.
@@ -22,6 +25,13 @@ type refusal =
   | Principal_inactive of Authz_types.User_id.t  (** The person is disabled. *)
   | Principal_revocation_pending of Authz_types.User_id.t
       (** A revocation of the person was given up before it reached the log. *)
+  | Lacks_turn_permission of
+      { person : Authz_types.User_id.t
+      ; reason : Auth_gate.reason
+      }
+      (** The person's role or permission set does not hold what the
+          dashboard's turn route needs: a Player, or a member narrowed by a
+          set without it. *)
   | Keeper_refuses of Authz_types.User_id.t
       (** The person acts, and may not send this Keeper a turn: a member on
           an Operator Keeper, or another person's Person Keeper. *)

@@ -9,8 +9,39 @@ type caller =
   | Unresolved_turn
   | Slack_linked_person of Authz_types.User_id.t
 
-let is_admin_session (caller : Auth_gate.authenticated) =
-  match caller.Auth_gate.role, caller.Auth_gate.pat_binding with
+(* Who asks, as the rules below read them: the fields of an
+   [Auth_gate.authenticated] but the binding, which no rule reads. A session
+   or a PAT carries them. A person a Slack link names asks with the role and
+   narrowing their session would carry in the same state and no PAT (user
+   decision 2026-12-14). *)
+type asker =
+  { principal : Authz_types.Principal.t
+  ; pat_binding : Authz_types.Pat_binding.t
+  ; role : Masc_domain.agent_role
+  ; narrowing : Auth.permission_narrowing
+  }
+
+let asker_of_authenticated (caller : Auth_gate.authenticated) =
+  { principal = caller.Auth_gate.principal
+  ; pat_binding = caller.Auth_gate.pat_binding
+  ; role = caller.Auth_gate.role
+  ; narrowing = caller.Auth_gate.narrowing
+  }
+;;
+
+let asker_of_person state person =
+  let principal = Authz_types.Principal.Human person in
+  { principal
+  ; pat_binding = Authz_types.Pat_binding.Not_pat
+  ; role = Auth_gate.role_of state principal
+  ; narrowing = Auth.narrowing_of_principal state principal
+  }
+;;
+
+let turn_tool_name = Keeper_tool_name.(to_string Keeper_delegate)
+
+let admin_session_of (caller : asker) =
+  match caller.role, caller.pat_binding with
   | Masc_domain.Admin, Authz_types.Pat_binding.Not_pat -> true
   | Masc_domain.Admin, Authz_types.Pat_binding.Pat (_ : Authz_types.Pat_scope.t)
   | (Masc_domain.Worker | Masc_domain.Player),
@@ -18,8 +49,8 @@ let is_admin_session (caller : Auth_gate.authenticated) =
     false
 ;;
 
-let caller_owns_person_keeper (caller : Auth_gate.authenticated) owner =
-  match caller.Auth_gate.principal with
+let caller_owns_person_keeper (caller : asker) owner =
+  match caller.principal with
   | Authz_types.Principal.Human user_id -> Authz_types.User_id.equal user_id owner
   | Authz_types.Principal.Service (_ : Authz_types.Service_id.t) -> false
 ;;
@@ -29,9 +60,15 @@ let caller_owns_person_keeper (caller : Auth_gate.authenticated) owner =
    scope. Operator Keepers are in the pool when the published runtime.toml
    says [keeper_readers] operator_keepers = "everyone". With no published
    configuration they are not. *)
-let holds_read_state caller =
-  match Auth_gate.holds caller Masc_domain.CanReadState with
-  | Ok (_ : Auth_gate.allowed) -> true
+let holds_read_state (caller : asker) =
+  match
+    Auth_gate.permits
+      ~role:caller.role
+      ~narrowing:caller.narrowing
+      ~pat_binding:caller.pat_binding
+      Masc_domain.CanReadState
+  with
+  | Ok () -> true
   | Error (_ : Auth_gate.reason) -> false
 ;;
 
@@ -63,8 +100,8 @@ let shared_by_its_owner ~state ~owner ~keeper_id =
   | Some { Authz_keeper_state.readers = Authz_keeper_event.Owner_only; _ } | None -> false
 ;;
 
-let pat_allows_keeper_mutation (caller : Auth_gate.authenticated) =
-  match caller.Auth_gate.pat_binding with
+let pat_of_allows_keeper_mutation (caller : asker) =
+  match caller.pat_binding with
   | Authz_types.Pat_binding.Not_pat -> true
   | Authz_types.Pat_binding.Pat { Authz_types.Pat_scope.scope; expires_at = _ } ->
     Authz_types.Effect_scope.mem
@@ -77,8 +114,8 @@ let pat_allows_keeper_mutation (caller : Auth_gate.authenticated) =
    is an Admin. The role comes from the snapshot that authenticated this
    request ([Auth_gate.role_of]), so demoting the owner takes effect on the
    next request. A scope of [All] does not name the effect. *)
-let pat_operates_operator_keepers (caller : Auth_gate.authenticated) =
-  match caller.Auth_gate.role, caller.Auth_gate.pat_binding with
+let pat_operates_operator_keepers (caller : asker) =
+  match caller.role, caller.pat_binding with
   | Masc_domain.Admin, Authz_types.Pat_binding.Pat { Authz_types.Pat_scope.scope; expires_at = _ } ->
     Authz_types.Effect_scope.names
       Authz_types.Effect.Manage_operator_keeper
@@ -93,15 +130,15 @@ let pat_operates_operator_keepers (caller : Auth_gate.authenticated) =
    reads its sandbox, so such a PAT also needs [Manage_own_keeper] there. The
    judgment asks it, not the route: a turn over chat/stream or an AG-UI run
    does not look at the method. *)
-let check_authenticated_operator ~(caller : Auth_gate.authenticated) ~scope =
-  let operates = is_admin_session caller || pat_operates_operator_keepers caller in
+let check_authenticated_operator ~(caller : asker) ~scope =
+  let operates = admin_session_of caller || pat_operates_operator_keepers caller in
   match scope with
   | Private_read -> operates || (operator_keepers_shared () && holds_read_state caller)
   | Private_mutate | Sandbox_or_stop | Operator_admin ->
-    operates && pat_allows_keeper_mutation caller
+    operates && pat_of_allows_keeper_mutation caller
 ;;
 
-let check_authenticated ~state ~(caller : Auth_gate.authenticated) ~scope ~keeper =
+let check_authenticated ~state ~(caller : asker) ~scope ~keeper =
   match Authz_keeper_state.engine_owner state.Authz_state.keepers keeper with
   | Some Authz_keeper_state.Operator -> check_authenticated_operator ~caller ~scope
   | Some (Authz_keeper_state.Person (owner, keeper_id)) ->
@@ -110,7 +147,7 @@ let check_authenticated ~state ~(caller : Auth_gate.authenticated) ~scope ~keepe
        caller_owns_person_keeper caller owner
        || (shared_by_its_owner ~state ~owner ~keeper_id && holds_read_state caller)
      | Private_mutate -> caller_owns_person_keeper caller owner
-     | Sandbox_or_stop -> is_admin_session caller || caller_owns_person_keeper caller owner
+     | Sandbox_or_stop -> admin_session_of caller || caller_owns_person_keeper caller owner
      | Operator_admin -> false)
   | None -> false
 ;;
@@ -126,17 +163,7 @@ let check_person_turn ~state ~turn_keeper ~scope ~keeper =
   with
   | Some Authz_keeper_state.Operator | None -> false
   | Some (Authz_keeper_state.Person (owner, (_ : Authz_types.Keeper_id.t))) ->
-    let owner_reads_state () =
-      let principal = Authz_types.Principal.Human owner in
-      match
-        Auth.check_permission
-          ~role:(Auth_gate.role_of state principal)
-          ~narrowing:(Auth.narrowing_of_principal state principal)
-          ~permission:Masc_domain.CanReadState
-      with
-      | Auth.Permission_allowed -> true
-      | Auth.Permission_outside_role | Auth.Permission_outside_set _ -> false
-    in
+    let owner_reads_state () = holds_read_state (asker_of_person state owner) in
     person_acts state owner
     &&
     (match Authz_keeper_state.engine_owner state.Authz_state.keepers keeper with
@@ -174,56 +201,21 @@ let check_operator_turn ~state ~scope ~keeper =
   | None -> false
 ;;
 
-(* A person a live Slack link names asks as their browser session would
-   (user decision 2026-12-14). A session of a person who does not act is
-   refused before any route ([Authz_browser_session.authenticate]); one of a
-   person who acts carries the role and narrowing [Auth_gate.authenticated]
-   reads in the same state, with no PAT. Below are the rules of
-   [check_authenticated] for that caller: with no PAT, [is_admin_session] is
-   the Admin role, [pat_operates_operator_keepers] is false, and
-   [pat_allows_keeper_mutation] is true. *)
-let check_linked_person ~state ~person ~scope ~keeper =
-  let principal = Authz_types.Principal.Human person in
-  let role = Auth_gate.role_of state principal in
-  let admin =
-    match role with
-    | Masc_domain.Admin -> true
-    | Masc_domain.Worker | Masc_domain.Player -> false
-  in
-  let reads_state () =
-    match
-      Auth.check_permission
-        ~role
-        ~narrowing:(Auth.narrowing_of_principal state principal)
-        ~permission:Masc_domain.CanReadState
-    with
-    | Auth.Permission_allowed -> true
-    | Auth.Permission_outside_role | Auth.Permission_outside_set _ -> false
-  in
-  person_acts state person
-  &&
-  match Authz_keeper_state.engine_owner state.Authz_state.keepers keeper with
-  | Some Authz_keeper_state.Operator ->
-    (match scope with
-     | Private_read -> admin || (operator_keepers_shared () && reads_state ())
-     | Private_mutate | Sandbox_or_stop | Operator_admin -> admin)
-  | Some (Authz_keeper_state.Person (owner, keeper_id)) ->
-    let owns = Authz_types.User_id.equal person owner in
-    (match scope with
-     | Private_read -> owns || (shared_by_its_owner ~state ~owner ~keeper_id && reads_state ())
-     | Private_mutate -> owns
-     | Sandbox_or_stop -> admin || owns
-     | Operator_admin -> false)
-  | None -> false
-;;
+let is_admin_session caller = admin_session_of (asker_of_authenticated caller)
+let pat_allows_keeper_mutation caller = pat_of_allows_keeper_mutation (asker_of_authenticated caller)
 
 let check ~state ~caller ~scope ~keeper =
   match caller with
-  | Caller authenticated -> check_authenticated ~state ~caller:authenticated ~scope ~keeper
+  | Caller authenticated ->
+    check_authenticated ~state ~caller:(asker_of_authenticated authenticated) ~scope ~keeper
   | Person_keeper_turn turn_keeper -> check_person_turn ~state ~turn_keeper ~scope ~keeper
   | Operator_keeper_turn -> check_operator_turn ~state ~scope ~keeper
   | Unresolved_turn -> false
-  | Slack_linked_person person -> check_linked_person ~state ~person ~scope ~keeper
+  | Slack_linked_person person ->
+    (* A session of a person who does not act is refused before any route
+       ([Authz_browser_session.authenticate]). *)
+    person_acts state person
+    && check_authenticated ~state ~caller:(asker_of_person state person) ~scope ~keeper
 ;;
 
 let holds_admin ~caller =
@@ -237,7 +229,8 @@ let holds_admin ~caller =
 
 let check_test_operator ~caller ~scope =
   match caller with
-  | Caller authenticated -> check_authenticated_operator ~caller:authenticated ~scope
+  | Caller authenticated ->
+    check_authenticated_operator ~caller:(asker_of_authenticated authenticated) ~scope
   | Operator_keeper_turn -> true
   | Person_keeper_turn (_ : Authz_types.Engine_name.t)
   | Unresolved_turn

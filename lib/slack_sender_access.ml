@@ -4,6 +4,10 @@ type refusal =
   | Link_revocation_pending
   | Principal_inactive of Authz_types.User_id.t
   | Principal_revocation_pending of Authz_types.User_id.t
+  | Lacks_turn_permission of
+      { person : Authz_types.User_id.t
+      ; reason : Auth_gate.reason
+      }
   | Keeper_refuses of Authz_types.User_id.t
 
 type decision =
@@ -21,6 +25,7 @@ let decision_code = function
   | Linked_not_allowed (Principal_inactive (_ : Authz_types.User_id.t)) -> "principal_inactive"
   | Linked_not_allowed (Principal_revocation_pending (_ : Authz_types.User_id.t)) ->
     "principal_revocation_pending"
+  | Linked_not_allowed (Lacks_turn_permission { person = _; reason = _ }) -> "lacks_turn_permission"
   | Linked_not_allowed (Keeper_refuses (_ : Authz_types.User_id.t)) -> "keeper_refuses"
   | Links_not_in_force -> "links_not_in_force"
   | Zone_uncertain (_ : Authz_zone.uncertain) -> "zone_uncertain"
@@ -42,6 +47,19 @@ let account ~sender_team_id ~sender_user_id =
        -> None)
 ;;
 
+(* The dashboard's turn route asks this before the Keeper ([Auth_gate.decide]
+   on its [Tool_actor] access), and so does a Slack app: one catalog entry
+   names the permission for both. *)
+let holds_turn_permission state person =
+  let principal = Authz_types.Principal.Human person in
+  Result.bind
+    (Auth_gate.tool_permission Keeper_access.turn_tool_name)
+    (Auth_gate.permits
+       ~role:(Auth_gate.role_of state principal)
+       ~narrowing:(Auth.narrowing_of_principal state principal)
+       ~pat_binding:Authz_types.Pat_binding.Not_pat)
+;;
+
 let judge (trusted : Authz_zone.trusted) ~keeper ~sender_team_id ~sender_user_id =
   let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
   match state.Authz_state.mode with
@@ -60,14 +78,17 @@ let judge (trusted : Authz_zone.trusted) ~keeper ~sender_team_id ~sender_user_id
         | Error (Authz_slack_link.Principal_revocation_pending person) ->
           Linked_not_allowed (Principal_revocation_pending person)
         | Ok person ->
-          if
-            Keeper_access.check
-              ~state
-              ~caller:(Keeper_access.Slack_linked_person person)
-              ~scope:Keeper_access_scope.Private_mutate
-              ~keeper
-          then Linked_and_allowed person
-          else Linked_not_allowed (Keeper_refuses person)))
+          (match holds_turn_permission state person with
+           | Error reason -> Linked_not_allowed (Lacks_turn_permission { person; reason })
+           | Ok () ->
+             if
+               Keeper_access.check
+                 ~state
+                 ~caller:(Keeper_access.Slack_linked_person person)
+                 ~scope:Keeper_access_scope.Private_mutate
+                 ~keeper
+             then Linked_and_allowed person
+             else Linked_not_allowed (Keeper_refuses person))))
 ;;
 
 let decide environment ~keeper ~sender_team_id ~sender_user_id =

@@ -127,6 +127,21 @@ val is_keeper_policy_message : string -> bool
     keeper-events-reach-their-readers D6). *)
 val holds : authenticated -> Masc_domain.permission -> (allowed, reason) result
 
+(** {!holds} for a role, a narrowing and a PAT binding read without an
+    [authenticated] record: a person a Slack link names asks with the role
+    and narrowing their session would carry and no PAT. *)
+val permits
+  :  role:Masc_domain.agent_role
+  -> narrowing:Auth.permission_narrowing
+  -> pat_binding:Authz_types.Pat_binding.t
+  -> Masc_domain.permission
+  -> (unit, reason) result
+
+(** The permission the tool catalog registers for [tool_name], which a
+    route of [Tool], [Tool_observation] or [Tool_actor] needs, or
+    [Unregistered_tool]. *)
+val tool_permission : string -> (Masc_domain.permission, reason) result
+
 (** [who] manages the provider accounts they link: a [Human] principal whose
     role is [Admin] or [Worker], and for a PAT the scope also allows
     [Manage_own_provider]. A [Player] and every [Service] own none. It does not

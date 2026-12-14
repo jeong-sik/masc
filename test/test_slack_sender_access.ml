@@ -1,15 +1,14 @@
 (* Who a Keeper answers through a Slack app (user decision 2026-12-14),
-   against a real zone: an installation with an Admin, a member, an Operator
-   Keeper and a member's Person Keeper, where Slack accounts are linked
-   through ID tokens signed with an RSA key made for the run. No network. *)
+   against a real zone: an installation with an Admin, a member, a Player,
+   an Operator Keeper and a member's Person Keeper, where Slack accounts are
+   linked through ID tokens signed with an RSA key made for the run. The
+   gateway that applies the decision is tested in
+   test_server_slack_sender_gate. No network. *)
 
 open Alcotest
 open Masc
 module F = Masc_test_rbac_fixture
 module A = Slack_sender_access
-module G = Server_slack_in_process_gateway
-module Gw = Slack_gateway_state
-module State = Channel_gate_slack_state
 
 let operator_keeper = "luna"
 let person_keeper = "worker-keeper"
@@ -72,6 +71,36 @@ let disable (t : F.t) user_id =
     (get (Authz_principal_event.to_body (Authz_principal_event.Disabled { user_id })))
 ;;
 
+(* A permission set that holds [permissions] only, attached to [user_id]. *)
+let narrow (t : F.t) user_id permissions =
+  let author = Authz_records.Author.Authenticated (Authz_types.Principal.Human t.admin_user_id) in
+  let permission_set_id = get (Authz_types.Permission_set_id.of_string "ps-narrow") in
+  commit
+    t
+    ~author
+    ~kind:Authz_record.Kind.Permission_set
+    (get
+       (Authz_permission_set_event.to_body
+          (Authz_permission_set_event.Created
+             { permission_set_id
+             ; definition =
+                 { name = get (Authz_permission_set_event.Name.of_string "narrow")
+                 ; permissions = Authz_permission_set_event.Permissions.of_list permissions
+                 ; scope =
+                     { runtimes = Authz_types.Runtime_scope.all
+                     ; allowed_effects = Authz_types.Effect_scope.all
+                     }
+                 }
+             })));
+  commit
+    t
+    ~author
+    ~kind:Authz_record.Kind.Permission_set_attachment
+    (get
+       (Authz_permission_set_attachment_event.to_body
+          (Authz_permission_set_attachment_event.Attached { user_id; permission_set_id })))
+;;
+
 let turn_accounts_off (t : F.t) =
   commit
     t
@@ -89,6 +118,7 @@ let with_installation f =
     F.create_person_keeper t ~owner:t.worker_user_id ~keeper_id:"keeper-w" ~engine_name:person_keeper;
     link t ~person:t.admin_user_id ~account:"U0ADMIN1";
     link t ~person:t.worker_user_id ~account:"U0MEMBER1";
+    link t ~person:t.player_user_id ~account:"U0PLAYER1";
     f t)
 ;;
 
@@ -126,6 +156,18 @@ let an_unlinked_account_is_asked_to_link () =
       (code (decide t ~team_id:(Some "T0OTHER") ~keeper:operator_keeper "U0ADMIN1"));
     check string "an event that names no workspace" "not_linked"
       (code (decide t ~team_id:None ~keeper:operator_keeper "U0ADMIN1")))
+;;
+
+(* The dashboard's turn route asks the permission of its tool before the
+   Keeper; so does a Slack app, so a person the dashboard refuses a turn is
+   refused in Slack too. *)
+let a_person_without_the_turn_permission_does_not_talk () =
+  with_installation (fun t ->
+    check string "a Player" "lacks_turn_permission"
+      (code (decide t ~keeper:operator_keeper "U0PLAYER1"));
+    narrow t t.worker_user_id [ Masc_domain.CanReadState ];
+    check string "a member whose set leaves out the turn, on their own Keeper"
+      "lacks_turn_permission" (code (decide t ~keeper:person_keeper "U0MEMBER1")))
 ;;
 
 let a_disabled_owner_does_not_talk () =
@@ -186,92 +228,26 @@ let a_linked_person_is_judged_as_their_session () =
     both "owner on their Person Keeper" t.worker_user_id person_keeper [ true; true; true; false ];
     both "Admin on another's Person Keeper" t.admin_user_id person_keeper [ false; false; true; false ];
     both "an unregistered Keeper" t.admin_user_id "nobody" [ false; false; false; false ];
+    both "Player on an Operator Keeper" t.player_user_id operator_keeper [ false; false; false; false ];
+    (match
+       Authz_keeper.set_readers t.zone ~user_id:t.worker_user_id
+         ~keeper_id:(get (Authz_types.Keeper_id.of_string "keeper-w"))
+         Authz_keeper_event.Shared_pool
+     with
+     | Ok () -> ()
+     | Error error -> fail (Authz_keeper.error_detail error));
+    let state = (Authz_zone.snapshot t.zone).Authz_zone.state in
+    let both label user_id keeper expected =
+      check (list bool) (label ^ ", as the session") (judgments state (session_of state user_id) keeper)
+        (judgments state (linked user_id) keeper);
+      check (list bool) label expected (judgments state (linked user_id) keeper)
+    in
+    both "Admin on a shared Person Keeper" t.admin_user_id person_keeper [ true; false; true; false ];
+    both "Player on a shared Person Keeper" t.player_user_id person_keeper [ false; false; false; false ];
     disable t t.worker_user_id;
     let state = (Authz_zone.snapshot t.zone).Authz_zone.state in
     check (list bool) "a disabled owner on their Person Keeper" [ false; false; false; false ]
       (judgments state (linked t.worker_user_id) person_keeper))
-;;
-
-(* ---- the gateway: an unlinked writer gets one ephemeral and no turn ---- *)
-
-let with_temp_base f =
-  let base =
-    Filename.concat (Filename.get_temp_dir_name ())
-      (Printf.sprintf "masc-slack-sender-%d-%d" (Unix.getpid ()) (Random.bits ()))
-  in
-  Masc_test_deps.with_process_env Env_config_core.base_path_env_key (Some base) (fun () ->
-    Fun.protect ~finally:(fun () -> ignore (Sys.command ("rm -rf " ^ Filename.quote base))) f)
-;;
-
-let message ~user_id ~ts =
-  Gw.Message_create
-    { channel_id = "C123"; thread_ts = Some "1710000000.000001"; user_id; user_name = None
-    ; text = "wake the keeper"; ts; parent_user_id = None; mentioned_user_ids = []
-    ; mentions_bot = true; bot_id = None; files = []; conversation = None; team_id = Some "T0HOST"
-    ; sender_team_id = Some team; context_entities = [] }
-;;
-
-let an_unlinked_writer_is_told_to_link_and_no_turn_runs () =
-  with_temp_base @@ fun () ->
-  Masc_test_deps.with_process_env "MASC_HTTP_BASE_URL" (Some "https://masc.example") @@ fun () ->
-  (match State.bind ~channel_id:"C123" ~keeper_name:operator_keeper ~actor_name:"test" with
-   | Ok _ -> ()
-   | Error detail -> fail detail);
-  Eio_main.run @@ fun env ->
-  Eio.Switch.run @@ fun sw ->
-  F.with_fixture ~operator_keepers:[ operator_keeper ] @@ fun t ->
-  link t ~person:t.admin_user_id ~account:"U0ADMIN1";
-  let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
-  let dispatched = ref 0 in
-  let dispatch ~channel ~channel_user_id:_ ~channel_user_name:_ ~channel_workspace_id:_
-      ~keeper_name ~idempotency_key ~metadata:_ ~content:_ =
-    incr dispatched;
-    Gate_protocol.Reply
-      { content = "queued"; structured = None; stats = None
-      ; message_request =
-          Some
-            { Gate_protocol.request_id = idempotency_key; destination_type = "keeper"
-            ; destination_id = keeper_name; channel; actor_id = None
-            ; status = Gate_protocol.Queued; modalities = [ "text" ]; transport = Some channel
-            ; metadata = [] } }
-  in
-  let ephemerals = ref [] in
-  let submit ~user_id ~ts =
-    G.For_testing.submit_event ~app:G.Shared_gateway ~team_id:"T0HOST"
-      ~deliver:(fun () -> ())
-      ~post_ephemeral:(fun ~channel_id ~user_id ?thread_ts ~text () ->
-        ephemerals := (channel_id, user_id, thread_ts, text) :: !ephemerals;
-        Ok ())
-      ingress ~dispatch_for_delivery:(fun _ -> dispatch) ~clock:(Eio.Stdenv.clock env)
-      ~base_dir:(Env_config_core.base_path ()) (message ~user_id ~ts)
-  in
-  (match submit ~user_id:"U0STRANGER" ~ts:"1710000000.000002" with
-   | Ok (Gw.Intentionally_ignored Gw.Sender_not_linked) -> ()
-   | Ok (Gw.Intentionally_ignored _ | Gw.Durable_accepted) -> fail "the writer was not turned away"
-   | Error (Gw.Retryable_refusal detail) -> fail detail);
-  let done_p, done_r = Eio.Promise.create () in
-  (match
-     Connector_ingress_lane.submit ingress ~lane:(Connector_ingress_lane.Keeper_lane operator_keeper)
-       ~event_id:{ Connector_ingress_lane.source = "test_barrier"; opaque_id = "drain" }
-       (fun () -> Eio.Promise.resolve done_r ())
-   with
-   | Ok () -> Eio.Promise.await done_p
-   | Error error -> fail (Connector_ingress_lane.submit_error_to_string error));
-  check int "no turn" 0 !dispatched;
-  check int "nothing of the message is kept" 0
-    (List.length
-       (Keeper_external_attention.load_events ~base_path:(Env_config_core.base_path ())
-          ~keeper_name:operator_keeper));
-  match !ephemerals with
-  | [ (channel_id, user_id, thread_ts, text) ] ->
-    check string "in the channel" "C123" channel_id;
-    check string "to the writer" "U0STRANGER" user_id;
-    check (option string) "in the thread" (Some "1710000000.000001") thread_ts;
-    let url = "https://masc.example/auth/slack/link?team=" ^ team in
-    let n = String.length url in
-    let rec has i = i + n <= String.length text && (String.sub text i n = url || has (i + 1)) in
-    check bool "with the link page on the writer's workspace" true (has 0)
-  | _ -> failf "expected one ephemeral, got %d" (List.length !ephemerals)
 ;;
 
 let () =
@@ -281,12 +257,11 @@ let () =
       , [ test_case "an Admin, an Operator Keeper" `Quick an_admin_talks_to_an_operator_keeper
         ; test_case "a member, an Operator Keeper" `Quick a_member_does_not_talk_to_an_operator_keeper
         ; test_case "not linked" `Quick an_unlinked_account_is_asked_to_link
+        ; test_case "no turn permission" `Quick a_person_without_the_turn_permission_does_not_talk
         ; test_case "a disabled owner" `Quick a_disabled_owner_does_not_talk
         ; test_case "links not in force" `Quick links_are_not_in_force_without_accounts
         ] )
     ; ( "keeper_access"
       , [ test_case "as their session" `Quick a_linked_person_is_judged_as_their_session ] )
-    ; ( "gateway"
-      , [ test_case "an unlinked writer" `Quick an_unlinked_writer_is_told_to_link_and_no_turn_runs ] )
     ]
 ;;

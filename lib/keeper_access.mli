@@ -46,11 +46,8 @@ type caller =
     - [Slack_linked_person p]: what a browser session of [p] gets in [state].
       Nothing unless [p] acts (active, and not held by a revocation the store
       gave up), as a session of a person who does not act is refused. Then
-      the role and narrowing of [p] read in [state] decide, as for a
-      [Caller] with no PAT: every scope of an Operator Keeper for an Admin,
-      and [Private_read] for a holder of [CanReadState] while runtime.toml
-      says [operator_keepers = "everyone"]; on a Person Keeper the rules of
-      a [Caller] above, with [p] as the asker.
+      the [Caller] rules above decide, run on the role and narrowing of [p]
+      read in [state] and no PAT.
     - An unregistered Keeper is false for every caller ([masc_schedule_create]
       with [allow_unregistered_keeper] goes through {!judge_named_keeper}). *)
 val check
@@ -59,6 +56,12 @@ val check
   -> scope:Keeper_access_scope.t
   -> keeper:string
   -> bool
+
+(** The tool whose permission a person needs to send a Keeper a turn. The
+    dashboard's turn route ([/api/v1/keepers/chat/stream]) is registered
+    with it, and a Slack app asks it of a linked person
+    ({!Slack_sender_access}), so both read one catalog entry. *)
+val turn_tool_name : string
 
 (** [true] ONLY for an active [Admin] principal authenticating with a
     non-PAT binding (browser session). Admin PATs always return [false]. *)

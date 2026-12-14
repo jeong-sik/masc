@@ -322,7 +322,8 @@ let test_execution_task_views () =
   let open Server_execution_task_view in
   let task id assignee = `Assoc [
     "id", `String id; "title", `String id; "status", `String "claimed";
-    "assignee", `String assignee; "claimed_at", `String "today";
+    "assignee", `String assignee; "description", `String "long task body";
+    "claimed_at", `String "today";
     "handoff_context", `Null; "contract", `Assoc [];
     "unanswered_rejection", `Assoc ["delivery", `String "delivered"] ] in
   let rows = [task "old" "other"; task "first" "　핀　"; task "second" "핀"] in
@@ -355,6 +356,17 @@ let test_execution_task_views () =
      = Some (`Assoc ["delivery", `String "delivered"]));
   Alcotest.(check bool) "a linked row is not given it" true
     (Json_util.assoc_member_opt "unanswered_rejection" (first linked) = None);
+  Alcotest.(check bool) "Work keeps description" true
+    (Json_util.assoc_member_opt "description" (first Tasks) = Some (`String "long task body"));
+  Alcotest.(check bool) "view=tasks_summary maps to Tasks_summary" true
+    (of_query ~view:(Some "tasks_summary") ~assignee:None = Some Tasks_summary);
+  Alcotest.(check bool) "summary strips handoff_context" true
+    (Json_util.assoc_member_opt "handoff_context" (first Tasks_summary) = None);
+  Alcotest.(check bool) "summary strips description" true
+    (Json_util.assoc_member_opt "description" (first Tasks_summary) = None);
+  Alcotest.(check bool) "summary keeps unanswered_rejection for notifications" true
+    (Json_util.assoc_member_opt "unanswered_rejection" (first Tasks_summary)
+     = Some (`Assoc ["delivery", `String "delivered"]));
   Alcotest.(check bool) "retired view=planning returns None" true
     (of_query ~view:(Some "planning") ~assignee:None = None);
   check Tasks "keepers" None;

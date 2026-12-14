@@ -1,8 +1,9 @@
-type t = Tasks | Assigned of string
+type t = Tasks | Tasks_summary | Assigned of string
 
 let of_query ~view ~assignee =
   match view with
   | Some "tasks" -> Some (match assignee with None -> Tasks | Some name -> Assigned name)
+  | Some "tasks_summary" -> Some (match assignee with None -> Tasks_summary | Some name -> Assigned name)
   | _ -> None
 
 module Key = Shared_types.Task_row_key
@@ -46,6 +47,33 @@ let linked_field : Key.t -> bool = function
   | Detail_level
   | Description_revision
   | Unanswered_rejection -> false
+
+(* Compact projection for shell notifications: keeps verdict/status metadata
+   including [Unanswered_rejection] while dropping large [Description] and
+   [Handoff_context] bodies. *)
+let summary_field : Key.t -> bool = function
+  | Id | Title | Status | Assignee | Priority | Goal_id | Updated_at
+  | Unanswered_rejection -> true
+  | Description
+  | Files
+  | Created_at
+  | Created_by
+  | Predecessor_task_id
+  | Contract
+  | Execution_links
+  | Handoff_context
+  | Cycle_count
+  | Claimed_at
+  | Started_at
+  | Submitted_at
+  | Verification_id
+  | Completed_at
+  | Notes
+  | Cancelled_by
+  | Cancelled_at
+  | Reason
+  | Detail_level
+  | Description_revision -> false
 
 let task_field : Key.t -> bool = function
   | Id | Title | Status | Assignee | Priority | Goal_id | Updated_at -> true
@@ -92,6 +120,7 @@ let project view = function
        let tasks = match view with
          | Assigned keeper -> List.filter_map (fun row ->
              if assigned_to keeper row then Some (keep_task_fields linked_field row) else None) rows
+         | Tasks_summary -> List.map (keep_task_fields summary_field) rows
          | Tasks -> List.map (keep_task_fields task_field) rows in
        `Assoc (List.filter_map (function
          | "tasks", _ -> Some ("tasks", `List tasks)

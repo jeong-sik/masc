@@ -196,4 +196,24 @@ describe('shell notifications · feeds to badge to panel', () => {
       .toContain('브라우저 알림이 차단되어 있습니다')
     expect(container.querySelector('[data-testid="notifications-enable-push"]')).toBeNull()
   })
+
+  it('requests the compact tasks_summary view for shell notification task diffs', async () => {
+    const requested: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      requested.push(url)
+      const path = new URL(url, location.href).pathname
+      if (path === '/api/v1/dashboard/board') return json({ posts: world.posts })
+      if (path === '/api/v1/dashboard/execution') return json({ tasks: world.tasks })
+      if (path === '/api/v1/keepers/asks') return json({ asks: world.asks })
+      if (path === '/api/v1/dashboard/scheduled-automation') {
+        return json({ status: 'ok', schedule_store_known: true, requests: world.schedules })
+      }
+      return json({})
+    }))
+
+    await refreshShellNotifications('manual')
+    expect(requested).toContain('/api/v1/dashboard/execution?light=true&view=tasks_summary')
+    expect(requested.some((u) => u.endsWith('view=tasks'))).toBe(false)
+  })
 })

@@ -485,13 +485,35 @@ type page =
   ; unreadable : V.unreadable_request list
   }
 
+type sorted_snapshot =
+  { raw : listed list
+  ; sorted : listed list
+  }
+
+(* Warm [Verification.list_projected] calls return the same physical [readable]
+   list pointer from the settled directory snapshot; reuse its descending sort
+   for unfiltered pages instead of re-sorting thousands of entries per request. *)
+let last_sorted_all : sorted_snapshot option Atomic.t = Atomic.make None
+
+let sorted_for_page ~view rows task_id =
+  match view, task_id with
+  | All_requests, (None | Some "") ->
+    (match Atomic.get last_sorted_all with
+     | Some cached when cached.raw == rows -> cached.sorted
+     | Some _ | None ->
+       let sorted = sort_desc rows in
+       Atomic.set last_sorted_all (Some { raw = rows; sorted });
+       sorted)
+  | All_requests, Some _ | Awaiting_operator _, (None | Some _) ->
+    sort_desc (filter_by_task_id rows task_id)
+
 let read_page ~base_path ?task_id ?limit ?offset ?view () : (page, string) result =
   let limit = clamp_limit limit in
   let offset = clamp_offset offset in
   let view = match view with Some v -> v | None -> All_requests in
   Result.map
     (fun { rows; read; awaiting } ->
-  let sorted = sort_desc (filter_by_task_id rows task_id) in
+  let sorted = sorted_for_page ~view rows task_id in
   let total = List.length sorted in
   let shown = sorted |> List.drop offset |> take limit in
   { view = queue_view_requested view

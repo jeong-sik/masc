@@ -37,17 +37,13 @@ after `scripts/install-local-build.sh`:
    `--host` that 127.0.0.1 cannot reach is refused too, because restart
    could not see that replacement answer, and so is one that is not an IP
    address, such as `localhost`, because the replacement could not bind it.
-2. It asks the kernel again, signs in as the local operator, and sends one
-   SIGTERM to the lease owner it identified with `F_GETLK`, the same request
-   `masc setup` makes. The operator credential goes only to the process the
-   kernel names as lease owner and announcer of the port, and the kernel is
-   asked again before each send. Restart and the commands named below take
-   that process as a `Server_upgrade_preparation.single_user_listener`, which
-   only `Server_upgrade_preparation.owner` makes. Nothing is forced down.
-   When the kernel no longer names that server at one of these checks,
-   restart and every command named below that sends the credential say what
-   it names now: the pid that withdrew its announcement, as a server does
-   when it shuts down, or the owner that took its place.
+2. It asks the kernel again for the lease owner it identified with
+   `F_GETLK`, and sends it one SIGTERM through a handle on that process when
+   it is still the process of step 1 and still holds the announcement byte
+   of the port (`Server_upgrade_preparation.stop_account_server`). The
+   authority is the host user's: no credential is read or sent. Nothing is
+   forced down. When the owner changed in between, or no handle on it could
+   be taken, nothing is sent and restart says which.
 3. It starts `masc start --wait-for-previous-owner` in its own process group
    with its output appended to `<base>/.masc/logs/masc-start-<UTC time>.log`
    (`--log` chooses another file). That process sleeps on the lease until
@@ -65,28 +61,64 @@ after `scripts/install-local-build.sh`:
    Nothing in the answer is read. Ctrl-C stops the waiting, not the new
    server.
 
+## Stopping the running server
+
+`masc stop` asks this workspace's server to stop and waits until that
+process has let go of the workspace, for example before stored state is
+deleted by hand ([fresh state](DURABLE-STORE-HARD-CUT.md#fresh-state)):
+
+1. It finds the server as restart does in step 1 and asks it to stop as
+   restart does in step 2: one SIGTERM to the lease owner that announces the
+   selected port. A lease owner that announces another port, or none, is
+   named and left running, and stop returns 1.
+2. It keeps asking the kernel until that process no longer holds the lease.
+   A server withdraws its announcement when its listener closes and exits
+   later; stop says so and keeps waiting, because that process can still
+   write the stores. Stop has no deadline. Ctrl-C stops the waiting, not the
+   shutdown.
+3. It returns 0 when no process holds the lease: the server exited, or none
+   was running. It returns 1 when the workspace is still held, and its last
+   line names the holder: the owner that was not asked, or a process that
+   took the lease as the server left, such as the replacement a `masc
+   restart` left waiting.
+
+Stop reads no credential and sends nothing to the port. It makes nothing in
+a workspace whose lease was never taken. It says who holds the lease when it
+last asked the kernel, and does not keep a later `masc start` from taking
+the workspace.
+
+## Other commands
+
 `masc setup-server` and `masc setup-stop-previous-owner`, the read and the
 stop the setup journey runs, find the server the same way and refuse the
 same owners. So do `masc setup`, `masc runtime-resume` and the commands
 that save runtime.toml through the running server (`masc config set` and
-the setup commands). All of these but `masc setup-server` send the
-credential. The sentence for each owner is
+the setup commands). All of these but `masc setup-server` send the local
+operator's credential. It goes only to the process the kernel names as
+lease owner and announcer of the port, which these commands take as a
+`Server_upgrade_preparation.server_listener` that only
+`Server_upgrade_preparation.owner` makes, and the kernel is asked again
+before each send. When it no longer names that server at one of these
+checks, the command says what it names now: the pid that withdrew its
+announcement, as a server does when it shuts down, or the owner that took
+its place. The sentence for each owner is
 `Server_upgrade_preparation.owner_sentence`, followed by what the command
 did not do; restart words the account server itself, because it is the
 command that replaces one. These reads compare pids and take no handle on
 the lease owner, so a Linux host without `pidfd_open` still runs `masc
 setup-server`, `masc setup`, `masc runtime-resume` and the runtime.toml
-commands. Only the stop of `masc setup-stop-previous-owner` takes a handle,
-to send its SIGTERM.
+commands. Only a stop takes a handle, to send its SIGTERM: `masc restart`,
+`masc stop` and `masc setup-stop-previous-owner`.
 
 All of this reads the lease under one lease root: `<base>/.masc-owner`, or
 the directory `MASC_BASE_PATH_LEASE_DIR` names. A command sees the server
 only when both run with the same lease root. With another one the command
 finds no lease and takes the workspace for unheld: restart and setup refuse
-a port that is busy and start a second server on a free one, and `masc
-config set` writes runtime.toml itself. No command falls back to asking the
-port. A sentence that says no process holds the lease names the directory
-it was read in, so a mismatch can be seen there.
+a port that is busy and start a second server on a free one, `masc stop`
+stops nothing and returns 0, and `masc config set` writes runtime.toml
+itself. No command falls back to asking the port. A sentence that says no
+process holds the lease names the directory it was read in, so a mismatch
+can be seen there.
 
 Plain `masc start` still refuses at once while another process holds the
 lease: a running server that was not asked to stop does not exit.

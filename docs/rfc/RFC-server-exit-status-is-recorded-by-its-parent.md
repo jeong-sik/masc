@@ -3,7 +3,7 @@ rfc: "server-exit-status-is-recorded-by-its-parent"
 title: "서버가 어떻게 끝났는지는 서버를 띄운 부모가 받아 적는다"
 status: Draft
 created: 2026-11-16
-updated: 2026-11-26
+updated: 2026-12-15
 author: claude
 supersedes: []
 superseded_by: null
@@ -149,7 +149,7 @@ related: ["masc-restart-replaces-the-workspace-server"]
 - `test/test_setup_cli.py:644` 의 `assertNotIn('Started pid', …)` 는 문구가 바뀌면 늘 통과한다. 바뀐 문구로 고친다.
 
 - **[사실]** `bin/main_eio.ml`, `lib/server/`, `lib/process/`, `lib/shutdown.ml` 에 `getppid` 호출은 없다(`rg`). 부모가 launchd 에서 witness 로 바뀌어도 서버의 판단은 달라지지 않는다.
-- **[사실]** masc 에는 `masc stop` 이 없다. 운영자는 서버 pid 에 SIGTERM 을 보내거나 `masc restart` 로 바꾼다.
+- **[사실]** `masc stop` 과 `masc restart` 는 lease 주인인 서버 pid 에 SIGTERM 을 보낸다(`Server_upgrade_preparation.stop_account_server`). 그 밖에는 운영자가 서버 pid 에 직접 보낸다.
 
 ## 7. TUI·`masc setup` 이 띄우는 서버
 

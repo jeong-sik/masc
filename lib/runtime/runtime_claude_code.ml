@@ -711,6 +711,26 @@ let prompt_notation_args = function
   | Plain_text -> [ "--disable-slash-commands" ]
 ;;
 
+(* Claude Code waits for a still-pending MCP server before the first turn of a
+   print-mode launch, up to [MCP_TIMEOUT] milliseconds, 30 s by default
+   (https://code.claude.com/docs/en/cli-reference, [--mcp-config]). A server
+   still pending then is marked failed and the turn runs without its tools:
+   the transcript records [TOOLS_LIST_FAILED] and this host hears nothing
+   (#59455). This process answers the masc server, and gives the client
+   [admission_timeout_s] for each start-up step; the client gets that window
+   for the masc server in place of its default. Measured on 2026-12-14
+   against Claude Code 2.1.346 with a stand-in host that read nothing for
+   35 s after the prompt: with the default the server failed, and with
+   [MCP_TIMEOUT=60000] tools/list was answered at 35.9 s and the server
+   connected. *)
+let mcp_startup_timeout_variable = "MCP_TIMEOUT"
+
+let mcp_startup_environment config =
+  [ ( mcp_startup_timeout_variable
+    , Printf.sprintf "%.0f" (config.admission_timeout_s *. 1000.0) )
+  ]
+;;
+
 (* What signs the CLI in depends on where its account came from.
    [Runtime_claude_environment_projection.inherited_names] gives a declared
    account home none of the credential or routing variables, so exporting one
@@ -3530,7 +3550,9 @@ let run_spawned ?on_spawned ~mgr ~clock ~cwd ~account config ~dynamic_tools
     in
     let environment =
       Runtime_child_environment.set
-        (config.git_author_environment @ prompt_notation_environment prompt_notations)
+        (config.git_author_environment
+         @ prompt_notation_environment prompt_notations
+         @ mcp_startup_environment config)
         (client_environment account)
     in
     Eio.Switch.run (fun sw ->

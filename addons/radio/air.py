@@ -320,9 +320,6 @@ class AirEngine:
         self._standby: dict[str, Standby] = {}
         self._next_boundary: float | None = None
         self._station_intros: dict[str, str] = {}
-        # Current automatic recording and the first playout identity in the
-        # same uninterrupted opening for a presenter, one pair per channel.
-        self._station_runs: dict[str, tuple[str, tuple]] = {}
         self._fallback_tasks: dict[str, asyncio.Task] = {}
         self._fallback_channels: dict[str, set[str]] = {}
         self._fallback_retry_after: dict[str, float] = {}
@@ -2220,13 +2217,6 @@ class AirEngine:
         with self.store.transaction():
             if self.store.current_segment(ch.id) or (not timed_only and self.store.next_queued(ch.id)):
                 return None
-            anchor = None
-            if (ended and ended["kind"] == SegmentKind.SPOT and ended["programme_key"] == key
-                    and clip.rotation.minute is None
-                    and self.store.last_station_fill(ch.id, ended["id"], SegmentStatus.FINISHED)):
-                previous = self._station_runs.get(ch.id)
-                anchor = (previous[1] if previous and previous[0] == ended["id"] else
-                          (ended["id"], SegmentStatus.PLAYING.value, ended["started_at"], ended["ends_at"]))
             seg = self.store.enqueue_segment(
                 channel=ch.id, kind=SegmentKind.SPOT, programme_key=key,
                 seg_id=plan.segment_id if plan and plan.clip == clip else None,
@@ -2242,10 +2232,6 @@ class AirEngine:
                                            clip.rotation.end)
             if clip.music_after is not None:
                 self.store.record_interlude(seg["id"], now + clip.music_after)
-        if anchor and (not ch.shows or started["ends_at"] < slot_end):
-            self._station_runs[ch.id] = (started["id"], anchor)
-        else:
-            self._station_runs.pop(ch.id, None)
         if clip.music_after is not None:
             self._station_intros[ch.id] = started["id"]
         reel.started(ch.id, clip)

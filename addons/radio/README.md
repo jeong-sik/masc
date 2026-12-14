@@ -822,14 +822,9 @@ follow `channel.next_queue_offset` with `radio_status(queue_offset=...)`
 until it is null. Restart the read if the revision changes between pages.
 A new turn can use the current tools directly. See the [Lane declaration guide](../../docs/guides/lane-addon-toml.md).
 
-While a DJ prepares the next introduction, the station can play a notice or
-an introduced instrumental to fill the time. These automatic, untimed plays
-remain in the public timeline. The DJ's queue revision stays valid while
-the programme still has time for another break after the recording ends.
-Scheduled announcements, queued material, interrupted plays and changes of
-presenter, programme or worker still require a fresh decision. A search
-verifies a recording. It never reserves a slot. Check what is playing again
-before speaking about the previous song. After a station break, `no_airtime`
+The same rule covers a fallback station ID when the reel is unavailable.
+A search verifies a recording without reserving a slot. Check what is playing
+again before speaking about the previous song. After a station break, `no_airtime`
 means the line, song introduction or guest handoff no longer fits. A shorter
 signoff can still end exactly on the hour. A listener's request remains pending
 if the recording would be cut short by the scheduled handover after that break.

@@ -1253,17 +1253,6 @@ class RadioStore:
         )
         return [tuple(row) for row in rows]
 
-    def last_station_fill(self, channel: str, segment_id: str, status: SegmentStatus) -> dict | None:
-        """Match only the latest insertion, never an older recording before a cancelled item."""
-        row = self.db.execute(
-            """SELECT s.* FROM segments s JOIN station_plays p ON p.segment_id=s.id
-               WHERE s.rowid=(SELECT MAX(rowid) FROM segments WHERE channel=?)
-                 AND s.id=? AND s.status=? AND s.kind='spot' AND p.slot IS NULL
-                 AND p.category IN ('bumper','promo','original')""",
-            (channel, segment_id, status.value),
-        ).fetchone()
-        return self._row_to_segment(row) if row else None
-
     def queued_segments(self, channel: str = "main", limit: int = 20, *, offset: int = 0,
                         only_ids: tuple[str, ...] | None = None) -> list[dict]:
         cid = slug(channel, "channel")

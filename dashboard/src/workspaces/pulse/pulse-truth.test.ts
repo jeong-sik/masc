@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { GoalSourceUnavailableError } from '../../api/dashboard-goals'
-import { mapRelayPulseGoals, pulseApprovalsOf } from './pulse-data'
+import {
+  mapRelayPulseGoals,
+  mapRelayPulseWorldMemory,
+  mapRelayRuntimeMetrics24h,
+  pulseApprovalsOf,
+} from './pulse-data'
 import { buildAttentionQueue, formatApprovalExpiry } from './pulse-model'
 
 const NOW = 1_700_000_000
@@ -112,5 +117,191 @@ describe('tool approvals', () => {
     })
     expect(item!.expiresAtSec).toBeNull()
     expect(item!.detail).toBe('Run?')
+  })
+})
+
+describe('mapRelayRuntimeMetrics24h', () => {
+  it('maps RuntimeMetricsReady with buckets, cachedInput, and skips blank runtimeIds', () => {
+    const res = mapRelayRuntimeMetrics24h({
+      __typename: 'RuntimeMetricsReady',
+      observedAt: NOW,
+      windowMinutes: 1440,
+      bucketMinutes: 60,
+      attributedEntries: 10,
+      attributedReadings: 9,
+      unattributedEntries: 1,
+      runtimes: [
+        {
+          runtimeId: '   ',
+          entryCount: 1,
+          readingCount: 1,
+          errorCount: 0,
+          totalInputTokens: 10,
+          totalOutputTokens: 5,
+          cachedInput: null,
+          totalCostUsd: 0.01,
+          p50LatencyMs: 100,
+          p95LatencyMs: 200,
+          buckets: [],
+        },
+        {
+          runtimeId: ' openai.gpt-5 ',
+          entryCount: 10,
+          readingCount: 9,
+          errorCount: 1,
+          totalInputTokens: 10_000,
+          totalOutputTokens: 2_500,
+          cachedInput: { inputTokens: 8_000, cacheReadTokens: 4_000, sampleCount: 6 },
+          totalCostUsd: 2.34,
+          p50LatencyMs: 750,
+          p95LatencyMs: 1400,
+          buckets: [
+            {
+              tsStart: NOW - 3600,
+              entryCount: 4,
+              errorCount: 0,
+              inputTokens: 4_000,
+              outputTokens: 1_000,
+              cacheReadTokens: 2_000,
+              cachedInput: { inputTokens: 4_000, cacheReadTokens: 2_000, sampleCount: 3 },
+            },
+          ],
+        },
+      ],
+    })
+    expect(res.ok).toBe(true)
+    if (res.ok && res.value.state === 'ready') {
+      expect(res.value.windowMinutes).toBe(1440)
+      expect(res.value.bucketMinutes).toBe(60)
+      expect(res.value.attributedReadings).toBe(9)
+      expect(res.value.runtimes).toHaveLength(1)
+      expect(res.value.runtimes[0]).toEqual({
+        runtime_id: 'openai.gpt-5',
+        entry_count: 10,
+        reading_count: 9,
+        error_count: 1,
+        total_input_tokens: 10_000,
+        total_output_tokens: 2_500,
+        cached_input: { input_tokens: 8_000, cache_read_tokens: 4_000, sample_count: 6 },
+        total_cost_usd: 2.34,
+        p50_latency_ms: 750,
+        p95_latency_ms: 1400,
+        buckets: [{
+          ts_start: NOW - 3600,
+          entry_count: 4,
+          error_count: 0,
+          input_tokens: 4_000,
+          output_tokens: 1_000,
+          cache_read_tokens: 2_000,
+          cached_input: { input_tokens: 4_000, cache_read_tokens: 2_000, sample_count: 3 },
+        }],
+      })
+    }
+  })
+
+  it('maps every RuntimeMetricsUnavailableCause variant and fails closed on unknown union/enum tokens', () => {
+    expect(mapRelayRuntimeMetrics24h({ __typename: 'RuntimeMetricsUnavailable', cause: 'DIRECTORY_UNAVAILABLE' })).toEqual({
+      ok: true,
+      value: { state: 'unavailable', reason: 'directory_unavailable' },
+    })
+    expect(mapRelayRuntimeMetrics24h({ __typename: 'RuntimeMetricsUnavailable', cause: 'FILES_UNREADABLE' })).toEqual({
+      ok: true,
+      value: { state: 'unavailable', reason: 'files_unreadable' },
+    })
+    expect(mapRelayRuntimeMetrics24h({ __typename: 'RuntimeMetricsUnavailable', cause: 'ROWS_INVALID' })).toEqual({
+      ok: true,
+      value: { state: 'unavailable', reason: 'rows_invalid' },
+    })
+    const unknownCause = mapRelayRuntimeMetrics24h({ __typename: 'RuntimeMetricsUnavailable', cause: '%future added value' })
+    expect(unknownCause.ok).toBe(false)
+    if (!unknownCause.ok) expect(unknownCause.error.code).toBe('invalid_runtime_metrics')
+
+    const unknownBranch = mapRelayRuntimeMetrics24h({ __typename: '%other' })
+    expect(unknownBranch.ok).toBe(false)
+    if (!unknownBranch.ok) expect(unknownBranch.error.code).toBe('invalid_runtime_metrics')
+
+    const empty = mapRelayRuntimeMetrics24h(null)
+    expect(empty.ok).toBe(false)
+  })
+})
+
+describe('mapRelayPulseWorldMemory', () => {
+  it('maps AVAILABLE with digest, AVAILABLE without digest, and MISSING with exact REST parity', () => {
+    const withDigest = mapRelayPulseWorldMemory({
+      state: 'AVAILABLE',
+      digest: { text: 'Daily briefing', wikiCount: 14, artifactCount: 7 },
+      claims: [{ claimId: 'c1' }, { claimId: 'c2' }],
+      conflicts: [{ fromFactId: 'f1' }],
+    })
+    expect(withDigest).toEqual({
+      ok: true,
+      value: {
+        source: 'world_memory_db',
+        ledger_state: 'available',
+        claims_count: 2,
+        facts_count: 2,
+        conflicts_count: 1,
+        briefing_status: 'current',
+        briefing_text: 'Daily briefing',
+        wiki_count: 14,
+        artifact_count: 7,
+      },
+    })
+
+    const noDigest = mapRelayPulseWorldMemory({
+      state: 'AVAILABLE',
+      digest: null,
+      claims: [{ claimId: 'c1' }],
+      conflicts: [],
+    })
+    expect(noDigest).toEqual({
+      ok: true,
+      value: {
+        source: 'world_memory_db',
+        ledger_state: 'available',
+        claims_count: 1,
+        facts_count: 1,
+        conflicts_count: 0,
+        briefing_status: 'missing',
+        briefing_text: null,
+        wiki_count: 0,
+        artifact_count: 0,
+      },
+    })
+
+    const missing = mapRelayPulseWorldMemory({
+      state: 'MISSING',
+      digest: null,
+      claims: [],
+      conflicts: [],
+    })
+    expect(missing).toEqual({
+      ok: true,
+      value: {
+        source: 'world_memory_db',
+        ledger_state: 'missing',
+        claims_count: 0,
+        facts_count: 0,
+        conflicts_count: 0,
+        briefing_status: 'missing',
+        briefing_text: null,
+        wiki_count: null,
+        artifact_count: null,
+      },
+    })
+  })
+
+  it('fails closed on unknown WorldMemoryState or null payload', () => {
+    const unknown = mapRelayPulseWorldMemory({
+      state: '%future added value',
+      digest: null,
+      claims: [],
+      conflicts: [],
+    })
+    expect(unknown.ok).toBe(false)
+    if (!unknown.ok) expect(unknown.error.code).toBe('invalid_world_memory')
+
+    const missingPayload = mapRelayPulseWorldMemory(null)
+    expect(missingPayload.ok).toBe(false)
   })
 })

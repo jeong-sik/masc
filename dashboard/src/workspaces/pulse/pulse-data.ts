@@ -3,10 +3,12 @@ import { decodeDashboardShellGroups } from '../../api/dashboard-shell-groups'
  * Pulse Workspace — Epoch-fenced, ResourceCache-backed data loaders.
  *
  * Respects all 3 wire envelopes from #36:
- * - V2Envelope (`apiGetV2`): `/api/v1/memory/world`, `/api/v1/candle/ledger`
+ * - V2Envelope (`apiGetV2`): `/api/v1/candle/ledger`
  * - Relay GraphQL (`fetchRelayQuery`): `Query.goals` (`PulseGoalsQuery`),
  *   `Query.keeperToolApprovals` (`KeeperToolApprovalsQuery`),
- *   `Query.keeperCosts` (`PulseDataKeeperCostsQuery`)
+ *   `Query.keeperCosts` (`PulseDataKeeperCostsQuery`),
+ *   `Query.runtimeMetrics` (`PulseDataRuntimeMetricsQuery`),
+ *   `Query.worldMemory` (`PulseDataWorldMemoryQuery`)
  * - Flat JSON (`apiGet`): `/api/v1/dashboard/shell`, `/api/v1/gate/keepers`,
  *   `/api/v1/keepers/asks`, `/api/v1/dashboard/board`
  *
@@ -29,9 +31,22 @@ import { mapRelayPhaseKind, relayGoalStoreUnavailableError } from '../work/plann
 import type { PulseGoalRow_goal$key } from '../../__generated__/PulseGoalRow_goal.graphql'
 import type { PulseGoalsQuery } from '../../__generated__/PulseGoalsQuery.graphql'
 import type { PulseDataKeeperCostsQuery } from '../../__generated__/PulseDataKeeperCostsQuery.graphql'
+import type {
+  PulseDataRuntimeMetricsQuery,
+  PulseDataRuntimeMetricsQuery$data,
+} from '../../__generated__/PulseDataRuntimeMetricsQuery.graphql'
+import type {
+  PulseDataWorldMemoryQuery,
+  PulseDataWorldMemoryQuery$data,
+} from '../../__generated__/PulseDataWorldMemoryQuery.graphql'
 import { decodeKeeperAttention, decodeKeeperLaneFailures, decodeKeeperPathRest } from '../../api/keeper-diagnostics'
 import { decodeValidatedTurnSlots } from '../keepers/turn-context'
-import { decodeRuntimeMetrics24h, type RuntimeMetrics24hSnapshot } from '../runtime/quota-scope-view'
+import type {
+  PairedCacheInput,
+  RuntimeCallMetricRow,
+  RuntimeMetricBucket,
+  RuntimeMetrics24hSnapshot,
+} from '../runtime/quota-scope-view'
 import {
   loadRuntimeResolved,
   RUNTIME_RESOLVED_TOPICS,
@@ -482,27 +497,264 @@ function decodeBoardPosts(raw: unknown): PulseBoardPost[] {
   return out
 }
 
-function decodeWorldMemory(raw: unknown): PulseWorldMemoryDigest {
-  if (!isRecord(raw)) {
-    throw new Error('World Memory 응답 형식이 잘못되었습니다.')
+const pulseDataRuntimeMetricsQuery = graphql`
+  query PulseDataRuntimeMetricsQuery {
+    runtimeMetrics {
+      __typename
+      ... on RuntimeMetricsReady {
+        observedAt
+        windowMinutes
+        bucketMinutes
+        attributedEntries
+        attributedReadings
+        unattributedEntries
+        runtimes {
+          runtimeId
+          entryCount
+          readingCount
+          errorCount
+          totalInputTokens
+          totalOutputTokens
+          cachedInput {
+            inputTokens
+            cacheReadTokens
+            sampleCount
+          }
+          totalCostUsd
+          p50LatencyMs
+          p95LatencyMs
+          buckets {
+            tsStart
+            entryCount
+            errorCount
+            inputTokens
+            outputTokens
+            cacheReadTokens
+            cachedInput {
+              inputTokens
+              cacheReadTokens
+              sampleCount
+            }
+          }
+        }
+      }
+      ... on RuntimeMetricsUnavailable {
+        cause
+      }
+    }
   }
-  if (raw.ledger_state !== 'available' && raw.ledger_state !== 'missing') {
-    throw new Error('World Memory ledger_state 값을 확인할 수 없습니다.')
+`
+
+const pulseDataWorldMemoryQuery = graphql`
+  query PulseDataWorldMemoryQuery {
+    worldMemory {
+      state
+      digest {
+        text
+        wikiCount
+        artifactCount
+      }
+      claims {
+        claimId
+      }
+      conflicts {
+        fromFactId
+      }
+    }
   }
-  const inv = isRecord(raw.inventory) ? raw.inventory : {}
-  const mvcc = isRecord(raw.world_mvcc) ? raw.world_mvcc : null
-  const briefing = isRecord(raw.briefing) ? raw.briefing : {}
-  return {
-    source: asStr(raw.source),
-    ledger_state: raw.ledger_state,
-    claims_count: asNum(inv.claims_count) ?? 0,
-    facts_count: asNum(inv.facts_count) ?? 0,
-    conflicts_count: asNum(inv.conflicts_count) ?? 0,
-    briefing_status: asStr(briefing.status) ?? 'absent',
-    briefing_text: asStr(briefing.text),
-    wiki_count: mvcc ? asNum(mvcc.wiki_count) : null,
-    artifact_count: mvcc ? asNum(mvcc.artifact_count) : null,
+`
+
+function nonNegativeInt(val: unknown): number {
+  return typeof val === 'number' && Number.isFinite(val) && val >= 0 ? Math.trunc(val) : 0
+}
+
+function countOrNull(val: unknown): number | null {
+  return typeof val === 'number' && Number.isFinite(val) && val >= 0 ? Math.trunc(val) : null
+}
+
+function mapRelayPairedCacheInput(
+  raw: {
+    readonly inputTokens: number
+    readonly cacheReadTokens: number
+    readonly sampleCount: number
+  } | null | undefined,
+): PairedCacheInput | null {
+  if (!raw) return null
+  const input_tokens = countOrNull(raw.inputTokens)
+  const cache_read_tokens = countOrNull(raw.cacheReadTokens)
+  const sample_count = countOrNull(raw.sampleCount)
+  if (input_tokens === null || cache_read_tokens === null || sample_count === null) return null
+  return { input_tokens, cache_read_tokens, sample_count }
+}
+
+export function mapRelayRuntimeMetrics24h(
+  obs: PulseDataRuntimeMetricsQuery$data['runtimeMetrics'] | null | undefined,
+): Result<RuntimeMetrics24hSnapshot, ApiError> {
+  if (!obs) {
+    return err({
+      kind: 'decode',
+      status: 200,
+      code: 'invalid_runtime_metrics',
+      message: 'Query.runtimeMetrics 응답이 비어 있습니다.',
+      retryable: false,
+    })
   }
+  switch (obs.__typename) {
+    case 'RuntimeMetricsReady': {
+      if (!Array.isArray(obs.runtimes as unknown)) {
+        return err({
+          kind: 'decode',
+          status: 200,
+          code: 'invalid_runtime_metrics',
+          message: 'Query.runtimeMetrics: runtimes 배열이 누락되었습니다.',
+          retryable: false,
+        })
+      }
+      const runtimes: RuntimeCallMetricRow[] = []
+      for (const rt of obs.runtimes) {
+        const runtimeId = asStr(rt.runtimeId)
+        if (!runtimeId) continue
+        const buckets: RuntimeMetricBucket[] = []
+        if (Array.isArray(rt.buckets as unknown)) {
+          for (const b of rt.buckets) {
+            const ts_start = asNum(b.tsStart)
+            if (ts_start === null) continue
+            buckets.push({
+              ts_start,
+              entry_count: nonNegativeInt(b.entryCount),
+              error_count: nonNegativeInt(b.errorCount),
+              input_tokens: countOrNull(b.inputTokens),
+              output_tokens: countOrNull(b.outputTokens),
+              cache_read_tokens: countOrNull(b.cacheReadTokens),
+              cached_input: mapRelayPairedCacheInput(b.cachedInput),
+            })
+          }
+        }
+        runtimes.push({
+          runtime_id: runtimeId,
+          entry_count: nonNegativeInt(rt.entryCount),
+          reading_count: nonNegativeInt(rt.readingCount),
+          error_count: nonNegativeInt(rt.errorCount),
+          total_input_tokens: asNum(rt.totalInputTokens),
+          total_output_tokens: asNum(rt.totalOutputTokens),
+          cached_input: mapRelayPairedCacheInput(rt.cachedInput),
+          total_cost_usd: asNum(rt.totalCostUsd),
+          p50_latency_ms: asNum(rt.p50LatencyMs),
+          p95_latency_ms: asNum(rt.p95LatencyMs),
+          buckets,
+        })
+      }
+      return ok({
+        state: 'ready',
+        windowMinutes: nonNegativeInt(obs.windowMinutes) || 1440,
+        bucketMinutes: nonNegativeInt(obs.bucketMinutes),
+        observedAt: asNum(obs.observedAt) ?? 0,
+        attributedEntries: nonNegativeInt(obs.attributedEntries),
+        attributedReadings: nonNegativeInt(obs.attributedReadings),
+        unattributedEntries: nonNegativeInt(obs.unattributedEntries),
+        runtimes,
+      })
+    }
+    case 'RuntimeMetricsUnavailable': {
+      switch (obs.cause) {
+        case 'DIRECTORY_UNAVAILABLE':
+          return ok({ state: 'unavailable', reason: 'directory_unavailable' })
+        case 'FILES_UNREADABLE':
+          return ok({ state: 'unavailable', reason: 'files_unreadable' })
+        case 'ROWS_INVALID':
+          return ok({ state: 'unavailable', reason: 'rows_invalid' })
+        default: {
+          const _: '%future added value' = obs.cause
+          return err({
+            kind: 'decode',
+            status: 200,
+            code: 'invalid_runtime_metrics',
+            message: `Query.runtimeMetrics: 알 수 없는 RuntimeMetricsUnavailableCause: ${String(_)}`,
+            retryable: false,
+          })
+        }
+      }
+    }
+    default: {
+      const _: '%other' = obs.__typename
+      return err({
+        kind: 'decode',
+        status: 200,
+        code: 'invalid_runtime_metrics',
+        message: `Query.runtimeMetrics: 알 수 없는 RuntimeMetricsObservation 분기: ${String(_)}`,
+        retryable: false,
+      })
+    }
+  }
+}
+
+async function fetchPulseRuntimeMetrics(
+  signal: AbortSignal,
+): Promise<Result<RuntimeMetrics24hSnapshot, ApiError>> {
+  const res = await fetchRelayQuery<PulseDataRuntimeMetricsQuery>(
+    pulseDataRuntimeMetricsQuery,
+    {},
+    { signal },
+  )
+  if (!res.ok) return res
+  return mapRelayRuntimeMetrics24h(res.value.runtimeMetrics)
+}
+
+export function mapRelayPulseWorldMemory(
+  wm: PulseDataWorldMemoryQuery$data['worldMemory'] | null | undefined,
+): Result<PulseWorldMemoryDigest, ApiError> {
+  if (!wm || !Array.isArray(wm.claims as unknown) || !Array.isArray(wm.conflicts as unknown)) {
+    return err({
+      kind: 'decode',
+      status: 200,
+      code: 'invalid_world_memory',
+      message: 'Query.worldMemory 응답 형식이 잘못되었습니다.',
+      retryable: false,
+    })
+  }
+  let ledger_state: PulseWorldMemoryDigest['ledger_state']
+  switch (wm.state) {
+    case 'AVAILABLE':
+      ledger_state = 'available'
+      break
+    case 'MISSING':
+      ledger_state = 'missing'
+      break
+    default: {
+      const _: '%future added value' = wm.state
+      return err({
+        kind: 'decode',
+        status: 200,
+        code: 'invalid_world_memory',
+        message: `Query.worldMemory: 알 수 없는 WorldMemoryState: ${String(_)}`,
+        retryable: false,
+      })
+    }
+  }
+  const digest = ledger_state === 'available' ? wm.digest ?? null : null
+  return ok({
+    source: 'world_memory_db',
+    ledger_state,
+    claims_count: ledger_state === 'available' ? wm.claims.length : 0,
+    facts_count: ledger_state === 'available' ? wm.claims.length : 0,
+    conflicts_count: ledger_state === 'available' ? wm.conflicts.length : 0,
+    briefing_status: digest ? 'current' : 'missing',
+    briefing_text: digest ? asStr(digest.text) : null,
+    wiki_count: ledger_state === 'available' ? (digest ? asNum(digest.wikiCount) ?? 0 : 0) : null,
+    artifact_count: ledger_state === 'available' ? (digest ? asNum(digest.artifactCount) ?? 0 : 0) : null,
+  })
+}
+
+async function fetchPulseWorldMemory(
+  signal: AbortSignal,
+): Promise<Result<PulseWorldMemoryDigest, ApiError>> {
+  const res = await fetchRelayQuery<PulseDataWorldMemoryQuery>(
+    pulseDataWorldMemoryQuery,
+    {},
+    { signal },
+  )
+  if (!res.ok) return res
+  return mapRelayPulseWorldMemory(res.value.worldMemory)
 }
 
 function decodeCandleDigest(raw: unknown): PulseCandleDigest {
@@ -669,7 +921,7 @@ export async function loadPulseBundle(reason: FetchReason = 'mount'): Promise<vo
     canReadOperatorReads
       ? resourceCache.fetch<RuntimeMetrics24hSnapshot>(
           PULSE_CACHE_KEYS.runtimeMetrics24h,
-          (signal) => wrapResult(apiGet('/api/v1/runtime/metrics', { signal, decode: decodeRuntimeMetrics24h })),
+          (signal) => wrapResult(fetchPulseRuntimeMetrics(signal)),
           { ttlMs: 30_000, topics: PULSE_RESOURCE_TOPICS.runtimeMetrics24h, reason },
         )
       : Promise.resolve(observedAbsent<RuntimeMetrics24hSnapshot>('admin_locked')),
@@ -695,7 +947,7 @@ export async function loadPulseBundle(reason: FetchReason = 'mount'): Promise<vo
     ),
     resourceCache.fetch<PulseWorldMemoryDigest>(
       PULSE_CACHE_KEYS.worldMemory,
-      (signal) => wrapResult(apiGetV2('/api/v1/memory/world', { signal, decode: decodeWorldMemory })),
+      (signal) => wrapResult(fetchPulseWorldMemory(signal)),
       { ttlMs: 30_000, topics: PULSE_RESOURCE_TOPICS.worldMemory, reason },
     ),
     resourceCache.fetch<PulseCandleDigest>(

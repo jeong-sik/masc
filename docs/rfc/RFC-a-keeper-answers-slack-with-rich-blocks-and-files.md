@@ -193,9 +193,13 @@ buttons = [{ label = "승인", value = "approve", style = "primary" }, { label =
 - `userinfo`(`user:pass@host`), 빈 호스트, 제어문자·공백·역슬래시(`\`)가 있으면 거절한다(`Slack_rest_client.validate_slack_file_url` 과 같은 구문 기준, `slack_rest_client.ml:702-737`).
 - `Keeper_secret_redaction.redact_json` 에 더해 URL 쿼리 문자열의 비밀 파라미터(`token`·`key`·`api_key`·`access_token`·`secret`·`sig`·`password` 등, `server_dashboard_http_candle_config.ml:650-699` 와 같은 규칙)를 가린다.
 
-**읽을 때 검사한다.** 템플릿 파일을 읽을 때 다섯을 확인한다.
+버튼 슬롯의 `auth`는 생략하거나 `"operator"`로 지정한다. 생략한 대화 버튼에는 `masc.keeper:`를, 링크에는 `masc.link:`를 쓴다.
+`auth = "operator"`는 `once = true`인 승인 선택지에만 쓰고 `masc.keeper_approval:`을 붙인다. `values`로 이 설정을 바꿀 수 없다.
+
+**읽을 때 검사한다.** 템플릿 파일을 읽을 때 다음을 확인한다.
 
 - 뼈대의 모든 `$slot` 이 `[slots]` 에 있다.
+- `buttons`에 정의되지 않은 `auth` 값이 있거나 `operator`에 링크 또는 여러 번 누르는 선택지가 섞이면 거절한다. `approval`의 선택지는 모두 `auth = "operator"`여야 한다.
 - 모든 slot 이 뼈대에 쓰였다.
 - optional slot 을 품은 최상위 블록에는 다른 필수 slot 이 없다. 있으면 규칙 2 가 필수 값을 같이 지운다.
 - `once = true` 인 `buttons` 슬롯은 최상위 `actions` 블록에만 쓰이고, 같은 `actions` 블록에 `multi`·`url` 버튼과 섞이지 않는다.
@@ -291,6 +295,14 @@ Builder 안의 JSON 을 그대로 옮기지 않는다. 사용 조건을 확인�
 
 ### 3.6 템플릿 버튼을 누르면 그 Keeper 에게 간다
 
+**보내기 전에 승인할 수 있는 사람이 있는지 확인한다.**
+
+템플릿을 채운 결과와 직접 작성한 `blocks`에서 `masc.keeper_approval:` 버튼을 찾는다.
+하나라도 있으면 대상이 Operator Keeper이고 그 Slack 연결의 `trigger_policy`가 비어 있지 않은 `user_only:<USER_ID>`인지 확인한다.
+`Mention_or_thread`, `Mention_only`, `All` 설정이나 운영자가 지정되지 않은 연결에서는 첨부 업로드와 메시지 게시 전에 전체 요청을 거절한다.
+Keeper에게 충족되지 않은 설정과 게시하지 않았다는 사실을 알려 준다. 일반 대화 버튼으로 바꾸거나 승인 대기 상태에 넣지 않는다.
+§3.2의 승인 후 재전송과 §3.4의 즉시 답변에도 같은 조건을 적용한다. 이 검사는 게시 후 클릭한 사람을 다시 확인하는 절차와 별개다.
+
 - masc 가 정하는 버튼 `action_id` 는 셋으로 나눈다. `n` 은 한 메시지의 모든 `buttons` 슬롯과 `cards[].buttons` 를 통틀어 단조 증가하는 번호(`0, 1, 2, …`)다. 누를 때 필요한 정보를 모두 `action_id` 에 담고 masc 는 버튼 기록을 따로 저장하지 않는다.
   - 일반 대화 버튼(`poll`·`onboarding`·`catalog` 등): `masc.keeper:<keeper>:<once|multi>:<n>`
   - `approval` 템플릿 승인 버튼: `masc.keeper_approval:<keeper>:once:<n>`
@@ -303,7 +315,7 @@ Builder 안의 JSON 을 그대로 옮기지 않는다. 사용 조건을 확인�
   - **Slack Connect** 외부 워크스페이스 사용자(`user.team_id` 가 앱·바인딩의 `team_id` 와 다르거나 외부 공유 채널 게스트인 경우)의 클릭은 거절하고 그 사람에게만 보이는 안내(ephemeral)를 보낸다. 다른 Keeper 이름을 적은 버튼도 여기서 걸러진다.
 - **승인 버튼(`approval`)과 일반 대화 버튼의 인가 분리**:
   - **일반 대화 버튼(`masc.keeper:`)**: 같은 워크스페이스 안에서 그 채널의 `trigger_policy` 로 그 Keeper 를 부를 수 있는 사람이어야 한다. 아니면 그 사람에게만 보이는 안내(ephemeral)를 보낸다. 이 클릭은 일반 대화 상호작용이며 도구 실행이나 권한 승인을 대신하지 않는다.
-  - **`approval` 버튼(`masc.keeper_approval:`)**: 일반 채널 멘션 정책(`Mention_or_thread`·`Mention_only`·`All`)의 임의 채널 멤버·게스트에게 열지 않는다. `Slack_tool_approval.authorize_actor`(`slack_tool_approval.ml:339-360`, `server_slack_in_process_gateway.ml:1224-1229`)와 같이 **Operator Keeper + 명시적 `User_only` 운영자(또는 명시적 운영자·소유자 인가 정책)** 를 통과한 클릭만 받는다. 권한이 없으면 ephemeral 거절 안내만 보내고, 턴을 열지 않으며 아래 `once` `chat.update` 도 실행하지 않는다.
+  - 승인 선택지(`masc.keeper_approval:`)는 클릭 시점에도 Operator Keeper의 현재 `user_only` 운영자만 누를 수 있다. `Slack_tool_approval.authorize_actor`(`slack_tool_approval.ml:339-360`)로 판정한다. 권한이 없으면 누른 사람에게만 이유를 알리고 턴과 표시를 그대로 둔다. 이 선택은 기존 도구 승인 기록을 변경하지 않는다.
 - **사람 가시 `label` 과 불투명 `value` 분리(프롬프트 인젝션 방지)**: Slack 화면에는 75자 `label` 만 보이고 `value`(템플릿 128자 제한, 원시 블록 최대 2,000B)는 클릭한 사람에게 보이지 않는다. 신뢰할 수 없는 첨부 등에 영향받은 이전 턴 Keeper 가 정상 `label` 뒤에 숨은 지시를 심는 경로를 막기 위해, triggered 길의 턴 본문에서 **사람이 보고 누른 `label`** 과 **이전 턴 작성자가 붙인 불투명 `value`** 를 분리하고, `value` 는 줄바꿈을 풀지 않고 JSON 문자열로 이스케이프해 별도 메타데이터 구획에 실으며 새 사람 지시가 아님을 명시한다. 스레드는 그 메시지의 스레드다.
   ```
   <사람>이 <메시지 링크>의 「승인」 버튼을 눌렀어요.
@@ -317,7 +329,8 @@ Builder 안의 JSON 을 그대로 옮기지 않는다. 사용 조건을 확인�
 
 1. 클릭한 시점에 연결이 바뀌었다면 누른 사람에게만 이유를 알린다. 이 경우 턴을 만들거나 메시지를 고치지 않는다.
 2. 클릭을 operation으로 저장한다. 저장에 실패하면 버튼을 남기고 누른 사람에게 다시 시도할 수 있다고 알린다.
-3. 저장이 확인된 뒤에만 `once` 표시를 바꾼다. `chat.update`만 실패하면 클릭이 접수됐음을 누른 사람에게 알리고 표시 실패를 기록한다. 같은 클릭을 다시 받아도 새 턴을 만들지 않는다.
+3. 저장이 확인된 뒤에만 `once` 표시를 바꾼다. `chat.update`만 실패하면 클릭이 접수됐음을 누른 사람에게 알리고 표시 실패를 기록한다. 같은 `action_ts`의 재전달은 새 턴을 만들지 않는다.
+4. `once`는 접수 후 선택지를 화면에서 치우는 방식이다. 표시 갱신 실패로 남은 버튼을 사람이 다시 눌러 새 `action_ts`가 생기면 두 번째 선택으로 기록한다. 이 경우도 클릭 시점의 권한을 다시 확인한다. 표시 실패를 알릴 때에는 이미 접수됐으니 다시 누를 필요가 없다고 안내한다.
 
 도구 승인 버튼(`masc_tool_approval_*`)은 지금 규칙 그대로다.
 승인 클릭은 masc 가 올린 메시지의 ts 와 맞아야 통과한다(`server_slack_in_process_gateway.ml:1306-1321`).
@@ -329,7 +342,7 @@ Keeper 가 같은 `action_id` 로 버튼을 만들어도 승인이 되지 않는
 - 답 스트림 중간에 블록을 끼우지 않는다(§3.4).
 - 모달(`views.*`)과 `input` 블록 제출은 다루지 않는다.
 - 버튼을 누른 뒤 Keeper 가 원래 메시지를 고치는 도구는 만들지 않는다. `once` 처리만 masc 가 한다.
-- 버튼마다 임의의 특정인을 지정하는 빈칸(`approver`)은 아직 넣지 않는다. 대신 `approval` 템플릿은 §3.6 의 명시적 운영자·소유자 인가(`Slack_tool_approval.authorize_actor` 기준)를 적용한다.
+- 버튼마다 특정인을 지정하는 빈칸(`approver`)은 두지 않는다. `approval`에는 §3.6의 Operator Keeper와 `user_only` 조건을 적용한다.
 - Discord·Telegram 템플릿은 다음 일이다.
 - 주변 메시지는 파일 정보를 한 줄씩 덧붙인다(`server_slack_in_process_gateway.ml:1707`). 기록 조회는 파일 필드를 읽지 않고 메시지 본문만 전달한다(`slack_rest_client.ml:415-422`, `server_slack_poll_lane.ml:339-341`). 두 경로의 파일 다운로드는 다음 일이다.
 - 워크스페이스가 자기 템플릿을 더하는 폴더는 만들지 않는다(§8).
@@ -347,7 +360,7 @@ PR 하나는 출력 20k 토큰 안이다. native stack 으로 쌓는다.
 | 3 | 템플릿 읽기·검사·채우기, 읽기 도구, seed 8개(§3.3) | seed 8개를 예시로 채워 보낸 결과가 모두 `ok` 다. `fields` 2,000자·`*`/`\n` 치환, `value` 128자 제한, `https://` 전용 URL·시크릿 쿼리 가림, `once` 단독 `actions` 제약, 단조 증가 `n` 이 검사된다 |
 | 4 | 턴을 끝내지 않는 블록 도구(§3.4) | 한 턴에서 표 메시지를 올리고, 거절된 블록을 고쳐 다시 올리고, 최종 답까지 낸다. `mrkdwn`/`markdown` 의 `<!channel>` 만 풀어 쓰고 `plain_text`·URL·`value` 는 손상되지 않는다. `broadcast` 요소, 외부 `image_url`, 출처를 확인할 수 없는 원시 `slack_file` 참조는 거절된다. `cards[].image`에 `Connector_inbound` 첨부를 넣으면 업로드와 게시가 모두 0건이다 |
 | 5 | 받은 파일(§3.5). 저장소 `Text` 계약과 256 KiB reader 상한은 5a, Slack 내려받기 시점 변경과 §8에서 정한 대기 작업 처리는 5b 다 | PDF·CSV·PNG 를 보낸 턴에서 Keeper 가 셋의 내용을 말한다. `200 text/html` 로그인 페이지와 HTML/SVG 시작 파일은 거절되고, 256 KiB 초과 `Text` 는 `Output_too_large` 로 거절되며 저장소에 남는다 |
-| 6 | 템플릿 버튼(§3.6) | 인가된 운영자가 `approval` 버튼을 누르면 `label` 과 불투명 `value` 가 분리된 턴이 생기고 단독 `actions` 블록이 한 줄로 바뀐다. 비인가 채널 멤버·Slack Connect 외부 사용자는 ephemeral 거절되고 메시지가 바뀌지 않는다. `poll`에 두 사람이 누르면 턴이 둘이다. 저장에 실패하면 버튼을 남기고 표시만 실패하면 접수된 클릭을 한 번만 처리한다 |
+| 6 | 템플릿 버튼(§3.6) | `Mention_or_thread` 연결에서 `approval` 템플릿과 직접 쓴 승인 버튼을 각각 보내면 둘 다 거절되고 업로드·게시가 0건이다. 인가된 운영자가 `approval` 버튼을 누르면 `label` 과 불투명 `value` 가 분리된 턴이 생기고 단독 `actions` 블록이 한 줄로 바뀐다. 비인가 채널 멤버·Slack Connect 외부 사용자는 ephemeral 거절되고 메시지가 바뀌지 않는다. `poll`에 두 사람이 누르면 턴이 둘이다. 저장에 실패하면 버튼을 남기고 표시만 실패하면 접수된 클릭을 한 번만 처리한다 |
 
 층 1 은 혼자 쓸모가 있고 작다. 먼저 낸다.
 
@@ -370,6 +383,8 @@ PR 하나는 출력 20k 토큰 안이다. native stack 으로 쌓는다.
 | 세션이 `processing` 이고 스트림이 열린 DM 스레드에 보통 메시지를 올리면 | 재지 못함(층 0). 진행 표시와 정지 버튼이 어떻게 되는지 본다 |
 
 ## 7. 운영자가 할 일
+
+- 승인 템플릿을 쓰려면 Operator Keeper에 연결하고 `[slack]`의 `trigger_policy`를 `user_only:<USER_ID>`로 지정한다. 일반 채널 설정을 유지할 때는 대화용 템플릿을 사용한다.
 
 - 앱 봇 scope 에 `files:read`·`files:write` 가 있는지 본다. `docs/CONNECTOR-CONFIG-SCHEMA.md` 의 manifest 에는 있다. 더했으면 앱을 다시 설치한다.
 - 층 6 을 쓰려면 앱의 Interactivity 를 켠다. Socket Mode 라 요청 URL 은 필요 없다.

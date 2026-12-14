@@ -3599,7 +3599,7 @@ status: reference
   (`Keeper_durable_store.reader`의 `Refuse_boot`·`Degrade_typed`·`Preflight_only`,
   RFC every-durable-store-has-one-boot-policy).
   store 목록은 `Keeper_durable_store.Id.all` 하나이고, 배포 preflight
-  (`deployment_preflight_helper validate-stores`)와 부팅 reconcile 이 같은 목록을
+  (`masc-deployment-preflight-helper validate-stores`)와 부팅 reconcile 이 같은 목록을
   읽는다. Lane Add-on 기록(binding·native claim·action receipt·Exact 요청·원래
   tool 요청)은 이 목록 밖에서 `Lane_addon_store_preflight.Store.all` 로 preflight
   만 읽는다. 못 읽는 파일마다 경로·거절한 디코더·"서버를 멈추고 그 파일을 옆으로

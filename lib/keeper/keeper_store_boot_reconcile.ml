@@ -315,6 +315,15 @@ let admit_after_recovery ~recovery_refusals ~accept_quarantine examination =
     Error (recovery_refusals @ List.filter (fun refusal -> not (duplicated refusal)) refusals)
 ;;
 
+(* The store audit under the name an installation has for it: [bin/dune]
+   gives the helper this [public_name], and the installer and the releases
+   ship it under it. *)
+let validate_stores_command = "masc-deployment-preflight-helper validate-stores"
+
+let run_validate_stores =
+  Printf.sprintf "run `%s` against this base path" validate_stores_command
+;;
+
 (* What [--accept-store-quarantine] reaches and what it leaves, for the
    refusal that offers it, by the names [validate-stores] prints. The
    lists come from [D.reader] and [Lane_addon_store_preflight.Store.all],
@@ -338,9 +347,10 @@ let quarantine_reach =
   in
   [ "--accept-store-quarantine moves aside only files of the stores boot refuses on: "
     ^ String.concat ", " moved
-  ; "the flag leaves in place these stores, which boot does not refuse on; run \
-     `deployment_preflight_helper validate-stores` against this base path to read them: "
-    ^ String.concat ", " left
+  ; Printf.sprintf
+      "the flag leaves in place these stores, which boot does not refuse on; %s to read them: %s"
+      run_validate_stores
+      (String.concat ", " left)
   ]
 ;;
 
@@ -360,13 +370,15 @@ let refusal_to_string undecodable =
   let guidance =
     if quarantine_offered undecodable
     then
-      "strip or repair the files and run `deployment_preflight_helper validate-stores` against this base path, or start with --accept-store-quarantine to move them aside and start those keepers with empty stores"
+      Printf.sprintf
+        "strip or repair the files and %s, or start with --accept-store-quarantine to move them aside and start those keepers with empty stores"
+        run_validate_stores
       :: quarantine_reach
     else if List.exists (function Unreadable _ -> true | Undecodable _ | Discovery_failed _ | Quarantine_failed _ -> false) undecodable
-    then [ "repair the reported store access, file kind, ownership or unavailable current state and run `deployment_preflight_helper validate-stores` against this base path before restarting; quarantine cannot bypass an unavailable store" ]
+    then [ Printf.sprintf "repair the reported store access, file kind, ownership or unavailable current state and %s before restarting; quarantine cannot bypass an unavailable store" run_validate_stores ]
     else if List.exists (function Discovery_failed _ -> true | Undecodable _ | Unreadable _ | Quarantine_failed _ -> false) undecodable
-    then [ "repair directory access and run `deployment_preflight_helper validate-stores` against this base path before restarting; quarantine cannot bypass an unread inventory" ]
-    else [ "repair the reported quarantine failure and run `deployment_preflight_helper validate-stores` against this base path before restarting; accepting quarantine does not bypass a failed move" ]
+    then [ Printf.sprintf "repair directory access and %s before restarting; quarantine cannot bypass an unread inventory" run_validate_stores ]
+    else [ Printf.sprintf "repair the reported quarantine failure and %s before restarting; accepting quarantine does not bypass a failed move" run_validate_stores ]
   in
   String.concat
     "\n"

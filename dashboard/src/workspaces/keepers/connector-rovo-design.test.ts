@@ -31,6 +31,28 @@ describe('Rovo read projections', () => {
     expect(connectorResult('atlassian_executeWrite', issue, call)).toBeNull()
   })
 
+  it('resolves literal Jira URLs and carries format and issue identity through data', () => {
+    const url = site + '/browse/' + key
+    const input = { ...args, issueIdOrKey: url, responseContentFormat: 'html' }
+    expect(read({ ...call, cloudId: url, inputs: input })).toMatchObject({ items: [{ href: url }] })
+    expect(read({ ...call, inputs: { issueIdOrKey: 'https://other.atlassian.net/browse/' + key } })).toBeNull()
+    const data = { comments: [{ body: '<p>Hi</p>', author: {
+      displayName: 'Min', avatarUrls: { '48x48': site + '/user.png' },
+    } }] }
+    expect(connectorResult(commentTool, { data }, input)).toMatchObject({
+      items: [{ href: url, comment: { body: { format: 'html' } } }],
+    })
+    expect(connectorResult(commentTool, { data, appliedContentFormat: 'markdown' }, input))
+      .toMatchObject({ items: [{ comment: { body: { format: 'markdown' } } }] })
+    const conflict = connectorResult(commentTool, { issueKey: 'ART-5', data, appliedContentFormat: 'html' }, args)
+    expect(conflict).toMatchObject({ items: [{ href: null, comment: { body: { format: 'html' } } }] })
+    expect(conflict?.kind === 'list' && conflict.items[0]?.comment?.author?.avatar).toBeUndefined()
+    const cloudId = '92e57bf9-fe92-45de-a3e0-b0772144958f'
+    const self = 'https://api.atlassian.com/ex/jira/another/rest/api/3/issue/42'
+    expect(connectorResult('atlassian_getJiraIssue', { ...issue, id: '42', self, webUrl: url }, { ...args, cloudId }))
+      .toMatchObject({ items: [{ href: null }] })
+  })
+
   it('keeps reply, visibility, byline, document formatting and page evidence for a standalone thread', () => {
     const author = { displayName: 'Min', avatarUrls: { '48x48': site + '/user.png' }, webUrl: site + '/people/min' }
     const adf = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Rehearsal' }] }] }
@@ -48,6 +70,12 @@ describe('Rovo read projections', () => {
     const view = render(html`<${ConnectorOutput} result=${result}>Original<//>`)
     expect(view.getByText('Rehearsal')).toBeTruthy()
     expect(view.getByText('답글')).toBeTruthy()
+    const photos = () => view.container.querySelectorAll('img.cr-avatar')
+    expect(photos()).toHaveLength(0)
+    fireEvent.click(view.getByRole('button', { name: '프로필 사진 보기' }))
+    expect(photos()).toHaveLength(2)
+    fireEvent.click(view.getByRole('button', { name: '사진 숨기기' }))
+    expect(photos()).toHaveLength(0)
     expect(view.getByText('Bring snacks').closest('details')?.open).toBe(false)
     fireEvent.click(view.getByText('내부 메모 · Staff 공개 보기'))
     expect(view.getByText('Bring snacks').closest('details')?.open).toBe(true)
@@ -82,6 +110,11 @@ describe('Figma tool content', () => {
       { title: 'Hello', metadata: { type: 'TEXT', parent: 'Opening' } },
     ] })
     expect(connectorResult(metadata, record, { ...frame, nodeId: '1:5' })).toBeNull()
+    const selected = 'Currently selected nodes:\n1:2 Opening'
+    for (const content of [[text(selected), text(xml)], [text(selected + '\n' + xml)]]) {
+      expect(connectorResult(metadata, { content }, frame)).toMatchObject({ note: selected, items: [{ title: 'Opening' }, {}] })
+    }
+    expect(connectorResult(metadata, { fileKey: 'other', xml }, frame)).toBeNull()
     for (const value of ['<frame>', xml + '<node/>', xml.replace('text ', 'unknown '), xml.replace('1:2', '')]) {
       expect(connectorResult(metadata, { content: [text(value)] }, frame)).toBeNull()
     }
@@ -101,5 +134,12 @@ describe('Figma tool content', () => {
     expect(view.getByText('See linked variables.')).toBeTruthy()
     expect(connectorResult(context, { content, structuredContent: {} }, frame)).toBeNull()
     expect(connectorResult(context, code, frame)).toBeNull()
+    const asset = text(JSON.stringify({ 'hero.png': 'https://figma.com/download/hero.png' }))
+    const shot = { type: 'image', mimeType: 'image/png',
+      data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' }
+    const compound = connectorResult(context, { content: [text(code), asset, shot] }, frame)
+    expect(compound).toMatchObject({ pages: [{ text: code }, { text: 'hero.png' }], supplementalImages: [{ mime: 'image/png' }] })
+    expect(JSON.stringify(compound)).not.toContain('download/hero')
+    expect(connectorResult(context, { content: [text(code), asset, asset] }, frame)).toBeNull()
   })
 })

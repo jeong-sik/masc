@@ -1,17 +1,37 @@
-import { asString } from '../../lib/json-coerce'
+import { asRecord, asString } from '../../lib/json-coerce'
 import { isSecretJsonValue } from '../../components/primitives/structured-payload'
 import { list, recordedArgs, type DocumentPage, type ItemDecoder, type Row, type Template } from './connector-model'
 
 export function figmaMetadata(blocks: readonly string[]) {
-  const xml = blocks[0]?.trim()
-  return blocks.length === 1 && xml?.startsWith('<') ? { xml } : undefined
+  const raw = blocks.join('\n').trim()
+  if (raw.startsWith('<')) return blocks.length === 1 ? { xml: raw } : undefined
+  if (!raw.startsWith('Currently selected nodes:')) return
+  const start = raw.indexOf('\n<')
+  if (start < 0) return
+  return { xml: raw.slice(start + 1), selection: raw.slice(0, start) }
 }
 
 export function figmaContext(blocks: readonly string[]) {
-  if (!blocks.length || blocks.some(text => !text.trim() || isSecretJsonValue(text))) return
-  // Structured code is already decoded as a JSON object by the MCP reader.
-  if (blocks.length === 1 && /^\s*[[{]/.test(blocks[0]!)) return
-  return { code: blocks[0], notes: blocks.slice(1) }
+  const [code, ...extra] = blocks
+  if (!code || blocks.some(text => !text.trim() || isSecretJsonValue(text))) return
+  if (/^\s*[\[{]/.test(code)) return
+  const notes = []
+  let assets: string[] | undefined
+  for (const note of extra) {
+    if (!/^\s*[\[{]/.test(note)) { notes.push(note); continue }
+    try {
+      const map = asRecord(JSON.parse(note))
+      if (assets || !map || !Object.values(map).every(value => typeof value === 'string' && /^https:\/\//.test(value))) return
+      // Display filenames only. Download URLs may expire or be signed.
+      assets = Object.keys(map).filter(key => !isSecretJsonValue(key))
+    } catch { return }
+  }
+  return { code, notes, assets }
+}
+
+function sameFile(row: Row, args: Row | null) {
+  const keys = [row.fileKey, row.file_key, args?.fileKey, args?.file_key].filter(key => key != null)
+  return keys.every(key => key === keys[0] && !!asString(key))
 }
 
 const layerTypes = new Set(['document', 'page', 'canvas', 'section', 'frame', 'group', 'component',
@@ -39,6 +59,7 @@ export function outline(row: Row, input: unknown, decode: ItemDecoder) {
   const root = doc.documentElement
   if (!root || doc.querySelector('parsererror')) return null
   const args = recordedArgs(input)
+  if (!sameFile(row, args)) return null
   const requested = nodeId(args?.nodeId)
   if (args?.nodeId != null && (!requested || nodeId(root.getAttribute('id')) !== requested)) return null
   const queue: Array<{ node: Element; parent?: string }> = [{ node: root }]
@@ -57,10 +78,11 @@ export function outline(row: Row, input: unknown, decode: ItemDecoder) {
       absoluteBoundingBox: { width: size('width'), height: size('height') } })
     for (let i = node.children.length - 1; i >= 0; i--) queue.push({ node: node.children[i]!, parent: name })
   }
-  return list(rows, (entry, envelope, index) => {
+  const layers = list(rows, (entry, envelope, index) => {
     const item = decode(entry, envelope, index)
     return item && { ...item, metadata: { ...item.metadata, parent: asString(entry.parent) } }
   })
+  return layers && { ...layers, note: asString(row.selection) }
 }
 
 export const designContext: Template['decode'] = (_, row, input, images) => {
@@ -70,12 +92,16 @@ export const designContext: Template['decode'] = (_, row, input, images) => {
   if (typeof code !== 'string' || !code.trim() || code === '[REDACTED]' || code.includes('\0') || !Array.isArray(notes)) return null
   const args = recordedArgs(input)
   const id = nodeId(args?.nodeId)
-  if ((row.fileKey != null && args?.fileKey != null && row.fileKey !== args.fileKey)
+  if (!sameFile(row, args)
     || (row.nodeId != null && id && nodeId(row.nodeId) !== id)) return null
   const title = asString(row.name) ?? (id ? '디자인 ' + id : '디자인 코드')
   const language = asString(row.language)
   const pages: DocumentPage[] = [{ title, text: code, format: 'code',
     language: language && /^[a-z0-9#+-]+$/i.test(language) ? language : 'tsx' }]
+  const assets = row.assets
+  if (Array.isArray(assets) && assets.length && assets.every(name => typeof name === 'string')) {
+    pages.push({ title: '에셋 목록', text: assets.join('\n') })
+  }
   for (const note of notes) {
     if (typeof note !== 'string' || !note.trim()) return null
     pages.push({ title: '참고 ' + pages.length, text: note })

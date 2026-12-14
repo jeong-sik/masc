@@ -3,7 +3,7 @@ import { githubTemplates } from './connector-github'
 import { redactJsonValue } from '../../components/primitives/structured-payload'
 import { asRecord } from '../../lib/json-coerce'
 import { publicToolOutput } from './connector-mcp'
-import { atlassianTemplates } from './connector-atlassian'
+import { atlassianArgs, atlassianTemplates, rovoData } from './connector-atlassian'
 import { hasError, recordedArgs, type ConnectorResult, type Row, type Template } from './connector-model'
 import { mediaTemplates } from './connector-media'
 import { driveTemplates } from './connector-drive'
@@ -49,6 +49,11 @@ export function connectorOperation(name: string, input: unknown) {
     if (!call || !template || template.service !== base.service || template.resolve) return
     return { template, key: call.name, input: call.args, method: undefined }
   }
+  if (base.service === 'atlassian') {
+    const args = atlassianArgs(input)
+    if (!args && recordedArgs(input)) return
+    return { template: base, key: name, input: args, method: undefined }
+  }
   const method = base.methods && recordedArgs(input)?.method
   if (method === undefined) return { template: base, key: name, method, input }
   if (typeof method !== 'string') return
@@ -78,10 +83,7 @@ export function connectorResult(name: string, content: string | Row, input?: unk
   if (hasError(outer) || (method && outer && Object.hasOwn(outer, 'method') && outer.method !== method)) return null
   // Rovo can wrap the text response in data. Other providers own that key.
   if (template.service === 'atlassian' && outer && Object.hasOwn(outer, 'data')) {
-    if (['results', 'issues', 'id', 'key', 'content', 'comments', 'values'].some(key => Object.hasOwn(outer, key))) return null
-    const data = asRecord(outer.data)
-    if (outer._links != null && (!data || data._links != null)) return null
-    value = data && outer._links != null ? { ...data, _links: outer._links } : outer.data
+    value = rovoData(outer, selected.key)
   }
   const envelope = asRecord(value)
   if (hasError(envelope)) return null

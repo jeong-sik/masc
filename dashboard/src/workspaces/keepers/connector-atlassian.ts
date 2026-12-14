@@ -38,7 +38,8 @@ export function atlassianSiteOrigin(input: Row | null) {
   const href = serviceLink(raw, '.atlassian.net')
   if (!href) return
   const site = new URL(href)
-  if (!site.search && !site.hash && ['/', '/wiki', '/wiki/'].includes(site.pathname)) return site.origin
+  if (!site.search && !site.hash && (['/', '/wiki', '/wiki/'].includes(site.pathname)
+    || issueKeyFromPath(site.pathname))) return site.origin
   return undefined
 }
 
@@ -59,7 +60,48 @@ function rovoRead(input: unknown) {
   if ((outer.cloudId !== undefined && !site) || (inner.cloudId !== undefined && !nested)
     || (!site && !nested) || (site && nested && site !== nested)) return
   const cloudId = atlassianSiteOrigin(outer) ?? atlassianSiteOrigin(inner) ?? outer.cloudId ?? inner.cloudId
-  return { name, args: { ...inner, cloudId } }
+  const args = atlassianArgs({ ...inner, cloudId })
+  return args ? { name, args } : undefined
+}
+
+function issueKeyFromPath(path: string) {
+  const key = path.match(/^\/browse\/([^/]+)\/?$/)?.[1]
+  if (!key) return
+  try {
+    const value = decodeURIComponent(key)
+    return jiraProjectKey(value) ? value : undefined
+  } catch { return }
+}
+
+// A full issue URL carries both a site and a key. Never use its key to
+// select another workspace, even when the same project exists there.
+export function atlassianArgs(input: unknown) {
+  const args = recordedArgs(input)
+  const issue = asString(args?.issueIdOrKey)
+  if (!args || !issue?.includes('/')) return args
+  const href = serviceLink(issue, '.atlassian.net')
+  if (!href) return null
+  const url = new URL(href)
+  const key = issueKeyFromPath(url.pathname)
+  const site = atlassianSite(args)
+  if (!key || (args.cloudId != null && (!site || atlassianSite({ cloudId: url.origin }) !== site))) return null
+  return { ...args, issueIdOrKey: key, cloudId: url.origin }
+}
+
+// Rovo may send issue coordinates and the selected response format
+// beside data. Only these named companions belong to a nested result.
+export function rovoData(outer: Row, name: string) {
+  if (['results', 'issues', 'id', 'key', 'content', 'comments', 'values'].some(key => Object.hasOwn(outer, key))) return null
+  const data = asRecord(outer.data)
+  const companions: Row = {}
+  for (const field of ['_links', 'issueKey', 'issueId', 'issue', 'appliedContentFormat']) {
+    if (outer[field] == null) continue
+    if (data?.[field] != null && data[field] !== outer[field]) return null
+    companions[field] = outer[field]
+  }
+  if (!Object.keys(companions).length) return outer.data
+  if (name === 'atlassian_listJiraIssueComments' && Array.isArray(outer.data)) return { ...companions, comments: outer.data }
+  return data && { ...data, ...companions }
 }
 
 function documentId(value: unknown) {
@@ -252,16 +294,18 @@ function jiraLink(row: Row, key: string, args: Row | null): string | null {
   const url = atlassianLink(row.url)
   // A 3LO self URL identifies the issue through the gateway. Only the
   // recorded site supplies a browser origin, and the issue ID must still agree.
-  const gateway = site && serviceLink(row.self, 'api.atlassian.com')
+  const gateway = serviceLink(row.self, 'api.atlassian.com')
+  const tenant = gateway && new URL(gateway).pathname.match(/^\/ex\/jira\/([^/]+)\//)?.[1]
+  const requestedSite = atlassianSite(args)
+  const uuid = requestedSite && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(requestedSite)
+  if (uuid && tenant && tenant.toLowerCase() !== requestedSite) return null
   const issuePath = gateway && new URL(gateway).pathname.match(/^\/ex\/jira\/[^/]+(\/rest\/api\/[^/]+\/issue\/[^/]+)\/?$/)?.[1]
   const self = atlassianLink(row.self) ?? (site && issuePath ? site + issuePath : null)
   const root = web ?? url ?? self ?? site
   if (!root || (!web && !url && !self && (row.webUrl || row.self || row.url))) return null
   const origin = new URL(root).origin
   if (site && origin !== site) return null
-  const scoped = atlassianSite(args)
-  if (!site && scoped && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(scoped)
-    && atlassianSite({ cloudId: origin }) !== scoped) return null
+  if (!site && requestedSite && !uuid && atlassianSite({ cloudId: origin }) !== requestedSite) return null
   const matches = (value: string) => /^\d+$/.test(value) ? !id || value === id : value.toUpperCase() === key.toUpperCase()
   if (requested && !matches(requested)) return null
   for (const href of [web, url, self]) {
@@ -269,12 +313,11 @@ function jiraLink(row: Row, key: string, args: Row | null): string | null {
     const target = new URL(href)
     if (target.origin !== origin) return null
     const issue = target.pathname.match(/^\/(browse|rest\/api\/[^/]+\/issue)\/([^/]+)/)
-    if (issue?.[2]) {
-      try {
-        const value = decodeURIComponent(issue[2])
-        if (issue[1] === 'browse' ? value.toUpperCase() !== key.toUpperCase() : !matches(value)) return null
-      } catch { return null }
-    }
+    if (!issue?.[2]) return null
+    try {
+      const value = decodeURIComponent(issue[2])
+      if (issue[1] === 'browse' ? value.toUpperCase() !== key.toUpperCase() : !matches(value)) return null
+    } catch { return null }
   }
   return web ?? url ?? new URL('/browse/' + encodeURIComponent(key), root).href
 }
@@ -333,7 +376,7 @@ function issueComments(value: unknown, envelope: Row | null, input?: unknown) {
   const entries = envelope?.comments ?? envelope?.values ?? value
   const seen = new Set<string>()
   const result = list(entries, row => {
-    const item = comment(row, origin, envelope?.appliedContentFormat ?? args?.contentFormat)
+    const item = comment(row, origin, envelope?.appliedContentFormat ?? args?.responseContentFormat)
     if (!item || (item.id && (seen.has(item.id) || item.id === item.parentId))) return null
     if (item.id) seen.add(item.id)
     const author = item.author?.name
@@ -370,7 +413,7 @@ function issue(row: Row, envelope: Row | null, args: Row | null): ConnectorItem 
   const people = [...identity('assignee', fields.assignee, base), ...identity('reporter', fields.reporter, base)]
   const status = asRecord(fields.status)
   const media = files(fields.attachment, base)
-  const format = row.appliedContentFormat ?? envelope?.appliedContentFormat
+  const format = row.appliedContentFormat ?? envelope?.appliedContentFormat ?? args?.responseContentFormat
   const body = richBody(fields.description, format)
   const comments = jiraComments(asRecord(fields.comment), base, format)
   return {

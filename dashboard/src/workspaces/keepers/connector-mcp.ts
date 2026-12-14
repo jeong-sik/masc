@@ -171,7 +171,9 @@ export function publicToolOutput(source: string | Row, options: ProjectionOption
   if (texts.length && options.visibleText) {
     const decoded = options.visibleText(texts)
     if (decoded) {
-      if (value !== undefined || documents.length) return null
+      // A provider may own a compound typed response, such as Figma
+      // code plus one JSON map of referenced assets.
+      if (documents.length) return null
       value = decoded
     }
   }

@@ -97,6 +97,12 @@ describe('Workspace connector activity', () => {
       call(5, { tool, input: { ...args, name: 'createJiraIssue' } }),
     ])
     expect(filterCalls(rows, { tool: direct }).map(row => row.entry.ts)).toEqual([2, 1])
+    const url = 'https://studio.atlassian.net/browse/WEB-42'
+    const linked = connectorCalls(site, [
+      call(1, { tool: direct, input: { cloudId: url, issueIdOrKey: url } }),
+      call(2, { tool, input: { ...args, inputs: { issueIdOrKey: url } } }),
+    ])
+    expect(linked.map(row => row.scopes)).toEqual([rows[0]?.scopes, rows[0]?.scopes])
     expect(rows[1]?.scopes).toEqual(rows[0]?.scopes)
     expect(rows[1]?.scopes.map(scope => scope.label)).toContain('studio/WEB')
     for (const row of rows.slice(2)) expect(row.scopes).toEqual([])

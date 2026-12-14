@@ -9245,6 +9245,7 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
             provider = "openai";
             provider_label = "OpenAI";
             attached = true;
+            accounts = [ Wire_keeper_context.Account_held { account = "default"; tool_count = 1 } ];
             app_state_kind = "connected";
             enabled = Some true;
             switch_problem = None;
@@ -9296,7 +9297,9 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
   let is_oauth_disconnect = function
     | Cmd.Http_post
         {
-          req = Cmd.Post_oauth_disconnect { keeper = "alpha"; provider = "openai" };
+          req =
+            Cmd.Post_oauth_disconnect
+              { keeper = "alpha"; provider = "openai"; account = "default" };
           _;
         } ->
         true
@@ -9354,6 +9357,88 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
          | Cmd.Http_post { req = Cmd.Post_oauth_identity_switch _; _ } -> true
          | _ -> false)
        cmds_sp_ent);
+
+  (* 5b. A service held under a second account lists each account on its own
+     row; [U] and refresh on an account's row reach that account, and the
+     service's row cuts nothing. *)
+  let two_accounts_snap =
+    {
+      sample_oauth_snap with
+      providers =
+        List.map
+          (fun (p : Wire_keeper_context.oauth_attached_provider) ->
+            {
+              p with
+              accounts =
+                [
+                  Wire_keeper_context.Account_held { account = "default"; tool_count = 1 };
+                  Wire_keeper_context.Account_held { account = "work"; tool_count = 3 };
+                ];
+            })
+          sample_oauth_snap.providers;
+    }
+  in
+  let m_two =
+    {
+      m_id_dive with
+      keeper_context =
+        Keeper_context_store.apply_oauth_attached_tools ~observed_at:t0
+          ~keeper:"alpha" two_accounts_snap base.keeper_context;
+    }
+  in
+  let rows = Update_nav.keeper_identity_entries m_two ~name:"alpha" in
+  Alcotest.(check (list string)) "each account of the service has a row"
+    [ "service"; "default"; "work"; "github" ]
+    (List.map
+       (function
+         | Update_nav.Identity_oauth _ -> "service"
+         | Update_nav.Identity_oauth_account { account; _ } ->
+             Wire_keeper_context.oauth_account_name account
+         | Update_nav.Identity_github -> "github")
+       rows);
+  let select idx (m : Model.t) =
+    {
+      m with
+      keeper_context =
+        Keeper_context_store.move_identity_selection ~keeper:"alpha"
+          ~count:(List.length rows) ~delta:idx m.keeper_context;
+    }
+  in
+  let disconnects account = function
+    | Cmd.Http_post
+        { req = Cmd.Post_oauth_disconnect { provider = "openai"; account = a; _ }; _ } ->
+        String.equal a account
+    | _ -> false
+  in
+  let any_disconnect = function
+    | Cmd.Http_post { req = Cmd.Post_oauth_disconnect _; _ } -> true
+    | _ -> false
+  in
+  let press_u_twice m =
+    let asked, _ = step m (char_key ~shift:true "U") in
+    snd (step asked (char_key ~shift:true "U"))
+  in
+  Alcotest.(check bool) "U twice on the work row disconnects work" true
+    (has_cmd (disconnects "work") (press_u_twice (select 2 m_two)));
+  Alcotest.(check bool) "U twice on the default row disconnects default" true
+    (has_cmd (disconnects "default") (press_u_twice (select 1 m_two)));
+  Alcotest.(check bool) "U twice on the service row disconnects nothing" false
+    (has_cmd any_disconnect (press_u_twice (select 0 m_two)));
+  let refreshes account = function
+    | Cmd.Http_post
+        { req = Cmd.Post_oauth_identity_refresh { provider = "openai"; account = a; _ }; _ } ->
+        String.equal a account
+    | _ -> false
+  in
+  Alcotest.(check bool) "refresh on the work row refreshes work" true
+    (has_cmd (refreshes "work")
+       (snd (Update_action_requests.refresh ~now:t0 (select 2 m_two))));
+  Alcotest.(check bool) "refresh on the service row of two accounts refreshes none" false
+    (has_cmd
+       (function
+         | Cmd.Http_post { req = Cmd.Post_oauth_identity_refresh _; _ } -> true
+         | _ -> false)
+       (snd (Update_action_requests.refresh ~now:t0 (select 0 m_two))));
 
   (* 6. Space ZERO-POST / ZERO-FETCH guarantee in Keeper_memory (non-Facts-Tree view) *)
   let m_mem_dive =

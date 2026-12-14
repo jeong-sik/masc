@@ -252,12 +252,12 @@ type toast_tag =
   | Toast_quit_arm
   | Toast_keeper_stop_arm
 
-(** What a second [U] would cut: the OAuth provider of a Keeper, or a binding
+(** What a second [U] would cut: one account of an OAuth provider of a Keeper, or a binding
     row of a connector. [keeper_name] is the Keeper the row names, as the
     unbind request sends it: a row bound to another Keeper since the first
     press is another target, and [U] asks again. *)
 type unbind_target =
-  | Unbind_oauth_provider of { keeper : string; provider : string }
+  | Unbind_oauth_provider of { keeper : string; provider : string; account : string }
   | Unbind_connector_target of {
       connector : string;
       target : Wire_runtime.binding_target;

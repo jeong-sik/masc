@@ -457,10 +457,18 @@ type oauth_providers_snapshot = {
   callback_problem : string option;
 }
 
+(** One account of a service a Keeper holds a catalog for. *)
+type oauth_attached_account =
+  | Account_held of { account : string; tool_count : int }
+  | Account_unreadable of { account : string; problem : string }
+
 type oauth_attached_provider = {
   provider : string;
   provider_label : string;
   attached : bool;
+      (** Whether the [default] account is attached; [tools] are its. *)
+  accounts : oauth_attached_account list;
+      (** Every account holding a catalog, [default] first. *)
   app_state_kind : string;
   enabled : bool option;
   switch_problem : string option;
@@ -542,10 +550,19 @@ val decode_oauth_login_result :
 val decode_github_identity :
   Yojson.Safe.t -> (github_identity_observation, string) result
 
-val encode_oauth_provider_body : provider:string -> Yojson.Safe.t
+val default_account : string
+(** The account a request names by leaving [account] out. *)
+
+val oauth_account_name : oauth_attached_account -> string
+
+val holds_other_accounts : oauth_attached_account list -> bool
+(** Whether any account but {!default_account} is in the list. *)
+
+val encode_oauth_provider_body : provider:string -> account:string -> Yojson.Safe.t
+(** [account] is left out of the body for {!default_account}. *)
 val encode_oauth_switch_body : provider:string -> enabled:bool -> Yojson.Safe.t
 val encode_oauth_disconnect_body :
-  keeper:string -> provider:string -> Yojson.Safe.t
+  keeper:string -> provider:string -> account:string -> Yojson.Safe.t
 val encode_github_token_body :
   token:string -> ?hostname:string -> unit -> Yojson.Safe.t
 

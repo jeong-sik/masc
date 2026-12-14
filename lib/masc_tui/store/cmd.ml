@@ -421,13 +421,17 @@ type post_request =
     }
   | Post_browser_tabs of { client_id : string }
   | Post_oauth_login of { keeper : string; provider : string }
-  | Post_oauth_identity_refresh of { keeper : string; provider : string }
+  | Post_oauth_identity_refresh of {
+      keeper : string;
+      provider : string;
+      account : string;  (** {!Wire_keeper_context.default_account} is sent as no account. *)
+    }
   | Post_oauth_identity_switch of {
       keeper : string;
       provider : string;
       enabled : bool;
     }
-  | Post_oauth_disconnect of { keeper : string; provider : string }
+  | Post_oauth_disconnect of { keeper : string; provider : string; account : string }
   | Post_memory_scene of Wire_wardrobe.scene_request * string
   | Post_keeper_personal_memory_retraction of
       Wire_personal_memory.retraction_request
@@ -1374,13 +1378,15 @@ let post_request_body = function
         ]
   | Post_browser_tabs { client_id } ->
       Wire_runtime.encode_browser_tabs_request ~client_id
-  | Post_oauth_login { provider; _ }
-  | Post_oauth_identity_refresh { provider; _ } ->
+  | Post_oauth_login { provider; _ } ->
       Wire_keeper_context.encode_oauth_provider_body ~provider
+        ~account:Wire_keeper_context.default_account
+  | Post_oauth_identity_refresh { provider; account; _ } ->
+      Wire_keeper_context.encode_oauth_provider_body ~provider ~account
   | Post_oauth_identity_switch { provider; enabled; _ } ->
       Wire_keeper_context.encode_oauth_switch_body ~provider ~enabled
-  | Post_oauth_disconnect { keeper; provider } ->
-      Wire_keeper_context.encode_oauth_disconnect_body ~keeper ~provider
+  | Post_oauth_disconnect { keeper; provider; account } ->
+      Wire_keeper_context.encode_oauth_disconnect_body ~keeper ~provider ~account
   | Post_memory_scene (request, revision) ->
       `Assoc ["revision", `String revision; "expected_workspace", `String request.target.workspace]
   | Post_keeper_personal_memory_retraction request ->

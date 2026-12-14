@@ -1306,10 +1306,18 @@ type oauth_providers_snapshot = {
   callback_problem : string option;
 }
 
+(** One account of a service a Keeper holds a catalog for. *)
+type oauth_attached_account =
+  | Account_held of { account : string; tool_count : int }
+  | Account_unreadable of { account : string; problem : string }
+
 type oauth_attached_provider = {
   provider : string;
   provider_label : string;
   attached : bool;
+      (** Whether the [default] account is attached; [tools] are its. *)
+  accounts : oauth_attached_account list;
+      (** Every account holding a catalog, [default] first. *)
   app_state_kind : string;
   enabled : bool option;
   switch_problem : string option;
@@ -1585,6 +1593,25 @@ let decode_oauth_providers json =
   in
   Ok { providers; callback_url; callback_problem }
 
+let default_account = "default"
+
+let oauth_account_name = function
+  | Account_held { account; _ } | Account_unreadable { account; _ } -> account
+
+let holds_other_accounts accounts =
+  List.exists
+    (fun account -> not (String.equal (oauth_account_name account) default_account))
+    accounts
+
+let decode_oauth_attached_account json =
+  let* account = required_nonblank_string json "account" in
+  let* problem = optional_nonblank_string json "problem" in
+  match problem with
+  | Some problem -> Ok (Account_unreadable { account; problem })
+  | None ->
+      let* tool_count = required_nonnegative_int_field json "tool_count" in
+      Ok (Account_held { account; tool_count })
+
 let decode_oauth_attached_provider json =
   let* provider = required_nonblank_string json "provider" in
   let provider_label =
@@ -1603,6 +1630,8 @@ let decode_oauth_attached_provider json =
   let* also_on = optional_string_list json "also_on" in
   let* discovered_at = optional_finite_float json "discovered_at" in
   let* tools = optional_string_list json "tools" in
+  let* account_items = optional_list_field json "accounts" in
+  let* accounts = decode_list "accounts" decode_oauth_attached_account account_items in
   let top_prob =
     match optional_nonblank_string json "problem" with Ok v -> v | Error _ -> None
   in
@@ -1612,6 +1641,7 @@ let decode_oauth_attached_provider json =
       provider;
       provider_label;
       attached;
+      accounts;
       app_state_kind;
       enabled;
       switch_problem;
@@ -1715,14 +1745,19 @@ let decode_github_identity json =
       checked_at_unix;
     }
 
-let encode_oauth_provider_body ~provider =
-  `Assoc [ ("provider", `String provider) ]
+let account_fields account =
+  if String.equal account default_account then [] else [ ("account", `String account) ]
+
+let encode_oauth_provider_body ~provider ~account =
+  `Assoc (("provider", `String provider) :: account_fields account)
 
 let encode_oauth_switch_body ~provider ~enabled =
   `Assoc [ ("provider", `String provider); ("enabled", `Bool enabled) ]
 
-let encode_oauth_disconnect_body ~keeper ~provider =
-  `Assoc [ ("keeper", `String keeper); ("provider", `String provider) ]
+let encode_oauth_disconnect_body ~keeper ~provider ~account =
+  `Assoc
+    ([ ("keeper", `String keeper); ("provider", `String provider) ]
+    @ account_fields account)
 
 let encode_github_token_body ~token ?hostname () =
   `Assoc

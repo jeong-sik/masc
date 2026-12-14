@@ -7301,6 +7301,30 @@ let test_wave3_live_wire_codecs () =
          (parse_json {|{ "keeper": "alpha", "providers": [{ "provider": "slack", "provider_label": "Slack", "attached": true, "app_state": { "kind": "on_file" }, "enabled": true, "tools": ["slack_post"] }] }|}))
   in
   Alcotest.(check int) "1 attached provider" 1 (List.length oa.providers);
+  let oa_accounts =
+    expect_ok "decode_oauth_attached_tools (accounts)"
+      (Wire_keeper_context.decode_oauth_attached_tools
+         (parse_json {|{ "keeper": "alpha", "providers": [{ "provider": "google", "provider_label": "Google", "attached": true, "app_state": { "kind": "on_file" }, "accounts": [{ "account": "default", "tool_count": 2, "discovered_at": 1.0 }, { "account": "work", "problem": "unreadable" }] }] }|}))
+  in
+  Alcotest.(check (list string)) "each account is read with its state"
+    [ "default:2"; "work:unreadable" ]
+    (List.concat_map
+       (fun (p : Wire_keeper_context.oauth_attached_provider) ->
+         List.map
+           (function
+             | Wire_keeper_context.Account_held { account; tool_count } ->
+                 Printf.sprintf "%s:%d" account tool_count
+             | Wire_keeper_context.Account_unreadable { account; problem } ->
+                 account ^ ":" ^ problem)
+           p.accounts)
+       oa_accounts.providers);
+  Alcotest.(check (list string)) "an account is sent only when it is not default"
+    [ {|{"provider":"google"}|}; {|{"provider":"google","account":"work"}|} ]
+    (List.map
+       (fun account ->
+         Yojson.Safe.to_string
+           (Wire_keeper_context.encode_oauth_provider_body ~provider:"google" ~account))
+       [ "default"; "work" ]);
   let ost =
     expect_ok "decode_oauth_attempt_status"
       (Wire_keeper_context.decode_oauth_attempt_status

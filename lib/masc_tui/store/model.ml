@@ -231,7 +231,7 @@ type toast_tag =
 (* What a second [U] would cut. A binding row carries the Keeper it names, so
    a row bound to another Keeper since the first press is another target. *)
 type unbind_target =
-  | Unbind_oauth_provider of { keeper : string; provider : string }
+  | Unbind_oauth_provider of { keeper : string; provider : string; account : string }
   | Unbind_connector_target of {
       connector : string;
       target : Wire_runtime.binding_target;
@@ -582,6 +582,7 @@ let equal_unbind_target a b =
   match (a, b) with
   | Unbind_oauth_provider x, Unbind_oauth_provider y ->
       String.equal x.keeper y.keeper && String.equal x.provider y.provider
+      && String.equal x.account y.account
   | Unbind_connector_target x, Unbind_connector_target y ->
       String.equal x.connector y.connector
       && Wire_runtime.equal_binding_target x.target y.target

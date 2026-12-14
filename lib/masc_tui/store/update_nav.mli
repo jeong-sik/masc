@@ -328,11 +328,23 @@ val hidden_verif_toast_msg : Model.t -> Say.t
 
 (** {1 Wave 3 Shared SSOT Projections & Scroll Line Builders} *)
 
+(** A row of a Keeper's identity tab. A service held under an account other
+    than [default] has [other_accounts] set and a row for each of its
+    accounts after it; refreshing and disconnecting happen on those rows, since
+    the service's row reaches [default] alone. The switch is the service's on
+    every row. *)
 type keeper_identity_entry =
   | Identity_oauth of {
       provider : string;
       label : string;
-      attached : bool;
+      attached : bool;  (** Whether the [default] account is attached. *)
+      enabled : bool option;
+      other_accounts : bool;
+    }
+  | Identity_oauth_account of {
+      provider : string;
+      label : string;
+      account : Masc_tui_protocol.Wire_keeper_context.oauth_attached_account;
       enabled : bool option;
     }
   | Identity_github

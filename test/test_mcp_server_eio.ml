@@ -4817,8 +4817,8 @@ let test_posted_message_resources () =
          response |> member "result" |> member "contents" |> to_list |> List.hd
          |> member "text" |> to_string)
   in
-  let json query =
-    read ("masc://messages.json?limit=1" ^ query)
+  let json ?(limit = 1) query =
+    read (Printf.sprintf "masc://messages.json?limit=%d%s" limit query)
     |> Yojson.Safe.from_string |> Yojson.Safe.Util.to_list
     |> List.map Yojson.Safe.Util.(fun row -> member "seq" row |> to_int)
   in
@@ -4830,6 +4830,14 @@ let test_posted_message_resources () =
   Alcotest.(check int) "text starts with the first post" first (next 0);
   Alcotest.(check int) "text cursor skips activity" second (next first);
   Alcotest.(check (list int)) "full JSON snapshot" [ last ] (json "");
+  Alcotest.(check (list int)) "full snapshot is newest first" [ last; second ]
+    (json ~limit:2 "");
+  Alcotest.(check (list int)) "filter before limiting, still newest first" [ second; first ]
+    (json ~limit:2 "&posted_only=true");
+  Alcotest.(check (list int)) "lower bound preserves snapshot order" [ second; first ]
+    (json ~limit:2 "&posted_only=true&since_seq=0");
+  Alcotest.(check (list int)) "lower bound is exclusive" [ second ]
+    (json ~limit:2 (Printf.sprintf "&posted_only=true&since_seq=%d" first));
   Alcotest.(check (list int)) "newest post above the bound" [ second ]
     (json "&posted_only=true&since_seq=0");
   Alcotest.(check (list int)) "no later post" []

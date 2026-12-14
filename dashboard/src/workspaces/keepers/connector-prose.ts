@@ -2,7 +2,6 @@ import { createElement, useMemo, type ReactNode } from 'react'
 import { Marked } from 'marked'
 import { HighlightedCodeBlock } from '../../components/common/rich-code-preview'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
-import { isSecretJsonKey, isSecretJsonValue } from '../../components/primitives/structured-payload'
 import { sanitizeHtml } from '../../lib/dompurify'
 import { html } from '../../lib/html'
 import { parseUrl } from '../../lib/parse-url'
@@ -41,13 +40,8 @@ function relativeDocumentLink(target: string, base: string | null) {
 function destination(target: string | null, base: string | null) {
   if (!target) return
   const resolved = parseUrl(target)?.href ?? relativeDocumentLink(target, base)
-  const url = serviceLink(resolved, 'github.com', 'docs.google.com', 'drive.google.com', 'www.notion.so',
+  return serviceLink(resolved, 'github.com', 'docs.google.com', 'drive.google.com', 'www.notion.so',
     'notion.so', '.notion.site', 'app.asana.com', '.atlassian.net', 'developer.apple.com', 'www.figma.com')
-  if (!url || isSecretJsonValue(url)) return
-  for (const [key, value] of new URL(url).searchParams) {
-    if (isSecretJsonKey(key) || isSecretJsonValue(value)) return
-  }
-  return url
 }
 
 export function ConnectorCode({ source, language, firstLine }: {

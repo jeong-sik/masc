@@ -360,7 +360,8 @@ type keeper_identity_entry =
 val identity_row_of_entry : keeper_identity_entry -> Keeper_context_store.identity_row
 
 val selected_identity_entry : Model.t -> name:string -> keeper_identity_entry option
-(** The selected row of a Keeper's identity tab, found by what it names. *)
+(** The selected row of a Keeper's identity tab, found by what it names.
+    [None] when the picked row is not on the tab. *)
 
 val acting_keepers : Model.t -> string list
 val keeper_facts_categories :

@@ -669,13 +669,16 @@ val clear_epoch_logins : t -> t
 (** Drop process-local OAuth attempts and pending tool and note reads, and
     invalidate note write ordering when leaving the epoch. *)
 
-val identity_row_index : rows:identity_row list -> identity_row option -> int
-(** Where the selected row stands among [rows]. A row that went falls back to
-    its service's row when it was an account's, else to the first row. *)
+val identity_row_index : rows:identity_row list -> identity_row option -> int option
+(** Where the selected row stands among [rows]: the first row when none was
+    picked, [None] when the picked row is not among them. *)
 
 val move_identity_selection :
   keeper:string -> rows:identity_row list -> delta:int -> t -> t
 (** Moves from the selected row by [delta] within [rows] and keeps the row it
-    lands on, not its position. *)
+    lands on, not its position. From a row that went, a key lands on the
+    first row. *)
+
+val select_identity_row : keeper:string -> identity_row -> t -> t
 val move_identity_scroll :
   keeper:string -> ?max_scroll:int -> delta:int -> t -> t

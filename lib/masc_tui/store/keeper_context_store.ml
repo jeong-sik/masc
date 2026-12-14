@@ -2786,33 +2786,29 @@ let equal_identity_row a b =
       false
 
 let identity_row_index ~rows selected =
-  let index_of row =
-    let rec go i = function
-      | [] -> None
-      | r :: rest -> if equal_identity_row r row then Some i else go (i + 1) rest
-    in
-    go 0 rows
-  in
   match selected with
-  | None -> 0
-  | Some row -> (
-      match index_of row with
-      | Some i -> i
-      | None -> (
-          (* The row went: an account's row falls back to its service's row,
-             which now stands for what is left of it. *)
-          match row with
-          | Identity_row_account { provider; _ } ->
-              Option.value ~default:0 (index_of (Identity_row_service provider))
-          | Identity_row_service _ | Identity_row_github -> 0))
+  | None -> ( match rows with [] -> None | _ :: _ -> Some 0)
+  | Some row ->
+      let rec go i = function
+        | [] -> None
+        | r :: rest -> if equal_identity_row r row then Some i else go (i + 1) rest
+      in
+      go 0 rows
 
 let move_identity_selection ~keeper ~rows ~delta t =
   update_keeper ~keeper
     (fun ks ->
-      let current = identity_row_index ~rows ks.identity_selected in
-      let next = Store_scroll.clamp_index (List.length rows) (current + delta) in
+      let next =
+        match identity_row_index ~rows ks.identity_selected with
+        | Some current -> Store_scroll.clamp_index (List.length rows) (current + delta)
+        (* The selected row went: a key lands on the first row. *)
+        | None -> 0
+      in
       { ks with identity_selected = List.nth_opt rows next })
     t
+
+let select_identity_row ~keeper row t =
+  update_keeper ~keeper (fun ks -> { ks with identity_selected = Some row }) t
 
 let move_identity_scroll ~keeper ?(max_scroll = 0) ~delta t =
   update_keeper ~keeper

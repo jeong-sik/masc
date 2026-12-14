@@ -4242,10 +4242,11 @@ let identity_row_of_entry = function
 let selected_identity_entry (m : Model.t) ~name =
   let ks = Keeper_context_store.get_keeper ~keeper:name m.keeper_context in
   let entries = keeper_identity_entries m ~name in
-  List.nth_opt entries
+  Option.bind
     (Keeper_context_store.identity_row_index
        ~rows:(List.map identity_row_of_entry entries)
        ks.identity_selected)
+    (List.nth_opt entries)
 
 let memory_reading_plan ?force_diff ~keeper_opt ~otherwise (m : Model.t) =
   if
@@ -6612,10 +6613,12 @@ let keeper_identity_lines ~width ~name (m : Model.t) : styled_line list =
   let w = max 1 width in
   let ks = Keeper_context_store.get_keeper ~keeper:name m.keeper_context in
   let entries = keeper_identity_entries m ~name in
+  (* A picked row that went highlights nothing. *)
   let sel =
-    Keeper_context_store.identity_row_index
-      ~rows:(List.map identity_row_of_entry entries)
-      ks.identity_selected
+    Option.value ~default:(-1)
+      (Keeper_context_store.identity_row_index
+         ~rows:(List.map identity_row_of_entry entries)
+         ks.identity_selected)
   in
   let lines = ref [] in
   let push ?(tone = Line_plain) s = lines := styled_line ~tone s :: !lines in

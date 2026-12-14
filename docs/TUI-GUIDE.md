@@ -517,7 +517,8 @@ or `c` straight into Chat), the top sub-tab bar syncs to all **6 Keeper tabs**
    `default` row logs `default` in; the service's row says `no default` when
    `default` is not held. A login under another account starts from the
    dashboard's Keeper settings. The selection stays on the row it names as rows
-   come and go; when an account's row goes, it moves to the service's row.
+   come and go; when an account's row goes, it moves to the service's row, and
+   when the service's row goes, nothing is selected until a key moves.
    When the account folders cannot be listed, the service's row says so and
    acts on `default`.
 

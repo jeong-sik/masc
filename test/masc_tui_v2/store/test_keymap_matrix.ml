@@ -9418,8 +9418,9 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
         (Update_nav.keeper_identity_entries m ~name:"alpha")
     in
     let current =
-      Keeper_context_store.identity_row_index ~rows
-        (Keeper_context_store.get_keeper ~keeper:"alpha" m.keeper_context).identity_selected
+      Option.value ~default:0
+        (Keeper_context_store.identity_row_index ~rows
+           (Keeper_context_store.get_keeper ~keeper:"alpha" m.keeper_context).identity_selected)
     in
     {
       m with
@@ -9427,14 +9428,6 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
         Keeper_context_store.move_identity_selection ~keeper:"alpha" ~rows
           ~delta:(index 0 names - current) m.keeper_context;
     }
-  in
-  let selected_name (m : Model.t) =
-    match Update_nav.selected_identity_entry m ~name:"alpha" with
-    | Some (Update_nav.Identity_oauth _) -> "service"
-    | Some (Update_nav.Identity_oauth_account { account; _ }) ->
-        Wire_keeper_context.oauth_account_name account
-    | Some Update_nav.Identity_github -> "github"
-    | None -> "none"
   in
   let disconnects account = function
     | Cmd.Http_post
@@ -9458,10 +9451,6 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
   let armed_on_work, _ = press_u (select "work" m_two) in
   Alcotest.(check bool) "U on work then U on default disconnects nothing" false
     (has_cmd any_disconnect (snd (press_u (select "default" armed_on_work))));
-  let logs_in_any = function
-    | Cmd.Http_post { req = Cmd.Post_oauth_login { provider = "openai"; _ }; _ } -> true
-    | _ -> false
-  in
   let refreshes account = function
     | Cmd.Http_post
         { req = Cmd.Post_oauth_identity_refresh { provider = "openai"; account = a; _ }; _ } ->
@@ -9501,36 +9490,98 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
     (has_cmd (disconnects "default") (press_u_twice (select "service:unlisted" m_unlisted)));
   Alcotest.(check bool) "refresh on an unlisted service row refreshes default" true
     (has_cmd (refreshes "default") (refresh (select "service:unlisted" m_unlisted)));
-  (* The selection keeps the row it names as rows come and go: an account's
-     row that goes leaves the selection on its service's row, not on
-     whatever row slid into its place. *)
-  let collapse (m : Model.t) =
-    let snap =
-      {
-        sample_oauth_snap with
-        providers =
-          List.map
-            (fun (p : Wire_keeper_context.oauth_attached_provider) ->
-              {
-                p with
-                accounts = Wire_keeper_context.Accounts_listed [ held "default" 1 ];
-              })
-            sample_oauth_snap.providers;
-      }
+  (* The selection keeps the row it names as replies change the rows: an
+     account's row that goes leaves the selection on its own service's row,
+     not on whatever row slid into its place; that account coming back does
+     not take the highlight; a service that goes leaves nothing selected. The
+     fixture has a service on each side of openai, so a selection that only
+     slid would land on one of them. *)
+  let service ?(accounts = [ held "default" 1 ]) provider :
+      Wire_keeper_context.oauth_attached_provider =
+    {
+      (List.hd sample_oauth_snap.providers) with
+      provider;
+      provider_label = provider;
+      accounts = Wire_keeper_context.Accounts_listed accounts;
+    }
+  in
+  let reply_with providers (m : Model.t) =
+    fst
+      (Update.step ~now:t0 m
+         (Msg.Http_reply
+            {
+              epoch = m.epoch;
+              reply =
+                Msg.Reply_oauth_attached_tools
+                  {
+                    keeper = "alpha";
+                    result = Ok { sample_oauth_snap with providers };
+                  };
+            }))
+  in
+  let spread = [ service "anthropic"; service ~accounts:[ held "default" 1; held "work" 3 ] "openai"; service "zoom" ] in
+  let folded = [ service "anthropic"; service "openai"; service "zoom" ] in
+  let keys (m : Model.t) =
+    List.map
+      (function
+        | Update_nav.Identity_oauth { provider; _ } -> provider
+        | Update_nav.Identity_oauth_account { provider; account; _ } ->
+            provider ^ ":" ^ Wire_keeper_context.oauth_account_name account
+        | Update_nav.Identity_github -> "github")
+      (Update_nav.keeper_identity_entries m ~name:"alpha")
+  in
+  let selected_key (m : Model.t) =
+    match Update_nav.selected_identity_entry m ~name:"alpha" with
+    | Some (Update_nav.Identity_oauth { provider; _ }) -> provider
+    | Some (Update_nav.Identity_oauth_account { provider; account; _ }) ->
+        provider ^ ":" ^ Wire_keeper_context.oauth_account_name account
+    | Some Update_nav.Identity_github -> "github"
+    | None -> "none"
+  in
+  let pick key (m : Model.t) =
+    let rows =
+      List.map Update_nav.identity_row_of_entry (Update_nav.keeper_identity_entries m ~name:"alpha")
+    in
+    let rec index i = function
+      | [] -> Alcotest.failf "no %s row in [%s]" key (String.concat "; " (keys m))
+      | k :: _ when String.equal k key -> i
+      | _ :: rest -> index (i + 1) rest
+    in
+    let current =
+      Option.value ~default:0
+        (Keeper_context_store.identity_row_index ~rows
+           (Keeper_context_store.get_keeper ~keeper:"alpha" m.keeper_context).identity_selected)
     in
     {
       m with
       keeper_context =
-        Keeper_context_store.apply_oauth_attached_tools ~observed_at:t0
-          ~keeper:"alpha" snap m.keeper_context;
+        Keeper_context_store.move_identity_selection ~keeper:"alpha" ~rows
+          ~delta:(index 0 (keys m) - current) m.keeper_context;
     }
   in
-  Alcotest.(check string) "the selection on a row that goes falls back to its service" "service"
-    (selected_name (collapse (select "work" m_two)));
-  Alcotest.(check string) "the selection below rows that go stays on its row" "github"
-    (selected_name (collapse (select "github" m_two)));
-  Alcotest.(check bool) "l after the selected account row went starts no GitHub login" true
-    (has_cmd logs_in_any (snd (step (collapse (select "work" m_two)) (char_key "l"))));
+  let m_spread = reply_with spread m_id_dive in
+  Alcotest.(check (list string)) "openai's accounts sit between two services"
+    [ "anthropic"; "openai"; "openai:default"; "openai:work"; "zoom"; "github" ]
+    (keys m_spread);
+  let m_work_folded = reply_with folded (pick "openai:work" m_spread) in
+  Alcotest.(check string) "the selection on an account row that goes moves to its service" "openai"
+    (selected_key m_work_folded);
+  Alcotest.(check string) "the selection below rows that go stays on its row" "zoom"
+    (selected_key (reply_with folded (pick "zoom" m_spread)));
+  Alcotest.(check string) "the account coming back does not take the selection" "openai"
+    (selected_key (reply_with spread m_work_folded));
+  let m_zoom_gone =
+    reply_with [ service "anthropic"; service "openai" ] (pick "zoom" m_spread)
+  in
+  Alcotest.(check string) "a service that goes leaves nothing selected" "none"
+    (selected_key m_zoom_gone);
+  let any_post cmds =
+    has_cmd (function Cmd.Http_post _ | Cmd.Http_post_stream _ -> true | _ -> false) cmds
+  in
+  Alcotest.(check bool) "l with nothing selected sends nothing" false
+    (any_post (snd (step m_zoom_gone (char_key "l"))));
+  Alcotest.(check string) "a key after the selected service went lands on the first row" "anthropic"
+    (selected_key (fst (step m_zoom_gone (mk_key Keymap.Input.Down))));
   Alcotest.(check (list string)) "a service held under work alone says default is not held"
     [ "service:per-account:no-default"; "work"; "github" ]
     (row_names (with_accounts (Wire_keeper_context.Accounts_listed [ held "work" 2 ])));

@@ -4021,12 +4021,19 @@ let apply_http_reply ~now (m : Model.t) reply =
               (Msg.http_error_summary err) next
           , cmds ))
   | Msg.Reply_oauth_providers (Ok providers) ->
-      ( {
+      let next =
+        {
           m with
           keeper_context =
             Keeper_context_store.apply_oauth_providers ~observed_at:now providers
               m.keeper_context;
         }
+      in
+      (* The provider list names rows on every Keeper's tab: the one on
+         screen keeps its selection; another settles when its tab reads. *)
+      ( (match Model.selected_keeper_name next with
+        | Some name -> Update_nav_move.settle_identity_selection ~before:m next ~name
+        | None -> next)
       , [] )
   | Msg.Reply_oauth_providers (Error err) ->
       read_err_reply
@@ -4043,13 +4050,15 @@ let apply_http_reply ~now (m : Model.t) reply =
         ~source:Health.Source_client_http ~ko:"OAuth 공급자 조회"
         ~en:"OAuth providers fetch" err
   | Msg.Reply_oauth_attached_tools { keeper; result = Ok snap } ->
-      ( {
+      let next =
+        {
           m with
           keeper_context =
             Keeper_context_store.apply_oauth_attached_tools ~observed_at:now
               ~keeper snap m.keeper_context;
         }
-      , [] )
+      in
+      (Update_nav_move.settle_identity_selection ~before:m next ~name:keeper, [])
   | Msg.Reply_oauth_attached_tools { keeper; result = Error err } -> (
       match err with
       | Msg.Http_error { status = 401 | 403; _ } ->

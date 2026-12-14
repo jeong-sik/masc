@@ -351,6 +351,56 @@ let keeper_tab_max_scroll ~embedded (m : Model.t) ~name ~tab =
     | Nav.Keeper_config ->
         0
 
+
+let identity_rows (m : Model.t) ~name =
+  List.map identity_row_of_entry (keeper_identity_entries m ~name)
+
+(* Keeps a Keeper's identity selection on what it named after its rows
+   change. A selected account's row that went leaves the selection on its
+   service's row, and that is stored, so the account's row coming back does
+   not take the highlight unasked. A row whose service went stays named and
+   selects nothing, so no key acts on a row the operator did not pick. The
+   scroll moves as far as the selection did, as it does on a key. *)
+let settle_identity_selection ~(before : Model.t) (m : Model.t) ~name =
+  match (Keeper_context_store.get_keeper ~keeper:name m.keeper_context).identity_selected with
+  | None -> m
+  | Some row ->
+      let rows = identity_rows m ~name in
+      let on_tab r = Option.is_some (Keeper_context_store.identity_row_index ~rows (Some r)) in
+      let kept =
+        match row with
+        | _ when on_tab row -> row
+        | Keeper_context_store.Identity_row_account { provider; _ }
+          when on_tab (Keeper_context_store.Identity_row_service provider) ->
+            Keeper_context_store.Identity_row_service provider
+        | Keeper_context_store.Identity_row_account _
+        | Keeper_context_store.Identity_row_service _
+        | Keeper_context_store.Identity_row_github ->
+            row
+      in
+      let moved =
+        match
+          ( Keeper_context_store.identity_row_index ~rows:(identity_rows before ~name) (Some row),
+            Keeper_context_store.identity_row_index ~rows (Some kept) )
+        with
+        | Some was, Some now -> now - was
+        | Some _, None | None, (Some _ | None) -> 0
+      in
+      let max_scroll =
+        keeper_tab_max_scroll ~embedded:(not (Model.is_zoomed_active m)) m ~name
+          ~tab:Nav.Keeper_identity
+      in
+      let keeper_context =
+        Keeper_context_store.select_identity_row ~keeper:name kept m.keeper_context
+      in
+      let keeper_context =
+        if moved = 0 then keeper_context
+        else
+          Keeper_context_store.move_identity_scroll ~keeper:name ~max_scroll ~delta:moved
+            keeper_context
+      in
+      { m with keeper_context }
+
 let memory_reading_max_scroll (m : Model.t) =
   match m.knowledge.memory_reading with
   | None -> 0

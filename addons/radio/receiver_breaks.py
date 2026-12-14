@@ -188,7 +188,7 @@ class Continuity:
                 if key not in self.channels:
                     continue
                 previous = self.channels[key]["schedule_mode"]
-                if self.schedule_at.get(key, -1) > seq:
+                if max(self.schedule_at.get(key, -1), self.air_at.get(key, -1)) > seq:
                     channels[key] = {**channel, "schedule_mode": previous}
                 elif previous != channel["schedule_mode"]:
                     # A continuous and an on-demand channel both have an

@@ -359,6 +359,9 @@ class PublicReceiverTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(old.observe_station({**demand, "selected_channel": "main", "schedule": []}, 9))
         self.assertTrue(old.observe_station({**info, "selected_channel": "main", "schedule": []}, 10))
         self.assertIsNone(old.air_view("main", self.now)["playing"])
+        self.assertTrue(old.observe_air({**live, "channel": {"id": "main", "schedule_mode": "continuous"}}, 12))
+        old.observe_station(demand, 11)
+        self.assertEqual(old.air_view("main", self.now)["playing"]["id"], "earlier")
 
     async def test_old_station_document_cannot_override_a_reconfirmed_schedule(self):
         info = await (await self.get("/station")).json()

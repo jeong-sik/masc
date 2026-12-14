@@ -2520,7 +2520,11 @@ async def run_station(args, sock):
     web_shutdown = None
     air: AirEngine | None = None
     spotify: SpotifySync | None = None
+    connections = contextlib.AsyncExitStack()
     try:
+        if sock is not None:
+            from station_service import station_link
+            ready = await connections.enter_async_context(station_link(sock, args))
         if args.mode:
             store.set_mode(PlaybackMode(args.mode))
         config = LiveConfig(
@@ -2634,10 +2638,14 @@ async def run_station(args, sock):
         if sock is None:
             await requests(worker, args.max_reply_bytes, args.installation, version)
         else:
-            from station_service import serve_station
-            await serve_station(sock, args, worker, version)
+            ready.set_result((worker, version))
+            await asyncio.Future()
     finally:
         try:
+            try:
+                await connections.aclose()
+            except OSError as exc:
+                LOG.warning("Radio controller shutdown failed: %s", exc)
             for task in tasks:
                 task.cancel()
             if tasks:

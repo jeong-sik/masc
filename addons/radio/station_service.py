@@ -75,9 +75,9 @@ def bind_socket(path: Path):
                     raise RuntimeError("Another station is listening on this endpoint")
         sock.bind(str(path))
         os.chmod(path, 0o600)
-        sock.listen(16)
         bound = socket_info(path)
         try:
+            sock.listen(16)
             yield sock
         finally:
             with contextlib.suppress(FileNotFoundError):
@@ -104,23 +104,35 @@ class ControllerReader(asyncio.StreamReader):
     # at_eof() also requires an empty buffer. A final notification can
     # still be buffered when the controller goes away during synthesis.
     peer_eof = False
+    waiting = None
 
     def feed_eof(self):
         self.peer_eof = True
         super().feed_eof()
+        # Preserve requests already sent by a half-closed stdio controller.
+        if self.at_eof() and self.waiting is not None:
+            self.waiting.cancel()
+
+    def set_exception(self, exc):
+        super().set_exception(exc)
+        if self.waiting is not None:
+            self.waiting.cancel()
 
 
-async def serve_station(sock, args, worker, version):
-    """A disconnect closes only that controller's stream. Never retry a call."""
+@contextlib.asynccontextmanager
+async def station_link(sock, args):
+    """Answer the controller greeting while starting up. Dispatch only once ready."""
     expected = identity(args)
+    ready = asyncio.get_running_loop().create_future()
     clients = {}
     active = None
     stopping = False
     pending = None
 
     class Controller:
-        def __init__(self, reader):
+        def __init__(self, reader, worker):
             self.reader = reader
+            self.worker = worker
             self.tools = worker.tools
 
         async def call(self, name, params):
@@ -130,10 +142,10 @@ async def serve_station(sock, args, worker, version):
             # A session dispatches frames sequentially. Another pending
             # call can only belong to a disconnected predecessor.
             if pending is not None:
-                return await worker.call(name, params, previous_pending=True)
+                return await self.worker.call(name, params, previous_pending=True)
             pending = asyncio.current_task()
             try:
-                return await worker.call(name, params)
+                return await self.worker.call(name, params)
             finally:
                 pending = None
 
@@ -151,10 +163,22 @@ async def serve_station(sock, args, worker, version):
                 return
             if active is not None and not active.peer_eof and active.exception() is None:
                 return
+            if active is not None and active.waiting is not None:
+                active.waiting.cancel()
             active = reader
-            worker.air.controller_attached()
             await asyncio.wait_for(send(expected), timeout=HANDSHAKE_TIMEOUT)
-            await serve_frames(reader, send, Controller(reader), args.max_reply_bytes, args.installation, version)
+            if reader.at_eof() or reader.exception() is not None or active is not reader:
+                return
+            # Cancelling a disconnected reader must not cancel startup for its replacement.
+            reader.waiting = asyncio.shield(ready)
+            try:
+                worker, version = await reader.waiting
+            finally:
+                reader.waiting = None
+            if stopping or active is not reader or reader.at_eof() or reader.exception() is not None:
+                return
+            worker.air.controller_attached()
+            await serve_frames(reader, send, Controller(reader, worker), args.max_reply_bytes, args.installation, version)
         except (asyncio.IncompleteReadError, ConnectionError, TimeoutError):
             pass
         finally:
@@ -177,7 +201,7 @@ async def serve_station(sock, args, worker, version):
 
     server = await asyncio.get_running_loop().create_unix_server(protocol, sock=sock)
     try:
-        await asyncio.Future()
+        yield ready
     finally:
         stopping = True
         server.close()

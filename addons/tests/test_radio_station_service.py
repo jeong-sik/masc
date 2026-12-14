@@ -20,7 +20,7 @@ from air import AirEngine
 from models import LiveConfig, TrackSource
 from search import TrackSearcher
 import station_service
-from station_service import bind_socket, bridge, identity, relay, run_published, serve_station
+from station_service import bind_socket, bridge, identity, relay, run_published
 from store import RadioStore
 from voice import VoiceSynthesizer
 import worker as radio_worker
@@ -162,8 +162,9 @@ default_host = "host-a"
             reply = json.loads(await asyncio.wait_for(rx.readline(), 5))
             return reply["result"]["structuredContent"]
 
-        with bind_socket(self.link) as sock:
-            server = asyncio.create_task(serve_station(sock, self.service_args(), worker, "test"))
+        sock = self.enterContext(bind_socket(self.link))
+        async with station_service.station_link(sock, self.service_args()) as ready:
+            ready.set_result((worker, "test"))
             try:
                 old = await self.connect()
                 before = (await invoke(old, request("radio_status")))["result"]["queue_revision"]
@@ -191,8 +192,6 @@ default_host = "host-a"
                 self.assertEqual(channel["now_playing"]["text"], "First line")
             finally:
                 release.set()
-                server.cancel()
-                await asyncio.gather(server, return_exceptions=True)
 
     async def test_shutdown_with_a_backed_up_reply_and_an_unfinished_handshake(self):
         service = await self.launch()
@@ -338,12 +337,9 @@ default_host = "host-a"
             self.addCleanup(tx.close)
             tx.write(hello)
             await tx.drain()
-            server = asyncio.create_task(serve_station(sock, self.service_args(), worker, "test"))
-            try:
+            async with station_service.station_link(sock, self.service_args()) as ready:
+                ready.set_result((worker, "test"))
                 self.assertEqual(await asyncio.wait_for(rx.readline(), 5), hello)
-            finally:
-                server.cancel()
-                await asyncio.gather(server, return_exceptions=True)
 
         # SIGTERM arriving during startup I/O must cancel serve() cleanly and unlink the socket.
         entered = asyncio.Event()
@@ -362,6 +358,10 @@ default_host = "host-a"
             try:
                 await asyncio.wait_for(entered.wait(), 5)
                 self.assertTrue(self.link.exists())
+                # The controller can finish its greeting while startup I/O is blocked.
+                # This exercises serve() itself, including the time it opens station_link.
+                await self.connect()
+                self.assertFalse(blocked.is_set())
                 os.kill(os.getpid(), signal.SIGTERM)
                 with self.assertRaises(asyncio.CancelledError):
                     await asyncio.wait_for(task, 5)
@@ -371,6 +371,72 @@ default_host = "host-a"
                     task.cancel()
                     await asyncio.gather(task, return_exceptions=True)
         self.assertFalse(self.link.exists())
+
+    def test_failed_listen_removes_the_new_endpoint(self):
+        with (patch.object(station_service, 'socket') as network,
+              patch.object(station_service, 'socket_info', side_effect=lambda path: path.lstat())):
+            listener = network.socket.return_value.__enter__.return_value
+            listener.bind.side_effect = lambda path: Path(path).touch()
+            listener.listen.side_effect = OSError("listener unavailable")
+            with self.assertRaisesRegex(OSError, "listener unavailable"):
+                with station_service.bind_socket(self.link):
+                    self.fail("unexpected listener")
+            self.assertFalse(self.link.exists())
+
+    async def test_starting_link_acknowledges_then_dispatches_only_after_ready(self):
+        args = self.service_args()
+        hello = identity(args)
+        loop = asyncio.get_running_loop()
+        server = Mock(wait_closed=AsyncMock())
+
+        def attach():
+            reader, accept = start.call_args.args[0]()
+            link = Mock(drain=AsyncMock(), wait_closed=AsyncMock())
+            link.sent = asyncio.Queue()
+            link.finished = asyncio.Event()
+            link.write.side_effect = link.sent.put_nowait
+            link.close.side_effect = link.finished.set
+            accept(reader, link)
+            reader.feed_data(hello)
+            return reader, link
+
+        async with asyncio.timeout(2):
+            with (
+                patch.object(loop, "create_unix_server", return_value=server) as start,
+                patch.object(asyncio, "StreamReaderProtocol", side_effect=lambda reader, accept: (reader, accept)),
+            ):
+                async with station_service.station_link(Mock(), args) as ready:
+                    first, old = attach()
+                    self.assertEqual(await old.sent.get(), hello)
+                    first.feed_eof()
+                    await old.finished.wait()
+                    self.assertFalse(ready.done())
+
+                    previous, stale = attach()
+                    self.assertEqual(await stale.sent.get(), hello)
+                    previous.feed_data(b'{"jsonrpc":"2.0","id":6,"method":"initialize"}\n')
+                    previous.feed_eof()
+                    current, controller = attach()
+                    self.assertEqual(await controller.sent.get(), hello)
+                    await stale.finished.wait()
+                    self.assertTrue(stale.sent.empty())
+                    current.feed_data(b'{"jsonrpc":"2.0","id":7,"method":"initialize"}\n'
+                                      b'{"jsonrpc":"2.0","id":8,"method":"tools/call",'
+                                      b'"params":{"name":"lane_call","arguments":{}}}\n')
+                    current.feed_eof()
+                    await asyncio.sleep(0)
+                    self.assertTrue(controller.sent.empty())
+                    worker = Mock(call=AsyncMock(return_value={"ok": True}))
+                    ready.set_result((worker, "test"))
+                    result = json.loads(await controller.sent.get())
+                    self.assertEqual(result["id"], 7)
+                    self.assertEqual(result["result"]["serverInfo"]["version"], "test")
+                    self.assertEqual(json.loads(await controller.sent.get())["id"], 8)
+                    worker.call.assert_awaited_once_with("lane_call", {})
+                    await controller.finished.wait()
+                    worker.air.controller_attached.assert_called_once()
+                    self.assertTrue(controller.sent.empty())
+        server.wait_closed.assert_awaited_once()
 
     async def test_handshake_timeouts_and_client_cap(self):
         db = RadioStore(self.state)
@@ -384,15 +450,16 @@ default_host = "host-a"
         # bridge() must time out when the peer accepts but never answers the handshake.
         with bind_socket(self.link):
             with patch.object(station_service, "HANDSHAKE_TIMEOUT", 0.05):
-                with self.assertRaises(TimeoutError):
-                    await asyncio.wait_for(bridge(self.service_args()), 2)
+                async with asyncio.timeout(2):
+                    with self.assertRaises(TimeoutError):
+                        await bridge(self.service_args())
 
-        # serve_station() must enforce MAX_CLIENTS and time out silent handshakes.
+        # station_link() must enforce MAX_CLIENTS and time out silent handshakes.
         with bind_socket(self.link) as sock, \
                 patch.object(station_service, "HANDSHAKE_TIMEOUT", 0.15), \
                 patch.object(station_service, "MAX_CLIENTS", 2):
-            server = asyncio.create_task(serve_station(sock, self.service_args(), worker, "test"))
-            try:
+            async with station_service.station_link(sock, self.service_args()) as ready:
+                ready.set_result((worker, "test"))
                 idle1_rx, idle1_tx = await asyncio.open_unix_connection(self.link)
                 idle2_rx, idle2_tx = await asyncio.open_unix_connection(self.link)
                 self.addCleanup(idle1_tx.close)
@@ -416,9 +483,6 @@ default_host = "host-a"
                 rx, tx = await self.connect()
                 self.assertIsNotNone(rx)
                 self.assertIsNotNone(tx)
-            finally:
-                server.cancel()
-                await asyncio.gather(server, return_exceptions=True)
 
     def test_run_published_validates_manifest_and_owner_before_execv(self):
         from models import workspace_root

@@ -913,6 +913,10 @@ station recordings and check the next host break before a maintenance window.
    the next scheduled segment actually starts. Read a fresh queue revision
    after reattachment. Reconcile an interrupted send before retrying it.
 
+The controller waits up to five seconds for the greeting. The service can
+answer while scanning music or starting HTTP. The greeting confirms the
+link. The first MCP request waits until the station finishes starting.
+
 The link accepts one controller for the same package, arguments and state.
 If a controller disconnects during a send, the station can finish that send.
 Its replacement can read status immediately. Other calls return

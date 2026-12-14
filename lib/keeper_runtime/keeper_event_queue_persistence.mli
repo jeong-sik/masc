@@ -152,6 +152,18 @@ val pending_selections_result :
     queue order. This is the durable admission snapshot used when one Keeper
     turn admits every ready source; it performs no mutation. *)
 
+val confirm_pending_result :
+  after_commit:(Keeper_event_queue.t -> unit) ->
+  refresh:(Keeper_event_queue.t -> unit) ->
+  base_path:string -> keeper_name:string -> source_incarnation:int64 ->
+  Keeper_event_queue.stimulus -> (unit, string) result
+(** Validate a pending source fingerprint and its exact admission revision
+    under the owner lock. Never insert, move or replace an item. An unchanged
+    snapshot still needs strict confirmation on a cold or interrupted retry.
+    Run [after_commit] after a successful checkpoint, or [refresh] on an
+    already confirmed generation. Both update the current queue cell under
+    the same lock. An error performs neither publication. *)
+
 val admitted_selection_standing_result :
   base_path:string ->
   keeper_name:string ->
@@ -286,9 +298,11 @@ val enqueue_verdict_result :
 
 module For_testing : sig
   val checkpoint_with_sync :
+    ?after_commit:(Keeper_event_queue.t -> unit) ->
     sync:(string -> (unit, string) result) ->
     base_path:string -> keeper_name:string ->
     [ `Read | `Add of Keeper_event_queue.stimulus | `Project of string
+    | `Confirm of Keeper_event_queue_state.pending_selection
     | `Strict of Keeper_event_queue.stimulus ] -> (unit, string) result
   (** Call-scoped directory and WAL-retirement fault injection under the
       normal queue lock. The hook can also run on a blocking worker. *)

@@ -430,8 +430,8 @@ let schedule_keeper_queue_evidence_dashboard_json
              | Ok source -> encode Schedule_contract_values.Queue_transfer_projection_pending
                  ([ "resolved_owner", `String owner; "transfer_target", `String target ]
                   @ schedule_queue_match_fields ~now "transfer" source))
-          | Some _, [], Ok (Server_schedule_consumers.Pending_at (owner, source)) ->
-            (match source_matches source with
+          | Some _, [], Ok (Server_schedule_consumers.Pending_at { owner; source; _ }) ->
+            (match source_matches (Keeper_event_queue_state.Full_source source) with
              | Error detail -> invalid detail
              | Ok source ->
                let status, bucket = if schedule_cancelled

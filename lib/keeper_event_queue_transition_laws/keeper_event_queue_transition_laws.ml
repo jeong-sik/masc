@@ -259,3 +259,19 @@ module Retained =
        | Conflict -> Disagrees)
     | None -> if complete then Missing else Incomplete
  end
+
+module Publication =
+ struct
+  type action =
+  | Keep
+  | Refresh
+  | Reconfirm
+  | Write
+
+  (** val plan : bool -> bool -> bool -> action **)
+
+  let plan unchanged strict confirmed =
+    if unchanged
+    then if strict then if confirmed then Refresh else Reconfirm else Keep
+    else Write
+ end

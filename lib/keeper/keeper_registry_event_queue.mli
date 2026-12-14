@@ -272,6 +272,14 @@ type transfer_projection_result =
   | Transfer_projection_target_unavailable of transfer_target_error
   | Transfer_projection_shutdown_reserved of Keeper_shutdown_types.Operation_id.t
 
+val confirm_pending_stimulus_result :
+  ?intake_token:Keeper_shutdown_intake_fence.intake_token ->
+  base_path:string -> string -> source_incarnation:int64 ->
+  Keeper_event_queue.stimulus -> (unit, string) result
+(** Reconfirm and publish an exact pending occurrence for the resolved
+    owner under its intake fence. A withdrawn or replaced source returns
+    an error without re-enqueueing. *)
+
 val enqueue_stimulus_durable_result :
   ?intake_token:Keeper_shutdown_intake_fence.intake_token
   -> base_path:string

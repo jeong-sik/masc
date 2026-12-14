@@ -51,3 +51,10 @@ Print Assumptions Retained.day_order.
 Print Assumptions Retained.day_grouping.
 Print Assumptions Retained.repeated_receipt.
 Print Assumptions Retained.import_iff.
+Print Assumptions Publication.write_iff.
+Print Assumptions Publication.refresh_iff.
+Print Assumptions Publication.reconfirm_iff.
+Print Assumptions Publication.publish_iff.
+Print Assumptions Publication.consumed_never_reappears.
+Print Assumptions Publication.replaced_cannot_refresh.
+Print Assumptions Publication.recheck_after_visible_rename.

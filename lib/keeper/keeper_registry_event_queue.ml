@@ -510,6 +510,19 @@ type transfer_projection_result =
   | Transfer_projection_target_unavailable of transfer_target_error
   | Transfer_projection_shutdown_reserved of Keeper_shutdown_types.Operation_id.t
 
+let confirm_pending_stimulus_result ?intake_token ~base_path name ~source_incarnation source =
+  let confirm () =
+    Keeper_event_queue_persistence.confirm_pending_result
+      ~base_path ~keeper_name:name ~source_incarnation
+      ~after_commit:(publish_pending ~base_path name)
+      ~refresh:(Keeper_event_queue_cells.publish ~base_path name)
+      source
+  in
+  match with_durable_intake ?intake_token ~base_path ~keeper_name:name confirm with
+  | Ok result -> result
+  | Error error -> Error (durable_intake_error_to_string error)
+;;
+
 let enqueue_stimulus_durable_result_unfenced ~base_path name stimulus =
   match
     Keeper_event_queue_persistence.enqueue_stimulus_if_absent_result

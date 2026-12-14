@@ -40,7 +40,7 @@ let reaction_owner disposition_by_occurrence ~keeper_name ~stimulus_id =
   match Occurrence_map.find_opt (keeper_name, stimulus_id) disposition_by_occurrence with
   | Some
       (Ok
-        ( Server_schedule_consumers.Pending_at (owner, _)
+        ( Server_schedule_consumers.Pending_at { owner; _ }
         | Server_schedule_consumers.Transfer_projecting_at (owner, _, _)
         | Server_schedule_consumers.Terminal_completed_at (owner, _, _)
         | Server_schedule_consumers.Terminal_cancelled_at (owner, _, _, _) )) ->

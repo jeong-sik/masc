@@ -1360,7 +1360,10 @@ let discover_keeper_names_with_durable_state ~base_path =
             (Printexc.to_string exn)))
 ;;
 
+module Publication = Keeper_event_queue_transition_laws.Publication
+
 let commit_transform_unlocked
+      ?(refresh = ignore)
       ?(before_snapshot_write = fun () -> ())
       ?(sync = Fs_compat.sync_file_and_parent_strict)
       ?confirm_snapshot
@@ -1374,13 +1377,8 @@ let commit_transform_unlocked
   let* current = load_state_unlocked ~sync owner in
   let* next, value = transform current in
   let unchanged = next == current in
-  if unchanged && (not strict_snapshot_durability || durably_confirmed owner current)
-  then Ok value
-  else
-    (* A same-binding retry can see a rename whose sync failed. Give that
-       retry the same persistence, WAL retirement and notification ordering
-       as a fresh commit, without changing the revision or ACK identity. *)
-    let* next = if unchanged then Ok current else bump_revision next in
+  let confirmed = unchanged && strict_snapshot_durability && durably_confirmed owner current in
+  let checkpoint next =
     let* () =
       if strict_snapshot_durability then
         let save_snapshot =
@@ -1395,9 +1393,21 @@ let commit_transform_unlocked
     after_commit (State.pending next);
     if strict_snapshot_durability then keep_durable_confirmation owner confirmation;
     Ok value
+  in
+  match Publication.plan unchanged strict_snapshot_durability confirmed with
+  | Keep -> Ok value
+  | Refresh ->
+    refresh (State.pending current);
+    Ok value
+  | Reconfirm ->
+    (* A retry can see an unconfirmed rename. Keep the original revision,
+       selection and arrival metadata through the entire durability check. *)
+    checkpoint current
+  | Write -> Result.bind (bump_revision next) checkpoint
 ;;
 
 let commit_transform_for_owner
+      ?refresh
       ?before_snapshot_write
       ?confirm_snapshot
       ?(strict_snapshot_durability = false)
@@ -1409,6 +1419,7 @@ let commit_transform_for_owner
   try
        Owner_lock.with_durable_lock owner (fun () ->
          commit_transform_unlocked
+           ?refresh
            ?before_snapshot_write
            ?confirm_snapshot
            ~strict_snapshot_durability
@@ -1432,6 +1443,21 @@ let commit_transform ?before_snapshot_write ?confirm_snapshot
   Result.bind (resolve_owner ~base_path ~keeper_name) (fun owner ->
     commit_transform_for_owner ?before_snapshot_write ?confirm_snapshot
       ?strict_snapshot_durability ?schedule_changed owner ~after_commit transform)
+;;
+
+let confirm_pending_transform ~source_incarnation source state =
+  let open Result.Syntax in
+  let+ _ = State.resolve_pending_selection
+    ~source_ref:(State.source_snapshot_ref source) ~source_incarnation state in
+  state, ()
+;;
+
+let confirm_pending_result ~after_commit ~refresh ~base_path ~keeper_name
+      ~source_incarnation source =
+  let open Result.Syntax in
+  let* owner = resolve_owner ~base_path ~keeper_name in
+  commit_transform_for_owner ~strict_snapshot_durability:true ~after_commit ~refresh owner
+    (confirm_pending_transform ~source_incarnation source)
 ;;
 
 let update_checked_for_owner owner ~after_commit f =
@@ -2160,12 +2186,16 @@ let fleet_summary_json ~now ~base_path ~owner_lifecycle =
 ;;
 
 module For_testing = struct
-  let checkpoint_with_sync ~sync ~base_path ~keeper_name operation =
+  let checkpoint_with_sync ?(after_commit = ignore) ~sync ~base_path ~keeper_name operation =
     let open Result.Syntax in
     let* owner = resolve_owner ~base_path ~keeper_name in
     Owner_lock.with_durable_lock owner (fun () ->
       match operation with
       | `Read -> Result.map ignore (load_state_unlocked ~sync owner)
+      | `Confirm (selection : State.pending_selection) ->
+        commit_transform_unlocked ~sync ~strict_snapshot_durability:true
+          ~after_commit ~refresh:after_commit owner
+          (confirm_pending_transform ~source_incarnation:selection.admitted_revision selection.source)
       | `Project id ->
         let* state = load_state_unlocked ~sync owner in
         project_selected_outbox_entry_unlocked ~sync
@@ -2174,7 +2204,7 @@ module For_testing = struct
           ~append_before_retire:(fun _ _ -> Ok ()) ~retain_previous:(fun _ -> false) owner state
       | (`Add source | `Strict source) as write ->
         let strict_snapshot_durability = match write with `Strict _ -> true | `Add _ -> false in
-        commit_transform_unlocked ~sync ~strict_snapshot_durability owner ~after_commit:ignore
+        commit_transform_unlocked ~sync ~strict_snapshot_durability owner ~after_commit
           (fun state ->
             let+ next = State.with_pending_at ~admitted_at:(Unix.gettimeofday ())
               (Keeper_event_queue.enqueue (State.pending state) source) state in

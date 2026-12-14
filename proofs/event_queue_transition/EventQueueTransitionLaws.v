@@ -691,3 +691,77 @@ Qed.
 
 End Index.
 End Retained.
+
+(** The caller has read the current snapshot under the Keeper owner lock.
+    Identity comparison includes the file generation and revision. It is
+    sampled only for an unchanged strict operation. A confirmed hit can
+    refresh the live projection without another write or notification. *)
+Module Publication.
+
+Inductive action := Keep | Refresh | Reconfirm | Write.
+
+Definition plan (unchanged strict confirmed : bool) :=
+  if unchanged then
+    if strict then if confirmed then Refresh else Reconfirm
+    else Keep
+  else Write.
+
+Theorem write_iff unchanged strict confirmed :
+  plan unchanged strict confirmed = Write <-> unchanged = false.
+Proof. destruct unchanged, strict, confirmed; simpl; intuition congruence. Qed.
+
+Theorem refresh_iff unchanged strict confirmed :
+  plan unchanged strict confirmed = Refresh <->
+    unchanged = true /\ strict = true /\ confirmed = true.
+Proof. destruct unchanged, strict, confirmed; simpl; intuition congruence. Qed.
+
+Theorem reconfirm_iff unchanged strict confirmed :
+  plan unchanged strict confirmed = Reconfirm <->
+    unchanged = true /\ strict = true /\ confirmed = false.
+Proof. destruct unchanged, strict, confirmed; simpl; intuition congruence. Qed.
+
+(** [count] is the number of pending sources with the exact stored
+    fingerprint. An earlier observation alone carries no standing.
+    The two completion flags cover the checkpoint and WAL retirement. *)
+Definition publish_pending count incarnation confirmed (checkpoint retired : bool) :=
+  match selection_decide count incarnation with
+  | SEL_Exact =>
+    match plan true true confirmed with
+    | Refresh => true
+    | Reconfirm => checkpoint && retired
+    | Keep | Write => false
+    end
+  | SEL_Not_pending | SEL_Incarnation_changed | SEL_Ambiguous => false
+  end.
+
+Theorem publish_iff count incarnation confirmed checkpoint retired :
+  publish_pending count incarnation confirmed checkpoint retired = true <->
+    count = CC_One /\ incarnation = true /\
+      (confirmed = true \/ checkpoint = true /\ retired = true).
+Proof.
+  unfold publish_pending, plan, selection_decide.
+  destruct count, incarnation, confirmed, checkpoint, retired;
+    simpl; split; intro H; try discriminate; try solve [intuition congruence]; repeat split; auto.
+Qed.
+
+Theorem consumed_never_reappears incarnation confirmed checkpoint retired :
+  publish_pending CC_Zero incarnation confirmed checkpoint retired = false.
+Proof. reflexivity. Qed.
+
+Theorem replaced_cannot_refresh count confirmed checkpoint retired :
+  publish_pending count false confirmed checkpoint retired = false.
+Proof. destruct count; reflexivity. Qed.
+
+Theorem recheck_after_visible_rename failure check retired :
+  publish_pending CC_One true false
+    (match Checkpoint.confirm failure check Checkpoint.Strict_rename with
+     | Some _ => false | None => true end) retired = true <->
+    check Checkpoint.Keeper_directory = None /\
+    check Checkpoint.Workspace_directory = None /\ retired = true.
+Proof.
+  unfold publish_pending, Checkpoint.confirm. simpl.
+  destruct (check Checkpoint.Keeper_directory), (check Checkpoint.Workspace_directory);
+    simpl; intuition congruence.
+Qed.
+
+End Publication.

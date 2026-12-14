@@ -2432,6 +2432,22 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertEqual(shared.args[3], "cue")
         self.assertEqual(await self._pump_invitations(), [])
 
+    async def test_prepared_wake_recovers_on_resume_when_the_question_finished_before_pause(self):
+        await self._question_during_music()
+        with patch.object(self.air, "_invite_panel"):
+            question = await self.finish_current()
+        await self.finish_current()
+        await self.air.control(actor=None, command=ControlCommand.PAUSE)
+        await self._restart_for_panel(connected=False)
+        self.assertEqual(await self._pump_invitations(), [])
+        await self.air.control(actor=None, command=ControlCommand.RESUME)
+        shared, = await self._pump_invitations()
+        self.assertEqual(shared.args[3], "cue")
+        await self.air.control(actor=None, command=ControlCommand.RESUME)
+        self.assertEqual(await self._pump_invitations(), [])
+        self.now = question["started_at"] + self.config.station.panel_ask_timeout_seconds
+        self.assertFalse(self.worker._inbox_payload("guest-c", "main", True)["questions"])
+
     async def test_prepared_wake_expired_during_an_older_clock_is_not_recovered(self):
         await self._question_during_music()
         with patch.object(self.air, "_invite_panel"):

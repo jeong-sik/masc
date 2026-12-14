@@ -3712,7 +3712,7 @@ class RadioStore:
             exclude = exclude.union(LIVE_ONLY_SIGNALS)
         rows = self.db.execute(
             f"""
-            SELECT *, terminal_error='panel_reserved' AS panel_unsent FROM signals
+            SELECT * FROM signals
             WHERE {_PENDING_SIGNAL} AND next_attempt_at <= ?
               AND kind NOT IN (SELECT value FROM json_each(?))
               AND COALESCE(NULLIF(return_binding, ''), binding) NOT IN (SELECT value FROM json_each(?))
@@ -3726,7 +3726,7 @@ class RadioStore:
             (now, json.dumps(sorted(exclude)), json.dumps(sorted(busy)), SignalKind.PANEL_ASK,
              prepare_panel, max(1, min(int(limit), 50))),
         ).fetchall()
-        return [dict(r) for r in rows]
+        return [dict(r, panel_unsent=r["terminal_error"] == "panel_reserved") for r in rows]
 
     def hold_signal(self, signal: dict, now: float, *, expired: bool, outputs: set[str]):
         """Waiting on playout or a missing output does not consume an attempt."""

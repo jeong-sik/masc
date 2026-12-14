@@ -715,6 +715,12 @@ class AirEngine:
                 return b
         return "cue"
 
+    def _recover_aired_reservations(self, now: float):
+        if self.store.mode() == PlaybackMode.LIVE:
+            for ask in self.store.aired_reservations():
+                if self.question_live(ask, now):
+                    self._invite_panel(ask, now)
+
     def reconcile_on_boot(self, now: float | None = None) -> int:
         ts = float(self.clock()) if now is None else now
         # Lost audio must not turn into a completed introduction merely
@@ -727,9 +733,7 @@ class AirEngine:
         recovered += self.store.reconcile_orphaned_playing(ts)
         self.expire_queue(ts)
         self.store.recover_expired_panel_asks(ts)
-        for ask in self.store.aired_reservations():
-            if self.question_live(ask, ts):
-                self._invite_panel(ask, ts)
+        self._recover_aired_reservations(ts)
         self.scripts.recover_expired_notices(ts)
         # A restart should cover an already idle scheduled station immediately.
         st = self.config.station
@@ -3718,6 +3722,7 @@ class AirEngine:
                 result = {"channel": ch.id, "mode": PlaybackMode.OFF.value}
             elif command == ControlCommand.RESUME:
                 self.store.set_mode(PlaybackMode.LIVE)
+                self._recover_aired_reservations(ts)
                 local_action = await self._tick_locked(now)
                 result = {"channel": ch.id, "mode": PlaybackMode.LIVE.value}
             elif command == ControlCommand.SKIP:

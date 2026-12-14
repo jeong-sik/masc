@@ -40,7 +40,7 @@ a change notification; inputs are not one atomic snapshot."""
 name = "name"
 type = "string"
 description = """
-Return only this keeper's row (or its error row), or no row when it is not \
-listed. The answer echoes name, total counts the matched names, and limit does \
-not hide the row. It is never served from the list cache and carries \
-projection_cache_bypassed=true."""
+Return this Keeper's whole row or error, even with detailed=false. To compare \
+queue and status, use masc_keeper_delegate_targets with include_roster=true. \
+The answer echoes name and sets projection_cache_bypassed=true. An unlisted \
+name returns no row. total counts matches regardless of limit."""

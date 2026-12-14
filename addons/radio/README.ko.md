@@ -91,8 +91,9 @@
 
 **방송용 곡명**은 초안부터 소리 내어 읽을 말로 적습니다. 예를 들어 선곡표에
 `김창완 - 어머니와 고등어 [Official Audio]`가 있다면 “김창완의 어머니와 고등어입니다”로
-소개하고, 같은 호출에 그 녹음의 `track_id`와 `listen_for`를 보냅니다. 이때 `{song}`을
-따로 넣으면 제목이 반복됩니다. 검수자는 `history[0].copy.recording`과 소개를 대조하고
+소개합니다. 이때 `{song}`을 따로 넣으면 제목이 반복됩니다. 감상 포인트까지 보낼 때는
+`radio_speak(text=..., track_id=..., listen_for=...)`를 쓰세요. `radio_play(intro=...)`는
+감상 포인트를 따로 받지 않습니다. 검수자는 `history[0].copy.recording`과 소개를 대조하고
 동명곡이나 다른 버전을 소개하면 수정을 요청합니다.
 
 **송출 확인**은 작성자나 운영자가 맡습니다. 예약되었거나 끝난 원고의 ID는 `radio_scripts(include_closed=true)`에서 찾습니다.

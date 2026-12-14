@@ -49,7 +49,8 @@ Prepare one short interpretation the host can offer if each question expires or 
 **진행자**는 먼저 `radio_status`에서 프로그램, 실제 직전 곡과 대기열,
 기본 `script_delivery`를 확인하세요. 준비한 원고는 `radio_speak` 또는
 `radio_play`의 `intro`와 함께 `delivery="scripted"`, `consent=true`로 보냅니다.
-소개할 곡은 같은 호출의 `track_id`에 넣으세요. 초안부터 가수와 곡명을 방송 언어로
+소개할 곡은 같은 호출의 `track_id`에 넣으세요. 감상 포인트 `listen_for`는
+`radio_speak`에서만 보냅니다. 초안부터 가수와 곡명을 방송 언어로
 읽을 수 있게 한 번만 적으세요. 게시자명과 영상 홍보 문구는 빼고 라이브나 리믹스처럼
 녹음을 구분하는 정보는 살립니다. 발음을 추측하지 마세요. 원문을 읽으려면 직접 쓴
 이름 대신 `{song}`을 씁니다. 선곡 변경 시 소개와 감상 포인트를 함께 다시 확인하세요.

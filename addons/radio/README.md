@@ -1193,7 +1193,9 @@ authorize a review. No editor name or group membership belongs in station data.
    panel reply remain separate operations.
    For a scripted song introduction, put the verified performer, title and
    distinguishing version in spoken form in the first draft. Keep the original
-   `track_id` and listening cue in that same call. Use `{song}` in place of
+   `track_id` in that call. Use `radio_speak(text=..., track_id=..., listen_for=...)`
+   to include a listening cue. `radio_play(intro=...)` takes no separate cue.
+   Use `{song}` in place of
    the spoken name only when the catalog label reads well. The editor can
    compare the words with `history[0].copy.recording` before approval.
 4. On a review wake, pass the receipt's `webhook_event_id` to `radio_scripts`.

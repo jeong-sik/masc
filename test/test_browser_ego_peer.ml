@@ -3023,6 +3023,61 @@ let test_sdk_timed_navigation_waits_the_reply_window () =
   check string "a new tab's first move waits the command's reply window"
     (waits "goto" (Lane.Page_act open_tab)) (seen Live.Page_act (act_args open_tab))
 
+(* A step arms its tab's download wait and acts through one Page handle. The
+   stand-in hands out a new handle for every task.page call, as ego's lazy
+   handles are distinct objects, and names the handle each call went
+   through. Each step runs in a new node process, so each arms the wait. *)
+let one_handle_stand_in = {js|
+const seen = [];
+process.on("exit", () => console.log("seen " + JSON.stringify(seen)));
+let made = 0;
+const handle = label => {
+  const id = ++made;
+  return {
+    label,
+    info: async () => ({url: "https://a.test/", title: "A", w: 800, h: 600, sx: 0, sy: 0, pw: 800, ph: 600}),
+    goto: async () => { seen.push("navigate " + id); },
+    reload: async () => { seen.push("navigate " + id); },
+    waitForEvent: name => { seen.push(name + " " + id); return new Promise(() => {}); },
+  };
+};
+const taskSpace = async () => ({
+  ownership: "agent",
+  tabs: async () => [{label: "p1", targetId: "T1", openedBy: "agent", url: "https://a.test/", title: "A", active: true},
+    {label: "p2", targetId: "T2", openedBy: "agent", url: "https://a.test/", title: "A", active: false}],
+  page: label => handle(label),
+  newPage: async () => handle("p2"),
+});
+|js}
+
+let test_a_step_arms_its_download_wait_on_the_handle_it_acts_through () =
+  let output = ref "" in
+  let run ~window_s script = match (sent_of ~window_s script).step with
+    | "space.open" -> answered (obj ["spaceId",`Int 51;"name",str "SDK Space";"ownership",str "agent"])
+    | "tabs.list" -> answered (`List [tab_row ~label:(str "p1") ~target:"T1" ~title:"A" ~url:"https://a.test/" ~active:true ()])
+    | "page.open" | "page.goto" | "page.reload" -> output := in_node (one_handle_stand_in ^ script); Ok !output
+    | other -> failf "unexpected step %s" other in
+  let peer = match Peer.open_space ~downloads:no_downloads ~run ~run_native:(run ~window_s:0.) ~now
+      ~admission:(Browser_configuration.Agent_space 51) ~version:"0.6.0.16" ~capture_directory:(capture_directory ()) with
+    | Ok peer -> peer | Error detail -> fail detail in
+  ignore (dispatch peer Live.Tabs_list (obj []));
+  let handles_of case verb args =
+    (match dispatch peer verb args with
+     | Ok _ -> ()
+     | other -> failf "%s was %s" case (failure_kind other));
+    let seen = match List.find_opt (String.starts_with ~prefix:"seen ") (String.split_on_char '\n' !output) with
+      | Some line -> Yojson.Safe.Util.(to_list (Yojson.Safe.from_string (after ~prefix:"seen " line)) |> List.map to_string)
+      | None -> failf "%s: the stand-in did not say what it saw" case in
+    let through call = List.filter_map (fun line -> match String.split_on_char ' ' line with
+      | [name; id] when String.equal name call -> Some id
+      | _ -> None) seen in
+    check (list string) (case ^ ": the download wait and the navigation go through one handle")
+      (through "download") (through "navigate");
+    check int (case ^ ": one download wait") 1 (List.length (through "download")) in
+  handles_of "a move" Live.Page_goto (obj ["tabId",`Int 1;"url",str "https://a.test/report.csv"]);
+  handles_of "a reload" Live.Page_act (act_args (Lane.Action.On_tab {tab_id=1;interaction=Lane.Action.Reload}));
+  handles_of "a new tab" Live.Page_act (act_args (Lane.Action.Open_tab "https://a.test/report.csv"))
+
 (* Inventory stays usable when an explicit dialog read fails. Answers use
    native boolean evidence, never a prerequisite metadata read. *)
 let test_dialog_inventory_and_answers_do_not_require_info () =
@@ -4883,6 +4938,7 @@ let () =
       test_case "downloads are listed and published once" `Quick test_downloads_are_listed_and_published_once;
       test_case "the download wait runs against a stand-in in node" `Quick test_the_download_wait_runs_in_node;
       test_case "a move to a file's address reports the download it started" `Quick test_a_move_to_a_file_reports_the_download_it_started;
+      test_case "a step arms its download wait on the handle it acts through" `Quick test_a_step_arms_its_download_wait_on_the_handle_it_acts_through;
       test_case "an upload keeps its files until the space ends" `Quick test_an_upload_keeps_its_files_until_the_space_ends;
       test_case "the upload script runs against a stand-in in node" `Quick test_the_upload_script_runs_in_node;
       test_case "an upload through a file chooser answers what it handed" `Quick test_an_upload_through_a_file_chooser_answers_what_it_handed;

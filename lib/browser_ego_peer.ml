@@ -844,7 +844,18 @@ let download_watch = {js|  const watchDownloads = (page, label, openers = []) =>
       registry.watched.delete(label);
     })().catch(() => { registry.watched.delete(label); });
   };|js}
-let watch_managed_page = "    watchDownloads(task.page(args.label), args.label);"
+(* One step acts on its tab through one Page handle, the one its download
+   watch is armed on. ego's task.page(label) is lazy, and a wait armed on a
+   fresh handle missed a download that another handle started right after
+   (measured with ego 0.6.4.33 on 2026-12-14: a new tab moved to a file's
+   address kept it 1 time in 4, a first move of a tab 2 times in 4; through
+   the step's own handle 5 times in 5). A tab watched in an earlier step is
+   unaffected; the step that arms it is. The workflow, raw typing and popup
+   steps act through the handle task.tabs() reconciles, after at least one
+   SDK round trip since the wait was armed, which kept every file in the
+   same probes. *)
+let managed_page = "  const managedPage = task.page(args.label);"
+let watch_managed_page = "    watchDownloads(managedPage, args.label);"
 
 let find_managed_tab = "  const tab = (await task.tabs()).find(item => item.label === args.label);"
 let managed_refusals = [
@@ -852,11 +863,11 @@ let managed_refusals = [
 (* The installed SDK guide treats unknown-origin Pages as user-owned when
    deciding whether to close. Explicit adoption grants Page operations but
    does not change that disposition; release returns the tab without closing. *)
-let closable_page = String.concat "\n" (download_watch :: find_managed_tab :: managed_refusals @ [
+let closable_page = String.concat "\n" (download_watch :: find_managed_tab :: managed_page :: managed_refusals @ [
   "  else if (tab.openedBy !== \"agent\") emit({ok: false, before: true, error: \"only an agent-created Page may be closed; release an unknown-origin Page instead\"});";
   "  else {"; watch_managed_page])
-let unblocked_managed_page = String.concat "\n" (download_watch :: find_managed_tab
-  :: ("  const blocking = tab === undefined ? null : " ^ open_dialog "task.page(args.label)" ^ ";")
+let unblocked_managed_page = String.concat "\n" (download_watch :: find_managed_tab :: managed_page
+  :: ("  const blocking = tab === undefined ? null : " ^ open_dialog "managedPage" ^ ";")
   :: managed_refusals @ [
   "  else if (blocking !== null) emit({ok: false, before: true, error: \"tab \" + args.tabId + \" \" + " ^ Yojson.Safe.to_string (str dialog_blocked) ^ "});";
   "  else {"; watch_managed_page ])
@@ -999,7 +1010,7 @@ let open_tab t url =
       "  if (page === undefined) emit({ok: false, before: true, error: refused});";
       "  else {";
       "    args.label = page.label;";
-      watch_managed_page;
+      "    watchDownloads(page, args.label);";
       "    const downloadsFrom = globalThis.mascDownloads.rows.length;";
       "    let failure = null;";
       "    try { await page.goto(args.url, {timeout: args.timeoutMs}); } catch (error) { failure = reason(error); }";
@@ -1070,7 +1081,7 @@ let goto t args =
       unblocked_managed_page;
       moved_page [
         "    let failure = null;";
-        "    try { await task.page(args.label).goto(args.url, {timeout: args.timeoutMs}); } catch (error) { failure = reason(error); }" ];
+        "    try { await managedPage.goto(args.url, {timeout: args.timeoutMs}); } catch (error) { failure = reason(error); }" ];
       "  }" ]))
 
 (* Recovery must not enter unblocked_managed_page: its Page.info preflight
@@ -1098,7 +1109,7 @@ let reload t id =
       unblocked_managed_page;
       moved_page [
         "    let failure = null;";
-        "    try { await task.page(args.label).reload({timeout: args.timeoutMs}); } catch (error) { failure = reason(error); }" ];
+        "    try { await managedPage.reload({timeout: args.timeoutMs}); } catch (error) { failure = reason(error); }" ];
       "  }" ]))
 
 (* Location, locale and time zone go through the Page's CDP session, as the
@@ -1226,7 +1237,7 @@ let emulate t id emulation =
       ~args:(obj (("label",str label) :: ("tabId",`Int id) :: request)) (String.concat "\n" [
       "  const reason = " ^ message ^ ";";
       unblocked_managed_page;
-      "    emit(await (" ^ emulation_script ^ ")(task.page(args.label), args, reason));";
+      "    emit(await (" ^ emulation_script ^ ")(managedPage, args, reason));";
       "  }" ]) with
   | Error failure -> Error (effect_failure ~unknown failure)
   | Ok value -> emulation_receipt ~id ~action ~kind value
@@ -1290,7 +1301,7 @@ let cookie_write t id interaction =
   match run_step t ~window_s:(tab_window id action) ~step ~args (String.concat "\n" [
       "  const reason = " ^ message ^ ";";
       unblocked_managed_page;
-      "    emit(await (" ^ Browser_ego_cookie_write.script ^ ")(task.page(args.label), args, reason));";
+      "    emit(await (" ^ Browser_ego_cookie_write.script ^ ")(managedPage, args, reason));";
       "  }" ]) with
   | Error failure -> Error (effect_failure ~unknown failure)
   | Ok value -> Result.map_error (fun detail -> Live.Outcome_unknown (detail ^ "; " ^ unknown)) (receipt value)
@@ -1305,7 +1316,7 @@ let block_requests t id hosts =
       ~args:(obj ["label",str label;"tabId",`Int id;"hosts",wire]) (String.concat "\n" [
       "  const reason = " ^ message ^ ";";
       unblocked_managed_page;
-      "    emit(await (" ^ request_block_script ^ ")(task.page(args.label), args, reason));";
+      "    emit(await (" ^ request_block_script ^ ")(managedPage, args, reason));";
       "  }" ]) with
   | Error failure -> Error (effect_failure ~unknown failure)
   | Ok value -> request_block_receipt ~id ~action ~kind ~unknown value
@@ -1553,7 +1564,7 @@ let traverse t id ~action ~delta ~side interaction =
     (String.concat "\n" [
       "  const reason = " ^ message ^ ";";
       unblocked_managed_page;
-      "    const page = task.page(args.label);";
+      "    const page = managedPage;";
       "    let history = null;";
       "    let unread = null;";
       "    try { history = await page.cdp(\"Page.getNavigationHistory\", {}); } catch (error) { unread = reason(error); }";
@@ -1582,7 +1593,7 @@ let close_tab t id =
   match run_step t ~window_s:(tab_window id Browser_lane.Action.Close_tab)
           ~step:"page.close" ~args:(obj ["label",str label;"tabId",`Int id]) (String.concat "\n" [
       closable_page;
-      "    await task.page(args.label).close();";
+      "    await managedPage.close();";
       "    emit({ok: true, value: {closed: true}});";
       "  }" ]) with
   | Error failure ->
@@ -1704,7 +1715,7 @@ let upload t id ~selector ~paths =
   match run_native_step t ~step:"page.upload"
           ~args:(obj ["label",str label;"tabId",`Int id;"selector",str selector;"paths",`List (List.map str paths)])
           (String.concat "\n" [native_upload_script;unblocked_managed_page;
-      "    const page = task.page(args.label);";
+      "    const page = managedPage;";
       "    const outcome = await nativeUpload(page, args);";
       "    if (outcome.error !== null) emit({ok: true, value: {error: outcome.error, dialog: null, tab: null}});";
       "    else {";
@@ -1748,7 +1759,7 @@ let choose_files ?actor t id ~opener ~paths =
           (String.concat "\n" [
       "  const reason = " ^ message ^ ";";
       unblocked_managed_page;
-      "    const page = task.page(args.label);";
+      "    const page = managedPage;";
       "      let failure = null, chooser = null, set = null;";
       "      const waiting = page.waitForFileChooser();";
       "      waiting.catch(() => {});";
@@ -1922,7 +1933,7 @@ let guarded_input t ~id ~label ~deadline ~verb ~step ~guard ~receipt ~input ~lin
       page_call;
       "  const reason = " ^ message ^ ";";
       unblocked_managed_page;
-      "    const page = task.page(args.label);";
+      "    const page = managedPage;";
       "    const guard = await page.evaluate(pageCall(args.guard, args.input));";
       "    if (guard.pageError !== undefined) emit({ok: false, before: true, error: guard.pageError});";
       "    else {";
@@ -1972,7 +1983,7 @@ let dom_input t ~id ~label ~deadline ~verb input =
       page_call;
       "  const reason = " ^ message ^ ";";
       unblocked_managed_page;
-      "    const page = task.page(args.label);";
+      "    const page = managedPage;";
       "    let result = null, failure = null;";
       "    try { result = await page.evaluate(pageCall(args.fn, args.input)); } catch (error) { failure = reason(error); }";
       "    let opened = null;";
@@ -2097,7 +2108,7 @@ let native_input t ~id ~label ~cursor ~expected_url ~locator ~reference ~operati
       (String.concat "\n" [
         target_input_script;
         unblocked_managed_page;
-        "    const page = task.page(args.label);";
+        "    const page = managedPage;";
         "    const outcome = await nativeTargetInput(page, args);";
         "    if (outcome.before === true) emit({ok: false, before: true, error: outcome.error});";
         "    else {";
@@ -2245,7 +2256,7 @@ let native_type t ~id ~label ~expected_url ~document_id ~text =
   let response=run_native_step t ~step:"page.native_type" ~args:arguments (String.concat "\n" [
     Browser_ego_workflow.native_error_script;Page_events.script;Raw_type.script;page_call;native_type_guard_script;unblocked_managed_page;
     "    const guard = page => nativeTypeGuard(page, args);";
-    "    const outcome = await nativeTypeWindow(task, task.page(args.label), args.nativeInputWindows, 0, args.text, undefined, args.expectedSourcePage, args.expectedSourcePage, guard);";
+    "    const outcome = await nativeTypeWindow(task, managedPage, args.nativeInputWindows, 0, args.text, undefined, args.expectedSourcePage, args.expectedSourcePage, guard);";
     "    const nativeError = nativeErrorObservation(outcome.error);";
     "    emit({ok:true,value:{capture:outcome.capture,...(nativeError === undefined ? {} : {nativeError})}});";"  }"]) in
   let unknown=Live.Outcome_unknown "native typing result is unconfirmed; inspect the same Page and never replay the input" in
@@ -2708,7 +2719,7 @@ let workflow ?actor t args =
     | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> args in
   let result = run_native_step t ~step:"page.native_workflow" ~args:arguments
       (String.concat "\n" [Browser_ego_workflow.native_error_script;Page_events.script;Raw_type.script;Browser_ego_workflow.script;unblocked_managed_page;
-        "    const outcome = await nativeWorkflow(task.page(args.label), args, task, watchDownloads);";
+        "    const outcome = await nativeWorkflow(managedPage, args, task, watchDownloads);";
         "    emit({ok: true, value: outcome});";"  }"]) in
   match result with
   | Error error ->

@@ -91,6 +91,28 @@ describe('Recorded workflow results', () => {
     expect(view.getByText('사용자 수 21')).toBeTruthy()
   })
 
+  it('checks job links against the recorded repository and run, retaining the job on a mismatch', () => {
+    const html_url = href + '/job/90'
+    const payload = JSON.stringify({ jobs: [{ ...job, html_url }] })
+    for (const [request, linked] of [
+      [{ owner: 'Team', repo: 'exhibit', run_id: 123 }, true],
+      [JSON.stringify({ repo_full_name: 'team/exhibit', run_id: 123 }), true],
+      [{ owner: 'other', repo: 'exhibit', run_id: 123 }, false],
+      [{ repo_full_name: 'other/exhibit', run_id: 123 }, false],
+      [{ repository_full_name: 'team/exhibit', run_id: 321 }, false],
+    ] as const) {
+      const result = connectorResult('github_fetch_workflow_run_jobs', payload, request)
+      expect(result).toMatchObject({ kind: 'list', items: [{ title: 'Bundle', href: linked ? html_url : null }] })
+    }
+  })
+
+  it('preserves subsecond log precision even when two events share a minute', () => {
+    const times = ['2026-12-14T01:02:04.003Z', '2026-12-14T01:02:57.010Z']
+    const view = read('datadog_search_logs', { data: times.map(timestamp =>
+      ({ attributes: { message: 'read', service: 'api', timestamp } })) })
+    for (const time of times) expect(view.getByText(time)).toBeTruthy()
+  })
+
   it('keeps Datadog tags scoped to operational labels on both log shapes', () => {
     const log = { message: 'lost', tags: ['env:stage', 'version:v2', 'env:stage', 'unlisted:private', 'region:KR'] }
     for (const raw of [{ logs: [{ content: log }] }, { data: [{ attributes: log }] }]) {

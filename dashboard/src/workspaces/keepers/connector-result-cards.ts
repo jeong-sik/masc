@@ -205,7 +205,8 @@ function Metadata({ item, fields }: { readonly item: ConnectorItem; readonly fie
         </span>`
         const Symbol = field === 'channel' && item.kind === 'message' ? undefined : fieldIcons[field]
         const operational = ['deployment', 'test', 'log', 'alert'].includes(item.kind)
-        const stamp = operational && (field === 'start' || field === 'end' || field === 'updated')
+        // Adjacent log records can differ only in their subsecond timestamp.
+        const stamp = operational && item.kind !== 'log' && (field === 'start' || field === 'end' || field === 'updated')
           && value && /^\d{4}-\d\d-\d\dT.+(?:Z|[+-]\d\d:\d\d)$/.test(value) ? value : undefined
         return html`<span key=${field} data-field=${field} title=${field === 'commit' || stamp ? value : columnNames[field]}
           data-tone=${operational && (field === 'status' || field === 'level') ? statusTone(value) : undefined}

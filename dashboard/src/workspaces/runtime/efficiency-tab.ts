@@ -3,7 +3,7 @@
  *
  * - 4-Panel Synchronized UPlotChart Feedback-Loop Suite (shared `masc-telemetry` crosshair,
  *   synced to global `timeWindow` 24h | 7d | 30d):
- *   1. Prompt Cache Hit % & Savings (GraphQL Query.cacheStats via Relay + /api/v1/models/metrics)
+ *   1. Prompt Cache Hit % & Savings (GraphQL Query.cacheStats + Query.modelsMetrics via Relay)
  *   2. Token Velocity vs Spend (dual series; live SSE via acquireViewStream('runtime-efficiency')
  *      ONLY when timeWindow === '24h'; snapshot on 7d | 30d per #26 SRE #3!)
  *   3. 429 / Quota Cooldown Pressure (debounced ResourceCache snapshot invalidated by Observer SSE —
@@ -11,7 +11,7 @@
  *      an Admin read (operator-accounts-read.ts); other sessions see one line in the panel.
  *   4. Tool Error Rate & Exact-Output Pass % (linked 1-click to /runtime/tools & /runtime/lanes)
  * - Virtualized DataTable of Keeper Spend & Prompt Cache Outcomes (/api/v1/dashboard/keeper-costs
- *   joined with /api/v1/keeper-efficiency).
+ *   joined with GraphQL Query.keeperEfficiency).
  */
 
 import { html } from '../../lib/html'
@@ -35,9 +35,21 @@ import { graphql } from 'relay-runtime'
 import type { EfficiencyTabCacheStatsQuery } from '../../__generated__/EfficiencyTabCacheStatsQuery.graphql'
 import type { EfficiencyTabCacheStats_stats$key } from '../../__generated__/EfficiencyTabCacheStats_stats.graphql'
 import type { EfficiencyTabCacheEntryRow_entry$key } from '../../__generated__/EfficiencyTabCacheEntryRow_entry.graphql'
+import type {
+  EfficiencyTabModelsMetricsQuery,
+  EfficiencyTabModelsMetricsQuery$data,
+} from '../../__generated__/EfficiencyTabModelsMetricsQuery.graphql'
+import type {
+  EfficiencyTabKeeperEfficiencyQuery,
+  EfficiencyTabKeeperEfficiencyQuery$data,
+} from '../../__generated__/EfficiencyTabKeeperEfficiencyQuery.graphql'
 import type uPlot from 'uplot'
+import { fetchRelayQuery } from '../../core/relay-environment'
 import { useStoreRead, type UnansweredRead } from '../../core/relay-store-read'
 import { StoreReadBoundary } from '../../core/store-read-boundary'
+import { decodeCachedInput } from '../../lib/cached-input'
+import { err, ok, type Result } from '../../lib/result'
+import type { ApiError } from '../../core/transport'
 import {
   acquireViewStream,
   apiGet,
@@ -76,7 +88,6 @@ import {
 } from './operator-accounts-read'
 import {
   decodeKeeperCostsPayload,
-  decodeKeeperEfficiencyPayload,
   decodeModelsMetricsPayload,
   decodeToolMetricsSeriesPayload,
   formatCompactNumber,
@@ -380,6 +391,195 @@ function EfficiencyCacheStatsSection(props: {
   }
 }
 
+const efficiencyTabModelsMetricsQuery = graphql`
+  query EfficiencyTabModelsMetricsQuery($windowMinutes: Int!, $bucketMinutes: Int) {
+    modelsMetrics(windowMinutes: $windowMinutes, bucketMinutes: $bucketMinutes) {
+      windowMinutes
+      bucketMinutes
+      totalEntries
+      totalErrorEntries
+      models {
+        modelId
+        entryCount
+        successCount
+        errorCount
+        avgTokPerSec
+        p50LatencyMs
+        p95LatencyMs
+        totalInputTokens
+        totalOutputTokens
+        totalCacheReadTokens
+        totalCacheCreationTokens
+        cachedInput {
+          inputTokens
+          cacheReadTokens
+          sampleCount
+        }
+        totalCostUsd
+        totalToolCalls
+        buckets {
+          tsStart
+          entryCount
+          successCount
+          errorCount
+          p50LatencyMs
+          p95LatencyMs
+          errorRate
+          totalCostUsd
+          cacheHitRatio
+          cachedInput {
+            inputTokens
+            cacheReadTokens
+            sampleCount
+          }
+          inputTokens
+          outputTokens
+        }
+      }
+    }
+  }
+`
+
+const efficiencyTabKeeperEfficiencyQuery = graphql`
+  query EfficiencyTabKeeperEfficiencyQuery {
+    keeperEfficiency {
+      month
+      generatedAt
+      daysCovered
+      fleet {
+        turnsTotal
+        callsPerTurn
+        toolSPerTurn
+        outputTokensPerTurn
+        inputTokensPerTurn
+        costUsdPerTurn
+        costComplete
+      }
+      keepers {
+        keeper
+        turns
+        inputTokens
+        outputTokens
+        cacheReadTokens
+        cachePairedReadTokens
+        cachePairedInputTokens
+        cacheHitPct
+        costUsd
+        costComplete
+        calls
+        failed
+        deferred
+        toolMs
+      }
+    }
+  }
+`
+
+function mapRelayCachedInput(
+  c: { readonly inputTokens: number; readonly cacheReadTokens: number; readonly sampleCount: number } | null | undefined,
+) {
+  if (!c) return null
+  return decodeCachedInput({
+    input_tokens: c.inputTokens,
+    cache_read_tokens: c.cacheReadTokens,
+    sample_count: c.sampleCount,
+  })
+}
+
+function mapModelsMetricsData(
+  data: EfficiencyTabModelsMetricsQuery$data['modelsMetrics'] | null | undefined,
+): Result<ModelsMetricsPayload, ApiError> {
+  if (!data || !Array.isArray(data.models)) {
+    return err({
+      kind: 'decode',
+      status: 200,
+      code: 'invalid_models_metrics',
+      message: 'Query.modelsMetrics: "models" 는 배열이어야 합니다.',
+      retryable: false,
+    })
+  }
+  return ok({
+    window_minutes: data.windowMinutes,
+    bucket_minutes: data.bucketMinutes,
+    total_entries: data.totalEntries,
+    total_error_entries: data.totalErrorEntries,
+    models: data.models.map((m) => ({
+      model_id: m.modelId,
+      entry_count: m.entryCount,
+      avg_tok_per_sec: m.avgTokPerSec ?? null,
+      p50_latency_ms: m.p50LatencyMs ?? null,
+      p95_latency_ms: m.p95LatencyMs ?? null,
+      total_input_tokens: m.totalInputTokens ?? null,
+      total_output_tokens: m.totalOutputTokens ?? null,
+      total_cache_read_tokens: m.totalCacheReadTokens ?? null,
+      cached_input: mapRelayCachedInput(m.cachedInput),
+      total_cache_creation_tokens: m.totalCacheCreationTokens ?? null,
+      success_count: m.successCount,
+      error_count: m.errorCount,
+      total_cost_usd: m.totalCostUsd ?? null,
+      total_tool_calls: m.totalToolCalls,
+      buckets: (Array.isArray(m.buckets) ? m.buckets : []).map((b: EfficiencyTabModelsMetricsQuery$data['modelsMetrics']['models'][number]['buckets'][number]) => ({
+        ts_start: b.tsStart,
+        entry_count: b.entryCount,
+        success_count: b.successCount,
+        error_count: b.errorCount,
+        p50_latency_ms: b.p50LatencyMs ?? null,
+        p95_latency_ms: b.p95LatencyMs ?? null,
+        error_rate: b.errorRate,
+        total_cost_usd: b.totalCostUsd ?? null,
+        cache_hit_ratio: b.cacheHitRatio ?? null,
+        cached_input: mapRelayCachedInput(b.cachedInput),
+        input_tokens: b.inputTokens ?? null,
+        output_tokens: b.outputTokens ?? null,
+      })),
+    })),
+  })
+}
+
+function mapKeeperEfficiencyData(
+  data: EfficiencyTabKeeperEfficiencyQuery$data['keeperEfficiency'] | null | undefined,
+): Result<KeeperEfficiencyPayload, ApiError> {
+  if (!data || !data.fleet || !Array.isArray(data.keepers)) {
+    return err({
+      kind: 'decode',
+      status: 200,
+      code: 'invalid_keeper_efficiency',
+      message: 'Query.keeperEfficiency: "keepers" 는 배열이어야 합니다.',
+      retryable: false,
+    })
+  }
+  return ok({
+    month: data.month,
+    generated_at: data.generatedAt,
+    days_covered: data.daysCovered,
+    fleet: {
+      turns_total: data.fleet.turnsTotal,
+      calls_per_turn: data.fleet.callsPerTurn,
+      tool_s_per_turn: data.fleet.toolSPerTurn,
+      output_tokens_per_turn: data.fleet.outputTokensPerTurn,
+      input_tokens_per_turn: data.fleet.inputTokensPerTurn,
+      cost_usd_per_turn: data.fleet.costUsdPerTurn,
+      cost_complete: data.fleet.costComplete,
+    },
+    keepers: data.keepers.map((k) => ({
+      keeper: k.keeper,
+      turns: k.turns,
+      input_tokens: k.inputTokens,
+      output_tokens: k.outputTokens,
+      cache_read_tokens: k.cacheReadTokens ?? null,
+      cache_paired_read_tokens: k.cachePairedReadTokens,
+      cache_paired_input_tokens: k.cachePairedInputTokens,
+      cache_hit_pct: k.cacheHitPct ?? null,
+      cost_usd: k.costUsd,
+      cost_complete: k.costComplete,
+      calls: k.calls,
+      failed: k.failed,
+      deferred: k.deferred,
+      tool_ms: k.toolMs,
+    })),
+  })
+}
+
 function windowToModelsParams(win: TimeWindow): { windowMinutes: number; bucketMinutes: number; sinceHours: number; bucket: 'hour' | 'day' } {
   switch (win) {
     case '24h': return { windowMinutes: 1440, bucketMinutes: 60, sinceHours: 24, bucket: 'hour' }
@@ -465,10 +665,15 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
     const jobs: Promise<unknown>[] = [
       resourceCache.fetch<ModelsMetricsPayload>(
         modelsKey,
-        (signal) => apiGet<ModelsMetricsPayload>(
-          `/api/v1/models/metrics?window=${params.windowMinutes}&bucket_min=${params.bucketMinutes}`,
-          { signal, decode: decodeModelsMetricsPayload },
-        ),
+        async (signal) => {
+          const res = await fetchRelayQuery<EfficiencyTabModelsMetricsQuery>(
+            efficiencyTabModelsMetricsQuery,
+            { windowMinutes: params.windowMinutes, bucketMinutes: params.bucketMinutes },
+            { signal },
+          )
+          if (!res.ok) return res
+          return mapModelsMetricsData(res.value.modelsMetrics)
+        },
         { ttlMs: 20_000, topics: ['model_metrics', 'telemetry'], reason },
       ),
       resourceCache.fetch<ToolMetricsSeriesPayload>(
@@ -490,10 +695,15 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
       ),
       resourceCache.fetch<KeeperEfficiencyPayload>(
         effKey,
-        (signal) => apiGet<KeeperEfficiencyPayload>('/api/v1/keeper-efficiency', {
-          signal,
-          decode: decodeKeeperEfficiencyPayload,
-        }),
+        async (signal) => {
+          const res = await fetchRelayQuery<EfficiencyTabKeeperEfficiencyQuery>(
+            efficiencyTabKeeperEfficiencyQuery,
+            {},
+            { signal },
+          )
+          if (!res.ok) return res
+          return mapKeeperEfficiencyData(res.value.keeperEfficiency)
+        },
         { ttlMs: 60_000, topics: ['keeper_efficiency', 'model_metrics', 'keeper_turn_complete', 'cost'], reason },
       ),
     ]

@@ -5,12 +5,21 @@ import { batch } from '@preact/signals-react'
 import { ApiRequestError, get, type AbortableRequestOptions } from './core'
 import { currentSessionEpoch, isEpochCurrent } from '../core/auth'
 import { fetchRelayQuery, RelayTransportError } from '../core/relay-environment'
-import { apiGet, apiMutate } from '../core/transport'
+import { apiMutate } from '../core/transport'
 import { DEFAULT_GET_TIMEOUT_MS } from '../config/constants'
 import { announceRuntimeTomlWritten, announceRuntimeTomlWriteUncertain } from '../lib/runtime-toml-source-generation'
 import { isRecord, asBoolean, asNumber, asNullableString, asRecordArray, asString, asStringArray } from '../components/common/normalize'
 import { decodeCachedInput, type CachedInputMetric } from '../lib/cached-input'
 import type { dashboardRuntimeDefaultsQuery } from '../__generated__/dashboardRuntimeDefaultsQuery.graphql'
+import type { dashboardRuntimeConfigRawQuery } from '../__generated__/dashboardRuntimeConfigRawQuery.graphql'
+import type {
+  dashboardRuntimeModelsMetricsQuery,
+  dashboardRuntimeModelsMetricsQuery$data,
+} from '../__generated__/dashboardRuntimeModelsMetricsQuery.graphql'
+import type {
+  dashboardRuntimeParamsQuery,
+  dashboardRuntimeParamsQuery$data,
+} from '../__generated__/dashboardRuntimeParamsQuery.graphql'
 import type { KeeperRuntimeAssignmentRevision } from '../types'
 
 export interface DashboardRuntimeParameterPolicy {
@@ -1028,16 +1037,143 @@ export async function fetchRuntimeProviders(opts?: AbortableRequestOptions): Pro
   return decoded
 }
 
+const dashboardRuntimeModelsMetricsQueryNode = graphql`
+  query dashboardRuntimeModelsMetricsQuery($windowMinutes: Int!, $bucketMinutes: Int) {
+    modelsMetrics(windowMinutes: $windowMinutes, bucketMinutes: $bucketMinutes) {
+      windowMinutes
+      bucketMinutes
+      totalEntries
+      totalErrorEntries
+      models {
+        modelId
+        entryCount
+        successCount
+        errorCount
+        avgTokPerSec
+        p50LatencyMs
+        p95LatencyMs
+        totalInputTokens
+        totalOutputTokens
+        totalCacheReadTokens
+        totalCacheCreationTokens
+        cachedInput {
+          inputTokens
+          cacheReadTokens
+          sampleCount
+        }
+        totalCostUsd
+        totalToolCalls
+        buckets {
+          tsStart
+          entryCount
+          successCount
+          errorCount
+          p50LatencyMs
+          p95LatencyMs
+          errorRate
+          totalCostUsd
+          cacheHitRatio
+          cachedInput {
+            inputTokens
+            cacheReadTokens
+            sampleCount
+          }
+        }
+      }
+    }
+  }
+`
+
+function mapRelayModelCachedInput(
+  c: { readonly inputTokens: number; readonly cacheReadTokens: number; readonly sampleCount: number } | null | undefined,
+): CachedInputMetric | null {
+  if (!c) return null
+  return decodeCachedInput({
+    input_tokens: c.inputTokens,
+    cache_read_tokens: c.cacheReadTokens,
+    sample_count: c.sampleCount,
+  })
+}
+
+function mapRelayModelsMetrics(
+  data: dashboardRuntimeModelsMetricsQuery$data['modelsMetrics'],
+): DashboardRuntimeModelMetricsResponse {
+  return {
+    cache: null,
+    cost_ledger_read: null,
+    window_minutes: data.windowMinutes,
+    bucket_minutes: data.bucketMinutes,
+    total_entries: data.totalEntries,
+    total_error_entries: data.totalErrorEntries,
+    latency_buckets: null,
+    models: data.models.map((m) => ({
+      model_id: m.modelId,
+      entry_count: m.entryCount,
+      avg_tok_per_sec: m.avgTokPerSec ?? null,
+      p50_tok_per_sec: null,
+      p95_tok_per_sec: null,
+      prompt_avg_tok_per_sec: null,
+      prompt_p50_tok_per_sec: null,
+      prompt_p95_tok_per_sec: null,
+      hw_decode_avg_tok_per_sec: null,
+      hw_decode_p50_tok_per_sec: null,
+      hw_decode_p95_tok_per_sec: null,
+      max_peak_memory_gb: null,
+      thinking_fraction: null,
+      avg_latency_ms: null,
+      p50_latency_ms: m.p50LatencyMs ?? null,
+      p95_latency_ms: m.p95LatencyMs ?? null,
+      total_input_tokens: m.totalInputTokens ?? null,
+      total_output_tokens: m.totalOutputTokens ?? null,
+      total_cache_read_tokens: m.totalCacheReadTokens ?? null,
+      cached_input: mapRelayModelCachedInput(m.cachedInput),
+      total_cache_creation_tokens: m.totalCacheCreationTokens ?? null,
+      total_reasoning_tokens: null,
+      usage_sample_count: null,
+      telemetry_sample_count: null,
+      usage_missing_count: null,
+      telemetry_missing_count: null,
+      coverage_status: null,
+      primary_coverage_stage: null,
+      primary_coverage_reason: null,
+      coverage_reason_counts: null,
+      success_count: m.successCount,
+      error_count: m.errorCount,
+      total_cost_usd: m.totalCostUsd ?? null,
+      avg_tool_calls_per_turn: null,
+      total_tool_calls: m.totalToolCalls,
+      top_tools: null,
+      recent_entries: null,
+      buckets: m.buckets.map((b) => ({
+        ts_start: b.tsStart,
+        entry_count: b.entryCount,
+        success_count: b.successCount,
+        error_count: b.errorCount,
+        p50_latency_ms: b.p50LatencyMs ?? null,
+        p95_latency_ms: b.p95LatencyMs ?? null,
+        error_rate: b.errorRate,
+        total_cost_usd: b.totalCostUsd ?? null,
+        cache_hit_ratio: b.cacheHitRatio ?? null,
+        cached_input: mapRelayModelCachedInput(b.cachedInput),
+      })),
+    })),
+  }
+}
+
 export async function fetchRuntimeModelMetrics(
   windowMinutes = 30,
   bucketMinutes = 5,
   opts?: AbortableRequestOptions,
 ): Promise<DashboardRuntimeModelMetricsResponse> {
-  const bParam = bucketMinutes > 0 ? `&bucket_min=${bucketMinutes}` : ''
-  const raw = await get<Record<string, unknown>>(`/api/v1/models/metrics?window=${windowMinutes}${bParam}`, { signal: opts?.signal })
-  const decoded = decodeRuntimeModelMetricsResponse(raw)
-  if (!decoded) throw new Error('유효하지 않은 runtime model metrics payload')
-  return decoded
+  const res = await fetchRelayQuery<dashboardRuntimeModelsMetricsQuery>(
+    dashboardRuntimeModelsMetricsQueryNode,
+    { windowMinutes, bucketMinutes: bucketMinutes > 0 ? bucketMinutes : null },
+    opts?.signal ? { signal: opts.signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS } : { timeoutMs: DEFAULT_GET_TIMEOUT_MS },
+  )
+  if (!res.ok) {
+    throw new RelayTransportError(res.error)
+  }
+  return mapRelayModelsMetrics(res.value.modelsMetrics)
 }
 
 // --- Runtime config (raw runtime.toml editor) ---
@@ -2298,12 +2434,58 @@ function normalizeRuntimeKeeperSettings(raw: unknown): RuntimeKeeperSetting[] | 
   })
 }
 
+const dashboardRuntimeConfigRawQueryNode = graphql`
+  query dashboardRuntimeConfigRawQuery {
+    runtimeConfigRaw {
+      path
+      sourceRevision
+      sourceText
+    }
+  }
+`
+
+function fileNameOfRuntimeConfigPath(path: string): string {
+  const parts = path.split('/')
+  const last = parts[parts.length - 1]
+  return last && last.length > 0 ? last : 'runtime.toml'
+}
+
 export type RuntimeTomlRequestOptions = { beforeDispatch?: () => void; onCommitted?: () => void }
 
 export async function fetchRuntimeTomlConfig(options: RuntimeTomlRequestOptions & AbortableRequestOptions = {}): Promise<RuntimeTomlConfig> {
   options.beforeDispatch?.()
-  const raw = await getRuntimeViaCore('/api/v1/runtime/config/raw', options.signal)
-  return normalizeRuntimeTomlConfig(raw)
+  const res = await fetchRelayQuery<dashboardRuntimeConfigRawQuery>(
+    dashboardRuntimeConfigRawQueryNode,
+    {},
+    { signal: options.signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS },
+  )
+  if (!res.ok) {
+    throw new ApiRequestError({
+      method: 'GET',
+      path: '/graphql',
+      detail: res.error.message,
+      status: res.error.status ?? undefined,
+      timeout: res.error.kind === 'timeout',
+      errorCode: res.error.code ?? undefined,
+    })
+  }
+  const raw = res.value.runtimeConfigRaw
+  if (!raw || typeof raw.sourceRevision !== 'string' || !/^[0-9a-f]{64}$/.test(raw.sourceRevision)) {
+    throw new Error('runtime.toml source_revision이 없습니다')
+  }
+  if (typeof raw.sourceText !== 'string') {
+    throw new Error('runtime.toml 원문이 없습니다')
+  }
+  const path = typeof raw.path === 'string' && raw.path.length > 0 ? raw.path : null
+  return {
+    ok: true,
+    path,
+    file_name: path ? fileNameOfRuntimeConfigPath(path) : 'runtime.toml',
+    source_text: raw.sourceText,
+    source_revision: raw.sourceRevision,
+    provider_protocols: [],
+    reserved_provider_ids: [],
+  }
 }
 
 export async function fetchOfficialClientSession(
@@ -2315,17 +2497,6 @@ export async function fetchOfficialClientSession(
   const decoded = decodeOfficialClientSessionResponse(raw)
   if (!decoded) throw new Error('유효하지 않은 official-client session payload')
   return decoded
-}
-
-async function getRuntimeViaCore(path: string, signal?: AbortSignal): Promise<unknown> {
-  const res = await apiGet<unknown>(path, { signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS })
-  if (res.ok) return res.value
-  throw new ApiRequestError({
-    method: 'GET', path, detail: res.error.message,
-    status: res.error.status ?? undefined,
-    timeout: res.error.kind === 'timeout',
-    errorCode: res.error.code ?? undefined,
-  })
 }
 
 async function postRuntimeViaCore(path: string, body: unknown): Promise<unknown> {
@@ -2798,59 +2969,172 @@ export interface RuntimeParam {
   meta: RuntimeParamMeta | null
 }
 
+const dashboardRuntimeParamsQueryNode = graphql`
+  query dashboardRuntimeParamsQuery {
+    runtimeParams {
+      key
+      current {
+        __typename
+        ... on RuntimeParamBoolValue {
+          boolValue
+        }
+        ... on RuntimeParamFloatValue {
+          floatValue
+        }
+        ... on RuntimeParamIntValue {
+          intValue
+        }
+        ... on RuntimeParamTextValue {
+          textValue
+        }
+        ... on RuntimeParamStructuredValue {
+          json
+        }
+      }
+      default {
+        __typename
+        ... on RuntimeParamBoolValue {
+          boolValue
+        }
+        ... on RuntimeParamFloatValue {
+          floatValue
+        }
+        ... on RuntimeParamIntValue {
+          intValue
+        }
+        ... on RuntimeParamTextValue {
+          textValue
+        }
+        ... on RuntimeParamStructuredValue {
+          json
+        }
+      }
+      hasOverride
+      meta {
+        description
+        valueType
+        minValue {
+          __typename
+          ... on RuntimeParamBoolValue {
+            boolValue
+          }
+          ... on RuntimeParamFloatValue {
+            floatValue
+          }
+          ... on RuntimeParamIntValue {
+            intValue
+          }
+          ... on RuntimeParamTextValue {
+            textValue
+          }
+          ... on RuntimeParamStructuredValue {
+            json
+          }
+        }
+        maxValue {
+          __typename
+          ... on RuntimeParamBoolValue {
+            boolValue
+          }
+          ... on RuntimeParamFloatValue {
+            floatValue
+          }
+          ... on RuntimeParamIntValue {
+            intValue
+          }
+          ... on RuntimeParamTextValue {
+            textValue
+          }
+          ... on RuntimeParamStructuredValue {
+            json
+          }
+        }
+        choices
+      }
+    }
+  }
+`
+
 function runtimeParamsDrift(detail: string): never {
   throw new ApiRequestError({
     method: 'GET',
-    path: '/api/v1/runtime/params',
+    path: '/graphql',
     detail: `invalid runtime params response: ${detail}`,
     errorCode: 'protocol_drift',
   })
 }
 
-function decodeRuntimeParamMeta(raw: unknown): RuntimeParamMeta | null {
-  if (raw === null || raw === undefined) return null
-  if (!isRecord(raw)) return runtimeParamsDrift('meta is not an object')
-  if (typeof raw.description !== 'string' || typeof raw.value_type !== 'string') {
-    return runtimeParamsDrift('meta is missing description or value_type')
-  }
-  const choices = raw.choices
-  if (choices !== undefined && (!Array.isArray(choices) || choices.some((choice) => typeof choice !== 'string'))) {
-    return runtimeParamsDrift('meta choices must be strings')
-  }
-  return {
-    description: raw.description,
-    value_type: raw.value_type,
-    ...(typeof raw.min_value === 'number' ? { min_value: raw.min_value } : {}),
-    ...(typeof raw.max_value === 'number' ? { max_value: raw.max_value } : {}),
-    ...(choices !== undefined ? { choices } : {}),
+type RelayRuntimeParamValue = dashboardRuntimeParamsQuery$data['runtimeParams'][number]['current']
+
+function decodeRelayRuntimeParamValue(value: RelayRuntimeParamValue): unknown {
+  if (value === null || value === undefined) return null
+  switch (value.__typename) {
+    case 'RuntimeParamBoolValue':
+      return value.boolValue
+    case 'RuntimeParamFloatValue':
+      return value.floatValue
+    case 'RuntimeParamIntValue':
+      return value.intValue
+    case 'RuntimeParamTextValue':
+      return value.textValue
+    case 'RuntimeParamStructuredValue':
+      try {
+        return JSON.parse(value.json) as unknown
+      } catch {
+        return runtimeParamsDrift('structured value is not valid JSON')
+      }
+    default: {
+      const _: '%other' = value.__typename
+      return runtimeParamsDrift(`unknown RuntimeParamValue variant: ${String(_)}`)
+    }
   }
 }
 
-function decodeRuntimeParam(raw: unknown): RuntimeParam {
-  if (!isRecord(raw)) return runtimeParamsDrift('parameter is not an object')
-  if (typeof raw.key !== 'string' || raw.key.trim() === '') {
-    return runtimeParamsDrift('parameter has no key')
-  }
-  if (typeof raw.has_override !== 'boolean') {
-    return runtimeParamsDrift(`${raw.key} has no has_override`)
-  }
-  // current and default stay unknown: the registry holds ints, floats, bools
-  // and strings, and narrowing here would decide for the renderer which of
-  // them it is allowed to show.
+function decodeRelayRuntimeParamMeta(
+  raw: dashboardRuntimeParamsQuery$data['runtimeParams'][number]['meta'],
+): RuntimeParamMeta | null {
+  if (raw === null || raw === undefined) return null
+  const minVal = decodeRelayRuntimeParamValue(raw.minValue)
+  const maxVal = decodeRelayRuntimeParamValue(raw.maxValue)
   return {
-    key: raw.key,
-    current: raw.current,
-    default: raw.default,
-    has_override: raw.has_override,
-    meta: decodeRuntimeParamMeta(raw.meta),
+    description: raw.description,
+    value_type: raw.valueType,
+    ...(typeof minVal === 'number' ? { min_value: minVal } : {}),
+    ...(typeof maxVal === 'number' ? { max_value: maxVal } : {}),
+    ...(raw.choices.length > 0 ? { choices: [...raw.choices] } : {}),
   }
 }
 
 export async function fetchRuntimeParams(signal?: AbortSignal): Promise<RuntimeParam[]> {
-  const raw = await getRuntimeViaCore('/api/v1/runtime/params', signal)
-  if (!isRecord(raw)) return runtimeParamsDrift('expected an object')
-  if (!Array.isArray(raw.parameters)) return runtimeParamsDrift('parameters must be an array')
-  return raw.parameters.map(decodeRuntimeParam)
+  const res = await fetchRelayQuery<dashboardRuntimeParamsQuery>(
+    dashboardRuntimeParamsQueryNode,
+    {},
+    { signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS },
+  )
+  if (!res.ok) {
+    throw new ApiRequestError({
+      method: 'GET',
+      path: '/graphql',
+      detail: res.error.message,
+      status: res.error.status ?? undefined,
+      timeout: res.error.kind === 'timeout',
+      errorCode: res.error.code ?? undefined,
+    })
+  }
+  const rows = res.value.runtimeParams
+  if (!Array.isArray(rows)) return runtimeParamsDrift('runtimeParams must be an array')
+  return rows.map((row) => {
+    if (typeof row.key !== 'string' || row.key.trim() === '') {
+      return runtimeParamsDrift('parameter has no key')
+    }
+    return {
+      key: row.key,
+      current: decodeRelayRuntimeParamValue(row.current),
+      default: decodeRelayRuntimeParamValue(row.default),
+      has_override: row.hasOverride,
+      meta: decodeRelayRuntimeParamMeta(row.meta),
+    }
+  })
 }
 
 async function mutateRuntimeParam(path: string, body: unknown): Promise<void> {

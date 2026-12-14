@@ -3,7 +3,7 @@
  *
  * - Clean flat top segmented mode: `Failover | Exact Output | Fusion` (zero 4-row filter stack).
  * - Failover: Virtualized DataTable of active vs outside-lane probes (/api/v1/runtime/resolved,
- *   /api/v1/dashboard/runtime-probe) — zero horizontal overflow at 1440px, <1,000 DOM even with
+ *   Query.runtimeProbe via Relay GraphQL) — zero horizontal overflow at 1440px, <1,000 DOM even with
  *   200+ probes! Plus inline default route & keeper assignment (POST /api/v1/runtime/config/{routing,assignment}).
  * - Exact Output: Virtualized GET /api/v1/dashboard/exact-lane-runs (filterable by
  *   exact_output | task_verification | goal_verification, cursor pagination) + click opens
@@ -23,6 +23,14 @@ import {
   type SyntheticEvent,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
+import { graphql } from 'relay-runtime'
+import type {
+  LanesTabRuntimeProbeQuery,
+  LanesTabRuntimeProbeQuery$data,
+} from '../../__generated__/LanesTabRuntimeProbeQuery.graphql'
+import type { LanesTabRuntimeConfigRawQuery } from '../../__generated__/LanesTabRuntimeConfigRawQuery.graphql'
+import { fetchRelayQuery } from '../../core/relay-environment'
+import { err, ok, type Result } from '../../lib/result'
 import {
   apiGet,
   apiMutate,
@@ -61,7 +69,6 @@ import { InlineSpinner } from '../../components/common/inline-spinner'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { formatDuration } from '../../lib/format-time'
 import { announceRuntimeTomlWriteUncertain, runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-generation'
-import type { Result } from '../../lib/result'
 import type { KeeperRuntimeAssignmentRevision } from '../../types'
 import { currentRoute } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
@@ -78,7 +85,6 @@ import {
 } from './lane-toml-editor'
 import {
   FUSION_TOPOLOGIES,
-  decodeRuntimeProbePayload,
   formatMs,
   formatUnixTime,
   loadLaneRun,
@@ -102,6 +108,231 @@ import { holdsCallsBack, standingBadge } from './standing-view'
 import { runtimeAnswers, runtimeTargetOffer, targetChoiceLabel } from './runtime-target-offer'
 import { probeRefreshLabel, probeStatusView, probeTonePillStyle } from './probe-status-view'
 import { isImeComposing } from '../../lib/keyboard'
+
+const lanesTabRuntimeProbeQuery = graphql`
+  query LanesTabRuntimeProbeQuery($force: Boolean) {
+    runtimeProbe(force: $force) {
+      generatedAt
+      cacheTtlSec
+      cacheAgeSec
+      cacheHit
+      refreshState
+      probe {
+        status
+        probeOk
+        summary {
+          runtimes
+          probed
+          reachable
+          failed
+          skipped
+          defaultRuntimeId
+        }
+        providers {
+          runtimeId
+          transport
+          status
+          reachable
+          httpStatus
+          latencyMs
+          error
+          checkedAt
+        }
+        errors
+        observations
+        limitations
+      }
+    }
+  }
+`
+
+const lanesTabRuntimeConfigRawQuery = graphql`
+  query LanesTabRuntimeConfigRawQuery {
+    runtimeConfigRaw {
+      path
+      sourceRevision
+      sourceText
+    }
+  }
+`
+
+function probeDecodeError(detail: string): ApiError {
+  return {
+    kind: 'decode',
+    status: 200,
+    code: 'invalid_runtime_probe',
+    message: `Query.runtimeProbe: ${detail}`,
+    retryable: false,
+  }
+}
+
+function mapProbeRefreshState(
+  raw: LanesTabRuntimeProbeQuery$data['runtimeProbe']['refreshState'],
+): RuntimeProbePayload['refresh_state'] | null {
+  switch (raw) {
+    case 'FRESH':
+      return 'fresh'
+    case 'RECENT':
+      return 'recent'
+    case 'SERVED_STALE':
+      return 'served_stale'
+    case 'WARMING_UP':
+      return 'warming_up'
+    default: {
+      const _: '%future added value' = raw
+      void _
+      return null
+    }
+  }
+}
+
+function mapProbeStatus(
+  raw: LanesTabRuntimeProbeQuery$data['runtimeProbe']['probe']['status'],
+): string | null {
+  switch (raw) {
+    case 'OK':
+      return 'ok'
+    case 'IDLE':
+      return 'idle'
+    case 'DEGRADED':
+      return 'degraded'
+    case 'UNAVAILABLE':
+      return 'unavailable'
+    case 'UNREACHABLE':
+      return 'unreachable'
+    case 'WARMING_UP':
+      return 'warming_up'
+    default: {
+      const _: '%future added value' = raw
+      void _
+      return null
+    }
+  }
+}
+
+function mapProbeTransport(
+  raw: LanesTabRuntimeProbeQuery$data['runtimeProbe']['probe']['providers'][number]['transport'],
+): 'http' | 'cli' | null {
+  switch (raw) {
+    case 'HTTP':
+      return 'http'
+    case 'CLI':
+      return 'cli'
+    default: {
+      const _: '%future added value' = raw
+      void _
+      return null
+    }
+  }
+}
+
+function mapProviderProbeStatus(
+  raw: LanesTabRuntimeProbeQuery$data['runtimeProbe']['probe']['providers'][number]['status'],
+): string | null {
+  switch (raw) {
+    case 'REACHABLE':
+      return 'reachable'
+    case 'AUTH_FAILED':
+      return 'auth_failed'
+    case 'ENDPOINT_NOT_FOUND':
+      return 'endpoint_not_found'
+    case 'SERVER_ERROR':
+      return 'server_error'
+    case 'HTTP_ERROR':
+      return 'http_error'
+    case 'SKIPPED_CLI':
+      return 'skipped_cli'
+    case 'SKIPPED_NATIVE_AUTH':
+      return 'skipped_native_auth'
+    case 'REFUSED':
+      return 'refused'
+    case 'INVALID_EXECUTION_TRANSPORT':
+      return 'invalid_execution_transport'
+    case 'INVALID_ENDPOINT':
+      return 'invalid_endpoint'
+    case 'MISSING_AUTH':
+      return 'missing_auth'
+    case 'NETWORK_ERROR':
+      return 'network_error'
+    default: {
+      const _: '%future added value' = raw
+      void _
+      return null
+    }
+  }
+}
+
+function mapRuntimeProbeData(
+  data: LanesTabRuntimeProbeQuery$data['runtimeProbe'] | null | undefined,
+): Result<RuntimeProbePayload, ApiError> {
+  if (!data || !data.probe) {
+    return err(probeDecodeError('runtimeProbe 응답이 비었습니다.'))
+  }
+  const refresh_state = mapProbeRefreshState(data.refreshState)
+  if (refresh_state === null) {
+    return err(probeDecodeError(`"refresh_state" 는 fresh, recent, served_stale, warming_up 중 하나입니다 (${String(data.refreshState)} 수신).`))
+  }
+  const status = mapProbeStatus(data.probe.status)
+  if (status === null) {
+    return err(probeDecodeError(`알 수 없는 probe.status 값: ${String(data.probe.status)}`))
+  }
+  if (!Array.isArray(data.probe.providers)) {
+    return err(probeDecodeError('"providers" 는 배열이어야 합니다.'))
+  }
+  if (!data.probe.summary) {
+    return err(probeDecodeError('"summary" 객체가 누락되었습니다.'))
+  }
+  const providers: RuntimeProbeProviderRow[] = []
+  for (const p of data.probe.providers) {
+    const transport = mapProbeTransport(p.transport)
+    if (transport === null) {
+      return err(probeDecodeError(`알 수 없는 provider transport 값: ${String(p.transport)}`))
+    }
+    const providerStatus = mapProviderProbeStatus(p.status)
+    if (providerStatus === null) {
+      return err(probeDecodeError(`알 수 없는 provider status 값: ${String(p.status)}`))
+    }
+    providers.push({
+      runtime_id: p.runtimeId,
+      provider_id: '',
+      provider_display_name: '',
+      model_id: '',
+      protocol: '',
+      runtime_kind: transport === 'cli' ? 'cli' : 'http',
+      transport,
+      status: providerStatus,
+      reachable: p.reachable ?? null,
+      http_status: p.httpStatus ?? null,
+      latency_ms: p.latencyMs ?? null,
+      error: p.error ?? null,
+      checked_at: p.checkedAt,
+    })
+  }
+  return ok({
+    generated_at: data.generatedAt,
+    cache_ttl_sec: data.cacheTtlSec,
+    cache_age_sec: data.cacheAgeSec ?? null,
+    cache_hit: data.cacheHit,
+    refresh_state,
+    probe: {
+      status,
+      probe_ok: data.probe.probeOk,
+      checked_at: providers[0]?.checked_at ?? data.generatedAt,
+      summary: {
+        runtimes: data.probe.summary.runtimes,
+        probed: data.probe.summary.probed,
+        reachable: data.probe.summary.reachable,
+        failed: data.probe.summary.failed,
+        skipped: data.probe.summary.skipped,
+        default_runtime_id: data.probe.summary.defaultRuntimeId ?? null,
+      },
+      providers,
+      errors: [...data.probe.errors],
+      observations: [...data.probe.observations],
+      limitations: [...data.probe.limitations],
+    },
+  })
+}
 
 type LanesMode = 'failover' | 'exact' | 'fusion'
 
@@ -424,10 +655,15 @@ export function LanesTab(props: WorkspaceViewProps) {
       loadResolved(reason),
       resourceCache.fetch<RuntimeProbePayload>(
         'runtime:probe',
-        (signal) => apiGet<RuntimeProbePayload>(
-          `/api/v1/dashboard/runtime-probe${forceProbe ? '?force=true' : ''}`,
-          { signal, decode: decodeRuntimeProbePayload },
-        ),
+        async (signal) => {
+          const res = await fetchRelayQuery<LanesTabRuntimeProbeQuery>(
+            lanesTabRuntimeProbeQuery,
+            forceProbe ? { force: true } : {},
+            { signal },
+          )
+          if (!res.ok) return res
+          return mapRuntimeProbeData(res.value.runtimeProbe)
+        },
         { ttlMs: 20_000, topics: ['runtime_probe'], reason: forceProbe ? 'manual' : reason },
       ),
     ]
@@ -448,24 +684,25 @@ export function LanesTab(props: WorkspaceViewProps) {
     sourceRead.current = read
     const readEpoch = currentSessionEpoch()
     const readGeneration = runtimeTomlSourceGeneration.peek()
-    void apiGet<{
-      readonly source_revision?: string
-      readonly source_text?: string
-      readonly path?: string
-    }>('/api/v1/runtime/config/raw', { signal: read.signal }).then((res) => {
+    void fetchRelayQuery<LanesTabRuntimeConfigRawQuery>(
+      lanesTabRuntimeConfigRawQuery,
+      {},
+      { signal: read.signal },
+    ).then((res) => {
       if (read.signal.aborted || !isEpochCurrent(readEpoch)
         || readGeneration !== runtimeTomlSourceGeneration.peek()) return
       if (!res.ok) {
         setBanner({ kind: 'lane-source-error', text: `runtime.toml 원본 조회 실패: ${res.error.message}` })
         return
       }
-      if (typeof res.value.source_revision === 'string') {
-        setSourceRevision(res.value.source_revision)
-        if (typeof res.value.source_text === 'string' && typeof res.value.path === 'string') {
+      const raw = res.value.runtimeConfigRaw
+      if (raw && typeof raw.sourceRevision === 'string' && raw.sourceRevision.length > 0) {
+        setSourceRevision(raw.sourceRevision)
+        if (typeof raw.sourceText === 'string' && typeof raw.path === 'string' && raw.path.length > 0) {
           setRawConfig({
-            sourceText: res.value.source_text,
-            sourceRevision: res.value.source_revision,
-            sourcePath: res.value.path,
+            sourceText: raw.sourceText,
+            sourceRevision: raw.sourceRevision,
+            sourcePath: raw.path,
             epoch: readEpoch,
             generation: readGeneration,
             signal: read.signal,
@@ -2109,7 +2346,10 @@ export function LanesTab(props: WorkspaceViewProps) {
                 renderItem=${(r: ProbePartitionRow) => {
                   const rt = runtimeById.get(r.runtime_id)
                   const liveness = rt ? standingBadge(rt.standing) : null
-                  const providerAttention = attentionProviders.has(r.provider_id)
+                  const providerId = r.provider_id || rt?.provider_id || ''
+                  const providerDisplayName = r.provider_display_name || rt?.provider || ''
+                  const modelId = r.model_id || rt?.model || ''
+                  const providerAttention = providerId !== '' && attentionProviders.has(providerId)
                   const accentColor = liveness?.tone === 'bad'
                     ? 'var(--err)'
                     : (liveness !== null || providerAttention)
@@ -2150,7 +2390,13 @@ export function LanesTab(props: WorkspaceViewProps) {
                         ${renderCapabilityChips(resolveRuntimeMediaCapabilities(rt), `probe-${r.runtime_id}`)}
                       </span>
                       <span style=${{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: providerAttention ? 'var(--warn-fg)' : 'var(--fg-2)' }}>
-                        ${r.provider_display_name} · <span className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>${r.model_id}</span>
+                        ${providerDisplayName && modelId
+                          ? html`${providerDisplayName} · <span className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>${modelId}</span>`
+                          : providerDisplayName
+                            ? providerDisplayName
+                            : modelId
+                              ? html`<span className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>${modelId}</span>`
+                              : '—'}
                       </span>
                       <span style=${{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-1)', minWidth: 0, overflow: 'hidden' }}>
                         <span title=${r.status} style=${{ ...probeTonePillStyle(probeStatusView(r.status).tone), padding: 'var(--sp-0) var(--sp-2)', borderRadius: 'var(--radius-pill)', fontSize: 'var(--fs-11)', whiteSpace: 'nowrap' }}>

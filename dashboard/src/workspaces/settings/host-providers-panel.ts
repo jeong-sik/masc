@@ -3,11 +3,11 @@
  * which every Keeper lane on this server may use. Admin only: any other
  * session sees nothing here.
  *
- * - Reads GET /api/v1/setup/inventory (shared with Quotas and Keepers through
+ * - Reads `Query.setupInventory` (shared with Quotas and Keepers through
  *   one cache key), again when the observer stream names the inventory or
  *   config, and after a reconnect or resync.
  * - A key goes to POST /api/v1/setup/credential with the runtime.toml
- *   source_revision read from GET /api/v1/runtime/config/raw: a save without
+ *   source_revision read from `Query.runtimeConfigRaw`: a save without
  *   that revision is refused here, never sent with a made-up one.
  * - A CLI login streams /api/v1/setup/host-accounts/login*.
  *
@@ -16,14 +16,16 @@
 
 import { html } from '../../lib/html'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactElement, type SyntheticEvent } from 'react'
+import { graphql } from 'relay-runtime'
+import type { HostProvidersPanelRuntimeConfigRawQuery } from '../../__generated__/HostProvidersPanelRuntimeConfigRawQuery.graphql'
 import {
-  apiGet,
   authSession,
   canAccessAdmin,
   currentSessionEpoch,
   isEpochCurrent,
   sessionEpoch,
 } from '../../core'
+import { fetchRelayQuery } from '../../core/relay-environment'
 import { saveRuntimeSetupCredential } from '../../api/dashboard-runtime'
 import { runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-generation'
 import { ROUTE } from '../../routes/paths'
@@ -36,7 +38,13 @@ import { useProviderLogin } from '../provider-credentials/login-flow'
 import { useStreamRefresh } from '../provider-credentials/stream-refresh'
 import { HostKeyForm, type HostKeyFormValue } from './host-key-form'
 
-const RAW_CONFIG_PATH = '/api/v1/runtime/config/raw'
+const hostProvidersPanelRuntimeConfigRawQuery = graphql`
+  query HostProvidersPanelRuntimeConfigRawQuery {
+    runtimeConfigRaw {
+      sourceRevision
+    }
+  }
+`
 const WATCHED_TOPICS: ReadonlySet<string> = new Set(['setup_inventory', 'config', 'dataset_invalidation'])
 
 /** The account line under a provider: its login email and the plan labels
@@ -50,8 +58,8 @@ interface SourceRevision {
   readonly generation: number
 }
 
-function revisionOf(value: { readonly source_revision?: string }): string | null {
-  const revision = typeof value.source_revision === 'string' ? value.source_revision.trim() : ''
+function revisionOf(value: { readonly sourceRevision?: string | null } | null | undefined): string | null {
+  const revision = typeof value?.sourceRevision === 'string' ? value.sourceRevision.trim() : ''
   return revision.length > 0 ? revision : null
 }
 
@@ -112,10 +120,14 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
     rawConfigAbortRef.current = ctrl
     const readEpoch = currentSessionEpoch()
     const generation = runtimeTomlSourceGeneration.peek()
-    void apiGet<{ readonly source_revision?: string }>(RAW_CONFIG_PATH, { signal: ctrl.signal }).then((res) => {
+    void fetchRelayQuery<HostProvidersPanelRuntimeConfigRawQuery>(
+      hostProvidersPanelRuntimeConfigRawQuery,
+      {},
+      { signal: ctrl.signal },
+    ).then((res) => {
       if (!mountedRef.current || !isEpochCurrent(readEpoch) || ctrl.signal.aborted
         || generation !== runtimeTomlSourceGeneration.peek()) return
-      const revision = res.ok ? revisionOf(res.value) : null
+      const revision = res.ok ? revisionOf(res.value.runtimeConfigRaw) : null
       if (revision !== null) setSourceRevision({ revision, generation })
     })
   }
@@ -187,9 +199,12 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
     const generation = runtimeTomlSourceGeneration.peek()
     let revision = sourceRevision?.generation === generation ? sourceRevision.revision : null
     if (revision === null) {
-      const raw = await apiGet<{ readonly source_revision?: string }>(RAW_CONFIG_PATH)
+      const raw = await fetchRelayQuery<HostProvidersPanelRuntimeConfigRawQuery>(
+        hostProvidersPanelRuntimeConfigRawQuery,
+        {},
+      )
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-      revision = raw.ok ? revisionOf(raw.value) : null
+      revision = raw.ok ? revisionOf(raw.value.runtimeConfigRaw) : null
     }
     if (revision === null || generation !== runtimeTomlSourceGeneration.peek()) {
       setSaving(false)

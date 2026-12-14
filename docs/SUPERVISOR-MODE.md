@@ -51,6 +51,46 @@ Supervisor Mode is for:
 6. Call `masc_operator_confirm`.
 7. Re-check with `masc_operator_snapshot` and `masc_operator_digest`.
 
+## Reviews That Stopped Without A Verdict
+
+A Task can stay in `awaiting_verification` with this server log line:
+
+```text
+system LLM completion authority requires original reconciliation task_id=<task> verification_id=<verification> reason=<detail>
+```
+
+The server does not retry that review, and a restart does not resume it. An
+operator closes the stopped attempt and the server reviews the same submission
+again. This does not mark the Task done and does not write a verdict.
+
+1. If the stop came from a failure the walk now moves past (a Claude Code
+   start-up step that timed out, #59302), deploy that fix first. Otherwise the
+   new attempt can stop on the same slot again.
+2. Read the Task's assignee and `verification_id`, and `backlog_version`, with
+   `masc_operator_snapshot`. A stale version is refused as `Version mismatch (expected N, got M)`, where
+   `M` is the current one.
+3. Call `masc_operator_task_recovery_resolve` once per Task. It takes effect at
+   once; there is no `masc_operator_confirm` step.
+
+   ```json
+   {
+     "task_id": "<task>",
+     "expected_assignee": "<assignee>",
+     "expected_version": <backlog version>,
+     "expected_verification_id": "<verification_id>",
+     "reason": "<what the server log showed>"
+   }
+   ```
+
+4. Read the result. `review_scheduled=true` means a new attempt is queued.
+
+A refused call changes nothing. It refuses, for example, when the backlog
+version, assignee or verification id moved, when the backlog could not be read,
+when the review is still running, when it already holds a judgment, or when an
+automatic retry applies. Read the error before drawing a conclusion: a version
+mismatch can come from a change to another Task, so read the version again and
+retry.
+
 ## Intervention Policy
 
 Every action is staged first. `masc_operator_action` returns a preview and a

@@ -1,4 +1,7 @@
-type invocation = Not_invoked | Client_invoked
+type invocation =
+  | Not_invoked
+  | Client_invoked
+  | Client_invoked_input_never_sent
 
 type outcome =
   { invocation : invocation
@@ -76,6 +79,10 @@ let dispatch_evidence outcome ~finalized =
   match outcome.invocation with
   | Not_invoked -> Keeper_attempt_dispatch.Rejected_before_dispatch
   | Client_invoked -> dispatch_of_client_result finalized
+  | Client_invoked_input_never_sent ->
+    (match finalized with
+     | Ok _ -> dispatch_of_client_result finalized
+     | Error _ -> Keeper_attempt_dispatch.Rejected_before_dispatch)
 ;;
 
 module Effect_cell = struct
@@ -123,17 +130,20 @@ type recorder =
   ; on_results_ready : Keeper_client_tool_outbox.consumption option -> unit
   ; on_failed_execution : Runtime_observation.runtime_observation -> unit
   ; effect_cell : Effect_cell.t
+  ; on_input_never_sent : unit -> unit
   }
 
 let run ~event_bus ~keeper_name attempt =
   let settled_session = Atomic.make None in
   let pending_result_receipts = Atomic.make None in
   let failed_execution = Atomic.make None in
+  let input_never_sent = Atomic.make false in
   let recorder =
     { on_session_settled = (fun value -> Atomic.set settled_session (Some value))
     ; on_results_ready = (fun value -> Atomic.set pending_result_receipts value)
     ; on_failed_execution = (fun observation -> Atomic.set failed_execution (Some observation))
     ; effect_cell = Effect_cell.create ()
+    ; on_input_never_sent = (fun () -> Atomic.set input_never_sent true)
     }
   in
   let result =
@@ -141,7 +151,10 @@ let run ~event_bus ~keeper_name attempt =
       Keeper_official_client_host.with_run_lifecycle_events ~event_bus ~keeper_name
         (fun () -> attempt ~result_scope recorder))
   in
-  { invocation = Client_invoked
+  { invocation =
+      (if Atomic.get input_never_sent
+       then Client_invoked_input_never_sent
+       else Client_invoked)
   ; result
   ; failed_execution = (match result with Error _ -> Atomic.get failed_execution | Ok _ -> None)
   ; settled_session = Atomic.get settled_session

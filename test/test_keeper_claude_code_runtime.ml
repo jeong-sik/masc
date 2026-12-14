@@ -6239,6 +6239,37 @@ let test_incomplete_user_write_timeout_is_fenced_only_when_built_ins_can_act () 
          Keeper_provider_attempt_effect.No_effect_observed)
 ;;
 
+(* A client that never finishes a start-up step was never sent the turn, so
+   the attempt is rejected before dispatch and a retained review may move to
+   its next slot (#59302). A write that started stays dispatched: what the
+   client read of it is not known. *)
+let test_admission_timeout_before_the_user_write_is_pre_dispatch () =
+  let run ?block_user_write ?before_initialize_response ~goal base_path =
+    with_fixture ?block_user_write ?before_initialize_response [] (fun cli_path ->
+      let attempt = run_direct_attempt ~admission_timeout_s:2.0 ~base_path ~cli_path
+          ~goal ~tools:[] () in
+      (match attempt.result with
+       | Error (Agent_core.Error.Api (Llm_provider.Retry.Timeout _)) -> ()
+       | Error error -> fail (Agent_core.Error.to_string error)
+       | Ok _ -> fail "a timed-out start unexpectedly completed");
+      match
+        Keeper_official_client_attempt.dispatch_evidence attempt ~finalized:attempt.result
+      with
+      | Masc.Keeper_attempt_dispatch.Rejected_before_dispatch -> "rejected_before_dispatch"
+      | Dispatched -> "dispatched")
+  in
+  let in_workspace f =
+    let base_path = temp_workspace () in
+    Fun.protect ~finally:(fun () -> cleanup_tree base_path) (fun () -> f base_path)
+  in
+  in_workspace (fun base_path ->
+    check string "initialize never answered" "rejected_before_dispatch"
+      (run ~before_initialize_response:[ Pause 30. ] ~goal:"never sent" base_path));
+  in_workspace (fun base_path ->
+    check string "user write cut part way" "dispatched"
+      (run ~block_user_write:true ~goal:(String.make (512 * 1024) 'x') base_path))
+;;
+
 (* Under [none] the stream decides. A read-only MASC call and the granted
    schema lookup leave the attempt rotatable after the client goes away;
    non-empty response text emitted to a live stream consumer, and a built-in
@@ -8023,6 +8054,10 @@ let () =
             "turn spawn failure is pre-dispatch with tools"
             `Quick
             test_turn_spawn_failure_is_pre_dispatch_with_tools
+        ; test_case
+            "admission timeout before the user write is pre-dispatch"
+            `Quick
+            test_admission_timeout_before_the_user_write_is_pre_dispatch
         ; test_case "memory reprojection reaches the real CLI fixture input" `Quick
             test_memory_capacity_reprojection_reaches_cli_input
         ; test_case

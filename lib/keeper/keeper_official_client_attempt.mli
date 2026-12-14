@@ -6,7 +6,8 @@
     decided here. *)
 
 type invocation
-(** Whether the official client's run callback was entered. *)
+(** Whether the official client's run callback was entered, and whether it
+    reported that the turn input never left this process. *)
 
 type outcome = private
   { invocation : invocation
@@ -31,8 +32,10 @@ val dispatch_of_client_result :
 
 val dispatch_evidence :
   outcome -> finalized:('a, Agent_core.Error.t) result -> Keeper_attempt_dispatch.t
-(** An attempt refused by local admission never reached the client. If the
-    client ran, use its finalized result, including guidance preparation. *)
+(** An attempt refused by local admission never reached the client, and a
+    failed attempt that reported {!recorder.on_input_never_sent} never sent it
+    the turn. Both are [Rejected_before_dispatch]. Otherwise use the finalized
+    result, including guidance preparation. *)
 
 module Effect_cell : sig
   type t
@@ -72,6 +75,9 @@ type recorder =
   ; on_results_ready : Keeper_client_tool_outbox.consumption option -> unit
   ; on_failed_execution : Runtime_observation.runtime_observation -> unit
   ; effect_cell : Effect_cell.t
+  ; on_input_never_sent : unit -> unit
+      (** The attempt failed and no write of the turn input ever started, so
+          the client cannot have acted on it. *)
   }
 (** Where one attempt reports what {!outcome} carries. The last report wins. *)
 

@@ -55,7 +55,20 @@ let needed ~keepers_dir ~keeper_name
         references <> observed.references
         || List.length working_context.unavailable < observed.unreadable_stores
       | Some _ | None -> references <> context_references snapshot.sources in
-    changed || needs_reconsideration
+    (* A mixed pocket can disappear from the model's view without a
+       version change. Its surviving live members need fresh context.
+       Do not re-request work solely for unselected or historical rows. *)
+    let module Keys = Set_util.StringSet in
+    let known = lazy (Keys.of_list (context_references snapshot.sources)) in
+    let covered = lazy (
+      List.fold_left (fun set (p : Keeper_librarian_context.pocket) ->
+        if p.completeness = Current
+        then List.fold_left (fun set k -> Keys.add k set) set p.sources
+        else set) Keys.empty snapshot.pockets) in
+    Keeper_working_context_laws.needed changed needs_reconsideration
+      (fun k -> Keys.mem k (Lazy.force known))
+      (fun k -> Keys.mem k (Lazy.force covered))
+      references
 ;;
 
 let goal_context_for_task ~config = function

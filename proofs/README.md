@@ -83,6 +83,7 @@ module paths are excluded from the run.
 | `memory_balance` | `proofs/memory_balance/MemoryBalanceLaws.v` | `lib/memory_balance_laws/memory_balance_laws.{ml,mli}` | `lib/masc_tui/ui/memory_flow.ml`, `lib/server/server_memory_balance.ml`, `server_world_balance.ml`, `lib/keeper/keeper_memory_journal_trend.ml` and `lib/librarian/librarian_history_effects.ml`, `lib/librarian/librarian_snapshot_change.ml` | 96 |
 | `memory_support` | `proofs/memory_support/MemorySupportLaws.v` | `lib/memory_balance_laws/memory_support_laws.{ml,mli}` | `lib/librarian/librarian_history_inventory.ml`, `lib/keeper/keeper_memory_support_queue.ml` | 40 |
 | `verification_report` | `proofs/verification_report/VerificationReportLaws.v` | `lib/dashboard_rocq/verification_report_laws.{ml,mli}` | `lib/dashboard_rocq/dashboard_rocq.ml`, `rocq_registry.ml`, `lib/server/server_verification_watch.ml`, `lib/masc_tui/protocol/wire_rocq.ml` and `lib/masc_tui/store/update_http_work.ml` | 33 |
+| `keeper_working_context` | `proofs/keeper_working_context/WorkingContextLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_working_context_laws.{ml,mli}` | `lib/keeper/keeper_librarian_context_readership.ml` and `lib/keeper/keeper_working_context_pass.ml` | 11 |
 
 ### Verification reports
 
@@ -493,6 +494,24 @@ contents of a file behind an unchanged path can escape this comparison.
 The proofs do not run clients, establish provider honesty or verify the
 filesystem. The ask, memory-lane and account tests cover those adapters
 with local fixtures and an injected CLI runner.
+
+### Keeper working context
+
+`WorkingContextLaws.visible` admits a complete pocket only while all its
+source references remain readable. A model cannot safely recover part
+of a mixed summary by deleting a reference. `needed` asks for a new pass
+if a still-pending readable source from the snapshot has lost its only
+visible pocket, including after restart. It also preserves existing
+change and reconsideration signals. `mixed_needs_pass` uses the partition
+checked at commit. `rebuilt_quiet` permits an unchanged capture to stop
+once the readable partition covers those live sources again.
+
+The adapters build the sets from one capture. Tool previews, Librarian
+capture and recall check verdict input and current rejection standing.
+A failed authority read prevents retirement. A confirmed obsolete
+rejection is withheld. The proofs assume truthful readership and set
+membership. They neither inspect text produced by a model nor promise
+that the next pass runs or that a stored summary is accurate.
 
 ### Task verdict delivery
 

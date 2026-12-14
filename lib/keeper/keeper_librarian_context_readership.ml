@@ -91,7 +91,9 @@ let shown reader (snapshot : Context.snapshot) =
   let pockets =
     List.filter
       (fun (pocket : Context.pocket) ->
-         List.for_all (fun reference -> References.mem reference allowed) pocket.sources)
+         (* A shrunk pocket can still carry text from a removed source. *)
+         Keeper_working_context_laws.visible (pocket.completeness = Current)
+           (fun reference -> References.mem reference allowed) pocket.sources)
       snapshot.pockets
   in
   { snapshot with sources; pockets }, List.rev withheld

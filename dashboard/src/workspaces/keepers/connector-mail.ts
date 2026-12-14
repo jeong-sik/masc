@@ -245,7 +245,13 @@ function gmailExclusions(row: Row) {
 const threadSearch: Template['decode'] = (_, envelope, input) => {
   if (!envelope) return null
   const excluded = gmailExclusions(envelope)
-  const threads = googleRows(envelope, 'threads', excluded ? ['omittedContent'] : [])
+  const raw = asString(envelope.resultCountEstimate)
+  // Google reports a lower bound as an int64 string. It is independent of
+  // the number of messages we render and does not imply a continuation.
+  const minimum = raw && /^[1-9]\d*$/.test(raw) ? raw : undefined
+  const threads = googleRows(envelope, 'threads', [
+    ...(excluded ? ['omittedContent'] : []), ...(minimum || raw === '0' ? ['resultCountEstimate'] : []),
+  ])
   if (!Array.isArray(threads)) return null
   const idsOnly = recordedArgs(input)?.view === 'THREAD_VIEW_IDS_ONLY'
   const items: ConnectorItem[] = []
@@ -262,7 +268,8 @@ const threadSearch: Template['decode'] = (_, envelope, input) => {
     if (!messages?.items.length) return null
     for (const message of messages.items) items.push(message)
   }
-  return { kind: 'list', items, page: excluded ? { more: false, incomplete: false, excluded } : undefined }
+  return { kind: 'list', items, note: minimum ? '검색된 대화 최소 ' + minimum + '건' : undefined,
+    page: excluded || (minimum && !items.length) ? { more: false, incomplete: false, excluded } : undefined }
 }
 
 const draft = email('gmail', true)

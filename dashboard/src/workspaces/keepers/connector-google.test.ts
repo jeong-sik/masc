@@ -99,6 +99,18 @@ describe('Google Workspace reads', () => {
       .toMatchObject({ items: [{ title: 'Alert', metadata: { labels: '+ 중요 · − 받은편지함' } }] })
   })
 
+  it('keeps the Gmail lower bound separate from pages, visible messages and omitted threads', () => {
+    const estimate = '9007199254740993'
+    const view = open('gmail_search_threads', { resultCountEstimate: estimate, nextPageToken: 'p2',
+      omittedContent: { omittedReasonCounts: [{ reason: 'SPAM', omittedCount: 5 }] } })
+    expect(view.getByText('검색된 대화 최소 ' + estimate + '건')).toBeTruthy()
+    expect(view.getByText(/대화 최소 5건/)).toBeTruthy()
+    expect(view.getByText('다음 페이지가 있습니다.')).toBeTruthy()
+    const end = read('gmail_search_threads', { resultCountEstimate: '500' })
+    expect(end).toMatchObject({ items: [], page: { more: false } })
+    expect(end?.kind === 'list' && end.page?.total).toBeUndefined()
+  })
+
   it('marks unverified calendar availability even when there are no free slots', () => {
     expect(read('googlecalendar_list_calendars', { calendars: [{ id: 'primary', summary: 'Studio', timeZone: 'Asia/Seoul' }] }))
       .toMatchObject({ items: [{ title: 'Studio', metadata: { timeZone: 'Asia/Seoul' } }] })

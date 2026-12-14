@@ -107,7 +107,7 @@ revision=..., decision="revise", feedback=..., suggestion=...)`에 이유와 제
 ## As Panel Guest (on `radio_panel_ask`)
 
 1. For each new alert, find `radio_inbox`, `radio_panel_reply`, `radio_panel_withdraw` via `keeper_tool_search` and read a fresh `radio_inbox(include_history=true)`. The last turn's empty inbox can predate the current question. Use the prepared notes so a new search does not delay a live answer.
-2. If `questions` is empty, finish immediately.
+2. If `questions` is empty, finish immediately. A `preparing` question is the host's committed next turn, possibly still behind music. Accept or decline now, once. Keep the text private until it airs. Hosts can read advance decisions in `radio_status.channel.prepared_panel_decisions`. Check actual playout before referring to what listeners heard.
 3. Read the channel, show context, live question, `thread_history`, `co_panelists`, and disclosure terms. Answer in your own authentic voice with `radio_panel_reply(ask_id=..., decision="accept", consent=true, text=...)` (optionally setting `callout_guest="<co_panelist_handle>"` to toss the mic to a co-panelist in 3-way banter, or `decision="decline"`).
 4. To withdraw an accepted appearance, call `radio_panel_withdraw(ask_id=...)`.
 5. Finish your turn immediately after replying so the host can continue the conversation or queue music/video.

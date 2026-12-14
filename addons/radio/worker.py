@@ -195,12 +195,12 @@ TOOL_SPECS = {
         }, ("track_id",)),
     ),
     "radio_inbox": (
-        "Panel guest tool: read open live questions addressed to you, including thread history "
+        "Panel guest tool: read open live or advance questions addressed to you, including thread history "
         "and current show context.",
         closed({"channel": STR, "include_history": BOOL}),
     ),
     "radio_panel_reply": (
-        "Panel guest tool: answer an open live question once. For accept, supply consent=true "
+        "Panel guest tool: answer an open question once, including a preparation cue. For accept, supply consent=true "
         "and natural spoken text (optionally passing callout_guest to toss the mic to a co-panelist "
         "in 3-way banter). For decline, omit consent, text, and callout_guest.",
         closed({
@@ -816,9 +816,10 @@ class RadioWorker:
         avail_panelists = st.active_panelists(ch.id, now, exclude=actor, busy=extra_busy)
         open_asks = [a for a in self.store.open_panel_asks(channel=ch.id, limit=20, cutoff_ts=now - st.panel_ask_timeout_seconds)
                      if self.air.question_live(a, now)]
+        controls_queue = actor is None or actor == active_host
         raw_callout = (
             self.store.latest_panel_callout(ch.id, host=active_host, since=slot_start)
-            if (active_host and not open_asks) else None
+            if (controls_queue and active_host and not open_asks) else None
         )
         pending_callout = None
         if raw_callout is not None and self.air.thread_current(raw_callout["thread_id"], ch, now):
@@ -895,6 +896,10 @@ class RadioWorker:
                 ),
                 "available_panelists": avail_panelists,
                 "panel_recap": self.store.panel_recap(ch.id, slot_start, slot_end),
+                "prepared_panel_decisions": (
+                    self.air.prepared_panel_decisions(ch, active_host, now)
+                    if controls_queue and active_host else []
+                ),
                 "pending_panel_callout": pending_callout,
                 "standby_offers": self.air.standby_offers(now, channel=ch.id, limit=5),
                 "pending_newsroom_count": self.store.pending_newsroom_count(ch.id, now=now, sources=feeds),
@@ -921,7 +926,7 @@ class RadioWorker:
                 "now_playing": keeper_segment(cur) if cur else None,
                 "stage": self.hub.stage.active_cue(ch.id, now=now),
                 "remaining_track_seconds": remaining_track,
-                "queued": [keeper_segment(s) for s in queued],
+                "queued": [keeper_segment(s, private_turn=not controls_queue) for s in queued],
                 "queued_count": count,
                 "next_queue_offset": next_offset if next_offset < count else None,
                 "recent": [keeper_segment(s) for s in self.store.recent_segments(ch.id, limit=8)],
@@ -954,7 +959,8 @@ class RadioWorker:
         )
         items = []
         for ask in asks:
-            if not self.air.question_live(ask, now):
+            preparing = actor == ask["guest"] and self.air.question_preparing(ask, now)
+            if not preparing and not self.air.question_live(ask, now):
                 continue
             try:
                 ch = st.channel(ask["channel"])
@@ -973,7 +979,7 @@ class RadioWorker:
             ] if ask["channel"] in {c.id for c in st.channels} else []
             participants = [
                 {"handle": h, "credit": st.participant_credit(h)}
-                for h in self.store.thread_participants(ask["thread_id"])
+                for h in self.store.thread_participants(ask["thread_id"], invitation=ask["id"])
             ]
             entry = {
                 "ask_id": ask["id"],
@@ -986,6 +992,7 @@ class RadioWorker:
                 "host_credit": st.participant_credit(ask["host"]),
                 "guest": ask["guest"],
                 "question": ask["prompt"],
+                "phase": "preparing" if preparing else "live",
                 "show": show_info,
                 "co_panelists": co_panelists,
                 "thread_participants": participants,
@@ -999,6 +1006,7 @@ class RadioWorker:
             if include_history:
                 entry["thread_history"] = [
                     keeper_segment(s) for s in self.store.thread_history(ask["thread_id"], limit=10)
+                    if s["started_at"] is not None or s["id"] == ask["ask_segment_id"]
                 ]
             items.append(entry)
         my_shift = self.air.active_shift(actor, now)
@@ -2280,7 +2288,7 @@ async def pump_signals_once(
     capacity = max(1, max_concurrency) - len(busy)
     if capacity <= 0:
         return 0
-    due = store.due_signals(ts, limit=limit, busy=busy)
+    due = store.due_signals(ts, limit=limit, busy=busy, prepare_panel=bool(air and air.prepare_panel))
     if not due:
         return 0
     first_per_binding: dict[str, dict] = {}
@@ -2369,6 +2377,9 @@ async def deliver_signal(air: AirEngine, workspace: Path, port: int, installatio
             store.fail_signal(sig["id"], now, terminal="superseded")
         return
     context = None if payload.get("kind_only") == 1 else payload
+    if context and sig["kind"] in (SignalKind.PANEL_ASK, SignalKind.PANEL_REPLY):
+        # A guest's private decline reason may coincide with a station cue.
+        context = {"channel": context.get("channel")}
     await _deliver_one_signal(store, workspace, port, installation, sig, context=context, clock=air.clock)
 
 
@@ -2596,6 +2607,7 @@ async def run_station(args, sock):
             voice,
             dialogue_voice=dialogue_voice,
             dialogue_chime=dialogue_chime,
+            prepare_panel=getattr(args, "prepare_panel", False),
             local_playback=local,
             vault=hub.vault,
             local_channel=args.local_channel,
@@ -2688,6 +2700,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--elevenlabs-key-file", type=Path)
     parser.add_argument("--dialogue-chime", action="store_true",
                         help="Play one brief station ID after a question when a guest is still preparing a reply")
+    parser.add_argument("--prepare-panel", action="store_true",
+                        help="Invite the named panel Keeper when a question is ready in the live queue")
     parser.add_argument("--dialogue-model", choices=list(DialogueModel),
                         help="Use workspace TTS or a dedicated ElevenLabs model for panel conversations")
     parser.add_argument("--runtime-tts", action="store_true", help="Enable MASC runtime TTS fallback (masc voice-render)")

@@ -43,7 +43,7 @@ import radio_mcp
 from search import TrackSearcher
 from stdio_fixture import run_stdio
 from station_breaks import Rotation, StationBreaks, StationClip, load_breaks
-from store import RadioStore
+from store import MAX_SIGNAL_ATTEMPTS, RadioStore
 from voice import DialogueChime, SpeechTiming, VoiceSynthesizer
 from worker import OPERATOR_ONLY_TOOLS, READ_TOOLS, RadioWorker
 
@@ -1886,6 +1886,347 @@ id = "cinema" """))
         await self.air.tick(self.now)
         self.assertEqual(self._music_wakes("cinema"), [])
 
+    async def _question_during_music(self):
+        self.air.prepare_panel = True
+        await self.air.play_track(actor="host-a", track_id=self.track["id"])
+        return await self.air.speak(actor="host-a", text="어느 악기부터 들리세요?", consent=True,
+                                    ask_guest="guest-c", question="어느 악기부터 들리세요?")
+
+    async def test_prepared_guest_has_one_private_cue_and_the_question_still_airs_first(self):
+        turn = await self._question_during_music()
+        aid = turn["panel_ask"]["ask_id"]
+        ask = self.store.get_panel_ask(aid)
+        self.now += 170
+        self.assertFalse(self.air.question_live(ask, self.now))
+        self.assertTrue(self.air.question_preparing(ask, self.now))
+        self.assertFalse(self.worker._inbox_payload(None, "main", True)["questions"])
+        self.assertFalse(self.worker._inbox_payload("host-b", "main", True)["questions"])
+        guest, = self.worker._inbox_payload("guest-c", "main", True)["questions"]
+        self.assertEqual((guest["phase"], guest["ask_id"]), ("preparing", aid))
+        self.assertFalse(self.worker._inbox_payload("host-a", "main", True)["questions"])
+        sig, = [s for s in self.store.due_signals(self.now, prepare_panel=True) if s["kind"] == SignalKind.PANEL_ASK]
+        payload = json.loads(sig["payload_json"])
+        self.assertTrue(self.air.signal_current(sig, payload, self.now))
+        self.assertNotIn(ask["prompt"], sig["payload_json"])
+        self.assertEqual(sig["binding"], "panel-guest-c")
+        self.air.wired_outputs.add("return-guest-c")
+        self.assertTrue(self.air.return_ready({**sig, "return_binding": "return-guest-c"}, payload, self.now))
+        self.assertFalse(any(s["id"] == sig["id"] for s in self.store.due_signals(self.now)))
+        rejected = await self._call_keeper("guest-c", "radio_panel_reply", {
+            "ask_id": aid, "decision": "accept", "text": "아직이요."})
+        self.assertTrue(rejected["isError"])
+        self.assertEqual(len(self.voice.calls), 1)
+        reply = await self.answer_panel(turn)
+        self.assertEqual(self.store.current_segment("main")["kind"], "track")
+        self.assertNotIn(reply["id"], [item["id"] for item in self.air.public_on_air("main")["up_next"]])
+        for actor in ("host-b", "guest-c", "host-a"):
+            status = await self._call_keeper(actor, "radio_status", {"channel": "main"})
+            queue = status["structuredContent"]["channel"]["queued"]
+            self.assertEqual([s["id"] for s in queue], [turn["voice_segment"]["id"], reply["id"]])
+            for segment in queue:
+                for field in ("text", "title", "speaker", "credit", "thread_id"):
+                    self.assertEqual(segment[field] is not None, actor == "host-a", (actor, field))
+        self.assertIsNone(self.store.get_segment(reply["id"])["started_at"])
+        self.assertFalse(self.store.thread_participants(ask["thread_id"], invitation="unrelated"))
+        self.assertEqual((await self.finish_current())["id"], turn["voice_segment"]["id"])
+        self.assertEqual(self.air.public_on_air("main")["up_next"][0]["id"], reply["id"])
+        self.assertEqual((await self.finish_current())["id"], reply["id"])
+        self.assertEqual(self.store.thread_participants(ask["thread_id"], invitation="unrelated"),
+                         ["host-a", "guest-c"])
+        self.assertEqual(self.store.get_panel_ask(aid)["reply_segment_id"], reply["id"])
+
+    async def test_preparation_never_routes_an_unpublished_question_to_the_shared_cue(self):
+        self.air.wired_outputs.discard("panel-guest-c")
+        await self._question_during_music()
+        self.assertFalse(self.worker._inbox_payload("guest-c", "main", True)["questions"])
+        self.assertFalse(any(s["kind"] == SignalKind.PANEL_ASK
+                             for s in self.store.due_signals(self.now, prepare_panel=True)))
+        await self.finish_current()
+        sig, = [s for s in self.store.due_signals(self.now) if s["kind"] == SignalKind.PANEL_ASK]
+        self.assertEqual(sig["binding"], "cue")
+
+    async def test_prepared_panel_wake_bypasses_a_busy_desk_without_duplicating_a_delivery(self):
+        from worker import _SignalDeliveries, pump_signals_once
+
+        deliveries = _SignalDeliveries(asyncio.Event())
+        release, invited = asyncio.Event(), asyncio.Event()
+        calls = []
+
+        async def deliver(_ws, _port, _inst, binding, signal_id, kind, **options):
+            calls.append((binding, kind))
+            if kind == SignalKind.PANEL_ASK:
+                invited.set()
+            await release.wait()
+            return signal_id, False
+
+        async def pump():
+            return await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air,
+                                           deliveries=deliveries)
+
+        with patch("worker.deliver", deliver):
+            try:
+                self.store.enqueue_signal(binding="desk-editor", kind=SignalKind.HUMAN_REPLY,
+                                          payload={"channel": "main"}, dedup_key="desk", now=self.now)
+                self.assertEqual(await pump(), 1)
+                await self._question_during_music()
+                await pump()
+                await asyncio.wait_for(invited.wait(), 3)
+                self.assertEqual(self.store.current_segment("main")["kind"], "track")
+                self.assertEqual(await pump(), 0)
+                self.assertEqual(calls.count(("desk-editor", SignalKind.HUMAN_REPLY)), 1)
+                self.assertEqual([b for b, k in calls if k == SignalKind.PANEL_ASK], ["panel-guest-c"])
+            finally:
+                release.set()
+                await deliveries.close()
+
+    async def _prepared_wake_outage(self, song_seconds, online_at):
+        from worker import pump_signals_once
+
+        self.store.db.execute("UPDATE tracks SET seconds=? WHERE id=?", (song_seconds, self.track["id"]))
+        turn = await self._question_during_music()
+        start = self.now
+        attempts, received = [], []
+
+        async def receive(_ws, _port, _inst, binding, sid, kind, **options):
+            if kind == SignalKind.PANEL_ASK:
+                attempts.append((self.now - start, binding, sid, options))
+                if self.now < start + online_at:
+                    return None, False
+                received.append(self.now - start)
+            return sid, False
+
+        with patch("worker.deliver", receive):
+            airtime = start + song_seconds
+            deadline = airtime + self.config.station.panel_ask_timeout_seconds
+            while self.now < deadline:
+                if self.now == airtime:
+                    self.assertEqual((await self.finish_current())["id"], turn["voice_segment"]["id"])
+                await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+                # Jump to the next attempt or playout, including when the
+                # pre-air failures have already exhausted the outbox.
+                pending = self.store.db.execute(
+                    """SELECT next_attempt_at FROM signals WHERE kind=?
+                       AND delivered_at IS NULL AND terminal_error IS NULL""", (SignalKind.PANEL_ASK,),
+                ).fetchone()
+                due = pending[0] if pending else deadline
+                self.assertGreater(due, self.now)
+                self.now = min(due, airtime) if self.now < airtime else due
+        self.assertEqual(len(received), 1)
+        self.assertEqual(len({(binding, sid) for _, binding, sid, _ in attempts}), 1)
+        self.assertEqual(attempts[0][3], {"context": {"channel": "main"}})
+        for _, _, _, options in attempts[1:]:
+            self.assertEqual(options, {"context": {"channel": "main"}, "retry": True})
+        return received[0]
+
+    async def test_prepared_wake_recovers_on_air_after_a_music_outage(self):
+        self.assertEqual(await self._prepared_wake_outage(185, 130), 185)
+
+    async def test_prepared_wake_retries_inside_the_live_window_when_recovery_is_late(self):
+        self.assertGreaterEqual(await self._prepared_wake_outage(260, 270), 270)
+
+    async def test_prepared_wake_can_retry_when_first_live_failure_reaches_the_old_limit(self):
+        # The nineteenth failure is at +3070s. The next send is at playout.
+        self.assertGreaterEqual(await self._prepared_wake_outage(3200, 3210), 3210)
+
+    async def test_prepared_wake_recovers_at_playout_after_transient_attempts_exhausted(self):
+        # The twentieth failure is at +3326s, still during the song.
+        self.assertEqual(await self._prepared_wake_outage(3600, 3450), 3600)
+
+    async def test_prepared_wake_cannot_rearm_twice_after_exhausting_live_retries(self):
+        turn = await self._question_during_music()
+        first, = [s for s in self.store.due_signals(self.now, prepare_panel=True)
+                  if s["kind"] == SignalKind.PANEL_ASK]
+        self.store.fail_signal(first["id"], self.now)
+        await self.finish_current()
+        # Drive the failure counter directly so the invitation stays live.
+        for _ in range(MAX_SIGNAL_ATTEMPTS - 1):
+            self.store.fail_signal(first["id"], self.now)
+        self.assertTrue(self.store.signal_pending(first["id"]))
+        self.store.fail_signal(first["id"], self.now)
+        self.assertFalse(self.store.signal_pending(first["id"]))
+        ask = self.store.get_panel_ask(turn["panel_ask"]["ask_id"])
+        self.air._invite_panel(ask, self.now)
+        rows = self.store.db.execute("SELECT id, terminal_error FROM signals WHERE kind=?", (SignalKind.PANEL_ASK,))
+        self.assertEqual([tuple(row) for row in rows], [(first["id"], "max_attempts")])
+
+    async def test_prepared_wake_does_not_repeat_an_acknowledged_invitation_after_rewiring(self):
+        from worker import pump_signals_once
+
+        await self._question_during_music()
+        with patch("worker.deliver", return_value=("retained", False)) as send:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+            self.air.wired_outputs.discard("panel-guest-c")
+            await self.finish_current()
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        self.assertEqual([c.args[3] for c in send.await_args_list if c.args[5] == SignalKind.PANEL_ASK],
+                         ["panel-guest-c"])
+
+    async def test_prepared_wake_resumes_a_superseded_invitation_on_its_original_wire(self):
+        from worker import pump_signals_once
+
+        self.air.wired_outputs.add("return-guest-c")
+        self.store.configure_returns(self.config.station, self.air.wired_outputs)
+        await self._question_during_music()
+        before, = [s for s in self.store.due_signals(self.now, prepare_panel=True)
+                   if s["kind"] == SignalKind.PANEL_ASK]
+        self.store.fail_signal(before["id"], self.now, terminal="superseded")
+        self.store.configure_returns(self.config.station, set())
+        self.air.wired_outputs.discard("return-guest-c")
+        await self.finish_current()
+        after, = [s for s in self.store.due_signals(self.now) if s["kind"] == SignalKind.PANEL_ASK]
+        for field in ("id", "binding", "return_binding", "payload_json", "created_at"):
+            self.assertEqual(after[field], before[field])
+        with patch("worker.deliver", return_value=("retained", False)) as send:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+            self.assertFalse(any(c.args[5] == SignalKind.PANEL_ASK for c in send.await_args_list))
+            self.air.wired_outputs.add("return-guest-c")
+            self.now += 1
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        self.assertEqual([c.args[3] for c in send.await_args_list if c.args[5] == SignalKind.PANEL_ASK],
+                         ["return-guest-c"])
+
+    async def test_prepared_wake_does_not_revive_a_withdrawn_question(self):
+        turn = await self._question_during_music()
+        before, = [s for s in self.store.due_signals(self.now, prepare_panel=True)
+                   if s["kind"] == SignalKind.PANEL_ASK]
+        self.store.fail_signal(before["id"], self.now, terminal="superseded")
+        await self.air.panel_withdraw(actor="guest-c", ask_id=turn["panel_ask"]["ask_id"])
+        await self.finish_current()
+        self.assertFalse(self.store.signal_pending(before["id"]))
+        self.assertIsNone(self.store.get_segment(turn["voice_segment"]["id"])["started_at"])
+
+    async def test_prepared_wake_retries_the_same_signed_bytes_when_the_receipt_is_lost(self):
+        import patchbay_signal
+        from worker import deliver_signal
+
+        await self._question_during_music()
+        first, = [s for s in self.store.due_signals(self.now, prepare_panel=True)
+                  if s["kind"] == SignalKind.PANEL_ASK]
+        expected = patchbay_signal.event_id("radio", first["binding"], first["id"])
+        sends = []
+
+        class Receiver:
+            def __init__(self, *args, **kwargs):
+                self.timeout = args[args.index("--max-time") + 1]
+
+            async def communicate(self, body):
+                sends.append((self.timeout, body))
+                self.returncode = 28 if len(sends) == 1 else 0
+                return json.dumps({"state": "already_retained", "event_id": expected}).encode() + b"\n202", b""
+
+        with (patch.object(patchbay_signal, "signing_key", return_value=b"k" * 32),
+              patch.object(patchbay_signal.shutil, "which", return_value="curl"),
+              patch.object(patchbay_signal.asyncio, "create_subprocess_exec", side_effect=Receiver)):
+            await deliver_signal(self.air, self.root, 8935, "radio", first)
+            await self.finish_current()
+            retry, = [s for s in self.store.due_signals(self.now) if s["kind"] == SignalKind.PANEL_ASK]
+            await deliver_signal(self.air, self.root, 8935, "radio", retry)
+        self.assertEqual([t for t, _ in sends], ["5", "20"])
+        self.assertEqual(sends[0][1], sends[1][1])
+        self.assertFalse(self.store.signal_pending(first["id"]))
+
+    async def test_prepared_wake_does_not_revive_a_permanent_rejection(self):
+        await self._question_during_music()
+        before, = [s for s in self.store.due_signals(self.now, prepare_panel=True)
+                   if s["kind"] == SignalKind.PANEL_ASK]
+        self.store.fail_signal(before["id"], self.now, terminal="rejected_or_unconfigured")
+        await self.finish_current()
+        rows = self.store.db.execute("SELECT id, terminal_error FROM signals WHERE kind=?", (SignalKind.PANEL_ASK,))
+        self.assertEqual([tuple(row) for row in rows], [(before["id"], "rejected_or_unconfigured")])
+
+    async def test_prepared_wake_late_failure_uses_the_live_retry_delay(self):
+        from worker import deliver_signal
+
+        await self._question_during_music()
+        first, = [s for s in self.store.due_signals(self.now, prepare_panel=True)
+                  if s["kind"] == SignalKind.PANEL_ASK]
+        for _ in range(6):
+            self.store.fail_signal(first["id"], self.now)
+            self.now = self.store.db.execute("SELECT next_attempt_at FROM signals WHERE id=?",
+                                             (first["id"],)).fetchone()[0]
+        self.now = self.store.current_segment("main")["ends_at"] - 1
+        pending, = [s for s in self.store.due_signals(self.now, prepare_panel=True)
+                    if s["kind"] == SignalKind.PANEL_ASK]
+
+        async def fail_after_playout(*args, **options):
+            await self.finish_current()
+            return None, False
+
+        with patch("worker.deliver", fail_after_playout):
+            await deliver_signal(self.air, self.root, 8935, "radio", pending)
+        retried, = [s for s in self.store.due_signals(self.now + 2) if s["kind"] == SignalKind.PANEL_ASK]
+        self.assertEqual((retried["id"], retried["attempts"]), (first["id"], pending["attempts"] + 1))
+        self.assertEqual(retried["next_attempt_at"], self.now + 2)
+
+    async def test_preparation_never_starts_a_reply_to_a_missing_question(self):
+        turn = await self._question_during_music()
+        reply = await self.answer_panel(turn)
+        question = self.store.get_segment(turn["voice_segment"]["id"])
+        (self.store.audio_dir / question["audio_file"]).unlink()
+        await self.finish_current()
+        self.assertEqual(self.store.get_segment(question["id"])["status"], "failed")
+        self.assertEqual(self.store.get_segment(reply["id"])["status"], "cancelled")
+        self.assertIsNone(self.store.get_segment(reply["id"])["started_at"])
+
+    async def test_unwiring_during_preparation_does_not_leave_speech_or_an_invitation(self):
+        turn = await self._question_during_music()
+        before = set(self.store.audio_dir.iterdir())
+        self.voice.on_before_finish = lambda: self.air.wired_outputs.discard("panel-guest-c")
+        result = await self._call_keeper("guest-c", "radio_panel_reply", {
+            "ask_id": turn["panel_ask"]["ask_id"], "decision": "accept", "consent": True, "text": "아, 저음!"})
+        self.assertTrue(result["isError"])
+        self.assertEqual(set(self.store.audio_dir.iterdir()), before)
+        self.assertFalse(self.worker._inbox_payload("guest-c", "main", True)["questions"])
+
+    async def test_preparation_can_be_retracted_before_the_question(self):
+        turn = await self._question_during_music()
+        reply = await self.answer_panel(turn)
+        recorded = self.store.get_segment(reply["id"])
+        self.assertEqual((await self._prepared_decisions("host-a"))[0]["decision"], "accept")
+        await self.air.panel_withdraw(actor="guest-c", ask_id=turn["panel_ask"]["ask_id"])
+        self.assertEqual(await self._prepared_decisions("host-a"), [])
+        self.assertFalse((self.store.audio_dir / recorded["audio_file"]).exists())
+        await self.finish_current()
+        for sid in [turn["voice_segment"]["id"], reply["id"]]:
+            self.assertIsNone(self.store.get_segment(sid)["started_at"])
+
+    async def _prepared_decisions(self, actor):
+        result = await self._call_keeper(actor, "radio_status", {"channel": "main"})
+        return result["structuredContent"]["channel"]["prepared_panel_decisions"]
+
+    async def test_preparation_decline_returns_the_floor_to_the_presenter_before_the_next_tick(self):
+        from worker import deliver_signal
+
+        turn = await self._question_during_music()
+        await self.air.panel_reply(actor="guest-c", ask_id=turn["panel_ask"]["ask_id"],
+                                   decision=ReplyDecision.DECLINE, reason="news_review")
+        notice, = [s for s in self.store.due_signals(self.now) if s["kind"] == SignalKind.PANEL_REPLY]
+        payload = json.loads(notice["payload_json"])
+        self.assertTrue(self.air.signal_current(notice, payload, self.now))
+        decline, = await self._prepared_decisions("host-a")
+        self.assertEqual((decline["decision"], decline["ask_id"]), ("decline", turn["panel_ask"]["ask_id"]))
+        self.assertNotIn("reason", decline)
+        with patch("worker.deliver", return_value=("receipt", False)) as send:
+            await deliver_signal(self.air, self.root, 8935, "radio", notice)
+            self.assertEqual(send.await_args.kwargs["context"], {"channel": "main"})
+        await self.air.tick()
+        self.assertTrue(self.air.signal_current(notice, payload, self.now))
+        self.assertEqual(await self._prepared_decisions("host-a"), [decline])
+        self.assertFalse(await self._prepared_decisions("host-b"))
+        self.assertFalse(await self._prepared_decisions("guest-c"))
+        self.assertEqual(self.store.get_segment(turn["voice_segment"]["id"])["status"], "cancelled")
+        self.now += 86400
+        self.assertFalse(await self._prepared_decisions("host-a"))
+
+    async def test_preparation_does_not_survive_skipping_the_question(self):
+        turn = await self._question_during_music()
+        reply = await self.answer_panel(turn)
+        await self.finish_current()
+        await self._call_op("radio_control", {"command": "skip", "channel": "main"})
+        await self.air.tick()
+        self.assertEqual(self.store.get_segment(turn["voice_segment"]["id"])["status"], "skipped")
+        self.assertEqual(self.store.get_segment(reply["id"])["status"], "cancelled")
+
     async def test_question_deadline_and_guest_wake_start_at_airtime(self):
         await self.air.play_track(actor="host-a", track_id=self.track["id"])
         queued = await self.air.speak(actor="host-a", text="What did you hear?", consent=True, ask_guest="guest-c")
@@ -1904,6 +2245,103 @@ id = "cinema" """))
         ask = self.store.get_panel_ask(aid)
         self.assertTrue(self.air.question_live(ask, self.now + self.config.station.panel_ask_timeout_seconds - 1))
         self.assertFalse(self.air.question_live(ask, self.now + self.config.station.panel_ask_timeout_seconds))
+
+    async def test_retracting_a_prepared_exchange_retires_only_its_unplayed_followups(self):
+        self.now = _kst_ts(12)
+        first = await self._question_during_music()
+        await self.answer_panel(first)
+        other = await self.air.speak(actor="host-a", consent=True, text="다른 이야기입니다.", ask_guest="guest-c")
+        thread = first["panel_ask"]["thread_id"]
+        second = await self.air.speak(actor="host-a", consent=True, text="그 소리가 어디서 들려요?",
+                                      thread_id=thread, ask_guest="host-b")
+        second_answer = (await self.air.panel_reply(
+            actor="host-b", ask_id=second["panel_ask"]["ask_id"], decision=ReplyDecision.ACCEPT,
+            consent=True, text="두 번째 소절이에요."))["segment"]
+        closing = await self.air.speak(actor="host-a", consent=True, text="그럼 {song} 듣죠.",
+                                       thread_id=thread, track_id=self.track["id"])
+        await self.air.panel_withdraw(actor="guest-c", ask_id=first["panel_ask"]["ask_id"])
+        self.assertEqual(await self._prepared_decisions("host-a"), [])
+        self.assertEqual([s["id"] for s in self.air.public_on_air("main")["up_next"]],
+                         [other["voice_segment"]["id"]])
+        self.assertEqual((await self.finish_current())["id"], other["voice_segment"]["id"])
+        await self.finish_current()
+        for line in (second["voice_segment"], second_answer, closing["voice_segment"], closing["track_segment"]):
+            item = self.store.get_segment(line["id"])
+            self.assertEqual(item["status"], "cancelled")
+            self.assertIsNone(item["started_at"])
+
+    async def test_skipping_prepared_question_cancels_host_pickup_and_releases_the_next_guest(self):
+        self.now = _kst_ts(12)
+        first = await self._question_during_music()
+        await self.answer_panel(first)
+        second = await self.air.speak(actor="host-a", consent=True, text="이 해석은 어떻게 들으셨어요?",
+                                      thread_id=first["panel_ask"]["thread_id"], ask_guest="host-b")
+        await self.finish_current()
+        await self.air.control(actor="host-a", command=ControlCommand.SKIP, channel="main")
+        self.assertIsNone(self.store.get_segment(second["voice_segment"]["id"])["started_at"])
+        self.assertEqual(self.store.get_panel_ask(second["panel_ask"]["ask_id"])["state"], "withdrawn")
+        self.assertFalse(self.worker._inbox_payload("host-b", "main", True)["questions"])
+
+    async def test_retracting_a_later_guest_does_not_cancel_the_earlier_exchange(self):
+        first = await self._question_during_music()
+        answer = await self.answer_panel(first)
+        thread = first["panel_ask"]["thread_id"]
+        second = await self.air.speak(actor="host-a", consent=True, text="다음 질문입니다.",
+                                      thread_id=thread, ask_guest="guest-c")
+        await self.answer_panel(second)
+        closing = await self.air.speak(actor="host-a", consent=True, text="답변 감사합니다.", thread_id=thread)
+        await self.air.panel_withdraw(actor="guest-c", ask_id=second["panel_ask"]["ask_id"])
+        self.assertEqual((await self.finish_current())["id"], first["voice_segment"]["id"])
+        self.assertEqual((await self.finish_current())["id"], answer["id"])
+        await self.finish_current()
+        self.assertEqual(self.store.get_segment(closing["voice_segment"]["id"])["status"], "cancelled")
+
+    async def test_withdrawn_reply_after_question_started_keeps_its_song_but_not_the_pickup(self):
+        self.air.prepare_panel = True
+        first = await self.ask_before_music()
+        await self.answer_panel(first)
+        pickup = await self.air.speak(actor="host-a", consent=True, text="그 소리 저도 좋아합니다.",
+                                      thread_id=first["panel_ask"]["thread_id"])
+        await self.air.panel_withdraw(actor="guest-c", ask_id=first["panel_ask"]["ask_id"])
+        self.assertEqual((await self.finish_current())["id"], first["track_segment"]["id"])
+        self.assertEqual(self.store.get_segment(pickup["voice_segment"]["id"])["status"], "cancelled")
+
+    async def test_withdrawing_late_reply_keeps_turn_queued_before_it(self):
+        self.air.prepare_panel = True
+        first = await self.ask_before_music()
+        await self.finish_current()
+        second = await self.air.speak(actor="host-a", consent=True, text="다른 악기는요?",
+                                      thread_id=first["panel_ask"]["thread_id"], ask_guest="guest-c")
+        answer = await self.answer_panel(second)
+        await self.answer_panel(first)
+        await self.air.panel_withdraw(actor="guest-c", ask_id=first["panel_ask"]["ask_id"])
+        self.assertEqual((await self.finish_current())["id"], second["voice_segment"]["id"])
+        self.assertEqual((await self.finish_current())["id"], answer["id"])
+
+    async def _decline_before_air(self):
+        turn = await self._question_during_music()
+        aid = turn["panel_ask"]["ask_id"]
+        await self.air.panel_reply(actor="guest-c", ask_id=aid, decision=ReplyDecision.DECLINE)
+        notice = next(s for s in self.store.due_signals(self.now) if s["kind"] == SignalKind.PANEL_REPLY
+                      and json.loads(s["payload_json"])["ask_id"] == aid)
+        return notice, json.loads(notice["payload_json"])
+
+    async def test_prepared_decline_expires_with_the_queue_even_before_a_tick(self):
+        notice, payload = await self._decline_before_air()
+        with patch.object(RadioStore, "AUDIO_RETENTION_SECONDS", 30):
+            self.assertTrue(self.air.signal_current(notice, payload, self.now + 30))
+            self.assertFalse(self.air.signal_current(notice, payload, self.now + 31))
+
+    async def test_channel_stop_retires_prepared_decline_across_new_playout(self):
+        notice, payload = await self._decline_before_air()
+        await self.air.control(actor=None, command=ControlCommand.STOP, channel="cinema")
+        self.assertTrue(self.air.signal_current(notice, payload, self.now))
+        await self.air.control(actor=None, command=ControlCommand.STOP, channel="main")
+        self.assertFalse(self.air.signal_current(notice, payload, self.now))
+        latest, current = await self._decline_before_air()
+        self.assertFalse(self.air.signal_current(notice, payload, self.now))
+        self.assertTrue(self.air.signal_current(latest, current, self.now))
+        self.assertEqual([d["ask_id"] for d in await self._prepared_decisions("host-a")], [current["ask_id"]])
 
     async def test_removed_panelist_loses_the_unanswered_invitation_even_before_tick(self):
         self._add_substitute()

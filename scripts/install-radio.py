@@ -557,6 +557,7 @@ def _render_manifest(
     dialogue_model: str | None = None,
     dialogue_chime: bool = False,
     station_socket: Path | None = None,
+    prepare_panel: bool = False,
 ) -> str:
     parsed = tomllib.loads(source)
     cmd = list(parsed["command"])
@@ -584,6 +585,8 @@ def _render_manifest(
         cmd.extend(["--dialogue-model", DialogueModel(dialogue_model).value])
     if dialogue_chime:
         cmd.append("--dialogue-chime")
+    if prepare_panel:
+        cmd.append("--prepare-panel")
     if runtime_tts:
         cmd.append("--runtime-tts")
     if voice_python is not None:
@@ -755,6 +758,7 @@ def install_radio(args) -> dict:
         elevenlabs_key_file=key_file,
         dialogue_model=getattr(args, "dialogue_model", None),
         dialogue_chime=bool(getattr(args, "dialogue_chime", False)),
+        prepare_panel=bool(getattr(args, "prepare_panel", False)),
         runtime_tts=bool(getattr(args, "runtime_tts", False)),
         voice_python=voice_python,
         voice_model_dir=voice_model_dir,
@@ -882,6 +886,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--station-socket", type=Path, help="Connect only to an independently supervised radio station")
     parser.add_argument("--ffmpeg", type=str, help="Path to ffmpeg binary")
     parser.add_argument("--elevenlabs-key-file", type=Path, help="chmod 600 file containing ElevenLabs API key")
+    parser.add_argument("--prepare-panel", action="store_true",
+                        help="Invite only a directly wired guest to prepare a recorded answer during music")
     parser.add_argument("--dialogue-chime", action="store_true",
                         help="Play one brief station ID when a question ends before its guest reply is ready")
     parser.add_argument("--dialogue-model", choices=list(DialogueModel),

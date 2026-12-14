@@ -66,6 +66,13 @@ function filePatch(text: string, source?: Row): RecordedFile | null {
 // version footer. Neither belongs to the preceding file's copy action.
 const mailEnvelope = /^From (?:[0-9a-f]{40}|[0-9a-f]{64}) Mon Sep 17 00:00:00 2001\r?$/m
 
+// GitHub MCP get_diff returns the patch verbatim as text and as { diff }
+// in structuredContent. Only the recorded diff readers may opt in.
+export function githubDiffText(text: string) {
+  const unified = /^(?:diff --git |@@ -|--- [^\r\n]+\r?\n\+\+\+ )/.test(text)
+  return unified || (text.startsWith('From ') && text.search(mailEnvelope) === 0) ? { diff: text } : undefined
+}
+
 function diffs(text: string): RecordedFile[] | null {
   if (!text.startsWith('From ') || text.search(mailEnvelope) !== 0) return patchFiles(text)
   const messages = text.split(mailEnvelope).slice(1)

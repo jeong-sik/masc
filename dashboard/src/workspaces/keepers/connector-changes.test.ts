@@ -46,6 +46,33 @@ describe('Reviewing a recorded GitHub change', () => {
     }
   })
 
+  it('reads the GitHub MCP get_diff text and its structured projection without duplicating the patch', () => {
+    const text = 'diff --git a/show.ts b/show.ts\r\n--- a/show.ts\r\n+++ b/show.ts\r\n@@ -1 +1 @@\r\n-a\r\n+b\r\n'
+    const request = { method: 'get_diff', owner: 'team', repo: 'studio', pullNumber: 78 }
+    const block = { type: 'text', text, annotations: { audience: ['user'] } }
+    const sdk = { content: [block], resultType: 'complete' }
+    const check = (body: string) => {
+      const result = connectorResult('github_pull_request_read', body, request)
+      expect(result).toMatchObject({ kind: 'changes', files: [{ filename: 'show.ts', patch: text }] })
+      expect(result?.kind === 'changes' && result.files).toHaveLength(1)
+    }
+    check(text)
+    check(JSON.stringify({ jsonrpc: '2.0', id: 1, result: sdk }))
+    check(JSON.stringify({ ...sdk, structuredContent: { diff: text } }))
+    check(text + '\nstructuredContent: ' + JSON.stringify({ diff: text }))
+    expect(connectorResult('github_get_pr_diff', text)).toMatchObject({ kind: 'changes' })
+    expect(connectorResult('github_pull_request_read', text, '{"method":"get_reviews"}')).toBeNull()
+    expect(connectorResult('github_get_pr_info', text)).toBeNull()
+    expect(connectorResult('github_pull_request_read', '@@ -1 +1 @@\n-a', request)).toBeNull()
+    expect(connectorResult('github_pull_request_read', text + '\nstructuredContent: {}', request)).toBeNull()
+    expect(connectorResult('github_pull_request_read', 'MCP resource reference: {"uri":"note:a"}\n' + text, request)).toBeNull()
+    for (const body of [
+      { ...sdk, isError: true }, { ...sdk, resultType: 'input_required' }, { ...sdk, structuredContent: {} },
+      { content: [block, block] }, { content: [block, { type: 'text', text: JSON.stringify({ diff: change }) }] },
+      { content: [{ ...block, annotations: { audience: ['assistant'] } }] },
+    ]) expect(connectorResult('github_pull_request_read', JSON.stringify(body), request)).toBeNull()
+  })
+
   it('matches returned files, switches sides, and preserves the active file in wide view', () => {
     vi.stubGlobal('fetch', vi.fn())
     const view = show('fetch_pr_patch', {
@@ -232,6 +259,9 @@ describe('Reviewing a recorded GitHub change', () => {
     const first = mail('a')
     const second = mail('b')
     const diff = first + '\r\n' + second + '-- \r\n2.50.0\r\n\r\n'
+    expect(connectorResult('github_get_pr_diff', diff)).toMatchObject({
+      files: [{ patch: first.slice(first.indexOf('diff --git')) }, { patch: second.slice(second.indexOf('diff --git')) }],
+    })
     const writeText = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
     try {

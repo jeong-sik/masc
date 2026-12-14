@@ -8,7 +8,7 @@ import {
 } from './connector-model'
 import { mediaTemplates, resultImage } from './connector-media'
 import { studioTemplates } from './connector-studio'
-import { recordedChanges } from './connector-changes'
+import { githubDiffText, recordedChanges } from './connector-changes'
 import { githubPerson, repositoryTemplates } from './connector-repository'
 import { developmentTemplates } from './connector-development'
 import { operationsTemplates } from './connector-operations'
@@ -296,11 +296,16 @@ function pageInfo(service: Template['service'], row: Row | null) {
 export function connectorResult(name: string, content: string, input?: unknown): ConnectorResult | null {
   const template = connectorTemplate(name)
   if (!template) return null
-  // Keeper's flattened resource body no longer carries its audience.
-  // Never unwrap a file-shaped JSON document inside that text as a new
-  // SDK response, even if it contains a structuredContent marker.
-  if (template.documentSource && /^[ \t]*MCP resource reference: /m.test(content)) return null
-  const output = publicToolOutput(content, name === 'googledrive_fetch' ? driveFetchProjection : undefined)
+  const read = name === 'github_pull_request_read'
+  const method = read ? githubArgs(input)?.method : undefined
+  const readsDiff = name === 'github_get_pr_diff' || (read && (method === undefined || method === 'get_diff'))
+  // Flattened resource bodies no longer carry the audience. Do not
+  // reinterpret their contents as a new document or a patch.
+  if ((template.documentSource || readsDiff) && /^[ \t]*MCP resource reference: /m.test(content)) return null
+  const output = publicToolOutput(content, {
+    providerContent: name === 'googledrive_fetch' ? driveFetchProjection : undefined,
+    plainText: readsDiff ? githubDiffText : undefined,
+  })
   if (!output) return null
   let value = output.value
   const outer = asRecord(value)

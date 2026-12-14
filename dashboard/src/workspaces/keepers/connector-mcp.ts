@@ -12,16 +12,23 @@ function keeperSummary(line: string) {
     || /^MCP resource reference: \{.*\}$/.test(line)
 }
 
+type ProjectionOptions = {
+  readonly providerContent?: (row: Row) => boolean
+  readonly plainText?: (text: string) => Row | undefined
+}
+
 // Keeper_mcp_content.project joins public text blocks with newlines. A
 // structured value repeated by a text block is kept only there, possibly
 // beside prose. A distinct one has an explicit final line. Never consult
 // the private MCP audit attachment or choose among competing JSON blocks.
-function projectedValue(text: string): unknown {
+function projectedValue(text: string, options: ProjectionOptions): unknown {
   const lines = text.trim().split('\n')
   const last = lines.at(-1) ?? ''
   const prefix = 'structuredContent: '
   try {
     if (last.startsWith(prefix)) return JSON.parse(last.slice(prefix.length))
+    const native = options.plainText?.(text)
+    if (native) return native
     const first = lines.findIndex(line => {
       const trimmed = line.trim()
       return trimmed.startsWith('{') || (trimmed.startsWith('[') && !keeperSummary(trimmed))
@@ -70,8 +77,8 @@ function publicName(block: Row) {
   return name && !isSecretJsonValue(name) ? name : undefined
 }
 
-export function publicToolOutput(text: string, providerContent?: (row: Row) => boolean): PublicResult | null {
-  const projection = projectedValue(text)
+export function publicToolOutput(text: string, options: ProjectionOptions = {}): PublicResult | null {
+  const projection = projectedValue(text, options)
   const row = asRecord(projection)
   if (!row) return { value: projection }
   const result = callResult(row)
@@ -85,7 +92,7 @@ export function publicToolOutput(text: string, providerContent?: (row: Row) => b
     if (structured && Object.hasOwn(result, 'content')) {
       // Only a bare provider projection may own both fields. A JSON-RPC
       // result must still be a well-formed CallToolResult.
-      return result === row && providerContent?.(row) ? { value: row } : null
+      return result === row && options.providerContent?.(row) ? { value: row } : null
     }
     return { value: structured ? result.structuredContent : result }
   }
@@ -107,9 +114,17 @@ export function publicToolOutput(text: string, providerContent?: (row: Row) => b
     if (audience === 'skip') continue
     if (!stringFields(block, ['type', 'text', 'data', 'mimeType', 'uri', 'name', 'description'])) return null
     switch (block.type) {
-      case 'text':
+      case 'text': {
         if (typeof block.text !== 'string') return null
-        if (!structured && /^\s*[\[{]/.test(block.text)) {
+        if (structured) break
+        // A patch mixed with other blocks may be only part of a series.
+        const plain = options.plainText?.(block.text)
+        if (plain) {
+          if (result.content.length !== 1) return null
+          value = plain
+          break
+        }
+        if (/^\s*[\[{]/.test(block.text)) {
           try {
             const document: unknown = JSON.parse(block.text)
             if (value !== undefined) return null
@@ -117,6 +132,7 @@ export function publicToolOutput(text: string, providerContent?: (row: Row) => b
           } catch { /* Not a complete JSON block. */ }
         }
         break
+      }
       case 'image':
         if (typeof block.data !== 'string' || !asString(block.mimeType)) return null
         addImage(block, block.data, block.mimeType)

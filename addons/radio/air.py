@@ -640,6 +640,9 @@ class AirEngine:
             # retiring its notice. Keep both declines and actual appearances.
             if ask["state"] == AskState.ANSWERED and ask["reply_segment_id"]:
                 reply = self.store.get_segment(ask["reply_segment_id"])
+                if payload.get("prepared") and (not reply or (reply["started_at"] is None
+                                                             and reply["status"] != SegmentStatus.QUEUED)):
+                    return False
                 if (reply and reply["started_at"] is None
                         and reply["created_at"] < self.store.queue_cutoff(now)):
                     return False
@@ -1108,6 +1111,12 @@ class AirEngine:
             raise ValueError(
                 f"Channel '{ch.id}' is currently hosted by '{active_host}', not '{actor}'"
             )
+
+    def prepared_panel_decisions(self, ch: ChannelConfig, host: str, now: float) -> list[dict]:
+        key = self._programme_key(ch, now)
+        if not key or self.store.mode() != PlaybackMode.LIVE:
+            return []
+        return self.store.prepared_panel_decisions(ch.id, host, key, now)
 
     def _preparation_wired(self, guest: str) -> bool:
         # An unpublished question belongs only to its named guest. The shared

@@ -896,6 +896,10 @@ class RadioWorker:
                 ),
                 "available_panelists": avail_panelists,
                 "panel_recap": self.store.panel_recap(ch.id, slot_start, slot_end),
+                "prepared_panel_decisions": (
+                    self.air.prepared_panel_decisions(ch, active_host, now)
+                    if controls_queue and active_host else []
+                ),
                 "pending_panel_callout": pending_callout,
                 "standby_offers": self.air.standby_offers(now, channel=ch.id, limit=5),
                 "pending_newsroom_count": self.store.pending_newsroom_count(ch.id, now=now, sources=feeds),
@@ -2373,6 +2377,9 @@ async def deliver_signal(air: AirEngine, workspace: Path, port: int, installatio
             store.fail_signal(sig["id"], now, terminal="superseded")
         return
     context = None if payload.get("kind_only") == 1 else payload
+    if context and sig["kind"] in (SignalKind.PANEL_ASK, SignalKind.PANEL_REPLY):
+        # A guest's private decline reason may coincide with a station cue.
+        context = {"channel": context.get("channel")}
     await _deliver_one_signal(store, workspace, port, installation, sig, context=context, clock=air.clock)
 
 

@@ -2003,22 +2003,41 @@ id = "cinema" """))
         turn = await self._question_during_music()
         reply = await self.answer_panel(turn)
         recorded = self.store.get_segment(reply["id"])
+        self.assertEqual((await self._prepared_decisions("host-a"))[0]["decision"], "accept")
         await self.air.panel_withdraw(actor="guest-c", ask_id=turn["panel_ask"]["ask_id"])
+        self.assertEqual(await self._prepared_decisions("host-a"), [])
         self.assertFalse((self.store.audio_dir / recorded["audio_file"]).exists())
         await self.finish_current()
         for sid in [turn["voice_segment"]["id"], reply["id"]]:
             self.assertIsNone(self.store.get_segment(sid)["started_at"])
 
+    async def _prepared_decisions(self, actor):
+        result = await self._call_keeper(actor, "radio_status", {"channel": "main"})
+        return result["structuredContent"]["channel"]["prepared_panel_decisions"]
+
     async def test_preparation_decline_returns_the_floor_to_the_presenter_before_the_next_tick(self):
+        from worker import deliver_signal
+
         turn = await self._question_during_music()
         await self.air.panel_reply(actor="guest-c", ask_id=turn["panel_ask"]["ask_id"],
-                                   decision=ReplyDecision.DECLINE)
+                                   decision=ReplyDecision.DECLINE, reason="news_review")
         notice, = [s for s in self.store.due_signals(self.now) if s["kind"] == SignalKind.PANEL_REPLY]
         payload = json.loads(notice["payload_json"])
         self.assertTrue(self.air.signal_current(notice, payload, self.now))
+        decline, = await self._prepared_decisions("host-a")
+        self.assertEqual((decline["decision"], decline["ask_id"]), ("decline", turn["panel_ask"]["ask_id"]))
+        self.assertNotIn("reason", decline)
+        with patch("worker.deliver", return_value=("receipt", False)) as send:
+            await deliver_signal(self.air, self.root, 8935, "radio", notice)
+            self.assertEqual(send.await_args.kwargs["context"], {"channel": "main"})
         await self.air.tick()
         self.assertTrue(self.air.signal_current(notice, payload, self.now))
+        self.assertEqual(await self._prepared_decisions("host-a"), [decline])
+        self.assertFalse(await self._prepared_decisions("host-b"))
+        self.assertFalse(await self._prepared_decisions("guest-c"))
         self.assertEqual(self.store.get_segment(turn["voice_segment"]["id"])["status"], "cancelled")
+        self.now += 86400
+        self.assertFalse(await self._prepared_decisions("host-a"))
 
     async def test_preparation_does_not_survive_skipping_the_question(self):
         turn = await self._question_during_music()

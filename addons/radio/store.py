@@ -1840,6 +1840,25 @@ class RadioStore:
                     seen.append(participant)
         return seen
 
+    def prepared_panel_decisions(self, channel: str, host: str, programme: str, now: float) -> list[dict]:
+        """Recover decisions from the current booth even after Patchbay acknowledged the wake."""
+        rows = self.db.execute(
+            """SELECT a.id AS ask_id, a.thread_id, a.guest, a.updated_at AS decided_at,
+                      CASE a.state WHEN 'answered' THEN 'accept' ELSE 'decline' END AS decision
+               FROM panel_asks a
+               JOIN segments q ON q.id=a.ask_segment_id AND q.channel=a.channel
+                 AND q.speaker=a.host AND q.thread_id=a.thread_id
+               LEFT JOIN segments r ON r.id=a.reply_segment_id AND r.channel=a.channel
+                 AND r.speaker=a.guest AND r.thread_id=a.thread_id AND r.programme_key=q.programme_key
+               WHERE a.host=? AND a.channel=? AND q.programme_key=? AND q.started_at IS NULL
+                 AND q.created_at>=? AND (?5 IS NULL OR q.created_at>?5)
+                 AND ((a.state='declined' AND q.status IN ('queued','cancelled'))
+                   OR (a.state='answered' AND q.status='queued' AND r.status='queued'))
+               ORDER BY a.updated_at DESC, a.rowid DESC LIMIT 20""",
+            (host, channel, programme, self.queue_cutoff(now), self.stopped_at(channel)),
+        )
+        return [{**row, "prepared": True} for row in rows]
+
     def latest_panel_callout(
         self,
         channel: str,

@@ -48,21 +48,6 @@ type unbound =
   | Browser_of_another of Authz_types.User_id.t
       (** The callback carried the session cookie of another person. *)
 
-val unbound_to_string : unbound -> string
-
-(** Whether the session that started the link still acts for its person in
-    [state] at [now_ms], with the checks a browser session passes
-    ({!Authz_browser_session.authenticate}) except the secret, which the
-    callback cannot read. [browser] is the person whose session cookie came
-    with the callback, if one came and acts: Slack sends the browser back
-    with a cross-site navigation, which carries no [SameSite=Strict] cookie,
-    so this is [None] in every browser that keeps that rule. *)
-val bound
-  :  Authz_state.t
-  -> now_ms:int
-  -> Oidc_login_transaction.Slack_link.taken
-  -> browser:Authz_types.User_id.t option
-  -> (unit, unbound) result
 
 (** What Slack sent the browser back with. *)
 type answer =
@@ -71,11 +56,8 @@ type answer =
       (** An [error] parameter instead of a code: the person declined, or
           Slack refused the request. *)
 
-type completed =
-  { link_id : Authz_types.Slack_link_id.t
-  ; person : Authz_types.User_id.t
-  ; return_to : Oidc_login_transaction.Local_path.t
-  }
+(** Where the browser goes once the account is linked. *)
+type completed = { return_to : Oidc_login_transaction.Local_path.t }
 
 type callback_error =
   | Transaction_refused of Oidc_login_transaction.open_error
@@ -87,13 +69,27 @@ type callback_error =
 
 val callback_error_to_string : callback_error -> string
 
-(** Opens the transaction with [state] first, then, for a code, checks
-    {!bound} on a trusted snapshot of the zone, exchanges the code for the
-    Slack account ({!Oidc_slack_exchange.identity}), and links it to the
-    sealed person ({!Authz_slack_link.link}). The bound check comes before
-    the exchange, so a session that ended spends no code. A Slack account
-    with a live link, the person's own included, is refused by the state and
-    nothing is written. *)
+(** Opens the transaction with [state] first. For a code, it then checks on
+    a trusted snapshot of the zone that the sealed session still acts for
+    the sealed person, with the checks a browser session passes
+    ({!Authz_browser_session.authenticate}) except the secret, which the
+    callback cannot read. It exchanges the code for the Slack account
+    ({!Oidc_slack_exchange.identity}), checks the session again on a new
+    snapshot, and links the account to the sealed person
+    ({!Authz_slack_link.link}).
+
+    The first check comes before the exchange, so a session that ended
+    spends no code. The second comes after it, because the zone checks the
+    person when it writes the link and not the session: a session that ended
+    during the exchange writes no link. A Slack account with a live link,
+    the person's own included, is refused by the state and nothing is
+    written.
+
+    [browser] is the person whose session cookie came with the callback, if
+    one came and acts; another person is {!Browser_of_another}. Slack sends
+    the browser back with a cross-site navigation, which carries no
+    [SameSite=Strict] cookie, so this is [None] in every browser that keeps
+    that rule. *)
 val callback
   :  get:Login_transport.get
   -> post:Login_transport.post

@@ -53,6 +53,10 @@ let not_pending state subject error =
   | Revocation_state.Pending -> Error error
 ;;
 
+(* Whether the session that started the link still acts for its person, with
+   the checks of Authz_browser_session.authenticate except the secret, which
+   the callback cannot read. [browser] is the person whose session cookie came
+   with the callback, if one came and acts. *)
 let bound
   (state : Authz_state.t)
   ~now_ms
@@ -79,11 +83,7 @@ type answer =
   | Code of string
   | Refused
 
-type completed =
-  { link_id : Authz_types.Slack_link_id.t
-  ; person : Authz_types.User_id.t
-  ; return_to : Transaction.Local_path.t
-  }
+type completed = { return_to : Transaction.Local_path.t }
 
 type callback_error =
   | Transaction_refused of Transaction.open_error
@@ -102,6 +102,16 @@ let callback_error_to_string = function
   | Link_refused error -> Authz_slack_link.error_to_string error
 ;;
 
+(* [bound] on a trusted snapshot of the zone now. *)
+let still_bound zone ~now_ms taken ~browser =
+  let* trusted =
+    Result.map_error (fun uncertain -> Zone_uncertain uncertain) (Authz_zone.read zone)
+  in
+  Result.map_error
+    (fun unbound -> Not_bound unbound)
+    (bound (trusted :> Authz_zone.snapshot).Authz_zone.state ~now_ms taken ~browser)
+;;
+
 let callback ~get ~post cache transactions zone client ~now ~draw ~browser sealed ~state answer =
   let instant = now () in
   let now_ms = ms_of instant in
@@ -114,21 +124,18 @@ let callback ~get ~post cache transactions zone client ~now ~draw ~browser seale
     | Code code -> Ok code
     | Refused -> Error Refused_at_slack
   in
-  let* trusted =
-    Result.map_error (fun uncertain -> Zone_uncertain uncertain) (Authz_zone.read zone)
-  in
-  let* () =
-    Result.map_error
-      (fun unbound -> Not_bound unbound)
-      (bound (trusted :> Authz_zone.snapshot).Authz_zone.state ~now_ms taken ~browser)
-  in
+  let* () = still_bound zone ~now_ms taken ~browser in
   let* identity =
     Exchange.identity ~get ~post cache ~now:instant ~now_ms client ~code ~nonce:taken.nonce
     |> Result.map_error (fun error -> Exchange_failed error)
   in
-  let* link_id =
+  (* The exchange took up to three requests to Slack. The zone checks the
+     person when it writes the link, and not the session, so the session is
+     judged again here: one that ended meanwhile writes no link. *)
+  let* () = still_bound zone ~now_ms:(ms_of (now ())) taken ~browser in
+  let* (_ : Authz_types.Slack_link_id.t) =
     Authz_slack_link.link zone ~person:taken.person ~draw identity
     |> Result.map_error (fun error -> Link_refused error)
   in
-  Ok { link_id; person = taken.person; return_to = taken.return_to }
+  Ok { return_to = taken.return_to }
 ;;

@@ -76,12 +76,13 @@ val start : t -> Authz_browser_request.request -> body:string -> Login_routes.an
 (** The transaction cookie and the query are what it reads: [state] once,
     and [code] or [error] once. [session_cookie] is read only to refuse a
     browser that came back signed in as another person
-    ({!Slack_link_flow.bound}). A linked account gets a 200 page that moves
+    ({!Slack_link_flow.Browser_of_another}), or with several session cookies,
+    which name no one person: each is a 403. A linked account gets a 200 page that moves
     the browser to the return path of the transaction, so the next request
     is a same-site one that carries the session cookie. A refusal is a page
-    with one sentence for its reason: a 409 for a Slack account that has a
-    live link already, the person's own included. Every answer clears the
-    transaction cookie. *)
+    with one sentence for its reason ({!Slack_link_failure}): a 409 for a
+    Slack account that has a live link already, the person's own included.
+    Every answer clears the transaction cookie. *)
 val callback
   :  t
   -> transaction_cookie:string option

@@ -38,40 +38,21 @@ let rec remove_tree path =
 
 (* ---- Slack, played by the test ---- *)
 
-(* One key for the run: 2048-bit generation is slow. *)
-let key =
-  lazy
-    (Mirage_crypto_rng_unix.use_default ();
-     Jose.Jwk.make_priv_rsa ~use:`Sig (Mirage_crypto_pk.Rsa.generate ~bits:2048 ()))
-;;
-
-let jwks () =
-  Yojson.Safe.to_string
-    (`Assoc [ "keys", `List [ Jose.Jwk.to_pub_json (Jose.Jwk.pub_of_priv (Lazy.force key)) ] ])
-;;
-
-let sign claims =
-  let key = Lazy.force key in
-  match
-    Jose.Jws.sign
-      ~header:(Jose.Header.make_header ~typ:"JWT" key)
-      ~payload:(Yojson.Safe.to_string (`Assoc claims))
-      key
-  with
-  | Ok jws -> Jose.Jws.to_string jws
-  | Error (`Msg message) -> Alcotest.fail message
-;;
+let jwks = Slack_id_token_fixture.jwks
+let sign = Slack_id_token_fixture.sign
 
 (* What Slack answers the next code with: the account the person signs in
    as, and the nonce the page sent it. [refuses] makes the token endpoint
-   answer [ok: false]. *)
+   answer [ok: false]. [during_exchange] runs while the token endpoint
+   answers, as something the server does not wait for would. *)
 type slack =
   { mutable nonce : string
   ; mutable slack_user : string
   ; mutable refuses : bool
+  ; mutable during_exchange : unit -> unit
   }
 
-let slack_side () = { nonce = ""; slack_user = user; refuses = false }
+let slack_side () = { nonce = ""; slack_user = user; refuses = false; during_exchange = ignore }
 
 let slack_get ~url ~headers:_ =
   if String.equal url Oidc_slack.jwks_uri
@@ -81,6 +62,7 @@ let slack_get ~url ~headers:_ =
 
 let slack_post slack ~clock ~url ~headers:_ ~body:_ =
   if not (String.equal url Oidc_slack.token_endpoint) then Alcotest.failf "a POST to %s" url;
+  slack.during_exchange ();
   let now_s = !clock / 1000 in
   let answer =
     if slack.refuses
@@ -117,6 +99,8 @@ let slack_client =
 type installation =
   { routes : S.t
   ; zone : Z.t
+  ; log_path : string
+  ; store_path : string
   ; clock : int ref  (** Milliseconds since the epoch, read by the routes. *)
   ; slack : slack
   ; admin : Bs.Cookie.t
@@ -250,7 +234,7 @@ let with_installation ?(configured = true) f =
                  else None)
             }
           in
-          f { routes; zone; clock; slack; admin; admin_id; member }))
+          f { routes; zone; log_path; store_path = store; clock; slack; admin; admin_id; member }))
 ;;
 
 (* ---- what a browser does ---- *)
@@ -329,6 +313,19 @@ let links t cookie =
 
 let accounts t cookie = List.map (fun (_, team, user) -> team ^ "/" ^ user) (links t cookie)
 
+(* Ends the session of [cookie], as its person signing out does. *)
+let sign_out t cookie =
+  match Z.read t.zone with
+  | Error uncertain -> Alcotest.fail (Z.uncertain_to_string uncertain)
+  | Ok trusted ->
+    (match Bs.authenticate trusted ~now_ms:!(t.clock) cookie with
+     | Error refusal -> Alcotest.fail (Bs.refusal_to_string refusal)
+     | Ok { Bs.user_id; session_id; expires_at_ms = _ } ->
+       (match Bs.sign_out t.zone ~user_id session_id with
+        | Ok () -> ()
+        | Error error -> Alcotest.fail (Bs.error_to_string error)))
+;;
+
 (* ---- the cases ---- *)
 
 let a_person_links_their_slack_account () =
@@ -370,18 +367,79 @@ let a_link_completes_only_for_the_session_that_started_it () =
         (started t t.admin)
     in
     Alcotest.(check int) "the browser of another person" 403 (code in_another_browser);
+    let several =
+      came_back
+        ~session_cookie:Q.Several_cookies
+        t
+        (started t t.admin)
+    in
+    Alcotest.(check int) "several session cookies" 403 (code several);
     let back = started t t.admin in
-    (match Z.read t.zone with
-     | Error uncertain -> Alcotest.fail (Z.uncertain_to_string uncertain)
-     | Ok trusted ->
-       (match Bs.authenticate trusted ~now_ms:!(t.clock) t.admin with
-        | Error refusal -> Alcotest.fail (Bs.refusal_to_string refusal)
-        | Ok { Bs.user_id; session_id; expires_at_ms = _ } ->
-          (match Bs.sign_out t.zone ~user_id session_id with
-           | Ok () -> ()
-           | Error error -> Alcotest.fail (Bs.error_to_string error))));
+    sign_out t t.admin;
     let signed_out = came_back t back in
     Alcotest.(check int) "the session ended" 401 (code signed_out);
+    let again = session_for t.zone t.admin_id in
+    Alcotest.(check (list string)) "nothing was linked" [] (accounts t again);
+    (* Another live session of the same person in the browser is the same
+       person. *)
+    let same_person =
+      came_back
+        ~session_cookie:(Q.One_cookie (Bs.Cookie.to_value again))
+        t
+        (started t again)
+    in
+    Alcotest.(check int) "another session of the same person" 200 (code same_person);
+    Alcotest.(check (list string)) "linked" [ team ^ "/" ^ user ] (accounts t again))
+;;
+
+(* The exchange with Slack takes up to three requests. A session that ends
+   while they run writes no link. *)
+let a_session_that_ends_during_the_exchange_writes_no_link () =
+  with_installation (fun t ->
+    let back = started t t.admin in
+    let exchanged = ref false in
+    t.slack.during_exchange
+    <- (fun () ->
+         exchanged := true;
+         sign_out t t.admin);
+    let answer = came_back t back in
+    Alcotest.(check bool) "the code was exchanged" true !exchanged;
+    Alcotest.(check int) ("the session ended: " ^ answer.R.body) 401 (code answer);
+    let again = session_for t.zone t.admin_id in
+    Alcotest.(check (list string)) "nothing was linked" [] (accounts t again))
+;;
+
+let skip_for_superuser () = if Unix.geteuid () = 0 then Alcotest.skip ()
+
+(* A sign-out whose record cannot be appended: the log is read-only while
+   the zone writes it. The zone opened again holds the block of the session
+   (design 8.3), which stays open in the state, and the callback of a link
+   that session started is refused. *)
+let a_session_whose_revocation_is_pending_links_nothing () =
+  skip_for_superuser ();
+  with_installation (fun t ->
+    let back = started t t.admin in
+    Unix.chmod t.log_path 0o400;
+    Fun.protect
+      ~finally:(fun () -> Unix.chmod t.log_path 0o600)
+      (fun () ->
+        match Bs.sign_out t.zone ~user_id:t.admin_id (Bs.Cookie.session_id t.admin) with
+        | Ok () -> Alcotest.fail "the read-only log took the record"
+        | Error (_ : Bs.error) -> ());
+    let zone =
+      match
+        Z.open_at_start
+          ~changes:None
+          ~now_ms:(fun () -> !(t.clock))
+          ~log_path:t.log_path
+          ~store_path:t.store_path
+      with
+      | Ok zone -> zone
+      | Error error -> Alcotest.failf "zone not reopened: %s" (Z.open_error_to_string error)
+    in
+    let t = { t with zone; routes = { t.routes with S.login = { t.routes.S.login with R.zone } } } in
+    let answer = came_back t back in
+    Alcotest.(check int) ("the session is being revoked: " ^ answer.R.body) 401 (code answer);
     let again = session_for t.zone t.admin_id in
     Alcotest.(check (list string)) "nothing was linked" [] (accounts t again))
 ;;
@@ -396,6 +454,10 @@ let a_person_unlinks_only_their_own_link () =
     in
     let body = Printf.sprintf {|{"link_id":"%s"}|} link_id in
     Alcotest.(check int) "by another person" 404 (code (S.unlink t.routes (request (Some t.member)) ~body));
+    Alcotest.(check int)
+      "with no CSRF token"
+      403
+      (code (S.unlink t.routes (request ~csrf:false (Some t.admin)) ~body));
     Alcotest.(check int) "kept" 1 (List.length (links t t.admin));
     Alcotest.(check int) "by its person" 204 (code (S.unlink t.routes (request (Some t.admin)) ~body));
     Alcotest.(check (list string)) "gone" [] (accounts t t.admin);
@@ -468,6 +530,14 @@ let () =
             "a link completes only for the session that started it"
             `Quick
             a_link_completes_only_for_the_session_that_started_it
+        ; Alcotest.test_case
+            "a session that ends during the exchange writes no link"
+            `Quick
+            a_session_that_ends_during_the_exchange_writes_no_link
+        ; Alcotest.test_case
+            "a session whose revocation is pending links nothing"
+            `Quick
+            a_session_whose_revocation_is_pending_links_nothing
         ; Alcotest.test_case "a person unlinks only their own link" `Quick a_person_unlinks_only_their_own_link
         ] )
     ; ( "refused"

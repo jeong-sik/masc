@@ -9,4 +9,4 @@
 (test
  (name test_slack_link_routes)
  (modules test_slack_link_routes)
- (libraries masc_test_deps jose mirage-crypto-pk mirage-crypto-rng.unix ptime uri yojson))
+ (libraries masc_test_deps slack_id_token_fixture ptime uri yojson))

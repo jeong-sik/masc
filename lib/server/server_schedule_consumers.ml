@@ -272,13 +272,17 @@ let accept_with_recorded_stimulus
       ~stimulus_id
       stimulus
   with
-  | Keeper_wake_reaction_ledger_recorded -> Ok acceptance
+  | Keeper_wake_reaction_ledger_recorded -> Ok (acceptance, stimulus)
   | Keeper_wake_reaction_ledger_record_failed detail ->
     retryable_dispatch_failure detail
 ;;
 
 type resolved_occurrence_disposition =
-  | Pending_at of string * Keeper_event_queue_state.schedule_occurrence_source
+  | Pending_at of
+      { owner : string
+      ; source : Keeper_event_queue.stimulus
+      ; source_incarnation : int64
+      }
   | Transfer_projecting_at of string * string * Keeper_event_queue_state.schedule_occurrence_source
   | Terminal_completed_at of
       string
@@ -328,38 +332,30 @@ let occurrence_state_equal left right =
 ;;
 
 let durable_occurrence_index state =
-  let add acc (occurrence : Keeper_event_queue_state.schedule_occurrence) =
-    match String_map.find_opt occurrence.occurrence_id acc with
-    | None -> Ok (String_map.add occurrence.occurrence_id occurrence acc)
-    | Some (existing : Keeper_event_queue_state.schedule_occurrence) ->
-      let incarnation_order =
-        Int64.compare
-          occurrence.occurrence_incarnation
-          existing.occurrence_incarnation
-      in
-      if incarnation_order > 0
-      then Ok (String_map.add occurrence.occurrence_id occurrence acc)
-      else if incarnation_order < 0
-      then Ok acc
-      else if existing.occurrence_source = occurrence.occurrence_source
-              && occurrence_state_equal
-                   existing.occurrence_state
-                   occurrence.occurrence_state
-      then Ok acc
-      else
-      Error
-        (Printf.sprintf
-           "conflicting durable queue dispositions for occurrence %s incarnation %Ld"
-           occurrence.occurrence_id
-           occurrence.occurrence_incarnation)
+  let module State = Keeper_event_queue_state in
+  let add acc (row : State.schedule_occurrence) =
+    let choose = function
+      | None -> Some (Ok row)
+      | Some (Error _) as conflict -> conflict
+      | Some (Ok (previous : State.schedule_occurrence)) as existing ->
+        let order = Int64.compare row.occurrence_incarnation previous.occurrence_incarnation in
+        if row.occurrence_state = State.Occurrence_pending
+           && previous.occurrence_state = State.Occurrence_pending
+        then Some (Error ("multiple pending rows for scheduled occurrence " ^ row.occurrence_id))
+        else if order > 0 then Some (Ok row)
+        else if order < 0 then existing
+        else if previous.occurrence_source = row.occurrence_source
+                && occurrence_state_equal previous.occurrence_state row.occurrence_state
+        then existing
+        else Some (Error (Printf.sprintf
+          "conflicting durable queue dispositions for occurrence %s incarnation %Ld"
+          row.occurrence_id row.occurrence_incarnation))
+    in
+    String_map.update row.occurrence_id choose acc
   in
-  let rec add_all acc = function
-    | [] -> Ok acc
-    | occurrence :: rest ->
-      let* acc = add acc occurrence in
-      add_all acc rest
-  in
-  add_all String_map.empty (Keeper_event_queue_state.schedule_occurrences state)
+  (* Pending rows precede terminal dispositions. Quarantine a duplicate at
+     its own post, without hiding independent work in the same queue. *)
+  List.fold_left add String_map.empty (State.schedule_occurrences state)
 ;;
 
 let owner_index_result cache ~read_state ~base_path keeper_name =
@@ -375,7 +371,7 @@ let owner_index_result cache ~read_state ~base_path keeper_name =
              keeper_name
              detail)
       in
-      durable_occurrence_index state
+      Ok (durable_occurrence_index state)
     in
     cache := String_map.add keeper_name result !cache;
     result
@@ -413,7 +409,7 @@ let rec resolve_durable_occurrence
         (* A cached target snapshot may predate the transfer commit. *)
         cache := String_map.remove target !cache;
         resolve_target ()
-      | (Pending_at (_, _) | Transfer_projecting_at (_, _, _) | Terminal_completed_at (_, _, _) | Terminal_cancelled_at (_, _, _, _) | Absent_at _) as disposition -> Ok disposition
+      | (Pending_at _ | Transfer_projecting_at (_, _, _) | Terminal_completed_at (_, _, _) | Terminal_cancelled_at (_, _, _, _) | Absent_at _) as disposition -> Ok disposition
     in
     let disposition_of_occurrence
           (occurrence : Keeper_event_queue_state.schedule_occurrence)
@@ -421,7 +417,12 @@ let rec resolve_durable_occurrence
       let source = occurrence.occurrence_source in
       match occurrence.occurrence_state with
       | Keeper_event_queue_state.Occurrence_pending ->
-        Ok (Pending_at (keeper_name, source))
+        (match source with
+         | Full_source source ->
+           Ok (Pending_at { owner = keeper_name; source;
+                            source_incarnation = occurrence.occurrence_incarnation })
+         | Compact_source _ ->
+           Error ("pending schedule occurrence lacks a full queue source: " ^ occurrence_id))
       | Keeper_event_queue_state.Occurrence_completed evidence ->
         Ok (Terminal_completed_at (keeper_name, source, evidence))
       | Keeper_event_queue_state.Occurrence_cancelled (reason, evidence) ->
@@ -435,7 +436,8 @@ let rec resolve_durable_occurrence
         resolve_transfer target
     in
     match String_map.find_opt occurrence_id index with
-    | Some occurrence -> disposition_of_occurrence occurrence
+    | Some (Ok occurrence) -> disposition_of_occurrence occurrence
+    | Some (Error detail) -> Error detail
     | None ->
       (* A retired queue witness is read by exact occurrence id. A new
          occurrence does one small file lookup, and a damaged receipt cannot
@@ -456,7 +458,7 @@ let rec resolve_durable_occurrence
 ;;
 
 let resolved_occurrence_owner = function
-  | Pending_at (owner, _)
+  | Pending_at { owner; _ }
   | Terminal_completed_at (owner, _, _)
   | Terminal_cancelled_at (owner, _, _, _)
   | Absent_at owner -> owner
@@ -484,7 +486,7 @@ let resolve_keeper_wake_occurrences_with ?(check = ignore) ~read_state ~base_pat
     occurrences
 ;;
 
-let accept_keeper_wake_occurrence
+let accept_keeper_wake_with_source
       ?intake_token
       ~base_path
       ~keeper_name
@@ -494,28 +496,16 @@ let accept_keeper_wake_occurrence
       ~(wake : Keeper_event_queue.scheduled_wake)
       stimulus
   =
-  let exact_stimulus_for_source = function
-    | Keeper_event_queue_state.Full_source durable_stimulus -> Ok durable_stimulus
-    | Keeper_event_queue_state.Compact_source
-        { post_id; urgency; arrived_at; source_ref } ->
-      let durable_stimulus =
-        { stimulus with Keeper_event_queue.arrived_at }
-      in
-      (match Keeper_event_queue.scheduled_wake stimulus with
-       | Some _
-         when String.equal stimulus.post_id post_id
-              && stimulus.urgency = urgency
-              && String.equal
-                   (Keeper_event_queue_state.source_snapshot_ref
-                      durable_stimulus)
-                   source_ref ->
-         Ok durable_stimulus
-       | Some _ | None ->
-         retryable_dispatch_failure
-           (Printf.sprintf
-              "scheduled keeper wake compact source conflicts occurrence=%s source_ref=%s"
-              stimulus_id
-              source_ref))
+  let* () =
+    if String.equal stimulus.Keeper_event_queue.post_id stimulus_id
+       && String.equal wake.occurrence_id stimulus_id
+       && Keeper_event_queue.scheduled_wake stimulus = Some wake
+    then Ok ()
+    else retryable_dispatch_failure "scheduled keeper wake request identity mismatch"
+  in
+  let exact_stimulus_for_source source =
+    Keeper_schedule_input.verify_source ~expected:stimulus source
+    |> Result.map_error (fun detail -> Schedule_runner.Retryable_dispatch_failure detail)
   in
   let accept_terminal
         ~owner
@@ -562,16 +552,23 @@ let accept_keeper_wake_occurrence
          "scheduled keeper wake transfer projection pending source=%s target=%s"
          source
          target)
-  | Ok (Pending_at (owner, durable_stimulus)) ->
-    (* A prior attempt may have committed the queue entry and then failed the
-       independent reaction-ledger append. Verify the exact stimulus identity
-       and repair only an absent row before reporting durable acceptance. *)
-    let* durable_stimulus = exact_stimulus_for_source durable_stimulus in
+  | Ok (Pending_at { owner; source; source_incarnation }) ->
+    (* A visible rename can predate the directory sync and cell publication.
+       Revalidate under the same owner before repairing the ledger. Retrying
+       admission here could resurrect an occurrence consumed in the gap. *)
+    let* source = exact_stimulus_for_source (Full_source source) in
+    let* () =
+      Keeper_registry_event_queue.confirm_pending_stimulus_result
+        ?intake_token ~base_path owner ~source_incarnation source
+      |> Result.map_error (fun detail ->
+          Schedule_runner.Retryable_dispatch_failure
+            ("scheduled keeper wake pending confirmation failed: " ^ detail))
+    in
     accept_with_recorded_stimulus
       ~base_path
       ~keeper_name:owner
       ~stimulus_id
-      durable_stimulus
+      source
       (Already_pending owner)
   | Ok (Terminal_completed_at (owner, durable_stimulus, evidence)) ->
     accept_terminal ~owner ~durable_stimulus ~evidence Already_acked
@@ -635,12 +632,21 @@ let accept_keeper_wake_occurrence
      | Keeper_registry_event_queue.Stimulus_storage_error detail ->
        retryable_dispatch_failure
          ("scheduled keeper wake durable enqueue failed: " ^ detail)
-     | Keeper_registry_event_queue.Stimulus_enqueued
      | Keeper_registry_event_queue.Stimulus_already_present ->
+       (* A concurrent writer won after the absence observation. Resolve its
+          stored payload and admission revision on the next attempt. *)
+       retryable_dispatch_failure "scheduled keeper wake changed after the absence check"
+     | Keeper_registry_event_queue.Stimulus_enqueued ->
        (match record_keeper_wake_stimulus ~base_path ~keeper_name stimulus with
-        | Keeper_wake_reaction_ledger_recorded -> Ok Wake_required
+        | Keeper_wake_reaction_ledger_recorded -> Ok (Wake_required, stimulus)
         | Keeper_wake_reaction_ledger_record_failed detail ->
           retryable_dispatch_failure detail))
+;;
+
+let accept_keeper_wake_occurrence ?intake_token ~base_path ~keeper_name ~expected_owner
+      ~stimulus_id ~now ~wake stimulus =
+  accept_keeper_wake_with_source ?intake_token ~base_path ~keeper_name ~expected_owner
+    ~stimulus_id ~now ~wake stimulus |> Result.map fst
 ;;
 
 let keeper_wake_stimulus_for_occurrence = Keeper_schedule_input.for_occurrence
@@ -685,8 +691,8 @@ let dispatch_keeper_wake
       |> Result.map (fun read -> Owner_meta_consulted read)
   in
   let dispatch_while_fenced intake_token =
-    let* acceptance =
-      accept_keeper_wake_occurrence
+    let* acceptance, stimulus =
+      accept_keeper_wake_with_source
         ~intake_token
         ~base_path
         ~keeper_name
@@ -1086,7 +1092,7 @@ let self_clock_holds config ~occurrence_id (request : Schedule_domain.schedule_r
                        acceptance fails. Retrying that exact occurrence repairs
                        the remaining work; only an earlier occurrence holds a
                        new wake back. *)
-                    && not (String.equal wake.occurrence_id
+                    && not (String.equal stimulus.post_id
                               (Schedule_occurrence_id.to_string occurrence_id))
                   | None -> false)
                (Keeper_event_queue.to_list queue)))

@@ -320,8 +320,7 @@ let keeper_failure_cause = function
    two. [release_basis] is who set that time on the path that owns it. A rest
    the provider gave no end ends at MASC's own floor or cap, fixed when the
    rest was noted, so the time does not move between reads. *)
-let runtime_path_rest_json ?keeper_name ~now assignment_id =
-  match Keeper_turn_driver.assignment_walk_rest ?keeper_name ~now assignment_id with
+let walk_rest_json = function
   | Keeper_turn_driver.Walk_head_serving { runtime_id } ->
     `Assoc
       [ "status", `String Keeper_turn_driver.walk_rest_serving_wire
@@ -335,6 +334,9 @@ let runtime_path_rest_json ?keeper_name ~now assignment_id =
       ; "release_basis", `String (Keeper_turn_driver.release_basis_to_wire release_basis)
       ]
 
+let runtime_path_rest_json ?keeper_name ~now assignment_id =
+  walk_rest_json (Keeper_turn_driver.assignment_walk_rest ?keeper_name ~now assignment_id)
+
 (* What one row of the Keeper list carries. A roster row answers which Keepers
    exist and whether each can take work: name, status, phase, health, paused
    and runtime_path_rest. A Running, healthy Keeper whose every path rests
@@ -347,7 +349,15 @@ type keeper_list_row_shape =
   | Roster_row
   | Detail_row
 
-let keeper_list_row_json_of_shape ~shape ~runtime_class config name =
+(* The list also publishes a diagnostic row on bad metadata. A delegation
+   decision only needs the short reading for the exact owner the caller
+   selected. Neither an error row with persisted meta nor a resolved alias
+   is that owner's reading. *)
+type keeper_row_request =
+  | List_row of keeper_list_row_shape
+  | Delegate_candidate of Keeper_turn_driver.walk_rest
+
+let keeper_row_json ~request ~runtime_class config name =
   let load_declaration keeper =
     Keeper_types_profile.load_keeper_declaration_for_base_path
       ~base_path:config.Workspace.base_path keeper
@@ -380,13 +390,16 @@ let keeper_list_row_json_of_shape ~shape ~runtime_class config name =
              let resolved = Keeper_meta_contract.effective_meta_of_profile_defaults defaults persisted in
              Result.map Option.some resolved, Some persisted, group)
   in
-  match effective_meta with
-  | Error err ->
+  match effective_meta, request with
+  | Error _, Delegate_candidate _ -> None
+  | Error err, List_row _ ->
       Some
         (keeper_list_error_row_json
            ~persisted_meta ?profile_group ~runtime_class config name err)
-  | Ok None -> None
-  | Ok (Some (meta : keeper_meta)) ->
+  | Ok None, (List_row _ | Delegate_candidate _) -> None
+  | Ok (Some (meta : keeper_meta)), Delegate_candidate _
+    when not (String.equal meta.name name) -> None
+  | Ok (Some (meta : keeper_meta)), (List_row _ | Delegate_candidate _) ->
       let now_ts = Time_compat.now () in
       (* Phase, health, liveness and the current failure share one registry
          reading. The last recorded error is a different observation. *)
@@ -427,13 +440,16 @@ let keeper_list_row_json_of_shape ~shape ~runtime_class config name =
         | None -> "offline"
       in
       let runtime_path_rest =
-        runtime_path_rest_json
-          ~keeper_name:meta.name
-          ~now:now_ts
-          (Keeper_meta_contract.runtime_id_of_meta meta)
+        match request with
+        | Delegate_candidate rest -> walk_rest_json rest
+        | List_row _ ->
+          runtime_path_rest_json ~keeper_name:meta.name ~now:now_ts
+            (Keeper_meta_contract.runtime_id_of_meta meta)
       in
-      match shape with
-      | Roster_row ->
+      match request with
+      (* Registration can end after the queue was sampled for this name. *)
+      | Delegate_candidate _ when Option.is_none registry_entry -> None
+      | List_row Roster_row | Delegate_candidate _ ->
         Some
           (`Assoc
             [ ("name", `String meta.name)
@@ -443,7 +459,7 @@ let keeper_list_row_json_of_shape ~shape ~runtime_class config name =
             ; ("paused", `Bool meta.paused)
             ; ("runtime_path_rest", runtime_path_rest)
             ])
-      | Detail_row ->
+      | List_row Detail_row ->
       (* A turn or fiber cause leads; a failing workspace heartbeat shows
          when there is no cause. The same order picks [runtime_blocker]. *)
       let last_failure =
@@ -646,6 +662,33 @@ let keeper_list_row_json_of_shape ~shape ~runtime_class config name =
             ("created_at", `String meta.created_at); ("updated_at", `String meta.updated_at);
           ]
           @ context_obs_fields))
+
+let keeper_list_row_json_of_shape ~shape ~runtime_class config name =
+  keeper_row_json ~request:(List_row shape) ~runtime_class config name
+
+(* The delegate source is an agent operation without a person caller.
+   A direct turn of a person Keeper requires that caller. Do not materialize
+   a person's runtime (including its account home) to compare targets.
+   Resolve an operator's lane once, before the generic failure-wait
+   fallback could show a missing route as serving. *)
+let delegate_roster config keeper_name =
+  match Runtime_account_access.engine_keeper_admission keeper_name with
+  | Active_person_keeper _ | Owner_disabled _ | Unregistered_keeper | Authz_uncertain -> None
+  | Registered_operator_keeper ->
+    Option.bind (Keeper_meta_contract.runtime_route_of_keeper_name keeper_name)
+      (fun assignment ->
+         match Runtime.resolve_assignment_for_keeper ~keeper_name assignment with
+         | `Missing | `Unavailable _ -> None
+         | `Lane lane ->
+           let rest =
+             Keeper_turn_driver.resolved_lane_walk_rest ~keeper_name ~now:(Time_compat.now ()) lane
+           in
+           Option.bind rest (fun rest ->
+             keeper_row_json ~request:(Delegate_candidate rest) ~runtime_class:"keeper"
+               config keeper_name))
+
+let keeper_delegate_targets_body ~config args =
+  Keeper_delegate_targets.body ~config ~read_roster:(delegate_roster config) args
 
 let keeper_list_row_json ~runtime_class config name =
   keeper_list_row_json_of_shape ~shape:Detail_row ~runtime_class config name

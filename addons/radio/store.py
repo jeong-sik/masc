@@ -1203,6 +1203,17 @@ class RadioStore:
         )
         return [tuple(row) for row in rows]
 
+    def last_station_fill(self, channel: str, segment_id: str, status: SegmentStatus) -> dict | None:
+        """Match only the latest insertion, never an older recording before a cancelled item."""
+        row = self.db.execute(
+            """SELECT s.* FROM segments s JOIN station_plays p ON p.segment_id=s.id
+               WHERE s.rowid=(SELECT MAX(rowid) FROM segments WHERE channel=?)
+                 AND s.id=? AND s.status=? AND s.kind='spot' AND p.slot IS NULL
+                 AND p.category IN ('bumper','promo','original')""",
+            (channel, segment_id, status.value),
+        ).fetchone()
+        return self._row_to_segment(row) if row else None
+
     def queued_segments(self, channel: str = "main", limit: int = 20, *, offset: int = 0) -> list[dict]:
         cid = slug(channel, "channel")
         # An accepted reply ready by the end of its question shares that
@@ -1367,16 +1378,20 @@ class RadioStore:
                  WHERE i.segment_id=? AND i.music_at>=s.ends_at""", (segment_id,),
         ).fetchone() is not None
 
-    def follows_station_notice(self, channel: str, programme_key: str) -> bool:
+    def follows_station_notice(self, channel: str, programme_key: str, *, playing_id: str | None = None) -> bool:
         # Consult the very last start, even when it was a presenter or a song.
         row = self.db.execute(
-            """SELECT s.programme_key,s.status,p.category FROM segments s
+            """SELECT s.id,s.programme_key,s.status,p.category FROM segments s
                 LEFT JOIN station_plays p ON p.segment_id=s.id
                 WHERE s.channel=? AND s.started_at IS NOT NULL
                 ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1""", (channel,),
         ).fetchone()
-        return bool(row and row["programme_key"] == programme_key and row["status"] == SegmentStatus.FINISHED
-                    and row["category"] in ("bumper", "promo", "ad", "campaign"))
+        if not row or row["programme_key"] != programme_key or row["category"] not in ("bumper", "promo", "ad", "campaign"):
+            return False
+        # A preview may project the natural end of exactly the current notice.
+        if playing_id is not None:
+            return row["status"] == SegmentStatus.PLAYING and row["id"] == playing_id
+        return row["status"] == SegmentStatus.FINISHED
 
     def last_station_slot(self, channel: str) -> float | None:
         return self.db.execute(
@@ -1886,6 +1901,13 @@ class RadioStore:
         return [self._row_to_segment(r) for r in reversed(rows)]
 
     # ---- Listener Requests & Reactions ----
+
+    def has_pending_listener_request(self, channel: str) -> bool:
+        """Even a request with a queued reply keeps a timed break from starting."""
+        return self.db.execute(
+            "SELECT 1 FROM listener_requests WHERE channel=? AND status=? LIMIT 1",
+            (channel, RequestStatus.PENDING.value),
+        ).fetchone() is not None
 
     def count_pending_requests(self, channel: str | None = None) -> int:
         """Count requests requiring attention. Reserved ones still count towards capacity."""

@@ -1,0 +1,179 @@
+(** In the verdict transaction a shared worker can already be waiting on
+    this queue owner. Neither the read nor a lock it waits for may depend
+    on that executor. Ordinary delivery scans have their own cache. *)
+module Q = Keeper_event_queue
+module State = Keeper_event_queue_state
+module Wire = Keeper_reaction_ledger_wire
+module Retained = Keeper_event_queue_transition_laws.Retained
+module Index = Map.Make (String)
+
+type day =
+  { verdicts : string Retained.evidence Index.t
+  ; invalid : Wire.row_quarantine_reason option
+  }
+
+let empty = { verdicts = Index.empty; invalid = None }
+
+let invalidate day reason =
+  if Option.is_some day.invalid then day else { day with invalid = Some reason }
+
+let add post signature day =
+  let evidence = Retained.Exact signature in
+  let update = function
+    | None -> Some evidence
+    | Some previous -> Some (Retained.combine String.equal previous evidence) in
+  { day with verdicts = Index.update post update day.verdicts }
+
+let verdict_post (source : Q.stimulus) =
+  match source.payload with
+  | Task_outcome outcome -> Some (Q.task_outcome_post_id outcome)
+  | Completion_authority_rejected rejection ->
+    Some (Q.completion_authority_rejection_post_id rejection)
+  | Board_routing_pending _ | Board_signal _ | Board_attention _ | Bootstrap
+  | Tool_result_ready _ | Fusion_completed _ | Schedule_due _ | Connector_attention _
+  | Hitl_resolved _ | Ask_answered _ | Task_cancelled _ | Workspace_message _
+  | Delegate_completed _ | Composition_completed _ | Owned_job_completed _ -> None
+
+let belongs_to_owner ~keeper_name = function
+  | State.Transfer_accepted transfer ->
+    Keeper_event_queue_transition_laws.TransferOwner.accepts String.equal Outgoing keeper_name
+      transfer.from_keeper transfer.to_keeper
+  | State.Cancel_accepted _ | State.Ack_source_terminal _ -> true
+
+let add_receipt ~keeper_name ~encode day (metadata : Wire.current_row_metadata)
+    (receipt : State.transition_receipt) =
+  let source = State.transition_source receipt.transition in
+  let malformed () = invalidate day Wire.Transition_source_identity_mismatch in
+  match verdict_post source with
+  | None ->
+    (* A verdict envelope with a different kind of embedded source cannot
+       count as evidence of absence either. *)
+    (match Json_util.assoc_member_opt "reaction" metadata.raw with
+     | None -> malformed ()
+     | Some payload ->
+       match Wire.decode_reaction_stimulus_reference payload with
+       | Error reason -> invalidate day reason
+       | Ok (_, kind) ->
+         if kind = Wire.Task_outcome || kind = Wire.Completion_authority_rejected
+         then malformed () else day)
+  | Some post ->
+    if not (Float.is_finite source.arrived_at)
+    then invalidate day Wire.Non_finite_stimulus_arrived_at
+    else if not (String.equal post source.post_id && belongs_to_owner ~keeper_name receipt.transition)
+    then malformed ()
+    else
+      (* Int64 revisions emitted as Intlit can decode as Int. Compare the
+         persisted shape, including source index/count and duplicate keys. *)
+      let canonical = encode receipt source |> Yojson.Safe.to_string |> Yojson.Safe.from_string in
+      if Yojson.Safe.equal metadata.raw canonical
+      then add post (Keeper_event_queue_persistence.verdict_fingerprint source) day
+      else malformed ()
+
+let observe ~keeper_name ~encode day = function
+  | Dated_jsonl.Malformed_json _ -> invalidate day Wire.Malformed_json_row
+  | Dated_jsonl.Parsed json ->
+    match Wire.decode_current_row ~keeper_name json with
+    | Error reason -> invalidate day reason
+    | Ok (Current_stimulus _) -> day
+    | Ok (Current_reaction { metadata; reaction }) ->
+      match Wire.transition_receipt_of_reaction reaction with
+      | None -> day
+      | Some receipt -> add_receipt ~keeper_name ~encode day metadata receipt
+
+(* Retain immutable, append-only cursors for whole Keeper histories. No IO
+   or executor submission takes place under this mutex. Losing an entry
+   only causes a fresh scan. An invalidated file loses its entire prefix. *)
+type files = (day * Dated_jsonl.append_cursor) Index.t
+let cache : (string * files) list ref = ref []
+let mutex = Stdlib.Mutex.create ()
+let previous key =
+  Stdlib.Mutex.protect mutex (fun () ->
+    Option.value (List.assoc_opt key !cache) ~default:Index.empty)
+
+let remember key files =
+  Stdlib.Mutex.protect mutex (fun () ->
+    cache := (key, files) :: List.take 255 (List.remove_assoc key !cache))
+
+let checked result = Result.map_error Dated_jsonl.read_error_to_string result
+
+module Ids = Set.Make (struct
+  type t = int * int
+  let compare = Stdlib.compare
+end)
+
+let inventory store =
+  let open Result.Syntax in
+  let* months = checked (Dated_jsonl.month_dir_paths_newest_first_result store) in
+  let rec paths seen acc = function
+    | [] -> Ok (List.rev acc)
+    | (path :: more) :: rest ->
+      (match Unix.lstat path with
+       | ({ Unix.st_dev; st_ino; _ } as stats) when stats.st_kind = Unix.S_REG ->
+         let id = st_dev, st_ino in
+         if Ids.mem id seen then Error ("aliased reaction ledger file: " ^ path)
+         else paths (Ids.add id seen) ((path, stats) :: acc) (more :: rest)
+       | _ -> Error ("invalid reaction ledger file: " ^ path)
+       | exception Unix.Unix_error (error, _, _) -> Error (Unix.error_message error ^ ": " ^ path))
+    | [] :: rest -> paths seen acc rest
+  in
+  let rec list_months days = function
+    | [] -> paths Ids.empty [] (List.rev days)
+    | month :: rest ->
+      let* files = checked (Dated_jsonl.day_file_paths_newest_first_result month) in
+      list_months (files :: days) rest
+  in
+  list_months [] months
+
+let read_file ~f path prior =
+  let open Result.Syntax in
+  let read cursor init =
+    checked (Dated_jsonl.fold_file_appended_entries_result path ~cursor ~init ~f) in
+  let from_start () =
+    let* result = read None empty in
+    match result with
+    | Appended (day, cursor) -> Ok (day, cursor)
+    | Cursor_invalidated -> Error ("reaction ledger changed: " ^ path)
+  in
+  match prior with
+  | None -> from_start ()
+  | Some (day, cursor) ->
+    let* result = read (Some cursor) day in
+    match result with
+    | Appended (day, cursor) -> Ok (day, cursor)
+    | Cursor_invalidated -> from_start ()
+
+let read ~store ~keeper_name ~encode =
+  let open Result.Syntax in
+  let key = Dated_jsonl.base_dir store in
+  let cached = previous key in
+  let* before = inventory store in
+  let* files = List.fold_left (fun result (path, _) ->
+      let* files = result in
+      let+ entry = read_file ~f:(observe ~keeper_name ~encode) path (Index.find_opt path cached) in
+      Index.add path entry files)
+    (Ok Index.empty) before in
+  let* after = inventory store in
+  let stable (path, earlier) (name, later) =
+    String.equal path name && Fs_compat.jsonl_append_only_successor earlier later in
+  if not (List.equal stable before after) then Error "reaction ledger changed while reading verdicts"
+  else (remember key files; Ok files)
+
+let retained_result ~store ~keeper_name ~encode (source : Q.stimulus) =
+  let open Result.Syntax in
+  let* files = Eio_guard.run_in_systhread ~label:"keeper-verdict-history" (fun () ->
+    read ~store ~keeper_name ~encode) in
+  let combine _ (day, _) (entry, first_invalid) =
+    let entry = match entry, Index.find_opt source.post_id day.verdicts with
+      | None, value | value, None -> value
+      | Some a, Some b -> Some (Retained.combine String.equal a b) in
+    let first_invalid = match first_invalid with None -> day.invalid | Some _ -> first_invalid in
+    entry, first_invalid in
+  let entry, invalid = Index.fold combine files (None, None) in
+  match Retained.lookup String.equal (Keeper_event_queue_persistence.verdict_fingerprint source)
+          entry (Option.is_none invalid) with
+  | Import -> Ok true
+  | Missing -> Ok false
+  | Disagrees -> Error "Task verdict conflicts with a retained queue transition"
+  | Incomplete ->
+    Error ("incomplete Task verdict history: " ^
+      Option.fold ~none:"unavailable" ~some:Wire.row_quarantine_reason_to_string invalid)

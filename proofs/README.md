@@ -70,7 +70,7 @@ module paths are excluded from the run.
 | `turn_delivery` | `proofs/turn_delivery/TurnDeliveryLaws.v` | `lib/librarian/librarian_delivery_laws.{ml,mli}` | `lib/librarian/librarian_question_units.ml`, `librarian_unread.ml` and `librarian_store.ml` | 130 |
 | `librarian_bottom` | `proofs/librarian_bottom/LibrarianBottomLaws.v` | `lib/librarian/librarian_bottom_laws.{ml,mli}` | `lib/librarian/librarian_bottom.ml` | 96 |
 | `board_attention` | `proofs/board_attention/BoardAttentionLaws.v` | `lib/keeper_board_attention_laws/keeper_board_attention_laws.{ml,mli}` | `lib/keeper/keeper_board_attention_candidate.ml`, `keeper_board_attention_partition.ml` | 21 |
-| `event_queue_transition` | `proofs/event_queue_transition/EventQueueTransitionLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_event_queue_transition_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_state_core.ml` | 19 |
+| `event_queue_transition` | `proofs/event_queue_transition/EventQueueTransitionLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_event_queue_transition_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_state_core.ml`, `lib/keeper_runtime/keeper_verdict_receipt.ml`, `lib/keeper_runtime/keeper_event_queue_persistence.ml`, `lib/keeper/keeper_verdict_history.ml`, `lib/keeper/keeper_schedule_input.ml`, `lib/keeper/keeper_reaction_ledger.ml` | 70 |
 | `patchbay_join` | `proofs/patchbay_join/PatchbayJoinLaws.v` | `lib/patchbay_join_laws/patchbay_join_laws.{ml,mli}` | `lib/patchbay/patchbay_engine.ml` | 11 |
 | `writer_observation` | `proofs/writer_observation/WriterObservationLaws.v` | `lib/librarian/librarian_observation_laws.{ml,mli}` | `keeper_memory_observation.ml`, `librarian_archive.ml`, `keeper_memory_id_history.ml`, `memory_id_clset.ml`, `server_dashboard_http_keeper_memory_reads.ml`, `workspace_memory_inventory.ml`, `keeper_covered_point.ml`, `keeper_request_start.ml`, `keeper_turn_driver_try_provider.ml` | 101 |
 | `row_facts` | `proofs/row_facts/RowFactsLaws.v` | `lib/core/fact_cell_laws.{ml,mli}` | `lib/core/fact_cell.ml`, `lib/dated_jsonl/dated_jsonl.ml`, `lib/keeper/keeper_row_facts.ml` | 52 |
@@ -493,6 +493,88 @@ contents of a file behind an unchanged path can escape this comparison.
 The proofs do not run clients, establish provider honesty or verify the
 filesystem. The ask, memory-lane and account tests cover those adapters
 with local fixtures and an injected CLI runner.
+
+### Task verdict delivery
+
+`Verdict` in `event_queue_transition` folds all observations for one Keeper
+and one post. Only absence permits insertion. One exact pending source permits
+an ordinary retry with the original ACK identity. A terminal disposition
+settles delivery without a second wake, including a cancellation or a transfer
+away from that Keeper. Multiple pending sources, mixed pending and terminal
+evidence, and any payload mismatch withhold confirmation. `left_scan` relates
+the production fold to the list theorems. `interrupted_publication` shows
+how a first insertion changes the next attempt. `project_then_retire` covers
+the overlap of equivalent terminal observations.
+
+The adapter compares typed payloads without arrival time or urgency. Before
+a later transition displaces the last full receipt, it synchronously saves a
+digest of the verdict under the Keeper owner lock. Queue publication and
+verdict projection require strict snapshot writes. Receipt checks depend on
+the wire codec, SHA-256, the serialized owner and retained data. Restoring
+or deleting files independently, or a verdict that disappeared from all
+evidence before upgrade, can defeat replay detection. No turn success or
+producer action is inferred from a disposition.
+
+`TransferOwner.accepts` binds the source outbox, current or compact
+transfer, and journal entries to the sender. The recipient's accepted
+projection is checked against the destination instead. A receiving Keeper
+may later forward the same post. A compact transfer carries the digest of
+the original source reference, revision, operation and transfer fields.
+The wire decoder reconstructs that digest before using the witness.
+
+Before a new insertion the adapter checks the retained reaction ledger
+for transitions displaced by an older version. Only the canonical single
+source receipt for this Keeper, post and typed verdict establishes a match.
+A turn start gives no terminal evidence. `Retained.import_iff` and
+`missing_iff` distinguish a match from verified absence. `day_order`,
+`day_grouping` and `repeated_receipt` justify merging the day indexes and
+replaying identical rows. Two different fingerprints for the same post
+block delivery even if one matches. An incomplete scan cannot prove
+absence. An exact match is imported durably before acknowledging the
+Workspace item. `Receipt.interrupted_import` rules out accepting a
+renamed digest after its directory sync failed, even if the queue itself
+already has a confirmed generation. A retry synchronizes the matching
+file and parent independently. History reads run in a system thread outside the shared
+executor because one of its workers may already be waiting on this
+Keeper. Invalid day paths, a torn tail or a transfer from another owner
+cannot prove absence. The cache keeps file cursors by Keeper and discards
+days no longer in the inventory. These guarantees assume append-only day
+files and repair by atomic replacement. The operator retention window can already have
+expired for a transition that predates the per-post digests.
+
+`Checkpoint.confirm` checks the new Keeper directory and the workspace
+metadata directory after strict rename. Each check synchronizes the named
+path and its parent. Before discarding a nonempty transition WAL it also
+checks the snapshot itself, including on an unrelated write or a read
+that finds every transition covered. `Checkpoint.retire_iff` requires all
+three confirmations. `first_failure` covers interruption of the sequence.
+`Coverage.retire_iff` also requires every log row to be present in the
+original snapshot. A transition awaiting projection is covered if the
+snapshot includes its exact outbox entry. Replay from the log alone gives
+no coverage. The proof assumes correct synchronization results and queue
+owner serialization. Tests inject failed syncs at each boundary and check the recovery log.
+Physical media failure and cross-process writers are outside this contract.
+A scheduled occurrence uses the same confirmations when its full receipt
+leaves the queue. Its extra directory is synchronized with the receipt,
+and the Keeper and workspace directory checks cover its ancestors.
+Read-only observers do not confirm or retire entries.
+
+A schedule retry carries the original pending source and its admission
+revision to the resolved owner. `Occurrence.select` counts scheduled rows
+with this post before comparing the full typed source and admission
+revision. A missing, ambiguous or replaced selection blocks confirmation.
+`Occurrence.restore` checks the original message, result destination and
+routing receipt against either a full source or a compact witness. Both
+dispatch and the dashboard preserve the stored priority and arrival. A
+legacy row without the nested occurrence id is eligible only without a
+result destination and with the rest of the evidence intact. `Publication.plan` chooses a write for
+new state, a new checkpoint for an unconfirmed strict retry or a refresh
+of the live queue for the already confirmed generation. `publish_iff`
+combines the exact selection and the checkpoint result. A failed directory
+sync with no WAL still requires confirmation before the schedule can
+accept the firing. `test_schedule_consumer_dispatch` exercises this gap
+with a registered Keeper. The proof assumes truthful file identity,
+the callback ordering and the intake and owner locks.
 
 ### Task ownership
 

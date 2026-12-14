@@ -16,4 +16,12 @@ Extraction "keeper_event_queue_transition_laws.ml"
   all_count_classes
   stimuli_decide
   selection_decide
-  validate_decide.
+  validate_decide
+  Verdict.observe Verdict.combine Verdict.decide
+  Checkpoint.confirm
+  Coverage.classify Coverage.may_retire
+  Retained.combine Retained.lookup
+  Publication.plan
+  Receipt.route
+  Occurrence.select Occurrence.restore
+  TransferOwner.accepts.

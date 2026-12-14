@@ -124,11 +124,43 @@ let test_rows_keep_their_wire_shape () =
     ]
 ;;
 
+let no_roster name = failf "unexpected roster read for %s" name
+
+let test_candidate_status_is_optional () =
+  let available presence =
+    Targets.Available
+      { name = "reviewer"
+      ; presence
+      ; queue = { queued_count = 1; oldest_queued_age_s = Some 42 }
+      }
+  in
+  let field row = List.assoc_opt "roster" (Yojson.Safe.Util.to_assoc row) in
+  let candidate = available (Targets.In_turn { age_s = 12 }) in
+  let baseline = Targets.row_to_json candidate in
+  check (option json) "omitted by default" None (field baseline);
+  let reading = `Assoc [ "paused", `Bool true ] in
+  let roster name =
+    check string "only the candidate" "reviewer" name;
+    Some reading
+  in
+  let with_status = Targets.row_to_json ~roster candidate in
+  check (option json) "the status stays separate" (Some reading) (field with_status);
+  check json "the queue and turn age are unchanged" baseline
+    (`Assoc (List.remove_assoc "roster" (Yojson.Safe.Util.to_assoc with_status)));
+  check (option json) "no reading is explicit" (Some `Null)
+    (field (Targets.row_to_json ~roster:(fun _ -> None) (available Targets.Between_turns)));
+  check (option json) "no lookup for an unregistered target" (Some `Null)
+    (field (Targets.row_to_json ~roster:no_roster (available Targets.Not_registered)));
+  let failed = Targets.Unavailable { name = "reviewer"; reason = Targets.Store_unavailable } in
+  check json "failed queue reads remain errors" (Targets.row_to_json failed)
+    (Targets.row_to_json ~roster:no_roster failed)
+;;
+
 let test_input_outside_the_contract_is_rejected () =
   let config = Masc.Workspace.default_config (temp_base ()) in
   List.iter
     (fun (label, args) ->
-       let result = Targets.body ~config args in
+       let result = Targets.body ~config ~read_roster:no_roster args in
        check bool (label ^ " is refused") false (Tool_result.is_success result);
        check bool (label ^ " is a policy rejection") true
          (Tool_result.failure_class result = Some Tool_result.Policy_rejection))
@@ -137,15 +169,25 @@ let test_input_outside_the_contract_is_rejected () =
     ; "an empty list", `Assoc [ "names", `List [] ]
     ; "no names", `Assoc []
     ; "an extra key", `Assoc [ "names", `List [ `String "a" ]; "limit", `Int 1 ]
+    ; "duplicate name", `Assoc [ "names", `List [ `String "a"; `String "a" ] ]
+    ; "more than 16 names",
+      `Assoc [ "names", `List (List.init 17 (fun i -> `String ("k" ^ string_of_int i))) ]
+    ; "a string flag", `Assoc [ "names", `List [ `String "a" ]; "include_roster", `String "true" ]
+    ; "a repeated flag",
+      `Assoc [ "names", `List [ `String "a" ]; "include_roster", `Bool true; "include_roster", `Bool false ]
     ]
 ;;
 
 let test_unknown_names_are_rows_not_errors () =
   let config = Masc.Workspace.default_config (temp_base ()) in
-  let result =
-    Targets.body ~config (`Assoc [ "names", `List [ `String "a"; `String "b" ] ])
-  in
+  let names = "names", `List [ `String "a"; `String "b" ] in
+  let read fields = Targets.body ~config ~read_roster:no_roster (`Assoc fields) in
+  let result = read [ names ] in
   check bool "a well-formed name nobody owns still answers" true (Tool_result.is_success result);
+  List.iter (fun fields ->
+    check json "unknown targets keep their reason regardless of the option"
+      (Tool_result.data result) (Tool_result.data (read fields)))
+    [ [ names; "include_roster", `Bool false ]; [ "include_roster", `Bool true; names ] ];
   match Tool_result.data result with
   | `Assoc [ ("targets", `List [ `Assoc a; `Assoc b ]) ] ->
     List.iter
@@ -167,6 +209,7 @@ let () =
         ] )
     ; ( "tool"
       , [ test_case "rows keep their wire shape" `Quick test_rows_keep_their_wire_shape
+        ; test_case "optional roster follows registered targets" `Quick test_candidate_status_is_optional
         ; test_case "input outside the contract is rejected" `Quick test_input_outside_the_contract_is_rejected
         ; test_case "unknown names are rows" `Quick test_unknown_names_are_rows_not_errors
         ] )

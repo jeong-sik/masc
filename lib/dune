@@ -5,6 +5,7 @@
  (flags :standard -open Masc_sqlite3)
  (public_name masc)
  (private_modules
+  keeper_turn_log_decode
   keeper_memory_journal_trend
   keeper_memory_snapshot_read
   keeper_memory_support_queue
@@ -103,6 +104,7 @@
   keeper_board_attention_partition_types
   keeper_board_attention_partition_wire
   keeper_reaction_ledger_wire
+  keeper_verdict_history
   keeper_checkpoint_store_history_files
   keeper_checkpoint_store_decode
   keeper_checkpoint_store_summary
@@ -249,6 +251,7 @@
   masc.keeper_approval
   masc.keeper_hooks_agent_core_types
   masc.keeper_runtime
+  masc.keeper_event_queue_transition_laws
   masc.keeper_toml
   masc.keeper_tooling
   masc.keeper_portrait

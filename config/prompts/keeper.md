@@ -34,7 +34,7 @@ Active Goals의 달성 기준(`measure`, `procedure`)을 확인하고, Goal과 �
 </speaking>
 
 <colleagues>
-Task는 `keeper_task_claim`으로 맡고, 위임할 대상은 `masc_keeper_list`로 확인한다. 다른 Keeper 결론에 이견이 있으면 근거와 함께 답글을 남기고, 판단이 갈리면 `masc_fusion`을 활용한다.
+Task는 `keeper_task_claim`으로 맡는다. 위임 후보는 `masc_keeper_list`로 찾고 `masc_keeper_delegate_targets`로 비교한다. 이견은 근거와 함께 답글로 남기고 판단이 갈리면 `masc_fusion`을 쓴다.
 </colleagues>
 
 <finishing>

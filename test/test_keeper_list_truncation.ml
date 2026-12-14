@@ -491,6 +491,37 @@ let test_default_list_carries_roster_rows () =
     [ `Assoc []; `Assoc [ "detailed", `Bool false ] ]
 ;;
 
+let test_delegate_registration_ends_between_queue_and_roster () =
+  keeper_list ~names:[ "alpha" ] ~args:(`Assoc [])
+    ~after_list:(fun config _read ->
+      let base_path = config.Workspace.base_path in
+      let name = "alpha" in
+      ignore (Keeper_registry.register_offline ~base_path name (make_meta name));
+      let presence =
+        Keeper_delegate_targets.presence ~now:(Time_compat.now ()) ~base_path name
+      in
+      let candidate =
+        Keeper_delegate_targets.Available
+          { name; presence; queue = { queued_count = 1; oldest_queued_age_s = Some 3 } }
+      in
+      (* Hold the resolved route fixed so only the registration changes. *)
+      let rest = Keeper_turn_driver.Walk_head_serving { runtime_id = "test_provider.test_model" } in
+      let roster =
+        Keeper_tool_surface_ops.keeper_row_json
+          ~request:(Delegate_candidate rest) ~runtime_class:"keeper" config
+      in
+      let read () = Keeper_delegate_targets.row_to_json ~roster candidate in
+      let open Yojson.Safe.Util in
+      check string "registered offline still has a reading" "offline"
+        (read () |> member "roster" |> member "phase" |> to_string);
+      Keeper_registry.For_testing.unregister ~base_path name;
+      let row = read () in
+      check int "queue sample remains" 1 (row |> member "queued_count" |> to_int);
+      check bool "no roster after registration ends" true
+        (List.assoc_opt "roster" (to_assoc row) = Some `Null))
+    (fun _ -> ())
+;;
+
 let test_roster_row_matches_the_detail_row () =
   keeper_list ~names:[ "alpha"; "beta" ] ~args:(`Assoc [])
     ~after_list_with_args:(fun _config read ->
@@ -530,6 +561,9 @@ let test_named_compact_read_keeps_the_whole_row () =
 
 let test_roster_keeps_the_error_row_of_an_unreadable_keeper () =
   keeper_list ~names:[ "alpha" ] ~args:(`Assoc [])
+    ~after_list:(fun config _read ->
+      check bool "a delegate comparison omits the diagnostic metadata"
+        true (Option.is_none (Keeper_tool_surface_ops.delegate_roster config "broken")))
     ~before_list:(fun config ->
       (* A snapshot without its TOML has no effective meta. *)
       match Keeper_meta_store.replace_snapshot config (make_meta "broken") with
@@ -1220,6 +1254,8 @@ let () =
     ; ( "roster rows"
       , [ test_case "a list without detailed carries roster rows" `Quick
             test_default_list_carries_roster_rows
+        ; test_case "registration ends between the queue and roster reads" `Quick
+            test_delegate_registration_ends_between_queue_and_roster
         ; test_case "a roster row is the detail row's reading" `Quick
             test_roster_row_matches_the_detail_row
         ; test_case "a named compact read keeps the whole row" `Quick

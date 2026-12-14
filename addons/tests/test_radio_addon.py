@@ -1947,6 +1947,101 @@ id = "cinema" """))
             (self.store.audio_dir / clip.filename).write_bytes(b"ID3EXAMPLE")
         self.air.breaks = StationBreaks(self.store.audio_dir, clips)
 
+    async def test_empty_opening_survives_automatic_recordings_until_one_dj_submission(self):
+        self._add_breaks()
+        await self.air.tick(self.now)
+        before = await self._call_keeper("host-a", "radio_status", {"channel": "main"})
+        revision = before["structuredContent"]["queue_revision"]
+        for _ in range(4):
+            current = self.store.current_segment("main")
+            self.now = current["ends_at"]
+            boundary = await self._call_keeper("host-a", "radio_status", {"channel": "main"})
+            self.assertIsNone(boundary["structuredContent"]["channel"]["now_playing"])
+            self.assertEqual(boundary["structuredContent"]["queue_revision"], revision)
+            await self.air.tick(self.now)
+            self.assertNotEqual(self.store.current_segment("main")["id"], current["id"])
+            self.assertEqual(self.air.queue_revision("host-a", "main", self.now), revision)
+
+        args = {"channel": "main", "text": "Let's listen to {song}", "consent": True,
+                "track_id": self.track["id"], "queue_revision": revision}
+        search = await self._call_keeper("host-a", "radio_search", {
+            "channel": "main", "query": "Morricone", "source": "catalog", "queue_revision": revision,
+        })
+        self.assertFalse(search["isError"], search)
+        synthesize = self.voice.synthesize
+
+        async def across_boundary(*args, **kwargs):
+            current = self.store.current_segment("main")
+            self.now = current["ends_at"]
+            await self.air.tick(self.now)
+            self.assertNotEqual(self.store.current_segment("main")["id"], current["id"])
+            return await synthesize(*args, **kwargs)
+
+        with patch.object(self.voice, "synthesize", across_boundary):
+            sent = await self._call_keeper("host-a", "radio_speak", args)
+        self.assertFalse(sent["isError"], sent)
+        stale = await self._call_keeper("host-a", "radio_speak", args)
+        self.assertEqual(stale["structuredContent"]["code"], "queue_changed")
+        self.assertEqual(len(self.voice.calls), 1)
+        self.now = self.store.current_segment("main")["ends_at"]
+        await self.air.tick(self.now)
+        self.assertEqual(self.store.current_segment("main")["id"], sent["structuredContent"]["voice_segment"]["id"])
+        self.assertEqual([s["track_id"] for s in self.store.queued_segments("main")], [self.track["id"]])
+
+    async def test_empty_opening_cannot_hide_a_cancelled_queue_entry_or_skip(self):
+        self._add_breaks()
+        await self.air.tick(self.now)
+        first = self.air.queue_revision("host-a", "main", self.now)
+        self.now = self.store.current_segment("main")["ends_at"]
+        await self.air.tick(self.now)
+        self.assertEqual(first, self.air.queue_revision("host-a", "main", self.now))
+        late = self.store.enqueue_segment(channel="main", kind=SegmentKind.SPOT, speaker="station",
+                                          duration=10, title="Manual", now=self.now)
+        self.store.finish_segment(late["id"], SegmentStatus.CANCELLED, self.now)
+        self.assertNotEqual(first, self.air.queue_revision("host-a", "main", self.now))
+        self.now = self.store.current_segment("main")["ends_at"]
+        await self.air.tick(self.now)
+        second = self.air.queue_revision("host-a", "main", self.now)
+        self.assertNotEqual(first, second)
+        self.store.finish_segment(self.store.current_segment("main")["id"], SegmentStatus.SKIPPED, self.now)
+        await self.air.tick(self.now)
+        self.assertIsNotNone(self.store.current_segment("main"))
+        self.assertNotEqual(second, self.air.queue_revision("host-a", "main", self.now))
+
+    async def test_empty_opening_ends_at_a_scheduled_campaign(self):
+        self.now = _kst_ts(16, 30) - 8
+        self._with_campaign()
+        await self.air.tick(self.now)
+        revision = self.air.queue_revision("host-a", "main", self.now)
+        self.now = self.store.current_segment("main")["ends_at"]
+        await self.air.tick(self.now)
+        self.assertEqual(self.store.current_segment("main")["title"], "Campaign")
+        campaign = self.air.queue_revision("host-a", "main", self.now)
+        self.assertNotEqual(campaign, revision)
+        self.now = self.store.current_segment("main")["ends_at"]
+        await self.air.tick(self.now)
+        self.assertNotIn(self.air.queue_revision("host-a", "main", self.now), (revision, campaign))
+
+    async def test_empty_opening_ends_when_a_final_notice_fills_the_slot(self):
+        self.now = _kst_ts(18, 0) - 13
+        self._add_breaks()
+        await self.air.tick(self.now)
+        revision = self.air.queue_revision("host-b", "cinema", self.now)
+        synthesize = self.voice.synthesize
+
+        async def across_final_notice(*args, **kwargs):
+            self.now = self.store.current_segment("cinema")["ends_at"]
+            await self.air.tick(self.now)
+            self.assertEqual(self.store.current_segment("cinema")["ends_at"], _kst_ts(18, 0))
+            return await synthesize(*args, **kwargs)
+
+        with patch.object(self.voice, "synthesize", across_final_notice):
+            sent = await self._call_keeper("host-b", "radio_speak", {
+                "channel": "cinema", "text": "Final line", "consent": True, "queue_revision": revision,
+            })
+        self.assertEqual(sent["structuredContent"]["code"], "queue_changed")
+        self.assertFalse(self.store.queued_segments("cinema"))
+
     def test_calendar_fences_month_campaign_and_channel_until_the_last_sample(self):
         tz = ZoneInfo("Asia/Seoul")
         at = datetime(2027, 1, 1, tzinfo=tz).timestamp()

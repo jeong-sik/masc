@@ -32,39 +32,124 @@ type t =
 
 module Front = Librarian_observation_laws.Front
 
-let read_unread_lines ~turns_path ~turn_log ~offset ~covered ~request ~line
+(* A comparison needs the full mark only at [line]. Everywhere else it
+   needs just the row kind. Recheck the bytes from every locked window,
+   never a timestamp, a file size or a writer notification. Retain no raw
+   row, task, trace, or verdict. In particular, invalid rows go through
+   the decoder again, including its diagnostics. *)
+module Recent = struct
+  module Hash = Agent_core_sha256
+  module Logs = Ephemeron.K1.Make (struct
+      type t = Log.Log_id.t
+
+      let equal (a : t) b = a == b
+      let hash id = Hashtbl.hash (Log.Log_id.to_string id)
+    end)
+
+  type entry = { digest : Hash.t; kind : Front.row }
+  type index = (int, entry) Hashtbl.t
+
+  let logs : index Logs.t = Logs.create 16
+  let mutex = Stdlib.Mutex.create ()
+
+  (* Keep at most one scan per live log identity. Bound the retained
+     digests by one decode chunk. Exhaustion only means decoding again. *)
+  let max_entries = Scan.max_chunk_bytes / Hash.digest_size
+
+  let find id = Stdlib.Mutex.protect mutex (fun () -> Logs.find_opt logs id)
+
+  let publish id next =
+    Stdlib.Mutex.protect mutex (fun () -> Logs.replace logs id next)
+  ;;
+end
+
+type observation =
+  { at : int
+  ; past : int
+  ; kind : Front.row
+  ; after : Log.mark option
+  ; entry : Recent.entry option
+  }
+
+let classify row : Front.row * Log.mark option =
+  match Keeper_turn_log_decode.row row with
+  | Error _ | Ok (Log.Log_started _) -> Broken, None
+  | Ok (Log.Opened _) -> Opens, None
+  | Ok (Log.Closed { after; _ }) -> Closes, Some after
+  | Ok (Log.Reset { after; _ }) -> Resets, Some after
+;;
+
+let scan (reader : Store.reader) ~turn_log ~index_neighbours ~from ~line ~step =
+  (* Turn admission does a single scan. Only repeated observations of a
+     request build an index, on the caller, and publish it once immutable. *)
+  let previous, next =
+    if index_neighbours
+    then Recent.find turn_log, Some (Hashtbl.create Store.scan_window_rows)
+    else None, None
+  in
+  let decode ~at row =
+    let past = at + String.length row + 1 in
+    match next with
+    | Some _ when at <> line ->
+      let digest = Recent.Hash.digest_string row in
+      (match Option.bind previous (fun index -> Hashtbl.find_opt index at) with
+       | Some (entry : Recent.entry) when Recent.Hash.equal entry.digest digest ->
+         { at; past; kind = entry.kind; after = None; entry = Some entry }
+       | None | Some _ ->
+         let kind, _ = classify row in
+         let entry =
+           match kind with
+           | Opens | Closes -> Some { Recent.digest; kind }
+           | Resets | Broken -> None
+         in
+         { at; past; kind; after = None; entry })
+    | None | Some _ ->
+      let kind, after = classify row in
+      { at; past; kind; after; entry = None }
+  in
+  let result =
+    Scan.fold_from_decoded reader.path ~prefix:reader.prefix ~require_row:true ~from
+      ~rows_per_read:Store.scan_window_rows ~decode ~init:from ~f:(fun (_ : int) row ->
+        (match next, row.entry with
+         | Some index, Some entry when Hashtbl.length index < Recent.max_entries ->
+           Hashtbl.add index row.at entry
+         | _ -> ());
+        step row)
+  in
+  (match result, next with
+   | Ok (Scan.Reached_end _), Some index -> Recent.publish turn_log index
+   | Ok (Scan.Reached_end _), None | Ok (Scan.Stopped _), _ | Error _, _ -> ());
+  result
+;;
+
+let read_unread_lines_with_check ~check ~turns_path ~turn_log ~offset ~covered ~request ~line
     ~(within : Librarian_log.within) =
   let not_scanned fmt = Printf.ksprintf (fun detail -> Not_scanned { detail }) fmt in
   let partial =
     match within with Whole -> false | Item _ | Bound_item _ -> true
   in
-  let step reader (_ : int) (scanned : Store.scanned) =
-    let kind : Front.row =
-      match scanned.line with
-      | Error _ | Ok (Log.Log_started _) -> Broken
-      | Ok (Log.Opened _) -> Opens
-      | Ok (Log.Closed _) -> Closes
-      | Ok (Log.Reset _) -> Resets
-    in
-    match Front.inspect line partial request scanned.at scanned.past kind with
+  let step reader scanned =
+    check ();
+    match Front.inspect line partial request scanned.at scanned.past scanned.kind with
     | Pass when scanned.at = line ->
-      (match scanned.line with
-       | Ok (Log.Closed { after; _ } | Log.Reset { after; _ }) ->
+      (match scanned.after with
+       | Some after ->
          let intact =
            partial &&
-           Librarian_unread.can_resume reader
+           Librarian_unread.can_resume_with_check ~check reader
              (Librarian_cursor.of_position ~file:turn_log ~offset ~covered (Through { line; within }))
          in
          if Front.joins ( = ) line scanned.past offset covered after partial intact
          then Scan.Continue scanned.past
          else Scan.Stop (not_scanned "the unit at byte %d no longer matches the read end" line)
-       | Ok (Log.Log_started _ | Log.Opened _) | Error _ ->
+       | None ->
          Scan.Stop (not_scanned "byte %d ends no unit" line))
     | Pass -> Scan.Continue scanned.past
     | Reset -> Scan.Stop (Reset_at { offset = scanned.at })
     | Reject ->
       Scan.Stop (not_scanned "invalid turn log row or boundary at byte %d" scanned.at)
   in
+  check ();
   let from = Front.start line request in
   if from < 0 then not_scanned "negative turn log position %d" from
   else
@@ -76,7 +161,13 @@ let read_unread_lines ~turns_path ~turn_log ~offset ~covered ~request ~line
       if not (Front.anchor Log.Log_id.equal turn_log observed)
       then not_scanned "a different turn log occupies this path"
       else (
-        match Store.scan_from reader ~from ~require_row:true ~init:from ~f:(step reader) with
+        check ();
+        (* Avoid an empty index when only the named unit is expected.
+           This hint never shortens the scan, even if an append races it. *)
+        let index_neighbours =
+          Option.is_some request && (from <> line || reader.length > offset)
+        in
+        match scan reader ~turn_log ~index_neighbours ~from ~line ~step:(step reader) with
         | Ok (Scan.Stopped found) -> found
         | Ok (Scan.Reached_end past) ->
           let clean = Front.reached line request past in
@@ -87,6 +178,8 @@ let read_unread_lines ~turns_path ~turn_log ~offset ~covered ~request ~line
           not_scanned "byte %d starts no line of the turn log, which is %d bytes long" from length
         | Error (Scan.Scan_failed error) -> Not_scanned { detail = Scan.error_to_string error })
 ;;
+
+let read_unread_lines = read_unread_lines_with_check ~check:Fun.id
 
 (* The same reading as the turn boundary's ([Keeper_turn_driver_try_provider.
    turn_starts]): a count of closed messages becomes the atom that opens at or

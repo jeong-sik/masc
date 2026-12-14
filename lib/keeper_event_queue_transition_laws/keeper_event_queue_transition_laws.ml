@@ -1,4 +1,20 @@
 
+(** val negb : bool -> bool **)
+
+let negb = function
+| true -> false
+| false -> true
+
+
+
+(** val forallb : ('a1 -> bool) -> 'a1 list -> bool **)
+
+let forallb f =
+  let rec forallb0 = function
+  | [] -> true
+  | a :: l0 -> (&&) (f a) (forallb0 l0)
+  in forallb0
+
 type transition_kind =
 | TK_Cancel
 | TK_Transfer
@@ -91,3 +107,236 @@ let validate_decide count entry_equal source_equal =
     then PV_Exact
     else if source_equal then PV_Incarnation_changed else PV_Snapshot_changed
   | CC_Many -> PV_Duplicated
+
+module Verdict =
+ struct
+  type evidence =
+  | Absent
+  | Pending
+  | Settled
+  | Conflict
+
+  type decision =
+  | Insert
+  | Resume
+  | Confirm
+  | Withhold
+
+  (** val observe : bool -> bool -> bool -> evidence **)
+
+  let observe same_post same_payload terminal =
+    if same_post
+    then if same_payload
+         then if terminal then Settled else Pending
+         else Conflict
+    else Absent
+
+  (** val combine : evidence -> evidence -> evidence **)
+
+  let combine a b =
+    match a with
+    | Absent -> b
+    | Pending ->
+      (match b with
+       | Absent -> a
+       | Pending -> Conflict
+       | Settled -> Conflict
+       | Conflict -> Conflict)
+    | Settled ->
+      (match b with
+       | Absent -> a
+       | Pending -> Conflict
+       | Settled -> Settled
+       | Conflict -> Conflict)
+    | Conflict ->
+      (match b with
+       | Absent -> a
+       | Pending -> Conflict
+       | Settled -> Conflict
+       | Conflict -> Conflict)
+
+  (** val decide : evidence -> decision **)
+
+  let decide = function
+  | Absent -> Insert
+  | Pending -> Resume
+  | Settled -> Confirm
+  | Conflict -> Withhold
+ end
+
+module Checkpoint =
+ struct
+  type boundary =
+  | Snapshot
+  | Keeper_directory
+  | Workspace_directory
+
+  type operation =
+  | Strict_rename
+  | Retire_wal
+
+  (** val required : operation -> boundary list **)
+
+  let required = function
+  | Strict_rename -> Keeper_directory :: (Workspace_directory :: [])
+  | Retire_wal ->
+    Snapshot :: (Keeper_directory :: (Workspace_directory :: []))
+
+  (** val run : (boundary -> 'a1 option) -> boundary list -> 'a1 option **)
+
+  let run check =
+    let rec run0 = function
+    | [] -> None
+    | step :: rest ->
+      (match check step with
+       | Some reason -> Some reason
+       | None -> run0 rest)
+    in run0
+
+  (** val confirm : (boundary -> 'a1 option) -> operation -> 'a1 option **)
+
+  let confirm check op =
+    run check (required op)
+ end
+
+module Coverage =
+ struct
+  type evidence =
+  | Projected
+  | Copied
+  | Displaced
+  | Replay
+
+  (** val classify : bool -> bool -> bool -> bool -> bool -> evidence **)
+
+  let classify snapshot projected copied older retained_id =
+    if snapshot
+    then if projected
+         then Projected
+         else if copied
+              then Copied
+              else if (&&) older retained_id then Displaced else Replay
+    else Replay
+
+  (** val covered : evidence -> bool **)
+
+  let covered = function
+  | Projected -> true
+  | Copied -> true
+  | Displaced -> true
+  | Replay -> false
+
+  (** val may_retire : ('a1 -> evidence) -> 'a1 list -> bool **)
+
+  let may_retire certificate rows = match rows with
+  | [] -> false
+  | _ :: _ -> forallb (fun row -> covered (certificate row)) rows
+ end
+
+module Retained =
+ struct
+  type 'a evidence =
+  | Exact of 'a
+  | Conflict
+
+  type result =
+  | Import
+  | Missing
+  | Disagrees
+  | Incomplete
+
+  (** val combine :
+      ('a1 -> 'a1 -> bool) -> 'a1 evidence -> 'a1 evidence -> 'a1 evidence **)
+
+  let combine eqb left right =
+    match left with
+    | Exact x ->
+      (match right with
+       | Exact y -> if eqb x y then left else Conflict
+       | Conflict -> Conflict)
+    | Conflict -> Conflict
+
+  (** val lookup :
+      ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 evidence option -> bool -> result **)
+
+  let lookup eqb requested entry complete =
+    match entry with
+    | Some y ->
+      (match y with
+       | Exact x -> if eqb x requested then Import else Disagrees
+       | Conflict -> Disagrees)
+    | None -> if complete then Missing else Incomplete
+ end
+
+module Publication =
+ struct
+  type action =
+  | Keep
+  | Refresh
+  | Reconfirm
+  | Write
+
+  (** val plan : bool -> bool -> bool -> action **)
+
+  let plan unchanged strict confirmed =
+    if unchanged
+    then if strict then if confirmed then Refresh else Reconfirm else Keep
+    else Write
+ end
+
+module Receipt =
+ struct
+  type action =
+  | Insert
+  | Resume
+  | Confirm_queue
+  | Sync_digest
+  | Withhold
+
+  (** val route : Verdict.evidence -> Verdict.evidence -> action **)
+
+  let route digest queue =
+    match Verdict.decide (Verdict.combine digest queue) with
+    | Verdict.Insert -> Insert
+    | Verdict.Resume -> Resume
+    | Verdict.Confirm ->
+      (match digest with
+       | Verdict.Absent -> Confirm_queue
+       | Verdict.Pending -> Confirm_queue
+       | Verdict.Settled -> Sync_digest
+       | Verdict.Conflict -> Confirm_queue)
+    | Verdict.Withhold -> Withhold
+ end
+
+module Occurrence =
+ struct
+  (** val select : count_class -> bool -> bool -> selection_decision **)
+
+  let select count same_source same_generation =
+    selection_decide count ((&&) same_source same_generation)
+
+  (** val restore : ('a1 -> bool) -> 'a1 -> 'a1 option -> 'a1 option **)
+
+  let restore matches current legacy =
+    if matches current
+    then Some current
+    else (match legacy with
+          | Some old -> if matches old then Some old else None
+          | None -> None)
+ end
+
+module TransferOwner =
+ struct
+  type side =
+  | Outgoing
+  | Incoming
+
+  (** val accepts :
+      ('a1 -> 'a1 -> bool) -> side -> 'a1 -> 'a1 -> 'a1 -> bool **)
+
+  let accepts eqb side0 owner sender target =
+    (&&) (negb (eqb sender target))
+      (match side0 with
+       | Outgoing -> eqb owner sender
+       | Incoming -> eqb owner target)
+ end

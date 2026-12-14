@@ -214,7 +214,21 @@ let test_a_stopped_writer () =
     let krow = keeper_row_of config keeper in
     check string "the Keeper's row shows the same stopped store"
       (Yojson.Safe.to_string row) (Yojson.Safe.to_string (member "row" krow));
-    check bool "the section counts it" true (member "error" (Health.section_json ~config) = `Int 1))
+    check bool "the section counts it" true (member "error" (Health.section_json ~config) = `Int 1);
+    let path =
+      Masc.Keeper_memory_os_current_layout.path_for_keepers_dir
+        ~keepers_dir:(Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.base_path)
+        ~keeper_id:keeper
+    in
+    let observe bytes =
+      Out_channel.with_open_bin path (fun oc -> output_string oc bytes);
+      let row = Executor_pool_ref.with_worker_context (fun () -> row_of config) in
+      check string "adoption names the current snapshot"
+        (Agent_core.Checkpoint_objects.digest_of_bytes bytes :> string)
+        (text "sha" (member "snapshot_file" row))
+    in
+    observe "first";
+    observe "other")
     ()
 ;;
 
@@ -339,6 +353,46 @@ let close_a_turn_with_an_item config =
   | Error (_ : Masc.Keeper_turn_log_store.append_error) -> fail "the turn was not appended"
 ;;
 
+let test_worker_reads_the_current_writer_and_request () =
+  let module Start = Masc.Keeper_request_start in
+  Eio_main.run (fun env ->
+    Eio.Switch.run (fun sw ->
+      let config = Masc.Workspace.default_config (Filename.temp_dir "health-worker" "") in
+      let pool = Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env) in
+      let keepers_dir = Masc.Workspace.keepers_runtime_dir config in
+      let trace_id = "trace-" ^ keeper in
+      let unit =
+        match Deps.write_closed_turn_log ~keepers_dir ~keeper_name:keeper ~trace_id [ 1 ] with
+        | [ unit ] -> unit
+        | _ -> fail "expected a single completed turn"
+      in
+      Deps.commit_memory_read ~config ~keeper_name:keeper ~trace_id ~working_state:Keep unit;
+      let (_ : Writer.view) = Deps.booted_memory_writer_view ~sw ~config keeper in
+      Eio.Switch.on_release sw (fun () -> Start.forget ~config ~keeper_name:keeper);
+      let record sends_from =
+        Start.of_request ~config ~keeper_name:keeper ~trace_id ~sends_from
+        |> Start.record ~config ~keeper_name:keeper
+      in
+      let refresh () = Domain_pool.submit_cpu ~name:__FUNCTION__ pool (fun () -> row_of config) in
+      record 2;
+      let row = refresh () in
+      check bool "the read end is current" true (member "unread" row = `Bool false);
+      check bool "the request omits an unread message" true (List.mem "W2" (alarms row));
+      record 1;
+      close_a_turn_with_an_item config;
+      let row = refresh () in
+      check bool "a new item is unread" true (member "unread" row = `Bool true);
+      check bool "the latest request covers the gap" false (List.mem "W2" (alarms row));
+      check string "both views use the new request" "not_behind" (text "kind" (member "request" row));
+      check bool "the same observation as on the calling fiber" true
+        (Yojson.Safe.equal (row_of config) row);
+      Unix.truncate (turns_path config) unit.line;
+      let row = refresh () in
+      check string "a lost unit cannot validate the request" "not_comparable"
+        (text "kind" (member "request" row));
+      check bool "a failed read remains unread" true (member "unread" row = `Bool true)))
+;;
+
 let question_id =
   match
     Masc.Librarian_question_id.of_halves ~front:(String.make 32 'c') ~back:(String.make 32 'd')
@@ -443,6 +497,8 @@ let () =
       , [ test_case "a process without writers" `Quick test_a_process_without_writers
         ; test_case "a registered Keeper before its writer" `Quick test_a_keeper_before_its_writer
         ; test_case "an open writer" `Quick test_an_open_writer
+        ; test_case "worker reads the current writer and request" `Quick
+            test_worker_reads_the_current_writer_and_request
         ; test_case "a stopped writer" `Quick test_a_stopped_writer
         ; test_case "a writer resting on an input fault" `Quick test_a_writer_resting_on_an_input_fault
         ; test_case "a writer every slot refused without a size" `Quick

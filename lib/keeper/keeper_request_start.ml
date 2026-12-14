@@ -104,7 +104,9 @@ let of_view ~lines_since start (view : Librarian_writer.view) =
         if not (Front.anchor Keeper_turn_log.Log_id.equal view.turn_log (Some turn_log))
         then Not_comparable Lines_unread
         else
-          let lines = { turn_log; line; within; log_end = offset } in
+          (* Equal request ids can come from separate parses. Use the writer's
+             identity so its per-log decode index survives the next request. *)
+          let lines = { turn_log = view.turn_log; line; within; log_end = offset } in
           (match (lines_since lines : Keeper_covered_point.unread_lines) with
            | Reset_at { offset } -> Not_comparable (Reset_between { offset })
            | Not_scanned { detail = (_ : string) } -> Not_comparable Lines_unread
@@ -115,13 +117,15 @@ let of_view ~lines_since start (view : Librarian_writer.view) =
              else Not_behind { sends_from = start.sends_from; read_end }))
 ;;
 
-let standing ~config ~keeper_name view =
+let standing_with_check ~check ~config ~keeper_name view =
   match latest ~config ~keeper_name, view with
   | None, (Some (_ : Librarian_writer.view) | None) -> Unknown_until_next_request
   | Some (_ : t), None -> View_unavailable
   | Some start, Some view ->
     let turns_path = turns_path ~config ~keeper_name in
     of_view start view ~lines_since:(fun { turn_log; line; within; log_end } ->
-      Keeper_covered_point.read_unread_lines ~turns_path ~turn_log ~line ~within
+      Keeper_covered_point.read_unread_lines_with_check ~check ~turns_path ~turn_log ~line ~within
         ~offset:view.turn_log_offset ~covered:view.covered ~request:(Some log_end))
 ;;
+
+let standing = standing_with_check ~check:Fun.id

@@ -301,3 +301,642 @@ Proof.
   - repeat (constructor; [simpl; intuition discriminate |]); constructor.
   - repeat (constructor; [simpl; intuition discriminate |]); constructor.
 Qed.
+
+(** Reconciliation can race the earlier publication's removal from
+    pending. Accumulate all evidence for this Keeper and post. Two pending
+    entries are inconsistent. Several matching terminal records are normal
+    while a projection is being retired. Delivery only confirms the handoff
+    to the queue, including a later cancellation or transfer. *)
+Module Verdict.
+
+Inductive evidence := Absent | Pending | Settled | Conflict.
+Inductive decision := Insert | Resume | Confirm | Withhold.
+
+Definition observe (same_post same_payload terminal : bool) :=
+  if same_post then
+    if same_payload then if terminal then Settled else Pending
+    else Conflict
+  else Absent.
+
+Definition combine a b :=
+  match a, b with
+  | Absent, e | e, Absent => e
+  | Settled, Settled => Settled
+  | _, _ => Conflict
+  end.
+
+Definition collect entries := fold_right combine Absent entries.
+
+Definition decide evidence :=
+  match evidence with
+  | Absent => Insert
+  | Pending => Resume
+  | Settled => Confirm
+  | Conflict => Withhold
+  end.
+
+Theorem observe_exact post payload terminal :
+  observe post payload terminal = Settled <->
+  post = true /\ payload = true /\ terminal = true.
+Proof. destruct post, payload, terminal; simpl; intuition congruence. Qed.
+
+Theorem order_independent a b rest :
+  combine a (combine b rest) = combine b (combine a rest).
+Proof. destruct a,b,rest; reflexivity. Qed.
+
+Theorem evidence_append xs ys :
+  collect (xs ++ ys) = combine (collect xs) (collect ys).
+Proof.
+  induction xs as [|x xs IH]; [reflexivity|].
+  change (combine x (collect (xs ++ ys)) = combine (combine x (collect xs)) (collect ys)).
+  rewrite IH. destruct x, (collect xs), (collect ys); reflexivity.
+Qed.
+
+Theorem insert_iff entries :
+  decide (collect entries) = Insert <-> Forall (fun x => x = Absent) entries.
+Proof.
+  induction entries as [|x xs IH].
+  - split; constructor.
+  - rewrite Forall_cons_iff, <- IH.
+    cbn [collect fold_right]. fold (collect xs).
+    destruct x, (collect xs); simpl; intuition congruence.
+Qed.
+
+Theorem resume_iff entries :
+  decide (collect entries) = Resume <->
+  exists before after, entries = before ++ Pending :: after /\
+    Forall (fun e => e = Absent) before /\ Forall (fun e => e = Absent) after.
+Proof.
+  split.
+  - induction entries as [|e es IH]; [discriminate|].
+    change (collect (e :: es)) with (combine e (collect es)).
+    destruct e.
+    + intro D. destruct (IH D) as (b & a & -> & B & A).
+      exists (Absent :: b), a. split; [reflexivity|]. split; auto.
+    + intro D. exists [], es. split; [reflexivity|]. split; [constructor|].
+      apply insert_iff. destruct (collect es); simpl in *; congruence.
+    + destruct (collect es); discriminate.
+    + destruct (collect es); discriminate.
+  - intros (b & a & -> & B & A).
+    apply insert_iff in B, A. rewrite evidence_append.
+    change (decide (combine (collect b) (combine Pending (collect a))) = Resume).
+    destruct (collect b), (collect a); simpl in *; congruence.
+Qed.
+
+Theorem confirm_iff entries :
+  decide (collect entries) = Confirm <->
+  In Settled entries /\ Forall (fun x => x = Absent \/ x = Settled) entries.
+Proof.
+  induction entries as [|e es IH].
+  - simpl. intuition congruence.
+  - assert (Clean : Forall (fun x => x = Absent \/ x = Settled) es <->
+        (collect es = Absent \/ collect es = Settled)).
+    { clear IH. induction es as [|r rs H]; [simpl; intuition|].
+      rewrite Forall_cons_iff, H. change (collect (r :: rs)) with (combine r (collect rs)).
+      destruct r, (collect rs); simpl; intuition congruence. }
+    rewrite Forall_cons_iff, Clean. rewrite Clean in IH.
+    change (collect (e :: es)) with (combine e (collect es)).
+    destruct e, (collect es); simpl in *; intuition congruence.
+Qed.
+
+Theorem conflict_dominates before after :
+  decide (collect (before ++ Conflict :: after)) = Withhold.
+Proof.
+  rewrite evidence_append.
+  change (decide (combine (collect before) (combine Conflict (collect after))) = Withhold).
+  destruct (collect before), (collect after); reflexivity.
+Qed.
+
+Theorem settled_never_requeues before after :
+  decide (collect (before ++ Settled :: after)) = Confirm \/
+  decide (collect (before ++ Settled :: after)) = Withhold.
+Proof.
+  rewrite evidence_append.
+  change (decide (combine (collect before) (combine Settled (collect after))) = Confirm \/
+          decide (combine (collect before) (combine Settled (collect after))) = Withhold).
+  destruct (collect before), (collect after); simpl; auto.
+Qed.
+
+Theorem project_then_retire others :
+  decide (collect (Settled :: Settled :: others)) =
+  decide (collect (Settled :: others)).
+Proof.
+  change (decide (combine Settled (combine Settled (collect others))) =
+          decide (combine Settled (collect others))).
+  destruct (collect others); reflexivity.
+Qed.
+Theorem left_scan entries acc :
+  fold_left combine entries acc = combine acc (collect entries).
+Proof.
+  revert acc. induction entries as [|e es IH]; intro acc.
+  - destruct acc; reflexivity.
+  - change (fold_left combine es (combine acc e) =
+            combine acc (combine e (collect es))).
+    rewrite IH. destruct acc,e,(collect es); reflexivity.
+Qed.
+
+Theorem interrupted_publication rows :
+  decide (collect rows) = Insert ->
+  decide (collect (Pending :: rows)) = Resume /\
+  decide (collect (Settled :: rows)) = Confirm /\
+  decide (collect (Pending :: Settled :: rows)) = Withhold.
+Proof.
+  change (decide (collect rows) = Insert ->
+     decide (combine Pending (collect rows)) = Resume /\
+     decide (combine Settled (collect rows)) = Confirm /\
+     decide (combine Pending (combine Settled (collect rows))) = Withhold).
+  destruct (collect rows); simpl; intuition congruence.
+Qed.
+End Verdict.
+
+(** A transition WAL may be absorbed by an unrelated write or an
+    out-of-order projection. Read-time retirement must also account for
+    a visible rename whose sync returned an error. A strict rename already
+    covered the file and its immediate directory, but the Keeper directory
+    and the workspace metadata directory may themselves be new. *)
+Module Checkpoint.
+
+Inductive boundary := Snapshot | Keeper_directory | Workspace_directory.
+Inductive operation := Strict_rename | Retire_wal.
+
+Definition required op :=
+  match op with
+  | Strict_rename => [Keeper_directory; Workspace_directory]
+  | Retire_wal => [Snapshot; Keeper_directory; Workspace_directory]
+  end.
+
+Section Barrier.
+Variable failure : Type.
+Variable check : boundary -> option failure.
+
+Fixpoint run steps :=
+  match steps with
+  | [] => None
+  | step :: rest =>
+    match check step with
+    | Some reason => Some reason
+    | None => run rest
+    end
+  end.
+
+Definition confirm op := run (required op).
+
+Theorem complete_iff steps :
+  run steps = None <-> forall step, In step steps -> check step = None.
+Proof.
+  induction steps as [|s rest IH].
+  - simpl; intuition.
+  - simpl. destruct (check s) eqn:C.
+    + split; [discriminate|]. intro H. specialize (H s (or_introl eq_refl)). congruence.
+    + rewrite IH. split.
+      * intros H step [<-|I]; auto.
+      * intros H step I. apply H. auto.
+Qed.
+
+Theorem first_failure steps reason :
+  run steps = Some reason <->
+  exists prefix step suffix, steps = prefix ++ step :: suffix /\
+    (forall prior, In prior prefix -> check prior = None) /\ check step = Some reason.
+Proof.
+  split.
+  - induction steps as [|s rest IH]; simpl; [discriminate|].
+    destruct (check s) eqn:C.
+    + intro H. inversion H; subst. exists [], s, rest. split; [reflexivity|]. split; [intros b I; inversion I|assumption].
+    + intro H. destruct (IH H) as (p & step & suff & -> & P & R).
+      exists (s :: p), step, suff. split; [reflexivity|]. split; [|assumption].
+      intros prior [<-|I]; auto.
+  - intros (p & step & suff & -> & P & R).
+    induction p as [|s p IH]; simpl; [rewrite R; reflexivity|].
+    rewrite (P s (or_introl eq_refl)). apply IH. intros b H. apply P. right. exact H.
+Qed.
+
+Theorem retire_iff :
+  confirm Retire_wal = None <-> forall step, check step = None.
+Proof.
+  unfold confirm. rewrite complete_iff. split; auto.
+  intros H b. apply H. destruct b; simpl; auto.
+Qed.
+
+Theorem visible_requires_recheck :
+  confirm Retire_wal = None <->
+    check Snapshot = None /\ confirm Strict_rename = None.
+Proof.
+  unfold confirm. simpl. destruct (check Snapshot); intuition congruence.
+Qed.
+End Barrier.
+
+(** A write, even one unrelated to a verdict, invalidates a previous
+    confirmation. The next retirement relies on the current snapshot. *)
+Inductive phase := Logged | Visible | Confirmed | Retired.
+Inductive event := Publish | Recheck | Retire.
+Definition advance (p : phase) event (sync_ok : bool) :=
+  match event with
+  | Publish => Visible
+  | Recheck => if sync_ok then Confirmed else Visible
+  | Retire => match p with Confirmed => Retired | _ => p end
+  end.
+
+Theorem unconfirmed_writes_keep_log p ok :
+  advance (advance p Publish ok) Retire ok = Visible.
+Proof. reflexivity. Qed.
+
+Theorem retirement_after_recheck failure check p :
+  advance (advance p Recheck
+    (match confirm failure check Retire_wal with None => true | Some _ => false end))
+    Retire false = Retired <-> forall step, check step = None.
+Proof.
+  rewrite <- retire_iff. destruct (confirm failure check Retire_wal);
+    simpl; intuition congruence.
+Qed.
+End Checkpoint.
+
+(** Classify each WAL row against the snapshot as it was read. A row
+    reconstructed from a predecessor's journal is never snapshot evidence.
+    An exact copy in the durable outbox already covers the row, even when
+    another transition projected first. *)
+Module Coverage.
+
+Inductive evidence := Projected | Copied | Displaced | Replay.
+
+Definition classify (snapshot projected copied older retained_id : bool) :=
+  if snapshot then
+    if projected then Projected
+    else if copied then Copied
+    else if older && retained_id then Displaced
+    else Replay
+  else Replay.
+
+Definition covered entry :=
+  match entry with Projected | Copied | Displaced => true | Replay => false end.
+
+Definition may_retire {A : Type} (certificate : A -> evidence) (rows : list A) :=
+  match rows with
+  | [] => false
+  | _ :: _ => forallb (fun row => covered (certificate row)) rows
+  end.
+
+Theorem covered_iff snapshot projected copied older retained_id :
+  covered (classify snapshot projected copied older retained_id) = true <->
+  snapshot = true /\
+  (projected = true \/ copied = true \/ older = true /\ retained_id = true).
+Proof.
+  destruct snapshot, projected, copied, older, retained_id; simpl; intuition congruence.
+Qed.
+
+Theorem retire_iff A (certificate : A -> evidence) rows :
+  may_retire certificate rows = true <->
+  rows <> [] /\ forall row, In row rows -> certificate row <> Replay.
+Proof.
+  destruct rows as [|r rest]; [simpl; intuition congruence|].
+  unfold may_retire. rewrite forallb_forall. split.
+  - intro H. split; [discriminate|]. intros row I. specialize (H _ I).
+    destruct (certificate row); discriminate.
+  - intros [_ H] row I. specialize (H _ I).
+    destruct (certificate row); try reflexivity; contradiction.
+Qed.
+
+Theorem replay_blocks_retirement A (certificate : A -> evidence) before row after :
+  certificate row = Replay ->
+  may_retire certificate (before ++ row :: after) = false.
+Proof.
+  intro E. destruct (may_retire _ _) eqn:D; [|reflexivity].
+  apply retire_iff in D. destruct D as [_ D].
+  exfalso. apply (D row); [apply in_or_app; right; simpl; auto|assumption].
+Qed.
+
+Theorem mixed_snapshot_is_ready :
+  may_retire (fun e => e) [Copied; Projected; Displaced] = true.
+Proof. reflexivity. Qed.
+End Coverage.
+
+(** Projected verdicts that predate the per-post digest can be split across
+    day files. Count only validated terminal receipts, each paired with its
+    normalized payload fingerprint. A disagreement is permanent. Absence
+    allows admission only when all files were readable and decodable. *)
+Module Retained.
+
+Inductive evidence (A : Type) := Exact (value : A) | Conflict.
+Arguments Exact {A} _.
+Arguments Conflict {A}.
+Inductive result := Import | Missing | Disagrees | Incomplete.
+
+Section Index.
+Context {A : Type} (eqb : A -> A -> bool).
+
+Definition combine (left right : evidence A) :=
+  match left, right with
+  | Exact x, Exact y => if eqb x y then left else Conflict
+  | _, _ => Conflict
+  end.
+
+Definition lookup (requested : A) entry (complete : bool) :=
+  match entry with
+  | None => if complete then Missing else Incomplete
+  | Some (Exact x) => if eqb x requested then Import else Disagrees
+  | Some Conflict => Disagrees
+  end.
+
+Theorem missing_iff requested entry complete :
+  lookup requested entry complete = Missing <-> entry = None /\ complete = true.
+Proof.
+  destruct entry as [[x|]|], complete; simpl;
+    try destruct (eqb x requested); intuition congruence.
+Qed.
+
+Theorem disagreement_persists left right :
+  combine (combine left Conflict) right = Conflict /\
+  combine left (combine Conflict right) = Conflict.
+Proof. destruct left; split; reflexivity. Qed.
+
+Hypothesis reflects : forall a b, eqb a b = true <-> a = b.
+
+Theorem combine_exact left right x :
+  combine left right = Exact x <-> left = Exact x /\ right = Exact x.
+Proof.
+  destruct left as [a|], right as [b|]; simpl; try (intuition congruence).
+  destruct (eqb a b) eqn:E.
+  - apply reflects in E. intuition congruence.
+  - assert (a <> b) by (intro H; apply reflects in H; congruence).
+    intuition congruence.
+Qed.
+
+Theorem same_entries (left right : evidence A) :
+  (forall x, left = Exact x <-> right = Exact x) -> left = right.
+Proof.
+  destruct left as [x|], right as [y|]; intros H; try reflexivity.
+  - specialize (H x). intuition congruence.
+  - specialize (H x). intuition congruence.
+  - specialize (H y). intuition congruence.
+Qed.
+
+Theorem day_order left right : combine left right = combine right left.
+Proof. apply same_entries. intros. rewrite !combine_exact. tauto. Qed.
+
+Theorem day_grouping first second third :
+  combine (combine first second) third = combine first (combine second third).
+Proof. apply same_entries. intros. rewrite !combine_exact. tauto. Qed.
+
+Theorem repeated_receipt entry : combine entry entry = entry.
+Proof. apply same_entries. intros. rewrite combine_exact. tauto. Qed.
+
+Theorem import_iff requested entry complete :
+  lookup requested entry complete = Import <-> entry = Some (Exact requested).
+Proof.
+  destruct entry as [[x|]|]; simpl; try (destruct complete; intuition congruence).
+  destruct (eqb x requested) eqn:E.
+  - apply reflects in E. intuition congruence.
+  - assert (x <> requested) by (intro H; apply reflects in H; congruence).
+    intuition congruence.
+Qed.
+
+End Index.
+End Retained.
+
+(** The caller has read the current snapshot under the Keeper owner lock.
+    Identity comparison includes the file generation and revision. It is
+    sampled only for an unchanged strict operation. A confirmed hit can
+    refresh the live projection without another write or notification. *)
+Module Publication.
+
+Inductive action := Keep | Refresh | Reconfirm | Write.
+
+Definition plan (unchanged strict confirmed : bool) :=
+  if unchanged then
+    if strict then if confirmed then Refresh else Reconfirm
+    else Keep
+  else Write.
+
+Theorem write_iff unchanged strict confirmed :
+  plan unchanged strict confirmed = Write <-> unchanged = false.
+Proof. destruct unchanged, strict, confirmed; simpl; intuition congruence. Qed.
+
+Theorem refresh_iff unchanged strict confirmed :
+  plan unchanged strict confirmed = Refresh <->
+    unchanged = true /\ strict = true /\ confirmed = true.
+Proof. destruct unchanged, strict, confirmed; simpl; intuition congruence. Qed.
+
+Theorem reconfirm_iff unchanged strict confirmed :
+  plan unchanged strict confirmed = Reconfirm <->
+    unchanged = true /\ strict = true /\ confirmed = false.
+Proof. destruct unchanged, strict, confirmed; simpl; intuition congruence. Qed.
+
+(** [count] is the number of pending sources with the exact stored
+    fingerprint. An earlier observation alone carries no standing.
+    The two completion flags cover the checkpoint and WAL retirement. *)
+Definition publish_pending count incarnation confirmed (checkpoint retired : bool) :=
+  match selection_decide count incarnation with
+  | SEL_Exact =>
+    match plan true true confirmed with
+    | Refresh => true
+    | Reconfirm => checkpoint && retired
+    | Keep | Write => false
+    end
+  | SEL_Not_pending | SEL_Incarnation_changed | SEL_Ambiguous => false
+  end.
+
+Theorem publish_iff count incarnation confirmed checkpoint retired :
+  publish_pending count incarnation confirmed checkpoint retired = true <->
+    count = CC_One /\ incarnation = true /\
+      (confirmed = true \/ checkpoint = true /\ retired = true).
+Proof.
+  unfold publish_pending, plan, selection_decide.
+  destruct count, incarnation, confirmed, checkpoint, retired;
+    simpl; split; intro H; try discriminate; try solve [intuition congruence]; repeat split; auto.
+Qed.
+
+Theorem consumed_never_reappears incarnation confirmed checkpoint retired :
+  publish_pending CC_Zero incarnation confirmed checkpoint retired = false.
+Proof. reflexivity. Qed.
+
+Theorem replaced_cannot_refresh count confirmed checkpoint retired :
+  publish_pending count false confirmed checkpoint retired = false.
+Proof. destruct count; reflexivity. Qed.
+
+Theorem recheck_after_visible_rename failure check retired :
+  publish_pending CC_One true false
+    (match Checkpoint.confirm failure check Checkpoint.Strict_rename with
+     | Some _ => false | None => true end) retired = true <->
+    check Checkpoint.Keeper_directory = None /\
+    check Checkpoint.Workspace_directory = None /\ retired = true.
+Proof.
+  unfold publish_pending, Checkpoint.confirm. simpl.
+  destruct (check Checkpoint.Keeper_directory), (check Checkpoint.Workspace_directory);
+    simpl; intuition congruence.
+Qed.
+
+End Publication.
+
+(** The snapshot confirmation cache says nothing about a second file.
+    A previously failed digest publication can leave matching bytes visible.
+    Require independent confirmation on that path, even when the queue was
+    strictly written by another operation. *)
+Module Receipt.
+
+Inductive action := Insert | Resume | Confirm_queue | Sync_digest | Withhold.
+
+Definition route digest queue :=
+  match Verdict.decide (Verdict.combine digest queue) with
+  | Verdict.Insert => Insert
+  | Verdict.Resume => Resume
+  | Verdict.Withhold => Withhold
+  | Verdict.Confirm =>
+    match digest with
+    | Verdict.Settled => Sync_digest
+    | _ => Confirm_queue
+    end
+  end.
+
+Definition finished digest queue (digest_ok queue_ok : bool) :=
+  match route digest queue with
+  | Sync_digest => digest_ok && queue_ok
+  | Confirm_queue => queue_ok
+  | _ => false
+  end.
+
+Theorem independent_confirmation queue digest_ok queue_ok :
+  finished Verdict.Settled queue digest_ok queue_ok = true <->
+    (queue = Verdict.Absent \/ queue = Verdict.Settled) /\
+      digest_ok = true /\ queue_ok = true.
+Proof.
+  destruct queue, digest_ok, queue_ok; cbv; intuition congruence.
+Qed.
+
+Theorem queue_only_iff digest queue :
+  route digest queue = Confirm_queue <->
+    digest = Verdict.Absent /\ queue = Verdict.Settled.
+Proof. destruct digest, queue; cbv; intuition congruence. Qed.
+
+Theorem interrupted_import queue :
+  finished Verdict.Settled queue false true = false.
+Proof. destruct queue; reflexivity. Qed.
+
+Theorem new_requires_both_absent digest queue :
+  route digest queue = Insert <->
+    digest = Verdict.Absent /\ queue = Verdict.Absent.
+Proof. destruct digest, queue; cbv; intuition congruence. Qed.
+
+Theorem source_contradiction_blocks digest queue :
+  route digest queue = Withhold <->
+    Verdict.combine digest queue = Verdict.Conflict.
+Proof. destruct digest, queue; cbv; intuition congruence. Qed.
+
+End Receipt.
+
+(** A pending schedule row is indexed by its enclosing post. Reprioritizing
+    the same row keeps the post, but two such rows are ambiguous. Recheck
+    both the originally observed typed value and its admission generation.
+    A compact source uses the same restoration candidates as a full one. *)
+Module Occurrence.
+
+Definition select count (same_source same_generation : bool) :=
+  selection_decide count (same_source && same_generation).
+
+Theorem select_iff count same_source same_generation :
+  select count same_source same_generation = SEL_Exact <->
+    count = CC_One /\ same_source = true /\ same_generation = true.
+Proof.
+  destruct count, same_source, same_generation; cbv; intuition congruence.
+Qed.
+
+Theorem publish_iff count same_source same_generation confirmed checkpoint retired :
+  Publication.publish_pending count (same_source && same_generation)
+    confirmed checkpoint retired = true <->
+    select count same_source same_generation = SEL_Exact /\
+    (confirmed = true \/ checkpoint = true /\ retired = true).
+Proof. rewrite Publication.publish_iff, select_iff, andb_true_iff. tauto. Qed.
+
+Section Reconstruction.
+Context {A : Type} (matches : A -> bool) (current : A).
+
+Definition restore (legacy : option A) :=
+  if matches current then Some current
+  else match legacy with
+       | Some old => if matches old then Some old else None
+       | None => None
+       end.
+
+Theorem restored_has_evidence legacy row :
+  restore legacy = Some row -> matches row = true.
+Proof.
+  unfold restore. destruct (matches current) eqn:E.
+  - intro H. congruence.
+  - destruct legacy as [old|]; [|discriminate].
+    destruct (matches old) eqn:F; [|discriminate].
+    intro H. congruence.
+Qed.
+
+Theorem restored_has_origin legacy row :
+  restore legacy = Some row ->
+  row = current \/ (matches current = false /\ legacy = Some row).
+Proof.
+  unfold restore. destruct (matches current) eqn:E.
+  - intros. left. congruence.
+  - destruct legacy as [old|]; [|discriminate].
+    destruct (matches old); intuition congruence.
+Qed.
+
+Theorem no_unmatched_delivery :
+  restore None = Some current <-> matches current = true.
+Proof. unfold restore. destruct (matches current); intuition congruence. Qed.
+
+Theorem preserve_original old :
+  restore (Some old) = None <->
+    matches current = false /\ matches old = false.
+Proof.
+  unfold restore. destruct (matches current), (matches old); intuition congruence.
+Qed.
+
+End Reconstruction.
+End Occurrence.
+
+(** Each queue stores a transfer in one of two roles. Projection on the
+    receiving side preserves its original sender. Never interpret that copy
+    as evidence that the receiver passed the source onward. *)
+Module TransferOwner.
+
+Inductive side := Outgoing | Incoming.
+
+Section Owners.
+Context {A : Type} (eqb : A -> A -> bool).
+
+Definition accepts side owner sender target :=
+  negb (eqb sender target) &&
+  match side with
+  | Outgoing => eqb owner sender
+  | Incoming => eqb owner target
+  end.
+
+Hypothesis reflects : forall a b, eqb a b = true <-> a = b.
+
+Theorem accepts_iff role owner sender target :
+  accepts role owner sender target = true <->
+  sender <> target /\ owner = (match role with Outgoing => sender | Incoming => target end).
+Proof.
+  assert (NE : negb (eqb sender target) = true <-> sender <> target).
+  { pose proof (reflects sender target) as E. destruct (eqb sender target); simpl; intuition congruence. }
+  destruct role; unfold accepts; rewrite andb_true_iff, NE, reflects; tauto.
+Qed.
+
+Theorem distinct_authorities owner sender target :
+  accepts Outgoing owner sender target = true ->
+  accepts Incoming owner sender target = false.
+Proof.
+  rewrite accepts_iff. intros [NE ->].
+  destruct (accepts Incoming sender sender target) eqn:E; [|reflexivity].
+  rewrite accepts_iff in E. intuition congruence.
+Qed.
+
+Theorem forwarding original owner next :
+  accepts Incoming owner original owner = true ->
+  accepts Outgoing owner owner next = true ->
+  original <> owner /\ owner <> next.
+Proof. rewrite !accepts_iff. intuition. Qed.
+
+Theorem same_owner_is_invalid role owner :
+  accepts role owner owner owner = false.
+Proof.
+  unfold accepts. rewrite (proj2 (reflects owner owner) eq_refl). reflexivity.
+Qed.
+
+End Owners.
+End TransferOwner.

@@ -1,10 +1,9 @@
 name = "masc_keeper_delegate_targets"
 description = """
-Read the chat queue and live turn of each named Keeper before you choose a \
-masc_keeper_delegate target. A row carries queued_count, oldest_queued_age_s \
-while work waits, and turn_age_s while the Keeper is inside a turn; a queued \
-operation starts after that turn ends. The numbers are facts at call time. \
-Which Keeper takes the work stays with you."""
+Compare named Keepers before masc_keeper_delegate. For health and runtime \
+waits, set include_roster=true. Each row shows queued_count, oldest_queued_age_s \
+when work waits, and turn_age_s during a turn. Queued work starts after that \
+turn ends. You choose the target."""
 
 
 # Held back from the request until the model asks for it by name, as
@@ -22,3 +21,13 @@ description = "Keeper names to read, for example the reviewers you could send on
 
 [params.items]
 type = "string"
+
+[[params]]
+name = "include_roster"
+type = "boolean"
+default = false
+description = """
+Add status, phase, health, paused and runtime_path_rest for registered operator \
+Keepers. Compare candidates without separate masc_keeper_list detail reads. \
+Null roster means no reading, including for personal Keepers. A queue error \
+reports unavailable alone. Queue and roster can change between reads."""

@@ -193,7 +193,8 @@ let schedule_queue_match
     &&
     match stimulus.payload with
     | Keeper_event_queue.Schedule_due wake ->
-      String.equal wake.occurrence_id post_id
+      (String.equal wake.occurrence_id post_id
+       || (String.equal wake.occurrence_id "" && Option.is_none wake.result_delivery))
       && String.equal wake.schedule_instance_id schedule_instance_id
       && String.equal wake.schedule_id schedule_id
       && Float.equal wake.due_at due_at
@@ -363,35 +364,19 @@ let schedule_keeper_queue_evidence_dashboard_json
                 ~stimulus_label:stimulus
                 (Keeper_event_queue.enqueue Keeper_event_queue.empty source)
             in
-            let verify ~post_id:source_post_id ~urgency ~arrived_at ~source_ref =
-              if not (String.equal payload_digest (Schedule_domain.payload_digest request.payload))
-              then Error "current schedule payload cannot verify the durable occurrence"
-              else
-                match Keeper_schedule_input.for_routed_occurrence ~patchbay_route
-                    ~request ~occurrence_id:post_id ~due_at ~arrived_at with
-                | Error detail -> Error detail
-                | Ok (_, expected) ->
-                  if String.equal source_post_id expected.post_id
-                     && urgency = expected.urgency
-                     && String.equal source_ref
-                          (Keeper_event_queue_state.source_snapshot_ref expected)
-                  then (match full_matches expected with
-                      | Some source -> Ok source
-                      | None -> Error "durable source does not match this schedule occurrence")
-                  else Error "durable source provenance conflicts with this occurrence"
-            in
-            match source with
-            | Keeper_event_queue_state.Full_source source ->
-              (match full_matches source with
-               | None -> Error "durable source does not match this schedule occurrence"
-               | Some source -> verify ~post_id:source.post_id ~urgency:source.urgency
-                   ~arrived_at:source.arrived_at
-                   ~source_ref:(Keeper_event_queue_state.source_snapshot_ref source))
-            | Keeper_event_queue_state.Compact_source compact ->
-              (* Recover every source byte through the same decoder as dispatch.
-                 The hash binds title, message, delivery and exact identity. *)
-              verify ~post_id:compact.post_id ~urgency:compact.urgency
-                ~arrived_at:compact.arrived_at ~source_ref:compact.source_ref
+            let open Result.Syntax in
+            let arrived_at = match source with
+              | Keeper_event_queue_state.Full_source stimulus -> stimulus.arrived_at
+              | Keeper_event_queue_state.Compact_source compact -> compact.arrived_at in
+            if not (String.equal payload_digest (Schedule_domain.payload_digest request.payload))
+            then Error "current schedule payload cannot verify the durable occurrence"
+            else
+              let* _, expected = Keeper_schedule_input.for_routed_occurrence ~patchbay_route
+                  ~request ~occurrence_id:post_id ~due_at ~arrived_at in
+              let* actual = Keeper_schedule_input.verify_source ~expected source in
+              match full_matches actual with
+              | Some source -> Ok source
+              | None -> Error "durable source does not match this schedule occurrence"
           in
           let disposition = match stimulus_id with
             | None -> Error "dispatch receipt has no exact stimulus identity"
@@ -430,8 +415,8 @@ let schedule_keeper_queue_evidence_dashboard_json
              | Ok source -> encode Schedule_contract_values.Queue_transfer_projection_pending
                  ([ "resolved_owner", `String owner; "transfer_target", `String target ]
                   @ schedule_queue_match_fields ~now "transfer" source))
-          | Some _, [], Ok (Server_schedule_consumers.Pending_at (owner, source)) ->
-            (match source_matches source with
+          | Some _, [], Ok (Server_schedule_consumers.Pending_at { owner; source; _ }) ->
+            (match source_matches (Keeper_event_queue_state.Full_source source) with
              | Error detail -> invalid detail
              | Ok source ->
                let status, bucket = if schedule_cancelled

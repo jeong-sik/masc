@@ -2,6 +2,7 @@
     policy chooses when a committed verdict may start a turn. *)
 
 type delivery =
+  | Previously_settled of { keeper_name : string }
   | Queued_for_later of { keeper_name : string }
   | Signaled of { keeper_name : string }
   | Durable_deferred of {
@@ -30,11 +31,12 @@ val producer_keeper :
 
 val wake_producer_keeper :
   wake_policy:Keeper_keepalive_signal.stimulus_wake_policy ->
-  notify:(unit -> unit) ->
+  publication:Keeper_registry_event_queue.verdict_publication ->
   config:Workspace_utils_backend_setup.config ->
   keeper_name:string ->
   delivery
-(** Publish the queue change, then apply the producer's selected timing.
+(** A settled verdict skips notification and wakeup. For pending work,
+    publish the queue change, then apply the producer's selected timing.
     A carried verdict stays pending. A tick registers the next boundary. *)
 
 type approval_outcome = Approval_delivery of delivery | Approval_superseded

@@ -23,9 +23,10 @@ val wake_rejected_producer :
   authority:Masc_domain.completion_authority ->
   rejection_outcome
 (** Publishes only a still-pending current rejection. The Keeper intake lock
-    precedes the backlog lock and lease fence. Queue observers and the live
-    wake run after both locks are released. Already delivered or superseded
-    identities produce [Rejection_superseded] without a queue write. *)
+    precedes the backlog lock and lease fence. The queue cell is updated at
+    commit. Inventory and working-context notifications and the live wake
+    run after both locks are released, only for pending stimuli. Retired
+    Workspace identities produce [Rejection_superseded] without a queue write. *)
 
 val release_unroutable_task :
   config:Workspace_utils_backend_setup.config ->
@@ -70,6 +71,6 @@ val reconcile_pending :
     authority ends there rather than becoming the permanent retry this path
     was built to remove. The verdict's reason travels on the handoff context;
     typed verdict, rejection and delivery records carry the verification id.
-    Delivery is at
-    least once across the queue-write/source-ack crash window; the
-    verification-keyed stimulus is information, not permission to mutate. *)
+    A previously settled verdict counts as delivered on confirmation.
+    An exact terminal receipt prevents re-insertion across the queue-write
+    and source-ack crash window. The stimulus grants no mutation authority. *)

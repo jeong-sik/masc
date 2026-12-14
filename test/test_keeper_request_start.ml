@@ -350,6 +350,72 @@ let test_started_request_and_writer_use_the_same_turn_log () =
   Start.forget ~config ~keeper_name
 ;;
 
+let test_standing_rechecks_the_same_log () =
+  with_workspace
+  @@ fun config ->
+  let path =
+    Store.path_for_keepers_dir
+      ~keepers_dir:(Workspace.keepers_runtime_dir config)
+      ~keeper_id:keeper_name
+  in
+  let append at_end lines = Result.get_ok (Store.append ~path ~at_end lines) in
+  let first = append 0 (started, []) in
+  let unit = append first.new_end (opened 0, [ closed ~turn:first.new_end 2 ]) in
+  let read_end = view ~line:unit.last_at ~offset:unit.new_end 2 in
+  let next = append unit.new_end (opened 2, [ closed ~turn:unit.new_end 4 ]) in
+  let record sends_from offset =
+    Start.record ~config ~keeper_name (start ~log_end:(Ended_at { turn_log = log_id; offset }) sends_from)
+  in
+  let expect wanted view =
+    let actual = Start.standing ~config ~keeper_name (Some view) in
+    if actual <> wanted then failf "expected %s, got %s" (standing_label wanted) (standing_label actual)
+  in
+  Fun.protect ~finally:(fun () -> Start.forget ~config ~keeper_name)
+  @@ fun () ->
+  let behind = Start.Behind { sends_from = 4; read_end = 2 } in
+  let new_request () =
+    let request = Start.of_request ~config ~keeper_name ~trace_id ~sends_from:4 in
+    let lines_since (lines : Start.lines) =
+      check bool "the decode index follows the writer across requests" true
+        (lines.turn_log == read_end.turn_log);
+      Point.No_reset
+    in
+    check string "the request and writer still agree on the log" (standing_label behind)
+      (compared ~lines_since request read_end);
+    Start.record ~config ~keeper_name request
+  in
+  new_request ();
+  expect behind read_end;
+  expect behind read_end;
+  new_request ();
+  expect behind read_end;
+  (* A previously ordinary close is now the writer's named line. Check
+     its full mark. The request must still fall at a row boundary. *)
+  expect (Not_comparable Lines_unread) (view ~line:next.last_at ~offset:next.new_end 3);
+  expect (Not_behind { sends_from = 4; read_end = 4 })
+    (view ~line:next.last_at ~offset:next.new_end 4);
+  record 4 (unit.new_end + 1);
+  expect (Not_comparable Lines_unread) read_end;
+  record 2 next.new_end;
+  expect (Not_behind { sends_from = 2; read_end = 2 }) read_end;
+  let change byte =
+    Out_channel.with_open_gen [ Open_wronly; Open_binary ] 0o600 path (fun oc ->
+      Out_channel.seek oc (Int64.of_int unit.new_end);
+      output_char oc byte)
+  in
+  change '!';
+  check int "same log length" next.new_end (Unix.stat path).st_size;
+  expect (Not_comparable Lines_unread) read_end;
+  change '{';
+  expect (Not_behind { sends_from = 2; read_end = 2 }) read_end;
+  let (_ : Store.appended) = append next.new_end (reset ~before:4 ~after:0, []) in
+  expect (Not_comparable (Reset_between { offset = next.new_end })) read_end;
+  Unix.truncate path unit.new_end;
+  expect (Not_comparable Lines_unread) read_end;
+  Sys.remove path;
+  expect (Not_comparable Lines_unread) read_end
+;;
+
 let test_the_latest_start_is_kept_until_the_next () =
   with_workspace
   @@ fun config ->
@@ -394,6 +460,8 @@ let () =
             test_resets_are_found_from_the_given_line
         ; test_case "W2 requires the named file and writer unit" `Quick
             test_started_request_and_writer_use_the_same_turn_log
+        ; test_case "standing rechecks changed rows, request and writer boundaries" `Quick
+            test_standing_rechecks_the_same_log
         ; test_case "the log end is where the turn log ends" `Quick
             test_the_log_end_is_where_the_turn_log_ends
         ] )

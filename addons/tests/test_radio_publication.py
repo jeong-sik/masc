@@ -1,6 +1,7 @@
 """Exercise the actual publisher against a local Git remote and a private station."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -56,6 +57,51 @@ class PublishTests(unittest.TestCase):
             return
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
+
+    def test_station_link_is_published_explicitly_and_bound_to_its_preview(self):
+        self.install()
+        socket_dir = self.base / "link"
+        socket_dir.mkdir(mode=0o700)
+        link = str(socket_dir / "air.sock")
+        flags = ["--station-socket", link]
+        plan = self.install(*flags, "--dry-run")
+        self.assertTrue(plan["changed"])
+        self.assertFalse(Path(link).exists())
+        self.install("--station-socket", str(socket_dir / ("방" * 36)), "--dry-run", refused=True)
+        self.install("--station-socket", link + ".other", "--publish", plan["publish_id"], refused=True)
+        result = self.install(*flags, "--publish", plan["publish_id"])
+        manifest = Path(result["manifest_path"])
+        command = tomllib.loads(manifest.read_text())["command"]
+        self.assertEqual(command[command.index("--station-socket") + 1], link)
+        self.assertNotIn("--station-service", command)
+        self.assertTrue((manifest.parent / "station_service.py").is_file())
+        # Exercise the published entrypoint with a valid owner
+        # record copied into a backup rather than the live Lane directory.
+        native = self.workspace / "lane-addons/native-state"
+        backup = native / "backup"
+        state = backup / "state"
+        state.mkdir(parents=True, mode=0o700)
+        owner = json.dumps(['["configuration","radio"]', "radio"], separators=(",", ":")).encode()
+        (backup / "owner").write_bytes(owner)
+        (backup / "owner").chmod(0o600)
+        launch = [sys.executable, "-B", str(manifest.parent / "station_service.py"), "--state-dir"]
+
+        def reject(path):
+            result = subprocess.run([*launch, str(path)], env=self.env, timeout=15, capture_output=True)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertFalse(Path(link).exists())
+            self.assertFalse((path / "radio.sqlite3").exists())
+
+        reject(state)
+        live = backup.rename(native / hashlib.sha256(b"native:" + owner).hexdigest())
+        (live / "owner").write_bytes(owner + b"\n")
+        reject(live / "state")
+        socket_dir.chmod(0o755)
+        self.install(*flags, "--dry-run", refused=True)
+        socket_dir.chmod(0o700)
+        Path(link).write_text("keep this file")
+        self.install(*flags, "--dry-run", refused=True)
+        self.assertEqual(Path(link).read_text(), "keep this file")
 
     def test_preview_development_dirty_and_unpublished_commits_cannot_activate(self):
         original = self.install()

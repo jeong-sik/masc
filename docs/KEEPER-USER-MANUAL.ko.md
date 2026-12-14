@@ -1016,6 +1016,31 @@ masc_keeper_down(name="reviewer")
 Gate 는 승인 절차입니다. 샌드박스도 아니고 자격증명 경계도 아닙니다.
 `local` 프로파일은 내 컴퓨터에서 내 권한으로 그대로 돕니다.
 
+## 위임 후보 비교
+
+후보 이름은 `masc_keeper_list`로 찾습니다. `total`, `limit`, `truncated`로
+목록 범위를 확인하세요. `detailed=true`는 각 후보의 상세 정보를 보여 줍니다.
+이름을 알고 있다면
+`masc_keeper_delegate_targets` 한 번으로 1명에서 16명까지 비교할 수 있습니다.
+같은 이름을 두 번 넣지 마세요.
+
+```json
+{"names":["reviewer","writer"],"include_roster":true}
+```
+
+`targets`는 요청 순서대로 각 후보의 현재 턴과 대기열을 보여 줍니다.
+`include_roster`를 켜면 등록된 운영자 Keeper의 `roster`에 상태, 단계, 건강 상태,
+일시 정지 여부와 `runtime_path_rest`가 함께 옵니다. 실행 경로가 `resting`이면
+`release_at`에서 재개 시각을 확인합니다. 대기열과 상태는 따로 읽습니다.
+조회만으로 작업이 배정되지는 않습니다.
+
+개인 Keeper이거나 등록·설정·실행 경로를 확인할 수 없으면 `roster`는
+`null`입니다. 대기열 조회 자체가 실패하면 `name`과 `unavailable`만 옵니다.
+대기열과 현재 턴만 필요하면 옵션을 생략하세요. 최근 턴이나 실패 원인이
+필요할 때만 `masc_keeper_list`에 `name`을 지정해 상세 정보를 읽습니다.
+맡길 일은 선택한 한 명에게 `masc_keeper_delegate`로 보내고,
+처음 지목한 대상과 작업 ID로 처리 결과를 확인하세요.
+
 ## 직접 요청을 보낸 사람 구분하기
 
 MASC는 직접 요청을 받은 모델에 원래 요청 ID와 발신 출처도 알려 줍니다. 등록된

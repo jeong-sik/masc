@@ -391,6 +391,16 @@ then an announced excerpt only if the presenter still has no queued item.
 An available host takes the next boundary. The original enters the playlist
 when its music starts. A channel outside its schedule remains off air.
 
+With voice buffering enabled, the clock also selects an eligible station
+recording during the last 20 seconds of a segment. This preview leaves the
+presenter's queue and rotation history untouched. At the boundary the clock
+checks the actual time and the current reel again. Only the recording that
+starts can release its key. A late presenter still takes the next opening.
+If an `/on-air` read catches the old item just after expiry, the receiver
+waits up to one clock interval for the next item and checks the live state
+again. The old recording expires on time. A stalled clock still reports
+`waiting` and a stop still takes effect.
+
 With this library enabled, Keeper song choices need a live introduction.
 Without it, the existing station configuration controls idle spots and
 automatic catalog selection. The voice cache keeps seven days of recordings.
@@ -792,7 +802,12 @@ Upgrade MASC to a server that supports `world.tools.replacement_check` before
 publishing this package. When both workers opt in, a DJ whose turn spans a
 replacement can read the fresh `radio_status`. Search and playout require a
 new decision with the current `queue_revision`. A revision is scoped to the
-worker, participant, channel, slot, host and queue. For a long queue,
+worker, participant, channel, slot, host and queue. While the host's opening
+stays empty, the station can cycle through its automatic announcements and
+introduced originals without invalidating the decision. The actual recording
+and airtime still change in live status. A scheduled ad, skipped item or new
+queue entry requires a fresh decision, even if that entry was cancelled.
+For a long queue,
 follow `channel.next_queue_offset` with `radio_status(queue_offset=...)`
 until it is null. Restart the read if the revision changes between pages.
 A new turn can use the current tools directly. See the [Lane declaration guide](../../docs/guides/lane-addon-toml.md).
@@ -860,6 +875,54 @@ python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 893
 With the ports above, open `http://127.0.0.1:19425/station` on the host to
 check the station name. Both ports listen on loopback. Route the public
 origin through a proxy to port 19424, preserving its public Host header.
+
+### Run the station independently of MASC
+
+For continuous playout, run the published station under a separate OS
+service manager. It owns the clock, database, local audio and HTTP listeners.
+MASC owns only a short-lived stdio controller. Stopping MASC disconnects that
+controller. The station keeps the current segment, queue and listener
+connections. Keeper decisions and operations that need MASC, including
+workspace TTS, may be unavailable until MASC returns. Prepare eligible
+station recordings and check the next host break before a maintenance window.
+
+1. Identify the existing installation's persistent `state` directory under
+   `<workspace>/lane-addons/native-state/<id>/`. The adjacent `owner` record
+   must identify this configured installation and package. For a new station,
+   first let MASC attach the ordinary installation to allocate that state.
+2. Create a short, private directory for the Unix socket with mode 0700.
+   Include `--station-socket /private/operator/run/radio.sock` in the preview
+   and publish steps above, preserving all other options. Allow up to 103
+   bytes for the resolved socket path on macOS and 107 on Linux. Keep that option
+   for subsequent updates. Without it, MASC owns the original embedded clock.
+3. Plan a one-time cutover. Stop the former embedded worker and confirm it
+   has released both listener ports before starting the service. An older
+   embedded worker may predate the clock lock. Do not start a second writer.
+4. Set `PACKAGE` to the directory containing the receipt's `manifest_path`
+   and `STATE` to the existing state directory. Run the following command as
+   the workspace owner under the separate service manager. Use the same
+   interpreter as the installed worker.
+
+```sh
+"$PYTHON" -B "$PACKAGE/station_service.py" --state-dir "$STATE"
+```
+
+5. Verify `/station` and `/on-air?ch=main` at the configured listener, then
+   attach the controller in MASC. Check the operator's station status. During
+   a MASC restart check that the station PID and listener stay up, and that
+   the next scheduled segment actually starts. Read a fresh queue revision
+   after reattachment. Reconcile an interrupted send before retrying it.
+
+The link accepts one controller for the same package, arguments and state.
+If a controller disconnects during a send, the station can finish that send.
+Its replacement can read status immediately. Other calls return
+`controller_busy` until the earlier operation finishes. Check for the original item in the queue and
+air history before making a new decision. The link never resends a request.
+Keep its directory private and outside the web root. A controller without a
+matching station exits. A station upgrade still needs a planned service
+restart using the new package path. To return to embedded operation, stop
+the separate service and disable its automatic relaunch, then preview and
+publish the installation without `--station-socket` and reattach it in MASC.
 
 ### Short exchanges between hosts and guests
 

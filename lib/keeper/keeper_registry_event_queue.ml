@@ -326,20 +326,21 @@ let enqueue_durable_result ?intake_token ~base_path name stimulus =
   | Error error -> Error (durable_intake_error_to_string error)
 ;;
 
-let enqueue_durable_deferred_notifications_result ~intake_token ~base_path name stimulus =
+type verdict_publication =
+  | Pending_verdict of (unit -> unit)
+  | Settled_verdict
+
+let enqueue_verdict_deferred_notifications_result ~intake_token ~base_path name stimulus =
   let publish () =
-    let committed_pending = ref None in
-    Keeper_event_queue_persistence.update_checked_result
+    Keeper_event_queue_persistence.enqueue_verdict_result
+      ~previously_settled:(Keeper_reaction_ledger.retained_verdict_result
+                             ~base_path ~keeper_name:name)
       ~base_path ~keeper_name:name
-      ~after_commit:(fun () ->
-        match !committed_pending with
-        | None -> ()
-        | Some pending -> Keeper_event_queue_cells.publish ~base_path name pending)
-      (fun queue ->
-        match enqueue_external_decision queue stimulus with
-        | Error _ as error -> error
-        | Ok pending -> committed_pending := Some pending; Ok pending)
-    |> Result.map (fun () -> fun () -> notify_pending ~base_path name)
+      ~after_commit:(Keeper_event_queue_cells.publish ~base_path name) stimulus
+    |> Result.map (function
+      | Keeper_event_queue_persistence.Verdict_pending ->
+        Pending_verdict (fun () -> notify_pending ~base_path name)
+      | Keeper_event_queue_persistence.Verdict_settled -> Settled_verdict)
   in
   match with_durable_intake ~intake_token ~base_path ~keeper_name:name publish with
   | Ok result -> result
@@ -508,6 +509,19 @@ type transfer_projection_result =
   | Transfer_projection_storage_error of string
   | Transfer_projection_target_unavailable of transfer_target_error
   | Transfer_projection_shutdown_reserved of Keeper_shutdown_types.Operation_id.t
+
+let confirm_pending_stimulus_result ?intake_token ~base_path name ~source_incarnation source =
+  let confirm () =
+    Keeper_event_queue_persistence.confirm_pending_result
+      ~base_path ~keeper_name:name ~source_incarnation
+      ~after_commit:(publish_pending ~base_path name)
+      ~refresh:(Keeper_event_queue_cells.publish ~base_path name)
+      source
+  in
+  match with_durable_intake ?intake_token ~base_path ~keeper_name:name confirm with
+  | Ok result -> result
+  | Error error -> Error (durable_intake_error_to_string error)
+;;
 
 let enqueue_stimulus_durable_result_unfenced ~base_path name stimulus =
   match

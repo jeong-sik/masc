@@ -1,4 +1,10 @@
 
+val negb : bool -> bool
+
+
+
+val forallb : ('a1 -> bool) -> 'a1 list -> bool
+
 type transition_kind =
 | TK_Cancel
 | TK_Transfer
@@ -54,3 +60,115 @@ type validate_decision =
 | PV_Duplicated
 
 val validate_decide : count_class -> bool -> bool -> validate_decision
+
+module Verdict :
+ sig
+  type evidence =
+  | Absent
+  | Pending
+  | Settled
+  | Conflict
+
+  type decision =
+  | Insert
+  | Resume
+  | Confirm
+  | Withhold
+
+  val observe : bool -> bool -> bool -> evidence
+
+  val combine : evidence -> evidence -> evidence
+
+  val decide : evidence -> decision
+ end
+
+module Checkpoint :
+ sig
+  type boundary =
+  | Snapshot
+  | Keeper_directory
+  | Workspace_directory
+
+  type operation =
+  | Strict_rename
+  | Retire_wal
+
+  val required : operation -> boundary list
+
+  val run : (boundary -> 'a1 option) -> boundary list -> 'a1 option
+
+  val confirm : (boundary -> 'a1 option) -> operation -> 'a1 option
+ end
+
+module Coverage :
+ sig
+  type evidence =
+  | Projected
+  | Copied
+  | Displaced
+  | Replay
+
+  val classify : bool -> bool -> bool -> bool -> bool -> evidence
+
+  val covered : evidence -> bool
+
+  val may_retire : ('a1 -> evidence) -> 'a1 list -> bool
+ end
+
+module Retained :
+ sig
+  type 'a evidence =
+  | Exact of 'a
+  | Conflict
+
+  type result =
+  | Import
+  | Missing
+  | Disagrees
+  | Incomplete
+
+  val combine :
+    ('a1 -> 'a1 -> bool) -> 'a1 evidence -> 'a1 evidence -> 'a1 evidence
+
+  val lookup :
+    ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 evidence option -> bool -> result
+ end
+
+module Publication :
+ sig
+  type action =
+  | Keep
+  | Refresh
+  | Reconfirm
+  | Write
+
+  val plan : bool -> bool -> bool -> action
+ end
+
+module Receipt :
+ sig
+  type action =
+  | Insert
+  | Resume
+  | Confirm_queue
+  | Sync_digest
+  | Withhold
+
+  val route : Verdict.evidence -> Verdict.evidence -> action
+ end
+
+module Occurrence :
+ sig
+  val select : count_class -> bool -> bool -> selection_decision
+
+  val restore : ('a1 -> bool) -> 'a1 -> 'a1 option -> 'a1 option
+ end
+
+module TransferOwner :
+ sig
+  type side =
+  | Outgoing
+  | Incoming
+
+  val accepts : ('a1 -> 'a1 -> bool) -> side -> 'a1 -> 'a1 -> 'a1 -> bool
+ end

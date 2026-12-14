@@ -2,16 +2,14 @@
 
     Current writes go to [event-queue-v19.json] with the exact
     [keeper.event_queue.state.v24] compact-witness schema. The envelope holds
-    revision, pending stimuli, the latest
-    projected transition, an operation-indexed ledger of older projected
-    dispositions, at most one unprojected transition, and durable
-    accepted-transfer target projections. Only this schema and the
-    [event-queue-transitions-v13.jsonl] WAL are queue authority. Every WAL row
-    carries the complete pre-transition state needed for snapshot-independent
-    recovery. The WAL accepts at most one row and is retired after projection,
-    so its retained size is bounded by one complete state. Serializing that
-    state on each transition is the intentional cost of recovery that does not
-    infer missing sibling work from a delta.
+    revision, pending stimuli, the latest projected transition, an operation
+    history of retained dispositions, a FIFO transition outbox and durable
+    transfer projections. Multiple rows of [event-queue-transitions-v13.jsonl]
+    can be waiting for projection. Each row carries its full pre-transition
+    state for recovery. Retirement requires a confirmed snapshot that
+    accounts for all rows, including rows unrelated to the triggering write.
+    A separate Task verdict digest prevents a new publication after the
+    corresponding terminal receipt leaves the queue.
 
     Only an absent primary snapshot permits WAL-only reconstruction. A present
     snapshot that cannot be decoded returns a read error; reads and mutations
@@ -154,6 +152,18 @@ val pending_selections_result :
     queue order. This is the durable admission snapshot used when one Keeper
     turn admits every ready source; it performs no mutation. *)
 
+val confirm_pending_result :
+  after_commit:(Keeper_event_queue.t -> unit) ->
+  refresh:(Keeper_event_queue.t -> unit) ->
+  base_path:string -> keeper_name:string -> source_incarnation:int64 ->
+  Keeper_event_queue.stimulus -> (unit, string) result
+(** Validate a pending source and its exact admission revision under the
+    owner lock. A scheduled post must identify exactly one pending wake. Never insert, move or replace an item. An unchanged
+    snapshot still needs strict confirmation on a cold or interrupted retry.
+    Run [after_commit] after a successful checkpoint, or [refresh] on an
+    already confirmed generation. Both update the current queue cell under
+    the same lock. An error performs neither publication. *)
+
 val admitted_selection_standing_result :
   base_path:string ->
   keeper_name:string ->
@@ -267,7 +277,51 @@ val observe_snapshot_with_errors :
     a concurrent snapshot/WAL generation change is an explicit read error
     rather than a healthy empty projection. *)
 
+type verdict_admission = Verdict_pending | Verdict_settled
+
+val verdict_fingerprint : Keeper_event_queue.stimulus -> string
+(** Digest of a typed verdict without its urgency or arrival time.
+    Compare the Keeper and post identity separately. *)
+
+val enqueue_verdict_result :
+  previously_settled:(Keeper_event_queue.stimulus -> (bool, string) result) ->
+  ?after_commit:(Keeper_event_queue.t -> unit) ->
+  base_path:string -> keeper_name:string -> Keeper_event_queue.stimulus ->
+  (verdict_admission, string) result
+(** Resolve all evidence for one approval or rejection under the owner lock.
+    [Verdict_pending] covers a new or still-pending source. [Verdict_settled]
+    confirms an earlier handoff without enqueueing or waking. Both require
+    strict snapshot durability. Check [previously_settled] only before
+    insertion, under the owner lock, to recover an older full terminal
+    receipt displaced before digest retention. An unavailable answer,
+    a conflict or an unreadable receipt is an error. *)
+
 module For_testing : sig
+  val checkpoint_with_sync :
+    ?after_commit:(Keeper_event_queue.t -> unit) ->
+    sync:(string -> (unit, string) result) ->
+    base_path:string -> keeper_name:string ->
+    [ `Read | `Add of Keeper_event_queue.stimulus | `Project of string
+    | `Confirm of Keeper_event_queue_state.pending_selection
+    | `Strict of Keeper_event_queue.stimulus ] -> (unit, string) result
+  (** Call-scoped directory and WAL-retirement fault injection under the
+      normal queue lock. The hook can also run on a blocking worker. *)
+
+  val enqueue_verdict_with_confirmation :
+    confirm_snapshot:(string -> Keeper_event_queue_state.t -> (unit, string) result) ->
+    base_path:string -> keeper_name:string -> Keeper_event_queue.stimulus ->
+    (verdict_admission, string) result
+
+  val recover_retained_verdict_with :
+    save_receipt:(string -> string -> (unit, string) result) ->
+    sync_receipt:(string -> (unit, string) result) ->
+    base_path:string -> keeper_name:string -> Keeper_event_queue.stimulus ->
+    (verdict_admission, string) result
+  (** Inject failure on the initial retained-receipt write or its
+      confirmation without changing the queue checkpoint callbacks. *)
+
+  val verdict_receipt_path : owner_identity -> post_id:string -> string
+
   val ack_pending_with_before_write :
     before_write:(unit -> unit) ->
     ?after_commit:(Keeper_event_queue.t -> unit) ->
@@ -362,10 +416,11 @@ val load_state_result :
   base_path:string -> keeper_name:string -> (Keeper_event_queue_state.t, string) result
 (** Strict state read used by tests and operator projection. A malformed
     current envelope or unknown schema is an [Error], never an empty
-    queue. Committed current-schema WAL rows are replayed idempotently. A row
-    already represented by the durable projected witness is compacted; an
-    unprojected source-bearing row remains authoritative until the reaction
-    projector records and retires it. *)
+    queue. Committed current-schema WAL rows are replayed idempotently.
+    The log can retire after strict confirmation when the original snapshot
+    covers every row by projection evidence or an exact outbox copy. A row
+    recovered only from the WAL needs a new checkpoint. Pending outbox copies
+    must still be projected and retired. *)
 
 val durable_state_exists_result :
   base_path:string -> keeper_name:string -> (bool, string) result
@@ -375,7 +430,7 @@ val durable_state_exists_result :
 
 val validate_existing_state_read_only_result :
   base_path:string -> keeper_name:string -> (Keeper_event_queue_state.t, string) result
-(** Decode existing durable state and replay its v6 WAL without checkpointing
+(** Decode existing durable state and replay its WAL without checkpointing
     or WAL compaction. A present WAL must be a regular file before the locked
     JSONL read; indirect and non-regular entries are refused. A WAL-only owner is replayed from the row's exact
     complete pre-transition state;
@@ -636,7 +691,8 @@ val enqueue_stimulus_if_absent_result :
   Keeper_event_queue.stimulus ->
   (enqueue_stimulus_result, string) result
 (** Atomically enqueue only when the same typed stimulus is absent from the
-    full durable state: pending and transition outbox. *)
+    full durable state, pending and transition outbox. Retry a visible but
+    unconfirmed write through the same strict snapshot and publication path. *)
 
 val enqueue_stimulus_once_result :
   already_delivered:(unit -> (bool, string) result) ->

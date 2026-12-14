@@ -208,24 +208,17 @@ export function StorageCloudOAuth() {
     flowHandleRef.current = null
   }, [])
 
-  const loadSnapshot = useCallback(async (explicitKeeper?: string) => {
-    if (!canManageWorkspaceContent(authSession.peek())) return
+  const readSnapshot = useCallback(async (signal: AbortSignal, explicitKeeper?: string) => {
     const startEpoch = currentSessionEpoch()
-    readAbortRef.current?.abort()
-    const ctrl = new AbortController()
-    readAbortRef.current = ctrl
-    setLoading(true)
-
     const [keepersRes, declRes] = await Promise.all([
-      apiGet<unknown>('/api/v1/gate/keepers', { signal: ctrl.signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS }),
-      apiGet<unknown>('/api/v1/keepers/oauth/providers', { signal: ctrl.signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS }),
+      apiGet<unknown>('/api/v1/gate/keepers', { signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS }),
+      apiGet<unknown>('/api/v1/keepers/oauth/providers', { signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS }),
     ])
-    if (ctrl.signal.aborted || !isEpochCurrent(startEpoch)) return
+    if (signal.aborted || !isEpochCurrent(startEpoch)) return
 
     // Never collapse a failed Keeper roster read into an empty roster or
     // declaration-only rows (that would falsely show attached drives as off).
     if (!keepersRes.ok) {
-      setLoading(false)
       setKeepers([])
       setRows(null)
       return
@@ -247,10 +240,9 @@ export function StorageCloudOAuth() {
     if (targetKeeper !== '' && nextKeepers.includes(targetKeeper)) {
       const attachedRes = await apiGet<unknown>(
         `/api/v1/keepers/oauth/attached-tools?keeper=${encodeURIComponent(targetKeeper)}`,
-        { signal: ctrl.signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS },
+        { signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS },
       )
-      if (ctrl.signal.aborted || !isEpochCurrent(startEpoch)) return
-      setLoading(false)
+      if (signal.aborted || !isEpochCurrent(startEpoch)) return
       if (attachedRes.ok) {
         setRows(decodeAttachedRows(attachedRes.value))
       } else {
@@ -259,13 +251,28 @@ export function StorageCloudOAuth() {
       return
     }
 
-    setLoading(false)
     if (declRes.ok) {
       setRows(decodeDeclarationRows(declRes.value))
     } else {
       setRows(null)
     }
   }, [])
+
+  const loadSnapshot = useCallback(async (explicitKeeper?: string) => {
+    if (!canManageWorkspaceContent(authSession.peek())) return
+    readAbortRef.current?.abort()
+    const ctrl = new AbortController()
+    readAbortRef.current = ctrl
+    setLoading(true)
+    try {
+      await readSnapshot(ctrl.signal, explicitKeeper)
+    } finally {
+      if (readAbortRef.current === ctrl) {
+        readAbortRef.current = null
+        setLoading(false)
+      }
+    }
+  }, [readSnapshot])
 
   // Reset all workspace-scoped state whenever authorization or session epoch changes.
   useEffect(() => {
@@ -285,10 +292,14 @@ export function StorageCloudOAuth() {
     setBusyAction(null)
     pendingRef.current = false
     lastIdentitySeqRef.current = keeperIdentityChanges.peek()
-    if (!allowed) return
+    if (!allowed) {
+      setLoading(false)
+      return
+    }
     void loadSnapshot()
     return () => {
       readAbortRef.current?.abort()
+      readAbortRef.current = null
     }
   }, [allowed, epoch, loadSnapshot, stopActiveFlow])
 
@@ -304,7 +315,7 @@ export function StorageCloudOAuth() {
     readAbortRef.current?.abort()
   }, [stopActiveFlow])
 
-  if (!allowed || !rows || rows.length === 0) return null
+  if (!allowed || (!rows?.length && !notice && !activeFlow)) return null
 
   const keeperValid = selectedKeeper !== '' && keepers.includes(selectedKeeper)
   const keeperMissing = selectedKeeper !== '' && keepers.length > 0 && !keepers.includes(selectedKeeper)
@@ -443,7 +454,7 @@ export function StorageCloudOAuth() {
   }
 
   return html`
-    <section className="storage-quick storage-oauth" aria-label="클라우드 드라이브 OAuth 연결">
+    <section className="storage-quick storage-oauth" aria-label="클라우드 드라이브 OAuth 연결" aria-busy=${loading}>
       <div className="storage-row">
         <div>
           <h3><${Cloud} size=${16} aria-hidden="true" /> 클라우드 드라이브 OAuth 연결</h3>
@@ -465,7 +476,7 @@ export function StorageCloudOAuth() {
         `}
       </div>
 
-      ${keepers.length === 0 && !loading && html`
+      ${rows && keepers.length === 0 && !loading && html`
         <p className="storage-note">등록된 Keeper가 아직 없습니다. OAuth 앱 설정만 먼저 저장해 두거나 Keeper를 생성한 뒤 연결하세요.</p>
       `}
 
@@ -503,8 +514,20 @@ export function StorageCloudOAuth() {
         </div>
       `}
 
+      ${!rows && html`
+        <div className="storage-actions">
+          ${loading
+            ? html`<span role="status">연결 상태를 다시 불러오는 중입니다.</span>`
+            : html`
+                <span role="alert" className="storage-warning">연결 상태를 다시 불러오지 못했습니다.</span>
+                <button type="button" className="btn-ghost" disabled=${busy}
+                  onClick=${() => void loadSnapshot()}>연결 상태 다시 불러오기</button>
+              `}
+        </div>
+      `}
+
       <div className="storage-preset-grid">
-        ${rows.map(row => {
+        ${rows?.map(row => {
           const meta = CLOUD_DRIVE_META[row.id]
           const editableApp = canEditApp(row)
           const needsApp = meta.requiresApp && row.appState.kind === 'none'

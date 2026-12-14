@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { resetObserverStateForTests } from '../../core/observer'
@@ -42,6 +42,7 @@ function setupCloudOAuthHost() {
     boxProblem: null as string | null,
     boxDeclProblem: undefined as string | undefined,
     attachedFails: false,
+    beforeAttached: undefined as ((keeper: string) => Promise<void>) | undefined,
     clientPosts: [] as Array<Record<string, unknown>>,
     loginPosts: [] as Array<{ readonly keeper: string; readonly provider: string }>,
     switchPosts: [] as Array<{ readonly keeper: string; readonly provider: string; readonly enabled: boolean }>,
@@ -129,6 +130,7 @@ function setupCloudOAuthHost() {
       })
     }
     if (url.pathname === '/api/v1/keepers/oauth/attached-tools') {
+      if (state.beforeAttached) await state.beforeAttached(url.searchParams.get('keeper') ?? '')
       if (state.attachedFails) return jsonReply({ error: 'read failed' }, 500)
       return jsonReply({
         keeper: url.searchParams.get('keeper'),
@@ -271,6 +273,47 @@ describe('Cloud Drive OAuth inside Settings -> Storage', () => {
     await section.findByText(/sangsu의 Dropbox OAuth 연결을 해제했습니다/)
     expect(server.disconnectPosts).toEqual([{ keeper: 'sangsu', provider: 'dropbox' }])
     await waitFor(() => expect(section.getByRole('button', { name: 'Dropbox OAuth로 바로 연결' })).toBeTruthy())
+  })
+
+  it.each(['attached', 'keepers'])('keeps the successful change when the %s refresh fails and retries only the read', async failed => {
+    const server = setupCloudOAuthHost()
+    server.dropboxAttached = true
+    const view = render(html`<${SharedStoragePanel} />`)
+    const region = await view.findByRole('region', { name: '클라우드 드라이브 OAuth 연결' })
+    const section = within(region)
+    server.attachedFails = failed === 'attached'
+    server.keepersFails = failed === 'keepers'
+    fireEvent.click(section.getByRole('button', { name: 'Dropbox 일시 중지' }))
+    const retry = await view.findByRole('button', { name: '연결 상태 다시 불러오기' })
+    expect(section.getByText(/sangsu의 Dropbox 연결을 일시 중지했습니다/)).toBeTruthy()
+    expect(section.getByRole('alert').textContent).toContain('연결 상태')
+    expect(section.queryByRole('button', { name: 'Dropbox 일시 중지' })).toBeNull()
+    expect(section.queryByText(/등록된 Keeper가 아직 없습니다/)).toBeNull()
+    server.attachedFails = false
+    server.keepersFails = false
+    fireEvent.click(retry)
+    expect(await section.findByRole('button', { name: 'Dropbox 다시 켜기' })).toBeTruthy()
+    expect(section.queryByRole('alert')).toBeNull()
+    expect(server.switchPosts).toHaveLength(1)
+  })
+
+  it('keeps the newer refresh busy when switching the Keeper aborts a previous read', async () => {
+    const server = setupCloudOAuthHost()
+    const view = render(html`<${SharedStoragePanel} />`)
+    const region = await view.findByRole('region', { name: '클라우드 드라이브 OAuth 연결' })
+    const selector = within(region).getByRole('combobox', { name: 'OAuth 대상 Keeper' })
+    const pending = new Map<string, () => void>()
+    server.beforeAttached = keeper => new Promise<void>(resolve => pending.set(keeper, resolve))
+    fireEvent.change(selector, { target: { value: 'composer' } })
+    await waitFor(() => expect(pending.has('composer')).toBe(true))
+    fireEvent.change(selector, { target: { value: 'sangsu' } })
+    await waitFor(() => expect(pending.has('sangsu')).toBe(true))
+    await act(async () => pending.get('composer')!())
+    expect(region.getAttribute('aria-busy')).toBe('true')
+    await act(async () => pending.get('sangsu')!())
+    await waitFor(() => expect(region.getAttribute('aria-busy')).toBe('false'))
+    expect((selector as HTMLSelectElement).value).toBe('sangsu')
+    expect(within(region).queryByRole('alert')).toBeNull()
   })
 
   it('refuses to overwrite unreadable app files and fails closed when attached-tools read fails', async () => {

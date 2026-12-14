@@ -113,6 +113,7 @@ const START_REASON_LABEL: Readonly<Record<string, string>> = {
   task_outcome_pending: 'Task 결과 도착',
   task_cancellation_pending: 'Task 취소',
   workspace_message_pending: '작업공간 메시지',
+  work_event_pending: '패치베이 이벤트',
   deferred_runtime_lane_pending: '보류한 실행 재개',
   scheduled_autonomous_turn: '자율 실행 주기',
   scheduled_automation_due: '예약 작업 도래',

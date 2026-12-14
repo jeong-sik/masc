@@ -87,7 +87,6 @@ const snapshotWithWebhook: PatchbaySnapshot = {
     toml: '[patch]\nname = "Webhook Flow"\nenabled = true\noperator_authority = true\n',
     cables: [],
     utilities: [],
-    inserts: [],
   }],
   groups: [],
   refusedGroups: [],
@@ -112,8 +111,10 @@ const snapshotWithWebhook: PatchbaySnapshot = {
     { jack: 'addon:ops/webhook.out.all', produced: true },
   ],
   goalThroughput: { linkedGoalIds: [] },
-  stateError: null,
-  pendingDeliveries: [],
+  passageReadError: null,
+  passageUnreadQueues: [],
+  passageOldestAt: null,
+  passageUnreadableLines: null,
   configuredKeeperNames: ['maker'],
   unresolvedKeepers: [],
 }
@@ -132,8 +133,6 @@ function makeStubTransport(): PatchbayTransport {
         instructions: '',
         goals: [],
         members: [],
-        inboxDepth: 0,
-        inboxItems: [],
         outJacks: [],
       },
     })),
@@ -664,7 +663,6 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
               whenFilter: 'any',
               excludeActor: false,
               gate: null,
-              lastDigest: null,
               lastSubjectKey: null,
               lastFiredAt: null,
             }],
@@ -1827,7 +1825,6 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
             whenFilter: 'any',
             excludeActor: false,
             gate: null,
-            lastDigest: null,
             lastSubjectKey: null,
             lastFiredAt: null,
           }],
@@ -2765,11 +2762,11 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
   })
 
   it('separates a Stage Poke receipt from successive server dispatches and opens the wizard', async () => {
-    let stateError: string | null = null
+    let passageRead = true
     let lastFiredAt: number | null = 1_760_000_100
     const makeLiveSnapshot = (): PatchbaySnapshot => ({
       ...snapshotWithWebhook,
-      stateError,
+      passageReadError: passageRead ? null : 'passages: not a directory',
       patches: [{
         ...snapshotWithWebhook.patches[0]!,
         cables: [{
@@ -2780,8 +2777,9 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
           whenFilter: '',
           excludeActor: false,
           gate: null,
-          lastDigest: null,
           lastFiredAt,
+          undelivered: passageRead ? [] : null,
+          waiting: null,
         }],
         layout: {
           bays: [
@@ -2890,10 +2888,10 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
         expect(wire().dataset.pulsing).toBe('false')
         expect(card().dataset.pulsed).toBe('false')
 
-        stateError = 'unavailable'
+        passageRead = false
         lastFiredAt = null
         await refresh(5)
-        stateError = null
+        passageRead = true
         lastFiredAt = 1_760_000_251
         await refresh(6)
         expect(wire().dataset.pulsing).toBe('false')

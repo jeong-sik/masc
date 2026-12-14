@@ -34,7 +34,6 @@ const query = `query A12Readback { patchbay {
   templates { templateId patch { id enabled cables { id fromJack toJack } } }
   patches { id enabled toml cables { id fromJack toJack } }
   refusedPatches { idOrFile reason detail }
-  state { __typename ... on PatchbayStateMalformed { detail } }
 } }`
 try {
   const key = readFileSync(`${workspace}/.masc/auth/local-operator.key`, 'utf8').trim()
@@ -90,10 +89,10 @@ try {
     const catalogCount = await page.locator('[data-testid^="pb-preset-preset-"]').count()
     assert.equal(catalogCount, 11, 'the shipped preset categories are present')
     stage = 'preset-preview'
-    check = 'preset-preview-eight-cables'
+    check = 'preset-preview-five-cables'
     await page.getByTestId('pb-preset-preset-it-studio').click()
-    await page.getByTestId('patchbay-cable-task-done-join').waitFor()
-    assert.equal(await page.locator('[data-cable-id]').count(), 8)
+    await page.getByTestId('patchbay-cable-task-to-review').waitFor()
+    assert.equal(await page.locator('[data-cable-id]').count(), 5)
     await capture('preview', true)
     stage = 'preset-save'
     check = 'preset-sheet-submit'
@@ -114,20 +113,20 @@ try {
     }
     verify('saved-patch-present', () => assert.ok(stored))
     verify('saved-patch-disabled', () => assert.equal(stored.enabled, false))
-    verify('saved-eight-cables', () => assert.equal(stored.cables.length, 8))
-    verify('saved-real-task-done-source', () => assert.equal(
-      stored.cables.find(cable => cable.id === 'task-done-join')?.fromJack, 'domain:tasks.out.task_done'))
+    verify('saved-five-cables', () => assert.equal(stored.cables.length, 5))
+    verify('saved-real-submission-source', () => assert.equal(
+      stored.cables.find(cable => cable.id === 'task-to-review')?.fromJack, 'group:app-builders.out.task_submitted'))
     verify('saved-no-retired-port', () => assert.ok(!stored.toml.includes('artifact_published')))
     verify('server-template-present', () => assert.ok(template))
     verify('saved-cables-match-template', () => assert.deepEqual(stored.cables, template.cables))
     verify('make-and-review-present', () => assert.ok(receipt.savedReadback.makeAndReviewPresent))
     stage = 'preset-reopen'
-    check = 'preset-reload-eight-cables'
+    check = 'preset-reload-five-cables'
     await page.reload({ waitUntil: 'domcontentloaded' })
     await page.getByTestId('patchbay-patch-select').waitFor({ timeout: 60000 })
     await page.getByTestId('patchbay-patch-select').selectOption('preset-it-studio')
-    await page.getByTestId('patchbay-cable-task-done-join').waitFor()
-    assert.equal(await page.locator('[data-cable-id]').count(), 8)
+    await page.getByTestId('patchbay-cable-task-to-review').waitFor()
+    assert.equal(await page.locator('[data-cable-id]').count(), 5)
     assert.equal(await page.getByTestId('pb-preset-apply').count(), 0)
     const reopened = await readback()
     const reopenedPatch = reopened.patches.find(patch => patch.id === stored.id)
@@ -177,9 +176,6 @@ try {
   } else {
     stage = 'refusal-readback'
     const result = await readback()
-    verify('v2-state-malformed', () => assert.equal(result.state.__typename, 'PatchbayStateMalformed'))
-    verify('v2-version-refused', () => assert.equal(
-      result.state.detail, 'unsupported patchbay state version 2 (this build reads 3)'))
     const scheduled = result.patches.find(patch => patch.id === 'schedule-tick')
     verify('schedule-tick-accepted', () => assert.deepEqual(scheduled?.cables, [{
       id: 'probe', fromJack: 'schedule:probe.out.tick', toJack: 'keeper:fixture.in.inbox',
@@ -206,7 +202,7 @@ try {
     verify('restarted-patch-disabled', () => assert.equal(restarted?.enabled, false))
     check = 'write-refusal-readback'
     writeFileSync(`${output}/refusal-readback.json`, JSON.stringify(result, null, 2))
-    Object.assign(receipt, { state: result.state, refusals: result.refusedPatches })
+    Object.assign(receipt, { refusals: result.refusedPatches })
   }
   receipt.passed = true
 } catch (error) {

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<4cb84337ca15ac476eb4bced6400c9b4>>
+ * @generated SignedSource<<62ce311b96b814d68546ee719daa6dd1>>
  * @lightSyntaxTransform
  */
 
@@ -115,17 +115,31 @@ v9 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "gate",
+  "name": "cableId",
   "storageKey": null
 },
 v10 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
+  "name": "gate",
+  "storageKey": null
+},
+v11 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
   "name": "whenFilter",
   "storageKey": null
 },
-v11 = [
+v12 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "reason",
+  "storageKey": null
+},
+v13 = [
   (v5/*:: as any*/),
   {
     "alias": null,
@@ -265,13 +279,7 @@ v11 = [
         "name": "cables",
         "plural": true,
         "selections": [
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "cableId",
-            "storageKey": null
-          },
+          (v9/*:: as any*/),
           {
             "alias": null,
             "args": null,
@@ -344,14 +352,7 @@ v11 = [
         "name": "fusionMember",
         "storageKey": null
       },
-      {
-        "alias": null,
-        "args": null,
-        "kind": "ScalarField",
-        "name": "slots",
-        "storageKey": null
-      },
-      (v9/*:: as any*/),
+      (v10/*:: as any*/),
       {
         "alias": null,
         "args": null,
@@ -367,46 +368,7 @@ v11 = [
             "name": "branch",
             "storageKey": null
           },
-          (v10/*:: as any*/)
-        ],
-        "storageKey": null
-      },
-      {
-        "alias": null,
-        "args": null,
-        "concreteType": "PatchbayJoinProgress",
-        "kind": "LinkedField",
-        "name": "joinProgress",
-        "plural": true,
-        "selections": [
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "subjectKey",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "arrived",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "total",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "arrivedSlots",
-            "storageKey": null
-          }
+          (v11/*:: as any*/)
         ],
         "storageKey": null
       }
@@ -450,7 +412,7 @@ v11 = [
         "name": "wake",
         "storageKey": null
       },
-      (v10/*:: as any*/),
+      (v11/*:: as any*/),
       {
         "alias": null,
         "args": null,
@@ -458,14 +420,7 @@ v11 = [
         "name": "excludeActor",
         "storageKey": null
       },
-      (v9/*:: as any*/),
-      {
-        "alias": null,
-        "args": null,
-        "kind": "ScalarField",
-        "name": "lastDigest",
-        "storageKey": null
-      },
+      (v10/*:: as any*/),
       {
         "alias": null,
         "args": null,
@@ -479,6 +434,61 @@ v11 = [
         "kind": "ScalarField",
         "name": "lastFiredAt",
         "storageKey": null
+      },
+      {
+        "alias": null,
+        "args": null,
+        "concreteType": "PatchbayCablePassage",
+        "kind": "LinkedField",
+        "name": "passage",
+        "plural": false,
+        "selections": [
+          {
+            "alias": null,
+            "args": null,
+            "concreteType": "PatchbayUndelivered",
+            "kind": "LinkedField",
+            "name": "undelivered",
+            "plural": true,
+            "selections": [
+              (v12/*:: as any*/),
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "lastAt",
+                "storageKey": null
+              }
+            ],
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "concreteType": "PatchbayCableWaiting",
+            "kind": "LinkedField",
+            "name": "waiting",
+            "plural": false,
+            "selections": [
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "rowCount",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "oldestAt",
+                "storageKey": null
+              }
+            ],
+            "storageKey": null
+          }
+        ],
+        "storageKey": null
       }
     ],
     "storageKey": null
@@ -486,39 +496,31 @@ v11 = [
   {
     "alias": null,
     "args": null,
-    "concreteType": "PatchbayInsert",
+    "concreteType": "PatchbayLoopStep",
     "kind": "LinkedField",
-    "name": "inserts",
+    "name": "selfRunningLoop",
     "plural": true,
     "selections": [
-      (v5/*:: as any*/),
       {
         "alias": null,
         "args": null,
         "kind": "ScalarField",
-        "name": "targetScope",
+        "name": "patchId",
         "storageKey": null
       },
+      (v9/*:: as any*/),
       {
         "alias": null,
         "args": null,
         "kind": "ScalarField",
-        "name": "point",
+        "name": "keeperName",
         "storageKey": null
-      },
-      {
-        "alias": null,
-        "args": null,
-        "kind": "ScalarField",
-        "name": "handlerAddon",
-        "storageKey": null
-      },
-      (v9/*:: as any*/)
+      }
     ],
     "storageKey": null
   }
 ],
-v12 = {
+v14 = {
   "kind": "InlineFragment",
   "selections": [
     (v5/*:: as any*/)
@@ -526,30 +528,24 @@ v12 = {
   "type": "PatchAlreadyExists",
   "abstractKey": null
 },
-v13 = [
-  {
-    "alias": null,
-    "args": null,
-    "kind": "ScalarField",
-    "name": "reason",
-    "storageKey": null
-  }
+v15 = [
+  (v12/*:: as any*/)
 ],
-v14 = {
+v16 = {
   "kind": "InlineFragment",
-  "selections": (v13/*:: as any*/),
+  "selections": (v15/*:: as any*/),
   "type": "PatchValidationFailure",
   "abstractKey": null
 },
-v15 = {
+v17 = {
   "kind": "InlineFragment",
-  "selections": (v13/*:: as any*/),
+  "selections": (v15/*:: as any*/),
   "type": "PatchAuthorityDenied",
   "abstractKey": null
 },
-v16 = {
+v18 = {
   "kind": "InlineFragment",
-  "selections": (v13/*:: as any*/),
+  "selections": (v15/*:: as any*/),
   "type": "PatchStorageFailure",
   "abstractKey": null
 };
@@ -587,7 +583,7 @@ return {
                   {
                     "kind": "InlineDataFragmentSpread",
                     "name": "PatchbayRelayPatch_patch",
-                    "selections": (v11/*:: as any*/),
+                    "selections": (v13/*:: as any*/),
                     "args": null,
                     "argumentDefinitions": []
                   }
@@ -598,10 +594,10 @@ return {
             "type": "SavePatchSuccess",
             "abstractKey": null
           },
-          (v12/*:: as any*/),
           (v14/*:: as any*/),
-          (v15/*:: as any*/),
-          (v16/*:: as any*/)
+          (v16/*:: as any*/),
+          (v17/*:: as any*/),
+          (v18/*:: as any*/)
         ],
         "storageKey": null
       }
@@ -638,29 +634,29 @@ return {
                 "kind": "LinkedField",
                 "name": "patch",
                 "plural": false,
-                "selections": (v11/*:: as any*/),
+                "selections": (v13/*:: as any*/),
                 "storageKey": null
               }
             ],
             "type": "SavePatchSuccess",
             "abstractKey": null
           },
-          (v12/*:: as any*/),
           (v14/*:: as any*/),
-          (v15/*:: as any*/),
-          (v16/*:: as any*/)
+          (v16/*:: as any*/),
+          (v17/*:: as any*/),
+          (v18/*:: as any*/)
         ],
         "storageKey": null
       }
     ]
   },
   "params": {
-    "cacheID": "f452192d2f9276142ce3750d89d89864",
+    "cacheID": "932147deb31bdc82c28d643be8115065",
     "id": null,
     "metadata": {},
     "name": "PatchbayRelaySavePatchMutation",
     "operationKind": "mutation",
-    "text": "mutation PatchbayRelaySavePatchMutation(\n  $id: String!\n  $toml: String!\n  $createOnly: Boolean!\n) {\n  savePatch(id: $id, toml: $toml, createOnly: $createOnly) {\n    __typename\n    ... on SavePatchSuccess {\n      patch {\n        ...PatchbayRelayPatch_patch\n      }\n    }\n    ... on PatchAlreadyExists {\n      id\n    }\n    ... on PatchValidationFailure {\n      reason\n    }\n    ... on PatchAuthorityDenied {\n      reason\n    }\n    ... on PatchStorageFailure {\n      reason\n    }\n  }\n}\n\nfragment PatchbayRelayPatch_patch on PatchbayPatch {\n  id\n  name\n  description\n  enabled\n  operatorAuthority\n  archetype\n  cover\n  mounted\n  bays {\n    bayId\n    title\n    modules\n  }\n  layout {\n    bays {\n      index\n      bayId\n      title\n      pinned\n      modules {\n        address\n        kind\n        slotIndex\n      }\n    }\n    cables {\n      cableId\n      geometry\n      fromBay\n      fromSlot\n      toBay\n      toSlot\n    }\n  }\n  toml\n  utilities {\n    id\n    kind\n    fusionPreset\n    fusionMember\n    slots\n    gate\n    branches {\n      branch\n      whenFilter\n    }\n    joinProgress {\n      subjectKey\n      arrived\n      total\n      arrivedSlots\n    }\n  }\n  cables {\n    id\n    fromJack\n    fromJackProduced\n    toJack\n    wake\n    whenFilter\n    excludeActor\n    gate\n    lastDigest\n    lastSubjectKey\n    lastFiredAt\n  }\n  inserts {\n    id\n    targetScope\n    point\n    handlerAddon\n    gate\n  }\n}\n"
+    "text": "mutation PatchbayRelaySavePatchMutation(\n  $id: String!\n  $toml: String!\n  $createOnly: Boolean!\n) {\n  savePatch(id: $id, toml: $toml, createOnly: $createOnly) {\n    __typename\n    ... on SavePatchSuccess {\n      patch {\n        ...PatchbayRelayPatch_patch\n      }\n    }\n    ... on PatchAlreadyExists {\n      id\n    }\n    ... on PatchValidationFailure {\n      reason\n    }\n    ... on PatchAuthorityDenied {\n      reason\n    }\n    ... on PatchStorageFailure {\n      reason\n    }\n  }\n}\n\nfragment PatchbayRelayPatch_patch on PatchbayPatch {\n  id\n  name\n  description\n  enabled\n  operatorAuthority\n  archetype\n  cover\n  mounted\n  bays {\n    bayId\n    title\n    modules\n  }\n  layout {\n    bays {\n      index\n      bayId\n      title\n      pinned\n      modules {\n        address\n        kind\n        slotIndex\n      }\n    }\n    cables {\n      cableId\n      geometry\n      fromBay\n      fromSlot\n      toBay\n      toSlot\n    }\n  }\n  toml\n  utilities {\n    id\n    kind\n    fusionPreset\n    fusionMember\n    gate\n    branches {\n      branch\n      whenFilter\n    }\n  }\n  cables {\n    id\n    fromJack\n    fromJackProduced\n    toJack\n    wake\n    whenFilter\n    excludeActor\n    gate\n    lastSubjectKey\n    lastFiredAt\n    passage {\n      undelivered {\n        reason\n        lastAt\n      }\n      waiting {\n        rowCount\n        oldestAt\n      }\n    }\n  }\n  selfRunningLoop {\n    patchId\n    cableId\n    keeperName\n  }\n}\n"
   }
 };
 })();

@@ -15,17 +15,15 @@ for path in sorted(pathlib.Path(sys.argv[1]).glob('*.toml')):
     utilities = []
     for utility in data.get('utilities', []):
         utilities.append(dict(id=utility['id'], kind=utility['kind'].upper(),
-            slots=utility.get('slots', []), gate=utility.get('gate'),
-            branches=utility.get('branches', []),
-            joinProgress=[]))
+            gate=utility.get('gate'), branches=utility.get('branches', [])))
     cables = [dict(id=c['id'], fromJack=c['from'], toJack=c['to'],
         wake=c.get('wake','now').upper(), whenFilter=c.get('when','any'),
-        excludeActor=c.get('exclude_actor',False), gate=c.get('gate'), lastDigest=None)
+        excludeActor=c.get('exclude_actor',False), gate=c.get('gate'))
         for c in data.get('cables', [])]
     patch = dict(id=path.stem, name=header['name'], description=header.get('description',''),
         enabled=header.get('enabled',True), operatorAuthority=header.get('operator_authority',False),
         archetype=header.get('archetype'), cover=header.get('cover'), toml=path.read_text(),
-        utilities=utilities,cables=cables,inserts=[])
+        utilities=utilities,cables=cables)
     result.append(dict(templateId=path.stem,patch=patch))
 print(json.dumps(result))
 `, directory], { encoding: 'utf8' }))

@@ -9,12 +9,12 @@
  * neighbouring stages come from `lanes-flow-hops.ts`.
  *
  * Each module on a stage carries the lamp the list already has for it: a Keeper's ACT lamp from the roster, a
- * group's busy members and inbox from the patchbay read, an Add-on's rack lamp. A module the patch names and
+ * group's busy and stopped members from the patchbay read, an Add-on's rack lamp. A module the patch names and
  * its source does not hold is said to be missing, once that source has been read.
  *
- * A Keeper or a group a cable of the patch woke also says how many of those wakes are still in a Keeper's
- * queue, when the snapshot's reader asked (`withQueuedWakes`). A cable's last pass says the wake was sent, not
- * that a turn read it.
+ * A Keeper or a group a cable of the patch handed events to also says how many of those rows a Keeper's queue
+ * still holds, as the server counted them for the snapshot (`PatchbayCable.waiting`). A cable's last pass says
+ * the event was handed over, not that a turn read it.
  */
 
 import type { GoalItem } from '../work/types'
@@ -22,14 +22,7 @@ import { modulesOf, type Rack, type RackLamp } from '../runtime/addon-rack'
 import { LANE_ARCHETYPE_META } from './lane-identity'
 import { readFlowHops, type FlowArrival, type FlowCableGroup, type FlowSide } from './lanes-flow-hops'
 import type { LaneActivity } from './lanes-model'
-import {
-  flowQueued,
-  queuedByReceiver,
-  queuedErrorOf,
-  receiverKey,
-  unreadQueuesOf,
-  type FlowQueued,
-} from './lanes-flow-queued'
+import { flowQueued, queuedByReceiver, receiverKey, type FlowQueued } from './lanes-flow-queued'
 import {
   evaluateGateState,
   humanModuleTitle,
@@ -49,11 +42,11 @@ import { drawnCableState, jackRingsFor, readPatchStatus, type PatchStatusParts }
 export type FlowStationLamp =
   /** `name` is the Keeper's own name. `listed` is false when the roster was read and does not hold the Keeper. */
   | { readonly kind: 'keeper'; readonly name: string; readonly activity: LaneActivity; readonly listed: boolean }
-  | { readonly kind: 'group'; readonly busy: number; readonly members: number; readonly inbox: number }
+  /** `busy` and `stopped` count the members the server calls so; the rest are idle. */
+  | { readonly kind: 'group'; readonly busy: number; readonly stopped: number; readonly members: number }
   | { readonly kind: 'missing_group' }
   /** `lamp` is null when the rack was read and holds no such Add-on, `unread` while it was not read. */
   | { readonly kind: 'addon'; readonly lamp: RackLamp | null | 'unread' }
-  | { readonly kind: 'join'; readonly waiting: number }
   | { readonly kind: 'gate'; readonly state: PatchbayGateState }
   | { readonly kind: 'none' }
 
@@ -61,11 +54,11 @@ export interface FlowStation {
   readonly address: string
   readonly title: string
   readonly lamp: FlowStationLamp
-  /** The wakes the patch's cables sent to this module that are still queued; null when none is known. */
+  /** The rows the patch's cables added for this module that a queue still holds; null when none is known. */
   readonly queued: FlowQueued | null
 }
 
-/** A station before the queued wakes are counted for it. */
+/** A station before the queued rows are counted for it. */
 type BareStation = Pick<FlowStation, 'address' | 'title' | 'lamp'>
 
 /** One stage of a track, left to right as the rack draws it. */
@@ -102,7 +95,7 @@ export interface FlowRow {
   /** Modules the patch names that their source does not hold, in words. */
   readonly missing: readonly string[]
   /**
-   * Queued wakes of the patch that no module the row draws receives: the patch has no layout, or the layout
+   * Queued rows of the patch that no module the row draws receives: the patch has no layout, or the layout
    * does not hold the cable's receiving module. Null when there is none.
    */
   readonly queuedElsewhere: FlowQueued | null
@@ -115,11 +108,12 @@ export interface FlowList {
   readonly off: readonly FlowRow[]
   /** Patch files the server could not read, and the folder itself when it could not list it. */
   readonly refused: readonly PatchbayRefusedFile[]
-  /** Why the server could not read what each cable last fired for; null when it read the record. */
-  readonly firingsError: string | null
-  /** Why the queued wakes could not be read; null when they were read or the reader did not ask. */
-  readonly queuedError: string | null
-  /** Keepers whose queue the server could not read: a wake sent to one may be waiting without a mark. */
+  /**
+   * Why the server could not read the passage record; null when it read it. What each cable last passed and
+   * the rows a queue still holds both come from that record.
+   */
+  readonly passageReadError: string | null
+  /** Keepers whose queue the server could not read: a row added to one may be waiting without a mark. */
   readonly unreadQueues: readonly string[]
 }
 
@@ -173,8 +167,8 @@ function stationOf(
         lamp: {
           kind: 'group',
           busy: group.members.filter((m) => m.status === 'BUSY').length,
+          stopped: group.members.filter((m) => m.status === 'STOPPED').length,
           members: group.members.length,
-          inbox: group.inboxDepth,
         },
       }
     }
@@ -195,8 +189,6 @@ function stationOf(
 function utilityLamp(util: PatchbayUtility | undefined, gateContext: GateEvalContext): FlowStationLamp {
   if (util === undefined) return { kind: 'none' }
   switch (util.kind) {
-    case 'JOIN':
-      return { kind: 'join', waiting: util.joinProgress.length }
     case 'GATE':
       return { kind: 'gate', state: evaluateGateState(util.gate, gateContext) }
     case 'FUSION_INPUT': case 'FUSION_PANEL': case 'FUSION_JUDGE': case 'FUSION_FINAL': case 'FUSION_OUTPUT':
@@ -214,7 +206,6 @@ function missingText(station: BareStation): string | null {
     case 'addon':
       return station.lamp.lamp === null ? `없는 Add-on ${station.title}` : null
     case 'group':
-    case 'join':
     case 'gate':
     case 'none':
       return null
@@ -257,7 +248,7 @@ function rowOf(
   const hops = patch.layout === undefined
     ? null
     : readFlowHops({ layout: patch.layout, cables: drawn, enabled: patch.enabled, nowSec: input.nowSec })
-  const queued = queuedByReceiver(patch, input.snapshot.queuedWakes)
+  const queued = queuedByReceiver(patch)
   // The receivers a station was drawn for. What is left over is said on the row.
   const drawnReceivers = new Set<string>()
   const stationQueued = (address: string): FlowQueued | null => {
@@ -287,7 +278,7 @@ function rowOf(
   const queuedElsewhere = flowQueued(
     [
       ...queued.unplaced,
-      ...[...queued.byReceiver].flatMap(([key, wakes]) => (drawnReceivers.has(key) ? [] : wakes)),
+      ...[...queued.byReceiver].flatMap(([key, waiting]) => (drawnReceivers.has(key) ? [] : waiting)),
     ],
     input.nowSec,
   )
@@ -326,8 +317,7 @@ export function buildFlowList(input: FlowListInput): FlowList {
     on: rows.filter((row) => row.enabled),
     off: rows.filter((row) => !row.enabled),
     refused: snapshot.refusedPatches,
-    firingsError: snapshot.stateError,
-    queuedError: queuedErrorOf(snapshot.queuedWakes),
-    unreadQueues: unreadQueuesOf(snapshot.queuedWakes),
+    passageReadError: snapshot.passageReadError,
+    unreadQueues: snapshot.passageUnreadQueues,
   }
 }

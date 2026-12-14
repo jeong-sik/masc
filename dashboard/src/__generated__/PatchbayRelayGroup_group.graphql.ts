@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<7599aed969d0613ab40b8802c9b342d1>>
+ * @generated SignedSource<<8041b5e18871be397d1e5cf782028d87>>
  * @lightSyntaxTransform
  */
 
@@ -8,25 +8,12 @@
 // @ts-nocheck
 
 import { ReaderInlineDataFragment } from 'relay-runtime';
-export type PatchbayMemberStatus = "BUSY" | "IDLE" | "%future added value";
-export type PatchbayWakeMode = "AT_TICK" | "CARRY" | "NOW" | "STEER" | "%future added value";
+export type PatchbayMemberStatus = "BUSY" | "IDLE" | "STOPPED" | "%future added value";
 import { FragmentRefs } from "relay-runtime";
 export type PatchbayRelayGroup_group$data = {
   readonly description: string;
   readonly goals: ReadonlyArray<string>;
   readonly id: string;
-  readonly inboxDepth: number;
-  readonly inboxItems: ReadonlyArray<{
-    readonly cableId: string;
-    readonly eventId: string;
-    readonly excludeActor: string | null | undefined;
-    readonly fact: string;
-    readonly itemId: string;
-    readonly patchId: string;
-    readonly source: string;
-    readonly subjectKey: string;
-    readonly wake: PatchbayWakeMode;
-  }>;
   readonly instructions: string;
   readonly members: ReadonlyArray<{
     readonly name: string;
@@ -49,6 +36,6 @@ const node: ReaderInlineDataFragment = {
   "name": "PatchbayRelayGroup_group"
 };
 
-(node as any).hash = "22e679b3cf293218e862675f8ebca10b";
+(node as any).hash = "add5cb26a0c96110f32bcc7ff90ac1e4";
 
 export default node;

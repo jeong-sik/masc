@@ -27,13 +27,13 @@ describe('dock inputs', () => {
   it('sets the one field of the kind that is dragged', () => {
     const subjects: readonly DockSubject[] = [
       { kind: 'module', address: 'keeper:scout' },
-      { kind: 'template', template: 'UTILITY_JOIN' },
+      { kind: 'template', template: 'UTILITY_GATE' },
       { kind: 'cable_from_jack', outJack: 'keeper:scout.out.turn_closed' },
       { kind: 'cable_from_card', address: 'group:builders' },
     ]
     expect(subjects.map(dockSubjectInput)).toEqual([
       { module: 'keeper:scout' },
-      { template: 'UTILITY_JOIN' },
+      { template: 'UTILITY_GATE' },
       { cableFromJack: 'keeper:scout.out.turn_closed' },
       { cableFromCard: 'group:builders' },
     ])
@@ -61,13 +61,13 @@ describe('dock inputs', () => {
       { kind: 'text', fieldId: 'name', text: 'scout' },
       { kind: 'number', fieldId: 'quorum', number: 0 },
       { kind: 'flag', fieldId: 'exclude_actor', flag: false },
-      { kind: 'items', fieldId: 'slots', items: ['a', 'b'] },
+      { kind: 'items', fieldId: 'branches', items: ['a', 'b'] },
     ]
     expect(answers.map(dockAnswerInput)).toEqual([
       { fieldId: 'name', text: 'scout' },
       { fieldId: 'quorum', number: 0 },
       { fieldId: 'exclude_actor', flag: false },
-      { fieldId: 'slots', items: ['a', 'b'] },
+      { fieldId: 'branches', items: ['a', 'b'] },
     ])
   })
 })
@@ -78,9 +78,9 @@ describe('decodeDockOutcome', () => {
       __typename: 'PatchbayDockNeedsAnswers',
       questions: [
         { __typename: 'PatchbayDockTextQuestion', fieldId: 'name', prompt: '이름', required: true, placeholder: 'scout', suggestions: ['scout'], slug: false },
-        { __typename: 'PatchbayDockSelectQuestion', fieldId: 'in_port', prompt: '받음 잭 선택', required: true, options: [{ key: 'dispatch_one', label: '쉬는 Keeper 1명' }], defaultKey: null },
+        { __typename: 'PatchbayDockSelectQuestion', fieldId: 'in_port', prompt: '받음 잭 선택', required: true, options: [{ key: 'dispatch_one', label: '구성원 1명' }], defaultKey: null },
         { __typename: 'PatchbayDockNumberQuestion', fieldId: 'quorum', prompt: '인원', required: true, minNumber: 1, defaultNumber: 2 },
-        { __typename: 'PatchbayDockListQuestion', fieldId: 'slots', prompt: '슬롯', required: true, minItems: 2, defaultItems: ['a', 'b'] },
+        { __typename: 'PatchbayDockListQuestion', fieldId: 'branches', prompt: '분기 이름', required: true, minItems: 2, defaultItems: ['a', 'b'] },
         { __typename: 'PatchbayDockFlagQuestion', fieldId: 'exclude_actor', prompt: '보낸 쪽 제외', required: false, defaultFlag: true },
         { __typename: 'PatchbayDockAuthorityQuestion', fieldId: 'operator_authority', prompt: '운영자 보호', required: true, detail: 'in.act' },
       ],
@@ -94,11 +94,11 @@ describe('decodeDockOutcome', () => {
       ['text', 'name', true],
       ['select', 'in_port', true],
       ['number', 'quorum', true],
-      ['list', 'slots', true],
+      ['list', 'branches', true],
       ['flag', 'exclude_actor', false],
       ['authority', 'operator_authority', true],
     ])
-    expect(outcome.value.questions[1]).toMatchObject({ options: [{ key: 'dispatch_one', label: '쉬는 Keeper 1명' }], defaultKey: null })
+    expect(outcome.value.questions[1]).toMatchObject({ options: [{ key: 'dispatch_one', label: '구성원 1명' }], defaultKey: null })
     expect(outcome.value.questions[2]).toMatchObject({ minNumber: 1, defaultNumber: 2 })
     expect(outcome.value.questions[4]).toMatchObject({ defaultFlag: true })
   })
@@ -132,7 +132,7 @@ describe('decodeDockOutcome', () => {
       value: { kind: 'invalid_draft', reason: 'missing [patch]' },
     })
     const readPatch = vi.fn(() => ({
-      id: 'draft', name: 'draft', description: '', enabled: true, operatorAuthority: false, toml: '', utilities: [], cables: [], inserts: [],
+      id: 'draft', name: 'draft', description: '', enabled: true, operatorAuthority: false, toml: '', utilities: [], cables: [],
     }))
     const patchRef = { ' $fragmentSpreads': {} } as Extract<DockPayload, { readonly __typename: 'PatchbayDocked' }>['patch']
     const docked = decodeDockOutcome({ __typename: 'PatchbayDocked', patch: patchRef, focusModule: null }, readPatch)
@@ -259,12 +259,10 @@ describe('defaultPatchbayTransport dock queries', () => {
               whenFilter: 'any',
               excludeActor: false,
               gate: null,
-              lastDigest: null,
               lastSubjectKey: null,
               lastFiredAt: null,
             },
           ],
-          inserts: [],
         },
       },
     })

@@ -2,7 +2,7 @@
  * Pure deterministic electric signal-propagation simulator for the Patchbay
  * `PULSE` trigger.
  *
- * Traces downstream edges across `Switch`, `Gate`, and `Join` utilities (and
+ * Traces downstream edges across `Switch` and `Gate` utilities (and
  * optionally across async `Group` / `Keeper` / `Addon` feedback boundaries)
  * visiting each cable at most once so cyclic graphs always terminate cleanly
  * in O(|E|) without imposing arbitrary numeric hop caps.
@@ -86,7 +86,7 @@ function downstreamCablesFromTarget(
       return cables.filter((c) => c.fromJack === `${prefix}fire`)
     }
 
-    if (util.kind === 'JOIN' || 'fusionPreset' in util) {
+    if ('fusionPreset' in util) {
       return cables.filter((c) => c.fromJack === `${prefix}fire`)
     }
 

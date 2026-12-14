@@ -504,14 +504,13 @@ export function filterWizardTriggers(
 
 export type WizardWireOutcome =
   | { readonly state: 'saved'; readonly patchId?: string; readonly patchName: string; readonly patchEnabled: boolean; readonly fromJack: string; readonly toJack: string }
-  | { readonly state: 'draft_added'; readonly patchId?: string; readonly patchName: string; readonly hooksBlocked?: boolean; readonly fromJack: string; readonly toJack: string }
+  | { readonly state: 'draft_added'; readonly patchId?: string; readonly patchName: string; readonly fromJack: string; readonly toJack: string }
   | {
       readonly state: 'already_wired'
       readonly patchId?: string
       readonly patchName: string
       readonly patchEnabled: boolean
       readonly unsavedDraft?: boolean
-      readonly hooksBlocked?: boolean
       readonly fromJack: string
       readonly toJack: string
     }
@@ -3178,9 +3177,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
         if (w.unsavedDraft) {
           return {
             tone: 'warn' as const,
-            text: w.hooksBlocked
-              ? `초안 "${w.patchName}" 에 케이블이 있지만 아직 저장되지 않았습니다 (${w.fromJack} → ${w.toJack}). 현재 패치의 훅을 먼저 제거한 뒤 상단 저장 버튼을 눌러 반영하세요.`
-              : `초안 "${w.patchName}" 에 케이블이 있지만 아직 저장되지 않았습니다 (${w.fromJack} → ${w.toJack}). 상단 저장 버튼을 눌러야 신호가 전달됩니다.`,
+            text: `초안 "${w.patchName}" 에 케이블이 있지만 아직 저장되지 않았습니다 (${w.fromJack} → ${w.toJack}). 상단 저장 버튼을 눌러야 신호가 전달됩니다.`,
           }
         }
         return w.patchEnabled
@@ -3189,9 +3186,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
       case 'draft_added':
         return {
           tone: 'warn' as const,
-          text: w.hooksBlocked
-            ? `초안 "${w.patchName}" 에 케이블을 추가했습니다 (${w.fromJack} → ${w.toJack}). 현재 패치의 훅을 먼저 제거한 뒤 상단 저장 버튼을 눌러 반영하세요.`
-            : `편집 중이던 "${w.patchName}" 초안에 케이블을 추가했습니다 (${w.fromJack} → ${w.toJack}). 상단 저장 버튼을 눌러 반영하세요.`,
+          text: `편집 중이던 "${w.patchName}" 초안에 케이블을 추가했습니다 (${w.fromJack} → ${w.toJack}). 상단 저장 버튼을 눌러 반영하세요.`,
         }
       case 'skipped':
         return { tone: 'info' as const, text: `Patchbay 잭(${completion.patchbayJack})이 준비됐습니다 (${w.reason}). 패치베이 캔버스에서 원하는 Keeper와 직접 이을 수 있습니다.` }
@@ -3269,7 +3264,6 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
       <div className="pb-wiz-status-banner" data-tone=${wireSummary.tone} role="status" data-testid="pb-wiz-wire-status">
         <span>${wireSummary.text}</span>
         ${(wire.state === 'draft_added' || (wire.state === 'already_wired' && wire.unsavedDraft))
-          && !wire.hooksBlocked
           && props.onSaveDraftPatch !== undefined
           && html`
             <button

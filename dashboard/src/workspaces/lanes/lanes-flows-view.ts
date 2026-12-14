@@ -14,12 +14,7 @@ import { buildFlowList, type FlowRow, type FlowStation } from './lanes-flows'
 import type { LaneActivity } from './lanes-model'
 import { addonAct, LampFace, ModuleLamps } from './module-lamps'
 import type { PatchbaySnapshot } from './patchbay-model'
-import {
-  QUEUED_WAKES_TEXT,
-  queuedElsewhereText,
-  queuedWakesFailedText,
-  unreadQueuesText,
-} from './patchbay-queued-wakes'
+import { QUEUED_ROWS_TEXT, queuedElsewhereText, unreadQueuesText } from './patchbay-queued-rows'
 import { PATCH_STATUS_SEPARATOR } from './patchbay-rack-status'
 import './lanes-flows.css'
 
@@ -54,8 +49,10 @@ function StationLamp(props: { readonly station: FlowStation }) {
         ? html`<${ModuleLamps} activity=${lamp.activity} />`
         : html`<${LampFace} light="unseen" label="목록에 없음" err=${null} />`
     case 'group': {
-      const inbox = lamp.inbox > 0 ? ` · 대기 ${lamp.inbox}` : ''
-      return html`<${LampFace} light=${lamp.busy > 0 ? 'pulse' : 'dim'} label=${`턴 ${lamp.busy}/${lamp.members}${inbox}`} err=${null} />`
+      // The server calls a member busy while its turn runs or an event it received waits in its queue, and
+      // stopped while a wake cannot reach it.
+      const stopped = lamp.stopped > 0 ? ` · 멈춤 ${lamp.stopped}` : ''
+      return html`<${LampFace} light=${lamp.busy > 0 ? 'pulse' : 'dim'} label=${`바쁨 ${lamp.busy}/${lamp.members}${stopped}`} err=${null} />`
     }
     case 'missing_group':
       return html`<${LampFace} light="unseen" label="없음" err=${null} />`
@@ -65,8 +62,6 @@ function StationLamp(props: { readonly station: FlowStation }) {
       const act = addonAct(lamp.lamp)
       return html`<${LampFace} light=${act.light} label=${act.label} err=${act.fault === 'err' ? '문제' : null} />`
     }
-    case 'join':
-      return lamp.waiting > 0 ? html`<${LampFace} light="amber" label=${`${lamp.waiting}건`} err=${null} />` : null
     case 'gate':
       return html`<${LampFace}
         light=${lamp.state === 'open' ? 'lit' : lamp.state === 'closed' ? 'off' : 'dim'}
@@ -125,7 +120,7 @@ function StationBox(props: { readonly station: FlowStation; readonly onOpenKeepe
     <span className="ln-flow-station-name">${station.title}</span>
     <${StationLamp} station=${station} />
     ${station.queued !== null && html`
-      <span className="ln-flow-queued tnum" title=${QUEUED_WAKES_TEXT.hint}>${station.queued.word}</span>
+      <span className="ln-flow-queued tnum" title=${QUEUED_ROWS_TEXT.hint}>${station.queued.word}</span>
     `}
   `
   if (lamp.kind === 'keeper' && lamp.listed) {
@@ -179,12 +174,14 @@ function FlowRowView(props: {
 }) {
   const { row } = props
   const { status } = row
-  // A switched-off patch passes nothing, so its row names no signal passing or held, as its arrows draw it
-  // off. A jack nothing rings is wiring, true whether the patch is on or off, so that count stays.
+  // A switched-off patch handles no event, so its row names no signal passing, none held and no delivery it
+  // did not make, as its arrows draw it off. A jack nothing rings is wiring, true whether the patch is on or
+  // off, so that count stays.
   const passing = row.enabled ? status.flowing : null
+  const undelivered = row.enabled ? status.undelivered : null
   const held = row.enabled ? status.blocked : null
   const heldCount = row.enabled ? status.blockedCount : 0
-  const title = [held, status.silent, OPEN_PATCH_HINT]
+  const title = [undelivered, held, status.silent, OPEN_PATCH_HINT]
     .filter((part): part is string => part !== null)
     .join(PATCH_STATUS_SEPARATOR)
   return html`
@@ -204,6 +201,7 @@ function FlowRowView(props: {
             ${row.enabled ? '' : `${status.power} · `}${status.lastPass}${row.lastSubjectKey === null ? '' : ` · ${row.lastSubjectKey}`}
           </span>
           ${passing !== null && html`<span className="ln-pill tnum" data-tone="info">${passing}</span>`}
+          ${undelivered !== null && html`<span className="ln-pill tnum" data-tone="warn">${undelivered}</span>`}
           ${heldCount > 0 && html`
             <span className="ln-pill tnum" data-tone="bad">차단 ${heldCount}</span>
           `}
@@ -273,7 +271,7 @@ function FlowRowView(props: {
         ${row.queuedElsewhere !== null && html`
           <span
             className="ln-flow-queued tnum"
-            title=${QUEUED_WAKES_TEXT.hint}
+            title=${QUEUED_ROWS_TEXT.hint}
             data-testid=${`lanes-flow-queued-elsewhere-${row.id}`}
           >${queuedElsewhereText(row.queuedElsewhere.word)}</span>
         `}
@@ -314,15 +312,9 @@ export function FlowSection(props: FlowSectionProps) {
           패치 목록을 다시 읽지 못했어요. 마지막으로 읽은 내용이에요: ${read.refreshError}
         </p>
       `}
-      ${list !== null && list.firingsError !== null && html`
-        <p className="ap-error sev-warn" role="status" data-testid="lanes-flows-firings">
-          신호 기록을 읽지 못해 마지막 통과 시각이 빠졌을 수 있어요: ${list.firingsError}
-        </p>
-      `}
-
-      ${list !== null && list.queuedError !== null && html`
-        <p className="ap-error sev-warn" role="status" data-testid="lanes-flows-queued-failed">
-          ${queuedWakesFailedText(list.queuedError)}
+      ${list !== null && list.passageReadError !== null && html`
+        <p className="ap-error sev-warn" role="status" data-testid="lanes-flows-passages-failed">
+          통과 기록을 읽지 못해 마지막 통과 시각과 큐에 남은 사건이 빠졌을 수 있습니다: ${list.passageReadError}
         </p>
       `}
       ${list !== null && list.unreadQueues.length > 0 && html`

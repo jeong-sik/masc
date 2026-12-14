@@ -4,7 +4,7 @@
  * Each track opens an isolated, unsaved, disabled (`enabled = false`) sandbox
  * draft with dedicated template group slots and tool ports so learners can
  * practice wiring cables, expanding optional `tool:*` tap-out ports, toggling
- * `exclude_actor` / `CARRY` wake modes, assembling a `JOIN` utility, and running
+ * `exclude_actor` / `CARRY` wake modes, and running
  * `통과 미리보기` (`PULSE`) without touching live workspace patches or requiring
  * pre-existing server groups/tools.
  */
@@ -17,7 +17,6 @@ import {
   type PatchbayGroup,
   type PatchbayPatch,
   type PatchbayToolPort,
-  type PatchbayUtility,
 } from './patchbay-model'
 import type { PresetGroupSpec } from './patchbay-presets'
 import { wiredGroupIds } from './patchbay-rack-scope'
@@ -25,7 +24,6 @@ import { wiredGroupIds } from './patchbay-rack-scope'
 export type WalkthroughTrackId =
   | 'track-basic-handoff'
   | 'track-tools-tapout'
-  | 'track-logic-join'
 
 export interface WalkthroughStep {
   readonly id: string
@@ -119,13 +117,13 @@ export const BASIC_HANDOFF_TRACK: WalkthroughTrack = {
     {
       id: 'wire-builders',
       title: '구현 그룹에 연결',
-      instruction: '하단「구현 그룹」카드의 쉬는 Keeper 1명 받음(↓) 잭에 놓아 첫 신호선을 꽂으세요. 내보냄 잭을 집어 두었으면 이 받음 잭을 눌러도 됩니다.',
-      rationale: 'dispatch_one은 쉬고 있는 Keeper 1명만 깨워 중복 작업을 막습니다.',
+      instruction: '하단「구현 그룹」카드의 구성원 1명 받음(↓) 잭에 놓아 첫 신호선을 꽂으세요. 내보냄 잭을 집어 두었으면 이 받음 잭을 눌러도 됩니다.',
+      rationale: 'dispatch_one 은 구성원 1명에게만 전해 중복 작업을 막습니다. 쉬는 구성원이 먼저 받습니다.',
     },
     {
       id: 'wire-reviewers-excl',
       title: '리뷰 그룹 교차 검토 + 본인 제외',
-      instruction: '「구현 그룹」작업 제출(↑) 잭을 「리뷰 그룹」쉬는 Keeper 1명(↓) 잭으로 끌어 잇고, 작성자 본인 제외가 켜져 있는지 확인하세요.',
+      instruction: '「구현 그룹」작업 제출(↑) 잭을 「리뷰 그룹」구성원 1명(↓) 잭으로 끌어 잇고, 작성자 본인 제외가 켜져 있는지 확인하세요.',
       rationale: 'exclude_actor = true를 켜면 작업을 제출한 Keeper가 스스로 리뷰하는 루프를 차단합니다.',
     },
     {
@@ -187,7 +185,7 @@ const TOOLS_TAPOUT_TRACK: WalkthroughTrack = {
     {
       id: 'wire-tool-failed',
       title: '실패 신호 → 장애 구조 그룹',
-      instruction: 'lane_act 실패(↑) 잭을 하단「장애 구조 그룹」쉬는 Keeper 1명(↓) 잭으로 끌어 이으세요.',
+      instruction: 'lane_act 실패(↑) 잭을 하단「장애 구조 그룹」구성원 1명(↓) 잭으로 끌어 이으세요.',
       rationale: '실패 이벤트에만 NOW(즉시) 케이블을 달아 정상 실행 때는 방해하지 않고 이상 시에만 대응 그룹을 깨웁니다.',
     },
     {
@@ -205,61 +203,9 @@ const TOOLS_TAPOUT_TRACK: WalkthroughTrack = {
   ],
 }
 
-const LOGIC_JOIN_TRACK: WalkthroughTrack = {
-  id: 'track-logic-join',
-  code: '03',
-  title: '코스 3 · 합류 대기(JOIN) 조립',
-  shortLabel: '합류 대기(JOIN)',
-  durationLabel: '약 2분 · 3단계',
-  summary: '작업 제출과 승인 판정이 모두 도착한 뒤에만 배포 그룹을 깨우는 JOIN 동기화 장치를 직접 조립합니다.',
-  archetype: 'pipeline',
-  cover: 'it-studio',
-  patchId: 'walkthrough-logic-join',
-  patchName: '연습 · 합류 대기(JOIN)',
-  patchDescription: 'Join the builders\' task_submitted and verdict_approved before waking release-group',
-  groups: [
-    {
-      id: 'builders',
-      name: '구현 그룹',
-      role: '작업 제출',
-      description: '작업 제출',
-      instructions: '구현을 마치면 작업을 검증에 제출합니다',
-    },
-    {
-      id: 'release-group',
-      name: '배포 그룹',
-      role: '합류 후 배포',
-      description: '합류 후 배포',
-      instructions: '제출된 작업이 승인되면 배포를 진행합니다',
-    },
-  ],
-  sandboxTools: [],
-  steps: [
-    {
-      id: 'add-join',
-      title: '합류 대기(JOIN) 추가',
-      instruction: '상단「+ 추가 ▾」메뉴를 열고「합류 대기」를 선택하세요.',
-      rationale: 'JOIN 유틸리티는 같은 subject_key로 필요한 슬롯 신호가 모두 도착할 때까지 다음 단계를 보류합니다.',
-    },
-    {
-      id: 'wire-join-slots',
-      title: '받음 잭 둘 연결',
-      instruction: '「구현 그룹」작업 제출(↑) → 첫째 슬롯(↓), 「구현 그룹」검증 승인(↑) → 둘째 슬롯(↓)으로 각각 끌어 꽂으세요.',
-      rationale: '승인은 제출한 Task 에만 내려지므로 늘 제출 뒤에 옵니다. JOIN 은 그 Task 의 제출을 들고 있다가 승인이 오면 통과시키고, 그 전에는 배포 그룹을 깨우지 않습니다.',
-    },
-    {
-      id: 'wire-join-fire-and-pulse',
-      title: '배포 그룹 연결 + 통과 미리보기',
-      instruction: 'JOIN 통과(↑) 잭을 「배포 그룹」쉬는 Keeper 1명(↓) 잭으로 끌어 이은 뒤「통과 미리보기」로 확인하세요.',
-      rationale: '모두 모였을 때만 통과(↑) 잭이 열리며, 통과 경로를 미리 시뮬레이션해 볼 수 있습니다.',
-    },
-  ],
-}
-
 export const PATCHBAY_WALKTHROUGH_TRACKS: readonly WalkthroughTrack[] = [
   BASIC_HANDOFF_TRACK,
   TOOLS_TAPOUT_TRACK,
-  LOGIC_JOIN_TRACK,
 ]
 
 export function findWalkthroughTrack(id: string): WalkthroughTrack | null {
@@ -295,8 +241,6 @@ export function buildWalkthroughSandboxGroups(
       instructions: spec.instructions,
       goals: [],
       members: [],
-      inboxDepth: 0,
-      inboxItems: [],
       outJacks: [],
     }
   })
@@ -364,7 +308,6 @@ export function createWalkthroughSandboxPatch(
     toml: '',
     utilities: [],
     cables: [],
-    inserts: [],
   }
   return { ...base, toml: renderPatchToml(base) }
 }
@@ -411,7 +354,6 @@ function appendCable(
     excludeActor: spec.excludeActor
       ?? (spec.toJack.includes('.in.dispatch_one') || spec.toJack.includes('.in.route_owner')),
     gate: null,
-    lastDigest: null,
     lastSubjectKey: null,
     lastFiredAt: null,
   }
@@ -422,44 +364,8 @@ function appendCable(
   return { nextDraft: { ...updated, toml: renderPatchToml(updated) }, cableId: id }
 }
 
-/** A builder submission feeds course 1's reviewer and course 3's first JOIN slot. */
+/** A builder submission feeds course 1's reviewer. */
 const BUILDERS_SUBMITTED = 'group:builders.out.task_submitted'
-/**
- * The approval of a builders' Task: course 3's second slot. A verdict is heard at the groups of the
- * Keeper that submitted the Task, so this slot hears the same Tasks as the first. The verifier's own
- * jack would bring every approval in the workspace, and a JOIN keeps a half it never completes.
- */
-const BUILDERS_APPROVED = 'group:builders.out.verdict_approved'
-
-function findJoinUtility(utilities: readonly PatchbayUtility[]): PatchbayUtility | undefined {
-  return utilities.find((u) => u.kind === 'JOIN' && u.slots.length >= 2)
-}
-
-function findWiredJoinSlotCables(
-  cables: readonly PatchbayCable[],
-  util: PatchbayUtility,
-): {
-  readonly submittedCable: PatchbayCable | undefined
-  readonly approvedCable: PatchbayCable | undefined
-  readonly slot0: string
-  readonly slot1: string
-} {
-  const slot0 = util.slots[0]!
-  const slot1 = util.slots[1]!
-  const approvedFrom = BUILDERS_APPROVED
-  const slotPrefix = `utility:${util.id}.in.slot:`
-  const submittedCable = cables.find(
-    (c) => c.fromJack === BUILDERS_SUBMITTED && c.toJack.startsWith(slotPrefix),
-  )
-  const approvedCable = cables.find(
-    (c) =>
-      c.fromJack === approvedFrom
-      && c.toJack.startsWith(slotPrefix)
-      && (submittedCable === undefined || c.toJack !== submittedCable.toJack),
-  )
-  return { submittedCable, approvedCable, slot0, slot1 }
-}
-
 // The example, the step buttons and the progress check all teach the same two connections.
 const toBuilders = {
   // A builder submission also rings the domain's submission jack. It must not start another build.
@@ -488,7 +394,6 @@ export function evaluateWalkthroughProgress(
   input: WalkthroughEvalInput,
 ): WalkthroughProgress {
   const cables = input.draft?.cables ?? []
-  const utilities = input.draft?.utilities ?? []
   const previewed = (cable: PatchbayCable | undefined) => cable !== undefined && input.pulsedCableIds.includes(cable.id)
 
   switch (track.id) {
@@ -563,60 +468,6 @@ export function evaluateWalkthroughProgress(
       } else if (activeStepIndex === 3) {
         targetTestId = input.selectedCableId === cFail?.id || input.selectedCableId === cOk?.id
           ? 'pb-cable-pulse' : `pb-jack-${srcFail}`
-      }
-
-      return {
-        completedSteps,
-        activeStepIndex,
-        allDone: activeStepIndex === null,
-        targetTestId,
-      }
-    }
-
-    case 'track-logic-join': {
-      const joinUtil = findJoinUtility(utilities)
-      const s1 = joinUtil !== undefined
-      const slotInfo = joinUtil ? findWiredJoinSlotCables(cables, joinUtil) : null
-      const s2 = slotInfo !== null
-        && slotInfo.submittedCable !== undefined
-        && slotInfo.approvedCable !== undefined
-      const fireJack = joinUtil ? `utility:${joinUtil.id}.out.fire` : null
-      const releaseIn = 'group:release-group.in.dispatch_one'
-      const cFire = fireJack !== null ? findCable(cables, fireJack, releaseIn) : undefined
-      const s3 = s1 && s2 && previewed(cFire)
-
-      const completedSteps = [s1, s2, s3] as const
-      const activeIdx = completedSteps.findIndex((done) => !done)
-      const activeStepIndex = activeIdx === -1 ? null : activeIdx
-
-      let targetTestId: string | null = null
-      if (activeStepIndex === 0) {
-        targetTestId = input.openPopover === 'add' ? 'pb-add-join' : 'pb-add-menu-btn'
-      } else if (activeStepIndex === 1 && joinUtil && slotInfo) {
-        const approvedFrom = BUILDERS_APPROVED
-        const targetSlotForSubmitted = `utility:${joinUtil.id}.in.slot:${slotInfo.slot0}`
-        const takenSlot = slotInfo.submittedCable?.toJack
-        const fallbackSlot =
-          takenSlot === targetSlotForSubmitted
-            ? `utility:${joinUtil.id}.in.slot:${slotInfo.slot1}`
-            : targetSlotForSubmitted
-        if (slotInfo.submittedCable === undefined) {
-          targetTestId = input.armedOutJack === BUILDERS_SUBMITTED
-            ? `pb-jack-${targetSlotForSubmitted}`
-            : `pb-jack-${BUILDERS_SUBMITTED}`
-        } else {
-          targetTestId = input.armedOutJack === approvedFrom
-            ? `pb-jack-${fallbackSlot}`
-            : `pb-jack-${approvedFrom}`
-        }
-      } else if (activeStepIndex === 2 && fireJack !== null) {
-        if (cFire === undefined) {
-          targetTestId = input.armedOutJack === fireJack
-            ? `pb-jack-${releaseIn}`
-            : `pb-jack-${fireJack}`
-        } else {
-          targetTestId = input.selectedCableId === cFire.id ? 'pb-cable-pulse' : `pb-jack-${fireJack}`
-        }
       }
 
       return {
@@ -708,78 +559,6 @@ export function applyWalkthroughStepAutofill(
       return {
         nextDraft: null,
         triggerPulse: { kind: 'jack', fromJack: srcFail },
-      }
-    }
-
-    case 'track-logic-join': {
-      if (progress.activeStepIndex === 0) {
-        const id = nextUniqueSlug('join', draft.utilities.map((u) => u.id))
-        const util: PatchbayUtility = {
-          id,
-          kind: 'JOIN',
-          slots: ['impl', 'verify'],
-          gate: null,
-          branches: [],
-          joinProgress: [],
-        }
-        const updated: PatchbayPatch = { ...draft, utilities: [...draft.utilities, util] }
-        return {
-          nextDraft: { ...updated, toml: renderPatchToml(updated) },
-          closePopover: true,
-        }
-      }
-      const joinUtil = findJoinUtility(draft.utilities)
-      if (joinUtil === undefined) return { nextDraft: null }
-      if (progress.activeStepIndex === 1) {
-        const slotInfo = findWiredJoinSlotCables(draft.cables, joinUtil)
-        const s0 = `utility:${joinUtil.id}.in.slot:${slotInfo.slot0}`
-        const s1 = `utility:${joinUtil.id}.in.slot:${slotInfo.slot1}`
-        let cur = draft
-        let lastCableId: string | null = null
-        if (slotInfo.submittedCable === undefined) {
-          const target = slotInfo.approvedCable?.toJack === s0 ? s1 : s0
-          const res = appendCable(cur, {
-            fromJack: BUILDERS_SUBMITTED,
-            toJack: target,
-            wake: 'NOW',
-            excludeActor: false,
-          })
-          cur = res.nextDraft
-          lastCableId = res.cableId
-        }
-        const refreshed = findWiredJoinSlotCables(cur.cables, joinUtil)
-        if (refreshed.approvedCable === undefined) {
-          const target = refreshed.submittedCable?.toJack === s0 ? s1 : s0
-          const res = appendCable(cur, {
-            fromJack: BUILDERS_APPROVED,
-            toJack: target,
-            wake: 'NOW',
-            excludeActor: false,
-          })
-          cur = res.nextDraft
-          lastCableId = res.cableId
-        }
-        return {
-          nextDraft: cur,
-          armedOutJack: null,
-          selectedCableId: lastCableId,
-          closePopover: true,
-        }
-      }
-      const fireJack = `utility:${joinUtil.id}.out.fire`
-      const releaseIn = 'group:release-group.in.dispatch_one'
-      const res = appendCable(draft, {
-        fromJack: fireJack,
-        toJack: releaseIn,
-        wake: 'NOW',
-        excludeActor: false,
-      })
-      return {
-        nextDraft: res.nextDraft === draft ? null : res.nextDraft,
-        armedOutJack: null,
-        selectedCableId: res.cableId,
-        closePopover: true,
-        triggerPulse: { kind: 'cable', cableId: res.cableId },
       }
     }
   }

@@ -12,16 +12,17 @@ import {
   type LaneArchetype,
 } from './lane-identity'
 import { GOAL_PHASES, type GoalPhase } from '../work/types'
+import { isUndeliveredFault, undeliveredText, type CableUndeliveredReason } from './patchbay-undelivered'
 
 export type { LaneArchetype }
 
 export type PatchbayWakeMode = 'STEER' | 'NOW' | 'AT_TICK' | 'CARRY'
 
-export type PatchbayControlKind = 'JOIN' | 'GATE' | 'SWITCH'
+export type PatchbayControlKind = 'GATE' | 'SWITCH'
 export type FusionUtilityKind = 'FUSION_INPUT' | 'FUSION_PANEL' | 'FUSION_JUDGE' | 'FUSION_FINAL' | 'FUSION_OUTPUT'
 export type PatchbayUtilityKind = PatchbayControlKind | FusionUtilityKind
 
-export type PatchbayMemberStatus = 'IDLE' | 'BUSY'
+export type PatchbayMemberStatus = 'IDLE' | 'BUSY' | 'STOPPED'
 
 export type PatchbayUnresolvedStatus =
   | 'MISSING_GROUP'
@@ -46,8 +47,6 @@ export type PatchbayPayloadRefKind =
 export type PatchbaySignalKind =
   | 'trigger'
   | 'gate'
-  | 'join'
-  | 'stalled'
   | 'tool'
   | 'addon'
 
@@ -65,14 +64,6 @@ export interface PatchbayGroupMember {
   readonly status: PatchbayMemberStatus
 }
 
-export interface PatchbayInboxItem {
-  readonly eventId: string
-  readonly patchId?: string
-  readonly subjectKey: string
-  readonly cableId: string
-  readonly actor: string | null
-}
-
 export interface PatchbayGroup {
   readonly id: string
   readonly name: string
@@ -80,8 +71,6 @@ export interface PatchbayGroup {
   readonly instructions: string
   readonly goals: readonly string[]
   readonly members: readonly PatchbayGroupMember[]
-  readonly inboxDepth: number
-  readonly inboxItems: readonly PatchbayInboxItem[]
   /** The group's 내보냄 jacks the server offers. A group the server did not send, as in a preview, offers none. */
   readonly outJacks: readonly PatchbayOutJack[]
 }
@@ -99,20 +88,10 @@ export interface PatchbayUnresolvedKeeper {
   readonly detail: string | null
 }
 
-export interface PatchbayJoinProgress {
-  readonly subjectKey: string
-  readonly arrivedSlots: readonly string[]
-  readonly requiredSlots: readonly string[]
-  readonly arrivedCount: number
-  readonly requiredCount: number
-}
-
 interface PatchbayUtilityFields {
   readonly id: string
-  readonly slots: readonly string[]
   readonly gate: string | null
   readonly branches: readonly string[]
-  readonly joinProgress: readonly PatchbayJoinProgress[]
 }
 
 type FusionSeatBinding =
@@ -133,7 +112,6 @@ export interface PatchbayCable {
   readonly whenFilter: string
   readonly excludeActor: boolean
   readonly gate: string | null
-  readonly lastDigest: string | null
   readonly lastSubjectKey?: string | null
   readonly lastFiredAt?: number | null
   /**
@@ -141,6 +119,16 @@ export interface PatchbayCable {
    * patch. Absent on a cable not saved yet.
    */
   readonly fromJackProduced?: boolean
+  /**
+   * The server's count of the rows this cable added that a Keeper's queue still holds. Null when the server
+   * could not read the passage record, or a queue the cable added a row to. Absent on a cable not saved yet.
+   */
+  readonly waiting?: PatchbayCableWaiting | null
+  /**
+   * The deliveries the cable did not make, as the passage record has them: one entry for each reason that has a
+   * line. Null when the server could not read the record. Absent on a cable not saved yet.
+   */
+  readonly undelivered?: readonly PatchbayUndelivered[] | null
 }
 
 // A routing edit invalidates both a saved observation and a preview.
@@ -149,12 +137,17 @@ export function cableSignature(cable: PatchbayCable): string {
   return JSON.stringify([id, fromJack, toJack, wake, whenFilter, excludeActor, gate])
 }
 
-export interface PatchbayInsert {
-  readonly id: string
-  readonly scope: string
-  readonly point: string
-  readonly addon: string | null
-  readonly gate: string | null
+export interface PatchbayUndelivered {
+  readonly reason: CableUndeliveredReason
+  /** Unix seconds: the newest line with this reason. */
+  readonly lastAt: number
+}
+
+/** The rows a cable added to Keeper queues that a queue still holds. A row leaves when the turn that took it ends. */
+export interface PatchbayCableWaiting {
+  readonly rowCount: number
+  /** Unix seconds: when the oldest of them was added. Null when none waits. */
+  readonly oldestAt: number | null
 }
 
 /** A stage the operator pinned: one `[[bays]]` table of the patch TOML. */
@@ -229,10 +222,25 @@ export interface PatchbayPatch {
    *  patch is laid out again by `viewDraft`. Absent on a patch the server has
    *  not laid out. */
   readonly layout?: PatchbayRackLayout
+  /**
+   * The deliveries that keep one another going with no Keeper choosing a step, when a cable of this patch is
+   * among them: the server's answer for the document it sent, with the groups' members as they were then. A save
+   * of that document is refused for it. Like `layout`, it is not kept in step with edits made on this screen.
+   * Null when no cable of the patch is on such a loop. Absent on a patch the server has not answered for.
+   */
+  readonly selfRunningLoop?: readonly PatchbayLoopStep[] | null
   readonly toml: string
   readonly utilities: readonly PatchbayUtility[]
   readonly cables: readonly PatchbayCable[]
-  readonly inserts: readonly PatchbayInsert[]
+}
+
+/** One delivery of a self-running loop. It follows the end of the work the step before it started. */
+export interface PatchbayLoopStep {
+  /** The cable can belong to another patch that is on. */
+  readonly patchId: string
+  readonly cableId: string
+  /** The Keeper whose turn the delivery opens. Null when it runs an Add-on action or a Fusion deliberation. */
+  readonly keeperName: string | null
 }
 
 export interface PatchbayToolPort {
@@ -269,54 +277,6 @@ export interface PatchbayTemplate {
   readonly patch: PatchbayPatch
 }
 
-/** A wake a saved cable asked for that the Keeper it names has not taken yet (`Query.patchbayQueuedWakes`). */
-export interface PatchbayQueuedWake {
-  readonly patchId: string
-  readonly cableId: string
-  readonly scheduleId: string
-  readonly keeperName: string
-  /** Unix seconds: when the wake entered the Keeper's queue. */
-  readonly queuedAt: number
-}
-
-/** A Keeper whose queue the server could not read. Its wakes are missing from the list, not known to be taken. */
-export interface PatchbayUnreadKeeperQueue {
-  readonly keeperName: string
-  readonly detail: string
-}
-
-/** What the server answered about queued wakes. */
-export type PatchbayQueuedWakesOutcome =
-  | {
-      readonly kind: 'queued'
-      /** Longest waiting first. */
-      readonly wakes: readonly PatchbayQueuedWake[]
-      readonly unreadQueues: readonly PatchbayUnreadKeeperQueue[]
-    }
-  /** The server could not read the schedule ledger, which says which cable asked for a wake. */
-  | { readonly kind: 'unreadable'; readonly detail: string }
-
-/** What a snapshot's reader learned about queued wakes in the round that read the snapshot. */
-export type PatchbayQueuedWakesRead =
-  | PatchbayQueuedWakesOutcome
-  /** The request itself failed. */
-  | { readonly kind: 'failed'; readonly message: string }
-
-export interface PatchbayPendingDelivery {
-  /** Captured during selection, before a group chose its Keeper. */
-  readonly fromJack: string | null
-  readonly toJack: string | null
-  readonly plannedAt: number
-  readonly deliveryId: string
-  readonly patchId: string
-  readonly cableId: string
-  readonly eventId: string
-  readonly target: string
-  readonly status: 'READY' | 'RECEIVER_REFUSED' | 'AWAITING_RECEIPT' | 'OUTCOME_UNKNOWN'
-    | 'AUTHORITY_UNVERIFIED' | 'AUTHORITY_UNAVAILABLE' | 'AUTHORITY_CHANGED' | 'WORKER_NOT_READY' | 'REQUEST_TARGET_CONFLICT'
-  readonly detail: string | null
-}
-
 export interface PatchbaySnapshot {
   readonly groups: readonly PatchbayGroup[]
   readonly refusedGroups: readonly PatchbayRefusedFile[]
@@ -334,11 +294,14 @@ export interface PatchbaySnapshot {
   readonly configuredKeeperNames?: readonly string[]
   readonly aiCoverAvailable?: boolean
   readonly goalThroughput: PatchbayGoalThroughput
-  readonly stateError: string | null
-  /** Null without an operator reading of loaded state. An empty list is a confirmed empty queue. */
-  readonly pendingDeliveries: readonly PatchbayPendingDelivery[] | null
-  /** Absent when the reader did not ask which wakes are still queued (`withQueuedWakes`). */
-  readonly queuedWakes?: PatchbayQueuedWakesRead
+  /** Why the server could not read the passage record the cables' last passes and queued rows come from; null when it read it. */
+  readonly passageReadError: string | null
+  /** The Keepers whose queue the server could not read: a row a cable added to one may wait without a count. */
+  readonly passageUnreadQueues: readonly string[]
+  /** Unix seconds: the oldest line the passage record holds. Null when it holds none, or was not read. */
+  readonly passageOldestAt: number | null
+  /** The passage record's lines the server could not read; no count includes them. Null when it did not read it. */
+  readonly passageUnreadableLines: number | null
 }
 
 export type ParsedModuleAddr =
@@ -363,8 +326,10 @@ export type ParsedOutPort =
   | { readonly kind: 'verdict_approved' }
   | { readonly kind: 'verdict_rejected' }
   | { readonly kind: 'turn_closed' }
+  | { readonly kind: 'approval_requested' }
+  | { readonly kind: 'approval_approved' }
+  | { readonly kind: 'approval_rejected' }
   | { readonly kind: 'group_all_idle' }
-  | { readonly kind: 'stalled' }
   | { readonly kind: 'fusion_settled' | 'fusion_degraded' }
   | { readonly kind: 'utility_fire' }
   | { readonly kind: 'switch_branch'; readonly branch: string }
@@ -381,7 +346,6 @@ export type ParsedInPort =
   | { readonly kind: 'group_route_owner' }
   | { readonly kind: 'group_broadcast' }
   | { readonly kind: 'group_quorum'; readonly required: number }
-  | { readonly kind: 'utility_slot'; readonly slot: string }
   | { readonly kind: 'utility_trigger' }
   | { readonly kind: 'fusion_deliberate' }
   | { readonly kind: 'addon_refresh' }
@@ -406,7 +370,6 @@ export type JackRejectReason =
   | 'incompatible_module_port'
   | 'invalid_quorum'
   | 'undeclared_utility'
-  | 'undeclared_join_slot'
   | 'undeclared_switch_branch'
   | 'duplicate_cable'
   | 'combinational_cycle'
@@ -699,12 +662,16 @@ export function parseOutJack(raw: string): ParsedOutJack | null {
       return { raw, owner, port: { kind: 'verdict_rejected' } }
     case 'turn_closed':
       return { raw, owner, port: { kind: 'turn_closed' } }
+    case 'approval_requested':
+      return { raw, owner, port: { kind: 'approval_requested' } }
+    case 'approval_approved':
+      return { raw, owner, port: { kind: 'approval_approved' } }
+    case 'approval_rejected':
+      return { raw, owner, port: { kind: 'approval_rejected' } }
     case 'all_idle':
       return owner.kind === 'group'
         ? { raw, owner, port: { kind: 'group_all_idle' } }
         : null
-    case 'stalled':
-      return { raw, owner, port: { kind: 'stalled' } }
     default:
       return null
   }
@@ -735,10 +702,6 @@ export function parseInJack(raw: string): ParsedInJack | null {
     const required = Number.parseInt(numRaw, 10)
     return { raw, target, port: { kind: 'group_quorum', required } }
   }
-  if (portRaw.startsWith('slot:')) {
-    const slot = portRaw.slice('slot:'.length)
-    return isBlank(slot) ? null : { raw, target, port: { kind: 'utility_slot', slot } }
-  }
   if (portRaw === 'trigger') return { raw, target, port: { kind: 'utility_trigger' } }
   if (portRaw === 'refresh') return { raw, target, port: { kind: 'addon_refresh' } }
   if (portRaw.startsWith('act:')) {
@@ -748,8 +711,8 @@ export function parseInJack(raw: string): ParsedInJack | null {
   return null
 }
 
-/** Only a Keeper or a group interprets wake timing. Use this same decision
- * on the wire, in the editor and when opening a cable's wake log. */
+/** Only a Keeper or a group interprets wake timing. The wire and the
+ * editor use this same decision. */
 export function cableDelivery(cable: Pick<PatchbayCable, 'toJack'>):
   | { kind: 'keeper' }
   | { kind: 'port'; label: string }
@@ -763,7 +726,6 @@ export function cableDelivery(cable: Pick<PatchbayCable, 'toJack'>):
     case 'group_broadcast':
     case 'group_quorum':
       return { kind: 'keeper' }
-    case 'utility_slot': return { kind: 'port', label: '합류 입력' }
     case 'utility_trigger': return { kind: 'port', label: '신호 입력' }
     case 'fusion_deliberate': return { kind: 'port', label: shortPortLabel('deliberate') }
     case 'addon_refresh': return { kind: 'port', label: shortPortLabel('refresh') }
@@ -783,6 +745,9 @@ export function producedRefKinds(port: ParsedOutPort): readonly PatchbayPayloadR
     case 'task_started':
     case 'task_done':
     case 'task_cancelled':
+    case 'approval_requested':
+    case 'approval_approved':
+    case 'approval_rejected':
       return ['task', 'goal']
     case 'verdict_approved':
     case 'verdict_rejected':
@@ -797,7 +762,6 @@ export function producedRefKinds(port: ParsedOutPort): readonly PatchbayPayloadR
     case 'group_all_idle':
       return []
     case 'turn_closed':
-    case 'stalled':
     case 'all':
     case 'utility_fire':
     case 'switch_branch':
@@ -816,7 +780,6 @@ export function requiredRefKinds(port: ParsedInPort): readonly PatchbayPayloadRe
     case 'group_route_owner':
     case 'group_broadcast':
     case 'group_quorum':
-    case 'utility_slot':
     case 'utility_trigger':
     case 'fusion_deliberate':
     case 'addon_refresh':
@@ -958,9 +921,9 @@ export function hasAddonActCable(cables: readonly Pick<PatchbayCable, 'toJack'>[
 }
 
 export function patchRequiresOperatorAuthority(
-  patch: Pick<PatchbayPatch, 'operatorAuthority' | 'inserts' | 'cables'> & Partial<Pick<PatchbayPatch, 'utilities'>>,
+  patch: Pick<PatchbayPatch, 'operatorAuthority' | 'cables'> & Partial<Pick<PatchbayPatch, 'utilities'>>,
 ): boolean {
-  return patch.operatorAuthority || patch.inserts.length > 0 || patch.utilities?.some(isFusionSeat) === true
+  return patch.operatorAuthority || patch.utilities?.some(isFusionSeat) === true
     || hasAddonActCable(patch.cables) || patch.cables.some((cable) => parseInJack(cable.toJack)?.port.kind === 'fusion_deliberate')
 }
 
@@ -973,10 +936,11 @@ export interface ConnectJackOptions {
  * Pure closed-sum jack compatibility checker mirroring `Patchbay_signal.validate_graph`,
  * `Patchbay_first_class.validate_turnless_cycles`, and `Patchbay_toml.authorize_write`.
  *
- * Feedback cycles crossing async Keeper/Group turn boundaries (`keeper:`, `group:`)
- * are allowed (governed by Sample & Hold), while 0-delay utility loops and turnless
- * `addon:` / `utility:` cycles (including across enabled peer patches via shared
- * `addon:` vertices) are rejected. Connecting to `addon:...in.act:<action>` requires
+ * It rejects 0-delay utility loops and turnless `addon:` / `utility:` cycles (including
+ * across enabled peer patches via shared `addon:` vertices). It does not reject a cycle
+ * through a Keeper or a group (`keeper:`, `group:`): whether that cycle runs by itself
+ * depends on the groups' members, and the server answers that when it saves the patch
+ * (`PatchbayPatch.selfRunningLoop`). Connecting to `addon:...in.act:<action>` requires
  * operator authority (`isAdmin`).
  */
 export function canConnectJacks(
@@ -1076,14 +1040,7 @@ export function canConnectJacks(
     case 'utility': {
       const util = utilById.get(to.target.id)
       if (util === undefined) return { ok: false, reason: 'undeclared_utility' }
-      if (util.kind === 'JOIN') {
-        if (to.port.kind !== 'utility_slot') {
-          return { ok: false, reason: 'incompatible_module_port' }
-        }
-        if (!util.slots.includes(to.port.slot)) {
-          return { ok: false, reason: 'undeclared_join_slot' }
-        }
-      } else if (to.port.kind !== 'utility_trigger') {
+      if (to.port.kind !== 'utility_trigger') {
         return { ok: false, reason: 'incompatible_module_port' }
       }
       break
@@ -1147,8 +1104,6 @@ export function rejectReasonCode(reason: JackRejectReason): string {
       return '합동 인원 1명 이상'
     case 'undeclared_utility':
       return '미등록 제어 모듈'
-    case 'undeclared_join_slot':
-      return '미등록 합류 항목'
     case 'undeclared_switch_branch':
       return '미등록 분기'
     case 'duplicate_cable':
@@ -1172,11 +1127,8 @@ export function classifyCableSignal(
 ): PatchbaySignalKind {
   const from = parseOutJack(cable.fromJack)
   const to = parseInJack(cable.toJack)
-  if (from?.port.kind === 'stalled') return 'stalled'
 
   const utilById = new Map(utilities.map((u) => [u.id, u]))
-  if (to?.target.kind === 'utility' && utilById.get(to.target.id)?.kind === 'JOIN') return 'join'
-  if (from?.owner.kind === 'utility' && utilById.get(from.owner.id)?.kind === 'JOIN') return 'join'
   if (
     (cable.gate !== null && cable.gate.trim().length > 0)
     || (to?.target.kind === 'utility' && utilById.get(to.target.id)?.kind === 'GATE')
@@ -1348,9 +1300,8 @@ function renderTomlStringArray(items: readonly string[]): string {
  *
  * Invariants preserved:
  * - Never emits `id` inside `[patch]` (id comes from filename / mutation arg).
- * - Forces `operator_authority = true` whenever `patch.inserts` is non-empty
- *   or any cable targets `addon:...in.act:<action>`.
- * - Emits strictly allowed keys per utility kind (`join` -> `slots`, `gate` -> `gate`, `switch` -> `branches`).
+ * - Forces `operator_authority = true` whenever any cable targets `addon:...in.act:<action>`.
+ * - Emits strictly allowed keys per utility kind (`gate` -> `gate`, `switch` -> `branches`).
  */
 export function renderPatchToml(patch: PatchbayPatch): string {
   const effectiveAuthority = patchRequiresOperatorAuthority(patch)
@@ -1388,10 +1339,6 @@ export function renderPatchToml(patch: PatchbayPatch): string {
     lines.push('[[utilities]]')
     lines.push(`id = ${quoteTomlString(util.id)}`)
     switch (util.kind) {
-      case 'JOIN':
-        lines.push('kind = "join"')
-        lines.push(`slots = ${renderTomlStringArray(util.slots)}`)
-        break
       case 'GATE':
         lines.push('kind = "gate"')
         lines.push(`gate = ${quoteTomlString(util.gate?.trim() || 'true')}`)
@@ -1423,20 +1370,6 @@ export function renderPatchToml(patch: PatchbayPatch): string {
     lines.push(`exclude_actor = ${cable.excludeActor ? 'true' : 'false'}`)
     if (cable.gate !== null && cable.gate.trim().length > 0) {
       lines.push(`gate = ${quoteTomlString(cable.gate.trim())}`)
-    }
-  }
-
-  for (const ins of patch.inserts) {
-    lines.push('')
-    lines.push('[[inserts]]')
-    lines.push(`id = ${quoteTomlString(ins.id)}`)
-    lines.push(`scope = ${quoteTomlString(ins.scope)}`)
-    lines.push(`point = ${quoteTomlString(ins.point)}`)
-    if (ins.addon !== null && ins.addon.trim().length > 0) {
-      lines.push(`addon = ${quoteTomlString(ins.addon.trim())}`)
-    }
-    if (ins.gate !== null && ins.gate.trim().length > 0) {
-      lines.push(`gate = ${quoteTomlString(ins.gate.trim())}`)
     }
   }
 
@@ -1637,8 +1570,6 @@ export function utilityKindLabel(kind: PatchbayUtilityKind): string {
     case 'FUSION_JUDGE': return '1차 Judge'
     case 'FUSION_FINAL': return '최종 Judge'
     case 'FUSION_OUTPUT': return 'Fusion 결과'
-    case 'JOIN':
-      return '합류 대기'
     case 'GATE':
       return '통과 조건'
     case 'SWITCH':
@@ -1744,10 +1675,14 @@ export function shortPortLabel(port: string): string {
       return '턴 종료'
     case 'tick':
       return '예약 시각 도래'
+    case 'approval_requested':
+      return '도구 승인 요청'
+    case 'approval_approved':
+      return '도구 승인 허용'
+    case 'approval_rejected':
+      return '도구 승인 거절'
     case 'all_idle':
       return '전원 대기'
-    case 'stalled':
-      return '정체'
     case 'all':
       return '모든 이벤트'
     case 'fire':
@@ -1761,7 +1696,7 @@ export function shortPortLabel(port: string): string {
     case 'inbox':
       return '받은함'
     case 'dispatch_one':
-      return '쉬는 Keeper 1명'
+      return '구성원 1명'
     case 'route_owner':
       return '원 작성자'
     case 'broadcast':
@@ -1772,7 +1707,6 @@ export function shortPortLabel(port: string): string {
       return '새로고침'
     default:
       if (port.startsWith('quorum:')) return `${port.slice('quorum:'.length)}명 합동`
-      if (port.startsWith('slot:')) return humanTokenLabel(port.slice('slot:'.length))
       if (port.startsWith('branch:')) return humanTokenLabel(port.slice('branch:'.length))
       if (port.startsWith('act:')) return `실행: ${port.slice('act:'.length)}`
       if (port.startsWith('action_completed:')) return `완료: ${port.slice('action_completed:'.length)}`
@@ -1908,7 +1842,6 @@ export function buildFlowSummaryChips(
     if (out.owner.kind === 'domain') return shortJackLabel(jack)
     if (out.owner.kind === 'utility') {
       const util = utilById.get(out.owner.id)
-      if (util?.kind === 'JOIN') return `${util.slots.map(humanTokenLabel).join('+')} 합류`
       if (util?.kind === 'SWITCH') return `${port} 분기`
       return '조건 통과'
     }
@@ -1929,11 +1862,10 @@ export function buildFlowSummaryChips(
       if (inp.port.kind === 'group_route_owner') return `${name} (원 작성자)`
       if (inp.port.kind === 'group_quorum') return `${name} (${inp.port.required}명 합동)`
       if (inp.port.kind === 'group_broadcast') return `${name} (그룹 전체)`
-      return `${name} (쉬는 Keeper 1명)`
+      return `${name} (구성원 1명)`
     }
     if (inp.target.kind === 'utility') {
       const util = utilById.get(inp.target.id)
-      if (util?.kind === 'JOIN') return `합류 (${port})`
       return util ? utilityKindLabel(util.kind) : inp.target.id
     }
     if (inp.target.kind === 'addon') return `${inp.target.installationId} ${port}`
@@ -2002,107 +1934,127 @@ export function createEmptyPatch(id: string, name?: string): PatchbayPatch {
     toml: '',
     utilities: [],
     cables: [],
-    inserts: [],
   }
   return { ...base, toml: renderPatchToml(base) }
 }
 
-/* ── Honest 4-State Temporal Signal Flow Classifier ─────────────────── */
+/* ── Honest Temporal Signal Flow Classifier ─────────────────────────── */
 
 export const LIVE_SIGNAL_WINDOW_SEC = 45
 
-export type CableFlowState = 'live' | 'warm' | 'standby' | 'silent' | 'blocked' | 'stalled'
+export type CableFlowState = 'live' | 'warm' | 'standby' | 'silent' | 'undelivered' | 'blocked' | 'unknown'
 
 export interface TemporalFlowContext {
   readonly nowSec: number
   readonly hasNewDispatch: boolean
-  readonly groups: readonly PatchbayGroup[]
   /** The server says nothing rings the cable's sending jack. False when it says something does, or says nothing. */
   readonly fromJackSilent: boolean
 }
 
-function isTargetBusyOnSubject(
-  toJack: string,
-  subjectKey: string | null,
-  groups: readonly PatchbayGroup[],
-): boolean {
-  if (subjectKey === null || subjectKey.trim().length === 0) return false
-  const parsed = parseInJack(toJack)
-  if (parsed === null) return false
-  if (parsed.target.kind === 'group') {
-    const groupId = parsed.target.id
-    const group = groups.find((g) => g.id === groupId)
-    if (group === undefined) return false
-    const hasBusy = group.members.some((m) => m.status === 'BUSY')
-    if (!hasBusy) return false
-    return group.inboxItems.some((it) => it.subjectKey === subjectKey)
-  }
-  if (parsed.target.kind === 'keeper') {
-    const keeperName = parsed.target.name
-    for (const g of groups) {
-      if (
-        g.members.some((m) => m.name === keeperName && m.status === 'BUSY')
-        && g.inboxItems.some((it) => it.subjectKey === subjectKey)
-      ) {
-        return true
-      }
+/**
+ * What the passage record says of a cable. `unread` when the server could not read the record: then neither the
+ * cable's deliveries nor the ones it did not make are known. A cable not saved yet has no line in the record.
+ */
+export type CableRecord =
+  | { readonly kind: 'unread' }
+  | {
+      readonly kind: 'read'
+      /** Unix seconds of the newest delivery. Null when the record holds none. */
+      readonly lastDeliveredAt: number | null
+      readonly undelivered: readonly PatchbayUndelivered[]
     }
+
+type ReadCableRecord = Extract<CableRecord, { readonly kind: 'read' }>
+
+export function cableRecordOf(cable: Pick<PatchbayCable, 'lastFiredAt' | 'undelivered'>): CableRecord {
+  // The server leaves a saved cable's passage out only when it could not read the record.
+  if (cable.undelivered === null) return { kind: 'unread' }
+  return {
+    kind: 'read',
+    lastDeliveredAt: lastDeliveredAt(cable),
+    undelivered: cable.undelivered === undefined ? [] : cable.undelivered,
   }
-  return false
 }
 
 /**
  * Classifies a cable's honest visual flow state without 24/7 fake moving dots:
+ * - `silent`: never passed, no fault on record, and the server says nothing rings its sending jack, so no first
+ *   signal comes.
  * - `blocked`: closed Gate condition.
- * - `live`: new dispatch, fired within `LIVE_SIGNAL_WINDOW_SEC`,
- *   or target Group/Keeper is `BUSY` with `lastSubjectKey` in-flight.
- * - `stalled`: `.out.stalled` cable with an observed stall record.
- * - `warm`: has prior firing history (`lastFiredAt`, `lastDigest`, or `lastSubjectKey`),
- *   rendered as a crisp static curve with NO moving beads.
- * - `silent`: never passed, and the server says nothing rings its sending jack, so no first signal comes.
+ * - `live`: a new dispatch was observed, or the cable fired within `LIVE_SIGNAL_WINDOW_SEC` (45s).
+ * - `unknown`: the server could not read the passage record (`cableRecordOf`).
+ * - `undelivered`: at the newest event the cable did not deliver in full, a delivery was not made for a fault
+ *   (`isUndeliveredFault`), and the cable has delivered nothing since (`newestUndelivered`). A closed condition
+ *   is not a fault, so a cable it held is drawn by its deliveries.
+ * - `warm`: has prior firing history (`lastFiredAt`), rendered as a crisp static curve with NO moving beads.
  * - `standby`: connected, awaiting its first signal.
  */
 export function classifyCableTemporalState(
-  cable: Pick<PatchbayCable, 'toJack' | 'lastDigest' | 'lastSubjectKey' | 'lastFiredAt'>,
+  cable: Pick<PatchbayCable, 'lastFiredAt' | 'undelivered'>,
   kind: PatchbaySignalKind,
   gateState: PatchbayGateState,
   ctx: TemporalFlowContext,
 ): CableFlowState {
-  const hasHistory = cableHasPassed(cable)
-  // A jack nothing rings holds no signal for a gate to stop, so opening the gate would not help.
-  if (ctx.fromJackSilent && !hasHistory) return 'silent'
+  const record = cableRecordOf(cable)
+  const faulted = record.kind === 'read' && newestUndeliveredOf(record).some((one) => isUndeliveredFault(one.reason))
+  // A jack nothing rings holds no signal for a gate to stop, so opening the gate would not help. A fault on record
+  // says that a signal did come, and it is what the reader can fix, so it is not hidden here.
+  if (record.kind === 'read' && ctx.fromJackSilent && record.lastDeliveredAt === null && !faulted) return 'silent'
   if (kind === 'gate' && gateState === 'closed') return 'blocked'
   if (ctx.hasNewDispatch) return 'live'
-
-  const firedAt = typeof cable.lastFiredAt === 'number' && Number.isFinite(cable.lastFiredAt)
-    ? cable.lastFiredAt
-    : null
-  const subject = cable.lastSubjectKey != null && cable.lastSubjectKey.trim().length > 0
-    ? cable.lastSubjectKey.trim()
-    : null
-
-  if (kind === 'stalled' && hasHistory) return 'stalled'
-
-  if (firedAt !== null) {
-    const ageSec = ctx.nowSec - firedAt
-    if (ageSec >= -5 && ageSec <= LIVE_SIGNAL_WINDOW_SEC) return 'live'
+  switch (record.kind) {
+    case 'unread':
+      return 'unknown'
+    case 'read': {
+      if (faulted) return 'undelivered'
+      if (record.lastDeliveredAt === null) return 'standby'
+      const ageSec = ctx.nowSec - record.lastDeliveredAt
+      return ageSec >= -5 && ageSec <= LIVE_SIGNAL_WINDOW_SEC ? 'live' : 'warm'
+    }
   }
-  if (isTargetBusyOnSubject(cable.toJack, subject, ctx.groups)) return 'live'
-  if (hasHistory) return 'warm'
-  return 'standby'
 }
 
-/** Whether the server kept a record of a signal passing the cable. The 통과 이력 of the drawing reads this. */
-export function cableHasPassed(cable: Pick<PatchbayCable, 'lastDigest' | 'lastSubjectKey' | 'lastFiredAt'>): boolean {
-  return (typeof cable.lastFiredAt === 'number' && Number.isFinite(cable.lastFiredAt))
-    || cable.lastDigest !== null
-    || (cable.lastSubjectKey != null && cable.lastSubjectKey.trim().length > 0)
+/** Unix seconds of the cable's newest delivery in the passage record. Null when the record holds none. */
+function lastDeliveredAt(cable: Pick<PatchbayCable, 'lastFiredAt'>): number | null {
+  return typeof cable.lastFiredAt === 'number' && Number.isFinite(cable.lastFiredAt) ? cable.lastFiredAt : null
 }
 
+function newestUndeliveredOf(record: ReadCableRecord): readonly PatchbayUndelivered[] {
+  if (record.undelivered.length === 0) return []
+  const newest = Math.max(...record.undelivered.map((one) => one.lastAt))
+  if (record.lastDeliveredAt !== null && newest < record.lastDeliveredAt) return []
+  return record.undelivered.filter((one) => one.lastAt === newest)
+}
+
+/**
+ * The deliveries the cable did not make at the newest event that it failed to deliver in full, by reason. Empty
+ * when the record holds none for the cable, or when the cable has delivered since. Null when the server did not
+ * read the record.
+ *
+ * The lines of one event carry one time. So the reasons with the newest time are those of one event, and a
+ * delivery at that time is of the same event. An event the receiver already held leaves no time here, so it does
+ * not count as a delivery since.
+ */
+export function newestUndelivered(
+  cable: Pick<PatchbayCable, 'lastFiredAt' | 'undelivered'>,
+): readonly PatchbayUndelivered[] | null {
+  const record = cableRecordOf(cable)
+  switch (record.kind) {
+    case 'unread':
+      return null
+    case 'read':
+      return newestUndeliveredOf(record)
+  }
+}
+
+/** What a cable is called when it did not make a delivery and has made none since. */
+export const UNDELIVERED_WORD = '전하지 않음'
 /** What a cable or a jack is called when the server says nothing rings its sending jack. */
 export const SILENT_JACK_WORD = '울리지 않음'
 /** Why such a cable waits for nothing, in a sentence. */
 export const SILENT_JACK_REASON = '이 잭은 지금 울릴 수 없어요'
+/** What a cable is called when the server could not read the passage record. */
+export const PASSAGE_UNREAD_WORD = '통과 기록 모름'
 
 export function cableFlowStateLabel(state: CableFlowState): string {
   switch (state) {
@@ -2114,10 +2066,12 @@ export function cableFlowStateLabel(state: CableFlowState): string {
       return '첫 신호 대기'
     case 'silent':
       return SILENT_JACK_WORD
+    case 'undelivered':
+      return UNDELIVERED_WORD
     case 'blocked':
       return '차단됨'
-    case 'stalled':
-      return '정체'
+    case 'unknown':
+      return PASSAGE_UNREAD_WORD
   }
 }
 
@@ -2136,22 +2090,48 @@ export function formatRelativeTimeKo(
   return `${Math.floor(hours / 24)}일 전`
 }
 
+/** The cable's newest delivery: the server reads its time and its subject from one line of the passage record. */
 export function formatLastActivityKo(
-  cable: Pick<PatchbayCable, 'lastDigest' | 'lastSubjectKey' | 'lastFiredAt'>,
+  cable: Pick<PatchbayCable, 'lastSubjectKey' | 'lastFiredAt'>,
   nowSec: number,
 ): string | null {
-  const subject = cable.lastSubjectKey != null && cable.lastSubjectKey.trim().length > 0
-    ? cable.lastSubjectKey.trim()
-    : null
   const rel = formatRelativeTimeKo(cable.lastFiredAt, nowSec)
-  if (subject !== null && rel !== null) return `마지막 통과: ${subject} · ${rel}`
-  if (subject !== null) return `마지막 통과: ${subject}`
-  if (rel !== null) return `마지막 통과: ${rel}`
-  if (cable.lastDigest !== null) return '통과 이력 있음'
-  return null
+  if (rel === null) return null
+  const subject = cable.lastSubjectKey?.trim() ?? ''
+  return subject.length > 0 ? `마지막 통과: ${subject} · ${rel}` : `마지막 통과: ${rel}`
 }
 
-/* ── Zero-DSL Structured Korean Dropdown Codecs (Gate / Filter / Hook) ─ */
+/**
+ * `전하지 않음: 받을 구성원이 없음(5분 전)`. A closed condition is said here too, though the cable is not drawn
+ * 전하지 않음 for it. Null when the cable has delivered since, has no such line, or the record was not read.
+ */
+export function formatUndeliveredKo(
+  cable: Pick<PatchbayCable, 'lastFiredAt' | 'undelivered'>,
+  nowSec: number,
+): string | null {
+  const newest = newestUndelivered(cable)
+  const first = newest?.[0]
+  if (newest === null || first === undefined) return null
+  const reasons = newest.map((one) => undeliveredText(one.reason)).join(', ')
+  const rel = formatRelativeTimeKo(first.lastAt, nowSec)
+  return `${UNDELIVERED_WORD}: ${reasons}${rel === null ? '' : `(${rel})`}`
+}
+
+/**
+ * What the passage record says of a cable in one line: the delivery it did not make, then its newest delivery.
+ * When the server could not read the record, the line says that instead.
+ */
+export function formatCableRecordKo(
+  cable: Pick<PatchbayCable, 'lastSubjectKey' | 'lastFiredAt' | 'undelivered'>,
+  nowSec: number,
+): string | null {
+  if (cableRecordOf(cable).kind === 'unread') return PASSAGE_UNREAD_WORD
+  const parts = [formatUndeliveredKo(cable, nowSec), formatLastActivityKo(cable, nowSec)]
+    .filter((part): part is string => part !== null)
+  return parts.length === 0 ? null : parts.join(' · ')
+}
+
+/* ── Zero-DSL Structured Korean Dropdown Codecs (Gate / Filter) ──────── */
 
 const GOAL_PHASE_LABELS: Record<GoalPhase, string> = {
   Executing: '실행 중',
@@ -2334,104 +2314,4 @@ export function encodeFilterExpr(expr: ParsedFilterExpr): string {
     case 'custom':
       return expr.raw.trim() || 'any'
   }
-}
-
-export type HookPointKind =
-  | 'before_tool'
-  | 'after_tool'
-  | 'before_turn'
-  | 'after_turn'
-  | 'before_transition'
-  | 'custom'
-
-export const HOOK_POINT_OPTIONS: readonly { readonly kind: Exclude<HookPointKind, 'custom'>; readonly label: string; readonly needsTool: boolean }[] = [
-  { kind: 'before_tool', label: '도구 실행 전', needsTool: true },
-  { kind: 'after_tool', label: '도구 실행 후', needsTool: true },
-  { kind: 'before_turn', label: '턴 시작 전', needsTool: false },
-  { kind: 'before_transition', label: '상태 변경 전', needsTool: false },
-]
-
-export interface ParsedHookPoint {
-  readonly kind: HookPointKind
-  readonly toolName: string
-  readonly raw: string
-}
-
-export function parseHookPoint(raw: string): ParsedHookPoint {
-  const trimmed = raw.trim()
-  if (trimmed === 'before_tool' || trimmed === 'before_tool:*') {
-    return { kind: 'before_tool', toolName: '*', raw: trimmed }
-  }
-  if (trimmed === 'after_tool' || trimmed === 'after_tool:*') {
-    return { kind: 'after_tool', toolName: '*', raw: trimmed }
-  }
-  if (trimmed.startsWith('before_tool:')) {
-    const toolName = trimmed.slice('before_tool:'.length).trim()
-    return { kind: 'before_tool', toolName: toolName || '*', raw: trimmed }
-  }
-  if (trimmed.startsWith('after_tool:')) {
-    const toolName = trimmed.slice('after_tool:'.length).trim()
-    return { kind: 'after_tool', toolName: toolName || '*', raw: trimmed }
-  }
-  if (trimmed === 'before_turn' || trimmed === 'after_turn' || trimmed === 'before_transition') {
-    return { kind: trimmed, toolName: '', raw: trimmed }
-  }
-  return { kind: 'custom', toolName: '', raw: trimmed }
-}
-
-export function encodeHookPoint(parsed: ParsedHookPoint): string {
-  switch (parsed.kind) {
-    case 'before_tool': {
-      const t = parsed.toolName.trim()
-      return t.length > 0 && t !== '*' ? `before_tool:${t}` : 'before_tool'
-    }
-    case 'after_tool': {
-      const t = parsed.toolName.trim()
-      return t.length > 0 && t !== '*' ? `after_tool:${t}` : 'after_tool'
-    }
-    case 'before_turn':
-    case 'after_turn':
-    case 'before_transition':
-      return parsed.kind
-    case 'custom':
-      return parsed.raw.trim() || 'before_turn'
-  }
-}
-
-export function humanHookPointLabel(raw: string): string {
-  const p = parseHookPoint(raw)
-  const cleanTool = (name: string) => (name === '*' || name === '' ? '모든 도구' : name.replace(/^(masc_|music_)/, '').replace(/_/g, ' '))
-  switch (p.kind) {
-    case 'before_tool':
-      return `도구 실행 전 · ${cleanTool(p.toolName)}`
-    case 'after_tool':
-      return `도구 실행 후 · ${cleanTool(p.toolName)}`
-    case 'before_turn':
-      return '턴 시작 전'
-    case 'after_turn':
-      return '턴 종료 후'
-    case 'before_transition':
-      return '상태 변경 전'
-    case 'custom':
-      return p.raw || '사용자 지정 시점'
-  }
-}
-
-export function humanHookScopeLabel(
-  scope: string,
-  groupNameById?: ReadonlyMap<string, string>,
-): string {
-  const trimmed = scope.trim()
-  if (trimmed === 'all' || trimmed === 'workspace' || trimmed === '*' || trimmed === '') return '전체 워크스페이스'
-  if (trimmed.startsWith('group:')) {
-    const gid = trimmed.slice('group:'.length)
-    return groupNameById?.get(gid) ?? gid
-  }
-  if (trimmed.startsWith('tool:')) {
-    return `도구 · ${trimmed.slice('tool:'.length).replace(/^(masc_|music_)/, '').replace(/_/g, ' ')}`
-  }
-  if (trimmed.startsWith('keeper:')) {
-    return `Keeper · ${trimmed.slice('keeper:'.length)}`
-  }
-  return trimmed
 }

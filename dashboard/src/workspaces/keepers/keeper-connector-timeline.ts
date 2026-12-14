@@ -192,7 +192,7 @@ function ConnectedTimeline(props: ConnectedProps) {
       `}
       ${receipts.length > 0 && html`<span>수발신 ${receipts.length.toLocaleString()}건</span>`}
       ${patchRead.kind === 'ready' && patchRead.value.rows.length > 0 && html`
-        <span>패치 · 케이블별 마지막 신호와 전달 대기</span>`}
+        <span>패치 · 케이블별 마지막 신호, 큐에 남은 사건, 전하지 않은 사건</span>`}
     </span>
     ${patchRead.kind === 'loading' && html`<span role="status">패치 조회 중…</span>`}
     ${patchIssue && html`<span role="alert" className="ct-partial">${patchIssue}

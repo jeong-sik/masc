@@ -1,0 +1,275 @@
+// @vitest-environment happy-dom
+import { describe, expect, it } from 'vitest'
+import { fireEvent, render, waitFor } from '@testing-library/react'
+import { h } from '../../lib/html'
+import { ok } from '../../lib/result'
+import { buildFlowList } from './lanes-flows'
+import { FlowSection } from './lanes-flows-view'
+import { CablePassageLog, type CablePassageLine, type CablePassagesOutcome } from './patchbay-cable-passages'
+import type {
+  PatchbayCable,
+  PatchbayCableWaiting,
+  PatchbayGroup,
+  PatchbayPatch,
+  PatchbayRackLayout,
+  PatchbayRoutedCable,
+  PatchbaySnapshot,
+} from './patchbay-model'
+import { QUEUED_ROWS_TEXT, queuedBeyondLogText, unreadQueuesText } from './patchbay-queued-rows'
+
+/** A moment the fixtures read time against, in epoch seconds. */
+const NOW_SEC = 1_800_000_000
+const MINUTE = 60
+const HOUR = 3600
+
+const NONE_WAITING: PatchbayCableWaiting = { rowCount: 0, oldestAt: null }
+
+function cableOf(id: string, over: Partial<PatchbayCable> = {}): PatchbayCable {
+  return {
+    id,
+    fromJack: 'keeper:k-0.out.task_submitted',
+    toJack: 'keeper:k-1.in.inbox',
+    wake: 'NOW',
+    whenFilter: 'any',
+    excludeActor: false,
+    gate: null,
+    lastSubjectKey: null,
+    lastFiredAt: null,
+    waiting: NONE_WAITING,
+    ...over,
+  }
+}
+
+function routed(cableId: string, fromBay: number, toBay: number): PatchbayRoutedCable {
+  const geometry = toBay > fromBay ? 'FORWARD' : toBay === fromBay ? 'INTRA_BAY' : 'FEEDBACK'
+  return { cableId, geometry, fromBay, fromSlot: 0, toBay, toSlot: 0 }
+}
+
+/** One module per stage, in the order given. */
+function layoutOf(addresses: readonly string[], cables: readonly PatchbayRoutedCable[]): PatchbayRackLayout {
+  return {
+    bays: addresses.map((address, index) => ({
+      index,
+      bayId: `bay-${index}`,
+      title: '',
+      pinned: false,
+      modules: [{ address, kind: address.startsWith('group:') ? 'GROUP' : 'KEEPER', slotIndex: 0 }],
+    })),
+    cables,
+  }
+}
+
+function patchOf(over: Partial<PatchbayPatch>): PatchbayPatch {
+  return {
+    id: 'handoff',
+    name: '넘겨주기',
+    description: '',
+    enabled: true,
+    operatorAuthority: false,
+    archetype: null,
+    toml: '',
+    utilities: [],
+    cables: [],
+    ...over,
+  }
+}
+
+/** What the server counted for the two cables of the handoff patch. */
+interface HandoffWaiting {
+  readonly ab: PatchbayCableWaiting | null
+  readonly bc: PatchbayCableWaiting | null
+}
+
+/** A Keeper hands to a Keeper, who hands to a group. */
+function handoffPatch(waiting: HandoffWaiting = { ab: NONE_WAITING, bc: NONE_WAITING }): PatchbayPatch {
+  return patchOf({
+    layout: layoutOf(['keeper:k-0', 'keeper:k-1', 'group:crew'], [routed('ab', 0, 1), routed('bc', 1, 2)]),
+    cables: [
+      cableOf('ab', { lastFiredAt: NOW_SEC - 3 * HOUR, waiting: waiting.ab }),
+      cableOf('bc', {
+        fromJack: 'keeper:k-1.out.task_submitted',
+        toJack: 'group:crew.in.dispatch_one',
+        waiting: waiting.bc,
+      }),
+    ],
+  })
+}
+
+const CREW: PatchbayGroup = {
+  id: 'crew',
+  name: '크루',
+  description: '',
+  instructions: '',
+  goals: [],
+  members: [{ name: 'k-2', status: 'IDLE' }],
+  outJacks: [],
+}
+
+function snapshotOf(
+  patches: readonly PatchbayPatch[],
+  over: Partial<Pick<PatchbaySnapshot, 'passageReadError' | 'passageUnreadQueues'>> = {},
+): PatchbaySnapshot {
+  return {
+    groups: [CREW],
+    refusedGroups: [],
+    unresolvedKeepers: [],
+    patches,
+    refusedPatches: [],
+    templates: [],
+    refusedTemplates: [],
+    availableTools: [],
+    availableAddons: [],
+    outJacks: [],
+    goalThroughput: { linkedGoalIds: [] },
+    passageReadError: null,
+    passageUnreadQueues: [],
+    passageOldestAt: null,
+    passageUnreadableLines: 0,
+    ...over,
+  }
+}
+
+describe('a flow row says which rows of its cables a Keeper queue still holds', () => {
+  const listOf = (snapshot: PatchbaySnapshot) =>
+    buildFlowList({ snapshot, activityByKeeper: new Map(), rack: null, goals: [], nowSec: NOW_SEC })
+  const queuedOf = (list: ReturnType<typeof listOf>) =>
+    list.on.map((row) => [
+      row.id,
+      row.tracks
+        .flatMap((track) => track.stages)
+        .flatMap((stage) => stage.stations.map((station) => [station.address, station.queued])),
+      row.queuedElsewhere,
+    ])
+
+  it('counts a cable’s rows at the module the cable ends at: a Keeper, or the group whose member took the row', () => {
+    const list = listOf(snapshotOf([handoffPatch({
+      ab: { rowCount: 2, oldestAt: NOW_SEC - 3 * HOUR },
+      bc: { rowCount: 1, oldestAt: NOW_SEC - 2 * MINUTE },
+    })]))
+    expect(queuedOf(list)).toEqual([
+      [
+        'handoff',
+        [
+          ['keeper:k-0', null],
+          ['keeper:k-1', { count: 2, since: NOW_SEC - 3 * HOUR, word: '큐에 남은 사건 2건 · 3시간 전부터' }],
+          ['group:crew', { count: 1, since: NOW_SEC - 2 * MINUTE, word: '큐에 남은 사건 1건 · 2분 전부터' }],
+        ],
+        null,
+      ],
+    ])
+    expect(list.passageReadError).toBeNull()
+    expect(list.unreadQueues).toEqual([])
+  })
+
+  it('says on the row the rows no module on a stage receives', () => {
+    // A patch the server sent no layout for draws no stage.
+    const waiting = handoffPatch({ ab: { rowCount: 1, oldestAt: NOW_SEC - 3 * HOUR }, bc: NONE_WAITING })
+    const noLayout = patchOf({ cables: waiting.cables })
+    expect(queuedOf(listOf(snapshotOf([noLayout])))).toEqual([
+      ['handoff', [], { count: 1, since: NOW_SEC - 3 * HOUR, word: '큐에 남은 사건 1건 · 3시간 전부터' }],
+    ])
+  })
+
+  it('marks nothing and says why when the server gave no count', () => {
+    // The passage record was not read: no cable has a count.
+    const unread = listOf(snapshotOf([handoffPatch({ ab: null, bc: null })], { passageReadError: 'passages: not a directory' }))
+    expect(unread.passageReadError).toBe('passages: not a directory')
+    expect(queuedOf(unread)).toEqual([
+      ['handoff', [['keeper:k-0', null], ['keeper:k-1', null], ['group:crew', null]], null],
+    ])
+    // A Keeper's queue was not read: the cable that added a row to it has no count, and the list names the Keeper.
+    const oneQueue = listOf(snapshotOf(
+      [handoffPatch({ ab: null, bc: { rowCount: 1, oldestAt: NOW_SEC - MINUTE } })],
+      { passageUnreadQueues: ['k-1'] },
+    ))
+    expect(oneQueue.unreadQueues).toEqual(['k-1'])
+    expect(oneQueue.on[0]?.tracks[0]?.stages.map((stage) => stage.stations[0]?.queued?.count ?? null)).toEqual([null, null, 1])
+  })
+
+  it('draws the count beside the receiving module, and the reason when nothing could be read', () => {
+    const sectionOf = (snapshot: PatchbaySnapshot) =>
+      render(h(FlowSection, {
+        read: { kind: 'value', snapshot, refreshError: null },
+        activityByKeeper: new Map(),
+        rack: null,
+        goals: [],
+        offOpen: false,
+        onOffOpenChange: () => undefined,
+        onOpenPatch: () => undefined,
+        onOpenKeeper: () => undefined,
+        onOpenPatchbay: () => undefined,
+      }))
+
+    const marked = sectionOf(snapshotOf(
+      [handoffPatch({ ab: { rowCount: 1, oldestAt: Date.now() / 1000 - 3 * HOUR }, bc: null })],
+      { passageUnreadQueues: ['k-2'] },
+    ))
+    const stations = [...marked.getByTestId('lanes-flow-handoff').querySelectorAll('.ln-flow-station')]
+    expect(stations.map((station) => station.querySelector('.ln-flow-queued')?.textContent ?? null))
+      .toEqual([null, '큐에 남은 사건 1건 · 3시간 전부터', null])
+    expect(marked.getByTestId('lanes-flows-queued-unread').textContent).toContain(unreadQueuesText(['k-2']))
+    expect(marked.queryByTestId('lanes-flows-passages-failed')).toBeNull()
+    marked.unmount()
+
+    const failed = sectionOf(snapshotOf([handoffPatch({ ab: null, bc: null })], { passageReadError: 'offline' }))
+    expect(failed.getByTestId('lanes-flows-passages-failed').textContent).toContain('offline')
+    expect(failed.container.querySelector('.ln-flow-queued')).toBeNull()
+  })
+})
+
+describe('a cable’s log marks the lines whose row a Keeper queue still holds', () => {
+  const lineOf = (subjectKey: string, minutesAgo: number, inQueue: boolean | null): CablePassageLine => ({
+    at: NOW_SEC - minutesAgo * MINUTE,
+    subjectKey,
+    keeperName: 'k-1',
+    outcome: { kind: 'delivered' },
+    inQueue,
+  })
+  const NEWEST = [lineOf('t-new', 2, false), lineOf('t-old', 200, true), lineOf('t-older', 300, null)]
+
+  async function openLog(lines: Omit<Extract<CablePassagesOutcome, { readonly kind: 'lines' }>, 'kind' | 'newest'>) {
+    const view = render(h(CablePassageLog, {
+      patchId: 'handoff',
+      cableId: 'ab',
+      toJack: 'keeper:k-1.in.inbox',
+      recordOldestAt: null,
+      unreadableLines: 0,
+      read: async () => ok({ kind: 'lines', newest: NEWEST, ...lines }),
+      nowSec: NOW_SEC,
+    }))
+    fireEvent.click(view.getByTestId('pb-cable-passages-btn'))
+    await waitFor(() => expect(view.getAllByTestId('pb-cable-passage')).toHaveLength(NEWEST.length))
+    const rows = view.getAllByTestId('pb-cable-passage').map((row) => [
+      row.getAttribute('data-queued'),
+      row.querySelector('.pb-cable-passage-outcome')?.textContent?.trim(),
+      row.querySelector('.pb-cable-passage-outcome')?.getAttribute('data-tone'),
+    ])
+    const notes = view.queryAllByTestId('pb-cable-passages-queued-note').map((note) => note.textContent?.trim())
+    return { view, rows, notes }
+  }
+
+  it('says a line’s row is still in the queue, and counts the queued rows of lines it does not show', async () => {
+    const { rows, notes } = await openLog({
+      total: 12,
+      waiting: { rowCount: 3, oldestAt: NOW_SEC - 900 * MINUTE },
+      unreadQueues: [],
+    })
+    const delivered = rows[0]
+    expect(rows).toEqual([
+      delivered,
+      // Not the tone of a fault: a running turn may be reading the row.
+      ['true', QUEUED_ROWS_TEXT.inQueue, 'info'],
+      delivered,
+    ])
+    expect(delivered?.[0]).toBe('false')
+    expect(delivered?.[1]).not.toBe(QUEUED_ROWS_TEXT.inQueue)
+    // Two of the cable's three queued rows belong to older lines. What a mark means is said in the log,
+    // not only in a tooltip.
+    expect(notes).toEqual([queuedBeyondLogText(2), QUEUED_ROWS_TEXT.untilTurnEnds])
+  })
+
+  it('names a Keeper whose queue could not be read, so a missing mark is not read as taken', async () => {
+    const { notes } = await openLog({ total: 3, waiting: null, unreadQueues: ['k-1'] })
+    expect(notes).toEqual([unreadQueuesText(['k-1']), QUEUED_ROWS_TEXT.untilTurnEnds])
+  })
+})

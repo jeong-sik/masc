@@ -3,8 +3,9 @@ import { graphql } from 'relay-runtime'
 import type { ConnectorPatchActivityQuery } from '../../__generated__/ConnectorPatchActivityQuery.graphql'
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { fetchRelayQuery } from '../../core/relay-environment'
-import { deliveryStatusInfo } from '../lanes/patchbay-delivery-status'
 import { getPatchbayEnvironment } from '../lanes/patchbay-environment'
+import { unreadQueuesText } from '../lanes/patchbay-queued-rows'
+import { decodeUndeliveredReason, isUndeliveredFault, undeliveredText } from '../lanes/patchbay-undelivered'
 import { activityScope } from './connector-timeline-scope'
 import { calendarDay, normalizeActivity, type TimelinePatch } from './connector-timeline-model'
 
@@ -13,21 +14,21 @@ import { calendarDay, normalizeActivity, type TimelinePatch } from './connector-
 const query = graphql`
   query ConnectorPatchActivityQuery {
     patchbay {
-      state { __typename }
       refusedPatches { idOrFile }
+      passageRecord { readError unreadQueues }
       patches {
         id
         name
-        cables { id fromJack toJack lastFiredAt }
-      }
-      pendingDeliveries {
-        deliveryId
-        patchId
-        cableId
-        fromJack
-        toJack
-        plannedAt
-        status
+        cables {
+          id
+          fromJack
+          toJack
+          lastFiredAt
+          passage {
+            undelivered { reason count lastAt }
+            waiting { rowCount oldestAt }
+          }
+        }
       }
     }
   }
@@ -46,59 +47,67 @@ type PatchRead =
 
 const connection = { providerId: 'patchbay', providerLabel: 'Patchbay' } as const
 
-function observation(input: Pick<TimelinePatch, 'id' | 'patchId' | 'patch' | 'deliveryId' | 'cableId' | 'ts' | 'from' | 'to' | 'status' | 'outcome'>): TimelinePatch {
-  const { ts, patchId, patch, deliveryId, cableId, status, from, to } = input
-  const operation = input.outcome === 'signal' ? '마지막 신호' : '전달 대기'
-  // The engine accepts finite Unix timestamps, including zero. Preserve
-  // other cables and the delivery even if one date exceeds the JS Date range.
+const operations = {
+  signal: '마지막 신호',
+  pending: 'Keeper 큐에 남음',
+  attention: '전하지 않음',
+} as const satisfies Record<TimelinePatch['outcome'], TimelinePatch['operation']>
+
+function observation(input: Pick<TimelinePatch, 'id' | 'patchId' | 'patchName' | 'cableId' | 'ts' | 'from' | 'to' | 'status' | 'outcome'>): TimelinePatch {
+  const { ts, patchId, patchName, cableId, status, from, to } = input
+  const operation = operations[input.outcome]
+  // A time the record holds can be zero or beyond the JS Date range. Keep
+  // the row and the patch's other cables; the row shows no time.
   const time = new Date(ts * 1000)
   const instant = Number.isFinite(ts) && Number.isFinite(time.getTime()) ? time : null
   return {
     ...input, flow: 'patch', operation, instant, day: instant ? calendarDay(instant) : '', connection,
     scopes: [activityScope('patch', patchId)],
-    search: normalizeActivity(['Patchbay 패치베이', patchId, patch.kind === 'stored' ? patch.name : null,
-      cableId, status, from, to, operation, deliveryId === null ? null : '#' + deliveryId].join(' ')),
+    search: normalizeActivity(['Patchbay 패치베이', patchId, patchName, cableId, status, from, to, operation].join(' ')),
   }
 }
 
+// Every row is a saved cable with the ends it has now: its last firing, the
+// rows it put in Keeper queues that are still there, and the deliveries it
+// did not make for a fault. A closed condition is the patch's own choice and
+// stays in the cable's passage log, as the rack has it.
 function patchActivity(data: Snapshot): Observation {
-  const issues = []
+  const issues: string[] = []
   if (data.refusedPatches.length) issues.push('일부 패치 파일을 읽지 못했습니다.')
-  if (data.state.__typename === 'PatchbayStateAbsent') return { rows: [], issue: issues[0] ?? null }
-  if (data.state.__typename !== 'PatchbayStateLoaded') throw new Error('Patchbay state unavailable')
-  const names = new Map(data.patches.map(patch => [patch.id, patch.name]))
-  // A refusal can name a file or the whole directory. Its label cannot
-  // reliably identify which patch is absent from an incomplete scan.
-  const storedPatch = (id: string): TimelinePatch['patch'] => {
-    const name = names.get(id)
-    if (name !== undefined) return { kind: 'stored', name }
-    return { kind: data.refusedPatches.length ? 'unverified' : 'missing' }
-  }
+  if (data.passageRecord.readError != null) issues.push('패치 통과 기록을 읽지 못했습니다.')
+  if (data.passageRecord.unreadQueues.length) issues.push(unreadQueuesText(data.passageRecord.unreadQueues))
   const rows: TimelinePatch[] = []
   for (const patch of data.patches) {
     for (const cable of patch.cables) {
-      if (cable.lastFiredAt == null) continue
-      rows.push(observation({
-        id: JSON.stringify(['signal', patch.id, cable.id]), ts: cable.lastFiredAt,
-        patchId: patch.id, patch: storedPatch(patch.id), deliveryId: null, cableId: cable.id,
-        outcome: 'signal', status: '현재 배선', from: cable.fromJack, to: cable.toJack,
-      }))
+      const base = { patchId: patch.id, patchName: patch.name, cableId: cable.id, from: cable.fromJack, to: cable.toJack }
+      if (cable.lastFiredAt != null) {
+        rows.push(observation({
+          ...base, id: JSON.stringify(['signal', patch.id, cable.id]), ts: cable.lastFiredAt,
+          outcome: 'signal', status: '현재 배선',
+        }))
+      }
+      const passage = cable.passage
+      if (passage == null) continue
+      const waiting = passage.waiting
+      if (waiting != null && waiting.rowCount > 0) {
+        rows.push(observation({
+          ...base, id: JSON.stringify(['queued', patch.id, cable.id]), ts: waiting.oldestAt ?? Number.NaN,
+          outcome: 'pending', status: `큐에 남은 사건 ${waiting.rowCount}건`,
+        }))
+      }
+      for (const one of passage.undelivered) {
+        const reason = decodeUndeliveredReason(one.reason)
+        if (!reason.ok) {
+          issues.push('확인할 수 없는 패치 기록이 있습니다.')
+          continue
+        }
+        if (!isUndeliveredFault(reason.value)) continue
+        rows.push(observation({
+          ...base, id: JSON.stringify(['undelivered', patch.id, cable.id, reason.value]), ts: one.lastAt,
+          outcome: 'attention', status: `${undeliveredText(reason.value)} · ${one.count}건`,
+        }))
+      }
     }
-  }
-  if (data.pendingDeliveries == null) issues.push('패치 전달 대기를 확인할 수 없습니다.')
-  for (const delivery of data.pendingDeliveries ?? []) {
-    if (delivery.status === '%future added value' || !Object.hasOwn(deliveryStatusInfo, delivery.status)) {
-      issues.push('확인할 수 없는 패치 전달 상태가 있습니다.')
-      continue
-    }
-    const info = deliveryStatusInfo[delivery.status]
-    rows.push(observation({
-      id: JSON.stringify(['pending', delivery.patchId, delivery.cableId, delivery.deliveryId]),
-      ts: delivery.plannedAt, patchId: delivery.patchId, patch: storedPatch(delivery.patchId),
-      deliveryId: delivery.deliveryId,
-      cableId: delivery.cableId, outcome: info.attention ? 'attention' : 'pending', status: info.label,
-      from: delivery.fromJack ?? null, to: delivery.toJack ?? null,
-    }))
   }
   if (rows.some(row => !row.instant)) issues.push('일부 패치의 시각을 확인할 수 없습니다.')
   return { rows, issue: issues.length ? [...new Set(issues)].join(' ') : null }

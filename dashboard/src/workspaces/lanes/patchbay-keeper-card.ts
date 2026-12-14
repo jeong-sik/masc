@@ -113,13 +113,20 @@ export function wakeModeText(mode: PatchbayWakeMode): string {
   }
 }
 
-// The rack can retain an older status. BUSY also covers a wait for inference.
+/**
+ * The words for the patchbay's read of a member. The rack can retain an older status. The server calls a member
+ * BUSY while a turn runs, waits for inference, or a received event waits in its queue, and STOPPED while a wake
+ * cannot reach the Keeper (not registered, paused, or not running), so what is sent to it waits in the queue. A
+ * status added to the type is a compile error here.
+ */
 export function patchbayMemberLabel(status: PatchbayMemberStatus): string {
   switch (status) {
     case 'BUSY':
       return '패치베이 표시 · 처리 중'
     case 'IDLE':
       return '패치베이 표시 · 유휴'
+    case 'STOPPED':
+      return '패치베이 표시 · 멈춤'
   }
 }
 

@@ -28,7 +28,6 @@ function cableOf(id: string, over: Partial<PatchbayCable> = {}): PatchbayCable {
     whenFilter: 'any',
     excludeActor: false,
     gate: null,
-    lastDigest: null,
     lastSubjectKey: null,
     lastFiredAt: null,
     ...over,
@@ -280,24 +279,14 @@ describe('readFlowHops: the modules a patch’s cables join, and what those cabl
       const arrival = track?.stages[1]?.arrival
       return arrival?.kind === 'linked' ? arrival.signal : undefined
     }
-    // A closed gate, a stall and a jack nothing rings speak before a signal that passed an hour ago.
+    // A closed gate and a jack nothing rings speak before a signal that passed an hour ago.
     expect(signalFor('warm', 'blocked')).toEqual({ state: 'blocked', word: '차단됨' })
-    expect(signalFor('warm', 'stalled')).toEqual({ state: 'stalled', word: '정체' })
     expect(signalFor('warm', 'silent')).toEqual({ state: 'silent', word: '울리지 않음' })
     expect(signalFor('live', 'warm')).toEqual({ state: 'live', word: '최근 활동' })
     expect(signalFor('warm', 'standby')).toEqual({ state: 'warm', word: '1시간 전' })
     // Each cable brings its own state: two entries under one id are still read as two.
     const [twice] = hopsOf(layoutOf([0, 1], [routed('x', 0, 1)]), [drawn('x', 'blocked'), drawn('x', 'standby')]).tracks
     expect(twice?.stages[1]?.arrival).toEqual({ kind: 'linked', cableCount: 2, signal: { state: 'blocked', word: '차단됨' } })
-  })
-
-  it('says the rack’s word for history when the server kept no time for the signal that passed', () => {
-    const [track] = hopsOf(layoutOf([0, 1], [routed('x', 0, 1)]), [drawn('x', 'warm', { lastSubjectKey: 'task-1' })]).tracks
-    expect(track?.stages[1]?.arrival).toEqual({
-      kind: 'linked',
-      cableCount: 1,
-      signal: { state: 'warm', word: '통과 이력' },
-    })
   })
 
   it('says nothing about signals on a patch that is switched off, where none can pass', () => {
@@ -324,7 +313,6 @@ function patchOf(over: Partial<PatchbayPatch>): PatchbayPatch {
     toml: '',
     utilities: [],
     cables: [],
-    inserts: [],
     ...over,
   }
 }
@@ -342,8 +330,10 @@ function snapshotOf(patches: readonly PatchbayPatch[]): PatchbaySnapshot {
     availableAddons: [],
     outJacks: [],
     goalThroughput: { linkedGoalIds: [] },
-    stateError: null,
-    pendingDeliveries: null,
+    passageReadError: null,
+    passageUnreadQueues: [],
+    passageOldestAt: null,
+    passageUnreadableLines: 0,
   }
 }
 

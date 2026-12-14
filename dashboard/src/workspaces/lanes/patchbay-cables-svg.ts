@@ -12,14 +12,14 @@
 import { html } from '../../lib/html'
 import { useLayoutEffect, useState } from 'react'
 import {
+  cableDelivery,
   cableFlowStateLabel,
   SILENT_JACK_REASON,
   describeCableFlow,
   formatLastActivityKo,
-  cableDelivery,
+  formatUndeliveredKo,
   type GateEvalContext,
   type PatchbayCable,
-  type PatchbayGroup,
   type PatchbaySignalKind,
   type PatchbayUtility,
 } from './patchbay-model'
@@ -51,7 +51,6 @@ export interface PatchbayCablesSvgProps {
   readonly chassisEl: HTMLDivElement | null
   readonly cables: readonly PatchbayCable[]
   readonly utilities: readonly PatchbayUtility[]
-  readonly groups: readonly PatchbayGroup[]
   readonly groupNameById: ReadonlyMap<string, string>
   readonly gateContext: GateEvalContext
   readonly producedByJack: ReadonlyMap<string, boolean>
@@ -266,10 +265,9 @@ function cableColorTone(
   cable: PatchbayCable,
   kind: PatchbaySignalKind,
   utilById: ReadonlyMap<string, PatchbayUtility>,
-): 'orange' | 'blue' | 'ochre' | 'green' | 'stalled' {
-  if (kind === 'stalled') return 'stalled'
+): 'orange' | 'blue' | 'ochre' | 'green' {
   if (kind === 'gate') return 'green'
-  if (kind === 'join' || kind === 'tool') return 'ochre'
+  if (kind === 'tool') return 'ochre'
   if (kind === 'addon') return 'blue'
   if (cable.toJack.includes('.in.quorum:')) return 'blue'
   const fromUtilId = cable.fromJack.startsWith('utility:')
@@ -293,7 +291,6 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
   const drawContext: CableDrawContext = {
     utilities: props.utilities,
     gateContext: props.gateContext,
-    groups: props.groups,
     nowSec: props.nowSec,
     producedByJack: props.producedByJack,
   }
@@ -405,7 +402,6 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
         const isLive = flowState === 'live'
         const isWarm = flowState === 'warm'
         const isStandby = flowState === 'standby'
-        const isStalled = flowState === 'stalled'
         const isPulsing = item.pulses !== undefined
         const classes = [
           'pb-cable',
@@ -414,6 +410,8 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
           isClosedGate ? 'pb-cable--closed' : '',
           isStandby ? 'pb-cable--standby' : '',
           flowState === 'silent' ? 'pb-cable--silent' : '',
+          flowState === 'undelivered' ? 'pb-cable--undelivered' : '',
+          flowState === 'unknown' ? 'pb-cable--unknown' : '',
           isWarm ? 'pb-cable--warm' : '',
           isLive ? 'pb-cable--live' : '',
           item.isSelected ? 'pb-cable--selected' : '',
@@ -423,7 +421,9 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
           dimmed ? 'pb-cable--dimmed' : '',
           isPulsing ? 'pb-cable--pulsing' : '',
         ].filter(Boolean).join(' ')
-        const stateLabel = cableFlowStateLabel(flowState)
+        // A cord drawn 전하지 않음 says why in the place of its state's word.
+        const stateLabel = (flowState === 'undelivered' ? formatUndeliveredKo(item.cable, props.nowSec) : null)
+          ?? cableFlowStateLabel(flowState)
         const activityText = formatLastActivityKo(item.cable, props.nowSec)
         const humanLabel = describeCableFlow(item.cable, props.groupNameById, utilById)
         const delivery = cableDelivery(item.cable)
@@ -478,27 +478,15 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
                     <line x1="2.3" y1="-2.3" x2="-2.3" y2="2.3" />
                   </g>
                 `
-              : isStalled
-                ? html`
-                    <g
-                      className="pb-stall-mark"
-                      transform=${`translate(${fmt(item.arrow.x)}, ${fmt(item.arrow.y)})`}
-                      aria-hidden="true"
-                    >
-                      <circle r="6.2" />
-                      <line x1="0" y1="-2.9" x2="0" y2="0.6" />
-                      <circle className="pb-stall-dot" cx="0" cy="2.8" r="0.95" />
-                    </g>
-                  `
-                : html`
-                    <g
-                      className=${`pb-dir-arrow pb-dir-arrow--${flowState}`}
-                      transform=${`translate(${fmt(item.arrow.x)}, ${fmt(item.arrow.y)}) rotate(${fmt(item.arrow.deg)})`}
-                      aria-hidden="true"
-                    >
-                      <polygon points="-4.4,-3.8 5.2,0 -4.4,3.8 -2.1,0" />
-                    </g>
-                  `}
+              : html`
+                  <g
+                    className=${`pb-dir-arrow pb-dir-arrow--${flowState}`}
+                    transform=${`translate(${fmt(item.arrow.x)}, ${fmt(item.arrow.y)}) rotate(${fmt(item.arrow.deg)})`}
+                    aria-hidden="true"
+                  >
+                    <polygon points="-4.4,-3.8 5.2,0 -4.4,3.8 -2.1,0" />
+                  </g>
+                `}
 
             <circle className="pb-plug-ring" cx=${fmt(item.from.x)} cy=${fmt(item.from.y)} r="5.2" />
             <circle className="pb-plug-dot" cx=${fmt(item.from.x)} cy=${fmt(item.from.y)} r="3.2" />

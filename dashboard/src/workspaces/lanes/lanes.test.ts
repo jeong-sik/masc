@@ -248,7 +248,6 @@ function cableOf(id: string, fromJack: string, toJack: string, over: Partial<Pat
     whenFilter: 'any',
     excludeActor: false,
     gate: null,
-    lastDigest: null,
     lastSubjectKey: null,
     lastFiredAt: null,
     ...over,
@@ -266,12 +265,11 @@ function patchOf(id: string, over: Partial<PatchbayPatch> = {}): PatchbayPatch {
     toml: '',
     utilities: [],
     cables: [],
-    inserts: [],
     ...over,
   }
 }
 
-function groupOf(id: string, members: readonly (readonly [string, 'IDLE' | 'BUSY'])[], inboxDepth = 0): PatchbayGroup {
+function groupOf(id: string, members: readonly (readonly [string, 'IDLE' | 'BUSY' | 'STOPPED'])[]): PatchbayGroup {
   return {
     id,
     name: id,
@@ -279,8 +277,6 @@ function groupOf(id: string, members: readonly (readonly [string, 'IDLE' | 'BUSY
     instructions: '',
     goals: [],
     members: members.map(([name, status]) => ({ name, status })),
-    inboxDepth,
-    inboxItems: [],
     outJacks: [],
   }
 }
@@ -298,8 +294,10 @@ function snapshotOf(over: Partial<PatchbaySnapshot>): PatchbaySnapshot {
     availableAddons: [],
     outJacks: [],
     goalThroughput: { linkedGoalIds: [] },
-    stateError: null,
-    pendingDeliveries: null,
+    passageReadError: null,
+    passageUnreadQueues: [],
+    passageOldestAt: null,
+    passageUnreadableLines: 0,
     ...over,
   }
 }
@@ -607,7 +605,7 @@ describe('buildFlowList: one row per saved patch', () => {
         patchOf('blank', { name: '  ' }),
       ],
       refusedPatches: [{ idOrFile: 'broken.toml', reason: 'parse', detail: null }],
-      stateError: 'state.json unreadable',
+      passageReadError: 'passages: not a directory',
     }))
     expect(list.on.map((row) => [row.id, row.name, row.kindLabel])).toEqual([
       ['handoff', 'WKBL 넘겨주기', '그룹 파이프라인'],
@@ -616,7 +614,7 @@ describe('buildFlowList: one row per saved patch', () => {
     ])
     expect(list.off.map((row) => [row.id, row.status.power])).toEqual([['night', '꺼짐']])
     expect(list.refused.map((file) => file.idOrFile)).toEqual(['broken.toml'])
-    expect(list.firingsError).toBe('state.json unreadable')
+    expect(list.passageReadError).toBe('passages: not a directory')
   })
 
   it('reads the modules in the order of their bays, each with the lamp its source holds', () => {
@@ -628,7 +626,7 @@ describe('buildFlowList: one row per saved patch', () => {
     ])
     const list = read(
       snapshotOf({
-        groups: [groupOf('makers', [['m-1', 'BUSY'], ['m-2', 'IDLE']], 2)],
+        groups: [groupOf('makers', [['m-1', 'BUSY'], ['m-2', 'IDLE'], ['m-3', 'STOPPED']])],
         // The order the server lists the bays in is not their order: the rack reads each bay's index.
         patches: [patchOf('p', { layout: { ...placed, bays: [...placed.bays].reverse() } })],
       }),
@@ -641,7 +639,7 @@ describe('buildFlowList: one row per saved patch', () => {
       ['작업', { kind: 'none' }],
       ['k-run', { kind: 'keeper', name: 'k-run', activity: 'turning', listed: true }],
       ['k-ghost', { kind: 'keeper', name: 'k-ghost', activity: 'unobserved', listed: false }],
-      ['makers', { kind: 'group', busy: 1, members: 2, inbox: 2 }],
+      ['makers', { kind: 'group', busy: 1, stopped: 1, members: 3 }],
       ['gone', { kind: 'missing_group' }],
       ['docs', { kind: 'addon', lamp: 'on' }],
       ['lost', { kind: 'addon', lamp: null }],
@@ -688,29 +686,20 @@ describe('buildFlowList: one row per saved patch', () => {
     expect(row('quiet').lastSubjectKey).toBeNull()
   })
 
-  it('reads a gate as the rack does and counts what a join still waits for', () => {
+  it('reads a gate as the rack does', () => {
     const list = read(snapshotOf({
       groups: [groupOf('makers', [['m-1', 'IDLE']])],
       patches: [patchOf('p', {
         utilities: [
-          { id: 'open-gate', kind: 'GATE', slots: [], gate: 'group_has_idle:makers', branches: [], joinProgress: [] },
-          { id: 'shut-gate', kind: 'GATE', slots: [], gate: 'false', branches: [], joinProgress: [] },
-          {
-            id: 'both',
-            kind: 'JOIN',
-            slots: ['a', 'b'],
-            gate: null,
-            branches: [],
-            joinProgress: [{ subjectKey: 't-1', arrivedSlots: ['a'], requiredSlots: ['a', 'b'], arrivedCount: 1, requiredCount: 2 }],
-          },
+          { id: 'open-gate', kind: 'GATE', gate: 'group_has_idle:makers', branches: [] },
+          { id: 'shut-gate', kind: 'GATE', gate: 'false', branches: [] },
         ],
-        layout: stagesOf([[['utility:open-gate', 'UTILITY'], ['utility:shut-gate', 'UTILITY'], ['utility:both', 'UTILITY']]]),
+        layout: stagesOf([[['utility:open-gate', 'UTILITY'], ['utility:shut-gate', 'UTILITY']]]),
       })],
     }))
     expect(stationsOf(list.on[0]!).map((station) => station.lamp)).toEqual([
       { kind: 'gate', state: 'open' },
       { kind: 'gate', state: 'closed' },
-      { kind: 'join', waiting: 1 },
     ])
   })
 })
@@ -734,6 +723,8 @@ function relayPatch(
       readonly lastSubjectKey?: string
       /** False when the server says nothing rings the sending jack. */
       readonly produced?: boolean
+      /** The rows the cable added that a Keeper's queue still holds. Without it, none waits. */
+      readonly waiting?: { readonly rowCount: number; readonly oldestAt: number }
     }>
   } = {},
 ) {
@@ -770,11 +761,11 @@ function relayPatch(
       whenFilter: 'any',
       excludeActor: false,
       gate: null,
-      lastDigest: null,
       lastSubjectKey: cable.lastSubjectKey ?? null,
       lastFiredAt: cable.lastFiredAt ?? null,
+      passage: { undelivered: [], waiting: cable.waiting ?? { rowCount: 0, oldestAt: null } },
     })),
-    inserts: [],
+    selfRunningLoop: null,
   }
 }
 
@@ -797,8 +788,7 @@ function patchbayResponse(patches: readonly ReturnType<typeof relayPatch>[], ove
         availableAddons: [],
         outJacks: [],
         goalThroughput: { linkedGoalIds: [] },
-        state: { __typename: 'PatchbayStateLoaded', loaded: true },
-        pendingDeliveries: null,
+        passageRecord: { readError: null, unreadQueues: [], oldestAt: null, unreadableLineCount: 0 },
         configuredKeeperNames: over.configuredKeeperNames ?? [],
         aiCoverAvailable: false,
       },
@@ -815,8 +805,6 @@ function relayGroup(id: string, members: readonly (readonly [string, 'IDLE' | 'B
     instructions: '',
     goals: [],
     members: members.map(([name, status]) => ({ name, status })),
-    inboxDepth: 0,
-    inboxItems: [],
     outJacks: [],
   }
 }
@@ -861,21 +849,8 @@ interface StubServer {
   readonly turns?: () => Response | Promise<Response>
   /** Answers each read of the patchbay, the list's and the rack's. It gets the request's abort signal. */
   readonly patchbay?: (signal: AbortSignal | undefined) => Response | Promise<Response>
-  /** Answers each read of the cable wakes still in a Keeper's queue. Without it, none is waiting. */
-  readonly queuedWakes?: () => Response
   /** While true, a gateway in front of the server answers every request with 502. */
   readonly gatewayDown?: () => boolean
-}
-
-/** The cable wakes still in a Keeper's queue, as `PatchbayQueuedWakesQuery` answers them. */
-function queuedWakesResponse(wakes: ReadonlyArray<{
-  readonly patchId: string
-  readonly cableId: string
-  readonly scheduleId: string
-  readonly keeperName: string
-  readonly queuedAt: number
-}>): Response {
-  return jsonResponse({ data: { patchbayQueuedWakes: { __typename: 'PatchbayQueuedWakes', wakes, unreadQueues: [] } } })
 }
 
 function stubServer(server: StubServer = {}): void {
@@ -885,7 +860,6 @@ function stubServer(server: StubServer = {}): void {
     if (url.startsWith('/graphql')) {
       const asked = `${url} ${typeof init?.body === 'string' ? init.body : ''}`
       if (asked.includes('PatchbayRelayQuery')) return server.patchbay?.(init?.signal ?? undefined) ?? patchbayResponse([])
-      if (asked.includes('PatchbayQueuedWakesQuery')) return server.queuedWakes?.() ?? queuedWakesResponse([])
       return planningResponse(server.planning?.() ?? { __typename: 'PlanningSnapshot', goals: [] })
     }
     if (url === '/api/v1/lane-addons') return jsonResponse(server.addons?.() ?? NO_ADDONS)
@@ -1363,22 +1337,20 @@ describe('WorkflowsTab DOM integration', () => {
     expect(row.querySelector('button.ln-flow-open')?.getAttribute('title')).toContain('울리지 않음 1')
   })
 
-  it('says beside a Keeper the wakes a cable sent it that are still in its queue', async () => {
+  it('says beside a Keeper the rows a cable added that are still in its queue', async () => {
     stubServer({
       keepers: () => [rosterRow('k-solo')],
       patchbay: () => patchbayResponse([
         relayPatch('handoff', {
           stages: [[['domain:tasks', 'TASKS']], [['keeper:k-solo', 'KEEPER']]],
-          cables: [{ from: TASKS_TO_KEEPER[0], to: TASKS_TO_KEEPER[1], route: [0, 1] }],
+          cables: [{
+            from: TASKS_TO_KEEPER[0],
+            to: TASKS_TO_KEEPER[1],
+            route: [0, 1],
+            waiting: { rowCount: 1, oldestAt: Math.floor(Date.now() / 1000) - 3 * 3600 },
+          }],
         }),
       ]),
-      queuedWakes: () => queuedWakesResponse([{
-        patchId: 'handoff',
-        cableId: 'c-0',
-        scheduleId: 'patchbay-wake-1',
-        keeperName: 'k-solo',
-        queuedAt: Math.floor(Date.now() / 1000) - 3 * 3600,
-      }]),
     })
     await mount()
     await waitFor(() => expect(q('lanes-flow-handoff')?.querySelector('.ln-flow-queued')).not.toBeNull())
@@ -1386,8 +1358,8 @@ describe('WorkflowsTab DOM integration', () => {
     expect(stations.map((station) => [
       station.querySelector('.ln-flow-station-name')?.textContent,
       station.querySelector('.ln-flow-queued')?.textContent ?? null,
-    ])).toEqual([['작업', null], ['k-solo', '큐에 남은 깨움 1건 · 3시간 전부터']])
-    expect(q('lanes-flows-queued-failed')).toBeNull()
+    ])).toEqual([['작업', null], ['k-solo', '큐에 남은 사건 1건 · 3시간 전부터']])
+    expect(q('lanes-flows-passages-failed')).toBeNull()
   })
 
   it('reads the patch list again with the Keeper cards, so a group lamp agrees with the card beside it', async () => {
@@ -1411,13 +1383,14 @@ describe('WorkflowsTab DOM integration', () => {
       ),
     })
     await mount()
+    // The lamp is lit while a member is busy.
     const groupLamp = () =>
       [...(q('lanes-flow-solo-wake')?.querySelectorAll('.ln-flow-station') ?? [])]
         .find((station) => station.querySelector('.ln-flow-station-name')?.textContent === 'builders')
-        ?.querySelector('.ln-lamp-label')?.textContent
+        ?.querySelector('.ln-lamps')?.getAttribute('data-act')
     const when = () => q('lanes-flow-when-solo-wake')?.textContent
     await waitFor(() => {
-      expect(groupLamp()).toBe('턴 0/1')
+      expect(groupLamp()).toBe('dim')
       expect(when()).toContain('마지막 통과 아직 없음')
     })
 
@@ -1427,7 +1400,7 @@ describe('WorkflowsTab DOM integration', () => {
     await waitFor(() => {
       expect(q('lanes-spotlight-card-k-solo')).not.toBeNull()
       expect(q('lanes-keeper-count')?.textContent?.replace(/\s+/g, ' ').trim()).toBe('실행 1 / 전체 1')
-      expect(groupLamp()).toBe('턴 1/1')
+      expect(groupLamp()).toBe('pulse')
     })
 
     // The server's word that the patchbay changed reads it again, and the row shows the signal.
@@ -1751,8 +1724,6 @@ describe('WorkflowsTab DOM integration', () => {
               instructions: '',
               goals: ['g-late', 'g-later'],
               members: [{ name: 'k-rack', status: 'IDLE' }],
-              inboxDepth: 0,
-              inboxItems: [],
               outJacks: [],
             }],
             configuredKeeperNames: ['k-rack'],

@@ -119,6 +119,12 @@
         sseOpen = true;
         sseReconnectDelay = 1500;
         syncSseUi("connected");
+        // The producer may already have started a new item while we were
+        // hearing a station break. It won't send that start event again.
+        if (latestSnapshot?.data?.continuity) {
+          scheduleSseRefresh(mySeq, "receiver_rejoined");
+          refreshStation();
+        }
       });
       es.addEventListener("open", () => {
         if (mySeq !== channelSeq || sseSource !== es) return;
@@ -1518,7 +1524,8 @@
   window.RadioPlayer?.setOnHandoff?.((data, extra) => renderOnAir(data, false, extra));
   refreshAll();
   window.setInterval(() => {
-    if (!sseOpen || !lastOnAir || onAirFailures > 0 || (Date.now() - lastOnAirReceivedAt) >= 10000) {
+    if (!sseOpen || !lastOnAir || latestSnapshot?.data?.continuity
+        || onAirFailures > 0 || (Date.now() - lastOnAirReceivedAt) >= 10000) {
       return refreshOnAir();
     }
     return undefined;

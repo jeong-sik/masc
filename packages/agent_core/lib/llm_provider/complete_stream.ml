@@ -248,23 +248,38 @@ let%test "Ollama done without reason finalizes typed incomplete" =
   | Error (Types.Stream_unsupported_part _) | Error (Types.Stream_unsupported_response _) -> false
 ;;
 
-let%test "Responses terminal event without status finalizes typed incomplete" =
-  let acc = Complete_stream_acc.create_stream_acc () in
-  let st = Streaming.create_openai_stream_state ~provider:"openai" ~model:"m" () in
-  let events, _ =
-    Streaming.responses_sse_to_events
-      st
-      (Some "response.completed")
-      {|{"response":{"id":"resp-1","model":"m","output":[]}}|}
+(* Since #57068 the Responses lifecycle is checked at the terminal event: a
+   [response.completed] whose [response] carries no [status] is a malformed
+   lifecycle fact, not a stream that merely stopped without a stop reason. It
+   still fails closed, but as a typed parse failure that carries the offending
+   payload. The same event with a [status] is a clean completion. *)
+let%test "Responses terminal event without status fails closed as a parse failure" =
+  let without_status = {|{"response":{"id":"resp-1","model":"m","output":[]}}|} in
+  let with_status =
+    {|{"response":{"id":"resp-1","status":"completed","model":"m","output":[]}}|}
   in
-  accumulate_events acc events;
-  match Complete_stream_acc.finalize_stream_acc acc with
-  | Error (Types.Stream_incomplete { reason = "stream_terminal_without_stop_reason" }) ->
-    true
-  | Error (Types.Stream_provider_error _) | Ok _ | Error (Types.Stream_parse_failed _)
-  | Error (Types.Stream_ndjson_parse_failed _) | Error (Types.Stream_incomplete _)
-  | Error (Types.Stream_unknown_event _)
-  | Error (Types.Stream_unsupported_part _) | Error (Types.Stream_unsupported_response _) -> false
+  let finalize payload =
+    let acc = Complete_stream_acc.create_stream_acc () in
+    let st = Streaming.create_openai_stream_state ~provider:"openai" ~model:"m" () in
+    let events, _ =
+      Streaming.responses_sse_to_events st (Some "response.completed") payload
+    in
+    accumulate_events acc events;
+    Complete_stream_acc.finalize_stream_acc acc
+  in
+  (match finalize without_status with
+   | Error
+       (Types.Stream_parse_failed { reason = "malformed_responses_lifecycle:status"; raw })
+     when String.equal raw without_status -> true
+   | Error (Types.Stream_provider_error _) | Ok _ | Error (Types.Stream_parse_failed _)
+   | Error (Types.Stream_ndjson_parse_failed _) | Error (Types.Stream_incomplete _)
+   | Error (Types.Stream_unknown_event _)
+   | Error (Types.Stream_unsupported_part _) | Error (Types.Stream_unsupported_response _) ->
+     false)
+  &&
+  (match finalize with_status with
+   | Ok _ -> true
+   | Error _ -> false)
 ;;
 
 let%test "truncated stream (no terminal stop_reason) finalizes Error, not phantom Ok" =

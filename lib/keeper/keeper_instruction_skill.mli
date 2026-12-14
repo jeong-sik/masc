@@ -86,7 +86,13 @@ val make_instruction_skill_tool
     surface's {!Keeper_capability_surface.skill_row_for_name}), the last
     refusal also says why: no Skill of that name is in the catalog, or the
     Skill is outside the keeper's [[skills] names] selection, or this turn
-    cannot execute it.
+    cannot execute it. [skill_row_for_name] defaults to [fun _name -> None],
+    which makes every absent name read as [no Skill of the catalog is named
+    …]: it is only for a caller with no catalog to ask. A caller that holds a
+    frozen capability surface must pass
+    {!Keeper_capability_surface.skill_row_for_name} of that surface, or a
+    Skill the catalog holds outside this keeper's selection is reported as a
+    name no source holds.
 
     A body, or a resource up to its location's
     [resource_read_max_bytes] ({!Skill_source_config.skill_file_max_bytes}),

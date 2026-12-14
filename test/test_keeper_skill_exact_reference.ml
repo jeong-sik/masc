@@ -1289,7 +1289,10 @@ let test_keeper_skill_refusal_names_why_the_skill_is_not_carried () =
   (* Two sources hold a Skill of one name. The catalog keeps the first and the
      second stays in the inventory as a row this turn cannot execute. A call
      still reads the first by that name, so this row reaches the refusal only
-     through the lookup; the test hands it a name nothing carries. *)
+     through the lookup; the test hands it a name nothing carries. The
+     [Not_model_invocable] sentence is therefore a spare branch today: the
+     only valid row that grades so is a Shadowed second source, and the first
+     source carries that name, so no name a call can write reaches it. *)
   let double_config =
     config (source_row ~id:"first" ~path:"first" ^ source_row ~id:"second" ~path:"second")
   in
@@ -1332,7 +1335,59 @@ let test_keeper_skill_refusal_names_why_the_skill_is_not_carried () =
   check bool "and does not blame a selection" false
     (has not_executable "outside this keeper");
   check bool "and does not say no Skill has that name" false
-    (has not_executable "no Skill of the catalog is named")
+    (has not_executable "no Skill of the catalog is named");
+  (* A name this keeper's profile asks for and no source holds. *)
+  let configured_missing =
+    surface ~skill_names:(Some [ "guide"; "ghost" ]) ~catalog ~inventory ()
+  in
+  let missing_configured = call (tool configured_missing) "ghost" in
+  check bool "a configured name no source holds names the profile" true
+    (has missing_configured "this keeper's profile names a Skill");
+  check bool "and says no source holds it" true
+    (has missing_configured "that no source holds");
+  check bool "and does not say no Skill has that name" false
+    (has missing_configured "no Skill of the catalog is named");
+  (* A Skill the catalog holds whose definition is rejected. *)
+  let broken_snapshot =
+    snapshot
+      single_config
+      [ [ "guide", document ~name:"guide" ~description:"guide" "GUIDE"
+        ; "broken", "---\nname: broken\n---\nbody\n"
+        ] ]
+  in
+  let broken_catalog, _ =
+    Masc.Keeper_skill_catalog.of_snapshot ~descriptors broken_snapshot
+  in
+  let broken_surface =
+    surface
+      ~skill_names:(Some [ "guide"; "broken" ])
+      ~catalog:broken_catalog
+      ~inventory:(Masc.Keeper_skill_inventory.of_snapshot ~descriptors broken_snapshot)
+      ()
+  in
+  let broken = call (tool broken_surface) "broken" in
+  check bool "a Skill whose definition is rejected says so" true
+    (has broken "is in the catalog, but its definition does not load");
+  check bool "and does not say no Skill has that name" false
+    (has broken "no Skill of the catalog is named");
+  (* A row of any other grade reaches the last sentence: the row says the
+     catalog holds it and the carried list, which the caller built, does not. *)
+  let active_row =
+    Masc.Keeper_instruction_skill.make_instruction_skill_tool
+      ~config:(Masc.Workspace.default_config (Sys.getcwd ()))
+      ~available_list
+      ~instruction_skills:(carried outside)
+      ~skill_row_for_name:(Masc.Keeper_capability_surface.skill_row_for_name whole)
+      ()
+    |> Result.get_ok
+  in
+  let not_carried = call active_row "review" in
+  check bool "the remaining grades say the Skill is not carried" true
+    (has not_carried "is in the catalog, but it is not carried");
+  check bool "and do not blame a selection" false
+    (has not_carried "outside this keeper");
+  check bool "and do not say no Skill has that name" false
+    (has not_carried "no Skill of the catalog is named")
 ;;
 
 let () =

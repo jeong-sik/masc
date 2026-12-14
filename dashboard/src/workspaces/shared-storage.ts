@@ -13,6 +13,16 @@ const query = graphql`
     sharedStorage {
       name
       path
+      backend
+      s3 {
+        provider
+        endpoint
+        region
+        bucket
+        prefix
+        pathStyle
+        accessKeyHint
+      }
       revision
       directoryVerified
       grants {
@@ -45,6 +55,8 @@ const query = graphql`
 
 type Inventory = SharedStorageQuery$data
 export type SharedFolder = Inventory['sharedStorage'][number]
+export type SharedFolderS3 = NonNullable<SharedFolder['s3']>
+export type SharedFolderS3Provider = SharedFolderS3['provider']
 export type StorageGrant = SharedFolder['grants'][number]
 export type AddonGrant = SharedFolder['laneGrants'][number]
 export type StorageAddon = Inventory['sharedStorageAddons'][number]
@@ -136,4 +148,13 @@ export function isCloudProvider(provider: StoragePreset['provider']): boolean {
     || provider === 'DROPBOX'
     || provider === 'GOOGLE_DRIVE'
     || provider === 'ONEDRIVE'
+}
+
+export function s3ProviderLabel(provider: SharedFolderS3Provider): string {
+  switch (provider) {
+    case 'CLOUDFLARE_R2': return 'Cloudflare R2'
+    case 'AWS_S3': return 'AWS S3'
+    case 'S3_COMPATIBLE': return 'S3 호환'
+    default: return 'S3 오브젝트 스토리지'
+  }
 }

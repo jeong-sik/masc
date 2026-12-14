@@ -39,7 +39,10 @@ function observeRack() {
 it('refreshes the selected installation after a start or stop at the same revision, even during an earlier read', async () => {
   const notify = observeRack()
   const addon = { installationId: 'studio', workerRevision: 'rev' }
-  const folder = { name: 'audio', path: '/test/audio', revision: 'v1', directoryVerified: true, grants: [], laneGrants: [] }
+  const folder = {
+    backend: 'LOCAL', s3: null,
+    name: 'audio', path: '/test/audio', revision: 'v1', directoryVerified: true, grants: [], laneGrants: [],
+  }
   let reads = 0
   let sequence = 0
   let phase: 'inactive' | 'starting' | 'applied' = 'inactive'
@@ -112,6 +115,7 @@ it('keeps grants off a fallback selection and lets an operator revoke a stopped 
     if (url.searchParams.get('operationName') === 'SharedStorageQuery') {
       reads++
       return Response.json({ data: { sharedStorageAddons: [], sharedStoragePresets: [], sharedStorage: [{
+        backend: 'LOCAL', s3: null,
         name: 'audio', path: '/test/audio', revision: 'v2', directoryVerified: true, grants: [],
         laneGrants: ids.map(installationId => ({ installationId, workerRevision: 'rev', access: 'READ' })),
       }] } })

@@ -14,6 +14,8 @@ import { loadSharedStorage, type SharedFolder } from '../shared-storage'
 import { SettingsWorkspace } from './index'
 
 const studio: SharedFolder = {
+  backend: 'LOCAL',
+  s3: null,
   laneGrants: [],
   name: 'studio',
   path: '/Volumes/팀 자료/Dropbox/Studio',
@@ -26,6 +28,8 @@ const studio: SharedFolder = {
 }
 
 const other: SharedFolder = {
+  backend: 'LOCAL',
+  s3: null,
   laneGrants: [],
   name: 'reference',
   path: '/Volumes/Google Drive/Reference',

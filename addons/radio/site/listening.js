@@ -310,8 +310,11 @@
       unavailable.clear();
     }
     const choices = options(seg, ready);
+    // A delayed provider grant can reorder the same song. Keep the paused
+    // player while still available, unless the listener chose another one.
+    const paused = !pendingSelection && ready.pausedRoute && choices.find(c => c.key === ready.pausedRoute);
+    selected = paused || choices[0] || null;
     pendingSelection = false;
-    selected = choices[0] || null;
     if (selected) {
       const backups = choices.filter(c => c.key !== selected.key);
       selected.hasNext = backups.length > 0;
@@ -388,6 +391,7 @@
   configure(window.navigator?.language || document.documentElement?.lang, false);
   window.RadioListening = {
     slot, choose, failed, reset, render, configure, select, tuneLabel, bindControls, closePanel,
+    cancelPendingSelection() { pendingSelection = false; },
     get exhausted() { return !selected && unavailable.size > 0; },
   };
 })();

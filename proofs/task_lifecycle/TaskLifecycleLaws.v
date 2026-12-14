@@ -1389,3 +1389,115 @@ Qed.
 
 End Ownership.
 End Core.
+
+(** Authority of a verdict read by a previous recovery pass. The locked
+    pending relation is the source for a new publication. A queue dedup key,
+    a terminal Task or an earlier receipt alone cannot issue one. *)
+Module VerdictDelivery.
+
+Inductive standing := Retired | Conflict | Current.
+
+Section Source.
+Variable row : Type.
+Variable target same_submission : row -> bool.
+Variable equal : row -> row -> bool.
+Variable expected : row.
+Hypothesis equality : forall x y, equal x y = true <-> x = y.
+
+Definition inspect (pending : list row) :=
+  match locate row target pending with
+  | Missing => Retired
+  | Ambiguous => Conflict
+  | Unique found =>
+      if same_submission found
+      then if equal expected found then Current else Conflict
+      else Retired
+  end.
+
+Theorem current_iff pending :
+  inspect pending = Current <->
+  filter target pending = [expected] /\ same_submission expected = true.
+Proof.
+  unfold inspect. rewrite <- unique_iff.
+  destruct (locate row target pending) as [|found|]; try (split; intuition congruence).
+  split.
+  - destruct (same_submission found) eqn:S; [|discriminate].
+    destruct (equal expected found) eqn:E; [|discriminate].
+    apply equality in E. subst. auto.
+  - intros [H S]. inversion H; subst.
+    rewrite S, (proj2 (equality _ _) eq_refl). reflexivity.
+Qed.
+
+Theorem inconsistent_source pending first second rest :
+  filter target pending = first :: second :: rest ->
+  inspect pending = Conflict.
+Proof. unfold inspect. rewrite locate_exact. intros H. rewrite H. reflexivity. Qed.
+
+Theorem replaced_submission pending newer :
+  filter target pending = [newer] -> same_submission newer = false ->
+  inspect pending = Retired.
+Proof.
+  unfold inspect. rewrite locate_exact. intros H N. rewrite H, N. reflexivity.
+Qed.
+
+Theorem payload_conflict pending other :
+  filter target pending = [other] -> same_submission other = true ->
+  expected <> other -> inspect pending = Conflict.
+Proof.
+  unfold inspect. rewrite locate_exact. intros H S D. rewrite H, S.
+  destruct (equal expected other) eqn:E; [apply equality in E; contradiction|reflexivity].
+Qed.
+End Source.
+
+Section Completion.
+Variables actor stamp : Type.
+Variable actor_eq : actor -> actor -> bool.
+Variable time_eq : stamp -> stamp -> bool.
+Hypothesis actors : forall a b, actor_eq a b = true <-> a = b.
+Hypothesis times : forall a b, time_eq a b = true <-> a = b.
+
+Definition matches_done producer committed deleted rejected
+    (finished : option (actor * stamp)) :=
+  match finished with
+  | None => false
+  | Some (owner, at_time) =>
+      negb deleted && negb rejected &&
+      actor_eq producer owner && time_eq committed at_time
+  end.
+
+Theorem matches_done_iff producer committed deleted rejected finished :
+  matches_done producer committed deleted rejected finished = true <->
+  deleted = false /\ rejected = false /\ finished = Some (producer, committed).
+Proof.
+  destruct finished as [[owner at_time]|]; simpl; [|intuition congruence].
+  rewrite !andb_true_iff, !negb_true_iff, actors, times.
+  intuition congruence.
+Qed.
+
+Variables task_id verification text : Type.
+Definition completion (s : status actor stamp verification text) :=
+  match s with Done owner t _ => Some (owner,t) | _ => None end.
+
+Theorem only_done producer committed deleted rejected s :
+  matches_done producer committed deleted rejected (completion s) = true <->
+  deleted = false /\ rejected = false /\ exists notes, s = Done producer committed notes.
+Proof.
+  rewrite matches_done_iff. split.
+  - intros (D & R & H). destruct s; simpl in H; try discriminate.
+    inversion H; subst. eauto.
+  - intros (D & R & n & ->). auto.
+Qed.
+
+Theorem approval_is_eligible identity test tid v st now notes decision :
+  decide_verdict actor task_id stamp verification text identity test Verdict_approved
+    tid v st now notes = Ok_out decision ->
+  matches_done (vd_producer decision) now false false
+    (completion (new_status (vd_decision decision))) = true.
+Proof.
+  destruct st as [| | |a start submitted actual| |]; simpl; try discriminate.
+  destruct (test v actual); [|discriminate].
+  destruct identity; [|discriminate].
+  intro H. inversion H; subst. apply matches_done_iff. auto.
+Qed.
+End Completion.
+End VerdictDelivery.

@@ -4,8 +4,9 @@
    {!Server_discord_in_process_gateway}: fork a long-running fiber that runs
    {!Slack_socket_client.run} and, for each triggered event, looks up the
    channel→keeper binding and durably accepts the exact event before the socket
-   callback returns. The connector lane then projects only the threaded ACK;
-   the durable queue consumer owns the Keeper turn and final reply.
+   callback returns. The connector lane then marks the source message with a
+   receipt reaction; the durable queue consumer owns the Keeper turn and final
+   reply.
 
    Ambient parity with the Discord gateway: a human message that
    fails the trigger policy is delivered on the record-only ambient lane —

@@ -69,8 +69,8 @@ val metric_slack_gateway_events : string
 
 (** Triggered Slack inbound messages after keeper binding lookup.
     Labels: [outcome] =
-    [dropped_unbound | dispatch_unavailable | gate_error | empty_reply |
-     reply_sent | reply_send_error]. *)
+    [dropped_unbound | dispatch_unavailable | gate_error | receipt_reacted |
+     receipt_reaction_error]. *)
 val metric_slack_inbound_dispatch : string
 
 (** Record-only ambient Slack messages (parity with Discord).
@@ -78,10 +78,6 @@ val metric_slack_inbound_dispatch : string
     [recorded | binding_store_error | dropped_unbound | dropped_empty |
      dropped_too_long]. *)
 val metric_slack_ambient_record : string
-
-(** Slack REST replies attempted by the gateway reply path.
-    Labels: [outcome] = [sent | send_error | empty]. *)
-val metric_slack_outbound_replies : string
 
 (** Feedback button clicks under Keeper answers. Each click counts, so one
     person pressing twice counts twice.

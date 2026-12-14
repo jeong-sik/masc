@@ -55,11 +55,6 @@ let record_ambient outcome =
     Otel_transport_metric_names.metric_slack_ambient_record
     ~labels:[ "outcome", ambient_outcome_label outcome ]
 
-let record_reply outcome =
-  inc
-    Otel_transport_metric_names.metric_slack_outbound_replies
-    ~labels:[ "outcome", reply_outcome_label outcome ]
-
 let record_feedback (feedback : Slack_feedback.t) =
   inc
     Otel_transport_metric_names.metric_slack_feedback

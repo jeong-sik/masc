@@ -1,0 +1,247 @@
+"""An updated article invalidates its unplayed recommendation, script and reading."""
+
+import asyncio
+from email.utils import formatdate
+import json
+from pathlib import Path
+import sys
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_radio_news_handoff import NewsDeskCase
+from news_wire import refresh_news, sync_feeds
+
+
+class NewsCorrectionTests(NewsDeskCase):
+    async def refresh(self, title="Concert postponed", *, culture=None, published_at=None,
+                      offline=None, identifier=1, pause=None):
+        stamp = formatdate(published_at or self.published, usegmt=True)
+
+        async def fetch(key):
+            if key == offline:
+                raise OSError("offline")
+            if pause:
+                pause[0].set()
+                await pause[1].wait()
+            if key == "seoul-culture" and culture == "":
+                return b"<rss><channel/></rss>"
+            text = culture if key == "seoul-culture" and culture else title
+            return (f"<rss><channel><item><link>https://mediahub.seoul.go.kr/archives/{identifier}</link>"
+                    f"<title>{text}</title><pubDate>{stamp}</pubDate></item></channel></rss>").encode()
+
+        await refresh_news(self.air, self.root, fetch)
+        return await self.news()
+
+    async def test_fresh_review_and_new_id_without_extending_the_deadline(self):
+        self.assertFalse((await self.call())["isError"])
+        before = self.store.get_newsroom_item(self.item)
+        self.clock.advance(30)
+        update = await self.refresh()
+        self.assertIsNone(update["editor_pick"])
+        replacement, = update["leads"]
+        self.assertNotEqual(replacement["id"], self.item)
+        self.assertEqual(replacement["title"], "Concert postponed")
+        self.assertEqual(replacement["expires_at"], before["source"]["expires_at"])
+        self.assertIsNone(self.store.get_newsroom_item(replacement["id"])["source"]["verified_at"])
+        old = self.store.get_newsroom_item(self.item)
+        self.assertEqual((old["status"], old["source"], old["title"]), ("dismissed", before["source"], before["title"]))
+        self.assertEqual(old["superseded_by"], replacement["id"])
+        self.assertTrue((await self.call())["isError"])
+        self.assertEqual(update["refresh"]["new_items"], 1)
+        again = await self.refresh()
+        self.assertEqual(again["leads"], update["leads"])
+        self.assertEqual(again["refresh"]["new_items"], 0)
+        confirmed = await self.call(args={**self.recommend, "item_id": replacement["id"]})
+        self.assertFalse(confirmed["isError"], confirmed)
+        self.assertEqual((await self.news())["editor_pick"]["item_id"], replacement["id"])
+        self.assertFalse(self.voice.calls)
+
+    async def test_correction_pulls_queued_bulletin_only(self):
+        stale = await self.queue_behind_presenter()
+        presenter = self.store.current_segment("main")
+        fresh = await self.refresh()
+        self.assertEqual(self.store.current_segment("main")["id"], presenter["id"])
+        self.assertEqual(self.store.get_segment(stale["id"])["status"], "cancelled")
+        self.clock.advance(8)
+        await self.air.tick()
+        self.assertIsNone(self.store.get_segment(stale["id"])["started_at"])
+        self.assertEqual(self.store.get_newsroom_item(self.item)["spoken_text"], stale["text"])
+        self.assertEqual(len(fresh["leads"]), 1)
+
+    async def test_started_bulletin_keeps_its_original_credit(self):
+        queued = await self.queue_behind_presenter()
+        self.clock.advance(8)
+        await self.air.tick()
+        before = self.store.get_newsroom_item(self.item)
+        self.assertEqual(before["status"], "aired")
+        self.assertEqual((await self.refresh())["leads"], [])
+        self.assertEqual(self.store.get_newsroom_item(self.item), before)
+        self.assertEqual(self.store.current_segment("main")["id"], queued["id"])
+
+    async def test_spacing_change_is_not_a_new_edition(self):
+        self.assertFalse((await self.call())["isError"])
+        repeated = await self.refresh("New  edition 1")
+        self.assertEqual(repeated["editor_pick"]["item_id"], self.item)
+        self.assertEqual(repeated["refresh"]["new_items"], 0)
+
+    async def test_disagreeing_copies_hold_the_queue_until_the_feeds_agree(self):
+        short_deadline = self.store.get_newsroom_item(self.item)["source"]["expires_at"]
+        self.cross_post()
+        queued = await self.queue_behind_presenter()
+        before = self.store.get_newsroom_item(self.item)
+        for keys in (["seoul", "seoul-culture"], ["seoul-culture", "seoul"]):
+            self.feeds.write_text(json.dumps({"version": 1, "channels": {"main": keys}}))
+            news = await self.refresh("New edition 1", culture="Concert postponed")
+            self.assertFalse(news["leads"])
+            self.assertIsNone(news["editor_pick"])
+            self.assertEqual(news["refresh"]["new_items"], 0)
+            self.assertEqual(news["refresh"]["conflicts"], 1)
+            self.assertEqual(self.store.get_segment(queued["id"])["status"], "cancelled")
+        self.assertFalse((await self.refresh(offline="seoul-culture"))["leads"])
+        self.clock.advance(1)
+        clear = await self.refresh()
+        self.assertEqual(clear["refresh"]["new_items"], 1)
+        replacement, = clear["leads"]
+        self.assertNotEqual(replacement["id"], self.item)
+        self.assertEqual(replacement["expires_at"], before["source"]["expires_at"])
+        self.assertEqual(self.store.get_newsroom_item(self.item)["superseded_by"], replacement["id"])
+        self.feeds.write_text(json.dumps({"version": 1, "channels": {"main": ["seoul"]}}))
+        self.assertEqual((await self.news())["leads"][0]["expires_at"], short_deadline)
+        self.assertFalse(list(self.store.db.execute("PRAGMA foreign_key_check")))
+
+    async def test_changed_publication_does_not_refresh_or_air_the_prior_copy(self):
+        queued = await self.queue_behind_presenter()
+        seen = await self.refresh(published_at=self.published + 20)
+        self.assertFalse(seen["leads"])
+        self.assertEqual(self.store.get_segment(queued["id"])["status"], "cancelled")
+        self.assertEqual(self.store.get_newsroom_item(self.item)["source"]["published_at"], self.published)
+        self.clock.advance(601)
+        self.assertFalse((await self.refresh())["leads"])
+
+    async def test_explicit_withdrawal_cannot_reopen_a_disputed_article(self):
+        self.cross_post()
+        await self.refresh("New edition 1", culture="Concert cancelled")
+        selection = self.feeds.read_bytes()
+        self.feeds.unlink()
+        sync_feeds(self.air, self.root)
+        self.feeds.write_bytes(selection)
+        self.assertFalse((await self.refresh())["leads"])
+
+    async def test_failed_replacement_rolls_back_the_whole_queue_change(self):
+        line = await self.queue_behind_presenter()
+        old = self.store.get_newsroom_item(self.item)
+        with patch.object(self.store, "_create_lead", side_effect=RuntimeError("interrupted")):
+            with self.assertRaises(RuntimeError):
+                await self.refresh()
+        self.assertEqual(self.store.get_newsroom_item(self.item), old)
+        self.assertEqual(self.store.get_segment(line["id"])["status"], "queued")
+        self.assertEqual(len((await self.refresh())["leads"]), 1)
+
+    async def test_correction_during_voice_render_cannot_attach_old_copy_to_the_new_id(self):
+        synthesize = self.voice.synthesize
+
+        async def revise(*args, **kwargs):
+            audio = await synthesize(*args, **kwargs)
+            await self.refresh()
+            return audio
+
+        self.voice.synthesize = revise
+        stale = await self.call("host-a", args={
+            "action": "resolve", "item_id": self.item, "air_now": True, "verified_source": True,
+            "consent": True, "spoken_text": "Tonight in Seoul.",
+        })
+        self.assertTrue(stale["isError"])
+        self.assertIsNone(self.store.current_segment("main"))
+        self.assertFalse(self.store.queued_segments("main"))
+        item, = (await self.news())["leads"]
+        self.assertNotEqual(item["id"], self.item)
+        self.assertIsNone(self.store.get_newsroom_item(item["id"])["spoken_text"])
+
+    async def test_same_feed_conflict_does_not_hide_an_unrelated_story(self):
+        queued = await self.queue_behind_presenter()
+
+        async def feed(_):
+            when = formatdate(self.published, usegmt=True)
+            stories = [(1, "Concert postponed"), (2, "Museum opens"), (1, "New edition 1")]
+            return ("<rss><channel>" + "".join(
+                f"<item><title>{title}</title><link>https://mediahub.seoul.go.kr/archives/{key}</link>"
+                f"<pubDate>{when}</pubDate></item>" for key, title in stories
+            ) + "</channel></rss>").encode()
+
+        await refresh_news(self.air, self.root, feed)
+        self.assertEqual(self.store.get_segment(queued["id"])["status"], "cancelled")
+        other, = (await self.news())["leads"]
+        self.assertEqual(other["title"], "Museum opens")
+
+    async def test_first_conflict_survives_a_partial_poll(self):
+        self.cross_post()
+        conflict = await self.refresh("Open", culture="Closed", identifier=2)
+        self.assertEqual(conflict["refresh"]["conflicts"], 1)
+        incomplete = await self.refresh("Open", identifier=2, offline="seoul-culture")
+        self.assertEqual([x["id"] for x in incomplete["leads"]], [self.item])
+        self.assertEqual(incomplete["refresh"]["new_items"], 0)
+        clear = await self.refresh("Open", identifier=2)
+        self.assertEqual(clear["refresh"]["new_items"], 1)
+
+    async def test_only_feeds_carrying_the_revised_title_can_extend_its_window(self):
+        deadline = self.store.get_newsroom_item(self.item)["source"]["expires_at"]
+        self.cross_post()
+        fresh, = (await self.refresh(culture=""))["leads"]
+        self.assertEqual(fresh["publisher"], "내 손안에 서울")
+        self.assertEqual(fresh["expires_at"], deadline)
+        self.feeds.write_text(json.dumps({"version": 1, "channels": {"main": ["seoul-culture"]}}))
+        self.assertEqual((await self.news())["leads"], [])
+
+    async def test_a_retired_headline_does_not_reappear_when_one_copy_lags(self):
+        first = await self.refresh("Concert postponed")
+        self.assertEqual(first["refresh"]["new_items"], 1)
+        stale = await self.refresh("New edition 1")
+        self.assertEqual(stale["refresh"]["new_items"], 0)
+        self.assertFalse(any(t["title"] == "New edition 1" for t in stale["leads"]))
+        next_poll = await self.refresh("Concert postponed")
+        self.assertEqual(next_poll["leads"], first["leads"])
+        self.assertEqual(next_poll["refresh"]["new_items"], 0)
+
+    async def test_out_of_order_refresh_cannot_overwrite_a_newer_result_at_the_same_clock_time(self):
+        started, resume = asyncio.Event(), asyncio.Event()
+        late = asyncio.create_task(self.refresh("Delay", pause=(started, resume)))
+        try:
+            await started.wait()
+            fresh = await self.refresh("Cancelled")
+        finally:
+            resume.set()
+            await late
+        self.assertEqual((await self.news()), fresh)
+
+    async def test_ineligible_date_is_evidence_against_playing_an_old_reading(self):
+        queued = await self.queue_behind_presenter()
+        changed = await self.refresh(published_at=self.clock() + 60)
+        self.assertEqual(changed["refresh"]["conflicts"], 1)
+        self.assertEqual(self.store.get_segment(queued["id"])["status"], "cancelled")
+        self.clock.advance(8)
+        await self.air.tick()
+        self.assertIsNone(self.store.get_segment(queued["id"])["started_at"])
+
+    async def test_past_the_deadline_date_can_withdraw_but_not_add_a_lead(self):
+        queued = await self.queue_behind_presenter()
+        await self.refresh(published_at=self.clock() - 86400)
+        self.assertEqual(self.store.get_segment(queued["id"])["status"], "cancelled")
+        other = await self.refresh(published_at=self.clock() - 86400, identifier=2)
+        self.assertFalse(other["leads"])
+        self.assertEqual(other["refresh"]["new_items"], 0)
+
+    async def test_a_fresh_check_after_a_dispute_does_not_return_cached_words(self):
+        self.cross_post()
+        args = {"action": "read_source", "channel": "main", "item_id": self.item}
+        with patch("news_wire.read_summary", side_effect=["Before", "After"]) as read:
+            for expected in ("Before", "After"):
+                check = (await self.call(args=args))["structuredContent"]
+                self.assertEqual(check["state"], "checking")
+                await asyncio.gather(*(job for _, job in self.air.publisher_previews.jobs.values()))
+                result = (await self.call(args=args))["structuredContent"]
+                self.assertEqual(result["publisher_summary"], expected)
+                if expected == "Before":
+                    await self.refresh("New edition 1", culture="Concert postponed")
+                    current, = (await self.refresh("New edition 1"))["leads"]
+                    args["item_id"] = current["id"]
+            self.assertEqual(read.await_count, 2)

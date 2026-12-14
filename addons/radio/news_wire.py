@@ -98,7 +98,7 @@ def retire_news(air, now: float):
     air.store.retire_news(now, sources_for=selected)
 
 
-def parse_feed(key: str, raw: bytes, now: float) -> list[dict]:
+def parse_feed(key: str, raw: bytes, now: float, *, include_inactive=False) -> list[dict]:
     """Discard bodies, images, markup and invalid timestamps at intake."""
     if len(raw) > MAX_FEED_BYTES:
         raise ValueError("News response too large")
@@ -120,7 +120,7 @@ def parse_feed(key: str, raw: bytes, now: float) -> list[dict]:
                 continue
             published = at.timestamp()
             expires = published + publisher.lifetime
-            if not published <= now < expires:
+            if not include_inactive and not published <= now < expires:
                 continue
             title = plain(item.findtext("title") or "", 140)
         except (ValueError, TypeError, OverflowError, OSError):
@@ -253,7 +253,8 @@ class PublisherPreviews:
         source = item["source"]
         # Each channel keeps its own credit and deadline. Readers of the same
         # published edition can share the publisher's page and summary.
-        key = identity(source["url"], source["published_at"], " ".join(item["title"].split()))
+        key = identity(source["url"], source["published_at"], " ".join(item["title"].split()),
+                       item.get("replaces", ""))
         if key not in self.jobs:
             # Match the worker's existing background lookup concurrency.
             # A busy desk returns checking without accumulating more jobs.
@@ -315,11 +316,15 @@ def notify_desk(air, channel: str, edition: str, now: float, item_ids: list[str]
 
 async def refresh_news(air, home, fetch=fetch_feed):
     """The mic only receives new editions. An assigned desk also sees outages."""
+    air.news_refresh_generation += 1
+    generation = air.news_refresh_generation
     sources = sync_feeds(air, home)
     requested = sorted({key for keys in sources.values() for key in keys})
     if not requested or air.store.mode() != PlaybackMode.LIVE:
         return
     results = await asyncio.gather(*(fetch(k) for k in requested), return_exceptions=True)
+    if generation != air.news_refresh_generation:
+        return
     if sync_feeds(air, home) != sources or air.store.mode() != PlaybackMode.LIVE:
         return
     now = float(air.clock())
@@ -328,9 +333,13 @@ async def refresh_news(air, home, fetch=fetch_feed):
         try:
             if isinstance(raw, BaseException):
                 raise ValueError("News source unavailable")
-            by_source[key] = await asyncio.to_thread(parse_feed, key, raw, now)
+            # A changed date can invalidate a reading even if the new date
+            # makes the replacement ineligible for the live queue.
+            by_source[key] = await asyncio.to_thread(parse_feed, key, raw, now, include_inactive=True)
         except (ElementTree.ParseError, ValueError, RecursionError):
             LOG.warning("No usable RSS edition from %s", key)
+    if generation != air.news_refresh_generation:
+        return
     if sync_feeds(air, home) != sources or air.store.mode() != PlaybackMode.LIVE:
         return
     now = float(air.clock())
@@ -345,8 +354,7 @@ async def refresh_news(air, home, fetch=fetch_feed):
         copies = {}
         for key in keys:
             for article in by_source.get(key, []):
-                if article["published_at"] <= now < article["expires_at"]:
-                    copies.setdefault(article["url"], []).append(article)
+                copies.setdefault(article["url"], []).append(article)
         new_ids = []
         conflicts = 0
         complete = all(key in by_source for key in keys)

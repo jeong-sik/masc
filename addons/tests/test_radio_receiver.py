@@ -372,6 +372,10 @@ class PublicReceiverTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(old.observe_station({**info, "station": {**info["station"], "mode": "off"}}, 2))
         self.assertTrue(old.live)
         self.assertIsNotNone(old.window("main", self.now))
+        old.observe_air({"channel": {"id": "main", "schedule_mode": "scheduled"}, "mode": "live"}, 6)
+        stale = [{**info["channels"][0], "schedule_mode": "on_demand"}, info["channels"][1]]
+        self.assertFalse(old.observe_station({**info, "channels": stale, "schedule": []}, 5))
+        self.assertIsNotNone(old.window("main", self.now))
 
     async def test_early_signoff_replaces_cached_window_but_preserves_next_show(self):
         info = await (await self.get("/station")).json()

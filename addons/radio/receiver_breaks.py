@@ -177,6 +177,10 @@ class Continuity:
         self._station_mode(station["mode"], seq)
         if seq < self.revoked_at:
             return False
+        if (cid in self.channels and channels[cid]["schedule_mode"] != self.channels[cid]["schedule_mode"]
+                and seq < max(self.air_at.get(cid, -1), self.schedule_at.get(cid, -1))):
+            # The windows belong to the rejected channel mode too.
+            return False
         if seq > self.roster_at:
             self.roster_at = seq
             self.tz = tz

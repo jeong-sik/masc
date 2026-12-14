@@ -679,7 +679,7 @@ let test_unproven_slack_failures_stay_unknown () =
   check disposition_testable "other"
     unknown
     (Masc.Keeper_chat_slack.effect_disposition
-       (Masc.Keeper_chat_slack.Other "ok=true but missing 'ts'"))
+       (Masc.Keeper_chat_slack.Other "ok=true but missing 'ts'"));
   (* Slack says only these two codes may leave a call partly applied. *)
   List.iter
     (fun error ->

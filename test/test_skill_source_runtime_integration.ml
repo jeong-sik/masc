@@ -182,6 +182,60 @@ let test_publication_logs_each_config_state_change_once () =
     (publish runtime_with_skills)
 ;;
 
+let rec rm_rf_local path =
+  match (Unix.lstat path).Unix.st_kind with
+  | Unix.S_DIR ->
+    Sys.readdir path |> Array.iter (fun name -> rm_rf_local (Filename.concat path name));
+    Unix.rmdir path
+  | Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK ->
+    Unix.unlink path
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
+;;
+
+let write_text_local path text =
+  Out_channel.with_open_bin path (fun oc -> output_string oc text)
+;;
+
+let test_skill_catalog_view_caches_surfaces_by_snapshot_identity () =
+  let base_path = Filename.temp_file "skill-view-cache-" "" in
+  Sys.remove base_path;
+  Unix.mkdir base_path 0o700;
+  Fun.protect
+    ~finally:(fun () -> rm_rf_local base_path)
+    (fun () ->
+       let agents_dir = Filename.concat base_path ".agents" in
+       let skills_dir = Filename.concat agents_dir "skills" in
+       let demo_dir = Filename.concat skills_dir "demo" in
+       Unix.mkdir agents_dir 0o700;
+       Unix.mkdir skills_dir 0o700;
+       Unix.mkdir demo_dir 0o700;
+       write_text_local
+         (Filename.concat demo_dir "SKILL.md")
+         "---\nname: demo\ndescription: Demo skill\n---\ndemo body\n";
+       let path = Filename.concat base_path "runtime.toml" in
+       ignore (refresh ~base_path ~path runtime_with_skills ());
+       let expect_ready label =
+         match Skill_catalog_view.read ~base_path with
+         | Skill_catalog_view.Ready ready -> ready
+         | Skill_catalog_view.Unready _ -> fail (label ^ ": expected Ready skill catalog")
+       in
+       let r1 = expect_ready "first read" in
+       let r2 = expect_ready "second read" in
+       check bool "unchanged snapshot reuses cached surfaces list" true
+         (r1.snapshot == r2.snapshot && r1.surfaces == r2.surfaces);
+       check int "one skill surface projected" 1 (List.length r1.surfaces);
+       let second_dir = Filename.concat skills_dir "second" in
+       Unix.mkdir second_dir 0o700;
+       write_text_local
+         (Filename.concat second_dir "SKILL.md")
+         "---\nname: second\ndescription: Second skill\n---\nsecond body\n";
+       ignore (refresh ~base_path ~path runtime_with_skills ());
+       let r3 = expect_ready "third read after refresh" in
+       check bool "new snapshot replaces cached surfaces" false
+         (r1.surfaces == r3.surfaces);
+       check int "both skill surfaces projected" 2 (List.length r3.surfaces))
+;;
+
 let () =
   run
     "skill_source_runtime_integration"
@@ -198,6 +252,8 @@ let () =
             test_boot_warns_with_reason_and_file
         ; test_case "publication logs each config state change once" `Quick
             test_publication_logs_each_config_state_change_once
+        ; test_case "skill catalog view caches projected surfaces by snapshot identity" `Quick
+            test_skill_catalog_view_caches_surfaces_by_snapshot_identity
 
         ] )
     ]

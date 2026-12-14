@@ -16,6 +16,57 @@ let config_path ~base_path =
   Filename.concat (Filename.concat (Common.masc_dir_from_base_path ~base_path) "config") Config_dir_resolver.runtime_toml_filename
 (* The person routes answer only error_message, and two callers keep only
    Ok, so the operator log written here is the one place the reason shows. *)
+module Parsed_config_map = Map.Make (String)
+
+type cached_parsed_config =
+  { pc_seq : int
+  ; pc_home : string option
+  ; pc_source_text : string
+  ; pc_parsed : Runtime_schema.config
+  }
+
+type parsed_config_cache_state =
+  { pcc_next_seq : int
+  ; pcc_entries : cached_parsed_config Parsed_config_map.t
+  }
+
+let parsed_config_cache_max_entries = 16
+
+let parsed_config_cache : parsed_config_cache_state Atomic.t =
+  Atomic.make { pcc_next_seq = 0; pcc_entries = Parsed_config_map.empty }
+
+let rec store_parsed_config ~path ~home ~source_text ~parsed =
+  let cur = Atomic.get parsed_config_cache in
+  let seq = cur.pcc_next_seq in
+  let with_entry =
+    Parsed_config_map.add
+      path
+      { pc_seq = seq; pc_home = home; pc_source_text = source_text; pc_parsed = parsed }
+      cur.pcc_entries
+  in
+  let entries =
+    if Parsed_config_map.cardinal with_entry <= parsed_config_cache_max_entries
+    then with_entry
+    else
+      let victim =
+        Parsed_config_map.fold
+          (fun k e best ->
+            if String.equal k path then best
+            else
+              match best with
+              | None -> Some (k, e.pc_seq)
+              | Some (_, best_seq) when e.pc_seq < best_seq -> Some (k, e.pc_seq)
+              | Some _ -> best)
+          with_entry None
+      in
+      match victim with
+      | None -> with_entry
+      | Some (victim_k, _) -> Parsed_config_map.remove victim_k with_entry
+  in
+  let next = { pcc_next_seq = seq + 1; pcc_entries = entries } in
+  if not (Atomic.compare_and_set parsed_config_cache cur next) then
+    store_parsed_config ~path ~home ~source_text ~parsed
+
 let config ~base_path =
   let path = config_path ~base_path in
   let unread reason =
@@ -28,8 +79,22 @@ let config ~base_path =
     Error (Configuration_unavailable reason) in
   match Runtime.load_config_observation ~runtime_config_path:path () with
   | Error detail -> unread (Unreadable detail)
-  | Ok observation -> (match Runtime_toml.parse_string observation.source_text with
-    | Ok parsed -> Ok parsed | Error errors -> unread (Unparsable errors))
+  | Ok observation ->
+    let source_text = observation.source_text in
+    let home = Env_config_core.home_dir_opt () in
+    (match Parsed_config_map.find_opt path (Atomic.get parsed_config_cache).pcc_entries with
+     | Some entry
+       when Option.equal String.equal entry.pc_home home
+            && (entry.pc_source_text == source_text
+                || String.equal entry.pc_source_text source_text) ->
+       Ok entry.pc_parsed
+     | Some _ | None ->
+       (match Runtime_toml.parse_string source_text with
+        | Ok parsed ->
+          if Option.equal String.equal home (Env_config_core.home_dir_opt ()) then
+            store_parsed_config ~path ~home ~source_text ~parsed;
+          Ok parsed
+        | Error errors -> unread (Unparsable errors)))
 let declared_provider (config:Runtime_schema.config) id =
   List.find_opt (fun (p:Runtime_schema.provider) -> p.id=id) config.providers
 (* [Runtime_wizard_inventory] marks a row [supported] by the same

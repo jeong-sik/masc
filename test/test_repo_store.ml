@@ -801,6 +801,41 @@ let test_catalog_writers_reject_option_shaped_git_arguments () =
         ; { original with default_branch = "--output=unwanted" }
         ])
 
+let test_load_all_settled_cache_hit_and_invalidation () =
+  with_temp_base_path (fun base_path ->
+      let path = Filename.concat base_path ".masc/config/repositories.toml" in
+      let unwrap_ok label = function
+        | Ok v -> v
+        | Error err -> Alcotest.fail (label ^ ": " ^ err)
+      in
+      unwrap_ok "initial save" (Repo_store.save_all ~base_path [ sample_repo "r1" ]);
+      Unix.sleepf 0.07;
+      let r1 = unwrap_ok "first settled load" (Repo_store.load_all ~base_path) in
+      let r2 = unwrap_ok "second settled load" (Repo_store.load_all ~base_path) in
+      Alcotest.(check bool) "settled load_all returns cached list" true (r1 == r2);
+      Alcotest.(check int) "initial count" 1 (List.length r1);
+      unwrap_ok "overwrite save"
+        (Repo_store.save_all ~base_path [ sample_repo "r1"; sample_repo "r2" ]);
+      let r_after_write =
+        unwrap_ok "load immediately after save" (Repo_store.load_all ~base_path)
+      in
+      Alcotest.(check int) "save invalidates cache immediately" 2
+        (List.length r_after_write);
+      Unix.sleepf 0.07;
+      let r3 = unwrap_ok "settled reload 1" (Repo_store.load_all ~base_path) in
+      let r4 = unwrap_ok "settled reload 2" (Repo_store.load_all ~base_path) in
+      Alcotest.(check bool) "re-settled load_all caches again" true (r3 == r4);
+      write_file path "[broken\n";
+      (match Repo_store.load_all ~base_path with
+       | Error _ -> ()
+       | Ok _ -> Alcotest.fail "external corruption must invalidate settled cache");
+      unwrap_ok "repair save" (Repo_store.save_all ~base_path [ sample_repo "r3" ]);
+      let r_repaired =
+        unwrap_ok "load after repair" (Repo_store.load_all ~base_path)
+      in
+      Alcotest.(check (list string)) "errors are not cached" [ "r3" ]
+        (List.map (fun (r : repository) -> r.id) r_repaired))
+
 let () =
   Alcotest.run "Repo_store"
     [
@@ -813,6 +848,8 @@ let () =
             test_empty_catalog_roundtrip;
           Alcotest.test_case "writers refuse option-shaped Git arguments without overwrite" `Quick
             test_catalog_writers_reject_option_shaped_git_arguments;
+          Alcotest.test_case "settled load_all cache hit and invalidation" `Quick
+            test_load_all_settled_cache_hit_and_invalidation;
         ] );
       ( "add",
         [

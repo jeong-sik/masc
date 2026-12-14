@@ -111,6 +111,88 @@ command = "agy"
       ; "antigravity_acp", Runtime_setup_login_client.Antigravity_acp
       ]))
 
+let test_config_observation_and_parse_settled_cache () = Eio_main.run (fun _env -> Eio.Switch.run (fun sw ->
+  let base = Filename.temp_dir "masc-setup-cache-" "" |> Unix.realpath in
+  Eio.Switch.on_release sw (fun () -> Fs_compat.remove_tree base);
+  let masc = Common.masc_dir_from_base_path ~base_path:base in
+  Unix.mkdir masc 0o700;
+  let config_dir = Filename.concat masc "config" in
+  Unix.mkdir config_dir 0o700;
+  let runtime = Filename.concat config_dir "runtime.toml" in
+  let valid_toml = {|[runtime]
+default = "agy.gemini"
+
+[providers.agy]
+protocol = "acp"
+driver = "antigravity"
+command = "/usr/bin/true"
+args = ["acp"]
+credentials = { type = "file", path = "~/acct.json" }
+
+[models.gemini]
+api-name = "gemini-fixture"
+max-context = 128000
+
+[agy.gemini]
+|} in
+  save runtime valid_toml;
+  Unix.sleepf 0.07;
+  let previous_home = Sys.getenv_opt "HOME" in
+  Fun.protect
+    ~finally:(fun () ->
+      match previous_home with
+      | Some value -> Unix.putenv "HOME" value
+      | None -> Unix.unsetenv "HOME")
+    (fun () ->
+      Unix.putenv "HOME" "/tmp/masc-setup-cache-home-a";
+      let obs1 =
+        match Runtime.load_config_observation ~runtime_config_path:runtime () with
+        | Ok obs -> obs
+        | Error detail -> Alcotest.fail ("first observation failed: " ^ detail)
+      in
+      let obs2 =
+        match Runtime.load_config_observation ~runtime_config_path:runtime () with
+        | Ok obs -> obs
+        | Error detail -> Alcotest.fail ("second observation failed: " ^ detail)
+      in
+      Alcotest.(check bool) "settled load_config_observation reuses cached record" true
+        (obs1 == obs2);
+      let cfg1 =
+        match Actions.config ~base_path:base with
+        | Ok cfg -> cfg
+        | Error err -> Alcotest.fail ("first Actions.config failed: " ^ Actions.error_message err)
+      in
+      let cfg2 =
+        match Actions.config ~base_path:base with
+        | Ok cfg -> cfg
+        | Error err -> Alcotest.fail ("second Actions.config failed: " ^ Actions.error_message err)
+      in
+      Alcotest.(check bool) "Actions.config reuses parsed config for unchanged text and HOME" true
+        (cfg1 == cfg2);
+      Unix.putenv "HOME" "/tmp/masc-setup-cache-home-b";
+      let cfg_other_home =
+        match Actions.config ~base_path:base with
+        | Ok cfg -> cfg
+        | Error err -> Alcotest.fail ("Actions.config after HOME change failed: " ^ Actions.error_message err)
+      in
+      Alcotest.(check bool) "HOME change bypasses parsed config cache" false
+        (cfg1 == cfg_other_home);
+      (match Runtime_schema.provider_of_id cfg_other_home "agy" with
+       | Some { Runtime_schema.credentials = Some (Runtime_schema.File expanded); _ } ->
+         Alcotest.(check string) "expanded credential reflects updated HOME"
+           "/tmp/masc-setup-cache-home-b/acct.json" expanded
+       | Some _ | None -> Alcotest.fail "expected expanded file credential for agy");
+      save runtime "[runtime\ndefault = \n";
+      (match Actions.config ~base_path:base with
+       | Error (Actions.Configuration_unavailable (Actions.Unparsable _)) -> ()
+       | Error err -> Alcotest.fail ("expected Unparsable error, got: " ^ Actions.error_message err)
+       | Ok _ -> Alcotest.fail "broken runtime.toml must invalidate settled cache");
+      save runtime valid_toml;
+      (match Actions.config ~base_path:base with
+       | Ok _ -> ()
+       | Error err -> Alcotest.fail ("repaired runtime.toml must not serve cached error: " ^ Actions.error_message err)))))
+
 let () = Alcotest.run "setup actions" ["runtime.toml and login",[
   Alcotest.test_case "unusable runtime.toml keeps its reason behind one sentence" `Quick test_unread_configuration_keeps_its_reason;
-  Alcotest.test_case "single-source inventory & login for Gemini, Vertex, and ACP drivers" `Quick test_inventory_and_login_single_source_gemini_vertex_acp]]
+  Alcotest.test_case "single-source inventory & login for Gemini, Vertex, and ACP drivers" `Quick test_inventory_and_login_single_source_gemini_vertex_acp;
+  Alcotest.test_case "settled runtime config observation and parsed config cache" `Quick test_config_observation_and_parse_settled_cache]]

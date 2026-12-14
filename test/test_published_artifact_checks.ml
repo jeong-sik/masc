@@ -226,6 +226,43 @@ let test_check_notifications_preserve_uncertainty () = with_base (fun base_path 
     Alcotest.(check bool) "metadata keeps the original workspace" true
       (List.for_all (fun (source, scope) -> String.equal source base_path && scope = `Workspace) !changes)))
 
+let test_list_settled_cache_hit_and_tamper_invalidation () = with_base (fun base_path ->
+  let artifact, revision = publish ~base_path "settled check report" in
+  let checked = set ~base_path ~actor:"human" (change ~checked:true artifact.id revision) in
+  let dir = Filename.concat (Common.masc_dir_from_base_path ~base_path) "published_artifact_checks" in
+  let file = Filename.concat dir (artifact.id ^ "-r1.json") in
+  Unix.sleepf 0.07;
+  let l1 = S.list ~base_path |> stored in
+  let l2 = S.list ~base_path |> stored in
+  Alcotest.(check bool) "settled clean listing hits cache" true (l1 == l2);
+  let _unchecked = set ~base_path ~actor:"human"
+    (change ~expected:(Some checked.change_id) ~checked:false artifact.id revision) in
+  let after_write = S.list ~base_path |> stored in
+  Alcotest.(check bool) "write immediately invalidates cached listing" false (l1 == after_write);
+  Alcotest.(check bool) "fresh write state is visible" true
+    ((List.hd after_write.checks).state = C.Unchecked);
+  Unix.sleepf 0.07;
+  let l3 = S.list ~base_path |> stored in
+  let l4 = S.list ~base_path |> stored in
+  Alcotest.(check bool) "re-settled listing caches again" true (l3 == l4);
+  Unix.chmod dir 0o777;
+  Fun.protect ~finally:(fun () -> Unix.chmod dir 0o700) (fun () ->
+    match S.list ~base_path with
+    | Error (S.Unavailable _) -> ()
+    | Error error -> Alcotest.fail (S.error_message error)
+    | Ok _ -> Alcotest.fail "permission tamper must invalidate settled cache");
+  Unix.sleepf 0.07;
+  let l5 = S.list ~base_path |> stored in
+  let l6 = S.list ~base_path |> stored in
+  Alcotest.(check bool) "cache warms again after chmod recovery" true (l5 == l6);
+  let held = Filename.concat base_path "held-settled-check.json" in
+  Unix.rename file held;
+  Fun.protect ~finally:(fun () -> Unix.unlink file; Unix.rename held file) (fun () ->
+    Unix.symlink held file;
+    let symlinked = S.list ~base_path |> stored in
+    Alcotest.(check int) "symlink replacement invalidates settled cache" 1
+      (List.length symlinked.diagnostics)))
+
 let () = Eio_main.run (fun _ ->
   Alcotest.run "shared artifact revision checks"
     ["durable explicit confirmation",[
@@ -235,4 +272,6 @@ let () = Eio_main.run (fun _ ->
       Alcotest.test_case "lock links cannot create or alter external files" `Quick test_lock_symlink;
       Alcotest.test_case "precondition close failure is not a possible commit" `Quick test_precondition_settlement;
       Alcotest.test_case "successful and uncertain checks notify readers" `Quick test_check_notifications_preserve_uncertainty;
-      Alcotest.test_case "corrupt and unsafe storage remain unknown" `Quick test_corrupt_or_unsafe_storage]])
+      Alcotest.test_case "corrupt and unsafe storage remain unknown" `Quick test_corrupt_or_unsafe_storage;
+      Alcotest.test_case "settled listing cache hits and invalidates on write or tamper" `Quick
+        test_list_settled_cache_hit_and_tamper_invalidation]])

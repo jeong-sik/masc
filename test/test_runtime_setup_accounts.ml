@@ -449,6 +449,51 @@ let cancelled_login_observation_never_retries () = fixture (fun directory _ ->
    | exception Eio.Cancel.Cancelled Observation_cancelled -> ());
   check int "cancellation cannot retry the reader for an alias" 1 !calls)
 
+let settled_login_cache_hit_and_invalidation () = fixture (fun directory _ ->
+  let home = Filename.concat directory "settled-login" in
+  Unix.mkdir home 0o700;
+  let path = Filename.concat home ".claude.json" in
+  let claude address = Printf.sprintf {|{"oauthAccount":{"emailAddress":%S}}|} address in
+  write path (claude "settled@example.com");
+  let provider = email_batch_provider ~home "claude-settled" in
+  Unix.sleepf 0.07;
+  let read_single_account () =
+    match Email.observe_providers ~read:Email.read_account [ provider ] with
+    | [ obs ] -> obs.email
+    | rows -> fail (Printf.sprintf "expected one observation, got %d" (List.length rows))
+  in
+  let a1 =
+    match read_single_account () with
+    | Ok acct -> acct
+    | Error m -> fail ("first settled read failed: " ^ Email.missing_to_string m)
+  in
+  let a2 =
+    match read_single_account () with
+    | Ok acct -> acct
+    | Error m -> fail ("second settled read failed: " ^ Email.missing_to_string m)
+  in
+  check bool "settled read_account reuses cached account record" true (a1 == a2);
+  check string "cached email preserved" "settled@example.com" (Email.to_string a1.email);
+  write path (claude "rotated@example.com");
+  (match read_single_account () with
+   | Ok acct ->
+     check bool "rotation invalidates cached account" false (a1 == acct);
+     check string "rotated email visible immediately" "rotated@example.com"
+       (Email.to_string acct.email)
+   | Error m -> fail ("read after rotation failed: " ^ Email.missing_to_string m));
+  Unix.sleepf 0.07;
+  ignore (read_single_account ());
+  write path "{";
+  check bool "malformed file invalidates settled cache" true
+    (match read_single_account () with
+     | Error Email.Source_unrecognized -> true
+     | Ok _ | Error (Email.Source_unavailable | Email.Not_reported | Email.Invalid_email | Email.Environment_credential) -> false);
+  write path (claude "repaired@example.com");
+  (match read_single_account () with
+   | Ok acct ->
+     check string "repaired file is not hidden by prior error" "repaired@example.com"
+       (Email.to_string acct.email)
+   | Error m -> fail ("read after repair failed: " ^ Email.missing_to_string m)))
 
 let () = run "setup account references" ["private account",[
   test_case "plan labels ride with the email" `Quick plan_labels_ride_with_the_email;
@@ -460,4 +505,6 @@ let () = run "setup account references" ["private account",[
   test_case "native home revalidated on resolution" `Quick native_home_revalidated;
   test_case "native home scoped reference" `Quick native_home_scope;
   test_case "client login files report the account email" `Quick client_login_files;
-  test_case "setup inventory reads every account's login file" `Quick live_login_emails]]
+  test_case "setup inventory reads every account's login file" `Quick live_login_emails;
+  test_case "settled login file cache hits and invalidates on rotation or error" `Quick
+    settled_login_cache_hit_and_invalidation]]

@@ -56,9 +56,23 @@ def installed(output: str):
     return run
 
 
+RELEASE_URL = "https://musl.libc.org/releases/musl-1.2.5.tar.gz"
+DISTFILES_URL = "https://distfiles.alpinelinux.org/distfiles/v3.23/musl-1.2.5.tar.gz"
+DEBIAN_URL = "https://deb.debian.org/debian/pool/main/m/musl/musl_1.2.5.orig.tar.gz"
+
+
 def fetch_release(url: str) -> bytes:
-    assert url == "https://musl.libc.org/releases/musl-1.2.5.tar.gz", url
+    assert url == RELEASE_URL, url
     return MUSL_RELEASE
+
+
+def fetch_any_source(url: str) -> bytes:
+    assert url in (RELEASE_URL, DISTFILES_URL, DEBIAN_URL), url
+    return MUSL_RELEASE
+
+
+def unreachable(url: str) -> "bytes | shim_notices.Refused":
+    return shim_notices.Refused((f"{url}: <urlopen error [Errno 101] Network unreachable>",))
 
 
 def never_fetch(url: str) -> bytes:
@@ -136,8 +150,46 @@ class ExecShimNotices(unittest.TestCase):
 
     def test_a_musl_source_that_differs_from_its_pin_is_refused(self) -> None:
         other = {"1.2.5": hashlib.sha512(b"another tarball").hexdigest()}
-        self.assertRefused(shim_notices.musl_notice(installed(INSTALLED_MUSL), fetch_release, other),
-                           "musl-1.2.5.tar.gz has sha512")
+        self.assertRefused(shim_notices.musl_notice(installed(INSTALLED_MUSL), fetch_any_source, other),
+                           "musl-1.2.5.tar.gz has sha512", RELEASE_URL, DISTFILES_URL, DEBIAN_URL)
+
+    def test_an_unreachable_release_host_falls_back_to_a_mirror(self) -> None:
+        def fetch(url: str) -> "bytes | shim_notices.Refused":
+            return unreachable(url) if url == RELEASE_URL else fetch_any_source(url)
+
+        self.musl = shim_notices.musl_notice(installed(INSTALLED_MUSL), fetch, PINS)
+        self.assertIsInstance(self.musl, shim_notices.MuslNotice)
+        self.assertEqual((DISTFILES_URL, MUSL_COPYRIGHT), (self.musl.source, self.musl.data))
+        self.assertEqual(1, self.package("amd64"))
+        archive = members_of(self.dist / shim_notices.notices_asset("amd64"))
+        provenance = json.loads(archive[shim_notices.PROVENANCE])
+        self.assertEqual({"package": "musl-dev-1.2.5-r23", "source": DISTFILES_URL,
+                          "source_sha512": PINS["1.2.5"],
+                          "sha256": hashlib.sha256(MUSL_COPYRIGHT).hexdigest()}, provenance["musl"])
+
+    def test_a_mirror_whose_bytes_differ_from_the_pin_is_never_trusted(self) -> None:
+        def fetch(url: str) -> "bytes | shim_notices.Refused":
+            if url == DISTFILES_URL:
+                return musl_release(b"someone else's notice\n")
+            return unreachable(url)
+
+        self.assertRefused(shim_notices.musl_notice(installed(INSTALLED_MUSL), fetch, PINS),
+                           f"{DISTFILES_URL} has sha512", f"{RELEASE_URL}: <urlopen error",
+                           f"{DEBIAN_URL}: <urlopen error")
+
+    def test_a_mirror_after_a_mismatched_one_still_has_to_match_the_pin(self) -> None:
+        def fetch(url: str) -> "bytes | shim_notices.Refused":
+            if url == DISTFILES_URL:
+                return musl_release(b"someone else's notice\n")
+            return unreachable(url) if url == RELEASE_URL else fetch_any_source(url)
+
+        self.musl = shim_notices.musl_notice(installed(INSTALLED_MUSL), fetch, PINS)
+        self.assertIsInstance(self.musl, shim_notices.MuslNotice)
+        self.assertEqual((DEBIAN_URL, MUSL_COPYRIGHT), (self.musl.source, self.musl.data))
+
+    def test_every_unreachable_source_is_refused_naming_each(self) -> None:
+        self.assertRefused(shim_notices.musl_notice(installed(INSTALLED_MUSL), unreachable, PINS),
+                           RELEASE_URL, DISTFILES_URL, DEBIAN_URL)
 
     def test_notices_collected_for_another_executable_are_not_packaged(self) -> None:
         self.assertRefused(self.package("amd64", ("bin/main_eio.exe",)), "bin/masc_exec_shim.exe")

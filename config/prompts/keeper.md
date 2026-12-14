@@ -256,6 +256,9 @@ offline
 ### world.current_task.heading.held
 Current Task (held by you)
 
+### world.current_task.heading.selected
+Current Task (selection only)
+
 ### world.current_task.heading.submitted
 Current Task (submitted for verification)
 
@@ -282,6 +285,9 @@ cancelled
 
 ### world.current_task.row (vars: task_id, title, status)
 - {{task_id}} — {{title}} [{{status}}]
+
+### world.current_task.other_held (vars: task_ids)
+- You also hold {{task_ids}}
 
 ### world.current_task.handoff (vars: attribution, summary)
 - Prior handoff{{attribution}}: {{summary}}

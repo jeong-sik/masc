@@ -4453,6 +4453,152 @@ let test_verification_summary_query () =
     "a Player is refused" true
     (List.length (denied |> member "errors" |> to_list) >= 1)
 
+let test_verification_requests_task_id_filter () =
+  let open Yojson.Safe.Util in
+  with_workspace @@ fun ~base_path ~config ->
+  let output task_title =
+    `Assoc
+      [ ("required_artifacts", `List [])
+      ; ("submitted_evidence", `List [])
+      ; ("task_title", `String task_title)
+      ]
+  in
+  ignore
+    (ok_or_fail "create ver-alpha"
+       (Masc.Verification.create_request ~base_path ~task_id:"task-alpha"
+          ~output:(output "Alpha task") ~criteria:[ "alpha green" ]
+          ~worker:"keeper-a" ~request_id:"ver-alpha" ()));
+  ignore
+    (ok_or_fail "create ver-beta"
+       (Masc.Verification.create_request ~base_path ~task_id:"task-beta"
+          ~output:(output "Beta task") ~criteria:[ "beta green" ]
+          ~worker:"keeper-b" ~request_id:"ver-beta" ()));
+  let request_ids_of json =
+    Alcotest.(check int) "no GraphQL errors" 0
+      (match json |> member "errors" with
+       | `Null -> 0
+       | e -> List.length (to_list e));
+    json |> member "data" |> member "verificationRequests"
+    |> member "requests" |> to_list
+    |> List.map (fun r ->
+           ( r |> member "requestId" |> to_string
+           , r |> member "taskId" |> to_string ))
+  in
+  let inline =
+    exec_ok ~config
+      "{ verificationRequests(view: ALL, taskId: \"task-alpha\") { truncated \
+       requests { requestId taskId } } }"
+  in
+  Alcotest.(check (list (pair string string)))
+    "inline taskId returns only matching request"
+    [ ("ver-alpha", "task-alpha") ] (request_ids_of inline);
+  let var_query =
+    "query Q($tid: String) { verificationRequests(view: ALL, taskId: $tid) { \
+     truncated requests { requestId taskId } } }"
+  in
+  let trimmed =
+    exec_ok ~config
+      ~variables_json:(`Assoc [ ("tid", `String "  task-beta  ") ])
+      var_query
+  in
+  Alcotest.(check (list (pair string string)))
+    "surrounding whitespace on taskId is trimmed"
+    [ ("ver-beta", "task-beta") ] (request_ids_of trimmed);
+  let blank =
+    exec_ok ~config
+      ~variables_json:(`Assoc [ ("tid", `String "   ") ])
+      var_query
+  in
+  Alcotest.(check (list string))
+    "whitespace-only taskId acts as unfiltered"
+    [ "ver-alpha"; "ver-beta" ]
+    (request_ids_of blank |> List.map fst |> List.sort String.compare);
+  let missing =
+    exec_ok ~config
+      ~variables_json:(`Assoc [ ("tid", `String "task-missing") ])
+      var_query
+  in
+  Alcotest.(check (list (pair string string)))
+    "unknown taskId returns empty page" [] (request_ids_of missing)
+
+let test_repositories_and_repository_pulls_fields () =
+  let open Yojson.Safe.Util in
+  with_workspace @@ fun ~base_path ~config ->
+  let repo : Repo_manager_types.repository =
+    {
+      id = "repo-b1b";
+      name = "MASC";
+      url = "https://github.com/example/masc";
+      local_path = "repos/masc";
+      aliases = [ "work"; "main-repo" ];
+      default_branch = "main";
+      keepers = [ "alpha" ];
+      status = Repo_manager_types.Active;
+      auto_sync = true;
+      sync_interval = 420;
+      created_at = 1790000000L;
+      updated_at = 1790000123L;
+    }
+  in
+  ok_or_fail "save repository" (Repo_store.save_all ~base_path [ repo ]);
+  let repos_resp =
+    exec_ok ~config
+      "{ repositories { id name syncInterval updatedAt aliases } }"
+  in
+  Alcotest.(check int) "repositories has no errors" 0
+    (match repos_resp |> member "errors" with
+     | `Null -> 0
+     | e -> List.length (to_list e));
+  let rows = repos_resp |> member "data" |> member "repositories" |> to_list in
+  Alcotest.(check int) "one repository returned" 1 (List.length rows);
+  let row = List.hd rows in
+  Alcotest.(check string) "repo id" "repo-b1b" (row |> member "id" |> to_string);
+  Alcotest.(check int) "repo syncInterval" 420
+    (row |> member "syncInterval" |> to_int);
+  Alcotest.(check (float 0.0)) "repo updatedAt" 1790000123.0
+    (row |> member "updatedAt" |> to_float);
+  Alcotest.(check (list string)) "repo aliases" [ "work"; "main-repo" ]
+    (row |> member "aliases" |> to_list |> List.map to_string);
+  let prev = Masc.Repository_pulls.current () in
+  Fun.protect
+    ~finally:(fun () -> Masc.Repository_pulls.publish prev)
+    (fun () ->
+      let pulls_query =
+        "{ repositoryPulls { keepers { __typename ... on PullsKeepersNotListed \
+         { notListed } ... on PullsKeepersListed { listed } ... on \
+         PullsKeepersListFailed { reason } } } }"
+      in
+      let read_keepers keepers =
+        Masc.Repository_pulls.publish
+          { Masc.Repository_pulls.initial with keepers };
+        let resp = exec_ok ~config pulls_query in
+        Alcotest.(check int) "repositoryPulls has no errors" 0
+          (match resp |> member "errors" with
+           | `Null -> 0
+           | e -> List.length (to_list e));
+        resp |> member "data" |> member "repositoryPulls" |> member "keepers"
+      in
+      let not_listed = read_keepers Masc.Repository_pulls.Keepers_not_listed in
+      Alcotest.(check string) "not_listed typename" "PullsKeepersNotListed"
+        (not_listed |> member "__typename" |> to_string);
+      Alcotest.(check bool) "notListed flag" true
+        (not_listed |> member "notListed" |> to_bool);
+      let listed =
+        read_keepers (Masc.Repository_pulls.Keepers_listed [ "secret-keeper" ])
+      in
+      Alcotest.(check string) "listed typename" "PullsKeepersListed"
+        (listed |> member "__typename" |> to_string);
+      Alcotest.(check bool) "listed flag" true
+        (listed |> member "listed" |> to_bool);
+      let failed =
+        read_keepers
+          (Masc.Repository_pulls.Keepers_list_failed "permission denied")
+      in
+      Alcotest.(check string) "list_failed typename" "PullsKeepersListFailed"
+        (failed |> member "__typename" |> to_string);
+      Alcotest.(check string) "list_failed reason" "permission denied"
+        (failed |> member "reason" |> to_string))
+
 let test_harness_health_validation_and_cache () =
   with_workspace @@ fun ~base_path ~config ->
   let open Yojson.Safe.Util in
@@ -4728,8 +4874,8 @@ let test_keeper_groups_ssot_and_cache_ready_states () =
     ]
     (pairs_of grouped)
 
-let make_test_task ?(description = "") ?(priority = 2) ?contract ~id ~title
-    ~created_at task_status : Masc_domain.task =
+let make_test_task ?(description = "") ?(priority = 2) ?contract ?handoff_context
+    ~id ~title ~created_at task_status : Masc_domain.task =
   {
     id;
     title;
@@ -4742,7 +4888,7 @@ let make_test_task ?(description = "") ?(priority = 2) ?contract ~id ~title
     predecessor_task_id = None;
     contract;
     execution_links = Masc_domain.no_execution_links;
-    handoff_context = None;
+    handoff_context;
     cycle_count = 0;
   }
 
@@ -4772,16 +4918,38 @@ let test_tasks_query_all_lifecycles_and_unavailable () =
       verify_gate_evidence = [ "typecheck" ];
     }
   in
+  let decoded_handoff : Masc_domain.task_handoff_context =
+    {
+      summary = "handed off to verifier";
+      reason = Some "blocked on review";
+      next_step = Some "run checks";
+      failure_mode = Some "ci_timeout";
+      evidence_refs = [ "note:pr-1"; "artifact:build.log" ];
+      updated_at = Some "2026-01-01T00:01:15Z";
+      updated_by = Some "keeper-a";
+    }
+  in
+  let corrupt_handoff_json = `String "corrupt-handoff" in
+  let expected_unreadable_reason =
+    match Masc_domain.stored_handoff_context_of_yojson corrupt_handoff_json with
+    | Masc_domain.Handoff_unreadable { reason; _ } -> reason
+    | Masc_domain.Handoff_decoded _ ->
+        Alcotest.fail "expected corrupt string handoff to decode as unreadable"
+  in
   let tasks =
     [ make_test_task ~id:"t-todo" ~title:"Todo task" ~description:"d0"
         ~priority:1 ~created_at:"2026-01-01T00:00:01Z" ~contract
         Masc_domain.Todo
     ; make_test_task ~id:"t-claimed" ~title:"Claimed task"
         ~created_at:"2026-01-01T00:00:02Z"
+        ~handoff_context:(Masc_domain.Handoff_decoded decoded_handoff)
         (Masc_domain.Claimed
            { assignee = "keeper-a"; claimed_at = "2026-01-01T00:01:00Z" })
     ; make_test_task ~id:"t-inprog" ~title:"InProgress task"
         ~created_at:"2026-01-01T00:00:03Z"
+        ~handoff_context:
+          (Masc_domain.Handoff_unreadable
+             { raw = corrupt_handoff_json; reason = expected_unreadable_reason })
         (Masc_domain.InProgress
            { assignee = "keeper-b"; started_at = "2026-01-01T00:02:00Z" })
     ; make_test_task ~id:"t-await" ~title:"Awaiting task"
@@ -4875,6 +5043,21 @@ let test_tasks_query_all_lifecycles_and_unavailable () =
                 committedAt
                 delivery
               }
+              handoff {
+                __typename
+                ... on TaskHandoffDecoded {
+                  summary
+                  reason
+                  nextStep
+                  failureMode
+                  evidenceRefs
+                  updatedAt
+                  updatedBy
+                }
+                ... on TaskHandoffUnreadable {
+                  detail
+                }
+              }
                 }
               }
             }
@@ -4961,6 +5144,36 @@ let test_tasks_query_all_lifecycles_and_unavailable () =
     "2026-01-01T00:02:45Z" (r_prog_rej |> member "committedAt" |> to_string);
   Alcotest.(check string) "t-inprog rejection delivery"
     "DELIVERED" (r_prog_rej |> member "delivery" |> to_string);
+  Alcotest.(check bool) "t-todo handoff is null" true
+    (r_todo |> member "handoff" = `Null);
+  let r_claim_handoff = r_claimed |> member "handoff" in
+  Alcotest.(check string) "t-claimed handoff typename" "TaskHandoffDecoded"
+    (r_claim_handoff |> member "__typename" |> to_string);
+  Alcotest.(check string) "t-claimed handoff summary" "handed off to verifier"
+    (r_claim_handoff |> member "summary" |> to_string);
+  Alcotest.(check (option string)) "t-claimed handoff reason"
+    (Some "blocked on review")
+    (r_claim_handoff |> member "reason" |> to_string_option);
+  Alcotest.(check (option string)) "t-claimed handoff nextStep"
+    (Some "run checks")
+    (r_claim_handoff |> member "nextStep" |> to_string_option);
+  Alcotest.(check (option string)) "t-claimed handoff failureMode"
+    (Some "ci_timeout")
+    (r_claim_handoff |> member "failureMode" |> to_string_option);
+  Alcotest.(check (list string)) "t-claimed handoff evidenceRefs"
+    [ "note:pr-1"; "artifact:build.log" ]
+    (r_claim_handoff |> member "evidenceRefs" |> to_list |> List.map to_string);
+  Alcotest.(check (option string)) "t-claimed handoff updatedAt"
+    (Some "2026-01-01T00:01:15Z")
+    (r_claim_handoff |> member "updatedAt" |> to_string_option);
+  Alcotest.(check (option string)) "t-claimed handoff updatedBy"
+    (Some "keeper-a")
+    (r_claim_handoff |> member "updatedBy" |> to_string_option);
+  let r_prog_handoff = r_inprog |> member "handoff" in
+  Alcotest.(check string) "t-inprog handoff typename" "TaskHandoffUnreadable"
+    (r_prog_handoff |> member "__typename" |> to_string);
+  Alcotest.(check string) "t-inprog handoff detail" expected_unreadable_reason
+    (r_prog_handoff |> member "detail" |> to_string);
   (* Corrupt primary & recovery backlog -> TasksBacklogUnavailable *)
   let recovery_path = Workspace_backlog.backlog_recovery_path config in
   if Sys.file_exists recovery_path then Unix.unlink recovery_path;
@@ -9400,6 +9613,12 @@ let () =
     ; ( "verificationSummary"
       , [ test_case "counts the request store, refuses a Player"
             `Quick test_verification_summary_query
+        ; test_case "verificationRequests filters by taskId with trim and blank fallback"
+            `Quick test_verification_requests_task_id_filter
+        ] )
+    ; ( "repositories"
+      , [ test_case "exposes syncInterval, updatedAt, aliases and RepositoryPulls.keepers union"
+            `Quick test_repositories_and_repository_pulls_fields
         ] )
     ; ( "tasks"
       , [ test_case "all 6 TaskLifecycle variants, goalId, contract, and TasksBacklogUnavailable"

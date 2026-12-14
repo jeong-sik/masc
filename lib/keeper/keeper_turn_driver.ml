@@ -923,6 +923,12 @@ let read_runtime_usage_after_account_refusal runtime =
     ()
 ;;
 
+(* Only a walk which never sent the input can resume from its original
+   checkpoint after a scope check. The held checks are in reverse order. *)
+type 'candidate turn_dispatch =
+  | Turn_not_sent of ('candidate * float) list
+  | Turn_may_have_been_sent
+
 type 'candidate attempt_owner =
   { attempted : 'candidate
   ; attempt_runtime_id : string
@@ -1050,7 +1056,7 @@ let attempt_runtime_candidates
   let rec loop
       ~(observed_overflow : lane_terminal_error option)
       ~(untried : untried_progress)
-      ~checked_waits
+      ~turn_dispatch
       idx
     = function
     | [] ->
@@ -1062,8 +1068,8 @@ let attempt_runtime_candidates
               (Printf.sprintf
                  "runtime lane %S exhausted all candidates"
                  runtime_id)))
-    | candidate :: rest -> attempt ~observed_overflow ~untried ~checked_waits idx candidate rest
-  and attempt ~observed_overflow ~untried ~checked_waits idx candidate rest =
+    | candidate :: rest -> attempt ~observed_overflow ~untried ~turn_dispatch idx candidate rest
+  and attempt ~observed_overflow ~untried ~turn_dispatch idx candidate rest =
     (* A candidate inside a stated wait is not one the walk can go on to
        (K2): counted as remaining, it would make this attempt give up a busy
        account at once for a sibling the walk then does not call. *)
@@ -1395,12 +1401,33 @@ let attempt_runtime_candidates
           the rest recorded before the read, and then ends as cancelled. In
           a fiber the report runs shielded from that cancellation, so a report
           that suspends cannot raise a new [Cancelled] over the original. *)
-       let error, route =
+       let last_composed_request = composed_request_of ~attempt:idx in
+       (* Capture the time before reporting. The callback may outlive a
+          short wait. A release already past makes a retry claimable now,
+          without discarding its checkpoint or starting the wait again. *)
+       let observed_at = Unix.gettimeofday () in
+       let check_release route =
+         match route, last_composed_request with
+         | Keeper_runtime_failure_route.Wait_for_stated_release { release_at; _ }, _ ->
+           Some release_at
+         | Retry_after_observed
+             { retry_class = Rate_limited | Hard_quota _; retry_after = Some delay },
+           Scope_probe_only ->
+           let until =
+             Runtime_candidate_standing.stated_until ~now:observed_at
+               ~quota_scope_of:(fun _ -> attempt_quota_scope)
+               ~candidate_backpressure_of:(fun _ -> attempt_candidate_backpressure)
+               candidate in
+           Some (Option.value until ~default:(observed_at +. delay))
+         | (Retry_after_observed _ | Rotate_now _ | Exhausted_visible_alive _), _ -> None
+       in
+       let error, route, check_wait =
          match record_route_evidence () with
          | () ->
            let error, route = promote_usage_confirmed_403 () in
+           let release = check_release route in
            report_attempt_error error ();
-           error, route
+           error, route, release
          | exception (Eio.Cancel.Cancelled _ as cancelled) ->
            let backtrace = Printexc.get_raw_backtrace () in
            (match Fs_compat.execution_context () with
@@ -1490,27 +1517,6 @@ let attempt_runtime_candidates
              ~allow_retry:true
              ~allow_accept_no_progress_retry
              error
-       in
-       (* Read once the attempt has ended, so it is that attempt's last
-          composition and an overflow kept for a later report keeps it. *)
-       let last_composed_request = composed_request_of ~attempt:idx in
-       (* A check may have returned the wait itself. The provider refusal
-          still represents the attempt. Only the checkpoint follows the
-          stated release, and only if the turn itself was never sent. Read
-          the captured binding after the failure has updated its standing. *)
-       let check_wait =
-         match route, last_composed_request with
-         | Keeper_runtime_failure_route.Wait_for_stated_release { release_at; _ }, _ ->
-           Some release_at
-         | Retry_after_observed
-             { retry_class = Rate_limited | Hard_quota _; retry_after = Some _ },
-           Scope_probe_only ->
-           Runtime_candidate_standing.stated_until
-             ~now:(Unix.gettimeofday ())
-             ~quota_scope_of:(fun _ -> attempt_quota_scope)
-             ~candidate_backpressure_of:(fun _ -> attempt_candidate_backpressure)
-             candidate
-         | (Retry_after_observed _ | Rotate_now _ | Exhausted_visible_alive _), _ -> None
        in
        let observed_overflow =
          match observed_overflow with
@@ -1661,8 +1667,8 @@ let attempt_runtime_candidates
          match observed_overflow with
          | Some overflow -> lane_terminal { overflow with held }
          | None ->
-           (match check_wait, callable_rest with
-            | Some release_at, []
+           (match turn_dispatch, check_wait, callable_rest with
+            | Turn_not_sent checked_waits, Some release_at, []
               when not (tool_results_saved ()) ->
               let probe_failure =
                 match route with
@@ -1674,7 +1680,7 @@ let attempt_runtime_candidates
                 List.fold_left (fun (head, tail) earlier -> earlier, head :: tail)
                   ((candidate, release_at), waiting_rest) checked_waits in
               wait_for_release ?probe_failure ~idx first until later
-            | (Some _ | None), _ ->
+            | (Turn_not_sent _ | Turn_may_have_been_sent), _, _ ->
               defer_to_the_failed_path ();
               lane_terminal { (this_candidate error) with held })
        in
@@ -1701,11 +1707,20 @@ let attempt_runtime_candidates
        then (
          match callable_rest, waiting_rest with
          | _ :: _, _ | [], [] ->
-           let checked_waits =
-             match check_wait with
-             | Some until -> (candidate, until) :: checked_waits
-             | None -> checked_waits in
-           loop ~observed_overflow ~untried ~checked_waits (idx + 1) rest
+           let turn_dispatch =
+             match turn_dispatch, check_wait with
+             | Turn_may_have_been_sent, _ -> Turn_may_have_been_sent
+             | Turn_not_sent earlier, Some until ->
+               Turn_not_sent ((candidate, until) :: earlier)
+             | Turn_not_sent _, None ->
+               (match last_composed_request, dispatch with
+                | Scope_probe_only, _ | _, Keeper_attempt_dispatch.Rejected_before_dispatch ->
+                  turn_dispatch
+                | (Not_composed | Composed _), Dispatched ->
+                  if Keeper_runtime_failure_route.route_connection_not_opened route
+                  then turn_dispatch else Turn_may_have_been_sent)
+           in
+           loop ~observed_overflow ~untried ~turn_dispatch (idx + 1) rest
          | [], (_ :: _ as waiting) ->
            (* K5: every candidate left is inside a stated wait, so this
               candidate ends the walk as its last candidate would. [is_last]
@@ -1885,16 +1900,16 @@ let attempt_runtime_candidates
      candidate waits for the earliest stated release without making a call. *)
   match split_by_stated_wait candidates with
   | [], [] ->
-    loop ~observed_overflow:None ~untried:No_untried_attempted ~checked_waits:[] 0 []
+    loop ~observed_overflow:None ~untried:No_untried_attempted ~turn_dispatch:(Turn_not_sent []) 0 []
   | [], (first_candidate, first_until) :: rest_waiting ->
     wait_for_release ~idx:0 first_candidate first_until rest_waiting
   | (_ :: _ as callable), [] ->
-    loop ~observed_overflow:None ~untried:No_untried_attempted ~checked_waits:[] 0 callable
+    loop ~observed_overflow:None ~untried:No_untried_attempted ~turn_dispatch:(Turn_not_sent []) 0 callable
   | (_ :: _ as callable), (_ :: _ as waiting) ->
     loop
       ~observed_overflow:None
       ~untried:No_untried_attempted
-      ~checked_waits:[]
+      ~turn_dispatch:(Turn_not_sent [])
       0
       (callable @ List.map fst waiting)
 

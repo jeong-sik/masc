@@ -8278,7 +8278,8 @@ let test_probe_retry_after ~refusal () =
           ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
           ~on_attempt_error:(fun ~runtime_id ~attempt:_ ~dispatch error ->
             reported := (runtime_id, dispatch, error) :: !reported)
-          ~composed_request_of:(fun ~attempt:_ -> composition)
+          ~composed_request_of:(fun ~attempt ->
+            if attempt = 0 then composition else Driver.Scope_probe_only)
           ~run_attempt:(fun ~idx:_ ~runtime_id:_ _ ->
             attempt_without_effect (Error refusal) None)
           ids in
@@ -8303,7 +8304,39 @@ let test_probe_retry_after ~refusal () =
   run Driver.Scope_probe_only [] true;
   run Driver.Scope_probe_only [other] true;
   run (Driver.Composed { transmitted_bytes = 20 }) [] false;
-  run Driver.Not_composed [] false
+  run Driver.Not_composed [] false;
+  run (Driver.Composed { transmitted_bytes = 20 }) [other] false;
+  run Driver.Not_composed [other] false
+;;
+
+let test_probe_wait_expires_while_reporting () =
+  with_quota_lane_rests_reset (fun () ->
+    let runtime_id = "shared_a.test_model" in
+    let operation_id = Keeper_operation_id.of_string "kmsg-probe-done" |> Result.get_ok in
+    let deferred = ref [] in
+    let retry_deferral =
+      collecting_deferral
+        (Driver.Resume_operation_checkpoint { operation_id; start = Driver.From_runtime_retry })
+        deferred in
+    let refusal = Agent_core.Error.Api (Agent_core.Retry.RateLimited
+      { retry_after = Some 0.001; message = "short wait" }) in
+    let result =
+      Driver.For_testing.attempt_runtime_candidates
+        ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+        ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id ~retry_deferral
+        ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
+        ~on_attempt_error:(fun ~runtime_id:_ ~attempt:_ ~dispatch:_ _ -> Unix.sleepf 0.005)
+        ~composed_request_of:(fun ~attempt:_ -> Driver.Scope_probe_only)
+        ~run_attempt:(fun ~idx:_ ~runtime_id:_ _ -> attempt_without_effect (Error refusal) None)
+        [runtime_id] in
+    Alcotest.(check bool) "keep the original response" true (result = Error refusal);
+    match !deferred with
+    | [lane] ->
+      (match Masc.Keeper_direct_runtime_continuation.For_testing.retry_start
+               ~now:(Unix.gettimeofday ()) lane with
+       | Claimable_now -> ()
+       | _ -> Alcotest.fail "the wait ended during reporting")
+    | _ -> Alcotest.fail "an elapsed wait must still leave the checkpoint claimable")
 ;;
 
 let test_a_walk_leaves_a_candidate_uncalled_before_its_stated_reset () =
@@ -11685,6 +11718,8 @@ let () =
           Alcotest.test_case "a probe's dated 429 preserves the pending checkpoint" `Quick
             (test_probe_retry_after ~refusal:(Agent_core.Error.Api
                (Agent_core.Retry.RateLimited { retry_after = Some 60.; message = "limit" })));
+          Alcotest.test_case "a probe wait can elapse while its failure is reported" `Quick
+            test_probe_wait_expires_while_reporting;
           Alcotest.test_case "K3 stated wait and K4 undated budget fallback (#58306)" `Quick
             test_issue_58306_k3_stated_wait_and_k4_undated_budget_fallback;
           Alcotest.test_case "a waiting candidate is not a remaining candidate" `Quick

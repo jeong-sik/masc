@@ -847,7 +847,7 @@ let test_reads_a_redirect_as_it_is_written () =
       Alcotest.(check string)
         (Printf.sprintf "the GitHub redirect %S" redirect_uri)
         expected
-        (outcome_of { Read.google = None; github = member redirect_uri }))
+        (outcome_of { Read.google = None; github = member redirect_uri; slack = None }))
     [ "https://masc.example" ^ github, "compared"
     ; "HTTPS://MASC.Example" ^ github, "compared"
     ; "https://masc.example:443" ^ github, "compared"
@@ -888,7 +888,7 @@ let test_reads_a_redirect_as_it_is_written () =
       Alcotest.(check string)
         (Printf.sprintf "the Google redirect %S" redirect_uri)
         expected
-        (outcome_of { Read.google = member redirect_uri; github = None }))
+        (outcome_of { Read.google = member redirect_uri; github = None; slack = None }))
     [ "https://masc.example" ^ google, "compared"
     ; "https://Masc.Example:443" ^ google, "compared"
     ; ( "https://masc.example/auth/oidc/%63allback"
@@ -910,6 +910,7 @@ let test_compares_a_redirect_with_the_base_url () =
               ; redirect_uri = https_redirect
               ; client_secret = Masc_domain.Client_secret_env github_secret_env
               }
+        ; slack = None
         }
     with
     | Ok clients -> clients
@@ -1746,6 +1747,7 @@ let test_login_preflight_reports_structured_reasons_without_secrets () =
             ; redirect_uri = "https://other.example/auth/github/callback"
             ; client_secret = Masc_domain.Client_secret_env "TEST_GITHUB_SECRET_SET"
             }
+      ; slack = None
       }
   in
   (match preflight_mismatch.google with
@@ -1784,6 +1786,7 @@ let test_login_preflight_reports_structured_reasons_without_secrets () =
           ; redirect_uri = "https://operator:" ^ sentinel_secret ^ "@masc.example/auth/github/callback"
           ; client_secret = Masc_domain.Client_secret_env "TEST_GITHUB_SECRET_SET"
           }
+    ; slack = None
     }
   in
   (match Server_account_login.clients_of_config ~getenv malformed_redirect with
@@ -1816,6 +1819,7 @@ let test_login_preflight_reports_structured_reasons_without_secrets () =
             ; client_secret = Masc_domain.Client_secret_env "TEST_GOOGLE_SECRET_EMPTY"
             }
       ; github = None
+      ; slack = None
       }
   in
   (match preflight_empty.google, preflight_empty.github with
@@ -1853,6 +1857,7 @@ let test_builds_a_client_from_its_secret_file () =
               ; redirect_uri = https_redirect
               ; client_secret = Masc_domain.Client_secret_file path
               }
+        ; slack = None
         }
       in
       let outcome () =

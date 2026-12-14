@@ -100,9 +100,10 @@ type login_client = {
 type auth_config = {
   google: login_client option; [@default None]
   github: login_client option; [@default None]
+  slack: login_client option; [@default None]
 } [@@deriving show]
 
-let default_auth_config = { google = None; github = None }
+let default_auth_config = { google = None; github = None; slack = None }
 
 let login_client_member name = function
   | None -> []
@@ -118,9 +119,12 @@ let login_client_member name = function
     ]
 
 let auth_config_to_yojson c =
-  `Assoc (login_client_member "google" c.google @ login_client_member "github" c.github)
+  `Assoc
+    (login_client_member "google" c.google
+     @ login_client_member "github" c.github
+     @ login_client_member "slack" c.slack)
 
-let auth_config_field_names = [ "google"; "github" ]
+let auth_config_field_names = [ "google"; "github"; "slack" ]
 
 let login_client_field_names =
   [ "client_id"; "redirect_uri"; "client_secret_env"; "client_secret_file" ]
@@ -237,7 +241,8 @@ let auth_config_of_yojson json =
   in
   let* google = login_client_member "google" in
   let* github = login_client_member "github" in
-  Ok { google; github }
+  let* slack = login_client_member "slack" in
+  Ok { google; github; slack }
 
 (** Permission matrix - what each role can do *)
 type permission =

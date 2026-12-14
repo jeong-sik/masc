@@ -12,12 +12,13 @@ module S = Authz_external_store
 type login_clients =
   { google : Masc_domain.login_client option
   ; github : Masc_domain.login_client option
+  ; slack : Masc_domain.login_client option
   }
 
-let no_login_clients = { google = None; github = None }
+let no_login_clients = { google = None; github = None; slack = None }
 
 let login_clients_of (config : Masc_domain.auth_config) =
-  { google = config.google; github = config.github }
+  { google = config.google; github = config.github; slack = config.slack }
 ;;
 
 type members =

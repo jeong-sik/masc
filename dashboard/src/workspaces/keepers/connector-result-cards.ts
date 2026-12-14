@@ -21,6 +21,7 @@ import { ConnectorReader } from './connector-reader'
 import { ConnectorWideView } from './connector-wide-view'
 import { columnNames, serviceName, type Clip, type Dimension, type Service, type ConnectorItem, type ConnectorResult } from './connector-model'
 import { ConnectorItemViews } from './connector-item-views'
+import { ConnectorProse } from './connector-prose'
 import { ConnectorChangeView } from './connector-change-view'
 import { ConnectorSheet } from './connector-sheet'
 import './connector-result-cards.css'
@@ -238,6 +239,7 @@ function ResultRow({ item, service, index }: {
   readonly index: number
 }) {
   const [open, setOpen] = useState(false)
+  const more = item.bodyFormat && !item.excerpt ? '세부 정보' : '여기서 보기'
   const destination = serviceName[service]
   const metadata = (Object.keys(item.metadata) as Dimension[]).filter(field =>
     !((field === 'host' || field === 'service') && item.metadata[field] === item.title))
@@ -258,6 +260,12 @@ function ResultRow({ item, service, index }: {
       </div>
       ${item.preview && item.preview.kind !== 'video' && visual(item)}
       ${item.excerpt && !open && html`<p dir="auto">${item.excerpt}</p>`}
+      ${item.bodyFormat && item.bodyText && !item.excerpt && html`<div className="cp-row">
+        <${ConnectorProse} source=${item.bodyText} format=${item.bodyFormat} base=${item.href} />
+      </div>`}
+      ${item.changes && html`<div className="cp-row">
+        <${ConnectorChangeView} changes=${item.changes} />
+      </div>`}
       ${!!item.reactions?.length && html`<div className="cr-reactions" role="group" aria-label="메시지 반응">
         ${item.reactions.map(({ name, count }, i) => html`<span key=${i} title=${':' + name + ':'}>
           ${reactionEmoji.get(name) ?? ':' + name + ':'} ${count}</span>`)}
@@ -268,18 +276,20 @@ function ResultRow({ item, service, index }: {
           첨부 ${item.files.length}개 중 ${PREVIEW_ROWS}개 표시 · 여기서 보기로 모두 열기
         </small>`}
       `}
-      ${(item.excerpt || item.bodyText || metadata.length > 0 || item.timestamp || (item.files?.length ?? 0) > PREVIEW_ROWS)
+      ${(item.excerpt || (!item.bodyFormat && item.bodyText) || metadata.length > 0 || item.timestamp || (item.files?.length ?? 0) > PREVIEW_ROWS)
         && item.kind !== 'video' && html`
         <button type="button" className="connector-local" aria-expanded=${open}
-          aria-label=${item.title + (open ? ' 접기' : ' 여기서 보기')} onClick=${() => setOpen(!open)}>
+          aria-label=${item.title + ' ' + (open ? '접기' : more)} onClick=${() => setOpen(!open)}>
           <${open ? ChevronUp : BookOpen} size=${14} aria-hidden="true" />
-          ${open ? '접기' : '여기서 보기'}
+          ${open ? '접기' : more}
         </button>
         ${open && html`
           <div className="connector-detail">
-            ${(item.bodyText || item.excerpt) && html`
+            ${(item.excerpt || (!item.bodyFormat && item.bodyText)) && html`
               ${item.textLabel && html`<small>${item.textLabel}</small>`}
-              <p dir="auto">${item.bodyText ?? item.excerpt}</p>
+              ${item.bodyFormat && item.bodyText
+                ? html`<${ConnectorProse} source=${item.bodyText} format=${item.bodyFormat} base=${item.href} />`
+                : html`<p dir="auto">${item.bodyText ?? item.excerpt}</p>`}
             `}
             <dl>
               ${item.timestamp && html`<div><dt>시각 (UTC)</dt><dd>${item.timestamp}</dd></div>`}

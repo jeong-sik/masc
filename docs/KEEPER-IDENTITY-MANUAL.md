@@ -282,6 +282,7 @@ Use **도구 호출** to return to just the tool result cards.
 | Result | In the Dashboard |
 | --- | --- |
 | Jira, GitHub and Asana work, Slack messages, Gmail or Resend mail, Notion pages | Sort multiple items in **표** (table). When a grouping field such as status, assignee or channel is available, choose **차트** (chart). Select a bar to inspect that group in the table. **필터 해제** clears the filter. |
+| GitHub files, descriptions and comments | Switch between **소스 보기** (source) and **서식 보기** (formatted) for a Markdown file. Read tables, quotations, task lists and code blocks. A `diff` block supports side-by-side comparison. External images and workspace embeds do not load automatically. |
 | GitHub code changes | Search either path of a renamed file with **파일 찾기**. Compare old and new lines with **나란히 보기**, wrap with **줄바꿈**, or copy the selected patch with **Diff 복사**. Files without a returned patch stay in the list. |
 | Google Sheets ranges and Supabase SQL rows | For Sheets, select **첫 행을 열 이름으로** if row one contains headers. Choose category and numeric columns, then a bar or line chart. Page across wide ranges. |
 | Datadog metrics and logs, Amplitude series | Choose a series and switch between table, bars and lines. Missing observations leave gaps in the line. Log rows include the message and level. |

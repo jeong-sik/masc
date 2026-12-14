@@ -8,6 +8,8 @@ import {
 } from './connector-model'
 import { mediaTemplates, portraitSource, resultImage } from './connector-media'
 import { studioTemplates } from './connector-studio'
+import { recordedChanges } from './connector-changes'
+import { repositoryTemplates } from './connector-repository'
 import { developmentTemplates } from './connector-development'
 import { operationsTemplates } from './connector-operations'
 import { metricTemplates } from './connector-metrics'
@@ -25,7 +27,9 @@ const templates = new Map<string, Template>([
   ...operations('github', ['fetch_issue'], '이슈 조회', githubFetch('issue')),
   ...operations('github', ['search_pull_requests', 'search_prs'], 'PR 검색', githubSearch(githubPull)),
   ...operations('github', ['list_pull_requests'], 'PR 목록', collection('items', githubPull)),
-  ...operations('github', ['pull_request_read', 'get_pr_info'], 'PR 조회', single(githubPull)),
+  ...operations('github', ['pull_request_read', 'get_pr_info'], 'PR 조회', (value, row) =>
+    Array.isArray(value) ? recordedChanges({ files: value })
+      : row && row.number == null && row.issue_number == null ? recordedChanges(row) : single(githubPull)(value, row)),
   ...operations('github', ['fetch_pr'], 'PR 조회', githubFetch('pull_request')),
   ...operations('googledrive', ['search_files', 'list_recent_files'], '파일 검색', collection('files', driveFile)),
   ...operations('googledrive', ['get_file_metadata'], '파일 정보', single(driveFile)),
@@ -36,6 +40,7 @@ const templates = new Map<string, Template>([
   ...studioTemplates,
   ...mediaTemplates,
   ...developmentTemplates,
+  ...repositoryTemplates,
 ])
 
 export function connectorTemplate(name: string) {
@@ -94,7 +99,7 @@ function githubFetch(field: 'issue' | 'pull_request'): Template['decode'] {
     }
     return list([wrapper[field]], row => {
       const kind = asRecord(row.pull_request) ? 'pull_request' : field
-      return githubItem(row, kind, githubFetchLink(row, wrapper, args, field))
+      return githubItem({ ...row, diff: row.diff ?? wrapper.diff, files: row.files ?? wrapper.files }, kind, githubFetchLink(row, wrapper, args, field))
     })
   }
 }
@@ -166,7 +171,11 @@ function githubItem(row: Row, kind: 'issue' | 'pull_request',
       comments: nonnegativeInt(row.comments), files: nonnegativeInt(row.changed_files),
       head: ref(row.head), base: ref(row.base),
       added: added && '+' + added, deleted: deleted && '−' + deleted,
-    }), excerpt: asString(row.body),
+    }),
+    bodyFormat: 'markdown', bodyText: asString(row.body),
+    changes: pull ? recordedChanges({
+      diff: row.diff, files: row.files, truncated: row.truncated, too_large: row.too_large,
+    }) ?? undefined : undefined,
   }
 }
 

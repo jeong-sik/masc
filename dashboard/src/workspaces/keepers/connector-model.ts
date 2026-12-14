@@ -109,6 +109,7 @@ export interface ConnectorItem {
   readonly href: string | null
   readonly metadata: Readonly<Partial<Record<Dimension, string>>>
   readonly excerpt?: string
+  readonly bodyFormat?: 'markdown' | 'html'
   readonly bodyText?: string
   readonly textLabel?: string
   readonly timestamp?: string
@@ -143,6 +144,8 @@ export interface ListResult {
   readonly page?: { readonly more: boolean; readonly incomplete: boolean }
 }
 export interface DocumentPage {
+  readonly format?: 'markdown' | 'code'
+  readonly language?: string
   readonly title: string
   readonly text: string
 }

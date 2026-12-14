@@ -1,11 +1,13 @@
 import { useState, type ChangeEvent } from 'react'
 import { ChevronLeft, ChevronRight, ExternalLink } from 'lucide-react'
+import { ConnectorCode, ConnectorProse } from './connector-prose'
 import { html } from '../../lib/html'
 import type { DocumentResult } from './connector-model'
 
 export function ConnectorReader({ doc }: { readonly doc: DocumentResult }) {
   const [current, setCurrent] = useState(0)
   const index = current < doc.pages.length ? current : 0
+  const [raw, setRaw] = useState(false)
   const page = doc.pages[index]
   if (!page) return null
   return html`
@@ -16,11 +18,17 @@ export function ConnectorReader({ doc }: { readonly doc: DocumentResult }) {
               <bdi>${doc.title}</bdi><${ExternalLink} size=${14} aria-hidden="true" />
             </a>`
           : html`<strong dir="auto">${doc.title}</strong>`}
-        <span>텍스트 미리보기</span>
+        ${page.format === 'markdown' ? html`<button type="button" className="btn-ghost"
+          aria-pressed=${raw} onClick=${() => setRaw(!raw)}>${raw ? '서식 보기' : '소스 보기'}</button>`
+          : html`<span>${page.format === 'code' ? '코드' : '텍스트 미리보기'}</span>`}
       </header>
-      <div key=${index} className="connector-paper" tabIndex=${0}>
+      <div key=${index} className=${page.format ? 'cp-paper' : 'connector-paper'} tabIndex=${0}>
         ${page.title !== doc.title && html`<strong dir="auto">${page.title}</strong>`}
-        <p dir="auto">${page.text || '추출한 텍스트가 없습니다.'}</p>
+        ${page.format === 'markdown' && !raw && page.text
+          ? html`<${ConnectorProse} source=${page.text} base=${doc.href} />`
+          : page.format && page.text
+            ? html`<${ConnectorCode} source=${page.text} language=${page.language ?? 'markdown'} />`
+            : html`<p dir="auto">${page.text || '추출한 텍스트가 없습니다.'}</p>`}
       </div>
       ${doc.pages.length > 1 && html`
         <div className="connector-controls">

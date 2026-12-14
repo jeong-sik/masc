@@ -486,11 +486,12 @@ let attached_tools_json ?request_authority ~base_path ~keeper () =
               has every account holding a catalog, each with its tool count
               or why its catalog does not read, so a login made under another
               name is not invisible and can be detached by name. *)
+           let listed =
+             Keeper_identity_tools.attached_accounts ~base_path ~keeper_name:keeper
+               ~provider_id:provider.Provider.id
+           in
            let accounts =
-             match
-               Keeper_identity_tools.attached_accounts ~base_path ~keeper_name:keeper
-                 ~provider_id:provider.Provider.id
-             with
+             match listed with
              | Ok accounts ->
                ( "accounts"
                , `List
@@ -514,6 +515,14 @@ let attached_tools_json ?request_authority ~base_path ~keeper () =
                       accounts) )
              | Error problem -> "accounts_problem", `String problem
            in
+           (* The switch is the service's, not an account's: off drops every
+              account's tools from turns. So a row held under any account
+              says where the switch stands, even when default is not held. *)
+           let held_by_another =
+             match listed with
+             | Ok (_ :: _) -> true
+             | Ok [] | Error _ -> false
+           in
            (match
               Keeper_identity_tools.load ~base_path ~keeper_name:keeper
                 ~provider_id:provider.Provider.id ~account:Keeper_oauth_account.default
@@ -521,7 +530,13 @@ let attached_tools_json ?request_authority ~base_path ~keeper () =
             (* The default account's catalog does not read. The other
                accounts are still listed, so they can be seen and detached. *)
             | Error problem ->
-              `Assoc [ "provider", `String id; "problem", `String problem; accounts ]
+              `Assoc
+                ([ "provider", `String id
+                 ; "provider_label", `String provider.Provider.label
+                 ; "problem", `String problem
+                 ; accounts
+                 ]
+                 @ switch_fields provider.Provider.id)
             | Ok None ->
               `Assoc
                 ([ "provider", `String id
@@ -535,6 +550,7 @@ let attached_tools_json ?request_authority ~base_path ~keeper () =
                  ]
                  @ client_setup_fields provider
                  @ row_callback_fields ?request_authority provider
+                 @ (if held_by_another then switch_fields provider.Provider.id else [])
                  @ [ ( "also_on"
                   , `List
                       (List.map

@@ -419,7 +419,25 @@ let test_the_service_row_has_each_account () =
   check bool "the row says what is wrong" true
     (Yojson.Safe.Util.member "problem" broken_row <> `Null);
   check (list string) "and still lists every account"
-    [ "default:problem"; "home:problem"; "work:2" ] (accounts broken_row)
+    [ "default:problem"; "home:problem"; "work:2" ] (accounts broken_row);
+  (* The switch is the service's: off drops every account's tools, so each
+     row held under any account says where it stands. *)
+  (match
+     Masc.Keeper_identity_switch.set (Masc.Workspace.default_config base_path) ~actor:"test"
+       ~keeper_name:keeper ~provider_id:provider.Provider.id ~enabled:false
+   with
+   | Ok () -> ()
+   | Error problem -> Alcotest.fail problem);
+  let enabled row = Yojson.Safe.Util.member "enabled" row in
+  check bool "a row whose default catalog breaks says off" true (enabled (row ()) = `Bool false);
+  Sys.remove
+    (Identity_tools.catalog_path ~base_path ~keeper_name:keeper ~provider_id:provider.Provider.id
+       ~account:Account.default);
+  let held_elsewhere = row () in
+  check bool "a row held only under other accounts says off" true
+    (enabled held_elsewhere = `Bool false);
+  check bool "and is not attached under default" true
+    (Yojson.Safe.Util.member "attached" held_elsewhere = `Bool false)
 ;;
 
 let () =

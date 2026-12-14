@@ -1078,7 +1078,7 @@ let provider_http_failure_status (error : Runtime_claude_code.error) =
   | Unhandled_exception _ | Timeout _ -> None
 ;;
 
-let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~required_native_posture ~official_client_continuation ~runtime_id ~autocompact_window ~configured_reasoning_effort ~quota_scope ~keeper_name ~keeper_turn_id
+let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~input_write_started ~on_input_never_sent ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~required_native_posture ~official_client_continuation ~runtime_id ~autocompact_window ~configured_reasoning_effort ~quota_scope ~keeper_name ~keeper_turn_id
     ~pre_tool_rejects ~base_path ~goal ~goal_blocks ~system_prompt
     ~tools ~loading_plan ~initial_messages ~model_input_projection_for
     ~on_transmitted_model_input ~hooks ~context_injector
@@ -1769,11 +1769,13 @@ let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~input_sou
              MASC interception. *)
           (match observation.phase with
            | Runtime_claude_input_attribution.Write_unknown ->
+             input_write_started := true;
              note_uncertainty_beyond_masc_tools ~built_ins effect_cell
-           | Runtime_claude_input_attribution.Prepared
            | Runtime_claude_input_attribution.Written
            | Runtime_claude_input_attribution.Consumed
-           | Runtime_claude_input_attribution.Settled _ -> ());
+           | Runtime_claude_input_attribution.Settled _ ->
+             input_write_started := true
+           | Runtime_claude_input_attribution.Prepared -> ());
           Option.iter
             (fun binding -> Keeper_claude_task_binding.observe_input binding observation)
             task_binding
@@ -1834,6 +1836,7 @@ let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~input_sou
                    ~session_id
                    ~updated_at:(Time_compat.now ())))
              ~on_prompt_sent:(fun () ->
+               input_write_started := true;
                prompt_sent_at := Some (Mtime_clock.now ());
                note_uncertainty_beyond_masc_tools ~built_ins effect_cell;
                report_transmitted_input ())
@@ -1946,7 +1949,10 @@ let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~input_sou
             | Runtime_claude_code.Turn_failed _
             | Runtime_claude_code.Stopped_by_host _
             | Runtime_claude_code.Unhandled_exception _
-            | Runtime_claude_code.Timeout _ -> ());
+            | Runtime_claude_code.Timeout _ ->
+              (* A start-up step timed out before any write of the turn input,
+                 so a retained review may move to its next slot (#59302). *)
+              if not !input_write_started then on_input_never_sent ());
            if not !state_persistence_failed
            then
              recovery_failure :=
@@ -2182,7 +2188,10 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ~input_s
   Keeper_official_client_attempt.run ~event_bus ~keeper_name
     (fun ~result_scope
          { Keeper_official_client_attempt.on_session_settled; on_results_ready;
-           on_failed_execution; effect_cell } ->
+           on_failed_execution; effect_cell; on_input_never_sent } ->
+      (* Set by the first write of the turn input, finished or not. It spans
+         the capacity retries of this attempt. *)
+      let input_write_started = ref false in
       Keeper_context_overflow.retry
         ~on_memory_capacity_refusal
         ~on_memory_retry:(fun () ->
@@ -2224,7 +2233,7 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ~input_s
               previous_capacity_bytes
               capacity_bytes)
         ~attempt:(fun ~capacity:capacity_bytes ->
-          run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~on_failed_execution ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~official_client_continuation
+          run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~on_failed_execution ~input_write_started ~on_input_never_sent ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~official_client_continuation
             ~configured_reasoning_effort
           ~required_native_posture
             ~runtime_id

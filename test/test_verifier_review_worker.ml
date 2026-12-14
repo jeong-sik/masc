@@ -736,6 +736,63 @@ let test_provider_paths_waiting_keeps_retained_review_rotating () =
     ; Masc.Keeper_attempt_dispatch.Rejected_before_dispatch
     ]
 
+(* A CLI slot whose start-up step timed out was never sent the turn. The
+   retained walk moves on. The same timeout after a dispatch stays unknown and
+   stops the walk (#59302). *)
+let test_unsent_cli_timeout_keeps_retained_review_rotating () =
+  let timeout =
+    Agent_core.Error.Api
+      (Agent_core.Retry.Timeout
+         { message = "Claude Code did not finish an admission step within 300.000s"
+         ; phase = None
+         })
+  in
+  let walk ~first_dispatch =
+    with_workspace (fun config store ->
+      let a = authority config in
+      let first = original a 0 in
+      retain store first;
+      let calls = ref [] in
+      with_reviewer (fun ~base_path:_ ?sw:_ ?execution_owner:_ ~evaluator_runtime ~candidate_kind:_
+          ~prompt:_ ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_ ~on_tool_result:_
+          ~attempt_continuation ~on_runtime_attempt_error () ->
+        Masc.Keeper_turn_driver.For_testing.attempt_runtime_candidates
+          ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
+          ~runtime_id:evaluator_runtime ~runtime_id_of:Fun.id
+          ~quota_scope_of:(fun _ -> None)
+          ~candidate_backpressure_of:(fun _ -> None) ~candidate_dispatchable:(fun _ -> true)
+          ~read_usage_after_account_refusal:(fun _ -> ())
+          ~attempt_continuation ~on_attempt_error:on_runtime_attempt_error
+          ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
+          ~composed_request_of:(fun ~attempt:_ -> Masc.Keeper_turn_driver.Not_composed)
+          ~run_attempt:(fun ~idx ~runtime_id _candidate ->
+            calls := runtime_id :: !calls;
+            let result, dispatch =
+              if idx = 0 then (Error timeout, first_dispatch)
+              else
+                ( Ok
+                    { AR.selected_runtime_id = runtime_id
+                    ; evaluator_execution = None
+                    ; verdict = Some (AR.Approve "checked")
+                    }
+                , Masc.Keeper_attempt_dispatch.Dispatched )
+            in
+            result, None, Masc.Keeper_provider_attempt_effect.No_effect_observed, dispatch)
+          [ "first-provider"; "second-provider" ]) (fun () ->
+        let approved =
+          match run store a 0 with
+          | Ok { AR.verdict = Some (AR.Approve "checked"); _ } -> true
+          | Ok _ | Error _ -> false
+        in
+        approved, List.rev !calls))
+  in
+  Alcotest.(check (pair bool (list string))) "unsent timeout reaches the next slot"
+    (true, [ "first-provider"; "second-provider" ])
+    (walk ~first_dispatch:Masc.Keeper_attempt_dispatch.Rejected_before_dispatch);
+  Alcotest.(check (pair bool (list string))) "dispatched timeout stops the retained walk"
+    (false, [ "first-provider" ])
+    (walk ~first_dispatch:Masc.Keeper_attempt_dispatch.Dispatched)
+
 let test_pre_admission_configuration_reenters_same_original () = with_workspace (fun config store ->
   let a=authority config in let first=original a 0 in retain store first;
   let calls=ref 0 in
@@ -1581,6 +1638,7 @@ let () =
     Alcotest.test_case "commit unknown recovers original" `Quick test_commit_unknown_recovers_exact_original;
     Alcotest.test_case "actual inner walk respects retained disposition" `Quick test_actual_inner_walk_respects_retained_disposition;
     Alcotest.test_case "Provider_paths_waiting keeps retained review rotating" `Quick test_provider_paths_waiting_keeps_retained_review_rotating;
+    Alcotest.test_case "an unsent CLI timeout keeps retained review rotating" `Quick test_unsent_cli_timeout_keeps_retained_review_rotating;
     Alcotest.test_case "pre-admission configuration repair reuses original" `Quick test_pre_admission_configuration_reenters_same_original;
     Alcotest.test_case "calibration uses the original on re-admission" `Quick test_calibration_uses_original_on_readmission;
     Alcotest.test_case "invalid inventory refuses allocation" `Quick test_bad_inventory_is_not_partial_authority;

@@ -6,6 +6,7 @@ module Access = Slack_sender_access
 type path =
   | Turn
   | Ambient
+  | Home
 
 type verdict =
   | Admitted
@@ -39,7 +40,7 @@ let not_allowed_notice = "이 Slack 계정에 연결된 masc 계정은 이 Keepe
 let told_on path notice =
   match path with
   | Turn -> Some notice
-  | Ambient -> None
+  | Ambient | Home -> None
 ;;
 
 let verdict ~path ~link_page = function
@@ -66,6 +67,17 @@ let verdict ~path ~link_page = function
 let path_label = function
   | Turn -> "turn"
   | Ambient -> "ambient"
+  | Home -> "home"
+;;
+
+(* What the authorization said, for the operator: a permission and the name
+   of a permission set, never message text. *)
+let refusal_detail = function
+  | Access.Lacks_turn_permission { person = _; reason } -> Auth_gate.reason_to_string reason
+  | Access.Link_revocation_pending
+  | Access.Principal_inactive (_ : Authz_types.User_id.t)
+  | Access.Principal_revocation_pending (_ : Authz_types.User_id.t)
+  | Access.Keeper_refuses (_ : Authz_types.User_id.t) -> "-"
 ;;
 
 let gate ~path ~tell ~keeper_name ~channel_id ~event_id ~user_id ~sender_team_id =
@@ -79,14 +91,17 @@ let gate ~path ~tell ~keeper_name ~channel_id ~event_id ~user_id ~sender_team_id
   let link_page =
     link_page_url ~base_url:(Env_config_core.masc_http_base_url_opt ()) ~sender_team_id
   in
+  let turned_away detail =
+    Log.Server.info
+      "Slack sender turned away path=%s keeper=%s channel=%s user=%s team=%s event=%s decision=%s detail=%s"
+      (path_label path) keeper_name channel_id user_id
+      (Option.value sender_team_id ~default:"(none)")
+      event_id (Access.decision_code decision) detail
+  in
   (match decision with
    | Access.Linked_and_allowed (_ : Authz_types.User_id.t) | Access.Links_not_in_force -> ()
-   | Access.Not_linked | Access.Linked_not_allowed (_ : Access.refusal) ->
-     Log.Server.info
-       "Slack sender turned away path=%s keeper=%s channel=%s user=%s team=%s event=%s decision=%s"
-       (path_label path) keeper_name channel_id user_id
-       (Option.value sender_team_id ~default:"(none)")
-       event_id (Access.decision_code decision)
+   | Access.Not_linked -> turned_away "-"
+   | Access.Linked_not_allowed refusal -> turned_away (refusal_detail refusal)
    | Access.Zone_uncertain uncertain ->
      Log.Server.error
        "Slack sender not judged, the authorization zone is uncertain path=%s keeper=%s channel=%s event=%s: %s"
@@ -112,13 +127,30 @@ let presser_of_decision = function
     Slack_tool_approval.Not_allowed (Access.decision_code refused)
 ;;
 
-let presser ~keeper_name ~user_team_id ~user_id =
-  presser_of_decision
-    (Access.decide
-       (Runtime_account_access.keeper_access_environment ())
-       ~keeper:keeper_name
-       ~sender_team_id:user_team_id
-       ~sender_user_id:user_id)
+type presser_judgment =
+  { presser : Slack_tool_approval.presser
+  ; operator_keeper : bool
+  }
+
+let judge_presser ~keeper_name ~user_team_id ~user_id =
+  let { Access.decision; operator_keeper } =
+    Access.decide_presser
+      (Runtime_account_access.keeper_access_environment ())
+      ~keeper:keeper_name
+      ~sender_team_id:user_team_id
+      ~sender_user_id:user_id
+  in
+  match decision with
+  | Access.Zone_uncertain uncertain ->
+    Log.Server.error
+      "Slack tool approval not judged, the authorization zone is uncertain keeper=%s user=%s: %s"
+      keeper_name user_id (Authz_zone.uncertain_detail uncertain);
+    Error (Gw.Retryable_refusal (Authz_zone.uncertain_to_string uncertain))
+  | Access.Linked_and_allowed (_ : Authz_types.User_id.t)
+  | Access.Not_linked
+  | Access.Linked_not_allowed (_ : Access.refusal)
+  | Access.Links_not_in_force
+  | Access.No_access_environment -> Ok { presser = presser_of_decision decision; operator_keeper }
 ;;
 
 let approval_refusal_notice = function

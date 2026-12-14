@@ -565,56 +565,49 @@ let read_keeper_prompt_hints ~base_dir ~keeper_name =
      | Ok None | Error _ -> (None, []))
 
 let schedule_suggested_prompts ~app ?set_suggested_prompts ~ingress ~clock
-    ~base_dir ~channel_id ~team_id ~context_entities () =
+    ~base_dir ~channel_id ~keeper_name ~context_entities () =
   match gateway_bot_token app with
   | None -> ()
   | Some token ->
-    (match
-       choose_keeper ~app ~channel_id ~conversation:(Some Gw.Direct_message)
-         ~team_id
-     with
-     | Ok (Chosen resolution) ->
-       let keeper_name = resolution.State.keeper_name in
-       let send =
-         match set_suggested_prompts with
-         | Some fn -> fn
-         | None ->
-           fun ~token ~channel_id ~title ~prompts ->
-             Slack_chat_stream.set_suggested_prompts ~clock
-               ~wait:Slack_chat_stream.Return_at_once ~token ~channel_id ?title
-               ~prompts ()
-       in
-       let lane = Connector_ingress_lane.Keeper_lane keeper_name in
-       let event_id =
-         Connector_ingress_lane.
-           { source = "slack_suggested_prompts"
-           ; opaque_id = Printf.sprintf "%s:%s" keeper_name channel_id
-           }
-       in
-       let work () =
-         let current_task_id, board_interests =
-           read_keeper_prompt_hints ~base_dir ~keeper_name
-         in
-         let title, prompts =
-           suggested_prompts_for_keeper ~keeper_name ~context_entities
-             ~current_task_id ~board_interests
-         in
-         match send ~token ~channel_id ~title:(Some title) ~prompts with
-         | Ok () -> ()
-         | Error error ->
-           Log.Server.debug
-             "Slack setSuggestedPrompts best-effort failed keeper=%s channel=%s: %s"
-             keeper_name channel_id
-             (Format.asprintf "%a" Slack_chat_stream.pp_error error)
-       in
-       (match Connector_ingress_lane.submit ingress ~lane ~event_id work with
-        | Ok () -> ()
-        | Error error ->
-          Log.Server.debug
-            "Slack setSuggestedPrompts handoff skipped keeper=%s channel=%s: %s"
-            keeper_name channel_id
-            (Connector_ingress_lane.submit_error_to_string error))
-     | Ok (No_row | Row_names_own_app_keeper _) | Error _ -> ())
+    let send =
+      match set_suggested_prompts with
+      | Some fn -> fn
+      | None ->
+        fun ~token ~channel_id ~title ~prompts ->
+          Slack_chat_stream.set_suggested_prompts ~clock
+            ~wait:Slack_chat_stream.Return_at_once ~token ~channel_id ?title
+            ~prompts ()
+    in
+    let lane = Connector_ingress_lane.Keeper_lane keeper_name in
+    let event_id =
+      Connector_ingress_lane.
+        { source = "slack_suggested_prompts"
+        ; opaque_id = Printf.sprintf "%s:%s" keeper_name channel_id
+        }
+    in
+    let work () =
+      let current_task_id, board_interests =
+        read_keeper_prompt_hints ~base_dir ~keeper_name
+      in
+      let title, prompts =
+        suggested_prompts_for_keeper ~keeper_name ~context_entities
+          ~current_task_id ~board_interests
+      in
+      match send ~token ~channel_id ~title:(Some title) ~prompts with
+      | Ok () -> ()
+      | Error error ->
+        Log.Server.debug
+          "Slack setSuggestedPrompts best-effort failed keeper=%s channel=%s: %s"
+          keeper_name channel_id
+          (Format.asprintf "%a" Slack_chat_stream.pp_error error)
+    in
+    (match Connector_ingress_lane.submit ingress ~lane ~event_id work with
+     | Ok () -> ()
+     | Error error ->
+       Log.Server.debug
+         "Slack setSuggestedPrompts handoff skipped keeper=%s channel=%s: %s"
+         keeper_name channel_id
+         (Connector_ingress_lane.submit_error_to_string error))
 
 let supported_image_file (file : Gw.inbound_file) =
   match file.Gw.if_mimetype, Gw.inbound_file_download_url file with
@@ -1456,6 +1449,12 @@ let handle_tool_approval_action ~app ~ingress ~clock ~base_dir
 
 (* The ephemeral a writer the sender gate turns away is told, posted on the
    Keeper's lane like every other notice of the gateway. *)
+(* Who opened the app's Messages tab, as the sender gate judged them. *)
+type home_opener =
+  | Opener_admitted of string  (** The Keeper the tab's channel is bound to. *)
+  | Opener_turned_away
+  | Opener_without_keeper  (** No Keeper is bound, so no prompt names one. *)
+
 let tell_sender ~ingress ~post_ephemeral ~keeper_name ~channel_id ~thread_ts ~event_id ~user_id
     text =
   let run () =
@@ -1496,7 +1495,8 @@ let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id
     | None -> default_post_ephemeral ~app ~clock
   in
   (* A writer's name is looked up and written down only for an event the
-     sender gate admits, so nothing of a writer turned away is kept. *)
+     sender gate admits to a bound Keeper, so nothing of a writer turned
+     away, and nothing of an event dropped unread, is kept. *)
   let named ev = remember_resolved_names ~base_dir (resolve_event_identity ?user_directory ev) in
   (* A direct message is found by the workspace its own Events API wrapper
      names, not by [team_id] from [auth.test]: that call may have failed at
@@ -1511,13 +1511,12 @@ let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id
       | None -> choose_keeper ~app ~channel_id ~conversation ~team_id:event_team_id
     in
     let admit resolved_binding =
-      let ev = named ev in
       let ev =
         match resolved_binding with
-        | None -> ev (* unbound: [accept_inbound] drops it unread *)
+        | None -> ev (* unbound: [accept_inbound] drops it unread, unnamed *)
         | Some resolution ->
           rewrite_event_mentions ?user_directory ?bot_user_id
-            ~keeper_name:resolution.State.keeper_name ev
+            ~keeper_name:resolution.State.keeper_name (named ev)
       in
       match
         accept_event ~app ~context_cache ~resolved_binding
@@ -1593,7 +1592,7 @@ let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id
   | Gw.Message_create { bot_id = Some _; _ } ->
     ignore
       (accept_event ~app ~context_cache ~resolved_binding:None
-         ~dispatch_for_delivery ~download_file ~clock ~base_dir ~team_id (named ev));
+         ~dispatch_for_delivery ~download_file ~clock ~base_dir ~team_id ev);
     Ok (Gw.Intentionally_ignored Gw.Bot_echo)
   | Gw.Message_create
       { channel_id; ts; bot_id = None; conversation; team_id = event_team_id; user_id; thread_ts
@@ -1656,21 +1655,19 @@ let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id
       | Some policy -> policy
       | None -> current_trigger_policy ()
     in
-    let operator_keeper_authorized =
-      match approval_operator_keeper_authorized with
-      | Some authorized -> authorized
-      | None ->
-        Keeper_access.check_in_process
-          ~caller:Keeper_access.Operator_keeper_turn
-          ~scope:Keeper_access_scope.Private_mutate
-          ~keeper:keeper_name
-    in
     let edit_message =
       match edit_message with
       | Some fn -> fn
       | None -> default_edit_message ~app ~clock
     in
-    let presser = Server_slack_sender_gate.presser ~keeper_name ~user_team_id ~user_id in
+    let* { Server_slack_sender_gate.presser; operator_keeper } =
+      Server_slack_sender_gate.judge_presser ~keeper_name ~user_team_id ~user_id
+    in
+    let operator_keeper_authorized =
+      match approval_operator_keeper_authorized with
+      | Some authorized -> authorized
+      | None -> operator_keeper
+    in
     handle_tool_approval_action ~app ~ingress ~clock ~base_dir
       ~approval_registry ~approval_late_store ~trigger_policy ~presser
       ~operator_keeper_authorized ~edit_message ~post_ephemeral ~channel_id
@@ -1682,16 +1679,44 @@ let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id
     let cache_team_id =
       effective_team_id ~app ~event_team_id ~gateway_team_id:team_id
     in
-    if String.equal tab "messages" || context_entities <> [] then
-      Slack_context_cache.update context_cache ~app:(slack_app_of app)
-        ~team_id:cache_team_id ~user_id context_entities;
+    (* The prompts of the Messages tab name the Keeper's work, so the opener
+       passes the sender gate first, and nothing of a refused opener is
+       cached. The event names no workspace of its opener, so the one its
+       wrapper names stands for it, never the gateway's auth.test team;
+       where it is not the opener's own, no link is found and nothing goes
+       out. *)
+    let opener =
+      match
+        choose_keeper ~app ~channel_id ~conversation:(Some Gw.Direct_message)
+          ~team_id:cache_team_id
+      with
+      | Ok (Chosen resolution) ->
+        let keeper_name = resolution.State.keeper_name in
+        (match
+           Server_slack_sender_gate.gate ~path:Server_slack_sender_gate.Home ~tell:ignore
+             ~keeper_name ~channel_id ~event_id:("app_home:" ^ channel_id) ~user_id
+             ~sender_team_id:event_team_id
+         with
+         | Server_slack_sender_gate.Admitted -> Opener_admitted keeper_name
+         | Server_slack_sender_gate.Turned_away { receipt = _; notice = _ } -> Opener_turned_away)
+      | Ok (No_row | Row_names_own_app_keeper _) | Error _ -> Opener_without_keeper
+    in
+    (match opener with
+     | Opener_turned_away -> ()
+     | Opener_admitted (_ : string) | Opener_without_keeper ->
+       if String.equal tab "messages" || context_entities <> [] then
+         Slack_context_cache.update context_cache ~app:(slack_app_of app)
+           ~team_id:cache_team_id ~user_id context_entities);
     Log.Server.info "Slack app_home_opened tab=%s channel=%s user=%s context_entities=%d"
       tab channel_id user_id (List.length context_entities);
-    if String.equal tab "messages"
-       && not (String.equal (String.trim channel_id) "")
-    then
-      schedule_suggested_prompts ~app ?set_suggested_prompts ~ingress ~clock
-        ~base_dir ~channel_id ~team_id:cache_team_id ~context_entities ();
+    (match opener with
+     | Opener_admitted keeper_name ->
+       if String.equal tab "messages"
+          && not (String.equal (String.trim channel_id) "")
+       then
+         schedule_suggested_prompts ~app ?set_suggested_prompts ~ingress ~clock
+           ~base_dir ~channel_id ~keeper_name ~context_entities ()
+     | Opener_turned_away | Opener_without_keeper -> ());
     Ok (Gw.Intentionally_ignored Gw.Observational_event)
   | Gw.App_context_changed { user_id; context_entities; team_id = event_team_id } ->
     Slack_observability.record_gateway_event ~route:Slack_observability.Control

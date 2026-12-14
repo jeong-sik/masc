@@ -5,10 +5,11 @@
 
     Where accounts are in force, only a Slack account linked to a masc
     person who may send the Keeper a turn reaches it, by a turn or by the
-    ambient lane. A writer turned away on the turn path is told why in an
-    ephemeral only they see; on the ambient path nothing is told, as nothing
-    of an ambient message is ever answered. Either way nothing of the
-    message is kept and the envelope is ACKed. A zone that cannot be trusted
+    ambient lane, and only such a person opening the app's Messages tab is
+    offered prompts that name the Keeper's work. A writer turned away on the
+    turn path is told why in an ephemeral only they see; on the other paths
+    nothing is told, as nothing there is ever answered. Either way nothing
+    of the event is kept and the envelope is ACKed. A zone that cannot be trusted
     refuses the envelope, so that Slack sends it again. *)
 
 (** Where the event goes once its writer is admitted. *)
@@ -17,6 +18,9 @@ type path =
   | Ambient
       (** A message the Keeper sits in on: recorded, kept as a stimulus,
           and woken on. *)
+  | Home
+      (** The opener of the app's Messages tab, offered prompts that name
+          the Keeper's work. Nothing is told. *)
 
 type verdict =
   | Admitted
@@ -42,8 +46,8 @@ val verdict
 
 (** Judges the writer of one event against the Keeper the event's channel
     is bound to, under the access the process published, logs a refusal
-    with ids and codes only, and hands a notice to [tell]. The link page
-    uses [MASC_HTTP_BASE_URL]. *)
+    with ids, codes and the authorization reason only, and hands a notice to
+    [tell]. The link page uses [MASC_HTTP_BASE_URL]. *)
 val gate
   :  path:path
   -> tell:(string -> unit)
@@ -58,13 +62,20 @@ val gate
     message on the Keeper the button names. Pure. *)
 val presser_of_decision : Slack_sender_access.decision -> Slack_tool_approval.presser
 
-(** {!presser_of_decision} on the decision for [user_id] of [user_team_id]
-    under the access the process published. *)
-val presser
+type presser_judgment =
+  { presser : Slack_tool_approval.presser
+  ; operator_keeper : bool  (** The button names an Operator Keeper. *)
+  }
+
+(** The presser [user_id] of [user_team_id] and the Keeper the button names,
+    read in one snapshot under the access the process published
+    ({!Slack_sender_access.decide_presser}). A zone that cannot be trusted
+    is a retryable refusal, logged, so that Slack sends the click again. *)
+val judge_presser
   :  keeper_name:string
   -> user_team_id:string option
   -> user_id:string
-  -> Slack_tool_approval.presser
+  -> (presser_judgment, Slack_gateway_state.ingress_refusal) result
 
 (** The ephemeral for a presser a tool approval refuses, from the reason it
     refuses. *)

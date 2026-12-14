@@ -65,3 +65,21 @@ val decide
   -> sender_team_id:string option
   -> sender_user_id:string
   -> decision
+
+(** The presser of a tool approval button: the {!decide} decision, and
+    whether [keeper] is an Operator Keeper, the only Keeper whose tool
+    approvals Slack settles ({!Keeper_access.check} with
+    [Operator_keeper_turn] and [Private_mutate]). Both are read in one
+    snapshot. [operator_keeper] is [false] when no snapshot was read
+    ([Zone_uncertain], [No_access_environment]). *)
+type presser =
+  { decision : decision
+  ; operator_keeper : bool
+  }
+
+val decide_presser
+  :  Runtime_account_access.keeper_access_environment
+  -> keeper:string
+  -> sender_team_id:string option
+  -> sender_user_id:string
+  -> presser

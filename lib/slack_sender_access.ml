@@ -100,3 +100,30 @@ let decide environment ~keeper ~sender_team_id ~sender_user_id =
      | Error uncertain -> Zone_uncertain uncertain
      | Ok trusted -> judge trusted ~keeper ~sender_team_id ~sender_user_id)
 ;;
+
+type presser =
+  { decision : decision
+  ; operator_keeper : bool
+  }
+
+(* [Keeper_access.check_in_process] for [Operator_keeper_turn], on the
+   snapshot the decision read. *)
+let decide_presser environment ~keeper ~sender_team_id ~sender_user_id =
+  match environment with
+  | Runtime_account_access.No_keeper_access ->
+    { decision = No_access_environment; operator_keeper = false }
+  | Runtime_account_access.Test_operator_access ->
+    { decision = Links_not_in_force; operator_keeper = true }
+  | Runtime_account_access.Multi_account_zone zone ->
+    (match Authz_zone.read zone with
+     | Error uncertain -> { decision = Zone_uncertain uncertain; operator_keeper = false }
+     | Ok trusted ->
+       { decision = judge trusted ~keeper ~sender_team_id ~sender_user_id
+       ; operator_keeper =
+           Keeper_access.check
+             ~state:(trusted :> Authz_zone.snapshot).Authz_zone.state
+             ~caller:Keeper_access.Operator_keeper_turn
+             ~scope:Keeper_access_scope.Private_mutate
+             ~keeper
+       })
+;;

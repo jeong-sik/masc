@@ -765,3 +765,59 @@ Proof.
 Qed.
 
 End Publication.
+
+(** The snapshot confirmation cache says nothing about a second file.
+    A previously failed digest publication can leave matching bytes visible.
+    Require independent confirmation on that path, even when the queue was
+    strictly written by another operation. *)
+Module Receipt.
+
+Inductive action := Insert | Resume | Confirm_queue | Sync_digest | Withhold.
+
+Definition route digest queue :=
+  match Verdict.decide (Verdict.combine digest queue) with
+  | Verdict.Insert => Insert
+  | Verdict.Resume => Resume
+  | Verdict.Withhold => Withhold
+  | Verdict.Confirm =>
+    match digest with
+    | Verdict.Settled => Sync_digest
+    | _ => Confirm_queue
+    end
+  end.
+
+Definition finished digest queue (digest_ok queue_ok : bool) :=
+  match route digest queue with
+  | Sync_digest => digest_ok && queue_ok
+  | Confirm_queue => queue_ok
+  | _ => false
+  end.
+
+Theorem independent_confirmation queue digest_ok queue_ok :
+  finished Verdict.Settled queue digest_ok queue_ok = true <->
+    (queue = Verdict.Absent \/ queue = Verdict.Settled) /\
+      digest_ok = true /\ queue_ok = true.
+Proof.
+  destruct queue, digest_ok, queue_ok; cbv; intuition congruence.
+Qed.
+
+Theorem queue_only_iff digest queue :
+  route digest queue = Confirm_queue <->
+    digest = Verdict.Absent /\ queue = Verdict.Settled.
+Proof. destruct digest, queue; cbv; intuition congruence. Qed.
+
+Theorem interrupted_import queue :
+  finished Verdict.Settled queue false true = false.
+Proof. destruct queue; reflexivity. Qed.
+
+Theorem new_requires_both_absent digest queue :
+  route digest queue = Insert <->
+    digest = Verdict.Absent /\ queue = Verdict.Absent.
+Proof. destruct digest, queue; cbv; intuition congruence. Qed.
+
+Theorem source_contradiction_blocks digest queue :
+  route digest queue = Withhold <->
+    Verdict.combine digest queue = Verdict.Conflict.
+Proof. destruct digest, queue; cbv; intuition congruence. Qed.
+
+End Receipt.

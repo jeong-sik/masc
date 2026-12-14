@@ -1627,20 +1627,21 @@ type verdict_admission = Verdict_pending | Verdict_settled
 
 let verdict_fingerprint = Keeper_verdict_receipt.fingerprint
 
-let enqueue_verdict_with ?confirm_snapshot ~previously_settled ~after_commit ~base_path ~keeper_name stimulus =
+let enqueue_verdict_with ?confirm_snapshot ?save_receipt ?sync_receipt
+      ~previously_settled ~after_commit ~base_path ~keeper_name stimulus =
   let open Result.Syntax in
   let* owner = resolve_owner ~base_path ~keeper_name in
   let directory = keeper_runtime_dir_of_owner owner in
   commit_transform_for_owner ?confirm_snapshot ~strict_snapshot_durability:true
     owner ~after_commit (fun state ->
-      let* action = Keeper_verdict_receipt.classify ~owner ~directory stimulus state in
+      let* action = Keeper_verdict_receipt.classify ?sync_receipt ~owner ~directory stimulus state in
       match action with
       | Keeper_verdict_receipt.Confirm -> Ok (state, Verdict_settled)
       | Keeper_verdict_receipt.Resume -> Ok (state, Verdict_pending)
       | Keeper_verdict_receipt.Insert ->
         let* settled = previously_settled stimulus in
         if settled then (
-          let+ () = Keeper_verdict_receipt.import_terminal ~owner ~directory stimulus in
+          let+ () = Keeper_verdict_receipt.import_terminal ?save:save_receipt ~owner ~directory stimulus in
           state, Verdict_settled)
         else
           let* plan = State.plan_admission Unique_post_id stimulus state in
@@ -2235,6 +2236,11 @@ module For_testing = struct
 
   let enqueue_verdict_with_confirmation ~confirm_snapshot ~base_path ~keeper_name stimulus =
     enqueue_verdict_with ~confirm_snapshot ~previously_settled:(fun _ -> Ok false) ~after_commit:ignore ~base_path ~keeper_name stimulus
+  ;;
+
+  let recover_retained_verdict_with ~save_receipt ~sync_receipt ~base_path ~keeper_name stimulus =
+    enqueue_verdict_with ~save_receipt ~sync_receipt ~previously_settled:(fun _ -> Ok true)
+      ~after_commit:ignore ~base_path ~keeper_name stimulus
   ;;
 
   let verdict_receipt_path owner ~post_id =

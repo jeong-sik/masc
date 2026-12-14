@@ -58,3 +58,8 @@ Print Assumptions Publication.publish_iff.
 Print Assumptions Publication.consumed_never_reappears.
 Print Assumptions Publication.replaced_cannot_refresh.
 Print Assumptions Publication.recheck_after_visible_rename.
+Print Assumptions Receipt.independent_confirmation.
+Print Assumptions Receipt.queue_only_iff.
+Print Assumptions Receipt.interrupted_import.
+Print Assumptions Receipt.new_requires_both_absent.
+Print Assumptions Receipt.source_contradiction_blocks.

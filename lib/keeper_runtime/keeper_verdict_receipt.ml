@@ -51,7 +51,7 @@ let receipt ~owner ~directory (source : Q.stimulus) =
   | None -> Ok Laws.Absent
   | Some bytes -> Ok (Laws.observe true (String.equal bytes (signature owner source)) true)
 
-let import_terminal ~owner ~directory (source : Q.stimulus) =
+let import_terminal ?(save = Fs_compat.save_file_atomic_strict) ~owner ~directory (source : Q.stimulus) =
   let open Result.Syntax in
   match kind source with
   | None -> Ok ()
@@ -64,12 +64,12 @@ let import_terminal ~owner ~directory (source : Q.stimulus) =
     | Laws.Absent | Laws.Settled ->
       (* A visible receipt can be a retry after a failed parent sync.
          Cross the durability boundary again before the outbox can retire. *)
-      Fs_compat.save_file_atomic_strict (path ~owner ~directory ~post_id) (signature owner source)
+      save (path ~owner ~directory ~post_id) (signature owner source)
 
 let record ~owner ~directory (transition : State.transition_receipt) =
   import_terminal ~owner ~directory (State.transition_source transition.transition)
 
-let inspect source_kind (source : Q.stimulus) prior state =
+let inspect source_kind (source : Q.stimulus) state =
   let add ~terminal acc (candidate : Q.stimulus) =
     let target = String.equal candidate.post_id source.post_id in
     let exact = target && Q.stimulus_identity_equal source
@@ -78,7 +78,7 @@ let inspect source_kind (source : Q.stimulus) prior state =
   in
   let pending = List.fold_left
       (fun acc (s : State.pending_selection) -> add ~terminal:false acc s.source)
-      prior (State.pending_selections state) in
+      Laws.Absent (State.pending_selections state) in
   let outbox = List.fold_left
       (fun acc (entry : State.outbox_entry) ->
         List.fold_left (add ~terminal:true) acc entry.stimuli)
@@ -94,7 +94,8 @@ let inspect source_kind (source : Q.stimulus) prior state =
       Laws.combine acc (Laws.observe target exact true))
     outbox (State.projected_dispositions state)
 
-let classify ~owner ~directory (source : Q.stimulus) state =
+let classify ?(sync_receipt = Fs_compat.sync_file_and_parent_strict)
+      ~owner ~directory (source : Q.stimulus) state =
   let open Result.Syntax in
   match kind source with
   | None -> Error "Task verdict required"
@@ -102,8 +103,14 @@ let classify ~owner ~directory (source : Q.stimulus) state =
     Error "verdict post does not match its payload"
   | Some (source_kind, _) ->
     let* prior = receipt ~owner ~directory source in
-    match Laws.decide (inspect source_kind source prior state) with
-    | Laws.Insert -> Ok Insert
-    | Laws.Resume -> Ok Resume
-    | Laws.Confirm -> Ok Confirm
-    | Laws.Withhold -> Error "conflicting Task verdict or queue evidence"
+    let module Receipt = Keeper_event_queue_transition_laws.Receipt in
+    match Receipt.route prior (inspect source_kind source state) with
+    | Receipt.Insert -> Ok Insert
+    | Receipt.Resume -> Ok Resume
+    | Receipt.Confirm_queue -> Ok Confirm
+    | Receipt.Sync_digest ->
+      (* A failed import may have renamed the digest before its directory
+         sync failed. A previously confirmed queue cannot certify this file. *)
+      let+ () = sync_receipt (path ~owner ~directory ~post_id:source.post_id) in
+      Confirm
+    | Receipt.Withhold -> Error "conflicting Task verdict or queue evidence"

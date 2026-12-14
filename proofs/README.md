@@ -515,6 +515,9 @@ that the next pass runs or that a stored summary is accurate.
 
 ### Task verdict delivery
 
+See the [recovery guide](../docs/guides/KEEPER-VERDICT-RECOVERY.md) for
+legacy names, conflicting evidence, interrupted transfers and rollback.
+
 `VerdictProducer` separates a verified destination, confirmed absence
 and an ambiguous legacy name. Only an exact, nonblank producer can use
 a destination. A legacy name that would have matched after trimming
@@ -535,7 +538,11 @@ the production fold to the list theorems. `interrupted_publication` shows
 how a first insertion changes the next attempt. `project_then_retire` covers
 the overlap of equivalent terminal observations.
 
-The adapter compares typed payloads without arrival time or urgency. Before
+After checking finite arrivals, the adapter compares typed payloads without
+arrival time or urgency. An invalid historical clock has a distinct digest.
+Legacy snapshots and the WAL preserve damaged siblings. New transitions
+must have a ledger-compatible receipt. A retained full receipt with no
+representable compact witness blocks replacement before ledger append. Before
 a later transition displaces the last full receipt, it synchronously saves a
 digest of the verdict under the Keeper owner lock. Queue publication and
 verdict projection require strict snapshot writes. Receipt checks depend on

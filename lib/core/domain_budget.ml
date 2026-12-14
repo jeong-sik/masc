@@ -21,33 +21,37 @@ type error =
    keep two codec jobs in parallel. *)
 let execution_codec_domains = 2
 
-(* HTTP reads. On the live server, 2026-10-27 14:16-14:18Z with
-   a shared pool of 6 and load 15-21, 173 read jobs ran in 120 s at 73.8 ms
-   mean, so reads keep about 0.11 workers busy. As an M/M/c queue that makes
-   about 11% of reads wait with one worker and about 0.5% with two. Read run
-   times have a long tail (p99 in the 2-5 s bucket), so these are estimates. *)
-let read_pool_domains = 2
+(* HTTP reads, including GraphQL resolvers and response compression. With
+   only two read workers a pair of slow GraphQL/dashboard reads saturates the
+   pool (measured 2.0/2.0 in-flight with 1.26 s queue wait while the 8-domain
+   shared pool averaged 1.05 busy workers). Give the read pool four domains
+   when the host has room, stepping down to two and then one on smaller hosts
+   so the shared pool keeps [shared_pool_kept_first] workers. *)
+let read_pool_domains = 4
 
-(* In the same window background work ran 3,007 jobs at 64.8 ms mean, about
-   1.6 busy workers against the reads' 0.11. So the shared pool keeps two
-   workers before the codec runtime or the read pool takes a second one. *)
+let read_pool_fallback_domains = 2
+
+(* Background work keeps at least two workers before optional extra workers
+   go to the codec runtime or the read pool. *)
 let shared_pool_kept_first = 2
 
 let plan ~recommended ~fixed ~override =
   let limit = Int.max 1 (recommended - 1) in
   let room = limit - fixed in
-  (* Short of room, the codec runtime gives up its second domain first, then
-     the read pool, then the shared pool its second; each pool keeps one
-     worker even on a host too small for the limit, so the largest shared
-     pool is never below 1. *)
+  (* Short of room, the read pool steps down from 4 to 2 first, then the codec
+     runtime gives up its second domain, then the read pool drops to 1; each
+     pool keeps one worker even on a host too small for the limit, so the
+     largest shared pool is never below 1. *)
   let execution_codec =
-    if room >= shared_pool_kept_first + read_pool_domains + execution_codec_domains
+    if room >= shared_pool_kept_first + read_pool_fallback_domains + execution_codec_domains
     then execution_codec_domains
     else 1
   in
   let read_pool =
     if room >= shared_pool_kept_first + read_pool_domains + execution_codec
     then read_pool_domains
+    else if room >= shared_pool_kept_first + read_pool_fallback_domains + execution_codec
+    then read_pool_fallback_domains
     else 1
   in
   let largest_shared_pool = Int.max 1 (room - execution_codec - read_pool) in

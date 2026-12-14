@@ -74,7 +74,8 @@ val handle_graphql :
 val handle_post_graphql :
   Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> unit
 (** Handles [POST /graphql] body — captures the authenticated caller before
-    reading the body asynchronously and invokes {!Graphql_api.handle_request}.
+    reading the body asynchronously and invokes
+    {!Graphql_api.handle_request_http}.
     With no bound caller it answers 401 without reading the body. *)
 
 (** {1 Asset / file utilities} *)

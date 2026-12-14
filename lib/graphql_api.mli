@@ -33,6 +33,17 @@ type response = {
   body : string;
 }
 
+type http_payload =
+  | Response_json of Yojson.Basic.t
+  | Response_error_body of string
+
+type http_response = {
+  http_status : response_status;
+  http_payload : http_payload;
+  has_data : bool;
+  has_errors : bool;
+}
+
 (** {1 Dashboard cache stats snapshot} *)
 
 type cache_ready_state = Cache_stats_types.cache_ready_state =
@@ -146,6 +157,12 @@ val invalidate_harness_health_cache : ?base_path:string -> unit -> unit
     [Server_runtime_bootstrap] via {!Eval_calibration.install_written_observer}
     when verdict or human-label records are appended. *)
 
+val invalidate_workspace_memory_cache : ?base_path:string -> unit -> unit
+(** Drop cached workspace-memory ledger and context snapshots for [base_path],
+    or for every workspace when omitted. Called from
+    [Server_memory_health_broadcast] when Keeper memory stores or the world
+    memory ledger change. *)
+
 (** {1 Schema SDL & validation} *)
 
 val max_query_depth : int
@@ -241,6 +258,55 @@ val handle_query :
     [authz_state] is the authorization state the request was judged against:
     when it is omitted, queries selecting [Query.personalKeepers] or
     [Query.providerAccounts] fail closed with a GraphQL error. *)
+
+val handle_query_http :
+  config:Workspace.config ->
+  caller:Auth_gate.authenticated ->
+  ?read_cache_stats:(unit -> cache_stats_snapshot) ->
+  ?keeper_costs:(window_minutes:int -> (Keeper_cost_view.t, string) result) ->
+  ?runtime_probe:(force:bool -> Runtime_probe_view.envelope) ->
+  ?tool_series:
+    (since_hours:float ->
+     width:Tool_metrics_series.width ->
+     (Tool_metrics_series.t, string) result) ->
+  ?models_metrics:
+    (window_minutes:int ->
+     bucket_minutes:int ->
+     (Model_inference_metrics.aggregate, string) result) ->
+  ?reads_keeper:(string -> bool) ->
+  ?board_reader:Masc_board_handlers.Board_access.reader ->
+  ?authz_state:Authz_state.t ->
+  ?allow_mutations:bool ->
+  ?variables_json:Yojson.Safe.t ->
+  ?operation_name:string ->
+  query:string ->
+  unit ->
+  http_response
+(** Like {!handle_query}, returning the unserialized {!Yojson.Basic.t} response
+    together with precomputed [has_data] and [has_errors] flags so HTTP
+    handlers can serialize, hash, and compress in a single CPU-pool job without
+    re-parsing the encoded JSON string. *)
+
+val handle_request_http :
+  config:Workspace.config ->
+  caller:Auth_gate.authenticated ->
+  ?read_cache_stats:(unit -> cache_stats_snapshot) ->
+  ?keeper_costs:(window_minutes:int -> (Keeper_cost_view.t, string) result) ->
+  ?runtime_probe:(force:bool -> Runtime_probe_view.envelope) ->
+  ?tool_series:
+    (since_hours:float ->
+     width:Tool_metrics_series.width ->
+     (Tool_metrics_series.t, string) result) ->
+  ?models_metrics:
+    (window_minutes:int ->
+     bucket_minutes:int ->
+     (Model_inference_metrics.aggregate, string) result) ->
+  ?reads_keeper:(string -> bool) ->
+  ?board_reader:Masc_board_handlers.Board_access.reader ->
+  ?authz_state:Authz_state.t ->
+  string ->
+  http_response
+(** Like {!handle_request}, returning {!http_response} for HTTP handlers. *)
 
 val handle_request :
   config:Workspace.config ->

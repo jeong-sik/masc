@@ -340,6 +340,12 @@ let test_attention_grades_the_operators_tasks () =
           ; assignee = "codex-mcp-client"
           ; since = "2026-09-04T00:00:00Z"
           }
+      ; Masc.Operator_task_attention.Producer_identity_ambiguous
+          { task_id = "task-901"
+          ; title = "verify earlier route"
+          ; producer = " previous-owner "
+          ; since = "2026-09-05T00:00:00Z"
+          }
       ; Masc.Operator_task_attention.Producer_record_unreadable
           { task_id = "task-900"
           ; title = "keeper repair task"
@@ -360,7 +366,7 @@ let test_attention_grades_the_operators_tasks () =
       ( = )
   in
   Alcotest.(check (list severity)) "route observations do not prove a critical abandoned task"
-    [ Dashboard_attention.Warning; Dashboard_attention.Warning ]
+    [ Dashboard_attention.Warning; Dashboard_attention.Warning; Dashboard_attention.Warning ]
     (List.map (fun (item : Dashboard_attention.attention_item) -> item.severity) items)
 
 (* Neighbouring items that share a suggested action list it once, after the run. *)

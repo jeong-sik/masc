@@ -115,6 +115,7 @@ let detect_operator_tasks (items : Operator_task_attention.item list)
        let severity =
          match item with
          | Operator_task_attention.Held_without_keeper_route _ -> Warning
+         | Operator_task_attention.Producer_identity_ambiguous _
          | Operator_task_attention.Producer_record_unreadable _ -> Warning
          | Operator_task_attention.Awaiting_verdict _ -> Info
        in

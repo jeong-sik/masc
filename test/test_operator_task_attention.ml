@@ -177,6 +177,18 @@ let test_an_active_session_without_a_keeper_queue_is_only_a_route_observation ()
 (* A file at the meta path this binary cannot decode is a Keeper whose record
    needs repair, not a Keeper that is gone. Folding the two together would put
    a task up for recovery whose owner is still running. *)
+let test_ambiguous_producer () =
+  with_workspace (fun config ->
+    persist_keeper config live_keeper;
+    let alias = " " ^ live_keeper ^ " " in
+    add_task config ~title:"verify ownership";
+    set_status config ~task_id:"task-001"
+      ~status:(in_progress ~assignee:alias ~started_at:"2026-09-05T00:00:00Z");
+    match project config with
+    | [ Attention.Producer_identity_ambiguous { producer; _ } ] ->
+      Alcotest.(check string) "retain the owner exactly as recorded" alias producer
+    | _ -> Alcotest.fail "owner ambiguity misclassified as a missing or damaged Keeper")
+
 let test_an_undecodable_keeper_record_is_its_own_row () =
   with_workspace (fun config ->
     let meta_path = Masc.Keeper_types_profile.keeper_meta_path config undecodable in
@@ -245,6 +257,8 @@ let () =
             test_a_held_task_is_listed_only_without_a_keeper_route
         ; Alcotest.test_case "an active external session can lack a Keeper route" `Quick
             test_an_active_session_without_a_keeper_queue_is_only_a_route_observation
+        ; Alcotest.test_case "a padded owner is distinct from a damaged record" `Quick
+            test_ambiguous_producer
         ; Alcotest.test_case "an undecodable keeper record is its own row" `Quick
             test_an_undecodable_keeper_record_is_its_own_row
         ; Alcotest.test_case "rows are oldest first" `Quick test_rows_are_oldest_first

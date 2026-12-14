@@ -7,6 +7,7 @@ import { ShellIcon } from '../../shell/icons'
 interface Service {
   readonly provider: string
   readonly provider_label?: string
+  readonly keywords?: readonly string[]
   readonly enabled?: boolean
   readonly tools?: readonly string[]
   readonly attached?: boolean
@@ -42,10 +43,13 @@ export function OAuthServiceList<T extends Service>({ providers, preferredProvid
       setQuery('')
     }
   }, [available.length])
-  const term = query.trim().toLowerCase()
-  const matches = term
-    ? available.filter(p => p.provider_label?.toLowerCase().includes(term) || p.provider.toLowerCase().includes(term))
-    : available
+  // Every word typed must be found, as in Add connection: "구글 캘린더" finds
+  // Google Calendar through its keywords, not only "google calendar".
+  const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
+  const matches = available.filter(p => {
+    const words = [p.provider, p.provider_label ?? '', ...(p.keywords ?? [])].map(word => word.toLowerCase())
+    return terms.every(term => words.some(word => word.includes(term)))
+  })
 
   const renderRow = (prov: T) => html`
     <div key=${prov.provider} className="ap-service-row" role="group" aria-label=${prov.provider_label ?? prov.provider}>
@@ -111,7 +115,7 @@ export function OAuthServiceList<T extends Service>({ providers, preferredProvid
                 onInput=${(e: SyntheticEvent<HTMLInputElement>) => setQuery(e.currentTarget.value)}
               />
               <span className="ap-service-note" role="status">
-                ${term && (matches.length ? `검색 결과 ${matches.length}개` : '일치하는 서비스가 없습니다.')}
+                ${terms.length > 0 && (matches.length ? `검색 결과 ${matches.length}개` : '일치하는 서비스가 없습니다.')}
               </span>
               ${matches.map(renderRow)}
             </div>

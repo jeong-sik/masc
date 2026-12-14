@@ -1616,6 +1616,67 @@ candidates = ["safe.model"]
     await checkCallbackPrecedence()
   })
 
+  it('OAuth app setup drawers show the steps a provider declares for making its app', async () => {
+    const setupPage = 'https://console.cloud.google.com/auth/overview/personal'
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === '/api/v1/gate/keepers') return jsonResponse({ keepers: [{ name: 'sangsu' }] })
+      if (url.startsWith('/api/v1/keepers/oauth/attached-tools?')) {
+        return jsonResponse({
+          keeper: 'sangsu',
+          callback: { url: 'http://127.0.0.1:8935/api/v1/keepers/oauth/callback' },
+          providers: [
+            {
+              provider: 'googlecalendar',
+              provider_label: 'Google Calendar',
+              attached: false,
+              client_setup: { url: setupPage, notes: ['Test users 에 계정을 넣으세요.'] },
+            },
+            { provider: 'linear', provider_label: 'Linear', attached: false },
+            {
+              provider: 'plain',
+              provider_label: 'Plain',
+              attached: false,
+              client_setup: { url: 'http://console.example/app', notes: ['보이면 안 됩니다.'] },
+            },
+          ],
+        })
+      }
+      if (url.startsWith('/api/v1/tool-metrics/series')) return jsonResponse({ buckets: [], total: {} })
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await vi.waitFor(() => {
+      const tab = [...container.querySelectorAll('button')].find((b) => b.textContent?.includes('Keeper OAuth'))
+      if (!tab) throw new Error('OAuth tab not ready')
+      tab.click()
+    })
+    async function checkGuides() {
+      const ui = within(container)
+      fireEvent.click(await ui.findByRole('button', { name: /미연결 서비스/ }))
+      for (const label of ['Google Calendar', 'Linear', 'Plain']) {
+        const name = `${label} 앱 설정`
+        fireEvent.click(await ui.findByRole('button', { name }))
+        const clientForm = await ui.findByRole('form', { name })
+        const guide = within(clientForm).queryByRole('list', { name: `${label} 앱 만드는 순서` })
+        if (label === 'Google Calendar') {
+          expect(within(guide!).getByRole('link').getAttribute('href')).toBe(setupPage)
+          expect(within(guide!).getByRole('link').getAttribute('target')).toBe('_blank')
+          expect(guide!.textContent).toContain('Test users 에 계정을 넣으세요.')
+        } else {
+          expect(guide).toBeNull()
+        }
+        fireEvent.click(within(clientForm).getByRole('button', { name: '닫기' }))
+        await vi.waitFor(() => expect(clientForm.isConnected).toBe(false))
+      }
+    }
+    await checkGuides()
+    render(null, { container })
+    render(html`<${KeeperConfigTab} keeperName="sangsu" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`, { container })
+    await checkGuides()
+  })
+
   it('retires a failed OAuth lookup on a successful retry for the same Keeper', async () => {
     let reads = 0
     let answer!: (reply: Response) => void

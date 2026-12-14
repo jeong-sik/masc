@@ -15,6 +15,7 @@ type error =
   | Missing_field of string
   | Empty_field of string
   | Wrong_type of { field : string; expected : string }
+  | Unknown_field of string
   | Name_mismatch of { declared : string; file : string }
   | Malformed_toml of string
       (** Why one declaration could not be read. Each says which field and
@@ -53,6 +54,18 @@ type callback =
           public host or [MASC_HTTP_BASE_URL] when that is [https://] (with
           a local [Https] request authority as last resort). *)
 
+type client_setup = {
+  url : string;
+      (** Where the operator makes the app, an https:// page of the
+          provider's console. *)
+  notes : string list;
+      (** What that page will not say on its own and the login fails
+          without, in the order the operator meets it. *)
+}
+(** How to make the app a provider with no registration endpoint needs.
+    Declared, like everything else here, because the screen that asks for
+    the client id is the one place an operator looks for it. *)
+
 type t = private {
   id : string;
       (** One path component, checked when the declaration is read. The
@@ -70,6 +83,11 @@ type t = private {
           same client id and secret eight times, and send the secret over
           the wire eight times to say one thing. *)
   label : string;  (** what a screen calls this provider *)
+  keywords : string list;
+      (** Other words a person types when looking for this provider: its
+          name in another language, or what it holds ("캘린더" for Google
+          Calendar). A search screen matches them as well as [id] and
+          {!label}. Absent is the empty list. *)
   mcp_url : string;
       (** The only endpoint declared. Everything else about the exchange --
           where to authorize, where to redeem, what scopes exist, whether a
@@ -103,6 +121,9 @@ type t = private {
   callback : callback;
       (** Where this provider will send the browser back to. Absent in the
           declaration means {!Server_callback}. *)
+  client_setup : client_setup option;
+      (** Absent when the provider registers its own client, or nobody has
+          written down how to make one. *)
   authorize_params : (string * string) list;
       (** Parameters this server wants on the authorize call beyond what the
           specs define, in declaration order.

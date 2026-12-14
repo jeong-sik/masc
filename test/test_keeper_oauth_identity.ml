@@ -115,6 +115,22 @@ let test_github_cli_source_with_a_host_is_accepted () =
     (credential_source_to_string
        provider.Keeper_oauth_provider.credential_source)
 
+(* Keywords are what a person types for a service besides its English name.
+   Absent is no words. A number or an empty string among them is a typo, and
+   reading it as a word would leave the service unfindable by it. *)
+let test_keywords_are_read_and_a_non_word_is_rejected () =
+  check (Alcotest.list str) "absent is no words" []
+    (load_or_fail atlassian_toml).Keeper_oauth_provider.keywords;
+  check (Alcotest.list str) "the words, in order" [ "지라"; "위키" ]
+    (load_or_fail (with_top_level_keys [ {|keywords = ["지라", "위키"]|} ]))
+      .Keeper_oauth_provider.keywords;
+  expect_rejected ~why:"gives a number as a keyword"
+    (with_top_level_keys [ {|keywords = ["지라", 3]|} ]);
+  expect_rejected ~why:"gives an empty keyword"
+    (with_top_level_keys [ {|keywords = [""]|} ]);
+  expect_rejected ~why:"gives one string instead of a list"
+    (with_top_level_keys [ {|keywords = "지라"|} ])
+
 let test_reads_the_shipped_declaration () =
   let provider = load_or_fail (shipped_atlassian ()) in
   check str "label" "Atlassian" provider.Keeper_oauth_provider.label;
@@ -148,6 +164,35 @@ let test_rejects_a_missing_field () =
     Str.global_replace (Str.regexp {|mcp_url = .*|}) "" atlassian_toml
   in
   expect_rejected ~why:"declares no MCP server" without_mcp_url
+
+let with_client_setup lines =
+  atlassian_toml ^ "\n[client_setup]\n" ^ String.concat "\n" lines ^ "\n"
+
+(* [client_setup] is optional. Its page must be https like every other
+   address here, notes need the page they describe, and a key the table does
+   not read is refused: a top-level key written below its header lands
+   inside it, and [callback] there would otherwise vanish. *)
+let test_client_setup_is_read_and_a_stray_key_is_refused () =
+  check Alcotest.bool "absent is none" true
+    (Option.is_none
+       (load_or_fail atlassian_toml).Keeper_oauth_provider.client_setup);
+  (match
+     (load_or_fail
+        (with_client_setup
+           [ {|url = "https://example.com/apps"|}; {|notes = ["하나", "둘"]|} ]))
+       .Keeper_oauth_provider.client_setup
+   with
+   | Some { Keeper_oauth_provider.url; notes } ->
+       check str "url" "https://example.com/apps" url;
+       check (Alcotest.list str) "notes, in order" [ "하나"; "둘" ] notes
+   | None -> Alcotest.fail "a declared client_setup was dropped");
+  expect_rejected ~why:"names a plaintext app page"
+    (with_client_setup [ {|url = "http://example.com/apps"|} ]);
+  expect_rejected ~why:"gives notes without the page"
+    (with_client_setup [ {|notes = ["하나"]|} ]);
+  expect_rejected ~why:"writes callback under [client_setup]"
+    (with_client_setup
+       [ {|url = "https://example.com/apps"|}; {|callback = "https"|} ])
 
 (* ── discovery ──────────────────────────────────────────────────────── *)
 
@@ -350,6 +395,39 @@ let test_authorize_url_with_existing_query_uses_ampersand () =
   let query = query_of url in
   check str "preserved existing query param" "auto" (param query "auth_level");
   check str "response type" "code" (param query "response_type")
+
+(* masc's own prompt asks for consent, not for an account, so a Google login
+   could land on the account the browser holds and a second Google account
+   could not be picked. A prompt in a declaration replaces the one masc
+   sends, so the URL has to carry exactly one, naming both. A declaration
+   that does not read fails here: its group is unknown, and skipping it
+   would let a broken Google file pass. *)
+let test_google_logins_ask_which_account () =
+  let google =
+    List.filter_map
+      (function
+        | Keeper_oauth_declarations.Declared provider
+          when String.equal provider.Keeper_oauth_provider.client_group "google" ->
+            Some provider
+        | Keeper_oauth_declarations.Declared _ -> None
+        | Keeper_oauth_declarations.Unreadable { id; problem } ->
+            Alcotest.failf "config/identity/%s.toml does not read: %s" id problem)
+      (Keeper_oauth_declarations.all ())
+  in
+  (match google with
+   | [] -> Alcotest.fail "no shipped declaration is in the google client group"
+   | _ :: _ -> ());
+  List.iter
+    (fun provider ->
+      let query = query_of (begin_for provider).Keeper_oauth_flow.authorize_url in
+      check
+        Alcotest.(list string)
+        (provider.Keeper_oauth_provider.id ^ " prompt")
+        [ "select_account consent" ]
+        (List.filter_map
+           (fun (key, value) -> if String.equal key "prompt" then Some value else None)
+           query))
+    google
 
 let recording_post answer =
   let seen = ref None in
@@ -2283,6 +2361,8 @@ let () =
             `Quick test_github_cli_source_requires_a_host;
           Alcotest.test_case "github_cli source with a host is accepted"
             `Quick test_github_cli_source_with_a_host_is_accepted;
+          Alcotest.test_case "keywords are read and a non-word is rejected"
+            `Quick test_keywords_are_read_and_a_non_word_is_rejected;
           Alcotest.test_case "reads the shipped Atlassian file" `Quick
             test_reads_the_shipped_declaration;
           Alcotest.test_case "refuses a renamed file" `Quick
@@ -2291,6 +2371,8 @@ let () =
             test_rejects_a_plaintext_endpoint;
           Alcotest.test_case "refuses a missing field" `Quick
             test_rejects_a_missing_field;
+          Alcotest.test_case "client_setup is read and a stray key is refused"
+            `Quick test_client_setup_is_read_and_a_stray_key_is_refused;
         ] );
       ( "authorize",
         [ Alcotest.test_case "the challenge proves the verifier" `Quick
@@ -2303,6 +2385,8 @@ let () =
             test_two_exchanges_do_not_share_a_verifier;
           Alcotest.test_case "existing query parameters preserve separator"
             `Quick test_authorize_url_with_existing_query_uses_ampersand;
+          Alcotest.test_case "Google logins ask which account" `Quick
+            test_google_logins_ask_which_account;
         ] );
       ( "exchange",
         [ Alcotest.test_case "redeems the verifier and dates the expiry" `Quick

@@ -1,0 +1,17 @@
+/* The provider's steps for making the app, between the callback address it
+   asks for and the fields its result goes into. */
+.ap-oauth-guide {
+  margin: 0;
+  /* The steps are followed in order; the reset stylesheet removes list markers. */
+  list-style: decimal;
+  padding-inline-start: var(--sp-4);
+  display: grid;
+  gap: var(--sp-1);
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+  line-height: 1.5;
+}
+
+.ap-oauth-guide a {
+  font-weight: 600;
+}

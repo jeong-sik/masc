@@ -5,6 +5,7 @@ type error =
   | Missing_field of string
   | Empty_field of string
   | Wrong_type of { field : string; expected : string }
+  | Unknown_field of string
   | Name_mismatch of { declared : string; file : string }
   | Malformed_toml of string
 
@@ -13,6 +14,7 @@ let error_to_string = function
   | Empty_field field -> Printf.sprintf "%s must not be empty" field
   | Wrong_type { field; expected } ->
     Printf.sprintf "%s must be %s" field expected
+  | Unknown_field field -> Printf.sprintf "%s is not a field of this file" field
   | Name_mismatch { declared; file } ->
     Printf.sprintf
       "id is %S but the file is named %S; a renamed file must not become a \
@@ -30,10 +32,16 @@ type callback =
   | Loopback_callback
   | Https_callback
 
+type client_setup = {
+  url : string;
+  notes : string list;
+}
+
 type t = {
   id : string;
   client_group : string;
   label : string;
+  keywords : string list;
   mcp_url : string;
   access_token_env : string;
   expires_at_env : string;
@@ -41,6 +49,7 @@ type t = {
   renew_before_sec : int;
   credential_source : credential_source;
   callback : callback;
+  client_setup : client_setup option;
   authorize_params : (string * string) list;
 }
 
@@ -114,6 +123,25 @@ let string_table_field pairs key =
       | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlTableArray _ ) ->
     Error (Wrong_type { field = key; expected = "a table of strings" })
 
+(* An optional array of non-empty strings, absent meaning none. *)
+let string_list_field pairs key =
+  match find pairs key with
+  | None -> Ok []
+  | Some (S_array items) ->
+    let rec collect acc = function
+      | [] -> Ok (List.rev acc)
+      | item :: rest ->
+        (match classify item with
+         | S_string text ->
+           let* text = non_empty ~key text in
+           collect (text :: acc) rest
+         | S_int _ | S_array _ | S_other _ ->
+           Error (Wrong_type { field = key; expected = "an array of strings" }))
+    in
+    collect [] items
+  | Some (S_string _ | S_int _ | S_other _) ->
+    Error (Wrong_type { field = key; expected = "an array of strings" })
+
 (* A plaintext MCP server would carry the bearer token in the clear, and its
    discovery answer could be replaced on the way. A declaration that names
    one is a configuration error rather than a provider this supports. *)
@@ -142,6 +170,41 @@ let optional_string_field pairs key =
   | Some (S_int _ | S_array _ | S_other _) ->
     Error (Wrong_type { field = key; expected = "a string" })
 
+(* Names a field inside [table] the way the operator sees it in the file. *)
+let within table = function
+  | Missing_field field -> Missing_field (table ^ "." ^ field)
+  | Empty_field field -> Empty_field (table ^ "." ^ field)
+  | Wrong_type { field; expected } -> Wrong_type { field = table ^ "." ^ field; expected }
+  | Unknown_field field -> Unknown_field (table ^ "." ^ field)
+  | (Name_mismatch _ | Malformed_toml _) as err -> err
+
+(* Refuses a key [table] does not read. A top-level key written below the
+   table's header lands inside it, so ignoring it would drop that setting
+   without a word -- [callback = "https"] there leaves the server callback. *)
+let only_fields ~known entries =
+  match List.find_opt (fun (name, _) -> not (List.exists (String.equal name) known)) entries with
+  | Some (name, _) -> Error (Unknown_field name)
+  | None -> Ok ()
+
+(* An optional [client_setup] table. Its url is the one thing it cannot do
+   without; notes alone would tell an operator what to watch for on a page
+   nobody named. *)
+let client_setup_field pairs =
+  let key = "client_setup" in
+  match List.assoc_opt key pairs with
+  | None -> Ok None
+  | Some (Otoml.TomlTable entries) | Some (Otoml.TomlInlineTable entries) ->
+    let* () = Result.map_error (within key) (only_fields ~known:[ "url"; "notes" ] entries) in
+    let* url = Result.map_error (within key) (https_field entries "url") in
+    let* notes = Result.map_error (within key) (string_list_field entries "notes") in
+    Ok (Some { url; notes })
+  | Some
+      ( Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _
+      | Otoml.TomlBoolean _ | Otoml.TomlOffsetDateTime _
+      | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
+      | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlTableArray _ ) ->
+    Error (Wrong_type { field = key; expected = "a table" })
+
 let load ~file_name ~contents =
   match Otoml.Parser.from_string_result contents with
   | Error message -> Error (Malformed_toml message)
@@ -163,8 +226,10 @@ let load ~file_name ~contents =
         Error (Wrong_type { field = "client_group"; expected = "one path component" })
     in
     let* label = string_field pairs "label" in
+    let* keywords = string_list_field pairs "keywords" in
     let* mcp_url = https_field pairs "mcp_url" in
     let* authorize_params = string_table_field pairs "authorize_params" in
+    let* client_setup = client_setup_field pairs in
     (* Absent is this server's own callback; any spelling other than
        "loopback" or "https" is an error, for the same reason as
        credential_source. *)
@@ -207,6 +272,7 @@ let load ~file_name ~contents =
         { id
         ; client_group
         ; label
+        ; keywords
         ; mcp_url
         ; access_token_env
         ; expires_at_env
@@ -214,6 +280,7 @@ let load ~file_name ~contents =
         ; renew_before_sec
         ; credential_source
         ; callback
+        ; client_setup
         ; authorize_params
         }
   | Ok

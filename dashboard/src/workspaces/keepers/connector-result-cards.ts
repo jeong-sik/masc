@@ -8,6 +8,7 @@ import {
 } from 'lucide-react'
 import { AttachmentGallery } from '../../components/attachments/attachment-gallery'
 import type { AttachmentRef } from '../../api/attachments'
+import { AtlassianCard } from './connector-atlassian-card'
 import { ConnectorGallery } from './connector-gallery'
 import { ToolResultGallery } from './tool-result-gallery'
 import type { ToolImagePage } from './tool-result-images'
@@ -188,9 +189,7 @@ function ResultRow({ item, service, index }: {
   readonly index: number
 }) {
   const [open, setOpen] = useState(false)
-  const destination = service === 'atlassian'
-    ? (item.kind === 'page' ? 'Confluence' : item.kind === 'issue' ? 'Jira' : 'Atlassian')
-    : serviceName[service]
+  const destination = serviceName[service]
   const metadata = (Object.keys(item.metadata) as Dimension[]).filter(field =>
     !((field === 'host' || field === 'service') && item.metadata[field] === item.title))
   return html`
@@ -237,9 +236,9 @@ function ResultRow({ item, service, index }: {
 function Cards({ items, service }: { readonly items: readonly ConnectorItem[]; readonly service: Service }) {
   const [visible, setVisible] = useState(PREVIEW_ROWS)
   return html`
-    <ul>${items.slice(0, visible).map((item, index) => html`
-      <${ResultRow} item=${item} service=${service} index=${index} key=${index} />
-    `)}</ul>
+    <ul>${items.slice(0, visible).map((item, index) => service === 'atlassian'
+      ? html`<${AtlassianCard} item=${item} key=${index} />`
+      : html`<${ResultRow} item=${item} service=${service} index=${index} key=${index} />`)}</ul>
     ${items.length > PREVIEW_ROWS && html`
       <div className="connector-controls">
         ${items.length > visible && html`<button type="button" className="btn-ghost"

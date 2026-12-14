@@ -3065,7 +3065,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
           if (cached.status !== 'loaded' || !cached.eof || cached.isBinary || cached.isError) continue
         } else if (tb.tracePreview || tone !== 'ok') continue
         const text = cached ? cached.displayContent : tb.result
-        const result = text ? connectorResult(tb.name, text) : null
+        const result = text ? connectorResult(tb.name, text, tb.args) : null
         const gallery = canAccessAdmin(discordSession)
           ? imagesForExecution(cached?.gallery, keeper.name, tb.executionId, discordEpoch)
           : undefined

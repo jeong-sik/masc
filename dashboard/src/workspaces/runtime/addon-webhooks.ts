@@ -37,6 +37,8 @@ export const WEBHOOK_POKE_PATH = '/api/v1/lane-addons/webhook-poke'
 export const WEBHOOK_TUNNEL_STATUS_PATH = '/api/v1/lane-addons/webhook-tunnel'
 export const WEBHOOK_TUNNEL_START_PATH = '/api/v1/lane-addons/webhook-tunnel/start'
 export const WEBHOOK_TUNNEL_STOP_PATH = '/api/v1/lane-addons/webhook-tunnel/stop'
+export const WEBHOOK_REMOTE_TARGETS_PATH = '/api/v1/lane-addons/webhook-remote/targets'
+export const WEBHOOK_REMOTE_REGISTER_PATH = '/api/v1/lane-addons/webhook-remote/register'
 export const DEFAULT_STANDARD_TOLERANCE_SECONDS = 300
 
 export function isDynamicWebhookPackage(packageId: string): boolean {
@@ -397,6 +399,73 @@ export interface WebhookTunnelStatus {
   readonly lastError: string | null
   readonly scope: string
   readonly availableProviders: readonly WebhookTunnelProviderAvailability[]
+}
+
+export type RemoteWebhookProvider = 'github' | 'linear'
+
+export interface RemoteWebhookRepoOption {
+  readonly slug: string
+  readonly name: string
+  readonly id: string
+}
+
+export interface RemoteWebhookCredentialOption {
+  readonly kind: 'repositories_token' | 'keeper'
+  readonly keeper: string | null
+  readonly label: string
+}
+
+export interface RemoteLinearTeamOption {
+  readonly id: string
+  readonly key: string
+  readonly name: string
+}
+
+export interface RemoteWebhookTargets {
+  readonly supported: boolean
+  readonly provider: RemoteWebhookProvider | null
+  readonly protocol: string
+  readonly publicOrigin: string | null
+  readonly repositories: readonly RemoteWebhookRepoOption[]
+  readonly credentials: readonly RemoteWebhookCredentialOption[]
+  readonly defaultEvents: readonly string[]
+  readonly availableEvents: readonly string[]
+  readonly teams: readonly RemoteLinearTeamOption[]
+  readonly teamsError: string | null
+}
+
+export type RemoteWebhookRegistrationRequest =
+  | {
+      readonly provider: 'github'
+      readonly installationId: string
+      readonly bindingId: string
+      readonly expectedSourceRevision: string
+      readonly repoSlug: string
+      readonly credentialKind: 'repositories_token' | 'keeper'
+      readonly credentialKeeper?: string | null
+      readonly events: readonly string[]
+    }
+  | ({
+      readonly provider: 'linear'
+      readonly installationId: string
+      readonly bindingId: string
+      readonly expectedSourceRevision: string
+      readonly credentialKeeper: string
+      readonly resourceTypes: readonly string[]
+      readonly label?: string | null
+    } & (
+      | { readonly allPublicTeams: true; readonly teamId?: never }
+      | { readonly allPublicTeams: false; readonly teamId: string }
+    ))
+
+export interface RemoteWebhookRegistrationReceipt {
+  readonly provider: RemoteWebhookProvider
+  readonly remoteId: string
+  readonly targetLabel: string
+  readonly endpointUrl: string
+  readonly events: readonly string[]
+  readonly active: boolean
+  readonly manageUrl: string | null
 }
 
 export type SignalTriggerKind =
@@ -1351,6 +1420,150 @@ export function startWebhookTunnel(
 export function stopWebhookTunnel(): Promise<Result<WebhookTunnelStatus, ApiError>> {
   return apiMutate<WebhookTunnelStatus>('POST', WEBHOOK_TUNNEL_STOP_PATH, {}, {
     decode: (raw) => decodeWebhookTunnelStatus(raw, `POST ${WEBHOOK_TUNNEL_STOP_PATH}`),
+  })
+}
+
+function expectRemoteProvider(raw: string, context: string): RemoteWebhookProvider {
+  if (raw === 'github' || raw === 'linear') return raw
+  throw new Error(`${context}: 지원하지 않는 원격 공급자 "${raw}" 입니다.`)
+}
+
+export function decodeRemoteWebhookTargets(
+  raw: unknown,
+  context = `GET ${WEBHOOK_REMOTE_TARGETS_PATH}`,
+): RemoteWebhookTargets {
+  const rec = expectWireRecord(raw, context)
+  const supported = rec.supported
+  if (typeof supported !== 'boolean') {
+    throw new Error(`${context}: "supported" 필드는 불리언이어야 합니다 (${describeWireType(supported)} 수신).`)
+  }
+  const providerRaw = expectNullableString(rec, 'provider', context)
+  const provider = providerRaw !== null ? expectRemoteProvider(providerRaw, context) : null
+  const reposRaw = expectRequiredArrayField<unknown>(rec, 'repositories', context)
+  const repositories: RemoteWebhookRepoOption[] = reposRaw.map((entry, idx) => {
+    const itemCtx = `${context}.repositories[${idx}]`
+    const item = expectWireRecord(entry, itemCtx)
+    return {
+      slug: expectRequiredStringField(item, 'slug', itemCtx),
+      name: expectRequiredStringField(item, 'name', itemCtx),
+      id: expectRequiredStringField(item, 'id', itemCtx),
+    }
+  })
+  const credsRaw = expectRequiredArrayField<unknown>(rec, 'credentials', context)
+  const credentials: RemoteWebhookCredentialOption[] = credsRaw.map((entry, idx) => {
+    const itemCtx = `${context}.credentials[${idx}]`
+    const item = expectWireRecord(entry, itemCtx)
+    const kind = expectRequiredStringField(item, 'kind', itemCtx)
+    if (kind !== 'repositories_token' && kind !== 'keeper') {
+      throw new Error(`${itemCtx}: 예상치 못한 인증 종류 "${kind}" 입니다.`)
+    }
+    return {
+      kind,
+      keeper: expectNullableString(item, 'keeper', itemCtx),
+      label: expectRequiredStringField(item, 'label', itemCtx),
+    }
+  })
+  const teamsRaw = expectRequiredArrayField<unknown>(rec, 'teams', context)
+  const teams: RemoteLinearTeamOption[] = teamsRaw.map((entry, idx) => {
+    const itemCtx = `${context}.teams[${idx}]`
+    const item = expectWireRecord(entry, itemCtx)
+    return {
+      id: expectRequiredStringField(item, 'id', itemCtx),
+      key: expectRequiredStringField(item, 'key', itemCtx),
+      name: expectRequiredStringField(item, 'name', itemCtx),
+    }
+  })
+  return {
+    supported,
+    provider,
+    protocol: expectRequiredStringField(rec, 'protocol', context),
+    publicOrigin: expectNullableString(rec, 'public_origin', context),
+    repositories,
+    credentials,
+    defaultEvents: expectStringElements(
+      expectRequiredArrayField<unknown>(rec, 'default_events', context),
+      'default_events',
+      context,
+    ),
+    availableEvents: expectStringElements(
+      expectRequiredArrayField<unknown>(rec, 'available_events', context),
+      'available_events',
+      context,
+    ),
+    teams,
+    teamsError: expectNullableString(rec, 'teams_error', context),
+  }
+}
+
+export function decodeRemoteWebhookRegistrationReceipt(
+  raw: unknown,
+  context = `POST ${WEBHOOK_REMOTE_REGISTER_PATH}`,
+): RemoteWebhookRegistrationReceipt {
+  const rec = expectWireRecord(raw, context)
+  const active = rec.active
+  if (typeof active !== 'boolean') {
+    throw new Error(`${context}: "active" 필드는 불리언이어야 합니다 (${describeWireType(active)} 수신).`)
+  }
+  return {
+    provider: expectRemoteProvider(expectRequiredStringField(rec, 'provider', context), context),
+    remoteId: expectRequiredStringField(rec, 'remote_id', context),
+    targetLabel: expectRequiredStringField(rec, 'target_label', context),
+    endpointUrl: expectRequiredStringField(rec, 'endpoint_url', context),
+    events: expectStringElements(
+      expectRequiredArrayField<unknown>(rec, 'events', context),
+      'events',
+      context,
+    ),
+    active,
+    manageUrl: expectNullableString(rec, 'manage_url', context),
+  }
+}
+
+export function fetchRemoteWebhookTargets(
+  protocol: WebhookProtocol,
+  options?: { readonly keeper?: string | null; readonly signal?: AbortSignal },
+): Promise<Result<RemoteWebhookTargets, ApiError>> {
+  const params = new URLSearchParams({ protocol })
+  if (options?.keeper && options.keeper.trim() !== '') {
+    params.set('keeper', options.keeper.trim())
+  }
+  const path = `${WEBHOOK_REMOTE_TARGETS_PATH}?${params.toString()}`
+  return apiGet<RemoteWebhookTargets>(path, {
+    signal: options?.signal,
+    decode: (raw) => decodeRemoteWebhookTargets(raw, `GET ${path}`),
+  })
+}
+
+export function registerRemoteWebhook(
+  req: RemoteWebhookRegistrationRequest,
+): Promise<Result<RemoteWebhookRegistrationReceipt, ApiError>> {
+  const payload =
+    req.provider === 'github'
+      ? {
+          provider: 'github',
+          installation_id: req.installationId,
+          binding_id: req.bindingId,
+          expected_source_revision: req.expectedSourceRevision,
+          repo_slug: req.repoSlug,
+          credential_kind: req.credentialKind,
+          ...(req.credentialKind === 'keeper' && req.credentialKeeper
+            ? { credential_keeper: req.credentialKeeper }
+            : {}),
+          events: [...req.events],
+        }
+      : {
+          provider: 'linear',
+          installation_id: req.installationId,
+          binding_id: req.bindingId,
+          expected_source_revision: req.expectedSourceRevision,
+          credential_keeper: req.credentialKeeper,
+          all_public_teams: req.allPublicTeams,
+          ...(req.allPublicTeams ? {} : { team_id: req.teamId }),
+          resource_types: [...req.resourceTypes],
+          ...(req.label ? { label: req.label } : {}),
+        }
+  return apiMutate<RemoteWebhookRegistrationReceipt>('POST', WEBHOOK_REMOTE_REGISTER_PATH, payload, {
+    decode: (raw) => decodeRemoteWebhookRegistrationReceipt(raw, `POST ${WEBHOOK_REMOTE_REGISTER_PATH}`),
   })
 }
 

@@ -118,7 +118,11 @@ val lane_addon_github :
     is not ready, an unregistered repository or a remote on another host is
     [Error]; so is an answer that {!refresh} would read as a failure. *)
 
-(** {1 REST reads} *)
+(** {1 REST requests}
+
+    Both requests require a path starting with exactly one slash and
+    containing no spaces or ASCII control characters. Invalid paths return
+    [Rest_transport_failed] before reader lookup or transport. *)
 
 type rest_failure =
   | Reader_not_ready of Repository_pulls.reader
@@ -136,9 +140,21 @@ val rest_get :
     {!default_github_host}, with the token in the file runtime.toml
     [\[repositories\] github_token_file] names. The reader is resolved again
     on every call, as {!refresh} does, and the token never leaves this module.
-    [path] starts with ['/'] and the caller built it from parts that cannot
-    change its shape. Any HTTP status is [Ok]: what a status means is the
-    caller's to read, for instance with {!failure_of_status}. *)
+    The caller builds [path] from parts that preserve its shape.
+    Any HTTP status is [Ok]. The caller interprets it with
+    {!failure_of_status} or its own status handling. *)
+
+val rest_post :
+  http_post:http_post ->
+  config:Workspace.config ->
+  path:string ->
+  body:Yojson.Safe.t ->
+  (response, rest_failure) result
+(** One POST of JSON [body] to [path] on [https://api.github.com] with the
+    declared [\[repositories\] github_token_file] token. Callers that send
+    sensitive payloads (such as webhook signing secrets) must supply an
+    in-memory HTTPS [http_post] (e.g. {!Masc_http_client.post_sync}), never
+    a CLI argv transport. *)
 
 val failure_of_status : now_s:float -> response -> Repository_pulls.failure option
 (** The failure an HTTP status stands for. [None] for a 2xx status. *)

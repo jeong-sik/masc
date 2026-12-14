@@ -3900,6 +3900,24 @@
   flex-direction: column;
   gap: var(--sp-1);
 }
+.pb-wiz-remote-box {
+  border-color: color-mix(in srgb, var(--accent-fg) 30%, var(--line-1));
+}
+.pb-wiz-remote-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.pb-wiz-remote-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: var(--sp-2);
+}
+.pb-wiz-remote-events {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+}
 .pb-wiz-optin {
   display: inline-flex;
   align-items: center;

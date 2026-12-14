@@ -1262,6 +1262,40 @@ let test_lane_addon_github_posts_as_the_reader () =
   Alcotest.(check bool) "an unregistered repository has no session" true
     (Result.is_error (Pulls.lane_addon_github ~now ~http_post:never_called ~config ~repository_id:"nope"))
 
+let test_rest_paths () =
+  let sent = ref [] in
+  let http_get ~url ~token:_ =
+    sent := url :: !sent;
+    ok_response "{}"
+  in
+  let http_post ~url ~token ~body:_ = http_get ~url ~token in
+  let get config path = Pulls.rest_get ~http_get ~config ~path in
+  let post config path = Pulls.rest_post ~http_post ~config ~path ~body:(`Assoc []) in
+  let config = Masc.Workspace.default_config (ready_base_path ~token:"fixture") in
+  let runs = "/repos/example/project/actions/runs?head_sha=abc&per_page=10&page=2" in
+  let hooks = "/repos/example/project/hooks" in
+  Alcotest.(check bool) "GET succeeds" true (Result.is_ok (get config runs));
+  Alcotest.(check bool) "POST succeeds" true (Result.is_ok (post config hooks));
+  Alcotest.(check (list string)) "paths and query strings are unchanged"
+    [ "https://api.github.com" ^ runs; "https://api.github.com" ^ hooks ]
+    (List.rev !sent);
+  sent := [];
+  let no_reader = Masc.Workspace.default_config (temp_base_path ()) in
+  let check_rejected request reader path =
+    match request reader path with
+    | Error (Pulls.Rest_transport_failed _) -> ()
+    | Ok _ | Error (Pulls.Reader_not_ready _ | Pulls.Reader_host_not_github _) ->
+      failf "expected path rejection before reader lookup for %S" path
+  in
+  List.iter
+    (fun path ->
+      check_rejected get config path;
+      check_rejected post config path;
+      check_rejected get no_reader path;
+      check_rejected post no_reader path)
+    [ ""; "repos/example/project"; "/" ^ hooks; "/repos/a b"; hooks ^ "\t"; hooks ^ "\127" ];
+  Alcotest.(check (list string)) "no requests for invalid paths" [] !sent
+
 let test_lane_addon_github_without_a_reader_has_no_session () =
   let base_path = temp_base_path () in
   register base_path;
@@ -1556,6 +1590,8 @@ let () =
             test_unlisted_keepers_join_nothing
         ; Alcotest.test_case "persisted keeper is joined" `Quick test_persisted_keeper_is_joined
         ] )
+    ; ( "REST"
+      , [ Alcotest.test_case "GET and POST validate paths before lookup" `Quick test_rest_paths ] )
     ; ( "lane add-on reads"
       , [ Alcotest.test_case "posts as the reader" `Quick test_lane_addon_github_posts_as_the_reader
         ; Alcotest.test_case

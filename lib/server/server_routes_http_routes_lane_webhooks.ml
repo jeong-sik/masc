@@ -473,6 +473,229 @@ let stop_webhook_tunnel _state _actor request reqd =
   in
   respond_no_store ~status:`OK request reqd status
 
+let caller_mutable_keepers config =
+  let candidates =
+    match Server_auth_context.current () with
+    | Some { caller; state = authz } ->
+        Server_auth_context.visible_keeper_names ~state:authz caller
+    | None ->
+        if Server_auth.request_credential_standing () = Server_auth.Operator_credential then
+          Systhread_host.run ~label:"webhook-keeper-inventory" (fun () ->
+            let persisted =
+              match Keeper_meta_store.keeper_names_result config with
+              | Ok names -> names
+              | Error _ -> []
+            in
+            let configured = Keeper_meta_store.configured_keeper_names config in
+            List.sort_uniq String.compare (persisted @ configured))
+        else []
+  in
+  List.filter can_mutate_keeper candidates
+
+let remote_webhook_targets state _actor request reqd =
+  let query =
+    Uri.query (Uri.of_string request.Httpun.Request.target)
+    |> List.filter (fun (name, _) ->
+         not (String.equal name "expected_base_path")
+         && not (String.equal name "expected_masc_root"))
+  in
+  let parse_query =
+    let rec loop proto keeper = function
+      | [] ->
+          (match proto with
+           | None -> Error "protocol query parameter is required"
+           | Some raw ->
+               (match Lane_webhook_config.protocol_of_string (String.trim raw) with
+                | Ok protocol -> Ok (protocol, keeper)
+                | Error _ -> Error "unsupported webhook protocol"))
+      | ("protocol", [raw]) :: rest when proto = None && String.trim raw <> "" ->
+          loop (Some raw) keeper rest
+      | ("keeper", [raw]) :: rest when keeper = None && String.trim raw <> "" ->
+          loop proto (Some (String.trim raw)) rest
+      | _ :: _ -> Error "invalid query parameters for remote webhook targets"
+    in
+    loop None None query
+  in
+  match parse_query with
+  | Error detail -> respond_no_store ~status:`Bad_request request reqd (Server_refusal.json detail)
+  | Ok (protocol, linear_keeper_for_teams) ->
+      let config = Mcp_server.workspace_config state in
+      let keepers = caller_mutable_keepers config in
+      let payload =
+        Server_webhook_remote_register.targets_json
+          ~config ~protocol ~keepers ~linear_keeper_for_teams ()
+      in
+      respond_no_store ~status:`OK request reqd payload
+
+type parsed_remote_register =
+  | Register_github of {
+      installation_id : string;
+      binding_id : string;
+      expected_source_revision : string;
+      request : Server_webhook_remote_register.github_request;
+    }
+  | Register_linear of {
+      installation_id : string;
+      binding_id : string;
+      expected_source_revision : string;
+      request : Server_webhook_remote_register.linear_request;
+    }
+
+let parse_remote_register_body body =
+  let open Result.Syntax in
+  let required_string fields name =
+    match List.assoc_opt name fields with
+    | Some (`String v) when String.trim v <> "" -> Ok (String.trim v)
+    | Some _ | None -> Error (name ^ " requires a nonempty string")
+  in
+  let optional_string fields name =
+    match List.assoc_opt name fields with
+    | None | Some `Null -> Ok None
+    | Some (`String v) when String.trim v <> "" -> Ok (Some (String.trim v))
+    | Some (`String _) -> Ok None
+    | Some _ -> Error (name ^ " must be a string or null")
+  in
+  let optional_string_list fields name =
+    match List.assoc_opt name fields with
+    | None | Some `Null -> Ok []
+    | Some (`List items) ->
+        let rec collect acc = function
+          | [] -> Ok (List.rev acc)
+          | `String s :: rest -> collect (s :: acc) rest
+          | _ :: _ -> Error (name ^ " must be an array of strings")
+        in
+        collect [] items
+    | Some _ -> Error (name ^ " must be an array of strings")
+  in
+  try
+    match Yojson.Safe.from_string body with
+    | `Assoc fields ->
+        let names = List.map fst fields in
+        let unique = List.length names = List.length (List.sort_uniq String.compare names) in
+        if not unique then Error "duplicate JSON fields are not allowed"
+        else
+          let* provider = required_string fields "provider" in
+          let* installation_id = required_string fields "installation_id" in
+          let* binding_id = required_string fields "binding_id" in
+          let* expected_source_revision = required_string fields "expected_source_revision" in
+          (match provider with
+           | "github" ->
+               let allowed =
+                 [ "provider"; "installation_id"; "binding_id"; "expected_source_revision"
+                 ; "repo_slug"; "credential_kind"; "credential_keeper"; "events" ]
+               in
+               if List.exists (fun k -> not (List.mem k allowed)) names then
+                 Error "unexpected field in GitHub remote registration request"
+               else
+                 let* repo_slug = required_string fields "repo_slug" in
+                 let* cred_kind = required_string fields "credential_kind" in
+                 let* cred_keeper = optional_string fields "credential_keeper" in
+                 let* credential =
+                   match cred_kind, cred_keeper with
+                   | "repositories_token", None ->
+                       Ok Server_webhook_remote_register.Repositories_token
+                   | "repositories_token", Some _ ->
+                       Error "credential_keeper must be omitted for repositories_token"
+                   | "keeper", Some k ->
+                       Ok (Server_webhook_remote_register.Keeper_identity k)
+                   | "keeper", None ->
+                       Error "credential_keeper is required when credential_kind is keeper"
+                   | _, (Some _ | None) ->
+                       Error "credential_kind must be repositories_token or keeper"
+                 in
+                 let+ events = optional_string_list fields "events" in
+                 Register_github {
+                   installation_id;
+                   binding_id;
+                   expected_source_revision;
+                   request = { repo_slug; events; credential };
+                 }
+           | "linear" ->
+               let allowed =
+                 [ "provider"; "installation_id"; "binding_id"; "expected_source_revision"
+                 ; "credential_keeper"; "team_id"; "all_public_teams"; "resource_types"; "label" ]
+               in
+               if List.exists (fun k -> not (List.mem k allowed)) names then
+                 Error "unexpected field in Linear remote registration request"
+               else
+                 let* keeper = required_string fields "credential_keeper" in
+                 let* team_id =
+                   match List.assoc_opt "team_id" fields with
+                   | None | Some `Null -> Ok None
+                   | Some _ ->
+                       let+ id = required_string fields "team_id" in
+                       Some id
+                 in
+                 let* all_public_teams =
+                   match List.assoc_opt "all_public_teams" fields with
+                   | None | Some `Null -> Ok (Option.is_none team_id)
+                   | Some (`Bool b) -> Ok b
+                   | Some _ -> Error "all_public_teams must be a boolean"
+                 in
+                 let* scope = Server_webhook_remote_register.linear_scope ~team_id ~all_public_teams in
+                 let* resource_types = optional_string_list fields "resource_types" in
+                 let+ label = optional_string fields "label" in
+                 Register_linear {
+                   installation_id;
+                   binding_id;
+                   expected_source_revision;
+                   request = { keeper; scope; resource_types; label };
+                 }
+           | _ -> Error "provider must be github or linear")
+    | _ -> Error "remote registration request requires a JSON object"
+  with Yojson.Json_error _ -> Error "invalid remote registration JSON"
+
+let max_remote_register_body_bytes = 16_384
+
+let register_remote_webhook state _actor request reqd =
+  H.Request.read_body_async_with_limit reqd ~max_bytes:max_remote_register_body_bytes
+    ~on_error:(function
+      | H.Request.Too_large _ ->
+          respond_no_store ~status:`Payload_too_large request reqd
+            (`Assoc ["error", `String "request too large"])
+      | Internal _ ->
+          respond_no_store ~status:`Bad_request request reqd
+            (`Assoc ["error", `String "request body unavailable"]))
+    ~on_body:(fun body ->
+      match parse_remote_register_body body with
+      | Error reason ->
+          respond_no_store ~status:`Bad_request request reqd (`Assoc ["error", `String reason])
+      | Ok parsed ->
+          let config = Mcp_server.workspace_config state in
+          let result =
+            match parsed with
+            | Register_github { installation_id; binding_id; expected_source_revision; request = gh_req } ->
+                Server_webhook_remote_register.register_github
+                  ~config ~installation_id ~binding_id ~expected_source_revision
+                  ~allow_keeper:can_mutate_keeper ~request:gh_req ()
+            | Register_linear { installation_id; binding_id; expected_source_revision; request = lin_req } ->
+                Server_webhook_remote_register.register_linear
+                  ~config ~installation_id ~binding_id ~expected_source_revision
+                  ~allow_keeper:can_mutate_keeper ~request:lin_req ()
+          in
+          match result with
+          | Ok receipt ->
+              respond_no_store ~status:`Created request reqd
+                (Server_webhook_remote_register.receipt_to_json receipt)
+          | Error err ->
+              let http_status, extra_fields =
+                match err with
+                | Server_webhook_remote_register.Invalid_request _ -> `Bad_request, []
+                | Server_webhook_remote_register.Public_https_required _ -> `Conflict, ["code", `String "public_https_required"]
+                | Server_webhook_remote_register.Declaration_changed -> `Conflict, ["code", `String "declaration_changed"]
+                | Server_webhook_remote_register.Duplicate_webhook _ -> `Conflict, ["code", `String "duplicate_webhook"]
+                | Server_webhook_remote_register.Forbidden _ -> `Forbidden, []
+                | Server_webhook_remote_register.Binding_error _ -> `Conflict, []
+                | Server_webhook_remote_register.Credential_unavailable _ -> `Service_unavailable, []
+                | Server_webhook_remote_register.Github_creation_unconfirmed { status; _ } ->
+                    `Bad_gateway, ["code", `String "registration_unconfirmed"; "remote_status", `Int status]
+                | Server_webhook_remote_register.Remote_rejected { status; _ } ->
+                    `Bad_gateway, ["remote_status", `Int status]
+                | Server_webhook_remote_register.Transport_failed _ -> `Bad_gateway, []
+              in
+              respond_no_store ~status:http_status request reqd
+                (`Assoc (("error", `String (Server_webhook_remote_register.register_error_to_string err)) :: extra_fields)))
+
 let add_routes router =
   router
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin)
@@ -489,5 +712,9 @@ let add_routes router =
        "/api/v1/lane-addons/webhook-tunnel/start" start_webhook_tunnel
   |> Server_route.post (Server_route.Private_token_permission Masc_domain.CanAdmin)
        "/api/v1/lane-addons/webhook-tunnel/stop" stop_webhook_tunnel
+  |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin)
+       "/api/v1/lane-addons/webhook-remote/targets" remote_webhook_targets
+  |> Server_route.post (Server_route.Private_token_permission Masc_domain.CanAdmin)
+       "/api/v1/lane-addons/webhook-remote/register" register_remote_webhook
   |> Server_route.prefix_post (Server_route.Self_authenticated Route_access.Signed_addon_webhook) prefix receive
   |> Server_route.prefix_get (Server_route.Tool_actor {tool_name="masc_lane_evidence"}) evidence_path read

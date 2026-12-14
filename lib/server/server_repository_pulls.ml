@@ -957,7 +957,7 @@ let lane_addon_github ~now ~http_post ~(config : Workspace.config) : Lane_addon_
           in
           Ok { Lane_addon_records.owner; name; post }))
 
-(* --- REST reads --- *)
+(* --- REST requests --- *)
 
 let rest_api_url = "https://api.github.com"
 
@@ -966,16 +966,30 @@ type rest_failure =
   | Reader_host_not_github of string
   | Rest_transport_failed of string
 
+let rest_request ~path ~read ~send =
+  if not (String.starts_with ~prefix:"/" path)
+     || String.starts_with ~prefix:"//" path
+     || String.exists (fun c -> c <= ' ' || c = '\127') path
+  then Error (Rest_transport_failed "invalid GitHub REST path")
+  else
+    match read () with
+    | Error reader -> Error (Reader_not_ready reader)
+    | Ok { token; endpoint } ->
+      if not (String.equal endpoint.github_host default_github_host)
+      then Error (Reader_host_not_github endpoint.github_host)
+      else
+        send ~url:(rest_api_url ^ path) ~token
+        |> Result.map_error (fun message -> Rest_transport_failed message)
+
 let rest_get ~http_get ~(config : Workspace.config) ~path =
-  match resolve_reader ~config with
-  | Error reader -> Error (Reader_not_ready reader)
-  | Ok { token; endpoint } ->
-    if not (String.equal endpoint.github_host default_github_host)
-    then Error (Reader_host_not_github endpoint.github_host)
-    else (
-      match http_get ~url:(rest_api_url ^ path) ~token with
-      | Ok response -> Ok response
-      | Error message -> Error (Rest_transport_failed message))
+  rest_request ~path ~read:(fun () -> resolve_reader ~config) ~send:http_get
+
+let rest_post ~http_post ~(config : Workspace.config) ~path ~body =
+  rest_request
+    ~path
+    ~read:(fun () ->
+      Systhread_host.run ~label:"repository-post-reader" (fun () -> resolve_reader ~config))
+    ~send:(fun ~url ~token -> http_post ~url ~token ~body)
 
 let reader_state ~config = match resolve_reader ~config with
   | Ok _ -> Reader_ready

@@ -1,3 +1,4 @@
+import { googleCollection, googleRows } from './connector-google'
 import { asRecord, asString } from '../../lib/json-coerce'
 import { isSecretJsonValue } from '../../components/primitives/structured-payload'
 import {
@@ -147,7 +148,7 @@ function bodyText(value: unknown) {
   return typeof value === 'string' && value.trim() ? value : undefined
 }
 
-function email(service: 'gmail' | 'resend' | 'microsoft') {
+function email(service: 'gmail' | 'resend' | 'microsoft', draft = false) {
   return (row: Row, envelope: Row | null): ConnectorItem | null => {
     const payload = asRecord(row.payload)
     const outlook = asRecord(row.body)
@@ -168,7 +169,7 @@ function email(service: 'gmail' | 'resend' | 'microsoft') {
     const htmlOnly = !text && readable?.length === 1 ? readable[0]?.text : undefined
     const excerpt = asString(row.snippet) ?? asString(row.bodyPreview) ?? text
     const sender = from.label ?? header(payload, 'from')
-    if (!subject && !sender && !excerpt && !body && !gmail?.unnamed && !gmail?.files.length) return null
+    if (!draft && !subject && !sender && !excerpt && !body && !gmail?.unnamed && !gmail?.files.length) return null
     const href = service === 'gmail' ? serviceLink(row.display_url ?? row.viewUrl ?? envelope?.viewUrl, 'mail.google.com')
       : service === 'microsoft' ? serviceLink(row.webLink, 'outlook.office.com', 'outlook.office365.com', 'outlook.live.com')
         : serviceLink(row.url, 'resend.com')
@@ -187,12 +188,13 @@ function email(service: 'gmail' | 'resend' | 'microsoft') {
     const labels = Array.isArray(values) ? values.flatMap(raw => asString(raw) ?? []) : []
     const tags = gmail ? labels.filter(label => label !== 'UNREAD' && label !== 'STARRED')
       .map(label => gmailLabels.get(label) ?? label) : labels
+    if (draft && !tags.includes(gmailLabels.get('DRAFT')!)) tags.unshift(gmailLabels.get('DRAFT')!)
     const starred = !!gmail && labels.includes('STARRED')
     const read = row.is_read ?? row.isRead
     const unread = typeof read === 'boolean' ? !read : gmail && labels.includes('UNREAD') ? true : undefined
     const sent = sentTime(row) ?? header(payload, 'date')
     return {
-      kind: 'mail', title: subject ?? '제목 없음', href, excerpt, files,
+      kind: 'mail', title: subject ?? (draft ? '임시 메일' : '제목 없음'), href, excerpt, files,
       bodyText: text ?? htmlOnly, bodyFormat: htmlOnly ? 'html' : undefined,
       textLabel: body ? '메일 본문' : '메일 미리보기',
       mail: {
@@ -218,7 +220,7 @@ const policyLabels = new Map([
   ['PROMPT_INJECTION_SUSPECTED', '콘텐츠 보호 정책'], ['DATA_PROTECTION_POLICY', '데이터 보호 정책'],
 ])
 
-// Gmail counts omitted threads per reason. These are lower bounds, never a
+// Gmail counts omitted items per reason. These are lower bounds, never a
 // continuation or a reason to retry. Keep unrecognized reasons out of the UI.
 function gmailExclusions(row: Row) {
   const omitted = asRecord(row.omittedContent)
@@ -243,8 +245,7 @@ function gmailExclusions(row: Row) {
 const threadSearch: Template['decode'] = (_, envelope, input) => {
   if (!envelope) return null
   const excluded = gmailExclusions(envelope)
-  const threads = Object.hasOwn(envelope, 'threads') ? envelope.threads
-    : !Object.keys(envelope).length || excluded || asString(envelope.nextPageToken) ? [] : null
+  const threads = googleRows(envelope, 'threads', excluded ? ['omittedContent'] : [])
   if (!Array.isArray(threads)) return null
   const idsOnly = recordedArgs(input)?.view === 'THREAD_VIEW_IDS_ONLY'
   const items: ConnectorItem[] = []
@@ -264,7 +265,51 @@ const threadSearch: Template['decode'] = (_, envelope, input) => {
   return { kind: 'list', items, page: excluded ? { more: false, incomplete: false, excluded } : undefined }
 }
 
+const draft = email('gmail', true)
+const drafts: Template['decode'] = (_, row) => {
+  if (!row) return null
+  const excluded = gmailExclusions(row)
+  const entries = list(googleRows(row, 'drafts', excluded ? ['omittedContent'] : []), draft)
+  return entries && excluded ? { ...entries, page: {
+    more: false, incomplete: false, excluded: { ...excluded, drafts: true },
+  } } : entries
+}
+
+function label(row: Row): ConnectorItem | null {
+  const title = asString(row.name)
+  if (!title || !asString(row.labelId)) return null
+  return { kind: 'reference', title, href: null, metadata: meta({
+    type: row.labelType, messages: nonnegativeInt(row.messagesTotal), unread: nonnegativeInt(row.messagesUnread),
+  }) }
+}
+
+function filter(row: Row): ConnectorItem | null {
+  const criteria = asRecord(row.criteria)
+  const action = asRecord(row.action)
+  if (!asString(row.id) || !criteria || hasError(criteria) || !action || hasError(action)) return null
+  const conditions = [
+    asString(criteria.query), asString(criteria.containWords),
+    asString(criteria.doesNotContainWords) && '제외 ' + criteria.doesNotContainWords,
+    typeof criteria.hasAttachment === 'boolean' && (criteria.hasAttachment ? '첨부 있음' : '첨부 없음'),
+    isCount(criteria.size) && asString(criteria.sizeComparison) && criteria.size + ' B ' + criteria.sizeComparison,
+  ].filter(Boolean).join(' · ')
+  const labels = (raw: unknown, mark: string) => Array.isArray(raw) ? raw.flatMap(id => {
+    const name = asString(id)
+    return name ? [mark + (gmailLabels.get(name) ?? name)] : []
+  }) : []
+  const updates = [...labels(action.addLabelIds, '+ '), ...labels(action.removeLabelIds, '− ')]
+  if (!updates.length) return null
+  return { kind: 'reference', title: asString(criteria.subject) ?? '메일 필터', href: null,
+    excerpt: conditions || undefined, metadata: meta({
+      sender: criteria.from, recipient: criteria.to, labels: updates.join(' · '),
+    }) }
+}
+
 export const mailTemplates: Registration[] = [
+  ...operations('gmail', ['get_draft'], '임시 메일', single(draft)),
+  ...operations('gmail', ['list_drafts'], '임시보관함', drafts),
+  ...operations('gmail', ['list_filters'], '필터', googleCollection('filters', filter)),
+  ...operations('gmail', ['list_labels'], '라벨', googleCollection('labels', label)),
   ...operations('gmail', ['get_message', 'read_email'], '메일', single(gmail)),
   ...operations('gmail', ['list_messages', 'search_messages', 'get_thread', 'read_email_thread'], '메일 목록', collection('messages', gmail)),
   ...operations('gmail', ['search_emails'], '메일 검색', collection('emails', gmail)),

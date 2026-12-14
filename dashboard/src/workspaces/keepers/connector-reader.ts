@@ -27,6 +27,7 @@ export function ConnectorReader({ doc }: { readonly doc: DocumentResult }) {
           aria-pressed=${raw} onClick=${() => setRaw(!raw)}>${raw ? '서식 보기' : '소스 보기'}</button>`
           : html`<span>${page.language === 'diff' ? '코드 변경' : page.format === 'code' ? '코드' : '텍스트 미리보기'}</span>`}
       </header>
+      ${doc.note && html`<p className="cr-page-count">${doc.note}</p>`}
       <div key=${index} className=${page.format ? 'cp-paper' : 'connector-paper'} tabIndex=${0}>
         ${page.title !== doc.title && html`<strong dir="auto">${page.title}</strong>`}
         ${page.format === 'markdown' && !raw && page.text

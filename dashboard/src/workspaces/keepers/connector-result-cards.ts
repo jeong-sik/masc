@@ -142,7 +142,7 @@ function cardMetadata(field: Dimension, value: string | undefined) {
   const label = field === 'step' || field === 'attempt' || field === 'likes' || field === 'parent' || field === 'subtasks' || field === 'approval' || field === 'due'
     || field === 'endExclusive' || field === 'count' || field === 'users' || field === 'clips'
     || field === 'replies' || field === 'files' || field === 'comments' || field === 'version'
-    || field === 'runNumber' || field === 'words' || field === 'sections' || field === 'views' || field === 'messages' || field === 'attachments'
+    || field === 'runNumber' || field === 'words' || field === 'sections' || field === 'views' || field === 'messages' || field === 'attachments' || field === 'unread'
     || ((field === 'level' || field === 'code') && /^\d+$/.test(value))
   return label ? columnNames[field] + ' ' + value : value
 }
@@ -250,10 +250,15 @@ function ResultRow({ item, service, index }: {
           <${Metadata} item=${item} fields=${metadata} />
         `}
       </div>
+      ${item.grids?.map((sheet, i) => html`<${ConnectorSheet} key=${i} sheet=${sheet} />`)}
       ${!!item.steps?.length && html`<${ActionSteps} steps=${item.steps} />`}
       ${!!item.properties?.length && html`<${ConnectorProperties} fields=${item.properties} />`}
       ${item.missingBlocks && html`<small className="ck-missing">일부 블록이 결과에 포함되지 않았습니다.</small>`}
       ${item.preview && item.preview.kind !== 'video' && visual(item)}
+      ${item.quote && html`<blockquote className="cp-quote" dir="auto">
+        ${item.quote.author && html`<strong>${item.quote.author}</strong>`}
+        <p>${item.quote.text}</p>
+      </blockquote>`}
       ${item.message && html`<${ConnectorSlackBody} blocks=${item.message} />`}
       ${!item.message && item.excerpt && !open && html`<p dir="auto">${item.excerpt}</p>`}
       ${item.bodyFormat && item.bodyText && !item.excerpt && html`<div className="cp-row">
@@ -267,8 +272,8 @@ function ResultRow({ item, service, index }: {
         <${Cards} items=${item.replies} service=${service} />
       </details>`}
       ${!!item.reactions?.length && html`<div className="cr-reactions" role="group" aria-label="메시지 반응">
-        ${item.reactions.map(({ name, count }, i) => html`<span key=${i} title=${':' + name + ':'}>
-          ${slackEmoji(name)} ${count}</span>`)}
+        ${item.reactions.map(({ name, count }, i) => html`<span key=${i} title=${name}>
+          ${service === 'slack' ? slackEmoji(name) : name} ${count}</span>`)}
       </div>`}
       ${!!item.files?.length && html`
         <${ConnectorFiles} files=${open ? item.files : item.files.slice(0, PREVIEW_ROWS)} />
@@ -348,15 +353,16 @@ function ConnectorResultCards({ result, showLabel = true, attachments, hasGaller
       ${result.kind === 'sheet' && html`<${ConnectorSheet} sheet=${result} />`}
       ${result.kind === 'document' && html`<${ConnectorReader} doc=${result} />`}
       ${result.kind === 'list' && html`
+        ${result.note && html`<p className="cr-page-count">${result.note}</p>`}
         ${result.page?.total !== undefined
           ? html`<p className="cr-page-count">현재 페이지 ${result.items.length.toLocaleString()}건 · ${result.page.incomplete ? '확인된' : '전체'} ${result.page.total.toLocaleString()}건</p>`
           : result.items.length === 0 && !result.page?.excluded && html`<p>${result.page
             ? '이 페이지에는 항목이 없습니다.' : result.emptyLabel ?? '검색 결과가 없습니다.'}</p>`}
         ${result.page?.excluded && html`<p className="cr-excluded">
-          ${result.items.length === 0 && '표시할 대화가 없습니다. '}
+          ${result.items.length === 0 && (result.page.excluded.drafts ? '표시할 임시 메일이 없습니다. ' : '표시할 대화가 없습니다. ')}
           ${result.page.excluded.minimum
-            ? `Gmail이 정책에 따라 대화 최소 ${result.page.excluded.minimum.toLocaleString()}건을 제외했습니다.`
-            : 'Gmail이 정책에 따라 일부 대화를 제외했습니다.'}
+            ? `Gmail이 정책에 따라 ${result.page.excluded.drafts ? '임시 메일' : '대화'} 최소 ${result.page.excluded.minimum.toLocaleString()}건을 제외했습니다.`
+            : result.page.excluded.drafts ? 'Gmail이 정책에 따라 일부 임시 메일을 제외했습니다.' : 'Gmail이 정책에 따라 일부 대화를 제외했습니다.'}
           ${result.page.excluded.reasons?.length ? ' ' + result.page.excluded.reasons.join(' · ') : ''}
         </p>`}
         ${result.page?.incomplete && html`<p>${result.page.unreadCount

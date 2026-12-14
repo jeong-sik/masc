@@ -1,3 +1,4 @@
+import { googleCollection, googleRows } from './connector-google'
 import { asRecord, asString } from '../../lib/json-coerce'
 import { hasError, list, meta, operations, serviceLink, single, type ConnectorItem, type Registration, type Row, type Template } from './connector-model'
 
@@ -132,11 +133,10 @@ function meeting(row: Row) {
     url => /^\/([a-z]{3}-[a-z]{4}-[a-z]{3})\/?$/.exec(url.pathname)?.[1])
 }
 
-function event(row: Row): ConnectorItem | null {
-  const title = asString(row.summary) ?? asString(row.display_title)
+function eventTime(row: Row) {
   const begin = asRecord(row.start)
   const finish = asRecord(row.end)
-  if (!title || !asString(row.id) || hasError(begin) || hasError(finish)) return null
+  if (hasError(begin) || hasError(finish)) return null
   const unset = row.endTimeUnspecified === true || row.end_time_unspecified === true
   const first = asString(begin?.date ?? row.start_date)
   const last = asString(finish?.date ?? row.end_date)
@@ -145,7 +145,14 @@ function event(row: Row): ConnectorItem | null {
   if (!start || (begin?.date && begin.dateTime) || (finish?.date && finish.dateTime)) return null
   if (!unset && !end && (row.end != null || row.end_date != null)) return null
   const when = first ? dates(start, end) : times(start, end, asString(begin?.timeZone), asString(finish?.timeZone))
-  if (!when) return null
+  return when ? { when, first, start, end, unset } : null
+}
+
+function event(row: Row): ConnectorItem | null {
+  const title = asString(row.summary) ?? asString(row.display_title)
+  const timing = eventTime(row)
+  if (!title || !asString(row.id) || !timing) return null
+  const { when, first, start, end, unset } = timing
 
   // Both search and detail RSVP fields describe this calendar copy, which may be shared.
   const calendarReplies = new Set<string>()
@@ -208,7 +215,31 @@ const batch: Template['decode'] = (_, row) => {
   return { ...result, page }
 }
 const registration = (operation: string, decode: Template['decode']) => ({ service: 'googlecalendar' as const, operation, decode })
+const suggestions: Template['decode'] = (_, row) => {
+  if (!row || (row.omittedAttendees != null && !Array.isArray(row.omittedAttendees))) return null
+  const slots = list(googleRows(row, 'timeSlots', ['omittedAttendees']), slot => {
+    const timing = eventTime({ start: slot.start ?? slot.startTime, end: slot.end ?? slot.endTime })
+    if (!timing?.end) return null
+    const { when, start, end, first } = timing
+    return { kind: 'event', title: '추천 시간', href: null,
+      metadata: meta({ start, end: first ? undefined : end, endExclusive: first ? end : undefined }),
+      agenda: { ...when, guests: [], documents: [], omitted: false, meet: null, repeat: false } }
+  })
+  const skipped = row.omittedAttendees?.length
+  return slots && { ...slots, emptyLabel: '추천 시간이 없습니다.',
+    note: skipped ? '참석자 ' + skipped + '명의 일정을 확인하지 못했습니다.' : undefined }
+}
+
+function calendar(row: Row): ConnectorItem | null {
+  const title = asString(row.summary)
+  if (!asString(row.id) || !title) return null
+  return { kind: 'reference', title, href: null, metadata: meta({ timeZone: row.timeZone }),
+    excerpt: asString(row.description) }
+}
+
 export const calendarTemplates: Registration[] = [
+  ...operations('googlecalendar', ['list_calendars'], '캘린더', googleCollection('calendars', calendar)),
+  ...operations('googlecalendar', ['suggest_time'], '추천 시간', suggestions),
   ...operations('googlecalendar', ['list_events', 'search_events', 'search'], '일정', events),
   ...operations('googlecalendar', ['get_event', 'read_event', 'fetch'], '일정 상세', single(event)),
   ...operations('googlecalendar', ['batch_read_event'], '일정 목록', batch),

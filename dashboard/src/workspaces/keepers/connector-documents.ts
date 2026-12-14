@@ -1,8 +1,9 @@
+import { resultImage } from './connector-media'
 import { textPage, textReaders } from './connector-text-documents'
 import { asRecord, asString } from '../../lib/json-coerce'
 import {
-  collection, date, hasError, markdownBody, meta, operations, serviceLink, single,
-  type ConnectorItem, type DocumentPage, type DocumentResult, type Registration, type Row, type Service,
+  collection, date, hasError, isCount, markdownBody, meta, operations, recordedArgs, serviceLink, single,
+  type ConnectorItem, type DocumentPage, type DocumentResult, type Registration, type Row, type Service, type Template,
 } from './connector-model'
 
 function storedFile(service: 'dropbox' | 'microsoft' | 'icloud') {
@@ -52,7 +53,11 @@ function pageText(elements: unknown, slides: boolean): string | null {
       if (!pushAll(pending, node.content ?? asRecord(node.tableOfContents)?.content)) return null
     } else {
       const block = slides ? asRecord(asRecord(node.shape)?.text ?? node.text) : asRecord(node.paragraph)
-      if (!block) continue
+      if (!block) {
+        const alt = slides && node.image && (asString(node.description) ?? asString(node.title))
+        if (typeof alt === 'string') lines.push('이미지 · ' + alt)
+        continue
+      }
       const elements = slides ? block.textElements : block.elements
       if (!Array.isArray(elements)) return null
       const parts: string[] = []
@@ -135,7 +140,32 @@ function reader(service: Service, names: string[], title: string) {
   return read(service, names, title, (_, envelope) => readDocument(service, envelope))
 }
 
+const slidePage: Template['decode'] = (_, envelope, input) => {
+  const page = asRecord(envelope?.content) ?? envelope
+  if (!page || !Array.isArray(page.pageElements)) return null
+  const args = recordedArgs(input)
+  const target = asString(args?.pageId)
+  const id = asString(page.objectId)
+  if (target && id && target !== id) return null
+  const text = pageText(page.pageElements, true)
+  if (text === null || hasError(page)) return null
+  const title = asString(page.title) ?? '슬라이드'
+  const deck = asString(args?.presentationId)
+  const href = deck && id && target === id && /^[\w-]+$/.test(deck) && /^[\w-]+$/.test(id)
+    ? 'https://docs.google.com/presentation/d/' + deck + '/edit#slide=id.' + id : null
+  return { kind: 'document', layout: 'slides', title, href, pages: [{ title, text }] }
+}
+
+function slideThumbnail(row: Row): ConnectorItem | null {
+  const thumbnail = resultImage(row.contentUrl, '.googleusercontent.com')
+  if (!thumbnail || !isCount(row.widthPx) || !isCount(row.heightPx) || !row.widthPx || !row.heightPx) return null
+  return { kind: 'file', title: '슬라이드 미리보기', href: null, files: [{ name: '슬라이드', thumbnail }],
+    metadata: meta({ screen: row.widthPx + ' × ' + row.heightPx }) }
+}
+
 export const documentTemplates: Registration[] = [
+  ...operations('googleslides', ['read_slide_page'], '슬라이드', slidePage),
+  ...operations('googleslides', ['read_slide_page_thumbnail'], '미리보기', single(slideThumbnail)),
   ...operations('dropbox', ['list_folder', 'list_folder_continue'], '폴더', collection('entries', storedFile('dropbox'))),
   ...operations('dropbox', ['get_metadata'], '파일 정보', single(storedFile('dropbox'))),
   ...operations('microsoft', ['list_files', 'list_drive_items', 'list_children'], 'OneDrive', collection('value', storedFile('microsoft'))),

@@ -8,6 +8,8 @@
  *   and says so when a change to it waits for a server restart.
  * - Secrets (`POST /api/v1/keepers/:k/secrets`) & OAuth Identity Providers (`/api/v1/keepers/oauth/attached-tools`)
  * - The Keeper's active schedules (`KeeperSchedulesCard`), which live in the schedule ledger, not the TOML
+ * - The Keeper's Slack guests (`SlackGuestsCard`), for the person who may change the Keeper: the owner of a
+ *   Person Keeper, an Admin for an Operator Keeper
  */
 
 import { html } from '../../lib/html'
@@ -49,6 +51,7 @@ import { changedKeeperField, hasHiddenListEdit, keeperBootProblems, type KeeperF
 import { KeeperSchemaRefresh } from './keeper-schema-refresh'
 import { KeeperMessengerCard } from './keeper-messenger-card'
 import { KeeperSchedulesCard } from './keeper-schedules-card'
+import { SlackGuestsCard } from './slack-guests-card'
 import { KeeperWebhooksCard } from './keeper-webhooks-card'
 import {
   fetchKeeperOAuthAttachedToolsApi,
@@ -101,6 +104,7 @@ export function KeeperConfigTab(props: KeeperConfigTabProps) {
         </section>
         ${canManagePersonWebhooks && html`
           <${KeeperWebhooksCard} key=${props.keeperName} keeperName=${props.keeperName} canManage=${true} />
+          <${SlackGuestsCard} key=${`slack-guests-${props.keeperName}`} keeperName=${props.keeperName} />
         `}
       </div>
     `
@@ -525,6 +529,9 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
       <div className="kp-grid-2 kp-config-connections">
         ${canReadOAuth && html`
           <${KeeperMessengerCard} keeperName=${keeperName} />
+        `}
+        ${canAccessKeeperPrivateContent(ownership, session) && html`
+          <${SlackGuestsCard} key=${`slack-guests-${keeperName}`} keeperName=${keeperName} />
         `}
 
         <section className="kp-card" aria-label="OAuth 연결 계정 및 도구">

@@ -313,7 +313,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
     const ctrl = new AbortController()
     catalogAbortRef.current = ctrl
     const startEpoch = currentSessionEpoch()
-    const res = await apiGet<PackageCatalogPayload>('/api/v1/lane-addons/package-catalog', {
+    // This list keeps a package whose pinned image the engine lacks apart and
+    // Attach off for it (#57273), so it asks the engine about every image.
+    const res = await apiGet<PackageCatalogPayload>('/api/v1/lane-addons/package-catalog?images=check', {
       signal: ctrl.signal,
       decode: decodePackageCatalogPayload,
     })

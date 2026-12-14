@@ -126,61 +126,79 @@ let engine_silent (error : Lane_addon_worker.error) =
   | Host_refusal _ | Invalid_observation _ | Stopped ->
       false
 
-(* The catalog asks the engine the question Attach asks
+(* Whether the caller asked the engine about each pinned image. *)
+type catalog_images = Images_not_asked | Images_checked
+
+(* The catalog is the installed package list and takes no directory: the route
+   is Read_auth, so a caller-chosen folder would let every member enumerate
+   workspace folder names (#56655). [images=check] is its one parameter. *)
+let decode_catalog_query = function
+  | [] -> Ok Images_not_asked
+  | ["images", "check"] -> Ok Images_checked
+  | _ -> Error "package catalog takes no parameters, or images=check alone"
+
+(* A caller that shows whether each pinned image is present asks with
+   [images=check]: the catalog then asks the engine the question Attach asks
    ([Lane_addon_worker.inspect_image], the image label included) for every
-   package row before the rows are shown: a package whose pinned image the
-   engine lacks is listed with that reason instead of as an installed package
-   that fails only at Attach (#57273). Manifests are read in the system thread
-   with the catalog; only the engine questions wait in the fiber. *)
+   container package row before the rows are shown, so a package whose pinned
+   image the engine lacks is listed with that reason instead of as an installed
+   package that fails only at Attach (#57273). Those are two engine commands
+   per row, in sequence: 31 container packages took about 20 s on 2026-12-14.
+   A caller that only needs a manifest path, such as the Patchbay trigger
+   wizard, asks with no parameter and gets rows without an [image] field and
+   without that wait. Manifests are read in the system thread with the
+   catalog; only the engine questions wait in the fiber. *)
 let package_catalog_payload state fields =
-  (* The catalog is the installed package list and takes no directory: the
-     route is Read_auth, so a caller-chosen folder would let every member
-     enumerate workspace folder names (#56655). *)
-  let* () = match fields with
-    | [] -> Ok ()
-    | _ -> Error "package catalog takes no parameters" in
+  let* images = decode_catalog_query fields in
   let config = Mcp_server.workspace_config state in
   let base_path = config.Workspace.base_path in
   let load ~path = Lane_addon_manifest.load ~path |> Result.map_error Lane_addon_manifest.error_to_string in
-  let* catalog, manifests =
-    Systhread_host.run ~label:__FUNCTION__ (fun () ->
-      let* catalog = Lane_addon_catalog.discover ~base_path ~root:(Config_dir_resolver.packages_dir ~base_path)
-        ~load_package:(fun ~path -> load ~path
-          |> Result.map (fun (package : Lane_addon_types.package) -> Lane_addon_catalog.{
-            id=package.id; title=package.title; revision=package.revision; description=package.presentation.description;
-            ui_category=package.ui_category})) in
-      Ok (catalog, List.filter_map (function
-        | Lane_addon_catalog.Package {manifest_path; _} -> Some (manifest_path, load ~path:manifest_path)
-        | Lane_addon_catalog.Issue _ -> None) catalog.Lane_addon_catalog.entries)) in
-  let inspector = match state.Mcp_server.proc_mgr, Eio_context.get_clock () with
-    | None, _ -> Error "Server process manager unavailable; image inspection was not performed"
-    | Some _, Error message -> Error message
-    | Some mgr, Ok clock ->
-        Ok (mgr, clock, Env_config_runtime.Lane_addon_control.command_timeout_sec ()) in
-  let silent = ref None in
-  let ask _manifest_path (loaded : (Lane_addon_types.package, string) result) =
-    match loaded with
-    | Error detail -> Some (Lane_addon_catalog.Image_unverified detail)
-    | Ok package ->
-        (match package.execution with
-         | Lane_addon_types.Host_process _ -> None
-         | Lane_addon_types.Container _ ->
-             (match !silent with
-              | Some (id, detail) ->
-                  Some (Lane_addon_catalog.Image_unverified
-                    (Printf.sprintf "not asked: the engine did not answer for %s (%s)" id detail))
-              | None ->
-                  (match inspector with
-                   | Error why -> Some (Lane_addon_catalog.Image_unverified why)
-                   | Ok (mgr, clock, control_timeout_sec) ->
-                       (match Lane_addon_worker.inspect_image ~clock ~control_timeout_sec ~mgr ~package () with
-                        | Ok _ -> Some Lane_addon_catalog.Image_available
-                        | Error error ->
-                            let detail = Lane_addon_worker.error_to_string error in
-                            if engine_silent error then silent := Some (package.id, detail);
-                            Some (Lane_addon_catalog.Image_unverified detail))))) in
-  let answers = List.map (fun (manifest_path, loaded) -> ask manifest_path loaded) manifests in
-  Ok (catalog |> Lane_addon_catalog.record_images answers |> Lane_addon_catalog.to_json)
+  let discover () =
+    Lane_addon_catalog.discover ~base_path ~root:(Config_dir_resolver.packages_dir ~base_path)
+      ~load_package:(fun ~path -> load ~path
+        |> Result.map (fun (package : Lane_addon_types.package) -> Lane_addon_catalog.{
+          id=package.id; title=package.title; revision=package.revision; description=package.presentation.description;
+          ui_category=package.ui_category})) in
+  match images with
+  | Images_not_asked ->
+      let* catalog = Systhread_host.run ~label:__FUNCTION__ discover in
+      Ok (Lane_addon_catalog.to_json catalog)
+  | Images_checked ->
+      let* catalog, manifests =
+        Systhread_host.run ~label:__FUNCTION__ (fun () ->
+          let* catalog = discover () in
+          Ok (catalog, List.filter_map (function
+            | Lane_addon_catalog.Package {manifest_path; _} -> Some (manifest_path, load ~path:manifest_path)
+            | Lane_addon_catalog.Issue _ -> None) catalog.Lane_addon_catalog.entries)) in
+      let inspector = match state.Mcp_server.proc_mgr, Eio_context.get_clock () with
+        | None, _ -> Error "Server process manager unavailable; image inspection was not performed"
+        | Some _, Error message -> Error message
+        | Some mgr, Ok clock ->
+            Ok (mgr, clock, Env_config_runtime.Lane_addon_control.command_timeout_sec ()) in
+      let silent = ref None in
+      let ask _manifest_path (loaded : (Lane_addon_types.package, string) result) =
+        match loaded with
+        | Error detail -> Some (Lane_addon_catalog.Image_unverified detail)
+        | Ok package ->
+            (match package.execution with
+             | Lane_addon_types.Host_process _ -> None
+             | Lane_addon_types.Container _ ->
+                 (match !silent with
+                  | Some (id, detail) ->
+                      Some (Lane_addon_catalog.Image_unverified
+                        (Printf.sprintf "not asked: the engine did not answer for %s (%s)" id detail))
+                  | None ->
+                      (match inspector with
+                       | Error why -> Some (Lane_addon_catalog.Image_unverified why)
+                       | Ok (mgr, clock, control_timeout_sec) ->
+                           (match Lane_addon_worker.inspect_image ~clock ~control_timeout_sec ~mgr ~package () with
+                            | Ok _ -> Some Lane_addon_catalog.Image_available
+                            | Error error ->
+                                let detail = Lane_addon_worker.error_to_string error in
+                                if engine_silent error then silent := Some (package.id, detail);
+                                Some (Lane_addon_catalog.Image_unverified detail))))) in
+      let answers = List.map (fun (manifest_path, loaded) -> ask manifest_path loaded) manifests in
+      Ok (catalog |> Lane_addon_catalog.record_images answers |> Lane_addon_catalog.to_json)
 
 let package_preview_payload state fields =
   let* path = match fields with

@@ -295,6 +295,12 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   const accountLabel = (prov: KeeperAttachedProvider, account?: string) =>
     account === undefined || account === DEFAULT_ACCOUNT ? prov.provider_label : `${prov.provider_label} ${account} 계정`
 
+  // The accounts known to be held: the listed ones, and `default` when the row
+  // says it is attached, which holds even when the list did not read.
+  const heldAccountsOf = (prov: KeeperAttachedProvider): readonly string[] => [
+    ...new Set([...(prov.attached ? [DEFAULT_ACCOUNT] : []), ...prov.accounts.map(entry => entry.account)]),
+  ]
+
   // A chip's failure names its account: with several chips the alert alone does not say which one failed.
   const failureOf = (prov: KeeperAttachedProvider, account: string | undefined, message: string) =>
     account === undefined ? message : `${accountLabel(prov, account)}: ${message}`
@@ -859,7 +865,8 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                       <${AddIdentityAccount}
                         id=${addAccountFormId}
                         providerLabel=${prov.provider_label}
-                        held=${prov.accounts.map(entry => entry.account)}
+                        held=${heldAccountsOf(prov)}
+                        heldProblem=${prov.accounts_problem}
                         apps=${prov.apps}
                         appsProblem=${prov.apps_problem}
                         onLogin=${(account: string) => {

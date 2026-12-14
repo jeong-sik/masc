@@ -24,22 +24,32 @@ export function accountNameProblem(name: string): string | null {
   return null
 }
 
+/** Which app a login would use: its own, `default`'s, or one to check first. */
+export type AppNote = 'own' | 'default' | 'check' | 'default_check'
+
+export const APP_NOTE_TEXT: Readonly<Record<AppNote, string>> = {
+  own: '자기 앱',
+  default: 'default 앱',
+  check: '앱 확인 필요',
+  default_check: 'default 앱 확인 필요',
+}
+
 /**
  * Which operator app an account logs in with, when that is worth saying: its own, or the `default` account's when it
  * has none. A login stops on an app that does not read, so that is said too, and so is a list of apps that could not
  * be read whole ([appsProblem]): an account missing from it may still have an app of its own. Null when neither has
  * an app on file, where the login registers a client of its own if the service allows it.
  */
-export function appNoteFor(apps: readonly OAuthProviderApp[], account: string, appsProblem?: string): string | null {
+export function appNoteFor(apps: readonly OAuthProviderApp[], account: string, appsProblem?: string): AppNote | null {
   const entry = (name: string) => apps.find(app => app.account === name)
   const own = entry(account)
-  if (own?.state === 'problem' || own?.state === 'unknown') return '앱 확인 필요'
+  if (own?.state === 'problem' || own?.state === 'unknown') return 'check'
   if (account === DEFAULT_ACCOUNT) return null
-  if (own?.state === 'on_file') return '자기 앱'
-  if (own === undefined && appsProblem !== undefined) return '앱 확인 필요'
+  if (own?.state === 'on_file') return 'own'
+  if (own === undefined && appsProblem !== undefined) return 'check'
   const fallback = entry(DEFAULT_ACCOUNT)?.state
-  if (fallback === 'on_file') return 'default 앱'
-  if (fallback === 'problem' || fallback === 'unknown') return 'default 앱 확인 필요'
+  if (fallback === 'on_file') return 'default'
+  if (fallback === 'problem' || fallback === 'unknown') return 'default_check'
   return null
 }
 
@@ -70,6 +80,13 @@ export interface IdentityAccountChipsProps {
   }
 }
 
+function chipAppNote(apps: readonly OAuthProviderApp[], account: string, appsProblem?: string) {
+  const note = appNoteFor(apps, account, appsProblem)
+  return note !== null && html`
+    <span className="kp-identity-account-note" data-note="app" data-app=${note}>· ${APP_NOTE_TEXT[note]}</span>
+  `
+}
+
 export function IdentityAccountChips({ providerLabel, accounts, apps = [], appsProblem, actions }: IdentityAccountChipsProps): ReactElement {
   return html`
     <ul className="kp-identity-accounts" aria-label=${`${providerLabel} 계정`}>
@@ -79,9 +96,7 @@ export function IdentityAccountChips({ providerLabel, accounts, apps = [], appsP
           <span className="kp-identity-account-note">
             ${entry.kind === 'held' ? `· 도구 ${entry.toolCount}개` : `· ⚠ ${entry.problem}`}
           </span>
-          ${appNoteFor(apps, entry.account, appsProblem) !== null && html`
-            <span className="kp-identity-account-note" data-note="app">· ${appNoteFor(apps, entry.account, appsProblem)}</span>
-          `}
+          ${chipAppNote(apps, entry.account, appsProblem)}
           ${actions && html`
             <button
               type="button"
@@ -114,6 +129,8 @@ export interface AddIdentityAccountProps {
   readonly providerLabel: string
   /** The accounts the Keeper holds; naming one logs it in again. */
   readonly held: readonly string[]
+  /** Why the held accounts could not be listed whole: then any name but those in [held] may be held too. */
+  readonly heldProblem?: string
   /** The service's operator apps: names with an app come first, and the form says which app a name logs in with. */
   readonly apps?: readonly OAuthProviderApp[]
   readonly appsProblem?: string
@@ -132,7 +149,7 @@ export function readiedAccountsOf(held: readonly string[], apps: readonly OAuthP
     .map(app => app.account)
 }
 
-export function AddIdentityAccount({ id, providerLabel, held, apps = [], appsProblem, onLogin, onCancel }: AddIdentityAccountProps): ReactElement {
+export function AddIdentityAccount({ id, providerLabel, held, heldProblem, apps = [], appsProblem, onLogin, onCancel }: AddIdentityAccountProps): ReactElement {
   const [name, setName] = useState('')
   const input = useRef<HTMLInputElement>(null)
   // The form opens where its button asked for it; the name is the first thing to type.
@@ -143,14 +160,17 @@ export function AddIdentityAccount({ id, providerLabel, held, apps = [], appsPro
   const problemId = useId()
   const listId = useId()
   const notesId = useId()
-  const readied = readiedAccountsOf(held, apps)
+  // An unlisted account may hold any readied name, so none is offered as new.
+  const readied = heldProblem === undefined ? readiedAccountsOf(held, apps) : []
   const typed = name.trim()
   // What the typed name would do, said before the login opens: a typo of a
   // readied name would otherwise log in with the default app unseen.
   const named = accountNameProblem(typed) === null
-  const relogin = named && held.includes(typed)
+  const heldNote: 'held' | 'unknown' | null =
+    !named ? null : held.includes(typed) ? 'held' : heldProblem !== undefined ? 'unknown' : null
   const appNote = named ? appNoteFor(apps, typed, appsProblem) : null
-  const describedBy = [hintId, ...(relogin || appNote !== null ? [notesId] : []), ...(problem !== null ? [problemId] : [])]
+  const noted = heldNote !== null || appNote !== null
+  const describedBy = [hintId, ...(noted ? [notesId] : []), ...(problem !== null ? [problemId] : [])]
   return html`
     <form
       id=${id}
@@ -189,10 +209,13 @@ export function AddIdentityAccount({ id, providerLabel, held, apps = [], appsPro
       <span id=${hintId} className="kp-identity-account-hint">
         로그인 창에서 고르는 계정에 붙일 이름입니다. 예: work, home
       </span>
-      ${(relogin || appNote !== null) && html`
+      ${noted && html`
         <span id=${notesId} className="kp-identity-account-hint">
-          ${relogin && html`<span data-note="relogin">이미 연결된 계정입니다. 로그인하면 이 계정의 연결을 새로 받습니다. </span>`}
-          ${appNote !== null && html`<span data-note="app">로그인에 쓸 앱: ${appNote}</span>`}
+          ${heldNote === 'held' && html`<span data-note="held">이미 있는 계정 이름입니다. 로그인하면 이 계정의 연결을 새로 받습니다. </span>`}
+          ${heldNote === 'unknown' && html`
+            <span data-note="held-unknown">계정 목록을 읽지 못해 이 이름이 이미 있는지 알 수 없습니다. 있는 이름이면 로그인이 그 연결을 새로 받습니다. </span>
+          `}
+          ${appNote !== null && html`<span data-note="app" data-app=${appNote}>로그인에 쓸 앱: ${APP_NOTE_TEXT[appNote]}</span>`}
         </span>
       `}
       ${problem !== null && html`<span id=${problemId} className="kp-identity-account-problem" role="alert">${problem}</span>`}

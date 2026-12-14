@@ -245,7 +245,7 @@ let warm_fresh_executable path =
     wait ()
 ;;
 
-let fixture_script ?(await_dynamic_tools = true) ?(close_before_turn = false) ?(close_after_injection = false) ?(inject_items = false) ?(model_pages = []) ?(model_pages_before_thread = false) ?capture_path ?initial_line_delay_s ?terminal_line_delay_s
+let fixture_script ?(await_dynamic_tools = true) ?(close_before_turn = false) ?(stall_before_turn = false) ?(close_after_injection = false) ?(inject_items = false) ?(model_pages = []) ?(model_pages_before_thread = false) ?capture_path ?initial_line_delay_s ?terminal_line_delay_s
     ?(terminal_line_delay_start_index = 0) ?(line_delays = []) ?before_final_stdin_drain_s
     ?pipe_holder_s lines =
   let path = Filename.temp_file "masc-codex-app-server-" ".sh" in
@@ -291,6 +291,10 @@ let fixture_script ?(await_dynamic_tools = true) ?(close_before_turn = false) ?(
   if close_before_turn then output_string output "exec 0<&-\n";
   output_string output ("printf '%s\\n' " ^ shell_quote (List.nth lines 2) ^ "\n");
   if close_before_turn then output_string output "exit 62\n";
+  (* Answers thread/start, then neither reads stdin nor exits: a turn/start
+     larger than the pipe buffer blocks inside the client's admission-bounded
+     write. *)
+  if stall_before_turn then output_string output "exec sleep 5\n";
   capture_request ();
   if not model_pages_before_thread then List.iter (fun page ->
     output_string output ("printf '%s\\n' " ^ shell_quote page ^ "\n");
@@ -353,12 +357,13 @@ let fixture_script ?(await_dynamic_tools = true) ?(close_before_turn = false) ?(
   path
 ;;
 
-let with_fixture ?await_dynamic_tools ?close_before_turn ?close_after_injection ?inject_items ?model_pages ?model_pages_before_thread ?capture_path ?initial_line_delay_s ?terminal_line_delay_s
+let with_fixture ?await_dynamic_tools ?close_before_turn ?stall_before_turn ?close_after_injection ?inject_items ?model_pages ?model_pages_before_thread ?capture_path ?initial_line_delay_s ?terminal_line_delay_s
     ?terminal_line_delay_start_index ?line_delays ?before_final_stdin_drain_s ?pipe_holder_s lines f =
   let path =
     fixture_script
       ?await_dynamic_tools
       ?close_before_turn
+      ?stall_before_turn
       ?close_after_injection
       ?inject_items
       ?model_pages
@@ -1910,6 +1915,35 @@ let test_prompt_transmission_boundary ?(worker_pool = false) () =
     | Error (Runtime_codex_app_server.Protocol_error { stage = "prompt sent callback"; _ }) -> ()
     | Error error -> fail (Runtime_codex_app_server.error_to_string error)
     | Ok _ -> fail "observation failure silently continued")
+;;
+
+(* A turn/start larger than the pipe buffer, written to an app-server that
+   answered thread/start and then neither reads nor exits: the client's
+   admission-bounded write expires mid-payload. That is an input-write
+   failure, never a pre-turn [Timeout], so the turn is not reported as "never
+   sent" and a retained review does not rotate on it (#59302, #59514). *)
+let test_stalled_turn_write_is_not_a_pre_turn_timeout () =
+  let reported = ref [] in
+  with_fixture ~stall_before_turn:true
+    [ init_result; account_chatgpt; thread_result; turn_result; item_completed; turn_completed ]
+    (fun path ->
+      let result =
+        run_fixture ~prompt:(String.make 1_100_000 'x') ~admission_timeout_s:0.3
+          ~on_context_submission:(fun method_ -> reported := method_ :: !reported)
+          path
+      in
+      match result with
+      | Error (Runtime_codex_app_server.Turn_input_write_failed _ as error) ->
+        check bool "stalled write keeps the transport-uncertain phase" true
+          (Keeper_codex_runtime.For_testing.recovery_failure_of_client_error error
+           = Keeper_official_client_session_store.Transport_interrupted)
+      | Error (Runtime_codex_app_server.Timeout { seconds; _ } as error) ->
+        fail (Printf.sprintf "stalled write surfaced as a %.3fs timeout: %s" seconds
+                (Runtime_codex_app_server.error_to_string error))
+      | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+      | Ok _ -> fail "stalled turn input completed");
+  check bool "stalled turn write is never reported as a submission" false
+    (List.mem Runtime_codex_app_server.Turn_start !reported)
 ;;
 
 let test_context_frame_callback () =
@@ -9322,6 +9356,8 @@ let () =
             (fun () -> test_prompt_transmission_boundary ())
         ; test_case "worker encoded prompt transmission boundary" `Quick
             (fun () -> test_prompt_transmission_boundary ~worker_pool:true ())
+        ; test_case "stalled turn write is an input-write failure, not a pre-turn timeout" `Quick
+            test_stalled_turn_write_is_not_a_pre_turn_timeout
         ; test_case
             "probe stops before thread"
             `Quick

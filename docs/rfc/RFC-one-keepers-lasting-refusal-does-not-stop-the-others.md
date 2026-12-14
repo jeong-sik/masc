@@ -3,7 +3,7 @@ rfc: "one-keepers-lasting-refusal-does-not-stop-the-others"
 title: "Keeper 하나가 계속 거절해도 다른 Keeper 의 사건은 멈추지 않는다"
 status: Draft
 created: 2026-12-14
-updated: 2026-12-15
+updated: 2026-12-14
 author: claude
 related: ["patchbay-stages-first-class-modules-across-bays"]
 ---
@@ -195,7 +195,8 @@ related: ["patchbay-stages-first-class-modules-across-bays"]
 고침:
 
 - `grant_keeper` 가 `keeper_subject` 로 신원을 다시 읽지 않는다. 고를 때 받은 신원으로 허락을 적는다(`lane_webhook_ingress_store.ml:342-343` 을 뺀다).
-- 허락 표(`keeper_receivers`)를 읽는 곳은 `authorized_body` 하나다(`:238-257`, 그 안의 `readers` `:227-236`). 이 함수는 적힌 신원이 지금 신원과 같을 때만 본문을 준다(`:246-250`).
+- 허락 표(`keeper_receivers`)를 읽어 본문을 내주는 곳은 `authorized_body` 하나다(`:238-257`, 그 안의 `readers` `:227-236`). 이 함수는 적힌 신원이 지금 신원과 같을 때만 본문을 준다(`:246-250`).
+  - 표를 읽는 곳은 그 밖에 `grant_keeper` 가 적힌 신원을 확인하는 고르기 하나 더 있다(`:350-353`). 본문을 내주지 않는다. 코드 검색에서 `keeper_receivers` 는 이 모듈 안에만 있고 모듈 밖에는 없다.
   - 그래서 비활성 동안은 아무도 그 허락으로 읽지 못한다.
   - 다시 활성되면 같은 Keeper 가 읽는다. 지금 다시 활성된 뒤에 일어나는 일과 같다.
   - 허락 표를 보지 않는 본문 읽기(`read_ref`·`read_event_ref`, `:298-319`, Fusion 요약 `patchbay_fusion_brief.ml:131`)는 이 고침과 상관없다.
@@ -246,6 +247,8 @@ related: ["patchbay-stages-first-class-modules-across-bays"]
 - 큐 항목 수는 운영 상태 경로가 내는 Keeper 큐 요약의 `pending_count` 로 읽는다(`keeper_event_queue_fleet_projection.ml:118-133`, `server_routes_http_runtime_health_fleet.ml:568`).
   - 같은 요약의 `owner_lifecycle` 이 큐가 왜 안 비는지 알려 준다(`Paused_dead`·`Retained_disabled`·`Shutdown_fenced` 등, `:110-116`).
   - 대기 목록(`masc_keeper_waiting_inventory`)의 줄 수는 쓰지 않는다. 같은 종류의 사건을 한 줄로 묶어 센다(`server_keeper_waiting_inventory.ml:352-386`, `:1482`). 큐가 거의 찼어도 몇 줄로 보일 수 있다.
+- 누가 어느 화면에서 읽는지는 PR 2 가 본문에 적는다. 지금 있는 길은 운영 상태 경로의 `keeper_event_queue` 머리 하나다(`server_routes_http_runtime.ml:569`). 대시보드는 이 머리를 그리지 않는다. `dashboard/src` 에 이 머리의 필드를 읽는 소스가 없다(2026-12-14 검색).
+  - 그래서 PR 2 는 대시보드에 표를 그리는 일과 운영을 맡은 Keeper 의 순회가 경로를 읽는 일 가운데 하나를 정한다. 한 시간 표본 파일을 어디에 두는지도 적는다.
 
 ### 5.4 1단계가 바꾸지 않는 것
 
@@ -362,7 +365,7 @@ PR 1 과 PR 2 가 모두 배포된 날부터 14일을 센다. 표본은 PR 2 가
 
 - Keeper 하나의 오래 가는 재시도 거절이 저장소 전체를 세운다: 0.9. 저장소 셋의 코드 경로를 끝까지 읽었다. 실행해서 확인하지는 않았다.
 - ㄴ 이 그런 거절을 만든다: 0.9. 같은 회차의 두 판정이 다른 답을 내는 것을 코드로 확인했다. 운영에서는 재지 않았다.
-- 1단계의 고침이 본문을 새로 드러내지 않는다: 0.9. 허락 표를 읽는 곳이 하나이고, 그곳이 지금 신원을 다시 확인한다.
+- 1단계의 고침이 본문을 새로 드러내지 않는다: 0.9. 허락 표를 읽어 본문을 내주는 곳이 하나이고, 그곳이 지금 신원을 다시 확인한다.
 - ㅁ 이 14일 안에 운영에서 생긴다: 0.1. 큐를 비우지 않는 Keeper 에게 잦은 케이블이 이어져야 생긴다.
 - 1단계 뒤 6.2 가 필요 없다: 0.6. ㄱ 은 배포 전 검사가, ㄹ 은 대부분 모두의 실패로 걸러진다. ㅁ 은 쓰임새에 달렸다.
 
@@ -387,3 +390,4 @@ PR 1 과 PR 2 가 모두 배포된 날부터 14일을 센다. 표본은 PR 2 가
 - ㄴ 을 5.2 대로 고치는 것. 다른 두 길(새 사유로 보내지 않음, 정착 거절)은 그 Keeper 의 사건을 잃어 버렸다.
 - 1단계를 6.2 판단보다 먼저 하는 것. 다시 활성되지 않는 주인에게 잦은 케이블이 이어진 경우는 막힘이 늦게 올 뿐이다. 그 경우는 운영자가 케이블을 빼거나 6.2 가 다룬다.
 - 7장의 기준: 3분, 14일, 큐 1,024 항목(넘으면 사람이 5.3 의 둘을 본다), 「원인부터 고치고 6.2 는 뿌리에서 못 고칠 때만」.
+- 주인 계정이 지워진 Keeper 로 가는 운영자 패치 직접 케이블을 운영자에게 보여 주는 일. 그 Keeper 는 다시 활성되지 않으므로 1단계 뒤에도 큐가 자라 ㅁ 이 된다(9장). 끝내는 것은 운영자가 그 케이블을 빼는 일이라, 운영자가 어느 케이블인지 찾을 수 있어야 한다. PR 2 의 표본에 그 Keeper 로 가는 직접 케이블을 적을지, 따로 보일지는 PR 2 에서 정한다.

@@ -672,7 +672,9 @@ let project_with_drop_from
       (Reservation_exceeds_capacity
          { capacity_bytes; reserved_bytes; undroppable_bytes })
   else if atom_count = 0
-  then Ok { messages; dropped_atoms = 0; atom_count }
+  then (
+    let messages = assemble ~first_message ~allow_empty_history ~atom_count ~drop:0 ~messages labelled in
+    Ok { messages; dropped_atoms = 0; atom_count })
   else (
     let per_atom, suffix =
       atom_suffix_bytes ~measure_message_bytes ~atom_count labelled

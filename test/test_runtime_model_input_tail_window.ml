@@ -1166,6 +1166,28 @@ let grid_cut ?(first_message = 0) ~available_bytes history =
 
 let texts (projection : Window.projection) = List.map (fun m -> first_text [ m ]) projection.messages
 
+let test_empty_tail_announces_only_omitted_history () =
+  List.iter
+    (fun tail ->
+       let capacity_bytes = total_bytes (Window.preamble_message :: tail) in
+       let cut ~first_message history =
+         Window.project_with_drop_from ~first_message ~allow_empty_history:true
+           ~measure_message_bytes ~capacity_bytes ~reserved_bytes:0 history
+         |> ok_exn ~what:"empty tail"
+       in
+       let whole = cut ~first_message:0 (user 0 :: tail) in
+       let suffix = cut ~first_message:1 tail in
+       let initial = cut ~first_message:0 tail in
+       Alcotest.(check bool) "the whole cut announces the omitted atom" true
+         (List.exists is_preamble whole.messages);
+       Alcotest.(check (list string)) "the empty tail sends the same preamble and pinned rows"
+         (texts whole) (texts suffix);
+       fits_budget ~capacity_bytes ~reserved_bytes:0 suffix.messages;
+       Alcotest.(check bool) "an initially empty history stays unchanged" true
+         (initial.messages == tail))
+    [ []; [ extra_context ] ]
+;;
+
 let test_the_grid_counts_message_numbers () =
   Alcotest.(check int) "9,000 bytes keep atoms 2 to 6, which open at message 4" 2
     (grid_cut ~available_bytes:9_000 grid_history).dropped_atoms;
@@ -1343,6 +1365,8 @@ let () =
             test_the_grid_counts_message_numbers
         ; Alcotest.test_case "a tail cuts where the whole history does" `Quick
             test_a_tail_cuts_where_the_whole_history_does
+        ; Alcotest.test_case "an empty tail announces only omitted history" `Quick
+            test_empty_tail_announces_only_omitted_history
         ; Alcotest.test_case "a range from a tail is the whole history's range" `Quick
             test_a_range_from_a_tail_is_the_whole_history_range
         ] )

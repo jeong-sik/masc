@@ -278,10 +278,21 @@
       const resume = ready.announced?.key === key ? ready.announced.at : 0;
       const announced = introduced && ready.announced !== undefined && Number.isFinite(station.seconds)
         && Number.isFinite(after) && after > 0 && after < station.seconds
-        && typeof station.manual_only === "boolean" && (!station.manual_only || preferred === "station")
-        && remaining - (ready.drift || 0) > Math.max(0, after - resume);
-      if (legacy || announced) {
+        && typeof station.manual_only === "boolean" && (!station.manual_only || preferred === "station");
+      const left = remaining - (ready.drift || 0);
+      const stationFirst = preferred === "station";
+      if (legacy || (announced && left > Math.max(0, after - resume))) {
         fallback.push({ key, provider: "station", track: station, substitute: true, resume });
+      } else if (announced && stationFirst && left > 0) {
+        // Keep an equivalent local master ahead of the signal. Never start
+        // a provider or skip the spoken credit to fill these last seconds.
+        const signal = { key: key + ":signal", provider: "station", signal: true, track: {} };
+        // Joining late is different from listening through the end of a
+        // working fallback. A deliberate player change still takes effect.
+        const playing = !pendingSelection && originals.find(c =>
+          c.key === ready.playingRoute || c.key === ready.pausedRoute);
+        const local = playing ? [playing, ...favorites.filter(c => c !== playing)] : favorites;
+        return [...local, signal].filter(item => !unavailable.has(item.key));
       }
     }
     // An equivalent track can turn up on a later poll. Never interrupt
@@ -319,8 +330,9 @@
       const backups = choices.filter(c => c.key !== selected.key);
       selected.hasNext = backups.length > 0;
       // Switching to another recording discards the interval's resume point.
-      // A later fallback must have time to start the notice from zero.
-      selected.required = backups.reduce((seconds, c) =>
+      // Recompute station choices even if the notice no longer fits.
+      // A short signal can take over after a local master fails to load.
+      selected.required = preferred === "station" ? 0 : backups.reduce((seconds, c) =>
         Math.min(seconds, c.substitute ? (c.track.music_after ?? 0) : 0), Infinity);
     }
     return selected;
@@ -366,7 +378,12 @@
     const planned = seg.title || [seg.track.artist, seg.track.title].filter(Boolean).join(" – ");
     const name = labels[route.provider][language];
     let note;
-    if (route.substitute) {
+    if (route.signal) {
+      badge.textContent = language ? "방송국 신호" : "STATION SIGNAL";
+      title.textContent = language ? "잠시 후 다음 순서가 이어집니다" : "Joining the next segment";
+      cue.hidden = true;
+      note = language ? `지금 선곡은 ‘${planned}’입니다.` : `Scheduled song: ${planned}`;
+    } else if (route.substitute) {
       badge.textContent = language ? "방송국 연주곡" : "STATION ORIGINAL";
       title.textContent = route.track.title;
       cue.hidden = true;
@@ -392,6 +409,7 @@
   window.RadioListening = {
     slot, choose, failed, reset, render, configure, select, tuneLabel, bindControls, closePanel,
     cancelPendingSelection() { pendingSelection = false; },
+    get prefersStation() { return preferred === "station"; },
     get exhausted() { return !selected && unavailable.size > 0; },
   };
 })();

@@ -16,6 +16,7 @@
   let activeRoute = null;
   let intervalTimer = null;
   let refreshInterval = null;
+  let signalTones = [];
   let pausedInterval = null;
   let directStartup = null;
   let gestureSeq = null;
@@ -25,6 +26,7 @@
   const PROVIDER_READY_MS = 8000;
 
   let tuned = false;
+  let awaitingTuneAt = null;
   let muted = false;
   let volume = 0.85;
   const mixer = window.RadioMixer;
@@ -207,6 +209,8 @@
     // Rejoin the producer immediately. The temporary break is not a live
     // introduction that should delay the returning song.
     if (lastSyncOnAir?.continuity && !onAir.continuity) return null;
+    // A station credit can finish over a song only after a confirmed natural end.
+    if (lastSyncOnAir?.playing?.music_after != null && onAir.finished_voice_ids?.[0] !== activeSegId) return null;
     const seg = onAir.playing || null;
     if (!seg || seg.kind !== "track" || seg.id === activeSegId) return null;
     if (!voiceSource || (activeKind !== "voice" && activeKind !== "spot")) return null;
@@ -296,6 +300,7 @@
     return {
       onset: Number.isFinite(first) ? Math.max(0, first / sr - 0.08) : null,
       end: last < 0 ? duration : Math.min(duration, preserveQuiet ? (last + 1) / sr + 0.08 : last / sr + 0.15),
+      firstSample: first,
       lastSample: last,
     };
   }
@@ -358,6 +363,9 @@
       return true;
     }
     if (last !== turn.id) return false;
+    // A delayed announcement may still have music left after its slot.
+    // Protect the words only. Keep a successor already buffered for handoff.
+    if (!previous && turn.musicAt != null && audioCtx.currentTime >= turn.musicAt) return false;
     const seg = data.playing;
     const reuse = previous?.download && previous.data.playing.id === seg?.id
       && previous.data.playing.audio_url === seg.audio_url;
@@ -525,8 +533,17 @@
     return directAnnounced;
   }
 
+  function stopSignal() {
+    for (const { tone } of signalTones) {
+      tone.stop();
+      tone.disconnect();
+    }
+    signalTones = [];
+  }
+
   function stopDirectAudio() {
-    const wasActive = directAudioActive;
+    const wasActive = directAudioActive || signalTones.length > 0;
+    stopSignal();
     refreshInterval = null;
     directAudioActive = false;
     directAnnounced = null;
@@ -723,6 +740,7 @@
     activeFallbackMeta = null;
     hadLiveSegment = false;
     observation = null;
+    awaitingTuneAt = null;
     activeRoute = null;
     listening?.reset();
     activeStageYtId = null;
@@ -1000,10 +1018,11 @@
               } catch (_) {}
               return;
             }
-            // A pause that cancels a stall must survive refocus and late
-            // provider callbacks. Playing or loading a new deck releases it.
+            // Keep a paused stall or station fallback silent across polls
+            // and refocus. Playing or loading a new deck releases it.
             if (isPlaying) ytBufferPause = null;
-            else if (ytBufferWatch && ev.data === YT.PlayerState.PAUSED) {
+            else if (ev.data === YT.PlayerState.PAUSED
+                && (ytBufferWatch || (ytPlaying && activeRoute && listening?.prefersStation))) {
               ytBufferPause = { seq: ytLoadSeq };
               // Supersede a choice waiting for the first poll after focus.
               // The saved preference still applies to the next song.
@@ -1767,7 +1786,7 @@
     }, bytes => decodeAudioCompat(audioCtx, bytes));
   }
 
-  async function playVoice(url, clock, mySeq, isTransition, fromStart = false, prepared = null, buffered = null, panelHandoff = false, containsMusic = false, bus = "music") {
+  async function playVoice(url, clock, mySeq, isTransition, fromStart = false, prepared = null, buffered = null, panelHandoff = false, musicIntro = null, bus = "music") {
     if (!VOICE_PATH_RE.test(url) && !MEDIA_PATH_RE.test(url)) return;
     stopTrackDecks();
     stopVoice();
@@ -1830,7 +1849,7 @@
     let startOffset = liveOffset;
     let catchupRate = 1.0;
     let catchupSec = 0;
-    const { onset, end: speechEnd, lastSample } = containsMusic
+    const { onset, end: speechEnd, lastSample } = musicIntro
       ? { onset: null, end: decoded.duration } : speechBounds(decoded, Boolean(turn));
     // Handover can preserve the tail across music, but the next voice
     // or an idle station replaces this audio immediately.
@@ -1838,6 +1857,14 @@
     const maxCatchup = isTransition ? 6.0 : 5.5;
     if (turn && !restoring) {
       startOffset = Math.min(liveOffset, onset ?? 0);
+    } else if (!restoring && musicIntro && musicIntro.joined < musicIntro.after) {
+      // A tap in the silent lead can precede the first poll naming the
+      // original. Protect the spoken credit, never speed up the music.
+      const { onset: opening, firstSample } = speechBounds(decoded, true);
+      if (opening !== null && musicIntro.joined * decoded.sampleRate <= firstSample && opening < liveOffset
+          && musicIntro.after - opening <= clock.end - liveOffset) {
+        startOffset = opening;
+      }
     } else if (!restoring && onset !== null && liveOffset > onset && (liveOffset - onset) <= maxCatchup) {
       const lag = liveOffset - onset;
       const remainingDur = Math.max(0, decoded.duration - onset);
@@ -1870,7 +1897,8 @@
       src.playbackRate.setValueAtTime(1.0, at + catchupSec);
     }
     if (!turn && hasCtxClock && Number.isFinite(decoded.duration)) {
-      const targetEnd = Math.max(startOffset, speechEnd);
+      // Only the spoken part of a station recording may hold the next song.
+      const targetEnd = Math.max(startOffset, musicIntro?.after ?? speechEnd);
       const remSpeechAudio = Math.max(0, targetEnd - startOffset);
       let speechPlaySec = remSpeechAudio;
       if (catchupRate > 1.0 && catchupSec > 0) {
@@ -1887,7 +1915,8 @@
     }
     const end = turn ? speechEnd : decoded.duration;
     if (turn) {
-      turn.endsAt = at + end - startOffset;
+      if (musicIntro) turn.musicAt = at + Math.min(end, musicIntro.after) - startOffset;
+      turn.endsAt = turn.musicAt ?? at + end - startOffset;
       if (turn.next) armHandoff(turn);
     }
     src.connect(inputFor(bus));
@@ -1922,6 +1951,86 @@
     refreshVisibleMeter();
   }
 
+  // A later poll may shorten or extend the cut while play() is pending.
+  function scheduleCut(clock, finish, onClock) {
+    refreshInterval = updated => {
+      onClock?.(updated);
+      if (intervalTimer) window.clearTimeout(intervalTimer);
+      intervalTimer = null;
+      if (!Number.isFinite(updated.end)) return;
+      const timer = window.setTimeout(() => {
+        if (timer === intervalTimer) finish();
+      }, Math.max(0, Math.ceil((updated.end - updated.position()) * 1000)));
+      intervalTimer = timer;
+    };
+    refreshInterval(clock);
+  }
+
+  function playStationSignal(clock, mySeq) {
+    stopVoice();
+    stopTrackDecks();
+    const ctx = ensureAudioContext();
+    let until = 0;
+    const current = () => tuned && mySeq === seq && refreshInterval !== null;
+    function clearGesture() {
+      if (gestureSeq !== mySeq) return;
+      gestureSeq = null;
+      if (hearBtn) hearBtn.hidden = true;
+    }
+    function sound(updated) {
+      clock = updated;
+      const left = clock.end - clock.position();
+      if (!ctx?.createOscillator || !(left > 0)) return;
+      if (ctx.state !== "running") {
+        stopSignal();
+        until = 0;
+        if (gestureSeq !== mySeq) {
+          requestGesture();
+          ctx.resume().then(() => {
+            if (current() && !awaitingFirstSnapshot && ctx.state === "running") sound(clock);
+          }, () => {});
+        }
+        return;
+      }
+      clearGesture();
+      const start = ctx.currentTime;
+      const end = start + left;
+      if (start >= until) stopSignal();
+      if (!signalTones.length) {
+        // A quiet G–C–E radio ident on the station fader.
+        const notes = [392, 523.25, 659.25];
+        for (const [index, frequency] of notes.entries()) {
+          const at = start + index * left / (notes.length * 2);
+          const tone = ctx.createOscillator();
+          const level = ctx.createGain();
+          tone.frequency.value = frequency;
+          level.gain.value = 0;
+          level.gain.setValueAtTime(0, at);
+          level.gain.linearRampToValueAtTime(0.045, at + Math.min(0.08, (end - at) / 2));
+          tone.connect(level);
+          level.connect(inputFor("station"));
+          tone.start(at);
+          signalTones.push({ tone, gain: level.gain });
+        }
+      } else if (until === end) return;
+      // The audio clock can reach an old cut before the JS timer fires.
+      // Only expired notes need a new start. Retarget live notes in place.
+      for (const { tone, gain } of signalTones) {
+        if (until > start) gain.cancelScheduledValues(Math.min(until, end));
+        gain.linearRampToValueAtTime(0, end);
+        tone.stop(end);
+      }
+      until = end;
+    }
+    scheduleCut(clock, () => {
+      if (!current()) return;
+      stopDirectAudio();
+      clearGesture();
+      activeDeckKey = null;
+      onTrackEndedCb?.();
+    }, sound);
+  }
+
   function playDirectAudio(url, clock, mySeq, route) {
     const musicAfter = route?.substitute ? route.track.music_after : null;
     const repeat = INTERVAL_PATH_RE.test(url);
@@ -1953,6 +2062,8 @@
       onTrackEndedCb?.();
     }
     function missedNotice() {
+      // Metadata or play() can arrive after the last complete notice would fit.
+      if (listening?.prefersStation) return window.RadioPlayer.reselect();
       // A gesture cannot make the notice fit. Try another source or refresh
       // the schedule so an extension can start this recording anew.
       if (!retryPlayer(mySeq)) finishInterval();
@@ -1968,21 +2079,7 @@
     if (route?.hasNext) directStartup = window.setTimeout(failed, PROVIDER_READY_MS);
     directAudio.loop = repeat && !directAnnounced;
     directAudio.src = url;
-    if (repeat) {
-      // A later poll may shorten or extend the cut while play() is pending.
-      // Keep the same clock for startup, EOF and the final timer.
-      refreshInterval = updated => {
-        clock = updated;
-        if (intervalTimer) window.clearTimeout(intervalTimer);
-        intervalTimer = null;
-        if (!Number.isFinite(clock.end)) return;
-        const timer = window.setTimeout(() => {
-          if (timer === intervalTimer) finishInterval();
-        }, Math.max(0, Math.ceil((clock.end - clock.position()) * 1000)));
-        intervalTimer = timer;
-      };
-      refreshInterval(clock);
-    }
+    if (repeat) scheduleCut(clock, finishInterval, updated => { clock = updated; });
     const startPlay = async () => {
       if (directLoadedHandler === startPlay) directLoadedHandler = null;
       if (mySeq !== seq || !tuned || !directAudioActive) return;
@@ -2185,7 +2282,7 @@
     let rms = null;
     const direct = meterActive(directAudio, directAudioPlaying);
     const measured = tuned && audioCtx && audioCtx.state === "running"
-      && (voiceSource || (direct && directAudioConnected)) && analyser && voiceData;
+      && (voiceSource || signalTones.length || (direct && directAudioConnected)) && analyser && voiceData;
     if (measured) {
       analyser.getFloatTimeDomainData(voiceData);
       let sumSq = 0;
@@ -2264,7 +2361,7 @@
   renderMeterFrame();
 
   // Pre-load YouTube IFrame API script in real browsers so first Tune In click plays immediately
-  if (ytStage && window.location && /^https?:$/.test(window.location.protocol || "")) {
+  if (!listening?.prefersStation && ytStage && window.location && /^https?:$/.test(window.location.protocol || "")) {
     loadYouTubeAPI().catch(() => {});
   }
 
@@ -2441,7 +2538,8 @@
       // Compare elapsed clocks, independent of the speech catch-up rate.
       const missedAudio = voiceClock && audioCtx &&
         (performance.now() - voiceClock.wall) / 1000 - (audioCtx.currentTime - voiceClock.at) > 1;
-      if ((voiceSource && (suspended || missedAudio)) || retryDirect || retryProvider) {
+      const retrySignal = activeSource === "station" && !directAudioActive && suspended;
+      if ((voiceSource && (suspended || missedAudio)) || retrySignal || retryDirect || retryProvider) {
         if (retryDirect) pausedInterval = intervalPosition();
         // The successor may already be buffered. Its channel, ID and live
         // key are rechecked by updateVoiceBuffer on the next poll.
@@ -2458,6 +2556,8 @@
       tuned = !tuned;
       rememberListening();
       if (tuned) {
+        // An absent or expired card delays the first sync until a fresh poll.
+        awaitingTuneAt = performance.now();
         spApiUnavailable = false;
         failedAppleSegId = null;
         ensureAudioContext();
@@ -2491,7 +2591,9 @@
       rememberListening();
       const ctx = ensureAudioContext();
       applyVolume();
-      if (hearBtn) hearBtn.hidden = true;
+      // A blocked signal has no media element with its own retry control.
+      const waitingForSignal = activeSource === "station" && !directAudioActive && gestureSeq === seq;
+      if (hearBtn && !waitingForSignal) hearBtn.hidden = true;
       if (!pendingAfterVoice && retryVaultVideo()) return muted;
       const resumeSeq = seq;
       const pause = ytBufferPause;
@@ -2503,6 +2605,7 @@
         if (!lastSyncOnAir || lastSyncOnAir.state !== "live") return;
         if (!lastSyncOnAir.playing && !lastSyncOnAir.stage) return;
         if (activeSource === "voice" && (voiceSource || continuousVoice || completedVoiceSeq === seq)) return;
+        if (signalTones.length && ctx?.state === "running") return;
         const drift = ((performance.now() - lastSyncAt) / 1000) + lastSyncExtraDrift;
         const clock = playbackClock(lastSyncOnAir.playing || lastSyncOnAir.stage);
         if (clock.position() >= clock.end) {
@@ -2579,10 +2682,13 @@
       lastSyncOnAir = onAir || null;
       lastSyncAt = receivedAt;
       lastSyncExtraDrift = extraDrift;
+      const previousChannel = activeChannelId;
       activeChannelId = (onAir && onAir.channel && typeof onAir.channel.id === "string")
         ? onAir.channel.id
         : activeChannelId;
       if (!tuned) return;
+      const tuneWait = awaitingTuneAt === null ? 0 : (receivedAt - awaitingTuneAt) / 1000;
+      awaitingTuneAt = null;
       const stamp = onAir?.channel?.id && Number.isFinite(onAir.now)
         ? { channel: onAir.channel.id, now: onAir.now + observedDrift, id: onAir.playing?.id }
         : null;
@@ -2646,11 +2752,15 @@
       );
       const position = pausedInterval || intervalPosition();
       pausedInterval = null;
+      const sameSong = seg?.id === activeSegId && activeChannelId === previousChannel;
+      const paused = sameSong && ytBufferPause?.seq === seq;
+      const playing = ytPlaying || spPlaying || mkPlaying || scPlaying || directAudioPlaying;
       const route = listening?.choose(seg, {
         drift: lastSyncExtraDrift,
         announced: position && position.id === seg?.id && position.channel === activeChannelId ? position : null,
         failedFallbackVideos,
-        pausedRoute: ytBufferPause?.seq === seq && seg?.id === activeSegId ? activeRoute : null,
+        playingRoute: sameSong && playing && !force ? activeRoute : null,
+        pausedRoute: paused ? activeRoute : null,
         apple: Boolean(capabilities.apple_music && mkInstance?.isAuthorized),
         soloist: canUseDesktop(),
       });
@@ -2671,7 +2781,7 @@
       const useAppleFallbackYt = Boolean(apId && fallbackYt
         && (!isAppleMusicReady() || failedAppleSegId === seg.id));
       const segHasAudio = Boolean(
-        segHasVoice || segHasYouTube || spId || apId || scUrl || directUrl
+        segHasVoice || segHasYouTube || spId || apId || scUrl || directUrl || route?.signal
       );
       const segHasEmbed = Boolean(segHasYouTube || spId || apId || scUrl);
       const stageAudioUrl = (!seg && stage && stage.audio_url && MEDIA_PATH_RE.test(stage.audio_url))
@@ -2797,6 +2907,7 @@
       }
 
       const desiredDeckKey = segHasVoice ? `voice:${seg.audio_url}`
+        : route?.signal ? `signal:${activeChannelId}`
         : directUrl ? `direct:${directUrl}`
         : segHasYouTube ? `yt:${tr.video}`
         : useSpotifyFallbackYt ? `yt-fb:${fallbackYt}`
@@ -2811,7 +2922,7 @@
       // The next poll then has a connected route for the song already playing.
       const sameApplePlayer = route?.provider === "apple_music" && route.connected && mkOwner === seq;
       const continuing = !restartDirect && directAnnounced && directAudioPlaying && !directAudio.paused && !directAudio.ended;
-      if ((!force || continuing) && (!directAnnounced || directAnnounced.channel === activeChannelId)
+      if ((!force || continuing || paused) && (!directAnnounced || directAnnounced.channel === activeChannelId)
           && seg.id === activeSegId && stageYtKey === activeStageYtId
           && desiredDeckKey === activeDeckKey && (activeRoute === (route?.key || null) || sameApplePlayer)) {
         activeRoute = route?.key || null;
@@ -2852,9 +2963,17 @@
         // must never route a still-audible line through its successor's fader.
         const bus = seg.is_panel ? "panel" : seg.music_after != null ? "music"
           : (seg.kind === "spot" || seg.is_newsroom) ? "station" : "host";
-        playVoice(seg.audio_url, clock, mySeq, isTransition, witnessed, opts?.download, buffered, panelHandoff, seg.music_after != null, bus).catch(() => {
+        const musicIntro = seg.music_after == null ? null : {
+          after: seg.music_after,
+          joined: previous && stamp && previous.channel === stamp.channel && previous.id !== seg.id
+            && Number.isFinite(seg.started_at) ? previous.now - seg.started_at : clock.position() - tuneWait,
+        };
+        playVoice(seg.audio_url, clock, mySeq, isTransition, witnessed, opts?.download, buffered, panelHandoff, musicIntro, bus).catch(() => {
           if (mySeq === seq && !finishHandoff(continuousVoice)) clearOnError();
         });
+      } else if (route?.signal) {
+        activeSource = "station";
+        playStationSignal(clock, mySeq);
       } else if (directUrl) {
         activeSource = route?.substitute ? "station" : tr.source || "local";
         playDirectAudio(directUrl, clock, mySeq, route);

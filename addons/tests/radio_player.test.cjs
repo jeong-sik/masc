@@ -31,6 +31,7 @@ function mount() {
 function receiver(overrides = {}, options = {}) {
   const { onDecode = () => {} } = options;
   let now = 0;
+  let context;
   const audio = media();
   const video = media();
   const embed = mount();
@@ -50,6 +51,7 @@ function receiver(overrides = {}, options = {}) {
   };
   const decodes = [];
   const starts = [];
+  const signals = [];
   const browser = {
     document: {
       getElementById: id => elements[id] || null, createElement: mount,
@@ -60,8 +62,9 @@ function receiver(overrides = {}, options = {}) {
     requestAnimationFrame(fn) { frame = fn; return 1; }, addEventListener() {},
     fetch: async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(1) }),
     AudioContext: class {
-      get state() { return "running"; }
-      get currentTime() { return now; }
+      constructor() { context = this; }
+      state = "running";
+      currentTime = now;
       createGain() {
         return {
           gain: {
@@ -76,6 +79,13 @@ function receiver(overrides = {}, options = {}) {
       createAnalyser() { return { connect() {}, getFloatTimeDomainData(data) { data.fill(sample); } }; }
       createMediaElementSource() { return { connect(node) { audio.to = node; } }; }
       decodeAudioData(buf, resolve) { decodes.push(resolve); onDecode(buf); }
+      createOscillator() {
+        return {
+          frequency: {}, connect(node) { this.to = node; },
+          start(at) { this.at = at; signals.push(this); },
+          stop(at) { this.until = at; }, disconnect() { this.disconnected = true; },
+        };
+      }
       createBufferSource() {
         const rates = [];
         return {
@@ -98,8 +108,12 @@ function receiver(overrides = {}, options = {}) {
     frame();
     return { value: elements["vu-db"].textContent, mode: elements["vu-mode"].textContent, lit };
   }
-  return { radio, mixer: browser.RadioMixer, elements, listening: browser.RadioListening, audio, video, embed, decodes, starts, readMeter, spotifyFrame: elements["spotify-player"],
-    signal() { frame(); return elements["vu-mode"].textContent; }, advance(seconds) { now += seconds; } };
+  return { radio, context, signals, mixer: browser.RadioMixer, elements, listening: browser.RadioListening, audio, video, embed, decodes, starts, readMeter, spotifyFrame: elements["spotify-player"],
+    signal() { frame(); return elements["vu-mode"].textContent; },
+    advance(seconds) {
+      now += seconds;
+      if (context?.state === "running") context.currentTime += seconds;
+    } };
 }
 
 function speech(duration) {
@@ -689,6 +703,102 @@ test("a brief standby held behind speech still witnesses the next opening", asyn
     await flush();
     assert.ok(starts[1].offset <= 1, kind);
     radio.stop();
+  }
+});
+
+test("a tap during a station original's silent lead protects its first words while the file loads", async t => {
+  for (const [card, arrival, delay, recover, wait = 0] of [
+    ["first fresh card", 1.4, 0.9, true, 0.8],
+    ["other channel", 1.4, 0.9, false, 0.8],
+    ["tap after the first word", 2.2, 0.9, false, 0.8],
+    ["new", 0.98, 0.9, true],
+    ["late", 1.4, 0.9, false],
+    ["music", 12, 0.9, false],
+    ["expired", 0.98, 34, false],
+    ["download crossed the music cue", 0.63, 9.5, true],
+    ["too little airtime for the credit", 0.63, 25, false],
+    ["joined after speech began", 1.4, 9.5, false],
+  ]) {
+    const r = receiver();
+    t.after(() => r.radio.stop());
+    // A missing or expired card makes Tune In wait for the first fresh poll.
+    r.advance(wait);
+    const channel = card === "other channel" ? "other" : "main";
+    if (card === "other channel") r.radio.stop();
+    const clip = { ...voice(33, arrival), kind: "spot", music_after: 9, remaining: 33 - arrival };
+    r.radio.sync(station(10 + arrival, clip, null, channel));
+    await flush();
+    r.advance(delay);
+    const decoded = speech(33);
+    const firstSample = 1130;
+    decoded.getChannelData().fill(0, 0, firstSample);
+    r.decodes.at(-1)(decoded);
+    await flush();
+    if (card === "expired") {
+      assert.deepEqual(r.starts, []);
+      continue;
+    }
+    if (recover) assert.ok(r.starts[0].offset <= firstSample / decoded.sampleRate, card);
+    else assert.ok(Math.abs(r.starts[0].offset - (arrival + delay)) < 1 / decoded.sampleRate, card);
+    assert.deepEqual(r.starts[0].rates, []);
+    r.advance(33 - arrival - delay);
+    const result = r.radio.sync(station(43, song(0), null, channel));
+    await flush();
+    assert.notEqual(result, "deferred");
+    assert.deepEqual(r.audio.plays, [0]);
+  }
+});
+
+test("a late listener releases a station credit on skip or withdrawal", async t => {
+  for (const action of ["skip", "withdraw", "finish"]) {
+    const r = timedReceiver();
+    t.after(() => r.radio.stop());
+    r.radio.sync(station(10.5, { ...voice(25, 0.5), kind: "spot", music_after: 4, remaining: 24.5 }));
+    await flush();
+    r.advance(0.75);
+    r.decodes[0](speech(25));
+    await flush();
+    r.advance(0.75);
+    const next = station(12, song(0), action === "skip" ? null : "intro");
+    if (action !== "skip") {
+      assert.equal(r.radio.sync(next), "deferred");
+      assert.deepEqual(r.audio.plays, []);
+      if (action === "finish") continue;
+    }
+    const stopped = station(12, song(0));
+    assert.equal(r.radio.shouldDefer(stopped), false);
+    assert.notEqual(r.radio.sync(stopped), "deferred");
+    await flush();
+    assert.equal(r.starts[0].source.stopped, true);
+    assert.deepEqual(r.audio.plays, [0]);
+  }
+});
+
+test("a witnessed station credit can finish, but its music never delays the next song", async t => {
+  for (const [elapsed, hold] of [[5, true], [30.7, false]]) {
+    const r = timedReceiver();
+    t.after(() => r.radio.stop());
+    r.radio.sync(station(9, null));
+    r.radio.sync(station(11.4, { ...voice(33, 1.4), kind: "spot", music_after: 9, remaining: 31.6 }));
+    await flush();
+    r.advance(0.9);
+    r.decodes.shift()(speech(33));
+    await flush();
+    assert.equal(r.starts[0].offset, 0);
+    r.advance(elapsed);
+    const next = station(12.3 + elapsed, { ...song(0), remaining: 120 }, "intro");
+    const result = r.radio.sync(next);
+    if (hold) {
+      assert.equal(result, "deferred");
+      assert.deepEqual(r.audio.plays, []);
+      r.advance(4.1);
+      r.fire(4100);
+    } else {
+      assert.notEqual(result, "deferred");
+    }
+    await flush();
+    assert.equal(r.audio.plays.length, 1);
+    assert.ok(Math.abs(r.audio.plays[0] - (hold ? 4.1 : 0)) < 1e-6);
   }
 });
 
@@ -4143,6 +4253,259 @@ test("a late arrival cannot cut off the disclosure or replace the next programme
   await flush();
   assert.deepEqual(audio.plays, []);
   radio.stop();
+});
+
+test("a short station join stays local and hands off at the scheduled cut", async t => {
+  const scripts = [];
+  const r = timedReceiver({
+    location: { origin: "https://radio.test", protocol: "https:" },
+    localStorage: { getItem: k => k === "masc.radio.player.v1" ? "station" : null },
+    document: {
+      getElementById: id => id === "yt-stage" ? mount() : null,
+      createElement: mount, head: { appendChild(node) { scripts.push(node.src); } },
+    },
+  });
+  t.after(() => r.radio.stop());
+  const item = announcedSong(7, { track: { video: "B".repeat(11) } });
+  let ended = 0;
+  r.radio.setOnTrackEnded(() => { ended++; });
+  // The original poll had time for the notice. Opening the receiver used the difference.
+  r.radio.sync(item, 1);
+  await flush();
+  assert.equal(r.radio.youtubePlayback(), null);
+  assert.deepEqual(scripts, []);
+  assert.deepEqual(r.audio.plays, []);
+  assert.ok(r.signals.length > 0);
+  assert.ok(r.signals.every(s => s.to.to === r.mixer.input("station")));
+  const before = r.signals.length;
+  r.advance(2);
+  r.radio.sync(announcedSong(4, { track: item.playing.track }));
+  assert.equal(r.signals.length, before);
+  assert.equal(r.elements.hear.hidden, true);
+  r.advance(4);
+  r.fire(4000);
+  assert.equal(ended, 1);
+  assert.ok(r.signals.every(s => s.disconnected));
+  r.radio.sync({ state: "live", playing: voice(12, 0) });
+  await flush();
+  r.decodes[0](speech(12));
+  await flush();
+  assert.equal(r.starts[0].offset, 0);
+});
+
+test("a revised short cut extends the audible signal even after the old tones ended", t => {
+  for (const delay of [0.5, 1.5]) {
+    const r = timedReceiver();
+    t.after(() => r.radio.stop());
+    r.listening.select("station");
+    r.radio.sync(announcedSong(1));
+    const old = new Set(r.signals);
+    r.advance(delay);
+    r.radio.sync(announcedSong(5));
+    const count = r.signals.length;
+    r.advance(1);
+    r.radio.sync(announcedSong(4));
+    assert.equal(r.signals.length, count);
+    const end = delay + 5;
+    assert.ok(r.signals.some(s => !s.disconnected && s.at <= r.context.currentTime
+      && (delay < 1 || !old.has(s)) && s.until === end
+      && s.to.gain.events.some(([value, at]) => value === 0 && at === end)
+      && !s.to.gain.events.some(([value, at]) => value === 0 && at > s.at && at < end)),
+      "signal should reach the new cut after " + delay + " seconds");
+    r.advance(4);
+    r.fire(4000);
+    assert.ok(r.signals.every(s => s.disconnected));
+  }
+});
+
+test("a late local error uses the short station signal when its backup notice no longer fits", async t => {
+  const r = timedReceiver();
+  t.after(() => r.radio.stop());
+  r.listening.select("station");
+  const track = { audio_url: "/track/local:" + "c".repeat(64) };
+  r.audio.readyState = 0;
+  r.radio.sync(announcedSong(8, { track }));
+  r.advance(3);
+  r.audio.onerror();
+  await flush();
+  assert.ok(r.signals.some(s => !s.disconnected && s.until === 8));
+  const count = r.signals.length;
+  r.radio.sync(announcedSong(5, { track }));
+  assert.equal(r.signals.length, count);
+  assert.equal(r.elements.hear.hidden, true);
+  assert.deepEqual(r.audio.plays, []);
+  r.advance(5);
+  r.fire(5000);
+  assert.ok(r.signals.every(s => s.disconnected));
+});
+
+test("a blocked station signal offers a gesture until unlock or cut and never replays expired audio", async t => {
+  for (const action of ["unlock", "resume", "expire"]) {
+    const r = timedReceiver();
+    t.after(() => r.radio.stop());
+    r.listening.select("station");
+    let ended = 0;
+    r.radio.setOnTrackEnded(() => { ended++; });
+    r.context.state = "suspended";
+    let release;
+    const pending = new Promise(resolve => { release = resolve; });
+    r.context.resume = () => action === "unlock" ? Promise.reject({ name: "NotAllowedError" }) : pending;
+    r.radio.sync(announcedSong(5));
+    await flush();
+    assert.equal(r.elements.hear.hidden, false, action);
+    if (action !== "resume") {
+      r.radio.unmuteNow();
+      await flush();
+      assert.equal(r.elements.hear.hidden, false, "the browser still blocks this gesture");
+    }
+    if (action !== "expire") {
+      r.advance(2);
+      if (action === "unlock") {
+        r.context.resume = async () => { r.context.state = "running"; };
+        r.radio.unmuteNow();
+      } else {
+        r.context.state = "running";
+        release();
+      }
+      await flush();
+      assert.equal(r.elements.hear.hidden, true);
+      assert.ok(r.signals.some(s => !s.disconnected && s.until === r.context.currentTime + 3));
+      r.advance(3);
+      r.fire(action === "unlock" ? 3000 : 5000);
+    } else {
+      r.advance(5);
+      r.fire(5000);
+      assert.equal(r.elements.hear.hidden, true);
+      r.context.state = "running";
+      release();
+      await flush();
+    }
+    assert.equal(ended, 1);
+    assert.ok(r.signals.every(s => s.disconnected));
+    assert.equal(r.elements.hear.hidden, true);
+  }
+});
+
+test("a delayed station introduction can yield to the local signal without launching the original", async t => {
+  for (const wait of ["metadata", "play"]) {
+    const r = timedReceiver();
+    t.after(() => r.radio.stop());
+    let release;
+    r.listening.select("station");
+    if (wait === "metadata") r.audio.readyState = 0;
+    else r.audio.play = () => new Promise(resolve => { release = resolve; });
+    r.radio.sync(announcedSong(8));
+    await flush();
+    r.advance(3);
+    if (release) release();
+    else r.audio.loadedmetadata();
+    await flush();
+    assert.equal(r.embed.children.length, 0);
+    assert.ok(r.signals.length, wait);
+    assert.equal(r.elements.hear.hidden, true);
+    r.listening.select("apple_music");
+    await flush();
+    assert.ok(r.embed.children.length);
+    assert.ok(r.signals.every(s => s.disconnected));
+  }
+});
+
+test("a station signal yields to an extended slot and cannot outlive Stop or a new channel", async t => {
+  for (const action of ["extend", "stop", "channel"]) {
+    const r = timedReceiver();
+    t.after(() => r.radio.stop());
+    let ended = 0;
+    r.radio.setOnTrackEnded(() => { ended++; });
+    r.listening.select("station");
+    r.radio.sync({ ...announcedSong(3), channel: { id: "main" } });
+    assert.ok(r.signals.length);
+    const old = [...r.timers].find(([, ms]) => ms === 3000)[0];
+    if (action === "stop") r.radio.toggleTune();
+    else r.radio.sync({ ...announcedSong(20), channel: { id: action === "channel" ? "other" : "main" } });
+    await flush();
+    assert.ok(r.signals.every(s => s.disconnected));
+    assert.deepEqual(r.audio.plays, action === "stop" ? [] : [0]);
+    old();
+    assert.equal(ended, 0);
+  }
+});
+
+test("a short station signal never interrupts an already playing fallback on a fresh poll", async t => {
+  for (const initial of ["failed", "missing"]) {
+    const r = videoReceiver();
+    t.after(() => r.radio.stop());
+    r.listening.select("station");
+    const track = { video: "B".repeat(11) };
+    const first = announcedSong(10, { track });
+    if (initial === "missing") delete first.playing.announced_interval;
+    r.radio.sync(first);
+    await flush();
+    if (initial === "failed") {
+      assert.equal(r.audio.src, original.audio_url);
+      r.audio.onerror();
+      await flush();
+    }
+    assert.deepEqual(r.loads, [110], initial);
+    r.playing(110);
+    r.advance(5);
+    r.position(115);
+    r.radio.sync(announcedSong(5, { track }));
+    await flush();
+    assert.equal(r.radio.youtubePlayback(), "playing", initial);
+    assert.deepEqual(r.stops, []);
+    assert.equal(r.signals.length, 0);
+  }
+});
+
+test("a listener who paused the playing fallback does not hear the short station signal", async t => {
+  for (const refresh of ["poll", "return", "recovery"]) {
+    const r = videoReceiver();
+    t.after(() => r.radio.stop());
+    r.listening.select("station");
+    const track = { video: "B".repeat(11) };
+    const first = announcedSong(10, { track });
+    delete first.playing.announced_interval;
+    r.radio.sync(first);
+    await flush();
+    r.playing(110);
+    r.pause();
+    if (refresh === "return") r.radio.onVisible();
+    r.advance(5);
+    r.radio.sync(announcedSong(5, { track }), 0, { force: refresh === "recovery" });
+    await flush();
+    assert.equal(r.signals.length, 0);
+    assert.deepEqual(r.loads, [110], refresh);
+    assert.deepEqual(r.stops, []);
+    r.listening.select("station");
+    await flush();
+    assert.ok(r.signals.some(s => !s.disconnected));
+  }
+});
+
+test("an explicit station choice still replaces an already playing provider near the cut", async t => {
+  const r = videoReceiver();
+  t.after(() => r.radio.stop());
+  r.radio.sync(announcedSong(5, { track: { video: "B".repeat(11) } }));
+  await flush();
+  r.playing(115);
+  assert.equal(r.radio.youtubePlayback(), "playing");
+  r.listening.select("station");
+  await flush();
+  assert.equal(r.radio.youtubePlayback(), null);
+  assert.deepEqual(r.stops, [115]);
+  assert.ok(r.signals.some(s => !s.disconnected && s.until === 5));
+});
+
+test("a matching station master still plays near the cut", async t => {
+  const r = timedReceiver();
+  t.after(() => r.radio.stop());
+  r.listening.select("station");
+  const local = "/track/local:" + "c".repeat(64);
+  r.radio.sync(announcedSong(5, { track: { apple_song: "111", alternatives: [{ audio_url: local }] } }));
+  await flush();
+  assert.equal(r.audio.src, local);
+  assert.deepEqual(r.audio.plays, [115]);
+  assert.equal(r.signals.length, 0);
 });
 
 test("incomplete disclosures and players without announcement support leave the original selected", () => {

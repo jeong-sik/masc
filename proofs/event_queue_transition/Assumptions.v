@@ -89,3 +89,17 @@ Print Assumptions Destination.replay_iff.
 Print Assumptions Destination.binding_conflict.
 Print Assumptions Destination.after_acceptance.
 Print Assumptions Destination.no_pending_return.
+Print Assumptions ReturnedVerdict.unbound.
+Print Assumptions ReturnedVerdict.sync_iff.
+Print Assumptions ReturnedVerdict.after_forwarding.
+Print Assumptions ReturnedVerdict.pending_conflict.
+Print Assumptions ReturnedVerdict.history_conflict.
+Print Assumptions ReturnedVerdict.digest_conflict.
+Print Assumptions ReturnedVerdict.never_insert_return.
+Print Assumptions VerdictArchive.completion_absorbs.
+Print Assumptions VerdictArchive.projection_order.
+Print Assumptions VerdictArchive.replay.
+Print Assumptions VerdictArchive.terminal_blocks_reinsertion.
+Print Assumptions VerdictArchive.invalid_withheld.
+Print Assumptions VerdictArchive.returned_iff.
+Print Assumptions VerdictArchive.old_binding_alone.

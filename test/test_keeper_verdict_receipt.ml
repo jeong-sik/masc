@@ -401,7 +401,7 @@ let place base_path (transfer : P.accepted_transfer) =
     ~base_path ~keeper_name:transfer.to_keeper ~transfer
     ~after_commit:ignore ~authorize_first_projection:(fun () -> Ok ())
 
-let test_reverse_before_ledger_repair () =
+let test_reverse_before_ledger_repair verdict () =
   with_workspace (fun base_path ->
     let load keeper_name = ok (P.load_state_result ~base_path ~keeper_name) in
     let outstanding keeper_name = S.transition_outbox (load keeper_name) in
@@ -420,24 +420,107 @@ let test_reverse_before_ledger_repair () =
       ok (P.project_transition_outbox_result ~base_path ~keeper_name
             ~append_before_retire:(fun _ _ -> Ok ()) ~retain_previous:(fun _ -> false))
     in
-    let source = unrelated in
-    ignore (ok (P.enqueue_stimulus_if_absent_result ~base_path ~keeper_name source));
+    let original = match verdict with
+      | `Other -> unrelated
+      | `Approval -> approved "task-returned"
+      | `Rejection -> rejected "needs work" in
+    let retry () = match verdict with
+      | `Other -> ()
+      | `Approval | `Rejection -> check Verdict_pending (send base_path original) in
+    (match verdict with
+     | `Other ->
+       ignore (ok (P.enqueue_stimulus_if_absent_result ~base_path ~keeper_name original))
+     | `Approval | `Rejection -> retry ());
+    let selection = List.hd (pending base_path) in
+    let urgency = if original.urgency = Q.Low then Q.Immediate else Q.Low in
+    ignore (ok (P.reprioritize_pending_result ~base_path ~keeper_name ~selection ~urgency ()));
+    let source = {original with urgency} in
     let there = move keeper_name "receiver" "there" in
     ignore (ok (place base_path there));
     let back = move "receiver" keeper_name "back" in
     Alcotest.(check int) "first source still awaits its ledger" 1
       (List.length (outstanding keeper_name));
     ignore (ok (place base_path back));
+    let returned = List.hd (pending base_path) in
+    (match verdict with
+     | `Other ->
+       let stale = S.resolve_pending_selection ~source_ref:(S.source_snapshot_ref source)
+           ~source_incarnation:there.source_incarnation (load keeper_name) in
+       Alcotest.(check bool) "old screen cannot withdraw the returned event" true
+         (Int64.compare returned.admitted_revision there.source_incarnation > 0
+          && Result.is_error stale)
+     | `Approval | `Rejection -> retry ());
     retire "receiver";
     P.For_testing.reset_snapshot_cache_for_testing ();
     ignore (ok (place base_path there));
     retire keeper_name;
+    retry ();
+    let other = { unrelated with post_id = "displace-outgoing" } in
+    ignore (ok (P.enqueue_stimulus_if_absent_result ~base_path ~keeper_name other));
+    let other_entry = List.find (fun (e : S.pending_selection) -> e.source = other) (pending base_path) in
+    ignore (ok (P.terminalize_pending_turn_completed_result
+      ~base_path ~keeper_name ~applied_at:5. ~selection:other_entry ()));
+    retire keeper_name;
+    P.For_testing.reset_snapshot_cache_for_testing ();
+    (match verdict with
+     | `Other -> ()
+     | `Approval | `Rejection ->
+       let attempted = ref false in
+       let result = P.For_testing.recover_retained_verdict_with
+         ~save_receipt:(fun _ _ -> Alcotest.fail "digest already installed")
+         ~sync_receipt:(fun _ -> attempted := true; Error "unconfirmed prior transfer")
+         ~base_path ~keeper_name original in
+       Alcotest.(check bool) "returned verdict still requires its digest" true
+         (!attempted && Result.is_error result));
+    retry ();
+    Alcotest.(check bool) "the return keeps its exact selection" true (pending base_path = [returned]);
     ignore (ok (place base_path back));
     Alcotest.(check bool) "both transitions projected" true
       (outstanding keeper_name = [] && outstanding "receiver" = []);
     Alcotest.(check bool) "only the returned post is pending" true
       (Q.to_list (S.pending (load keeper_name)) = [source]
-       && S.pending_selections (load "receiver") = []))
+       && S.pending_selections (load "receiver") = []);
+    match verdict with
+    | `Other -> ()
+    | `Approval | `Rejection ->
+      ignore (ok (P.reprioritize_pending_result ~base_path ~keeper_name
+        ~selection:returned ~urgency:Normal ()));
+      retry ();
+      let current = List.hd (pending base_path) in
+      ignore (move keeper_name "elsewhere" "onward");
+      retire keeper_name;
+      ignore (ok (P.enqueue_stimulus_if_absent_result ~base_path ~keeper_name current.source));
+      Alcotest.(check bool) "a former binding cannot prove a new arrival" true
+        (Result.is_error (send base_path original)))
+
+let test_unbound_return () =
+  with_workspace (fun base_path ->
+    let source = approved "task-no-return" in
+    check Verdict_pending (send base_path source);
+    let forged : P.accepted_transfer =
+      { from_keeper = "elsewhere"; to_keeper = keeper_name
+      ; operator_operation_id = "move-another-priority"; source_incarnation = 1L
+      ; target_trace_id = ok (Keeper_id.Trace_id.of_string "target-trace")
+      ; source = {source with urgency = Immediate} } in
+    Alcotest.(check bool) "no second pending row under another priority" true
+      (Result.is_error (place base_path forged));
+    complete base_path;
+    ok (project base_path);
+    ignore (ok (P.enqueue_stimulus_if_absent_result ~base_path ~keeper_name source));
+    Alcotest.(check bool) "reinserted without an incoming transfer" true
+      (Result.is_error (send base_path source));
+    ignore (ok (place base_path {forged with source}));
+    Alcotest.(check bool) "a binding cannot override a completed turn" true
+      (Result.is_error (send base_path source));
+    ignore (ok (P.enqueue_stimulus_if_absent_result ~base_path ~keeper_name unrelated));
+    let selection = List.find (fun (s : S.pending_selection) ->
+      s.source = unrelated) (pending base_path) in
+    ignore (ok (P.terminalize_pending_turn_completed_result
+      ~base_path ~keeper_name ~selection ~applied_at:6. ()));
+    ok (project base_path);
+    P.For_testing.reset_snapshot_cache_for_testing ();
+    Alcotest.(check bool) "archiving a completed turn preserves refusal" true
+      (Result.is_error (send base_path source)))
 
 let test_operation_owner () =
   with_workspace (fun base_path ->
@@ -651,7 +734,13 @@ let test_damaged_transfer surface () =
 let () =
   Alcotest.run "Task verdict receipts"
     [ "destination",
-      [ Alcotest.test_case "return while source ledger is blocked" `Quick test_reverse_before_ledger_repair
+      [ Alcotest.test_case "return while source ledger is blocked" `Quick
+          (test_reverse_before_ledger_repair `Other)
+      ; Alcotest.test_case "approval retry after return" `Quick
+          (test_reverse_before_ledger_repair `Approval)
+      ; Alcotest.test_case "rejection retry after return" `Quick
+          (test_reverse_before_ledger_repair `Rejection)
+      ; Alcotest.test_case "unbound reinsert and duplicate priority" `Quick test_unbound_return
       ; Alcotest.test_case "operation ids belong to the sending keeper" `Quick test_operation_owner
       ; Alcotest.test_case "authorization failure is read-only" `Quick test_target_checks_authority
       ; Alcotest.test_case "invalid outgoing identity" `Quick test_bad_transfer_sender

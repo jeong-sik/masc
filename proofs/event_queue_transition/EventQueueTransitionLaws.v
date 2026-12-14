@@ -1130,3 +1130,116 @@ Proof. intros H. apply receive_iff. auto. Qed.
 End Admission.
 
 End Destination.
+
+(** A previously delivered verdict can return to its original queue.
+    Only an exact target binding for the single pending entry permits
+    carrying forward evidence about prior outgoing transfers. A digest
+    must still be confirmed independently of the pending queue. *)
+Module ReturnedVerdict.
+
+Inductive plan := Ordinary (action : Receipt.action) | Sync_return.
+
+Definition route (received : bool) (pending past digest : Verdict.evidence) :=
+  match received, pending, past, digest with
+  | true, Verdict.Pending, (Verdict.Absent | Verdict.Settled), Verdict.Settled =>
+    Sync_return
+  | true, Verdict.Pending, Verdict.Settled, Verdict.Absent =>
+    Ordinary Receipt.Resume
+  | _, _, _, _ => Ordinary (Receipt.route digest (Verdict.combine pending past))
+  end.
+
+Theorem unbound pending past digest :
+  route false pending past digest =
+  Ordinary (Receipt.route digest (Verdict.combine pending past)).
+Proof. reflexivity. Qed.
+
+Theorem sync_iff received pending past digest :
+  route received pending past digest = Sync_return <->
+  received = true /\ pending = Verdict.Pending /\
+  (past = Verdict.Absent \/ past = Verdict.Settled) /\ digest = Verdict.Settled.
+Proof. destruct received, pending, past, digest; simpl; intuition congruence. Qed.
+
+Theorem after_forwarding digest :
+  digest = Verdict.Absent \/ digest = Verdict.Settled ->
+  route true Verdict.Pending Verdict.Settled digest =
+    match digest with
+    | Verdict.Absent => Ordinary Receipt.Resume
+    | _ => Sync_return
+    end.
+Proof. intros [-> | ->]; reflexivity. Qed.
+
+Theorem pending_conflict received past digest :
+  route received Verdict.Conflict past digest = Ordinary Receipt.Withhold.
+Proof. destruct received, past, digest; reflexivity. Qed.
+
+Theorem history_conflict received pending digest :
+  route received pending Verdict.Conflict digest = Ordinary Receipt.Withhold.
+Proof. destruct received, pending, digest; reflexivity. Qed.
+
+Theorem digest_conflict received pending past :
+  route received pending past Verdict.Conflict = Ordinary Receipt.Withhold.
+Proof. destruct received, pending, past; reflexivity. Qed.
+
+Theorem never_insert_return received past digest :
+  route received Verdict.Pending past digest <> Ordinary Receipt.Insert.
+Proof. destruct received, past, digest; discriminate. Qed.
+
+End ReturnedVerdict.
+
+(** A compact transfer receipt must never erase evidence that a verdict
+    finished. A live return is associated with a specific local arrival.
+    The receiver certificate, old binding and pending entry must agree. *)
+Module VerdictArchive.
+Inductive history := Missing | Forwarded | Finished | Invalid.
+
+Definition store (prior : history) (forward : bool) :=
+  match prior with
+  | Invalid => Invalid
+  | Finished => Finished
+  | Missing | Forwarded => if forward then Forwarded else Finished
+  end.
+
+Definition route prior (received : bool) pending past :=
+  let evidence :=
+    match prior with
+    | Missing => Verdict.Absent
+    | Forwarded | Finished => Verdict.Settled
+    | Invalid => Verdict.Conflict
+    end in
+  let eligible := match prior with Missing | Forwarded => received | _ => false end in
+  ReturnedVerdict.route eligible pending past evidence.
+
+Theorem completion_absorbs prior direction :
+  prior <> Invalid -> store (store prior false) direction = Finished.
+Proof. destruct prior; intuition congruence. Qed.
+
+Theorem projection_order prior first second :
+  store (store prior first) second = store (store prior second) first.
+Proof. destruct prior, first, second; reflexivity. Qed.
+
+Theorem replay prior direction :
+  store (store prior direction) direction = store prior direction.
+Proof. destruct prior, direction; reflexivity. Qed.
+
+Theorem terminal_blocks_reinsertion received past :
+  route Finished received Verdict.Pending past = ReturnedVerdict.Ordinary Receipt.Withhold.
+Proof. destruct past; reflexivity. Qed.
+
+Theorem invalid_withheld received pending past :
+  route Invalid received pending past = ReturnedVerdict.Ordinary Receipt.Withhold.
+Proof. destruct pending, past; reflexivity. Qed.
+
+Theorem returned_iff prior received pending past :
+  route prior received pending past = ReturnedVerdict.Sync_return <->
+  prior = Forwarded /\ received = true /\ pending = Verdict.Pending /\
+  (past = Verdict.Absent \/ past = Verdict.Settled).
+Proof.
+  unfold route. rewrite ReturnedVerdict.sync_iff.
+  destruct prior; simpl; intuition congruence.
+Qed.
+
+Theorem old_binding_alone past :
+  route Forwarded false Verdict.Pending past = ReturnedVerdict.Ordinary Receipt.Withhold.
+Proof. destruct past; reflexivity. Qed.
+
+End VerdictArchive.

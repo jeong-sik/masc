@@ -207,3 +207,28 @@ module Destination :
     ('a1 -> bool) -> ('a1 -> bool) -> ('a2 -> bool) -> ('a2 -> bool) -> 'a1
     list -> 'a2 list -> action
  end
+
+module ReturnedVerdict :
+ sig
+  type plan =
+  | Ordinary of Receipt.action
+  | Sync_return
+
+  val route :
+    bool -> Verdict.evidence -> Verdict.evidence -> Verdict.evidence -> plan
+ end
+
+module VerdictArchive :
+ sig
+  type history =
+  | Missing
+  | Forwarded
+  | Finished
+  | Invalid
+
+  val store : history -> bool -> history
+
+  val route :
+    history -> bool -> Verdict.evidence -> Verdict.evidence ->
+    ReturnedVerdict.plan
+ end

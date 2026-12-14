@@ -1,5 +1,145 @@
 ## [Unreleased]
 
+## [0.83.64] - 2026-12-14
+
+### Upgrade notes
+
+- The first activity write upgrades the local activity database to version 3. Retain a pre-upgrade copy if you plan to roll back to an older reader (#59134).
+
+### Added
+
+- Let presenters switch tasks during music after the next spoken line is ready, report when to return, and route only current programme and panel cues through Patchbay (#59061).
+- Fill host handovers with prepared station notices or announced originals and keep one week of voice recordings (#59091).
+- Rotate station IDs and originals by month, limit campaign and ad slots by channel and date, and reload approved material while live (#59102).
+- Collect fresh newsroom leads, verify dates before airing and show the source with the live script (#59120).
+- Slack workspace and Discord server identifiers now distinguish recorded conversations in external activity when the source supplies them (#59129).
+- Filter the connector timeline by workspace, project and local hour. Open individual results from a compact list when you need the details (#59130).
+- See each saved cable’s latest signal and pending Keeper deliveries alongside messages and tool calls in time order (#59131).
+- Search for a messenger, Keeper tool, Webhook or device in Add connection and preview the selected trigger route before saving (#59132).
+- Jump between the timeline and a specific Keeper, service, Webhook binding or patch, and pick a local hour from the activity chart. Open Add connection from command search (#59133).
+- The connector timeline remembers filters per account and workspace. Show only Webhook problems or hide all Webhooks to make room for other activity (#59134).
+- Read Jira issues and Confluence pages with people, status, rich text, tables, image previews and links to the original item in the connector timeline (#59135).
+- Review Slack reactions and files, GitHub pull request changes, Drive thumbnails, Notion icons and email attachments directly in recorded results (#59136).
+- Add 2-click Webhook setup from Keeper Config (`+ Webhook 연결` deep-link with `?keeper=`) and Patchbay Step 1 (`⚡ 바로 연결` quick-connect + compact target selector), hide redundant signing-key prompts for URL-token outbound webhooks (`discord_v1`, `slack_v1`), and add inline Step 3 external Signing Secret replacement and patch save/activation controls (#59152).
+- Add a supervised 1-click webhook-only HTTPS tunnel (`cloudflared` Quick Tunnel and foreground `tailscale funnel`) with a dedicated `Webhook_tunnel_host` request authority class, fail-closed `Server_http_ingress` scope guard (`POST /api/v1/lane-webhooks/<installation>/<binding>` only, `peer_is_loopback = false`, isolated rate-limit bucket), `/api/v1/lane-addons/webhook-tunnel{,/start,/stop}` routes, and live Step 3 URL/curl upgrade controls (#59153).
+- Add 1-click remote webhook auto-registration for GitHub (`POST /repos/{owner}/{repo}/hooks`) and Linear (GraphQL `webhookCreate`) over in-memory Eio TLS (`Masc_http_client.post_sync`), reading already-provisioned inbound signing secrets exclusively on the host via `Lane_webhook_binding.read_inbound_secret_for_remote_registration`, deriving public `https://` endpoints strictly on the server, and wiring `/api/v1/lane-addons/webhook-remote/{targets,register}` into Patchbay Step 3 (#59154).
+- Recorded MCP results can show a service card alongside user-visible inline and embedded images. Repeated text and structured copies display once (#59165).
+- See profile photos in connector cards and tables, read returned Jira comments, and distinguish GitHub reviewers and Drive editors. Load remote portraits together for one result or individually (#59166).
+- Give assigned radio desks a three-month rotation forecast, new edition notices and news feed outage alerts (#59188).
+- Let presenters and editors read the publisher summary for a current wire lead through the radio desk (#59194).
+- Check the complete ordered Rocq report and the published bytes again before exposing closed counts (#59196).
+- Successful Rocq workflow runs publish a checked verification report for the tested checkout (#59220).
+- Prepare seasonal station music with a spoken introduction for listeners who select it or need a fallback. Keep the song history and the next live handoff on schedule (#59223).
+- A Keeper integration test checks mixed schedule delivery and cancellation in actual model requests alongside Board-only delivery (#59230).
+- Stage new radio campaigns and seasonal clips alongside the approved library without regenerating existing recordings. The preparation tool checks both the current library and the combined candidate before replacing a review file (#59238).
+- Show Keepers the next scheduled radio programme and its topic during the current broadcast. The preview distinguishes an invited presenter from the confirmed cover and skips a slot lost to a clock change (#59246).
+- Review a finished radio programme with `radio_shifts(action="report")` or `radio-ctl.py shift-report`. Compare the assignment with real presenter starts, logged coverage, music introductions and panel outcomes. Unpublished responses and withdrawn audio stay out of the transcript (#59247).
+- The radio news editor can recommend a checked article for a particular time window. The on-air host sees its citation at the next regular cue and still decides whether to report it. A withdrawn feed can no longer start a queued bulletin between updates (#59262).
+- Station editors can see when the four-hour rest between plays leaves too few distinct announcements to cover the scheduled advertising or campaign slots. The radio calendar shows the affected hours and minimum shortfall for each channel (#59265).
+- Radio operators can use `radio-ctl.py` to inspect a channel's rotation forecast and current news leads, page through a month's recordings and read a publisher summary before deciding whether to cover the story (#59269).
+- Detect publication, removal and changes to the proof and extraction files used by the Rocq reader (#59273).
+- Report Rocq watch availability independently in the authenticated health probe and full health summary (#59274).
+- Use `posted_only=true` on `masc_messages` to page through posts from external callers, operators and Keepers without reading task activity (#59280).
+- The text and JSON workspace message resources accept `posted_only=true` to select announcements and mentions before limiting the results (#59281).
+- Verify an approval against its exact pending record and the completed live or archived Task before publication (#59284).
+- Radio operators can use `radio-ctl.py news-leads` to review pending or approved stories in deadline order, including stories outside the three latest headlines in the channel overview (#59294).
+- Radio can keep its public receiver online during a Lane restart. Listeners share an announced station break on the current channel and rejoin the live programme on recovery. The optional receiver runs under its own supervisor. See [listener setup](../addons/radio/README.md#keep-the-public-address-available-during-a-restart) (#59312).
+- Shared storage now supports server-discovered operator-owned local and cloud-sync presets (`sharedStoragePresets`), one-touch unassigned preset registration (`registerSharedStoragePreset`), and revision-checked folder removal (`removeSharedStorage`) without accepting arbitrary host paths over GraphQL (#59319).
+- Settings → Storage now offers one-touch connection cards for server-detected iCloud Drive, Dropbox, Google Drive, OneDrive, and local shared folders, an optional custom name/subfolder form, and two-step revision-checked folder disconnection directly in the Dashboard (#59320).
+
+### Changed
+
+- Patchbay preserves all four wake modes through the verified Sample & Hold decision, including active-turn cues (#59204).
+- When several cables reach a Keeper together, Patchbay keeps the first strongest wake and records active and passive contributors separately (#59205).
+- Contributor guides and the PR checklist now trace modeled changes through Rocq and their product callers (#59221).
+- Keeper turn selection uses Rocq to distinguish the primary channel from accompanying schedule, backlog and approval work (#59227).
+- Clarify who can inspect live verification coverage and check automatic refresh through the observer stream (#59275).
+- After a payment refusal without a retry time, a Keeper first sends a short check on that account. A repeat HTTP 402 skips assembling the conversation. Recovery can add one short model call (#59298).
+
+### Fixed
+
+- Keep a single Radio Lane Add-on roster consistent across channel schedules, accepted substitutes, host controls, and guest invitations. Preserve earlier shift decisions when a programme changes (#59048).
+- Expire queued segments and panel answers at handover. Count host speech and requested songs only when their audio starts, and use the same airtime in the receiver and playlist (#59049).
+- Reuse verified station recording durations and recent rotation after a worker restart (#59151).
+- Reject a blank Linear team ID or a conflicting choice of one team and all public teams before registration. Show what the all-teams option covers and where to manage a quick connection (#59154).
+- When GitHub returns success without a usable webhook ID, direct the operator to check the repository’s Webhooks settings before retrying (#59154).
+- When a Keeper filter hides matching patch activity, clear just that filter and keep the other timeline settings. The connection wizard also waits for the current module list before selecting a signal port or replacing a missing module (#59166).
+- Keep matching Keeper tools available in Add connection when a device matches the same search. Searching for Shortcut or typing `doc` for Google Docs now shows both choices (#59166).
+- Hold panel calls until their question starts, preserve shift receipts across upgrades and end relief offers at handover (#59189).
+- Read Rocq evidence independently of external specifications under one valid GraphQL observation time (#59197).
+- Keep valid Rocq observations when external entries are malformed and reject ambiguous counts, paths and dates (#59198).
+- Keep a relief presenter on one channel through their song. Respect each show's panel roster and let accepted answers and news finish before inviting their speakers elsewhere (#59200).
+- Recheck reviewed radio copy while a song is playing, withdraw stale panel calls and protect live bulletins from ad delays and feed changes (#59203).
+- Patchbay validates deadlines and direct cue routes before delivery, and can route independent work while an earlier deadline is unusable (#59206).
+- Keeper cues and pending cable activity follow the original issued occurrence and retain valid earlier deliveries after a schedule edit (#59207).
+- Reserve a guest for a reviewed question before it airs. Offer relief work again when a lineup change, lost recording or programme handover makes that invitation unplayable (#59209).
+- Keep back announcements next to their song, stop redundant preparation reminders during review and withdraw pending scripts when a channel is disabled (#59210).
+- Withdraw unplayed radio cues, paired tracks and pending Patchbay notices once the seven-day window passes, including during a pause or restart (#59213).
+- Return delayed YouTube playback to the current live position, respect newer programme cutoffs and show listeners when to retry (#59214).
+- Notify the radio desk when a recording, notice or campaign window changes without changing counts. Editors can inspect the titles and playable dates for each forecast month (#59216).
+- Recheck the live playout deadline after station and audio waits. Withdraw invitations for expired questions that an older radio worker cancelled before they aired (#59217).
+- Avoid reloading the same YouTube song when returning during a seek. Honor updated airtime and keep a pause from starting backup music (#59218).
+- Avoid duplicate relief calls when the presenter finishes a live sign-off inside the last four minutes of a radio shift. Unanswered requests and panel questions still wake the team (#59224).
+- Patchbay recovery tests now wait for the original child through interrupted system calls (#59226).
+- A Keeper that serves a schedule during a reaction now remembers the reaction at its next self-wake (#59228).
+- Withdrawn queue entries no longer count as schedule receipts when calculating the next Keeper wake (#59229).
+- Allow a full station recording and its introduction to exceed ten minutes when preparing listener music. Keep the time limit for short broadcast notices (#59232).
+- Give the station introduction enough time after a player switch. End an expired interval once and let a revised programme resume after a delayed browser wake (#59233).
+- A checkpoint can check the next queued request when its unfinished schedule was withdrawn and all other inputs settled (#59235).
+- Refresh the radio level meter from actual playback when a restored window gets a single animation frame while the speaker is paused (#59236).
+- Keep hourly Keeper memory counts tied to the journal and the snapshot that produced them (#59240).
+- Match the complete replayed Keeper snapshot to its recorded digest before using it for a trend (#59241).
+- Check the identities of additions, removals and reobservations when reconstructing hourly Keeper history (#59242).
+- Keep independently witnessed memory counts when an earlier Keeper entry contradicts the journal (#59243).
+- Check the latest rewrite even when the selected period contains only unchanged Keeper images (#59244).
+- Prevent compaction from certifying a contradictory Keeper withdrawal or write command (#59248).
+- Keep radio previews, bookings and active presenters aligned across partial clock changes and timetable edits. A skipped hour can no longer return the following programme’s booking (#59252).
+- Patchbay no longer shows a group input that was waiting when a cable was rewired under the same id as traffic on the new jack, and a late old input no longer replaces the new wiring's last activity (#59256).
+- The radio shift report counts an instantly skipped microphone start without treating it as the host's return after a panel decline or timeout. A spoken return after the hour remains linked to the earlier decision (#59257).
+- Reject circular support for withdrawn Keeper facts while allowing independently grounded alternatives (#59259).
+- Check that earlier Keeper edits and support reports could coexist before a new inventory was adopted (#59260).
+- Verify retained dependencies and the exact prior fact recorded by a Keeper snapshot (#59261).
+- Reopening a radio channel with the same presenter now separates the previous shift's conversations, return times and music introductions from the new broadcast. A continuous show can still carry a discussion across the hour (#59263).
+- Keeper memory history now checks archived edits and the source of the latest change before reporting a fact count. Reading a newer snapshot during a journal scan no longer adds the later observation to the captured history (#59264).
+- Radio status now shows the same publisher and expiry for a news headline and its recommendation, even when feed settings change during the request. Presenters can still see saved headlines while a settings error pauses new checks (#59267).
+- Radio listeners can search for a one-character song title, choose the right recording and then send it to the DJ. Editing the search clears old results immediately. Selecting an Apple Music search result keeps the song ID for that version (#59268).
+- The radio editorial overview now shows whether the channel is enabled when the worker supplies that information. Calendar help explains why the list can include more recordings than the playable inventory (#59270).
+- Reject Rocq counts if the publication or input inventory changes during the final comparison (#59271).
+- Wait for confirmed verification file bindings before reporting live coverage (#59272).
+- Keep repeated or unrequested verification replies from renewing stale TUI evidence (#59276).
+- Radio withdraws unplayed copy when a publisher corrects a headline. The replacement requires its own source check. Conflicting editions are held for review, and delayed polls can no longer replace newer news (#59279).
+- The workspace dashboard now refreshes the full timeline and the new `posted_only=true` view together when a message is committed (#59282).
+- Prevent late approval snapshots from creating new Keeper notifications after Task deletion or confirmation (#59285).
+- Reject repeated lifecycle fields before a stored Task can authorize a transition or verdict notification (#59286).
+- Recheck the full Task approval and any missing Keeper route before retiring its delivery record, retaining work on unreadable or mismatched Keeper metadata (#59287).
+- Keep the original HTTP status and provider retry time for payment errors so Keeper attempts respect stated resets (#59296).
+- Account observations distinguish HTTP 402 from structured quota errors returned with HTTP 400, 403 or 422 across Keeper and Exact lanes (#59297).
+- Slack Socket Mode now reads the `reason` of Slack's `disconnect` message from beside `type`, where Slack puts it. Before, every connection refresh was logged as an envelope parse error and the gateway kept the old socket until Slack closed it (#59301).
+- Keep the first words of radio introductions after a brief standby, including when the listener returns to the tab before the introduction starts (#59340).
+- When a playing YouTube song gets stuck buffering, the radio tries another available source and respects manual pauses and the live cutoff (#59351).
+- A slow Radio Patchbay receipt no longer holds up every available DJ and guest route. Retries keep the original event ID, and the operator timeout now covers the workspace check as well as individual HTTP requests. (#59352)
+
+### Performance
+
+- Reduce temporary allocations when reading escaped checkpoint and event strings by decoding short escapes in the reader's private buffer (#59079).
+- Read compact JSON object and array boundaries directly while preserving field order, duplicate keys and the original parser's diagnostics (#59080).
+- Reduce checkpoint restore time by using the same compact reader for the head, turn segments, bundle headers and header objects (#59081).
+- Check checkpoint fields in writer order without sorting keys while retaining validation for reordered, duplicate and missing fields (#59082).
+- The next-request forecast and the input checkpoint producer gain tail entry points: given only the checkpoint tail, each gives the whole history's answer or answers `Whole_history_required` when a position it reads lies before the tail; a range opened at a tail's first atom takes the same "[context window]" preamble the whole history gives; nothing calls the tail entries yet (#59313)
+- Use one observation for the 24-hour scorecard, paths and Keeper groups when publishing both dashboard shell views (#59344).
+- Read the same Keeper metadata once for matching full and light dashboard views while preserving their separate boot rules and diagnostics (#59345).
+- Count running Keepers from the readable persisted metadata already collected for a full dashboard view (#59346).
+- Batch the dashboard worker’s Keeper metadata reads with cancellation checks between files (#59347).
+- Use each declared Keeper’s boot profile once per full dashboard or Tools projection and pick up file changes on the next projection (#59348).
+
+### Documentation
+
+- Added an RFC for Keepers answering Slack with rich Block Kit blocks, named templates and files in one message, and reading the files people post (#59303).
+
+### Internal
+
+- A pull request that only folds `changelog.d/` into `CHANGELOG.md` no longer runs the OCaml `type-check` job, which took 7 to 9 minutes on each refold head of v0.83.63; the folded changelog is not a build input (#59239).
+
 ## [0.83.63] - 2026-12-13
 
 ### Upgrade notes

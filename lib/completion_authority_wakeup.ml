@@ -252,26 +252,27 @@ let reconcile_approvals ~config =
   let open Result.Syntax in
   let* pending = Workspace_task_approval_outbox.pending config in
   let deliver report (item : Masc_domain.pending_completion_approval) =
-    let outcome =
-      match Keeper_task_outcome_wake.wake_approved_producer
-              ~config ~producer:item.producer ~task_id:item.task_id
-              ~verification_id:item.verification_id ~authority:item.authority with
-      | Keeper_task_outcome_wake.Queued_for_later _
-      | Keeper_task_outcome_wake.Signaled _
-      | Keeper_task_outcome_wake.Durable_deferred _ -> Ok `Queued
-      | Keeper_task_outcome_wake.Durable_wake_failed { keeper_name; detail } ->
+    let acknowledged =
+      let open Keeper_task_outcome_wake in
+      let acknowledge outcome =
+        Workspace_task_approval_outbox.acknowledge config
+          ~task_id:item.task_id ~verification_id:item.verification_id
+        |> Result.map (fun () -> outcome)
+      in
+      match wake_approved_producer ~config ~item with
+      | Approval_superseded -> Ok `Superseded
+      | Approval_delivery (Queued_for_later _ | Signaled _ | Durable_deferred _) ->
+        acknowledge `Queued
+      | Approval_delivery (Durable_wake_failed { keeper_name; detail }) ->
         Log.Misc.warn "approval queued; live wake failed task_id=%s keeper=%s detail=%s"
           item.task_id keeper_name detail;
-        Ok `Queued
-      | Keeper_task_outcome_wake.Unroutable_producer _ -> Ok `Unroutable
-      | Keeper_task_outcome_wake.Producer_identity_lookup_failed { detail; _ }
-      | Keeper_task_outcome_wake.Durable_queue_failed { detail; _ } -> Error detail
+        acknowledge `Queued
+      | Approval_delivery (Unroutable_producer _) -> acknowledge `Unroutable
+      | Approval_delivery (Producer_identity_lookup_failed { detail; _ }
+                          | Durable_queue_failed { detail; _ }) -> Error detail
     in
-    let acknowledged = Result.bind outcome (fun outcome ->
-      Workspace_task_approval_outbox.acknowledge config
-        ~task_id:item.task_id ~verification_id:item.verification_id
-      |> Result.map (fun () -> outcome)) in
     match acknowledged with
+    | Ok `Superseded -> report
     | Ok `Queued ->
       Log.Misc.info "completion approval queued task_id=%s verification_id=%s producer=%s"
         item.task_id item.verification_id item.producer;

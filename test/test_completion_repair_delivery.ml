@@ -671,6 +671,86 @@ let check_done config =
   | D.Done _ -> ()
   | _ -> Alcotest.fail "approval delivery must leave the Task completed"
 
+let approved_snapshot config verification_id =
+  persist_producer config;
+  prepare_submission config verification_id;
+  commit config ~authority:system ~verification_id D.Verdict_approved;
+  match approvals config with
+  | [item] -> item
+  | _ -> Alcotest.fail "expected one approval obligation"
+
+let dispatch_approval config item = Task_wake.wake_approved_producer ~config ~item
+
+let check_retired config item =
+  match dispatch_approval config item with
+  | Task_wake.Approval_superseded -> ()
+  | Task_wake.Approval_delivery _ -> Alcotest.fail "retired approval was not skipped"
+
+let test_shutdown_retains_approval () =
+  let module Fence = Masc.Keeper_shutdown_intake_fence in
+  with_workspace (fun config ->
+    let item = approved_snapshot config "vrf-shutdown" in
+    let operation_id = Masc.Keeper_shutdown_types.Operation_id.generate () in
+    let base_path = config.W.base_path in
+    (match Fence.begin_shutdown ~base_path ~keeper_name:producer ~operation_id with
+     | Fence.Reserved _ -> ()
+     | Fence.Already_reserved _ -> Alcotest.fail "shutdown fixture already reserved");
+    Fun.protect ~finally:(fun () ->
+      ignore (Fence.rollback_shutdown ~base_path ~keeper_name:producer ~operation_id))
+      (fun () ->
+        reconcile config ~delivered:0 ~retained:1;
+        Alcotest.(check bool) "pending during shutdown" true (approvals config = [item]);
+        Alcotest.(check int) "no publication during shutdown" 0 (List.length (queue config)));
+    reconcile config ~delivered:1 ~retained:0;
+    check_approved config ~verification_ids:[item.verification_id] ~authority:system)
+
+let test_archived_approval_recovery () =
+  with_workspace (fun config ->
+    let item = approved_snapshot config "vrf-archive" in
+    let backlog = ok (Workspace_backlog.read_backlog_r config) in
+    ok (Workspace_task_id.append_archive_tasks config backlog.tasks);
+    W.write_backlog config {backlog with tasks = []};
+    reconcile (W.default_config config.W.base_path) ~delivered:1 ~retained:0;
+    check_approved config ~verification_ids:[item.verification_id] ~authority:system;
+    Alcotest.(check bool) "archived approval was confirmed" true (approvals config = []))
+
+let test_deleted_approval_snapshot () =
+  with_workspace (fun config ->
+    let item = approved_snapshot config "vrf-deleted" in
+    (match workspace_ok (Workspace_task.delete_task_r config ~task_id) with
+     | Workspace_task.Task_deleted -> ()
+     | _ -> Alcotest.fail "the Task should be deleted");
+    Alcotest.(check bool) "deletion retired the approval" true (approvals config = []);
+    check_retired config item;
+    Alcotest.(check int) "deleted approval cannot create a queue row" 0 (List.length (queue config)))
+
+let test_retired_approval_snapshot () =
+  with_workspace (fun config ->
+    let item = approved_snapshot config "vrf-acked" in
+    ok (Workspace_task_approval_outbox.acknowledge config ~task_id ~verification_id:item.verification_id);
+    check_retired config item;
+    Alcotest.(check int) "a stale snapshot cannot reissue an acknowledged approval" 0 (List.length (queue config)))
+
+let test_approval_task_conflicts () =
+  with_workspace (fun config ->
+    let item = approved_snapshot config "vrf-confirm-owner" in
+    let backlog = ok (Workspace_backlog.read_backlog_r config) in
+    let task = only_task config in
+    let with_status task_status = {task with D.task_status} in
+    let other = with_status (D.Done {assignee = "other"; completed_at = item.committed_at; notes = None}) in
+    List.iter (fun tasks ->
+      W.write_backlog config {backlog with tasks};
+      let before = ok (Workspace_backlog.read_backlog_r config) in
+      reconcile config ~delivered:0 ~retained:1;
+      Alcotest.(check int) "contradictory Task cannot issue an approval" 0 (List.length (queue config));
+      Alcotest.(check bool) "the source remains intact" true
+        (before = ok (Workspace_backlog.read_backlog_r config)))
+      [[task; other]; [other]; [with_status D.Todo]; [with_status (D.InProgress {
+          assignee = producer; started_at = item.committed_at })]];
+    W.write_backlog config backlog;
+    reconcile config ~delivered:1 ~retained:0;
+    check_approved config ~verification_ids:[item.verification_id] ~authority:system)
+
 let test_approval_projection_failure_recovers_after_restart () =
   with_workspace (fun config ->
     persist_producer config;
@@ -711,13 +791,10 @@ let test_approval_queue_failure_retains_obligation () =
 
 let test_approval_enqueue_before_ack_is_idempotent () =
   with_workspace (fun config ->
-    persist_producer config;
     let verification_id = "vrf-approved-before-ack" in
-    prepare_submission config verification_id;
-    commit config ~authority:system ~verification_id D.Verdict_approved;
-    (match Masc.Keeper_task_outcome_wake.wake_approved_producer
-             ~config ~producer ~task_id ~verification_id ~authority:system with
-     | Queued_for_later _ -> ()
+    let item = approved_snapshot config verification_id in
+    (match dispatch_approval config item with
+     | Task_wake.Approval_delivery (Queued_for_later _) -> ()
      | _ -> Alcotest.fail "fixture could not enqueue approval");
     (* The persisted source remains after the queue write: replay the same
        crash window in a fresh configuration, without a second model verdict. *)
@@ -732,8 +809,8 @@ let test_approval_enqueue_before_ack_is_idempotent () =
 
 let test_prior_immediate_approval_replays_without_an_extra_wake () =
   with_workspace (fun config ->
-    persist_producer config;
     let verification_id = "vrf-before-carry" in
+    let item = approved_snapshot config verification_id in
     let outcome : Keeper_event_queue.task_outcome =
       { to_task_id = task_id; to_verification_id = verification_id;
         to_producer = producer; to_authority = system }
@@ -744,8 +821,8 @@ let test_prior_immediate_approval_replays_without_an_extra_wake () =
     in
     ok (Masc.Keeper_registry_event_queue.enqueue_durable_result
           ~base_path:config.W.base_path producer committed);
-    (match Task_wake.wake_approved_producer ~config ~producer ~task_id ~verification_id ~authority:system with
-     | Queued_for_later _ -> ()
+    (match dispatch_approval config item with
+     | Task_wake.Approval_delivery (Queued_for_later _) -> ()
      | _ -> Alcotest.fail "the same approved verification did not replay");
     Alcotest.(check bool) "the original ACK source survives replay" true (queue config = [committed]);
     Alcotest.(check bool) "old priority does not schedule a tick" true
@@ -773,9 +850,17 @@ let test_prior_immediate_approval_replays_without_an_extra_wake () =
        Alcotest.(check int) "operator does not count the old priority as immediate" 0
          (health |> member "immediate_count" |> to_int)
      | [] | _ :: _ :: _ -> Alcotest.fail "expected health for one Keeper");
-    match Task_wake.wake_approved_producer ~config ~producer ~task_id ~verification_id ~authority:human with
-    | Durable_queue_failed _ -> ()
-    | _ -> Alcotest.fail "a different verdict authority was accepted as a replay")
+    let changed = {item with authority = human} in
+    (match dispatch_approval config changed with
+     | Task_wake.Approval_delivery (Durable_queue_failed _) -> ()
+     | _ -> Alcotest.fail "a different verdict authority was accepted as a replay");
+    (* Now the source permits the changed verdict. The queue still has to
+       reject it against the existing delivery identity. *)
+    W.write_backlog config
+      { (ok (Workspace_backlog.read_backlog_r config)) with pending_completion_approvals = [changed] };
+    reconcile config ~delivered:0 ~retained:1;
+    Alcotest.(check bool) "conflicting source retained" true (approvals config = [changed]);
+    Alcotest.(check bool) "the prior delivery was not replaced" true (queue config = [committed]))
 ;;
 
 let test_unroutable_approval_stays_completed () =
@@ -1112,6 +1197,11 @@ let () =
           (test_daemon_delivery ~start_before_commit:true)
       ; Alcotest.test_case "queue failure retains and retries" `Quick test_queue_failure_retains_obligation
       ; Alcotest.test_case "enqueue before acknowledgement deduplicates" `Quick test_enqueue_before_ack_is_idempotent
+      ; Alcotest.test_case "approval survives Keeper shutdown" `Quick test_shutdown_retains_approval
+      ; Alcotest.test_case "archived approval recovers" `Quick test_archived_approval_recovery
+      ; Alcotest.test_case "deletion retires an approval snapshot" `Quick test_deleted_approval_snapshot
+      ; Alcotest.test_case "acknowledgment retires an approval snapshot" `Quick test_retired_approval_snapshot
+      ; Alcotest.test_case "contradictory tasks retain an approval" `Quick test_approval_task_conflicts
       ; Alcotest.test_case "approval boot recovery" `Quick
           (test_daemon_delivery ~approve:true ~start_before_commit:false)
       ; Alcotest.test_case "approval live commit wake" `Quick

@@ -37,12 +37,12 @@ val wake_producer_keeper :
 (** Publish the queue change, then apply the producer's selected timing.
     A carried verdict stays pending. A tick registers the next boundary. *)
 
+type approval_outcome = Approval_delivery of delivery | Approval_superseded
+
 val wake_approved_producer :
   config:Workspace_utils_backend_setup.config ->
-  producer:string ->
-  task_id:string ->
-  verification_id:string ->
-  authority:Masc_domain.completion_authority ->
-  delivery
-(** Commit the approval and apply its timing. When carried, the Keeper reads
-    it on its next eligible turn. *)
+  item:Masc_domain.pending_completion_approval ->
+  approval_outcome
+(** Publish the exact pending item while intake is open. [Approval_superseded]
+    skips both publication and acknowledgement of a retired source. Apply the
+    wake policy outside the admission, backlog and queue locks. *)

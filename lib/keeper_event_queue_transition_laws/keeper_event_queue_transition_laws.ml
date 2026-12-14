@@ -275,3 +275,27 @@ module Publication =
     then if strict then if confirmed then Refresh else Reconfirm else Keep
     else Write
  end
+
+module Receipt =
+ struct
+  type action =
+  | Insert
+  | Resume
+  | Confirm_queue
+  | Sync_digest
+  | Withhold
+
+  (** val route : Verdict.evidence -> Verdict.evidence -> action **)
+
+  let route digest queue =
+    match Verdict.decide (Verdict.combine digest queue) with
+    | Verdict.Insert -> Insert
+    | Verdict.Resume -> Resume
+    | Verdict.Confirm ->
+      (match digest with
+       | Verdict.Absent -> Confirm_queue
+       | Verdict.Pending -> Confirm_queue
+       | Verdict.Settled -> Sync_digest
+       | Verdict.Conflict -> Confirm_queue)
+    | Verdict.Withhold -> Withhold
+ end

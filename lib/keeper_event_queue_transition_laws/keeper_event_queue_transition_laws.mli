@@ -140,3 +140,15 @@ module Publication :
 
   val plan : bool -> bool -> bool -> action
  end
+
+module Receipt :
+ sig
+  type action =
+  | Insert
+  | Resume
+  | Confirm_queue
+  | Sync_digest
+  | Withhold
+
+  val route : Verdict.evidence -> Verdict.evidence -> action
+ end

@@ -55,7 +55,9 @@ let add_receipt ~keeper_name ~encode day (metadata : Wire.current_row_metadata)
          if kind = Wire.Task_outcome || kind = Wire.Completion_authority_rejected
          then malformed () else day)
   | Some post ->
-    if not (String.equal post source.post_id && belongs_to_owner ~keeper_name receipt.transition)
+    if not (Float.is_finite source.arrived_at)
+    then invalidate day Wire.Non_finite_stimulus_arrived_at
+    else if not (String.equal post source.post_id && belongs_to_owner ~keeper_name receipt.transition)
     then malformed ()
     else
       (* Int64 revisions emitted as Intlit can decode as Int. Compare the

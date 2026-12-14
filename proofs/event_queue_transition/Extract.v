@@ -21,4 +21,5 @@ Extraction "keeper_event_queue_transition_laws.ml"
   Checkpoint.confirm
   Coverage.classify Coverage.may_retire
   Retained.combine Retained.lookup
-  Publication.plan.
+  Publication.plan
+  Receipt.route.

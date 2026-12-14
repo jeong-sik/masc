@@ -312,6 +312,14 @@ module For_testing : sig
     base_path:string -> keeper_name:string -> Keeper_event_queue.stimulus ->
     (verdict_admission, string) result
 
+  val recover_retained_verdict_with :
+    save_receipt:(string -> string -> (unit, string) result) ->
+    sync_receipt:(string -> (unit, string) result) ->
+    base_path:string -> keeper_name:string -> Keeper_event_queue.stimulus ->
+    (verdict_admission, string) result
+  (** Inject failure on the initial retained-receipt write or its
+      confirmation without changing the queue checkpoint callbacks. *)
+
   val verdict_receipt_path : owner_identity -> post_id:string -> string
 
   val ack_pending_with_before_write :

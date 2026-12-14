@@ -184,6 +184,40 @@ let test_unconfirmed_visible_write () =
     check Verdict_pending (send base_path source);
     Alcotest.(check bool) "same selection after confirmation" true (pending base_path = visible))
 
+let test_visible_import_requires_confirmation () =
+  with_workspace (fun base_path ->
+    check Verdict_pending (send base_path (approved "task-unrelated"));
+    let before = load base_path in
+    let source = approved "task-older" in
+    let expected = receipt_path base_path source in
+    let writes = ref 0 and checks = ref 0 in
+    let save_receipt path bytes =
+      incr writes;
+      Alcotest.(check string) "write the expected digest" expected path;
+      match Fs_compat.Atomic_replace_for_testing.save_file_atomic_strict_staged
+        ~sync_file:(fun _ -> ())
+        ~sync_parent:(fun _ -> raise (Unix.Unix_error (Unix.EIO, "fsync", "parent")))
+        path bytes with
+      | Error ({stage = Fs_compat.After_rename; _} as error) ->
+        Error (Fs_compat.atomic_replace_failure_to_string error)
+      | Error _ | Ok () -> Alcotest.fail "fault must follow the receipt rename"
+    in
+    let attempt succeed =
+      let sync_receipt path =
+        incr checks;
+        Alcotest.(check string) "sync the receipt, not the queue" expected path;
+        if succeed then Fs_compat.sync_file_and_parent_strict path
+        else Error "unconfirmed receipt directory" in
+      P.For_testing.recover_retained_verdict_with ~save_receipt ~sync_receipt
+        ~base_path ~keeper_name source in
+    Alcotest.(check bool) "visible import is not yet durable" true (Result.is_error (attempt false));
+    Alcotest.(check bool) "receipt was renamed" true (Sys.file_exists expected);
+    Alcotest.(check bool) "cached queue cannot confirm receipt" true (Result.is_error (attempt false));
+    check Verdict_settled (attempt true);
+    Alcotest.(check int) "one import" 1 !writes;
+    Alcotest.(check int) "both retries checked the digest" 2 !checks;
+    Alcotest.(check bool) "unrelated queue generation unchanged" true (load base_path = before))
+
 let directory base_path =
   Filename.concat (Common.keepers_runtime_dir_of_base ~base_path) keeper_name
 
@@ -355,7 +389,9 @@ let test_compact_witness () =
 let () =
   Alcotest.run "Task verdict receipts"
     [ "replay",
-      [ Alcotest.test_case "confirm only the pending incarnation" `Quick test_reconfirm_pending
+      [ Alcotest.test_case "a visible digest needs its own confirmation" `Quick
+          test_visible_import_requires_confirmation
+      ; Alcotest.test_case "confirm only the pending incarnation" `Quick test_reconfirm_pending
       ; Alcotest.test_case "first owner directory creation" `Quick test_first_directory_sync
       ; Alcotest.test_case "unrelated write cannot discard transition WAL" `Quick test_competing_write
       ; Alcotest.test_case "out-of-order projection requires complete checkpoint" `Quick test_out_of_order_projection

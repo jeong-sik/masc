@@ -120,6 +120,29 @@ let duplicate_identity () =
     Alcotest.(check bool) "retired files do not stay cached as evidence" false
       (ok (lookup ~base_path verdict)))
 
+let nonfinite_source () =
+  with_transfer (fun ~base_path ~verdict ~path ->
+    let original = In_channel.with_open_bin path In_channel.input_all in
+    let rec nonfinite = function
+      | `Assoc fields ->
+        `Assoc (List.map (function
+          | "arrived_at_unix", _ -> "arrived_at_unix", `Float infinity
+          | field, value -> field, nonfinite value) fields)
+      | value -> value in
+    let damaged = Yojson.Safe.from_string original |> nonfinite
+        |> Yojson.Safe.pretty_to_string |> String.split_on_char '\n' |> String.concat "" in
+    let damaged = damaged ^ "\n" in
+    ok (Fs_compat.save_file_atomic path damaged);
+    Alcotest.(check bool) "invalid nested time withholds settlement" true
+      (Result.is_error (lookup ~base_path verdict));
+    List.iter (fun rows ->
+      ok (Fs_compat.save_file_atomic path rows);
+      Alcotest.(check bool) "valid receipt survives a malformed neighbor" true
+        (ok (lookup ~base_path verdict));
+      Alcotest.(check bool) "unknown delivery cannot prove absence" true
+        (Result.is_error (lookup ~base_path (source "task-never-sent"))))
+      [damaged ^ original; original ^ damaged])
+
 let owner_progress () =
   Sys.set_signal Sys.sigalrm Sys.Signal_default;
   ignore (Unix.alarm 20 : int);
@@ -166,6 +189,7 @@ let () =
       ; Alcotest.test_case "transfer from another owner" `Quick (damaged_row ~torn:false)
       ; Alcotest.test_case "post and typed payload disagree" `Quick wrong_post
       ; Alcotest.test_case "aliased, repeated and expired receipts" `Quick duplicate_identity
+      ; Alcotest.test_case "nonfinite nested arrival" `Quick nonfinite_source
       ; Alcotest.test_case "single shared worker waiting on queue owner" `Quick
           (fun () -> Fresh.check cases () ~within_s:30.
              ~contract:"a retained verdict lookup must progress under the queue lock")

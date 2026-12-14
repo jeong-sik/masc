@@ -1,0 +1,56 @@
+defer_loading = true
+name = "keeper_skill_update"
+description = """
+Replace the body of an existing Skill in the workspace's project-agents \
+source; no other source can be edited. Say which package, the name in its frontmatter, and the exact \
+content_revision you read with keeper_skill; the editor re-reads the file under \
+its write lock and refuses when that revision is no longer current, so an edit \
+built on an older copy never overwrites a newer one. Pass the complete \
+replacement SKILL.md as source_text. A body identical to the file already on \
+disk answers unchanged and writes nothing. This tool cannot create a package and \
+cannot delete one; keeper_skill_publish creates (and refuses an existing \
+package), and an operator deletes. After a write or an uncertain write, an audit \
+row with your identity, evidence and the reference is attempted. \
+audit_status=unconfirmed means the row may or may not exist; \
+audit_call_returned means only the audit call returned. Neither proves durable \
+recording. Before editing, recheck the evidence for each reusable claim and keep \
+its applicability and limits; a correction that drops a limit is worse than no \
+correction."""
+
+[[params]]
+name = "package_id"
+type = "string"
+required = true
+description = "The Skill package directory name to edit. Must already exist."
+
+[[params]]
+name = "name"
+type = "string"
+required = true
+description = "The Skill name in the frontmatter; with package_id and source_id it selects the exact document."
+
+[[params]]
+name = "expected_content_revision"
+type = "string"
+required = true
+description = "The content revision you read (64 lowercase hex characters, from keeper_skill or a previous call). A stale value is refused before any write."
+
+[[params]]
+name = "source_text"
+type = "string"
+required = true
+description = "The complete replacement SKILL.md text, frontmatter included."
+
+[[params]]
+name = "evidence"
+type = "array"
+required = true
+items = { type = "string" }
+min_items = 1
+description = "Where the corrected procedure worked: Memory fact ids, turn references, or tool call references. Check what each reference supports, including later correction or retraction. Recorded for operators to review later."
+
+[[params]]
+name = "source_id"
+type = "string"
+required = false
+description = "Only project-agents is accepted, and it is the default."

@@ -116,6 +116,7 @@ let memory_identity ~tool_name ~input ~evidence =
   | Keeper_tool_answer.Keeper_handler (Keeper_tool_descriptor.Tool_artifact_draft)
   | Keeper_tool_answer.Keeper_handler (Keeper_tool_descriptor.Tool_artifact_publish)
   | Keeper_tool_answer.Keeper_handler (Keeper_tool_descriptor.Tool_skill_publish)
+  | Keeper_tool_answer.Keeper_handler (Keeper_tool_descriptor.Tool_skill_update)
   | Keeper_tool_answer.Keeper_handler (Keeper_tool_descriptor.Tool_workspace_memory_read)
   | Keeper_tool_answer.Keeper_handler (Keeper_tool_descriptor.Tool_memory_search)
   | Keeper_tool_answer.Keeper_handler (Keeper_tool_descriptor.Tool_memory_select)

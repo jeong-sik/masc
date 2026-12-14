@@ -61,6 +61,16 @@ val keeper_skill_publish_fn :
    (Workspace_skill_publish.outcome, Workspace_skill_publish.error) result)
     Atomic.t
 
+(** Replaces the body of one already-published Skill through the same editor,
+    refusing a stale expected content revision before any write. The server
+    installs it at boot; the default refuses with
+    [Workspace_skill_update.Not_installed]. *)
+val keeper_skill_update_fn :
+  (Workspace_utils_backend_setup.config ->
+   Workspace_skill_update.request ->
+   (Workspace_skill_update.outcome, Workspace_skill_update.error) result)
+    Atomic.t
+
 (** Whether a schedule keeper_wake target has durable keeper metadata.
     [Ok true] = registered, [Ok false] = absent, [Error] = read failure.
     Default allows every target; the runtime installs the

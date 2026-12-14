@@ -42,6 +42,11 @@ let of_handler (handler : Keeper_tool_descriptor.runtime_handler) =
      answers package_already_exists. The result names the reference that was
      written, so the Keeper can say so instead of losing the turn. *)
   | Keeper_tool_descriptor.Tool_artifact_draft | Keeper_tool_descriptor.Tool_artifact_publish | Keeper_tool_descriptor.Tool_skill_publish -> Failure_returns_to_model
+  (* A Skill update writes at most once and refuses a stale expected revision
+     before writing, so a failed call leaves the file as the Keeper read it.
+     A stale revision is the model's to fix: re-read the Skill and redo the
+     edit, not retry the same arguments. *)
+  | Keeper_tool_descriptor.Tool_skill_update -> Failure_returns_to_model
   (* A code query starts a language server, but the pool owns it
      and the turn ends it either way, so a failed call leaves the
      caller holding nothing. It answers with the readers. *)

@@ -532,6 +532,16 @@ let keeper_arguments fixture (schema : Masc_domain.tool_schema) =
         ; ("source_text", `String "")
         ; ("evidence", `List [])
         ]
+  | "keeper_skill_update" ->
+      (* Empty evidence must be refused before anything reaches the editor,
+         so the matrix never edits a Skill. *)
+      `Assoc
+        [ ("package_id", `String "matrix-skill")
+        ; ("name", `String "matrix-skill")
+        ; ("expected_content_revision", `String (String.make 64 '0'))
+        ; ("source_text", `String "")
+        ; ("evidence", `List [])
+        ]
   | "keeper_code_query" ->
       `Assoc
         [
@@ -645,11 +655,12 @@ let keeper_arguments fixture (schema : Masc_domain.tool_schema) =
    contract; not falling over is. The per-tool word lists this replaced
    ("file not found", "annotation sink is not installed", ...) only ever said
    "that refusal was expected", which the typed class now says for all of them
-   at once. [analyze_image], [keeper_skill_validate] and [keeper_skill_publish]
+   at once. [analyze_image], [keeper_skill_validate], [keeper_skill_publish] and [keeper_skill_update]
    still have to refuse: their cases exist to prove argument validation runs. *)
 let keeper_expectation_for_name name =
   match name with
   | "keeper_analyze_image" | "keeper_skill_validate" | "keeper_skill_publish"
+  | "keeper_skill_update"
   | "keeper_job_start" | "keeper_receipt_wait" ->
     Expect_refusal
   | "keeper_voice_listen" -> Expect_no_audio

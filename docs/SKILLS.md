@@ -46,6 +46,12 @@ package, `evidence`를 담은 `skill_write` 행을 시도한다.
 발행 상태와 정확한 참조를 확인한다. `evidence`의 참 여부는 판정하지 않는다.
 삭제는 운영자의 편집기 DELETE 경로로 한다.
 
+기존 package의 본문은 `keeper_skill_update`로 고친다. `package_id`, frontmatter의 `name`,
+읽은 `expected_content_revision`, `SKILL.md` 전체인 `source_text`, `evidence`를 받는다.
+`project-agents`만 고칠 수 있다. revision이 그 사이 바뀌었으면 쓰기 전에
+`stale_content_revision`으로 거절하고, 본문이 같으면 `unchanged`로 답한다. 권한의 근거는
+[RFC](rfc/RFC-a-keeper-corrects-the-skill-it-can-publish.md)에 있다.
+
 실행 기록에서 후보를 찾고 검증해 발행하는
 [Tool Librarian 제안](https://github.com/jeong-sik/masc/pull/36925)은 구현된 자동
 생산 경로가 아니다. 발행된 Skill의 사용 기록은 그 Skill이 자동으로

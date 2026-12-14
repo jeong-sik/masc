@@ -3241,6 +3241,13 @@ let restart_cmd =
           in its place in the background, and wait until it is ready. Nothing is forced down.")
     Term.(const restart $ base_path $ port $ host $ log_path $ accept_store_quarantine)
 
+let stop_cmd =
+  let stop base_path port = Masc_cli_stop.run ~base_path ~port in
+  Cmd.v (Cmd.info "stop"
+    ~doc:"Ask this workspace's running server to stop gracefully and wait until no process \
+          holds the workspace. Nothing is forced down.")
+    Term.(const stop $ base_path $ port)
+
 let runtime_client_path_cmd =
   let client = Arg.(required & opt (some Masc_cli_client_path.client_arg) None & info ["client"]
     ~docv:"CLIENT" ~doc:"claude-code, codex or antigravity.") in
@@ -3574,6 +3581,7 @@ let cmd =
     ; setup_server_cmd
     ; setup_stop_owner_cmd
     ; restart_cmd
+    ; stop_cmd
     ; dashboard_cmd
     ; doctor_cmd
     ; sandbox_catalog_cmd

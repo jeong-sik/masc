@@ -103,7 +103,7 @@ RFC-0447 §2.3·§3·§4·§5 를 이 내용으로 고쳤다.
 
 ## 4. 판정 기준
 
-- R1 교체: 이 workspace 의 서버(pid A)가 떠 있을 때 `masc restart` 가 exit 0 이다. 출력에 A 와 새 pid B 가 있다. A 는 SIGTERM 한 번으로 끝나고, `/health/ready` 가 200 이고 B 가 포트 알림 바이트를 쥔다(`test_model_independent_owner.py` 의 `test_restart_replaces_a_real_server`). B 의 로그에 `Waiting for the previous owner … PID A` 가 한 줄 있다.
+- R1 교체: 이 workspace 의 서버(pid A)가 떠 있을 때 `masc restart` 가 exit 0 이다. 출력에 A 와 새 pid B 가 있다. A 는 SIGTERM 한 번으로 끝나고, `/health/ready` 가 200 이고 B 가 포트 알림 바이트를 쥔다(`test_model_independent_owner.py` 의 `test_restart_replaces_and_stop_ends_a_real_server`). B 의 로그에 `Waiting for the previous owner … PID A` 가 한 줄 있다.
 - R2 빈 workspace: 서버가 없을 때 종료 요청 없이 띄우고 exit 0 이다.
 - R3 다른 프로세스의 포트: 이 workspace 의 lease 주인이 없는데 포트를 누가 잡고 있으면 exit 1 이다. 그 프로세스는 그대로 돌고, 아무것도 띄우지 않는다.
 - R3a 알리지 않는 주인: lease 주인이 아무 포트도 알리지 않으면 exit 1 이고, 문구에 그 pid 가 있다. 로그인하지 않고, 아무것도 멈추거나 띄우지 않는다. 다른 포트를 알리는 주인, 알린 포트에서 버전을 답하지 않는 주인, R3 도 같다(`test_setup_cli.py` 의 `test_restart_leaves_a_workspace_it_cannot_stop_alone`).

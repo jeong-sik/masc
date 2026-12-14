@@ -192,7 +192,7 @@ class OwnerWithoutModel(unittest.TestCase):
                             except subprocess.TimeoutExpired:
                                 os.killpg(process.pid, signal.SIGKILL); process.wait(timeout=5)
 
-    def test_restart_replaces_a_real_server(self):
+    def test_restart_replaces_and_stop_ends_a_real_server(self):
         with tempfile.TemporaryDirectory(prefix='masc-owner-restart-') as tmp:
             root = Path(tmp).resolve()
             base = root / 'workspace'
@@ -331,6 +331,25 @@ class OwnerWithoutModel(unittest.TestCase):
                     self.assertFalse(gone(replacement(accepted)), 'the second replacement is not running')
                     self.assertTrue(ready())
                     self.assertIn('--accept-store-quarantine', command_line(replacement(accepted)))
+                    # Stop asks that server once and returns when no process
+                    # holds the workspace any more.
+                    serving = replacement(accepted)
+                    stop = [BINARY, 'stop', '--base-path', str(base), '--port', str(port)]
+                    stopped = subprocess.run(stop, env=env, capture_output=True, text=True,
+                                             timeout=120, stdin=subprocess.DEVNULL)
+                    self.assertEqual(stopped.returncode, 0, stopped.stdout + stopped.stderr)
+                    self.assertIn(f'(pid {serving}) on port {port} to stop', stopped.stdout)
+                    self.assertIn(f'pid {serving} let go of the workspace after', stopped.stdout)
+                    self.assertFalse(ready())
+                    deadline = time.monotonic() + 10
+                    while time.monotonic() < deadline and not gone(serving):
+                        time.sleep(.1)
+                    self.assertTrue(gone(serving), 'the server that was asked to stop still runs')
+                    # The lease file stays behind unheld: there is nothing to stop.
+                    again = subprocess.run(stop, env=env, capture_output=True, text=True,
+                                           timeout=30, stdin=subprocess.DEVNULL)
+                    self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+                    self.assertIn('Nothing to stop.', again.stdout)
                 finally:
                     if process.poll() is None:
                         os.killpg(process.pid, signal.SIGTERM)

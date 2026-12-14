@@ -10,6 +10,7 @@ import http.server
 import json
 import os
 from pathlib import Path
+import queue
 import shutil
 import signal
 import socket
@@ -74,10 +75,16 @@ class Announcement:
     talks to. It holds both until it is closed.
     """
 
-    def __init__(self, base, port, kind, env):
+    def __init__(self, base, port, kind, env, ignores_sigterm=False):
         assert ANNOUNCER is not None
+        command = [ANNOUNCER, '--base-path', str(base), '--port', str(port), '--kind', kind]
+        if ignores_sigterm:
+            # A signal ignored before exec stays ignored, so the helper holds
+            # the workspace after a stop request until it is told to leave,
+            # as a server does while it shuts down.
+            command = ['/bin/sh', '-c', 'trap "" TERM; exec "$0" "$@"', *command]
         self.process = subprocess.Popen(
-            [ANNOUNCER, '--base-path', str(base), '--port', str(port), '--kind', kind],
+            command,
             env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         line = self.process.stdout.readline()
         if not line.startswith('ready '):
@@ -154,6 +161,28 @@ class Recorder:
         self.server.shutdown()
         self.thread.join()
         self.server.server_close()
+
+
+class Lines:
+    """The lines a running command writes, queued by a thread as they arrive.
+
+    A reader takes one with a timeout, so a command that stops writing fails
+    the test and does not hang it.
+    """
+
+    def __init__(self, stream):
+        self.queue = queue.Queue()
+        self.thread = threading.Thread(target=self.pump, args=(stream,), daemon=True)
+        self.thread.start()
+
+    def pump(self, stream):
+        for line in stream:
+            self.queue.put(line)
+        self.queue.put(None)
+
+    def next(self, timeout=30):
+        """The next line, or None once the stream has ended."""
+        return self.queue.get(timeout=timeout)
 
 
 @unittest.skipUnless(BINARY, 'pass --binary for native setup checks')
@@ -593,6 +622,123 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                 said = self.restart_refused(workspace, standin.port, env)
                 self.assertIn(f'Port {standin.port} is held by a process that is not', said)
                 self.assertEqual(standin.requests, [])
+
+    @staticmethod
+    def stop_scratch(tmp):
+        root = Path(tmp)
+        workspace = root / 'workspace'
+        workspace.mkdir()
+        return workspace, {'PATH': '/usr/bin:/bin', 'HOME': tmp, 'XDG_CONFIG_HOME': str(root / 'config')}
+
+    @staticmethod
+    def stop(workspace, port, env):
+        return subprocess.run([BINARY, 'stop', '--base-path', str(workspace), '--port', str(port)],
+                              env=env, capture_output=True, text=True, timeout=60,
+                              stdin=subprocess.DEVNULL)
+
+    def test_stop_ends_the_server_and_returns_once_the_workspace_is_free(self):
+        # Stop sends one SIGTERM to the lease owner that announces the port
+        # and returns 0 only once no process holds the workspace. Nothing is
+        # sent to the port.
+        assert BINARY is not None
+        with self.subTest('the server that announces the port'), \
+                tempfile.TemporaryDirectory(prefix='masc-stop-server-') as tmp:
+            workspace, env = self.stop_scratch(tmp)
+            with Recorder() as standin, Announcement(workspace, standin.port, 'account', env) as holder:
+                result = self.stop(workspace, standin.port, env)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(f'(pid {holder.pid}) on port {standin.port} to stop', result.stdout)
+                self.assertIn(f'pid {holder.pid} let go of the workspace after', result.stdout)
+                self.assertIn('No process holds the lease of', result.stdout)
+                self.assertEqual(holder.process.wait(timeout=30), -signal.SIGTERM)
+                self.assertEqual(standin.requests, [])
+        with self.subTest('a server that withdraws its announcement before it exits'), \
+                tempfile.TemporaryDirectory(prefix='masc-stop-draining-') as tmp:
+            workspace, env = self.stop_scratch(tmp)
+            port = self.unused_port()
+            with Announcement(workspace, port, 'account', env, ignores_sigterm=True) as holder:
+                stop = subprocess.Popen(
+                    [BINARY, 'stop', '--base-path', str(workspace), '--port', port],
+                    env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE, text=True)
+                said = Lines(stop.stdout)
+
+                def line():
+                    written = said.next()
+                    self.assertIsNotNone(written, 'stop ended before it wrote this line')
+                    return written
+
+                try:
+                    self.assertIn(f'(pid {holder.pid}) on port {port} to stop', line())
+                    self.assertIn('Ctrl-C stops watching, not the shutdown', line())
+                    holder.withdraw()
+                    self.assertIn(
+                        f'pid {holder.pid} withdrew its announcement of port {port} and still holds',
+                        line())
+                    # The holder still has the lease, so stop goes on waiting.
+                    with self.assertRaises(subprocess.TimeoutExpired):
+                        stop.wait(timeout=1)
+                    holder.leave()
+                    self.assertEqual(stop.wait(timeout=30), 0, stop.stderr.read())
+                    self.assertIn(f'pid {holder.pid} let go of the workspace after', line())
+                    self.assertIsNone(said.next())
+                finally:
+                    if stop.poll() is None:
+                        stop.kill()
+                        stop.wait(timeout=30)
+                    said.thread.join(timeout=30)
+                    stop.stdout.close()
+                    stop.stderr.close()
+        with self.subTest('a workspace nobody holds'), \
+                tempfile.TemporaryDirectory(prefix='masc-stop-unheld-') as tmp:
+            workspace, env = self.stop_scratch(tmp)
+            result = self.stop(workspace, self.unused_port(), env)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn('No process holds the lease of', result.stdout)
+            self.assertIn('Nothing to stop.', result.stdout)
+            self.assertEqual(sorted(path.name for path in workspace.iterdir()), [])
+
+    def test_stop_leaves_a_workspace_it_cannot_stop_alone(self):
+        # Only the lease owner that announces the port is asked to stop. Any
+        # other holder is named and left running, and stop returns 1: the
+        # workspace is still held.
+        assert BINARY is not None
+        with self.subTest('an owner that announces nothing'), \
+                tempfile.TemporaryDirectory(prefix='masc-stop-silent-') as tmp:
+            workspace, env = self.stop_scratch(tmp)
+            with Recorder() as standin, Announcement(workspace, standin.port, 'none', env) as holder:
+                result = self.stop(workspace, standin.port, env)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(f'pid {holder.pid} holds', result.stderr)
+                self.assertIn('Nothing was stopped.', result.stderr)
+                self.assertEqual(result.stdout, '')
+                self.assertEqual(standin.requests, [])
+                self.assertTrue(holder.alive())
+        with self.subTest('a workspace server on another port'), \
+                tempfile.TemporaryDirectory(prefix='masc-stop-elsewhere-') as tmp:
+            workspace, env = self.stop_scratch(tmp)
+            announced = self.unused_port()
+            with Recorder() as standin, Announcement(workspace, announced, 'account', env) as holder:
+                result = self.stop(workspace, standin.port, env)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(f'(pid {holder.pid}) serves port {announced}', result.stderr)
+                self.assertIn(f'--port {announced}', result.stderr)
+                self.assertIn('Nothing was stopped.', result.stderr)
+                self.assertEqual(result.stdout, '')
+                self.assertEqual(standin.requests, [])
+                self.assertTrue(holder.alive())
+        with self.subTest('a lease that cannot be read'), \
+                tempfile.TemporaryDirectory(prefix='masc-stop-unread-') as tmp:
+            workspace, env = self.stop_scratch(tmp)
+            # The lease root of a workspace is this directory; a file in its
+            # place holds no lease that could be read.
+            (workspace / '.masc-owner').write_text('')
+            result = self.stop(workspace, self.unused_port(), env)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn('could not be checked', result.stderr)
+            self.assertIn('Nothing was stopped.', result.stderr)
+            self.assertEqual(result.stdout, '')
+            self.assertEqual((workspace / '.masc-owner').read_text(), '')
 
     def test_recording_does_not_overwrite_a_preexisting_partial_file(self):
         assert BINARY is not None

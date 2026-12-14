@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 from collections import deque
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import inspect
 import logging
 import os
@@ -40,7 +40,6 @@ from models import (
     NewsroomStatus,
     PlaybackMode,
     ReplyDecision,
-    RequestStatus,
     SegmentKind,
     SegmentStatus,
     ShiftStatus,
@@ -1318,7 +1317,7 @@ class AirEngine:
         if segment["kind"] == SegmentKind.VOICE and not (segment.get("text") or "").strip():
             return False
         name = segment.get("audio_file")
-        if name and self.breaks and name in self.breaks.library:
+        if name and self.breaks and name in self.breaks.by_filename:
             return self.breaks.available(name)
         return bool(name and voice_stamp(self.store.audio_dir, name) is not None)
 
@@ -1897,10 +1896,14 @@ class AirEngine:
         if started_fill and (self._next_boundary is None or cur["ends_at"] < self._next_boundary):
             self._next_boundary = cur["ends_at"]
         if self.breaks:
+            before = self.breaks.upcoming.get(ch.id)
             if not has_queued and not has_open_panel and playing_at(cur, now):
                 self._prepare_station_break(ch, st, cur, now, key, slot_end)
             else:
                 self.breaks.upcoming.pop(ch.id, None)
+            after = self.breaks.upcoming.get(ch.id)
+            if (before and before.segment_id) != (after and after.segment_id):
+                self.notify_change(ch.id, "station_buffer")
         if stop_grace or waiting_for_review:
             return local_action
         if self._covered_handover(ch, shift_row, cur, now):
@@ -2017,28 +2020,35 @@ class AirEngine:
             return
         plan = reel.upcoming.get(ch.id)
         same_slot = bool(plan and (plan.after, plan.boundary, plan.programme) == (current["id"], boundary, key))
+        pending = self.store.has_pending_listener_request(ch.id)
+        # This reel owns its hints. The projected airtime, programme and
+        # rotation history cannot advance while the same recording plays.
+        # Recheck the chosen file without scanning the entire library per tick.
+        if (same_slot and plan.pending_request == pending and plan.timezone == st.timezone
+                and reel.available(plan.clip.filename)):
+            return
         after_notice = (self._spot_streak[ch.id] > 0 if ch.id in self._spot_streak else
                         self.store.follows_station_notice(ch.id, key, playing_id=current["id"]))
         clip = self._select_station_break(
             reel, ch, st, boundary, slot_end, queued=None, after_notice=after_notice,
-            preferred=plan.clip if same_slot else None,
+            pending_request=pending, preferred=plan.clip if same_slot else None,
         )
         if clip is None:
             reel.upcoming.pop(ch.id, None)
             return
         if same_slot and clip == plan.clip:
+            reel.upcoming[ch.id] = replace(plan, pending_request=pending, timezone=st.timezone)
             return
-        reel.upcoming[ch.id] = PreparedBreak(current["id"], boundary, key, clip)
+        reel.upcoming[ch.id] = PreparedBreak(current["id"], boundary, key, clip, st.timezone, pending)
 
     def _select_station_break(self, reel: StationBreaks, ch: ChannelConfig, st: StationConfig,
                               now: float, slot_end: int, queued: dict | None, *,
-                              after_notice: bool, timed_only: bool = False,
+                              after_notice: bool, pending_request: bool, timed_only: bool = False,
                               preferred: StationClip | None = None) -> StationClip | None:
         left = slot_end - now if ch.shows else None
         tz = st.tz()
-        if (not self.store.count_open_panel_asks(ch.id)
-                and not (queued and self.store.has_queued_news(ch.id))
-                and not self.store.list_listener_requests(channel=ch.id, status=RequestStatus.PENDING, limit=1)):
+        if (not pending_request and not self.store.count_open_panel_asks(ch.id)
+                and not (queued and self.store.has_queued_news(ch.id))):
             space = left - self.store.reserved_seconds(ch.id) if left is not None and queued else left
             timed = reel.select(ch.id, music=False, remaining=space, now=now, tz=tz, timed=True,
                                 last_slot=self.store.last_station_slot(ch.id), preferred=preferred,
@@ -2084,6 +2094,7 @@ class AirEngine:
             return None
         # Recheck the actual time, programme and rotation rules at the boundary.
         clip = self._select_station_break(reel, ch, st, now, slot_end, queued, timed_only=timed_only,
+                                          pending_request=self.store.has_pending_listener_request(ch.id),
                                           after_notice=self._spot_streak.get(ch.id, 0) > 0,
                                           preferred=plan.clip if plan else None)
         if clip is None:
@@ -3227,9 +3238,7 @@ class AirEngine:
             if (not plan or plan.after != current["id"] or plan.boundary != boundary
                     or self.breaks.suspended or plan.programme != self._programme_key(ch, now)
                     or self.store.count_open_panel_asks(ch.id)
-                    or (plan.clip.rotation.minute is not None
-                        and bool(self.store.list_listener_requests(
-                            channel=ch.id, status=RequestStatus.PENDING, limit=1)))
+                    or (plan.clip.rotation.minute is not None and self.store.has_pending_listener_request(ch.id))
                     or (self.stage_active_fn and self.stage_active_fn(ch.id, now))):
                 return None
             return plan.segment_id, plan.clip.filename

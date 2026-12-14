@@ -29,7 +29,7 @@ for p in (TESTS_DIR, ADDONS_DIR, RADIO_DIR):
         sys.path.insert(0, str(p))
 
 from air import AirEngine, LocalPlayback
-from models import LiveConfig, PlaybackMode, SegmentKind, TrackSource
+from models import LiveConfig, PlaybackMode, RequestStatus, SegmentKind, TrackSource
 from search import TrackSearcher
 from station_breaks import Rotation, StationBreaks, StationClip
 from store import RadioStore
@@ -1513,8 +1513,21 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
         wire = await (await self.client.get(url)).read()
         self.assertNotIn(b"ID3station-music.mp3", wire)
         self.assertEqual((await self.client.get("/voice/station-music.mp3")).status, 404)
-        self.now += 1
-        await self.air.tick()
+        events = []
+        self.air.add_change_listener(lambda channel, reason, *_: events.append((channel, reason)))
+        req = self.store.add_listener_request(channel="main", listener_name="Min", query_text="A song", now=self.now)
+        for pending in (True, False):
+            if not pending:
+                self.store.update_listener_request(req["id"], status=RequestStatus.DISMISSED, now=self.now)
+            self.now += 1
+            await self.air.tick()
+            self.assertEqual((await on_air())["next_voice_id"], sid)
+            self.assertEqual(await (await self.client.get(url)).read(), wire)
+            self.now += 1
+            with patch.object(self.air.breaks, "eligible", wraps=self.air.breaks.eligible) as scan:
+                await self.air.tick()
+                self.assertNotIn("main", [call.args[0] for call in scan.call_args_list])
+        self.assertNotIn(("main", "station_buffer"), events)
         self.assertEqual((await on_air())["next_voice_id"], sid)
         self.assertEqual(await (await self.client.get(url)).read(), wire)
         self.assertNotIn("buffer_key", (await on_air())["playing"])
@@ -1601,6 +1614,13 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
         first = await (await self.client.get("/on-air?ch=main")).json()
         self.assertEqual(first["playing"]["title"], "Station ID")
         ad_sid = first["next_voice_id"]
+        changed = []
+
+        def observe(channel, reason, *_):
+            if channel == "main" and reason == "station_buffer":
+                changed.append(self.air.breaks.upcoming[channel].segment_id)
+
+        self.air.add_change_listener(observe)
         self.assertEqual(self.air.breaks.upcoming["main"].clip.filename, "station-ad.mp3")
         self.assertEqual((await self.client.get(f"/voice-buffer/{ad_sid}?ch=main")).status, 200)
 
@@ -1622,6 +1642,10 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
         after_tick = await (await self.client.get("/on-air?ch=main")).json()
         music_sid = after_tick["next_voice_id"]
         self.assertNotEqual(music_sid, ad_sid)
+        self.assertEqual(changed, [music_sid])
+        self.now += 1
+        await self.air.tick()
+        self.assertEqual(changed, [music_sid])
         self.assertEqual(self.air.breaks.upcoming["main"].clip.filename, "station-music.mp3")
         self.assertEqual((await self.client.get(f"/voice-buffer/{ad_sid}?ch=main")).status, 404)
         wire = await (await self.client.get(f"/voice-buffer/{music_sid}?ch=main")).read()

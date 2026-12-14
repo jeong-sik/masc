@@ -1891,6 +1891,13 @@ class RadioStore:
 
     # ---- Listener Requests & Reactions ----
 
+    def has_pending_listener_request(self, channel: str) -> bool:
+        """Even a request with a queued reply keeps a timed break from starting."""
+        return self.db.execute(
+            "SELECT 1 FROM listener_requests WHERE channel=? AND status=? LIMIT 1",
+            (channel, RequestStatus.PENDING.value),
+        ).fetchone() is not None
+
     def count_pending_requests(self, channel: str | None = None) -> int:
         """Count requests requiring attention. Reserved ones still count towards capacity."""
         cid = slug(channel, "channel") if channel is not None else None

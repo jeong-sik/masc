@@ -134,6 +134,8 @@ class PreparedBreak:
     boundary: float
     programme: str
     clip: StationClip
+    timezone: str
+    pending_request: bool
     segment_id: str = field(default_factory=lambda: secrets.token_hex(32))
 
 

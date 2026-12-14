@@ -292,6 +292,7 @@ let test_only_scheduled_writes_publish_schedule_notice () =
         (fun () -> retire ~keeper_name transfer_receipt);
       let project_transfer () =
         match Queue.project_accepted_transfer_guarded_result
+                ~history:(Keeper_reaction_ledger.transfer_history ~base_path ~keeper_name:target_keeper)
                 ~authorize_first_projection:(fun () -> Ok ())
                 ~after_commit:ignore ~base_path ~keeper_name:target_keeper ~transfer with
         | Ok (Transfer_projection_result result) -> result

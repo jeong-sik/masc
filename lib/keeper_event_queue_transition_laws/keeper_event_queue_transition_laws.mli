@@ -256,3 +256,16 @@ module Observation :
   val resolve :
     (bool -> ('a1, 'a2 failure) result) -> ('a1, 'a2 failure) result
  end
+
+module TransferAdmission :
+ sig
+  type action =
+  | No_marker
+  | Save_return
+  | Confirm_return
+  | Refuse
+
+  val plan :
+    bool -> bool -> VerdictArchive.history -> Verdict.evidence ->
+    Verdict.evidence -> action
+ end

@@ -333,7 +333,7 @@ type verdict_publication =
 let enqueue_verdict_deferred_notifications_result ~intake_token ~base_path name stimulus =
   let publish () =
     Keeper_event_queue_persistence.enqueue_verdict_result
-      ~previously_settled:(Keeper_reaction_ledger.retained_verdict_result
+      ~retained_verdict:(Keeper_reaction_ledger.retained_verdict_result
                              ~base_path ~keeper_name:name)
       ~base_path ~keeper_name:name
       ~after_commit:(Keeper_event_queue_cells.publish ~base_path name) stimulus
@@ -618,6 +618,7 @@ let project_accepted_transfer_durable_result
   in
   let project () =
     Keeper_event_queue_persistence.project_accepted_transfer_guarded_result
+      ~history:(Keeper_reaction_ledger.transfer_history ~base_path ~keeper_name:name)
       ~authorize_first_projection:validate_target_identity
       ~base_path
       ~keeper_name:name

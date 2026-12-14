@@ -1679,10 +1679,19 @@ let enqueue_stimulus_once_result
 
 type verdict_admission = Verdict_pending | Verdict_settled
 
+type retained_verdict = Keeper_verdict_receipt.retained_verdict = No_record | Forwarded_only | Incomplete_transfers | Delivered
+
+type transfer_history =
+  { retained_verdict : Keeper_event_queue.stimulus -> (retained_verdict, string) result
+  ; schedule_receipt : occurrence_id:string ->
+      (Keeper_event_queue_state.projected_disposition_witness option, string) result
+  }
+
+
 let verdict_fingerprint = Keeper_verdict_receipt.fingerprint
 
 let enqueue_verdict_with ?confirm_snapshot ?save_receipt ?sync_receipt
-      ~previously_settled ~after_commit ~base_path ~keeper_name stimulus =
+      ~retained_verdict ~after_commit ~base_path ~keeper_name stimulus =
   let open Result.Syntax in
   let* owner = resolve_owner ~base_path ~keeper_name in
   let directory = keeper_runtime_dir_of_owner owner in
@@ -1693,11 +1702,12 @@ let enqueue_verdict_with ?confirm_snapshot ?save_receipt ?sync_receipt
       | Keeper_verdict_receipt.Confirm -> Ok (state, Verdict_settled)
       | Keeper_verdict_receipt.Resume -> Ok (state, Verdict_pending)
       | Keeper_verdict_receipt.Insert ->
-        let* settled = previously_settled stimulus in
-        if settled then (
-          let+ () = Keeper_verdict_receipt.import_terminal ?save:save_receipt ~owner ~directory stimulus in
-          state, Verdict_settled)
-        else
+        let* retained = retained_verdict stimulus in
+        match retained with
+        | Forwarded_only | Incomplete_transfers | Delivered ->
+          let+ () = Keeper_verdict_receipt.import_history ?save:save_receipt ~owner ~directory stimulus retained in
+          state, Verdict_settled
+        | No_record ->
           let* plan = State.plan_admission Unique_post_id stimulus state in
           match plan with
           | State.Accounted_for -> Error "Task verdict conflicts with queue admission"
@@ -1706,47 +1716,76 @@ let enqueue_verdict_with ?confirm_snapshot ?save_receipt ?sync_receipt
             next, Verdict_pending)
 ;;
 
-let enqueue_verdict_result ~previously_settled ?(after_commit = ignore) ~base_path ~keeper_name stimulus =
-  enqueue_verdict_with ~previously_settled ~after_commit ~base_path ~keeper_name stimulus
+let enqueue_verdict_result ~retained_verdict ?(after_commit = ignore) ~base_path ~keeper_name stimulus =
+  enqueue_verdict_with ~retained_verdict ~after_commit ~base_path ~keeper_name stimulus
 ;;
 
 type 'authorization_error guarded_transfer_projection_result =
   | Transfer_projection_result of transfer_projection_result
   | First_projection_rejected of 'authorization_error
 
-let project_accepted_transfer_guarded_result
-      ~authorize_first_projection
-      ~after_commit
-      ~base_path
-      ~keeper_name
-      ~transfer
-  =
+let with_transfer_target ~base_path ~keeper_name ~(transfer : accepted_transfer) f =
+  let open Result.Syntax in
   if not (Transfer_owner.accepts String.equal Incoming keeper_name transfer.from_keeper
             transfer.to_keeper)
   then Error "target transfer projection owner does not match the durable queue owner"
   else
-    let open Result.Syntax in
     let* owner = resolve_owner ~base_path ~keeper_name in
     with_commit_lock owner (fun () ->
-      (* Rejection has no durable effect, including compaction of another
-         operation's WAL. A source already present under a different
-         operation still needs a new authorized binding. *)
+      (* A refusal must not checkpoint or compact an unrelated WAL. *)
       let* current = read_state_read_only_unlocked ~require_existing:false owner in
       let* next, result =
         State.project_accepted_transfer ~admitted_at:(Unix.gettimeofday ()) transfer current in
-      match Keeper_event_queue_transition_laws.Handoff.authorize
-              (next == current) authorize_first_projection with
-      | Error error -> Ok (First_projection_rejected error)
-      | Ok () ->
-        let* () = match result with
-          | Transfer_already_projected -> Ok ()
-          | Transfer_projected ->
-            Keeper_verdict_receipt.capture_return ~owner
-              ~directory:(keeper_runtime_dir_of_owner owner) ~current ~next transfer in
-        commit_loaded_unlocked ~strict_snapshot_durability:true
-          ~schedule_changed:(is_scheduled_source transfer.source)
-          ~refresh:after_commit owner ~after_commit ~current ~next
-          (Transfer_projection_result result))
+      f owner current next result)
+;;
+
+let plan_first_projection ~owner ~history ~current ~next ~result (transfer : accepted_transfer) =
+  let open Result.Syntax in
+  let* () =
+    if not (is_scheduled_source transfer.source) then Ok ()
+    else
+      let occurrence_id = transfer.source.post_id in
+      let* receipt = history.schedule_receipt ~occurrence_id in
+      let rows = State.schedule_occurrences next
+        |> List.filter (fun (row : State.schedule_occurrence) ->
+          String.equal row.occurrence_id occurrence_id) in
+      let* selected = Keeper_schedule_generation.resolve ~state:next rows receipt in
+      match selected with
+      | Some row when row.occurrence_state = State.Occurrence_pending -> Ok ()
+      | None | Some _ -> Error "target already disposed of this scheduled occurrence"
+  in
+  Keeper_verdict_receipt.plan_incoming ~owner ~directory:(keeper_runtime_dir_of_owner owner)
+    ~retained_verdict:history.retained_verdict
+    ~current ~next ~inserted:(result = Transfer_projected) transfer
+;;
+
+let check_fresh_transfer_result ~history ~base_path ~keeper_name ~transfer =
+  with_transfer_target ~base_path ~keeper_name ~transfer (fun owner current next result ->
+    if next == current then Error "target operation already exists without a replayable source"
+    else plan_first_projection ~owner ~history ~current ~next ~result transfer
+         |> Result.map (fun _ -> ()))
+;;
+
+let project_accepted_transfer_guarded_result
+      ~history ~authorize_first_projection ~after_commit ~base_path ~keeper_name ~transfer =
+  let open Result.Syntax in
+  with_transfer_target ~base_path ~keeper_name ~transfer (fun owner current next result ->
+    (* A preflight cannot certify the later queue generation. Check again
+       under the same lock that will install this binding. *)
+    let replay = next == current in
+    match Keeper_event_queue_transition_laws.Handoff.authorize replay authorize_first_projection with
+    | Error error -> Ok (First_projection_rejected error)
+    | Ok () ->
+      let* () =
+        if replay then Ok ()
+        else
+          let* prepare = plan_first_projection ~owner ~history ~current ~next ~result transfer in
+          prepare ()
+      in
+      commit_loaded_unlocked ~strict_snapshot_durability:true
+        ~schedule_changed:(is_scheduled_source transfer.source)
+        ~refresh:after_commit owner ~after_commit ~current ~next
+        (Transfer_projection_result result))
 ;;
 
 let update_result ?after_commit ~base_path ~keeper_name f =
@@ -2303,11 +2342,11 @@ module For_testing = struct
   ;;
 
   let enqueue_verdict_with_confirmation ~confirm_snapshot ~base_path ~keeper_name stimulus =
-    enqueue_verdict_with ~confirm_snapshot ~previously_settled:(fun _ -> Ok false) ~after_commit:ignore ~base_path ~keeper_name stimulus
+    enqueue_verdict_with ~confirm_snapshot ~retained_verdict:(fun _ -> Ok No_record) ~after_commit:ignore ~base_path ~keeper_name stimulus
   ;;
 
   let recover_retained_verdict_with ~save_receipt ~sync_receipt ~base_path ~keeper_name stimulus =
-    enqueue_verdict_with ~save_receipt ~sync_receipt ~previously_settled:(fun _ -> Ok true)
+    enqueue_verdict_with ~save_receipt ~sync_receipt ~retained_verdict:(fun _ -> Ok Delivered)
       ~after_commit:ignore ~base_path ~keeper_name stimulus
   ;;
 

@@ -544,3 +544,34 @@ module Observation =
        | Unavailable e -> Error (Unavailable e)
        | Inconsistent _ -> read true)
  end
+
+module TransferAdmission =
+ struct
+  type action =
+  | No_marker
+  | Save_return
+  | Confirm_return
+  | Refuse
+
+  (** val plan :
+      bool -> bool -> VerdictArchive.history -> Verdict.evidence ->
+      Verdict.evidence -> action **)
+
+  let plan new_entry eligible prior pending past =
+    match VerdictArchive.route prior eligible pending past with
+    | ReturnedVerdict.Ordinary action0 ->
+      (match action0 with
+       | Receipt.Insert -> Refuse
+       | Receipt.Resume ->
+         (match past with
+          | Verdict.Absent -> No_marker
+          | Verdict.Pending -> Refuse
+          | Verdict.Settled ->
+            if new_entry then Save_return else Confirm_return
+          | Verdict.Conflict -> Refuse)
+       | Receipt.Confirm_queue -> Refuse
+       | Receipt.Sync_digest -> Refuse
+       | Receipt.Withhold -> Refuse)
+    | ReturnedVerdict.Sync_return ->
+      if new_entry then Save_return else Confirm_return
+ end

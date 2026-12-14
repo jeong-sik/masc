@@ -35,7 +35,7 @@ let load base_path = ok (P.load_state_result ~base_path ~keeper_name)
 let pending base_path = S.pending_selections (load base_path)
 
 let send base_path source =
-  P.enqueue_verdict_result ~previously_settled:(fun _ -> Ok false) ~base_path ~keeper_name source
+  P.enqueue_verdict_result ~retained_verdict:(fun _ -> Ok P.No_record) ~base_path ~keeper_name source
 
 let check (expected : P.verdict_admission) result =
   Alcotest.(check bool) "verdict admission" true (ok result = expected)
@@ -248,7 +248,7 @@ let test_first_directory_sync () =
     Alcotest.(check int) "new file present" 1 (List.length visible);
     let publication = ref false in
     check Verdict_pending
-      (P.enqueue_verdict_result ~previously_settled:(fun _ -> Ok false) ~base_path ~keeper_name ~after_commit:(fun _ -> publication := true) source);
+      (P.enqueue_verdict_result ~retained_verdict:(fun _ -> Ok P.No_record) ~base_path ~keeper_name ~after_commit:(fun _ -> publication := true) source);
     Alcotest.(check bool) "reconfirmed before publication" true !publication;
     Alcotest.(check bool) "first admission preserved" true (visible = pending base_path))
 
@@ -396,8 +396,11 @@ let prepare_transfer base_path =
     ; target_trace_id = ok (Keeper_id.Trace_id.of_string "target-trace") } in
   transfer
 
-let place base_path (transfer : P.accepted_transfer) =
-  P.project_accepted_transfer_guarded_result
+let empty_history : P.transfer_history =
+  { retained_verdict = (fun _ -> Ok P.No_record); schedule_receipt = (fun ~occurrence_id:_ -> Ok None) }
+
+let place ?(history = empty_history) base_path (transfer : P.accepted_transfer) =
+  P.project_accepted_transfer_guarded_result ~history
     ~base_path ~keeper_name:transfer.to_keeper ~transfer
     ~after_commit:ignore ~authorize_first_projection:(fun () -> Ok ())
 
@@ -493,6 +496,30 @@ let test_reverse_before_ledger_repair verdict () =
       Alcotest.(check bool) "a former binding cannot prove a new arrival" true
         (Result.is_error (send base_path original)))
 
+let test_return_before_snapshot () =
+  with_workspace (fun base_path ->
+    let outgoing = prepare_transfer base_path in
+    ignore (ok (P.transfer_pending_accepted_result ~base_path ~keeper_name
+      ~applied_at:3. ~transfer:outgoing ()));
+    ok (project base_path);
+    let snapshot = Filename.concat (directory base_path) P.snapshot_filename in
+    let saved = In_channel.with_open_bin snapshot In_channel.input_all in
+    let returning = { outgoing with operator_operation_id = "return"
+                      ; from_keeper = outgoing.to_keeper; to_keeper = keeper_name } in
+    ignore (ok (place base_path returning));
+    (* Keep the return marker, but expose the state just before the
+       snapshot rename. The ordinary insertion can reuse its arrival. *)
+    ok (Fs_compat.save_file_atomic_strict snapshot saved);
+    P.For_testing.reset_snapshot_cache_for_testing ();
+    ignore (ok (P.enqueue_stimulus_if_absent_result
+        ~base_path ~keeper_name outgoing.source));
+    let before = load base_path in
+    Alcotest.(check bool) "uninstalled return cannot attach to another admission" true
+      (Result.is_error (place base_path returning));
+    Alcotest.(check bool) "the unbound entry remains unchanged" true (before = load base_path);
+    Alcotest.(check bool) "marker and unbound entry do not authorize a retry" true
+      (Result.is_error (send base_path outgoing.source)))
+
 let test_unbound_return () =
   with_workspace (fun base_path ->
     let source = approved "task-no-return" in
@@ -506,10 +533,15 @@ let test_unbound_return () =
       (Result.is_error (place base_path forged));
     complete base_path;
     ok (project base_path);
+    let reject_new label =
+      let before = load base_path in
+      Alcotest.(check bool) label true (Result.is_error (place base_path {forged with source}));
+      Alcotest.(check bool) "no new admission or binding" true (before = load base_path) in
+    reject_new "a finished Task cannot return";
     ignore (ok (P.enqueue_stimulus_if_absent_result ~base_path ~keeper_name source));
     Alcotest.(check bool) "reinserted without an incoming transfer" true
       (Result.is_error (send base_path source));
-    ignore (ok (place base_path {forged with source}));
+    reject_new "no new binding on top of a completed turn";
     Alcotest.(check bool) "a binding cannot override a completed turn" true
       (Result.is_error (send base_path source));
     ignore (ok (P.enqueue_stimulus_if_absent_result ~base_path ~keeper_name unrelated));
@@ -520,7 +552,74 @@ let test_unbound_return () =
     ok (project base_path);
     P.For_testing.reset_snapshot_cache_for_testing ();
     Alcotest.(check bool) "archiving a completed turn preserves refusal" true
-      (Result.is_error (send base_path source)))
+      (Result.is_error (send base_path source));
+    ok (P.ack_pending_result ~base_path ~keeper_name ~selection:(List.hd (pending base_path)) ());
+    reject_new "a displaced completion keeps the queue empty")
+
+let test_preflight_and_legacy_transfer () =
+  with_workspace (fun base_path ->
+    let transfer = prepare_transfer base_path in
+    let keeper_name = transfer.to_keeper in
+    let history retained =
+      {empty_history with retained_verdict = fun _ -> Ok retained} in
+    let check_new retained = P.check_fresh_transfer_result ~history:(history retained)
+      ~base_path ~keeper_name ~transfer in
+    Alcotest.(check bool) "terminal history blocks a new receiving owner" true
+      (Result.is_error (check_new Delivered));
+    ok (check_new Forwarded_only);
+    Alcotest.(check bool) "read-only check did not install a queue" false
+      (ok (P.durable_state_exists_result ~base_path ~keeper_name));
+    Alcotest.(check bool) "fresh owner is checked again at install" true
+      (Result.is_error (place ~history:(history Delivered) base_path transfer));
+    Alcotest.(check bool) "no unconfirmed arrival" false
+      (ok (P.durable_state_exists_result ~base_path ~keeper_name));
+    ignore (ok (place ~history:(history Forwarded_only) base_path transfer));
+    Alcotest.(check bool) "source-less replay cannot start a new transfer" true
+      (Result.is_error (check_new No_record));
+    let unavailable _ = Alcotest.fail "a retained binding needs no new history scan" in
+    let retry () =
+      P.enqueue_verdict_result ~retained_verdict:unavailable ~base_path ~keeper_name
+        transfer.source in
+    check Verdict_pending (retry ());
+    let selection = List.hd (ok (P.pending_selections_result ~base_path ~keeper_name)) in
+    ok (P.ack_pending_result ~base_path ~keeper_name ~selection ());
+    ignore (ok (place ~history:{empty_history with retained_verdict = unavailable}
+                   base_path transfer));
+    check Verdict_settled (retry ());
+    Alcotest.(check bool) "legacy return stays consumed" true
+      (ok (P.pending_selections_result ~base_path ~keeper_name) = []))
+
+let test_archived_completion () =
+  with_workspace (fun base_path ->
+    let outgoing = prepare_transfer base_path in
+    let returning = { outgoing with operator_operation_id = "after-transfer"
+                      ; from_keeper = outgoing.to_keeper; to_keeper = keeper_name } in
+    let check_history () =
+      let before = load base_path in
+      List.iter (fun evidence ->
+        let history = {empty_history with retained_verdict = fun _ -> evidence} in
+        Alcotest.(check bool) "preflight cannot displace the old terminal" true
+          (Result.is_error (P.check_fresh_transfer_result ~base_path ~keeper_name
+            ~history ~transfer:returning));
+        Alcotest.(check bool) "a previous transfer cannot hide a ledger completion" true
+          (Result.is_error (place ~history base_path returning)))
+        [Ok P.Delivered; Ok P.Incomplete_transfers; Error "unavailable"];
+      Alcotest.(check bool) "no new queue binding" true (before = load base_path) in
+    ignore (ok (P.transfer_pending_accepted_result ~base_path ~keeper_name
+      ~applied_at:3. ~transfer:outgoing ()));
+    check_history ();
+    ok (project base_path);
+    check_history ();
+    ignore (ok (P.enqueue_stimulus_if_absent_result ~base_path ~keeper_name unrelated));
+    complete base_path;
+    ok (P.project_transition_outbox_result ~base_path ~keeper_name
+      ~append_before_retire:(fun _ _ -> Ok ()) ~retain_previous:(fun _ -> true));
+    check_history ();
+    Unix.unlink (receipt_path base_path outgoing.source);
+    check_history ();
+    ignore (ok (place ~history:{empty_history with retained_verdict = fun _ -> Ok P.Forwarded_only}
+                  base_path returning));
+    check Verdict_pending (send base_path outgoing.source))
 
 let test_operation_owner () =
   with_workspace (fun base_path ->
@@ -569,7 +668,7 @@ let test_target_checks_authority () =
     let keeper_name = transfer.to_keeper in
     let published = ref 0 and checks = ref 0 in
     let project transfer =
-      P.project_accepted_transfer_guarded_result ~base_path ~keeper_name ~transfer
+      P.project_accepted_transfer_guarded_result ~history:empty_history ~base_path ~keeper_name ~transfer
         ~after_commit:(fun _ -> incr published)
         ~authorize_first_projection:(fun () -> incr checks; Error "unavailable") in
     let reject () =
@@ -596,7 +695,7 @@ let test_target_checks_authority () =
     let before = durable () in
     Alcotest.(check bool) "a covered row awaits compaction" true (snd before <> "");
     P.For_testing.reset_snapshot_cache_for_testing ();
-    let result = P.project_accepted_transfer_guarded_result ~base_path ~keeper_name
+    let result = P.project_accepted_transfer_guarded_result ~history:empty_history ~base_path ~keeper_name
         ~transfer ~after_commit:(fun _ -> Alcotest.fail "rejected publication")
         ~authorize_first_projection:(fun () -> Error "unavailable") in
     Alcotest.(check bool) "authority rejects before maintenance" true
@@ -608,7 +707,7 @@ let test_bad_transfer_sender () =
   with_workspace (fun base_path ->
     let transfer = { (prepare_transfer base_path) with from_keeper = "" } in
     let keeper_name = transfer.to_keeper in
-    let result = P.project_accepted_transfer_guarded_result ~base_path ~keeper_name ~transfer
+    let result = P.project_accepted_transfer_guarded_result ~history:empty_history ~base_path ~keeper_name ~transfer
         ~after_commit:ignore ~authorize_first_projection:(fun () -> Ok ()) in
     Alcotest.(check bool) "no unreadable acceptance can be persisted" true (Result.is_error result);
     Alcotest.(check bool) "target not created" false
@@ -624,7 +723,7 @@ let test_transfer_directory_barrier () =
     let mode = (Unix.stat dir).st_perm in
     let published = ref [] and checks = ref 0 in
     let project () =
-      P.project_accepted_transfer_guarded_result ~base_path ~keeper_name ~transfer
+      P.project_accepted_transfer_guarded_result ~history:empty_history ~base_path ~keeper_name ~transfer
         ~after_commit:(fun queue -> published := Q.to_list queue :: !published)
         ~authorize_first_projection:(fun () -> incr checks; Ok ()) in
     let durable () = ok (P.validate_existing_state_read_only_result ~base_path ~keeper_name) in
@@ -672,7 +771,7 @@ let test_damaged_transfer surface () =
       match surface with
       | Target ->
         let owner = transfer.to_keeper in
-        (match ok (P.project_accepted_transfer_guarded_result ~base_path ~keeper_name:owner
+        (match ok (P.project_accepted_transfer_guarded_result ~history:empty_history ~base_path ~keeper_name:owner
                     ~authorize_first_projection:(fun () -> Ok ()) ~after_commit:ignore ~transfer) with
          | Transfer_projection_result Transfer_projected -> ()
          | _ -> Alcotest.fail "expected target publication");
@@ -740,7 +839,11 @@ let () =
           (test_reverse_before_ledger_repair `Approval)
       ; Alcotest.test_case "rejection retry after return" `Quick
           (test_reverse_before_ledger_repair `Rejection)
+      ; Alcotest.test_case "marker installed before snapshot" `Quick test_return_before_snapshot
       ; Alcotest.test_case "unbound reinsert and duplicate priority" `Quick test_unbound_return
+      ; Alcotest.test_case "read-only check and legacy return" `Quick test_preflight_and_legacy_transfer
+      ; Alcotest.test_case "ledger completion takes precedence over all outgoing evidence" `Quick
+          test_archived_completion
       ; Alcotest.test_case "operation ids belong to the sending keeper" `Quick test_operation_owner
       ; Alcotest.test_case "authorization failure is read-only" `Quick test_target_checks_authority
       ; Alcotest.test_case "invalid outgoing identity" `Quick test_bad_transfer_sender

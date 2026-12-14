@@ -6,13 +6,15 @@ module State = Keeper_event_queue_state
 module Wire = Keeper_reaction_ledger_wire
 module Retained = Keeper_event_queue_transition_laws.Retained
 module Index = Map.Make (String)
+module Finished = Set.Make (String)
 
 type day =
   { verdicts : string Retained.evidence Index.t
+  ; finished : Finished.t
   ; invalid : Wire.row_quarantine_reason option
   }
 
-let empty = { verdicts = Index.empty; invalid = None }
+let empty = { verdicts = Index.empty; finished = Finished.empty; invalid = None }
 
 let invalidate day reason =
   if Option.is_some day.invalid then day else { day with invalid = Some reason }
@@ -65,9 +67,13 @@ let add_receipt ~keeper_name ~encode day (metadata : Wire.current_row_metadata)
       (* Int64 revisions emitted as Intlit can decode as Int. Compare the
          persisted shape, including source index/count and duplicate keys. *)
       let canonical = encode receipt source |> Yojson.Safe.to_string |> Yojson.Safe.from_string in
-      if Yojson.Safe.equal metadata.raw canonical
-      then add post (Keeper_event_queue_persistence.verdict_fingerprint source) day
-      else malformed ()
+      if not (Yojson.Safe.equal metadata.raw canonical) then malformed ()
+      else
+        let day = add post (Keeper_event_queue_persistence.verdict_fingerprint source) day in
+        match receipt.transition with
+        | Transfer_accepted _ -> day
+        | Cancel_accepted _ | Ack_source_terminal _ ->
+          { day with finished = Finished.add post day.finished }
 
 let observe ~keeper_name ~encode day = function
   | Dated_jsonl.Malformed_json _ -> invalidate day Wire.Malformed_json_row
@@ -162,17 +168,22 @@ let retained_result ~store ~keeper_name ~encode (source : Q.stimulus) =
   let open Result.Syntax in
   let* files = Eio_guard.run_in_systhread ~label:"keeper-verdict-history" (fun () ->
     read ~store ~keeper_name ~encode) in
-  let combine _ (day, _) (entry, first_invalid) =
+  let combine _ (day, _) (entry, finished, first_invalid) =
     let entry = match entry, Index.find_opt source.post_id day.verdicts with
       | None, value | value, None -> value
       | Some a, Some b -> Some (Retained.combine String.equal a b) in
     let first_invalid = match first_invalid with None -> day.invalid | Some _ -> first_invalid in
-    entry, first_invalid in
-  let entry, invalid = Index.fold combine files (None, None) in
+    entry, (finished || Finished.mem source.post_id day.finished), first_invalid in
+  let entry, finished, invalid = Index.fold combine files (None, false, None) in
   match Retained.lookup String.equal (Keeper_event_queue_persistence.verdict_fingerprint source)
           entry (Option.is_none invalid) with
-  | Import -> Ok true
-  | Missing -> Ok false
+  | Import ->
+    (* One exact positive confirms the original handoff. Reopening the
+       post requires stronger evidence that no terminal row superseded it. *)
+    if finished then Ok Keeper_event_queue_persistence.Delivered
+    else if Option.is_some invalid then Ok Keeper_event_queue_persistence.Incomplete_transfers
+    else Ok Keeper_event_queue_persistence.Forwarded_only
+  | Missing -> Ok Keeper_event_queue_persistence.No_record
   | Disagrees -> Error "Task verdict conflicts with a retained queue transition"
   | Incomplete ->
     Error ("incomplete Task verdict history: " ^

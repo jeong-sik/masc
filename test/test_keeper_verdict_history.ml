@@ -21,13 +21,16 @@ let with_root f =
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () -> f base_path)
 
-let lookup ~base_path = Ledger.retained_verdict_result ~base_path ~keeper_name
+let retained ~base_path = Ledger.retained_verdict_result ~base_path ~keeper_name
+let lookup ~base_path verdict =
+  retained ~base_path verdict |> Result.map (function
+    | P.No_record -> false | Forwarded_only | Incomplete_transfers | Delivered -> true)
 
 let with_transfer f =
   with_root (fun base_path ->
     let verdict = source "task-1" in
     let sent = P.enqueue_verdict_result ~base_path ~keeper_name
-        ~previously_settled:(lookup ~base_path) verdict |> ok in
+        ~retained_verdict:(retained ~base_path) verdict |> ok in
     Alcotest.(check bool) "new Keeper has no earlier receipts" true (sent = P.Verdict_pending);
     let selection = List.hd (ok (P.pending_selections_result ~base_path ~keeper_name)) in
     let transfer : P.accepted_transfer =
@@ -40,6 +43,7 @@ let with_transfer f =
       | Transition_applied receipt -> receipt
       | _ -> Alcotest.fail "expected transfer" in
     (match ok (P.project_accepted_transfer_guarded_result ~base_path
+       ~history:(Ledger.transfer_history ~base_path ~keeper_name:transfer.to_keeper)
        ~keeper_name:transfer.to_keeper ~transfer ~after_commit:ignore
        ~authorize_first_projection:(fun () -> Ok ())) with
      | Transfer_projection_result Transfer_projected -> ()
@@ -53,7 +57,8 @@ let with_transfer f =
     let path = match !entries with
       | [path] -> path
       | _ -> Alcotest.fail "expected a single source-bearing transfer" in
-    Alcotest.(check bool) "exact transfer is evidence" true (ok (lookup ~base_path verdict));
+    Alcotest.(check bool) "complete transfer-only history is distinct" true
+      (ok (retained ~base_path verdict) = P.Forwarded_only);
     f ~base_path ~verdict ~path)
 
 let layout_corruption ~month () =
@@ -139,9 +144,54 @@ let nonfinite_source () =
       ok (Fs_compat.save_file_atomic path rows);
       Alcotest.(check bool) "valid receipt survives a malformed neighbor" true
         (ok (lookup ~base_path verdict));
+      Alcotest.(check bool) "damaged history cannot authorize a return" true
+        (ok (retained ~base_path verdict) = P.Incomplete_transfers);
       Alcotest.(check bool) "unknown delivery cannot prove absence" true
         (Result.is_error (lookup ~base_path (source "task-never-sent"))))
       [damaged ^ original; original ^ damaged])
+
+let repaired_transfer_history () =
+  with_transfer (fun ~base_path ~verdict ~path ->
+    let module S = Keeper_event_queue_state in
+    let owner = Filename.concat (Common.keepers_runtime_dir_of_base ~base_path) keeper_name in
+    let snapshot = Filename.concat owner P.snapshot_filename in
+    (* The older queue dropped the projected disposition without a digest. *)
+    let revision = S.revision (ok (P.load_state_result ~base_path ~keeper_name)) in
+    ok (Fs_compat.save_file_atomic_strict snapshot
+      (Keeper_event_queue_snapshot_codec.encode_state (S.with_revision revision S.empty)));
+    P.For_testing.reset_snapshot_cache_for_testing ();
+    let read () = In_channel.with_open_bin path In_channel.input_all in
+    let original = read () in
+    ok (Fs_compat.save_file_atomic path (original ^ "{}\n"));
+    let history = Ledger.transfer_history ~base_path ~keeper_name in
+    let returning : P.accepted_transfer =
+      { source = verdict; source_incarnation = 1L; from_keeper = "second"; to_keeper = keeper_name
+      ; operator_operation_id = "return-repaired"; target_trace_id = ok (Keeper_id.Trace_id.of_string "back") } in
+    let check_target () = P.check_fresh_transfer_result ~history ~base_path ~keeper_name
+        ~transfer:returning in
+    Alcotest.(check bool) "delivery confirmed despite missing negative evidence" true
+      (ok (P.enqueue_verdict_result ~base_path ~keeper_name
+         ~retained_verdict:(retained ~base_path) verdict) = P.Verdict_settled);
+    Alcotest.(check bool) "incomplete evidence blocks return" true (Result.is_error (check_target ()));
+    ok (Fs_compat.save_file_atomic path original);
+    ok (check_target ());
+    ignore (ok (P.project_accepted_transfer_guarded_result ~base_path ~keeper_name
+      ~history ~transfer:returning ~after_commit:ignore ~authorize_first_projection:(fun () -> Ok ())));
+    let selection = List.hd (ok (P.pending_selections_result ~base_path ~keeper_name)) in
+    let receipt = match ok (P.terminalize_pending_turn_completed_result
+          ~base_path ~keeper_name ~selection ~applied_at:4. ()) with
+      | Turn_terminal_committed (Transition_applied receipt) -> receipt
+      | _ -> Alcotest.fail "expected the new completion" in
+    ok (Ledger.project_event_queue_transition_outbox_result
+          ~base_path ~keeper_name ~expected_transition_id:receipt.transition_id);
+    let both = read () in
+    let reversed = String.split_on_char '\n' both |> List.filter (fun s -> s <> "")
+      |> List.rev |> String.concat "\n" in
+    List.iter (fun rows ->
+      ok (Fs_compat.save_file_atomic path rows);
+      Alcotest.(check bool) "transfer order cannot erase a completed turn" true
+        (ok (retained ~base_path verdict) = P.Delivered))
+      [both; reversed ^ "\n"])
 
 let schedule_round_trip newest_first () =
   let module S = Keeper_event_queue_state in
@@ -172,6 +222,7 @@ let schedule_round_trip newest_first () =
         | Transition_applied receipt -> receipt
         | _ -> Alcotest.fail "expected a fresh move" in
       (match ok (P.project_accepted_transfer_guarded_result
+                   ~history:(Ledger.transfer_history ~base_path ~keeper_name:to_keeper)
                    ~base_path ~keeper_name:to_keeper ~transfer ~after_commit:ignore
                    ~authorize_first_projection:(fun () -> Ok ())) with
        | Transfer_projection_result Transfer_projected -> ()
@@ -349,11 +400,11 @@ let owner_progress () =
       let verdict = source "task-2" in
       Eio.Fiber.both
         (fun () ->
-          let previously_settled stimulus =
+          let retained_verdict stimulus =
             Eio.Promise.resolve signal_locked ();
             Eio.Promise.await occupied;
-            lookup ~base_path stimulus in
-          let result = ok (P.enqueue_verdict_result ~previously_settled ~base_path ~keeper_name verdict) in
+            retained ~base_path stimulus in
+          let result = ok (P.enqueue_verdict_result ~retained_verdict ~base_path ~keeper_name verdict) in
           Alcotest.(check bool) "durable writer completed" true (result = P.Verdict_pending))
         (fun () ->
           Eio.Promise.await locked;
@@ -378,6 +429,7 @@ let () =
       ; Alcotest.test_case "post and typed payload disagree" `Quick wrong_post
       ; Alcotest.test_case "aliased, repeated and expired receipts" `Quick duplicate_identity
       ; Alcotest.test_case "nonfinite nested arrival" `Quick nonfinite_source
+      ; Alcotest.test_case "repaired retained transfer and later completion" `Quick repaired_transfer_history
       ; Alcotest.test_case "return then project old transfer last" `Quick (schedule_round_trip true)
       ; Alcotest.test_case "return then project completion last" `Quick (schedule_round_trip false)
       ; Alcotest.test_case "confirm a visible schedule receipt before retirement" `Quick schedule_receipt_retry

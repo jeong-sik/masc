@@ -5,7 +5,7 @@ val retained_result :
   keeper_name:string ->
   encode:(Keeper_event_queue_state.transition_receipt ->
           Keeper_event_queue.stimulus -> Yojson.Safe.t) ->
-  Keeper_event_queue.stimulus -> (bool, string) result
+  Keeper_event_queue.stimulus -> (Keeper_event_queue_persistence.retained_verdict, string) result
 (** Only a canonical single-source terminal transaction can confirm a
     consumed verdict. Require a complete, stable ledger before returning
     absence. This read never submits work to the shared executor. *)

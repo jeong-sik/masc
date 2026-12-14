@@ -4818,8 +4818,12 @@ describe('workspaces/runtime', () => {
       if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) {
         return emptyQuotasKeeperCostsGql()
       }
-      if (url.startsWith('/api/v1/auth/provider-accounts')) return jsonResponse({ provider_accounts: [], runtimes: [] })
-      if (url.startsWith('/api/v1/auth/integrations')) return jsonResponse({ integrations: [] })
+      if (url.startsWith('/graphql') && url.includes('ProviderAccountsReadQuery')) {
+        return jsonResponse({ data: { providerAccounts: { accounts: [], runtimes: [] } } })
+      }
+      if (url.startsWith('/graphql') && url.includes('IntegrationsReadQuery')) {
+        return jsonResponse({ data: { personIntegrations: [] } })
+      }
       if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
       if (url.startsWith('/graphql') && url.includes('EfficiencyTabCacheStatsQuery')) {
         return jsonResponse({
@@ -4926,7 +4930,7 @@ describe('workspaces/runtime', () => {
     expect(seenUrls.some((u) => isGraphqlOp(u, 'LanesTabRuntimeConfigRawQuery'))).toBe(true)
     expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/fusion-runs'))).toBe(true)
     // Quotas manages no credentials: no personal accounts read, no inventory controls.
-    expect(seenUrls.some((u) => u.includes('/api/v1/auth/provider-accounts'))).toBe(false)
+    expect(seenUrls.some((u) => u.includes('ProviderAccountsReadQuery'))).toBe(false)
     expect(container.querySelector('[data-testid="provider-inventory-toggle"]')).toBeNull()
     expect(container.querySelector('[data-testid="host-provider-inventory-section"]')).toBeNull()
 
@@ -4934,7 +4938,7 @@ describe('workspaces/runtime', () => {
     render(null, { container })
     render(html`<${ProviderAccountsTab} />`, { container })
     await vi.waitFor(() => {
-      expect(seenUrls.some((u) => u.includes('/api/v1/auth/provider-accounts'))).toBe(true)
+      expect(seenUrls.some((u) => u.includes('ProviderAccountsReadQuery'))).toBe(true)
       expect(container.querySelector('[data-testid="personal-provider-accounts-section"]')).not.toBeNull()
     })
     render(null, { container })
@@ -4968,7 +4972,7 @@ describe('workspaces/runtime', () => {
     render(null, { container })
     render(html`<${ProviderAccountsTab} />`, { container })
     await vi.waitFor(() => {
-      expect(seenUrls.some((u) => u.includes('/api/v1/auth/provider-accounts'))).toBe(true)
+      expect(seenUrls.some((u) => u.includes('ProviderAccountsReadQuery'))).toBe(true)
       expect(container.querySelector('[data-testid="personal-provider-accounts-section"]')).not.toBeNull()
     })
     render(null, { container })
@@ -5057,12 +5061,17 @@ describe('workspaces/runtime', () => {
       if (url.includes('/api/v1/runtime/resolved')) {
         return jsonResponse({ error: 'runtime backend offline' }, 500)
       }
-      if (url.includes('/api/v1/auth/provider-accounts')) {
+      if (url.startsWith('/graphql') && url.includes('ProviderAccountsReadQuery')) {
         return jsonResponse({
-          provider_accounts: [
-            { provider_account_id: 'pa-login', integration_id: 'openai', kind: 'login', status: 'active' },
-            { provider_account_id: 'pa-key', integration_id: 'anthropic', kind: 'key', key: 'sk-***', status: 'active' },
-          ],
+          data: {
+            providerAccounts: {
+              accounts: [
+                { providerAccountId: 'pa-login', integrationId: 'openai', kind: 'LOGIN', blocked: null },
+                { providerAccountId: 'pa-key', integrationId: 'anthropic', kind: 'KEY_READABLE', blocked: null },
+              ],
+              runtimes: [],
+            },
+          },
         })
       }
       return jsonResponse({})

@@ -1,41 +1,168 @@
 /**
  * The two reads of Account → 제공자 계정: the person's provider accounts
- * (GET /api/v1/auth/provider-accounts) and what each provider takes
- * (GET /api/v1/auth/integrations). Both read again when the observer stream
+ * (`Query.providerAccounts`) and what each provider takes
+ * (`Query.personIntegrations`). Both read again when the observer stream
  * names provider accounts or config, and after a reconnect or resync.
  */
 
 import { useEffect } from 'react'
+import { graphql } from 'relay-runtime'
+import type {
+  ProviderAccountsReadQuery,
+  ProviderAccountsReadQuery$data,
+} from '../../__generated__/ProviderAccountsReadQuery.graphql'
 import {
-  apiGet,
   authSession,
   canAccessMemberWorkspace,
   resourceCache,
   sessionEpoch,
+  type ApiError,
   type Observed,
 } from '../../core'
+import { fetchRelayQuery } from '../../core/relay-environment'
+import { err, ok, type Result } from '../../lib/result'
 import { INTEGRATIONS_KEY, loadIntegrations } from '../provider-credentials/integrations-read'
 import { useStreamRefresh } from '../provider-credentials/stream-refresh'
-import {
-  decodeMultiAccountProviderAccounts,
-  type MultiAccountIntegration,
-  type MultiAccountIntegrationsResponse,
-  type MultiAccountProviderAccount,
-  type MultiAccountProviderAccountsResponse,
+import type {
+  MultiAccountIntegration,
+  MultiAccountIntegrationsResponse,
+  MultiAccountProviderAccount,
+  MultiAccountProviderAccountsResponse,
 } from '../runtime/types'
 
 export const PROVIDER_ACCOUNTS_KEY = 'account:provider-accounts'
 const WATCHED_TOPICS: ReadonlySet<string> = new Set(['provider_accounts', 'config', 'dataset_invalidation'])
+
+const providerAccountsReadQuery = graphql`
+  query ProviderAccountsReadQuery {
+    providerAccounts {
+      accounts {
+        providerAccountId
+        integrationId
+        kind
+        blocked
+      }
+      runtimes {
+        runtimeId
+        providerAccountId
+      }
+    }
+  }
+`
+
+type RelayProviderAccountsPayload = ProviderAccountsReadQuery$data['providerAccounts']
+type RelayAccountKind = RelayProviderAccountsPayload['accounts'][number]['kind']
+type RelayAccountBlocked = NonNullable<RelayProviderAccountsPayload['accounts'][number]['blocked']>
+
+function decodeFailed(message: string): ApiError {
+  return {
+    kind: 'decode',
+    status: 200,
+    code: 'decode_failed',
+    message,
+    retryable: false,
+  }
+}
+
+function mapAccountKind(
+  kind: RelayAccountKind,
+): Result<{ readonly kind: 'login' } | { readonly kind: 'key'; readonly key: string }, string> {
+  switch (kind) {
+    case 'LOGIN':
+      return ok({ kind: 'login' })
+    case 'KEY_READABLE':
+      return ok({ kind: 'key', key: 'readable' })
+    case 'KEY_MISSING':
+      return ok({ kind: 'key', key: 'key_missing' })
+    case 'KEY_UNREADABLE':
+      return ok({ kind: 'key', key: 'key_unreadable' })
+    case 'KEY_NOT_LOOKED_AT':
+      return ok({ kind: 'key', key: 'not_looked_at' })
+    default: {
+      const _: '%future added value' = kind
+      return err(`providerAccounts: 알 수 없는 ProviderAccountKind (${String(_)})`)
+    }
+  }
+}
+
+function mapAccountBlocked(
+  blocked: RelayAccountBlocked | null | undefined,
+): Result<{ readonly removal?: string; readonly replacement?: string }, string> {
+  if (blocked == null) return ok({})
+  switch (blocked) {
+    case 'REMOVAL_START_GIVEN_UP':
+      return ok({ removal: 'start_given_up' })
+    case 'REMOVAL_KEY_NOT_REMOVED':
+      return ok({ removal: 'key_not_removed' })
+    case 'REMOVAL_HOME_NOT_REMOVED':
+      return ok({ removal: 'home_not_removed' })
+    case 'REPLACEMENT_START_GIVEN_UP':
+      return ok({ replacement: 'start_given_up' })
+    default: {
+      const _: '%future added value' = blocked
+      return err(`providerAccounts: 알 수 없는 ProviderAccountBlocked (${String(_)})`)
+    }
+  }
+}
+
+export function decodeRelayProviderAccounts(
+  raw: RelayProviderAccountsPayload,
+): Result<MultiAccountProviderAccountsResponse, string> {
+  if (typeof raw !== 'object' || raw === null || !Array.isArray(raw.accounts) || !Array.isArray(raw.runtimes)) {
+    return err('providerAccounts: accounts 또는 runtimes 목록을 확인할 수 없습니다.')
+  }
+  const provider_accounts: MultiAccountProviderAccount[] = []
+  const integrationByAccount = new Map<string, string>()
+  for (let i = 0; i < raw.accounts.length; i += 1) {
+    const acc = raw.accounts[i]
+    if (typeof acc !== 'object' || acc === null) {
+      return err(`providerAccounts.accounts[${i}]: 계정 항목이 객체가 아닙니다.`)
+    }
+    if (typeof acc.providerAccountId !== 'string' || typeof acc.integrationId !== 'string') {
+      return err(`providerAccounts.accounts[${i}]: providerAccountId 또는 integrationId가 문자열이 아닙니다.`)
+    }
+    const kind = mapAccountKind(acc.kind)
+    if (!kind.ok) return kind
+    const blocked = mapAccountBlocked(acc.blocked)
+    if (!blocked.ok) return blocked
+    integrationByAccount.set(acc.providerAccountId, acc.integrationId)
+    provider_accounts.push({
+      provider_account_id: acc.providerAccountId,
+      integration_id: acc.integrationId,
+      ...kind.value,
+      ...blocked.value,
+    })
+  }
+  const runtimes: { readonly runtime_id: string; readonly provider_account_id: string; readonly integration_id?: string }[] = []
+  for (let i = 0; i < raw.runtimes.length; i += 1) {
+    const rt = raw.runtimes[i]
+    if (typeof rt !== 'object' || rt === null) {
+      return err(`providerAccounts.runtimes[${i}]: 런타임 항목이 객체가 아닙니다.`)
+    }
+    if (typeof rt.runtimeId !== 'string' || typeof rt.providerAccountId !== 'string') {
+      return err(`providerAccounts.runtimes[${i}]: runtimeId 또는 providerAccountId가 문자열이 아닙니다.`)
+    }
+    const integrationId = integrationByAccount.get(rt.providerAccountId)
+    runtimes.push({
+      runtime_id: rt.runtimeId,
+      provider_account_id: rt.providerAccountId,
+      ...(integrationId !== undefined ? { integration_id: integrationId } : {}),
+    })
+  }
+  return ok({ provider_accounts, runtimes })
+}
 
 export function loadProviderAccounts(reason: 'mount' | 'sse' | 'manual'): Promise<unknown> {
   if (!canAccessMemberWorkspace(authSession.peek())) return Promise.resolve()
   return Promise.all([
     resourceCache.fetch<MultiAccountProviderAccountsResponse>(
       PROVIDER_ACCOUNTS_KEY,
-      (signal) => apiGet<MultiAccountProviderAccountsResponse>('/api/v1/auth/provider-accounts', {
-        signal,
-        decode: decodeMultiAccountProviderAccounts,
-      }),
+      async (signal) => {
+        const res = await fetchRelayQuery<ProviderAccountsReadQuery>(providerAccountsReadQuery, {}, { signal })
+        if (!res.ok) return res
+        const decoded = decodeRelayProviderAccounts(res.value.providerAccounts)
+        return decoded.ok ? decoded : err(decodeFailed(decoded.error))
+      },
       { ttlMs: 20_000, topics: ['provider_accounts'], reason },
     ),
     loadIntegrations(reason),

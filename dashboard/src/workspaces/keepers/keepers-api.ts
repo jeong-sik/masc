@@ -1,4 +1,17 @@
 import { computed } from '@preact/signals-react'
+import { graphql } from 'relay-runtime'
+import type {
+  KeepersApiLinkedTasksQuery,
+  KeepersApiLinkedTasksQuery$data,
+} from '../../__generated__/KeepersApiLinkedTasksQuery.graphql'
+import type {
+  KeepersApiToolApprovalModesQuery,
+  KeepersApiToolApprovalModesQuery$data,
+} from '../../__generated__/KeepersApiToolApprovalModesQuery.graphql'
+import type {
+  KeepersApiToolStatsQuery,
+  KeepersApiToolStatsQuery$data,
+} from '../../__generated__/KeepersApiToolStatsQuery.graphql'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import type { KeeperActivationMode } from '../../lib/keeper-activation-mode'
 import { keeperGroupName } from '../../lib/keeper-group'
@@ -55,6 +68,7 @@ import {
   resolveWorkspaceUrl,
   sessionEpoch,
 } from '../../core/auth'
+import { fetchRelayQuery } from '../../core/relay-environment'
 import {
   apiGet,
   apiGetV2,
@@ -853,21 +867,70 @@ export async function fetchKeeperChatControl(keeperName: string): Promise<Result
   })
 }
 
-export function decodeToolApprovalModes(raw: unknown): KeeperToolApprovalModesData {
-  const overrides: Record<string, string> = {}
-  if (isRecord(raw) && Array.isArray(raw.overrides)) {
-    for (const row of raw.overrides) {
-      if (!isRecord(row)) continue
-      const k = asStr(row.keeper) ?? asStr(row.name)
-      const m = asStr(row.mode)
-      if (k && m) overrides[k] = m
+const keepersApiToolApprovalModesQuery = graphql`
+  query KeepersApiToolApprovalModesQuery {
+    keeperToolApprovalModes {
+      defaultMode
+      overrides {
+        keeper
+        mode
+      }
+      restoreError
     }
   }
+`
+
+function relayDecodeFailed(message: string): ApiError {
   return {
-    defaultMode: (isRecord(raw) ? asStr(raw.default) : null) ?? 'auto',
-    overrides,
-    restoreError: isRecord(raw) ? asStr(raw.restore_error) : null,
+    kind: 'decode',
+    status: 200,
+    code: 'decode_failed',
+    message,
+    retryable: false,
   }
+}
+
+type RelayToolApprovalMode = KeepersApiToolApprovalModesQuery$data['keeperToolApprovalModes']['defaultMode']
+
+function mapToolApprovalMode(mode: RelayToolApprovalMode): 'auto' | 'yolo' | null {
+  switch (mode) {
+    case 'AUTO':
+      return 'auto'
+    case 'YOLO':
+      return 'yolo'
+    default: {
+      const _: '%future added value' = mode
+      void _
+      return null
+    }
+  }
+}
+
+export function decodeToolApprovalModes(
+  raw: KeepersApiToolApprovalModesQuery$data['keeperToolApprovalModes'],
+): Result<KeeperToolApprovalModesData, string> {
+  if (raw == null || typeof raw !== 'object' || !Array.isArray(raw.overrides)) {
+    return err('도구 승인 모드 응답에 overrides 목록이 없습니다.')
+  }
+  const defaultMode = mapToolApprovalMode(raw.defaultMode)
+  if (defaultMode === null) {
+    return err(`알 수 없는 기본 도구 승인 모드입니다: ${String(raw.defaultMode)}`)
+  }
+  const overrides: Record<string, string> = {}
+  for (const row of raw.overrides) {
+    if (row == null || typeof row !== 'object') return err('도구 승인 모드 override 항목이 객체가 아닙니다.')
+    const k = asStr(row.keeper)
+    const m = mapToolApprovalMode(row.mode)
+    if (!k || m === null) {
+      return err(`유효하지 않은 도구 승인 모드 override 항목입니다: ${String(row.keeper)}`)
+    }
+    overrides[k] = m
+  }
+  return ok({
+    defaultMode,
+    overrides,
+    restoreError: asStr(raw.restoreError),
+  })
 }
 
 export async function loadKeeperToolApprovalModes(
@@ -878,11 +941,16 @@ export async function loadKeeperToolApprovalModes(
   }
   return resourceCache.fetch<KeeperToolApprovalModesData>(
     'keepers:tool-approval-modes',
-    (signal) =>
-      apiGet<KeeperToolApprovalModesData>('/api/v1/keepers/tool-approval-mode', {
-        signal,
-        decode: decodeToolApprovalModes,
-      }),
+    async (signal) => {
+      const res = await fetchRelayQuery<KeepersApiToolApprovalModesQuery>(
+        keepersApiToolApprovalModesQuery,
+        {},
+        { signal },
+      )
+      if (!res.ok) return res
+      const decoded = decodeToolApprovalModes(res.value.keeperToolApprovalModes)
+      return decoded.ok ? decoded : err(relayDecodeFailed(decoded.error))
+    },
     {
       ttlMs: 15_000,
       topics: ['keeper_tool_approval_mode_changed', 'keeper_tool_approval_waits_changed', 'tool_approval'],
@@ -2931,32 +2999,70 @@ export function fetchKeeperToolCallsApi(
   )
 }
 
-export function fetchKeeperToolStatsApi(keeper: string, windowHours = 24, signal?: AbortSignal): Promise<Result<KeeperToolStatsData, ApiError>> {
-  return apiGet<KeeperToolStatsData>(
-    `/api/v1/keepers/${encodeURIComponent(keeper)}/tool-stats?window_hours=${windowHours}`,
-    {
-      signal,
-      decode: (raw) => {
-        if (!isRecord(raw) || !Array.isArray(raw.tools)) throw new Error('도구 통계 응답에 tools가 없습니다.')
-        const rec = raw
-        const tools = raw.tools.filter(isRecord).map((t) => ({
-          name: asStr(t.name) ?? 'unknown',
-          call_count: asNum(t.call_count) ?? 0,
-          success_count: asNum(t.success_count) ?? 0,
-          failure_count: asNum(t.failure_count) ?? 0,
-          avg_duration_ms: asNum(t.avg_duration_ms) ?? 0,
-          p95_duration_ms: asNum(t.p95_duration_ms) ?? 0,
-        }))
-        return {
-          keeper: asStr(rec.keeper) ?? keeper,
-          window_hours: asNum(rec.window_hours) ?? windowHours,
-          total_entries: asNum(rec.total_entries) ?? tools.reduce((total, tool) => total + tool.call_count, 0),
-          ...decodeToolSource(rec),
-          tools,
-        }
-      },
-    },
+const keepersApiToolStatsQuery = graphql`
+  query KeepersApiToolStatsQuery($keeper: String!, $windowHours: Int) {
+    keeperToolStats(keeper: $keeper, windowHours: $windowHours) {
+      keeper
+      windowHours
+      totalEntries
+      health
+      staleReason
+      tools {
+        name
+        callCount
+        successCount
+        failureCount
+        avgDurationMs
+        p95DurationMs
+      }
+    }
+  }
+`
+
+export function decodeKeeperToolStats(
+  raw: KeepersApiToolStatsQuery$data['keeperToolStats'],
+  keeper: string,
+  windowHours: number,
+): Result<KeeperToolStatsData, string> {
+  if (!isRecord(raw) || !Array.isArray(raw.tools)) {
+    return err('도구 통계 응답에 tools가 없습니다.')
+  }
+  const reportedKeeper = asStr(raw.keeper)
+  if (reportedKeeper !== null && reportedKeeper !== keeper) {
+    return err('요청한 키퍼와 도구 통계의 소유자가 다릅니다.')
+  }
+  const tools = raw.tools.filter(isRecord).map((t) => ({
+    name: asStr(t.name) ?? 'unknown',
+    call_count: asNum(t.callCount) ?? 0,
+    success_count: asNum(t.successCount) ?? 0,
+    failure_count: asNum(t.failureCount) ?? 0,
+    avg_duration_ms: asNum(t.avgDurationMs) ?? 0,
+    p95_duration_ms: asNum(t.p95DurationMs) ?? 0,
+  }))
+  return ok({
+    keeper: reportedKeeper ?? keeper,
+    window_hours: asNum(raw.windowHours) ?? windowHours,
+    total_entries: asNum(raw.totalEntries) ?? tools.reduce((total, tool) => total + tool.call_count, 0),
+    health: asStr(raw.health) ?? 'unknown',
+    stale_reason: asStr(raw.staleReason),
+    retained: null,
+    tools,
+  })
+}
+
+export async function fetchKeeperToolStatsApi(
+  keeper: string,
+  windowHours = 24,
+  signal?: AbortSignal,
+): Promise<Result<KeeperToolStatsData, ApiError>> {
+  const res = await fetchRelayQuery<KeepersApiToolStatsQuery>(
+    keepersApiToolStatsQuery,
+    { keeper, windowHours },
+    { signal },
   )
+  if (!res.ok) return res
+  const decoded = decodeKeeperToolStats(res.value.keeperToolStats, keeper, windowHours)
+  return decoded.ok ? decoded : err(relayDecodeFailed(decoded.error))
 }
 
 export function fetchKeeperProviderInputApi(
@@ -3547,33 +3653,165 @@ export function fetchKeeperItemsApi(
 
 // ── Work & Sandbox ───────────────────────────────────────────────────────
 
-export function fetchKeeperLinkedTasksApi(keeper: string, signal?: AbortSignal): Promise<Result<KeeperLinkedTasksData, ApiError>> {
-  return apiGet<KeeperLinkedTasksData>(`/api/v1/dashboard/execution?light=true&view=tasks&assignee=${encodeURIComponent(keeper)}`, {
-    signal,
-    decode: (raw) => {
-      if (!isRecord(raw) || !Array.isArray(raw.tasks)) throw new Error('작업 목록 응답에 tasks가 없습니다.')
-      const counts = isRecord(raw.task_counts) ? raw.task_counts : null
-      const total = asSafeInt(counts?.total)
-      const shown = asSafeInt(counts?.shown)
-      const tasks = raw.tasks
-        .filter(isRecord)
-        .filter((t) => asStr(t.assignee) === keeper)
-        .map((t) => ({
-          id: asStr(t.id) ?? '',
-          title: asStr(t.title) ?? '',
-          status: asStr(t.status) ?? 'Todo',
-          priority: asNum(t.priority) ?? 0,
-          goal_id: asStr(t.goal_id),
-          updated_at: asStr(t.updated_at),
-        }))
-        .filter((t) => t.id.length > 0)
-      return {
-        tasks,
-        workspaceScope: total !== null && shown !== null && shown >= 0 && total >= shown ? { total, shown } : null,
-        retained: retainedProjection(raw),
+const keepersApiLinkedTasksQuery = graphql`
+  query KeepersApiLinkedTasksQuery {
+    tasks {
+      __typename
+      ... on TasksSnapshot {
+        backlog {
+          todo
+          claimed
+          inProgress
+          awaitingVerification
+          done
+          cancelled
+        }
+        currentTasks {
+          id
+          taskId
+          title
+          priority
+          goalId
+          lastTransitionAt
+          lifecycle {
+            __typename
+            ... on TaskTodo {
+              todo
+            }
+            ... on TaskClaimed {
+              assignee
+            }
+            ... on TaskInProgress {
+              assignee
+            }
+            ... on TaskAwaitingVerification {
+              assignee
+            }
+            ... on TaskDone {
+              assignee
+            }
+            ... on TaskCancelled {
+              cancelledBy
+            }
+          }
+        }
       }
-    },
-  })
+      ... on TasksBacklogUnavailable {
+        detail
+      }
+    }
+  }
+`
+
+type RelayTasksResult = KeepersApiLinkedTasksQuery$data['tasks']
+type RelayLinkedTask = Extract<RelayTasksResult, { readonly __typename: 'TasksSnapshot' }>['currentTasks'][number]
+type RelayLinkedTaskLifecycle = RelayLinkedTask['lifecycle']
+
+function mapLinkedTaskLifecycle(
+  lifecycle: RelayLinkedTaskLifecycle,
+): Result<{ readonly status: string; readonly assignee: string | null }, string> {
+  if (lifecycle == null || typeof lifecycle !== 'object') {
+    return err('작업 lifecycle 필드가 올바르지 않습니다.')
+  }
+  switch (lifecycle.__typename) {
+    case 'TaskTodo':
+      return ok({ status: 'Todo', assignee: null })
+    case 'TaskClaimed':
+      return ok({ status: 'Claimed', assignee: asStr(lifecycle.assignee) })
+    case 'TaskInProgress':
+      return ok({ status: 'InProgress', assignee: asStr(lifecycle.assignee) })
+    case 'TaskAwaitingVerification':
+      return ok({ status: 'AwaitingVerification', assignee: asStr(lifecycle.assignee) })
+    case 'TaskDone':
+      return ok({ status: 'Done', assignee: asStr(lifecycle.assignee) })
+    case 'TaskCancelled':
+      return ok({ status: 'Cancelled', assignee: null })
+    default: {
+      const _: '%other' = lifecycle.__typename
+      return err(`알 수 없는 TaskLifecycle 분기입니다: ${String(_)}`)
+    }
+  }
+}
+
+export function decodeKeeperLinkedTasks(
+  payload: RelayTasksResult,
+  keeper: string,
+): Result<KeeperLinkedTasksData, ApiError> {
+  if (payload == null || typeof payload !== 'object') {
+    return err(relayDecodeFailed('작업 목록 응답 형식이 올바르지 않습니다.'))
+  }
+  switch (payload.__typename) {
+    case 'TasksSnapshot': {
+      if (!Array.isArray(payload.currentTasks)) {
+        return err(relayDecodeFailed('작업 목록 응답에 currentTasks가 없습니다.'))
+      }
+      const tasks: KeeperLinkedTasksData['tasks'][number][] = []
+      for (const task of payload.currentTasks) {
+        if (task == null || typeof task !== 'object') {
+          return err(relayDecodeFailed('작업 항목 형식이 올바르지 않습니다.'))
+        }
+        const lifecycle = mapLinkedTaskLifecycle(task.lifecycle)
+        if (!lifecycle.ok) return err(relayDecodeFailed(lifecycle.error))
+        if (lifecycle.value.assignee !== keeper) continue
+        const taskId = asStr(task.taskId)
+        if (!taskId) continue
+        tasks.push({
+          id: taskId,
+          title: typeof task.title === 'string' ? task.title : '',
+          status: lifecycle.value.status,
+          priority: asNum(task.priority) ?? 0,
+          goal_id: asStr(task.goalId),
+          updated_at: asStr(task.lastTransitionAt),
+        })
+      }
+      const backlog = payload.backlog
+      let total: number | null = null
+      if (backlog != null && typeof backlog === 'object') {
+        const counts = [
+          asSafeInt(backlog.todo),
+          asSafeInt(backlog.claimed),
+          asSafeInt(backlog.inProgress),
+          asSafeInt(backlog.awaitingVerification),
+          asSafeInt(backlog.done),
+          asSafeInt(backlog.cancelled),
+        ]
+        if (counts.every((n): n is number => n !== null && n >= 0)) {
+          total = counts.reduce((sum, n) => sum + n, 0)
+        }
+      }
+      const shown = payload.currentTasks.length
+      return ok({
+        tasks,
+        workspaceScope: total !== null && shown >= 0 && total >= shown ? { total, shown } : null,
+        retained: null,
+      })
+    }
+    case 'TasksBacklogUnavailable':
+      return err({
+        kind: 'server',
+        status: 503,
+        code: 'tasks_backlog_unavailable',
+        message: asStr(payload.detail) ?? '작업 백로그를 읽을 수 없습니다.',
+        retryable: true,
+      })
+    default: {
+      const _: '%other' = payload.__typename
+      return err(relayDecodeFailed(`알 수 없는 TasksResult 분기입니다: ${String(_)}`))
+    }
+  }
+}
+
+export async function fetchKeeperLinkedTasksApi(
+  keeper: string,
+  signal?: AbortSignal,
+): Promise<Result<KeeperLinkedTasksData, ApiError>> {
+  const res = await fetchRelayQuery<KeepersApiLinkedTasksQuery>(
+    keepersApiLinkedTasksQuery,
+    {},
+    { signal },
+  )
+  if (!res.ok) return res
+  return decodeKeeperLinkedTasks(res.value.tasks, keeper)
 }
 
 function decodeKeeperOperatorNote(raw: unknown, keeper: string): KeeperOperatorNoteData {

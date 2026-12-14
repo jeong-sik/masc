@@ -5,10 +5,10 @@ import { decodeDashboardShellGroups } from '../../api/dashboard-shell-groups'
  * Respects all 3 wire envelopes from #36:
  * - V2Envelope (`apiGetV2`): `/api/v1/memory/world`, `/api/v1/candle/ledger`
  * - Relay GraphQL (`fetchRelayQuery`): `Query.goals` (`PulseGoalsQuery`),
- *   `Query.keeperToolApprovals` (`KeeperToolApprovalsQuery`)
+ *   `Query.keeperToolApprovals` (`KeeperToolApprovalsQuery`),
+ *   `Query.keeperCosts` (`PulseDataKeeperCostsQuery`)
  * - Flat JSON (`apiGet`): `/api/v1/dashboard/shell`, `/api/v1/gate/keepers`,
- *   `/api/v1/dashboard/keeper-costs`, `/api/v1/keepers/asks`,
- *   `/api/v1/dashboard/board`
+ *   `/api/v1/keepers/asks`, `/api/v1/dashboard/board`
  *
  * The operator accounts (`/api/v1/runtime/accounts`) are an Admin read
  * (`../runtime/operator-accounts-read.ts`): another session sends no request
@@ -28,6 +28,7 @@ import { GoalSourceUnavailableError, GoalStoreEnvelopeError } from '../../api/da
 import { mapRelayPhaseKind, relayGoalStoreUnavailableError } from '../work/planning-relay'
 import type { PulseGoalRow_goal$key } from '../../__generated__/PulseGoalRow_goal.graphql'
 import type { PulseGoalsQuery } from '../../__generated__/PulseGoalsQuery.graphql'
+import type { PulseDataKeeperCostsQuery } from '../../__generated__/PulseDataKeeperCostsQuery.graphql'
 import { decodeKeeperAttention, decodeKeeperLaneFailures, decodeKeeperPathRest } from '../../api/keeper-diagnostics'
 import { decodeValidatedTurnSlots } from '../keepers/turn-context'
 import { decodeRuntimeMetrics24h, type RuntimeMetrics24hSnapshot } from '../runtime/quota-scope-view'
@@ -179,24 +180,58 @@ export function decodePulseKeepers(raw: unknown): PulseKeeperRow[] {
   return rows
 }
 
-function decodeCosts(raw: unknown): PulseKeeperCostRow[] {
-  const rec = isRecord(raw) ? raw : {}
-  const list = Array.isArray(rec.keepers) ? rec.keepers : []
-  const out: PulseKeeperCostRow[] = []
-  for (const item of list) {
-    if (!isRecord(item)) continue
-    const name = asStr(item.keeper_name)
-    if (!name) continue
-    out.push({
-      keeper_name: name,
-      total_cost_usd: asNum(item.total_cost_usd),
-      cost_reported_samples: asNum(item.cost_reported_samples) ?? 0,
-      cost_unreported_samples: asNum(item.cost_unreported_samples) ?? 0,
-      total_tokens: asNum(item.total_tokens),
-      sample_count: asNum(item.sample_count) ?? 0,
+const pulseDataKeeperCostsQuery = graphql`
+  query PulseDataKeeperCostsQuery($windowMinutes: Int!) {
+    keeperCosts(windowMinutes: $windowMinutes) {
+      keepers {
+        keeperName
+        totalCostUsd
+        totalTokens
+        sampleCount
+        costSamples {
+          reported
+          unreported
+        }
+      }
+    }
+  }
+`
+
+async function fetchPulseKeeperCosts(
+  signal: AbortSignal,
+): Promise<Result<readonly PulseKeeperCostRow[], ApiError>> {
+  const res = await fetchRelayQuery<PulseDataKeeperCostsQuery>(
+    pulseDataKeeperCostsQuery,
+    { windowMinutes: KEEPER_COSTS_MAX_WINDOW_MINUTES },
+    { signal },
+  )
+  if (!res.ok) return res
+  const windowData = res.value.keeperCosts
+  if (!isRecord(windowData) || !Array.isArray(windowData.keepers)) {
+    return err({
+      kind: 'decode',
+      status: 200,
+      code: 'decode_failed',
+      message: 'Keeper 비용 응답에서 keepers 목록을 확인할 수 없습니다.',
+      retryable: false,
     })
   }
-  return out
+  const out: PulseKeeperCostRow[] = []
+  for (const item of windowData.keepers) {
+    if (!isRecord(item)) continue
+    const name = asStr(item.keeperName)
+    if (!name) continue
+    const costSamples = isRecord(item.costSamples) ? item.costSamples : null
+    out.push({
+      keeper_name: name,
+      total_cost_usd: asNum(item.totalCostUsd),
+      cost_reported_samples: asNum(costSamples?.reported) ?? 0,
+      cost_unreported_samples: asNum(costSamples?.unreported) ?? 0,
+      total_tokens: asNum(item.totalTokens),
+      sample_count: asNum(item.sampleCount) ?? 0,
+    })
+  }
+  return ok(out)
 }
 
 export function pulseApprovalsOf(rows: readonly KeeperToolApprovalRow[]): PulseApprovalItem[] {
@@ -620,7 +655,7 @@ export async function loadPulseBundle(reason: FetchReason = 'mount'): Promise<vo
     ),
     resourceCache.fetch<readonly PulseKeeperCostRow[]>(
       PULSE_CACHE_KEYS.costs,
-      (signal) => wrapResult(apiGet(`/api/v1/dashboard/keeper-costs?window=${KEEPER_COSTS_MAX_WINDOW_MINUTES}`, { signal, decode: decodeCosts })),
+      (signal) => wrapResult(fetchPulseKeeperCosts(signal)),
       { ttlMs: 30_000, topics: PULSE_RESOURCE_TOPICS.costs, reason, retainOnRetryableError: true },
     ),
     canReadOperatorReads

@@ -1317,8 +1317,21 @@ describe('KeeperToolCallInspector & Work/Debug Companion QuickPeekDrawer Wiring'
           entries: [sampleRow],
         })
       }
-      if (url.includes('/tool-stats')) {
-        return jsonResponse({ keeper: 'code-reviewer-sister', window_hours: 24, total_entries: 1, tools: [] })
+      const parsed = new URL(url, 'http://localhost')
+      const op = parsed.pathname === '/graphql' ? parsed.searchParams.get('operationName') : null
+      if (op === 'KeepersApiToolStatsQuery') {
+        return jsonResponse({
+          data: {
+            keeperToolStats: {
+              keeper: 'code-reviewer-sister',
+              windowHours: 24,
+              totalEntries: 1,
+              health: 'ok',
+              staleReason: null,
+              tools: [],
+            },
+          },
+        })
       }
       if (url.includes('/operator-note')) {
         return jsonResponse({ keeper: 'code-reviewer-sister', pending: false, note: { text: '' } })
@@ -1326,8 +1339,16 @@ describe('KeeperToolCallInspector & Work/Debug Companion QuickPeekDrawer Wiring'
       if (url.includes('/infra/sandboxes')) {
         return jsonResponse({ data: { keeper: 'code-reviewer-sister', probe_state: { kind: 'ready' }, sandbox: { backend: 'microvm' } } })
       }
-      if (url.includes('/dashboard/execution')) {
-        return jsonResponse({ tasks: [] })
+      if (op === 'KeepersApiLinkedTasksQuery') {
+        return jsonResponse({
+          data: {
+            tasks: {
+              __typename: 'TasksSnapshot',
+              backlog: { todo: 0, claimed: 0, inProgress: 0, awaitingVerification: 0, done: 0, cancelled: 0 },
+              currentTasks: [],
+            },
+          },
+        })
       }
       if (url.includes('/turn-records')) {
         return jsonResponse({ keeper: 'code-reviewer-sister', count: 0, live_turn_in_progress: false, health: 'ok', entries: [] })

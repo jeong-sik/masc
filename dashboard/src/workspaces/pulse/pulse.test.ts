@@ -594,8 +594,20 @@ describe('PulseWorkspace DOM Integration', () => {
           ],
         })
       }
-      if (url.includes('/api/v1/dashboard/keeper-costs')) {
-        return json({ keepers: [{ keeper_name: 'code-reviewer-sister', total_cost_usd: null, cost_reported_samples: 0, cost_unreported_samples: 8, total_tokens: 400_000, sample_count: 8 }] })
+      if (url.startsWith('/graphql') && url.includes('PulseDataKeeperCostsQuery')) {
+        return json({
+          data: {
+            keeperCosts: {
+              keepers: [{
+                keeperName: 'code-reviewer-sister',
+                totalCostUsd: null,
+                totalTokens: 400_000,
+                sampleCount: 8,
+                costSamples: { reported: 0, unreported: 8 },
+              }],
+            },
+          },
+        })
       }
       if (url.includes('/api/v1/runtime/resolved')) {
         // The runtimes the accounts below list, all on one Keeper lane.
@@ -900,7 +912,11 @@ describe('PulseWorkspace DOM Integration', () => {
     )
 
     await loadPulseBundle('manual')
-    expect(requestedUrls).toContain('/api/v1/dashboard/keeper-costs?window=1440')
+    const costsReq = requestedUrls.find((u) => u.startsWith('/graphql') && u.includes('PulseDataKeeperCostsQuery'))
+    expect(costsReq).toBeDefined()
+    expect(JSON.parse(new URL(costsReq!, 'http://localhost').searchParams.get('variables') ?? '{}')).toEqual({
+      windowMinutes: 1440,
+    })
     expect(requestedUrls.some((u) => u.includes('provider-usage-history'))).toBe(false)
   })
 
@@ -910,7 +926,7 @@ describe('PulseWorkspace DOM Integration', () => {
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input)
-        if (url.includes('/api/v1/dashboard/keeper-costs')) {
+        if (url.startsWith('/graphql') && url.includes('PulseDataKeeperCostsQuery')) {
           if (costsDown) {
             return new Response(JSON.stringify({ error: 'costs computation timed out' }), {
               status: 504,
@@ -918,7 +934,19 @@ describe('PulseWorkspace DOM Integration', () => {
             })
           }
           return new Response(
-            JSON.stringify({ keepers: [{ keeper_name: 'k1', total_cost_usd: 3.5, cost_reported_samples: 4, cost_unreported_samples: 0, total_tokens: 1000, sample_count: 4 }] }),
+            JSON.stringify({
+              data: {
+                keeperCosts: {
+                  keepers: [{
+                    keeperName: 'k1',
+                    totalCostUsd: 3.5,
+                    totalTokens: 1000,
+                    sampleCount: 4,
+                    costSamples: { reported: 4, unreported: 0 },
+                  }],
+                },
+              },
+            }),
             { status: 200, headers: { 'Content-Type': 'application/json' } },
           )
         }
@@ -1002,7 +1030,7 @@ describe('PulseWorkspace DOM Integration', () => {
       expect(attn?.querySelector('[data-attention-unchecked="true"]')).not.toBeNull()
     })
     expect(requestedUrls.some((u) => u.includes('/api/v1/gate/keepers'))).toBe(true)
-    expect(requestedUrls.some((u) => u.includes('/api/v1/dashboard/keeper-costs'))).toBe(true)
+    expect(requestedUrls.some((u) => u.startsWith('/graphql') && u.includes('PulseDataKeeperCostsQuery'))).toBe(true)
     expect(requestedUrls.some(isKeeperToolApprovalsRead)).toBe(true)
     expect(requestedUrls.some((u) => u.includes('/api/v1/keepers/asks'))).toBe(true)
     expect(requestedUrls.some((u) => u.includes('/api/v1/runtime/metrics'))).toBe(false)

@@ -257,11 +257,15 @@ describe('Wave 4 Keepers RBAC matrix & zero single-user jargon', () => {
       globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input)
         calledUrls.push(url)
-        if (url === '/api/v1/auth/keepers') {
-          return jsonResponse({ keepers: [{ keeper_id: 'k-alpha', engine_name: 'kp-k-alpha', runtime_id: null, readers: 'owner_only' }] })
+        const op = new URL(url, 'http://localhost').searchParams.get('operationName')
+        if (op === 'PersonalKeepersWireListQuery') {
+          return jsonResponse({ data: { personalKeepers: [{ keeperId: 'k-alpha', engineName: 'kp-k-alpha', runtimeId: null, readers: 'OWNER_ONLY' }] } })
         }
-        if (url === '/api/v1/auth/provider-accounts') {
-          return jsonResponse({ provider_accounts: [], runtimes: [] })
+        if (op === 'PersonalKeepersWireProviderAccountsQuery') {
+          return jsonResponse({ data: { providerAccounts: { accounts: [], runtimes: [] } } })
+        }
+        if (op === 'IntegrationsReadQuery') {
+          return jsonResponse({ data: { personIntegrations: [] } })
         }
         return jsonResponse({ error: 'unexpected route' }, 404)
       }) as typeof fetch
@@ -854,11 +858,15 @@ describe('Ownership reference stability & Personal scope failure recovery (P2 re
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url === '/api/v1/auth/keepers') {
+      const op = new URL(url, 'http://localhost').searchParams.get('operationName')
+      if (op === 'PersonalKeepersWireListQuery') {
         return jsonResponse({ error: 'backend unavailable' }, 500)
       }
-      if (url === '/api/v1/auth/provider-accounts') {
-        return jsonResponse({ provider_accounts: [], runtimes: [] })
+      if (op === 'PersonalKeepersWireProviderAccountsQuery') {
+        return jsonResponse({ data: { providerAccounts: { accounts: [], runtimes: [] } } })
+      }
+      if (op === 'IntegrationsReadQuery') {
+        return jsonResponse({ data: { personIntegrations: [] } })
       }
       return jsonResponse({ error: 'unexpected route' }, 404)
     }) as typeof fetch

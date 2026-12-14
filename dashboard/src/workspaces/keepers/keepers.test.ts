@@ -23,8 +23,11 @@ import {
   decodeChatJournalPage,
   decodeChatSurface,
   decodeHistoryRow,
+  decodeKeeperLinkedTasks,
   decodeKeeperMemoryFacts,
   decodeKeeperRoster,
+  decodeKeeperToolStats,
+  decodeToolApprovalModes,
   enqueueKeeperChat,
   fetchKeeperChatHistoryPageApi,
   fetchKeeperChatControl,
@@ -4073,14 +4076,41 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
           ],
         })
       }
-      if (url.includes('/api/v1/dashboard/execution')) {
-        return json({ tasks: [{ id: 't-1', title: 'Audit sandbox', status: 'InProgress', priority: 1, assignee: 'code-reviewer-sister', goal_id: 'g-1' }] })
+      if (url.includes('/graphql') && url.includes('KeepersApiLinkedTasksQuery')) {
+        return json({
+          data: {
+            tasks: {
+              __typename: 'TasksSnapshot',
+              backlog: { todo: 0, claimed: 0, inProgress: 1, awaitingVerification: 0, done: 0, cancelled: 0 },
+              currentTasks: [{
+                id: 'Task:t-1',
+                taskId: 't-1',
+                title: 'Audit sandbox',
+                priority: 1,
+                goalId: 'g-1',
+                lastTransitionAt: '2026-12-15T00:00:00Z',
+                lifecycle: { __typename: 'TaskInProgress', assignee: 'code-reviewer-sister' },
+              }],
+            },
+          },
+        })
       }
       if (url.includes('/tool-calls')) {
         return json({ keeper: 'code-reviewer-sister', count: 1, health: 'ok', entries: [{ ts: 100, record_kind: 'tool_call', keeper: 'code-reviewer-sister', tool: 'rg', duration_ms: 18, wire_outcome: 'ok', disposition: 'completed', input: {}, output: {} }] })
       }
-      if (url.includes('/tool-stats')) {
-        return json({ keeper: 'code-reviewer-sister', window_hours: 24, total_entries: 1, tools: [{ name: 'rg', call_count: 1, success_count: 1, failure_count: 0, avg_duration_ms: 18, p95_duration_ms: 18 }] })
+      if (url.includes('/graphql') && url.includes('KeepersApiToolStatsQuery')) {
+        return json({
+          data: {
+            keeperToolStats: {
+              keeper: 'code-reviewer-sister',
+              windowHours: 24,
+              totalEntries: 1,
+              health: 'ok',
+              staleReason: null,
+              tools: [{ name: 'rg', callCount: 1, successCount: 1, failureCount: 0, avgDurationMs: 18, p95DurationMs: 18 }],
+            },
+          },
+        })
       }
       if (url.includes('/operator-note')) {
         if (init?.method === 'POST') {
@@ -4141,8 +4171,31 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const saves: unknown[] = []
     const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url.endsWith(`/dashboard/execution?light=true&view=tasks&assignee=${keeper}`)) {
-        return json({ tasks: [{ id: 't-1', title: 'Inspect local cache', assignee: keeper }] })
+      if (url.includes('/graphql') && url.includes('KeepersApiLinkedTasksQuery')) {
+        return json({
+          data: {
+            tasks: {
+              __typename: 'TasksSnapshot',
+              backlog: { todo: 0, claimed: 0, inProgress: 1, awaitingVerification: 0, done: 0, cancelled: 0 },
+              currentTasks: [{
+                id: 'Task:t-1',
+                taskId: 't-1',
+                title: 'Inspect local cache',
+                priority: 1,
+                goalId: null,
+                lastTransitionAt: '2026-12-15T00:00:00Z',
+                lifecycle: { __typename: 'TaskInProgress', assignee: keeper },
+              }],
+            },
+          },
+        })
+      }
+      if (url.includes('/graphql') && url.includes('KeepersApiToolStatsQuery')) {
+        return json({
+          data: {
+            keeperToolStats: { keeper, windowHours: 24, totalEntries: 0, health: 'ok', staleReason: null, tools: [] },
+          },
+        })
       }
       if (url.includes('/infra/sandboxes')) {
         if (++sandboxReads === 1) return firstSandbox
@@ -4184,7 +4237,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     fireEvent.click(view.getByRole('button', { name: '샌드박스 다시 읽기' }))
     await view.findByText('microvm')
     expect(sandboxReads).toBe(4)
-    expect(mockFetch.mock.calls.filter(([url]) => String(url).includes('/dashboard/execution'))).toHaveLength(1)
+    expect(mockFetch.mock.calls.filter(([url]) => String(url).includes('KeepersApiLinkedTasksQuery'))).toHaveLength(1)
 
     fireEvent.input(note, { target: { value: 'Save this draft' } })
     fireEvent.click(view.getByRole('button', { name: '운영자 노트 저장' }))
@@ -4202,33 +4255,110 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
   })
 
   it.each([
-    { stale: true, partial: true, matching: true },
-    { stale: true, partial: false, matching: false },
-    { stale: false, partial: true, matching: false },
-  ])('qualifies Keeper matches in the workspace sample (stale=$stale, partial=$partial, match=$matching)', async ({ stale, partial, matching }) => {
+    { partial: true, matching: true },
+    { partial: true, matching: false },
+    { partial: false, matching: true },
+    { partial: false, matching: false },
+  ])('qualifies Keeper matches in the workspace backlog sample (partial=$partial, match=$matching)', async ({ partial, matching }) => {
     const keeper = 'hermes'
     vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
-      if (String(input).endsWith(`/dashboard/execution?light=true&view=tasks&assignee=${keeper}`)) return Response.json({
-        tasks: [{ id: 't-sample', title: 'Retained review', assignee: matching ? keeper : 'other' }],
-        task_counts: { total: partial ? 25 : 1, shown: 1 },
-        projection_diagnostics: {
-          cache_state: stale ? 'stale' : 'fresh', last_success_at: '2026-11-25T03:00:00Z',
-          stale_reason: stale ? 'refresh unavailable' : null,
-        },
-      })
+      const url = String(input)
+      if (url.includes('/graphql') && url.includes('KeepersApiLinkedTasksQuery')) {
+        return Response.json({
+          data: {
+            tasks: {
+              __typename: 'TasksSnapshot',
+              backlog: {
+                todo: 0,
+                claimed: 1,
+                inProgress: 0,
+                awaitingVerification: 0,
+                done: partial ? 24 : 0,
+                cancelled: 0,
+              },
+              currentTasks: [{
+                id: 'Task:t-sample',
+                taskId: 't-sample',
+                title: 'Retained review',
+                priority: 1,
+                goalId: null,
+                lastTransitionAt: '2026-12-15T00:00:00Z',
+                lifecycle: { __typename: 'TaskClaimed', assignee: matching ? keeper : 'other' },
+              }],
+            },
+          },
+        })
+      }
       return Response.json({}, { status: 404 })
     })
     const view = render(html`<${KeeperWorkSandboxTab} keeperName=${keeper} ownership=${{ kind: 'operator' }} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     const region = view.getByRole('region', { name: '연결된 작업' })
-    await waitFor(() => expect(region.textContent).toContain(stale ? 'refresh unavailable' : '작업공간 전체 25건 중 1건 조회'))
-    expect(region.textContent?.includes('2026-11-25T03:00:00Z')).toBe(stale)
+    await waitFor(() =>
+      expect(region.textContent).toContain(
+        partial
+          ? '작업공간 전체 25건 중 1건 조회'
+          : (matching ? 'Retained review' : '조회된 담당 작업 없음'),
+      ),
+    )
     expect(region.textContent?.includes('작업공간 전체 25건 중 1건 조회')).toBe(partial)
     expect(region.textContent).not.toContain('Linked Tasks (25)')
-    if (matching) expect(view.getByText('Retained review')).toBeTruthy()
-    else {
+    if (matching) {
+      expect(view.getByText('Retained review')).toBeTruthy()
+    } else if (partial) {
       expect(region.textContent).not.toContain('Linked Tasks (0)')
       expect(region.textContent).not.toContain('조회된 담당 작업 없음')
+      expect(region.textContent).toContain('이 조회 결과에서 담당 작업을 찾지 못했습니다.')
+    } else {
+      expect(region.textContent).toContain('Linked Tasks (0)')
+      expect(region.textContent).toContain('조회된 담당 작업 없음')
     }
+    view.unmount()
+  })
+
+  it('filters KeepersApiLinkedTasksQuery across all TaskLifecycle variants and surfaces TasksBacklogUnavailable', async () => {
+    const keeper = 'hermes'
+    let unavailable = false
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/graphql') && url.includes('KeepersApiLinkedTasksQuery')) {
+        if (unavailable) {
+          return Response.json({
+            data: { tasks: { __typename: 'TasksBacklogUnavailable', detail: 'backlog store unreadable' } },
+          })
+        }
+        return Response.json({
+          data: {
+            tasks: {
+              __typename: 'TasksSnapshot',
+              backlog: { todo: 1, claimed: 1, inProgress: 0, awaitingVerification: 1, done: 1, cancelled: 1 },
+              currentTasks: [
+                { id: 'Task:t-todo', taskId: 't-todo', title: 'Unassigned todo', priority: 1, goalId: null, lastTransitionAt: '2026-12-15T00:00:00Z', lifecycle: { __typename: 'TaskTodo', todo: true } },
+                { id: 'Task:t-claimed', taskId: 't-claimed', title: 'Claimed by hermes', priority: 1, goalId: 'g-1', lastTransitionAt: '2026-12-15T00:01:00Z', lifecycle: { __typename: 'TaskClaimed', assignee: keeper } },
+                { id: 'Task:t-await', taskId: 't-await', title: 'Awaiting proof', priority: 2, goalId: null, lastTransitionAt: '2026-12-15T00:02:00Z', lifecycle: { __typename: 'TaskAwaitingVerification', assignee: keeper } },
+                { id: 'Task:t-done', taskId: 't-done', title: 'Done by other', priority: 1, goalId: null, lastTransitionAt: '2026-12-15T00:03:00Z', lifecycle: { __typename: 'TaskDone', assignee: 'other' } },
+                { id: 'Task:t-cancel', taskId: 't-cancel', title: 'Cancelled task', priority: 1, goalId: null, lastTransitionAt: '2026-12-15T00:04:00Z', lifecycle: { __typename: 'TaskCancelled', cancelledBy: keeper } },
+              ],
+            },
+          },
+        })
+      }
+      return Response.json({}, { status: 404 })
+    })
+    const view = render(html`<${KeeperWorkSandboxTab} keeperName=${keeper} ownership=${{ kind: 'operator' }} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const region = view.getByRole('region', { name: '연결된 작업' })
+    await waitFor(() => expect(region.textContent).toContain('Claimed by hermes'))
+    expect(region.textContent).toContain('Linked Tasks (2)')
+    expect(region.textContent).toContain('Awaiting proof')
+    expect(region.textContent).not.toContain('Unassigned todo')
+    expect(region.textContent).not.toContain('Done by other')
+    expect(region.textContent).not.toContain('Cancelled task')
+    view.unmount()
+
+    unavailable = true
+    const errView = render(html`<${KeeperWorkSandboxTab} keeperName=${keeper} ownership=${{ kind: 'operator' }} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const errRegion = errView.getByRole('region', { name: '연결된 작업' })
+    await waitFor(() => expect(errRegion.textContent).toContain('backlog store unreadable'))
+    errView.unmount()
   })
 
   it('enforces D4 Person Keeper Owner-only privacy for Memory, Chat, Prompt, Debug, and Work while allowing Admin sandbox telemetry and emergency shutdown', async () => {
@@ -4244,7 +4374,17 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input), 'http://localhost')
       paths.push(url.pathname)
-      if (url.pathname.endsWith('/execution')) return Response.json({ tasks: [], task_counts: { total: 0, shown: 0 } })
+      if (url.pathname === '/graphql' && url.searchParams.get('operationName') === 'KeepersApiLinkedTasksQuery') {
+        return Response.json({
+          data: {
+            tasks: {
+              __typename: 'TasksSnapshot',
+              backlog: { todo: 0, claimed: 0, inProgress: 0, awaitingVerification: 0, done: 0, cancelled: 0 },
+              currentTasks: [],
+            },
+          },
+        })
+      }
       if (url.pathname === '/api/v1/infra/sandboxes/alice-personal') {
         return Response.json({
           schema_version: 1,
@@ -4347,10 +4487,19 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const gap = { stale_reason: 'trajectory append failed' }
     vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.includes('/tool-stats')) return Response.json({
-        health: 'coverage_gap', stale_reason: gap.stale_reason, coverage_gaps: [gap],
-        total_entries: Number(withRows), tools: withRows ? [{ name: 'retained-stat', call_count: 1 }] : [],
-        projection_diagnostics: { cache_state: 'stale', stale_reason: 'cached observation' },
+      if (url.includes('/graphql') && url.includes('KeepersApiToolStatsQuery')) return Response.json({
+        data: {
+          keeperToolStats: {
+            keeper: 'hermes',
+            windowHours: 24,
+            health: 'coverage_gap',
+            staleReason: gap.stale_reason,
+            totalEntries: Number(withRows),
+            tools: withRows
+              ? [{ name: 'retained-stat', callCount: 1, successCount: 1, failureCount: 0, avgDurationMs: 10, p95DurationMs: 10 }]
+              : [],
+          },
+        },
       })
       if (url.includes('/tool-calls')) return Response.json({
         health: 'coverage_gap', stale_reason: 'IO row was dropped', coverage_gaps: [{ stale_reason: 'IO row was dropped' }],
@@ -4362,7 +4511,6 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const stats = view.getByRole('region', { name: '도구 호출 통계' })
     const calls = view.getByRole('region', { name: '도구 호출 내역' })
     await waitFor(() => expect(stats.textContent).toContain(gap.stale_reason))
-    expect(stats.textContent).toContain('cached observation')
     expect(calls.textContent).toContain('IO row was dropped')
     if (withRows) {
       expect(stats.textContent).toContain('retained-stat')
@@ -4375,12 +4523,21 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     }
   })
 
-  it('distinguishes a retained empty stats projection from a fresh empty calls source', async () => {
+  it('distinguishes a stale empty stats read from a fresh empty calls source', async () => {
     const empty = { health: 'empty', stale_reason: 'no_entries', coverage_gaps: [] }
     vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.includes('/tool-stats')) return Response.json({
-        ...empty, total_entries: 0, tools: [], projection_diagnostics: { cache_state: 'stale', stale_reason: 'refresh interrupted' },
+      if (url.includes('/graphql') && url.includes('KeepersApiToolStatsQuery')) return Response.json({
+        data: {
+          keeperToolStats: {
+            keeper: 'hermes',
+            windowHours: 24,
+            health: 'stale',
+            staleReason: 'refresh interrupted',
+            totalEntries: 0,
+            tools: [],
+          },
+        },
       })
       if (url.includes('/tool-calls')) return Response.json({ ...empty, count: 0, entries: [] })
       return Response.json({}, { status: 404 })
@@ -4397,7 +4554,18 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const history = { health: 'ok', stale_reason: null, coverage_gaps: [{ stale_reason: 'recovered append error' }] }
     vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.includes('/tool-stats')) return Response.json({ ...history, total_entries: 1, tools: [{ name: 'rg', call_count: 1 }] })
+      if (url.includes('/graphql') && url.includes('KeepersApiToolStatsQuery')) return Response.json({
+        data: {
+          keeperToolStats: {
+            keeper: 'hermes',
+            windowHours: 24,
+            health: 'ok',
+            staleReason: null,
+            totalEntries: 1,
+            tools: [{ name: 'rg', callCount: 1, successCount: 1, failureCount: 0, avgDurationMs: 10, p95DurationMs: 10 }],
+          },
+        },
+      })
       if (url.includes('/tool-calls')) return Response.json({ ...history, count: 1, entries: [{ ts: 1, tool: 'rg' }] })
       return Response.json({}, { status: 404 })
     })
@@ -4984,11 +5152,15 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       const url = String(input)
       const json = (data: unknown) =>
         new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
-      if (url.includes('/api/v1/keepers/tool-approval-mode')) {
+      if (url.includes('/graphql') && url.includes('KeepersApiToolApprovalModesQuery')) {
         return json({
-          default: 'auto',
-          overrides: [{ keeper: 'code-reviewer-sister', mode: 'yolo' }],
-          restore_error: 'corrupt tool-approval-modes.json line 2',
+          data: {
+            keeperToolApprovalModes: {
+              defaultMode: 'AUTO',
+              overrides: [{ keeper: 'code-reviewer-sister', mode: 'YOLO' }],
+              restoreError: 'corrupt tool-approval-modes.json line 2',
+            },
+          },
         })
       }
       if (url.includes('/chat/history/page')) {
@@ -6543,11 +6715,14 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       seenUrls.push(url)
-      if (url === '/api/v1/auth/keepers') {
-        return new Response(JSON.stringify({ keepers: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      if (url.includes('/graphql') && url.includes('PersonalKeepersWireListQuery')) {
+        return new Response(JSON.stringify({ data: { personalKeepers: [] } }), { status: 200, headers: { 'Content-Type': 'application/json' } })
       }
-      if (url === '/api/v1/auth/provider-accounts') {
-        return new Response(JSON.stringify({ provider_accounts: [], runtimes: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      if (url.includes('/graphql') && url.includes('PersonalKeepersWireProviderAccountsQuery')) {
+        return new Response(JSON.stringify({ data: { providerAccounts: { accounts: [], runtimes: [] } } }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }
+      if (url.includes('/graphql') && url.includes('IntegrationsReadQuery')) {
+        return new Response(JSON.stringify({ data: { personIntegrations: [] } }), { status: 200, headers: { 'Content-Type': 'application/json' } })
       }
       if (url.includes('/api/v1/gate/keepers')) {
         return new Response(JSON.stringify({ keepers: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } })
@@ -6592,8 +6767,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(document.activeElement).toBe(wsView.getByTestId('keepers-scope-personal'))
     await waitFor(() => {
       expect(wsView.getByTestId('ma-personal-keepers-workspace')).toBeTruthy()
-      expect(seenUrls).toContain('/api/v1/auth/keepers')
-      expect(seenUrls).toContain('/api/v1/auth/provider-accounts')
+      expect(seenUrls.some((u) => u.includes('/graphql') && u.includes('PersonalKeepersWireListQuery'))).toBe(true)
+      expect(seenUrls.some((u) => u.includes('/graphql') && u.includes('PersonalKeepersWireProviderAccountsQuery'))).toBe(true)
     })
     wsView.unmount()
 
@@ -6725,8 +6900,10 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       if (url.includes('/api/v1/keepers/turn/interrupt')) {
         return json({ ok: true, interrupted: true })
       }
-      if (url.includes('/api/v1/keepers/tool-approval-mode')) {
-        return json({ default: 'auto', overrides: [], restore_error: null })
+      if (url.includes('/graphql') && url.includes('KeepersApiToolApprovalModesQuery')) {
+        return json({
+          data: { keeperToolApprovalModes: { defaultMode: 'AUTO', overrides: [], restoreError: null } },
+        })
       }
       return json({ ok: true })
     }))
@@ -7518,5 +7695,80 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       expect(workerChat.container.textContent).not.toContain('Prompt Cache (4-Segment) · #')
     })
     workerChat.unmount()
+  })
+
+  it('fails closed in Relay decoders for tool approval modes, tool stats, and linked tasks on unknown enums, unions, or keeper mismatch', () => {
+    // 1. decodeToolApprovalModes
+    expect(decodeToolApprovalModes({
+      defaultMode: 'AUTO',
+      overrides: [{ keeper: 'luna', mode: 'YOLO' }],
+      restoreError: null,
+    })).toEqual({
+      ok: true,
+      value: { defaultMode: 'auto', overrides: { luna: 'yolo' }, restoreError: null },
+    })
+    expect(decodeToolApprovalModes({
+      defaultMode: 'FUTURE_MODE' as '%future added value',
+      overrides: [],
+      restoreError: null,
+    }).ok).toBe(false)
+    expect(decodeToolApprovalModes({
+      defaultMode: 'AUTO',
+      overrides: [{ keeper: 'luna', mode: 'FUTURE_MODE' as '%future added value' }],
+      restoreError: null,
+    }).ok).toBe(false)
+
+    // 2. decodeKeeperToolStats
+    expect(decodeKeeperToolStats({
+      keeper: 'other-keeper',
+      windowHours: 24,
+      totalEntries: 0,
+      health: 'healthy',
+      staleReason: null,
+      tools: [],
+    }, 'luna', 24).ok).toBe(false)
+
+    // 3. decodeKeeperLinkedTasks
+    const unknownUnion = decodeKeeperLinkedTasks({ __typename: '%other' }, 'luna')
+    expect(unknownUnion.ok).toBe(false)
+    if (!unknownUnion.ok) expect(unknownUnion.error.kind).toBe('decode')
+
+    const unknownLifecycle = decodeKeeperLinkedTasks({
+      __typename: 'TasksSnapshot',
+      backlog: { todo: 0, claimed: 0, inProgress: 1, awaitingVerification: 0, done: 0, cancelled: 0 },
+      currentTasks: [{
+        id: 'Task:t1',
+        taskId: 't1',
+        title: 'Task 1',
+        priority: 1,
+        goalId: null,
+        lastTransitionAt: '2026-12-15T00:00:00Z',
+        lifecycle: { __typename: '%other' },
+      }],
+    }, 'luna')
+    expect(unknownLifecycle.ok).toBe(false)
+    if (!unknownLifecycle.ok) expect(unknownLifecycle.error.kind).toBe('decode')
+
+    const scoped = decodeKeeperLinkedTasks({
+      __typename: 'TasksSnapshot',
+      backlog: { todo: 2, claimed: 1, inProgress: 3, awaitingVerification: 0, done: 19, cancelled: 0 },
+      currentTasks: [{
+        id: 'Task:t1',
+        taskId: 't1',
+        title: 'Task 1',
+        priority: 1,
+        goalId: 'g-1',
+        lastTransitionAt: '2026-12-15T00:00:00Z',
+        lifecycle: { __typename: 'TaskClaimed', assignee: 'luna' },
+      }],
+    }, 'luna')
+    expect(scoped).toEqual({
+      ok: true,
+      value: {
+        tasks: [{ id: 't1', title: 'Task 1', status: 'Claimed', priority: 1, goal_id: 'g-1', updated_at: '2026-12-15T00:00:00Z' }],
+        workspaceScope: { total: 25, shown: 1 },
+        retained: null,
+      },
+    })
   })
 })

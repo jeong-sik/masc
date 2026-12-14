@@ -1,3 +1,4 @@
+import { mailTemplates } from './connector-mail'
 import { calendarTemplates } from './connector-calendar'
 import { asRecord, asString } from '../../lib/json-coerce'
 import { portraitSource, resultImage } from './connector-media'
@@ -159,67 +160,6 @@ function notionPage(row: Row): ConnectorItem | null {
   }
 }
 
-function messageHeader(row: Row, name: string) {
-  const headers = asRecord(row.payload)?.headers
-  if (!Array.isArray(headers)) return undefined
-  const match = headers.find(raw => asString(asRecord(raw)?.name)?.toLowerCase() === name)
-  return asString(asRecord(match)?.value)
-}
-
-function recipients(values: unknown) {
-  if (!Array.isArray(values)) return asString(values)
-  return values.map(value => {
-    const contact = asRecord(asRecord(value)?.emailAddress)
-    return asString(value) ?? asString(contact?.name) ?? asString(contact?.address)
-  }).filter(Boolean).join(', ')
-}
-
-function email(service: 'gmail' | 'resend' | 'microsoft') {
-  return (row: Row, envelope: Row | null): ConnectorItem | null => {
-    const from = asRecord(asRecord(row.from)?.emailAddress)
-    const subject = asString(row.subject) ?? messageHeader(row, 'subject')
-    const plain = asString(row.plaintextBody) ?? asString(row.text)
-    const excerpt = asString(row.snippet) ?? asString(row.bodyPreview) ?? plain
-    const sender = asString(row.sender) ?? asString(row.from) ?? asString(from?.name)
-      ?? asString(from?.address) ?? messageHeader(row, 'from')
-    if (!asString(row.id) || !(subject || sender || excerpt)) return null
-    const href = service === 'gmail' ? serviceLink(row.viewUrl ?? envelope?.viewUrl, 'mail.google.com')
-      : service === 'microsoft' ? serviceLink(row.webLink, 'outlook.office.com', 'outlook.office365.com', 'outlook.live.com')
-        : serviceLink(row.url, 'resend.com')
-    return {
-      kind: 'mail', title: subject ?? '제목 없음', href, excerpt, bodyText: plain,
-      files: Array.isArray(row.attachments) ? row.attachments.flatMap(raw => {
-        const file = asRecord(raw)
-        const name = asString(file?.filename) ?? asString(file?.name)
-        return name && !hasError(file) ? [{ name }] : []
-      }) : [],
-      textLabel: plain ? '메일 본문' : '메일 미리보기',
-      metadata: meta({
-        sender, recipient: recipients(row.toRecipients ?? row.to) || messageHeader(row, 'to'),
-        messages: nonnegativeInt(envelope?.messageCount),
-        attachments: Array.isArray(row.attachments) && row.attachments.length
-          ? String(row.attachments.length) : undefined,
-        status: row.last_event ?? (typeof row.isRead === 'boolean' ? row.isRead ? '읽음' : '읽지 않음' : undefined),
-        updated: date(row.date ?? row.created_at ?? row.receivedDateTime) ?? messageHeader(row, 'date'),
-      }),
-    }
-  }
-}
-
-const gmail = email('gmail')
-const threadSearch: Template['decode'] = (_, envelope) => {
-  if (!Array.isArray(envelope?.threads)) return null
-  const items: ConnectorItem[] = []
-  for (const raw of envelope.threads) {
-    const thread = asRecord(raw)
-    if (!thread || hasError(thread)) return null
-    const messages = list(thread.messages, gmail, thread)
-    if (!messages?.items.length) return null
-    for (const message of messages.items) items.push(message)
-  }
-  return { kind: 'list', items }
-}
-
 function searchHit(row: Row): ConnectorItem | null {
   const title = asString(row.title)
   const url = asString(row.link)
@@ -238,13 +178,7 @@ export const workspaceTemplates: Registration[] = [
   ...operations('asana', ['get_task', 'asana_get_task'], '작업 상세', (value, envelope) => list([envelope?.data ?? value], task)),
   ...operations('notion', ['notion-search', 'search', 'API-post-search'], '검색', collection('results', notionPage)),
   ...operations('notion', ['notion-fetch', 'get_page', 'API-retrieve-a-page'], '페이지', single(notionPage)),
-  ...operations('gmail', ['get_message'], '메일', single(gmail)),
-  ...operations('gmail', ['list_messages', 'search_messages', 'get_thread'], '메일 목록', collection('messages', gmail)),
-  ...operations('gmail', ['search_threads'], '대화 검색', threadSearch),
-  ...operations('resend', ['list_emails'], '발송 내역', collection('data', email('resend'))),
-  ...operations('resend', ['get_email'], '발송 메일', single(email('resend'))),
-  ...operations('microsoft', ['list_messages', 'search_messages'], 'Outlook', collection('value', email('microsoft'))),
-  ...operations('microsoft', ['get_message'], 'Outlook', single(email('microsoft'))),
+  ...mailTemplates,
   ...calendarTemplates,
   ...operations('google', ['search', 'custom_search'], '검색', collection('items', searchHit)),
 ]

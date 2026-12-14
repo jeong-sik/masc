@@ -12,7 +12,7 @@ import './connector-prose.css'
 // request, register a form, or load a link preview. Rebuild a small static
 // vocabulary and share only the read-only code and diff controls.
 const tags = [
-  'p', 'br', 'strong', 'b', 'em', 'i', 'u', 's', 'del', 'mark', 'sub', 'sup', 'pre', 'code',
+  'div', 'p', 'br', 'strong', 'b', 'em', 'i', 'u', 's', 'del', 'mark', 'sub', 'sup', 'pre', 'code',
   'blockquote', 'ol', 'ul', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'a', 'hr',
   'table', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td', 'details', 'summary', 'kbd', 'span',
 ]

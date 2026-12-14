@@ -1,3 +1,4 @@
+import type { Letter } from './connector-mail'
 import type { Agenda } from './connector-calendar'
 import type { AttachmentRef } from '../../api/attachments'
 import type { WorkspaceRasterMime } from '../../lib/keeper-media'
@@ -73,6 +74,8 @@ export interface ConnectorPerson {
 
 export interface ConnectorFile {
   readonly name: string
+  readonly bytes?: number
+  readonly inline?: boolean
   readonly href?: string
   readonly thumbnail?: string
 }
@@ -107,6 +110,7 @@ export interface ConnectorItem {
   readonly kind: ResultKind
   readonly changes?: ChangeSet
   readonly agenda?: Agenda
+  readonly mail?: Letter
   readonly title: string
   readonly href: string | null
   readonly metadata: Readonly<Partial<Record<Dimension, string>>>

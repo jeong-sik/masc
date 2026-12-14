@@ -286,7 +286,7 @@ audience = "api.atlassian.com"
         ]
     }
   in
-  (Keeper_identity_tools.agent_tools ~provider catalog)
+  (Keeper_identity_tools.agent_tools ~account:Keeper_oauth_account.default ~provider catalog)
     .Keeper_identity_tools.offered
 ;;
 

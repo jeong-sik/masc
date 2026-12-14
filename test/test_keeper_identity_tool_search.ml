@@ -52,7 +52,7 @@ let offered ?(input_schema = wide_input_schema) tools =
           tools
     }
   in
-  (Keeper_identity_tools.agent_tools ~provider:(provider ()) catalog)
+  (Keeper_identity_tools.agent_tools ~account:Keeper_oauth_account.default ~provider:(provider ()) catalog)
     .Keeper_identity_tools.offered
 ;;
 

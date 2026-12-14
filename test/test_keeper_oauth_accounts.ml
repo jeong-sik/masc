@@ -322,9 +322,12 @@ let test_listing_names_every_account () =
   let provider = provider_or_fail "slack" in
   let work = Lazy.force work in
   let accounts keeper_name =
-    List.map Account.to_string
-      (Identity_tools.attached_accounts ~base_path ~keeper_name
-         ~provider_id:provider.Provider.id)
+    match
+      Identity_tools.attached_accounts ~base_path ~keeper_name
+        ~provider_id:provider.Provider.id
+    with
+    | Ok accounts -> List.map Account.to_string accounts
+    | Error problem -> Alcotest.failf "listing the accounts failed: %s" problem
   in
   save_catalog ~base_path ~keeper_name:keeper ~provider ~account:Account.default;
   save_catalog ~base_path ~keeper_name:keeper ~provider ~account:work;

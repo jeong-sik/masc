@@ -73,6 +73,35 @@ let test_no_entry_and_no_file_is_no_keeper () =
     Alcotest.(check bool) "a blank name names nothing" true
       (is_no_keeper (Route.resolve ~config "   ")))
 
+let test_route_read_does_not_create_metadata_directory () =
+  with_workspace (fun config ->
+    let fresh = W.default_config (Filename.concat config.W.base_path "new") in
+    Fs_compat.mkdir_p fresh.W.base_path;
+    let path = Masc.Workspace.keepers_runtime_dir fresh in
+    Alcotest.(check bool) "absent meta has no route" true
+      (is_no_keeper (Route.resolve ~config:fresh producer));
+    Alcotest.(check bool) "no directory created" false (Sys.file_exists path))
+
+let test_route_requires_matching_regular_file () =
+  with_workspace (fun config ->
+    let path = meta_path config producer in
+    let unavailable label =
+      Alcotest.(check bool) label true (Result.is_error (Route.resolve ~config producer)) in
+    Unix.mkfifo path 0o600;
+    unavailable "a pipe is not Keeper metadata";
+    Unix.unlink path;
+    Unix.symlink "unavailable.json" path;
+    unavailable "a dangling link is not absence";
+    Unix.unlink path;
+    persist_meta config "different-keeper";
+    Unix.rename (meta_path config "different-keeper") path;
+    unavailable "the file names a different Keeper";
+    persist_meta config producer;
+    List.iter (fun name ->
+      Alcotest.(check bool) "a different producer does not take this queue" true
+        (is_no_keeper (Route.resolve ~config name)))
+      [" " ^ producer; String.uppercase_ascii producer])
+
 let test_a_meta_file_is_a_keeper () =
   with_workspace (fun config ->
     persist_meta config producer;
@@ -111,6 +140,10 @@ let () =
     [ ( "resolve writes nothing"
       , [ Alcotest.test_case "no entry and no file is no Keeper" `Quick
             test_no_entry_and_no_file_is_no_keeper
+        ; Alcotest.test_case "route reads create no directories" `Quick
+            test_route_read_does_not_create_metadata_directory
+        ; Alcotest.test_case "only the matching regular metadata file can route" `Quick
+            test_route_requires_matching_regular_file
         ; Alcotest.test_case "a meta file is a Keeper" `Quick test_a_meta_file_is_a_keeper
         ; Alcotest.test_case "an off-canon meta is not rewritten" `Quick
             test_an_off_canon_meta_is_not_rewritten

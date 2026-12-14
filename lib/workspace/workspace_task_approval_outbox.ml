@@ -71,27 +71,30 @@ let deliver_if_pending config ~item ~deliver =
     | Ok result -> result
     | Error refusal -> Error (Workspace_utils_ops.lease_commit_refusal_to_string refusal))
 
-let acknowledge config ~task_id ~verification_id =
-  Workspace_utils_ops.with_file_lock_r
-    config
-    (Workspace_backlog.backlog_lock_path config)
-    (fun () ->
-      match Workspace_backlog.read_backlog_r config with
-      | Error _ as error -> error
-      | Ok backlog ->
-        let remaining =
-          List.filter
-            (fun (pending : Masc_domain.pending_completion_approval) ->
-              not (String.equal pending.task_id task_id
-                   && String.equal pending.verification_id verification_id))
-            backlog.pending_completion_approvals
-        in
-        if List.length remaining = List.length backlog.pending_completion_approvals
-        then Ok ()
-        else
-          Workspace_backlog.write_backlog_result config
-            { backlog with pending_completion_approvals = remaining }
-          |> Result.map (fun _ -> ()))
-  |> function
-  | Ok result -> result
-  | Error error -> Error (Masc_domain.masc_error_to_string error)
+type delivery =
+  | Queued
+  | Unroutable of { still_unroutable : unit -> (bool, string) result }
+
+type acknowledgement = Acknowledged | Already_retired
+
+let acknowledge config ~item ~delivery =
+  let module Confirm = Workspace_task_lifecycle_laws.VerdictConfirmation in
+  let open Result.Syntax in
+  let* result = under_lock config (fun () ->
+    with_pending config item (fun backlog ->
+      let* evidence =
+        match delivery with
+        | Queued -> Ok Confirm.Queue_committed
+        | Unroutable { still_unroutable } ->
+          let* absent = still_unroutable () in
+          Ok (if absent then Confirm.No_keeper else Confirm.Retry)
+      in
+      match Confirm.settle (for_task item.task_id) evidence backlog.pending_completion_approvals with
+      | None -> Error "a producer Keeper appeared before approval acknowledgement"
+      | Some pending_completion_approvals ->
+        Workspace_backlog.write_backlog_result config {backlog with pending_completion_approvals}
+        |> Result.map (fun _ -> ())))
+  in
+  match result with
+  | Published () -> Ok Acknowledged
+  | Superseded -> Ok Already_retired

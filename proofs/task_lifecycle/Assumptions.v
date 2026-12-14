@@ -46,3 +46,8 @@ Print Assumptions VerdictDelivery.payload_conflict.
 Print Assumptions VerdictDelivery.matches_done_iff.
 Print Assumptions VerdictDelivery.only_done.
 Print Assumptions VerdictDelivery.approval_is_eligible.
+Print Assumptions VerdictConfirmation.confirmed_iff.
+Print Assumptions VerdictConfirmation.cannot_reissue.
+Print Assumptions VerdictConfirmation.preserves_other_tasks.
+Print Assumptions VerdictConfirmation.retry_preserves_source.
+Print Assumptions VerdictConfirmation.delayed_confirmation_cannot_retire_replacement.

@@ -1501,3 +1501,81 @@ Proof.
 Qed.
 End Completion.
 End VerdictDelivery.
+
+(** Recheck the source after returning from the queue. An earlier observation
+    of missing routing is insufficient if a route is now present or unreadable. *)
+Module VerdictConfirmation.
+Import VerdictDelivery.
+
+Inductive evidence := Queue_committed | No_keeper | Retry.
+
+Section Confirm.
+Variable row : Type.
+Variable target same_submission : row -> bool.
+Variable equal : row -> row -> bool.
+Variable expected : row.
+Hypothesis equality : forall x y, equal x y = true <-> x = y.
+
+Definition settle receipt (pending : list row) :=
+  match receipt with
+  | Queue_committed | No_keeper => Some (filter (fun r => negb (target r)) pending)
+  | Retry => None
+  end.
+
+Definition confirm (eligible : bool) receipt pending :=
+  match inspect row target same_submission equal expected pending with
+  | Current => if eligible then settle receipt pending else None
+  | Retired | Conflict => None
+  end.
+
+Theorem confirmed_iff eligible receipt pending remaining :
+  confirm eligible receipt pending = Some remaining <->
+  filter target pending = [expected] /\ same_submission expected = true /\
+  eligible = true /\ (receipt = Queue_committed \/ receipt = No_keeper) /\
+  remaining = filter (fun r => negb (target r)) pending.
+Proof.
+  rewrite <- and_assoc, <- (current_iff _ _ _ _ _ equality).
+  unfold confirm. destruct (inspect row target same_submission equal expected pending);
+    destruct eligible, receipt; simpl; intuition congruence.
+Qed.
+
+Theorem cannot_reissue eligible receipt pending remaining :
+  confirm eligible receipt pending = Some remaining ->
+  forall submission item, inspect row target submission equal item remaining = Retired.
+Proof.
+  rewrite confirmed_iff. intros (_ & _ & _ & _ & ->) submission item.
+  unfold inspect. rewrite locate_exact.
+  assert (H : filter target (filter (fun r => negb (target r)) pending) = []).
+  { induction pending as [|r rest IH]; simpl; [reflexivity|].
+    destruct (target r) eqn:E; simpl; rewrite ?E; auto. }
+  rewrite H. reflexivity.
+Qed.
+
+Theorem preserves_other_tasks eligible receipt pending remaining :
+  confirm eligible receipt pending = Some remaining ->
+  forall other, (forall r, other r = true -> target r = false) ->
+  filter other remaining = filter other pending.
+Proof.
+  rewrite confirmed_iff. intros (_ & _ & _ & _ & ->) other D.
+  induction pending as [|r rest IH]; simpl; [reflexivity|].
+  destruct (other r) eqn:E.
+  - rewrite (D _ E); simpl. rewrite E, IH. reflexivity.
+  - destruct (target r); simpl; rewrite ?E, IH; reflexivity.
+Qed.
+
+Theorem retry_preserves_source eligible pending :
+  confirm eligible Retry pending = None.
+Proof.
+  unfold confirm. destruct (inspect row target same_submission equal expected pending);
+    destruct eligible; reflexivity.
+Qed.
+
+Theorem delayed_confirmation_cannot_retire_replacement eligible receipt pending newer :
+  filter target pending = [newer] -> expected <> newer ->
+  confirm eligible receipt pending = None.
+Proof.
+  intros H D. destruct (confirm eligible receipt pending) eqn:C; [|reflexivity].
+  apply confirmed_iff in C. destruct C as [E _]. congruence.
+Qed.
+End Confirm.
+End VerdictConfirmation.

@@ -162,7 +162,18 @@ let schedule_receipt_retry () =
     in
     let project expected_transition_id =
       Ledger.project_event_queue_transition_outbox_result ~base_path ~keeper_name ~expected_transition_id in
-    ok (project (finish schedule));
+    let first = finish schedule in
+    ok (project first);
+    let store = Dated_jsonl.open_store (Ledger.location ~base_path ~keeper_name) in
+    let check_rows expected =
+      let rows = Dated_jsonl.read_recent_result store 3
+          |> Result.map_error Dated_jsonl.read_error_to_string |> ok in
+      let ids = List.map (function
+        | Dated_jsonl.Malformed_json _ -> Alcotest.fail "malformed transition"
+        | Dated_jsonl.Parsed row ->
+          Yojson.Safe.Util.(row |> member "reaction" |> member "transition_id" |> to_string))
+        rows in
+      Alcotest.(check (list string)) "one physical ledger row per projected transition" expected ids in
     let later = finish {Q.post_id = "next"; urgency = Normal; arrived_at = 2.; payload = Bootstrap} in
     let current () = ok (P.validate_existing_state_read_only_result ~base_path ~keeper_name) in
     let before = current () in
@@ -179,12 +190,15 @@ let schedule_receipt_retry () =
        | fd -> Unix.close fd; Alcotest.skip ()
        | exception Unix.Unix_error (Unix.EACCES, _, _) -> ());
       Alcotest.(check bool) "first sync failed" true (Result.is_error (project later));
+      check_rows [first];
       let receipt = ok (Ledger.schedule_occurrence_receipt_result
           ~base_path ~keeper_name ~occurrence_id) in
       Alcotest.(check bool) "the receipt was renamed" true (Option.is_some receipt);
       Alcotest.(check bool) "reading it cannot authorize retirement" true (Result.is_error (project later));
+      check_rows [first];
       Alcotest.(check bool) "original completion and next outbox both survive" true (before = current ()));
     ok (project later);
+    check_rows [first; later];
     Alcotest.(check int) "retry finished the pending transition" 0
       (List.length (Keeper_event_queue_state.transition_outbox (current ()))))
 

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from enum import StrEnum
 import http.client
@@ -793,7 +794,7 @@ class VoiceSynthesizer:
                 LOG.warning("macOS say synthesis failed: %s", exc)
                 return False
 
-    def _synthesize_sync(
+    def _attempts(
         self,
         speaker: str,
         words: str,
@@ -803,7 +804,8 @@ class VoiceSynthesizer:
         timing: SpeechTiming = SpeechTiming.NORMAL,
         spot_kind: str | None = None,
         spot_mood: str | None = None,
-    ) -> tuple[str | None, float]:
+    ) -> Iterator[tuple[str | None, float] | None]:
+        """Yield control between providers so the owner can revalidate a spoken turn."""
         if spot_kind:
             resolved_kind = infer_spot_kind(None, spot_kind)
             resolved_mood = normalize_spot_mood(spot_mood, resolved_kind)
@@ -825,7 +827,8 @@ class VoiceSynthesizer:
                 os.utime(dest, None)
             except OSError:
                 pass
-            return filename, _probe_mp3_duration(self.ffprobe, dest, dialogue=self.dialogue_model is not None)
+            yield filename, _probe_mp3_duration(self.ffprobe, dest, dialogue=self.dialogue_model is not None)
+            return
         options = dict(timing=timing, spot_kind=resolved_kind, spot_mood=resolved_mood)
 
         def elevenlabs():
@@ -851,8 +854,13 @@ class VoiceSynthesizer:
             backends = (elevenlabs, runtime, supertonic, system)
         for backend in backends:
             if backend():
-                return filename, _probe_mp3_duration(self.ffprobe, dest, dialogue=self.dialogue_model is not None)
-        return None, max(3.0, min(60.0, len(words) / 8.5))
+                yield filename, _probe_mp3_duration(self.ffprobe, dest, dialogue=self.dialogue_model is not None)
+                return
+            yield None
+        yield None, max(3.0, min(60.0, len(words) / 8.5))
+
+    def _synthesize_sync(self, *args, **options) -> tuple[str | None, float]:
+        return next(result for result in self._attempts(*args, **options) if result is not None)
 
     async def synthesize(
         self,
@@ -862,7 +870,15 @@ class VoiceSynthesizer:
         key: str = "",
         language: str = "ko",
         timing: SpeechTiming = SpeechTiming.NORMAL,
+        eligible: Callable[[], bool] | None = None,
     ) -> tuple[str | None, float]:
+        if eligible is not None:
+            attempts = self._attempts(speaker, words, key, language, timing=timing)
+            while eligible():
+                result = await asyncio.to_thread(next, attempts, (None, 0.0))
+                if result is not None:
+                    return result
+            return None, 0.0
         return await asyncio.to_thread(self._synthesize_sync, speaker, words, key, language, timing=timing)
 
     async def synthesize_spot(
@@ -907,12 +923,31 @@ class DialogueVoices:
         return tuple(routes)
 
     async def synthesize(self, speaker: str, words: str, *, key: str = "", language: str = "ko",
-                         timing: SpeechTiming = SpeechTiming.NORMAL) -> tuple[str | None, float]:
+                         timing: SpeechTiming = SpeechTiming.NORMAL,
+                         eligible: Callable[[], bool] | None = None) -> tuple[str | None, float]:
         original = self.config.station.speech.get(speaker)
+
+        def current():
+            return (self.config.station.speech.get(speaker) == original and not self.config.last_error
+                    and (eligible is None or eligible()))
+
         for renderer in self._routes(speaker, original):
-            if self.config.station.speech.get(speaker) != original or self.config.last_error:
+            # The preceding provider may have waited across the withdrawal,
+            # expiry or close of this turn. Query SQLite on the event loop.
+            if not current():
                 break
-            name, seconds = await renderer.synthesize(speaker, words, key=key, language=language, timing=timing)
+            name, seconds = await renderer.synthesize(speaker, words, key=key, language=language,
+                                                      timing=timing, eligible=current)
             if name:
                 return name, seconds
         return None, 0.0
+
+
+async def render_invited(renderer: DialogueVoices | VoiceSynthesizer, speaker: str, words: str,
+                         *, eligible: Callable[[], bool], key: str, language: str, timing: SpeechTiming | None):
+    if isinstance(renderer, DialogueVoices) or type(renderer) is VoiceSynthesizer:
+        return await renderer.synthesize(speaker, words, key=key, language=language,
+                                         timing=timing or SpeechTiming.NORMAL, eligible=eligible)
+    # Older single-renderer adapters only accept timing on the dialogue path.
+    options = {} if timing is None else {"timing": timing}
+    return await renderer.synthesize(speaker, words, key=key, language=language, **options)

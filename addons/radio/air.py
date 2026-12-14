@@ -68,7 +68,7 @@ from standby import Standby
 from station_breaks import PreparedBreak, StationBreaks, StationClip
 from news_wire import PublisherPreviews, retire_news, selected_article
 from store import RadioStore
-from voice import DialogueChime, DialogueVoices, SpeechTiming, VoiceSynthesizer, voice_stamp
+from voice import DialogueChime, DialogueVoices, SpeechTiming, VoiceSynthesizer, render_invited, voice_stamp
 
 LOG = logging.getLogger("radio.air")
 HANDOVER_SECONDS = 4 * 60
@@ -2825,6 +2825,7 @@ class AirEngine:
 
         issued = self._programme_key(ch, ts)
         audio_key = f"panel-reply:{aid}:{os.urandom(8).hex()}"
+        timing = None
         if renderer := self.speaker_voice(speaker, dialogue=True):
             question = self.store.get_segment(ask["ask_segment_id"]) if ask.get("ask_segment_id") else None
             adjacent = question and (
@@ -2839,11 +2840,18 @@ class AirEngine:
             timing = SpeechTiming.REPLY if adjacent else SpeechTiming.NORMAL
             if preparing:
                 timing = SpeechTiming.PICKUP
-            audio_file, dur = await renderer.synthesize(
-                speaker, words, key=audio_key, language=st.language, timing=timing,
-            )
-        else:
-            audio_file, dur = await self.voice.synthesize(speaker, words, key=audio_key, language=st.language)
+
+        def eligible():
+            check = float(self.clock()) if now is None else now
+            current = self.store.get_panel_ask(aid)
+            return bool(not self._shutting_down and current and current["guest"] == speaker and
+                        (self.question_live(current, check) or
+                         (preparing and self.question_preparing(current, check))))
+
+        audio_file, dur = await render_invited(
+            renderer or self.voice, speaker, words, eligible=eligible, key=audio_key,
+            language=st.language, timing=timing,
+        )
         post_ts = float(self.clock()) if now is None else now
 
         try:

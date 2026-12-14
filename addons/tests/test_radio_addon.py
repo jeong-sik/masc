@@ -2254,6 +2254,50 @@ supertonic_voice = "M2"
             self.assertEqual(status["my_speech"], profile if who == "guest-c" else {})
         self.assertNotIn("부산", json.dumps(self.air.public_on_air("main"), ensure_ascii=False))
 
+    async def _profiled_guest(self):
+        from voice import DialogueVoices
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML + """
+[participants.speech.guest-c]
+models = ["runtime", "eleven_flash_v2_5"]
+""")
+        self.config.reload_strict()
+        self.air.dialogue_voice = DialogueVoices(self.config, None, audio_dir=self.store.audio_dir,
+                                                 ffmpeg="test-encoder")
+        turn = await self._question_during_music()
+        return turn["panel_ask"]["ask_id"]
+
+    async def test_withdrawal_stops_a_new_paid_reply_after_an_unavailable_runtime(self):
+        aid = await self._profiled_guest()
+
+        async def withdraw(*args, **options):
+            await self.air.panel_withdraw(actor="guest-c", ask_id=aid)
+            return None, 0
+
+        with patch.object(VoiceSynthesizer, "synthesize", side_effect=withdraw) as synth:
+            result = await self._call_keeper("guest-c", "radio_panel_reply", {
+                "ask_id": aid, "decision": "accept", "consent": True, "text": "드럼이요."})
+            self.assertTrue(result["isError"])
+            synth.assert_awaited_once()
+        self.assertEqual(self.store.get_panel_ask(aid)["state"], "withdrawn")
+
+    async def test_withdrawal_stops_a_new_paid_backchannel_after_an_unavailable_runtime(self):
+        aid = await self._profiled_guest()
+
+        async def render(speaker, words, **options):
+            if options["timing"] == SpeechTiming.BACKCHANNEL:
+                await self.air.panel_withdraw(actor="guest-c", ask_id=aid)
+                return None, 0
+            options.pop("eligible")
+            return await self.voice.synthesize(speaker, words, **options)
+
+        with patch.object(VoiceSynthesizer, "synthesize", side_effect=render) as synth:
+            await self.air.panel_reply(actor="guest-c", ask_id=aid, decision=ReplyDecision.ACCEPT,
+                                       consent=True, text="베이스요.", backchannel={"text": "어.", "at_ms": 1700})
+            await asyncio.gather(*self.air.panel_mix.jobs)
+            self.assertEqual(synth.await_count, 2)
+        self.assertFalse(self.air.panel_mix.clips)
+        self.assertEqual(self.store.get_panel_ask(aid)["state"], "withdrawn")
+
     async def test_host_can_pick_up_an_accepted_turn_without_the_music_lead(self):
         self.air.dialogue_voice = self.voice
         turn = await self._question_during_music()

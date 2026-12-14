@@ -203,6 +203,27 @@ dialect = "경남"
             self.assertEqual(run.call_count, 2)
             self.assertIn("guest-c", run.call_args.args[0])
 
+    async def test_default_chain_rechecks_guest_consent_on_the_event_loop_before_runtime(self):
+        valid = True
+        loop = asyncio.get_running_loop()
+
+        def expire(*args, **kwargs):
+            nonlocal valid
+            valid = False
+            return False
+
+        def eligible():
+            self.assertIs(asyncio.get_running_loop(), loop)
+            return valid
+
+        with (
+            patch.object(VoiceSynthesizer, "_synth_elevenlabs_sync", side_effect=expire),
+            patch.object(VoiceSynthesizer, "_synth_runtime_tts_sync") as fallback,
+        ):
+            renderer = VoiceSynthesizer(self.root, runtime_tts=True)
+            self.assertIsNone((await renderer.synthesize("host-a", LINE, eligible=eligible))[0])
+            fallback.assert_not_called()
+
     async def test_a_reloaded_plan_cannot_start_a_removed_paid_fallback(self):
         self.path.write_text(self.path.read_text().replace('"eleven_flash_v2_5", "runtime"',
                                                            '"runtime", "eleven_flash_v2_5"'))

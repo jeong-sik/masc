@@ -651,7 +651,7 @@ let test_disconnect_records_not_sent_when_discovery_fails () =
   in
   let receipt =
     match
-      Server_keeper_oauth.disconnect ~transports ~clock ~config:(workspace_config ())
+      Server_keeper_oauth.disconnect ~account:Keeper_oauth_account.default ~transports ~clock ~config:(workspace_config ())
         ~keeper ~provider_id:provider.Keeper_oauth_provider.id ~now:0. ()
     with
     | Ok receipt -> receipt

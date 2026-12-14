@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactElement, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
+import { DEFAULT_ACCOUNT } from '../../lib/oauth-account'
 import { isDismissEscape, isUnmodifiedKeyDown } from '../../lib/keyboard'
 import { IdentityMark } from './identity-mark'
 import { ShellIcon } from '../../shell/icons'
@@ -12,7 +13,7 @@ interface Service {
   readonly tools?: readonly string[]
   readonly attached?: boolean
   /** Every account holding a catalog; [attached] and [tools] are `default`'s. */
-  readonly accounts?: readonly { readonly account: string }[]
+  readonly accounts?: readonly { readonly account: string; readonly problem?: string }[]
   readonly accounts_problem?: string
   readonly problem?: string
   readonly switch_problem?: string
@@ -33,7 +34,7 @@ export function heldUnderAnyAccount(service: Service): boolean {
 
 /** Whether the service has an account other than `default`. */
 export function hasOtherAccounts(service: Service): boolean {
-  return (service.accounts ?? []).some(entry => entry.account !== 'default')
+  return (service.accounts ?? []).some(entry => entry.account !== DEFAULT_ACCOUNT)
 }
 
 // A connection that needs attention must remain visible even while the
@@ -81,7 +82,9 @@ export function OAuthServiceList<T extends Service>({ providers, preferredProvid
               ? `⚠ ${prov.problem || prov.switch_problem || prov.accounts_problem}`
               : `${prov.enabled === false ? '꺼짐' : '연결됨'} · ${hasOtherAccounts(prov)
                 ? `계정 ${prov.accounts?.length ?? 0}개`
-                : `도구 ${prov.tools?.length ?? 0}개`}`}
+                : `도구 ${prov.tools?.length ?? 0}개`}${(prov.accounts ?? []).some(entry => entry.problem !== undefined)
+                ? ' · ⚠ 계정 확인 필요'
+                : ''}`}
           </div>
         `}
         ${renderDetail?.(prov)}

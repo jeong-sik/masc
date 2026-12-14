@@ -23,6 +23,7 @@ import { decodeOAuthClientSetup, type OAuthClientSetup } from '../../lib/oauth-c
 import { isRecord } from '../../lib/type-guards'
 import { GoogleDriveRoutes, type GoogleDriveFolder } from './storage-google-drive-routes'
 import { keeperToolsPath } from '../../routes/paths'
+import { DEFAULT_ACCOUNT } from '../../lib/oauth-account'
 
 const CLOUD_DRIVE_ORDER = ['googledrive', 'dropbox', 'box'] as const
 type CloudDriveProviderId = (typeof CLOUD_DRIVE_ORDER)[number]
@@ -66,8 +67,9 @@ interface CloudOAuthRow {
   readonly problem: string | null
   readonly switchProblem: string | null
   /**
-   * The Keeper's accounts of this service other than `default`. This card logs in, pauses and detaches `default`
-   * alone; the others are managed in the Keeper's settings.
+   * The Keeper's accounts of this service other than `default`. This card logs in and detaches `default` alone, and
+   * the others are added and detached in the Keeper's settings. Its pause is the service's switch, which every
+   * account's tools follow.
    */
   readonly otherAccounts: readonly string[]
 }
@@ -165,7 +167,7 @@ function decodeAttachedRows(raw: unknown): readonly CloudOAuthRow[] {
       otherAccounts: Array.isArray(item.accounts)
         ? item.accounts.flatMap(entry => {
           const name = isRecord(entry) ? asStr(entry.account) : null
-          return name && name !== 'default' ? [name] : []
+          return name && name !== DEFAULT_ACCOUNT ? [name] : []
         })
         : [],
     })
@@ -624,7 +626,8 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
 
               ${row.otherAccounts.length > 0 && keeperValid && html`
                 <p className="storage-note">
-                  이 카드는 default 계정만 다룹니다. 다른 계정 <code>${row.otherAccounts.join(', ')}</code>은
+                  이 카드의 연결과 해제는 default 계정에만 닿고, 일시 중지는 모든 계정에 걸립니다.
+                  다른 계정 <code>${row.otherAccounts.join(', ')}</code>은
                   <a href=${'#' + keeperToolsPath(selectedKeeper, row.id)}>Keeper 설정</a>에서 관리하세요.
                 </p>
               `}

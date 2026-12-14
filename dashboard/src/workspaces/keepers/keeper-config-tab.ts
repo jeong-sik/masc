@@ -16,6 +16,7 @@ import { html } from '../../lib/html'
 import { readFailureMessage } from '../../lib/read-failure'
 import { ShellIcon } from '../../shell/icons'
 import { hasOtherAccounts, heldUnderAnyAccount, OAuthServiceList } from '../../components/common/oauth-service-list'
+import { DEFAULT_ACCOUNT } from '../../lib/oauth-account'
 import { OAuthClientForm, useOAuthFocus, type OAuthClientDraft } from '../../components/common/oauth-client'
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type MouseEvent, type SyntheticEvent } from 'react'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
@@ -292,7 +293,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   // One account of a service, or `default` when none is named. The default's
   // toast keeps the service's name alone, as before accounts.
   const accountLabel = (prov: KeeperAttachedProvider, account?: string) =>
-    account === undefined || account === 'default' ? prov.provider_label : `${prov.provider_label} ${account} 계정`
+    account === undefined || account === DEFAULT_ACCOUNT ? prov.provider_label : `${prov.provider_label} ${account} 계정`
 
   const refreshIdentity = async (prov: KeeperAttachedProvider, account?: string) => {
     const cur = authSession.peek()
@@ -627,7 +628,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
               ${!adminLocked && html`<a className="btn-ghost btn-sm"
                 href=${'#' + connectorTimelinePath({ kind: 'tools', keeper: keeperName })}>도구 호출 기록</a>`}
               ${canReadOAuth && providers && html`
-                <span className="kp-pill">연결됨 ${providers.filter(p => p.attached).length}</span>
+                <span className="kp-pill">연결됨 ${providers.filter(heldUnderAnyAccount).length}</span>
               `}
             </div>
           </div>
@@ -745,7 +746,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                             setClientDrawer({
                               provider: prov.provider,
                               providerLabel: prov.provider_label,
-                              account: 'default',
+                              account: DEFAULT_ACCOUNT,
                               accountChoices: accountChoicesOf(prov),
                               accountsProblem: prov.apps_problem,
                               clientId: '',
@@ -806,7 +807,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                                 해제
                               </button>
                             `}
-                            ${prov.provider !== 'github' && html`
+                            ${prov.several_accounts && html`
                               <button
                                 type="button"
                                 className="btn-ghost"
@@ -840,6 +841,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                         providerLabel=${prov.provider_label}
                         accounts=${prov.accounts}
                         apps=${prov.apps}
+                        appsProblem=${prov.apps_problem}
                         actions=${canMutateOAuth
                           ? {
                               busy: accountBusy,

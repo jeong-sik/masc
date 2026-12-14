@@ -9,6 +9,7 @@
 
 import { useEffect, useId, useRef, useState, type ReactElement, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
+import { DEFAULT_ACCOUNT } from '../../lib/oauth-account'
 import type { OAuthProviderApp } from '../../lib/oauth-provider-apps'
 import type { KeeperAttachedAccount } from './types'
 import './keeper-identity-accounts.css'
@@ -25,18 +26,20 @@ export function accountNameProblem(name: string): string | null {
 
 /**
  * Which operator app an account logs in with, when that is worth saying: its own, or the `default` account's when it
- * has none. A login stops on an app that does not read, so that is said too. Null when neither has an app on file,
- * where the login registers a client of its own if the service allows it.
+ * has none. A login stops on an app that does not read, so that is said too, and so is a list of apps that could not
+ * be read whole ([appsProblem]): an account missing from it may still have an app of its own. Null when neither has
+ * an app on file, where the login registers a client of its own if the service allows it.
  */
-export function appNoteFor(apps: readonly OAuthProviderApp[], account: string): string | null {
-  const stateOf = (name: string) => apps.find(app => app.account === name)?.state ?? 'none'
-  const own = stateOf(account)
-  if (own === 'problem') return '앱 확인 필요'
-  if (account === 'default') return null
-  if (own === 'on_file') return '자기 앱'
-  const fallback = stateOf('default')
+export function appNoteFor(apps: readonly OAuthProviderApp[], account: string, appsProblem?: string): string | null {
+  const entry = (name: string) => apps.find(app => app.account === name)
+  const own = entry(account)
+  if (own?.state === 'problem' || own?.state === 'unknown') return '앱 확인 필요'
+  if (account === DEFAULT_ACCOUNT) return null
+  if (own?.state === 'on_file') return '자기 앱'
+  if (own === undefined && appsProblem !== undefined) return '앱 확인 필요'
+  const fallback = entry(DEFAULT_ACCOUNT)?.state
   if (fallback === 'on_file') return 'default 앱'
-  if (fallback === 'problem') return 'default 앱 확인 필요'
+  if (fallback === 'problem' || fallback === 'unknown') return 'default 앱 확인 필요'
   return null
 }
 
@@ -45,7 +48,7 @@ export function accountChoicesOf(provider: {
   readonly accounts: readonly KeeperAttachedAccount[]
   readonly apps: readonly OAuthProviderApp[]
 }): readonly string[] {
-  return [...new Set(['default', ...provider.accounts.map(entry => entry.account), ...provider.apps.map(app => app.account)])]
+  return [...new Set([DEFAULT_ACCOUNT, ...provider.accounts.map(entry => entry.account), ...provider.apps.map(app => app.account)])]
 }
 
 export interface IdentityAccountChipsProps {
@@ -53,6 +56,8 @@ export interface IdentityAccountChipsProps {
   readonly accounts: readonly KeeperAttachedAccount[]
   /** The service's operator apps, to say which one each account logs in with. */
   readonly apps?: readonly OAuthProviderApp[]
+  /** Why the apps could not be listed whole. */
+  readonly appsProblem?: string
   /** Without it the chips only show the accounts. */
   readonly actions?: {
     /**
@@ -65,7 +70,7 @@ export interface IdentityAccountChipsProps {
   }
 }
 
-export function IdentityAccountChips({ providerLabel, accounts, apps = [], actions }: IdentityAccountChipsProps): ReactElement {
+export function IdentityAccountChips({ providerLabel, accounts, apps = [], appsProblem, actions }: IdentityAccountChipsProps): ReactElement {
   return html`
     <ul className="kp-identity-accounts" aria-label=${`${providerLabel} 계정`}>
       ${accounts.map(entry => html`
@@ -74,8 +79,8 @@ export function IdentityAccountChips({ providerLabel, accounts, apps = [], actio
           <span className="kp-identity-account-note">
             ${entry.kind === 'held' ? `· 도구 ${entry.toolCount}개` : `· ⚠ ${entry.problem}`}
           </span>
-          ${appNoteFor(apps, entry.account) !== null && html`
-            <span className="kp-identity-account-note" data-note="app">· ${appNoteFor(apps, entry.account)}</span>
+          ${appNoteFor(apps, entry.account, appsProblem) !== null && html`
+            <span className="kp-identity-account-note" data-note="app">· ${appNoteFor(apps, entry.account, appsProblem)}</span>
           `}
           ${actions && html`
             <button

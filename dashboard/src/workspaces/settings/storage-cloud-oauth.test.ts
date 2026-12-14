@@ -432,7 +432,8 @@ describe('Cloud Drive OAuth inside Settings -> Storage', () => {
     server.dropboxOtherAccounts = ['work']
     const view = render(html`<${SharedStoragePanel} />`)
     const section = within(await view.findByRole('region', { name: '클라우드 드라이브 OAuth 연결' }))
-    const note = (await section.findByText(/이 카드는 default 계정만 다룹니다/)).closest('p')!
+    const note = (await section.findByText(/이 카드의 연결과 해제는 default 계정에만 닿고/)).closest('p')!
+    expect(note.textContent).toContain('일시 중지는 모든 계정에 걸립니다')
     expect(note.textContent).toContain('work')
     expect(within(note).getByRole('link', { name: 'Keeper 설정' }).getAttribute('href'))
       .toBe('#/keepers/sangsu/config?section=oauth&provider=dropbox')

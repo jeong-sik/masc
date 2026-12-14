@@ -41,6 +41,7 @@ import { OAuthServiceList, hasOtherAccounts, heldUnderAnyAccount } from '../../c
 import { OAuthClientForm, useOAuthFocus, type OAuthClientDraft } from '../../components/common/oauth-client'
 import { decodeOAuthClientSetup } from '../../lib/oauth-client-setup'
 import { decodeProviderApps } from '../../lib/oauth-provider-apps'
+import { DEFAULT_ACCOUNT } from '../../lib/oauth-account'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { useStoreRead, type UnansweredRead } from '../../core/relay-store-read'
 import { StoreReadBoundary } from '../../core/store-read-boundary'
@@ -88,7 +89,7 @@ import {
   emptyBindForm,
   type BindForm,
 } from './connector-bindings'
-import { ROUTE } from '../../routes/paths'
+import { keeperToolsPath, ROUTE } from '../../routes/paths'
 import { currentRoute } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import {
@@ -398,7 +399,7 @@ interface KeeperOAuthProviderRow {
   readonly switch_problem?: string
   readonly problem?: string
   /** Every account holding a catalog; the row's own fields are default's. */
-  readonly accounts?: readonly { readonly account: string }[]
+  readonly accounts?: readonly { readonly account: string; readonly problem?: string }[]
   readonly accounts_problem?: string
   /** Read through decodeProviderApps: the operator apps filed per account. */
   readonly apps?: unknown
@@ -1799,9 +1800,9 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                             setClientDrawer({
                               provider: p.provider,
                               providerLabel: p.provider_label ?? p.provider,
-                              account: 'default',
+                              account: DEFAULT_ACCOUNT,
                               accountChoices: [...new Set([
-                                'default',
+                                DEFAULT_ACCOUNT,
                                 ...(p.accounts ?? []).map(entry => entry.account),
                                 ...decodeProviderApps(p.apps).map(app => app.account),
                               ])],
@@ -1834,7 +1835,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                                 <a
                                   className="btn-ghost"
                                   aria-label=${`${p.provider_label ?? p.provider} 계정 관리 · Keeper 설정`}
-                                  href=${`#/keepers/${encodeURIComponent(oauthKeeper)}/config`}
+                                  href=${'#' + keeperToolsPath(oauthKeeper, p.provider)}
                                 >계정 관리 →</a>
                               `
                               : html`

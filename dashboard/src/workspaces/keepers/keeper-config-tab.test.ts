@@ -216,7 +216,7 @@ describe('Keeper connections', () => {
   })
 
   const github = { provider: 'github', provider_label: 'GitHub', attached: true }
-  const slack = { provider: 'slack', provider_label: 'Slack', attached: false }
+  const slack = { provider: 'slack', provider_label: 'Slack', attached: false, several_accounts: true }
   function setup(request: (url: string) => Response | Promise<Response>) {
     vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
       const url = String(input)
@@ -381,7 +381,8 @@ describe('Keeper connections', () => {
       ['갱신', '해제'],
       ['갱신', '해제'],
     ])
-    expect(view.getByText('연결됨 · 계정 3개')).toBeTruthy()
+    // `home` does not read, and the row says so beside the count.
+    expect(view.getByText('연결됨 · 계정 3개 · ⚠ 계정 확인 필요')).toBeTruthy()
     // The row's own detach would reach default alone, so with several accounts each chip has its own.
     expect(view.queryByRole('button', { name: 'Slack 연결 해제' })).toBeNull()
     const detachWork = view.getByRole('button', { name: 'Slack work 계정 연결 해제' })
@@ -438,7 +439,25 @@ describe('Keeper connections', () => {
     }])
     fireEvent.click(await view.findByRole('button', { name: /미연결 서비스/ }))
     fireEvent.click(view.getByRole('button', { name: 'Slack 앱 설정' }))
-    expect(view.getByRole('alert').textContent).toContain('Permission denied')
+    const alert = view.getByText(/다른 계정의 앱 목록을 읽지 못했습니다/).closest('[role=alert]')
+    expect(alert?.textContent).toContain('Permission denied')
+  })
+
+  it('refreshes one account\'s tools from its chip', async () => {
+    const accounts = [
+      { account: 'default', tool_count: 1, discovered_at: 1 },
+      { account: 'work', tool_count: 1, discovered_at: 1 },
+    ]
+    const { view, writes } = setupAccounts(() => [{ ...slack, attached: true, enabled: true, tools: ['a'], accounts }])
+    fireEvent.click(await view.findByRole('button', { name: 'Slack work 계정 도구 갱신' }))
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0]).toEqual({ path: '/api/v1/keepers/alpha/identity-refresh', body: { provider: 'slack', account: 'work' } })
+  })
+
+  it('offers another account only where the server says the service keeps several apart', async () => {
+    const { view } = setupAccounts(() => [{ ...slack, attached: true, enabled: true, tools: [], accounts: [], several_accounts: false }])
+    expect(await view.findByRole('button', { name: 'Slack 끄기' })).toBeTruthy()
+    expect(view.queryByRole('button', { name: 'Slack 계정 추가' })).toBeNull()
   })
 
   it('lists a service held only under another account as connected, not as one to connect', async () => {

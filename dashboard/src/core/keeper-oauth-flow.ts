@@ -33,6 +33,7 @@ import { resourceCache } from './resource-cache'
 import { apiGet, apiMutate, type ApiError } from './transport'
 import { extractDeviceCode, extractOAuthUrl, stripAnsi } from './setup-login-stream'
 import type { Result } from '../lib/result'
+import { DEFAULT_ACCOUNT } from '../lib/oauth-account'
 import { isSseResponse, readSse } from '../lib/sse-reader'
 import { isRecord } from '../lib/type-guards'
 
@@ -167,7 +168,7 @@ export function isTerminalOAuthAttemptKind(kind: OAuthAttemptKind): boolean {
  * what the server reads an absent account as, and `account` for any other.
  */
 function accountFields(account: string | undefined): { readonly account?: string } {
-  return account === undefined || account === 'default' ? {} : { account }
+  return account === undefined || account === DEFAULT_ACCOUNT ? {} : { account }
 }
 
 export function startKeeperOAuthPopupFlow(params: {

@@ -3684,6 +3684,7 @@ function decodeKeeperAttachedProviders(raw: unknown): readonly KeeperAttachedPro
       callback_url: cb ? (asStr(cb.url) ?? undefined) : undefined,
       callback_problem: cb ? (asStr(cb.problem) ?? undefined) : undefined,
       client_setup: decodeOAuthClientSetup(p.client_setup),
+      several_accounts: p.several_accounts === true,
       apps: decodeProviderApps(p.apps),
       apps_problem: asStr(p.apps_problem) ?? undefined,
     }

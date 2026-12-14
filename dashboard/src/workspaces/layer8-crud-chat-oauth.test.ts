@@ -1740,8 +1740,9 @@ candidates = ["safe.model"]
     // Several accounts: detaching is per account, which Keeper settings does.
     expect(ui.getByRole('button', { name: 'Google 켜기' })).toBeTruthy()
     expect(ui.queryByRole('button', { name: 'Google 연결 해제' })).toBeNull()
-    for (const label of ['Slack', 'Google']) {
-      expect(ui.getByRole('link', { name: `${label} 계정 관리 · Keeper 설정` }).getAttribute('href')).toBe('#/keepers/studio/config')
+    for (const [label, provider] of [['Slack', 'slack'], ['Google', 'google']]) {
+      expect(ui.getByRole('link', { name: `${label} 계정 관리 · Keeper 설정` }).getAttribute('href'))
+        .toBe(`#/keepers/studio/config?section=oauth&provider=${provider}`)
     }
     // Default alone: as before.
     expect(ui.getByRole('button', { name: 'Notion 연결 해제' })).toBeTruthy()

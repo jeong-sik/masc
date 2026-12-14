@@ -2,6 +2,7 @@ open Alcotest
 open Masc
 module B = Lane_webhook_binding
 module C = Lane_webhook_config
+module Runtime = Lane_addon_runtime
 let ok = function Ok value -> value | Error message -> fail message
 let bound = function Ok value -> value | Error error -> fail (B.error_to_string error)
 let rec remove path = match (Unix.lstat path).Unix.st_kind with
@@ -349,6 +350,18 @@ let http_request router ~meth ~path ~headers ~body =
       | _ -> fail "credential route returned no HTTP response" in
     status,response)
 
+(* [http_request] answers with the whole response, so a test can search the
+   headers too. This is the part after them. *)
+let response_body response =
+  let separator = "\r\n\r\n" in
+  let width = String.length separator in
+  let rec find at =
+    if at + width > String.length response then fail "HTTP response has no body"
+    else if String.equal (String.sub response at width) separator
+    then String.sub response (at + width) (String.length response - at - width)
+    else find (at + 1) in
+  find 0
+
 let credential_request router ~meth ~headers ~body =
   http_request router ~meth ~path:"/api/v1/keepers/maker/webhook-credentials" ~headers ~body
 
@@ -425,6 +438,70 @@ let test_personal_http_method_and_csrf () =
                     (String.sub owner_get_response offset (String.length key) = key || response_contains (offset+1)) in
                   check bool "GET /webhooks never exposes key bytes" false (response_contains 0))))))))))
 
+(* A poke names the binding's owner from the installation's attached run, so
+   the HTTP test below attaches its declarations. Declaration parsing,
+   reconcile and the runtime's entries are real. Only the worker is replaced,
+   by one that observes nothing and offers no action. The owner is read from
+   the run's entry, which reconcile adds before any worker starts. *)
+let idle_worker_backend : Runtime.For_testing.backend =
+  let engine = Lane_addon_lifecycle.Docker_engine "fixture-engine" in
+  { start = (fun ~sw:_ ~state_owner:_ ~instance_id ~installation_id:_ ~package:_ ~binding:_
+              ~on_authority ~is_live_instance:_ ~on_created ->
+      match Lane_addon_engine.image_of_inspect Lane_addon_types.Docker ("sha256:" ^ String.make 64 'a') with
+      | Error detail -> Error (Lane_addon_lifecycle.Worker_failed detail)
+      | Ok image ->
+      let connection : Runtime.For_testing.connection =
+        { browser = None; host = None
+        ; await_exit = (fun () -> Eio.Fiber.await_cancel ())
+        ; resolved_image = Some image
+        ; observe = (fun ~binding:_ ~sources:_ -> Ok { Lane_addon_types.rows = []; coverage = [] })
+        ; exported_tools = (fun () -> [])
+        ; call_exported_tool = (fun ~on_result:_ ~on_dispatch:_ ~authorize:_ ~principal:_ ~name:_ ~arguments:_ ->
+            Error (Lane_addon_call_context.Transport_error "no exported tools"))
+        ; operator_schema = (fun () -> None)
+        ; observation_effect = (fun _ -> Lane_addon_call_context.May_change)
+        ; call_operator = (fun ~admit:_ ~arguments:_ -> Error Lane_addon_worker_protocol.Operator_unavailable)
+        ; action_schema = (fun () -> None)
+        ; act = (fun ~arguments:_ -> Error "the fixture worker offers no action")
+        ; stop = (fun () -> Ok (Lane_addon_lifecycle.Released { engine; container_id = Some instance_id }))
+        ; resource = Lane_addon_lifecycle.Container_resource instance_id } in
+      match on_authority (Lane_addon_lifecycle.Container_authority { runtime = Lane_addon_types.Docker; engine }) with
+      | Error detail -> Error (Lane_addon_lifecycle.Persistence_failed detail)
+      | Ok () -> on_created connection; Ok connection)
+  ; package_ready = (fun ~package:_ -> Ok ())
+  ; acquire = (fun ~access:_ ~store:_ ~package:_ ~resolve_machine_output:_ ~resolve_lane_output:_
+                ~read_browser_document:_ ~binding:_ -> Ok (`List []))
+  ; recover_stop = (fun ~state_owner:_ ~instance_id:_ ~authority ~resource ->
+      match authority, resource with
+      | Lane_addon_lifecycle.Container_authority { engine; _ }, None ->
+        Ok (Lane_addon_lifecycle.Released { engine; container_id = None })
+      | Lane_addon_lifecycle.Container_authority { engine; _ }, Some (Lane_addon_lifecycle.Container_resource id) ->
+        Ok (Lane_addon_lifecycle.Released { engine; container_id = Some id })
+      | Lane_addon_lifecycle.Container_authority _, Some (Lane_addon_lifecycle.Native_resource _)
+      | Lane_addon_lifecycle.Native_admission _, (None | Some _) ->
+        Error (Lane_addon_lifecycle.Cleanup_unconfirmed "container fixture cannot release native resources"))
+  ; condition_met = (fun ~runtime:_ _ -> true)
+  ; sweep = (fun ~runtime:_ ~is_live_instance:_ -> Ok []) }
+let await clock predicate =
+  let rec loop () = if predicate () then () else (Eio.Time.sleep clock 0.001; loop ()) in loop ()
+let live_installations config =
+  (Runtime.inventory ~config).instances |> List.filter_map (fun (instance : Runtime.inventory_instance) ->
+    match instance.presence, instance.configuration with
+    | Runtime.Live, Some owner -> Some owner.id
+    | (Runtime.Live | Runtime.Retained), (Some _ | None) -> None)
+(* Attaches every declaration in [directory]. Reconcile adds a run's entry
+   before it returns, so an installation without one was refused, and the
+   reply says why. *)
+let attach ~config ~directory installation_id =
+  let reply = Runtime.reconcile_configuration ~config ~directory |> ok in
+  if not (List.mem installation_id (live_installations config)) then
+    failf "%s has no attached run; reconcile issues: %s" installation_id
+      (Yojson.Safe.to_string (Yojson.Safe.Util.member "issues" reply))
+(* Removes the declarations and waits until their runs are gone, so the test's switch can end. *)
+let detach_all ~clock ~config ~directory =
+  Array.iter (fun name -> Sys.remove (Filename.concat directory name)) (Sys.readdir directory);
+  ignore (Runtime.reconcile_configuration ~config ~directory |> ok);
+  await clock (fun () -> live_installations config = [])
 let test_installation_http_provision_and_inventory () =
   with_declaration (fun ~base_path ~packages ~directory:_ ~path:_ ~load:_ _ ->
     Eio_main.run (fun env ->
@@ -454,6 +531,10 @@ let test_installation_http_provision_and_inventory () =
                   Server_auth.For_testing.restore_server_state
                     (Some (Mcp_server.For_testing.create_state ~base_path));
                   Masc_test_deps.with_server_state_ready @@ fun () ->
+                  let config = Workspace.default_config base_path in
+                  Runtime.For_testing.reset ();
+                  Runtime.For_testing.with_backend idle_worker_backend @@ fun () ->
+                  attach ~config ~directory "installation";
                   let router = Server_routes_http_routes_lane_webhooks.add_routes (Http_server_eio.Router.create ()) in
                   let key = "synthetic-install-secret-never-echo" in
                   let body = Yojson.Safe.to_string (`Assoc [
@@ -524,7 +605,7 @@ let test_installation_http_provision_and_inventory () =
                     http_request router ~meth:"POST" ~path:"/api/v1/lane-addons/webhook-poke"
                       ~headers:(Masc_test_rbac_fixture.admin_headers ~unsafe:true accounts) ~body:poke_body in
                   check int "admin poke admits durable signed receipt" 202 poke_status;
-                  let poke_json = Yojson.Safe.from_string poke_resp in
+                  let poke_json = Yojson.Safe.from_string (response_body poke_resp) in
                   let poke_event_id = Yojson.Safe.Util.(poke_json |> member "event_id" |> to_string) in
                   check bool "poke event_id has webhook prefix" true
                     (String.starts_with ~prefix:"webhook:" poke_event_id);
@@ -537,6 +618,8 @@ let test_installation_http_provision_and_inventory () =
                   in
                   check string "poke payload readable via evidence" "wake-now"
                     Yojson.Safe.Util.(evidence |> member "payload" |> member "note" |> to_string);
+                  check string "masc_v1 poke evidence protocol" "masc_v1"
+                    Yojson.Safe.Util.(evidence |> member "protocol" |> to_string);
                   (* Verify personal Keeper binding refuses unauthorized poke BEFORE touching disk credentials,
                      and non-masc_v1 (github_v1) installation poke round-trips cleanly via read_evidence. *)
                   let keeper_source = source ~identity:{|{kind="keeper",keeper="private_maker"}|} ()
@@ -572,6 +655,7 @@ let test_installation_http_provision_and_inventory () =
                   write gh_path gh_source;
                   let gh_decl = Lane_addon_config.load_source ~packages
                     ~manifest_scope:(Declared_authority base_path) ~source_path:gh_path ~source_text:gh_source |> ok in
+                  attach ~config ~directory "gh-inst";
                   let () =
                     B.provision_installation ~config:(Workspace.default_config base_path)
                       ~installation_id:"gh-inst" ~binding_id:"receive"
@@ -597,7 +681,8 @@ let test_installation_http_provision_and_inventory () =
                   check string "github_v1 poke evidence protocol" "github_v1"
                     Yojson.Safe.Util.(gh_evidence |> member "protocol" |> to_string);
                   check string "github_v1 poke payload readable directly via evidence" "opened"
-                    Yojson.Safe.Util.(gh_evidence |> member "payload" |> member "action" |> to_string))))))))))
+                    Yojson.Safe.Util.(gh_evidence |> member "payload" |> member "action" |> to_string);
+                  detach_all ~clock ~config ~directory)))))))))
 
 let test_all_webhook_protocols_and_dynamic_ports () =
   with_declaration (fun ~base_path ~packages:_ ~directory:_ ~path:_ ~load d ->

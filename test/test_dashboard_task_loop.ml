@@ -331,11 +331,16 @@ let test_read_caches_settled_log_and_sees_appends_and_faults () =
   append_verdict "t-b" "rejected" t3;
   let r3 = read_ok ~window_start:(now -. 600.0) ~window_end:(now +. 60.0) in
   Alcotest.(check int) "appended rejection visible immediately" 1 r3.L.loop.L.rejected;
+  let utc_day_key ts =
+    let tm = Unix.gmtime ts in
+    Printf.sprintf "%04d-%02d-%02d"
+      (tm.Unix.tm_year + 1900) (tm.Unix.tm_mon + 1) tm.Unix.tm_mday
+  in
   let month_path =
     match
       Dated_jsonl.range_day_file_paths_result store
-        ~since:(Jsonl_writer.day_key ~ts:t1)
-        ~until:(Jsonl_writer.day_key ~ts:t3)
+        ~since:(utc_day_key t1)
+        ~until:(utc_day_key t3)
     with
     | Ok (path :: _) -> Filename.dirname path
     | Ok [] -> Alcotest.fail "expected at least one event day file"

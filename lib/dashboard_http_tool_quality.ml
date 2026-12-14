@@ -696,10 +696,9 @@ let summarize ~sampling records : Summary.t =
 
 let log_write_generation = Atomic.make 0
 
-let () =
-  ignore
-    (Keeper_tool_call_log.subscribe_written (fun _ ->
-       Atomic.incr log_write_generation))
+let (_tool_call_log_written_sub : unit -> unit) =
+  Keeper_tool_call_log.subscribe_written (fun _ ->
+    Atomic.incr log_write_generation)
 
 type dir_stamp =
   { ds_dev : int

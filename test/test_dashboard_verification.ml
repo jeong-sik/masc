@@ -1696,9 +1696,9 @@ let test_task_id_index_and_empty_id_lookup () =
         ~worker:"w" ~criteria:[ "a2" ] ~evidence:[]
     in
     let save_at (req : V.verification_request) created_at =
-      match V.save_request base_path { req with V.created_at } with
-      | Ok _ -> ()
-      | Error detail -> Alcotest.fail detail
+      Yojson.Safe.to_file
+        (Workspace_verification_store.request_path base_path req.V.id)
+        (V.request_to_yojson { req with V.created_at })
     in
     save_at req_a1 1_700_000_010.0;
     save_at req_b 1_700_000_020.0;

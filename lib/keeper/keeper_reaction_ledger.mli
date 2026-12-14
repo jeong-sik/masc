@@ -349,6 +349,14 @@ val source_delivery_seen_in_snapshot :
     requires a snapshot whose own window was read completely valid. Later
     ledger writes do not change it. *)
 
+val retained_verdict_result :
+  base_path:string -> keeper_name:string ->
+  Keeper_event_queue.stimulus -> (bool, string) result
+(** Match a displaced Task verdict against validated source-bearing
+    transitions in this Keeper's retained ledger. Start-of-turn evidence
+    cannot stand in for an exact terminal receipt. Incomplete negative
+    evidence and two payloads for the same post both return errors. *)
+
 val event_queue_delivery_seen_for_source_strict_result :
   not_before:float ->
   base_path:string ->

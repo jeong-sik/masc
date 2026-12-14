@@ -19,11 +19,14 @@ let key owner post_id =
 let path ~owner ~directory ~post_id =
   Filename.concat directory ("task-verdict-" ^ key owner post_id ^ ".sha256")
 
-let signature owner (source : Q.stimulus) =
+let fingerprint (source : Q.stimulus) =
   (* Arrival time and urgency are queue observations. A previous release
      issued Immediate approvals. Preserve the original queue row on replay. *)
   let normalized = {source with urgency = Q.Low; arrived_at = 0.} in
-  digest [key owner source.post_id; State.source_snapshot_ref normalized] ^ "\n"
+  State.source_snapshot_ref normalized
+
+let signature owner (source : Q.stimulus) =
+  digest [key owner source.post_id; fingerprint source] ^ "\n"
 
 let kind (source : Q.stimulus) =
   match source.payload with
@@ -48,9 +51,8 @@ let receipt ~owner ~directory (source : Q.stimulus) =
   | None -> Ok Laws.Absent
   | Some bytes -> Ok (Laws.observe true (String.equal bytes (signature owner source)) true)
 
-let record ~owner ~directory (transition : State.transition_receipt) =
+let import_terminal ~owner ~directory (source : Q.stimulus) =
   let open Result.Syntax in
-  let source = State.transition_source transition.transition in
   match kind source with
   | None -> Ok ()
   | Some (_, post_id) when not (String.equal post_id source.post_id) ->
@@ -63,6 +65,9 @@ let record ~owner ~directory (transition : State.transition_receipt) =
       (* A visible receipt can be a retry after a failed parent sync.
          Cross the durability boundary again before the outbox can retire. *)
       Fs_compat.save_file_atomic_strict (path ~owner ~directory ~post_id) (signature owner source)
+
+let record ~owner ~directory (transition : State.transition_receipt) =
+  import_terminal ~owner ~directory (State.transition_source transition.transition)
 
 let inspect source_kind (source : Q.stimulus) prior state =
   let add ~terminal acc (candidate : Q.stimulus) =

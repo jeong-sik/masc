@@ -35,7 +35,7 @@ let load base_path = ok (P.load_state_result ~base_path ~keeper_name)
 let pending base_path = S.pending_selections (load base_path)
 
 let send base_path source =
-  P.enqueue_verdict_result ~base_path ~keeper_name source
+  P.enqueue_verdict_result ~previously_settled:(fun _ -> Ok false) ~base_path ~keeper_name source
 
 let check (expected : P.verdict_admission) result =
   Alcotest.(check bool) "verdict admission" true (ok result = expected)
@@ -214,7 +214,7 @@ let test_first_directory_sync () =
     Alcotest.(check int) "new file present" 1 (List.length visible);
     let publication = ref false in
     check Verdict_pending
-      (P.enqueue_verdict_result ~base_path ~keeper_name ~after_commit:(fun _ -> publication := true) source);
+      (P.enqueue_verdict_result ~previously_settled:(fun _ -> Ok false) ~base_path ~keeper_name ~after_commit:(fun _ -> publication := true) source);
     Alcotest.(check bool) "reconfirmed before publication" true !publication;
     Alcotest.(check bool) "first admission preserved" true (visible = pending base_path))
 

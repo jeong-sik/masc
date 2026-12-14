@@ -43,3 +43,11 @@ Print Assumptions Coverage.covered_iff.
 Print Assumptions Coverage.retire_iff.
 Print Assumptions Coverage.replay_blocks_retirement.
 Print Assumptions Coverage.mixed_snapshot_is_ready.
+Print Assumptions Retained.missing_iff.
+Print Assumptions Retained.disagreement_persists.
+Print Assumptions Retained.combine_exact.
+Print Assumptions Retained.same_entries.
+Print Assumptions Retained.day_order.
+Print Assumptions Retained.day_grouping.
+Print Assumptions Retained.repeated_receipt.
+Print Assumptions Retained.import_iff.

@@ -608,3 +608,86 @@ Theorem mixed_snapshot_is_ready :
   may_retire (fun e => e) [Copied; Projected; Displaced] = true.
 Proof. reflexivity. Qed.
 End Coverage.
+
+(** Projected verdicts that predate the per-post digest can be split across
+    day files. Count only validated terminal receipts, each paired with its
+    normalized payload fingerprint. A disagreement is permanent. Absence
+    allows admission only when all files were readable and decodable. *)
+Module Retained.
+
+Inductive evidence (A : Type) := Exact (value : A) | Conflict.
+Arguments Exact {A} _.
+Arguments Conflict {A}.
+Inductive result := Import | Missing | Disagrees | Incomplete.
+
+Section Index.
+Context {A : Type} (eqb : A -> A -> bool).
+
+Definition combine (left right : evidence A) :=
+  match left, right with
+  | Exact x, Exact y => if eqb x y then left else Conflict
+  | _, _ => Conflict
+  end.
+
+Definition lookup (requested : A) entry (complete : bool) :=
+  match entry with
+  | None => if complete then Missing else Incomplete
+  | Some (Exact x) => if eqb x requested then Import else Disagrees
+  | Some Conflict => Disagrees
+  end.
+
+Theorem missing_iff requested entry complete :
+  lookup requested entry complete = Missing <-> entry = None /\ complete = true.
+Proof.
+  destruct entry as [[x|]|], complete; simpl;
+    try destruct (eqb x requested); intuition congruence.
+Qed.
+
+Theorem disagreement_persists left right :
+  combine (combine left Conflict) right = Conflict /\
+  combine left (combine Conflict right) = Conflict.
+Proof. destruct left; split; reflexivity. Qed.
+
+Hypothesis reflects : forall a b, eqb a b = true <-> a = b.
+
+Theorem combine_exact left right x :
+  combine left right = Exact x <-> left = Exact x /\ right = Exact x.
+Proof.
+  destruct left as [a|], right as [b|]; simpl; try (intuition congruence).
+  destruct (eqb a b) eqn:E.
+  - apply reflects in E. intuition congruence.
+  - assert (a <> b) by (intro H; apply reflects in H; congruence).
+    intuition congruence.
+Qed.
+
+Theorem same_entries (left right : evidence A) :
+  (forall x, left = Exact x <-> right = Exact x) -> left = right.
+Proof.
+  destruct left as [x|], right as [y|]; intros H; try reflexivity.
+  - specialize (H x). intuition congruence.
+  - specialize (H x). intuition congruence.
+  - specialize (H y). intuition congruence.
+Qed.
+
+Theorem day_order left right : combine left right = combine right left.
+Proof. apply same_entries. intros. rewrite !combine_exact. tauto. Qed.
+
+Theorem day_grouping first second third :
+  combine (combine first second) third = combine first (combine second third).
+Proof. apply same_entries. intros. rewrite !combine_exact. tauto. Qed.
+
+Theorem repeated_receipt entry : combine entry entry = entry.
+Proof. apply same_entries. intros. rewrite combine_exact. tauto. Qed.
+
+Theorem import_iff requested entry complete :
+  lookup requested entry complete = Import <-> entry = Some (Exact requested).
+Proof.
+  destruct entry as [[x|]|]; simpl; try (destruct complete; intuition congruence).
+  destruct (eqb x requested) eqn:E.
+  - apply reflects in E. intuition congruence.
+  - assert (x <> requested) by (intro H; apply reflects in H; congruence).
+    intuition congruence.
+Qed.
+
+End Index.
+End Retained.

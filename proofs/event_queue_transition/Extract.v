@@ -19,4 +19,5 @@ Extraction "keeper_event_queue_transition_laws.ml"
   validate_decide
   Verdict.observe Verdict.combine Verdict.decide
   Checkpoint.confirm
-  Coverage.classify Coverage.may_retire.
+  Coverage.classify Coverage.may_retire
+  Retained.combine Retained.lookup.

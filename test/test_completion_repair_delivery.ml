@@ -31,10 +31,10 @@ let with_workspace_runtime f =
       ignore (W.init config ~agent_name:(Some "repair-producer"));
       ignore (W.add_task config ~title:"recover rejected work" ~priority:1
                 ~description:"rejection must reach the producer after restart");
-      f ~sw ~clock:(Eio.Stdenv.clock env) config))
+      f ~sw ~clock:(Eio.Stdenv.clock env) ~process_mgr:(Eio.Stdenv.process_mgr env) config))
 
 let with_workspace f =
-  with_workspace_runtime (fun ~sw:_ ~clock:_ config -> f config)
+  with_workspace_runtime (fun ~sw:_ ~clock:_ ~process_mgr:_ config -> f config)
 
 let producer = "repair-producer"
 let task_id = "task-001"
@@ -867,20 +867,26 @@ let consume_one config =
      Alcotest.fail detail
    | _ -> Alcotest.fail "first turn must consume the source")
 
+let queue_without_ack config ~approved ~verification_id =
+  if approved then (
+    let item = approved_snapshot config verification_id in
+    match dispatch_approval config item with
+    | Task_wake.Approval_delivery (Queued_for_later _) -> ()
+    | _ -> Alcotest.fail "fixture could not enqueue approval")
+  else (
+    persist_producer config;
+    prepare_submission config verification_id;
+    commit config ~authority:system ~verification_id (D.Verdict_rejected {reason});
+    ignore (Wake.wake_rejected_producer ~config ~producer ~task_id ~verification_id
+      ~reason ~authority:system));
+  match queue config with
+  | [source] -> source
+  | _ -> Alcotest.fail "expected one queued verdict"
+
 let test_consumed_before_ack approved () =
   with_workspace (fun config ->
     let verification_id = "vrf-consume-before-ack" in
-    if approved then (
-      let item = approved_snapshot config verification_id in
-      match dispatch_approval config item with
-      | Task_wake.Approval_delivery (Queued_for_later _) -> ()
-      | _ -> Alcotest.fail "fixture could not enqueue approval")
-    else (
-      persist_producer config;
-      prepare_submission config verification_id;
-      commit config ~authority:system ~verification_id (D.Verdict_rejected {reason});
-      ignore (Wake.wake_rejected_producer ~config ~producer ~task_id ~verification_id
-        ~reason ~authority:system));
+    ignore (queue_without_ack config ~approved ~verification_id);
     ignore (consume_one config);
     let restarted = W.default_config config.W.base_path in
     let published =
@@ -901,6 +907,137 @@ let test_consumed_before_ack approved () =
     reconcile restarted ~delivered:1 ~retained:0;
     Alcotest.(check int) "consumed verdict must not reappear" 0 (List.length (queue restarted));
     Alcotest.(check bool) "source confirmed" true (approvals restarted = [] && pending restarted = []))
+
+let displace_before_upgrade config (source : Keeper_event_queue.stimulus) =
+  let base_path = config.W.base_path in
+  let keeper_name = producer in
+  let owner = Queue.resolve_owner_identity ~base_path ~keeper_name
+      |> Result.map_error Queue.owner_identity_error_to_string |> ok in
+  let path = Queue.For_testing.verdict_receipt_path owner ~post_id:source.post_id in
+  ignore (consume_one config);
+  let later : Keeper_event_queue.stimulus =
+    { post_id = "later"; payload = Bootstrap; arrived_at = Unix.gettimeofday (); urgency = Normal } in
+  ok (Masc.Keeper_registry_event_queue.enqueue_durable_result ~base_path producer later);
+  ignore (consume_one config);
+  (* Older releases projected the transition but did not write this digest.
+     Keep all the original disk bytes except for that new side effect. *)
+  Unix.unlink path;
+  path
+
+let legacy_verdict config approved =
+  let source = queue_without_ack config ~approved ~verification_id:"vrf-old-release" in
+  let path = displace_before_upgrade config source in
+  source, path
+
+let recover_in_fresh_process base_path =
+  Eio_main.run (fun env ->
+    Fs_compat.set_fs (Eio.Stdenv.fs env);
+    Fun.protect ~finally:Fs_compat.clear_fs (fun () ->
+      let config = W.default_config base_path in
+      let notifications = ref 0 in
+      Masc.Keeper_working_context_signal.install (fun ~base_path:_ ~keeper_name:_ ->
+        incr notifications);
+      reconcile config ~delivered:1 ~retained:0;
+      Alcotest.(check int) "the completed delivery did not signal again" 0 !notifications;
+      Alcotest.(check int) "no second queue entry" 0 (List.length (queue config));
+      reconcile config ~delivered:0 ~retained:0))
+
+let test_legacy_verdict approved () =
+  with_workspace_runtime (fun ~sw:_ ~clock ~process_mgr config ->
+    let _, path = legacy_verdict config approved in
+    Eio.Time.with_timeout_exn clock 30. (fun () ->
+      Eio.Process.run process_mgr
+        [ Sys.executable_name; "--recover-consumed-verdict"; config.W.base_path ]);
+    Alcotest.(check bool) "the child persisted the imported receipt" true (Sys.file_exists path);
+    Alcotest.(check bool) "the child acknowledged the exact Workspace entry" true
+      (approvals config = [] && pending config = []);
+    Alcotest.(check int) "no resurrected verdict on disk" 0 (List.length (queue config)))
+
+let test_legacy_wrong_authority () =
+  with_workspace (fun config ->
+    let _, path = legacy_verdict config true in
+    let old = ok (Workspace_backlog.read_backlog_r config) in
+    let changed = { (List.hd (approvals config)) with authority = human } in
+    W.write_backlog config { old with pending_completion_approvals = [changed] };
+    reconcile config ~delivered:0 ~retained:1;
+    Alcotest.(check bool) "another authority was not imported" false (Sys.file_exists path);
+    Alcotest.(check bool) "changed source stays pending" true (approvals config = [changed]);
+    Alcotest.(check int) "another payload did not reuse the same post" 0 (List.length (queue config));
+    W.write_backlog config old;
+    reconcile config ~delivered:1 ~retained:0;
+    Alcotest.(check bool) "the original authority can recover" true (Sys.file_exists path))
+
+let test_legacy_ambiguous () =
+  with_workspace (fun config ->
+    let source, path = legacy_verdict config true in
+    let changed = match source.payload with
+      | Task_outcome outcome ->
+        { source with payload = Task_outcome {outcome with to_authority = human} }
+      | _ -> Alcotest.fail "expected approval" in
+    (* Project a second, individually valid receipt for a different payload
+       under the same post. Neither can decide this replay by itself. *)
+    ok (Masc.Keeper_registry_event_queue.enqueue_durable_result
+          ~base_path:config.W.base_path producer changed);
+    ignore (displace_before_upgrade config changed);
+    reconcile config ~delivered:0 ~retained:1;
+    Alcotest.(check bool) "neither receipt was imported" false (Sys.file_exists path);
+    Alcotest.(check int) "ambiguous verdict was not reissued" 0 (List.length (queue config)))
+
+let test_legacy_invalid_row () =
+  with_workspace (fun config ->
+    let source, path = legacy_verdict config false in
+    let store = Dated_jsonl.open_store (Masc.Keeper_reaction_ledger.location
+        ~base_path:config.W.base_path ~keeper_name:producer) in
+    let paths = Dated_jsonl.range_day_file_paths_result store
+        ~since:"0000-01-01" ~until:"9999-12-31"
+        |> Result.map_error Dated_jsonl.read_error_to_string |> ok in
+    let matched line =
+      let open Yojson.Safe.Util in
+      match Yojson.Safe.from_string line |> member "reaction" with
+      | `Assoc _ as row ->
+          member "post_id" row = `String source.post_id && member "transition_id" row <> `Null
+      | _ -> false in
+    let file, lines = match List.find_map (fun file ->
+      let lines = In_channel.with_open_bin file In_channel.input_lines in
+      if List.exists matched lines then Some (file, lines) else None) paths with
+      | Some pair -> pair
+      | None -> Alcotest.fail "expected source-bearing transition" in
+    let change f =
+      let rows = List.map (fun line -> if matched line then f line else line) lines in
+      ok (Fs_compat.save_file_atomic file (String.concat "\n" rows ^ "\n")) in
+    let corrupt f =
+      change f;
+      reconcile config ~delivered:0 ~retained:1;
+      Alcotest.(check bool) "no imported receipt" false (Sys.file_exists path);
+      Alcotest.(check int) "unknown outcome is not a fresh event" 0 (List.length (queue config))
+    in
+    corrupt (fun _ -> "truncated");
+    let change_reaction f line =
+      let fields = Yojson.Safe.Util.to_assoc (Yojson.Safe.from_string line) in
+      let payload = List.assoc "reaction" fields |> Yojson.Safe.Util.to_assoc in
+      Yojson.Safe.to_string (`Assoc (("reaction", `Assoc (f payload))
+        :: List.remove_assoc "reaction" fields)) in
+    corrupt (change_reaction (fun fields ->
+      ("source_count", `Int 2) :: List.remove_assoc "source_count" fields));
+    corrupt (change_reaction (fun fields -> ("post_id", `String source.post_id) :: fields));
+    change Fun.id;
+    reconcile config ~delivered:1 ~retained:0;
+    Alcotest.(check bool) "restored receipt imported" true (Sys.file_exists path))
+
+let test_legacy_turn_started () =
+  with_workspace (fun config ->
+    let verification_id = "vrf-only-started" in
+    ignore (approved_snapshot config verification_id);
+    let outcome : Keeper_event_queue.task_outcome =
+      { to_task_id = task_id; to_verification_id = verification_id;
+        to_producer = producer; to_authority = system } in
+    let source : Keeper_event_queue.stimulus =
+      { post_id = Keeper_event_queue.task_outcome_post_id outcome; urgency = Immediate;
+        arrived_at = 2.; payload = Task_outcome outcome } in
+    Masc.Keeper_reaction_ledger.record_event_queue_turn_started
+      ~base_path:config.W.base_path ~keeper_name:producer source;
+    reconcile config ~delivered:1 ~retained:0;
+    check_approved config ~verification_ids:[verification_id] ~authority:system)
 
 let test_approval_task_conflicts () =
   with_workspace (fun config ->
@@ -1275,7 +1412,7 @@ let test_corrupt_explicit_outbox_is_not_empty () =
       (Yojson.Safe.from_file path = corrupt))
 
 let test_daemon_delivery ?(approve=false) ~start_before_commit () =
-  with_workspace_runtime (fun ~sw ~clock config ->
+  with_workspace_runtime (fun ~sw ~clock ~process_mgr:_ config ->
     persist_producer config;
     let verification_id = "vrf-native-daemon-repair" in
     let verdict = if approve then D.Verdict_approved else D.Verdict_rejected { reason } in
@@ -1338,6 +1475,9 @@ let test_daemon_delivery ?(approve=false) ~start_before_commit () =
     Alcotest.(check int) "repair delivery uses no model" 0 !reviewer_calls)
 
 let () =
+  match Array.to_list Sys.argv with
+  | [_; "--recover-consumed-verdict"; base_path] -> recover_in_fresh_process base_path
+  | _ ->
   Alcotest.run "Completion repair delivery"
     [ "durable verdict delivery",
       [ Alcotest.test_case "system commit survives missing consumer" `Quick (test_commit_gap system)
@@ -1384,6 +1524,12 @@ let () =
       ; Alcotest.test_case "unreadable or mismatched routes retain approval" `Quick
           test_unreadable_route_retains_approval
       ; Alcotest.test_case "an approval route can appear before confirmation" `Quick test_approval_route_changes
+      ; Alcotest.test_case "earlier approval recovers in a fresh process" `Quick (test_legacy_verdict true)
+      ; Alcotest.test_case "earlier rejection recovers in a fresh process" `Quick (test_legacy_verdict false)
+      ; Alcotest.test_case "legacy post with wrong authority" `Quick test_legacy_wrong_authority
+      ; Alcotest.test_case "legacy conflicting transitions" `Quick test_legacy_ambiguous
+      ; Alcotest.test_case "legacy damaged transition" `Quick test_legacy_invalid_row
+      ; Alcotest.test_case "legacy turn entry does not establish settlement" `Quick test_legacy_turn_started
       ; Alcotest.test_case "consume approval before workspace ACK" `Quick (test_consumed_before_ack true)
       ; Alcotest.test_case "consume rejection before workspace ACK" `Quick (test_consumed_before_ack false)
       ; Alcotest.test_case "contradictory tasks retain an approval" `Quick test_approval_task_conflicts

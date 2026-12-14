@@ -3859,6 +3859,25 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertEqual(self.store.current_segment("main")["speaker"], "host-a")
         self.assertEqual(self.store.next_queued("main")["track_id"], self.track["id"])
 
+    async def test_final_station_id_closes_the_presenter_opening_before_the_hour(self):
+        signoff = _kst_ts(18, 0)
+        self.now = signoff - 13
+        self._add_breaks()
+        await self.air.tick(self.now)
+        info = await self._call_keeper("host-b", "radio_status", {"channel": "cinema"})
+        previous = info["structuredContent"]["queue_revision"]
+        self.now = self.store.current_segment("cinema")["ends_at"]
+        await self.air.tick(self.now)
+        last = self.store.current_segment("cinema")
+        self.assertEqual(last["ends_at"], signoff)
+        answer = await self._call_keeper("host-b", "radio_speak", {
+            "channel": "cinema", "queue_revision": previous, "consent": True, "text": "One more thing.",
+        })
+        self.assertTrue(answer["isError"])
+        self.assertEqual(answer["structuredContent"]["code"], "queue_changed")
+        self.assertFalse(self.voice.calls)
+        self.assertFalse(self.store.queued_segments("cinema"))
+
     async def test_station_fill_does_not_hide_a_cancelled_insert_or_a_timed_notice(self):
         self._add_breaks()
         await self.air.tick(self.now)

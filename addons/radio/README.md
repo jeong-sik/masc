@@ -824,7 +824,8 @@ A new turn can use the current tools directly. See the [Lane declaration guide](
 
 While a DJ prepares the next introduction, the station can play a notice or
 an introduced instrumental to fill the time. These automatic, untimed plays
-remain in the public timeline without changing the DJ's queue revision.
+remain in the public timeline. The DJ's queue revision stays valid while
+the programme still has time for another break after the recording ends.
 Scheduled announcements, queued material, interrupted plays and changes of
 presenter, programme or worker still require a fresh decision. A search
 verifies a recording. It never reserves a slot. Check what is playing again

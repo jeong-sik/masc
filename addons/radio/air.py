@@ -863,9 +863,12 @@ class AirEngine:
         eligible = sorted(s["id"] for s in self.store.queued_ownership(channel)
                           if self._matches_programme(s, ch, key, now))
         current = self.current_air(ch, now)
-        # The listener still hears station fill. Only the queue decision
-        # ignores it. A real segment crossing its airtime boundary still counts.
-        current_id = current["id"] if current and any(row[0] == current["id"] for row in entries) else None
+        # Automatic fill leaves the next opening unchanged unless it runs
+        # all the way to signoff. Unscheduled channels have no signoff.
+        current_id = None
+        if current and ((ch.shows and current["ends_at"] >= end)
+                        or any(row[0] == current["id"] for row in entries)):
+            current_id = current["id"]
         revision = identity(
             "radio-queue-v3", self._incarnation.get(), st.revision, self.store.mode().value,
             actor, channel, host, start, end, self.store.stopped_at(channel), entries,

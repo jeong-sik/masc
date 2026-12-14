@@ -1,0 +1,197 @@
+---
+rfc: "a-keeper-connects-several-accounts-of-one-service"
+title: "Keeper 하나가 같은 서비스의 계정 여러 개를 연결한다"
+status: Draft
+created: 2026-12-14
+updated: 2026-12-14
+author: claude
+related: []
+---
+
+# RFC: Keeper 하나가 같은 서비스의 계정 여러 개를 연결한다
+
+운영자는 Google 계정이 여럿이다. 회사 계정, 개인 계정, 가족 계정에 메일·일정·문서가 흩어져 있다.
+운영자는 이것을 Keeper 하나에서 함께 보고 처리하려 한다(사용자, 12-14).
+
+지금 masc 는 그렇게 못 한다.
+Keeper 하나는 서비스마다 계정을 하나만 가진다.
+같은 Keeper 의 Google Calendar 에 두 번째 계정으로 로그인하면 첫 계정의 토큰을 덮어쓴다.
+지금 할 수 있는 일은 계정마다 Keeper 를 따로 두고 그룹과 케이블로 결과를 모으는 것뿐이다.
+
+이 RFC 는 연결의 열쇠에 「계정」을 더한다. 그러면 Keeper 하나가 같은 서비스에 계정을 여러 개 붙인다.
+
+- 근거 기준: 코드는 main `89185894e63` 에서 읽었다.
+- Google OAuth 동작은 2026-12-14 에 [Using OAuth 2.0 for Web Server Applications](https://developers.google.com/identity/protocols/oauth2/web-server) 에서 읽었다.
+
+## 0. 요약
+
+- **[사실]** 연결 상태는 모두 (Keeper, 서비스) 한 쌍을 열쇠로 쓴다. 토큰을 넣는 환경 변수 이름과 refresh token 파일 경로는 서비스 선언에 하나로 박혀 있다(§1).
+- **[사실]** 모델이 받는 도구 이름은 `<서비스>_<원격 도구>` 다(`lib/keeper/keeper_identity_tools.ml:582`). 계정이 둘이면 이름이 겹친다.
+- **[사실]** 승인 기록은 계정을 모른다. 한 계정에서 「늘 허용」을 받은 호출이 다른 계정의 같은 호출에도 맞는다(§1.3).
+- **[제안]** 연결의 열쇠를 (Keeper, 서비스, 계정 이름) 으로 바꾼다. 첫 계정의 이름은 `default` 이고 지금 쓰는 경로를 그대로 쓴다. 그래서 옮기는 코드도 Fresh state 도 없다(§3.1).
+- **[제안]** 계정이 둘 이상인 서비스의 도구에는 `account` 인자를 하나 더한다. 도구 수는 계정 수와 상관없이 그대로다(§3.2).
+- **[제안]** `default` 가 아닌 계정으로 부른 호출은 승인 입력에 계정을 적는다. 그래서 한 계정의 「늘 허용」이 다른 계정에 맞지 않는다(§3.3).
+- **[결정]** 계정 이름은 영문 소문자·숫자·하이픈으로 받는다. 이미 연결된 계정은 `default` 가 되고 다시 로그인하지 않는다(사용자, 12-14).
+
+## 1. 지금 구조
+
+### 1.1 연결 상태가 놓이는 곳
+
+| 상태 | 위치 | 열쇠 |
+|---|---|---|
+| 로그인 대기 | `lib/keeper_identity/keeper_oauth_pending.ml:56` `scope` | `{base_path; keeper; provider_id}` |
+| access token, 만료 시각 | `lib/server/server_keeper_oauth.ml:463` `write_finished_credential` | 선언의 `access_token_env`, `expires_at_env` |
+| refresh token | 같은 함수 | 선언의 `refresh_token_file` |
+| 도구 목록(catalog) | `lib/keeper/keeper_identity_tools.ml:78` | `identity/catalogs/<keeper>/<provider_id>.json` |
+| 로그인에 쓴 client | `lib/keeper/keeper_identity_tools.ml:82` | `identity/clients/<keeper>/<provider_id>.json` |
+| 켜고 끄기 | `lib/keeper/keeper_identity_switch.ml:4-5` | `{keeper_name; provider_id}` |
+| 연결 끊기 | `lib/keeper/keeper_identity_tools.ml:261` `detach_local` | Keeper, 서비스 |
+| 운영자 앱 | `lib/keeper_identity/keeper_oauth_client_store.ml` | `identity/apps/<client_group>.json` |
+
+운영자 앱만 계정과 상관없다. Google 서비스 8개는 앱 하나를 같이 쓰고, 그 앱으로 계정 여러 개가 로그인한다.
+
+### 1.2 호출이 토큰을 찾는 길
+
+모델이 도구를 부르면 masc 는 도구 이름을 해석하지 않는다.
+`agent_tools`(`keeper_identity_tools.ml:1305`)가 만든 `offered_tool` 기록에 서비스와 원격 도구 이름이 들어 있다.
+호출은 이 기록을 따라 `presented_for`(`:352`)로 가서 선언의 `access_token_env` 를 읽고 Bearer 로 보낸다.
+
+토큰을 쓰는 곳은 서버뿐이다.
+승인 뒤 다시 실행할 때는 저장된 `provider_id` 로 선언을 다시 찾는다(`lib/keeper/keeper_identity_gate.ml:481`).
+
+### 1.3 승인
+
+신원 도구 호출은 모두 같은 작업 이름 `identity_call` 로 승인을 받는다(`lib/keeper/keeper_gate_types.ml:40`).
+「늘 허용」 규칙은 Keeper, 작업 이름, 그리고 승인 입력의 지문이 같을 때 맞는다.
+승인 입력(`keeper_identity_gate.ml:41`)에는 서비스, 선언 지문, 원격 도구 이름, 인자, 입력 스키마, 읽기 전용 여부가 들어간다.
+계정은 없다. `keeper_identity_gate.ml:10-13` 주석이 이 점을 밝히고 있다.
+
+### 1.4 Google 로그인 화면
+
+masc 는 `prompt=consent` 만 보낸다(`lib/keeper_identity/keeper_oauth_flow.ml:99`). 동의만 묻고 계정은 묻지 않는다.
+Google 문서에 따르면 계정 고르는 화면은 `select_account` 를 보낼 때 뜬다.
+그래서 두 번째 계정으로 로그인하려 해도 브라우저의 지금 계정으로 넘어갈 수 있다. 실제 화면으로는 확인하지 않았다.
+이 부분은 Google 선언 8개에 `prompt = "select_account consent"` 를 넣는 변경이 따로 한다(stack `fix/google-login-asks-which-account`).
+이 RFC 는 그 변경을 전제로 한다.
+
+## 2. 하지 않는 것
+
+- 계정마다 Keeper 를 하나씩 두는 방법은 지금도 된다. 이 RFC 는 그 길을 막지 않는다.
+- Google 서비스 8개를 한 번 로그인으로 모두 붙이는 일은 하지 않는다. 지금처럼 서비스마다 로그인한다. §6 에 따로 적었다.
+- Apps Script 와 iPhone 단축어로 들어오는 이벤트는 계정 이름(`account`)을 싣는다(stack `feat/webhook-apps-script-choice`). 이 RFC 는 Keeper 가 부르는 도구 쪽만 다룬다.
+
+## 3. 제안
+
+### 3.1 연결의 열쇠에 계정 이름을 더한다
+
+연결 하나는 (Keeper, 서비스, 계정 이름) 이다.
+
+- 계정 이름은 운영자가 정한다. 영문 소문자·숫자·하이픈으로 1~24자다. 예: `work`, `home`, `kidsnote`.
+- 파일 이름에는 이름을 그대로 쓴다. 환경 변수 이름에는 `-` 를 쓸 수 없으므로(`lib/keeper/keeper_secret_projection.ml:153`) 대문자로 바꾸고 `-` 를 `_` 로 바꾼다. 이름에 `_` 가 없으므로 두 이름이 같은 변수가 되지 않는다.
+- 로그인을 마치고 쓰기 전에 그 계정의 이름 셋(환경 변수 둘, 파일 하나)을 모두 만들어 본다. 하나라도 안 되면 아무것도 쓰지 않는다. refresh token 만 써 두고 access token 에서 멈추는 일을 막는다.
+- 첫 계정의 이름은 `default` 다. `default` 의 저장 위치는 지금과 같다.
+- 다른 이름은 위치에 이름을 붙인다.
+
+| 상태 | `default` | `work` |
+|---|---|---|
+| access token | `GOOGLE_CALENDAR_ACCESS_TOKEN` | `GOOGLE_CALENDAR_ACCESS_TOKEN__WORK` (`work-mail` 이면 `__WORK_MAIL`) |
+| refresh token | `/home/keeper/.google/googlecalendar_refresh_token` | `/home/keeper/.google/googlecalendar_refresh_token.work` |
+| catalog, client | `<provider_id>.json` | `<provider_id>@work.json` |
+
+이름에서 위치를 만드는 함수는 하나이고 전체 함수다. `default` 를 따로 읽는 reader 가 아니다.
+그래서 이미 연결된 Keeper 는 아무것도 다시 하지 않는다. 기존 연결이 그대로 `default` 계정이 된다.
+
+열쇠가 바뀌는 곳:
+
+- 로그인 대기 `scope` 에 `account` 를 더한다. 「같은 Keeper·서비스의 새 로그인이 옛 로그인을 밀어낸다」는 규칙은 같은 계정 안에서만 적용한다.
+- `write_finished_credential`, 갱신, `detach_local`, 끊기 영수증은 계정별 위치를 쓴다.
+- 켜고 끄기는 서비스 단위로 둔다. 계정 하나만 끄고 싶으면 그 계정을 끊는다.
+- HTTP 경로 `oauth-login`, `identity-refresh`, `oauth/disconnect` 는 본문에, `oauth/attempt-status`(GET)는 query 에 `account` 를 받는다. 빠지면 400 으로 거절한다. 대시보드와 TUI 가 늘 보낸다.
+- `attached-tools` JSON 과 GraphQL 연결 목록은 서비스마다 계정 목록을 싣는다.
+- catalog 파일 이름을 읽어 연결된 서비스를 세는 두 함수도 `<provider_id>@<계정>.json` 을 읽어야 한다. `attached_provider_ids`(`lib/keeper/keeper_identity_tools.ml:89`)는 지금 이 이름을 서비스 id 로 잘못 읽는다. 그러면 GraphQL `connections_of`(`lib/graphql_keeper_identity_connections.ml:45`)가 그 연결을 조용히 뺀다. `keepers_with`(`:130`)는 `<provider_id>.json` 만 보므로 「다른 Keeper 에도 연결됨」(`also_on`)에서 `work` 로만 연결한 Keeper 가 빠진다.
+- 원격 webhook 등록은 Linear 토큰을 `LINEAR_ACCESS_TOKEN` 이름으로 읽는다(`lib/server/server_webhook_remote_register.ml:101`). 계속 `default` 계정 토큰을 쓴다. 다른 계정으로 등록하는 길은 이 RFC 에 넣지 않는다.
+- 저장소 클라우드 연결 화면도 서비스만으로 로그인을 연다(`dashboard/src/workspaces/settings/storage-cloud-oauth.ts:347`). 층 3 에서 `account` 를 보낸다.
+- `credential_source` 가 `github_cli` 인 서비스(GitHub)는 토큰을 masc 가 쓰지 않고 `gh` 로그인에서 읽는다(`keeper_identity_tools.ml:358`). 이 서비스는 계정을 하나만 받는다.
+
+### 3.2 도구는 서비스마다 한 벌, 계정은 인자로 고른다
+
+`default` 계정 하나만 연결된 서비스는 지금과 똑같다. 도구 이름도, 스키마도, 승인 지문도 바뀌지 않는다.
+계정이 하나뿐이면 이름이 무엇이든 `account` 인자는 없고, 호출은 그 계정으로 간다.
+
+계정이 둘 이상인 서비스는 도구마다 `account` 인자를 필수로 더한다.
+
+```json
+{ "account": { "type": "string", "enum": ["default", "work"],
+               "description": "어느 계정으로 부를지: default, work" } }
+```
+
+- masc 는 승인 문을 지나기 전에 인자에서 `account` 를 뺀다. 승인 입력의 `arguments` 에는 `account` 가 없고, 계정은 따로 적는다(§3.3).
+- 승인 입력의 `input_schema` 와 원격 호출은 원격 스키마(`remote_input_schema`)를 그대로 쓴다. `account` 를 더한 스키마를 넘기면 `mcp_client` 가 바인딩한 스키마와 원격 스키마가 달라 호출을 거절한다(`lib/mcp_client/mcp_client.ml:730` `call_tool_internal`).
+- 도구 목록은 턴마다 한 번 만든다(`keeper_identity_tools.ml:1332` `for_turn`). 턴 중간에 계정이 바뀌어도 호출은 턴 시작 때 본 계정 이름으로 간다. `account` 없는 도구는 그때 하나뿐이던 계정의 이름을 기억한다. 그 계정이 사라졌으면 다른 계정으로 바꿔 보내지 않고 오류를 돌려준다.
+- 원격 도구 스키마에 이미 `account` 가 있으면 그 도구는 모델에 내지 않는다. 대신 `unusable` 목록에 이유를 적는다. 이름을 몰래 바꾸지 않는다.
+- catalog 는 계정마다 따로 받는다. 어떤 도구가 일부 계정에만 있으면 `enum` 에는 그 계정만 넣는다.
+- 같은 이름의 도구가 계정마다 스키마가 다르면 그 도구는 `unusable` 로 보낸다. Google 은 계정과 상관없이 같은 MCP 서버를 쓰므로 실제로는 일어나지 않을 것으로 본다. 다만 확인은 하지 않았다.
+
+계정마다 도구를 한 벌씩 내는 방법(`googlecalendar_work_list_events`)도 따져 봤다.
+
+| | `account` 인자 (제안) | 계정마다 도구 한 벌 |
+|---|---|---|
+| 모델이 받는 도구 수 | 계정 수와 상관없음 | 계정 수만큼 곱해진다 |
+| 스키마 | masc 가 인자 하나를 더한다 | 원격 스키마 그대로 |
+| 원격 스키마와 이름 충돌 | `account` 가 이미 있으면 못 쓴다 | 없다 |
+| 계정마다 다른 승인 | 승인 입력에 계정을 적어야 한다(§3.3) | 도구 이름이 달라 저절로 갈린다 |
+
+도구 수가 결정적인 이유다.
+계정 셋에 Google 서비스 여덟을 붙이면 도구 한 벌이 스물네 벌이 된다. 스키마는 매 턴 모델에 들어간다.
+
+### 3.3 승인에 계정을 적는다
+
+`default` 가 아닌 계정으로 가는 호출은 승인 입력에 `"account": "<이름>"` 을 더한다. 계정 수와 상관없이 그렇다.
+`default` 로 가는 호출은 이 필드를 넣지 않는다.
+
+- 그러면 「`work` 계정 메일 보내기 늘 허용」이 `default` 계정 메일에 맞지 않고, 그 반대도 맞지 않는다.
+- 계정 수에 따라 필드를 넣고 빼면 안 된다. `default` 를 끊어 `work` 만 남았을 때 필드가 빠지면, `default` 시절의 승인이 `work` 호출에 다시 맞는다. 승인 대기 중이던 `default` 호출도 `work` 토큰으로 다시 실행된다.
+- 지금 있는 승인 규칙은 모두 `default` 의 것이고 지문이 바뀌지 않는다.
+- 승인 입력을 읽는 `reject_unknown`(`lib/keeper/keeper_identity_gate.ml:129`)의 허용 목록에 `account` 를 더한다.
+- 승인 뒤 다시 실행하는 길(`replay_call`)은 승인 입력의 계정(없으면 `default`)으로 토큰을 고른다. 그 계정이 끊겼으면 다른 계정으로 바꾸지 않고 실패한다.
+- 승인 화면의 호출 요약(`keeper_identity_gate.ml:154` `call_summary`)에 계정 이름을 보인다.
+- `default` 를 끊고 다른 Google 계정으로 다시 `default` 를 연결하면 옛 승인이 새 계정에 맞는다. 지금도 같은 동작이다. masc 가 실제 계정을 모르기 때문이다(§5).
+
+### 3.4 대시보드와 TUI
+
+- Keeper 설정의 서비스 줄에 연결된 계정을 칩으로 보인다. 예: `Google Calendar · default · work`.
+- 「계정 추가」를 누르면 계정 이름을 묻고 로그인 창을 연다. Google 은 계정 고르는 화면을 띄운다(§1.4).
+- 끊기는 계정 칩마다 있다.
+- TUI 의 Identity 탭도 같은 경로를 쓴다(`lib/masc_tui/protocol/wire_keeper_context.ml`).
+
+## 4. 순서
+
+세 층짜리 stack 으로 낸다. 셋이 모두 병합돼야 운영자에게 쓸모가 있다.
+
+1. **저장과 경로**: 열쇠에 계정을 더한다. 첫 층만 병합되면 계정 둘을 저장할 수는 있지만 모델은 `default` 만 본다.
+   → 확인: 같은 Keeper·서비스에 두 계정으로 로그인해도 서로의 토큰을 덮지 않는다. 한 계정을 끊어도 다른 계정은 남는다.
+2. **도구와 승인**: `account` 인자, 토큰 고르기, 인자 빼기, 승인 입력.
+   → 확인: 가짜 MCP 전송이 받은 `Authorization` 머리가 고른 계정의 토큰이다. 원격 서버가 받은 인자에 `account` 가 없다. 한 계정의 「늘 허용」이 다른 계정 호출에 맞지 않는다.
+   `default` 를 끊어 `work` 만 남아도 `default` 의 승인이 `work` 호출에 맞지 않는다. 승인 대기 중인 `default` 호출은 `work` 토큰으로 실행되지 않는다.
+3. **대시보드와 TUI**: 계정 칩, 계정 추가, 계정별 끊기.
+   → 확인: vitest 와 브라우저에서 계정 둘 연결, 하나 끊기.
+
+바뀌는 파일은 OCaml 20여 개, 대시보드 TS 7~9개, 시험 4~6개로 어림한다.
+
+## 5. 위험
+
+- **계정 이름과 실제 계정이 어긋난다.** 운영자가 `work` 라고 이름 짓고 Google 화면에서 개인 계정을 고를 수 있다. masc 는 실제 계정(email)을 모른다. 이를 막으려면 `openid email` 범위를 더 받아 로그인한 계정을 읽어야 한다. 동의 화면이 하나 늘어서 이 RFC 에서는 하지 않는다. 운영자가 칩에서 이름을 보고 확인한다.
+- **샌드박스에 토큰이 늘어난다.** Keeper 의 비밀 환경 변수와 파일은 모두 샌드박스 컨테이너에 들어간다(`lib/keeper/keeper_secret_projection.ml:930`, `--env-file` 과 `-v …:ro`). 신원 토큰은 서버만 쓰는데도 그렇다. 계정이 늘면 컨테이너 안 토큰도 늘어난다. 이 RFC 와 따로 다룰 일이다.
+- **로그인 횟수.** Google 계정 셋에 서비스 셋(Gmail, Calendar, Drive)이면 로그인이 아홉 번이다.
+
+## 6. 나중에 볼 것
+
+- Google 계정 하나를 한 번 로그인해서 서비스 여러 개에 붙이기. 토큰 하나가 여러 MCP 서버에 통하는지 Google 에서 확인해야 한다. RFC 8707 `resource` 인자가 토큰을 서버 하나에 묶기 때문이다.
+- 로그인한 계정의 email 을 칩에 보이기(§5 첫 항목).
+
+## 7. 정한 것
+
+사용자가 12-14 에 권한 안대로 정했다.
+
+1. 계정 이름은 영문 소문자·숫자·하이픈으로 받는다. 한글 표시 이름은 두지 않는다. 표시 이름을 두면 이름과 저장 위치를 잇는 기록이 하나 더 생긴다.
+2. 첫 계정은 `default` 이고 지금 위치를 그대로 쓴다. 기존 연결은 다시 로그인하지 않는다.

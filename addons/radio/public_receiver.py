@@ -42,7 +42,10 @@ DISCONNECT = (ClientError, TimeoutError, OSError)
 
 def _response_headers(headers):
     skip = HOP_HEADERS | {v.strip().lower() for value in headers.getall("Connection", []) for v in value.split(",")}
-    return [(key, value) for key, value in headers.items() if key.lower() not in skip]
+    skip.add("x-radio-receiver")
+    return [(key, value) for key, value in headers.items() if key.lower() not in skip] + [
+        ("X-Radio-Receiver", "origin"),
+    ]
 
 
 def _bridge_response(response):
@@ -67,6 +70,7 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time):
     fallback = Continuity()
     observations = count()
     media = asyncio.Semaphore(4)
+
     async def load_library():
         if fallback.reserve and await asyncio.to_thread(fallback.reserve.current):
             return
@@ -129,10 +133,10 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time):
     app.cleanup_ctx.append(lifespan)
 
     async def bridge_audio(req):
-        item = fallback.audio_for(req.path, clock())
-        if not item:
-            raise web.HTTPNotFound()
         async with media:
+            item = fallback.audio_for(req.path, clock())
+            if not item or not fallback.reserve:
+                raise web.HTTPNotFound()
             body = await asyncio.to_thread(fallback.reserve.audio, item.clip)
         if not body or fallback.audio_for(req.path, clock()) is not item:
             raise web.HTTPNotFound()
@@ -148,7 +152,7 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time):
             status = 206
         return _bridge_response(web.Response(body=body, status=status, headers=headers, content_type="audio/mpeg"))
 
-    async def when_disconnected(req):
+    async def when_disconnected(req, seq):
         if req.method in {"GET", "HEAD"} and req.path in STATIC_FILES:
             filename, mime = STATIC_FILES[req.path]
             body = await asyncio.to_thread(_read_static_safe, filename)
@@ -162,7 +166,8 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time):
                 return _bridge_response(web.json_response(fallback.station_view(cid, clock())))
             # Only advertise a recording if its current approval and bytes still match.
             async with media:
-                if cid not in fallback.channels:
+                if (cid not in fallback.channels or fallback.air_at.get(cid, -1) > seq
+                        or fallback.revoked_at > seq):
                     raise web.HTTPServiceUnavailable()
                 excluded = set()
                 while True:
@@ -171,7 +176,7 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time):
                     if not slot or slot["kind"] != "spot":
                         break
                     item = fallback.audio_for(slot["audio_url"], clock())
-                    if not item:
+                    if not item or not fallback.reserve:
                         raise web.HTTPServiceUnavailable()
                     valid = await asyncio.to_thread(fallback.reserve.audio, item.clip)
                     if fallback.audio_for(item.path, clock()) is not item:
@@ -212,13 +217,18 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time):
                 allow_redirects=False, timeout=timeout,
             ) as res:
                 out = _response_headers(res.headers)
+                if (snapshot and req.path == "/station" and "ch" not in req.query
+                        and 400 <= res.status < 500):
+                    fallback.withdraw(seq)
                 if snapshot and res.status == 200:
                     data_bytes = await res.read()
                     state = json.loads(data_bytes)
                     if req.path == "/station":
-                        fallback.observe_station(state, seq)
+                        accepted = fallback.observe_station(state, seq)
                     else:
-                        fallback.observe_air(state, seq)
+                        accepted = fallback.observe_air(state, seq)
+                    if not accepted:
+                        raise web.HTTPServiceUnavailable(headers={"Cache-Control": "no-store"})
                     return web.Response(body=data_bytes, headers=out)
                 response = web.StreamResponse(status=res.status, headers=out)
                 await response.prepare(req)
@@ -233,7 +243,7 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time):
                 if req.transport:
                     req.transport.close()
                 return response
-            return await when_disconnected(req)
+            return await when_disconnected(req, seq)
 
     app.router.add_route("*", "/{path:.*}", forward)
     return app

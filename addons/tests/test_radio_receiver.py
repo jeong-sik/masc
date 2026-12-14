@@ -35,6 +35,8 @@ class PublicReceiverTests(unittest.IsolatedAsyncioTestCase):
         self.now = 1797210000.0
         self.start = self.now
         self.mode = "live"
+        self.pending = asyncio.Event()
+        self.release = asyncio.Event()
         self.sent = []
         self.audio = self.home / "station-breaks"
         self.audio.mkdir()
@@ -86,9 +88,15 @@ class PublicReceiverTests(unittest.IsolatedAsyncioTestCase):
                     "capabilities": {"sse": True},
                 })
             if req.path == "/on-air":
-                return web.json_response({"channel": {"id": ch}, "mode": self.mode, "state": "live",
+                result = web.json_response({"channel": {"id": ch}, "mode": self.mode, "state": "live",
                                           "now": self.now, "playing": {"kind": "voice", "id": "spoken",
                                           "text": "one live sentence", "ends_at": self.now + 35}})
+                if "delay" in req.query:
+                    self.pending.set()
+                    await self.release.wait()
+                    if req.query["delay"] == "lost":
+                        req.transport.close()
+                return result
             if req.path == "/events":
                 out = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
                 await out.prepare(req)
@@ -110,6 +118,7 @@ class PublicReceiverTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_request_integrity_and_live_stream(self):
         resp = await self.get("/voice/live.mp3", Range="bytes=1-2")
+        self.assertEqual(resp.headers["X-Radio-Receiver"], "origin")
         self.assertEqual((resp.status, resp.headers["Content-Range"], await resp.read()), (206, "bytes 1-2/4", b"bc"))
         self.assertEqual((await self.get("/missing")).status, 404)
         self.assertEqual((await self.get("/station", Host="other.example")).status, 403)
@@ -175,6 +184,87 @@ class PublicReceiverTests(unittest.IsolatedAsyncioTestCase):
         await self.get("/station")
         await self.origin.close()
         self.assertIsNone((await (await self.get()).json())["playing"])
+
+    async def test_late_disconnect_cannot_start_a_break_after_live_recovery(self):
+        slow = asyncio.create_task(self.get("/on-air?delay=lost"))
+        try:
+            await asyncio.wait_for(self.pending.wait(), 2)
+            self.assertEqual((await (await self.get()).json())["playing"]["id"], "spoken")
+        finally:
+            self.release.set()
+        self.assertEqual((await slow).status, 503)
+
+    async def test_live_reply_in_flight_is_not_forwarded_after_stop(self):
+        slow = asyncio.create_task(self.get("/on-air?delay=late"))
+        try:
+            await asyncio.wait_for(self.pending.wait(), 2)
+            self.mode = "off"
+            self.assertEqual((await (await self.get("/station")).json())["station"]["mode"], "off")
+        finally:
+            self.release.set()
+        self.assertEqual((await slow).status, 503)
+        await self.origin.close()
+        self.assertIsNone((await (await self.get()).json())["playing"])
+
+    async def test_library_parser_measures_exact_approval_snapshot(self):
+        import station_breaks
+        original_read = station_breaks.read_private_file
+        self.inventory.write_text(json.dumps({"version": 2, "clips": [self.clips[0], self.clips[3]]}))
+
+        def swapped(path, **kw):
+            if path == self.inventory:
+                return json.dumps({"version": 2, "clips": self.clips}).encode()
+            return original_read(path, **kw)
+
+        with patch.object(station_breaks, "read_private_file", side_effect=swapped):
+            reserve = Reserve.load(self.home)
+        self.assertEqual({clip.title for clip in reserve.clips}, {"ID", "cinema"})
+        self.assertTrue(reserve.current())
+
+    async def test_channel_updates_have_independent_schedule_and_retirement_watermarks(self):
+        info = await (await self.get("/station")).json()
+        cinema = await (await self.get("/station?ch=cinema")).json()
+        old = Continuity()
+        old.replace(Reserve.load(self.home))
+        old.observe_station(info, 1)
+        old.observe_station(cinema, 4)
+        changed = {**info, "schedule": [{"start": self.now + 1, "end": self.now + 100}]}
+        old.observe_station(changed, 3)
+        self.assertIsNone(old.air_view("main", self.now)["playing"])
+        self.assertIsNotNone(old.air_view("cinema", self.now + 80)["playing"])
+        old.observe_station({**cinema, "channels": cinema["channels"][1:]}, 6)
+        old.observe_station(cinema, 7)
+        self.assertFalse(old.observe_station(info, 5))
+        self.assertIsNone(old.air_view("main", self.now)["playing"])
+        self.assertTrue(old.observe_station(info, 8))
+        self.assertIsNotNone(old.air_view("main", self.now)["playing"])
+
+    async def test_delayed_stop_only_retires_earlier_tracks(self):
+        info = await (await self.get("/station")).json()
+        old = Continuity()
+        old.observe_station(info, 1)
+        old.observe_station({**info, "selected_channel": "cinema"}, 2)
+        song = {"id": "external", "kind": "track", "started_at": self.now - 4, "ends_at": self.now + 25,
+                "track": {"source": "youtube"}}
+        live = {"state": "live", "mode": "live", "playing": song, "channel": {"id": "main"}}
+        old.observe_air(live, 3)
+        old.observe_air({**live, "channel": {"id": "cinema"}}, 5)
+        old.observe_station({**info, "station": {**info["station"], "mode": "off"}}, 4)
+        self.assertIsNone(old.air_view("main", self.now)["playing"])
+        self.assertEqual(old.air_view("cinema", self.now)["playing"]["id"], "external")
+        old.observe_air(live, 8)
+        old.withdraw(7)
+        self.assertEqual(old.air_view("main", self.now)["playing"]["id"], "external")
+        self.assertNotIn("cinema", old.channels)
+
+    async def test_origin_timestamp_cannot_move_back_across_an_observed_stop(self):
+        info = await (await self.get("/station")).json()
+        old = Continuity()
+        old.replace(Reserve.load(self.home))
+        old.observe_station(info, 1)
+        old.observe_air({"channel": {"id": "cinema"}, "mode": "off", "now": self.now}, 2)
+        self.assertFalse(old.observe_air({"channel": {"id": "main"}, "mode": "live", "now": self.now - 1}, 3))
+        self.assertIsNone(old.air_view("main", self.now)["playing"])
 
     async def test_empty_library_does_not_block_live_station(self):
         self.inventory.unlink()

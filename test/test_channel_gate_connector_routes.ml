@@ -181,11 +181,18 @@ let test_slack_default_paths_resolve_under_base_path () =
    sentinel. [status_json] used to build the credential message as a string,
    with "" meaning "no error", and re-parse that "" back to None three lines
    later before folding it into [error]. This proves the verdict is now typed
-   end to end: [credentials ()] is [Credentials_ready] when both tokens are
+   end to end: [credentials_of_tokens] on the tokens the config boundary
+   gives is [Credentials_ready] when both tokens are
    set, [Shared_app_unused] when neither is, and [Missing_app_token] when only
    SLACK_APP_TOKEN is blank; [status_json] folds only the error into [error].
    The helper matches every constructor with no catch-all, so adding or
    renaming an arm fails to compile here. *)
+let shared_credentials () =
+  Channel_gate_slack_state.credentials_of_tokens
+    ~app_token:(Env_config_slack.app_token_opt ())
+    ~bot_token:(Env_config_slack.bot_token_opt ())
+;;
+
 let credentials_label = function
   | Channel_gate_slack_state.Shared_app_unused -> "shared_app_unused"
   | Channel_gate_slack_state.Credentials_ready -> "credentials_ready"
@@ -214,7 +221,7 @@ let test_slack_credential_error_is_a_closed_sum () =
     with_env "SLACK_APP_TOKEN" (Some "xapp-test") (fun () ->
       with_env "SLACK_BOT_TOKEN" (Some "xoxb-test") (fun () ->
         check string "both tokens present => ready" "credentials_ready"
-          (credentials_label (Channel_gate_slack_state.credentials ()));
+          (credentials_label (shared_credentials ()));
         let error =
           Channel_gate_slack_state.status_json ()
           |> U.member "error" |> U.to_string
@@ -224,7 +231,7 @@ let test_slack_credential_error_is_a_closed_sum () =
     with_env "SLACK_APP_TOKEN" None (fun () ->
       with_env "SLACK_BOT_TOKEN" (Some "xoxb-test") (fun () ->
         check string "blank app token => Missing_app_token" "missing_app_token"
-          (credentials_label (Channel_gate_slack_state.credentials ()));
+          (credentials_label (shared_credentials ()));
         let error =
           Channel_gate_slack_state.status_json ()
           |> U.member "error" |> U.to_string
@@ -234,7 +241,7 @@ let test_slack_credential_error_is_a_closed_sum () =
     with_env "SLACK_APP_TOKEN" None (fun () ->
       with_env "SLACK_BOT_TOKEN" None (fun () ->
         check string "neither token => unused" "shared_app_unused"
-          (credentials_label (Channel_gate_slack_state.credentials ()));
+          (credentials_label (shared_credentials ()));
         let error =
           Channel_gate_slack_state.status_json ()
           |> U.member "error" |> U.to_string

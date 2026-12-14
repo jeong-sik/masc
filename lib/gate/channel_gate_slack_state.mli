@@ -134,9 +134,13 @@ type credentials =
   | Credentials_ready
   | Credential_error of credential_error
 
-val credentials : unit -> credentials
-(** The current verdict, read from the config boundary at call time. Only
-    [Credential_error] is folded into {!status_json}'s [error] field. *)
+val credentials_of_tokens :
+  app_token:string option -> bot_token:string option -> credentials
+(** The verdict on the shared tokens the caller read from the config
+    boundary, so a caller that starts from a token judges that same token.
+    The connector's own availability is read at call time. The same verdict
+    feeds {!status_json}, where only [Credential_error] is folded into the
+    [error] field. *)
 
 val credential_error_message : credential_error -> string
 (** Operator-facing message for one verdict. Total; never blank. *)

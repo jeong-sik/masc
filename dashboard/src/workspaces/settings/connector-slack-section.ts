@@ -154,13 +154,13 @@ function slackSharedCredentialBadgeOf(row: GateConnectorRow): {
         ? { label: '공용 토큰 일부 설정됨 (환경변수)', tone: 'warn' }
         : { label: '공용 토큰 설정됨 (환경변수)', tone: 'info' }
     case 'none':
-      return { label: '공용 토큰 미설정', tone: 'warn' }
+      return { label: '공용 토큰 미설정', tone: null }
     case undefined: {
       const hasApp = Boolean(row.gateway?.app_token_present)
       const hasBot = Boolean(row.gateway?.bot_token_present)
       if (hasApp && hasBot) return { label: '공용 토큰 설정됨', tone: 'ok' }
       if (hasApp || hasBot) return { label: '공용 토큰 일부 설정됨', tone: 'warn' }
-      return { label: '공용 토큰 미설정', tone: 'warn' }
+      return { label: '공용 토큰 미설정', tone: null }
     }
   }
 }

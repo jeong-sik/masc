@@ -538,14 +538,30 @@ export function GateConnectorStatus({
 }) {
   const directory = gateway.directory
   const slackApps = gateway.slackApps
-  // Neither shared Slack token: the server does not use the shared app, which
-  // is a state, not a missing credential (the server reports no error).
-  const sharedUnused =
-    slackApps !== null && !gateway.bot_token_present && gateway.app_token_present === false
+  // The server's shared app row is the judgment, not the token flags: a
+  // switched-off or misconfigured connector reports no tokens either.
+  // `not_configured` with no error is a shared app the server does not use;
+  // with an error the connector's configuration is invalid.
+  const sharedRow = slackApps?.apps.find((app) => app.kind === 'shared') ?? null
+  const sharedApp: 'off' | 'misconfigured' | 'unused' | 'judged_by_tokens' =
+    slackApps === null
+      ? 'judged_by_tokens'
+      : gateway.enabled === false
+        ? 'off'
+        : sharedRow !== null && sharedRow.phase === 'not_configured'
+          ? sharedRow.error === null
+            ? 'unused'
+            : 'misconfigured'
+          : 'judged_by_tokens'
+  const sharedUnused = sharedApp === 'unused'
   const keeperApps = slackApps?.apps.filter((app) => app.kind === 'keeper') ?? []
   const openKeeperApps = keeperApps.filter((app) => app.phase === 'open')
   const keeperOnly = sharedUnused && keeperApps.length > 0
-  const state = keeperOnly
+  const state = sharedApp === 'off'
+    ? { label: '꺼짐', color: 'var(--fg-3)' }
+    : sharedApp === 'misconfigured'
+      ? { label: '설정 오류', color: 'var(--err-fg)' }
+      : keeperOnly
     ? openKeeperApps.length > 0
       ? openKeeperApps.some((app) => app.connected)
         ? { label: '연결됨', color: 'var(--ok-fg)' }
@@ -556,7 +572,7 @@ export function GateConnectorStatus({
     : sharedUnused
       ? { label: '미설정', color: 'var(--fg-3)' }
       : GATEWAY_STATE_DISPLAY[gateway.gateway_state]
-  const missingToken = sharedUnused
+  const missingToken = sharedApp !== 'judged_by_tokens'
     ? null
     : !gateway.bot_token_present
       ? '봇 토큰 없음'
@@ -582,8 +598,12 @@ export function GateConnectorStatus({
               : html`<span style=${{ color: 'var(--fg-3)' }}>공유 앱 미설정</span>`
             : sharedUnused
               ? html`<span style=${{ color: 'var(--fg-3)' }}>공유 앱 미설정</span>`
-              : '토큰 있음'}
-        ${(!sharedUnused || gateway.last_ready_at !== '') && html`${' · '}READY ${formatIsoTime(gateway.last_ready_at)}`}
+              : sharedApp === 'off'
+                ? html`<span style=${{ color: 'var(--fg-3)' }}>커넥터 꺼짐</span>`
+                : sharedApp === 'misconfigured'
+                  ? html`<span style=${{ color: 'var(--err-fg)' }}>${sharedRow?.error ?? ''}</span>`
+                  : '토큰 있음'}
+        ${(sharedApp === 'judged_by_tokens' || gateway.last_ready_at !== '') && html`${' · '}READY ${formatIsoTime(gateway.last_ready_at)}`}
       </div>
       <div>
         트리거 <span className="mono">${gateway.trigger_policy}</span>

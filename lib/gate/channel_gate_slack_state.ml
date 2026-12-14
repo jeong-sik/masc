@@ -124,10 +124,10 @@ let credentials_of_presence ~app_present ~bot_present =
     | true, false -> Credential_error Missing_bot_token
     | true, true -> Credentials_ready)
 
-let credentials () =
+let credentials_of_tokens ~app_token ~bot_token =
   credentials_of_presence
-    ~app_present:(Option.is_some (app_token_opt ()))
-    ~bot_present:(Option.is_some (bot_token_opt ()))
+    ~app_present:(Option.is_some app_token)
+    ~bot_present:(Option.is_some bot_token)
 
 let gateway_state_of = function
   | Slack_gateway_state.Disconnected -> Channel_gate_connector.Gateway_disconnected

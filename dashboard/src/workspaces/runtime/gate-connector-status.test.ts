@@ -355,14 +355,66 @@ describe('GateConnectorStatus', () => {
   })
 
   it('still names the missing token when only one shared token is set', () => {
+    const sample = sampleSlackGateway()
     const gateway: GateConnectorGateway = {
-      ...sampleSlackGateway(),
+      ...sample,
       bot_token_present: true,
       app_token_present: false,
+      slackApps: sample.slackApps && {
+        ...sample.slackApps,
+        apps: sample.slackApps.apps.map((app) =>
+          app.kind === 'shared'
+            ? { ...app, phase: 'refused' as const, error: 'SLACK_APP_TOKEN is unset or empty' }
+            : app,
+        ),
+      },
     }
 
     const view = render(html`<${GateConnectorStatus} gateway=${gateway} />`)
     expect(view.getByTestId('gate-connector-status').textContent).toContain('앱 토큰 없음')
+  })
+
+  it('shows a switched-off connector as off, not as an unused shared app', () => {
+    const sample = sampleSlackGateway()
+    const gateway: GateConnectorGateway = {
+      ...sample,
+      enabled: false,
+      slackApps: sample.slackApps && {
+        ...sample.slackApps,
+        apps: sample.slackApps.apps
+          .filter((app) => app.kind === 'shared')
+          .map((app) => ({ ...app, error: 'the Slack connector is disabled' })),
+      },
+    }
+
+    const status = render(html`<${GateConnectorStatus} gateway=${gateway} />`).getByTestId(
+      'gate-connector-status',
+    )
+    expect(status.textContent).toContain('게이트웨이 꺼짐')
+    expect(status.textContent).toContain('커넥터 꺼짐')
+    expect(status.textContent).not.toContain('공유 앱 미설정')
+    expect(status.textContent).not.toContain('봇 토큰 없음')
+  })
+
+  it('shows an invalid configuration as an error with the server message', () => {
+    const sample = sampleSlackGateway()
+    const gateway: GateConnectorGateway = {
+      ...sample,
+      enabled: true,
+      slackApps: sample.slackApps && {
+        ...sample.slackApps,
+        apps: sample.slackApps.apps
+          .filter((app) => app.kind === 'shared')
+          .map((app) => ({ ...app, error: 'invalid Slack configuration' })),
+      },
+    }
+
+    const status = render(html`<${GateConnectorStatus} gateway=${gateway} />`).getByTestId(
+      'gate-connector-status',
+    )
+    expect(status.textContent).toContain('게이트웨이 설정 오류')
+    expect(status.textContent).toContain('invalid Slack configuration')
+    expect(status.textContent).not.toContain('공유 앱 미설정')
   })
 
   it('clears typed tokens when switching target keeper via select or rotate button', () => {

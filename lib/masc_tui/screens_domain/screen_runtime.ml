@@ -6113,23 +6113,29 @@ let directory_state_display ~lang = function
 
 (* Status rows above the binding list, most urgent first: a short card keeps
    the first ones. *)
-let connector_status_lines ~lang ~(theme : Theme.t)
+let connector_status_lines ~lang ~(theme : Theme.t) ~(error : string option)
     (gateway : Wire_runtime.connector_gateway) =
   let tone, state = gateway_state_display ~lang gateway.gateway_state in
-  let missing_token =
-    match gateway.bot_token_present, gateway.app_token_present with
-    | false, _ -> Some (Say.make ~ko:"봇 토큰 없음" ~en:"no bot token")
-    | true, Some false -> Some (Say.make ~ko:"앱 토큰 없음" ~en:"no app token")
-    | true, (Some true | None) -> None
+  (* Slack names its app token ([Some _]); Discord has none ([None]). With
+     neither Slack shared token the server reports no connector error: the
+     shared app is not in use, which is a state, not a fault. A connector
+     error with no tokens is a switched-off or invalid configuration, whose
+     text the connector list shows beside its name. *)
+  let token_tone, token =
+    match gateway.bot_token_present, gateway.app_token_present, error with
+    | false, Some false, None ->
+        (Some Theme.Status_historical, Say.make ~ko:"공유 앱 미설정" ~en:"shared app not set up")
+    | false, Some false, Some (_ : string) ->
+        (Some Theme.Status_critical, Say.make ~ko:"커넥터 오류" ~en:"connector error")
+    | false, (Some true | None), (Some (_ : string) | None) ->
+        (Some Theme.Status_critical, Say.make ~ko:"봇 토큰 없음" ~en:"no bot token")
+    | true, Some false, (Some (_ : string) | None) ->
+        (Some Theme.Status_critical, Say.make ~ko:"앱 토큰 없음" ~en:"no app token")
+    | true, (Some true | None), (Some (_ : string) | None) ->
+        (None, Say.make ~ko:"토큰 있음" ~en:"token set")
   in
-  let token =
-    Say.resolve lang
-      (Option.value missing_token
-         ~default:(Say.make ~ko:"토큰 있음" ~en:"token set"))
-  in
-  let tone =
-    if Option.is_some missing_token then Theme.Status_critical else tone
-  in
+  let token = Say.resolve lang token in
+  let tone = Option.value token_tone ~default:tone in
   let ready =
     Option.value
       ~default:(Glyph.to_utf8 Glyph.Missing_absent)
@@ -6221,7 +6227,7 @@ let connector_binding_detail_lines ~lang (b : Wire_runtime.connector_binding) =
 
 (* Draws the status rows that leave the table its minimum, and returns what is
    left for the table. *)
-let draw_connector_status ~lang ~theme ~grid ~(rect : Rect.t)
+let draw_connector_status ~lang ~theme ~grid ~(rect : Rect.t) ~error
     (gateway : Wire_runtime.connector_gateway option) =
   match gateway with
   | None -> rect
@@ -6230,7 +6236,7 @@ let draw_connector_status ~lang ~theme ~grid ~(rect : Rect.t)
       let lines =
         List.filteri
           (fun i _ -> i < room)
-          (connector_status_lines ~lang ~theme gateway)
+          (connector_status_lines ~lang ~theme ~error gateway)
       in
       List.iteri
         (fun i (line, style) ->
@@ -6264,7 +6270,7 @@ let draw_connector_bindings ~(model : Model.t) ~cache ~(rect : Rect.t)
     | None -> ()
     | Some c -> (
         let inner =
-          draw_connector_status ~lang ~theme ~grid ~rect:inner c.gateway
+          draw_connector_status ~lang ~theme ~grid ~rect:inner ~error:c.error c.gateway
         in
         match c.configured_bindings with
         | Wire_runtime.Bindings_unreadable reason ->

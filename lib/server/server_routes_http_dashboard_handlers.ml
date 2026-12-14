@@ -135,16 +135,9 @@ let handle_dashboard_workspace state req reqd =
     | Some _ as value -> value
     | None -> trimmed_query_param req "agent"
   in
-  (* Dashboard_workspace.json queries up to ~1000 messages from Workspace per request
-     (uncached, ~4.7s measured solo; under a parallel dashboard burst it held
-     the single Eio HTTP domain and dragged co-fired requests to ~3.4s). Cache
-     + offload via respond_cached_read; cache_key carries limit + actor so
-     param variants stay distinct. Shared by /dashboard/workspace and /workspaces. *)
-  let cache_key =
-    Printf.sprintf "workspace:%s:%d:%s"
-      (Mcp_server.workspace_config state).base_path limit
-      (Option.value ~default:"" me)
+  let posted_only = Server_utils.bool_query_param req "posted_only" ~default:false in
+  let payload =
+    Dashboard_workspace.payload ~config:(Mcp_server.workspace_config state)
+      ?me ~posted_only ~limit ~ttl:Server_dashboard_http_core_cache.realtime_cache_ttl_s ()
   in
-  Server_routes_http_common.respond_cached_read ~request:req ~reqd ~cache_key
-    ~ttl:Server_dashboard_http_core_cache.realtime_cache_ttl_s (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-      Dashboard_workspace.json ~config:(Mcp_server.workspace_config state) ?me ~limit ()))
+  Server_cached_read_http.respond ~request:req reqd payload

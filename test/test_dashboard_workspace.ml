@@ -78,6 +78,34 @@ let test_workspace_projection_includes_messages_and_mentions () =
   Alcotest.(check string) "inbox sender" "operator" (string_field "sender" inbox_item)
 ;;
 
+let test_posted_view_filters_before_limit_and_separates_cached_inboxes () =
+  with_workspace @@ fun config ->
+  let send ?msg_type ?sender_origin audience content =
+    let delivery = Workspace.broadcast ~audience ?msg_type ?sender_origin config
+        ~from_agent:"operator" ~content |> Result.get_ok in
+    delivery.request_id
+  in
+  let post = send ~sender_origin:Masc_domain.External_request Workspace_broadcast.Fleet_conversation in
+  let public = post "shared record" in
+  let mention = post "@alpha @beta please check" in
+  let first = send Workspace_broadcast.System_record "shared record" in
+  let second =
+    send ~msg_type:Masc_domain.Msg_cache_invalidated ~sender_origin:Masc_domain.External_request
+      Workspace_broadcast.Fleet_conversation "shared record"
+  in
+  let view ?posted_only me = Dashboard_workspace.json ~config ~me ?posted_only ~limit:2 () in
+  let ids name value = list_field name value |> List.map (string_field "request_id") in
+  let check = Alcotest.(check (list string)) in
+  check "full log" [ first; second ] (ids "messages" (view "beta"));
+  let selected = view ~posted_only:true "beta" in
+  check "posts keep chronological order" [ public; mention ] (ids "messages" selected);
+  check "secondary mention survives" [ mention ] (ids "mentions_inbox" selected);
+  check "another reader sees no mention" []
+    (ids "mentions_inbox" (view ~posted_only:true "other"));
+  check "full view still has its own window" [ first; second ]
+    (ids "messages" (view ~posted_only:false "beta"))
+;;
+
 let test_workspace_inbox_uses_committed_addresses () =
   with_workspace @@ fun config ->
   let publish content =
@@ -167,6 +195,10 @@ let () =
             "workspace projection includes messages and mentions"
             `Quick
             test_workspace_projection_includes_messages_and_mentions
+        ; Alcotest.test_case
+            "posted view filters before limit and separates cached inboxes"
+            `Quick
+            test_posted_view_filters_before_limit_and_separates_cached_inboxes
         ; Alcotest.test_case
             "workspace inbox uses committed addresses"
             `Quick

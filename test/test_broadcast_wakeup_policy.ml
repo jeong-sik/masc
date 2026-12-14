@@ -1611,8 +1611,6 @@ let test_workspace_message_mutation_invalidates_workspace_and_health () =
   with_workspace_env @@ fun env config ->
   Eio.Switch.run @@ fun sw ->
   let state = Mcp_server.For_testing.create_state ~base_path:config.base_path in
-  let workspace_projection = ref 0 in
-  let dashboard_projection = ref 0 in
   let unrelated_projection = ref 0 in
   let full_health_invalidations = ref 0 in
   let read key counter =
@@ -1620,12 +1618,13 @@ let test_workspace_message_mutation_invalidates_workspace_and_health () =
       incr counter;
       `Int !counter))
   in
-  let dashboard_key =
-    Printf.sprintf "dashboard.workspace:%s;probe" config.Workspace.base_path
+  let recent ~posted_only =
+    let payload = Dashboard_workspace.payload ~config ~posted_only ~limit:1 ~ttl:120.0 () in
+    Yojson.Safe.from_string payload.raw_json
+    |> Yojson.Safe.Util.member "messages"
+    |> Yojson.Safe.Util.to_list
+    |> List.map (fun row -> Yojson.Safe.Util.(row |> member "request_id" |> to_string))
   in
-  let workspace_key = Printf.sprintf "workspace:%s:probe" config.base_path in
-  ignore (read dashboard_key dashboard_projection);
-  ignore (read workspace_key workspace_projection);
   ignore (read "unrelated:message-mutation" unrelated_projection);
   let previous = Atomic.get Workspace_hooks.on_workspace_message_mutation_fn in
   let received = Eio.Stream.create 8 in
@@ -1649,14 +1648,12 @@ let test_workspace_message_mutation_invalidates_workspace_and_health () =
         config
         ~request_id:"wmsg-00health00000001"
         ~mention_delivery:Masc_domain.Mention_accepted;
-      ignore (read dashboard_key dashboard_projection);
-      ignore (read workspace_key workspace_projection);
       ignore (read "unrelated:message-mutation" unrelated_projection);
-      check int "dashboard workspace projection recomputed" 2 !dashboard_projection;
-      check int "workspace projection recomputed" 2 !workspace_projection;
       check int "unrelated projection preserved" 1 !unrelated_projection;
       check int "full health invalidated once" 1 !full_health_invalidations;
       ignore (Eio.Stream.take received);
+      check (list string) "full log starts empty" [] (recent ~posted_only:false);
+      check (list string) "post view starts empty" [] (recent ~posted_only:true);
       let content = "Original committed system-record observation" in
       let delivery = match Workspace.broadcast ~audience:Workspace_broadcast.System_record
           config ~from_agent:"source-writer" ~content with
@@ -1669,7 +1666,19 @@ let test_workspace_message_mutation_invalidates_workspace_and_health () =
           ~from_agent:"source-writer" ~content with
        | Ok (Some stored) -> check string "hint retains the exact committed message"
            delivery.request_id stored.request_id
-       | Ok None | Error _ -> fail "hint had no matching original message"))
+       | Ok None | Error _ -> fail "hint had no matching original message");
+      check (list string) "commit replaces the cached full log" [delivery.request_id]
+        (recent ~posted_only:false);
+      check (list string) "system record stays out of posts" [] (recent ~posted_only:true);
+      let posted =
+        Workspace.broadcast ~audience:Workspace_broadcast.Fleet_conversation
+          ~sender_origin:Masc_domain.External_request config ~from_agent:"source-writer" ~content
+        |> Result.get_ok
+      in
+      check (list string) "post replaces the cached post view" [posted.request_id]
+        (recent ~posted_only:true);
+      check (list string) "the same commit also replaces the full log" [posted.request_id]
+        (recent ~posted_only:false))
 ;;
 
 let test_durable_fleet_recipient_projection_is_idempotent () =

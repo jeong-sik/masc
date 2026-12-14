@@ -53,6 +53,7 @@ import {
   type WebhookIdentity,
   type WebhookProtocol,
 } from '../runtime/addon-inputs'
+import { buildAppsScriptExample } from './patchbay-apps-script'
 import {
   buildSignalBridgeCommand,
   signalArgumentError,
@@ -132,6 +133,8 @@ export interface WizardTriggerChoice {
   readonly argLabel?: string
   readonly argDefault?: string
   readonly setupSteps: readonly string[]
+  /** Step 3 writes this sender's code in place of the curl test, while the token is still on screen. */
+  readonly example?: 'apps_script'
 }
 
 const HTTP_WEBHOOK_WIZARD_CHOICES: readonly WizardTriggerChoice[] = [
@@ -211,6 +214,29 @@ const HTTP_WEBHOOK_WIZARD_CHOICES: readonly WizardTriggerChoice[] = [
       'GitLab/Grafana/n8n/Zapier 웹훅 설정의 URL에 아래 수신 주소를 입력합니다.',
       '인증 헤더로 Authorization: Bearer <저장한 토큰> 또는 X-Gitlab-Token: <저장한 토큰> 을 설정합니다.',
     ],
+  },
+  {
+    id: 'wh-apps-script',
+    source: 'webhook',
+    category: 'http_webhook',
+    popular: true,
+    label: 'Google Apps Script · iPhone 단축어',
+    shortLabel: 'Apps Script',
+    summary: 'Google 계정마다 캘린더 변경과 새 메일을, 단축어 자동화는 그 순간을 보낸 계정과 함께 받습니다.',
+    keywords: ['apps script', 'google', '구글', 'gmail', '메일', 'calendar', '캘린더', '일정', '단축어', 'shortcuts', 'iphone', '아이폰', '계정'],
+    defaultDirection: 'inbound',
+    bidirectional: false,
+    defaultProtocol: 'bearer_v1',
+    defaultBindingId: 'google-apps-script',
+    defaultPort: 'script_event',
+    setupSteps: [
+      'Google 계정마다 script.google.com 에서 새 프로젝트를 만들고 아래 코드를 붙여 넣습니다. 계정 여러 개가 같은 코드와 토큰을 써도 account 로 구분됩니다.',
+      'installTriggers 를 한 번 실행하고 권한을 허용합니다. 그 뒤로 캘린더가 바뀌거나 새 메일이 오면 이 주소로 보냅니다.',
+      'Apps Script 와 iPhone 은 이 컴퓨터 밖에서 보냅니다. 위 수신 주소가 localhost 면 터널을 먼저 켜세요.',
+      'iPhone 단축어는 URL의 콘텐츠 가져오기에서 방법 POST, 헤더 Authorization: Bearer <토큰>, 요청 본문 JSON 으로 같은 주소를 부릅니다.',
+      '단축어 본문에는 id 를 넣고 값으로 현재 날짜(ISO 8601)를 고르세요. 본문이 매번 같으면 두 번째부터는 받지 않습니다.',
+    ],
+    example: 'apps_script',
   },
   {
     id: 'wh-stripe',
@@ -3111,6 +3137,9 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
   const tunnelCommand = localOrigin !== null ? `cloudflared tunnel --url ${shellSingleQuote(localOrigin)}` : null
   const installedTunnelProviders = tunnelStatus?.availableProviders.filter((p) => p.installed) ?? []
 
+  // The script sends a Bearer token. Another protocol chosen in step 2 gets
+  // the curl test that matches it instead.
+  const appsScriptSample = completion.choice.example === 'apps_script' && completion.protocol === 'bearer_v1'
   const commandText = endpointUrl !== null
     ? completion.choice.signalKind !== undefined
       ? buildSignalBridgeCommand(
@@ -3125,12 +3154,14 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
               }
             : undefined,
         )
-      : buildWebhookCurlExample(
-          completion.protocol,
-          endpointUrl,
-          completion.toleranceSeconds,
-          fillSecretInCmd ? (cleanEphemeralSecret || undefined) : undefined,
-        )
+      : appsScriptSample
+        ? buildAppsScriptExample(endpointUrl, fillSecretInCmd ? (cleanEphemeralSecret || undefined) : undefined)
+        : buildWebhookCurlExample(
+            completion.protocol,
+            endpointUrl,
+            completion.toleranceSeconds,
+            fillSecretInCmd ? (cleanEphemeralSecret || undefined) : undefined,
+          )
     : null
 
   const wire = completion.wireOutcome
@@ -3827,13 +3858,15 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
             <span className="pb-wiz-label">
               ${completion.choice.signalKind !== undefined
                 ? '터미널 실행 명령 (Signal Trigger 브리지)'
-                : '바로 테스트할 수 있는 curl 명령'}
+                : appsScriptSample
+                  ? 'Apps Script 에 붙여 넣을 코드'
+                  : '바로 테스트할 수 있는 curl 명령'}
             </span>
             <button
               type="button"
               className="pb-btn pb-btn--sm pb-btn--quiet"
-              onClick=${() => void copyText('실행 명령', commandText)}
-            ><${Copy} size=${13} aria-hidden="true" /> 명령 복사</button>
+              onClick=${() => void copyText(appsScriptSample ? 'Apps Script 코드' : '실행 명령', commandText)}
+            ><${Copy} size=${13} aria-hidden="true" /> ${appsScriptSample ? '코드 복사' : '명령 복사'}</button>
           </div>
           ${cleanEphemeralSecret !== '' && html`
             <label className="pb-wiz-optin">

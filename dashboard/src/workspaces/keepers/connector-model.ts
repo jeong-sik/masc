@@ -30,6 +30,7 @@ export const columnNames = {
   service: '서비스', environment: '환경', region: '리전', instance: '사양', rate: '시간당 비용',
   firstSeen: '처음 감지', lastSeen: '마지막 감지', commit: '커밋', runNumber: '실행 번호',
   branch: '브랜치', level: '등급', count: '건수', users: '사용자 수',
+  subtasks: '하위 작업', parent: '상위 작업', approval: '승인 상태',
   artist: '아티스트', album: '앨범', duration: '길이', instrument: '악기', clips: '클립',
   path: '파일', code: '코드', model: '모델', host: '호스트', screen: '크기 (px)',
   words: '단어 수', views: '조회 수', sections: '섹션', messages: '대화 메일 수', attachments: '첨부 파일',
@@ -106,7 +107,15 @@ export interface ChangeSet {
   readonly incomplete?: boolean
 }
 
+export interface ProjectField {
+  readonly name: string
+  readonly values: readonly { readonly text: string; readonly color?: string }[]
+  readonly checked?: boolean
+}
+
 export interface ConnectorItem {
+  readonly properties?: readonly ProjectField[]
+  readonly missingBlocks?: boolean
   readonly kind: ResultKind
   readonly changes?: ChangeSet
   readonly agenda?: Agenda
@@ -242,6 +251,13 @@ export function meta(fields: Partial<Record<Dimension, unknown>>): ConnectorItem
     const value = asString(raw)
     return value === undefined ? [] : [[key, value]]
   }))
+}
+
+export function markdownBody(value: unknown) {
+  // Leading spaces and trailing hard breaks have meaning in Markdown.
+  if (typeof value !== 'string') return
+  const text = value.trim()
+  return text && text !== '[REDACTED]' ? value : undefined
 }
 
 export function date(value: unknown): string | undefined {

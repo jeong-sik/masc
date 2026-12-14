@@ -1,9 +1,10 @@
+import { projectTemplates } from './connector-projects'
 import { mailTemplates } from './connector-mail'
 import { calendarTemplates } from './connector-calendar'
 import { asRecord, asString } from '../../lib/json-coerce'
 import { portraitSource, resultImage } from './connector-media'
 import {
-  collection, date, hasError, list, meta, nonnegativeInt, operations, serviceLink, single,
+  collection, date, hasError, list, meta, nonnegativeInt, operations, serviceLink,
   type ConnectorItem, type ConnectorPerson, type Registration, type Row, type Template,
 } from './connector-model'
 
@@ -109,57 +110,6 @@ const slackMessages: Template['decode'] = (value, envelope) => {
   return list(Array.isArray(value) ? value : messages?.matches ?? envelope?.messages ?? envelope?.matches, slackMessage, envelope)
 }
 
-function task(row: Row): ConnectorItem | null {
-  const title = asString(row.name)
-  if (!title || !asString(row.gid)) return null
-  const account = asRecord(row.assignee)
-  const name = asString(account?.name)
-  const assignee = !hasError(account) && name !== '[REDACTED]' ? name : undefined
-  const photo = asRecord(account?.photo)
-  const avatar = assignee && photo && !hasError(photo) ? portraitSource([
-    photo?.image_60x60, photo?.image_36x36, photo?.image_128x128, photo?.image_27x27, photo?.image_21x21,
-  ], value => resultImage(value, 'app.asana.com', '.asanausercontent.com')) : undefined
-  return {
-    kind: 'task', title, href: serviceLink(row.permalink_url, 'app.asana.com'),
-    people: assignee ? [{ field: 'assignee', name: assignee, avatar }] : [],
-    metadata: meta({
-      status: typeof row.completed === 'boolean' ? row.completed ? '완료' : '미완료' : undefined,
-      assignee, due: date(row.due_on ?? row.due_at), updated: date(row.modified_at),
-    }),
-    excerpt: asString(row.notes),
-  }
-}
-
-function notionPage(row: Row): ConnectorItem | null {
-  const props = Object.values(asRecord(row.properties) ?? {})
-  const titleField = props.map(asRecord).find(field => field?.type === 'title')
-  const parts = row.title ?? titleField?.title
-  const title = asString(parts) ?? (Array.isArray(parts)
-    ? asString(parts.map(part => asString(asRecord(part)?.plain_text, '')).join('')) : undefined)
-  const href = serviceLink(row.url, 'notion.so', '.notion.so', '.notion.site')
-  if (!title || !(asString(row.id) || href)) return null
-  const people: ConnectorPerson[] = []
-  const addPerson = (field: 'author' | 'editor', raw: unknown) => {
-    const person = asRecord(raw)
-    const name = asString(person?.name)
-    if (!name || name === '[REDACTED]' || hasError(person)) return
-    const avatar = resultImage(person?.avatar_url, 'notion.so', '.notion.so', '.notion-static.com', '.notionusercontent.com')
-    people.push({ field, name, avatar })
-  }
-  addPerson('author', row.created_by)
-  addPerson('editor', row.last_edited_by)
-  return {
-    kind: 'page', title, href, people,
-    titleEmoji: asRecord(row.icon)?.type === 'emoji' ? asString(asRecord(row.icon)?.emoji) : undefined,
-    metadata: meta({
-      type: row.object ?? row.type, updated: date(row.last_edited_time ?? row.timestamp),
-      author: people.find(p => p.field === 'author')?.name, editor: people.find(p => p.field === 'editor')?.name,
-    }),
-    excerpt: asString(row.highlight) ?? asString(row.text), bodyText: asString(row.text),
-    textLabel: asString(row.text) ? '문서 내용' : '검색 발췌',
-  }
-}
-
 function searchHit(row: Row): ConnectorItem | null {
   const title = asString(row.title)
   const url = asString(row.link)
@@ -173,11 +123,7 @@ function searchHit(row: Row): ConnectorItem | null {
 export const workspaceTemplates: Registration[] = [
   ...operations('slack', ['search_messages', 'slack_search_public', 'slack_search_public_and_private',
     'slack_read_channel', 'slack_read_thread', 'conversations_history', 'conversations_replies'], '메시지', slackMessages),
-  ...operations('asana', ['get_tasks', 'get_my_tasks', 'search_tasks', 'list_tasks', 'asana_search_tasks'], '작업',
-    (value, envelope) => list(envelope?.data ?? envelope?.tasks ?? value, task)),
-  ...operations('asana', ['get_task', 'asana_get_task'], '작업 상세', (value, envelope) => list([envelope?.data ?? value], task)),
-  ...operations('notion', ['notion-search', 'search', 'API-post-search'], '검색', collection('results', notionPage)),
-  ...operations('notion', ['notion-fetch', 'get_page', 'API-retrieve-a-page'], '페이지', single(notionPage)),
+  ...projectTemplates,
   ...mailTemplates,
   ...calendarTemplates,
   ...operations('google', ['search', 'custom_search'], '검색', collection('items', searchHit)),

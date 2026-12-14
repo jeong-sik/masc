@@ -1,5 +1,5 @@
 import { createElement, useMemo, type ReactNode } from 'react'
-import { Marked } from 'marked'
+import { Marked, Renderer, type Tokens } from 'marked'
 import { HighlightedCodeBlock } from '../../components/common/rich-code-preview'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
 import { sanitizeHtml } from '../../lib/dompurify'
@@ -16,9 +16,18 @@ const tags = [
   'blockquote', 'ol', 'ul', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'a', 'hr',
   'table', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td', 'details', 'summary', 'kbd', 'span',
 ]
+// Remove only the terminator Marked adds to code tokens. HTML may carry
+// intentional final line breaks, even inside a Markdown document.
+const renderer = new Renderer()
+export function markdownCode(token: Tokens.Code) {
+  const markup = renderer.code(token)
+  return token.text.endsWith('\n') ? markup : markup.replace('\n</code></pre>', '</code></pre>')
+}
+
 const parser = new Marked({
   async: false, gfm: true,
   renderer: {
+    code: markdownCode,
     checkbox: ({ checked }) => `<span class="task-mark">${checked ? '☑' : '☐'}</span> `,
     image: ({ text }) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;'),
   },
@@ -55,6 +64,14 @@ export function ConnectorCode({ source, language, firstLine }: {
   return html`<${HighlightedCodeBlock} source=${source} rawLang=${language} firstLine=${firstLine} />`
 }
 
+export function codeElement(element: Element, key: number) {
+  const code = element.childNodes.length === 1 ? element.querySelector(':scope > code') : null
+  element.querySelectorAll('br').forEach(br => br.replaceWith('\n'))
+  const text = (code ?? element).textContent ?? ''
+  const lang = code?.className.match(/^language-([a-z0-9_:+.-]+)$/i)?.[1]?.toLowerCase() ?? ''
+  return html`<${ConnectorCode} key=${key} source=${text} language=${lang} />`
+}
+
 function prose(source: string, base: string | null, format: 'markdown' | 'html') {
   const markup = format === 'markdown' ? parser.parse(source, { async: false }) : source
   const fragment = document.createElement('template')
@@ -78,12 +95,7 @@ function prose(source: string, base: string | null, format: 'markdown' | 'html')
       return html`<span key=${key} className="cp-check" role="img" aria-label=${done ? '완료' : '미완료'}
         data-done=${done}>${element.textContent}</span>`
     }
-    if (tag === 'pre') {
-      const code = element.childNodes.length === 1 ? element.querySelector(':scope > code') : null
-      const text = (code ?? element).textContent ?? ''
-      const lang = code?.className.match(/^language-([a-z0-9_:+.-]+)$/i)?.[1]?.toLowerCase() ?? ''
-      return html`<${ConnectorCode} key=${key} source=${text.replace(/\n$/, '')} language=${lang} />`
-    }
+    if (tag === 'pre') return codeElement(element, key)
     const children = Array.from(node.childNodes, build)
     if (tag === 'a') {
       const href = destination(element.getAttribute('href'), base)
@@ -106,15 +118,17 @@ function prose(source: string, base: string | null, format: 'markdown' | 'html')
   return Array.from(fragment.content.childNodes, build)
 }
 
-export function ConnectorProse({ source, base = null, format = 'markdown' }: {
+export function ConnectorProse({ source, base = null, format = 'markdown', fallback }: {
   readonly source: string
   readonly base?: string | null
   readonly format?: 'markdown' | 'html'
+  readonly fallback?: string
 }) {
   const content = useMemo(() => {
     try { return prose(source, base, format) } catch { return null }
   }, [source, base, format])
+  const plain = format === 'markdown' ? source : fallback
   return html`<div className="cp-prose" dir="auto">
-    ${content ?? (format === 'markdown' ? html`<p>${source}</p>` : html`<small>본문은 결과 원문에서 확인하세요.</small>`)}
+    ${content ?? (plain ? html`<p className="cp-plain">${plain}</p>` : html`<small>본문은 결과 원문에서 확인하세요.</small>`)}
   </div>`
 }

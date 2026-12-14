@@ -2,15 +2,8 @@ import { languageTagOfPath } from '../../components/common/source-payload'
 import { portraitSource, resultImage } from './connector-media'
 import { asRecord, asString } from '../../lib/json-coerce'
 import {
-  collection, hasError, meta, operations, serviceLink, type ConnectorItem, type Registration, type Row, type Template,
+  collection, hasError, markdownBody, meta, operations, serviceLink, type ConnectorItem, type Registration, type Row, type Template,
 } from './connector-model'
-
-export function markdownBody(value: unknown) {
-  // Leading spaces and trailing hard breaks have meaning in Markdown.
-  if (typeof value !== 'string') return
-  const text = value.trim()
-  return text && text !== '[REDACTED]' ? value : undefined
-}
 
 function repository(row: Row) {
   const base = asRecord(asRecord(row.base)?.repo)

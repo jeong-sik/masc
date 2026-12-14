@@ -81,6 +81,19 @@ describe('UnifiedDiffView', () => {
     })
   })
 
+  it('opens both sides in the available width and preserves an explicit wrap choice', () => {
+    const diff = '@@ -1 +1 @@\n-before\n+after'
+    const view = render(html`<${UnifiedDiffView} diffText=${diff} allowSplit />`)
+    const split = view.getByRole('button', { name: '나란히 보기' })
+    const wrap = view.getByRole('button', { name: '줄바꿈' })
+    fireEvent.click(split)
+    expect(wrap.getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(wrap)
+    fireEvent.click(split)
+    fireEvent.click(split)
+    expect(wrap.getAttribute('aria-pressed')).toBe('false')
+  })
+
   it('settles without re-render loop when maxLines truncates a syntax-highlighted diff', async () => {
     const highlighter = await import('./code-highlighter')
     const tokenizeSpy = vi.spyOn(highlighter, 'tokenizeCodeLines')

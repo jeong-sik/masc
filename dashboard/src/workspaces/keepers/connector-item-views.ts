@@ -78,6 +78,11 @@ function columns(fields: readonly Dimension[], items: readonly ConnectorItem[]):
     ...(items.some(tableText) ? [{
       id: 'excerpt', header: '내용', width: '20rem', sortable: true, accessor: tableText,
     }] : []),
+    ...(items.some(item => item.properties?.length) ? [{
+      id: 'properties', header: '속성', width: '16rem',
+      accessor: (item: ConnectorItem) => item.properties?.map(prop =>
+        prop.name + ' · ' + prop.values.map(option => option.text).join(', ')).join(' / '),
+    }] : []),
     ...(items.some(item => item.files?.length) ? [{
       id: 'fileNames', header: '파일 이름', width: '14rem', sortable: true,
       accessor: (item: ConnectorItem) => item.files?.map(file => file.name).join(', '),

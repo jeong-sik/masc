@@ -282,6 +282,7 @@ Use **도구 호출** to return to just the tool result cards.
 | Result | In the Dashboard |
 | --- | --- |
 | Jira, GitHub and Asana work, Slack messages, Gmail or Resend mail, Notion pages | Sort multiple items in **표** (table). When a grouping field such as status, assignee or channel is available, choose **차트** (chart). Select a bar to inspect that group in the table. **필터 해제** clears the filter. |
+| Notion and Asana | Inspect property values and project sections. A date or a person can have a different meaning in each Notion database, so each keeps its field name. The reader marks partial Markdown pages. Asana notes preserve the supplied formatting. |
 | Gmail, Outlook, Resend | Use **여기서 보기** to read the recorded message or a labeled snippet, recipients and attachment sizes. When both formats were returned, switch from plain text to **서식 보기**. Remote images stay unloaded. The button does not contact the mailbox or change read status. |
 | Google Calendar | Read timed events in the displayed time zone. All-day cards show the last included date. **일정 상세** preserves the exclusive end, guest replies and the supplied description. Open a returned attachment or follow the Meet link on an active invitation. |
 | Keeper file input and output | In a chat tool card, use **서식 보기** on Markdown and **소스 보기** to return. The **편집 입력** block compares the submitted strings for Edit. It does not establish which lines changed on disk or whether the call succeeded. |

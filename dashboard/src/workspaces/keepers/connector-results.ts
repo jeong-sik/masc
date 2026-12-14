@@ -3,13 +3,13 @@ import { asRecord, asString } from '../../lib/json-coerce'
 import { publicToolOutput } from './connector-mcp'
 import { atlassianTemplates } from './connector-atlassian'
 import {
-  collection, date, hasError, isSheetCell, list, meta, nonnegativeInt, operations, serviceLink, single,
+  collection, date, hasError, isSheetCell, list, markdownBody, meta, nonnegativeInt, operations, serviceLink, single,
   type ConnectorItem, type ConnectorPerson, type ConnectorResult, type Row, type SheetResult, type Template,
 } from './connector-model'
 import { mediaTemplates, portraitSource, resultImage } from './connector-media'
 import { studioTemplates } from './connector-studio'
 import { recordedChanges } from './connector-changes'
-import { markdownBody, repositoryTemplates } from './connector-repository'
+import { repositoryTemplates } from './connector-repository'
 import { developmentTemplates } from './connector-development'
 import { operationsTemplates } from './connector-operations'
 import { metricTemplates } from './connector-metrics'

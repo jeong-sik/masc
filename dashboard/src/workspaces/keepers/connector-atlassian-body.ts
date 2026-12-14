@@ -4,6 +4,7 @@ import { sanitizeHtml } from '../../lib/dompurify'
 import { html } from '../../lib/html'
 import { asRecord, asString } from '../../lib/json-coerce'
 import { parseUrl } from '../../lib/parse-url'
+import { codeElement, ConnectorCode, markdownCode } from './connector-prose'
 import { atlassianLink } from './connector-atlassian'
 import type { ConnectorBody } from './connector-model'
 
@@ -17,7 +18,7 @@ const allowed = [
 const taskMark = (checked: boolean) => checked ? '☑ ' : '☐ '
 const markdown = new Marked({
   async: false, gfm: true,
-  renderer: { checkbox: ({ checked }) => taskMark(checked) },
+  renderer: { code: markdownCode, checkbox: ({ checked }) => taskMark(checked) },
 })
 
 function integer(raw: unknown) {
@@ -55,7 +56,7 @@ function link(text: ReactNode, target: unknown, base: string | null, key: number
 function markup(source: string, base: string | null): ReactNode {
   const fragment = document.createElement('template')
   fragment.innerHTML = sanitizeHtml(source, {
-    ALLOWED_TAGS: allowed, ALLOWED_ATTR: ['href', 'rowspan', 'colspan'], ALLOW_DATA_ATTR: false, ALLOW_ARIA_ATTR: false,
+    ALLOWED_TAGS: allowed, ALLOWED_ATTR: ['href', 'rowspan', 'colspan', 'class'], ALLOW_DATA_ATTR: false, ALLOW_ARIA_ATTR: false,
   })
   // The shared sanitizer falls back to escaped text when DOMPurify is
   // unavailable. Do not present markup or a tracking pixel as a document.
@@ -70,8 +71,9 @@ function markup(source: string, base: string | null): ReactNode {
     if (node.nodeType !== Node.ELEMENT_NODE) return null
     const tag = node.nodeName.toLowerCase()
     if (!allowed.includes(tag)) return null
-    const children = Array.from(node.childNodes, render)
     const element = node as Element
+    if (tag === 'pre') return codeElement(element, key)
+    const children = Array.from(node.childNodes, render)
     if (tag === 'a') return link(children, element.getAttribute('href'), base, key)
     if (tag === 'th' || tag === 'td') {
       const spans = cellSpans(element.getAttribute('rowspan'), element.getAttribute('colspan'))
@@ -111,6 +113,14 @@ function adf(nodes: readonly unknown[], base: string | null): ReactNode {
           }
         }
         return text
+      }
+      case 'codeBlock': {
+        if (!Array.isArray(node.content) || node.content.some(raw => asRecord(raw)?.type !== 'text')) break
+        const source = node.content.map(raw => asString(asRecord(raw)?.text, '')).join('')
+        if (!source.trim()) return null
+        readable = true
+        const language = asString(attrs?.language)?.toLowerCase() ?? ''
+        return html`<${ConnectorCode} key=${key} source=${source} language=${language} />`
       }
       case 'emoji': return show(asString(attrs?.text) ?? asString(attrs?.shortName))
       case 'mention': return html`<mark key=${key}>${show(asString(attrs?.text))}</mark>`

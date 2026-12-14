@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as clipboard from '../../components/common/copyable-code'
 import * as sanitizer from '../../lib/dompurify'
 import { html } from '../../lib/html'
 import { AtlassianBody } from './connector-atlassian-body'
@@ -27,6 +28,39 @@ afterEach(() => {
 })
 
 describe('Atlassian body', () => {
+  it('copies an HTML patch with line breaks and the final newline intact', () => {
+    const copy = vi.spyOn(clipboard, 'copyToClipboard').mockResolvedValue(false)
+    const body = { format: 'html', text: '<pre><code class="language-diff">@@ -1 +1 @@<br>-a<br>+b\n</code></pre>' }
+    const view = render(html`<${AtlassianBody} body=${body} href=${null} />`)
+    fireEvent.click(view.getByTestId('udiff-copy-btn'))
+    expect(copy).toHaveBeenCalledWith('@@ -1 +1 @@\n-a\n+b\n')
+  })
+
+  it('preserves Jira code whitespace and shows both sides of an ADF patch', () => {
+    const view = showIssue({ type: 'doc', content: [
+      { type: 'codeBlock', attrs: { language: 'ts' }, content: [
+        { type: 'text', text: '  const value = ' }, { type: 'text', text: '2' },
+      ] },
+      { type: 'codeBlock', attrs: { language: 'diff' }, content: [
+        { type: 'text', text: '@@ -10 +10 @@\n-old\n+new' },
+      ] },
+    ] })
+    expect(view.container.querySelector('.rich-code-line')?.textContent).toBe('  const value = 2')
+    const split = view.getByRole('button', { name: '나란히 보기' })
+    fireEvent.click(split)
+    expect(split.getAttribute('aria-pressed')).toBe('true')
+    expect(view.container.textContent).toContain('old')
+    expect(view.container.textContent).toContain('new')
+  })
+
+  it('uses a Confluence fence as a language hint without reusing response CSS', () => {
+    const body = { format: 'markdown', text: '```diff\n@@ -1 +1 @@\n-a\n+b\n```\n\n<pre class="bad">Code</pre>' }
+    const view = render(html`<${AtlassianBody} body=${body} href=${null} />`)
+    expect(view.getByRole('button', { name: '나란히 보기' })).toBeTruthy()
+    expect(view.container.querySelector('.bad')).toBeNull()
+    expect(view.getByText('Code')).toBeTruthy()
+  })
+
   it('keeps DONE and TODO distinct without inventing a state for unknown ADF tasks', () => {
     const view = showIssue({ type: 'doc', content: [{
       type: 'taskList', content: ['DONE', 'TODO', 'OTHER'].map(state => ({

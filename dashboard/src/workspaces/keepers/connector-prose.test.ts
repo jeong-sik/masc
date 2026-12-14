@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as clipboard from '../../components/common/copyable-code'
 import { html } from '../../lib/html'
 import { ConnectorOutput } from './connector-result-cards'
 import { connectorResult } from './connector-results'
@@ -19,7 +20,15 @@ const text = [
 ].join('\n')
 
 describe('Reading connector documents', () => {
-  afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+  afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
+
+  it('copies Markdown code as authored, including literal tags and deliberate final breaks', () => {
+    const copy = vi.spyOn(clipboard, 'copyToClipboard').mockResolvedValue(false)
+    const content = '```html\n<br>\n```\n\n```ts\na\n\n```\n\n<pre>a<br><b>b</b><br></pre>'
+    const view = read('github_fetch_file', { ...file, content })
+    for (const button of view.getAllByTestId('rich-code-copy-btn')) fireEvent.click(button)
+    expect(copy.mock.calls).toEqual([['<br>'], ['a\n'], ['a\nb\n']])
+  })
 
   it('reads GFM, highlights source, and switches the same file back to plain Markdown', async () => {
     const view = read('github_fetch_file', { ...file, content: text })

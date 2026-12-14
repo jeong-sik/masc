@@ -175,10 +175,12 @@ class InstallerAndCliTests(unittest.TestCase):
             self.assertIn("panel-guest-c", cable_ids)
             self.assertIn("requests-host-a", cable_ids)
 
-            # The separately supervised receiver must import from this release
-            # even if the checkout isn't on the Python path.
+            package = manifest_path.parent
+            for module in ("public_receiver.py", "receiver_breaks.py"):
+                self.assertEqual((package / module).read_bytes(), (RADIO_DIR / module).read_bytes())
+
+            # Start the receiver CLI outside the checkout using only published files.
             if radio_web is not None:
-                package = manifest_path.parent
                 proc = subprocess.run(
                     [sys.executable, "-B", str(package / "public_receiver.py"), "--help"],
                     cwd=tmp, env={**os.environ, "PYTHONPATH": ""},

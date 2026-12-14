@@ -133,6 +133,7 @@ function makeStubTransport(): PatchbayTransport {
         instructions: '',
         goals: [],
         members: [],
+        requiredIdentities: [],
         outJacks: [],
       },
     })),

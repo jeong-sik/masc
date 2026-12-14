@@ -277,6 +277,7 @@ function groupOf(id: string, members: readonly (readonly [string, 'IDLE' | 'BUSY
     instructions: '',
     goals: [],
     members: members.map(([name, status]) => ({ name, status })),
+    requiredIdentities: [],
     outJacks: [],
   }
 }
@@ -804,6 +805,7 @@ function relayGroup(id: string, members: readonly (readonly [string, 'IDLE' | 'B
     description: '',
     instructions: '',
     goals: [],
+    requiredIdentities: [],
     members: members.map(([name, status]) => ({ name, status })),
     outJacks: [],
   }
@@ -1723,6 +1725,7 @@ describe('WorkflowsTab DOM integration', () => {
               description: '',
               instructions: '',
               goals: ['g-late', 'g-later'],
+              requiredIdentities: [],
               members: [{ name: 'k-rack', status: 'IDLE' }],
               outJacks: [],
             }],

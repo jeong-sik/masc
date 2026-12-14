@@ -189,6 +189,7 @@ function makeFixtureSnapshot(overrides?: { readonly operatorAuthority?: boolean 
           { name: 'b-1', status: 'BUSY' },
           { name: 'b-2', status: 'IDLE' },
         ],
+        requiredIdentities: [],
         outJacks: [],
       },
       {
@@ -201,6 +202,7 @@ function makeFixtureSnapshot(overrides?: { readonly operatorAuthority?: boolean 
           { name: 'r-1', status: 'IDLE' },
           { name: 'r-2', status: 'BUSY' },
         ],
+        requiredIdentities: [],
         outJacks: [],
       },
     ],
@@ -883,7 +885,7 @@ describe('PatchbayRack DOM integration', () => {
       deletePatch: vi.fn(async (id: string) => ok({ kind: 'deleted' as const, id })),
       saveGroup: vi.fn(async (input) => ok({
         kind: 'saved' as const,
-        group: { ...input, members: [], outJacks: [] },
+        group: { ...input, requiredIdentities: [], members: [], outJacks: [] },
       })),
       deleteGroup: vi.fn(async (id: string) => ok({ kind: 'deleted' as const, id })),
       setKeeperGroup: vi.fn(async (keeperName: string, groupId: string | null) => {
@@ -1579,6 +1581,7 @@ describe('PatchbayRack DOM integration', () => {
           instructions: 'live',
           goals: ['g-alpha'],
           members: [{ name: 'real-dev-1', status: 'IDLE' }],
+          requiredIdentities: [],
           outJacks: [],
         },
       ],
@@ -2334,6 +2337,7 @@ describe('PatchbayRack DOM integration', () => {
         instructions: '',
         goals: [],
         members: [],
+        requiredIdentities: [],
         outJacks: [],
       }],
     })
@@ -6178,6 +6182,7 @@ describe('preset previews', () => {
       instructions: '',
       goals: [],
       members: [{ name: 'real-dev-1', status: 'BUSY' }],
+      requiredIdentities: [],
       outJacks: [],
     }
     const preview = buildPresetPreviewGroups(preset, [stored])
@@ -6197,6 +6202,7 @@ describe('preset previews', () => {
       instructions: 'stored instructions',
       goals: [],
       members: [],
+      requiredIdentities: [],
       outJacks: [],
     }
     const preview = buildPresetPreviewGroups(preset, [empty])
@@ -6221,6 +6227,7 @@ describe('walkthrough sandbox groups', () => {
         instructions: '',
         goals: [],
         members: [{ name: 'real-dev-1', status: 'BUSY' }],
+        requiredIdentities: [],
         outJacks: [],
       }
       const some = buildWalkthroughSandboxGroups(track, [stored])
@@ -6240,6 +6247,7 @@ describe('walkthrough sandbox groups', () => {
       instructions: '',
       goals: [],
       members: [],
+      requiredIdentities: [],
       outJacks: [],
     }
     const built = buildWalkthroughSandboxGroups(track, [empty])
@@ -6277,6 +6285,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                   description: '',
                   instructions: '',
                   goals: ['g-1'],
+                  requiredIdentities: [],
                   members: [{ name: 'b-1', status: 'IDLE' }],
                   outJacks: [],
                 },
@@ -7007,7 +7016,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
       loadSnapshot: async () => ok(snap),
       savePatch: async (id, toml) => ok({ kind: 'saved', patch: { ...snap.patches[0]!, id, toml } }),
       deletePatch: async (id) => ok({ kind: 'deleted', id }),
-      saveGroup: async (input) => ok({ kind: 'saved', group: { ...input, members: [], outJacks: [] } }),
+      saveGroup: async (input) => ok({ kind: 'saved', group: { ...input, requiredIdentities: [], members: [], outJacks: [] } }),
       deleteGroup: async (id) => ok({ kind: 'deleted', id }),
     }
     const lastToastId = () => Math.max(0, ...shellToasts.peek().map((t) => t.id))
@@ -7151,7 +7160,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
       deletePatch: async (id) => ok({ kind: 'deleted', id }),
       saveGroup: async (input) => ok({
         kind: 'saved',
-        group: { ...input, members: [], outJacks: [] },
+        group: { ...input, requiredIdentities: [], members: [], outJacks: [] },
       }),
       deleteGroup: async (id) => ok({ kind: 'deleted', id }),
     }
@@ -7252,7 +7261,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
       deletePatch: async (id) => ok({ kind: 'deleted', id }),
       saveGroup: async (input) => ok({
         kind: 'saved',
-        group: { ...input, members: [], outJacks: [] },
+        group: { ...input, requiredIdentities: [], members: [], outJacks: [] },
       }),
       deleteGroup: async (id) => ok({ kind: 'deleted', id }),
     }
@@ -7355,7 +7364,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
       deletePatch: async (id) => ok({ kind: 'deleted', id }),
       saveGroup: async (input) => ok({
         kind: 'saved',
-        group: { ...input, members: [], outJacks: [] },
+        group: { ...input, requiredIdentities: [], members: [], outJacks: [] },
       }),
       deleteGroup: async (id) => ok({ kind: 'deleted', id }),
       setKeeperGroup: async (keeperName, groupId) => ok({ kind: 'updated', keeperName, groupId }),
@@ -7448,7 +7457,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
       deletePatch: async (id) => ok({ kind: 'deleted', id }),
       saveGroup: async (input) => ok({
         kind: 'saved',
-        group: { ...input, members: [], outJacks: [] },
+        group: { ...input, requiredIdentities: [], members: [], outJacks: [] },
       }),
       deleteGroup: async (id) => ok({ kind: 'deleted', id }),
       setKeeperGroup: async (keeperName, groupId) => ok({ kind: 'updated', keeperName, groupId }),
@@ -7593,7 +7602,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
         createdGroupIds.push(input.id)
         return ok({
           kind: 'saved',
-          group: { ...input, members: [], outJacks: [] },
+          group: { ...input, requiredIdentities: [], members: [], outJacks: [] },
         })
       },
       setKeeperGroup: async (keeperName, groupId) => {
@@ -7690,7 +7699,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
       loadSnapshot: async () => ok(quietSnap),
       savePatch: async (id, toml) => ok({ kind: 'saved', patch: { ...base.patches[0]!, id, toml } }),
       deletePatch: async (id) => ok({ kind: 'deleted', id }),
-      saveGroup: async (input) => ok({ kind: 'saved', group: { ...input, members: [], outJacks: [] } }),
+      saveGroup: async (input) => ok({ kind: 'saved', group: { ...input, requiredIdentities: [], members: [], outJacks: [] } }),
       deleteGroup: async (id) => ok({ kind: 'deleted', id }),
       generateLaneCover: async () => ok({ kind: 'generated', coverUrl: attUrl, runtimeId: 'gemini-image' }),
     }
@@ -7962,7 +7971,7 @@ describe('patchbay interactive walkthrough', () => {
       deletePatch: vi.fn(async (id: string) => ok({ kind: 'deleted' as const, id })),
       saveGroup: vi.fn(async (input) => ok({
         kind: 'saved' as const,
-        group: { ...input, members: [], outJacks: [] },
+        group: { ...input, requiredIdentities: [], members: [], outJacks: [] },
       })),
       deleteGroup: vi.fn(async (id: string) => ok({ kind: 'deleted' as const, id })),
       setKeeperGroup: vi.fn(async (keeperName: string, groupId: string | null) =>
@@ -7982,6 +7991,7 @@ describe('patchbay interactive walkthrough', () => {
         instructions: '',
         goals: [],
         members: [{ name: `${id}-voice`, status: 'IDLE' as const }],
+        requiredIdentities: [],
         outJacks: [],
       })),
     }

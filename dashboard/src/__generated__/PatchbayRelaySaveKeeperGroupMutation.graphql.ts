@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<2b28c4c0c51b855459b6d8266f7cd054>>
+ * @generated SignedSource<<6776a60a4ec052d9cb893ad41355ec8f>>
  * @lightSyntaxTransform
  */
 
@@ -142,6 +142,13 @@ v9 = [
     "args": null,
     "kind": "ScalarField",
     "name": "goals",
+    "storageKey": null
+  },
+  {
+    "alias": null,
+    "args": null,
+    "kind": "ScalarField",
+    "name": "requiredIdentities",
     "storageKey": null
   },
   {
@@ -305,12 +312,12 @@ return {
     ]
   },
   "params": {
-    "cacheID": "d0cc5e6c2d7e05cafe5eeb979630ae09",
+    "cacheID": "f96be0d9fdc99a0c49712b425aa98a9d",
     "id": null,
     "metadata": {},
     "name": "PatchbayRelaySaveKeeperGroupMutation",
     "operationKind": "mutation",
-    "text": "mutation PatchbayRelaySaveKeeperGroupMutation(\n  $id: String!\n  $createOnly: Boolean!\n  $name: String!\n  $description: String!\n  $instructions: String!\n  $goals: [String!]!\n) {\n  saveKeeperGroup(id: $id, createOnly: $createOnly, name: $name, description: $description, instructions: $instructions, goals: $goals) {\n    __typename\n    ... on SaveKeeperGroupSuccess {\n      group {\n        ...PatchbayRelayGroup_group\n      }\n    }\n    ... on KeeperGroupValidationFailure {\n      reason\n    }\n  }\n}\n\nfragment PatchbayRelayGroup_group on PatchbayGroup {\n  id\n  name\n  description\n  instructions\n  goals\n  members {\n    name\n    status\n  }\n  outJacks {\n    jack\n    produced\n  }\n}\n"
+    "text": "mutation PatchbayRelaySaveKeeperGroupMutation(\n  $id: String!\n  $createOnly: Boolean!\n  $name: String!\n  $description: String!\n  $instructions: String!\n  $goals: [String!]!\n) {\n  saveKeeperGroup(id: $id, createOnly: $createOnly, name: $name, description: $description, instructions: $instructions, goals: $goals) {\n    __typename\n    ... on SaveKeeperGroupSuccess {\n      group {\n        ...PatchbayRelayGroup_group\n      }\n    }\n    ... on KeeperGroupValidationFailure {\n      reason\n    }\n  }\n}\n\nfragment PatchbayRelayGroup_group on PatchbayGroup {\n  id\n  name\n  description\n  instructions\n  goals\n  requiredIdentities\n  members {\n    name\n    status\n  }\n  outJacks {\n    jack\n    produced\n  }\n}\n"
   }
 };
 })();

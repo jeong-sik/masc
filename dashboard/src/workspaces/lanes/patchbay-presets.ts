@@ -433,6 +433,7 @@ export function buildPresetPreviewGroups(
       instructions: spec?.instructions ?? '',
       goals: [],
       members: [],
+      requiredIdentities: [],
       outJacks: [],
     }
   })

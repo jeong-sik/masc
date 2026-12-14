@@ -211,6 +211,8 @@ import { cablesWithActivity, recordSavedPatch, useCableActivity } from './patchb
 import type { SeatedKeeper, StageRoster } from './patchbay-stage-keepers'
 import type { SeatOccupant } from './patchbay-stage-reseat'
 import { PatchbayStageView } from './patchbay-stage-view'
+import { memberQualification, qualificationNote, qualificationRank } from './patchbay-group-qualification'
+import { readKeeperIdentityConnections, useKeeperIdentityConnections } from '../keepers/keeper-identity-connections'
 import './patchbay.css'
 
 const CIRCLED_NUMS = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩', '⑪', '⑫'] as const
@@ -1455,6 +1457,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
   editsOnRackRef.current = editsOnRack
   draftHeldRef.current = editsOnRack || isNewPatch || activePreset !== null || inWalkthrough
   const liveGroups = snapshot?.groups ?? []
+  // RFC #59499 D2: a group that names services reads which Keepers hold them, from the read the Keepers
+  // roster draws its marks from. A rack whose groups ask for nothing does not ask.
+  useKeeperIdentityConnections(liveGroups.some((g) => g.requiredIdentities.length > 0))
+  const identityRead = readKeeperIdentityConnections()
   const wizardGroups = useMemo(
     () => (snapshot?.groups ?? []).map((g) => ({ id: g.id, name: g.name })),
     [snapshot?.groups],
@@ -4219,13 +4225,23 @@ export function PatchbayRack(input: PatchbayRackProps) {
       && activePreset === null
       && !inWalkthrough
       && liveGroups.some((g) => g.id === group.id)
+    // Keepers that hold every service the group names come first; the others say what they lack. The
+    // operator still picks any of them.
+    const qualificationOf = (name: string) =>
+      memberQualification(group.requiredIdentities, identityRead, name)
     const joins = !takesMembers
       ? []
       : workspaceKeeperNames
           .filter((name) => !group.members.some((m) => m.name === name))
-          .map((name) => {
+          .map((name) => ({ name, qualification: qualificationOf(name) }))
+          .sort((a, b) => qualificationRank(a.qualification) - qualificationRank(b.qualification))
+          .map(({ name, qualification }) => {
             const from = liveGroups.find((g) => g.members.some((m) => m.name === name))
             const blocked = canJoinGroup(name) ? null : KEEPER_WITHOUT_PROFILE_NOTE
+            const note = qualificationNote(qualification)
+            const seated = from !== undefined
+              ? `${name} (지금 ${from.name || formatSlugTitle(from.id)})`
+              : name
             return {
               key: `join:${name}`,
               keeperName: name,
@@ -4233,9 +4249,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
               blocked,
               label: blocked !== null
                 ? `${name} · ${blocked}`
-                : from !== undefined
-                  ? `${name} (지금 ${from.name || formatSlugTitle(from.id)})`
-                  : name,
+                : note !== null
+                  ? `${seated} · ${note}`
+                  : seated,
             }
           })
     const leaves = !takesMembers
@@ -4335,6 +4351,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
               ? html`<span className="pb-empty-note">배정된 Keeper 없음</span>`
               : group.members.map((member) => {
                   const memberKey = memberCardKey(group.id, member.name)
+                  const note = qualificationNote(qualificationOf(member.name))
                   return html`
                     <${KeeperChip}
                       keeperCardId=${keeperCardId}
@@ -4347,6 +4364,13 @@ export function PatchbayRack(input: PatchbayRackProps) {
                       expanded=${openKeeperKey === memberKey}
                       onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => toggleKeeperCard(e, memberKey)}
                     />
+                    ${note !== null && html`
+                      <span
+                        key=${`${member.name}:qualification`}
+                        className="pb-empty-note"
+                        data-testid=${`pb-member-qualification-${memberKey}`}
+                      >${note}</span>
+                    `}
                   `
                 })}
           </div>

@@ -102,6 +102,7 @@ const CREW: PatchbayGroup = {
   instructions: '',
   goals: [],
   members: [{ name: 'k-2', status: 'IDLE' }],
+  requiredIdentities: [],
   outJacks: [],
 }
 

@@ -16,11 +16,12 @@ export const CurrentPhotos = createContext<Photos | null>(null)
 export function useResultPhotos(items: readonly ConnectorItem[]) {
   const { urls, hosts } = useMemo(() => {
     const remote = new Set<string>()
-    const collect = (person?: ConnectorPerson) => {
-      const avatar = person?.avatar
+    const collectAvatar = (avatar?: string) => {
       if (avatar && !avatar.startsWith('data:')) remote.add(avatar)
     }
+    const collect = (person?: ConnectorPerson) => collectAvatar(person?.avatar)
     for (const item of items) {
+      collectAvatar(item.portrait)
       item.people?.forEach(collect)
       item.replies?.forEach(reply => reply.people?.forEach(collect))
       item.comments?.forEach(comment => collect(comment.author))

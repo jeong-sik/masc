@@ -170,6 +170,11 @@ describe('Google Workspace reads', () => {
     expect(read('googlecontacts_search_contacts', { contacts: [{ ...person, photos: [
       { default: true, url: 'https://lh3.googleusercontent.com/default' }, { url: 'https://lh3.googleusercontent.com/mina' },
     ] }] })).toMatchObject({ items: [{ portrait: 'https://lh3.googleusercontent.com/mina' }] })
+    const view = open('googlecontacts_search_contacts', { contacts: [{ ...person,
+      photos: [{ url: 'https://lh3.googleusercontent.com/mina' }] }] })
+    expect(view.container.querySelector('img.cr-avatar')).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: '프로필 사진 보기' }))
+    expect(view.container.querySelector('img.cr-avatar')?.getAttribute('src')).toBe('https://lh3.googleusercontent.com/mina')
     expect(read('googlechat_list_memberships', { memberships: [{ member: { displayName: 'Mina' }, role: 'ROLE_MEMBER' }],
       groupMemberships: [{ groupId: 'groups/1' }] })).toMatchObject({ items: [{ title: 'Mina' }, { title: 'groups/1' }] })
     expect(read('googlechat_search_conversations', { conversations: [{ displayName: 'Room', conversationId: 'spaces/a' }] }))

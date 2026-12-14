@@ -145,8 +145,64 @@ let toml_of_repository repo =
   in
   Otoml.TomlTable fields
 
-let load_all ~base_path =
-  let path = repos_toml_path base_path in
+type repo_file_stamp =
+  { rfs_dev : int
+  ; rfs_ino : int
+  ; rfs_size : int
+  ; rfs_mtime : float
+  ; rfs_ctime : float
+  ; rfs_perm : int
+  ; rfs_uid : int
+  ; rfs_gid : int
+  }
+
+let equal_repo_file_stamp a b =
+  a.rfs_dev = b.rfs_dev
+  && a.rfs_ino = b.rfs_ino
+  && a.rfs_size = b.rfs_size
+  && Float.equal a.rfs_mtime b.rfs_mtime
+  && Float.equal a.rfs_ctime b.rfs_ctime
+  && a.rfs_perm = b.rfs_perm
+  && a.rfs_uid = b.rfs_uid
+  && a.rfs_gid = b.rfs_gid
+
+let repo_lstat_regular path =
+  match Unix.lstat path with
+  | st -> (
+      match st.Unix.st_kind with
+      | Unix.S_REG ->
+        Some
+          {
+            rfs_dev = st.Unix.st_dev;
+            rfs_ino = st.Unix.st_ino;
+            rfs_size = st.Unix.st_size;
+            rfs_mtime = st.Unix.st_mtime;
+            rfs_ctime = st.Unix.st_ctime;
+            rfs_perm = st.Unix.st_perm;
+            rfs_uid = st.Unix.st_uid;
+            rfs_gid = st.Unix.st_gid;
+          }
+      | Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO
+      | Unix.S_SOCK ->
+        None)
+  | exception Unix.Unix_error _ -> None
+
+let repo_stamp_is_settled ~now stamp =
+  now -. stamp.rfs_mtime > 0.05 && now -. stamp.rfs_ctime > 0.05
+
+let load_all_cache_max_entries = 32
+let load_all_cache_mu = Stdlib.Mutex.create ()
+let load_all_cache_forget_gen = Atomic.make 0
+
+let load_all_cache : (string, repo_file_stamp * repository list) Hashtbl.t =
+  Hashtbl.create 8
+
+let forget_load_all_cache path =
+  Stdlib.Mutex.protect load_all_cache_mu (fun () ->
+      Atomic.incr load_all_cache_forget_gen;
+      Hashtbl.remove load_all_cache path)
+
+let decode_repositories_file path =
   if not (Sys.file_exists path) then
     Ok []
   else
@@ -212,6 +268,42 @@ let load_all ~base_path =
                    | Otoml.TomlArray _ | Otoml.TomlTableArray _) ->
               Error "repositories.toml: repository must be a table"))
 
+let load_all ~base_path =
+  let path = repos_toml_path base_path in
+  let now_before = Unix.gettimeofday () in
+  let start_gen = Atomic.get load_all_cache_forget_gen in
+  let before = repo_lstat_regular path in
+  let cached =
+    match before with
+    | Some stamp when repo_stamp_is_settled ~now:now_before stamp ->
+      Stdlib.Mutex.protect load_all_cache_mu (fun () ->
+          match Hashtbl.find_opt load_all_cache path with
+          | Some (cached_stamp, repos) when equal_repo_file_stamp cached_stamp stamp ->
+            Some repos
+          | Some _ | None -> None)
+    | Some _ | None -> None
+  in
+  match cached with
+  | Some repos -> Ok repos
+  | None -> (
+      match decode_repositories_file path with
+      | Error _ as err -> err
+      | Ok repos ->
+        (match before, repo_lstat_regular path with
+         | Some s1, Some s2
+           when repo_stamp_is_settled ~now:now_before s1
+                && equal_repo_file_stamp s1 s2
+                && repo_stamp_is_settled ~now:(Unix.gettimeofday ()) s2 ->
+           Stdlib.Mutex.protect load_all_cache_mu (fun () ->
+               if Atomic.get load_all_cache_forget_gen = start_gen then (
+                 if
+                   Hashtbl.length load_all_cache >= load_all_cache_max_entries
+                   && not (Hashtbl.mem load_all_cache path)
+                 then Hashtbl.clear load_all_cache;
+                 Hashtbl.replace load_all_cache path (s2, repos)))
+         | (Some _ | None), (Some _ | None) -> ());
+        Ok repos)
+
 let written_observer : (base_path:string -> unit) Atomic.t =
   Atomic.make (fun ~base_path:_ -> ())
 
@@ -231,7 +323,11 @@ let write_all ~base_path (repos : repository list) =
   in
   let toml = Otoml.TomlTable [("repository", Otoml.TomlTable repo_entries)] in
   let content = Otoml.Printer.to_string toml in
-  let saved = Fs_compat.save_file_atomic_strict path content in
+  let saved =
+    Fun.protect
+      ~finally:(fun () -> forget_load_all_cache path)
+      (fun () -> Fs_compat.save_file_atomic_strict path content)
+  in
   (Atomic.get written_observer) ~base_path;
   saved
 

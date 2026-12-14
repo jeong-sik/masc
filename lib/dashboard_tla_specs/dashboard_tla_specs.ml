@@ -98,8 +98,213 @@ let scan_subdir ~root sub =
     |> List.map (entry_for_file ~exists:file_exists_safe ~mtime:safe_stat_mtime ~root ~sub)
 ;;
 
-let list_specs () =
-  let root = specs_dir () in
+type tla_stat_stamp =
+  { ts_dev : int
+  ; ts_ino : int
+  ; ts_size : int
+  ; ts_mtime : float
+  ; ts_ctime : float
+  ; ts_perm : int
+  ; ts_uid : int
+  ; ts_gid : int
+  }
+
+let equal_tla_stat_stamp a b =
+  a.ts_dev = b.ts_dev
+  && a.ts_ino = b.ts_ino
+  && a.ts_size = b.ts_size
+  && Float.equal a.ts_mtime b.ts_mtime
+  && Float.equal a.ts_ctime b.ts_ctime
+  && a.ts_perm = b.ts_perm
+  && a.ts_uid = b.ts_uid
+  && a.ts_gid = b.ts_gid
+;;
+
+let tla_stamp_of_stats (st : Unix.stats) =
+  { ts_dev = st.Unix.st_dev
+  ; ts_ino = st.Unix.st_ino
+  ; ts_size = st.Unix.st_size
+  ; ts_mtime = st.Unix.st_mtime
+  ; ts_ctime = st.Unix.st_ctime
+  ; ts_perm = st.Unix.st_perm
+  ; ts_uid = st.Unix.st_uid
+  ; ts_gid = st.Unix.st_gid
+  }
+;;
+
+let tla_stamp_is_settled ~now stamp =
+  now -. stamp.ts_mtime > 0.05 && now -. stamp.ts_ctime > 0.05
+;;
+
+let tla_lstat_kind expected path =
+  match Unix.lstat path with
+  | st when st.Unix.st_kind = expected -> Some (tla_stamp_of_stats st)
+  | _st -> None
+  | exception Unix.Unix_error _ -> None
+;;
+
+type tla_child_obs =
+  | Tla_child_dir of tla_stat_stamp
+  | Tla_child_reg of tla_stat_stamp
+
+type tla_cfg_obs =
+  | Tla_cfg_missing
+  | Tla_cfg_reg of tla_stat_stamp
+
+let observe_tla_child ~now path =
+  match Unix.lstat path with
+  | st ->
+    (match st.Unix.st_kind with
+     | Unix.S_DIR ->
+       let stamp = tla_stamp_of_stats st in
+       if tla_stamp_is_settled ~now stamp then Some (Tla_child_dir stamp) else None
+     | Unix.S_REG ->
+       let stamp = tla_stamp_of_stats st in
+       if tla_stamp_is_settled ~now stamp then Some (Tla_child_reg stamp) else None
+     | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK -> None)
+  | exception Unix.Unix_error _ -> None
+;;
+
+let equal_tla_child_obs a b =
+  match a, b with
+  | Tla_child_dir s1, Tla_child_dir s2 | Tla_child_reg s1, Tla_child_reg s2 ->
+    equal_tla_stat_stamp s1 s2
+  | Tla_child_dir _, Tla_child_reg _ | Tla_child_reg _, Tla_child_dir _ -> false
+;;
+
+let observe_tla_cfg ~now path =
+  match Unix.lstat path with
+  | st ->
+    (match st.Unix.st_kind with
+     | Unix.S_REG ->
+       let stamp = tla_stamp_of_stats st in
+       if tla_stamp_is_settled ~now stamp then Some (Tla_cfg_reg stamp) else None
+     | Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK ->
+       None)
+  | exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR), _, _) -> Some Tla_cfg_missing
+  | exception Unix.Unix_error _ -> None
+;;
+
+let equal_tla_cfg_obs a b =
+  match a, b with
+  | Tla_cfg_missing, Tla_cfg_missing -> true
+  | Tla_cfg_reg s1, Tla_cfg_reg s2 -> equal_tla_stat_stamp s1 s2
+  | Tla_cfg_missing, Tla_cfg_reg _ | Tla_cfg_reg _, Tla_cfg_missing -> false
+;;
+
+type specs_dir_stamp =
+  { sds_root_stamp : tla_stat_stamp
+  ; sds_children : (string * tla_child_obs) list
+  ; sds_tla_files : (string * tla_stat_stamp) list
+  ; sds_cfg_files : (string * tla_cfg_obs) list
+  }
+
+let specs_cache_max_entries = 8
+let specs_cache_max_files = 512
+let specs_cache_mu = Stdlib.Mutex.create ()
+
+let specs_cache : (string, specs_dir_stamp * spec_entry list) Hashtbl.t =
+  Hashtbl.create 4
+;;
+
+let specs_dir_stamp_matches ~now ~root (stamp : specs_dir_stamp) =
+  match tla_lstat_kind Unix.S_DIR root with
+  | Some cur_root
+    when tla_stamp_is_settled ~now cur_root
+         && equal_tla_stat_stamp cur_root stamp.sds_root_stamp ->
+    List.for_all
+      (fun (path, expected) ->
+         match observe_tla_child ~now path with
+         | Some actual -> equal_tla_child_obs expected actual
+         | None -> false)
+      stamp.sds_children
+    && List.for_all
+         (fun (path, expected) ->
+            match tla_lstat_kind Unix.S_REG path with
+            | Some actual ->
+              tla_stamp_is_settled ~now actual && equal_tla_stat_stamp expected actual
+            | None -> false)
+         stamp.sds_tla_files
+    && List.for_all
+         (fun (path, expected) ->
+            match observe_tla_cfg ~now path with
+            | Some actual -> equal_tla_cfg_obs expected actual
+            | None -> false)
+         stamp.sds_cfg_files
+  | Some _ | None -> false
+;;
+
+let observe_children ~now ~root =
+  let child_names = readdir_safe root |> List.sort String.compare in
+  if List.length child_names > specs_cache_max_files
+  then None
+  else (
+    let rec gather acc = function
+      | [] -> Some (List.rev acc)
+      | name :: rest ->
+        let path = Filename.concat root name in
+        (match observe_tla_child ~now path with
+         | None -> None
+         | Some obs -> gather ((path, obs) :: acc) rest)
+    in
+    gather [] child_names)
+;;
+
+let equal_children_list a b =
+  List.equal
+    (fun (p1, o1) (p2, o2) -> String.equal p1 p2 && equal_tla_child_obs o1 o2)
+    a
+    b
+;;
+
+let capture_specs_dir_stamp ~now ~root (entries : spec_entry list) =
+  if List.length entries > specs_cache_max_files
+  then None
+  else (
+    match tla_lstat_kind Unix.S_DIR root with
+    | Some root_stamp when tla_stamp_is_settled ~now root_stamp ->
+      let cfg_present = function
+        | Tla_cfg_reg _ -> true
+        | Tla_cfg_missing -> false
+      in
+      let rec gather_tla acc_tla acc_cfg = function
+        | [] -> Some (List.rev acc_tla, List.rev acc_cfg)
+        | (entry : spec_entry) :: rest ->
+          let tla_path = Filename.concat root entry.path in
+          let dir = Filename.dirname tla_path in
+          let clean_cfg, buggy_cfg = companion_paths ~directory:dir entry.name in
+          (match
+             tla_lstat_kind Unix.S_REG tla_path
+           , observe_tla_cfg ~now clean_cfg
+           , observe_tla_cfg ~now buggy_cfg
+           with
+           | Some tla_st, Some clean_obs, Some buggy_obs
+             when tla_stamp_is_settled ~now tla_st
+                  && Float.equal entry.mtime tla_st.ts_mtime
+                  && Bool.equal entry.has_clean_cfg (cfg_present clean_obs)
+                  && Bool.equal entry.has_buggy_cfg (cfg_present buggy_obs) ->
+             gather_tla
+               ((tla_path, tla_st) :: acc_tla)
+               ((buggy_cfg, buggy_obs) :: (clean_cfg, clean_obs) :: acc_cfg)
+               rest
+           | (Some _ | None), (Some _ | None), (Some _ | None) -> None)
+      in
+      (match observe_children ~now ~root with
+       | None -> None
+       | Some sds_children ->
+         (match gather_tla [] [] entries with
+          | None -> None
+          | Some (sds_tla_files, sds_cfg_files) ->
+            Some
+              { sds_root_stamp = root_stamp
+              ; sds_children
+              ; sds_tla_files
+              ; sds_cfg_files
+              }))
+    | Some _ | None -> None)
+;;
+
+let scan_specs_uncached root =
   if not (is_directory_safe root)
   then []
   else
@@ -111,6 +316,41 @@ let list_specs () =
       | c -> c)
 ;;
 
+let list_specs () =
+  let root = specs_dir () in
+  let now_before = Unix.gettimeofday () in
+  let cached =
+    Stdlib.Mutex.protect specs_cache_mu (fun () -> Hashtbl.find_opt specs_cache root)
+  in
+  match cached with
+  | Some (stamp, entries) when specs_dir_stamp_matches ~now:now_before ~root stamp ->
+    entries
+  | Some _ | None ->
+    let before_root = tla_lstat_kind Unix.S_DIR root in
+    let before_children =
+      match before_root with
+      | Some br when tla_stamp_is_settled ~now:now_before br ->
+        observe_children ~now:now_before ~root
+      | Some _ | None -> None
+    in
+    let entries = scan_specs_uncached root in
+    let now_after = Unix.gettimeofday () in
+    (match
+       before_root
+     , before_children
+     , capture_specs_dir_stamp ~now:now_after ~root entries
+     with
+     | Some br, Some bc, Some after_stamp
+       when equal_tla_stat_stamp br after_stamp.sds_root_stamp
+            && equal_children_list bc after_stamp.sds_children ->
+       Stdlib.Mutex.protect specs_cache_mu (fun () ->
+         if
+           Hashtbl.length specs_cache >= specs_cache_max_entries
+           && not (Hashtbl.mem specs_cache root)
+         then Hashtbl.clear specs_cache;
+         Hashtbl.replace specs_cache root (after_stamp, entries))
+     | (Some _ | None), (Some _ | None), (Some _ | None) -> ());
+    entries
 ;;
 
 type specs_snapshot = {
@@ -229,9 +469,70 @@ let log_path_for_cfg ~results_dir cfg_stem =
   Filename.concat results_dir ("tlc-" ^ cfg_stem ^ ".log")
 ;;
 
+type parsed_tlc_log =
+  { ptl_status : tlc_status
+  ; ptl_states_explored : int option
+  ; ptl_distinct_states : int option
+  ; ptl_diameter : int option
+  ; ptl_violation : string option
+  }
+
+let tlc_log_cache_max_entries = 128
+let tlc_log_cache_mu = Stdlib.Mutex.create ()
+
+let tlc_log_cache : (string, tla_stat_stamp * parsed_tlc_log) Hashtbl.t =
+  Hashtbl.create 32
+;;
+
+let read_parsed_tlc_log log_path =
+  let now_before = Unix.gettimeofday () in
+  let before = tla_lstat_kind Unix.S_REG log_path in
+  let cached =
+    match before with
+    | Some stamp when tla_stamp_is_settled ~now:now_before stamp ->
+      Stdlib.Mutex.protect tlc_log_cache_mu (fun () ->
+        match Hashtbl.find_opt tlc_log_cache log_path with
+        | Some (cached_stamp, parsed) when equal_tla_stat_stamp cached_stamp stamp ->
+          Some (parsed, stamp.ts_mtime)
+        | Some _ | None -> None)
+    | Some _ | None -> None
+  in
+  match cached with
+  | Some result -> Some result
+  | None ->
+    (match read_file_safe log_path with
+     | None -> None
+     | Some text ->
+       let states_explored, distinct_states, diameter = metrics_of_log text in
+       let parsed =
+         { ptl_status = status_of_log text
+         ; ptl_states_explored = states_explored
+         ; ptl_distinct_states = distinct_states
+         ; ptl_diameter = diameter
+         ; ptl_violation = violation_line text
+         }
+       in
+       let mtime =
+         match before, tla_lstat_kind Unix.S_REG log_path with
+         | Some s1, Some s2
+           when tla_stamp_is_settled ~now:now_before s1
+                && equal_tla_stat_stamp s1 s2
+                && tla_stamp_is_settled ~now:(Unix.gettimeofday ()) s2 ->
+           Stdlib.Mutex.protect tlc_log_cache_mu (fun () ->
+             if
+               Hashtbl.length tlc_log_cache >= tlc_log_cache_max_entries
+               && not (Hashtbl.mem tlc_log_cache log_path)
+             then Hashtbl.clear tlc_log_cache;
+             Hashtbl.replace tlc_log_cache log_path (s2, parsed));
+           s2.ts_mtime
+         | (Some _ | None), (Some _ | None) -> safe_stat_mtime log_path
+       in
+       Some (parsed, mtime))
+;;
+
 let result_for_cfg ~results_dir (spec : spec_entry) (cfg_name, cfg_stem) =
   let log_path = log_path_for_cfg ~results_dir cfg_stem in
-  match read_file_safe log_path with
+  match read_parsed_tlc_log log_path with
   | None ->
     { spec_name = spec.name
     ; cfg_name
@@ -244,17 +545,16 @@ let result_for_cfg ~results_dir (spec : spec_entry) (cfg_name, cfg_stem) =
     ; violation = None
     ; log_path = None
     }
-  | Some text ->
-    let states_explored, distinct_states, diameter = metrics_of_log text in
+  | Some (parsed, last_run_at) ->
     { spec_name = spec.name
     ; cfg_name
     ; category = spec.category
-    ; status = status_of_log text
-    ; states_explored
-    ; distinct_states
-    ; diameter
-    ; last_run_at = Some (safe_stat_mtime log_path)
-    ; violation = violation_line text
+    ; status = parsed.ptl_status
+    ; states_explored = parsed.ptl_states_explored
+    ; distinct_states = parsed.ptl_distinct_states
+    ; diameter = parsed.ptl_diameter
+    ; last_run_at = Some last_run_at
+    ; violation = parsed.ptl_violation
     ; log_path = Some log_path
     }
 ;;

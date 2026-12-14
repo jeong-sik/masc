@@ -49,7 +49,7 @@ description: "Designs self-contained HTML artifacts for keeper_artifact_publish 
 
 | 클래스 | 용도 | 주요 속성/조합 |
 |---|---|---|
-| `.masc-doc` | 문서 중앙 컨테이너 (`max-width: 1080px`) | `<main class="masc-doc">` |
+| `.masc-doc` | 문서 중앙 컨테이너 (`max-width: 860px`, 바로 붙은 `.masc-section` 사이에 구분선) | `<main class="masc-doc">` |
 | `.masc-hero` | 상단 요약 헤더 카드 | `.masc-eyebrow`, `<h1>`, `.masc-subtitle`, `.masc-meta` |
 | `.masc-section` | 섹션 블록 (수직 간격 일관화) | `<h2>` + 본문/카드/표 |
 | `.masc-grid` | 반응형 카드 그리드 | `data-cols="2\|3\|4"` (좁은 화면 자동 축소) |

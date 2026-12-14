@@ -1,10 +1,16 @@
 /* Semantic MASC Foundation Primitives */
+/* At the 15px body size, 860px holds about 57 Korean characters per line. */
 .masc-doc {
-  max-width: 1080px;
+  max-width: 860px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 28px;
+}
+
+.masc-doc > .masc-section + .masc-section {
+  padding-top: 26px;
+  border-top: 1px solid var(--line-1);
 }
 
 .masc-hero {
@@ -12,10 +18,15 @@
   border: 1px solid var(--line-1);
   border-top: 2px solid var(--brass-1);
   border-radius: var(--radius-xl);
-  padding: 22px 24px;
+  padding: 28px 30px;
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+.masc-hero > h1 {
+  font-size: clamp(1.6rem, 3vw, 2.05rem);
+  letter-spacing: -0.02em;
 }
 
 .masc-eyebrow {
@@ -337,6 +348,8 @@
 .masc-card > * + * { margin-block-start: 8px; }
 .masc-callout > * + * { margin-block-start: 6px; }
 :is(.masc-section, .masc-card, .masc-callout) > * + :is(h1, h2, h3, h4, h5, h6) { margin-block-start: 1.35em; }
+/* The hero is a flex column whose gap spaces its children; a heading's own margin would add to it. */
+.masc-hero > * { margin-block: 0; }
 
 @media (max-width: 720px) {
   .masc-split,
@@ -350,6 +363,10 @@
 }
 
 @media (max-width: 640px) {
+  .masc-hero {
+    padding: 22px 20px;
+  }
+
   .masc-grid[data-cols="2"],
   .masc-grid[data-cols="4"],
   .masc-kv {

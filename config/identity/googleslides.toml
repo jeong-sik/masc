@@ -30,8 +30,14 @@ renew_before_sec = 600
 # Google issues a refresh token only when the authorize call asks to keep
 # working while the operator is away. masc refuses an exchange that comes
 # back without one, so without this every login would fail at the last step.
+#
+# Without select_account a login goes straight through with the account the
+# browser is signed in to, so a second Google account could not be picked.
+# A prompt written here replaces the "consent" masc sends on its own, so
+# consent is named again: a repeat login still shows the consent screen.
 [authorize_params]
 access_type = "offline"
+prompt = "select_account consent"
 
 # How to make the one app all eight share. The shortcut is the personal
 # setup Google's MCP guide links: it enables the APIs and opens the client

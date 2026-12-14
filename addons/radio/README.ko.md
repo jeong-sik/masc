@@ -95,6 +95,32 @@ python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 893
   송출할 수 있는 음원을 준비하세요. 같은 녹음의 로컬 파일을 쓰려면 `--music-dir`를 지정합니다.
   방송국 연주곡은 별도의 `intervals/catalog.json`에서 읽습니다. 새로 설치하면 이 목록은 비어 있습니다.
 
+### 월별 편성과 새 기사 확인하기
+
+운영자 세션에서 다음과 같이 채널을 지정합니다. 설치할 때 쓴 경로와 포트를 사용하세요.
+
+```bash
+radio=(python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 8935)
+"${radio[@]}" editorial --channel main
+"${radio[@]}" calendar --channel main --month 2027-01
+"${radio[@]}" news-source --channel main --item-id "$ITEM_ID"
+```
+
+- `editorial`은 한 번 조회한 채널 상태에서 편성표와 뉴스만 추립니다.
+  `channel.station_calendar.eligible`은 지금 쓸 수 있는 소재입니다.
+  `months`가 있으면 이번 달부터 세 달의 재고와 새 소재를 비교하세요.
+  `first_day_without_material`은 소재가 없는 첫날, `timed_shortages`는 같은 녹음을
+  다시 쓸 수 있는 시간까지 고려했을 때 부족한 편수입니다. 워커에 없는 항목은 확인할 수 없습니다.
+- `calendar`에는 `months`에 있는 달을 지정하세요. `next_offset`이 숫자이면 다음 조회에
+  `--offset`과 같은 달의 `--edition`을 함께 넣습니다. 편성이 바뀌면 첫 페이지부터 다시 읽습니다.
+  이 목록은 편성 후보입니다. 회차가 끝나면 `shift-report`에서 실제 곡과 광고의 송출 횟수를 확인하세요.
+- `channel.news.refresh`가 `null`이면 아직 조회 기록이 없습니다. `unavailable`과 조회 시각도 확인하세요.
+  `leads`에서 고른 기사의 `id`를 `ITEM_ID`에 넣습니다. `news-source`가 `checking`을 반환하면
+  몇 초 뒤 다시 조회하세요. 요약은 발행처가 제공한 참고 자료입니다. 원문에서 발행일과 행사일을
+  확인하고, 기사 만료 시각(`expires_at`)이 지나기 전에 진행자가 보도 여부를 결정합니다.
+
+세 명령 모두 신청, 승인, 송출을 요청하지 않습니다. 연결한 워커가 지원하는 조회만 사용할 수 있습니다.
+
 ### 계절 전환곡과 캠페인 추가하기
 
 이미 승인한 버전 2 편성표가 있다면 [기간 설정 예시](README.md#monthly-rotation-and-campaign-windows)를

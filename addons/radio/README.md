@@ -554,6 +554,23 @@ eligible recording that fits at the start count. It makes no assumptions
 about which recording the presenter will hear. An empty list means the
 check found no definite shortage. Check the actual playout log for delivery.
 
+The `editorial` command displays rotation and news from a single channel
+snapshot. It leaves queued scripts out of the output. Choose `MONTH`
+from `channel.station_calendar.months` and `ITEM_ID` from `channel.news.leads`.
+
+```bash
+radio=(python3 scripts/radio-ctl.py --base-path "$BASE_PATH" --masc-port "$MASC_PORT")
+"${radio[@]}" editorial --channel main
+"${radio[@]}" calendar --channel main --month "$MONTH"
+"${radio[@]}" news-source --channel main --item-id "$ITEM_ID"
+```
+
+The overview shows data available on the installed worker. A missing
+forecast or a null news refresh time leaves that check outstanding.
+Use `--edition` and `--offset` to read subsequent calendar pages.
+A publisher lookup can return `checking`. Try the same item again after
+a few seconds. Reading a summary does not approve or air a story.
+
 To check the actual titles and spoken notices, use the channel and a month
 from the current report. The newsroom and operator can read this view.
 

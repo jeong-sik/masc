@@ -1424,6 +1424,69 @@ let test_eviction_sweeps_stale_marker_on_put () =
         (A.evicted_marker_exists store ~sha256:a.sha256))
 ;;
 
+(* A stale marker whose unlink fails for a reason other than ENOENT (here the
+   marker path is a directory, so unlink hits EISDIR/EPERM) must be reported
+   as a sweep Error, not raised. This path is also reached from put's eviction
+   sweep, where an exception would escape [put] after the blob and pin were
+   already written. *)
+let test_eviction_sweep_unlink_error_is_reported_not_raised () =
+  with_temp_base_path (fun base_path ->
+    let store = A.create ~base_path in
+    let put_eph ?(max_entries = 1) ~now bytes =
+      A.put
+        ~ephemeral_max_entries:max_entries
+        ~now
+        ~origin:A.Tool_capture
+        ~created_by:"keeper:alpha"
+        ~retention:(A.Ephemeral { keeper = "alpha" })
+        store
+        ~bytes
+    in
+    let seed_of_shard : (string, int list) Hashtbl.t = Hashtbl.create 256 in
+    let picked = ref None in
+    let probe = ref 0 in
+    while !picked = None && !probe < 1500 do
+      let seed = 2000 + !probe in
+      incr probe;
+      let bytes = make_png ~width:4 ~height:4 ~seed in
+      (match put_eph ~max_entries:100000 ~now:10.0 bytes with
+       | Ok m ->
+         let shard = String.sub m.sha256 0 2 in
+         let prev = match Hashtbl.find_opt seed_of_shard shard with Some l -> l | None -> [] in
+         let next = seed :: prev in
+         Hashtbl.replace seed_of_shard shard next;
+         if List.length next = 3 then picked := Some (shard, next);
+         ignore (A.delete_unreferenced store ~sha256:m.sha256)
+       | Error err -> Alcotest.fail (A.put_error_to_string err))
+    done;
+    match !picked with
+    | None -> Alcotest.fail "no three same-shard PNG seeds found in 1500 probes"
+    | Some (shard, seeds) ->
+      let pick i = List.nth seeds i in
+      let a = Result.get_ok (put_eph ~now:100.0 (make_png ~width:4 ~height:4 ~seed:(pick 0))) in
+      let _b = Result.get_ok (put_eph ~now:200.0 (make_png ~width:4 ~height:4 ~seed:(pick 1))) in
+      let meta_dir = Filename.concat (Filename.concat (A.root_dir store) "meta") shard in
+      let marker = Filename.concat meta_dir (a.sha256 ^ ".json.evicted") in
+      (try Unix.unlink marker with Unix.Unix_error (Unix.ENOENT, _, _) -> ());
+      Unix.mkdir marker 0o755;
+      let old = Unix.gettimeofday () -. A.evicted_marker_retention_seconds -. 60.0 in
+      Unix.utimes marker old old;
+      (* A sweep that meets the unlink failure returns Error. *)
+      let now_past = Unix.gettimeofday () +. 1.0 in
+      (match A.prune_evicted_markers store ~now:now_past with
+       | Ok removed -> Alcotest.fail (Printf.sprintf "expected an unlink error, removed %d" removed)
+       | Error err ->
+         Alcotest.(check bool) "unlink error is reported" true (String.length err > 0));
+      (* And put survives the same failure on its own eviction sweep. *)
+      let third =
+        match put_eph ~now:300.0 (make_png ~width:4 ~height:4 ~seed:(pick 2)) with
+        | Ok m -> m
+        | Error err -> Alcotest.fail (A.put_error_to_string err)
+      in
+      Alcotest.(check string) "a put after a failing unlink still returns its id"
+        (String.sub third.sha256 0 2) shard)
+;;
+
 let () =
   Alcotest.run
     "attachment_store"
@@ -1442,6 +1505,7 @@ let () =
         ; Alcotest.test_case "byte range grammar and the bytes it names" `Quick test_byte_ranges
         ; Alcotest.test_case "eviction marker retention window and sweep" `Quick test_evicted_marker_retention
         ; Alcotest.test_case "a put's eviction sweeps aged markers" `Quick test_eviction_sweeps_stale_marker_on_put
+        ; Alcotest.test_case "an unlink error is reported, not raised" `Quick test_eviction_sweep_unlink_error_is_reported_not_raised
         ] )
     ]
 ;;

@@ -1214,7 +1214,10 @@ let mark_ephemeral_evicted_unlocked t sha256 =
 
 (* Remove eviction markers under one [meta/<shard>] directory whose mtime is
    older than [retention_seconds] before [now]. Fails closed on a directory
-   read error; a single stat failure skips that marker. *)
+   read error, a stat error, or a real unlink error: the first such failure
+   aborts the rest of this shard (and, from the full sweep, the rest of the
+   shards) and returns [Error]. A marker that vanished between readdir and
+   unlink ([ENOENT]) is not a failure. *)
 let prune_evicted_markers_in_shard_unlocked t ~shard ~now ~retention_seconds =
   let shard_dir = Filename.concat (meta_root t) shard in
   match Fs_compat.exact_path_kind ~follow:false shard_dir with
@@ -1237,7 +1240,10 @@ let prune_evicted_markers_in_shard_unlocked t ~shard ~now ~retention_seconds =
                      Unix.unlink path;
                      incr removed
                    with
-                   | Unix.Unix_error (Unix.ENOENT, _, _) -> ())
+                   | Unix.Unix_error (Unix.ENOENT, _, _) -> ()
+                   | Unix.Unix_error (code, fn, arg) ->
+                     failure :=
+                       Some (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code)))
                | exception Unix.Unix_error (code, fn, arg) ->
                  failure := Some (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code))))
          entries;
@@ -1608,7 +1614,10 @@ let prune_ephemeral_keeper_unlocked
              (* Keep the marker set bounded as evictions accumulate: a marker
                 older than the retention window is dropped on the shard this
                 eviction touched. Already inside the store lock, so use the
-                unlocked shard sweep. *)
+                unlocked shard sweep. It runs whether or not the deletion and
+                marker write above succeeded — an aged marker is stale either
+                way — and its own failure is reported only as a warning so a
+                cleanup problem never turns this eviction into an exception. *)
              (match
                 prune_evicted_markers_in_shard_unlocked
                   t

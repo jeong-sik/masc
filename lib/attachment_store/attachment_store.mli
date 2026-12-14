@@ -400,8 +400,10 @@ val prune_evicted_markers : ?retention_seconds:float -> t -> now:float -> (int, 
 (** Remove eviction markers under [meta/<shard>/] whose mtime is older than
     [now -. retention_seconds] (default {!evicted_marker_retention_seconds}).
     Markers inside the window, and every non-marker file, are left intact.
-    Fails closed on a directory read or stat error. Returns the number of
-    removed marker files. *)
+    Fails closed on a directory read, stat, or unlink error (a marker that
+    vanished before the unlink is not an error): the first such failure stops
+    the rest of that shard, and of the whole sweep, and returns [Error].
+    Returns the number of removed marker files. *)
 
 val extract_att_ids : string -> string list
 (** Scan arbitrary text/JSON/JSONL for canonical [att_<64hex>] identifiers

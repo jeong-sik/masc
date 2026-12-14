@@ -862,6 +862,8 @@ async function runAppTest() {
   let onAirIntervalFn = null;
   let onAirCallCount = 0;
   let resolvePoll1 = null;
+  let unavailable = false;
+  let song = null;
 
   const makeOnAir = (segId, title) => ({
     channel: { id: "main", name: "Main", frequency: "FM 91.9" },
@@ -914,6 +916,8 @@ async function runAppTest() {
       }
       if (path.startsWith("/on-air")) {
         onAirCallCount += 1;
+        if (unavailable) return Promise.resolve({ ok: false, status: 503 });
+        if (song) return Promise.resolve({ ok: true, status: 200, json: async () => song });
         if (onAirCallCount === 1) {
           // Slow poll #1 (seg A) — resolves AFTER poll #2 (seg B)!
           return new Promise((resolve) => {
@@ -954,14 +958,35 @@ async function runAppTest() {
   // Recovery forces live resync
   await onAirIntervalFn();
   assert.strictEqual(syncCalls[syncCalls.length - 1].opts && syncCalls[syncCalls.length - 1].opts.force, true);
+
+  // A single stale snapshot leaves the deck running. Reopening it would interrupt the same song.
+  song = makeOnAir("song-C", "On air");
+  song.playing = { id: "song-C", kind: "track", duration: 180, elapsed: 12,
+    track: { audio_url: "/track/local:sample01" } };
+  await onAirIntervalFn();
+  const playing = syncCalls.length;
+  const stops = stopCalls;
+  unavailable = true;
+  await onAirIntervalFn();
+  unavailable = false;
+  song = { ...song, playing: { ...song.playing, elapsed: 18 } };
+  await onAirIntervalFn();
+  assert.strictEqual(stopCalls, stops);
+  assert.strictEqual(syncCalls.length, playing + 1);
+  assert.strictEqual(syncCalls.at(-1).segId, "song-C");
+  assert.ok(!syncCalls.at(-1).opts?.force, "one 503 must not restart a playing song");
+  assert.strictEqual(syncCalls.at(-1).opts?.retryNetwork, true);
+  await onAirIntervalFn();
+  assert.ok(!syncCalls.at(-1).opts?.retryNetwork);
 }
 
 runAppTest().then(() => console.log("APP_JS_OK")).catch((e) => { console.error(e); process.exit(1); });
 """
         proc2 = subprocess.run(
             [node, "-e", app_harness, str(RADIO_DIR / "site" / "app.js")],
-            check=True, capture_output=True, text=True, timeout=15,
+            capture_output=True, text=True, timeout=15,
         )
+        self.assertEqual(proc2.returncode, 0, proc2.stderr)
         self.assertIn("APP_JS_OK", proc2.stdout)
 
     def test_receiver_transitions(self):

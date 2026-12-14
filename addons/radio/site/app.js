@@ -741,10 +741,10 @@
     }
   }
 
-  function renderOnAir(data, forceResync, handoffDrift) {
+  function renderOnAir(data, syncOptions, handoffDrift) {
     if (data === latestSnapshot?.data) scheduleHandover(data, handoffDrift);
     if (handoffDrift === undefined && window.RadioPlayer
-        && window.RadioPlayer.sync(data, 0, forceResync ? { force: true } : undefined) === "deferred") return;
+        && window.RadioPlayer.sync(data, 0, syncOptions) === "deferred") return;
     const firstObservation = lastOnAir === null;
     lastOnAir = data;
     // Keep the selected dial on the same snapshot as the audible segment.
@@ -1000,12 +1000,14 @@
       const qs = channelQuery();
       const data = await fetchJson(`/on-air${qs ? "?" + qs : ""}`, ctrl.signal);
       if (mySeq !== channelSeq || myOnAirSeq !== onAirSeq) return;
-      const recovering = onAirFailures > 0;
+      // A missed snapshot leaves the current deck playing until the stop threshold.
+      const recovery = onAirFailures >= ON_AIR_FAIL_STOP_THRESHOLD ? { force: true }
+        : onAirFailures > 0 ? { retryNetwork: true } : undefined;
       onAirFailures = 0;
       // A newer reaction cue supersedes only the counters, not the playback snapshot.
       if (pushSeqAtRequest === reactionPushSeq) renderReactions(data.reactions || {});
       latestSnapshot = { data, receivedAt: Date.now() };
-      renderOnAir(data, recovering);
+      renderOnAir(data, recovery);
     } catch (err) {
       if (mySeq !== channelSeq || myOnAirSeq !== onAirSeq) return;
       if (err && err.name === "AbortError") return;
@@ -1171,7 +1173,7 @@
     if (isNowTuned) window.RadioPlayer.sync(data, drift);
     if (isNowTuned && drift > 2.5) refreshOnAir();
     // Stopping discards any delayed handoff and restores the scheduled title.
-    if (!isNowTuned || data !== lastOnAir) renderOnAir(data, false, drift);
+    if (!isNowTuned || data !== lastOnAir) renderOnAir(data, undefined, drift);
   }
   $("tune").addEventListener("click", toggleListening);
 
@@ -1520,11 +1522,11 @@
   if (window.RadioPlayer && typeof window.RadioPlayer.setOnPendingFlushed === "function") {
     window.RadioPlayer.setOnPendingFlushed((deferredData, extraDrift) => {
       if (deferredData && (!activeChannel || !deferredData.channel || deferredData.channel.id === activeChannel)) {
-        renderOnAir(deferredData, false, extraDrift);
+        renderOnAir(deferredData, undefined, extraDrift);
       }
     });
   }
-  window.RadioPlayer?.setOnHandoff?.((data, extra) => renderOnAir(data, false, extra));
+  window.RadioPlayer?.setOnHandoff?.((data, extra) => renderOnAir(data, undefined, extra));
   refreshAll();
   window.setInterval(() => {
     if (!sseOpen || !lastOnAir || latestSnapshot?.data?.continuity

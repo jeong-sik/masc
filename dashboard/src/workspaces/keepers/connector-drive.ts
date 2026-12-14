@@ -1,8 +1,8 @@
 import { asRecord, asString } from '../../lib/json-coerce'
-import { googleCollection } from './connector-google'
+import { googleCollection, googleSingle } from './connector-google'
 import { resultImage } from './connector-media'
 import {
-  collection, date, hasError, isCount, isSheetCell, list, meta, nonnegativeInt, operations, recordedArgs, serviceLink, single,
+  collection, date, hasError, isCount, isSheetCell, list, meta, nonnegativeInt, operations, recordedArgs, serviceLink,
   type ConnectorItem, type ConnectorPerson, type Registration, type Row, type SheetCell, type SheetResult, type Template,
 } from './connector-model'
 
@@ -85,19 +85,20 @@ const roles = new Map([
 function permission(row: Row): ConnectorItem | null {
   const role = asString(row.role)
   const email = asString(row.emailAddress)
-  const title = asString(row.displayName) ?? email ?? (row.type === 'anyone' ? '모든 사용자' : asString(row.type))
+  const title = row.id === 'anyoneWithLink' ? '링크가 있는 모든 사용자'
+    : asString(row.displayName) ?? email ?? (row.type === 'anyone' ? '모든 사용자' : asString(row.type))
+  const scope = row.view === 'metadata' ? '메타데이터만' : row.view === 'published' ? '게시된 버전' : asString(row.view)
   if (!title || !role) return null
   return { kind: 'reference', title, href: null, metadata: meta({
-    access: roles.get(role) ?? role, email: email !== title ? email : undefined, due: date(row.expirationTime),
+    access: [roles.get(role) ?? role, scope].filter(Boolean).join(' · '), email: email !== title ? email : undefined, due: date(row.expirationTime),
     status: row.pendingOwner === true ? '소유권 이전 대기' : undefined,
   }) }
 }
 
 // Use the formatted cells as displayed by Sheets. A formula is never evaluated.
 // Multiple GridData ranges keep their own offsets rather than being concatenated.
-function grid(block: Row, title: string): SheetResult | null {
-  const firstRow = block.startRow ?? 0
-  const firstCol = block.startColumn ?? 0
+function grid(block: Row, title: string, masked: boolean): SheetResult | null {
+  const { startRow: firstRow = 0, startColumn: firstCol = 0 } = block
   if (!isCount(firstRow) || !isCount(firstCol) || !Array.isArray(block.rowData)) return null
   const rows: SheetCell[][] = []
   for (const raw of block.rowData) {
@@ -117,14 +118,17 @@ function grid(block: Row, title: string): SheetResult | null {
     }
     rows.push(row)
   }
-  return { kind: 'sheet', range: title + ' · R' + (firstRow + 1) + 'C' + (firstCol + 1), rows }
+  const located = !masked || (block.startRow !== undefined && block.startColumn !== undefined)
+  const range = located ? title + ' · R' + (firstRow + 1) + 'C' + (firstCol + 1) : title + ' · 시작 위치 미제공'
+  return { kind: 'sheet', range, rows }
 }
 
 const spreadsheet: Template['decode'] = (_, row, input) => {
   const doc = asRecord(row?.content) ?? row
   if (!doc || hasError(doc) || hasError(asRecord(doc.properties))) return null
   const id = asString(doc.spreadsheetId)
-  const request = recordedArgs(input)?.spreadsheetId
+  const args = recordedArgs(input)
+  const request = args?.spreadsheetId
   const book = asString(asRecord(doc.properties)?.title)
   if (request != null && id && request !== id) return null
   const results = list(doc.sheets, sheet => {
@@ -139,7 +143,7 @@ const spreadsheet: Template['decode'] = (_, row, input) => {
     for (const raw of blocks) {
       const block = asRecord(raw)
       if (!block || hasError(block)) return null
-      const cells = grid(block, title)
+      const cells = grid(block, title, args?.fields != null)
       if (cells) grids.push(cells)
       else if (block.rowData != null) return null
     }
@@ -158,9 +162,9 @@ export const driveTemplates: Registration[] = [
   ...operations('googlesheets', ['get_values'], '범위 조회', sheet),
   ...operations('googlesheets', ['get_spreadsheet'], '스프레드시트', spreadsheet),
   ...operations('googledrive', ['search_files', 'list_recent_files'], '파일 검색', collection('files', driveFile)),
-  ...operations('googledrive', ['get_file_metadata'], '파일 정보', single(driveFile)),
+  ...operations('googledrive', ['get_file_metadata'], '파일 정보', googleSingle('fileId', driveFile)),
   ...operations('googledrive', ['get_file_permissions'], '공유 권한', googleCollection('permissions', permission)),
   ...operations('googledrive', ['list_file_revisions'], '수정 기록', googleCollection('revisions', revision)),
   ...operations('googledrive', ['list_shared_drives'], '공유 드라이브', googleCollection('sharedDrives', sharedDrive)),
-  ...operations('googledrive', ['get_shared_drive_metadata'], '공유 드라이브 정보', single(sharedDrive)),
+  ...operations('googledrive', ['get_shared_drive_metadata'], '공유 드라이브 정보', googleSingle('sharedDriveId', sharedDrive)),
 ]

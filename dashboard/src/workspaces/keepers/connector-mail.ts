@@ -1,4 +1,4 @@
-import { googleCollection, googleRows } from './connector-google'
+import { googleCollection, googleRows, googleSingle } from './connector-google'
 import { asRecord, asString } from '../../lib/json-coerce'
 import { isSecretJsonValue } from '../../components/primitives/structured-payload'
 import {
@@ -272,21 +272,28 @@ const threadSearch: Template['decode'] = (_, envelope, input) => {
     page: excluded || (minimum && !items.length) ? { more: false, incomplete: false, excluded } : undefined }
 }
 
-const draft = email('gmail', true)
+const draftMessage = email('gmail', true)
+function draft(row: Row, envelope: Row | null) {
+  if (row.id != null && row.draft_id != null && row.id !== row.draft_id) return null
+  const files = Array.isArray(row.attachment_filenames) ? row.attachment_filenames.map(filename => ({ filename })) : undefined
+  return draftMessage({ ...row, id: row.id ?? row.draft_id, attachments: row.attachments ?? files }, envelope)
+}
 const drafts: Template['decode'] = (_, row) => {
   if (!row) return null
   const excluded = gmailExclusions(row)
   const entries = list(googleRows(row, 'drafts', excluded ? ['omittedContent'] : []), draft)
-  return entries && excluded ? { ...entries, page: {
-    more: false, incomplete: false, excluded: { ...excluded, drafts: true },
-  } } : entries
+  const missing = row.unavailable_draft_count
+  const note = isCount(missing) && missing > 0 ? '임시 메일 ' + missing + '건의 요약을 읽지 못했습니다.' : undefined
+  return entries && { ...entries, note, page: excluded || note ? {
+    more: false, incomplete: false, excluded: excluded ? { ...excluded, drafts: true } : undefined,
+  } : undefined }
 }
 
 function label(row: Row): ConnectorItem | null {
   const title = asString(row.name)
-  if (!title || !asString(row.labelId)) return null
+  if (!title || !asString(row.labelId ?? row.id) || (row.labelId && row.id && row.labelId !== row.id)) return null
   return { kind: 'reference', title, href: null, metadata: meta({
-    type: row.labelType, messages: nonnegativeInt(row.messagesTotal), unread: nonnegativeInt(row.messagesUnread),
+    type: row.labelType ?? row.type, messages: nonnegativeInt(row.messagesTotal), unread: nonnegativeInt(row.messagesUnread),
   }) }
 }
 
@@ -294,17 +301,23 @@ function filter(row: Row): ConnectorItem | null {
   const criteria = asRecord(row.criteria)
   const action = asRecord(row.action)
   if (!asString(row.id) || !criteria || hasError(criteria) || !action || hasError(action)) return null
+  const words = (raw: unknown): string[] | null => {
+    if (raw === undefined) return []
+    return Array.isArray(raw) && raw.every(value => !!asString(value)) ? raw : null
+  }
+  const required = words(criteria.containWords)
+  const excluded = words(criteria.doesNotContainWords)
+  const add = words(action.addLabelIds)
+  const remove = words(action.removeLabelIds)
+  if (!required || !excluded || !add || !remove) return null
   const conditions = [
-    asString(criteria.query), asString(criteria.containWords),
-    asString(criteria.doesNotContainWords) && '제외 ' + criteria.doesNotContainWords,
+    asString(criteria.query), required.length && '포함 ' + required.join(' 또는 '),
+    excluded.length && '제외 ' + excluded.join(', '),
     typeof criteria.hasAttachment === 'boolean' && (criteria.hasAttachment ? '첨부 있음' : '첨부 없음'),
     isCount(criteria.size) && asString(criteria.sizeComparison) && criteria.size + ' B ' + criteria.sizeComparison,
   ].filter(Boolean).join(' · ')
-  const labels = (raw: unknown, mark: string) => Array.isArray(raw) ? raw.flatMap(id => {
-    const name = asString(id)
-    return name ? [mark + (gmailLabels.get(name) ?? name)] : []
-  }) : []
-  const updates = [...labels(action.addLabelIds, '+ '), ...labels(action.removeLabelIds, '− ')]
+  const labels = (ids: string[], mark: string) => ids.map(id => mark + (gmailLabels.get(id) ?? id))
+  const updates = [...labels(add, '+ '), ...labels(remove, '− ')]
   if (!updates.length) return null
   return { kind: 'reference', title: asString(criteria.subject) ?? '메일 필터', href: null,
     excerpt: conditions || undefined, metadata: meta({
@@ -313,7 +326,7 @@ function filter(row: Row): ConnectorItem | null {
 }
 
 export const mailTemplates: Registration[] = [
-  ...operations('gmail', ['get_draft'], '임시 메일', single(draft)),
+  ...operations('gmail', ['get_draft'], '임시 메일', googleSingle('draftId', draft, 'draft_id')),
   ...operations('gmail', ['list_drafts'], '임시보관함', drafts),
   ...operations('gmail', ['list_filters'], '필터', googleCollection('filters', filter)),
   ...operations('gmail', ['list_labels'], '라벨', googleCollection('labels', label)),

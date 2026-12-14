@@ -43,7 +43,11 @@ describe('Google Workspace reads', () => {
     ] })).toMatchObject({ items: [{ title: 'Jo', metadata: { access: '편집자' } }, { title: '모든 사용자' }] })
     expect(read('googledrive_list_file_revisions', { revisions: [{ id: '12', lastModifyingUserName: 'Bo', pinned: true }] }))
       .toMatchObject({ items: [{ title: '수정본 12', metadata: { status: '고정됨', editor: 'Bo' } }] })
+    expect(read('googledrive_get_file_permissions', {
+      permissions: [{ id: 'anyoneWithLink', type: 'anyone', role: 'reader', view: 'metadata' }],
+    })).toMatchObject({ items: [{ title: '링크가 있는 모든 사용자', metadata: { access: '뷰어 · 메타데이터만' } }] })
     const drive = { name: 'Studio', id: 'a', restrictions: { driveMembersOnly: true } }
+    expect(read('googledrive_get_shared_drive_metadata', drive, { sharedDriveId: 'b' })).toBeNull()
     for (const result of [read('googledrive_list_shared_drives', { sharedDrives: [drive] }),
       read('googledrive_get_shared_drive_metadata', drive)]) {
       expect(result).toMatchObject({ items: [{ title: 'Studio', metadata: { access: '멤버 전용' } }] })
@@ -65,6 +69,9 @@ describe('Google Workspace reads', () => {
       grids: [{ range: 'Stock · R1C1', rows: [['42', null]] }, { range: 'Stock · R4C3', rows: [[0, false]] }] }] })
     expect(JSON.stringify(result)).not.toContain('=3*14')
     expect(read(tool, data, { spreadsheetId: 'other' })).toBeNull()
+    expect(read(tool, data, { fields: ['sheets.data.rowData.values.formattedValue'] })).toMatchObject({
+      items: [{ grids: [{ range: 'Stock · 시작 위치 미제공' }, { range: 'Stock · R4C3' }] }],
+    })
     expect(open(tool, data).getByRole('table', { name: 'Stock · R4C3' })).toBeTruthy()
   })
 
@@ -88,15 +95,22 @@ describe('Google Workspace reads', () => {
     const id = 'draft1'
     const draft = { id, subject: 'Hello', plaintextBody: 'Review' }
     expect(read('gmail_get_draft', draft)).toMatchObject({ items: [{ title: 'Hello', mail: { labels: ['임시보관'] } }] })
+    expect(read('gmail_get_draft', draft, { draftId: 'unrelated' })).toBeNull()
+    expect(read('gmail_list_drafts', { drafts: [{ draft_id: id, message_id: 'another', subject: 'Saved' }],
+      unavailable_draft_count: 1, next_page_token: 'next' })).toMatchObject({
+      items: [{ title: 'Saved' }], note: expect.stringContaining('1건'), page: { more: true },
+    })
+    expect(read('gmail_list_drafts', { drafts: [{ message_id: 'another' }] })).toBeNull()
     const view = open('gmail_list_drafts', { drafts: [{ id, toRecipients: ['one@example.org'] }],
       omittedContent: { omittedReasonCounts: [{ reason: 'SPAM', omittedCount: 2 }] } })
     expect(view.getByText(/임시 메일 최소 2건/)).toBeTruthy()
     expect(view.getByText('one@example.org')).toBeTruthy()
     expect(read('gmail_list_labels', { labels: [{ labelId: 'inbox', name: 'Inbox', messagesUnread: 0 }] }))
       .toMatchObject({ items: [{ title: 'Inbox', metadata: { unread: '0' } }] })
-    expect(read('gmail_list_filters', { filters: [{ id: '1', criteria: { subject: 'Alert' },
+    expect(read('gmail_list_filters', { filters: [{ id: '1', criteria: { subject: 'Alert',
+        containWords: ['receipt', 'bill'], doesNotContainWords: ['refund'] },
       action: { addLabelIds: ['IMPORTANT'], removeLabelIds: ['INBOX'] } }] }))
-      .toMatchObject({ items: [{ title: 'Alert', metadata: { labels: '+ 중요 · − 받은편지함' } }] })
+      .toMatchObject({ items: [{ title: 'Alert', excerpt: '포함 receipt 또는 bill · 제외 refund', metadata: { labels: '+ 중요 · − 받은편지함' } }] })
   })
 
   it('keeps the Gmail lower bound separate from pages, visible messages and omitted threads', () => {
@@ -128,7 +142,7 @@ describe('Google Workspace reads', () => {
 
   it('renders Chat Markdown and quoted attribution, reactions and attachment names, with no fabricated permalink', () => {
     const message = { messageId: 'spaces/a/messages/1', plaintextBody: '**Ready**', sender: { displayName: 'Jo' },
-      quotedMessageMetadata: { plaintextBody: 'Check', sender: { displayName: 'Bo' } },
+      quotedMessageMetadata: { plaintextBody: 'Check', sender: 'Bo' },
       attachments: [{ filename: 'notes.pdf' }], reactionSummaries: [{ emoji: '👏', count: 2 }] }
     const data = { messages: [message], nextPageToken: 'keep-out' }
     const view = open('googlechat_list_messages', data)
@@ -137,6 +151,10 @@ describe('Google Workspace reads', () => {
     expect(view.getByText('👏 2')).toBeTruthy()
     expect(view.getByText('notes.pdf')).toBeTruthy()
     expect(view.container.textContent).not.toContain('keep-out')
+    const forwarded = open('googlechat_list_messages', { messages: [{ messageId: 'spaces/a/messages/2',
+      quotedMessageMetadata: { quoteType: 'FORWARD', sender: 'Bo', attachments: [{ filename: 'cover.png' }],
+        forwardedMetadata: { conversationDisplayName: 'Studio' } } }] })
+    expect(forwarded.getByText('cover.png').closest('blockquote')?.textContent).toContain('Studio')
     expect(read('googlechat_search_messages', data)).toMatchObject({ items: [{ title: 'Jo', href: null }], page: { more: true } })
     expect(read('googlechat_search_messages', { nextPageToken: 'continued' })).toMatchObject({ items: [], page: { more: true } })
     expect(read('googlechat_search_messages', { wrong: [] })).toBeNull()
@@ -149,6 +167,9 @@ describe('Google Workspace reads', () => {
       read('googlecontacts_search_directory_people', { results: [person] })]) {
       expect(result).toMatchObject({ items: [{ title: 'Mina', metadata: { email: person.email } }] })
     }
+    expect(read('googlecontacts_search_contacts', { contacts: [{ ...person, photos: [
+      { default: true, url: 'https://lh3.googleusercontent.com/default' }, { url: 'https://lh3.googleusercontent.com/mina' },
+    ] }] })).toMatchObject({ items: [{ portrait: 'https://lh3.googleusercontent.com/mina' }] })
     expect(read('googlechat_list_memberships', { memberships: [{ member: { displayName: 'Mina' }, role: 'ROLE_MEMBER' }],
       groupMemberships: [{ groupId: 'groups/1' }] })).toMatchObject({ items: [{ title: 'Mina' }, { title: 'groups/1' }] })
     expect(read('googlechat_search_conversations', { conversations: [{ displayName: 'Room', conversationId: 'spaces/a' }] }))

@@ -133,10 +133,16 @@ export const assigneeIdentity = Symbol('assigneeIdentity')
 export interface ConnectorItem {
   readonly [assigneeIdentity]?: string
   readonly durationMs?: number
+  readonly portrait?: string
   readonly grids?: readonly SheetResult[]
   readonly steps?: readonly ActionStep[]
   readonly replies?: readonly ConnectorItem[]
-  readonly quote?: { readonly author?: string; readonly text: string }
+  readonly quote?: {
+    readonly author?: string
+    readonly source?: string
+    readonly text?: string
+    readonly files: readonly ConnectorFile[]
+  }
   readonly message?: readonly MessageBlock[]
   readonly recording?: Recording
   readonly properties?: readonly ProjectField[]

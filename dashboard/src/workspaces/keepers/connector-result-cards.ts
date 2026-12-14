@@ -149,9 +149,9 @@ function cardMetadata(field: Dimension, value: string | undefined) {
 
 function itemMark(item: ConnectorItem, index: number) {
   const { kind, metadata } = item
-  if (kind === 'message') {
-    const person = item.people?.[0]
-    return html`<${ConnectorPortrait} key=${person?.avatar ?? item.title} avatar=${person?.avatar} name=${item.title} />`
+  if (kind === 'message' || item.portrait) {
+    const avatar = item.portrait ?? item.people?.[0]?.avatar
+    return html`<${ConnectorPortrait} key=${avatar ?? item.title} avatar=${avatar} name=${item.title} />`
   }
   if (item.titleEmoji) return html`<span className="connector-icon" aria-hidden="true">${item.titleEmoji}</span>`
   if (kind === 'track' && item.preview?.kind !== 'timeline') {
@@ -257,7 +257,9 @@ function ResultRow({ item, service, index }: {
       ${item.preview && item.preview.kind !== 'video' && visual(item)}
       ${item.quote && html`<blockquote className="cp-quote" dir="auto">
         ${item.quote.author && html`<strong>${item.quote.author}</strong>`}
-        <p>${item.quote.text}</p>
+        ${item.quote.source && html`<small> · ${item.quote.source}</small>`}
+        ${item.quote.text && html`<p>${item.quote.text}</p>`}
+        ${!!item.quote.files.length && html`<${ConnectorFiles} files=${item.quote.files} />`}
       </blockquote>`}
       ${item.message && html`<${ConnectorSlackBody} blocks=${item.message} />`}
       ${!item.message && item.excerpt && !open && html`<p dir="auto">${item.excerpt}</p>`}

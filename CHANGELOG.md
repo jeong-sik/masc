@@ -67,6 +67,7 @@
 - Auto-discover writable owner-owned external drives (`/Volumes/*`, `/media/<user>/*`, `/run/media/<user>/*`) as one-touch `EXTERNAL_DRIVE` presets in Settings → Storage, and fall back safely from `$HOME` to absolute `$XDG_DATA_HOME/masc-shared` or non-git `<base_path>/shared` on headless Linux/container deployments (#59391).
 - Keepers see the IDs of their other claimed and in-progress tasks alongside the current task in direct and autonomous turns. Ambiguous IDs are excluded (#59409).
 - Add pure AWS Signature Version 4 (`masc.s3_sigv4`) request signing, strict HTTPS endpoint/bucket/credential validation, and streaming `Xmlm` decoders for AWS S3, Cloudflare R2, and S3-compatible object storage (#59424).
+- Add host-side S3 / Cloudflare R2 client (`Keeper_s3_client`) with SSRF-pinned HTTPS transport, server-only `0600` credential storage under `.masc/storage/.credentials/`, and `Keeper_storage` / `Keeper_host_exchange` S3 object transfer support for Keepers and Lane Add-ons (#59425).
 
 ### Changed
 
@@ -78,6 +79,9 @@
 - After a payment refusal without a retry time, a Keeper first sends a short check on that account. A repeat HTTP 402 skips assembling the conversation. Recovery can add one short model call (#59298).
 - Keepers can discover names with `masc_keeper_list` and compare a shortlist with `masc_keeper_delegate_targets` without loading each detailed profile. Both manuals show when to request queue and roster data together (#59354).
 - Keeper guidance now covers continuing independent work during a block and checking the latest submission before revising rejected evidence (#59410).
+- Radio presenters can check their pending script separately from playable audio. Shift and news status report live facts, and the review guide keeps spoken titles tied to verified recordings (#59381).
+- Radio authors and operators can replace a failed or retained review invitation on the current Patchbay route while keeping the same script and recording. An earlier receipt loses review authority (#59389).
+- During review, radio can call the host as standby music plays or a delivery retries. Panel and relief invitations carry the relevant IDs and tools without generated directions (#59389).
 
 ### Fixed
 
@@ -188,6 +192,7 @@
 - Keep nonfinite event timestamps out of Keeper tools and working context while showing unaffected sources (#59429).
 - Check event timestamps before assigning heartbeat slots or promoting a schedule (#59430).
 - Avoid follow-up cycles and shortened idle periods triggered only by invalid event times or malformed Task verdicts (#59431).
+- Radio uses only station-declared sources for the same recording. A shorter broadcast slot cannot authorize a shorter edit, and old video guesses no longer change the song (#59428).
 
 ### Performance
 

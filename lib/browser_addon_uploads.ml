@@ -113,7 +113,7 @@ let with_claim t ~id ~actor ~route ~verb f =
     | None|Some (Preparing _|Pending _|Claimed|Releasing|Release_failed _|Consumed) -> Error "upload grant is absent, consumed or belongs to another command") in
   let* grant=grant in
   let finish () = Eio.Cancel.protect (fun () ->
-    Eio_unix.run_in_systhread (fun () -> release t ~id grant.snapshot)) in
+    Systhread_host.run ~label:__FUNCTION__ (fun () -> release t ~id grant.snapshot)) in
   Fun.protect ~finally:finish (fun () ->
     let* ()=protect (fun () -> check t) in
     match verb with

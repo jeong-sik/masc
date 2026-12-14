@@ -416,7 +416,7 @@ val live : since:change_mark option -> live
     Never steps or writes anything. The lock is a stdlib mutex that a step can
     hold for a whole call, so an Eio caller compares [since] with
     {!current_publication} first and runs this, in
-    [Eio_unix.run_in_systhread], when the mark differs or frames are running. *)
+    [Systhread_host.run], when the mark differs or frames are running. *)
 
 type sound_clip = {
   origin : int;

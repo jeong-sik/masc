@@ -148,7 +148,7 @@ let with_db ~base_path fn =
   in
   match Fs_compat.execution_context () with
   | Non_eio -> work ()
-  | Eio_fiber -> Eio_unix.run_in_systhread ~label:"public game room" work
+  | Eio_fiber -> Systhread_host.run ~label:"public game room" work
 
 let text value = Sqlite3.Data.TEXT value
 let stored_machine stmt index =

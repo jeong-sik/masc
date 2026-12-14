@@ -25,7 +25,7 @@ let in_worker work =
   in
   match (match Fs_compat.execution_context () with
     | Non_eio -> capture ()
-    | Eio_fiber -> Eio_unix.run_in_systhread ~label:"board-workspace-binding" capture)
+    | Eio_fiber -> Systhread_host.run ~label:"board-workspace-binding" capture)
   with
   | result -> result
   | exception exception_ -> Error (raised_failure exception_)

@@ -280,7 +280,7 @@ val get_bytes_by_sha256 : t -> sha256:string -> (string option, get_error) resul
 
 type blocking_runner = { run_blocking : 'a. (unit -> 'a) -> 'a }
 (** Optional offload wrapper for blocking filesystem I/O in
-    {!get_image_derivative} (e.g. [Eio_unix.run_in_systhread]), while keeping
+    {!get_image_derivative} (e.g. [Systhread_host.run]), while keeping
     [Process_eio] subprocess execution directly on the caller's Eio fiber. *)
 
 val private_png_thumbnail :

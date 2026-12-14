@@ -207,10 +207,10 @@ module FileSystem = struct
     let path_part = String.map (function ':' -> '/' | c -> c) safe_key in
     Ok Eio.Path.(t.fs / path_part)
 
-  (** Run a blocking file operation in a system thread.
-      FileSystem backend requires Eio context — no fallback. *)
+  (** Run a blocking file operation on a system thread of the host domain;
+      a caller outside Eio runs it inline. *)
   let run_blocking_file_op f =
-    Eio_unix.run_in_systhread ~label:"backend-blocking-io" f
+    Systhread_host.run ~label:"backend-blocking-io" f
 
   (* Canonicalize the nearest existing ancestor directory and reattach any
      not-yet-created segments plus the leaf basename. Never call [realpath]
@@ -248,7 +248,7 @@ module FileSystem = struct
     (try Unix.close lock_fd with Unix.Unix_error _ -> ())
 
   (* Acquire a non-blocking [F_TLOCK] on the [.lock] sidecar without dispatching
-     to [run_in_systhread] while holding the in-process mutex (avoiding
+     to [Systhread_host.run] while holding the in-process mutex (avoiding
      systhread-pool starvation). Contention waits cooperatively via Eio clock. *)
   let acquire_sidecar_lock_fd ?clock ~lock_path ~open_flags () =
     let max_attempts = 100 in
@@ -364,13 +364,13 @@ module FileSystem = struct
   (* eio_posix issues regular-file writev on the calling scheduler thread.
      Keep path resolution and lifetime under the original capability/switch,
      but pin its descriptor while the blocking payload write runs elsewhere.
-     run_in_systhread joins the job before returning; no descriptor, rename
+     Systhread_host.run joins the job before returning; no descriptor, rename
      or temporary-file cleanup can race an abandoned payload writer. *)
   let write_payload ~capture_version flow content =
     match Eio_unix.Resource.fd_opt flow with
     | None -> Eio.Flow.copy_string content flow; None
     | Some fd ->
-      Eio_unix.run_in_systhread ~label:"backend-save-payload" (fun () ->
+      Systhread_host.run ~label:"backend-save-payload" (fun () ->
         Eio_unix.Fd.use_exn "backend-save-payload" fd (fun unix_fd ->
           write_all_substring unix_fd content 0 (String.length content);
           if capture_version then

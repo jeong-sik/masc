@@ -60,7 +60,7 @@ let update_error_to_string refusal_to_string = function
    keep unblocked, and inline when the caller is not under Eio. *)
 let run_blocking label operation =
   match Eio.Fiber.is_cancelled () with
-  | true | false -> Eio_unix.run_in_systhread ~label operation
+  | true | false -> Systhread_host.run ~label operation
   | exception Effect.Unhandled _ -> operation ()
 ;;
 

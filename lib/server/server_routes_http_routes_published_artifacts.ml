@@ -336,17 +336,25 @@ let shared_markdown_renderer =
   in
   R.compose (Cmarkit_html.renderer ~safe:true ()) (R.make ~inline ~block ())
 
-let render_document (format : Published_artifact.format) content =
-  match format with
+let render_document (selected : Published_artifact.revision) content =
+  match selected.format with
   | Html -> Server_artifact_foundation.inject content
   | Markdown ->
+    let title = Buffer.create (String.length selected.title) in
+    Cmarkit_html.buffer_add_html_escaped_string title selected.title;
     let body =
       Cmarkit.Doc.of_string ~strict:false content
       |> Cmarkit_renderer.doc_to_string shared_markdown_renderer
     in
-    "<!doctype html><meta charset=\"utf-8\">\n"
-    ^ "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
-    ^ "<title>Shared artifact</title><main>" ^ body ^ "</main>"
+    (* The rendered Markdown is plain prose, so it takes the themed foundation:
+       one .masc-section gives running-text spacing and .masc-doc the reading
+       width, as in an HTML artifact. *)
+    Server_artifact_foundation.inject
+      ("<!doctype html><html data-masc-foundation=\"on\"><meta charset=\"utf-8\">\n"
+       ^ "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
+       ^ "<title>" ^ Buffer.contents title ^ "</title>"
+       ^ "<main class=\"masc-doc\"><article class=\"masc-section\">\n"
+       ^ body ^ "</article></main>")
 
 let view_shared state request reqd =
   let base_path = (Mcp_server.workspace_config state).base_path in
@@ -356,7 +364,7 @@ let view_shared state request reqd =
   | Ok `Private -> respond_private request reqd
   | Ok (`Allowed (_, _, selected, content)) ->
     Http.Response.html ~headers:shared_view_headers
-      (render_document selected.Published_artifact.format content) reqd
+      (render_document selected content) reqd
 
 let add_routes router =
   router

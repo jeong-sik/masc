@@ -805,6 +805,14 @@ let test_workspace_http_permissions () = with_base (fun base_path ->
         check "shared Markdown view is anonymous" 200 view_status;
         Alcotest.(check bool) "Markdown becomes a heading" true
           (has ">Workspace shared document</h1>" markdown);
+        Alcotest.(check bool) "shared Markdown gets the themed foundation" true
+          (has "<!doctype html><style data-masc-artifact-foundation=\"v1\">" markdown
+           && has "prefers-color-scheme: dark" markdown);
+        Alcotest.(check bool) "Markdown sits in one section of the reading column" true
+          (has "<main class=\"masc-doc\"><article class=\"masc-section\">\n<h1" markdown
+           && String.ends_with ~suffix:"</article></main>" markdown);
+        Alcotest.(check bool) "the tab shows the artifact title" true
+          (has "<title>보고서</title>" markdown);
         Alcotest.(check bool) "inline HTML remains visible as text" true
           (has "Option&lt;String&gt;" markdown);
         Alcotest.(check bool) "block HTML remains visible as text" true

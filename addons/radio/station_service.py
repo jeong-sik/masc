@@ -95,36 +95,75 @@ def identity(args) -> bytes:
 async def serve_station(sock, args, worker, version):
     """A disconnect closes only that controller's stream. Never retry a call."""
     expected = identity(args)
-    clients = set()
-    attached = asyncio.Lock()
+    clients = {}
+    active = None
+    stopping = False
+    pending = None
+
+    class Controller:
+        def __init__(self, reader):
+            self.reader = reader
+            self.tools = worker.tools
+
+        async def call(self, name, params):
+            nonlocal pending
+            if stopping or active is not self.reader:
+                raise ConnectionAbortedError
+            # A session dispatches frames sequentially. Another pending
+            # call can only belong to a disconnected predecessor.
+            if pending is not None:
+                return await worker.call(name, params, previous_pending=True)
+            pending = asyncio.current_task()
+            try:
+                return await worker.call(name, params)
+            finally:
+                pending = None
 
     async def session(reader, writer):
+        nonlocal active
+
         async def send(frame):
+            if stopping:
+                raise ConnectionAbortedError
             writer.write(frame)
             await writer.drain()
 
-        task = asyncio.current_task()
-        clients.add(task)
         try:
-            if await reader.readexactly(len(expected)) != expected or attached.locked():
+            if await reader.readexactly(len(expected)) != expected:
                 return
-            async with attached:
-                worker.air.controller_attached()
-                await send(expected)
-                await serve_frames(reader, send, worker, args.max_reply_bytes, args.installation, version)
+            if active is not None and not active.at_eof() and active.exception() is None:
+                return
+            active = reader
+            worker.air.controller_attached()
+            await send(expected)
+            await serve_frames(reader, send, Controller(reader), args.max_reply_bytes, args.installation, version)
         except (asyncio.IncompleteReadError, ConnectionError):
             pass
         finally:
+            if active is reader:
+                active = None
             writer.close()
-            clients.discard(task)
+            with contextlib.suppress(ConnectionError):
+                await writer.wait_closed()
 
-    server = await asyncio.start_unix_server(session, sock=sock, limit=frame_limit(args.max_reply_bytes))
+    def accept(reader, writer):
+        if stopping:
+            writer.transport.abort()
+            return
+        task = asyncio.create_task(session(reader, writer))
+        clients[task] = writer
+        task.add_done_callback(clients.pop)
+
+    server = await asyncio.start_unix_server(accept, sock=sock, limit=frame_limit(args.max_reply_bytes))
     try:
         await asyncio.Future()
     finally:
+        stopping = True
         server.close()
-        for task in clients:
-            task.cancel()
+        for task, writer in clients.items():
+            writer.transport.abort()
+            if task is not pending:
+                task.cancel()
         await asyncio.gather(*clients, return_exceptions=True)
         await server.wait_closed()
 
@@ -141,6 +180,9 @@ async def bridge(args):
         if await rx.readexactly(len(expected)) != expected:
             raise RuntimeError("This station does not match the installed radio controller")
         await relay(rx, tx)
+    except BaseException:
+        tx.transport.abort()
+        raise
     finally:
         tx.close()
         with contextlib.suppress(ConnectionError):
@@ -172,12 +214,18 @@ async def relay(rx, tx):
     try:
         if blocking:
             os.set_blocking(fd, False)
-        sender = asyncio.create_task(forward())
+        sender, receiver = asyncio.create_task(forward()), asyncio.create_task(receive())
         try:
-            await receive()
+            done, _ = await asyncio.wait((sender, receiver), return_when=asyncio.FIRST_COMPLETED)
+            if sender in done:
+                # A normal stdin EOF half-closes the request side. Keep
+                # collecting pending replies. A failed send must fail the link.
+                await sender
+            await receiver
         finally:
             sender.cancel()
-            await asyncio.gather(sender, return_exceptions=True)
+            receiver.cancel()
+            await asyncio.gather(sender, receiver, return_exceptions=True)
     finally:
         transport.close()
         if blocking:
@@ -205,8 +253,11 @@ def run_published():
     native = workspace_root(base) / "lane-addons" / "native-state"
     if state.name != "state" or state.parent.parent != native:
         parser.error("Use this workspace's persistent Lane state directory")
-    owner, addon = json.loads(read_private_file(state.parent / "owner", secret=True))
-    if json.loads(owner) != ["configuration", manifest["id"]] or addon != manifest["id"]:
+    # Match Lane_addon_worker_state.native_identity and ensure_native_directory.
+    instance = json.dumps(["configuration", manifest["id"]], separators=(",", ":"))
+    owner = json.dumps([instance, manifest["id"]], separators=(",", ":")).encode()
+    if (state.parent.name != hashlib.sha256(b"native:" + owner).hexdigest()
+            or read_private_file(state.parent / "owner", secret=True) != owner):
         parser.error("The persistent state belongs to a different installation")
     values = {"{state_dir}": str(state), "{max_reply_bytes}": str(manifest["resources"]["max_reply_bytes"])}
     argv = [values.get(arg, arg) for arg in command] + ["--station-service"]

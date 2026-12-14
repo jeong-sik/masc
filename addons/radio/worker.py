@@ -2120,7 +2120,7 @@ class RadioWorker:
 
         raise Refusal("unknown_tool", "Unhandled radio tool")
 
-    async def call(self, name: str, args: dict) -> dict:
+    async def call(self, name: str, args: dict, *, previous_pending: bool = False) -> dict:
         operator = name == "lane_operator"
         effect_started = False
 
@@ -2147,6 +2147,8 @@ class RadioWorker:
             else:
                 raise Refusal("invalid_entrypoint", "Use a MASC host connection")
 
+            if previous_pending and args["tool"] != "radio_status":
+                raise Refusal("controller_busy", "Check radio_status again after the previous operation settles.")
             result = await self.dispatch(actor, args["tool"], args["arguments"], mark_effect,
                                          grant=args.get("webhook_event_id"))
             if operator:

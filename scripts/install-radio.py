@@ -672,6 +672,10 @@ def install_radio(args) -> dict:
         if station_socket.exists() and not station_socket.is_socket():
             raise ValueError("station-socket must not replace an existing file")
         station_socket = parent / station_socket.name
+        # sun_path holds 108 bytes on Linux and 104 on macOS, including NUL.
+        limit = 107 if sys.platform.startswith("linux") else 103
+        if len(os.fsencode(station_socket)) > limit:
+            raise ValueError(f"Resolved station-socket path exceeds {limit} bytes")
 
     ffmpeg_bin = None
     if args.ffmpeg:

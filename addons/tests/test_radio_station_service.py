@@ -9,13 +9,18 @@ import socket
 import sys
 import tempfile
 import unittest
+from unittest.mock import AsyncMock, Mock, patch
 
 RADIO = Path(__file__).resolve().parents[1] / "radio"
 sys.path[:0] = [str(RADIO), str(RADIO.parent)]
 
-from models import TrackSource
-from station_service import bind_socket
+from air import AirEngine
+from models import LiveConfig, TrackSource
+from search import TrackSearcher
+from station_service import bind_socket, identity, relay, serve_station
 from store import RadioStore
+from voice import VoiceSynthesizer
+from worker import RadioWorker, build_parser
 
 
 @unittest.skipUnless(os.name == "posix", "Radio station service needs Unix sockets")
@@ -101,6 +106,121 @@ default_host = "host-a"
                     tx.close()
                     await tx.wait_closed()
                     return service
+
+    def service_args(self):
+        return build_parser().parse_args([*self.args, "--station-socket", str(self.link)])
+
+    async def connect(self):
+        hello = identity(self.service_args())
+        async with asyncio.timeout(5):
+            while True:
+                try:
+                    rx, tx = await asyncio.open_unix_connection(self.link, limit=524288)
+                except (FileNotFoundError, ConnectionRefusedError):
+                    await asyncio.sleep(0.02)
+                    continue
+                tx.write(hello)
+                if await rx.readline() == hello:
+                    self.addCleanup(tx.close)
+                    return rx, tx
+                tx.close()
+                await asyncio.sleep(0.02)
+
+    async def test_replacement_observes_during_synthesis_and_does_not_overlap_the_original(self):
+        db = RadioStore(self.state)
+        self.addCleanup(db.close)
+        config = LiveConfig(self.root)
+        voice = VoiceSynthesizer(db.audio_dir)
+        air = AirEngine(db, config, voice)
+        self.addAsyncCleanup(air.shutdown)
+        worker = RadioWorker(db, config, TrackSearcher(db, allow_youtube=False), air)
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def synthesize(*args, **kwargs):
+            started.set()
+            await release.wait()
+            path = db.audio_dir / "fixture-line.mp3"
+            path.write_bytes(b"ID3fixture")
+            path.chmod(0o600)
+            return path.name, 10.0
+
+        voice.synthesize = AsyncMock(side_effect=synthesize)
+
+        def request(tool, **arguments):
+            params = {"name": "lane_operator", "arguments": {
+                "tool": tool, "arguments": {"channel": "main", **arguments}
+            }}
+            return (json.dumps(dict(jsonrpc="2.0", id=1, method="tools/call", params=params)) + "\n").encode()
+
+        async def invoke(link, frame):
+            rx, tx = link
+            tx.write(frame)
+            reply = json.loads(await asyncio.wait_for(rx.readline(), 5))
+            return reply["result"]["structuredContent"]
+
+        with bind_socket(self.link) as sock:
+            server = asyncio.create_task(serve_station(sock, self.service_args(), worker, "test"))
+            try:
+                old = await self.connect()
+                before = (await invoke(old, request("radio_status")))["result"]["queue_revision"]
+                old[1].write(request("radio_speak", text="First line", consent=True, queue_revision=before))
+                await asyncio.wait_for(started.wait(), 5)
+                old[1].close()
+                await old[1].wait_closed()
+                new = await self.connect()
+                observed = (await invoke(new, request("radio_status")))["result"]["queue_revision"]
+                self.assertNotEqual(before, observed)
+                blocked = await invoke(new, request("radio_speak", text="Another line", consent=True))
+                self.assertEqual(blocked["status"], "failed_before_effect")
+                self.assertEqual(blocked["result"]["code"], "controller_busy")
+                release.set()
+                async with asyncio.timeout(5):
+                    while True:
+                        status = (await invoke(new, request("radio_status")))["result"]
+                        if status["queue_revision"] != observed:
+                            break
+                stale = await invoke(new, request("radio_speak", text="Again", consent=True, queue_revision=observed))
+                self.assertEqual(stale["result"]["code"], "queue_changed")
+                voice.synthesize.assert_awaited_once()
+                channel = status["channel"]
+                self.assertEqual(channel["queued_count"], 0)
+                self.assertEqual(channel["now_playing"]["text"], "First line")
+            finally:
+                release.set()
+                server.cancel()
+                await asyncio.gather(server, return_exceptions=True)
+
+    async def test_shutdown_with_a_backed_up_reply_and_an_unfinished_handshake(self):
+        service = await self.launch()
+        _, tx = await self.connect()
+        _, partial = await asyncio.open_unix_connection(self.link)
+        self.addCleanup(partial.close)
+        partial.write(b"radio")
+        tx.write(b'{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n' * 128)
+        await tx.drain()
+        await asyncio.sleep(0.1)
+        await self.stop(service)
+        self.assertEqual(service.returncode, 0)
+        await self.launch()
+        new = await self.start()
+        self.assertEqual(await self.call(new, "ping", {}), {})
+
+    async def test_failed_sender_closes_the_relay_while_the_station_is_waiting(self):
+        pipe = Mock()
+        rx = asyncio.StreamReader()
+        tx = Mock()
+        tx.drain = AsyncMock(side_effect=BrokenPipeError)
+        loop = asyncio.get_running_loop()
+
+        async def connect(factory, _):
+            protocol = factory()
+            protocol.data_received(b"unfinished request")
+            return pipe, protocol
+
+        with patch.object(loop, "connect_read_pipe", side_effect=connect), patch("station_service.output_pipe", return_value=None):
+            with self.assertRaises(BrokenPipeError):
+                await asyncio.wait_for(relay(rx, tx), 3)
+        pipe.close.assert_called_once()
 
     @unittest.skipUnless(importlib.util.find_spec("aiohttp"), "Web listener needs aiohttp")
     async def test_clock_and_receiver_advance_without_a_controller_and_rejoin_once(self):

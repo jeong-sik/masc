@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 from collections import deque
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 import inspect
 import logging
@@ -285,7 +286,7 @@ class AirEngine:
         self.store.configure_returns(self.config.station, self.wired_outputs)
         self.stage_active_fn = stage_active_fn
         self.vault = vault
-        self._incarnation = secrets.token_hex()
+        self._incarnation = ContextVar("radio_controller", default=secrets.token_hex())
         self.clock = clock or time.time
         self.scripts = ScriptDesk(self, installation)
         self._tick_lock = asyncio.Lock()
@@ -819,8 +820,8 @@ class AirEngine:
         return self.default_channel(actor, now)
 
     def controller_attached(self):
-        """A replacement controller must base new commands on its own observation."""
-        self._incarnation = secrets.token_hex()
+        """Scope new observations to this controller without invalidating an in-flight call."""
+        self._incarnation.set(secrets.token_hex())
 
     def queue_snapshot(self, actor: str | None, channel: str, now: float, st: StationConfig) -> tuple[str, int]:
         host, _, start, end = self.effective_host(st.channel(channel), now, st.tz())
@@ -831,7 +832,7 @@ class AirEngine:
                           if self._matches_programme(s, ch, key, now))
         current = self.current_air(ch, now)
         revision = identity(
-            "radio-queue-v2", self._incarnation, st.revision, self.store.mode().value,
+            "radio-queue-v2", self._incarnation.get(), st.revision, self.store.mode().value,
             actor, channel, host, start, end, self.store.stopped_at(channel), entries,
             key, current["id"] if current else None, eligible,
         )

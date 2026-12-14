@@ -879,7 +879,8 @@ station recordings and check the next host break before a maintenance window.
    first let MASC attach the ordinary installation to allocate that state.
 2. Create a short, private directory for the Unix socket with mode 0700.
    Include `--station-socket /private/operator/run/radio.sock` in the preview
-   and publish steps above, preserving all other options. Keep that option
+   and publish steps above, preserving all other options. Allow up to 103
+   bytes for the resolved socket path on macOS and 107 on Linux. Keep that option
    for subsequent updates. Without it, MASC owns the original embedded clock.
 3. Plan a one-time cutover. Stop the former embedded worker and confirm it
    has released both listener ports before starting the service. An older
@@ -900,6 +901,10 @@ station recordings and check the next host break before a maintenance window.
    after reattachment. Reconcile an interrupted send before retrying it.
 
 The link accepts one controller for the same package, arguments and state.
+If a controller disconnects during a send, the station can finish that send.
+Its replacement can read status immediately. Other calls return
+`controller_busy` until the earlier operation finishes. Check for the original item in the queue and
+air history before making a new decision. The link never resends a request.
 Keep its directory private and outside the web root. A controller without a
 matching station exits. A station upgrade still needs a planned service
 restart using the new package path. To return to embedded operation, stop

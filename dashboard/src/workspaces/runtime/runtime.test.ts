@@ -138,6 +138,53 @@ function emptyQuotasKeeperCostsGql(): Response {
   })
 }
 
+function emptyToolSeriesGql(): Response {
+  return jsonResponse({
+    data: {
+      toolSeries: {
+        generatedAt: 1_700_003_600,
+        windowSince: 1_699_920_000,
+        total: {
+          callCount: 0,
+          failureCount: 0,
+          failureClasses: {
+            dependencyUnavailable: 0,
+            policyRejection: 0,
+            runtimeFailure: 0,
+            workflowRejection: 0,
+            operatorCancelled: 0,
+          },
+          failureUnclassifiedCount: 0,
+          deferredCount: 0,
+          totalMs: 0,
+          p50Ms: null,
+          p95Ms: null,
+          maxMs: null,
+        },
+        buckets: [],
+        topByTime: [],
+      },
+    },
+  })
+}
+
+function emptyRuntimeMetricsGql(): Response {
+  return jsonResponse({
+    data: {
+      runtimeMetrics: {
+        __typename: 'RuntimeMetricsReady',
+        observedAt: 1_700_003_600,
+        windowMinutes: 1440,
+        bucketMinutes: 60,
+        attributedEntries: 0,
+        attributedReadings: 0,
+        unattributedEntries: 0,
+        runtimes: [],
+      },
+    },
+  })
+}
+
 function emptyRuntimeProbeGql(): Response {
   return jsonResponse({
     data: {
@@ -647,6 +694,9 @@ describe('workspaces/runtime', () => {
       if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) {
         return emptyQuotasKeeperCostsGql()
       }
+      if (isGraphqlOp(url, 'QuotasTabRuntimeMetricsQuery')) {
+        return emptyRuntimeMetricsGql()
+      }
       return jsonResponse({})
     }) as typeof fetch
 
@@ -826,44 +876,47 @@ describe('workspaces/runtime', () => {
           ],
         })
       }
-      if (url.startsWith('/api/v1/runtime/metrics')) {
+      if (isGraphqlOp(url, 'QuotasTabRuntimeMetricsQuery')) {
         return jsonResponse({
-          history: {
-            state: 'ready',
-            window_minutes: 1440,
-            observed_at: nowSec,
-            attributed_entries: 55,
-            unattributed_entries: 0,
-            runtimes: [
-              {
-                runtime_id: 'claude_sub.sonnet',
-                entry_count: 35,
-                success_count: 32,
-                error_count: 3,
-                total_tool_calls: 40,
-                total_input_tokens: 150_000,
-                total_output_tokens: 12_000,
-                total_cache_read_tokens: 110_000,
-                total_cost_usd: 0,
-                p50_latency_ms: 950,
-                p95_latency_ms: 2100,
-              },
-              {
-                runtime_id: 'codex_b.gpt',
-                entry_count: 20,
-                success_count: 20,
-                error_count: 0,
-                total_tool_calls: 15,
-                total_input_tokens: 80_000,
-                total_output_tokens: 6_000,
-                total_cache_read_tokens: 40_000,
-                total_cost_usd: 0,
-                p50_latency_ms: 1100,
-                p95_latency_ms: 2400,
-              },
-            ],
+          data: {
+            runtimeMetrics: {
+              __typename: 'RuntimeMetricsReady',
+              windowMinutes: 1440,
+              bucketMinutes: 0,
+              observedAt: nowSec,
+              attributedEntries: 55,
+              attributedReadings: 55,
+              unattributedEntries: 0,
+              runtimes: [
+                {
+                  runtimeId: 'claude_sub.sonnet',
+                  entryCount: 35,
+                  readingCount: 35,
+                  errorCount: 3,
+                  totalInputTokens: 150_000,
+                  totalOutputTokens: 12_000,
+                  cachedInput: null,
+                  totalCostUsd: 0,
+                  p50LatencyMs: 950,
+                  p95LatencyMs: 2100,
+                  buckets: [],
+                },
+                {
+                  runtimeId: 'codex_b.gpt',
+                  entryCount: 20,
+                  readingCount: 20,
+                  errorCount: 0,
+                  totalInputTokens: 80_000,
+                  totalOutputTokens: 6_000,
+                  cachedInput: null,
+                  totalCostUsd: 0,
+                  p50LatencyMs: 1100,
+                  p95LatencyMs: 2400,
+                  buckets: [],
+                },
+              ],
+            },
           },
-          specifications: [],
         })
       }
       if (isGraphqlOp(url, 'SetupInventoryReadQuery')) {
@@ -961,6 +1014,7 @@ describe('workspaces/runtime', () => {
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) return jsonResponse({ state: 'unavailable', reason: 'no history' })
       if (isGraphqlOp(url, 'SetupInventoryReadQuery')) return emptySetupInventoryGql()
       if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
+      if (isGraphqlOp(url, 'QuotasTabRuntimeMetricsQuery')) return emptyRuntimeMetricsGql()
       return jsonResponse({})
     }) as typeof fetch
     const onNavigate = vi.fn()
@@ -989,7 +1043,7 @@ describe('workspaces/runtime', () => {
   })
 
   it.each([
-    { subroute: 'tools', seriesPrefix: '/api/v1/tool-metrics/series', catalogPrefix: '/api/v1/dashboard/tools', badge: 'tools-stream-badge' },
+    { subroute: 'tools', seriesPrefix: '/api/v1/tool-metrics/series/stream', catalogPrefix: '/api/v1/dashboard/tools', badge: 'tools-stream-badge' },
     { subroute: 'efficiency', seriesPrefix: '/api/v1/models/metrics/stream', catalogPrefix: '/graphql?query=', badge: 'efficiency-stream-badge' },
   ])('grants live series to Worker and denies all fetches to Player for $subroute', async ({ subroute, seriesPrefix, catalogPrefix, badge }) => {
     // 1. Player session makes zero fetches
@@ -1037,8 +1091,8 @@ describe('workspaces/runtime', () => {
         })
       }
       if (isGraphqlOp(url, 'EfficiencyTabModelsMetricsQuery')) return emptyModelsMetricsGql()
-      if (url.startsWith('/api/v1/tool-metrics/series')) return jsonResponse({ buckets: [] })
-      if (url.startsWith('/api/v1/dashboard/keeper-costs')) return jsonResponse({ keepers: [] })
+      if (isGraphqlOp(url, 'EfficiencyTabToolSeriesQuery') || isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
+      if (isGraphqlOp(url, 'EfficiencyTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
       if (isGraphqlOp(url, 'EfficiencyTabKeeperEfficiencyQuery')) return emptyKeeperEfficiencyGql()
       return jsonResponse({})
     }) as typeof fetch
@@ -1066,7 +1120,7 @@ describe('workspaces/runtime', () => {
         sseCalls.push({ url, instanceHeader: hdrs[OBSERVER_INSTANCE_HEADER] })
         return pendingSseResponse(hdrs[OBSERVER_INSTANCE_HEADER]!)
       }
-      if (url.startsWith('/api/v1/dashboard/keeper-costs')) {
+      if (isGraphqlOp(url, 'EfficiencyTabKeeperCostsQuery')) {
         keeperCostUrls.push(url)
       }
       if (url.startsWith('/graphql') && url.includes('EfficiencyTabCacheStatsQuery')) {
@@ -1115,34 +1169,52 @@ describe('workspaces/runtime', () => {
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
         return jsonResponse({ days: 1, generated_at: 1_700_003_600, sampling: 'latest_provider_report_per_utc_day', unreadable_reports: 0, reported_no_windows: [], points: [] })
       }
-      if (url.startsWith('/api/v1/tool-metrics/series')) {
+      if (isGraphqlOp(url, 'EfficiencyTabToolSeriesQuery')) {
         return jsonResponse({
-          generated_at: 1_700_003_600,
-          window: { since: 1_699_920_000, until: 1_700_003_600, bucket: 'hour', bucket_seconds: 3600 },
-          tool: null,
-          total: { call_count: 10, failure_count: 1, failure_classes: { dependency_unavailable: 0, policy_rejection: 0, runtime_failure: 1, workflow_rejection: 0, operator_cancelled: 0 }, failure_unclassified_count: 0, deferred_count: 0, total_ms: 1200, p50_ms: 90, p95_ms: 210, max_ms: 300 },
-          buckets: [],
+          data: {
+            toolSeries: {
+              generatedAt: 1_700_003_600,
+              windowSince: 1_699_920_000,
+              total: {
+                callCount: 10,
+                failureCount: 1,
+                failureClasses: { dependencyUnavailable: 0, policyRejection: 0, runtimeFailure: 1, workflowRejection: 0, operatorCancelled: 0 },
+                failureUnclassifiedCount: 0,
+                deferredCount: 0,
+                totalMs: 1200,
+                p50Ms: 90,
+                p95Ms: 210,
+                maxMs: 300,
+              },
+              buckets: [],
+              topByTime: [],
+            },
+          },
         })
       }
       if (url.startsWith('/api/v1/dashboard/exact-lane-runs')) {
         return jsonResponse({ generated_at: '2026-11-24T00:00:00Z', count: 1, total: 1, has_more: false, runs: [{ run_id: 'r1', run_kind: 'task_verification', lane: 'verifier_exact', subject_id: 'task-1', actor: 'sangsu', started_at: 1_700_000_000, status: 'approved', elapsed_s: 2, selected_slot: null }] })
       }
-      if (url.startsWith('/api/v1/dashboard/keeper-costs')) {
+      if (isGraphqlOp(url, 'EfficiencyTabKeeperCostsQuery')) {
         return jsonResponse({
-          window_minutes: 1440,
-          keepers: [{
-            keeper_name: 'code-reviewer-sister',
-            total_cost_usd: null,
-            cost_reported_samples: 0,
-            cost_unreported_samples: 5,
-            total_input_tokens: 5000,
-            total_output_tokens: 1200,
-            total_tokens: 6200,
-            tokens_reported_samples: 5,
-            p50_latency_ms: 400,
-            p95_latency_ms: 900,
-            sample_count: 5,
-          }],
+          data: {
+            keeperCosts: {
+              generatedAt: 1_700_003_600,
+              windowMinutes: 1440,
+              keepers: [{
+                keeperName: 'code-reviewer-sister',
+                totalCostUsd: null,
+                costSamples: { reported: 0, unreported: 5 },
+                totalInputTokens: 5000,
+                totalOutputTokens: 1200,
+                totalTokens: 6200,
+                tokensSamples: { reported: 5 },
+                p50LatencyMs: 400,
+                p95LatencyMs: 900,
+                sampleCount: 5,
+              }],
+            },
+          },
         })
       }
       if (isGraphqlOp(url, 'EfficiencyTabKeeperEfficiencyQuery')) {
@@ -1198,7 +1270,13 @@ describe('workspaces/runtime', () => {
       expect(container.querySelector('[data-testid="efficiency-stream-badge"]')?.textContent).toContain('SNAPSHOT (7d)')
     })
     expect(sseCalls).toHaveLength(1)
-    expect(keeperCostUrls.every((u) => u === '/api/v1/dashboard/keeper-costs?window=1440')).toBe(true)
+    expect(keeperCostUrls.length).toBeGreaterThan(0)
+    expect(
+      keeperCostUrls.every((u) => {
+        const vars = JSON.parse(new URL(u, window.location.origin).searchParams.get('variables') ?? '{}') as { windowMinutes?: number }
+        return vars.windowMinutes === 1440
+      }),
+    ).toBe(true)
   })
 
   it('virtualizes 240+ Runtime probes cleanly under <1,000 DOM nodes and opens Exact Output Quick-Peek on click', async () => {
@@ -1428,13 +1506,27 @@ describe('workspaces/runtime', () => {
         postCalls.push({ url, body: JSON.parse(String(init.body)) })
         return jsonResponse({ ok: true, run_id: 'fus-1' })
       }
-      if (url.startsWith('/api/v1/tool-metrics/series')) {
+      if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) {
         return jsonResponse({
-          generated_at: 1_700_003_600,
-          window: { since: 1_699_920_000, until: 1_700_003_600, bucket: 'hour', bucket_seconds: 3600 },
-          tool: null,
-          total: { call_count: 5, failure_count: 0, failure_classes: { dependency_unavailable: 0, policy_rejection: 0, runtime_failure: 0, workflow_rejection: 0, operator_cancelled: 0 }, failure_unclassified_count: 0, deferred_count: 0, total_ms: 500, p50_ms: 80, p95_ms: 120, max_ms: 150 },
-          buckets: [],
+          data: {
+            toolSeries: {
+              generatedAt: 1_700_003_600,
+              windowSince: 1_699_920_000,
+              total: {
+                callCount: 5,
+                failureCount: 0,
+                failureClasses: { dependencyUnavailable: 0, policyRejection: 0, runtimeFailure: 0, workflowRejection: 0, operatorCancelled: 0 },
+                failureUnclassifiedCount: 0,
+                deferredCount: 0,
+                totalMs: 500,
+                p50Ms: 80,
+                p95Ms: 120,
+                maxMs: 150,
+              },
+              buckets: [],
+              topByTime: [],
+            },
+          },
         })
       }
       if (url.startsWith('/api/v1/dashboard/tools')) {
@@ -4531,11 +4623,8 @@ describe('workspaces/runtime', () => {
       if (isGraphqlOp(url, 'EfficiencyTabModelsMetricsQuery')) {
         return jsonResponse({ data: { modelsMetrics: { windowMinutes: 1440, bucketMinutes: 60, totalEntries: 0, totalErrorEntries: 0, models: 'broken' } } })
       }
-      if (url.startsWith('/api/v1/dashboard/keeper-costs')) {
-        return jsonResponse({ keepers: {} })
-      }
-      if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) {
-        return jsonResponse({ data: { keeperCosts: { windowMinutes: 1440, keepers: {} } } })
+      if (isGraphqlOp(url, 'EfficiencyTabKeeperCostsQuery') || isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) {
+        return jsonResponse({ data: { keeperCosts: { generatedAt: 1_700_003_600, windowMinutes: 1440, keepers: {} } } })
       }
       if (isGraphqlOp(url, 'EfficiencyTabKeeperEfficiencyQuery')) {
         return jsonResponse({ data: { keeperEfficiency: { month: '2026-11', generatedAt: 0, daysCovered: 0, fleet: null, keepers: 'bad' } } })
@@ -4578,8 +4667,8 @@ describe('workspaces/runtime', () => {
       if (isGraphqlOp(url, 'SetupInventoryReadQuery')) {
         return jsonResponse({ data: { setupInventory: { defaultRuntimeId: null, integrations: 'oops', accountEmails: [] } } })
       }
-      if (url.startsWith('/api/v1/tool-metrics/series')) {
-        return jsonResponse({ buckets: {} })
+      if (isGraphqlOp(url, 'EfficiencyTabToolSeriesQuery') || isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) {
+        return jsonResponse({ data: { toolSeries: { generatedAt: 1_700_003_600, windowSince: 1_699_920_000, total: null, buckets: {}, topByTime: [] } } })
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -4665,11 +4754,11 @@ describe('workspaces/runtime', () => {
         if (isGraphqlOp(url, 'EfficiencyTabModelsMetricsQuery')) {
           return emptyModelsMetricsGql()
         }
-        if (url.startsWith('/api/v1/tool-metrics/series')) {
-          return jsonResponse({ buckets: [] })
+        if (isGraphqlOp(url, 'EfficiencyTabToolSeriesQuery')) {
+          return emptyToolSeriesGql()
         }
-        if (url.startsWith('/api/v1/dashboard/keeper-costs')) {
-          return jsonResponse({ keepers: [] })
+        if (isGraphqlOp(url, 'EfficiencyTabKeeperCostsQuery')) {
+          return emptyQuotasKeeperCostsGql()
         }
         if (isGraphqlOp(url, 'EfficiencyTabKeeperEfficiencyQuery')) {
           return emptyKeeperEfficiencyGql()
@@ -4818,6 +4907,9 @@ describe('workspaces/runtime', () => {
       if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) {
         return emptyQuotasKeeperCostsGql()
       }
+      if (isGraphqlOp(url, 'QuotasTabRuntimeMetricsQuery')) {
+        return emptyRuntimeMetricsGql()
+      }
       if (url.startsWith('/graphql') && url.includes('ProviderAccountsReadQuery')) {
         return jsonResponse({ data: { providerAccounts: { accounts: [], runtimes: [] } } })
       }
@@ -4837,8 +4929,8 @@ describe('workspaces/runtime', () => {
         })
       }
       if (isGraphqlOp(url, 'EfficiencyTabModelsMetricsQuery')) return emptyModelsMetricsGql()
-      if (url.startsWith('/api/v1/tool-metrics/series')) return jsonResponse({ buckets: [] })
-      if (url.startsWith('/api/v1/dashboard/keeper-costs')) return jsonResponse({ keepers: [] })
+      if (isGraphqlOp(url, 'EfficiencyTabToolSeriesQuery') || isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
+      if (isGraphqlOp(url, 'EfficiencyTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
       if (isGraphqlOp(url, 'EfficiencyTabKeeperEfficiencyQuery')) return emptyKeeperEfficiencyGql()
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
         return jsonResponse({ state: 'unavailable', reason: 'disabled' })
@@ -5233,6 +5325,7 @@ describe('workspaces/runtime', () => {
       }
       if (isGraphqlOp(url, 'SetupInventoryReadQuery')) return emptySetupInventoryGql()
       if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
+      if (isGraphqlOp(url, 'QuotasTabRuntimeMetricsQuery')) return emptyRuntimeMetricsGql()
       return jsonResponse({})
     }) as typeof fetch
 
@@ -5287,6 +5380,7 @@ describe('workspaces/runtime', () => {
     }
     if (isGraphqlOp(url, 'SetupInventoryReadQuery')) return emptySetupInventoryGql()
     if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
+    if (isGraphqlOp(url, 'QuotasTabRuntimeMetricsQuery')) return emptyRuntimeMetricsGql()
     return jsonResponse({})
   }) as typeof fetch
 
@@ -5359,6 +5453,7 @@ describe('workspaces/runtime', () => {
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) return jsonResponse({ state: 'unavailable', reason: 'no history' })
       if (isGraphqlOp(url, 'SetupInventoryReadQuery')) return emptySetupInventoryGql()
       if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
+      if (isGraphqlOp(url, 'QuotasTabRuntimeMetricsQuery')) return emptyRuntimeMetricsGql()
       return jsonResponse({})
     }) as typeof fetch
 
@@ -5412,6 +5507,7 @@ describe('workspaces/runtime', () => {
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) return jsonResponse({ state: 'unavailable', reason: 'no history' })
       if (isGraphqlOp(url, 'SetupInventoryReadQuery')) return emptySetupInventoryGql()
       if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
+      if (isGraphqlOp(url, 'QuotasTabRuntimeMetricsQuery')) return emptyRuntimeMetricsGql()
       // The now tab's open Exact lane runs (D13): none.
       if (url.startsWith('/api/v1/dashboard/exact-lane-runs')) {
         return jsonResponse({ runs: [], count: 0, total: 0, has_more: false, generated_at: '2026-12-10T00:00:00Z' })
@@ -5453,6 +5549,7 @@ describe('workspaces/runtime', () => {
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) return jsonResponse({ state: 'unavailable', reason: 'no history' })
       if (isGraphqlOp(url, 'SetupInventoryReadQuery')) return emptySetupInventoryGql()
       if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
+      if (isGraphqlOp(url, 'QuotasTabRuntimeMetricsQuery')) return emptyRuntimeMetricsGql()
       return jsonResponse({})
     }) as typeof fetch
 
@@ -5466,23 +5563,27 @@ describe('workspaces/runtime', () => {
     let costsDown = false
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/dashboard/keeper-costs')) {
+      if (isGraphqlOp(url, 'EfficiencyTabKeeperCostsQuery')) {
         if (costsDown) return jsonResponse({ error: 'costs computation timed out' }, 504)
         return jsonResponse({
-          window_minutes: 1440,
-          keepers: [{
-            keeper_name: 'cost-keeper-a',
-            total_cost_usd: 2.5,
-            cost_reported_samples: 3,
-            cost_unreported_samples: 0,
-            total_input_tokens: 3000,
-            total_output_tokens: 600,
-            total_tokens: 3600,
-            tokens_reported_samples: 3,
-            p50_latency_ms: 400,
-            p95_latency_ms: 900,
-            sample_count: 3,
-          }],
+          data: {
+            keeperCosts: {
+              generatedAt: 1_700_003_600,
+              windowMinutes: 1440,
+              keepers: [{
+                keeperName: 'cost-keeper-a',
+                totalCostUsd: 2.5,
+                costSamples: { reported: 3, unreported: 0 },
+                totalInputTokens: 3000,
+                totalOutputTokens: 600,
+                totalTokens: 3600,
+                tokensSamples: { reported: 3 },
+                p50LatencyMs: 400,
+                p95LatencyMs: 900,
+                sampleCount: 3,
+              }],
+            },
+          },
         })
       }
       if (url.startsWith('/graphql') && url.includes('EfficiencyTabCacheStatsQuery')) {
@@ -5497,7 +5598,7 @@ describe('workspaces/runtime', () => {
         })
       }
       if (isGraphqlOp(url, 'EfficiencyTabModelsMetricsQuery')) return emptyModelsMetricsGql()
-      if (url.startsWith('/api/v1/tool-metrics/series')) return jsonResponse({ buckets: [] })
+      if (isGraphqlOp(url, 'EfficiencyTabToolSeriesQuery')) return emptyToolSeriesGql()
       if (isGraphqlOp(url, 'EfficiencyTabKeeperEfficiencyQuery')) return emptyKeeperEfficiencyGql()
       return jsonResponse({})
     }) as typeof fetch
@@ -5588,6 +5689,7 @@ describe('workspaces/runtime', () => {
         }
         if (isGraphqlOp(url, 'SetupInventoryReadQuery')) return emptySetupInventoryGql()
         if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
+        if (isGraphqlOp(url, 'QuotasTabRuntimeMetricsQuery')) return emptyRuntimeMetricsGql()
         return jsonResponse({})
       }) as typeof fetch
 
@@ -5660,6 +5762,7 @@ describe('workspaces/runtime', () => {
         }
         if (isGraphqlOp(url, 'SetupInventoryReadQuery')) return emptySetupInventoryGql()
         if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
+        if (isGraphqlOp(url, 'QuotasTabRuntimeMetricsQuery')) return emptyRuntimeMetricsGql()
         return jsonResponse({})
       }) as typeof fetch
 
@@ -5695,7 +5798,7 @@ describe('workspaces/runtime', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       seenUrls.push(url)
-      if (url.startsWith('/api/v1/tool-metrics/series')) return jsonResponse({ buckets: [] })
+      if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
       if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
       if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
         return jsonResponse({
@@ -5741,8 +5844,7 @@ describe('workspaces/runtime', () => {
     expect(
       seenUrls.every(
         (u) =>
-          u.startsWith('/api/v1/tool-metrics/series')
-          || u.startsWith('/api/v1/dashboard/tools')
+          u.startsWith('/api/v1/dashboard/tools')
           || u.startsWith('/graphql?query='),
       ),
     ).toBe(true)
@@ -5784,7 +5886,7 @@ describe('workspaces/runtime', () => {
     const gqlCalls: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/tool-metrics/series')) return jsonResponse({ buckets: [] })
+      if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
       if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
       if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
         gqlCalls.push(url)
@@ -5813,7 +5915,7 @@ describe('workspaces/runtime', () => {
     const gqlCalls: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/tool-metrics/series')) return jsonResponse({ buckets: [] })
+      if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
       if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
       if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
         gqlCalls.push(url)
@@ -5866,7 +5968,7 @@ describe('workspaces/runtime', () => {
       let gqlCallCount = 0
       globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input)
-        if (url.startsWith('/api/v1/tool-metrics/series')) return jsonResponse({ buckets: [] })
+        if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
         if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
         if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
           gqlCallCount += 1
@@ -5922,7 +6024,7 @@ describe('workspaces/runtime', () => {
     let gqlCallCount = 0
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/tool-metrics/series')) return jsonResponse({ buckets: [] })
+      if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
       if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
       if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
         gqlCallCount += 1
@@ -5971,7 +6073,7 @@ describe('workspaces/runtime', () => {
     const clientId = 'TWNwQ2xpZW50OmxpdmUtMDE='
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/tool-metrics/series')) return jsonResponse({ buckets: [] })
+      if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
       if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
       if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
         gqlCallCount += 1
@@ -6011,7 +6113,7 @@ describe('workspaces/runtime', () => {
     let resolveSecond!: (response: Response) => void
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/tool-metrics/series')) return jsonResponse({ buckets: [] })
+      if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
       if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
       if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
         gqlCallCount += 1
@@ -6060,7 +6162,7 @@ describe('workspaces/runtime', () => {
       let gqlCallCount = 0
       globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input)
-        if (url.startsWith('/api/v1/tool-metrics/series')) return jsonResponse({ buckets: [] })
+        if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
         if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
         if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
           gqlCallCount += 1
@@ -6137,7 +6239,7 @@ describe('workspaces/runtime', () => {
     let resolveSecond!: (response: Response) => void
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/tool-metrics/series')) return jsonResponse({ buckets: [] })
+      if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
       if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
       if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
         gqlCallCount += 1
@@ -6223,7 +6325,7 @@ describe('workspaces/runtime', () => {
     let gqlCallCount = 0
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/tool-metrics/series')) return jsonResponse({ buckets: [] })
+      if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
       if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
       if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
         gqlCallCount += 1
@@ -6277,7 +6379,7 @@ describe('workspaces/runtime', () => {
     let gqlCallCount = 0
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/tool-metrics/series')) return jsonResponse({ buckets: [] })
+      if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
       if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
       if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
         gqlCallCount += 1
@@ -6323,7 +6425,7 @@ describe('workspaces/runtime', () => {
     let gqlCallCount = 0
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/tool-metrics/series')) return jsonResponse({ buckets: [] })
+      if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
       if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
       if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
         gqlCallCount += 1
@@ -6395,7 +6497,7 @@ describe('workspaces/runtime', () => {
     let gqlCallCount = 0
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/tool-metrics/series')) return jsonResponse({ buckets: [] })
+      if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
       if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
       if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
         gqlCallCount += 1
@@ -6431,7 +6533,7 @@ describe('workspaces/runtime', () => {
     let resolveFirst!: (response: Response) => void
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/tool-metrics/series')) return jsonResponse({ buckets: [] })
+      if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
       if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
       if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
         gqlCallCount += 1
@@ -6469,7 +6571,7 @@ describe('workspaces/runtime', () => {
     const transportGet = vi.spyOn(transport, 'apiGet')
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/tool-metrics/series')) return jsonResponse({ buckets: [] })
+      if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
       if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
       if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
         return jsonResponse(makeMcpClientsPayload({ name: 'timed-client' }))
@@ -6531,8 +6633,8 @@ describe('workspaces/runtime', () => {
 
   function mockEfficiencyAuxUrl(url: string): Response | null {
     if (isGraphqlOp(url, 'EfficiencyTabModelsMetricsQuery')) return emptyModelsMetricsGql()
-    if (url.startsWith('/api/v1/tool-metrics/series')) return jsonResponse({ buckets: [] })
-    if (url.startsWith('/api/v1/dashboard/keeper-costs')) return jsonResponse({ keepers: [] })
+    if (isGraphqlOp(url, 'EfficiencyTabToolSeriesQuery')) return emptyToolSeriesGql()
+    if (isGraphqlOp(url, 'EfficiencyTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
     if (isGraphqlOp(url, 'EfficiencyTabKeeperEfficiencyQuery')) return emptyKeeperEfficiencyGql()
     if (url.startsWith('/api/v1/dashboard/provider-usage-history')) return jsonResponse({ points: [] })
     if (url.startsWith('/api/v1/exact-lane/runs')) return jsonResponse({ runs: [] })
@@ -7071,5 +7173,63 @@ describe('workspaces/runtime', () => {
     expect(container.textContent).toContain('next-session:cache:key')
     expect(container.textContent).not.toContain('ended-session:cache:key')
     expect(gqlCallCount).toBe(2)
+  })
+
+  it('QuotasTab renders RuntimeMetricsUnavailable cause honestly without fabricating metrics', async () => {
+    const runtimeMetricsCalls: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/runtime/resolved')) {
+        return jsonResponse({ config_path: null, default_route: null, default_runtime: null, runtimes: [], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [] })
+      }
+      if (url.startsWith('/api/v1/runtime/accounts')) return jsonResponse(accountsBody([]))
+      if (url.startsWith('/api/v1/dashboard/provider-usage-history')) return jsonResponse({ state: 'unavailable', reason: 'no history' })
+      if (isGraphqlOp(url, 'SetupInventoryReadQuery')) return emptySetupInventoryGql()
+      if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
+      if (isGraphqlOp(url, 'QuotasTabRuntimeMetricsQuery')) {
+        runtimeMetricsCalls.push(url)
+        return jsonResponse({
+          data: {
+            runtimeMetrics: {
+              __typename: 'RuntimeMetricsUnavailable',
+              cause: 'DIRECTORY_UNAVAILABLE',
+            },
+          },
+        })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${RuntimeWorkspace} subroute="quotas" entityTab="usage" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="qo-tokens"]')?.textContent).toContain('directory_unavailable')
+    })
+    expect(runtimeMetricsCalls).toHaveLength(1)
+    expect(container.querySelector('[data-testid="qo-token-totals"]')).toBeNull()
+  })
+
+  it('ToolsTab requests Query.toolSeries with DAY bucket on 7d snapshot window', async () => {
+    setTimeWindow('7d')
+    const seriesVars: Array<{ bucket?: string; sinceHours?: number; utcOffsetMin?: number }> = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) {
+        const rawVars = new URL(url, window.location.origin).searchParams.get('variables') ?? '{}'
+        seriesVars.push(JSON.parse(rawVars) as { bucket?: string; sinceHours?: number; utcOffsetMin?: number })
+        return emptyToolSeriesGql()
+      }
+      if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await vi.waitFor(() => {
+      expect(seriesVars.length).toBeGreaterThan(0)
+    })
+    expect(seriesVars[0]).toEqual({
+      bucket: 'DAY',
+      sinceHours: 168,
+      utcOffsetMin: localUtcOffsetMin(),
+    })
   })
 })

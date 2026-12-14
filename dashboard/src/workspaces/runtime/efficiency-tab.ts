@@ -10,7 +10,7 @@
  *      NEVER opens a 2nd concurrent view-scoped SSE!). The operator accounts' usage history is
  *      an Admin read (operator-accounts-read.ts); other sessions see one line in the panel.
  *   4. Tool Error Rate & Exact-Output Pass % (linked 1-click to /runtime/tools & /runtime/lanes)
- * - Virtualized DataTable of Keeper Spend & Prompt Cache Outcomes (/api/v1/dashboard/keeper-costs
+ * - Virtualized DataTable of Keeper Spend & Prompt Cache Outcomes (GraphQL Query.keeperCosts
  *   joined with GraphQL Query.keeperEfficiency).
  */
 
@@ -43,6 +43,14 @@ import type {
   EfficiencyTabKeeperEfficiencyQuery,
   EfficiencyTabKeeperEfficiencyQuery$data,
 } from '../../__generated__/EfficiencyTabKeeperEfficiencyQuery.graphql'
+import type {
+  EfficiencyTabKeeperCostsQuery,
+  EfficiencyTabKeeperCostsQuery$data,
+} from '../../__generated__/EfficiencyTabKeeperCostsQuery.graphql'
+import type {
+  EfficiencyTabToolSeriesQuery,
+  EfficiencyTabToolSeriesQuery$data,
+} from '../../__generated__/EfficiencyTabToolSeriesQuery.graphql'
 import type uPlot from 'uplot'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { useStoreRead, type UnansweredRead } from '../../core/relay-store-read'
@@ -52,7 +60,6 @@ import { err, ok, type Result } from '../../lib/result'
 import type { ApiError } from '../../core/transport'
 import {
   acquireViewStream,
-  apiGet,
   authSession,
   canAccessAdmin,
   canAccessMemberWorkspace,
@@ -87,9 +94,7 @@ import {
   readProviderUsageHistory,
 } from './operator-accounts-read'
 import {
-  decodeKeeperCostsPayload,
   decodeModelsMetricsPayload,
-  decodeToolMetricsSeriesPayload,
   formatCompactNumber,
   formatMs,
   formatPercent,
@@ -102,6 +107,7 @@ import {
   type KeeperCostsPayload,
   type KeeperEfficiencyPayload,
   type ModelsMetricsPayload,
+  type ToolMetricStat,
   type ToolMetricsSeriesPayload,
   type WorkspaceViewProps,
 } from './types'
@@ -580,6 +586,191 @@ function mapKeeperEfficiencyData(
   })
 }
 
+const efficiencyTabKeeperCostsQuery = graphql`
+  query EfficiencyTabKeeperCostsQuery($windowMinutes: Int!) {
+    keeperCosts(windowMinutes: $windowMinutes) {
+      windowMinutes
+      generatedAt
+      keepers {
+        keeperName
+        sampleCount
+        totalTokens
+        totalCostUsd
+        tokensSamples {
+          reported
+        }
+        costSamples {
+          reported
+          unreported
+        }
+        totalInputTokens
+        totalOutputTokens
+        p50LatencyMs
+        p95LatencyMs
+      }
+    }
+  }
+`
+
+function mapEfficiencyKeeperCosts(
+  data: EfficiencyTabKeeperCostsQuery$data['keeperCosts'] | null | undefined,
+): Result<KeeperCostsPayload, ApiError> {
+  if (!data || !Array.isArray(data.keepers)) {
+    return err({
+      kind: 'decode',
+      status: 200,
+      code: 'invalid_keeper_costs',
+      message: 'Query.keeperCosts: "keepers" 는 배열이어야 합니다.',
+      retryable: false,
+    })
+  }
+  return ok({
+    window_minutes: data.windowMinutes,
+    generated_at: data.generatedAt,
+    keepers: data.keepers.map((k) => ({
+      keeper_name: k.keeperName,
+      sample_count: k.sampleCount,
+      total_tokens: k.totalTokens ?? null,
+      total_cost_usd: k.totalCostUsd ?? null,
+      total_input_tokens: k.totalInputTokens ?? null,
+      total_output_tokens: k.totalOutputTokens ?? null,
+      tokens_reported_samples: k.tokensSamples.reported,
+      cost_reported_samples: k.costSamples.reported,
+      cost_unreported_samples: k.costSamples.unreported,
+      p50_latency_ms: k.p50LatencyMs ?? null,
+      p95_latency_ms: k.p95LatencyMs ?? null,
+    })),
+  })
+}
+
+const efficiencyTabToolSeriesQuery = graphql`
+  query EfficiencyTabToolSeriesQuery(
+    $bucket: ToolSeriesWidth!
+    $sinceHours: Int
+    $utcOffsetMin: Int
+  ) {
+    toolSeries(
+      bucket: $bucket
+      sinceHours: $sinceHours
+      utcOffsetMin: $utcOffsetMin
+    ) {
+      generatedAt
+      windowSince
+      total {
+        callCount
+        failureCount
+        failureClasses {
+          dependencyUnavailable
+          policyRejection
+          runtimeFailure
+          workflowRejection
+          operatorCancelled
+        }
+        failureUnclassifiedCount
+        deferredCount
+        totalMs
+        p50Ms
+        p95Ms
+        maxMs
+      }
+      buckets {
+        start
+        callCount
+        failureCount
+        failureClasses {
+          dependencyUnavailable
+          policyRejection
+          runtimeFailure
+          workflowRejection
+          operatorCancelled
+        }
+        failureUnclassifiedCount
+        deferredCount
+        totalMs
+        p50Ms
+        p95Ms
+        maxMs
+      }
+      topByTime {
+        name
+        usage {
+          callCount
+          failureCount
+          failureClasses {
+            dependencyUnavailable
+            policyRejection
+            runtimeFailure
+            workflowRejection
+            operatorCancelled
+          }
+          failureUnclassifiedCount
+          deferredCount
+          totalMs
+          p50Ms
+          p95Ms
+          maxMs
+        }
+      }
+    }
+  }
+`
+
+type RelayEfficiencyToolStat = EfficiencyTabToolSeriesQuery$data['toolSeries']['total']
+
+function mapEfficiencyToolStat(s: RelayEfficiencyToolStat): ToolMetricStat {
+  return {
+    call_count: s.callCount,
+    failure_count: s.failureCount,
+    failure_classes: {
+      dependency_unavailable: s.failureClasses.dependencyUnavailable,
+      policy_rejection: s.failureClasses.policyRejection,
+      runtime_failure: s.failureClasses.runtimeFailure,
+      workflow_rejection: s.failureClasses.workflowRejection,
+      operator_cancelled: s.failureClasses.operatorCancelled,
+    },
+    failure_unclassified_count: s.failureUnclassifiedCount,
+    deferred_count: s.deferredCount,
+    total_ms: s.totalMs,
+    p50_ms: s.p50Ms ?? null,
+    p95_ms: s.p95Ms ?? null,
+    max_ms: s.maxMs ?? null,
+  }
+}
+
+function mapEfficiencyToolSeries(
+  data: EfficiencyTabToolSeriesQuery$data['toolSeries'] | null | undefined,
+  bucket: 'hour' | 'day',
+): Result<ToolMetricsSeriesPayload, ApiError> {
+  if (!data || !data.total || !Array.isArray(data.buckets) || !Array.isArray(data.topByTime)) {
+    return err({
+      kind: 'decode',
+      status: 200,
+      code: 'invalid_tool_series',
+      message: 'Query.toolSeries: "buckets" 는 배열이어야 합니다.',
+      retryable: false,
+    })
+  }
+  return ok({
+    generated_at: data.generatedAt,
+    window: {
+      since: data.windowSince,
+      until: data.generatedAt,
+      bucket,
+      bucket_seconds: bucket === 'hour' ? 3600 : 86_400,
+    },
+    tool: null,
+    total: mapEfficiencyToolStat(data.total),
+    buckets: data.buckets.map((b) => ({
+      start: b.start,
+      ...mapEfficiencyToolStat(b),
+    })),
+    top_by_time: data.topByTime.map((row) => ({
+      name: row.name,
+      ...mapEfficiencyToolStat(row.usage),
+    })),
+  })
+}
+
 function windowToModelsParams(win: TimeWindow): { windowMinutes: number; bucketMinutes: number; sinceHours: number; bucket: 'hour' | 'day' } {
   switch (win) {
     case '24h': return { windowMinutes: 1440, bucketMinutes: 60, sinceHours: 24, bucket: 'hour' }
@@ -678,19 +869,33 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
       ),
       resourceCache.fetch<ToolMetricsSeriesPayload>(
         toolSeriesKey,
-        (signal) => apiGet<ToolMetricsSeriesPayload>(
-          `/api/v1/tool-metrics/series?since_hours=${params.sinceHours}&bucket=${params.bucket}&utc_offset_min=${utcOffsetMin}`,
-          { signal, decode: decodeToolMetricsSeriesPayload },
-        ),
+        async (signal) => {
+          const res = await fetchRelayQuery<EfficiencyTabToolSeriesQuery>(
+            efficiencyTabToolSeriesQuery,
+            {
+              bucket: params.bucket === 'hour' ? 'HOUR' : 'DAY',
+              sinceHours: params.sinceHours,
+              utcOffsetMin,
+            },
+            { signal },
+          )
+          if (!res.ok) return res
+          return mapEfficiencyToolSeries(res.value.toolSeries, params.bucket)
+        },
         { ttlMs: 20_000, topics: ['tool_metrics', 'telemetry'], reason },
       ),
-      // Server enforces keeper_costs_max_window_minutes = 1440 (rejects >1440 with HTTP 400)
+      // Server enforces keeper_costs_max_window_minutes = 1440 (rejects >1440)
       resourceCache.fetch<KeeperCostsPayload>(
         costsKey,
-        (signal) => apiGet<KeeperCostsPayload>('/api/v1/dashboard/keeper-costs?window=1440', {
-          signal,
-          decode: decodeKeeperCostsPayload,
-        }),
+        async (signal) => {
+          const res = await fetchRelayQuery<EfficiencyTabKeeperCostsQuery>(
+            efficiencyTabKeeperCostsQuery,
+            { windowMinutes: 1440 },
+            { signal },
+          )
+          if (!res.ok) return res
+          return mapEfficiencyKeeperCosts(res.value.keeperCosts)
+        },
         { ttlMs: 20_000, topics: ['keeper_costs', 'model_metrics', 'keeper_turn_complete', 'cost'], reason, retainOnRetryableError: true },
       ),
       resourceCache.fetch<KeeperEfficiencyPayload>(

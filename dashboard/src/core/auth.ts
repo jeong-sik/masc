@@ -358,12 +358,9 @@ async function readBrowserSession(
   //    -> { user_id, expires_at_ms, csrf_token [, reads_shared_source] }
   // 2. Live OCaml Auth_preview route: GET /api/v1/auth/whoami
   //    -> { principal: { kind: "human", id }, role: "admin" | "worker" | "player", binding }
-  // When a session is already expected (prefetched or active account re-read),
-  // start both read-only probes concurrently so high-RTT links pay one RTT.
-  const localWhoamiCtrl =
-    !prefetched?.whoamiPromise && previousAccountId !== null && typeof AbortController !== 'undefined'
-      ? new AbortController()
-      : null
+  // Reuse prefetched probes started by bootstrapAuthSession; direct callers
+  // (e.g. CSRF refresh after a 403) keep strict /auth/session -> /whoami order
+  // so an expired or switched session never sends an extra /whoami probe.
   const sessionPromise =
     prefetched?.sessionPromise
     ?? fetchWithBootstrapTimeout(
@@ -376,26 +373,11 @@ async function readBrowserSession(
       },
       timeoutMs,
     )
-  let whoamiPromise: Promise<Response> | null =
-    prefetched?.whoamiPromise
-    ?? (previousAccountId !== null
-      ? fetchWithBootstrapTimeout(
-        fetchImpl,
-        '/api/v1/auth/whoami',
-        {
-          method: 'GET',
-          credentials: 'same-origin',
-          headers: { Accept: 'application/json' },
-        },
-        timeoutMs,
-        localWhoamiCtrl?.signal,
-      )
-      : null)
+  let whoamiPromise: Promise<Response> | null = prefetched?.whoamiPromise ?? null
   // Prevent unhandled rejections if session fails before whoami is awaited.
   if (whoamiPromise) void whoamiPromise.catch(() => undefined)
   const cancelUnusedWhoami = () => {
     prefetched?.cancelWhoami?.()
-    localWhoamiCtrl?.abort()
   }
 
   let whoamiConsumed = false

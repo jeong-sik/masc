@@ -27,7 +27,8 @@ function githubNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
 }
 
-function githubItem(row: Row, field: 'issue' | 'pull_request', args: Row | null, wrapper: Row = {}): ConnectorItem | null {
+function githubItem(row: Row, field: 'issue' | 'pull_request', args: Row | null, wrapper: Row = {},
+  collection?: Row | null): ConnectorItem | null {
   const kind = asRecord(row.pull_request) ? 'pull_request' : field
   const displayTitle = asString(row.display_title) ?? asString(wrapper.display_title)
   const title = asString(row.title) ?? asString(wrapper.title) ?? displayTitle
@@ -46,7 +47,7 @@ function githubItem(row: Row, field: 'issue' | 'pull_request', args: Row | null,
   const merged = row.merged === true || date(row.merged_at) || date(asRecord(row.pull_request)?.merged_at)
   const status = pull && merged ? 'merged'
     : pull && row.draft === true && row.state === 'open' ? 'draft' : row.state
-  const target = githubDiscussion(row, wrapper, args, field, number)
+  const target = githubDiscussion(row, wrapper, args, field, number, collection)
   const href = target?.href ?? null
   return {
     kind, title: '#' + number + ' · ' + title,
@@ -77,7 +78,8 @@ function githubList(field: 'pull_request' | 'issue', nested?: string): Template[
     const args = recordedArgs(input)
     if (row?.items != null && row.issues != null) return null
     const items = nested ? row?.[nested] ?? value : row?.items ?? row?.issues ?? value
-    return list(items, item => githubItem(item, field, nested === 'sub_issues' && args ? { ...args, issue_number: undefined } : args))
+    const context = nested === 'sub_issues' && args ? { ...args, issue_number: undefined } : args
+    return list(items, item => githubItem(item, field, context, {}, nested ? null : row))
   }
 }
 
@@ -140,8 +142,9 @@ const commits: Template['decode'] = (value, _, input) => {
 
 const threads: Template['decode'] = (_, row, input) => {
   const args = recordedArgs(input)
-  return list(row?.review_threads, thread => {
-    const comments = list(thread.comments, item => githubComment(item, null, args))
+  if (!row) return null
+  return list(row.review_threads, thread => {
+    const comments = list(thread.comments, item => githubComment(item, [row, thread], args))
     const [first, ...replies] = comments?.items ?? []
     if (!first || typeof thread.is_resolved !== 'boolean') return null
     const count = thread.total_count
@@ -188,7 +191,7 @@ const checks: Template['decode'] = (_, row, input) => {
 
 const reviews: Template['decode'] = (value, _, input) => {
   const args = recordedArgs(input)
-  return list(value, row => githubComment(row, null, args))
+  return list(value, row => githubComment(row, [], args))
 }
 
 const pullDetails: Template['decode'] = (_, row, input) => row && row.diff == null && row.files == null

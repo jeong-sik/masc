@@ -62,7 +62,7 @@ const sourceFile: Template['decode'] = (_, row, input) => {
 
 const reviewStates = new Set(['APPROVED', 'CHANGES_REQUESTED', 'COMMENTED', 'DISMISSED', 'PENDING'])
 
-export function githubComment(row: Row, envelope: Row | null, args: Row | null): ConnectorItem | null {
+export function githubComment(row: Row, parents: readonly Row[], args: Row | null): ConnectorItem | null {
   const review = asRecord(row.review)
   if (hasError(review)) return null
   const status = [asString(row.state), asString(review?.state)].find(state => state && reviewStates.has(state))
@@ -75,7 +75,7 @@ export function githubComment(row: Row, envelope: Row | null, args: Row | null):
   const line = typeof row.line === 'number' && Number.isSafeInteger(row.line) && row.line > 0 ? row.line : undefined
   const time = asString(row.submitted_at ?? review?.submitted_at ?? row.created_at)
   return {
-    kind: 'message', title: author ?? (status ? '리뷰' : '댓글'), href: githubCommentLink(row, envelope, args),
+    kind: 'message', title: author ?? (status ? '리뷰' : '댓글'), href: githubCommentLink(row, parents, args),
     people: person && author ? [{ ...person, name: author, handle: undefined }] : [],
     metadata: meta({ status, path: path && path + (line ? ':' + line : '') }),
     bodyFormat: 'markdown', bodyText: body, excerpt,
@@ -85,7 +85,7 @@ export function githubComment(row: Row, envelope: Row | null, args: Row | null):
 
 export const githubComments: Template['decode'] = (value, row, input) => {
   const args = recordedArgs(input)
-  return list(row?.comments ?? value, item => githubComment(item, row, args))
+  return list(row?.comments ?? value, item => githubComment(item, row ? [row] : [], args))
 }
 
 export const repositoryTemplates: Registration[] = [

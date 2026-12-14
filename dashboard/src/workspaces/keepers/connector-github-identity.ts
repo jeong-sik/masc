@@ -91,7 +91,8 @@ function sameNumber(value: unknown, number: string) {
   return value == null || value === number || (Number.isSafeInteger(value) && String(value) === number)
 }
 
-export function githubDiscussion(row: Row, wrapper: Row, args: Row | null, kind: ThreadKind, number: number) {
+export function githubDiscussion(row: Row, wrapper: Row, args: Row | null, kind: ThreadKind, number: number,
+  collection?: Row | null) {
   const repos: string[] = []
   let href: string | null = null
   if ([args?.pr_number, args?.pullNumber, args?.issue_number, row.number, row.issue_number, row.pr_number,
@@ -103,17 +104,17 @@ export function githubDiscussion(row: Row, wrapper: Row, args: Row | null, kind:
     repos.push(target.repo)
     if (kind === target.kind || (target.kind === 'pull_request' && asRecord(row.pull_request))) href ??= target.href
   }
-  const project = githubRepository(args, [row, wrapper], repos)
+  const project = githubRepository(args, collection ? [row, wrapper, collection] : [row, wrapper], repos)
   return project ? { project, href } : null
 }
 
-export function githubCommentLink(row: Row, envelope: Row | null, args: Row | null) {
+export function githubCommentLink(row: Row, parents: readonly Row[], args: Row | null) {
   const target = discussion(asString(row.html_url) ?? asString(row.display_url) ?? row.url)
-  if (!target?.href || !githubRepository(args, envelope ? [row, envelope] : [row], [target.repo])) return null
-  if ([args?.pr_number, args?.pullNumber, args?.issue_number, envelope?.number, envelope?.pr_number,
-    envelope?.issue_number].some(n => !sameNumber(n, target.number))) return null
+  if (!target?.href || !githubRepository(args, [row, ...parents], [target.repo])) return null
+  if ([args?.pr_number, args?.pullNumber, args?.issue_number,
+    ...parents.flatMap(p => [p.number, p.pr_number, p.issue_number])].some(n => !sameNumber(n, target.number))) return null
   if ((args?.pr_number != null || args?.pullNumber != null) && target.kind !== 'pull_request') return null
-  for (const raw of [envelope?.html_url, envelope?.display_url, envelope?.url]) {
+  for (const raw of parents.flatMap(p => [p.html_url, p.display_url, p.url])) {
     if (!asString(raw)) continue
     const parent = discussion(raw)
     if (!parent || parent.repo.toLowerCase() !== target.repo.toLowerCase()

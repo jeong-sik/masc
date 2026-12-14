@@ -33,12 +33,12 @@ function outcome(row: Row) {
   return status === 'completed' ? asString(row.conclusion) ?? status : status
 }
 
-function actionLink(row: Row, job: boolean, args: Row | null) {
+function actionLink(row: Row, job: boolean, args: Row | null, parents: readonly Row[]) {
   const href = serviceLink(row.html_url, 'github.com')
   if (!href) return null
   const match = /^\/([^/]+\/[^/]+)\/actions\/runs\/(\d+)(?:\/job\/(\d+))?\/?$/.exec(new URL(href).pathname)
   if (!match) return null
-  const project = githubRepository(args, [row], [match[1]!])
+  const project = githubRepository(args, [row, ...parents], [match[1]!])
   if (!project
     || (args?.run_id != null && digits(args.run_id) !== match[2])) return null
   const run = digits(job ? row.run_id : row.id)
@@ -51,18 +51,18 @@ function commit(row: Row) {
   return sha && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(sha) ? sha : undefined
 }
 
-function workflow(row: Row, args: Row | null): ConnectorItem | null {
+function workflow(row: Row, args: Row | null, parents: readonly Row[] = []): ConnectorItem | null {
   const title = asString(row.name) ?? asString(row.display_title)
   const status = outcome(row)
   if (!title || !digits(row.id) || !status) return null
-  const link = actionLink(row, false, args)
+  const link = actionLink(row, false, args, parents)
   const actor = githubPerson('actor', row.triggering_actor ?? row.actor)
   const display = asString(row.display_title)
   const { durationMs, ...times } = timing(row)
   return {
     kind: 'deployment', title, href: link?.href ?? null, people: actor ? [actor] : [],
     durationMs, metadata: meta({
-      status, branch: row.head_branch, runNumber: digits(row.run_number), project: link?.project ?? (!row.html_url && githubRepository(args, [row])),
+      status, branch: row.head_branch, runNumber: digits(row.run_number), project: link?.project ?? (!row.html_url && githubRepository(args, [row, ...parents])),
       actor: (actor?.handle ?? actor?.name)?.toLowerCase(), event: row.event, attempt: digits(row.run_attempt), commit: commit(row),
       ...times, updated: instant(row.updated_at),
     }),
@@ -80,12 +80,12 @@ function step(raw: unknown): ActionStep | undefined {
   return { name, number, status, elapsed: timing(row).elapsed }
 }
 
-function job(row: Row, args: Row | null): ConnectorItem | null {
+function job(row: Row, args: Row | null, parents: readonly Row[] = []): ConnectorItem | null {
   const title = asString(row.name)
   const status = outcome(row)
   if (!title || !digits(row.id) || !status) return null
   if (row.steps != null && !Array.isArray(row.steps)) return null
-  const link = actionLink(row, true, args)
+  const link = actionLink(row, true, args, parents)
   const steps: ActionStep[] = []
   for (const raw of Array.isArray(row.steps) ? row.steps : []) {
     const item = step(raw)
@@ -120,11 +120,11 @@ function actions(key: 'workflow_runs' | 'jobs' | 'run'): Template['decode'] {
   }
 }
 
-function definition(row: Row, args: Row | null): ConnectorItem | null {
+function definition(row: Row, args: Row | null, parents: readonly Row[]): ConnectorItem | null {
   const title = asString(row.name)
   const link = serviceLink(row.html_url, 'github.com')
   const match = link && /^\/([\w.-]+\/[\w.-]+)\/(?:actions\/workflows|blob)\/(.+)$/.exec(new URL(link).pathname)
-  const href = match && githubRepository(args, [row], [match[1]!]) ? link : null
+  const href = match && githubRepository(args, [row, ...parents], [match[1]!]) ? link : null
   return title ? { kind: 'deployment', title, href,
     metadata: meta({ status: row.state, path: row.path, updated: instant(row.updated_at) }) } : null
 }
@@ -138,7 +138,7 @@ function artifact(row: Row): ConnectorItem | null {
       status: row.expired === true ? '만료' : undefined, updated: instant(row.updated_at) }) } : null
 }
 
-type ActionItem = (row: Row, args: Row | null) => ConnectorItem | null
+type ActionItem = (row: Row, args: Row | null, parents: readonly Row[]) => ConnectorItem | null
 
 // The consolidated API nests its page under the method-specific field.
 // Reuse the same item readers and retain the inner page's reported total.
@@ -149,7 +149,8 @@ function actionList(field: string, items: string, read: ActionItem): Template['d
     const page = asRecord(row[field]) ?? row
     if (hasError(page)) return null
     const context = read === job && args?.resource_id != null ? { ...args, run_id: args.resource_id } : args
-    const result = list(page[items], item => read(item, context))
+    const parents = page === row ? [row] : [row, page]
+    const result = list(page[items], item => read(item, context, parents))
     return result && { ...result, page: pageInfo('github', page, result.items.length, input, result.page) }
   }
 }
@@ -160,7 +161,7 @@ function actionGet(field: string, read: ActionItem): Template['decode'] {
     if (!row) return null
     const item = Object.hasOwn(row, field) ? row[field] : row
     return list([item], entry => {
-      const result = read(entry, args)
+      const result = read(entry, args, entry === row ? [] : [row])
       const id = digits(args?.resource_id)
       return result && id && digits(entry.id) !== id ? { ...result, href: null } : result
     })

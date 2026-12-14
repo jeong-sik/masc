@@ -118,6 +118,22 @@ describe('GitHub MCP method-specific results', () => {
     }
   })
 
+  it('keeps the text but drops links when a parent page or review thread names another target', () => {
+    const other = { repository_full_name: 'team/other' }
+    const method = 'get_review_comments'
+    const thread = { id: 't', is_resolved: false, comments: [comment, { ...comment, id: 2 }] }
+    for (const page of [
+      { ...other, review_threads: [thread] }, { pr_number: 9, review_threads: [thread] },
+      { review_threads: [{ ...thread, ...other }] }, { review_threads: [{ ...thread, pr_number: 9 }] },
+    ]) {
+      expect(read('pull_request_read', { ...pr, method }, page)).toMatchObject({
+        items: [{ title: '@Jo', href: null, replies: [{ href: null }] }],
+      })
+    }
+    const item = { title: 'Test', number: 7, html_url: base + '/issues/7' }
+    expect(read('list_issues', repo, { ...other, items: [item] })).toMatchObject({ items: [{ href: null }] })
+  })
+
   it('uses the canonical slug for chart groups and validates each result against the selected repositories', () => {
     const selector = { repository_full_name: ['team/demo', 'team/show'] }
     const items = [pull, 'https://github.com/Team/Demo/pull/7/files', 'https://github.com/team/other/pull/7']
@@ -142,6 +158,12 @@ describe('GitHub MCP method-specific results', () => {
       kind: 'list', page: { total: 2, more: false }, items: [{ href: job.html_url }],
     })
     expect(read('actions_list', { ...repo, method, resource_id: '9' }, response)).toMatchObject({ items: [{ href: null }] })
+    const other = { repository_full_name: 'team/other' }
+    expect(read('actions_list', { ...repo, method }, { ...response, ...other })).toMatchObject({ items: [{ href: null }] })
+    expect(read('actions_list', { ...repo, method }, { method, workflow_jobs: { ...other, jobs: [job] } }))
+      .toMatchObject({ items: [{ href: null }] })
+    expect(read('actions_get', { ...repo, method: 'get_workflow_run' }, { workflow_run: run, ...other }))
+      .toMatchObject({ items: [{ title: 'CI', href: null }] })
     expect(read('actions_list', { method: 'list_workflow_runs' }, response)).toBeNull()
     expect(read('actions_list', { method: 'list_workflow_runs' }, { workflow_runs: { workflow_runs: [run] } }))
       .toMatchObject({ items: [{ title: 'CI', href: run.html_url }] })

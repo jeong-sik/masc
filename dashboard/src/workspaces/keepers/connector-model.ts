@@ -143,7 +143,7 @@ export interface SheetResult {
 export interface ListResult {
   readonly kind: 'list'
   readonly items: readonly ConnectorItem[]
-  readonly page?: { readonly more: boolean; readonly incomplete: boolean }
+  readonly page?: { readonly more: boolean; readonly incomplete: boolean; readonly unreadCount?: number }
 }
 export interface DocumentPage {
   readonly format?: 'markdown' | 'code'

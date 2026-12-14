@@ -22,7 +22,7 @@ describe('Reading recorded appointments', () => {
     })
     expect(view.getByText('종일 · 2028-02-28 – 2028-02-29')).toBeTruthy()
     expect(view.getByText('종일')).toBeTruthy()
-    expect(view.getByText('내 응답 · 참석')).toBeTruthy()
+    expect(view.getByText('캘린더 응답 · 참석')).toBeTruthy()
     expect(view.getByText('다음 페이지가 있습니다.')).toBeTruthy()
     expect(view.queryByText('not-displayed')).toBeNull()
     fireEvent.click(view.getByRole('radio', { name: '표' }))
@@ -72,5 +72,111 @@ describe('Reading recorded appointments', () => {
     { start: '2026-04-01T19:00:00' },
   ])('keeps invalid and conflicting time data in the original for %j', fields => {
     expect(connectorResult('googlecalendar_get_event', JSON.stringify({ ...main, ...fields }))).toBeNull()
+  })
+})
+
+describe('Calendar batches and shared calendar copies', () => {
+  afterEach(cleanup)
+  const failed = { error: 'not_found', detail: 'private failure details' }
+  const link = 'https://calendar.google.com/calendar/event?eid=abc'
+  const meet = 'https://meet.google.com/abc-defg-hij'
+
+  it.each(['google_calendar_batch_read_event', 'googlecalendar_batch_read_event'])(
+    'preserves the returned events in order and counts only per-event errors for %s', tool => {
+      const responses = [failed, main, { error: 'gone' }, { ...main, id: 'second', summary: 'Doors open', description: '<b>Bring ID</b>' }]
+      const result = connectorResult(tool, JSON.stringify({ structuredContent: { responses } }))
+      expect(result).toMatchObject({
+        kind: 'list', page: { more: false, incomplete: true, unreadCount: 2 },
+        items: [{ title: 'Rehearsal' }, { title: 'Doors open' }],
+      })
+      const view = show(tool, { responses })
+      expect(view.getAllByRole('button', { name: /일정 상세/ })).toHaveLength(2)
+      expect(view.getByText('일정 2건을 읽지 못했습니다.')).toBeTruthy()
+      expect(view.queryByText(/private failure details|not_found|gone/)).toBeNull()
+      fireEvent.click(view.getByRole('radio', { name: '표' }))
+      const table = within(view.getByRole('table'))
+      expect(table.getByText('Rehearsal')).toBeTruthy()
+      expect(table.getByText('Doors open')).toBeTruthy()
+      expect(table.queryByText(/<b>/)).toBeNull()
+    })
+
+  it('keeps all failures, envelope errors and malformed responses in the original record', () => {
+    for (const raw of [
+      { responses: [failed] }, { responses: [main], error: 'batch failed' },
+      { responses: [main, { error: 'missing', detail: 7 }] }, { responses: [main, { error: {} }] },
+      { responses: [main, { ...main, error: 'failed' }] }, { responses: [main, { isError: true }] },
+      { responses: [main, { id: 'unreadable' }] },
+    ]) {
+      expect(connectorResult('google_calendar_batch_read_event', JSON.stringify(raw))).toBeNull()
+    }
+    const result = connectorResult('google_calendar_batch_read_event', JSON.stringify({ responses: [main] }))
+    expect(result?.kind === 'list' && result.page).toBeUndefined()
+  })
+
+  it.each([
+    { is_self: true, response_status: 'accepted' },
+    { self: true, responseStatus: 'accepted' },
+  ])('reports the copy response once for %j without claiming the user is attending', attendee => {
+    const attendees = [{ email: 'shared@example.org', ...attendee }, { display_name: 'Han', response_status: 'declined' }]
+    const view = show('google_calendar_read_event', { ...main, attendees })
+    expect(view.getByText('캘린더 응답 · 참석')).toBeTruthy()
+    expect(view.queryByText(/내 응답/)).toBeNull()
+    expect(view.getByText('참석 1')).toBeTruthy()
+    expect(view.getByText('불참 1')).toBeTruthy()
+    view.unmount()
+    const search = show('google_calendar_search_events', { events: [{ ...main, attendees, my_response_status: 'accepted' }] })
+    expect(search.getAllByText('캘린더 응답 · 참석')).toHaveLength(1)
+  })
+
+  it('does not infer a response from an organizer, unrelated guest or conflicting replies', () => {
+    const self = { display_name: 'Studio', is_self: true, response_status: 'accepted' }
+    for (const fields of [
+      { organizer: self, attendees: [{ ...self, is_self: false }] },
+      { attendees: [self], my_response_status: 'declined' },
+      { attendees: [self, { ...self, response_status: 'declined' }] },
+    ]) {
+      const view = show('google_calendar_fetch', { ...main, ...fields })
+      expect(view.queryByText(/캘린더 응답|내 응답/)).toBeNull()
+      view.unmount()
+    }
+  })
+
+  it('compares offsetless times only within their reported zone and rejects reversed intervals', () => {
+    const start = { dateTime: '2026-01-02T10:00:00', timeZone: 'Asia/Seoul' }
+    const end = { dateTime: '2026-01-02T09:00:00', timeZone: 'Asia/Seoul' }
+    expect(connectorResult('googlecalendar_get_event', JSON.stringify({ ...main, start, end }))).toBeNull()
+    const valid = show('googlecalendar_get_event', { ...main, start, end: { dateTime: '2026-01-03T09:00' } })
+    expect(valid.getByText('10:00 – 2026-01-03 09:00')).toBeTruthy()
+    expect(valid.getByText('Asia/Seoul')).toBeTruthy()
+  })
+
+  it('accepts the recorded web_link for fetch and search with blank display URLs', () => {
+    const event = { ...main, display_url: '', web_link: link }
+    for (const [tool, raw] of [['google_calendar_fetch', event], ['google_calendar_search', { events: [event] }]] as const) {
+      const view = show(tool, raw)
+      expect(view.getByRole('link', { name: 'Rehearsal' }).getAttribute('href')).toBe(link)
+      view.unmount()
+    }
+  })
+
+  it('keeps details readable without promoting conflicting calendar or meeting links', () => {
+    const video = (uri: string) => ({ entryPoints: [{ entryPointType: 'video', uri }] })
+    for (const fields of [
+      { display_url: link, web_link: link + '2' },
+      { web_link: 'https://www.google.com/url?q=example.org' },
+      { hangout_link: 'https://meet.google.com.example.org/abc-defg-hij' },
+      { hangout_link: 'https:////meet.google.com/abc-defg-hij' },
+      { hangout_link: 'https://meet.google.com/new' },
+      { hangout_link: 'https://meet.google.com/landing' },
+      { display_url: 'https://www.google.com/search?q=test' },
+      { hangout_link: meet, conferenceData: video('https://meet.google.com/xyz-defg-hij') },
+    ]) {
+      const view = show('google_calendar_fetch', { ...main, ...fields })
+      expect(view.getByText('Rehearsal')).toBeTruthy()
+      expect(view.queryByRole('link')).toBeNull()
+      view.unmount()
+    }
+    const matching = show('googlecalendar_get_event', { ...main, hangoutLink: meet, conferenceData: video(meet + '?authuser=1') })
+    expect(matching.getByRole('link', { name: 'Google Meet 참여' }).getAttribute('href')).toBe(meet)
   })
 })

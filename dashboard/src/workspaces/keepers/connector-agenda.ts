@@ -12,7 +12,7 @@ const state = new Map([['confirmed', '확정'], ['tentative', '잠정'], ['cance
 export function ConnectorAgenda({ item, agenda }: { readonly item: ConnectorItem; readonly agenda: Agenda }) {
   const [open, setOpen] = useState(false)
   const { location, organizer, status, start, end, endExclusive } = item.metadata
-  const { guests, documents, meet, time, day, zone, myReply, omitted } = agenda
+  const { guests, documents, meet, time, day, zone, calendarReply, omitted } = agenda
   const [, month, date] = day.split('-')
   const name = status && (state.get(status) ?? status)
   const replies = new Map<string, number>()
@@ -35,7 +35,7 @@ export function ConnectorAgenda({ item, agenda }: { readonly item: ConnectorItem
           ${item.href ? html`<a href=${item.href} target="_blank" rel="noopener noreferrer">
               <bdi>${item.title}</bdi><${ExternalLink} size=${13} aria-hidden="true" /></a>` : html`<strong>${item.title}</strong>`}
           ${name && html`<small>${name}</small>`}
-          ${myReply && html`<small>내 응답 · ${myReply}</small>`}
+          ${calendarReply && html`<small>캘린더 응답 · ${calendarReply}</small>`}
         </div>
         ${(location || organizer) && html`<div className="cg-line">
           ${location && html`<span><${MapPin} size=${14} aria-hidden="true" /><bdi>${location}</bdi></span>`}

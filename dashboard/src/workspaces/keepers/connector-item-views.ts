@@ -31,7 +31,21 @@ function counts(items: readonly ConnectorItem[], field: Dimension) {
 }
 
 function tableText(item: ConnectorItem) {
-  return item.excerpt ?? item.bodyText
+  return item.excerpt ?? (item.bodyFormat === 'html' ? undefined : item.bodyText)
+}
+
+// Sort absolute instants chronologically. An all-day's first boundary is
+// a date on this calendar, not UTC midnight on the previous local day.
+function calendarSort(field: Dimension, items: readonly ConnectorItem[]) {
+  if ((field !== 'start' && field !== 'end') || !items.some(item => item.agenda)) return
+  return (item: ConnectorItem) => {
+    const value = item.metadata[field]
+    if (!value) return ''
+    const day = /^\d{4}-\d\d-\d\d$/.test(value)
+    if (!day && !/(?:Z|[+-]\d\d:\d\d)$/.test(value)) return value
+    const instant = new Date(day ? value + 'T00:00:00' : value)
+    return Number.isFinite(instant.getTime()) ? instant.toISOString() : value
+  }
 }
 
 function columns(fields: readonly Dimension[], items: readonly ConnectorItem[]): DataTableColumn<ConnectorItem>[] {
@@ -63,6 +77,7 @@ function columns(fields: readonly Dimension[], items: readonly ConnectorItem[]):
     ...fields.map(field => ({
       id: field, header: columnNames[field], width: '8rem', sortable: true,
       accessor: (item: ConnectorItem) => item.metadata[field],
+      sortValue: calendarSort(field, items),
       cell: (item: ConnectorItem) => bylines(item, field) ?? item.metadata[field]
         ?? html`<span className="dtable-absent">${tCommon('empty')}</span>`,
     })),

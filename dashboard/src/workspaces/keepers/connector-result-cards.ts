@@ -342,7 +342,8 @@ function ConnectorResultCards({ result, showLabel = true, attachments, hasGaller
       ${result.kind === 'list' && html`
         ${result.items.length === 0 && html`<p>${result.page
           ? '이 페이지에는 항목이 없습니다.' : '검색 결과가 없습니다.'}</p>`}
-        ${result.page?.incomplete && html`<p>검색이 완료되지 않았습니다.</p>`}
+        ${result.page?.incomplete && html`<p>${result.page.unreadCount
+          ? `일정 ${result.page.unreadCount}건을 읽지 못했습니다.` : '검색이 완료되지 않았습니다.'}</p>`}
         ${result.page?.more && html`<p>다음 페이지가 있습니다.</p>`}
         ${result.items.length > 0 && html`
           <${ConnectorItemViews} items=${result.items}>

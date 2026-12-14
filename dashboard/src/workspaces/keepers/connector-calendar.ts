@@ -9,7 +9,7 @@ export interface Agenda {
   readonly time: string
   readonly range?: boolean
   readonly zone?: string
-  readonly myReply?: string
+  readonly calendarReply?: string
   readonly guests: readonly { name: string; reply?: string; optional: boolean; resource: boolean }[]
   readonly omitted: boolean
   readonly meet: string | null
@@ -58,7 +58,20 @@ function times(start: string, end?: string, startZone?: string, endZone?: string
   if (!first || (end && !last)) return
   if (!last) return { day: first.day, time: first.time, zone: first.zone }
   if (first.ms !== null && last.ms !== null && last.ms < first.ms) return
+  if (first.ms === null && last.ms === null && first.zone === last.zone && end) {
+    // Compare only the recorded wall times. No UTC offset is implied.
+    const wall = (value: string) => value.length === 16 ? value + ':00' : value.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '')
+    if (wall(end) < wall(start)) return
+  }
   const other = last.day === first.day ? '' : last.day + ' '
+  if (first.ms !== null && last.ms !== null
+    && new Date(first.ms).getTimezoneOffset() !== new Date(last.ms).getTimezoneOffset()) {
+    // The clock can move backwards mid-event. Name both offsets.
+    const local = new Intl.DateTimeFormat('ko-KR', {
+      hourCycle: 'h23', hour: '2-digit', minute: '2-digit', timeZoneName: 'shortOffset',
+    })
+    return { day: first.day, time: `${local.format(first.ms)} – ${other}${local.format(last.ms)}`, zone: first.zone }
+  }
   const time = last.zone === first.zone ? `${first.time} – ${other}${last.time}`
     : `${first.time} ${first.zone} – ${other}${last.time}`
   return { day: first.day, time, zone: last.zone }
@@ -69,16 +82,39 @@ function human(person: Row | null) {
   return asString(person.displayName) ?? asString(person.display_name) ?? asString(person.email)
 }
 
+function verifiedLink(values: unknown[], hosts: string[], identity: (url: URL) => string | undefined) {
+  let target: string | undefined
+  let href: string | null = null
+  for (const value of values) {
+    if (value == null || (typeof value === 'string' && !value.trim())) continue
+    if (typeof value !== 'string' || !/^https:\/\/[a-z\d.-]+(?::443)?\//i.test(value) || /[\\\s]/.test(value)) return null
+    const link = serviceLink(value, ...hosts)
+    if (!link) return null
+    const key = identity(new URL(link))
+    if (!key || (target && key !== target)) return null
+    target = key
+    href ??= link
+  }
+  return href
+}
+
+function eventLink(row: Row) {
+  return verifiedLink([row.htmlLink, row.display_url, row.web_link, row.url],
+    ['calendar.google.com', 'www.google.com'], url => {
+      const ids = url.searchParams.getAll('eid')
+      if (/^\/calendar\/(?:u\/\d+\/)?event\/?$/.test(url.pathname)) return ids.length === 1 ? ids[0] : undefined
+      const id = /^\/calendar\/(?:u\/\d+\/)?r\/eventedit\/([\w=-]+)\/?$/.exec(url.pathname)?.[1]
+      return ids.length === 0 || (ids.length === 1 && ids[0] === id) ? id : undefined
+    })
+}
+
 function meeting(row: Row) {
   if (row.status === 'cancelled') return null
   const conference = asRecord(row.conferenceData)
   const links = !hasError(conference) && Array.isArray(conference?.entryPoints)
     ? conference.entryPoints.map(asRecord).filter(p => p?.entryPointType === 'video' && !hasError(p)).map(p => p?.uri) : []
-  for (const raw of [row.hangoutLink, row.hangout_link, ...links]) {
-    const href = serviceLink(raw, 'meet.google.com')
-    if (href && new URL(href).pathname.length > 1) return href
-  }
-  return null
+  return verifiedLink([row.hangoutLink, row.hangout_link, ...links], ['meet.google.com'],
+    url => /^\/([a-z]{3}-[a-z]{4}-[a-z]{3})\/?$/.exec(url.pathname)?.[1])
 }
 
 function event(row: Row): ConnectorItem | null {
@@ -95,11 +131,18 @@ function event(row: Row): ConnectorItem | null {
   const when = first ? dates(start, end) : times(start, end, asString(begin?.timeZone), asString(finish?.timeZone))
   if (!when) return null
 
+  // Both search and detail RSVP fields describe this calendar copy, which may be shared.
+  const calendarReplies = new Set<string>()
+  const explicit = responses.get(asString(row.my_response_status) ?? '')
+  if (explicit) calendarReplies.add(explicit)
   const guests = Array.isArray(row.attendees) ? row.attendees.flatMap(raw => {
     const guest = asRecord(raw)
-    const name = human(guest)
-    if (!guest || !name) return []
+    if (!guest || hasError(guest)) return []
     const reply = responses.get(asString(guest.responseStatus ?? guest.response_status) ?? '')
+    if (reply && (guest.self === true || guest.is_self === true)
+      && guest.self !== false && guest.is_self !== false) calendarReplies.add(reply)
+    const name = human(guest)
+    if (!name) return []
     return [{ name, reply, optional: guest.optional === true, resource: guest.resource === true }]
   }) : []
   const documents = Array.isArray(row.attachments) ? row.attachments.flatMap(raw => {
@@ -112,17 +155,18 @@ function event(row: Row): ConnectorItem | null {
   const omitted = row.attendeesOmitted === true || row.attendees_omitted === true
   return {
     kind: 'event', title,
-    href: serviceLink(row.htmlLink ?? row.display_url ?? row.url, 'calendar.google.com', 'www.google.com'),
+    href: eventLink(row),
     metadata: meta({
       start, end: first ? undefined : end, endExclusive: first ? end : undefined,
       organizer: human(asRecord(row.organizer)), status: row.status, location: row.location,
       guests: guests.map(guest => guest.name).join(', '),
     }),
     bodyText: asString(row.description),
+    bodyFormat: /<[a-z][^>]*>/i.test(asString(row.description) ?? '') ? 'html' : undefined,
     agenda: {
       ...when, time: unset ? when.time + ' · 종료 미정' : when.time,
       guests, documents, omitted, meet: meeting(row),
-      myReply: responses.get(asString(row.my_response_status) ?? ''),
+      calendarReply: calendarReplies.size === 1 ? [...calendarReplies][0] : undefined,
       repeat: !!asString(row.recurringEventId ?? row.recurring_event_id)
         || (Array.isArray(row.recurrence) && row.recurrence.length > 0),
     },
@@ -130,7 +174,22 @@ function event(row: Row): ConnectorItem | null {
 }
 
 const events: Template['decode'] = (value, row) => list(row?.items ?? row?.events ?? value, event)
-const batch: Template['decode'] = (_, row) => list(row?.responses, event)
+const batch: Template['decode'] = (_, row) => {
+  if (!Array.isArray(row?.responses)) return null
+  // Only the batch tool declares a per-event error alternative. Other failures
+  // and malformed events must still fall back to the original record.
+  const records = row.responses.filter(raw => {
+    const entry = asRecord(raw)
+    return !entry || !asString(entry.error) || (entry.detail != null && typeof entry.detail !== 'string')
+      || Object.keys(entry).some(key => key !== 'error' && key !== 'detail')
+  })
+  const unreadCount = row.responses.length - records.length
+  if (unreadCount && !records.length) return null
+  const result = list(records, event)
+  if (!result || !unreadCount) return result
+  const page = { more: false, incomplete: true, unreadCount }
+  return { ...result, page }
+}
 const registration = (operation: string, decode: Template['decode']) => ({ service: 'googlecalendar' as const, operation, decode })
 export const calendarTemplates: Registration[] = [
   ...operations('googlecalendar', ['list_events', 'search_events', 'search'], '일정', events),

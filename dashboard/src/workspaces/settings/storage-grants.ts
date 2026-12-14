@@ -234,6 +234,9 @@ export async function registerPresetFolder(input: PresetRegistrationInput): Prom
       if (!created || created.path.normalize('NFC') !== input.expectedPath.normalize('NFC')) {
         return failed('연결 후 목록이 달라졌습니다. 최신 목록을 확인하세요.')
       }
+      if (!created.directoryVerified) {
+        return failed(`${input.name} 폴더는 등록됐지만 경로를 확인하지 못했습니다. 저장소를 다시 연결한 뒤 새로고침하세요.`)
+      }
       return {
         saved: true,
         text: `${input.name} 공유 폴더를 연결했습니다. 아래에서 Keeper나 Add-on 권한을 할당하세요.`,

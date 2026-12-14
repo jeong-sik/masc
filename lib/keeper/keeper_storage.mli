@@ -65,6 +65,7 @@ type provider =
   | Dropbox
   | Google_drive
   | Onedrive
+  | External_drive
 
 type preset = private
   { id : string
@@ -83,18 +84,25 @@ type register_error =
   | Invalid_subfolder
   | Storage of error
 
-(** Discover operator-owned local and cloud-sync preset locations without
-    creating any directory or registry state. Only roots owned by the server
-    user without group/other write access or symlink indirection are returned. *)
+(** Discover operator-owned local, cloud-sync, and writable external-drive
+    preset locations without creating any directory or registry state. Only
+    roots owned by the server user without group/other write access (e.g.
+    APFS/HFS+/ext4 or mounts with [dmask=0022]; group/world-writable [0777]
+    exFAT/FAT32 mounts are excluded) or symlink indirection are returned. When
+    [HOME] is unavailable or unwritable (such as headless Linux/container
+    deployments), local discovery falls back to an absolute [XDG_DATA_HOME] and
+    then to a non-git workspace root. *)
 val presets :
-  ?home_dir:string -> base_path:string -> unit -> (preset list, error) result
+  ?home_dir:string -> ?xdg_data_home:string -> ?external_roots:string list ->
+  base_path:string -> unit -> (preset list, error) result
 
 (** Register a server-approved preset folder (or one verified single-segment
     subfolder inside it) as an unassigned shared folder. Creates the dedicated
     MASC folder with mode [0700] when absent and refuses to overwrite an
     existing registration name. *)
 val register_preset :
-  ?home_dir:string -> ?name:string -> ?subfolder:string ->
+  ?home_dir:string -> ?xdg_data_home:string -> ?external_roots:string list ->
+  ?name:string -> ?subfolder:string ->
   base_path:string -> preset_id:string -> unit ->
   (unit, register_error) result
 

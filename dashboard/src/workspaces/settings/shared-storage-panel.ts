@@ -323,6 +323,7 @@ export function SharedStoragePanel({ keeper, addon, workerState }: {
       ${!addon && !keeper && allowed && presets.length > 0 && html`
         <${StorageQuickConnect}
           presets=${presets}
+          verifiedNames=${new Set(folders?.filter(folder => folder.directoryVerified).map(folder => folder.name))}
           busy=${saving}
           blocked=${blocked}
           connectingId=${connectingId}

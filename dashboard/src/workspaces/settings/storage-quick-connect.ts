@@ -31,13 +31,14 @@ function presetAccessibleName(preset: StoragePreset): string {
 
 interface QuickConnectProps {
   readonly presets: readonly StoragePreset[]
+  readonly verifiedNames: ReadonlySet<string>
   readonly busy: boolean
   readonly blocked: boolean
   readonly connectingId: string | null
   readonly onConnect: (input: PresetRegistrationInput) => Promise<boolean>
 }
 
-export function StorageQuickConnect({ presets, busy, blocked, connectingId, onConnect }: QuickConnectProps) {
+export function StorageQuickConnect({ presets, verifiedNames, busy, blocked, connectingId, onConnect }: QuickConnectProps) {
   const [customOpen, setCustomOpen] = useState(false)
   const [presetId, setPresetId] = useState('')
   const [name, setName] = useState('')
@@ -110,6 +111,8 @@ export function StorageQuickConnect({ presets, busy, blocked, connectingId, onCo
         ${presets.map(preset => {
           const cloud = isCloudProvider(preset.provider)
           const busyHere = connectingId === preset.id
+          const unverified = preset.registeredName
+            && (!preset.directoryExists || !verifiedNames.has(preset.registeredName))
           const canOneTouch = !preset.registeredName && !preset.defaultNameTaken
           return html`
             <div key=${preset.id} className="storage-preset-card" data-preset-id=${preset.id}>
@@ -120,7 +123,9 @@ export function StorageQuickConnect({ presets, busy, blocked, connectingId, onCo
                   ${preset.accountLabel && html`<span className="storage-permission">${preset.accountLabel}</span>`}
                 </span>
                 ${preset.registeredName
-                  ? html`<span className="storage-verified">연결됨 · ${preset.registeredName}</span>`
+                  ? unverified
+                    ? html`<span className="storage-warning">경로 확인 필요 · ${preset.registeredName}</span>`
+                    : html`<span className="storage-verified">연결됨 · ${preset.registeredName}</span>`
                   : preset.defaultNameTaken
                     ? html`<span className="storage-warning">이름(${preset.defaultName}) 사용 중</span>`
                     : html`<span className="storage-permission">${preset.directoryExists ? '기존 폴더' : '자동 생성'}</span>`}
@@ -128,7 +133,9 @@ export function StorageQuickConnect({ presets, busy, blocked, connectingId, onCo
               <code className="storage-path" dir="auto">${preset.targetPath}</code>
               <div className="storage-preset-foot">
                 <span className="storage-note">기본 이름: <code>${preset.defaultName}</code></span>
-                ${canOneTouch
+                ${unverified
+                  ? html`<span className="storage-note">저장소를 다시 연결하고 새로고침하세요.</span>`
+                  : canOneTouch
                   ? html`
                     <button type="button" className="btn-primary" disabled=${blocked}
                       aria-label=${`${presetAccessibleName(preset)} 바로 연결`}
@@ -148,7 +155,7 @@ export function StorageQuickConnect({ presets, busy, blocked, connectingId, onCo
         })}
       </div>
       ${!hasCloud && html`
-        <p className="storage-note">Dropbox · Google Drive · OneDrive 데스크톱 앱이 설치되면 이곳에 자동으로 나타납니다.</p>
+        <p className="storage-note">Dropbox · Google Drive · OneDrive 데스크톱 앱이나 소유자 쓰기 권한이 있는 외장 드라이브가 연결되면 이곳에 자동으로 나타납니다.</p>
       `}
       ${customOpen && html`
         <form className="storage-editor" onSubmit=${submitCustom} aria-label="직접 폴더 연결">

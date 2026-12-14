@@ -341,6 +341,7 @@ type provider =
   | Dropbox
   | Google_drive
   | Onedrive
+  | External_drive
 
 type preset =
   { id : string
@@ -379,19 +380,46 @@ let validate_subfolder raw =
   else Ok ()
 ;;
 
-let resolved_home ?home_dir () =
-  let raw = match home_dir with
-    | Some dir -> Some dir
-    | None -> Sys.getenv_opt "HOME"
-  in
-  match raw with
-  | Some dir when String.trim dir <> "" ->
+let is_writable_dir path =
+  try
+    let stat = Unix.lstat path in
+    stat.st_kind = Unix.S_DIR
+    && stat.st_perm land 0o200 <> 0
+    && (Unix.access path [Unix.R_OK; Unix.W_OK; Unix.X_OK]; true)
+  with Unix.Unix_error _ -> false
+;;
+
+let resolved_owned_dir = function
+  | Some dir when dir <> "" && String.equal dir (String.trim dir) && not (Filename.is_relative dir) ->
       (try
          let real = Unix.realpath dir in
          let stat = Unix.lstat real in
          if owned_dir stat then Some real else None
        with Unix.Unix_error _ -> None)
   | Some _ | None -> None
+;;
+
+let resolved_home ?home_dir () =
+  resolved_owned_dir (match home_dir with
+    | Some _ as dir -> dir
+    | None -> Sys.getenv_opt "HOME")
+;;
+
+let resolved_xdg_data_home ?xdg_data_home () =
+  resolved_owned_dir (match xdg_data_home with
+    | Some _ as dir -> dir
+    | None -> Sys.getenv_opt "XDG_DATA_HOME")
+;;
+
+let rec is_git_checkout dir =
+  let has_git =
+    try ignore (Unix.lstat (Filename.concat dir ".git")); true
+    with Unix.Unix_error _ -> false
+  in
+  if has_git then true
+  else
+    let parent = Filename.dirname dir in
+    if String.equal parent dir then false else is_git_checkout parent
 ;;
 
 let step_owned_dir parent leaf =
@@ -443,7 +471,7 @@ let stable_entry_id prefix entry =
   prefix ^ "-" ^ String.sub hex 0 12
 ;;
 
-let discover_candidates ~home_real =
+let discover_cloud_candidates ~home_real =
   let cs_dir = walk_owned_dirs home_real ["Library"; "CloudStorage"] in
   let cs_entries = match cs_dir with
     | Some dir -> read_sorted_entries dir
@@ -542,11 +570,71 @@ let discover_candidates ~home_real =
       ; leaf_dir = "MASC"
       }) roots
   in
-  let local =
-    [ { id = "local"; provider = Local; account_label = None
-      ; default_name = "shared"; parent_dir = home_real; leaf_dir = "MASC-Shared" } ]
+  icloud @ dropbox @ google_drives @ onedrives
+;;
+
+let current_username () =
+  let raw =
+    try Some (Unix.getpwuid (Unix.geteuid ())).Unix.pw_name
+    with Not_found | Unix.Unix_error _ -> Sys.getenv_opt "USER"
   in
-  icloud @ dropbox @ google_drives @ onedrives @ local
+  match raw with
+  | Some name
+    when name <> ""
+         && String.equal name (String.trim name)
+         && not (String.equal name ".")
+         && not (String.equal name "..")
+         && not (String.contains name '/')
+         && not (String.contains name '\000') -> Some name
+  | Some _ | None -> None
+;;
+
+let default_external_roots () =
+  let linux_roots = match current_username () with
+    | Some user -> [Filename.concat "/media" user; Filename.concat "/run/media" user]
+    | None -> []
+  in
+  "/Volumes" :: linux_roots
+;;
+
+let discover_external_candidates ?external_roots () =
+  let roots = match external_roots with
+    | Some custom -> custom
+    | None -> default_external_roots ()
+  in
+  let seen = Hashtbl.create 8 in
+  let entries =
+    List.concat_map (fun mount_root ->
+      try
+        let root_st = Unix.lstat mount_root in
+        if root_st.st_kind <> Unix.S_DIR then []
+        else
+          let real_root = Unix.realpath mount_root in
+          List.filter_map (fun entry ->
+            if String.length entry = 0
+               || Char.equal entry.[0] '.'
+               || String.starts_with ~prefix:"com.apple." entry
+            then None
+            else
+              match step_owned_dir real_root entry with
+              | None -> None
+              | Some (entry_path, stat) ->
+                  let key = stat.st_dev, stat.st_ino in
+                  if Hashtbl.mem seen key || not (is_writable_dir entry_path) then None
+                  else (
+                    Hashtbl.add seen key ();
+                    Some (stable_entry_id "external" (real_root ^ "\000" ^ entry), entry, entry_path)))
+            (read_sorted_entries real_root)
+      with Unix.Unix_error _ -> []) roots
+  in
+  List.mapi (fun idx (id, label, parent_dir) ->
+    { id
+    ; provider = External_drive
+    ; account_label = Some label
+    ; default_name = numbered_id "external" idx
+    ; parent_dir
+    ; leaf_dir = "MASC"
+    }) entries
 ;;
 
 let parent_outside_runtime ~root_stat ~config parent_dir =
@@ -556,6 +644,54 @@ let parent_outside_runtime ~root_stat ~config parent_dir =
         | Some (_, cfg_stat) -> not (contains cfg_stat parent_dir)
         | None -> true)
   with Unix.Unix_error _ -> false
+;;
+
+let discover_local_candidate ~base_real ~root_stat ~config ~home_real ?xdg_data_home () =
+  let usable_local ~dir ~leaf =
+    parent_outside_runtime ~root_stat ~config dir
+    && (if is_writable_dir dir then
+          (* A regular file already occupies this folder name. Leave it
+             alone and try the next location instead of hiding all presets. *)
+          match Unix.lstat (Filename.concat dir leaf) with
+          | stat -> stat.st_kind <> Unix.S_REG
+          | exception Unix.Unix_error (Unix.ENOENT, _, _) -> true
+          | exception Unix.Unix_error _ -> false
+        else
+          match step_owned_dir dir leaf with
+          | Some (existing, _) -> is_writable_dir existing
+          | None -> false)
+  in
+  match home_real with
+  | Some dir when usable_local ~dir ~leaf:"MASC-Shared" ->
+      [ { id = "local"; provider = Local; account_label = None
+        ; default_name = "shared"; parent_dir = dir; leaf_dir = "MASC-Shared" } ]
+  | Some _ | None ->
+      (match resolved_xdg_data_home ?xdg_data_home () with
+       | Some dir when usable_local ~dir ~leaf:"masc-shared" ->
+           [ { id = "local-xdg"; provider = Local; account_label = Some "XDG"
+             ; default_name = "shared"; parent_dir = dir; leaf_dir = "masc-shared" } ]
+       | Some _ | None ->
+           (try
+              let base_stat = Unix.lstat base_real in
+              if owned_dir base_stat
+                 && usable_local ~dir:base_real ~leaf:"shared"
+                 && not (is_git_checkout base_real)
+              then
+                [ { id = "local-workspace"; provider = Local; account_label = Some "workspace"
+                  ; default_name = "shared"; parent_dir = base_real; leaf_dir = "shared" } ]
+              else []
+            with Unix.Unix_error _ -> []))
+;;
+
+let discover_all_candidates ~base_real ~root_stat ~config ?home_dir ?xdg_data_home ?external_roots () =
+  let home_real = resolved_home ?home_dir () in
+  let cloud = match home_real with
+    | Some dir -> discover_cloud_candidates ~home_real:dir
+    | None -> []
+  in
+  let external_drives = discover_external_candidates ?external_roots () in
+  let local = discover_local_candidate ~base_real ~root_stat ~config ~home_real ?xdg_data_home () in
+  cloud @ external_drives @ local
 ;;
 
 let inspect_preset_target ~root ~root_stat ~config (candidate : preset_candidate) =
@@ -579,10 +715,11 @@ let inspect_preset_target ~root ~root_stat ~config (candidate : preset_candidate
            with Unix.Unix_error _ -> None)
 ;;
 
-let presets ?home_dir ~base_path () =
+let presets ?home_dir ?xdg_data_home ?external_roots ~base_path () =
   Systhread_host.run ~label:__FUNCTION__ @@ fun () ->
   try
-    let root = Common.masc_dir_from_base_path ~base_path:(Unix.realpath base_path) in
+    let base_real = Unix.realpath base_path in
+    let root = Common.masc_dir_from_base_path ~base_path:base_real in
     let root_stat = Unix.lstat root in
     if not (owned_dir root_stat) then Error Registry_unavailable else
     let config = config_directory ~base_path in
@@ -596,36 +733,35 @@ let presets ?home_dir ~base_path () =
           Ok (List.map fst entries)
       | _ -> Error Registry_unavailable
     in
-    match resolved_home ?home_dir () with
-    | None -> Ok []
-    | Some home_real ->
-        let candidates = discover_candidates ~home_real in
-        let items =
-          List.filter_map (fun (c : preset_candidate) ->
-            Option.map (fun (target_path, directory_exists, target_stat) ->
-              let registered_name =
-                List.find_map (fun (f : folder) ->
-                  let same_path = String.equal f.path target_path in
-                  let same_inode = match target_stat with
-                    | Some (st : Unix.stats) -> f.device = st.st_dev && f.inode = st.st_ino
-                    | None -> false
-                  in
-                  if same_path || same_inode then Some f.name else None) folders
+    let candidates =
+      discover_all_candidates ~base_real ~root_stat ~config ?home_dir ?xdg_data_home ?external_roots ()
+    in
+    let items =
+      List.filter_map (fun (c : preset_candidate) ->
+        Option.map (fun (target_path, directory_exists, target_stat) ->
+          let registered_name =
+            List.find_map (fun (f : folder) ->
+              let same_path = String.equal f.path target_path in
+              let same_inode = match target_stat with
+                | Some (st : Unix.stats) -> f.device = st.st_dev && f.inode = st.st_ino
+                | None -> false
               in
-              let default_name_taken =
-                List.exists (fun (f : folder) -> String.equal f.name c.default_name) folders
-              in
-              { id = c.id
-              ; provider = c.provider
-              ; account_label = c.account_label
-              ; default_name = c.default_name
-              ; target_path
-              ; directory_exists
-              ; registered_name
-              ; default_name_taken
-              }) (inspect_preset_target ~root ~root_stat ~config c)) candidates
-        in
-        Ok items
+              if same_path || same_inode then Some f.name else None) folders
+          in
+          let default_name_taken =
+            List.exists (fun (f : folder) -> String.equal f.name c.default_name) folders
+          in
+          { id = c.id
+          ; provider = c.provider
+          ; account_label = c.account_label
+          ; default_name = c.default_name
+          ; target_path
+          ; directory_exists
+          ; registered_name
+          ; default_name_taken
+          }) (inspect_preset_target ~root ~root_stat ~config c)) candidates
+    in
+    Ok items
   with Unix.Unix_error _ | Sys_error _ -> Error Registry_unavailable
 ;;
 
@@ -666,15 +802,12 @@ let ensure_owned_child ~root ~config ~parent ~leaf =
   with Unix.Unix_error _ -> Error (Storage Folder_unavailable)
 ;;
 
-let find_preset_candidate ?home_dir ~preset_id () =
-  match resolved_home ?home_dir () with
-  | None -> None
-  | Some home_real ->
-      List.find_opt (fun (c : preset_candidate) -> String.equal c.id preset_id)
-        (discover_candidates ~home_real)
+let find_preset_candidate ~base_real ~root_stat ~config ?home_dir ?xdg_data_home ?external_roots ~preset_id () =
+  List.find_opt (fun (c : preset_candidate) -> String.equal c.id preset_id)
+    (discover_all_candidates ~base_real ~root_stat ~config ?home_dir ?xdg_data_home ?external_roots ())
 ;;
 
-let register_preset ?home_dir ?name ?subfolder ~base_path ~preset_id () =
+let register_preset ?home_dir ?xdg_data_home ?external_roots ?name ?subfolder ~base_path ~preset_id () =
   let* () = match subfolder with
     | None -> Ok ()
     | Some raw -> validate_subfolder raw
@@ -686,12 +819,13 @@ let register_preset ?home_dir ?name ?subfolder ~base_path ~preset_id () =
   let precheck =
     Systhread_host.run ~label:__FUNCTION__ @@ fun () ->
     try
-      let root = Common.masc_dir_from_base_path ~base_path:(Unix.realpath base_path) in
+      let base_real = Unix.realpath base_path in
+      let root = Common.masc_dir_from_base_path ~base_path:base_real in
       let root_stat = Unix.lstat root in
       if not (owned_dir root_stat) then Error (Storage Registry_unavailable)
       else
         let config = config_directory ~base_path in
-        match find_preset_candidate ?home_dir ~preset_id () with
+        match find_preset_candidate ~base_real ~root_stat ~config ?home_dir ?xdg_data_home ?external_roots ~preset_id () with
         | None -> Error Preset_unavailable
         | Some candidate ->
             (match inspect_preset_target ~root ~root_stat ~config candidate with
@@ -709,8 +843,12 @@ let register_preset ?home_dir ?name ?subfolder ~base_path ~preset_id () =
          ~on_release_error:(Storage Change_unconfirmed)
          registry
        @@ fun () ->
+       let* base_real, root_stat =
+         try Ok (Unix.realpath base_path, Unix.lstat root)
+         with Unix.Unix_error _ -> Error (Storage Registry_unavailable)
+       in
        let* candidate =
-         find_preset_candidate ?home_dir ~preset_id ()
+         find_preset_candidate ~base_real ~root_stat ~config ?home_dir ?xdg_data_home ?external_roots ~preset_id ()
          |> Option.to_result ~none:Preset_unavailable
        in
        (* Discovery order can change while waiting for the registry writer.
@@ -721,10 +859,6 @@ let register_preset ?home_dir ?name ?subfolder ~base_path ~preset_id () =
          match Unix.lstat (file registry effective_name) with
          | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ()
          | _ -> Error Already_registered
-       in
-       let* root_stat =
-         try Ok (Unix.lstat root)
-         with Unix.Unix_error _ -> Error (Storage Registry_unavailable)
        in
        if not (parent_outside_runtime ~root_stat ~config candidate.parent_dir)
        then Error (Storage Folder_unavailable)

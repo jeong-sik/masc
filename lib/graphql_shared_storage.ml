@@ -172,6 +172,7 @@ let make_grant_fields ~authorize =
         ; Schema.enum_value "DROPBOX" ~value:Storage.Dropbox
         ; Schema.enum_value "GOOGLE_DRIVE" ~value:Storage.Google_drive
         ; Schema.enum_value "ONEDRIVE" ~value:Storage.Onedrive
+        ; Schema.enum_value "EXTERNAL_DRIVE" ~value:Storage.External_drive
         ]
   in
   let preset =

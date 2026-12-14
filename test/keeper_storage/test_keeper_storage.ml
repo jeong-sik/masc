@@ -424,7 +424,7 @@ let test_preset_order_while_waiting ~base_path ~root ~path:_ =
       (Filename.concat home_dir ("Library/CloudStorage/GoogleDrive-" ^ account ^ "/My Drive"))
   in
   add_drive "team@example.com";
-  let presets () = ok (Storage.presets ~home_dir ~base_path ()) in
+  let presets () = ok (Storage.presets ~home_dir ~external_roots:[] ~base_path ()) in
   let chosen =
     List.find (fun (p : Storage.preset) -> p.provider = Storage.Google_drive) (presets ())
   in
@@ -433,7 +433,9 @@ let test_preset_order_while_waiting ~base_path ~root ~path:_ =
   let lock_path = Filename.concat registry ".registrations.lock" in
   Eio.Switch.run @@ fun sw ->
   let pending = File_lock_eio.with_mutex lock_path @@ fun () ->
-    let register () = Storage.register_preset ~home_dir ~base_path ~preset_id:chosen.id () in
+    let register () =
+      Storage.register_preset ~home_dir ~external_roots:[] ~base_path ~preset_id:chosen.id ()
+    in
     let pending = Eio.Fiber.fork_promise ~sw register in
     while File_lock_eio.For_testing.holders_and_waiters ~lock_path < 2 do
       if Eio.Promise.is_resolved pending then Alcotest.fail "registration did not wait for the writer";
@@ -471,7 +473,7 @@ let test_presets_and_checked_remove ~base_path ~root ~path:_ =
   let outside = Filename.concat base_path "outside-secret" in
   Unix.mkdir outside 0o700;
   Unix.symlink outside (Filename.concat home_dir "Dropbox");
-  let initial_presets = ok (Storage.presets ~home_dir ~base_path ()) in
+  let initial_presets = ok (Storage.presets ~home_dir ~external_roots:[] ~base_path ()) in
   check "preset discovery does not provision registry" false
     (Sys.file_exists (Filename.concat root "storage"));
   check "preset discovery does not create target dirs" false
@@ -491,7 +493,7 @@ let test_presets_and_checked_remove ~base_path ~root ~path:_ =
     Filename.concat home_dir "Library/CloudStorage/GoogleDrive-aaa@example.com/My Drive"
   in
   Fs_compat.mkdir_p earlier_gdrive;
-  let shifted_presets = ok (Storage.presets ~home_dir ~base_path ()) in
+  let shifted_presets = ok (Storage.presets ~home_dir ~external_roots:[] ~base_path ()) in
   let gdrive_after_shift =
     List.find (fun (p : Storage.preset) -> String.equal p.id gdrive.id) shifted_presets
   in
@@ -501,14 +503,14 @@ let test_presets_and_checked_remove ~base_path ~root ~path:_ =
   Unix.rmdir gdrive_my_drive;
   Unix.rmdir (Filename.dirname gdrive_my_drive);
   check "vanished cloud account fails closed" true
-    (Storage.register_preset ~home_dir ~base_path ~preset_id:gdrive.id ()
+    (Storage.register_preset ~home_dir ~external_roots:[] ~base_path ~preset_id:gdrive.id ()
      = Error Storage.Preset_unavailable);
   check "symlinked dropbox refused" true
-    (Storage.register_preset ~home_dir ~base_path ~preset_id:"dropbox-home" ()
+    (Storage.register_preset ~home_dir ~external_roots:[] ~base_path ~preset_id:"dropbox-home" ()
      = Error Storage.Preset_unavailable);
   List.iter (fun bad ->
     check ("invalid subfolder rejected: " ^ bad) true
-      (Storage.register_preset ~home_dir ~subfolder:bad ~base_path ~preset_id:"icloud" ()
+      (Storage.register_preset ~home_dir ~external_roots:[] ~subfolder:bad ~base_path ~preset_id:"icloud" ()
        = Error Storage.Invalid_subfolder))
     [""; "."; ".."; ".ssh"; "a/b"; "a\\b"; "a:b"; " studio"; "studio "];
   check "invalid attempts still leave registry uncreated" false
@@ -517,24 +519,24 @@ let test_presets_and_checked_remove ~base_path ~root ~path:_ =
   Unix.symlink outside (Filename.concat home_dir "MASC-Shared");
   check "symlinked local target hidden from presets" false
     (List.exists (fun (p : Storage.preset) -> String.equal p.id "local")
-       (ok (Storage.presets ~home_dir ~base_path ())));
+       (ok (Storage.presets ~home_dir ~external_roots:[] ~base_path ())));
   check "registering symlinked target refused" true
-    (Storage.register_preset ~home_dir ~base_path ~preset_id:"local" ()
+    (Storage.register_preset ~home_dir ~external_roots:[] ~base_path ~preset_id:"local" ()
      = Error (Storage.Storage Storage.Folder_unavailable));
   check "rejected symlinked target still leaves registry uncreated" false
     (Sys.file_exists (Filename.concat root "storage"));
   Unix.unlink (Filename.concat home_dir "MASC-Shared");
   (* 1-touch iCloud registration creates MASC with 0700 and binds it. *)
   check "1-touch icloud registration" true
-    (Storage.register_preset ~home_dir ~base_path ~preset_id:"icloud" () = Ok ());
+    (Storage.register_preset ~home_dir ~external_roots:[] ~base_path ~preset_id:"icloud" () = Ok ());
   let icloud_masc = Filename.concat icloud_root "MASC" in
   let st = Unix.lstat icloud_masc in
   check "created MASC dir is private" true
     (st.st_kind = Unix.S_DIR && st.st_perm land 0o077 = 0);
   check "duplicate registration refused without wiping grants" true
-    (Storage.register_preset ~home_dir ~base_path ~preset_id:"icloud" ()
+    (Storage.register_preset ~home_dir ~external_roots:[] ~base_path ~preset_id:"icloud" ()
      = Error Storage.Already_registered);
-  let after_presets = ok (Storage.presets ~home_dir ~base_path ()) in
+  let after_presets = ok (Storage.presets ~home_dir ~external_roots:[] ~base_path ()) in
   let icloud_preset =
     List.find (fun (p : Storage.preset) -> String.equal p.id "icloud") after_presets
   in
@@ -544,7 +546,7 @@ let test_presets_and_checked_remove ~base_path ~root ~path:_ =
   check "default_name_taken updated" true icloud_preset.default_name_taken;
   (* Custom named UTF-8 subfolder under iCloud/MASC. *)
   check "named subfolder registration" true
-    (Storage.register_preset ~home_dir ~name:"studio" ~subfolder:"작업실"
+    (Storage.register_preset ~home_dir ~external_roots:[] ~name:"studio" ~subfolder:"작업실"
        ~base_path ~preset_id:"icloud" () = Ok ());
   let studio_file = Filename.concat (Filename.concat icloud_masc "작업실") "keep.txt" in
   Fs_compat.save_file studio_file "preserved";
@@ -564,6 +566,109 @@ let test_presets_and_checked_remove ~base_path ~root ~path:_ =
     (Fs_compat.load_file (Filename.concat studio_offline "keep.txt"))
 ;;
 
+let test_external_drives_and_linux_fallbacks ~base_path ~root:_ ~path:_ =
+  let check = Alcotest.(check bool) in
+  let fake_volumes = Filename.concat base_path "fake-volumes" in
+  let fake_linux_media = Filename.concat base_path "fake-media" in
+  let ssd = Filename.concat fake_volumes "Studio SSD" in
+  let ro_dmg = Filename.concat fake_volumes "ReadOnlyDMG" in
+  let hidden = Filename.concat fake_volumes ".hidden-vol" in
+  let linux_usb = Filename.concat fake_linux_media "BackupUSB" in
+  let xdg_dir = Filename.concat base_path "xdg-data" in
+  let missing_home = Filename.concat base_path "no-such-home" in
+  Fs_compat.mkdir_p ssd;
+  Fs_compat.mkdir_p ro_dmg;
+  Fs_compat.mkdir_p hidden;
+  Fs_compat.mkdir_p linux_usb;
+  Fs_compat.mkdir_p xdg_dir;
+  Unix.symlink "/" (Filename.concat fake_volumes "Macintosh HD");
+  Unix.chmod ro_dmg 0o500;
+  Fun.protect ~finally:(fun () ->
+    try Unix.chmod ro_dmg 0o700 with Unix.Unix_error _ -> ())
+  @@ fun () ->
+  (* A writable parent cannot turn an ordinary file into a preset folder. *)
+  let home_dir = Filename.concat base_path "home-collision" in
+  Fs_compat.mkdir_p home_dir;
+  let home_file = Filename.concat home_dir "MASC-Shared" in
+  let xdg_file = Filename.concat xdg_dir "masc-shared" in
+  let local_ids home_dir =
+    ok (Storage.presets ~home_dir ~xdg_data_home:xdg_dir ~external_roots:[] ~base_path ())
+    |> List.map (fun (p : Storage.preset) -> p.id)
+  in
+  Fs_compat.save_file home_file "existing home data";
+  Alcotest.(check (list string)) "occupied HOME location falls back to XDG"
+    ["local-xdg"] (local_ids home_dir);
+  Fs_compat.save_file xdg_file "existing XDG data";
+  Alcotest.(check (list string)) "occupied XDG location falls back to workspace"
+    ["local-workspace"] (local_ids missing_home);
+  Alcotest.(check string) "home data preserved" "existing home data" (Fs_compat.load_file home_file);
+  Alcotest.(check string) "XDG data preserved" "existing XDG data" (Fs_compat.load_file xdg_file);
+  Unix.unlink xdg_file;
+  (* Missing HOME falls back to XDG_DATA_HOME, while external roots discover only writable owned drives. *)
+  let discovered =
+    ok (Storage.presets ~home_dir:missing_home ~xdg_data_home:xdg_dir
+          ~external_roots:[fake_volumes; fake_linux_media] ~base_path ())
+  in
+  Alcotest.(check (list (option string))) "discovers writable external drives and XDG local fallback"
+    [Some "Studio SSD"; Some "BackupUSB"; Some "XDG"]
+    (List.map (fun (p : Storage.preset) -> p.account_label) discovered);
+  let ssd_preset =
+    List.find (fun (p : Storage.preset) -> p.account_label = Some "Studio SSD") discovered
+  in
+  check "external drive uses External_drive provider" true
+    (ssd_preset.provider = Storage.External_drive);
+  Alcotest.(check string) "external drive targets dedicated MASC subfolder"
+    (Filename.concat ssd "MASC") ssd_preset.target_path;
+  check "1-touch external drive registration" true
+    (Storage.register_preset ~home_dir:missing_home ~xdg_data_home:xdg_dir
+       ~external_roots:[fake_volumes; fake_linux_media]
+       ~base_path ~preset_id:ssd_preset.id () = Ok ());
+  check "external MASC subfolder created private" true
+    ((Unix.lstat (Filename.concat ssd "MASC")).st_perm land 0o077 = 0);
+  check "1-touch XDG local fallback registration" true
+    (Storage.register_preset ~home_dir:missing_home ~xdg_data_home:xdg_dir
+       ~external_roots:[] ~base_path ~preset_id:"local-xdg" () = Ok ());
+  check "XDG masc-shared created" true
+    (Sys.is_directory (Filename.concat xdg_dir "masc-shared"));
+  (* Relative XDG_DATA_HOME must be ignored per XDG spec instead of resolving against CWD. *)
+  let rel_xdg_presets =
+    ok (Storage.presets ~home_dir:missing_home ~xdg_data_home:"."
+          ~external_roots:[] ~base_path ())
+  in
+  Alcotest.(check (list string)) "relative XDG_DATA_HOME is ignored in favor of non-git workspace"
+    ["local-workspace"]
+    (List.map (fun (p : Storage.preset) -> p.id) rel_xdg_presets);
+  (* When both HOME and XDG_DATA_HOME are absent, fall back to non-git workspace root only. *)
+  let missing_xdg = Filename.concat base_path "no-such-xdg" in
+  let ws_presets =
+    ok (Storage.presets ~home_dir:missing_home ~xdg_data_home:missing_xdg
+          ~external_roots:[] ~base_path ())
+  in
+  Alcotest.(check (list string)) "non-git workspace fallback preset" ["local-workspace"]
+    (List.map (fun (p : Storage.preset) -> p.id) ws_presets);
+  (* Adding a .git file (as in git worktrees) suppresses both root and nested workspace fallback. *)
+  let git_marker = Filename.concat base_path ".git" in
+  Fs_compat.save_file git_marker "gitdir: /tmp/fake-gitdir\n";
+  let git_presets =
+    ok (Storage.presets ~home_dir:missing_home ~xdg_data_home:missing_xdg
+          ~external_roots:[] ~base_path ())
+  in
+  Alcotest.(check (list string)) "git worktree file refuses workspace fallback" []
+    (List.map (fun (p : Storage.preset) -> p.id) git_presets);
+  let nested_base = Filename.concat base_path "services/masc-sub" in
+  Fs_compat.mkdir_p (Filename.concat nested_base ".masc");
+  let nested_git_presets =
+    ok (Storage.presets ~home_dir:missing_home ~xdg_data_home:missing_xdg
+          ~external_roots:[] ~base_path:nested_base ())
+  in
+  Alcotest.(check (list string)) "nested subdirectory inside git repo refuses workspace fallback" []
+    (List.map (fun (p : Storage.preset) -> p.id) nested_git_presets);
+  check "registering local-workspace inside git repo fails closed" true
+    (Storage.register_preset ~home_dir:missing_home ~xdg_data_home:missing_xdg
+       ~external_roots:[] ~base_path ~preset_id:"local-workspace" ()
+     = Error Storage.Preset_unavailable)
+;;
+
 let () =
   Eio_main.run @@ fun env ->
   let fs = Eio.Stdenv.fs env in
@@ -580,6 +685,8 @@ let () =
           (with_workspace fs test_preset_order_while_waiting)
       ; Alcotest.test_case "discover safe presets, register once and remove with CAS" `Quick
           (with_workspace fs test_presets_and_checked_remove)
+      ; Alcotest.test_case "discover writable external drives and Linux/XDG local fallbacks" `Quick
+          (with_workspace fs test_external_drives_and_linux_fallbacks)
       ]
     ; "transfer",
       [ Alcotest.test_case "invalid selectors fail before transfer" `Quick test_storage_requests

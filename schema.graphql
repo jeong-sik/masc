@@ -3248,6 +3248,7 @@ enum SharedStorageProvider {
   DROPBOX
   GOOGLE_DRIVE
   ONEDRIVE
+  EXTERNAL_DRIVE
 }
 
 enum SharedStorageRegistrationOutcome {

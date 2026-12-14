@@ -319,12 +319,17 @@ let test_presets_and_lifecycle ~base_path (_query : query) =
   let icloud = Filename.concat temp_home "Library/Mobile Documents/com~apple~CloudDocs" in
   Fs_compat.mkdir_p icloud;
   let prev_home = Sys.getenv_opt "HOME" in
+  let prev_xdg = Sys.getenv_opt "XDG_DATA_HOME" in
   Fun.protect ~finally:(fun () ->
-    match prev_home with
-    | Some h -> Unix.putenv "HOME" h
-    | None -> Unix.unsetenv "HOME")
+    (match prev_home with
+     | Some h -> Unix.putenv "HOME" h
+     | None -> Unix.unsetenv "HOME");
+    match prev_xdg with
+    | Some d -> Unix.putenv "XDG_DATA_HOME" d
+    | None -> Unix.unsetenv "XDG_DATA_HOME")
   @@ fun () ->
   Unix.putenv "HOME" temp_home;
+  Unix.unsetenv "XDG_DATA_HOME";
   let denied label response =
     Alcotest.(check bool) label true
       (Json.member "data" response = `Null && Json.to_list (Json.member "errors" response) <> [])
@@ -365,6 +370,7 @@ let test_presets_and_lifecycle ~base_path (_query : query) =
     run ~base_path
       "{ sharedStoragePresets { id provider defaultName directoryExists registeredName defaultNameTaken } }"
     |> Json.member "data" |> Json.member "sharedStoragePresets" |> Json.to_list
+    |> List.filter (fun row -> Json.member "provider" row <> `String "EXTERNAL_DRIVE")
   in
   Alcotest.(check (list string)) "admin discovers icloud and local presets"
     ["icloud"; "local"]
@@ -379,7 +385,9 @@ let test_presets_and_lifecycle ~base_path (_query : query) =
     run ~base_path "{ sharedStoragePresets { id registeredName directoryExists defaultNameTaken } }"
     |> Json.member "data" |> Json.member "sharedStoragePresets" |> Json.to_list
   in
-  let icloud_row = List.hd presets_after in
+  let icloud_row =
+    List.find (fun row -> Json.member "id" row = `String "icloud") presets_after
+  in
   Alcotest.(check bool) "preset reports connected state" true
     (Json.member "registeredName" icloud_row = `String "icloud"
      && Json.member "directoryExists" icloud_row = `Bool true
@@ -392,7 +400,24 @@ let test_presets_and_lifecycle ~base_path (_query : query) =
   rem_status "REGISTRATION_CHANGED" (remove "icloud" icloud_rev);
   Alcotest.(check (list string)) "only studio remains" ["studio"]
     (rows (run ~base_path "{ sharedStorage { name } }")
-     |> List.map (fun row -> Json.member "name" row |> Json.to_string))
+     |> List.map (fun row -> Json.member "name" row |> Json.to_string));
+  (* Verify Linux/container XDG_DATA_HOME fallback through GraphQL when HOME is absent. *)
+  let xdg_home = Filename.concat base_path "xdg-home" in
+  Fs_compat.mkdir_p xdg_home;
+  Unix.unsetenv "HOME";
+  Unix.putenv "XDG_DATA_HOME" xdg_home;
+  let xdg_presets =
+    run ~base_path "{ sharedStoragePresets { id provider accountLabel targetPath } }"
+    |> Json.member "data" |> Json.member "sharedStoragePresets" |> Json.to_list
+  in
+  let local_xdg =
+    List.find (fun row -> Json.member "id" row = `String "local-xdg") xdg_presets
+  in
+  Alcotest.(check bool) "XDG fallback surfaces through GraphQL" true
+    (Json.member "provider" local_xdg = `String "LOCAL"
+     && Json.member "accountLabel" local_xdg = `String "XDG"
+     && Json.member "targetPath" local_xdg = `String (Filename.concat xdg_home "masc-shared"));
+  reg_status "REGISTERED" (register ~name:"xdg-shared" "local-xdg")
 ;;
 
 let () =

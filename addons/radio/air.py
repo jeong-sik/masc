@@ -727,6 +727,9 @@ class AirEngine:
         recovered += self.store.reconcile_orphaned_playing(ts)
         self.expire_queue(ts)
         self.store.recover_expired_panel_asks(ts)
+        for ask in self.store.aired_reservations():
+            if self.question_live(ask, ts):
+                self._invite_panel(ask, ts)
         self.scripts.recover_expired_notices(ts)
         # A restart should cover an already idle scheduled station immediately.
         st = self.config.station

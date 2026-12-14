@@ -2401,6 +2401,47 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.search = TrackSearcher(self.store, allow_youtube=False)
         self.worker = RadioWorker(self.store, self.config, self.search, self.air)
 
+    async def test_prepared_wake_stays_out_of_the_unclaimed_delivery_queue_until_dispatch(self):
+        await self._question_during_music()
+
+        def ordinary_wakes():
+            # Older dispatchers can send these rows without first recording a
+            # claim. This is the queue they see even with preparation enabled.
+            return [r["id"] for r in self.store.db.execute(
+                """SELECT id FROM signals WHERE kind=? AND delivered_at IS NULL
+                   AND terminal_error IS NULL AND next_attempt_at<=?""",
+                (SignalKind.PANEL_ASK, self.now),
+            )]
+
+        self.assertEqual(ordinary_wakes(), [])
+        await self.finish_current()
+        self.assertEqual(ordinary_wakes(), [])
+        first, = await self._pump_invitations(receipt=None)
+        self.now += 2
+        self.assertEqual(ordinary_wakes(), [first.args[4]])
+
+    async def test_prepared_wake_recovers_if_an_older_clock_started_the_question(self):
+        await self._question_during_music()
+        # The older station recognizes the invitation ID, but cannot open
+        # a reservation or record that the live retry window has started.
+        with patch.object(self.air, "_invite_panel"):
+            await self.finish_current()
+        self.now += 1
+        await self._restart_for_panel(connected=False)
+        shared, = await self._pump_invitations()
+        self.assertEqual(shared.args[3], "cue")
+        self.assertEqual(await self._pump_invitations(), [])
+
+    async def test_prepared_wake_expired_during_an_older_clock_is_not_recovered(self):
+        await self._question_during_music()
+        with patch.object(self.air, "_invite_panel"):
+            await self.finish_current()
+        self.now += self.config.station.panel_ask_timeout_seconds
+        await self._restart_for_panel(connected=False)
+        self.assertEqual(await self._pump_invitations(), [])
+        await self._restart_for_panel(connected=True)
+        self.assertEqual(await self._pump_invitations(), [])
+
     async def test_prepared_wake_unattempted_at_restart_can_use_the_live_cue(self):
         from worker import deliver_signal
 

@@ -1043,6 +1043,11 @@ no proof that it stayed local must wait for its original output.
 Reconnect it before the reply deadline to retry the same delivery. An assigned
 `return-<keeper>` output can still reach the guest at airtime if it remains
 connected. The guest can also check `radio_inbox` for the live question.
+
+The station reserves a new private invitation before its first delivery.
+Older workers leave reservations untouched. If you roll back while one is
+waiting, restart an updated worker before the guest's deadline so it can
+resume the invitation, even when the question has already started.
 A prepared answer can be retracted, and it cannot play after a failed,
 cancelled or skipped question. If a question is skipped or a guest retracts
 an unplayed answer, the station drops queued follow-ups that depended on

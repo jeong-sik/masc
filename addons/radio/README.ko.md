@@ -93,7 +93,7 @@
 | 순서 | 맡은 사람 | 할 일 |
 | --- | --- | --- |
 | 초안 | 진행자 | `radio_speak` 또는 소개가 있는 `radio_play`에 `delivery="scripted"`, `consent=true`와 곡 ID를 함께 보냅니다. |
-| 검수 | 검수 신호를 받은 Keeper | 영수증의 `webhook_event_id`로 `radio_scripts`를 열고 한국어 말맛, 발음, 실제 선곡과 순서를 확인합니다. |
+| 검수 | 검수 신호를 받은 Keeper | Work Events 줄에 적힌 `webhook_event_id`로 `radio_scripts`를 열고 한국어 말맛, 발음, 실제 선곡과 순서를 확인합니다. |
 | 수정 요청 | 검수자 | `radio_script_review`에서 `decision="revise"`와 구체적인 이유를 남깁니다. 필요하면 대안도 적습니다. |
 | 재검수 | 작성자 | `radio_script_revise`로 같은 원고의 현재 버전과 수정한 문장 전체를 보내고 낭독에 다시 동의합니다. 검수 요청은 다시 패치베이로 갑니다. |
 | 승인 | 검수자 | `decision="approve"`로 승인하면 해당 버전으로 녹음하고 예약합니다. 같은 곡을 다시 등록할 필요가 없습니다. |
@@ -112,7 +112,7 @@
 **송출 확인**은 작성자나 운영자가 맡습니다. 예약되었거나 끝난 원고의 ID는 `radio_scripts(include_closed=true)`에서 찾습니다.
 `radio_scripts(script_id=...)`의 `history`로 수정 이유와 버전을 보고,
 `voice_status`와 `track_status`로 멘트와 곡의 재생 상태를 확인하세요. `queued`는 대기 중, `playing`은 재생 중입니다.
-검수 영수증은 해당 버전을 검수하는 동안만 유효합니다.
+검수 요청의 `webhook_event_id`는 해당 버전을 검수하는 동안만 유효합니다.
 검수 중에는 청취자용 **Script History**에 초안이 나오지 않습니다.
 [진행자와 검수자용 도구 사용법](skills/radio/SKILL.md#원고를-보내고-다시-읽는-방법)
 
@@ -396,11 +396,23 @@ python3 scripts/prepare-radio-breaks.py --data-dir "$RADIO_HOME" \
 검수선까지 함께 만들려면 설치 명령에 `--review-to group:editors.in.dispatch_one`처럼
 이미 만든 그룹의 입력이나 전담 검수자의 수신함을 지정하세요. 기존 패치를 다시 설치하면 수동으로 편집한 연결이 유지되므로 새 단자는 패치베이에서 연결하세요.
 
+개인 Keeper(계정 주인이 있는 키퍼)는 운영자 권한 패치(`operator_authority = true`)의 줄만 받습니다.
+설치기가 새 방송국에 쓰는 패치는 운영자 권한 패치입니다. 프리셋 11과 그 표시 없이 직접 연결한 패치는 아닙니다.
+그런 패치에서는 검수자·진행자·패널을 운영자 Keeper로 두거나, 그 케이블을 운영자 권한 패치에 연결하세요.
+대시보드에서는 CanAdmin 권한이 있는 계정만 운영자 권한 패치를 저장할 수 있습니다.
+다시 설치해도 기존 방송국 패치는 바뀌지 않습니다. 그래서 이전 설치기가 쓴 패치는 `operator_authority = false`로 남습니다.
+설치 결과의 `patch_path` 파일에서 그 줄을 `true`로 고치거나, `--replace-patch`로 패치를 새로 만드세요.
+새로 만들면 손으로 연결한 케이블이 빠집니다. 검수선은 `--review-to`로 다시 지정하세요.
+
 검수선과 회신선이 모두 연결된 뒤 원고 검수를 기본으로 쓰려면
 외부 `station.toml`의 기존 `[station]` 아래에 `script_delivery = "scripted"`를 넣으세요.
 기본값은 `ad_lib`이며 즉흥 멘트에는 `delivery="ad_lib"`을 지정할 수 있습니다.
 
-검수 요청이 멈췄다면 `radio_scripts(script_id=...)`의 `delivery`와 패치베이의 **전체 전달 대기**를 확인하세요.
+검수 요청이 멈췄다면 `radio_scripts(script_id=...)`의 `delivery`와 패치베이에서 검수 케이블의 **통과 기록**을 확인하세요.
+케이블이 전하지 않은 요청은 그 까닭이 통과 기록에 남습니다.
+패치 폴더나 패치 파일을 열지 못하거나(`dir_error`, `io_error`) 서버가 멈춰 라우팅하지 못한 요청은 서버에 남아 있다가 다시 라우팅됩니다.
+`dir_error`·`io_error` 말고 다른 까닭으로 거절된 패치는 건너뜁니다. 그동안 온 요청은 패치를 고친 뒤에도 그 패치의 케이블로 전해지지 않습니다.
+그룹 파일을 읽지 못한 것은 요청을 붙들지 않습니다. 그 케이블의 통과 기록에 `group_members_unread`가 남습니다.
 `retained`는 호스트가 요청을 받았다는 뜻입니다. 전송에 실패하면 같은 ID로 재시도하는
 동안에도 진행자를 호출할 수 있습니다. 방송국 음악이 이미 시작됐어도 해당 곡을 기준으로
 호출하며, 전달이 끝난 호출은 재시작해도 중복 발송하지 않습니다.

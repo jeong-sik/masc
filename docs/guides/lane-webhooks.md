@@ -171,9 +171,8 @@ A degraded result contains `outcome` and a `reason` object with its public
 ```
 
 `refs` identifies the Fusion run and evidence revision checked by the host.
-A Gate or Switch can forward that same terminal occurrence. A Join emits its
-own event and carries the references without a `fusion_result` field. Panel
-answers, prompts and internal diagnostics stay in the Fusion evidence store.
+A Gate or Switch can forward that same terminal occurrence. Panel answers,
+prompts and internal diagnostics stay in the Fusion evidence store.
 
 ## Receive and read an event
 
@@ -190,10 +189,11 @@ of the exact transmitted bytes. A new event returns HTTP 202 with
 `{"event_id":"webhook:<sha256>","state":"retained"}`. A retry with the same
 signed ID, original body, identity and output returns `already_retained`.
 Reusing the ID for different content returns 409. A successful retry keeps the
-original receipt and cable choice across key rotation. HTTP 202 confirms durable
-receipt. The Keeper schedule or carry records the next handoff.
+original receipt across key rotation. HTTP 202 confirms durable receipt.
+Patchbay routes the event after the response. A Keeper it is delivered to
+gets one row in its queue, however many times the sender retries.
 
-The receiving Keeper can pass `webhook_event_id` from its cable receipt to
+That row names the event ID. The Keeper passes it as `webhook_event_id` to
 `masc_lane_evidence`. Authenticated HTTP readers can use
 `GET /api/v1/lane-webhook-receipts/<event_id>` for the origin, body digest and
 decoded payload. Append `/body` for the original signed bytes. Access follows
@@ -204,12 +204,15 @@ the installation or personal owner and the concrete wired recipients.
 A host-context tool may use an installation webhook as a work assignment.
 Declare `"x-io.github.jeong-sik/masc.webhook-recipient": true` on the root
 of its input schema and accept a string `webhook_event_id` in its properties.
-The Keeper supplies the ID from its Patchbay receipt. The host checks the
+The Keeper supplies the ID its queue row names. The host checks the
 retained recipient grant against that Keeper's current identity and passes the
 verified event ID on the **outer** `lane_call` envelope. A Keeper receiving
-work through a group uses the same mechanism as a direct recipient. A grant can precede
-wake publication. It can also come from a contributing input to a Join.
-It proves neither an exclusive assignment nor a completed Keeper turn.
+work through a group uses the same mechanism as a direct recipient. The grant
+is written before the row is added, so a grant can exist for a row that was
+refused. It proves neither an exclusive assignment nor a completed Keeper turn.
+An operator who moves the row to another Keeper's queue moves the event ID,
+not the grant, so that Keeper reads the body only if it was a recipient of
+the event itself.
 
 Require this outer field for assigned operations. Match it to the expected
 event in the package's own outbox and recheck the work revision at commit.
@@ -224,19 +227,19 @@ without the annotation keep their existing calls.
 Try this in a disposable local workspace with the `masc_v1` installation
 above. Keep only the incoming binding. Use the [one-cable example](../examples/patches/03-webhook-receipt.toml)
 as your only patch. Set its recipient to a stopped, registered Keeper and
-enable the patch. A carry waits for the Keeper's next turn, so you can check the
-handoff without running a model. Verify the installation is attached first.
+enable the patch. A carry row waits in the Keeper's queue for its next turn, so
+you can check the handoff without running a model. Verify the installation is
+attached first.
 
-Export `WEBHOOK_BASE` with the test workspace path, `MASC_PORT` with its HTTP
-port and `RECIPIENT` with that Keeper's name. This example uses the default
-config root. Run it on the server host with Python 3.
+Export `WEBHOOK_BASE` with the test workspace path and `MASC_PORT` with its
+HTTP port. This example uses the default config root. Run it on the server
+host with Python 3.
 
 ```python
-import hmac, http.client, json, os, pathlib, time, uuid
+import hmac, http.client, json, os, pathlib, uuid
 
 root = pathlib.Path(os.environ["WEBHOOK_BASE"]) / ".masc"
 key = (root / "secrets/lane-webhooks/webhook/incoming/signing").read_bytes()
-carry = root / "config/patchbay-carry" / (os.environ["RECIPIENT"] + ".json")
 delivery = str(uuid.uuid4())
 
 def post(status):
@@ -256,22 +259,14 @@ assert all(code == 202 for code, _ in results)
 assert [r["state"] for _, r in results] == ["retained"] + ["already_retained"] * 9
 event, = {r["event_id"] for _, r in results}
 assert post("different")[0] == 409
-
-# Routing can finish after the HTTP response.
-def matches():
-    rows = json.loads(carry.read_text())["items"] if carry.exists() else []
-    return [item for item in rows if item["event_id"] == event]
-
-until = time.monotonic() + 30
-while not matches() and time.monotonic() < until:
-    time.sleep(0.2)
-assert len(matches()) == 1, "Inspect the cable and pending deliveries in Lanes"
-print("10 accepted requests, 1 event ID, 1 carry entry")
+print("10 accepted requests, 1 event ID:", event)
 ```
 
-This checks repeated delivery of identical bytes to one binding and the
-handoff on one cable. Each new run chooses a fresh delivery ID. A retained
-entry does not tell you whether a Keeper later processed it.
+This checks repeated delivery of identical bytes to one binding. Each new run
+chooses a fresh delivery ID. Routing can finish after the HTTP response. Open
+the cable in Lanes to check the handoff: its passage record shows one delivery
+of that event to the Keeper, or why it was not delivered. A delivered row does
+not tell you whether the Keeper later processed it.
 
 ## Standard Webhooks
 
@@ -287,36 +282,27 @@ inbound connections. [Standard Webhooks specification](https://github.com/standa
 
 ## Outgoing delivery and recovery
 
-Patchbay records the executor when the cable fires. For a webhook it saves a
-private digest of the run, installation, worker configuration, connection,
-principal and signing credential. For a package action it saves the execution
-revision, including the package and its binding. The declared revision and
-the running worker's applied revision must both match. A pending request
-cannot switch between the package and a host webhook. The ordinary worker's
-direct `send` has no host-granted transport.
+Patchbay makes one request for each event that passes the cable. The request
+ID comes from the patch, cable, subject and event. The same event routed
+again names the same request, so the action does not run twice.
 
-Before Lane accepts an action, the Patchbay delivery can be held for these
-reasons.
+The executor is chosen when the request is sent, from the installation as it
+is declared then. The host sends an action that a webhook port declares. Any
+other action goes to the package. Lane takes the request only when the running
+instance applies the same declaration revision. The ordinary worker's direct
+`send` has no host-granted transport.
 
-| Hold | Operator action |
+Nothing holds a request for a later attempt. The cable's passage record in
+Lanes shows what became of each event.
+
+| Passage record | What happened |
 | --- | --- |
-| `worker_not_ready` | Wait for the selected worker to finish startup. The maintenance pass rechecks pending deliveries even when no new Goal event arrives. |
-| `authority_unavailable` | Check that the original declaration, owner and credential are readable and active. |
-| `authority_changed` | The executor or approved connection changed. Restoring the original authority resumes this delivery. A fresh operation under the new authority leaves the original delivery pending. |
-| `authority_unverified` | The original delivery has no verified executor. Provisioning a key now cannot release it. Submit a fresh operation after verifying the installation. |
-| `request_target_conflict` | The same patch, cable, subject and revision already identify an operation for another run, installation, action or subject pointer. This conflicting delivery stays held. Submit a new input revision for the new target. |
+| `Add-on 이 떠 있지 않음` | No instance of the installation was running, or the chosen one stopped before it took the request. |
+| `떠 있는 Add-on 이 둘 이상` | More than one instance of the installation was live, so none was chosen. |
+| `받는 쪽이 거절함` | The connection, owner, credential or declaration revision did not match, or the request could not be built. The line carries the reason. |
 
-Rewiring a cable leaves its existing requests with their original targets.
-For example, if revision 1 selected `compose` and revision 2 selected
-`publish`, replaying revision 1 on `publish` cannot borrow the receipt for
-`compose`. Restoring `compose` lets the original request resume or recover
-its existing receipt.
-
-If a selected worker retires before Lane records the action, Lane checks
-that the original worker has no receipt. The chain then records
-`Waiting_for_worker` and the engine keeps the same delivery ID, input and
-authority. A ready worker can accept that original delivery after the
-authority is verified again.
+A request that was not sent or was refused stays closed. Fix the cause, then
+let a new event make a new request.
 
 Once Lane owns a receipt, recovery follows the original worker. If that
 worker is lost or the server restarts, a `Queued` request becomes
@@ -325,8 +311,9 @@ worker is lost or the server restarts, a `Queued` request becomes
 confirmed receipt can finish publishing its completion without another POST.
 
 The receiver gets the Lane request ID as both its signed delivery ID and
-`Idempotency-Key`. The host checks the original authority again after DNS
-resolution and before signing. An HTTP 2xx response records `Confirmed`.
+`Idempotency-Key`. The host resolves the connection again after DNS
+resolution and before signing, and sends only if its authority is unchanged.
+An HTTP 2xx response records `Confirmed`.
 A known refusal before sending records `Failed_before_effect`. A non-2xx
 response or an interrupted HTTP exchange after dispatch records
 `Outcome_unknown`. Reconcile that request ID with the receiver before

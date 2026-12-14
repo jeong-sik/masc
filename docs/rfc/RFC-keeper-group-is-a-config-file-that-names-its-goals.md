@@ -25,7 +25,7 @@ related: ["config-field-kind-is-a-closed-type", "a-patch-cable-connects-named-ja
   3. 「그룹 없음」은 어디서나 값이 없는 것 하나로 다룬다(D3).
   4. 그룹 파일이 Goal id 를 가리킨다. Goal 은 그룹을 모른다. 구성원의 프롬프트는 그 Goal 에 「우리 그룹」 표시를 붙인다(D4).
   5. 그룹 지시문은 구성원 프롬프트의 블록 하나가 된다(D5).
-- 그룹은 자체 권한(RBAC)이나 단일 Keeper 의 다중 그룹 소속을 주지 않는다. 그룹 In/Out 잭, 폴리포닉 work-stealing 분배, 그룹 간 트리거는 `RFC-a-patch-cable-connects-named-jacks-across-modules.md` 가 정한다(D7, 2026-12-07 개정).
+- 그룹은 자체 권한(RBAC)이나 단일 Keeper 의 다중 그룹 소속을 주지 않는다. 그룹 In/Out 잭, 구성원에게 나눠 주기, 그룹 간 트리거는 `RFC-a-patch-cable-connects-named-jacks-across-modules.md` 가 정한다(D7, 2026-12-07 개정).
 
 ## 1. 2026-11-28 기준 동작
 
@@ -155,7 +155,7 @@ goals = ["goal-0193...", "goal-0194..."]
 
 - 그룹은 자체 권한(RBAC)을 주지 않고, 단일 Keeper 의 다중 그룹 소속을 허용하지 않는다. Board 멘션 대상도 그룹 설정 파일이 직접 정하지 않는다.
 - 그룹 단위 runtime·sandbox 기본값은 이 RFC 에 넣지 않는다. 필요해지면 따로 올린다.
-- **(2026-12-07 개정)** 기존 「실행 순서나 대기를 정하지 않는다」는 `RFC-a-patch-cable-connects-named-jacks-across-modules.md` 로 개정되었다. 그룹 자체는 여전히 하드 게이트 권한을 갖지 않되, 패치베이의 1급 모듈로서 `In`/`Out` 잭(`in.dispatch_one`, `in.route_owner`, `in.broadcast`, `in.quorum:<k>`, `out.all_idle`, `out.stalled`), 영속 work-stealing 분배, 그룹 간 `Trigger` 케이블 연결은 해당 RFC 를 따른다.
+- **(2026-12-07 개정)** 기존 「실행 순서나 대기를 정하지 않는다」는 `RFC-a-patch-cable-connects-named-jacks-across-modules.md` 로 개정되었다. 그룹 자체는 여전히 하드 게이트 권한을 갖지 않되, 패치베이의 1급 모듈로서 `In`/`Out` 잭(`in.dispatch_one`, `in.route_owner`, `in.broadcast`, `out.all_idle`), 구성원에게 나눠 주기, 그룹 간 `Trigger` 케이블 연결은 해당 RFC 를 따른다.
 - 헌법의 「하드 게이팅을 기본으로 고려하지 않는다」(`docs/constitution.xml:428`)에 맞춘다.
 
 ## 4. 다른 방법과 고르지 않은 이유
@@ -190,7 +190,7 @@ goals = ["goal-0193...", "goal-0194..."]
 
 - 한 Keeper 가 여러 그룹에 속하는 것 (여러 그룹에 걸친 전달은 `RFC-a-patch-cable-connects-named-jacks-across-modules.md` 의 Y-분배 케이블로 처리한다. 부족하면 Keeper 를 더 만든다. §8)
 - 그룹 단위 비용·한도
-- 그룹 설정 파일 안에 직접 배선 규칙을 넣는 것 (그룹 `In`/`Out` 잭과 그룹 간 트리거·work-stealing 분배는 `RFC-a-patch-cable-connects-named-jacks-across-modules.md` 의 `<config_root>/patches/<id>.toml` 이 맡는다)
+- 그룹 설정 파일 안에 직접 배선 규칙을 넣는 것 (그룹 `In`/`Out` 잭과 그룹 간 트리거·구성원에게 나눠 주기는 `RFC-a-patch-cable-connects-named-jacks-across-modules.md` 의 `<config_root>/patches/<id>.toml` 이 맡는다)
 
 ## 8. 그룹은 하나의 개념이다 (2026-12-09 운영자 결정)
 
@@ -206,7 +206,7 @@ goals = ["goal-0193...", "goal-0194..."]
 | 패치베이 랙 | `MISSING_GROUP` 으로 표시되고 그 Keeper 는 어느 그룹에도 들어가지 않는다 |
 
 - 2026-12-09 오전 운영에서 Keeper 14개가 그룹 파일 없는 이름을 가리켰다. 그래서 패치베이 그룹은 모두 구성원이 없었다.
-- 구성원 없는 그룹으로 보낸 패치 신호 3건이 `quorum understaffed` 경고 로그 한 줄로 끝났다.
+- 구성원 없는 그룹으로 보낸 패치 신호 3건이 경고 로그 한 줄로 끝났다.
 - D2 는 없는 id 의 저장을 거절하기로 했지만, Keeper 설정을 저장하는 길은 그 검사를 하지 않았다.
 
 ### 8.2 정한 것

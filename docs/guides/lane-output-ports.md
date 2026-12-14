@@ -64,6 +64,17 @@ turn row counts into elapsed frames or game progress. The generic Dashboard
 lists the applied public ports and their selections without package-specific
 components.
 
+A patch cable drawn from `addon:<run_id>/<installation_id>.out.<output_id>`
+rings only when an observation changes the rows that port selects. Rows are
+compared in order and by every field except `observed_at`, which says when a
+row was looked at and may differ on every observation of a world that did not
+change. A row value that does change on every observation, such as a timestamp
+or a counter in `fields`, rings the port on every observation; to ring on one
+state, keep that state in a Lane of its own and declare a port for that Lane.
+The first observation of an instance is compared with no rows, so an
+installation that is attached again, a server restart included, rings once
+for each port that selects rows.
+
 The shipped MSX observer publishes `frames` (`msx/frame`), DOS world publishes
 `guest` (`dos/guest`), and output-statistics publishes `statistics` (all lanes).
 For the DOS installation in `addons/dos-world/install.toml`, a statistics

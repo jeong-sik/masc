@@ -12,7 +12,7 @@ related: ["a-patch-cable-connects-named-jacks-across-modules", "patchbay-stages-
 
 - 상태: **초안.** 운영자 요청(2026-12-08): 「자동 패치베이 만드는 기능은 여튼 있으면 좋겠음, 런타임 선택해서 질문하게」.
 - 코드 좌표는 `origin/main` `b75b585eff3` 에서 읽었다.
-- 이 RFC 는 패치베이 개정(#57969)에 기댄다. 잭마다 실제로 울리는지 알려 주는 `produced`([stages RFC](RFC-patchbay-stages-first-class-modules-across-bays.md) §7.2)가 먼저 있어야 한다. 깨울 때 빈 고리를 막는 검사([cable RFC](RFC-a-patch-cable-connects-named-jacks-across-modules.md) §6.2, stages §7.5)도 먼저 있어야 한다.
+- 이 RFC 는 패치베이 개정(#57969)에 기댄다. 잭마다 실제로 울리는지 알려 주는 `produced`([stages RFC](RFC-patchbay-stages-first-class-modules-across-bays.md) §7.2)가 먼저 있어야 한다.
 
 ## 1. 무엇이 보였나
 
@@ -145,7 +145,6 @@ related: ["a-patch-cable-connects-named-jacks-across-modules", "patchbay-stages-
   - Keeper 하나: 턴이 끝나면 다시 깨우기, Goal 이 `executing` 으로 돌아오면 깨우기.
   - Task: 끝나면 리뷰어 깨우기, 제출되면 그룹에서 한 명에게 보내기.
   - 판정: 거절되면 작업을 만든 Keeper 깨우기.
-  - 합류(JOIN)와 조건(Gate).
   - 만들 수 없는 요청: 없는 Keeper, 울리지 않는 사건.
 - `Patch_assistant` 는 턴을 돌리는 함수를 인자로 받는다. 결정론 부분과 모델 호출을 나누려는 것이다.
   - mutation 은 계정 검사를 지난 런타임 호출을 넘긴다.
@@ -179,7 +178,6 @@ related: ["a-patch-cable-connects-named-jacks-across-modules", "patchbay-stages-
 
 - 모든 층은 stages §7 의 P 스택 뒤에 둔다.
   - 그 전에는 울리지 않는 잭이 많다. 도우미가 그럴듯하지만 아무 일도 안 하는 초안을 낸다.
-  - 깨울 때 빈 고리를 막는 검사도 그 스택에 있다.
 - E 는 P 스택이 잭 문법을 정한 바로 뒤에 넣는다. S1·S2·D 는 E 뒤다.
 
 ## 6. 확인할 것

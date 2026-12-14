@@ -396,6 +396,39 @@ let test_authorize_url_with_existing_query_uses_ampersand () =
   check str "preserved existing query param" "auto" (param query "auth_level");
   check str "response type" "code" (param query "response_type")
 
+(* masc's own prompt asks for consent, not for an account, so a Google login
+   could land on the account the browser holds and a second Google account
+   could not be picked. A prompt in a declaration replaces the one masc
+   sends, so the URL has to carry exactly one, naming both. A declaration
+   that does not read fails here: its group is unknown, and skipping it
+   would let a broken Google file pass. *)
+let test_google_logins_ask_which_account () =
+  let google =
+    List.filter_map
+      (function
+        | Keeper_oauth_declarations.Declared provider
+          when String.equal provider.Keeper_oauth_provider.client_group "google" ->
+            Some provider
+        | Keeper_oauth_declarations.Declared _ -> None
+        | Keeper_oauth_declarations.Unreadable { id; problem } ->
+            Alcotest.failf "config/identity/%s.toml does not read: %s" id problem)
+      (Keeper_oauth_declarations.all ())
+  in
+  (match google with
+   | [] -> Alcotest.fail "no shipped declaration is in the google client group"
+   | _ :: _ -> ());
+  List.iter
+    (fun provider ->
+      let query = query_of (begin_for provider).Keeper_oauth_flow.authorize_url in
+      check
+        Alcotest.(list string)
+        (provider.Keeper_oauth_provider.id ^ " prompt")
+        [ "select_account consent" ]
+        (List.filter_map
+           (fun (key, value) -> if String.equal key "prompt" then Some value else None)
+           query))
+    google
+
 let recording_post answer =
   let seen = ref None in
   let post ~url ~headers ~body =
@@ -2352,6 +2385,8 @@ let () =
             test_two_exchanges_do_not_share_a_verifier;
           Alcotest.test_case "existing query parameters preserve separator"
             `Quick test_authorize_url_with_existing_query_uses_ampersand;
+          Alcotest.test_case "Google logins ask which account" `Quick
+            test_google_logins_ask_which_account;
         ] );
       ( "exchange",
         [ Alcotest.test_case "redeems the verifier and dates the expiry" `Quick

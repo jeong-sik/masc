@@ -290,6 +290,7 @@ class AirEngine:
         self.clock = clock or time.time
         self.scripts = ScriptDesk(self, installation)
         self._tick_lock = asyncio.Lock()
+        self._next_tick_done: asyncio.Event | None = None
         self._host_turns: dict[str, _Booth] = {}
         self._shutting_down = False
 
@@ -1128,6 +1129,24 @@ class AirEngine:
     def _has_live_question(self, channel: str, now: float) -> bool:
         return any(self.question_live(ask, now) for ask in self.store.open_panel_asks(channel=channel, limit=100))
 
+    async def wait_for_turnover(self, channel: str, now: float) -> bool:
+        """Let the clock retire an expired row before answering a listener.
+
+        Readers share a single event. Never run the clock from a read or
+        extend the authority of the old recording while waiting for a tick.
+        """
+        current = self.store.current_segment(channel)
+        end = current["ends_at"] if current else None
+        if end is None or not end <= now < end + AIR_TICK_SECONDS or self._shutting_down:
+            return False
+        if self._next_tick_done is None:
+            self._next_tick_done = asyncio.Event()
+        try:
+            await asyncio.wait_for(self._next_tick_done.wait(), end + AIR_TICK_SECONDS - now)
+        except TimeoutError:
+            pass
+        return True
+
     async def tick(self, now: float | None = None):
         t0 = time.monotonic()
         async with self._tick_lock:
@@ -1135,6 +1154,9 @@ class AirEngine:
             tick_ts = float(self.clock()) if now is None else float(now)
             self._last_tick_at = tick_ts if self._last_tick_at is None else max(self._last_tick_at, tick_ts)
             self._last_tick_ms = (time.monotonic() - t0) * 1000.0
+            if self._next_tick_done is not None:
+                self._next_tick_done.set()
+                self._next_tick_done = None
         await self._apply_local_action(action)
 
     def expire_queue(self, now: float):

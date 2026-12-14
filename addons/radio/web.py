@@ -632,8 +632,11 @@ def build_app(
         async with media_sem:
             return await asyncio.to_thread(station_interval, config.data_dir, slot)
 
-    def snapshot(cid: str):
+    async def snapshot(cid: str):
         payload = air.public_on_air(cid)
+        if payload["state"] == "waiting" and await air.wait_for_turnover(cid, payload["now"]):
+            resolve_channel_id(cid, require_enabled=True)
+            payload = air.public_on_air(cid)
         slot = payload.get("playing")
         if hub is not None:
             stage = _public_stage_cue(cid)
@@ -649,12 +652,12 @@ def build_app(
 
     async def handle_on_air(request: web.Request) -> web.Response:
         cid = resolve_channel_id(request.query.get("ch"), require_enabled=True)
-        payload, slot = snapshot(cid)
+        payload, slot = await snapshot(cid)
         if slot:
             window = music_slot(cid, slot)
             interval = await selected_interval(window)
             # The slot or its authority can change during the disk read.
-            payload, current = snapshot(cid)
+            payload, current = await snapshot(cid)
             if current:
                 track = current["track"]
                 seconds = current.get("duration", track.get("seconds"))

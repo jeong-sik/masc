@@ -392,6 +392,10 @@ recording during the last 20 seconds of a segment. This preview leaves the
 presenter's queue and rotation history untouched. At the boundary the clock
 checks the actual time and the current reel again. Only the recording that
 starts can release its key. A late presenter still takes the next opening.
+If an `/on-air` read catches the old item just after expiry, the receiver
+waits up to one clock interval for the next item and checks the live state
+again. The old recording expires on time. A stalled clock still reports
+`waiting` and a stop still takes effect.
 
 With this library enabled, Keeper song choices need a live introduction.
 Without it, the existing station configuration controls idle spots and

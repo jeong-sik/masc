@@ -113,6 +113,15 @@ function splitRows(rows: readonly UnifiedDiffRow[]) {
   return pairs
 }
 
+export function useDiffLayout() {
+  const [split, setSplit] = useState(false)
+  const [wrapChoice, setWrapped] = useState<boolean>()
+  // Both sides should be visible immediately, including inside a narrow
+  // comment. Preserve a reader's explicit preference across mode changes.
+  const wrapped = wrapChoice ?? split
+  return { split, setSplit, wrapped, setWrapped }
+}
+
 export function UnifiedDiffView(props: {
   readonly diffText: string
   readonly maxLines?: number
@@ -124,11 +133,7 @@ export function UnifiedDiffView(props: {
   readonly showToolbar?: boolean
   readonly allowSplit?: boolean
 }) {
-  const [split, setSplit] = useState(false)
-  const [wrapChoice, setWrapped] = useState<boolean>()
-  // Both sides should be visible immediately, including inside a narrow
-  // comment. Preserve a reader's explicit preference across mode changes.
-  const wrapped = wrapChoice ?? split
+  const { split, setSplit, wrapped, setWrapped } = useDiffLayout()
   const [copied, setCopied] = useState(false)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 

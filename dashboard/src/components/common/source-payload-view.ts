@@ -1,4 +1,5 @@
-import { useState, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
+import { useDiffLayout } from './unified-diff'
 import { html } from '../../lib/html'
 import { HighlightedCodeBlock } from './rich-code-preview'
 import {
@@ -43,19 +44,18 @@ function EditDiffBlock(props: {
   const newBody = editBody(props.newText)
   const oldTokens = useCodeTokens(oldBody, props.rawLang)
   const newTokens = useCodeTokens(newBody, props.rawLang)
-  const [split, setSplit] = useState(false)
-  const [wrap, setWrap] = useState(false)
+  const { split, setSplit, wrapped, setWrapped } = useDiffLayout()
   const removed = editRows('del', oldBody, oldTokens)
   const added = editRows('add', newBody, newTokens)
   return html`
-    <div className=${`udiff-shell source-edit${wrap ? ' is-wrapped' : ''}`}>
+    <div className=${`udiff-shell source-edit${wrapped ? ' is-wrapped' : ''}`}>
       <div className="udiff-toolbar">
         <span className="udiff-stat-badge">편집 입력</span>
         <div className="udiff-actions">
           <button type="button" className="rich-code-btn" aria-pressed=${split}
             onClick=${() => setSplit(!split)}>나란히 보기</button>
-          <button type="button" className="rich-code-btn" aria-pressed=${wrap}
-            onClick=${() => setWrap(!wrap)}>줄바꿈</button>
+          <button type="button" className="rich-code-btn" aria-pressed=${wrapped}
+            onClick=${() => setWrapped(!wrapped)}>줄바꿈</button>
         </div>
       </div>
       <pre className="udiff-pre mono" data-testid="source-edit-diff">${split

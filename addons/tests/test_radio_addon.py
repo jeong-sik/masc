@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import json
 import os
@@ -10,6 +11,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
@@ -1990,11 +1992,30 @@ id = "cinema" """))
 
     async def test_prepared_history_forgets_a_retracted_reply_immediately(self):
         first = await self._question_during_music()
-        await self.answer_panel(first)
+        reply = await self.answer_panel(first)
         second = await self._prepared_followup(first)
+        before = await self._panel_inbox_entry(second)
+        self.assertEqual([s["id"] for s in before["thread_history"]],
+                         [first["voice_segment"]["id"], reply["id"], second["voice_segment"]["id"]])
         await self.air.panel_withdraw(actor="guest-c", ask_id=first["panel_ask"]["ask_id"])
-        history = (await self._panel_inbox_entry(second))["thread_history"]
-        self.assertEqual([s["id"] for s in history], [second["voice_segment"]["id"]])
+        after = await self._call_keeper("guest-c", "radio_inbox", {"channel": "main", "include_history": True})
+        self.assertFalse(after["isError"], after)
+        self.assertEqual(after["structuredContent"]["questions"], [])
+        self.assertNotIn(reply["id"], json.dumps(after))
+
+    async def test_withdrawing_a_late_answer_keeps_the_earlier_followup_in_the_inbox(self):
+        self.air.prepare_panel = True
+        first = await self.ask_before_music()
+        song = await self.finish_current()
+        second = await self._prepared_followup(first)
+        self.now += 1
+        late = await self.answer_panel(first)
+        self.assertEqual([s["id"] for s in self.store.queued_segments("main")],
+                         [second["voice_segment"]["id"], late["id"]])
+        await self.air.panel_withdraw(actor="guest-c", ask_id=first["panel_ask"]["ask_id"])
+        entry = await self._panel_inbox_entry(second)
+        self.assertEqual([s["id"] for s in entry["thread_history"]],
+                         [first["voice_segment"]["id"], song["id"], second["voice_segment"]["id"]])
 
     async def test_prepared_history_omits_an_unplayable_exchange_before_the_next_tick(self):
         first = await self._question_during_music()
@@ -2373,6 +2394,120 @@ models = ["runtime", "eleven_flash_v2_5"]
                                                  ffmpeg="test-encoder")
         turn = await self._question_during_music()
         return turn["panel_ask"]["ask_id"]
+
+    async def _queued_flash(self, action):
+        from voice import DialogueModel
+
+        aid = await self._profiled_guest()
+        loop = asyncio.get_running_loop()
+        waiting, release = asyncio.Event(), threading.Event()
+
+        class DelayedWorker(ThreadPoolExecutor):
+            delay_next = False
+
+            def submit(self, fn, /, *args, **kwargs):
+                if not self.delay_next:
+                    return super().submit(fn, *args, **kwargs)
+                self.delay_next = False
+
+                def after_delay():
+                    # This job already owns a worker, so cancelling the asyncio
+                    # task alone cannot remove it from the executor queue.
+                    loop.call_soon_threadsafe(waiting.set)
+                    if not release.wait(timeout=5):
+                        raise AssertionError("Timed out waiting to release the queued renderer")
+                    return fn(*args, **kwargs)
+
+                return super().submit(after_delay)
+
+        pool = DelayedWorker(max_workers=1)
+        loop.set_default_executor(pool)
+        synthesize = VoiceSynthesizer.synthesize
+
+        async def observe(renderer, *args, **kwargs):
+            pool.delay_next = renderer.dialogue_model == DialogueModel.FLASH
+            return await synthesize(renderer, *args, **kwargs)
+
+        with (
+            patch.object(VoiceSynthesizer, "synthesize", observe),
+            patch.object(VoiceSynthesizer, "_synth_runtime_tts_sync", return_value=False),
+            patch.object(VoiceSynthesizer, "_synth_elevenlabs_sync", return_value=False) as flash,
+        ):
+            job = asyncio.create_task(self.air.panel_reply(
+                actor="guest-c", ask_id=aid, decision=ReplyDecision.ACCEPT, consent=True, text="베이스죠."))
+            job.add_done_callback(lambda _: waiting.set())
+            try:
+                await waiting.wait()
+                self.assertFalse(job.done())
+                if action == "withdraw":
+                    await self.air.panel_withdraw(actor="guest-c", ask_id=aid)
+                elif action == "stop":
+                    await self.air.control(actor=None, command=ControlCommand.STOP, channel="main")
+                elif action == "profile":
+                    self.cfg_path.write_text(self.cfg_path.read_text().replace(
+                        '"runtime", "eleven_flash_v2_5"', '"supertonic"'))
+                    self.config.reload_strict()
+                elif action == "cancel":
+                    job.cancel()
+                    with self.assertRaises(asyncio.CancelledError):
+                        await job
+            finally:
+                release.set()
+            if action != "cancel":
+                with self.assertRaises(ValueError):
+                    await job
+            await asyncio.to_thread(lambda: None)  # The delayed worker has returned.
+            if action == "allow":
+                flash.assert_called_once()
+            else:
+                flash.assert_not_called()
+
+    async def test_delayed_provider_runs_if_the_invitation_is_current(self):
+        await self._queued_flash("allow")
+
+    async def test_delayed_provider_rechecks_withdrawal(self):
+        await self._queued_flash("withdraw")
+
+    async def test_delayed_provider_rechecks_stop(self):
+        await self._queued_flash("stop")
+
+    async def test_delayed_provider_rechecks_the_guest_profile(self):
+        await self._queued_flash("profile")
+
+    async def test_delayed_provider_stops_on_task_cancellation(self):
+        await self._queued_flash("cancel")
+
+    async def test_cancelling_standby_during_synthesis_blocks_the_next_provider(self):
+        from models import Spot
+
+        loop = asyncio.get_running_loop()
+        loop.set_default_executor(ThreadPoolExecutor(max_workers=1))
+        started, release = asyncio.Event(), threading.Event()
+        self.air.voice = VoiceSynthesizer(self.store.audio_dir, runtime_tts=True)
+        buffer = self.air._buffer("main")
+
+        def busy(*args, **options):
+            loop.call_soon_threadsafe(started.set)
+            if not release.wait(timeout=5):
+                raise AssertionError("Timed out waiting to release the standby renderer")
+            return False
+
+        with (
+            patch.object(self.air.voice, "_synth_elevenlabs_sync", side_effect=busy),
+            patch.object(self.air.voice, "_synth_runtime_tts_sync", return_value=False) as fallback,
+            patch.object(self.air.voice, "_synth_supertonic_sync", return_value=False),
+            patch.object(self.air.voice, "_synth_macos_say_sync", return_value=False),
+        ):
+            pending = buffer.pending = asyncio.create_task(buffer._render(Spot("test", "안내", "잠시만요."), "ko"))
+            pending.add_done_callback(lambda _: started.set())
+            try:
+                await started.wait()
+                self.assertFalse(pending.done())
+                await self.air.control(actor=None, command=ControlCommand.STOP, channel="main")
+            finally:
+                release.set()
+            await asyncio.to_thread(lambda: None)
+            fallback.assert_not_called()
 
     async def test_first_guest_profile_stops_the_default_chain_before_runtime(self):
         from voice import DialogueVoices

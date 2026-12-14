@@ -863,14 +863,34 @@ class VoiceSynthesizer:
         return next(result for result in self._attempts(*args, **options) if result is not None)
 
     async def _render(self, *args, eligible: Callable[[], bool] | None, **options) -> tuple[str | None, float]:
-        if eligible is None:
-            return await asyncio.to_thread(self._synthesize_sync, *args, **options)
+        loop = asyncio.get_running_loop()
+        cancelled = threading.Event()
         attempts = self._attempts(*args, **options)
-        while eligible():
-            result = await asyncio.to_thread(next, attempts, (None, 0.0))
-            if result is not None:
-                return result
-        return None, 0.0
+
+        async def current():
+            # SQLite and live configuration belong to the event loop.
+            return not cancelled.is_set() and (eligible is None or eligible())
+
+        def advance():
+            # A queued executor job can outlive its booth or invitation.
+            # Ask for approval only once the worker is available.
+            if cancelled.is_set():
+                return None, 0.0
+            if eligible is not None and not asyncio.run_coroutine_threadsafe(current(), loop).result():
+                return None, 0.0
+            if cancelled.is_set():
+                return None, 0.0
+            return next(attempts, (None, 0.0))
+
+        try:
+            while True:
+                result = await asyncio.to_thread(advance)
+                if result is not None:
+                    return result
+        finally:
+            # Cancelling to_thread cannot interrupt a job that already started.
+            # A standby spot also yields between providers even without a gate.
+            cancelled.set()
 
     async def synthesize(
         self,

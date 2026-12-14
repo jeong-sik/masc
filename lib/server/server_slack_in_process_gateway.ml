@@ -1222,13 +1222,14 @@ let tool_approval_late_outcome_label = function
       match an active or recently timed-out prompt MASC actually posted into
       Slack (blocks forged button payloads and arbitrary message overwrites).
    3. Clicking [user_id] must pass {!Slack_tool_approval.authorize_actor}:
-      BOTH an Operator Keeper ([operator_keeper_authorized = true], blocking
-      Person Keepers) AND an explicitly configured [User_only] Slack operator.
-      External Slack users under [Mention_only]/[Mention_or_thread]/[All] can
-      never self-approve held tool calls; they receive an ephemeral refusal
-      while any shared prompt remains untouched. *)
+      an Operator Keeper ([operator_keeper_authorized = true], blocking
+      Person Keepers), AND a [presser] whose Slack link names a masc person
+      who may change the Keeper, or, where links are not in force, an
+      explicitly configured [User_only] Slack operator. Other Slack users
+      can never self-approve held tool calls; they receive an ephemeral
+      refusal while any shared prompt remains untouched. *)
 let handle_tool_approval_action ~app ~ingress ~clock ~base_dir
-    ~approval_registry ~approval_late_store ~trigger_policy
+    ~approval_registry ~approval_late_store ~trigger_policy ~presser
     ~operator_keeper_authorized ~edit_message ~post_ephemeral ~channel_id
     ~message_ts ~thread_ts ~user_id ~keeper_name ~approval_id ~decision
     ~event_team_id =
@@ -1264,7 +1265,11 @@ let handle_tool_approval_action ~app ~ingress ~clock ~base_dir
     | Gw.Mention_only | Gw.Mention_or_thread | Gw.All -> None
   in
   let unauthorized_notice =
-    "이 도구 승인 요청은 설정된 운영자만 Slack에서 응답할 수 있습니다. 대시보드 또는 TUI에서 승인해 주세요."
+    match presser with
+    | Slack_tool_approval.Links_not_in_force ->
+      "이 도구 승인 요청은 설정된 운영자만 Slack에서 응답할 수 있습니다. 대시보드 또는 TUI에서 승인해 주세요."
+    | Slack_tool_approval.Linked_and_allowed | Slack_tool_approval.Not_allowed _ ->
+      "이 도구 승인 요청은 이 Keeper를 다룰 수 있는 masc 계정에 연결된 Slack 계정만 응답할 수 있습니다. 대시보드 또는 TUI에서 승인해 주세요."
   in
   let expired_notice = "이미 처리되었거나 만료된 도구 승인 요청입니다." in
   let now = Eio.Time.now clock in
@@ -1294,7 +1299,7 @@ let handle_tool_approval_action ~app ~ingress ~clock ~base_dir
          keeper_name approval_id channel_id;
        let notice =
          match
-           Slack_tool_approval.authorize_actor ~only_user_id
+           Slack_tool_approval.authorize_actor ~presser ~only_user_id
              ~operator_keeper_authorized ~clicking_user_id:user_id
          with
          | Slack_tool_approval.Unauthorized _ -> unauthorized_notice
@@ -1331,7 +1336,7 @@ let handle_tool_approval_action ~app ~ingress ~clock ~base_dir
            | None -> prompt.thread_ts
          in
          match
-           Slack_tool_approval.authorize_actor ~only_user_id
+           Slack_tool_approval.authorize_actor ~presser ~only_user_id
              ~operator_keeper_authorized ~clicking_user_id:user_id
          with
          | Slack_tool_approval.Unauthorized reason ->
@@ -1455,6 +1460,114 @@ let handle_tool_approval_action ~app ~ingress ~clock ~base_dir
                   send_ephemeral ~reply_thread_ts ~text:expired_notice;
                   Ok (Gw.Intentionally_ignored Gw.Observational_event))))
 
+(* The page where a person links their Slack account, opened on their own
+   workspace ([Slack_link_routes.page], user decision 2026-12-14). [None]
+   when no base URL of the workspace is configured. *)
+let slack_link_page_url ~sender_team_id =
+  match Env_config_core.masc_http_base_url_opt () with
+  | None -> None
+  | Some base ->
+    let query =
+      match Option.map Authz_types.Slack_team_id.of_string sender_team_id with
+      | Some (Ok team) -> "?team=" ^ Authz_types.Slack_team_id.to_string team
+      | Some (Error (_ : Authz_id.error)) | None -> ""
+    in
+    Some (base ^ Slack_link_routes.page_path ^ query)
+
+let sender_not_linked_notice ~sender_team_id =
+  match slack_link_page_url ~sender_team_id with
+  | Some url ->
+    "이 Slack 계정은 masc 계정에 연결되어 있지 않습니다. 여기에서 연결한 뒤 다시 말을 걸어 주세요: "
+    ^ url
+  | None ->
+    "이 Slack 계정은 masc 계정에 연결되어 있지 않습니다. 연결 페이지 주소는 운영자에게 물어 주세요."
+
+let sender_not_allowed_notice =
+  "이 Slack 계정에 연결된 masc 계정은 이 Keeper와 대화할 수 없습니다."
+
+type sender_gate =
+  | Sender_admitted
+  | Sender_turned_away of (Gw.ingress_receipt, Gw.ingress_refusal) result
+
+(* Who a Keeper answers through a Slack app (user decision 2026-12-14): a
+   Slack account linked to a masc person who may send the Keeper a turn
+   ([Slack_sender_access]). It runs once the Keeper is known and before
+   anything of the message is kept: no download, no attention row, no turn.
+   A refused writer is told why in an ephemeral only they see, and the
+   envelope is ACKed. A zone that cannot be trusted refuses the envelope, so
+   Slack sends it again. Log lines carry ids and codes, not the text. *)
+let gate_sender ~ingress ~post_ephemeral ~keeper_name ~channel_id ~thread_ts ~event_id
+    ~user_id ~sender_team_id =
+  let decision =
+    Slack_sender_access.decide (Runtime_account_access.keeper_access_environment ())
+      ~keeper:keeper_name ~sender_team_id ~sender_user_id:user_id
+  in
+  let log_refusal () =
+    Log.Server.info
+      "Slack sender turned away keeper=%s channel=%s user=%s team=%s event=%s decision=%s"
+      keeper_name channel_id user_id
+      (Option.value sender_team_id ~default:"(none)")
+      event_id (Slack_sender_access.decision_code decision)
+  in
+  let tell text =
+    let run () =
+      match post_ephemeral ~channel_id ~user_id ?thread_ts ~text () with
+      | Ok () -> ()
+      | Error detail ->
+        Log.Server.warn "Slack sender notice failed keeper=%s channel=%s event=%s: %s"
+          keeper_name channel_id event_id detail
+    in
+    match
+      Connector_ingress_lane.submit ingress
+        ~lane:(Connector_ingress_lane.Keeper_lane keeper_name)
+        ~event_id:{ Connector_ingress_lane.source = "slack_sender_gate"; opaque_id = event_id }
+        run
+    with
+    | Ok () -> ()
+    | Error error ->
+      Log.Server.warn "Slack sender notice handoff failed keeper=%s event=%s: %s"
+        keeper_name event_id (Connector_ingress_lane.submit_error_to_string error)
+  in
+  match decision with
+  | Slack_sender_access.Linked_and_allowed (_ : Authz_types.User_id.t)
+  | Slack_sender_access.Links_not_in_force -> Sender_admitted
+  | Slack_sender_access.Not_linked ->
+    log_refusal ();
+    tell (sender_not_linked_notice ~sender_team_id);
+    Sender_turned_away (Ok (Gw.Intentionally_ignored Gw.Sender_not_linked))
+  | Slack_sender_access.Linked_not_allowed (_ : Slack_sender_access.refusal) ->
+    log_refusal ();
+    tell sender_not_allowed_notice;
+    Sender_turned_away (Ok (Gw.Intentionally_ignored Gw.Sender_not_allowed))
+  | Slack_sender_access.Zone_uncertain uncertain ->
+    Log.Server.error
+      "Slack sender not judged, the authorization zone is uncertain keeper=%s channel=%s event=%s: %s"
+      keeper_name channel_id event_id (Authz_zone.uncertain_detail uncertain);
+    Sender_turned_away (ingress_refusal (Authz_zone.uncertain_to_string uncertain))
+  | Slack_sender_access.No_access_environment ->
+    Log.Server.error
+      "Slack sender not judged, the process published no access keeper=%s channel=%s event=%s"
+      keeper_name channel_id event_id;
+    Sender_turned_away (Ok (Gw.Intentionally_ignored Gw.Sender_unjudged))
+
+(* The presser of a tool approval button, judged like the writer of a
+   message ([gate_sender]) on the Keeper the button names. *)
+let tool_approval_presser ~keeper_name ~user_team_id ~user_id =
+  match
+    Slack_sender_access.decide (Runtime_account_access.keeper_access_environment ())
+      ~keeper:keeper_name ~sender_team_id:user_team_id ~sender_user_id:user_id
+  with
+  | Slack_sender_access.Links_not_in_force -> Slack_tool_approval.Links_not_in_force
+  | Slack_sender_access.Linked_and_allowed (_ : Authz_types.User_id.t) ->
+    Slack_tool_approval.Linked_and_allowed
+  | ( Slack_sender_access.Not_linked
+    | Slack_sender_access.Linked_not_allowed (_ : Slack_sender_access.refusal)
+    | Slack_sender_access.Zone_uncertain (_ : Authz_zone.uncertain)
+    | Slack_sender_access.No_access_environment ) as refused ->
+    Slack_tool_approval.Not_allowed
+      ("the presser's Slack account does not act for a person who may change the Keeper: "
+       ^ Slack_sender_access.decision_code refused)
+
 let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id
     ?(context_cache = default_context_cache) ?set_suggested_prompts
     ?download_file ?approval_registry ?approval_late_store
@@ -1469,12 +1582,18 @@ let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id
         Slack_rest_client.download_private_file ~clock ~timeout_sec ~token ~url
           ~max_bytes ()
   in
+  let post_ephemeral =
+    match post_ephemeral with
+    | Some fn -> fn
+    | None -> default_post_ephemeral ~app ~clock
+  in
   let ev = resolve_event_identity ?user_directory ev in
   let ev = remember_resolved_names ~base_dir ev in
   (* A direct message is found by the workspace its own Events API wrapper
      names, not by [team_id] from [auth.test]: that call may have failed at
      startup, and a direct message must still reach its Keeper. *)
-  let submit ~channel_id ~conversation ~event_team_id ~event_id =
+  let submit ~channel_id ~conversation ~event_team_id ~event_id ~user_id ~thread_ts
+      ~sender_team_id =
     (* A thread reply arrives with its binding already resolved, so the
        Keeper that joined the thread is the Keeper that gets the turn. *)
     let resolved =
@@ -1547,7 +1666,13 @@ let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id
       Log.Server.error "Slack ingress binding unavailable channel=%s event=%s: %s" channel_id event_id detail;
       ingress_refusal detail
     | Ok No_row -> admit None
-    | Ok (Chosen resolution) -> admit (Some resolution)
+    | Ok (Chosen resolution) ->
+      (match
+         gate_sender ~ingress ~post_ephemeral ~keeper_name:resolution.State.keeper_name
+           ~channel_id ~thread_ts ~event_id ~user_id ~sender_team_id
+       with
+       | Sender_admitted -> admit (Some resolution)
+       | Sender_turned_away receipt -> receipt)
     | Ok (Row_names_own_app_keeper resolution) -> drop_row_for_own_app_keeper resolution
   in
   match ev with
@@ -1557,12 +1682,15 @@ let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id
          ~dispatch_for_delivery ~download_file ~clock ~base_dir ~team_id ev);
     Ok (Gw.Intentionally_ignored Gw.Bot_echo)
   | Gw.Message_create
-      { channel_id; ts; bot_id = None; conversation; team_id = event_team_id; _ } ->
-    submit ~channel_id ~conversation ~event_team_id ~event_id:ts
-  | Gw.App_mention { channel_id; ts; _ } ->
+      { channel_id; ts; bot_id = None; conversation; team_id = event_team_id; user_id; thread_ts
+      ; sender_team_id; _ } ->
+    submit ~channel_id ~conversation ~event_team_id ~event_id:ts ~user_id ~thread_ts
+      ~sender_team_id
+  | Gw.App_mention { channel_id; ts; user_id; thread_ts; sender_team_id; _ } ->
     (* Slack sends app_mention only from conversations the app was invited
        to; a direct message arrives as message.im instead. *)
-    submit ~channel_id ~conversation:None ~event_team_id:None ~event_id:ts
+    submit ~channel_id ~conversation:None ~event_team_id:None ~event_id:ts ~user_id ~thread_ts
+      ~sender_team_id
   | Gw.Agent_session_stopped { channel_id; thread_ts; event_ts; team_id = event_team_id } ->
     Slack_observability.record_gateway_event ~route:Slack_observability.Control
       Slack_observability.Agent_session_stopped;
@@ -1598,7 +1726,7 @@ let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id
        Ok (Gw.Intentionally_ignored Gw.Observational_event))
   | Gw.Tool_approval_action
       { channel_id; message_ts; thread_ts; user_id; keeper_name; approval_id
-      ; decision; team_id = event_team_id } ->
+      ; decision; team_id = event_team_id; user_team_id } ->
     let approval_registry =
       match approval_registry with
       | Some registry -> registry
@@ -1628,13 +1756,9 @@ let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id
       | Some fn -> fn
       | None -> default_edit_message ~app ~clock
     in
-    let post_ephemeral =
-      match post_ephemeral with
-      | Some fn -> fn
-      | None -> default_post_ephemeral ~app ~clock
-    in
+    let presser = tool_approval_presser ~keeper_name ~user_team_id ~user_id in
     handle_tool_approval_action ~app ~ingress ~clock ~base_dir
-      ~approval_registry ~approval_late_store ~trigger_policy
+      ~approval_registry ~approval_late_store ~trigger_policy ~presser
       ~operator_keeper_authorized ~edit_message ~post_ephemeral ~channel_id
       ~message_ts ~thread_ts ~user_id ~keeper_name ~approval_id ~decision
       ~event_team_id
@@ -1737,7 +1861,7 @@ let on_ambient ~app ~recover_triggered ?binding ?team_id ?user_directory ?bot_us
   match ev with
   | Gw.Message_create {channel_id; thread_ts; user_id; user_name; text; ts; parent_user_id;
       mentioned_user_ids; mentions_bot; bot_id=None; files; conversation; team_id=event_team_id;
-      context_entities = _} ->
+      sender_team_id = _; context_entities = _} ->
     handle_ambient ~app ~recover_triggered ?binding ?user_directory ?bot_user_id ~base_dir ~team_id
       ~channel_id ~thread_ts ~user_id ~user_name ~text ~files ~ts ~parent_user_id
       ~mentioned_user_ids ~mentions_bot ~conversation ~event_team_id ()
@@ -1772,21 +1896,22 @@ let submit_ambient_event ~app ?binding ?team_id ?user_directory ?bot_user_id
       let* _, mentions_bot = restore_original_source ~keeper_name:original.keeper_name
         ~team_id:surface.team_id ~channel_id:surface.channel_id ~thread_ts:surface.thread_ts
         ~ts:message.message_id ~user_id original in
-      let recovered_context_entities, recovered_files =
+      let recovered_context_entities, recovered_files, recovered_sender_team_id =
         match ev with
-        | Gw.Message_create { context_entities; files; _ } ->
-          (context_entities, files)
-        | Gw.App_mention { files; _ } -> ([], files)
+        | Gw.Message_create { context_entities; files; sender_team_id; _ } ->
+          (context_entities, files, sender_team_id)
+        | Gw.App_mention { files; sender_team_id; _ } -> ([], files, sender_team_id)
         | Gw.Reaction_added _ | Gw.Agent_session_stopped _
         | Gw.Feedback_given _ | Gw.Tool_approval_action _
         | Gw.App_home_opened _ | Gw.App_context_changed _
-        | Gw.Agent_session_title_changed _ | Gw.Ignored_event _ -> ([], [])
+        | Gw.Agent_session_title_changed _ | Gw.Ignored_event _ -> ([], [], None)
       in
       let original_event = Gw.Message_create {channel_id=surface.channel_id;
         thread_ts=surface.thread_ts; user_id; user_name=original.actor.display_name;
         text=original.content_preview; ts=message.message_id; parent_user_id;
         mentioned_user_ids; mentions_bot; bot_id=None; files=recovered_files; conversation;
-        team_id=event_team_id; context_entities=recovered_context_entities} in
+        team_id=event_team_id; sender_team_id=recovered_sender_team_id;
+        context_entities=recovered_context_entities} in
       submit_event ~app ?binding ?team_id:surface.team_id ~context_cache ingress
         ~dispatch_for_delivery ~clock ~base_dir original_event
     | (Surface_ref.Slack _ | Surface_ref.Dashboard _ | Surface_ref.Discord _ | Surface_ref.Webhook _

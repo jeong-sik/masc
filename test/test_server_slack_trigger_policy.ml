@@ -291,7 +291,7 @@ let slack_message ?(user_name = Some "operator") ~ts () =
     ; mentioned_user_ids = []
     ; mentions_bot = true
     ; bot_id = None
-    ; files = []; conversation = None; team_id = None; context_entities = []
+    ; files = []; conversation = None; team_id = None; sender_team_id = None; context_entities = []
     }
 ;;
 
@@ -1003,7 +1003,7 @@ let test_a_keeper_app_event_reaches_its_keeper_without_rows () =
          { channel_id; thread_ts = None; user_id = "U123"; user_name = Some "operator"
          ; text = "wake the keeper"; ts; parent_user_id = None; mentioned_user_ids = []
          ; mentions_bot = true; bot_id = None; files = []; conversation = Some conversation
-         ; team_id = Some "TAPP"; context_entities = [] })
+         ; team_id = Some "TAPP"; sender_team_id = None; context_entities = [] })
     |> expect_ingress
   in
   submit ~channel_id:"C900" ~conversation:Slack_gateway_state.Public_channel ~ts:"1710000900.000001";
@@ -1301,7 +1301,7 @@ let thread_reply ?parent_user_id ~thread_ts ts : Gw.slack_event =
   Gw.Message_create { channel_id = "C123"; thread_ts = Some thread_ts; user_id = "U123"
     ; user_name = Some "operator"; text = "이어서 볼게요"; ts; parent_user_id
     ; mentioned_user_ids = []; mentions_bot = false; bot_id = None
-    ; files = []; conversation = None; team_id = None; context_entities = [] }
+    ; files = []; conversation = None; team_id = None; sender_team_id = None; context_entities = [] }
 
 let thread_lanes env sw base ~dispatched =
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
@@ -1351,7 +1351,7 @@ let test_a_reply_to_another_apps_bot_is_ambient () =
     Gw.Message_create { channel_id = "C123"; thread_ts = Some "1710000700.000001"; user_id = "U123"
       ; user_name = Some "operator"; text = "<@USANGSU> 봐 주세요"; ts = "1710000700.000002"
       ; parent_user_id = Some "UBOT"; mentioned_user_ids = [ "USANGSU" ]; mentions_bot = false
-      ; bot_id = None; files = []; conversation = None; team_id = None
+      ; bot_id = None; files = []; conversation = None; team_id = None; sender_team_id = None
       ; context_entities = [] } in
   expect_ingress (reply to_other);
   check int "a reply to the other app's bot starts no turn here" 0 !dispatched;
@@ -1372,7 +1372,7 @@ let test_a_dropped_mention_still_joins_its_thread () =
     Gw.Message_create { channel_id = "C123"; thread_ts = None; user_id = "U123"
       ; user_name = Some "operator"; text = String.make 64 'x'; ts = "1710000601.000001"
       ; parent_user_id = None; mentioned_user_ids = [ "UBOT" ]; mentions_bot = true
-      ; bot_id = None; files = []; conversation = None; team_id = None
+      ; bot_id = None; files = []; conversation = None; team_id = None; sender_team_id = None
       ; context_entities = [] } in
   (match with_env "MASC_CHANNEL_GATE_MAX_CONTENT_LENGTH" "32" (fun () -> mention long_mention) with
    | Ok (Gw.Intentionally_ignored Gw.Oversized_message) -> ()
@@ -1465,11 +1465,11 @@ let test_own_bot_mention_reads_as_the_bound_keeper () =
     Gw.Message_create { channel_id = "C123"; thread_ts = None; user_id = "U123"
       ; user_name = Some "operator"; text; ts; parent_user_id = None
       ; mentioned_user_ids = [ "UBOT"; "U999" ]; mentions_bot = true; bot_id = None
-      ; files = []; conversation = None; team_id = None; context_entities = [] } in
+      ; files = []; conversation = None; team_id = None; sender_team_id = None; context_entities = [] } in
   triggered ~bot_user_id:"UBOT" (message "1710000010.000001");
   triggered ~bot_user_id:"UBOT"
     (Gw.App_mention { channel_id = "C123"; thread_ts = None; user_id = "U123"; text
-      ; ts = "1710000010.000002"; files = [] });
+      ; ts = "1710000010.000002"; files = []; sender_team_id = None });
   triggered (message "1710000010.000003");
   check (list string) "the Keeper reads its own mention as itself"
     [ "@luna 듄 @luna @Vincent"; "@luna 듄 @luna @Vincent"
@@ -1505,7 +1505,7 @@ let direct_message ?(conversation = Gw.Direct_message) ~team_id ~channel_id ~ts 
     ; parent_user_id = None; mentioned_user_ids = []
     ; mentions_bot = false; bot_id = None; files = []
     ; conversation = Some conversation
-    ; team_id = Some team_id; context_entities = [] }
+    ; team_id = Some team_id; sender_team_id = None; context_entities = [] }
 
 let recording_dispatch () =
   let dispatched = ref [] in
@@ -1756,7 +1756,7 @@ let test_viewing_context_metadata_and_observational_agent_events () =
       ; user_name = Some "operator"; text = "이 채널 봐줘"; ts = "1710000033.000001"
       ; parent_user_id = None; mentioned_user_ids = []
       ; mentions_bot = false; bot_id = None; files = []
-      ; conversation = Some Gw.Direct_message; team_id = Some "T123"
+      ; conversation = Some Gw.Direct_message; team_id = Some "T123"; sender_team_id = None
       ; context_entities =
           [ Gw.Channel_context { channel_id = "C999"; team_id = Some "T123" } ]
       }
@@ -1839,7 +1839,7 @@ let test_viewing_context_cache_populated_and_consulted_on_inbound () =
             ; user_name = Some "operator"; text = "확인해줘"; ts
             ; parent_user_id = None; mentioned_user_ids = []
             ; mentions_bot = false; bot_id = None; files = []
-            ; conversation = Some Gw.Direct_message; team_id = Some "T123"
+            ; conversation = Some Gw.Direct_message; team_id = Some "T123"; sender_team_id = None
             ; context_entities
             }));
     match !latest_metadata with
@@ -1882,7 +1882,7 @@ let test_viewing_context_cache_populated_and_consulted_on_inbound () =
           ; user_name = Some "operator"; text = "공개 채널 질문"; ts = "1710000040.000026"
           ; parent_user_id = None; mentioned_user_ids = [ "UBOT" ]
           ; mentions_bot = true; bot_id = None; files = []
-          ; conversation = Some Gw.Public_channel; team_id = Some "T123"
+          ; conversation = Some Gw.Public_channel; team_id = Some "T123"; sender_team_id = None
           ; context_entities = []
           }));
   let pub_meta =
@@ -2299,7 +2299,7 @@ let test_inbound_slack_image_download_and_fallback () =
             }
           ]
       ; conversation = Some Gw.Public_channel
-      ; team_id = Some "T123"
+      ; team_id = Some "T123"; sender_team_id = None
       ; context_entities = []
       }
   in
@@ -2454,7 +2454,7 @@ let test_tool_approval_authorized_approve_and_deny () =
                 ; keeper_name = "luna"
                 ; approval_id
                 ; decision
-                ; team_id = Some "T123"
+                ; team_id = Some "T123"; user_team_id = None
                 })
          in
          expect_ingress (click ());
@@ -2536,7 +2536,7 @@ let test_tool_approval_bystander_refused_and_requester_still_settles () =
               ; keeper_name = "luna"
               ; approval_id
               ; decision
-              ; team_id = Some "T123"
+              ; team_id = Some "T123"; user_team_id = None
               })
        in
        (* External requester under Mention_or_thread MUST NOT self-approve. *)
@@ -2629,7 +2629,7 @@ let test_tool_approval_user_only_and_fail_closed_unattributed () =
               ; keeper_name = "luna"
               ; approval_id
               ; decision = Slack_tool_approval.Approve
-              ; team_id = Some "T123"
+              ; team_id = Some "T123"; user_team_id = None
               })
        in
        (match click ~policy:Gw.Mention_or_thread ~user_id:"U_ANY" () with
@@ -2712,7 +2712,7 @@ let test_tool_approval_app_channel_keeper_and_spoof_guards () =
               ; keeper_name
               ; approval_id
               ; decision = Slack_tool_approval.Approve
-              ; team_id = Some "T123"
+              ; team_id = Some "T123"; user_team_id = None
               })
        in
        (* Wrong channel bound to luna naming sol -> rejected. *)
@@ -2818,7 +2818,7 @@ let test_tool_approval_late_answer_remembered () =
               ; keeper_name = "luna"
               ; approval_id
               ; decision = Slack_tool_approval.Approve
-              ; team_id = Some "T123"
+              ; team_id = Some "T123"; user_team_id = None
               })
        in
        expect_ingress (send_click ());

@@ -336,18 +336,25 @@ type authorization =
   | Authorized
   | Unauthorized of string
 
-let authorize_actor ~only_user_id ~operator_keeper_authorized ~clicking_user_id =
+type presser =
+  | Links_not_in_force
+  | Linked_and_allowed
+  | Not_allowed of string
+
+let authorize_actor ~presser ~only_user_id ~operator_keeper_authorized ~clicking_user_id =
   if not operator_keeper_authorized then
     Unauthorized "Slack tool approval is restricted to Operator Keepers"
   else
     let clicking = String.trim clicking_user_id in
     if String.equal clicking "" then Unauthorized "missing clicking Slack user id"
     else
-      match only_user_id with
-      | None ->
+      match presser, only_user_id with
+      | Linked_and_allowed, (Some _ | None) -> Authorized
+      | Not_allowed reason, (Some _ | None) -> Unauthorized reason
+      | Links_not_in_force, None ->
         Unauthorized
           "Slack tool approval requires [slack] trigger_policy = user_only:<USER_ID>"
-      | Some operator_id ->
+      | Links_not_in_force, Some operator_id ->
         let operator_id = String.trim operator_id in
         if String.equal operator_id "" then
           Unauthorized "configured user_only operator id is empty"

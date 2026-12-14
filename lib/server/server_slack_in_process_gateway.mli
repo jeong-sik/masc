@@ -13,6 +13,12 @@
        the socket callback returns. The socket sends its envelope ACK only after a typed durable receipt;
        the Keeper-scoped connector lane projects the threaded status notice; the Keeper Owner operation owns the
        eventual turn and connector reply.
+       Before it accepts anything, the writer is judged once the Keeper is
+       known ({!Slack_sender_access}): where accounts are in force, only a
+       Slack account linked to a masc person who may send that Keeper a turn
+       gets one. Another writer gets an ephemeral (the link page for an
+       unlinked account) and no turn, and the envelope is ACKed; a zone that
+       cannot be trusted refuses the envelope so that Slack sends it again.
 
     Ambient parity with the Discord gateway: a human message that
     fails the trigger policy is persisted as durable external attention plus a

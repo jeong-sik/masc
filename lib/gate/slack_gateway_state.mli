@@ -100,6 +100,23 @@ type app_context_entity =
 
 val format_app_context_entity : app_context_entity -> string
 
+(** The workspace of the person who wrote a [message] or [app_mention]
+    event: [user_team], else [team], of the event; [None] when it names
+    neither, or names one empty.
+
+    A Slack link holds the team of the Sign in with Slack ID token's
+    [https://slack.com/team_id] claim, the workspace the person signed in to,
+    so the sender's own workspace finds it. Slack documents [user_team] as
+    "the team the user sending the message belongs to" and [team] as "the
+    workspace where the event is happening", which is the writer's own
+    outside a shared channel
+    (https://docs.slack.dev/enterprise/developing-for-enterprise-orgs, The
+    Events API). The wrapper's [team_id] mirrors the first authorization, the
+    workspace the app was installed in
+    (https://docs.slack.dev/apis/slack-connect), and is never read for the
+    sender. *)
+val sender_team_id : Yojson.Safe.t -> string option
+
 (** A Slack event inside an [events_api] envelope ([payload.event]). Closed sum of
     the events this gateway surfaces to the caller; others are {!Ignored_event}.
 
@@ -135,6 +152,9 @@ type slack_event =
           (** The workspace the Events API wrapper names ([payload.team_id]).
               [None] when the wrapper names none, or the event was decoded
               without one. *)
+      ; sender_team_id : string option
+          (** The writer's own workspace ({!sender_team_id}). In a Slack
+              Connect channel it differs from [team_id]. *)
       ; context_entities : app_context_entity list
           (** What the user is viewing in Slack when [app_context_changed] is
               subscribed, from [context.entities[]] or [app_context.entities[]]. *)
@@ -146,6 +166,8 @@ type slack_event =
       ; text : string
       ; ts : string
       ; files : inbound_file list
+      ; sender_team_id : string option
+          (** The writer's own workspace ({!sender_team_id}). *)
       }
   | Reaction_added of
       { channel_id : string
@@ -194,6 +216,12 @@ type slack_event =
       ; team_id : string option
           (** The workspace the payload names ([team.id]); [None] for an
               org-wide install. *)
+      ; user_team_id : string option
+          (** The clicking user's own workspace ([user.team_id] of the
+              block_actions payload,
+              https://docs.slack.dev/reference/interaction-payloads/block_actions-payload).
+              [team] is "the workspace the app is installed on", which in a
+              Slack Connect channel is not the user's. *)
       }
       (** A person clicked an Approve or Deny button on a Keeper's tool
           approval prompt ([block_actions] with a [button] carrying
@@ -302,6 +330,14 @@ type ignored_reason =
   | Keeper_has_own_app
       (** A shared-app row names a Keeper whose own app receives instead
           (RFC a-keeper-has-its-own-slack-app §3.4). *)
+  | Sender_not_linked
+      (** Accounts are in force and no live link names the writer's Slack
+          account: the writer was asked to link it, and no turn ran. *)
+  | Sender_not_allowed
+      (** The writer's Slack account is linked, and its masc person may not
+          send this Keeper a turn. *)
+  | Sender_unjudged
+      (** The process published no access to judge the writer with. *)
 
 type ingress_receipt = Durable_accepted | Intentionally_ignored of ignored_reason
 type ingress_refusal = Retryable_refusal of string

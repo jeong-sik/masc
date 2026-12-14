@@ -62,7 +62,7 @@ let mk_event_message ?(channel = "C1") ?(ts = "1700000000.000100")
     ; mentioned_user_ids = []
     ; mentions_bot = mentions
     ; bot_id = None
-    ; files = []; conversation = None; team_id = None; context_entities = []
+    ; files = []; conversation = None; team_id = None; sender_team_id = None; context_entities = []
     }
 
 (* ---------------------------------------------------------------- *)
@@ -213,12 +213,44 @@ let test_app_mention_always_emits () =
       ; text = "hey"
       ; ts = "1"
       ; files = []
+      ; sender_team_id = None
       }
   in
   let env = env_events_api ~envelope_id:"E3" ev in
   let effects = effects_of t (S.Envelope_received env) in
   check bool "emit (app_mention is a mention)" true
     (List.mem "emit_event" effects)
+
+(* The writer's own workspace, which a Slack link is found by: [user_team]
+   in a Slack Connect channel, where [team] and the wrapper name the host;
+   [team] elsewhere; nothing when the event names neither. *)
+let test_events_carry_the_senders_own_workspace () =
+  let event ?user_team ?team kind =
+    `Assoc
+      ([ ("type", `String kind); ("channel", `String "C1"); ("user", `String "U1")
+       ; ("text", `String "<@UBOT> hi"); ("ts", `String "1700000000.000100") ]
+       @ (match user_team with Some t -> [ ("user_team", `String t) ] | None -> [])
+       @ (match team with Some t -> [ ("team", `String t) ] | None -> []))
+  in
+  let sender_team kind payload =
+    match
+      S.decode_event ~bot_user_id:(Some "UBOT") ~team_id:(Some "T0HOST") ~event_type:kind
+        ~payload
+    with
+    | Ok (S.App_mention { sender_team_id; _ } | S.Message_create { sender_team_id; _ }) ->
+      sender_team_id
+    | Ok _ -> fail "expected a message or a mention"
+    | Error e -> fail e
+  in
+  List.iter
+    (fun kind ->
+       check (option string) (kind ^ ": Slack Connect") (Some "T0HOME")
+         (sender_team kind (event ~user_team:"T0HOME" ~team:"T0HOST" kind));
+       check (option string) (kind ^ ": its own workspace") (Some "T0HOST")
+         (sender_team kind (event ~team:"T0HOST" kind));
+       check (option string) (kind ^ ": none named, not the wrapper's") None
+         (sender_team kind (event kind)))
+    [ "app_mention"; "message" ]
 
 (* ---------------------------------------------------------------- *)
 (* step: ambient lane                                               *)
@@ -265,7 +297,7 @@ let test_bot_message_is_not_ambient () =
       ; mentioned_user_ids = []
       ; mentions_bot = false
       ; bot_id = Some "B1"
-      ; files = []; conversation = None; team_id = None; context_entities = []
+      ; files = []; conversation = None; team_id = None; sender_team_id = None; context_entities = []
       }
   in
   let env = env_events_api ~envelope_id:"EA3" ev in
@@ -1120,7 +1152,7 @@ let wire_interactive ?(action_id = Slack_feedback.action_id) ~action_type ~value
     ; ( "payload"
       , `Assoc
           [ ("type", `String "block_actions")
-          ; ("user", `Assoc [ ("id", `String "U9") ])
+          ; ("user", `Assoc [ ("id", `String "U9"); ("team_id", `String "T0HOME") ])
           ; ("team", `Assoc [ ("id", `String "T1") ])
           ; ( "container"
             , `Assoc
@@ -1623,35 +1655,53 @@ let test_slack_tool_approval_codec_and_blocks () =
   (* Authorization guard matrix (fail-closed: requires BOTH User_only operator
      AND Operator Keeper authority). *)
   (match
-     A.authorize_actor ~only_user_id:None ~operator_keeper_authorized:true
+     A.authorize_actor ~presser:A.Links_not_in_force ~only_user_id:None ~operator_keeper_authorized:true
        ~clicking_user_id:"U_REQ"
    with
    | A.Unauthorized _ -> ()
    | A.Authorized ->
      fail "external Slack user must never self-approve without User_only");
   (match
-     A.authorize_actor ~only_user_id:(Some "U_OP")
+     A.authorize_actor ~presser:A.Links_not_in_force ~only_user_id:(Some "U_OP")
        ~operator_keeper_authorized:false ~clicking_user_id:"U_OP"
    with
    | A.Unauthorized _ -> ()
    | A.Authorized ->
      fail "global User_only operator must not approve a Person Keeper");
   (match
-     A.authorize_actor ~only_user_id:(Some "   ")
+     A.authorize_actor ~presser:A.Links_not_in_force ~only_user_id:(Some "   ")
        ~operator_keeper_authorized:true ~clicking_user_id:"U_OP"
    with
    | A.Unauthorized _ -> ()
    | A.Authorized -> fail "blank user_only id must fail closed");
   check bool "user_only operator authorized for Operator Keeper" true
-    (A.authorize_actor ~only_user_id:(Some "U_OP")
+    (A.authorize_actor ~presser:A.Links_not_in_force ~only_user_id:(Some "U_OP")
        ~operator_keeper_authorized:true ~clicking_user_id:"U_OP"
      = A.Authorized);
   (match
-     A.authorize_actor ~only_user_id:(Some "U_OP")
+     A.authorize_actor ~presser:A.Links_not_in_force ~only_user_id:(Some "U_OP")
        ~operator_keeper_authorized:true ~clicking_user_id:"U_OTHER"
    with
    | A.Unauthorized _ -> ()
-   | A.Authorized -> fail "non-operator must be unauthorized under User_only")
+   | A.Authorized -> fail "non-operator must be unauthorized under User_only");
+  (* Where Slack links are in force, the link decides and user_only does not
+     (user decision 2026-12-14); a Person Keeper stays refused. *)
+  check bool "a linked presser who may change the Keeper" true
+    (A.authorize_actor ~presser:A.Linked_and_allowed ~only_user_id:None
+       ~operator_keeper_authorized:true ~clicking_user_id:"U_ADMIN"
+     = A.Authorized);
+  (match
+     A.authorize_actor ~presser:(A.Not_allowed "not linked") ~only_user_id:(Some "U_OP")
+       ~operator_keeper_authorized:true ~clicking_user_id:"U_OP"
+   with
+   | A.Unauthorized _ -> ()
+   | A.Authorized -> fail "user_only must not admit a presser the link refuses");
+  (match
+     A.authorize_actor ~presser:A.Linked_and_allowed ~only_user_id:None
+       ~operator_keeper_authorized:false ~clicking_user_id:"U_ADMIN"
+   with
+   | A.Unauthorized _ -> ()
+   | A.Authorized -> fail "a linked presser must not approve a Person Keeper")
 
 let test_tool_approval_interactive_decode_and_routing () =
   let module A = Slack_tool_approval in
@@ -1686,6 +1736,7 @@ let test_tool_approval_interactive_decode_and_routing () =
                      ; approval_id = "ap-99"
                      ; decision = got_decision
                      ; team_id = Some "T1"
+                     ; user_team_id = Some "T0HOME"
                      })
             ; _ } ->
           check string "decision decoded"
@@ -1793,6 +1844,8 @@ let () =
         ; test_case "mention_only suppresses non-mention" `Quick
             test_mention_only_suppresses_non_mention
         ; test_case "app_mention always emits" `Quick test_app_mention_always_emits
+        ; test_case "the sender's own workspace" `Quick
+            test_events_carry_the_senders_own_workspace
         ]
     ; "ambient"
       , [ test_case "non-passing human message emits ambient" `Quick

@@ -441,8 +441,16 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
     expect(hidden.container.textContent).toBe('')
     expect(calls).toHaveLength(0)
 
-    const view = render(html`<${KeeperWebhooksCard} keeperName="maker" canManage=${true} />`)
+    const nonAdmin = render(html`<${KeeperWebhooksCard} keeperName="maker" canManage=${true} canOpenWizard=${false} />`)
+    await vi.waitFor(() => expect(nonAdmin.getByTestId('keeper-webhook-approve-webhook-maker:inbound')).not.toBeNull())
+    expect(nonAdmin.queryByTestId('keeper-webhooks-quick-connect')).toBeNull()
+    nonAdmin.unmount()
+
+    const view = render(html`<${KeeperWebhooksCard} keeperName="maker" canManage=${true} canOpenWizard=${true} />`)
     await vi.waitFor(() => expect(view.getByTestId('keeper-webhook-approve-webhook-maker:inbound')).not.toBeNull())
+    expect(view.getByTestId('keeper-webhooks-quick-connect').getAttribute('href')).toBe(
+      '#/lanes?view=patchbay&triggers=wizard&keeper=maker',
+    )
     const getsBeforeRefresh = calls.filter((c) => c === 'GET /api/v1/keepers/maker/webhooks').length
     await act(async () => {
       fireEvent.click(view.getByRole('button', { name: /Webhook 자격 증명 새로고침/ }))

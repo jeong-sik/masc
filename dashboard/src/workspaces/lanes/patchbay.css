@@ -3436,29 +3436,71 @@
   flex-wrap: wrap;
   gap: var(--sp-1);
 }
+.pb-wiz-quick-target {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-1);
+  background: var(--bg-2);
+}
 .pb-wiz-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(15.5rem, 1fr));
   gap: var(--sp-2);
 }
+.pb-wiz-card-shell {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-2);
+  background: var(--bg-1);
+  overflow: hidden;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+.pb-wiz-card-shell:hover,
+.pb-wiz-card-shell:focus-within {
+  border-color: var(--pb-blue);
+}
 .pb-wiz-card {
   text-align: left;
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
   gap: var(--sp-1);
   padding: var(--sp-2);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--line-2);
-  background: var(--bg-1);
+  border: 0;
+  background: transparent;
   color: var(--fg-1);
   cursor: pointer;
-  transition: border-color 120ms ease, background 120ms ease;
 }
 .pb-wiz-card:hover,
 .pb-wiz-card:focus-visible {
-  border-color: var(--pb-blue);
   background: color-mix(in srgb, var(--pb-blue) 6%, var(--bg-1));
   outline: none;
+}
+.pb-wiz-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0 var(--sp-2) var(--sp-2);
+}
+.pb-wiz-quick-btn {
+  width: 100%;
+  justify-content: center;
+}
+.pb-wiz-replace-secret {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding-top: var(--sp-1);
+  border-top: 1px solid var(--line-1);
+}
+.pb-wiz-replace-secret .pb-wiz-input {
+  flex: 1 1 14rem;
+  min-width: 0;
 }
 .pb-wiz-card-top {
   display: flex;

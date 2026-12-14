@@ -48,6 +48,7 @@ export const LANES_PATCH_QUERY = 'patch'
 export const LANES_PRACTICE_QUERY = 'practice'
 export const LANES_TRIGGERS_QUERY = 'triggers'
 export const LANES_TRIGGER_INSTALL_QUERY = 'install'
+export const LANES_TRIGGER_KEEPER_QUERY = 'keeper'
 
 export type PatchbayPractice = 'course-1' | 'example' | 'it-studio'
 export type PatchbayTriggersTab = 'wizard' | 'webhooks' | 'signals' | 'logs'
@@ -55,11 +56,13 @@ export type PatchbayTriggersTab = 'wizard' | 'webhooks' | 'signals' | 'logs'
 export interface PatchbayTriggersRequest {
   readonly tab: PatchbayTriggersTab
   readonly installationId: string | null
+  readonly keeper?: string | null
 }
 
 export function patchbayTriggersPath(
   tab: PatchbayTriggersTab = 'wizard',
   installationId?: string | null,
+  keeper?: string | null,
 ): string {
   const params = new URLSearchParams({
     [LANES_VIEW_QUERY]: 'patchbay',
@@ -67,6 +70,9 @@ export function patchbayTriggersPath(
   })
   if (installationId && installationId.trim() !== '') {
     params.set(LANES_TRIGGER_INSTALL_QUERY, installationId.trim())
+  }
+  if (keeper && keeper.trim() !== '') {
+    params.set(LANES_TRIGGER_KEEPER_QUERY, keeper.trim())
   }
   return `${ROUTE.lanes}?${params}`
 }
@@ -88,7 +94,10 @@ export function patchbayTriggersOf(
       return null
   }
   const rawInstall = query[LANES_TRIGGER_INSTALL_QUERY]?.trim() ?? ''
-  return { tab, installationId: rawInstall !== '' ? rawInstall : null }
+  const rawKeeper = query[LANES_TRIGGER_KEEPER_QUERY]?.trim() ?? ''
+  return rawKeeper !== ''
+    ? { tab, installationId: rawInstall !== '' ? rawInstall : null, keeper: rawKeeper }
+    : { tab, installationId: rawInstall !== '' ? rawInstall : null }
 }
 
 export function patchbayPracticePath(practice: PatchbayPractice): string {
@@ -115,7 +124,10 @@ export function patchbayPath(patchId?: string, triggers?: PatchbayTriggersReques
   if (patchId) params.set(LANES_PATCH_QUERY, patchId)
   if (triggers) {
     params.set(LANES_TRIGGERS_QUERY, triggers.tab)
-    if (triggers.installationId) params.set(LANES_TRIGGER_INSTALL_QUERY, triggers.installationId)
+    const trimmedInstall = triggers.installationId?.trim() ?? ''
+    if (trimmedInstall !== '') params.set(LANES_TRIGGER_INSTALL_QUERY, trimmedInstall)
+    const trimmedKeeper = triggers.keeper?.trim() ?? ''
+    if (trimmedKeeper !== '') params.set(LANES_TRIGGER_KEEPER_QUERY, trimmedKeeper)
   }
   return `${ROUTE.lanes}?${params}`
 }

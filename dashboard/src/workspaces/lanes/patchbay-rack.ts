@@ -34,7 +34,7 @@ import {
   PatchbayWebhooksDrawer,
   type PatchbayWebhooksDrawerTab,
 } from './patchbay-webhooks-drawer'
-import type { WizardWireOutcome } from './patchbay-trigger-wizard'
+import type { WizardPatchActionOutcome, WizardPatchActionTarget, WizardWireOutcome } from './patchbay-trigger-wizard'
 import type { PatchbayPractice, PatchbayTriggersRequest } from '../../routes/paths'
 import {
   useCallback,
@@ -906,6 +906,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const [webhookError, setWebhookError] = useState<string | null>(null)
   const [webhookDrawerOpen, setWebhookDrawerOpen] = useState(false)
   const [webhookDrawerTarget, setWebhookDrawerTarget] = useState<string | null>(null)
+  const [webhookDrawerKeeper, setWebhookDrawerKeeper] = useState<string | null>(null)
   const [webhookDrawerTab, setWebhookDrawerTab] = useState<PatchbayWebhooksDrawerTab>('wizard')
   const [webhookDrawerReqSeq, setWebhookDrawerReqSeq] = useState(0)
   const webhookAbortRef = useRef<AbortController | null>(null)
@@ -1017,10 +1018,11 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const openWebhookDrawer = useCallback((
     installationId?: string,
     tab?: PatchbayWebhooksDrawerTab,
-    options?: { readonly skipIfInFlight?: boolean },
+    options?: { readonly skipIfInFlight?: boolean; readonly keeper?: string | null },
   ) => {
     if (!canMutateWebhooks) return
     setWebhookDrawerTarget(installationId ?? null)
+    setWebhookDrawerKeeper(options?.keeper ?? null)
     setWebhookDrawerTab(tab ?? (installationId !== undefined ? 'webhooks' : 'wizard'))
     setWebhookDrawerReqSeq((n) => n + 1)
     setWebhookDrawerOpen(true)
@@ -1039,10 +1041,13 @@ export function PatchbayRack(input: PatchbayRackProps) {
       return
     }
     if (!canMutateWebhooks) return
-    const key = `${req.tab}|${req.installationId ?? ''}`
+    const key = JSON.stringify([req.tab, req.installationId ?? '', req.keeper ?? ''])
     if (consumedTriggersKeyRef.current === key) return
     consumedTriggersKeyRef.current = key
-    openWebhookDrawer(req.installationId ?? undefined, req.tab, { skipIfInFlight: true })
+    openWebhookDrawer(req.installationId ?? undefined, req.tab, {
+      skipIfInFlight: true,
+      keeper: req.keeper ?? null,
+    })
     onConsumeRequestedTriggersRef.current?.()
   }, [props.requestedTriggers, canMutateWebhooks, openWebhookDrawer])
 
@@ -1549,6 +1554,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
   editsOnRackRef.current = editsOnRack
   draftHeldRef.current = editsOnRack || isNewPatch || activePreset !== null || inWalkthrough
   const liveGroups = snapshot?.groups ?? []
+  const wizardGroups = useMemo(
+    () => (snapshot?.groups ?? []).map((g) => ({ id: g.id, name: g.name })),
+    [snapshot?.groups],
+  )
   // A template update changes the practice example immediately. The ordinary
   // editor keeps its own draft, including the groups that draft still needs.
   const presetPreview = useMemo(
@@ -3116,6 +3125,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
         && Boolean(savedPatch?.cables.some((c) => c.fromJack === fromJack && c.toJack === toJack))
       return {
         state: 'already_wired',
+        patchId: ctx.draft.id,
         patchName: ctx.draft.name || ctx.draft.id,
         patchEnabled: persisted ? savedPatch!.enabled : ctx.draft.enabled,
         unsavedDraft: !persisted,
@@ -3155,6 +3165,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       triggerWave(traceCablePulse(id, nextCables, ctx.utilities, { waveId: waveSeqRef.current, gateContext: ctx.gateContext }))
       return {
         state: 'draft_added',
+        patchId: ctx.draft.id,
         patchName: ctx.draft.name || ctx.draft.id,
         hooksBlocked: ctx.hooksBlockSave,
         fromJack,
@@ -3240,6 +3251,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
           }
           return {
             state: 'saved',
+            patchId: saved.id,
             patchName: saved.name || saved.id,
             patchEnabled: saved.enabled,
             fromJack,
@@ -3258,6 +3270,109 @@ export function PatchbayRack(input: PatchbayRackProps) {
           return { state: 'failed', message: res.value.reason }
         case 'storage_failure':
           return { state: 'failed', message: storageFailureMessage(res.value.reason) }
+        default: {
+          const unhandled: never = res.value
+          return unhandled
+        }
+      }
+    } finally {
+      savingInFlightRef.current = false
+      if (mountedRef.current) setSaving(false)
+    }
+  }
+
+  /** Saves an unsaved draft or turns on a disabled saved patch directly from Step 3 of the Trigger Wizard. */
+  const handleWizardFinalizePatch = async (
+    mode: 'save_draft' | 'activate',
+    target: WizardPatchActionTarget,
+  ): Promise<WizardPatchActionOutcome> => {
+    const ctx = latestWizardWireCtxRef.current
+    if (!ctx.isAdmin || !ctx.canWrite || ctx.isLocked || ctx.inWalkthrough || ctx.activePreset !== null || ctx.practice !== null) {
+      return { ok: false, message: '읽기 전용 상태에서는 패치를 변경할 수 없습니다.' }
+    }
+    if (ctx.draft === null) {
+      return { ok: false, message: '현재 열린 패치가 없습니다.' }
+    }
+    if (target.patchId !== undefined && ctx.draft.id !== target.patchId) {
+      return { ok: false, message: '패치베이에서 다른 패치로 전환되었습니다. 해당 패치를 연 뒤 저장·활성화해 주세요.' }
+    }
+    if (!ctx.draft.cables.some((c) => c.fromJack === target.fromJack && c.toJack === target.toJack)) {
+      return { ok: false, message: '현재 패치에서 방금 연결한 케이블이 제거되었거나 되돌려졌습니다.' }
+    }
+    if (ctx.hooksBlockSave) {
+      return { ok: false, message: '현재 패치의 훅을 먼저 제거한 뒤 저장해 주세요.' }
+    }
+    if (ctx.hasFormInput) {
+      return { ok: false, message: '열려 있는 패치 이름·그룹 입력 폼을 먼저 적용하거나 취소해 주세요.' }
+    }
+    if (mode === 'activate' && (ctx.dirty || ctx.isNewPatch)) {
+      return { ok: false, message: '저장되지 않은 패치 변경 사항이 있습니다. 먼저 패치를 저장해 주세요.' }
+    }
+    if (ctx.saving || savingInFlightRef.current) {
+      return { ok: false, message: '다른 패치 저장이 진행 중입니다. 잠시 뒤 다시 시도해 주세요.' }
+    }
+    const baseDraft = ctx.draft
+    const creatingNew = mode === 'save_draft' && ctx.isNewPatch
+    const candidate: PatchbayPatch = mode === 'activate'
+      ? { ...clonePatch(baseDraft), enabled: true }
+      : clonePatch(baseDraft)
+    savingInFlightRef.current = true
+    const cancelPendingReread = () => {
+      const request = requestedRead.current
+      if ((request === null || request === 'refresh') && rereads.cancelPending()) {
+        requestedRead.current = null
+        setLoading(false)
+      }
+    }
+    cancelPendingReread()
+    const startEpoch = currentSessionEpoch()
+    setSaving(true)
+    setOpError(null)
+    try {
+      const toml = renderPatchToml(candidate)
+      const res = await transport.savePatch(candidate.id, toml, creatingNew)
+      if (!mountedRef.current || !isEpochCurrent(startEpoch)) {
+        return { ok: false, message: '세션이 변경되어 패치 저장 결과를 반영하지 않았습니다.' }
+      }
+      if (!res.ok) {
+        return { ok: false, message: res.error.message }
+      }
+      switch (res.value.kind) {
+        case 'saved': {
+          cancelPendingReread()
+          const saved = res.value.patch
+          forgetUnwiredHidden(saved)
+          setSnapshot((prev) => {
+            if (prev === null) return prev
+            const exists = prev.patches.some((p) => p.id === saved.id)
+            const nextPatches = exists
+              ? prev.patches.map((p) => (p.id === saved.id ? saved : p))
+              : [...prev.patches, saved]
+            return { ...prev, patches: nextPatches }
+          })
+          const cur = latestWizardWireCtxRef.current
+          if (cur.draft === baseDraft && cur.activePreset === null && !cur.inWalkthrough) {
+            const fresh = clonePatch(saved)
+            laidOutDraftRef.current = fresh
+            setDraft(fresh)
+            setSelectedPatchId(saved.id)
+            setIsNewPatch(false)
+            setDirty(false)
+            setConfirmDelete(false)
+            setPendingMove(null)
+          } else if (cur.draft?.id === saved.id) {
+            setIsNewPatch(false)
+          }
+          return { ok: true, patchId: saved.id, patchName: saved.name || saved.id, patchEnabled: saved.enabled }
+        }
+        case 'already_exists':
+          rereads.restart(0)
+          return { ok: false, message: `패치 ID "${res.value.id}" 가 이미 존재해 목록을 새로고침했습니다.` }
+        case 'validation_failure':
+        case 'authority_denied':
+          return { ok: false, message: res.value.reason }
+        case 'storage_failure':
+          return { ok: false, message: storageFailureMessage(res.value.reason) }
         default: {
           const unhandled: never = res.value
           return unhandled
@@ -6187,11 +6302,14 @@ export function PatchbayRack(input: PatchbayRackProps) {
           loading=${webhookLoading}
           error=${webhookError}
           selectedInstallationId=${webhookDrawerTarget}
+          preferredKeeper=${webhookDrawerKeeper}
           keepers=${workspaceKeeperNames}
-          groups=${liveGroups.map((g) => ({ id: g.id, name: g.name }))}
+          groups=${wizardGroups}
           activePatchName=${activePreset === null && !inWalkthrough && draft !== null ? (draft.name || draft.id) : null}
           onSelectInstallation=${(id: string) => setWebhookDrawerTarget(id)}
           onWireCable=${handleWizardWireCable}
+          onSaveDraftPatch=${(target: WizardPatchActionTarget) => handleWizardFinalizePatch('save_draft', target)}
+          onActivatePatch=${(target: WizardPatchActionTarget) => handleWizardFinalizePatch('activate', target)}
           onClose=${() => setWebhookDrawerOpen(false)}
           onRefreshAll=${() => {
             void refreshWebhookInventory()

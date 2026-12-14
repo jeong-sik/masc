@@ -1365,6 +1365,30 @@ id = "lounge"''',
         self.assertEqual(line["id"], result["structuredContent"]["voice_segment"]["id"])
         self.assertEqual(line["ends_at"], offer["expires_at"])
 
+    async def test_delayed_station_cut_does_not_truncate_the_relief_line(self):
+        await self._closing_relief(8)
+        offer, = self.store.open_standby_offers(channel="main")
+        result = await self._keeper("relief-e", "radio_standby_reply", {
+            "offer_id": offer["id"], "decision": "accept", "consent": True, "text": "내일 또 만나요.",
+        })
+        self.assertFalse(result["isError"], result)
+        self.clock.advance(11.5)
+        await self.air.tick()
+        line = self.store.get_segment(result["structuredContent"]["voice_segment"]["id"])
+        self.assertEqual(line["status"], "cancelled")
+        self.assertIsNone(line["started_at"])
+
+    async def test_delayed_station_cut_rechecks_the_song_handoff_before_a_relief_intro(self):
+        await self._closing_relief(8.25)
+        accepted = await self._accept_main_relief()
+        # The full eight seconds still fit, but the song can no longer start in time.
+        self.clock.advance(10.1)
+        await self.air.tick()
+        for segment in ("voice_segment", "track_segment"):
+            row = self.store.get_segment(accepted[segment]["id"])
+            self.assertEqual(row["status"], "cancelled")
+            self.assertIsNone(row["started_at"])
+
     async def test_relief_starts_after_notice_ends_during_synthesis_before_the_next_tick(self):
         await self._closing_relief(8)
         offer, = self.store.open_standby_offers(channel="main")

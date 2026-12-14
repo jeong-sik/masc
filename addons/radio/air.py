@@ -1638,12 +1638,17 @@ class AirEngine:
                     (self.stage_active_fn and self.stage_active_fn(ch.id, now))
                     or (ch.shows and (seg["created_at"] < start or now + seg["duration"] > end))
                 )
+                # Recheck the actual cut. Earlier audio can finish after its planned handoff.
+                finish = now + seg["duration"]
+                late_relief = (ch.shows and seg["kind"] == SegmentKind.VOICE
+                               and finish + AIR_TICK_SECONDS >= end and self.store.is_relief_segment(seg["id"])
+                               and (finish > end or self.store.has_queued_song_after(ch.id, seg["id"])))
                 late_panel = (ch.shows and seg["thread_id"] and now + seg["duration"] + AIR_TICK_SECONDS >= end
                               and (seg["is_panel"] or self.store.question_for_segment(seg["id"])))
                 # A delayed tick can consume the margin left at admission.
                 # Starting even one second would mark this request played.
                 late_request = self._late_song_request(ch, seg, now, end)
-                if (stale_notice or late_panel or late_request or not self._matches_programme(seg, ch, key, now)
+                if (stale_notice or late_relief or late_panel or late_request or not self._matches_programme(seg, ch, key, now)
                         or (seg["is_panel"] and not self.store.reply_origin_current(seg["id"], now, starting=True))):
                     self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
                     self.scripts.cancel_unplayed(seg["id"], "programme_changed", now)

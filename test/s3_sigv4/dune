@@ -1,0 +1,4 @@
+(test
+ (name test_s3_sigv4)
+ (modules test_s3_sigv4)
+ (libraries masc.s3_sigv4 alcotest ptime))

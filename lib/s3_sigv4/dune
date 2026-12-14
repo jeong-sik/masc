@@ -1,0 +1,14 @@
+; S3_sigv4 — pure AWS Signature Version 4 signing, endpoint validation, and
+; streaming XML response decoding for AWS S3, Cloudflare R2, and S3-compatible
+; object storage.
+;
+; Performs no network, filesystem, or Eio effects.
+
+(include_subdirs no)
+
+(library
+ (name masc_s3_sigv4)
+ (public_name masc.s3_sigv4)
+ (wrapped false)
+ (modules s3_sigv4)
+ (libraries digestif ipaddr ptime uri xmlm))

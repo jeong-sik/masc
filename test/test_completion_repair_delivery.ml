@@ -686,6 +686,37 @@ let check_retired config item =
   | Task_wake.Approval_superseded -> ()
   | Task_wake.Approval_delivery _ -> Alcotest.fail "retired approval was not skipped"
 
+let test_invalid_completion_cannot_authorize_delivery () =
+  with_workspace (fun config ->
+    let item = approved_snapshot config "vrf-ambiguous" in
+    let path = Workspace_backlog.backlog_path config in
+    let read () = In_channel.with_open_text path In_channel.input_all in
+    let write data = Out_channel.with_open_text path (fun out -> output_string out data) in
+    let mirror () = In_channel.with_open_text
+        (Workspace_backlog.backlog_recovery_path config) In_channel.input_all in
+    let original = read () and recovery = mirror () in
+    let fields = Yojson.Safe.from_string original |> Yojson.Safe.Util.to_assoc in
+    let task = match List.assoc "tasks" fields with
+      | `List [`Assoc row] -> row
+      | _ -> Alcotest.fail "expected one persisted Task" in
+    List.iter (fun duplicate ->
+      let damaged = Yojson.Safe.to_string
+          (`Assoc (("tasks", `List [`Assoc (task @ [duplicate])]) :: List.remove_assoc "tasks" fields)) in
+      write damaged;
+      (match dispatch_approval config item with
+       | Task_wake.Approval_delivery (Durable_queue_failed _) -> ()
+       | _ -> Alcotest.failf "ambiguous %s authorized delivery" (fst duplicate));
+      Alcotest.(check bool) "recovery is not authoritative" true
+        (Result.is_error (Wake.reconcile_pending ~config));
+      Alcotest.(check int) "no queue publication" 0 (List.length (queue config));
+      Alcotest.(check string) "primary remains untouched" damaged (read ());
+      Alcotest.(check string) "recovery remains untouched" recovery (mirror ()))
+      [ "status", `String "cancelled"; "assignee", `String "other";
+        "completed_at", `String "2026-09-09T00:00:00Z"; "status", `String "done" ];
+    write original;
+    reconcile config ~delivered:1 ~retained:0;
+    check_approved config ~verification_ids:[item.verification_id] ~authority:system)
+
 let test_shutdown_retains_approval () =
   let module Fence = Masc.Keeper_shutdown_intake_fence in
   with_workspace (fun config ->
@@ -1197,6 +1228,8 @@ let () =
           (test_daemon_delivery ~start_before_commit:true)
       ; Alcotest.test_case "queue failure retains and retries" `Quick test_queue_failure_retains_obligation
       ; Alcotest.test_case "enqueue before acknowledgement deduplicates" `Quick test_enqueue_before_ack_is_idempotent
+      ; Alcotest.test_case "ambiguous completion fields cannot issue approval" `Quick
+          test_invalid_completion_cannot_authorize_delivery
       ; Alcotest.test_case "approval survives Keeper shutdown" `Quick test_shutdown_retains_approval
       ; Alcotest.test_case "archived approval recovers" `Quick test_archived_approval_recovery
       ; Alcotest.test_case "deletion retires an approval snapshot" `Quick test_deleted_approval_snapshot

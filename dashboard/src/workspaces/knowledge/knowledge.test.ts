@@ -25,6 +25,7 @@ import { decodeWorldDiff } from './types'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import * as observer from '../../core/observer'
 import { resetObserverStateForTests } from '../../core/observer'
+import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { resetTimeWindowForTests, setTimeWindow } from '../../core/time-window'
 import { resetRouterForTests, resolveRoute } from '../../routes/router'
@@ -44,6 +45,158 @@ function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: { 'content-type': 'application/json' },
+  })
+}
+
+function parseGraphqlOp(
+  input: RequestInfo | URL,
+  init?: RequestInit,
+): { op: string; vars: Record<string, unknown> } | null {
+  const raw = String(input)
+  if (!raw.startsWith('/graphql')) return null
+  if (typeof init?.body === 'string' && init.body) {
+    try {
+      const body = JSON.parse(init.body) as { operationName?: unknown; variables?: unknown }
+      return {
+        op: typeof body.operationName === 'string' ? body.operationName : '',
+        vars: body.variables && typeof body.variables === 'object' ? (body.variables as Record<string, unknown>) : {},
+      }
+    } catch {
+      return { op: '', vars: {} }
+    }
+  }
+  const u = new URL(raw, 'http://local')
+  let vars: Record<string, unknown> = {}
+  const varsRaw = u.searchParams.get('variables')
+  if (varsRaw) {
+    try {
+      const parsed = JSON.parse(varsRaw) as unknown
+      if (parsed && typeof parsed === 'object') vars = parsed as Record<string, unknown>
+    } catch {
+      vars = {}
+    }
+  }
+  return { op: u.searchParams.get('operationName') ?? '', vars }
+}
+
+function gqlBoardHearths(hearths: readonly { name: string; count: number }[] = []): Response {
+  return jsonResponse({ data: { boardHearths: hearths } })
+}
+
+function gqlWikiRow(slug: string, overrides: Record<string, unknown> = {}) {
+  return {
+    slug,
+    file: `${slug}.md`,
+    title: `Title of ${slug}`,
+    summary: '',
+    source: 'OBSERVATION',
+    author: 'librarian',
+    created: '2026-11-20T00:00:00Z',
+    updated: '2026-11-24T05:00:00Z',
+    revision: 1,
+    tags: [],
+    backlinkCount: 0,
+    outgoingLinkCount: 0,
+    sourcesCount: 0,
+    hearsayCount: 0,
+    sha256: `sha-${slug}`,
+    ...overrides,
+  }
+}
+
+function gqlWikiIndex(
+  pages: readonly Record<string, unknown>[] = [],
+  overrides: Record<string, unknown> = {},
+): Response {
+  return jsonResponse({
+    data: {
+      wikiIndex: {
+        pagesTotal: pages.length,
+        pagesReadable: pages.length,
+        pagesUnreadable: 0,
+        pages,
+        unreadablePages: [],
+        lint: { totalFindings: 0 },
+        ...overrides,
+      },
+    },
+  })
+}
+
+function gqlWikiPage(slug: string, overrides: Record<string, unknown> = {}): Response {
+  return jsonResponse({
+    data: {
+      wikiPage: {
+        slug,
+        file: `${slug}.md`,
+        title: `Title of ${slug}`,
+        summary: '',
+        source: 'OBSERVATION',
+        author: 'librarian',
+        created: '2026-11-20T00:00:00Z',
+        updated: '2026-11-24T05:00:00Z',
+        revision: 1,
+        tags: [],
+        sha256: `sha-${slug}`,
+        bodyMarkdown: `Body of ${slug}`,
+        outgoingLinks: [],
+        backlinks: [],
+        lintFindings: [],
+        ...overrides,
+      },
+    },
+  })
+}
+
+function gqlWikiLint(overrides: Record<string, unknown> = {}): Response {
+  return jsonResponse({
+    data: {
+      wikiLint: {
+        pagesTotal: 0,
+        pagesUnreadable: 0,
+        logHoleSuppressed: false,
+        logUnknownAction: 0,
+        logUnreadableLine: 0,
+        counts: [],
+        duplicateTitleCandidates: [],
+        findings: [],
+        ...overrides,
+      },
+    },
+  })
+}
+
+function gqlWikiLog(
+  entries: readonly Record<string, unknown>[] = [],
+  overrides: Record<string, unknown> = {},
+): Response {
+  return jsonResponse({
+    data: {
+      wikiLog: {
+        totalLines: entries.length,
+        unknownAction: 0,
+        unreadableLine: 0,
+        limit: 100,
+        entries,
+        ...overrides,
+      },
+    },
+  })
+}
+
+function gqlWikiSearch(
+  results: readonly Record<string, unknown>[] = [],
+  overrides: Record<string, unknown> = {},
+): Response {
+  return jsonResponse({
+    data: {
+      wikiSearch: {
+        query: '',
+        limit: 30,
+        results,
+        ...overrides,
+      },
+    },
   })
 }
 
@@ -91,6 +244,7 @@ describe('workspaces/knowledge', () => {
 
   beforeEach(() => {
     resetAuthStateForTests()
+    resetRelayEnvironmentForTest()
     authSession.value = makeSignedInSession({ role: 'admin' })
     resetObserverStateForTests()
     resetTimeWindowForTests('24h')
@@ -122,6 +276,7 @@ describe('workspaces/knowledge', () => {
     globalThis.fetch = origFetch
     vi.restoreAllMocks()
     resourceCache.clearAll()
+    resetRelayEnvironmentForTest()
     resetTimeWindowForTests('24h')
     resetAuthStateForTests()
     resetObserverStateForTests()
@@ -184,7 +339,7 @@ describe('workspaces/knowledge', () => {
     const reactCalls: unknown[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/board/hearths')) return jsonResponse({ hearths: manyHearths })
+      if (parseGraphqlOp(input, init)?.op === 'BoardTabHearthsQuery') return gqlBoardHearths(manyHearths)
       if (url.startsWith('/api/v1/board/sub-boards')) return jsonResponse({ sub_boards: [] })
       if (url === '/api/v1/board/reactions' && init?.method === 'POST') {
         reactCalls.push(JSON.parse(String(init.body)))
@@ -251,8 +406,9 @@ describe('workspaces/knowledge', () => {
 
   it('opens a legacy Board deep link even when the post is outside the current feed', async () => {
     const post = { id: 'archived-1', title: 'Archived post title', body: 'Direct lookup', author: 'librarian' }
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
+      if (parseGraphqlOp(input, init)?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
       if (url.startsWith('/api/v1/dashboard/board?')) {
         return jsonResponse({ posts: [{ ...post, id: 'feed-1', title: 'Recent feed post' }] })
       }
@@ -271,9 +427,9 @@ describe('workspaces/knowledge', () => {
 
   it.each([false, true])('shows absence for a Board deep link with 404 (cached post: %s)', async (cachedPost) => {
     const post = { id: 'post-missing', title: 'Stale Board title', body: 'Stale content', author: 'librarian' }
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/board/hearths')) return jsonResponse({ hearths: [] })
+      if (parseGraphqlOp(input, init)?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
       if (url.startsWith('/api/v1/board/sub-boards')) return jsonResponse({ sub_boards: [] })
       if (url.startsWith('/api/v1/dashboard/board?')) return jsonResponse({ posts: cachedPost ? [post] : [] })
       if (url.startsWith('/api/v1/board/post-missing?')) return jsonResponse({ error: 'Board read failed' }, 404)
@@ -302,7 +458,7 @@ describe('workspaces/knowledge', () => {
         commentPosts.push(JSON.parse(String(init.body)))
         return pendingReply
       }
-      if (url.startsWith('/api/v1/board/hearths')) return jsonResponse({ hearths: [] })
+      if (parseGraphqlOp(input, init)?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
       if (url.startsWith('/api/v1/board/sub-boards')) return jsonResponse({ sub_boards: [] })
       if (url.startsWith('/api/v1/board/post-a')) {
         return jsonResponse({
@@ -401,7 +557,7 @@ describe('workspaces/knowledge', () => {
         return jsonResponse({ ok: true })
       }
       if (url.startsWith('/api/v1/dashboard/board')) return jsonResponse({ posts: [post] })
-      if (url.startsWith('/api/v1/board/hearths')) return jsonResponse({ hearths: [{ name: 'architecture', count: 1 }] })
+      if (parseGraphqlOp(input, init)?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([{ name: 'architecture', count: 1 }])
       if (url.startsWith('/api/v1/board/sub-boards')) return jsonResponse({ sub_boards: [] })
       if (url.startsWith('/api/v1/board/ma-post-1?')) {
         return jsonResponse({
@@ -483,9 +639,9 @@ describe('workspaces/knowledge', () => {
       comment_count: 0,
       created_at: '2026-11-24T05:00:00Z',
     }
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/board/hearths')) return jsonResponse({ error: 'source temporarily unavailable' }, 503)
+      if (parseGraphqlOp(input, init)?.op === 'BoardTabHearthsQuery') return jsonResponse({ error: 'source temporarily unavailable' }, 503)
       if (url.startsWith('/api/v1/board/sub-boards')) return jsonResponse({ error: 'source temporarily unavailable' }, 503)
       if (url.startsWith('/api/v1/board/filter-post-1?')) return jsonResponse({ post, comments: [] })
       if (url.startsWith('/api/v1/dashboard/board')) return jsonResponse({ posts: [post] })
@@ -505,11 +661,11 @@ describe('workspaces/knowledge', () => {
 
   it('keeps the way back to all hearths when the hearth list fails under a selected hearth', async () => {
     let hearthsUp = true
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/board/hearths')) {
+      if (parseGraphqlOp(input, init)?.op === 'BoardTabHearthsQuery') {
         return hearthsUp
-          ? jsonResponse({ hearths: [{ name: 'architecture', count: 1 }] })
+          ? gqlBoardHearths([{ name: 'architecture', count: 1 }])
           : jsonResponse({ error: 'source temporarily unavailable' }, 503)
       }
       if (url.startsWith('/api/v1/board/sub-boards')) return jsonResponse({ sub_boards: [] })
@@ -566,24 +722,19 @@ describe('workspaces/knowledge', () => {
 
   it('shows Wiki lint and revision-log failures and recovers on retry', async () => {
     let lintAttempts = 0
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-      const envelope = { schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1 }
-      if (url.startsWith('/api/v1/wiki/lint')) {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const gql = parseGraphqlOp(input, init)
+      if (gql?.op === 'WikiTabLintQuery') {
         if (++lintAttempts === 1) return jsonResponse({ error: 'lint denied' }, 403)
-        return jsonResponse({ ...envelope, data: { counts: {}, duplicate_title_candidates: [], findings: [] } })
+        return gqlWikiLint()
       }
-      if (url.startsWith('/api/v1/wiki/log?')) {
+      if (gql?.op === 'WikiTabLogQuery') {
         return jsonResponse({ error: 'journal unavailable' }, 404)
       }
-      return jsonResponse({
-        ...envelope,
-        data: {
-          pages_total: 0, pages_readable: 0, pages_unreadable: 0,
-          pages: [], unreadable_pages: [], tags: [], sources: {},
-          lint: { total_findings: 0, counts: {}, log_hole_suppressed: false, orphans: [], duplicate_title_candidates: [], findings: [] },
-        },
-      })
+      if (gql?.op === 'WikiTabIndexQuery') {
+        return gqlWikiIndex([])
+      }
+      return jsonResponse({})
     }) as typeof fetch
 
     render(html`<${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
@@ -609,71 +760,25 @@ describe('workspaces/knowledge', () => {
     let resolveSlowA!: (resp: Response) => void
     const abortedSignals: string[] = []
 
-    const makePageEnvelope = (slug: string, title: string, body: string) => ({
-      schema_version: 1,
-      instance_id: 'inst-1',
-      generated_at_unix: 1732430000,
-      data: {
-        page: slug,
-        slug,
-        file: `${slug}.md`,
-        frontmatter: {
-          title,
-          summary: `${slug} summary`,
-          source: 'observation',
-          author: 'librarian',
-          created: '2026-11-20T00:00:00Z',
-          updated: '2026-11-24T05:00:00Z',
-          revision: 1,
-          tags: [],
-        },
-        sha256: `sha-${slug}`,
-        body_markdown: body,
-        outgoing_links: [],
-        backlinks: [],
-        sources: { references: [], hearsay: [] },
-        lint_findings: [],
-      },
-    })
+    const makePageResponse = (slug: string, title: string, body: string) =>
+      gqlWikiPage(slug, { title, summary: `${slug} summary`, bodyMarkdown: body })
 
     globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input)
-      if (url.startsWith('/api/v1/wiki?')) {
-        return Promise.resolve(jsonResponse({
-          schema_version: 1,
-          instance_id: 'inst-1',
-          generated_at_unix: 1732430000,
-          data: {
-            pages_total: 2,
-            pages_readable: 2,
-            pages_unreadable: 0,
-            pages: [
-              {
-                slug: 'page-a', file: 'page-a.md', title: 'Page A', summary: '', source: 'observation',
-                author: 'librarian', created: '2026-11-20T00:00:00Z', updated: '2026-11-24T05:00:00Z',
-                revision: 1, tags: [], backlink_count: 0, outgoing_link_count: 0, sources_count: 0, hearsay_count: 0, sha256: 'sha-a',
-              },
-              {
-                slug: 'page-b', file: 'page-b.md', title: 'Page B', summary: '', source: 'observation',
-                author: 'librarian', created: '2026-11-20T00:00:00Z', updated: '2026-11-24T05:01:00Z',
-                revision: 1, tags: [], backlink_count: 0, outgoing_link_count: 0, sources_count: 0, hearsay_count: 0, sha256: 'sha-b',
-              },
-            ],
-            unreadable_pages: [],
-            tags: [],
-            sources: { observation: 2 },
-            lint: { total_findings: 0, counts: {}, log_hole_suppressed: false, orphans: [], duplicate_title_candidates: [], findings: [] },
-          },
-        }))
+      const gql = parseGraphqlOp(input, init)
+      if (gql?.op === 'WikiTabIndexQuery') {
+        return Promise.resolve(gqlWikiIndex([
+          gqlWikiRow('page-a', { title: 'Page A', updated: '2026-11-24T05:01:00Z', sha256: 'sha-a' }),
+          gqlWikiRow('page-b', { title: 'Page B', updated: '2026-11-24T05:00:00Z', sha256: 'sha-b' }),
+        ]))
       }
-      if (url === '/api/v1/wiki/page-a') {
+      if (gql?.op === 'WikiTabPageQuery' && gql.vars.slug === 'page-a') {
         init?.signal?.addEventListener('abort', () => abortedSignals.push('page-a'))
         return new Promise<Response>((resolve) => {
           resolveSlowA = resolve
         })
       }
-      if (url === '/api/v1/wiki/page-b') {
-        return Promise.resolve(jsonResponse(makePageEnvelope('page-b', 'Page B', 'Fresh Body B')))
+      if (gql?.op === 'WikiTabPageQuery' && gql.vars.slug === 'page-b') {
+        return Promise.resolve(makePageResponse('page-b', 'Page B', 'Fresh Body B'))
       }
       return Promise.resolve(jsonResponse({}))
     }) as typeof fetch
@@ -696,7 +801,7 @@ describe('workspaces/knowledge', () => {
     expect(container.textContent).toContain('Fresh Body B')
 
     // Late resolution of Page A must NOT overwrite Page B
-    resolveSlowA(jsonResponse(makePageEnvelope('page-a', 'Page A', 'STALE BODY A')))
+    resolveSlowA(makePageResponse('page-a', 'Page A', 'STALE BODY A'))
     await flushUi(4)
     expect(container.textContent).toContain('Fresh Body B')
     expect(container.textContent).not.toContain('STALE BODY A')
@@ -707,32 +812,15 @@ describe('workspaces/knowledge', () => {
     let putCount = 0
     let pageVersion = 1
 
-    const makePage = (rev: number, sha: string, body: string) => ({
-      schema_version: 1,
-      instance_id: 'inst-1',
-      generated_at_unix: 1732430000,
-      data: {
-        page: 'arch-notes',
-        slug: 'arch-notes',
-        file: 'arch-notes.md',
-        frontmatter: {
-          title: 'Architecture Notes',
-          summary: 'Core invariants',
-          source: 'observation',
-          author: 'librarian',
-          created: '2026-11-20T00:00:00Z',
-          updated: '2026-11-24T05:00:00Z',
-          revision: rev,
-          tags: ['core'],
-        },
+    const makePage = (rev: number, sha: string, body: string) =>
+      gqlWikiPage('arch-notes', {
+        title: 'Architecture Notes',
+        summary: 'Core invariants',
+        revision: rev,
+        tags: ['core'],
         sha256: sha,
-        body_markdown: body,
-        outgoing_links: [],
-        backlinks: [],
-        sources: { references: [], hearsay: [] },
-        lint_findings: [],
-      },
-    })
+        bodyMarkdown: body,
+      })
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
@@ -750,35 +838,22 @@ describe('workspaces/knowledge', () => {
           data: { action: 'updated', slug: 'arch-notes', revision: 3, sha256: 'sha-v3', warnings: [] },
         })
       }
-      if (url.startsWith('/api/v1/wiki/arch-notes')) {
+      const gql = parseGraphqlOp(input, init)
+      if (gql?.op === 'WikiTabPageQuery' && gql.vars.slug === 'arch-notes') {
         return pageVersion === 1
-          ? jsonResponse(makePage(1, 'sha-v1', 'Line 1\nOriginal Line 2'))
-          : jsonResponse(makePage(2, 'sha-v2', 'Line 1\nServer Updated Line 2'))
+          ? makePage(1, 'sha-v1', 'Line 1\nOriginal Line 2')
+          : makePage(2, 'sha-v2', 'Line 1\nServer Updated Line 2')
       }
-      if (url.startsWith('/api/v1/wiki?')) {
-        return jsonResponse({
-          schema_version: 1,
-          instance_id: 'inst-1',
-          generated_at_unix: 1732430000,
-          data: {
-            pages_total: 1,
-            pages_readable: 1,
-            pages_unreadable: 0,
-            pages: [
-              {
-                slug: 'arch-notes', file: 'arch-notes.md', title: 'Architecture Notes',
-                summary: 'Core invariants', source: 'observation', author: 'librarian',
-                created: '2026-11-20T00:00:00Z', updated: '2026-11-24T05:00:00Z',
-                revision: 1, tags: ['core'], backlink_count: 0, outgoing_link_count: 0,
-                sources_count: 1, hearsay_count: 0, sha256: 'sha-v1',
-              },
-            ],
-            unreadable_pages: [],
-            tags: [{ tag: 'core', count: 1 }],
-            sources: { observation: 1 },
-            lint: { total_findings: 0, counts: {}, log_hole_suppressed: false, orphans: [], duplicate_title_candidates: [], findings: [] },
-          },
-        })
+      if (gql?.op === 'WikiTabIndexQuery') {
+        return gqlWikiIndex([
+          gqlWikiRow('arch-notes', {
+            title: 'Architecture Notes',
+            summary: 'Core invariants',
+            tags: ['core'],
+            sourcesCount: 1,
+            sha256: 'sha-v1',
+          }),
+        ])
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -1170,6 +1245,7 @@ describe('workspaces/knowledge', () => {
           id: newest.id, post_id: post.id, comment_offset: 41, comments_total: 42,
         }) }, 201)
       }
+      if (parseGraphqlOp(input, init)?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
       if (url.pathname === '/api/v1/dashboard/board') return jsonResponse({ posts: [post] })
       if (url.pathname === `/api/v1/board/${post.id}`) {
         reads.push(url.searchParams)
@@ -1227,8 +1303,9 @@ describe('workspaces/knowledge', () => {
     const post = { id: 'source-post', title: 'Source post', body: 'Source', author: 'keeper', post_kind: 'direct' }
     const comment = { id: 'older-reply', post_id: post.id, parent_id: null, author: 'keeper', content: 'Cited evidence' }
     const reads: string[] = []
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), 'http://local')
+      if (parseGraphqlOp(input, init)?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
       if (url.pathname === '/api/v1/board') return jsonResponse({ posts: [post] })
       if (url.pathname === `/api/v1/board/${post.id}`) {
         const focus = url.searchParams.get('comment_focus')
@@ -1253,10 +1330,10 @@ describe('workspaces/knowledge', () => {
 
   it('BoardTab renders @audience targets, feed truncation/filtered notice, and comment_page load-more pagination', async () => {
     const requestedUrls: string[] = []
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       requestedUrls.push(url)
-      if (url.startsWith('/api/v1/board/hearths')) return jsonResponse({ hearths: [{ name: 'ops', count: 1 }] })
+      if (parseGraphqlOp(input, init)?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([{ name: 'ops', count: 1 }])
       if (url.startsWith('/api/v1/board/sub-boards')) return jsonResponse({ sub_boards: [] })
       if (url.startsWith('/api/v1/board/post-aud')) {
         if (url.includes('comment_offset=1')) {
@@ -1366,9 +1443,9 @@ describe('workspaces/knowledge', () => {
     let releaseOffset80!: () => void
     const requestedOffsets: number[] = []
     const requestedLimits: number[] = []
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), 'http://local')
-      if (url.pathname === '/api/v1/board/hearths') return jsonResponse({ hearths: [] })
+      if (parseGraphqlOp(input, init)?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
       if (url.pathname === '/api/v1/board/sub-boards') return jsonResponse({ sub_boards: [] })
       if (url.pathname === '/api/v1/dashboard/board') return jsonResponse({ posts: [post] })
       if (url.pathname === `/api/v1/board/${post.id}`) {
@@ -1469,9 +1546,9 @@ describe('workspaces/knowledge', () => {
 
     let failOffset40 = false
     const requestedLimits: number[] = []
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), 'http://local')
-      if (url.pathname === '/api/v1/board/hearths') return jsonResponse({ hearths: [] })
+      if (parseGraphqlOp(input, init)?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
       if (url.pathname === '/api/v1/board/sub-boards') return jsonResponse({ sub_boards: [] })
       if (url.pathname === '/api/v1/dashboard/board') return jsonResponse({ posts: [post] })
       if (url.pathname === `/api/v1/board/${post.id}`) {
@@ -1572,9 +1649,9 @@ describe('workspaces/knowledge', () => {
       return () => { resyncListeners.delete(listener) }
     })
 
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), 'http://local')
-      if (url.pathname === '/api/v1/board/hearths') return jsonResponse({ hearths: [] })
+      if (parseGraphqlOp(input, init)?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
       if (url.pathname === '/api/v1/board/sub-boards') return jsonResponse({ sub_boards: [] })
       if (url.pathname === '/api/v1/dashboard/board') return jsonResponse({ posts: [post] })
       if (url.pathname === `/api/v1/board/${post.id}`) {
@@ -1646,69 +1723,37 @@ describe('workspaces/knowledge', () => {
   })
 
   it('keeps Wiki filters and links compact and shares the Memory time window', async () => {
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/wiki?')) {
-        return jsonResponse({
-          schema_version: 1,
-          instance_id: 'inst-1',
-          generated_at_unix: 1732430000,
-          data: {
-            pages_total: 1,
-            pages_readable: 1,
-            pages_unreadable: 0,
-            pages: [
-              {
-                slug: 'design-notes',
-                file: 'design-notes.md',
-                title: 'Design Notes',
-                summary: 'Summary',
-                source: 'observation',
-                author: 'sangsu',
-                created: '2026-11-25T00:00:00Z',
-                updated: '2026-11-26T00:00:00Z',
-                revision: 1,
-                tags: ['ux', 'dashboard'],
-                backlink_count: 1,
-                outgoing_link_count: 1,
-                sources_count: 1,
-                hearsay_count: 0,
-                sha256: 'sha-design',
-              },
-            ],
-            unreadable_pages: [],
-            tags: [{ tag: 'ux', count: 3 }, { tag: 'dashboard', count: 2 }],
-            sources: { observation: 1 },
-            lint: { total_findings: 0, counts: {}, log_hole_suppressed: false, orphans: [], duplicate_title_candidates: [], findings: [] },
-          },
-        })
-      }
-      if (url.startsWith('/api/v1/wiki/design-notes')) {
-        return jsonResponse({
-          schema_version: 1,
-          instance_id: 'inst-1',
-          generated_at_unix: 1732430000,
-          data: {
-            slug: 'design-notes',
-            file: 'design-notes.md',
+      const gql = parseGraphqlOp(input, init)
+      if (gql?.op === 'WikiTabIndexQuery') {
+        return gqlWikiIndex([
+          gqlWikiRow('design-notes', {
+            title: 'Design Notes',
+            summary: 'Summary',
+            author: 'sangsu',
+            created: '2026-11-25T00:00:00Z',
+            updated: '2026-11-26T00:00:00Z',
+            tags: ['ux', 'dashboard'],
+            backlinkCount: 1,
+            outgoingLinkCount: 1,
+            sourcesCount: 1,
             sha256: 'sha-design',
-            frontmatter: {
-              title: 'Design Notes',
-              summary: 'Summary',
-              source: 'observation',
-              revision: 1,
-              author: 'sangsu',
-              created: '2026-11-25T00:00:00Z',
-              updated: '2026-11-26T00:00:00Z',
-              tags: ['ux'],
-              sources: [],
-              hearsay: [],
-            },
-            body_markdown: '# Hello Wiki',
-            backlinks: ['overview'],
-            outgoing_links: [{ kind: 'page', target: 'architecture', text: 'Architecture', raw: 'architecture.md', line: 3, exists: true }],
-            lint_findings: [],
-          },
+          }),
+        ])
+      }
+      if (gql?.op === 'WikiTabPageQuery' && gql.vars.slug === 'design-notes') {
+        return gqlWikiPage('design-notes', {
+          title: 'Design Notes',
+          summary: 'Summary',
+          author: 'sangsu',
+          created: '2026-11-25T00:00:00Z',
+          updated: '2026-11-26T00:00:00Z',
+          tags: ['ux'],
+          sha256: 'sha-design',
+          bodyMarkdown: '# Hello Wiki',
+          backlinks: ['overview'],
+          outgoingLinks: [{ kind: 'PAGE', shape: null, target: 'architecture', text: 'Architecture', raw: 'architecture.md', line: 3, exists: true }],
         })
       }
       if (url === '/api/v1/memory/world') {
@@ -1781,14 +1826,7 @@ describe('workspaces/knowledge', () => {
   })
 
   it('Wiki pane switch: "+ 새 페이지" shows the editor, the second time as the first', async () => {
-    globalThis.fetch = vi.fn(async () => jsonResponse({
-      schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1,
-      data: {
-        pages_total: 0, pages_readable: 0, pages_unreadable: 0,
-        pages: [], unreadable_pages: [], tags: [], sources: {},
-        lint: { total_findings: 0, counts: {}, log_hole_suppressed: false, orphans: [], duplicate_title_candidates: [], findings: [] },
-      },
-    })) as typeof fetch
+    globalThis.fetch = vi.fn(async () => gqlWikiIndex([])) as typeof fetch
 
     render(html`<${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi()
@@ -1823,37 +1861,13 @@ describe('workspaces/knowledge', () => {
   })
 
   it('Wiki pane switch: a new page given up shows the list, not the page that was selected before it', async () => {
-    const envelope = { schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1732430000 }
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-      if (url.startsWith('/api/v1/wiki?')) {
-        return jsonResponse({
-          ...envelope,
-          data: {
-            pages_total: 1, pages_readable: 1, pages_unreadable: 0,
-            pages: [{
-              slug: 'page-a', file: 'page-a.md', title: 'Page A', summary: '', source: 'observation',
-              author: 'librarian', created: '2026-11-20T00:00:00Z', updated: '2026-11-24T05:00:00Z',
-              revision: 1, tags: [], backlink_count: 0, outgoing_link_count: 0, sources_count: 0, hearsay_count: 0, sha256: 'sha-page-a',
-            }],
-            unreadable_pages: [], tags: [], sources: { observation: 1 },
-            lint: { total_findings: 0, counts: {}, log_hole_suppressed: false, orphans: [], duplicate_title_candidates: [], findings: [] },
-          },
-        })
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const gql = parseGraphqlOp(input, init)
+      if (gql?.op === 'WikiTabIndexQuery') {
+        return gqlWikiIndex([gqlWikiRow('page-a', { title: 'Page A' })])
       }
-      if (url === '/api/v1/wiki/page-a') {
-        return jsonResponse({
-          ...envelope,
-          data: {
-            page: 'page-a', slug: 'page-a', file: 'page-a.md',
-            frontmatter: {
-              title: 'Page A', summary: '', source: 'observation', author: 'librarian',
-              created: '2026-11-20T00:00:00Z', updated: '2026-11-24T05:00:00Z', revision: 1, tags: [],
-            },
-            sha256: 'sha-page-a', body_markdown: 'Body of page-a',
-            outgoing_links: [], backlinks: [], sources: { references: [], hearsay: [] }, lint_findings: [],
-          },
-        })
+      if (gql?.op === 'WikiTabPageQuery' && gql.vars.slug === 'page-a') {
+        return gqlWikiPage('page-a', { title: 'Page A', bodyMarkdown: 'Body of page-a' })
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -1888,8 +1902,9 @@ describe('workspaces/knowledge', () => {
   })
 
   it('Board opens on the detail pane for a link to a post, where a post that cannot be read says so', async () => {
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), 'http://localhost')
+      if (parseGraphqlOp(input, init)?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
       if (url.pathname === '/api/v1/dashboard/board') return jsonResponse({ posts: [] })
       if (url.pathname === '/api/v1/board/post-gone') return jsonResponse({ error: 'Board read failed' }, 503)
       return jsonResponse({})
@@ -1904,51 +1919,25 @@ describe('workspaces/knowledge', () => {
   })
 
   it('Wiki opens on the detail for a link to one page', async () => {
-    const envelope = { schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1732430000 }
-    const row = (slug: string, title: string) => ({
-      slug, file: `${slug}.md`, title, summary: '', source: 'observation',
-      author: 'librarian', created: '2026-11-20T00:00:00Z', updated: '2026-11-24T05:00:00Z',
-      revision: 1, tags: [], backlink_count: 0, outgoing_link_count: 0, sources_count: 0, hearsay_count: 0, sha256: `sha-${slug}`,
-    })
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-      if (url.startsWith('/api/v1/wiki?')) {
-        return jsonResponse({
-          ...envelope,
-          data: {
-            pages_total: 2, pages_readable: 2, pages_unreadable: 0,
-            pages: [row('page-a', 'Page A'), row('page-b', 'Page B')],
-            unreadable_pages: [], tags: [], sources: { observation: 2 },
-            lint: { total_findings: 0, counts: {}, log_hole_suppressed: false, orphans: [], duplicate_title_candidates: [], findings: [] },
-          },
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const gql = parseGraphqlOp(input, init)
+      if (gql?.op === 'WikiTabIndexQuery') {
+        return gqlWikiIndex([
+          gqlWikiRow('page-a', { title: 'Page A' }),
+          gqlWikiRow('page-b', { title: 'Page B' }),
+        ])
+      }
+      if (gql?.op === 'WikiTabPageQuery' && gql.vars.slug === 'page-b') {
+        return gqlWikiPage('page-b', {
+          title: 'Page B',
+          bodyMarkdown: 'Body of the linked page',
+          backlinks: ['page-a'],
         })
       }
-      if (url === '/api/v1/wiki/page-b') {
-        return jsonResponse({
-          ...envelope,
-          data: {
-            page: 'page-b', slug: 'page-b', file: 'page-b.md',
-            frontmatter: {
-              title: 'Page B', summary: '', source: 'observation', author: 'librarian',
-              created: '2026-11-20T00:00:00Z', updated: '2026-11-24T05:00:00Z', revision: 1, tags: [],
-            },
-            sha256: 'sha-page-b', body_markdown: 'Body of the linked page',
-            outgoing_links: [], backlinks: ['page-a'], sources: { references: [], hearsay: [] }, lint_findings: [],
-          },
-        })
-      }
-      if (url === '/api/v1/wiki/page-a') {
-        return jsonResponse({
-          ...envelope,
-          data: {
-            page: 'page-a', slug: 'page-a', file: 'page-a.md',
-            frontmatter: {
-              title: 'Page A', summary: '', source: 'observation', author: 'librarian',
-              created: '2026-11-20T00:00:00Z', updated: '2026-11-24T05:00:00Z', revision: 1, tags: [],
-            },
-            sha256: 'sha-page-a', body_markdown: 'Body of the page that links to it',
-            outgoing_links: [], backlinks: [], sources: { references: [], hearsay: [] }, lint_findings: [],
-          },
+      if (gql?.op === 'WikiTabPageQuery' && gql.vars.slug === 'page-a') {
+        return gqlWikiPage('page-a', {
+          title: 'Page A',
+          bodyMarkdown: 'Body of the page that links to it',
         })
       }
       return jsonResponse({})
@@ -2065,39 +2054,15 @@ describe('workspaces/knowledge', () => {
   })
 
   describe('a link to one item, and the list read again', () => {
-    const envelope = { schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1732430000 }
-    const wikiRow = (slug: string, title: string) => ({
-      slug, file: `${slug}.md`, title, summary: '', source: 'observation',
-      author: 'librarian', created: '2026-11-20T00:00:00Z', updated: '2026-11-24T05:00:00Z',
-      revision: 1, tags: [], backlink_count: 0, outgoing_link_count: 0, sources_count: 0, hearsay_count: 0, sha256: `sha-${slug}`,
-    })
-    const wikiPage = (slug: string, title: string) => ({
-      page: slug, slug, file: `${slug}.md`,
-      frontmatter: {
-        title, summary: '', source: 'observation', author: 'librarian',
-        created: '2026-11-20T00:00:00Z', updated: '2026-11-24T05:00:00Z', revision: 1, tags: [],
-      },
-      sha256: `sha-${slug}`, body_markdown: `Body of ${slug}`,
-      outgoing_links: [], backlinks: [], sources: { references: [], hearsay: [] }, lint_findings: [],
-    })
-    const wikiFetch = (slugs: readonly string[]) => vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-      if (url.startsWith('/api/v1/wiki?')) {
-        return jsonResponse({
-          ...envelope,
-          data: {
-            pages_total: slugs.length, pages_readable: slugs.length, pages_unreadable: 0,
-            pages: slugs.map((slug) => wikiRow(slug, `Title of ${slug}`)),
-            unreadable_pages: [], tags: [], sources: { observation: slugs.length },
-            lint: { total_findings: 0, counts: {}, log_hole_suppressed: false, orphans: [], duplicate_title_candidates: [], findings: [] },
-          },
-        })
+    const wikiFetch = (slugs: readonly string[]) => vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const gql = parseGraphqlOp(input, init)
+      if (gql?.op === 'WikiTabIndexQuery') {
+        return gqlWikiIndex(slugs.map((slug) => gqlWikiRow(slug, { title: `Title of ${slug}` })))
       }
-      const slug = /^\/api\/v1\/wiki\/([a-z-]+)$/.exec(url)?.[1]
-      if (slug !== undefined) {
-        return slugs.includes(slug)
-          ? jsonResponse({ ...envelope, data: wikiPage(slug, `Title of ${slug}`) })
-          : jsonResponse({ error: 'no such page' }, 404)
+      if (gql?.op === 'WikiTabPageQuery' && typeof gql.vars.slug === 'string') {
+        return slugs.includes(gql.vars.slug)
+          ? gqlWikiPage(gql.vars.slug, { title: `Title of ${gql.vars.slug}` })
+          : jsonResponse({ errors: [{ message: 'no such page' }] })
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -2189,67 +2154,44 @@ describe('workspaces/knowledge', () => {
   })
 
   it('Wiki pane switch: a search result, a lint finding and a log entry each show their page, picked again or not', async () => {
-    const envelope = { schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1732430000 }
-    const row = (slug: string, title: string) => ({
-      slug, file: `${slug}.md`, title, summary: '', source: 'observation',
-      author: 'librarian', created: '2026-11-20T00:00:00Z', updated: '2026-11-24T05:00:00Z',
-      revision: 1, tags: [], backlink_count: 0, outgoing_link_count: 0, sources_count: 0, hearsay_count: 0, sha256: `sha-${slug}`,
-    })
-    const page = (slug: string, title: string) => ({
-      page: slug, slug, file: `${slug}.md`,
-      frontmatter: {
-        title, summary: '', source: 'observation', author: 'librarian',
-        created: '2026-11-20T00:00:00Z', updated: '2026-11-24T05:00:00Z', revision: 1, tags: [],
-      },
-      sha256: `sha-${slug}`, body_markdown: `Body of ${slug}`,
-      outgoing_links: [], backlinks: [], sources: { references: [], hearsay: [] }, lint_findings: [],
-    })
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-      if (url.startsWith('/api/v1/wiki/search?')) {
-        return jsonResponse({
-          ...envelope,
-          data: {
-            query: 'b', count: 1, limit: 30,
-            results: [{
-              slug: 'page-b', title: 'Page B', summary: '', source: 'observation', updated: '2026-11-24T05:00:00Z',
-              revision: 1, tags: [], score: 1, match_tier: 'whole_query', snippets: [],
-            }],
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const gql = parseGraphqlOp(input, init)
+      if (gql?.op === 'WikiTabSearchQuery') {
+        return gqlWikiSearch([
+          {
+            slug: 'page-b',
+            title: 'Page B',
+            summary: '',
+            source: 'OBSERVATION',
+            updated: '2026-11-24T05:00:00Z',
+            revision: 1,
+            tags: [],
+            score: 1,
+            matchTier: 'WHOLE_QUERY',
+            snippets: [],
           },
+        ], { query: 'b' })
+      }
+      if (gql?.op === 'WikiTabLintQuery') {
+        return gqlWikiLint({
+          pagesTotal: 2,
+          counts: [{ kind: 'BROKEN_LINK', count: 1 }],
+          findings: [{ kind: 'BROKEN_LINK', subject: 'page-a', page: 'page-a', file: null, line: null, target: null, form: null, reason: 'Link to a page that is not there' }],
         })
       }
-      if (url.startsWith('/api/v1/wiki/lint')) {
-        return jsonResponse({
-          ...envelope,
-          data: {
-            pages_total: 2, pages_unreadable: 0, log_hole_suppressed: false, log_unknown_action: 0, log_unreadable_line: 0,
-            counts: { broken_link: 1 }, duplicate_title_candidates: [],
-            findings: [{ kind: 'broken_link', subject: 'page-a', page: 'page-a', reason: 'Link to a page that is not there' }],
-          },
-        })
+      if (gql?.op === 'WikiTabLogQuery') {
+        return gqlWikiLog([
+          { idx: 0, writtenAt: 1732430000, action: 'updated', revision: 1, page: 'page-b', author: 'librarian', note: null },
+        ])
       }
-      if (url.startsWith('/api/v1/wiki/log?')) {
-        return jsonResponse({
-          ...envelope,
-          data: {
-            total_lines: 1, unknown_action: 0, unreadable_line: 0, limit: 100,
-            entries: [{ idx: 0, written_at_unix: 1732430000, action: 'updated', revision: 1, page: 'page-b', author: 'librarian', note: null }],
-          },
-        })
+      if (gql?.op === 'WikiTabIndexQuery') {
+        return gqlWikiIndex(
+          [gqlWikiRow('page-a', { title: 'Page A' }), gqlWikiRow('page-b', { title: 'Page B' })],
+          { lint: { totalFindings: 1 } },
+        )
       }
-      if (url.startsWith('/api/v1/wiki?')) {
-        return jsonResponse({
-          ...envelope,
-          data: {
-            pages_total: 2, pages_readable: 2, pages_unreadable: 0,
-            pages: [row('page-a', 'Page A'), row('page-b', 'Page B')],
-            unreadable_pages: [], tags: [], sources: { observation: 2 },
-            lint: { total_findings: 1, counts: { broken_link: 1 }, log_hole_suppressed: false, orphans: [], duplicate_title_candidates: [], findings: [] },
-          },
-        })
-      }
-      if (url === '/api/v1/wiki/page-a') return jsonResponse({ ...envelope, data: page('page-a', 'Page A') })
-      if (url === '/api/v1/wiki/page-b') return jsonResponse({ ...envelope, data: page('page-b', 'Page B') })
+      if (gql?.op === 'WikiTabPageQuery' && gql.vars.slug === 'page-a') return gqlWikiPage('page-a', { title: 'Page A' })
+      if (gql?.op === 'WikiTabPageQuery' && gql.vars.slug === 'page-b') return gqlWikiPage('page-b', { title: 'Page B' })
       return jsonResponse({})
     }) as typeof fetch
 
@@ -2300,7 +2242,7 @@ describe('workspaces/knowledge', () => {
     expect(detailText()).toContain('Body of page-b')
   })
 
-  it('hides Wiki create/edit controls for non-admin workers and tolerates omitted page arrays', async () => {
+  it('hides Wiki create/edit controls for non-admin workers and hides create hint on empty index', async () => {
     authSession.value = makeSignedInSession({
       accountId: 'u-worker',
       email: 'worker@example.com',
@@ -2308,63 +2250,31 @@ describe('workspaces/knowledge', () => {
       role: 'worker',
       csrfToken: 'csrf-worker',
     })
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-      if (url.startsWith('/api/v1/wiki/ops-runbook')) {
-        return jsonResponse({
-          schema_version: 1,
-          instance_id: 'inst-1',
-          generated_at_unix: 1732430000,
-          data: {
-            slug: 'ops-runbook',
-            file: 'ops-runbook.md',
-            sha256: 'sha-1',
-            frontmatter: {
-              title: 'Ops Runbook',
-              summary: 'Summary',
-              source: 'observation',
-              revision: 1,
-              author: 'sangsu',
-              created: '2026-11-25T00:00:00Z',
-              updated: '2026-11-26T00:00:00Z',
-              tags: ['ops'],
-              sources: [],
-              hearsay: [],
-            },
-            body_markdown: 'Read-only body',
-            backlinks: [],
-            outgoing_links: [],
-            lint_findings: [],
-          },
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const gql = parseGraphqlOp(input, init)
+      if (gql?.op === 'WikiTabPageQuery' && gql.vars.slug === 'ops-runbook') {
+        return gqlWikiPage('ops-runbook', {
+          title: 'Ops Runbook',
+          summary: 'Summary',
+          author: 'sangsu',
+          created: '2026-11-25T00:00:00Z',
+          updated: '2026-11-26T00:00:00Z',
+          tags: ['ops'],
+          sha256: 'sha-1',
+          bodyMarkdown: 'Read-only body',
         })
       }
-      if (url.startsWith('/api/v1/wiki?') || url === '/api/v1/wiki') {
-        return jsonResponse({
-          schema_version: 1,
-          instance_id: 'inst-1',
-          generated_at_unix: 1732430000,
-          data: {
-            pages: [{
-              slug: 'ops-runbook',
-              file: 'ops-runbook.md',
-              title: 'Ops Runbook',
-              summary: 'Summary',
-              source: 'observation',
-              tags: ['ops'],
-              revision: 1,
-              updated: '2026-11-26T00:00:00Z',
-              backlink_count: 0,
-              outgoing_link_count: 0,
-              sources_count: 0,
-              hearsay_count: 0,
-              sha256: 'sha-1',
-            }],
-            unreadable_pages: [],
-            tags: [{ tag: 'ops', count: 1 }],
-            sources: { observation: 1 },
-            lint: { total_findings: 0, counts: {}, log_hole_suppressed: false, orphans: [], duplicate_title_candidates: [], findings: [] },
-          },
-        })
+      if (gql?.op === 'WikiTabIndexQuery') {
+        return gqlWikiIndex([
+          gqlWikiRow('ops-runbook', {
+            title: 'Ops Runbook',
+            summary: 'Summary',
+            author: 'sangsu',
+            tags: ['ops'],
+            updated: '2026-11-26T00:00:00Z',
+            sha256: 'sha-1',
+          }),
+        ])
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -2378,15 +2288,11 @@ describe('workspaces/knowledge', () => {
     )
     expect(writeButtons).toHaveLength(0)
 
-    // Tolerate omitted pages/backlinks arrays on partial wire response and hide "+ 새 페이지" hint for workers
+    // Empty index hides "+ 새 페이지" hint for workers
     render(null, { container })
     resourceCache.clearAll()
-    globalThis.fetch = vi.fn(async () => jsonResponse({
-      schema_version: 1,
-      instance_id: 'inst-1',
-      generated_at_unix: 1732430000,
-      data: {},
-    })) as typeof fetch
+    resetRelayEnvironmentForTest()
+    globalThis.fetch = vi.fn(async () => gqlWikiIndex([])) as typeof fetch
     render(html`<${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(3)
     expect(container.textContent).toContain('등록된 Wiki 페이지가 없습니다.')
@@ -2394,30 +2300,33 @@ describe('workspaces/knowledge', () => {
   })
 
   it('surfaces explicit decode errors for malformed non-array Wiki payloads instead of showing empty states', async () => {
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-      if (url.startsWith('/api/v1/wiki/lint')) {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const gql = parseGraphqlOp(input, init)
+      if (gql?.op === 'WikiTabLintQuery') {
         return jsonResponse({
-          schema_version: 1,
-          instance_id: 'inst-1',
-          generated_at_unix: 1732430000,
-          data: { findings: { bad: true } },
+          data: {
+            wikiLint: {
+              pagesTotal: 0, pagesUnreadable: 0, logHoleSuppressed: false, logUnknownAction: 0, logUnreadableLine: 0,
+              counts: [], duplicateTitleCandidates: [], findings: { bad: true },
+            },
+          },
         })
       }
-      if (url.startsWith('/api/v1/wiki/log')) {
+      if (gql?.op === 'WikiTabLogQuery') {
         return jsonResponse({
-          schema_version: 1,
-          instance_id: 'inst-1',
-          generated_at_unix: 1732430000,
-          data: { entries: 'not-an-array' },
+          data: {
+            wikiLog: { totalLines: 0, unknownAction: 0, unreadableLine: 0, limit: 100, entries: 'not-an-array' },
+          },
         })
       }
-      if (url.startsWith('/api/v1/wiki?') || url === '/api/v1/wiki') {
+      if (gql?.op === 'WikiTabIndexQuery') {
         return jsonResponse({
-          schema_version: 1,
-          instance_id: 'inst-1',
-          generated_at_unix: 1732430000,
-          data: { pages: 'oops' },
+          data: {
+            wikiIndex: {
+              pagesTotal: 0, pagesReadable: 0, pagesUnreadable: 0,
+              pages: 'oops', unreadablePages: [], lint: { totalFindings: 0 },
+            },
+          },
         })
       }
       return jsonResponse({})
@@ -2462,94 +2371,60 @@ describe('workspaces/knowledge', () => {
           },
         })
       }
-      if (url.startsWith('/api/v1/wiki/search')) {
+      const gql = parseGraphqlOp(input, init)
+      if (gql?.op === 'WikiTabSearchQuery') {
         return jsonResponse({
-          schema_version: 1,
-          instance_id: 'inst-1',
-          generated_at_unix: 1732430000,
-          data: { results: ['oops'] },
+          data: {
+            wikiSearch: { query: 'ops', limit: 30, results: ['oops'] },
+          },
         })
       }
-      if (url.startsWith('/api/v1/wiki/ops-runbook')) {
+      if (gql?.op === 'WikiTabPageQuery' && gql.vars.slug === 'ops-runbook') {
         pageCalls += 1
         if (pageCalls === 1) {
-          return jsonResponse({
-            schema_version: 1,
-            instance_id: 'inst-1',
-            generated_at_unix: 1732430000,
-            data: {
-              slug: 'ops-runbook',
-              file: 'ops-runbook.md',
-              sha256: 'sha-1',
-              frontmatter: {
-                title: 'Ops Runbook',
-                summary: 'Summary',
-                source: 'observation',
-                revision: 1,
-                author: 'sangsu',
-                created: '2026-11-25T00:00:00Z',
-                updated: '2026-11-26T00:00:00Z',
-                tags: ['ops'],
-                sources: [],
-                hearsay: [],
-              },
-              body_markdown: 'Good body',
-              backlinks: [],
-              outgoing_links: [],
-              lint_findings: [],
-            },
+          return gqlWikiPage('ops-runbook', {
+            title: 'Ops Runbook',
+            summary: 'Summary',
+            author: 'sangsu',
+            created: '2026-11-25T00:00:00Z',
+            updated: '2026-11-26T00:00:00Z',
+            tags: ['ops'],
+            sha256: 'sha-1',
+            bodyMarkdown: 'Good body',
           })
         }
         return jsonResponse({
-          schema_version: 1,
-          instance_id: 'inst-1',
-          generated_at_unix: 1732430000,
           data: {
-            slug: 'ops-runbook',
-            file: 'ops-runbook.md',
-            sha256: 'sha-2',
-            frontmatter: {
-              title: 'Ops Runbook',
-              summary: 'Summary',
-              source: 'observation',
-              revision: 2,
-              author: 'sangsu',
-              created: '2026-11-25T00:00:00Z',
-              updated: '2026-11-26T00:00:00Z',
-              tags: ['ops'],
-            },
-            body_markdown: 'Updated body',
-            backlinks: 'not-an-array',
-          },
-        })
-      }
-      if (url.startsWith('/api/v1/wiki?') || url === '/api/v1/wiki') {
-        return jsonResponse({
-          schema_version: 1,
-          instance_id: 'inst-1',
-          generated_at_unix: 1732430000,
-          data: {
-            pages: [{
+            wikiPage: {
               slug: 'ops-runbook',
               file: 'ops-runbook.md',
               title: 'Ops Runbook',
               summary: 'Summary',
-              source: 'observation',
-              tags: ['ops'],
-              revision: 1,
+              source: 'OBSERVATION',
+              author: 'sangsu',
+              created: '2026-11-25T00:00:00Z',
               updated: '2026-11-26T00:00:00Z',
-              backlink_count: 0,
-              outgoing_link_count: 0,
-              sources_count: 0,
-              hearsay_count: 0,
-              sha256: 'sha-1',
-            }],
-            unreadable_pages: [],
-            tags: [],
-            sources: {},
-            lint: { total_findings: 0, counts: {}, log_hole_suppressed: false, orphans: [], duplicate_title_candidates: [], findings: [] },
+              revision: 2,
+              tags: ['ops'],
+              sha256: 'sha-2',
+              bodyMarkdown: 'Updated body',
+              outgoingLinks: [],
+              backlinks: 'not-an-array',
+              lintFindings: [],
+            },
           },
         })
+      }
+      if (gql?.op === 'WikiTabIndexQuery') {
+        return gqlWikiIndex([
+          gqlWikiRow('ops-runbook', {
+            title: 'Ops Runbook',
+            summary: 'Summary',
+            tags: ['ops'],
+            updated: '2026-11-26T00:00:00Z',
+            sha256: 'sha-1',
+          }),
+        ])
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -2567,7 +2442,6 @@ describe('workspaces/knowledge', () => {
     searchForm.querySelector<HTMLButtonElement>('button[type="submit"]')!.click()
     await vi.waitFor(() => {
       expect(container.textContent).toContain('위키 검색 실패')
-      expect(container.textContent).toContain('JSON 객체가 필요합니다')
     })
 
     // Trigger post-save page reload returning malformed backlinks and verify stale pageDetail is cleared
@@ -2586,7 +2460,7 @@ describe('workspaces/knowledge', () => {
       expect(container.textContent).not.toContain('Good body')
     })
   })
-  it('rejects Wiki page payload missing required frontmatter as a decode error and clears stale pageDetail', async () => {
+  it('rejects Wiki page payload missing required metadata as a decode error and clears stale pageDetail', async () => {
     let pageCalls = 0
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
@@ -2598,77 +2472,54 @@ describe('workspaces/knowledge', () => {
           data: { slug: 'ops-runbook', revision: 2, sha256: 'sha-2', action: 'updated' },
         })
       }
-      if (url.startsWith('/api/v1/wiki/ops-runbook')) {
+      const gql = parseGraphqlOp(input, init)
+      if (gql?.op === 'WikiTabPageQuery' && gql.vars.slug === 'ops-runbook') {
         pageCalls += 1
         if (pageCalls === 1) {
-          return jsonResponse({
-            schema_version: 1,
-            instance_id: 'inst-1',
-            generated_at_unix: 1732430000,
-            data: {
-              slug: 'ops-runbook',
-              file: 'ops-runbook.md',
-              sha256: 'sha-1',
-              frontmatter: {
-                title: 'Ops Runbook',
-                summary: 'Summary',
-                source: 'observation',
-                revision: 1,
-                author: 'sangsu',
-                created: '2026-11-25T00:00:00Z',
-                updated: '2026-11-26T00:00:00Z',
-                tags: ['ops'],
-              },
-              body_markdown: 'Stable initial body',
-              backlinks: [],
-              outgoing_links: [],
-              lint_findings: [],
-            },
+          return gqlWikiPage('ops-runbook', {
+            title: 'Ops Runbook',
+            summary: 'Summary',
+            author: 'sangsu',
+            created: '2026-11-25T00:00:00Z',
+            updated: '2026-11-26T00:00:00Z',
+            tags: ['ops'],
+            sha256: 'sha-1',
+            bodyMarkdown: 'Stable initial body',
           })
         }
-        // Server schema drift: required frontmatter omitted completely
+        // Server schema drift: required title is null
         return jsonResponse({
-          schema_version: 1,
-          instance_id: 'inst-1',
-          generated_at_unix: 1732430002,
           data: {
-            slug: 'ops-runbook',
-            file: 'ops-runbook.md',
-            sha256: 'sha-2',
-            body_markdown: 'Body without frontmatter',
-            backlinks: [],
-            outgoing_links: [],
-            lint_findings: [],
+            wikiPage: {
+              slug: 'ops-runbook',
+              file: 'ops-runbook.md',
+              title: null,
+              summary: 'Summary',
+              source: 'OBSERVATION',
+              author: 'sangsu',
+              created: '2026-11-25T00:00:00Z',
+              updated: '2026-11-26T00:00:00Z',
+              revision: 2,
+              sha256: 'sha-2',
+              bodyMarkdown: 'Body without metadata',
+              tags: [],
+              outgoingLinks: [],
+              backlinks: [],
+              lintFindings: [],
+            },
           },
         })
       }
-      if (url.startsWith('/api/v1/wiki?') || url === '/api/v1/wiki') {
-        return jsonResponse({
-          schema_version: 1,
-          instance_id: 'inst-1',
-          generated_at_unix: 1732430000,
-          data: {
-            pages: [{
-              slug: 'ops-runbook',
-              file: 'ops-runbook.md',
-              title: 'Ops Runbook',
-              summary: 'Summary',
-              source: 'observation',
-              tags: ['ops'],
-              revision: 1,
-              updated: '2026-11-26T00:00:00Z',
-              backlink_count: 0,
-              outgoing_link_count: 0,
-              sources_count: 0,
-              hearsay_count: 0,
-              sha256: 'sha-1',
-            }],
-            unreadable_pages: [],
-            tags: [],
-            sources: {},
-            lint: { total_findings: 0, counts: {}, log_hole_suppressed: false, orphans: [], duplicate_title_candidates: [], findings: [] },
-          },
-        })
+      if (gql?.op === 'WikiTabIndexQuery') {
+        return gqlWikiIndex([
+          gqlWikiRow('ops-runbook', {
+            title: 'Ops Runbook',
+            summary: 'Summary',
+            tags: ['ops'],
+            updated: '2026-11-26T00:00:00Z',
+            sha256: 'sha-1',
+          }),
+        ])
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -2690,25 +2541,24 @@ describe('workspaces/knowledge', () => {
     await vi.waitFor(() => {
       expect(pageCalls).toBe(2)
       const alert = container.querySelector('[role="alert"]')
-      expect(alert?.textContent).toContain('frontmatter')
-      expect(alert?.textContent).toContain('undefined')
+      expect(alert?.textContent).toContain('title')
+      expect(alert?.textContent).toContain('null')
       expect(container.textContent).not.toContain('Stable initial body')
     })
 
     // Wiki index pages: [null] must surface explicit decode alert instead of crashing or coercing to empty
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-      if (url.startsWith('/api/v1/wiki')) {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (parseGraphqlOp(input, init)?.op === 'WikiTabIndexQuery') {
         return jsonResponse({
-          schema_version: 1,
-          instance_id: 'inst-1',
-          generated_at_unix: 1732430005,
           data: {
-            pages: [null],
-            unreadable_pages: [],
-            tags: [],
-            sources: {},
-            lint: { total_findings: 0, counts: {}, log_hole_suppressed: false, orphans: [], duplicate_title_candidates: [], findings: [] },
+            wikiIndex: {
+              pagesTotal: 1,
+              pagesReadable: 1,
+              pagesUnreadable: 0,
+              pages: [null],
+              unreadablePages: [],
+              lint: { totalFindings: 0 },
+            },
           },
         })
       }
@@ -2716,6 +2566,7 @@ describe('workspaces/knowledge', () => {
     }) as typeof fetch
     render(null, { container })
     resourceCache.clearAll()
+    resetRelayEnvironmentForTest()
     render(html`<${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       const alert = container.querySelector('[role="alert"]')
@@ -2725,7 +2576,7 @@ describe('workspaces/knowledge', () => {
 
   it('enforces unified RBAC across Artifacts, Memory, and Board moderation for Admin, Worker, and Player', async () => {
     const seenUrls: string[] = []
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       seenUrls.push(url)
       if (url.startsWith('/api/v1/memory/world')) {
@@ -2742,7 +2593,7 @@ describe('workspaces/knowledge', () => {
       if (url === '/api/v1/published-artifacts') {
         return jsonResponse({ artifacts: [], diagnostics: [] })
       }
-      if (url.startsWith('/api/v1/board/hearths')) return jsonResponse({ hearths: [] })
+      if (parseGraphqlOp(input, init)?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
       if (url.startsWith('/api/v1/board/sub-boards')) return jsonResponse({ sub_boards: [] })
       if (url.startsWith('/api/v1/dashboard/board')) {
         return jsonResponse({

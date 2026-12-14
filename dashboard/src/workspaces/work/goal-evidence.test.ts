@@ -83,7 +83,20 @@ async function openGoal(goals: readonly Fixture[], goalId: string) {
     if (url.startsWith('/graphql') && (url.includes('GoalsTabGoalsQuery') || body.includes('GoalsTabGoalsQuery'))) {
       return Response.json({ data: { goals: { __typename: 'GoalsSnapshot', goals } } })
     }
-    if (url.startsWith('/api/v1/verification/requests')) return Response.json({ requests: [] })
+    if (url.startsWith('/graphql') && (url.includes('GoalsTabReadsVerificationRequestsQuery') || body.includes('GoalsTabReadsVerificationRequestsQuery'))) {
+      return Response.json({
+        data: {
+          verificationRequests: {
+            truncated: false,
+            backlogError: null,
+            backlogRecovery: null,
+            awaitingUnresolvedTotal: 0,
+            unreadableTotal: 0,
+            requests: [],
+          },
+        },
+      })
+    }
     return Response.json({})
   }))
   const onNavigate = vi.fn()

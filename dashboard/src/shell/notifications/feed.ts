@@ -7,17 +7,22 @@
  * caller then keeps its previous snapshot instead of diffing against a gap.
  */
 
+import { graphql } from 'relay-runtime'
 import { decodeKeeperAsksWire } from '../../api/hitl-decoders'
+import { fetchRelayQuery } from '../../core/relay-environment'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
-import { apiGet } from '../../core/transport'
+import { apiGet, type ApiError } from '../../core/transport'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
+import { readInstantMs } from '../../lib/format-time'
+import { err, ok, type Result } from '../../lib/result'
+import type { FeedTasksQuery } from '../../__generated__/FeedTasksQuery.graphql'
 import { decodeBoardPost, type BoardPostItem } from '../../workspaces/knowledge/types'
 import {
   decodeSchedulesResponse,
   type ScheduleRow,
 } from '../../workspaces/work/schedule-observation'
 import { taskTopics } from '../../workspaces/work/task-sources'
-import { decodeTaskItem } from '../../workspaces/work/types'
+import type { RejectionDelivery, TaskStatus, UnansweredRejection } from '../../workspaces/work/types'
 import type { AskResolutionFeed, BoardFeedPost, OpenAskFeedRow, TaskFeedItem } from './diff'
 
 /** Refresh triggers may arrive several times a second; reads may not. */
@@ -31,12 +36,52 @@ const schedulesKey = 'shell:notifications:schedules'
 /** The Board tab's default view (signal-only, system posts out), shorter. */
 export const NOTIFICATION_BOARD_PATH =
   '/api/v1/dashboard/board?sort_by=recent&limit=50&signal_only=true&exclude_system=true'
-/** Compact Tasks view omitting description and handoff_context blobs (~90% smaller). */
-export const NOTIFICATION_TASKS_PATH =
-  '/api/v1/dashboard/execution?light=true&view=tasks_summary'
 const OPEN_ASKS_PATH = '/api/v1/keepers/asks?include_resolved=false'
 /** Active rows only: a finished run is read from `lastWake`, an ended one from its absence. */
 const SCHEDULES_PATH = '/api/v1/dashboard/scheduled-automation?active_only=true'
+
+const feedTasksQuery = graphql`
+  query FeedTasksQuery {
+    tasks {
+      __typename
+      ... on TasksSnapshot {
+        currentTasks {
+          taskId
+          title
+          lastTransitionAt
+          lifecycle {
+            __typename
+            ... on TaskTodo {
+              todo
+            }
+            ... on TaskClaimed {
+              assignee
+            }
+            ... on TaskInProgress {
+              assignee
+            }
+            ... on TaskAwaitingVerification {
+              assignee
+            }
+            ... on TaskDone {
+              assignee
+            }
+            ... on TaskCancelled {
+              cancelledBy
+            }
+          }
+          unansweredRejection {
+            committedAt
+            delivery
+          }
+        }
+      }
+      ... on TasksBacklogUnavailable {
+        detail
+      }
+    }
+  }
+`
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -116,22 +161,127 @@ export async function readSchedulesFeed(reason: FetchReason): Promise<ScheduleFe
   ))
 }
 
-function decodeTasksFeed(raw: unknown): TaskFeedItem[] {
-  if (!isRecord(raw) || !Array.isArray(raw.tasks)) {
-    throw new Error('Task 목록 응답 형식이 잘못되었습니다.')
+type RelayTaskRow = Extract<
+  FeedTasksQuery['response']['tasks'],
+  { readonly __typename: 'TasksSnapshot' }
+>['currentTasks'][number]
+
+function mapTaskLifecycle(lifecycle: RelayTaskRow['lifecycle']): {
+  readonly status: TaskStatus
+  readonly assignee: string | null
+} | null {
+  switch (lifecycle.__typename) {
+    case 'TaskTodo':
+      return { status: 'Todo', assignee: null }
+    case 'TaskClaimed':
+      return { status: 'Claimed', assignee: lifecycle.assignee.trim() || null }
+    case 'TaskInProgress':
+      return { status: 'InProgress', assignee: lifecycle.assignee.trim() || null }
+    case 'TaskAwaitingVerification':
+      return { status: 'AwaitingVerification', assignee: lifecycle.assignee.trim() || null }
+    case 'TaskDone':
+      return { status: 'Done', assignee: lifecycle.assignee.trim() || null }
+    case 'TaskCancelled':
+      return { status: 'Cancelled', assignee: null }
+    default: {
+      const unnamed: '%other' = lifecycle.__typename
+      void unnamed
+      return null
+    }
   }
-  const tasks: TaskFeedItem[] = []
-  for (const row of raw.tasks) {
-    const task = decodeTaskItem(row)
-    if (task !== null) tasks.push(task)
+}
+
+function mapTaskUnansweredRejection(
+  raw: RelayTaskRow['unansweredRejection'],
+): UnansweredRejection | null {
+  if (raw == null) return null
+  const committedAtMs = readInstantMs(raw.committedAt.trim() || null)
+  let delivery: RejectionDelivery | null
+  switch (raw.delivery) {
+    case 'AWAITING_DELIVERY':
+      delivery = 'awaiting_delivery'
+      break
+    case 'DELIVERED':
+      delivery = 'delivered'
+      break
+    default: {
+      const unnamed: '%future added value' = raw.delivery
+      void unnamed
+      delivery = null
+      break
+    }
   }
-  return tasks
+  if (committedAtMs === null || delivery === null) return { kind: 'unreadable' }
+  return { kind: 'read', committedAtMs, delivery }
+}
+
+function mapTasksFeedResponse(data: FeedTasksQuery['response']): Result<readonly TaskFeedItem[], ApiError> {
+  const tasksResult = data?.tasks
+  if (!tasksResult) {
+    return err({
+      kind: 'decode',
+      status: 200,
+      code: 'decode_failed',
+      message: 'Task 목록 응답 형식이 잘못되었습니다.',
+      retryable: false,
+    })
+  }
+  switch (tasksResult.__typename) {
+    case 'TasksSnapshot': {
+      if (!Array.isArray(tasksResult.currentTasks as unknown)) {
+        return err({
+          kind: 'decode',
+          status: 200,
+          code: 'decode_failed',
+          message: 'Task 목록 응답 형식이 잘못되었습니다.',
+          retryable: false,
+        })
+      }
+      const tasks: TaskFeedItem[] = []
+      for (const row of tasksResult.currentTasks) {
+        const id = row.taskId.trim()
+        const title = row.title.trim()
+        const lifecycle = mapTaskLifecycle(row.lifecycle)
+        if (!id || !title || !lifecycle) continue
+        tasks.push({
+          id,
+          title,
+          status: lifecycle.status,
+          assignee: lifecycle.assignee,
+          updatedAt: row.lastTransitionAt.trim() || null,
+          unansweredRejection: mapTaskUnansweredRejection(row.unansweredRejection),
+        })
+      }
+      return ok(tasks)
+    }
+    case 'TasksBacklogUnavailable':
+      return err({
+        kind: 'server',
+        status: 200,
+        code: 'tasks_backlog_unavailable',
+        message: tasksResult.detail,
+        retryable: false,
+      })
+    default: {
+      const unnamed: '%other' = tasksResult.__typename
+      return err({
+        kind: 'decode',
+        status: 200,
+        code: 'invalid_tasks_union',
+        message: `알 수 없는 Task 응답 형식입니다: ${String(unnamed)}`,
+        retryable: false,
+      })
+    }
+  }
 }
 
 export async function readTasksFeed(reason: FetchReason): Promise<readonly TaskFeedItem[] | null> {
   return valueOf(await resourceCache.fetch<readonly TaskFeedItem[]>(
     tasksKey,
-    (signal) => apiGet<readonly TaskFeedItem[]>(NOTIFICATION_TASKS_PATH, { signal, decode: decodeTasksFeed }),
+    async (signal) => {
+      const res = await fetchRelayQuery<FeedTasksQuery>(feedTasksQuery, {}, { signal })
+      return res.ok ? mapTasksFeedResponse(res.value) : res
+    },
     { ...options(reason), topics: taskTopics },
   ))
 }

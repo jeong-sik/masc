@@ -574,16 +574,15 @@ describe('MarkdownContent workspace media & rich embeds', () => {
     const artId = `artifact-${'d'.repeat(32)}`
     const fetchMock = vi.fn<typeof globalThis.fetch>((input) => {
       const url = String(input)
-      if (url.endsWith('/api/v1/wiki')) {
+      if (url.startsWith('/graphql') && url.includes('MarkdownEmbedRuntimeWikiIndexQuery')) {
         return Promise.resolve(new Response(JSON.stringify({
-          schema_version: 1,
-          instance_id: 'i',
-          generated_at_unix: 1,
           data: {
-            pages: [
-              { slug: 'design-guide', title: 'Design Guide Title', summary: 'Core media contract', revision: 4 },
-              { slug: 'ops-runbook', title: 'Ops Runbook', summary: 'Deploy guide', revision: 2 },
-            ],
+            wikiIndex: {
+              pages: [
+                { slug: 'design-guide', title: 'Design Guide Title', summary: 'Core media contract', revision: 4 },
+                { slug: 'ops-runbook', title: 'Ops Runbook', summary: 'Deploy guide', revision: 2 },
+              ],
+            },
           },
         }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
       }
@@ -616,7 +615,7 @@ describe('MarkdownContent workspace media & rich embeds', () => {
       })
       expect(fetchMock).toHaveBeenCalledTimes(0)
 
-      // Authenticated admin: enriches all 3 wiki cards via ONE /api/v1/wiki fetch + 1 /api/v1/published-artifacts fetch
+      // Authenticated admin: enriches all 3 wiki cards via ONE GraphQL wikiIndex fetch + 1 /api/v1/published-artifacts fetch
       authSession.value = makeSignedInSession({ role: 'admin' })
       act(() => {
         bumpSessionEpoch()
@@ -634,7 +633,7 @@ describe('MarkdownContent workspace media & rich embeds', () => {
         expect(artCard?.textContent).toContain('HTML · rev 3')
       })
 
-      const wikiCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes('/api/v1/wiki'))
+      const wikiCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes('MarkdownEmbedRuntimeWikiIndexQuery'))
       const artCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes('/api/v1/published-artifacts'))
       expect(wikiCalls).toHaveLength(1)
       expect(artCalls).toHaveLength(1)
@@ -687,15 +686,12 @@ describe('MarkdownContent workspace media & rich embeds', () => {
 
     const fetchMock = vi.fn<typeof globalThis.fetch>((input) => {
       const url = String(input)
-      if (url.endsWith('/api/v1/wiki')) {
+      if (url.startsWith('/graphql') && url.includes('MarkdownEmbedRuntimeWikiIndexQuery')) {
         const pages = includeNewItems
           ? [{ slug: 'brand-new-doc', title: 'Brand New Doc', summary: 'Freshly saved', revision: wikiRevision }]
           : []
         return Promise.resolve(new Response(JSON.stringify({
-          schema_version: 1,
-          instance_id: 'i',
-          generated_at_unix: 1,
-          data: { pages },
+          data: { wikiIndex: { pages } },
         }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
       }
       if (url.endsWith('/api/v1/published-artifacts')) {

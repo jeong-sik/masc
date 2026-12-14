@@ -166,6 +166,20 @@ async function renderGoals(goals: readonly Fixture[], goalId: string, answers: R
       const rawVariables = params.get('variables')
       const variables: unknown =
         fromBody?.variables ?? (rawVariables === null ? {} : JSON.parse(rawVariables))
+      if (operationName === 'GoalsTabReadsVerificationRequestsQuery') {
+        return Response.json({
+          data: {
+            verificationRequests: {
+              truncated: false,
+              backlogError: null,
+              backlogRecovery: null,
+              awaitingUnresolvedTotal: 0,
+              unreadableTotal: 0,
+              requests: [],
+            },
+          },
+        })
+      }
       graphqlCalls.push({ operationName, variables })
       if (operationName === 'GoalsTabGoalsQuery') {
         return Response.json({ data: { goals: { __typename: 'GoalsSnapshot', goals: goalsAnswer } } })
@@ -179,7 +193,6 @@ async function renderGoals(goals: readonly Fixture[], goalId: string, answers: R
       }
       return Response.json({ errors: [{ message: `unexpected operation ${String(operationName)}` }] })
     }
-    if (url.startsWith('/api/v1/verification/requests')) return Response.json({ requests: [] })
     return Response.json({})
   }))
   const { GoalsTab } = await import('./index')

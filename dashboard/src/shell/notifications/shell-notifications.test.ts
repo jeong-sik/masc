@@ -40,7 +40,25 @@ function post(id: string, createdAt: string, over: Record<string, unknown> = {})
 }
 
 function task(id: string, status: string, updatedAt: string): Record<string, unknown> {
-  return { id, title: `작업 ${id}`, status, assignee: 'sangsu', updated_at: updatedAt }
+  const lifecycle =
+    status === 'todo'
+      ? { __typename: 'TaskTodo', todo: true }
+      : status === 'claimed'
+        ? { __typename: 'TaskClaimed', assignee: 'sangsu' }
+        : status === 'in_progress'
+          ? { __typename: 'TaskInProgress', assignee: 'sangsu' }
+          : status === 'awaiting_verification'
+            ? { __typename: 'TaskAwaitingVerification', assignee: 'sangsu' }
+            : status === 'done'
+              ? { __typename: 'TaskDone', assignee: 'sangsu' }
+              : { __typename: 'TaskCancelled', cancelledBy: 'sangsu' }
+  return {
+    taskId: id,
+    title: `작업 ${id}`,
+    lastTransitionAt: updatedAt,
+    lifecycle,
+    unansweredRejection: null,
+  }
 }
 
 function ask(askId: string): Record<string, unknown> {
@@ -73,7 +91,9 @@ describe('shell notifications · feeds to badge to panel', () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const path = new URL(String(input), location.href).pathname
       if (path === '/api/v1/dashboard/board') return json({ posts: world.posts })
-      if (path === '/api/v1/dashboard/execution') return json({ tasks: world.tasks })
+      if (path === '/graphql') {
+        return json({ data: { tasks: { __typename: 'TasksSnapshot', currentTasks: world.tasks } } })
+      }
       if (path === '/api/v1/keepers/asks') return json({ asks: world.asks })
       if (path === '/api/v1/dashboard/scheduled-automation') {
         return json({ status: 'ok', schedule_store_known: true, requests: world.schedules })
@@ -197,14 +217,16 @@ describe('shell notifications · feeds to badge to panel', () => {
     expect(container.querySelector('[data-testid="notifications-enable-push"]')).toBeNull()
   })
 
-  it('requests the compact tasks_summary view for shell notification task diffs', async () => {
+  it('requests Query.tasks via GraphQL for shell notification task diffs', async () => {
     const requested: string[] = []
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       requested.push(url)
       const path = new URL(url, location.href).pathname
       if (path === '/api/v1/dashboard/board') return json({ posts: world.posts })
-      if (path === '/api/v1/dashboard/execution') return json({ tasks: world.tasks })
+      if (path === '/graphql') {
+        return json({ data: { tasks: { __typename: 'TasksSnapshot', currentTasks: world.tasks } } })
+      }
       if (path === '/api/v1/keepers/asks') return json({ asks: world.asks })
       if (path === '/api/v1/dashboard/scheduled-automation') {
         return json({ status: 'ok', schedule_store_known: true, requests: world.schedules })
@@ -213,7 +235,42 @@ describe('shell notifications · feeds to badge to panel', () => {
     }))
 
     await refreshShellNotifications('manual')
-    expect(requested).toContain('/api/v1/dashboard/execution?light=true&view=tasks_summary')
-    expect(requested.some((u) => u.endsWith('view=tasks'))).toBe(false)
+    expect(requested.some((u) => u.startsWith('/graphql') && u.includes('FeedTasksQuery'))).toBe(true)
+    expect(requested.some((u) => u.includes('/api/v1/dashboard/execution'))).toBe(false)
+  })
+
+  it('keeps prior task snapshot without bogus notifications when Query.tasks returns TasksBacklogUnavailable', async () => {
+    world.tasks = [task('t-gap', 'awaiting_verification', T0)]
+    let tasksUnavailable = false
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const path = new URL(String(input), location.href).pathname
+      if (path === '/api/v1/dashboard/board') return json({ posts: world.posts })
+      if (path === '/graphql') {
+        return json({
+          data: {
+            tasks: tasksUnavailable
+              ? { __typename: 'TasksBacklogUnavailable', detail: 'backlog unreadable' }
+              : { __typename: 'TasksSnapshot', currentTasks: world.tasks },
+          },
+        })
+      }
+      if (path === '/api/v1/keepers/asks') return json({ asks: world.asks })
+      if (path === '/api/v1/dashboard/scheduled-automation') {
+        return json({ status: 'ok', schedule_store_known: true, requests: world.schedules })
+      }
+      return json({})
+    }))
+
+    await refreshShellNotifications('manual')
+    expect(shellNotifications.value).toHaveLength(0)
+
+    tasksUnavailable = true
+    await refreshShellNotifications('manual')
+    expect(shellNotifications.value).toHaveLength(0)
+
+    tasksUnavailable = false
+    world.tasks = [task('t-gap', 'done', T1)]
+    await refreshShellNotifications('manual')
+    expect(shellNotifications.value.map((n) => n.kind)).toEqual(['task'])
   })
 })

@@ -56,57 +56,68 @@ describe('WikiTab body links', () => {
     resetObserverStateForTests()
   })
 
-  const indexPage = (slug: string, title: string, summary: string) => ({
-    slug, file: `${slug}.md`, title, summary, source: 'observation',
-    author: 'librarian', created: '2026-11-20T00:00:00Z', updated: '2026-11-24T05:00:00Z',
-    revision: 1, tags: [], backlink_count: 0, outgoing_link_count: 0, sources_count: 0, hearsay_count: 0, sha256: `sha-${slug}`,
+  const indexPage = (slug: string, title: string, summary: string, updated = '2026-11-24T05:00:00Z') => ({
+    slug, file: `${slug}.md`, title, summary, source: 'OBSERVATION',
+    author: 'librarian', created: '2026-11-20T00:00:00Z', updated,
+    revision: 1, tags: [], backlinkCount: 0, outgoingLinkCount: 0, sourcesCount: 0, hearsayCount: 0, sha256: `sha-${slug}`,
   })
-  const pageEnvelope = (slug: string, body: string, outgoing_links: unknown[], lint_findings: unknown[] = []) => ({
-    schema_version: 1,
-    instance_id: 'inst-1',
-    generated_at_unix: 1732430000,
-    data: {
-      page: slug,
-      slug,
-      file: `${slug}.md`,
-      frontmatter: {
-        title: slug, summary: '', source: 'observation', author: 'librarian',
-        created: '2026-11-20T00:00:00Z', updated: '2026-11-24T05:00:00Z', revision: 1, tags: [],
-      },
-      sha256: `sha-${slug}`,
-      body_markdown: body,
-      outgoing_links,
-      backlinks: [],
-      sources: { references: [], hearsay: [] },
-      lint_findings,
-    },
+  const pageData = (slug: string, body: string, outgoingLinks: unknown[], lintFindings: unknown[] = []) => ({
+    slug,
+    file: `${slug}.md`,
+    title: slug,
+    summary: '',
+    source: 'OBSERVATION',
+    author: 'librarian',
+    created: '2026-11-20T00:00:00Z',
+    updated: '2026-11-24T05:00:00Z',
+    revision: 1,
+    tags: [],
+    sha256: `sha-${slug}`,
+    bodyMarkdown: body,
+    outgoingLinks,
+    backlinks: [],
+    lintFindings,
   })
-  const link = (text: string, kind: string, target: string, raw: string, exists: boolean | null) =>
-    ({ text, kind, target, raw, line: 1, exists })
+  const link = (text: string, kind: string, target: string, raw: string, exists: boolean | null, shape: string | null = null) =>
+    ({ text, kind, target, raw, line: 1, exists, shape })
+
+  function parseGraphqlReq(url: string, init?: RequestInit): { op: string; variables: Record<string, unknown> } | null {
+    if (!url.startsWith('/graphql')) return null
+    const parsed = new URL(url, 'http://localhost')
+    if (typeof init?.body === 'string') {
+      const body = JSON.parse(init.body) as { operationName?: string; variables?: Record<string, unknown> }
+      return { op: body.operationName ?? '', variables: body.variables ?? {} }
+    }
+    const rawVars = parsed.searchParams.get('variables')
+    return {
+      op: parsed.searchParams.get('operationName') ?? '',
+      variables: rawVars ? (JSON.parse(rawVars) as Record<string, unknown>) : {},
+    }
+  }
 
   // Page A links to page B, to a missing page and to a site; page B has no links.
   const pageABody = 'See [B](page-b.md), [gone](page-gone.md) and [site](https://example.com).'
   async function openWikiWithPageA(pageALinks: unknown[], body = pageABody, pageALint: unknown[] = []): Promise<void> {
-    globalThis.fetch = vi.fn((input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/wiki?')) {
+      const gql = parseGraphqlReq(url, init)
+      if (gql?.op === 'WikiTabIndexQuery') {
         return Promise.resolve(jsonResponse({
-          schema_version: 1,
-          instance_id: 'inst-1',
-          generated_at_unix: 1732430000,
           data: {
-            pages_total: 2, pages_readable: 2, pages_unreadable: 0,
-            pages: [indexPage('page-a', 'Page A', ''), indexPage('page-b', 'Page B', 'The second page')],
-            unreadable_pages: [], tags: [], sources: { observation: 2 },
-            lint: { total_findings: 0, counts: {}, log_hole_suppressed: false, orphans: [], duplicate_title_candidates: [], findings: [] },
+            wikiIndex: {
+              pagesTotal: 2, pagesReadable: 2, pagesUnreadable: 0,
+              pages: [indexPage('page-a', 'Page A', ''), indexPage('page-b', 'Page B', 'The second page')],
+              unreadablePages: [],
+              lint: { totalFindings: 0 },
+            },
           },
         }))
       }
-      if (url === '/api/v1/wiki/page-a') {
-        return Promise.resolve(jsonResponse(pageEnvelope('page-a', body, pageALinks, pageALint)))
+      if (gql?.op === 'WikiTabPageQuery' && gql.variables.slug === 'page-a') {
+        return Promise.resolve(jsonResponse({ data: { wikiPage: pageData('page-a', body, pageALinks, pageALint) } }))
       }
-      if (url === '/api/v1/wiki/page-b') {
-        return Promise.resolve(jsonResponse(pageEnvelope('page-b', 'Body of page B', [])))
+      if (gql?.op === 'WikiTabPageQuery' && gql.variables.slug === 'page-b') {
+        return Promise.resolve(jsonResponse({ data: { wikiPage: pageData('page-b', 'Body of page B', []) } }))
       }
       return Promise.resolve(jsonResponse({}))
     }) as typeof fetch
@@ -117,9 +128,9 @@ describe('WikiTab body links', () => {
     await settle()
   }
   const pageALinks = [
-    link('B', 'page', 'page-b', 'page-b.md', true),
-    link('gone', 'page', 'page-gone', 'page-gone.md', false),
-    link('site', 'external', 'https://example.com', 'https://example.com', null),
+    link('B', 'PAGE', 'page-b', 'page-b.md', true),
+    link('gone', 'PAGE', 'page-gone', 'page-gone.md', false),
+    link('site', 'EXTERNAL', 'https://example.com', 'https://example.com', null),
   ]
   const byText = (text: string) =>
     [...container.querySelectorAll<HTMLAnchorElement>('.kn-md-panel a')].find((a) => a.textContent === text)
@@ -162,7 +173,7 @@ describe('WikiTab body links', () => {
   })
 
   it('A page whose link kind the tab does not know is reported, not shown', async () => {
-    await openWikiWithPageA([link('B', 'page_or_file', 'page-b', 'page-b.md', true)])
+    await openWikiWithPageA([link('B', 'PAGE_OR_FILE', 'page-b', 'page-b.md', true)])
 
     expect(container.querySelector('.kn-md-panel')).toBeNull()
     expect(container.querySelector('.kn-notice--err[role="alert"]')).not.toBeNull()
@@ -170,9 +181,9 @@ describe('WikiTab body links', () => {
 
   it('A page names its lint findings by kind in Korean, and a kind the tab does not know by its wire name', async () => {
     await openWikiWithPageA(pageALinks, pageABody, [
-      { kind: 'missing_sources', subject: 'page-a', page: 'page-a' },
-      { kind: 'broken_media_embed', subject: 'page-a', page: 'page-a', line: 3, target: 'media:0001' },
-      { kind: 'kind_from_a_newer_server', subject: 'page-a', page: 'page-a' },
+      { kind: 'MISSING_SOURCES', subject: 'page-a', page: 'page-a', file: null, line: null, target: null, form: null, reason: null },
+      { kind: 'BROKEN_MEDIA_EMBED', subject: 'page-a', page: 'page-a', file: null, line: 3, target: 'media:0001', form: null, reason: null },
+      { kind: 'KIND_FROM_A_NEWER_SERVER', subject: 'page-a', page: 'page-a', file: null, line: null, target: null, form: null, reason: null },
     ])
 
     const notice = container.querySelector('.md-detail .kn-notice--warn')?.textContent?.replace(/\s+/g, ' ').trim()
@@ -233,28 +244,28 @@ describe('WikiTab body links', () => {
     globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       const method = (init?.method ?? 'GET').toUpperCase()
-      if (url.startsWith('/api/v1/wiki?')) {
+      const gql = parseGraphqlReq(url, init)
+      if (gql?.op === 'WikiTabIndexQuery') {
         return Promise.resolve(jsonResponse({
-          schema_version: 1,
-          instance_id: 'inst-1',
-          generated_at_unix: 1732430000,
           data: {
-            pages_total: 3, pages_readable: 3, pages_unreadable: 0,
-            pages: [
-              indexPage('page-a', 'Page A', ''),
-              indexPage('page-b', 'Page B', 'The second page'),
-              indexPage('constructor', 'Constructor Guide', 'Prototype key check'),
-            ],
-            unreadable_pages: [], tags: [], sources: { observation: 3 },
-            lint: { total_findings: 0, counts: {}, log_hole_suppressed: false, orphans: [], duplicate_title_candidates: [], findings: [] },
+            wikiIndex: {
+              pagesTotal: 3, pagesReadable: 3, pagesUnreadable: 0,
+              pages: [
+                indexPage('page-a', 'Page A', '', '2026-11-24T05:02:00Z'),
+                indexPage('page-b', 'Page B', 'The second page', '2026-11-24T05:01:00Z'),
+                indexPage('constructor', 'Constructor Guide', 'Prototype key check', '2026-11-24T05:00:00Z'),
+              ],
+              unreadablePages: [],
+              lint: { totalFindings: 0 },
+            },
           },
         }))
       }
-      if (url === '/api/v1/wiki/page-a') {
-        return Promise.resolve(jsonResponse(pageEnvelope('page-a', 'Body of page A', [])))
+      if (gql?.op === 'WikiTabPageQuery' && gql.variables.slug === 'page-a') {
+        return Promise.resolve(jsonResponse({ data: { wikiPage: pageData('page-a', 'Body of page A', []) } }))
       }
-      if (url === '/api/v1/wiki/constructor') {
-        return Promise.resolve(jsonResponse(pageEnvelope('constructor', 'Body of constructor page', [])))
+      if (gql?.op === 'WikiTabPageQuery' && gql.variables.slug === 'constructor') {
+        return Promise.resolve(jsonResponse({ data: { wikiPage: pageData('constructor', 'Body of constructor page', []) } }))
       }
       if (url === '/api/v1/wiki/page-b' && method === 'PUT') {
         capturedPutBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
@@ -263,11 +274,11 @@ describe('WikiTab body links', () => {
           message: 'revision mismatch',
         }), { status: 409, headers: { 'content-type': 'application/json' } }))
       }
-      if (url === '/api/v1/wiki/page-b') {
-        const env = pageEnvelope('page-b', pageBBody, [])
-        env.data.sha256 = pageBSha
-        env.data.frontmatter.revision = pageBRev
-        return Promise.resolve(jsonResponse(env))
+      if (gql?.op === 'WikiTabPageQuery' && gql.variables.slug === 'page-b') {
+        const page = pageData('page-b', pageBBody, [])
+        page.sha256 = pageBSha
+        page.revision = pageBRev
+        return Promise.resolve(jsonResponse({ data: { wikiPage: page } }))
       }
       return Promise.resolve(jsonResponse({}))
     }) as typeof fetch
@@ -454,21 +465,21 @@ describe('WikiTab body links', () => {
     globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       const method = (init?.method ?? 'GET').toUpperCase()
-      if (url.startsWith('/api/v1/wiki?')) {
+      const gql = parseGraphqlReq(url, init)
+      if (gql?.op === 'WikiTabIndexQuery') {
         return Promise.resolve(jsonResponse({
-          schema_version: 1,
-          instance_id: 'inst-1',
-          generated_at_unix: 1732430000,
           data: {
-            pages_total: 1, pages_readable: 1, pages_unreadable: 0,
-            pages: [indexPage('page-a', 'Page A', '')],
-            unreadable_pages: [], tags: [], sources: { observation: 1 },
-            lint: { total_findings: 0, counts: {}, log_hole_suppressed: false, orphans: [], duplicate_title_candidates: [], findings: [] },
+            wikiIndex: {
+              pagesTotal: 1, pagesReadable: 1, pagesUnreadable: 0,
+              pages: [indexPage('page-a', 'Page A', '')],
+              unreadablePages: [],
+              lint: { totalFindings: 0 },
+            },
           },
         }))
       }
-      if (url === '/api/v1/wiki/page-a' && method === 'GET') {
-        return Promise.resolve(jsonResponse(pageEnvelope('page-a', 'Initial body', [])))
+      if (gql?.op === 'WikiTabPageQuery' && gql.variables.slug === 'page-a') {
+        return Promise.resolve(jsonResponse({ data: { wikiPage: pageData('page-a', 'Initial body', []) } }))
       }
       if (url === '/api/v1/wiki/page-a' && method === 'PUT') {
         putCalled = true
@@ -522,6 +533,103 @@ describe('WikiTab body links', () => {
     await settle()
     expect(putCalled).toBe(true)
   })
+
+  it('derives Wiki tag/source facets and sorts/filters client-side without extra index network requests', async () => {
+    let indexFetches = 0
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const gql = parseGraphqlReq(url, init)
+      if (gql?.op === 'WikiTabIndexQuery') {
+        indexFetches += 1
+        return Promise.resolve(jsonResponse({
+          data: {
+            wikiIndex: {
+              pagesTotal: 3,
+              pagesReadable: 3,
+              pagesUnreadable: 0,
+              pages: [
+                {
+                  ...indexPage('z-page', 'Zeta Guide', '', '2026-11-24T03:00:00Z'),
+                  source: 'RESEARCH',
+                  tags: ['ops', 'core'],
+                  backlinkCount: 5,
+                },
+                {
+                  ...indexPage('a-page', 'Alpha Note', '', '2026-11-24T01:00:00Z'),
+                  source: 'OBSERVATION',
+                  tags: ['core'],
+                  backlinkCount: 1,
+                },
+                {
+                  ...indexPage('m-page', 'Mid Spec', '', '2026-11-24T02:00:00Z'),
+                  source: 'OBSERVATION',
+                  tags: ['Ops'],
+                  backlinkCount: 9,
+                },
+              ],
+              unreadablePages: [],
+              lint: { totalFindings: 0 },
+            },
+          },
+        }))
+      }
+      if (gql?.op === 'WikiTabPageQuery' && typeof gql.variables.slug === 'string') {
+        return Promise.resolve(jsonResponse({ data: { wikiPage: pageData(gql.variables.slug, `Body ${gql.variables.slug}`, []) } }))
+      }
+      return Promise.resolve(jsonResponse({}))
+    }) as typeof fetch
+
+    act(() => {
+      render(html`<${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    })
+    await settle()
+
+    const visibleTitles = () =>
+      [...container.querySelectorAll<HTMLButtonElement>('.kn-row-btn .kn-row-title')].map((el) => el.textContent?.trim())
+
+    // Default sort is updated DESC
+    expect(visibleTitles()).toEqual(['Zeta Guide', 'Mid Spec', 'Alpha Note'])
+    expect(indexFetches).toBe(1)
+
+    // Switch sort to title ASC (case-insensitive)
+    const sortSelect = container.querySelector<HTMLSelectElement>('select[aria-label="페이지 정렬"]')!
+    act(() => {
+      sortSelect.value = 'title'
+      sortSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await settle()
+    expect(visibleTitles()).toEqual(['Alpha Note', 'Mid Spec', 'Zeta Guide'])
+
+    // Switch sort to rank (backlink_count DESC)
+    act(() => {
+      sortSelect.value = 'rank'
+      sortSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await settle()
+    expect(visibleTitles()).toEqual(['Mid Spec', 'Zeta Guide', 'Alpha Note'])
+
+    // Filter by tag (case-insensitive match on 'ops' matches both 'ops' and 'Ops')
+    const tagSelect = container.querySelector<HTMLSelectElement>('[data-testid="wiki-tag-filter"]')!
+    expect([...tagSelect.options].map((o) => o.value)).toContain('core')
+    act(() => {
+      tagSelect.value = 'ops'
+      tagSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await settle()
+    expect(visibleTitles()).toEqual(['Mid Spec', 'Zeta Guide'])
+
+    // Filter by source narrows further
+    const sourceSelect = container.querySelector<HTMLSelectElement>('select[aria-label="출처 필터"]')!
+    act(() => {
+      sourceSelect.value = 'research'
+      sourceSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await settle()
+    expect(visibleTitles()).toEqual(['Zeta Guide'])
+
+    // Zero additional WikiTabIndexQuery network fetches across all sort/filter toggles
+    expect(indexFetches).toBe(1)
+  })
 })
 
 describe('Knowledge unified RBAC (Wiki & Memory)', () => {
@@ -546,31 +654,56 @@ describe('Knowledge unified RBAC (Wiki & Memory)', () => {
     globalThis.fetch = vi.fn((input: RequestInfo | URL) => {
       const url = String(input)
       requested.push(url)
-      if (url.startsWith('/api/v1/wiki?')) {
+      if (url.startsWith('/graphql') && url.includes('WikiTabIndexQuery')) {
         return Promise.resolve(jsonResponse({
-          schema_version: 1,
-          instance_id: 'inst-1',
-          generated_at_unix: 1732430000,
           data: {
-            pages_total: 1,
-            pages: [{ slug: 'page-a', title: 'Page A', summary: 'Summary A', source: 'observation', revision: 2, tags: ['x'], backlink_count: 1, updated: '2026-11-26T00:00:00Z' }],
-            tags: [{ tag: 'x', count: 1 }],
-            lint: { total_findings: 0 },
+            wikiIndex: {
+              pagesTotal: 1,
+              pagesReadable: 1,
+              pagesUnreadable: 0,
+              pages: [{
+                slug: 'page-a',
+                file: 'page-a.md',
+                title: 'Page A',
+                summary: 'Summary A',
+                source: 'OBSERVATION',
+                author: 'librarian',
+                created: '2026-11-20T00:00:00Z',
+                updated: '2026-11-26T00:00:00Z',
+                revision: 2,
+                tags: ['x'],
+                backlinkCount: 1,
+                outgoingLinkCount: 0,
+                sourcesCount: 0,
+                hearsayCount: 0,
+                sha256: 'a'.repeat(64),
+              }],
+              unreadablePages: [],
+              lint: { totalFindings: 0 },
+            },
           },
         }))
       }
-      if (url === '/api/v1/wiki/page-a') {
+      if (url.startsWith('/graphql') && url.includes('WikiTabPageQuery')) {
         return Promise.resolve(jsonResponse({
-          schema_version: 1,
-          instance_id: 'inst-1',
-          generated_at_unix: 1732430000,
           data: {
-            slug: 'page-a',
-            sha256: 'a'.repeat(64),
-            body_markdown: 'Body content for page A.',
-            frontmatter: { title: 'Page A', summary: 'Summary A', source: 'observation', revision: 2, tags: ['x'] },
-            outgoing_links: [],
-            media_refs: [],
+            wikiPage: {
+              slug: 'page-a',
+              file: 'page-a.md',
+              title: 'Page A',
+              summary: 'Summary A',
+              source: 'OBSERVATION',
+              author: 'librarian',
+              created: '2026-11-20T00:00:00Z',
+              updated: '2026-11-26T00:00:00Z',
+              revision: 2,
+              tags: ['x'],
+              sha256: 'a'.repeat(64),
+              bodyMarkdown: 'Body content for page A.',
+              outgoingLinks: [],
+              backlinks: [],
+              lintFindings: [],
+            },
           },
         }))
       }
@@ -666,6 +799,6 @@ describe('Knowledge unified RBAC (Wiki & Memory)', () => {
     expect(container.textContent).toContain('Body content for page A.')
     expect(buttonLabels().some((label) => label.includes('새 페이지') || label.includes('CAS 편집'))).toBe(false)
     expect(viewOptions()).toEqual(['pages'])
-    expect(requested.some((url) => /\/api\/v1\/wiki\/(lint|log)(?:\?|$)/.test(url))).toBe(false)
+    expect(requested.some((url) => /\/api\/v1\/wiki\/(lint|log)(?:\?|$)/.test(url) || url.includes('WikiTabLintQuery') || url.includes('WikiTabLogQuery'))).toBe(false)
   })
 })

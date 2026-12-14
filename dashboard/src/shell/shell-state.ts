@@ -33,6 +33,9 @@ import { goalStoreUnavailableSummary } from '../lib/goal-store-unavailable-label
 import { mapRelayGoalStoreUnavailable, mapRelayPhaseKind } from '../workspaces/work/planning-relay'
 import type { ShellAwaitingGoal_goal$key } from '../__generated__/ShellAwaitingGoal_goal.graphql'
 import type { ShellPlanningAwaitingGoalsQuery } from '../__generated__/ShellPlanningAwaitingGoalsQuery.graphql'
+import type { ShellVerificationRequestsQuery } from '../__generated__/ShellVerificationRequestsQuery.graphql'
+import { earliestFirst } from '../lib/earliest-first'
+import { readInstantMs } from '../lib/format-time'
 import { resourceCache } from '../core/resource-cache'
 import {
   extractObserverTopics,
@@ -86,6 +89,95 @@ const shellPlanningAwaitingGoalsQuery = graphql`
     }
   }
 `
+
+const shellVerificationRequestsQuery = graphql`
+  query ShellVerificationRequestsQuery {
+    verificationRequests(view: AWAITING) {
+      truncated
+      backlogError
+      backlogRecovery
+      awaitingUnresolvedTotal
+      unreadableTotal
+      requests {
+        requestId
+        taskId
+        taskTitle
+        createdAt
+        submittedBy
+        review {
+          state
+          detail
+          actor
+        }
+      }
+    }
+  }
+`
+
+type ShellRelayVerificationReview =
+  ShellVerificationRequestsQuery['response']['verificationRequests']['requests'][number]['review']
+
+function mapShellVerificationReview(
+  review: ShellRelayVerificationReview | null | undefined,
+): ReviewObservation {
+  if (!review) return { kind: 'absent' }
+  const detail = typeof review.detail === 'string' && review.detail.trim().length > 0 ? review.detail.trim() : null
+  switch (review.state) {
+    case 'UNOBSERVED':
+      return { kind: 'unobserved', detail }
+    case 'RUNNING':
+      return { kind: 'running', detail }
+    case 'EXECUTION_PENDING':
+      return { kind: 'execution_pending', detail }
+    case 'APPROVED':
+      return { kind: 'approved', detail }
+    case 'REJECTED':
+      return { kind: 'rejected', detail }
+    case 'SUPERSEDED':
+      return { kind: 'superseded', detail }
+    case 'UNAVAILABLE':
+      return { kind: 'stopped', cause: 'unavailable', detail }
+    case 'NOT_REVIEWED':
+      return { kind: 'stopped', cause: 'not_reviewed', detail }
+    case 'COMMIT_FAILED':
+      return { kind: 'stopped', cause: 'commit_failed', detail }
+    case 'EXECUTION_REPAIR_REQUIRED':
+      return { kind: 'stopped', cause: 'execution_repair_required', detail }
+    case 'FAILED':
+      return { kind: 'stopped', cause: 'failed', detail }
+    case 'CANCELLED':
+      return { kind: 'stopped', cause: 'cancelled', detail }
+    default: {
+      const unnamed: '%future added value' = review.state
+      return { kind: 'unrecognized', state: String(unnamed), detail }
+    }
+  }
+}
+
+function mapShellPendingVerifications(
+  requests: ShellVerificationRequestsQuery['response']['verificationRequests']['requests'],
+  workspaceId: string,
+): readonly PendingVerificationItem[] {
+  const items: PendingVerificationItem[] = []
+  for (const row of requests) {
+    const requestId = typeof row.requestId === 'string' ? row.requestId.trim() : ''
+    const taskId = typeof row.taskId === 'string' ? row.taskId.trim() : ''
+    if (!requestId || !taskId) continue
+    const title = typeof row.taskTitle === 'string' && row.taskTitle.trim().length > 0 ? row.taskTitle.trim() : taskId
+    const worker = typeof row.submittedBy === 'string' && row.submittedBy.trim().length > 0 ? row.submittedBy.trim() : null
+    items.push({
+      requestId,
+      taskId,
+      title,
+      worker,
+      waitingSinceMs: readInstantMs(typeof row.createdAt === 'string' ? row.createdAt : null),
+      review: mapShellVerificationReview(row.review),
+      workspaceId,
+    })
+  }
+  // Longest wait first: the overlay shows the head of this list.
+  return earliestFirst(items, (item) => item.waitingSinceMs)
+}
 
 export function mapShellAwaitingGoals(
   refs: readonly ShellAwaitingGoal_goal$key[],
@@ -1181,44 +1273,55 @@ function fetchSingleHitlSource(
       })
     })
   }
-  const parsersJob = loadHitlParsersSafe()
-  return apiGet<unknown>('/api/v1/verification/requests?view=awaiting', reqOpts).then(async (verifRes) => {
-    if (!isCurrent()) return
-    const parsersRes = verifRes.ok ? await parsersJob : null
+  return fetchRelayQuery<ShellVerificationRequestsQuery>(shellVerificationRequestsQuery, {}, reqOpts).then((verifRes) => {
     if (!isCurrent()) return
     batch(() => {
-      if (verifRes.ok && parsersRes) {
+      if (verifRes.ok) {
         rejectedHitlSources.delete('verification')
-        if (!parsersRes.ok) {
-          setHitlSourceState('verification', { kind: 'failed', message: parsersRes.message })
-          recordHitlIncidentOnce('verification', 'Verification decoder unavailable', parsersRes.message)
-          return
-        }
-        const raw = verifRes.value
-        if (!isRecord(raw) || (!Array.isArray(raw.requests) && !Array.isArray(raw.items))) {
+        const vr = verifRes.value?.verificationRequests
+        if (!vr || !Array.isArray(vr.requests as unknown)) {
           const message = '응답에 검증 목록이 없습니다'
           setHitlSourceState('verification', { kind: 'failed', message })
           recordHitlIncidentOnce('verification', 'Verification queue response invalid', message)
           return
         }
-        const coverage = parsersRes.parsers.decodeVerificationCoverage(raw)
+        const unresolvedTotal =
+          typeof vr.awaitingUnresolvedTotal === 'number'
+          && Number.isSafeInteger(vr.awaitingUnresolvedTotal)
+          && vr.awaitingUnresolvedTotal >= 0
+            ? vr.awaitingUnresolvedTotal
+            : null
+        const unreadableTotal =
+          typeof vr.unreadableTotal === 'number'
+          && Number.isSafeInteger(vr.unreadableTotal)
+          && vr.unreadableTotal >= 0
+            ? vr.unreadableTotal
+            : null
+        const backlogError =
+          typeof vr.backlogError === 'string' && vr.backlogError.trim().length > 0
+            ? vr.backlogError.trim()
+            : null
+        const backlogRecovery =
+          typeof vr.backlogRecovery === 'string' && vr.backlogRecovery.trim().length > 0
+            ? vr.backlogRecovery.trim()
+            : null
         const details: string[] = []
-        if (coverage.unresolvedTotal !== null && coverage.unresolvedTotal > 0) {
-          details.push(`대기 기록 누락 ${coverage.unresolvedTotal}건`)
+        if (unresolvedTotal !== null && unresolvedTotal > 0) {
+          details.push(`대기 기록 누락 ${unresolvedTotal}건`)
         }
-        if (coverage.unreadableTotal !== null && coverage.unreadableTotal > 0) {
-          details.push(`읽기 불가 ${coverage.unreadableTotal}건`)
+        if (unreadableTotal !== null && unreadableTotal > 0) {
+          details.push(`읽기 불가 ${unreadableTotal}건`)
         }
-        if (coverage.truncated) details.push('일부 항목만 표시')
-        if (coverage.backlogError) {
-          const message = [coverage.backlogError, ...details].join(' · ')
+        if (vr.truncated === true) details.push('일부 항목만 표시')
+        if (backlogError) {
+          const message = [backlogError, ...details].join(' · ')
           setHitlSourceState('verification', { kind: 'failed', message })
           recordHitlIncidentOnce('verification', 'Verification backlog read error', message)
           return
         }
-        pendingVerifications.value = parsersRes.parsers.parsePendingVerificationsPayload(raw, workspaceId)
-        if (coverage.backlogRecovery) {
-          const message = [coverage.backlogRecovery, ...details].join(' · ')
+        pendingVerifications.value = mapShellPendingVerifications(vr.requests, workspaceId)
+        if (backlogRecovery) {
+          const message = [backlogRecovery, ...details].join(' · ')
           setHitlSourceState('verification', { kind: 'recovered', message })
           recordHitlIncidentOnce('verification', 'Verification backlog recovered', message)
         } else if (details.length > 0) {
@@ -1230,8 +1333,7 @@ function fetchSingleHitlSource(
           setHitlSourceState('verification', { kind: 'ok' })
         }
       } else if (
-        !verifRes.ok
-        && verifRes.error.kind !== 'epoch_stale'
+        verifRes.error.kind !== 'epoch_stale'
         && verifRes.error.kind !== 'aborted'
       ) {
         if (verifRes.error.kind === 'unauthorized') rejectedHitlSources.set('verification', startEpoch)

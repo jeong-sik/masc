@@ -122,8 +122,21 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
       if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
       if (url === '/api/v1/keepers/asks?include_resolved=false') return jsonResponse({ asks: [] })
       if (url === '/api/v1/dashboard/gate') return jsonResponse({ approval_queue: [] })
-      if (url.startsWith('/graphql')) return jsonResponse({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
-      if (url === '/api/v1/verification/requests?view=awaiting') return jsonResponse({ requests: [] })
+      if (url.startsWith('/graphql')) {
+        return jsonResponse({
+          data: {
+            planning: { __typename: 'PlanningSnapshot', goals: [] },
+            verificationRequests: {
+              truncated: false,
+              backlogError: null,
+              backlogRecovery: null,
+              awaitingUnresolvedTotal: 0,
+              unreadableTotal: 0,
+              requests: [],
+            },
+          },
+        })
+      }
       return jsonResponse({ ok: true })
     })
 
@@ -182,8 +195,21 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
         if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
         if (url === '/api/v1/keepers/asks?include_resolved=false') return jsonResponse({ asks: [] })
         if (url === '/api/v1/dashboard/gate') return jsonResponse({ approval_queue: [] })
-        if (url.startsWith('/graphql')) return jsonResponse({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
-        if (url === '/api/v1/verification/requests?view=awaiting') return jsonResponse({ requests: [] })
+        if (url.startsWith('/graphql')) {
+          return jsonResponse({
+            data: {
+              planning: { __typename: 'PlanningSnapshot', goals: [] },
+              verificationRequests: {
+                truncated: false,
+                backlogError: null,
+                backlogRecovery: null,
+                awaitingUnresolvedTotal: 0,
+                unreadableTotal: 0,
+                requests: [],
+              },
+            },
+          })
+        }
         return jsonResponse({ ok: true })
       })
 
@@ -285,8 +311,21 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
       if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
       if (url === '/api/v1/keepers/asks') return jsonResponse({ asks: [] })
       if (url === '/api/v1/dashboard/gate') return jsonResponse({ approval_queue: [] })
-      if (url.startsWith('/graphql')) return jsonResponse({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
-      if (url === '/api/v1/verification/requests') return jsonResponse({ requests: [] })
+      if (url.startsWith('/graphql')) {
+        return jsonResponse({
+          data: {
+            planning: { __typename: 'PlanningSnapshot', goals: [] },
+            verificationRequests: {
+              truncated: false,
+              backlogError: null,
+              backlogRecovery: null,
+              awaitingUnresolvedTotal: 0,
+              unreadableTotal: 0,
+              requests: [],
+            },
+          },
+        })
+      }
       return jsonResponse({}, 404)
     })
     window.innerWidth = 1440
@@ -391,8 +430,21 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
       if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
       if (url === '/api/v1/keepers/asks') return jsonResponse({ asks: [] })
       if (url === '/api/v1/dashboard/gate') return jsonResponse({ approval_queue: [] })
-      if (url.startsWith('/graphql')) return jsonResponse({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
-      if (url === '/api/v1/verification/requests') return jsonResponse({ requests: [] })
+      if (url.startsWith('/graphql')) {
+        return jsonResponse({
+          data: {
+            planning: { __typename: 'PlanningSnapshot', goals: [] },
+            verificationRequests: {
+              truncated: false,
+              backlogError: null,
+              backlogRecovery: null,
+              awaitingUnresolvedTotal: 0,
+              unreadableTotal: 0,
+              requests: [],
+            },
+          },
+        })
+      }
       return jsonResponse({})
     })
 
@@ -492,8 +544,21 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
       if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
       if (url === '/api/v1/keepers/asks?include_resolved=false') return jsonResponse({ asks: [] })
       if (url === '/api/v1/dashboard/gate') return jsonResponse({ approval_queue: [] })
-      if (url.startsWith('/graphql')) return jsonResponse({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
-      if (url === '/api/v1/verification/requests?view=awaiting') return jsonResponse({ requests: [] })
+      if (url.startsWith('/graphql')) {
+        return jsonResponse({
+          data: {
+            planning: { __typename: 'PlanningSnapshot', goals: [] },
+            verificationRequests: {
+              truncated: false,
+              backlogError: null,
+              backlogRecovery: null,
+              awaitingUnresolvedTotal: 0,
+              unreadableTotal: 0,
+              requests: [],
+            },
+          },
+        })
+      }
       return jsonResponse({ ok: true })
     })
     vi.spyOn(console, 'error').mockImplementation(() => {})

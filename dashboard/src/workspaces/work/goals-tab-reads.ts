@@ -10,16 +10,17 @@
  * - `resourceCache` holds no Goal data. Under `goalListKey` it records that
  *   the store was answered, when, and whether a change has made that answer
  *   stale. Its TTL, in-flight joining and topic invalidation are unchanged.
- * - The verification list is a REST read kept in `resourceCache`.
+ * - The verification list is a Relay query kept in `resourceCache`.
  */
 
 import { useLayoutEffect } from 'react'
 import { loadQuery, type PreloadedQuery } from 'react-relay'
-import { createOperationDescriptor, getRequest, type Environment } from 'relay-runtime'
+import { createOperationDescriptor, getRequest, graphql, type Environment } from 'relay-runtime'
 import { signal } from '@preact/signals-react'
 import goalsTabGoalsQueryNode, {
   type GoalsTabGoalsQuery,
 } from '../../__generated__/GoalsTabGoalsQuery.graphql'
+import type { GoalsTabReadsVerificationRequestsQuery } from '../../__generated__/GoalsTabReadsVerificationRequestsQuery.graphql'
 import { WORK_READ_COALESCE_MS } from '../../config/constants'
 import {
   authSession, canAccessMemberWorkspace, currentSessionEpoch, isEpochCurrent, isSharedWorkspaceReadOnly,
@@ -30,14 +31,15 @@ import {
 } from '../../core/observer'
 import { fetchRelayQuery, getRelayEnvironment } from '../../core/relay-environment'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
-import { apiGet, type ApiError } from '../../core/transport'
+import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
+import type { ReviewObservation } from '../../lib/review-observation'
 import { relayGoalStoreUnavailableError } from './planning-relay'
 import {
   asNonEmptyString,
   asSafeInt,
-  decodeVerificationRequestItem,
-  isRecord,
+  asString,
+  type VerificationLines,
   type VerificationRequestItem,
   type WorkspaceViewProps,
 } from './types'
@@ -204,32 +206,158 @@ export function refreshGoalList(reason: FetchReason): Promise<Observed<GoalsQuer
   )
 }
 
-function decodeVerificationList(raw: unknown): VerificationListRead {
-  if (!isRecord(raw)) throw new Error('검증 목록 응답 형식이 잘못되었습니다.')
-  if (raw.backlog_error !== undefined && raw.backlog_error !== null) {
-    throw new Error(asNonEmptyString(raw.backlog_error) ?? 'Task 대기열을 읽지 못했습니다.')
+const goalsTabReadsVerificationRequestsQuery = graphql`
+  query GoalsTabReadsVerificationRequestsQuery {
+    verificationRequests(view: AWAITING, limit: 50, offset: 0) {
+      truncated
+      backlogError
+      backlogRecovery
+      awaitingUnresolvedTotal
+      unreadableTotal
+      requests {
+        requestId
+        taskId
+        taskTitle
+        createdAt
+        submittedBy
+        completionContract
+        requiredArtifacts
+        submittedEvidence
+        submittedEvidenceError
+        evidenceProjectionError
+        review {
+          state
+          detail
+          actor
+        }
+      }
+    }
   }
-  if (!Array.isArray(raw.requests)) throw new Error('응답에서 검증 목록을 확인할 수 없습니다.')
+`
+
+type RelayVerificationReview =
+  GoalsTabReadsVerificationRequestsQuery['response']['verificationRequests']['requests'][number]['review']
+
+function mapVerificationReview(review: RelayVerificationReview | null | undefined): ReviewObservation {
+  if (!review) return { kind: 'absent' }
+  const detail = asNonEmptyString(review.detail)
+  switch (review.state) {
+    case 'UNOBSERVED':
+      return { kind: 'unobserved', detail }
+    case 'RUNNING':
+      return { kind: 'running', detail }
+    case 'EXECUTION_PENDING':
+      return { kind: 'execution_pending', detail }
+    case 'APPROVED':
+      return { kind: 'approved', detail }
+    case 'REJECTED':
+      return { kind: 'rejected', detail }
+    case 'SUPERSEDED':
+      return { kind: 'superseded', detail }
+    case 'UNAVAILABLE':
+      return { kind: 'stopped', cause: 'unavailable', detail }
+    case 'NOT_REVIEWED':
+      return { kind: 'stopped', cause: 'not_reviewed', detail }
+    case 'COMMIT_FAILED':
+      return { kind: 'stopped', cause: 'commit_failed', detail }
+    case 'EXECUTION_REPAIR_REQUIRED':
+      return { kind: 'stopped', cause: 'execution_repair_required', detail }
+    case 'FAILED':
+      return { kind: 'stopped', cause: 'failed', detail }
+    case 'CANCELLED':
+      return { kind: 'stopped', cause: 'cancelled', detail }
+    default: {
+      const unnamed: '%future added value' = review.state
+      return { kind: 'unrecognized', state: String(unnamed), detail }
+    }
+  }
+}
+
+function mapVerificationListResponse(
+  data: GoalsTabReadsVerificationRequestsQuery['response'],
+): Result<VerificationListRead, ApiError> {
+  const vr = data?.verificationRequests
+  if (!vr) {
+    return err({
+      kind: 'decode',
+      status: 200,
+      code: 'decode_failed',
+      message: '검증 목록 응답 형식이 잘못되었습니다.',
+      retryable: false,
+    })
+  }
+  if (vr.backlogError !== undefined && vr.backlogError !== null) {
+    return err({
+      kind: 'decode',
+      status: 200,
+      code: 'verification_backlog_error',
+      message: asNonEmptyString(vr.backlogError) ?? 'Task 대기열을 읽지 못했습니다.',
+      retryable: false,
+    })
+  }
+  if (!Array.isArray(vr.requests as unknown)) {
+    return err({
+      kind: 'decode',
+      status: 200,
+      code: 'decode_failed',
+      message: '응답에서 검증 목록을 확인할 수 없습니다.',
+      retryable: false,
+    })
+  }
   const items: VerificationRequestItem[] = []
-  for (const row of raw.requests) {
-    const item = decodeVerificationRequestItem(row)
-    if (item !== null) items.push(item)
+  for (const row of vr.requests) {
+    const requestId = asNonEmptyString(row.requestId)
+    const taskId = asNonEmptyString(row.taskId)
+    if (!requestId || !taskId) continue
+    const aggregateError = asNonEmptyString(row.evidenceProjectionError)
+    const submittedError = asNonEmptyString(row.submittedEvidenceError)
+    const requiredArtifactsFailed =
+      row.requiredArtifacts.length === 0
+      && aggregateError !== null
+      && aggregateError !== submittedError
+    const requiredArtifacts: VerificationLines = requiredArtifactsFailed
+      ? { kind: 'unavailable', reason: null }
+      : { kind: 'reported', lines: row.requiredArtifacts }
+    const submittedEvidence: VerificationLines = submittedError !== null
+      ? { kind: 'unavailable', reason: submittedError }
+      : { kind: 'reported', lines: row.submittedEvidence }
+    items.push({
+      requestId,
+      taskId,
+      taskTitle: asString(row.taskTitle, taskId),
+      submittedBy: asString(row.submittedBy, 'unknown'),
+      createdAt: typeof row.createdAt === 'string' ? row.createdAt : null,
+      completionContract: { kind: 'reported', lines: row.completionContract },
+      requiredArtifacts,
+      submittedEvidence,
+      evidenceProjectionError: aggregateError !== null && aggregateError !== submittedError ? aggregateError : null,
+      review: mapVerificationReview(row.review),
+    })
   }
-  return {
+  return ok({
     rows: items,
-    incomplete: raw.truncated === true
-      || (asSafeInt(raw.awaiting_unresolved_total) ?? 0) > 0
-      || (asSafeInt(raw.unreadable_total) ?? 0) > 0
-      || items.length < raw.requests.length,
-    recovery: asNonEmptyString(raw.backlog_recovery),
-  }
+    incomplete: vr.truncated === true
+      || (asSafeInt(vr.awaitingUnresolvedTotal) ?? 0) > 0
+      || (asSafeInt(vr.unreadableTotal) ?? 0) > 0
+      || items.length < vr.requests.length,
+    recovery: asNonEmptyString(vr.backlogRecovery),
+  })
 }
 
 export function refreshVerificationList(reason: FetchReason): Promise<unknown> {
   if (isSharedWorkspaceReadOnly(authSession.peek())) return Promise.resolve()
-  return resourceCache.fetch<VerificationListRead>(verificationListKey, (signal) =>
-    apiGet('/api/v1/verification/requests?view=awaiting&limit=50&offset=0', { signal, decode: decodeVerificationList }),
-  { ttlMs: READ_TTL_MS, topics: verificationTopics, reason })
+  return resourceCache.fetch<VerificationListRead>(
+    verificationListKey,
+    async (signal) => {
+      const res = await fetchRelayQuery<GoalsTabReadsVerificationRequestsQuery>(
+        goalsTabReadsVerificationRequestsQuery,
+        {},
+        { signal },
+      )
+      return res.ok ? mapVerificationListResponse(res.value) : res
+    },
+    { ttlMs: READ_TTL_MS, topics: verificationTopics, reason },
+  )
 }
 
 /**

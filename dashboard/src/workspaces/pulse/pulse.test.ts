@@ -843,9 +843,20 @@ describe('PulseWorkspace DOM Integration', () => {
             },
           })
         }
-        return json({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
+        return json({
+          data: {
+            planning: { __typename: 'PlanningSnapshot', goals: [] },
+            verificationRequests: {
+              truncated: false,
+              backlogError: null,
+              backlogRecovery: null,
+              awaitingUnresolvedTotal: 0,
+              unreadableTotal: 0,
+              requests: [],
+            },
+          },
+        })
       }
-      if (path.includes('/api/v1/verification/requests')) return json({ requests: [] })
       return json({})
     }))
 
@@ -1112,10 +1123,17 @@ describe('PulseWorkspace DOM Integration', () => {
           data: {
             planning: { __typename: 'PlanningSnapshot', goals: [] },
             goals: { __typename: 'GoalsSnapshot', pendingApprovalsTotal: 0, goals: [] },
+            verificationRequests: {
+              truncated: false,
+              backlogError: null,
+              backlogRecovery: null,
+              awaitingUnresolvedTotal: 0,
+              unreadableTotal: 0,
+              requests: [],
+            },
           },
         })
       }
-      if (url.includes('/api/v1/verification/requests')) return json({ requests: [] })
       return json({ keepers: [], points: [], tree: [], posts: [], data: {} })
     })
 
@@ -1410,7 +1428,7 @@ describe('PulseWorkspace DOM Integration', () => {
     await waitFor(() => expect(hitlSourceStatus.value.gate).toEqual({ kind: 'ok' }))
     expect(asked('/api/v1/dashboard/gate')).toBe(1)
     expect(asked('ShellPlanningAwaitingGoalsQuery')).toBe(1)
-    expect(asked('/api/v1/verification/requests')).toBe(1)
+    expect(asked('ShellVerificationRequestsQuery')).toBe(1)
     await waitFor(() => expect(alerts()).not.toContain('Channel Gate 조회 실패'))
   })
 

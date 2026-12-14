@@ -2,13 +2,13 @@
  * `3 Knowledge > Librarian Wiki` Tab (`wiki-tab.ts` — BRAND NEW!)
  *
  * - `MasterDetail`:
- *   - Clustered page index (`GET /api/v1/wiki`, `V2Envelope`) by tag & source.
- *   - Live search (`GET /api/v1/wiki/search?q=...`, `V2Envelope`).
- *   - Lint findings panel (`GET /api/v1/wiki/lint`, `V2Envelope`).
- *   - Wiki Log timeline (`GET /api/v1/wiki/log`, `V2Envelope`).
+ *   - Clustered page index (`Query.wikiIndex`) with client-side tag/source facets & sort.
+ *   - Live search (`Query.wikiSearch`).
+ *   - Lint findings panel (`Query.wikiLint`).
+ *   - Wiki Log timeline (`Query.wikiLog`).
  *   - Safe sanitized Markdown preview (`marked` + `dompurify`).
  *   - CAS Markdown Editor (`PUT /api/v1/wiki/:slug` sending `expected_sha256` & `expected_revision`)
- *     with explicit **`409 conflict_cas` reload-and-diff recovery**!
+ *     with explicit **`409 conflict_cas` reload-and-diff recovery** (`Query.wikiPage`)!
  */
 
 import { html } from '../../lib/html'
@@ -37,8 +37,16 @@ import {
   sessionEpoch,
 } from '../../core/auth'
 import { markViewSynced } from '../../core/observer'
+import { graphql } from 'relay-runtime'
+import { fetchRelayQuery } from '../../core/relay-environment'
 import { resourceCache, type Observed } from '../../core/resource-cache'
-import { apiGetV2, apiMutateV2 } from '../../core/transport'
+import { apiMutateV2, type ApiError } from '../../core/transport'
+import { err, ok, type Result } from '../../lib/result'
+import type { WikiTabIndexQuery } from '../../__generated__/WikiTabIndexQuery.graphql'
+import type { WikiTabLintQuery } from '../../__generated__/WikiTabLintQuery.graphql'
+import type { WikiTabLogQuery } from '../../__generated__/WikiTabLogQuery.graphql'
+import type { WikiTabPageQuery } from '../../__generated__/WikiTabPageQuery.graphql'
+import type { WikiTabSearchQuery } from '../../__generated__/WikiTabSearchQuery.graphql'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { LinkedItemAbsent, MasterDetail } from '../../components/primitives/master-detail'
 import { RefreshButton } from '../../components/primitives/refresh-button'
@@ -46,19 +54,6 @@ import { VirtualList } from '../../components/primitives/virtual-list'
 import { computeMarkdownLineDiff } from './wiki-diff'
 import { formatRelativeTime } from '../../lib/format-time'
 import { dataTransferHasFiles, WORKSPACE_MEDIA_ACCEPT, useWorkspaceMediaComposer } from '../../lib/use-workspace-media-composer'
-import {
-  describeWireType,
-  expectOptionalArrayField,
-  expectOptionalNumberField,
-  expectOptionalRecordArrayField,
-  expectOptionalRecordField,
-  expectOptionalStringArrayField,
-  expectOptionalStringField,
-  expectRequiredNumberField,
-  expectRequiredRecordField,
-  expectRequiredStringField,
-  expectWireRecord,
-} from '../../lib/wire-decode'
 import { navigate, resolveRoute } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import { WikiEmbedPicker, type WikiEmbedPages } from './wiki-embed-picker'
@@ -94,111 +89,232 @@ import { WikiBodyWithToc } from './wiki-toc'
 import { ROUTE, entityPath } from '../../routes/paths'
 import { isImeComposing } from '../../lib/keyboard'
 
-function isWikiSource(value: string): value is WikiSource {
-  return (WIKI_SOURCES as readonly string[]).includes(value)
-}
-
-function expectOptionalWikiSource(rec: Record<string, unknown>, ctx: string): WikiSource | null {
-  const source = expectOptionalStringField(rec, 'source', ctx)
-  if (source === null) return null
-  if (!isWikiSource(source)) throw new Error(`${ctx}: "source" 필드의 출처 "${source}" 를 모릅니다.`)
-  return source
-}
-
-function decodeWikiPageSummary(rec: Record<string, unknown>, ctx: string): WikiPageSummary {
-  return {
-    ...(rec as unknown as WikiPageSummary),
-    file: expectOptionalStringField(rec, 'file', ctx),
-    source: expectOptionalWikiSource(rec, ctx),
-    author: expectOptionalStringField(rec, 'author', ctx),
-    created: expectOptionalStringField(rec, 'created', ctx),
-    updated: expectOptionalStringField(rec, 'updated', ctx),
-    backlink_count: expectOptionalNumberField(rec, 'backlink_count', ctx),
-    outgoing_link_count: expectOptionalNumberField(rec, 'outgoing_link_count', ctx),
-    sources_count: expectOptionalNumberField(rec, 'sources_count', ctx),
-    hearsay_count: expectOptionalNumberField(rec, 'hearsay_count', ctx),
-    sha256: expectOptionalStringField(rec, 'sha256', ctx),
-  }
-}
-
-function decodeWikiIndexData(raw: unknown): WikiIndexData {
-  const ctx = 'GET /api/v1/wiki'
-  const rec = expectWireRecord(raw, ctx)
-  const pages = expectOptionalRecordArrayField<Record<string, unknown>>(rec, 'pages', ctx)
-    .map((row, i) => decodeWikiPageSummary(row, `${ctx} pages[${i}]`))
-  const unreadable_pages = expectOptionalRecordArrayField<{ readonly file: string; readonly reason: string }>(
-    rec,
-    'unreadable_pages',
-    ctx,
-  )
-  const tags = expectOptionalRecordArrayField<{ readonly tag: string; readonly count: number }>(rec, 'tags', ctx)
-  const sources = expectOptionalRecordField(rec, 'sources', ctx) as Readonly<Record<string, number>>
-  const lintRec = expectOptionalRecordField(rec, 'lint', ctx)
-  const lint = {
-    total_findings: typeof lintRec.total_findings === 'number' ? lintRec.total_findings : 0,
-    counts: expectOptionalRecordField(lintRec, 'counts', `${ctx} lint`) as Readonly<Record<string, number>>,
-    log_hole_suppressed: lintRec.log_hole_suppressed === true,
-    orphans: expectOptionalStringArrayField(lintRec, 'orphans', `${ctx} lint`),
-    duplicate_title_candidates: expectOptionalRecordArrayField<WikiDuplicateCandidate>(
-      lintRec,
-      'duplicate_title_candidates',
-      `${ctx} lint`,
-    ),
-    findings: expectOptionalRecordArrayField<WikiLintFinding>(lintRec, 'findings', `${ctx} lint`),
-  }
-  return {
-    ...(rec as unknown as WikiIndexData),
-    pages_total: typeof rec.pages_total === 'number' ? rec.pages_total : pages.length,
-    pages_readable: typeof rec.pages_readable === 'number' ? rec.pages_readable : pages.length,
-    pages_unreadable: typeof rec.pages_unreadable === 'number' ? rec.pages_unreadable : unreadable_pages.length,
-    pages,
-    unreadable_pages,
-    tags,
-    sources,
-    lint,
-  }
-}
-
-function decodeWikiLintData(raw: unknown): WikiLintData {
-  const ctx = 'GET /api/v1/wiki/lint'
-  const rec = expectWireRecord(raw, ctx)
-  return {
-    ...(rec as unknown as WikiLintData),
-    counts: expectOptionalRecordField(rec, 'counts', ctx) as Readonly<Record<string, number>>,
-    duplicate_title_candidates: expectOptionalRecordArrayField<WikiDuplicateCandidate>(rec, 'duplicate_title_candidates', ctx),
-    findings: expectOptionalRecordArrayField<WikiLintFinding>(rec, 'findings', ctx),
-  }
-}
-
-function decodeWikiLogData(raw: unknown): WikiLogData {
-  const ctx = 'GET /api/v1/wiki/log'
-  const rec = expectWireRecord(raw, ctx)
-  return {
-    ...(rec as unknown as WikiLogData),
-    entries: expectOptionalRecordArrayField<WikiLogEntry>(rec, 'entries', ctx),
-  }
-}
-
-function decodeWikiSearchData(raw: unknown): WikiSearchData {
-  const ctx = 'GET /api/v1/wiki/search'
-  const rec = expectWireRecord(raw, ctx)
-  const rawResults = expectOptionalArrayField<unknown>(rec, 'results', ctx)
-  const results = rawResults.map((item, idx) => {
-    const itemCtx = `${ctx} results[${idx}]`
-    const itemRec = expectWireRecord(item, itemCtx)
-    const snippets = expectOptionalRecordArrayField<WikiSearchResultItem['snippets'][number]>(itemRec, 'snippets', itemCtx)
-    const tags = expectOptionalStringArrayField(itemRec, 'tags', itemCtx)
-    return {
-      ...(itemRec as unknown as WikiSearchResultItem),
-      source: expectOptionalStringField(itemRec, 'source', itemCtx),
-      updated: expectOptionalStringField(itemRec, 'updated', itemCtx),
-      snippets,
-      tags,
+const wikiTabIndexQuery = graphql`
+  query WikiTabIndexQuery {
+    wikiIndex {
+      pagesTotal
+      pagesReadable
+      pagesUnreadable
+      pages {
+        slug
+        file
+        title
+        summary
+        source
+        author
+        created
+        updated
+        revision
+        tags
+        backlinkCount
+        outgoingLinkCount
+        sourcesCount
+        hearsayCount
+        sha256
+      }
+      unreadablePages {
+        file
+        reason
+      }
+      lint {
+        totalFindings
+      }
     }
-  })
+  }
+`
+
+const wikiTabPageQuery = graphql`
+  query WikiTabPageQuery($slug: String!) {
+    wikiPage(slug: $slug) {
+      slug
+      file
+      title
+      summary
+      source
+      author
+      created
+      updated
+      revision
+      tags
+      sha256
+      bodyMarkdown
+      outgoingLinks {
+        text
+        kind
+        target
+        raw
+        line
+        exists
+        shape
+      }
+      backlinks
+      lintFindings {
+        kind
+        subject
+        page
+        file
+        line
+        target
+        form
+        reason
+      }
+    }
+  }
+`
+
+const wikiTabLintQuery = graphql`
+  query WikiTabLintQuery {
+    wikiLint {
+      pagesTotal
+      pagesUnreadable
+      logHoleSuppressed
+      logUnknownAction
+      logUnreadableLine
+      counts {
+        kind
+        count
+      }
+      duplicateTitleCandidates {
+        pageA
+        titleA
+        pageB
+        titleB
+        reason
+      }
+      findings {
+        kind
+        subject
+        page
+        file
+        line
+        target
+        form
+        reason
+      }
+    }
+  }
+`
+
+const wikiTabLogQuery = graphql`
+  query WikiTabLogQuery($limit: Int) {
+    wikiLog(limit: $limit) {
+      totalLines
+      unknownAction
+      unreadableLine
+      limit
+      entries {
+        idx
+        writtenAt
+        action
+        revision
+        page
+        author
+        note
+      }
+    }
+  }
+`
+
+const wikiTabSearchQuery = graphql`
+  query WikiTabSearchQuery($query: String!, $limit: Int) {
+    wikiSearch(query: $query, limit: $limit) {
+      query
+      limit
+      results {
+        slug
+        title
+        summary
+        source
+        updated
+        revision
+        tags
+        score
+        matchTier
+        snippets {
+          line
+          text
+        }
+      }
+    }
+  }
+`
+
+type RelayWikiSource = WikiTabPageQuery['response']['wikiPage']['source']
+type RelayWikiLintKind = WikiTabLintQuery['response']['wikiLint']['findings'][number]['kind']
+type RelayWikiLinkKind = WikiTabPageQuery['response']['wikiPage']['outgoingLinks'][number]['kind']
+type RelayWikiSearchTier = WikiTabSearchQuery['response']['wikiSearch']['results'][number]['matchTier']
+type RelayWikiLintFinding = WikiTabLintQuery['response']['wikiLint']['findings'][number]
+type RelayWikiDuplicateCandidate = WikiTabLintQuery['response']['wikiLint']['duplicateTitleCandidates'][number]
+
+function isRuntimeArray(v: unknown): boolean {
+  return Array.isArray(v)
+}
+
+function relayDecodeError(message: string): ApiError {
   return {
-    ...(rec as unknown as WikiSearchData),
-    results,
+    kind: 'decode',
+    status: 200,
+    code: 'decode_failed',
+    message,
+    retryable: false,
+  }
+}
+
+function compareCodeUnits(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0
+}
+
+function mapWikiSource(value: RelayWikiSource): WikiSource {
+  switch (value) {
+    case 'DIRECT_EXPERIENCE':
+      return 'direct_experience'
+    case 'RESEARCH':
+      return 'research'
+    case 'EXPERIMENT':
+      return 'experiment'
+    case 'OBSERVATION':
+      return 'observation'
+    default: {
+      const unnamed: '%future added value' = value
+      throw new Error(`알 수 없는 Wiki 출처 값입니다: ${String(unnamed)}`)
+    }
+  }
+}
+
+function mapWikiLintKind(kind: RelayWikiLintKind): string {
+  switch (kind) {
+    case 'BROKEN_LINK':
+      return 'broken_link'
+    case 'UNSUPPORTED_LINK':
+      return 'unsupported_link'
+    case 'BROKEN_MEDIA_EMBED':
+      return 'broken_media_embed'
+    case 'BROKEN_WIKI_EMBED':
+      return 'broken_wiki_embed'
+    case 'BROKEN_ARTIFACT_EMBED':
+      return 'broken_artifact_embed'
+    case 'INVALID_EMBED':
+      return 'invalid_embed'
+    case 'UNSUPPORTED_EMBED':
+      return 'unsupported_embed'
+    case 'ORPHAN':
+      return 'orphan'
+    case 'ORPHAN_UNCONFIRMED':
+      return 'orphan_unconfirmed'
+    case 'MISSING_SOURCES':
+      return 'missing_sources'
+    case 'HEARSAY_ONLY':
+      return 'hearsay_only'
+    case 'UNREADABLE_PAGE':
+      return 'unreadable_page'
+    case 'REVISION_LOG_GAP':
+      return 'revision_log_gap'
+    case 'REVISION_LOG_HOLE':
+      return 'revision_log_hole'
+    default: {
+      const unnamed: '%future added value' = kind
+      return String(unnamed).toLowerCase()
+    }
   }
 }
 
@@ -206,62 +322,335 @@ function isWikiLinkKind(value: string): value is WikiLinkKind {
   return (WIKI_LINK_KINDS as readonly string[]).includes(value)
 }
 
-function decodeWikiOutgoingLink(rec: Record<string, unknown>, ctx: string): WikiOutgoingLink {
-  const kind = expectRequiredStringField(rec, 'kind', ctx)
-  if (!isWikiLinkKind(kind)) throw new Error(`${ctx}: "kind" 필드의 링크 종류 "${kind}" 를 모릅니다.`)
-  const exists = rec.exists
-  if (exists !== null && typeof exists !== 'boolean') {
-    throw new Error(`${ctx}: "exists" 필드는 boolean 이나 null 이어야 합니다 (${describeWireType(exists)} 수신).`)
-  }
-  return {
-    text: expectRequiredStringField(rec, 'text', ctx),
-    kind,
-    target: expectRequiredStringField(rec, 'target', ctx),
-    raw: expectRequiredStringField(rec, 'raw', ctx),
-    line: expectRequiredNumberField(rec, 'line', ctx),
-    exists,
+function mapWikiLinkKind(kind: RelayWikiLinkKind, shape: string | null | undefined): WikiLinkKind {
+  switch (kind) {
+    case 'PAGE':
+      return 'page'
+    case 'OWN_FILE':
+      return 'own_file'
+    case 'EXTERNAL':
+      return 'external'
+    case 'INVALID_NAME':
+      return 'invalid_name'
+    case 'UNSUPPORTED': {
+      const candidate = shape ? `unsupported:${shape}` : ''
+      if (isWikiLinkKind(candidate)) return candidate
+      throw new Error(`알 수 없는 Wiki 링크 형식입니다: ${candidate || 'unsupported'}`)
+    }
+    default: {
+      const unnamed: '%future added value' = kind
+      throw new Error(`알 수 없는 Wiki 링크 종류입니다: ${String(unnamed)}`)
+    }
   }
 }
 
-function decodeWikiPageData(raw: unknown): WikiPageData {
-  const ctx = 'GET /api/v1/wiki/:slug'
-  const rec = expectWireRecord(raw, ctx)
-  const slug = expectRequiredStringField(rec, 'slug', ctx)
-  const sha256 = expectRequiredStringField(rec, 'sha256', ctx)
-  const body_markdown = expectRequiredStringField(rec, 'body_markdown', ctx)
-  const fmRec = expectRequiredRecordField(rec, 'frontmatter', ctx)
-  const title = expectRequiredStringField(fmRec, 'title', `${ctx} frontmatter`)
-  const revision = expectRequiredNumberField(fmRec, 'revision', `${ctx} frontmatter`)
-  const tags = expectOptionalStringArrayField(fmRec, 'tags', `${ctx} frontmatter`)
-  const backlinks = rec.backlinks === undefined ? null : expectOptionalStringArrayField(rec, 'backlinks', ctx)
-  const outgoing_links = rec.outgoing_links === undefined
-    ? null
-    : expectOptionalRecordArrayField<Record<string, unknown>>(rec, 'outgoing_links', ctx)
-      .map((link, i) => decodeWikiOutgoingLink(link, `${ctx} outgoing_links[${i}]`))
-  const lint_findings = rec.lint_findings === undefined
-    ? null
-    : expectOptionalRecordArrayField<WikiLintFinding>(rec, 'lint_findings', ctx)
+function mapWikiSearchTier(tier: RelayWikiSearchTier): 'whole_query' | 'every_term' {
+  switch (tier) {
+    case 'WHOLE_QUERY':
+      return 'whole_query'
+    case 'EVERY_TERM':
+      return 'every_term'
+    default: {
+      const unnamed: '%future added value' = tier
+      throw new Error(`알 수 없는 Wiki 검색 일치 등급입니다: ${String(unnamed)}`)
+    }
+  }
+}
+
+function mapWikiLintFinding(f: RelayWikiLintFinding): WikiLintFinding {
   return {
-    ...(rec as unknown as WikiPageData),
-    page: expectOptionalStringField(rec, 'page', ctx),
-    file: expectOptionalStringField(rec, 'file', ctx),
-    slug,
-    sha256,
-    body_markdown,
-    frontmatter: {
-      ...(fmRec as unknown as WikiPageData['frontmatter']),
-      title,
-      summary: expectOptionalStringField(fmRec, 'summary', `${ctx} frontmatter`),
-      source: expectOptionalWikiSource(fmRec, `${ctx} frontmatter`),
-      author: expectOptionalStringField(fmRec, 'author', `${ctx} frontmatter`),
-      created: expectOptionalStringField(fmRec, 'created', `${ctx} frontmatter`),
-      updated: expectOptionalStringField(fmRec, 'updated', `${ctx} frontmatter`),
-      revision,
+    kind: mapWikiLintKind(f.kind),
+    subject: f.subject,
+    ...(f.page != null ? { page: f.page } : {}),
+    ...(f.file != null ? { file: f.file } : {}),
+    ...(f.line != null ? { line: f.line } : {}),
+    ...(f.target != null ? { target: f.target } : {}),
+    ...(f.form != null ? { form: f.form } : {}),
+    ...(f.reason != null ? { reason: f.reason } : {}),
+  }
+}
+
+function mapWikiDuplicateCandidate(c: RelayWikiDuplicateCandidate): WikiDuplicateCandidate {
+  return {
+    page_a: c.pageA,
+    title_a: c.titleA,
+    page_b: c.pageB,
+    title_b: c.titleB,
+    reason: c.reason,
+  }
+}
+
+function mapWikiLintCounts(
+  counts: readonly { readonly kind: RelayWikiLintKind; readonly count: number }[],
+  duplicateTitleCandidatesCount: number,
+): Readonly<Record<string, number>> {
+  const out: Record<string, number> = {
+    duplicate_title_candidates: duplicateTitleCandidatesCount,
+  }
+  for (const row of counts) {
+    out[mapWikiLintKind(row.kind)] = row.count
+  }
+  return out
+}
+
+function deriveWikiIndexFacets(pages: readonly WikiPageSummary[]): {
+  readonly tags: readonly { readonly tag: string; readonly count: number }[]
+  readonly sources: Readonly<Record<string, number>>
+} {
+  const tagCounts = new Map<string, number>()
+  const sourceCounts: Record<string, number> = {}
+  for (const s of WIKI_SOURCES) {
+    sourceCounts[s] = 0
+  }
+  for (const p of pages) {
+    if (p.source !== null) {
+      sourceCounts[p.source] = (sourceCounts[p.source] ?? 0) + 1
+    }
+    for (const t of p.tags) {
+      tagCounts.set(t, (tagCounts.get(t) ?? 0) + 1)
+    }
+  }
+  const tags = [...tagCounts.entries()]
+    .map(([tag, count]) => ({ tag, count }))
+    .sort((a, b) => {
+      const c = b.count - a.count
+      return c !== 0 ? c : compareCodeUnits(a.tag, b.tag)
+    })
+  return { tags, sources: sourceCounts }
+}
+
+function filterAndSortWikiPages(
+  pages: readonly WikiPageSummary[],
+  sort: 'updated' | 'title' | 'rank',
+  tagFilter: string,
+  sourceFilter: string,
+): readonly WikiPageSummary[] {
+  const wantedTag = tagFilter.trim().toLowerCase()
+  const wantedSource = sourceFilter.trim()
+  const filtered = pages.filter((p) => {
+    const tagOk = wantedTag === '' || p.tags.some((t) => t.toLowerCase() === wantedTag)
+    const sourceOk = wantedSource === '' || p.source === wantedSource
+    return tagOk && sourceOk
+  })
+  const sorted = [...filtered]
+  switch (sort) {
+    case 'title':
+      sorted.sort((a, b) => compareCodeUnits(a.title.toLowerCase(), b.title.toLowerCase()))
+      break
+    case 'updated':
+      sorted.sort((a, b) => {
+        const c = compareCodeUnits(b.updated ?? '', a.updated ?? '')
+        return c !== 0 ? c : compareCodeUnits(a.slug, b.slug)
+      })
+      break
+    case 'rank':
+      sorted.sort((a, b) => {
+        const c = (b.backlink_count ?? 0) - (a.backlink_count ?? 0)
+        return c !== 0 ? c : compareCodeUnits(a.slug, b.slug)
+      })
+      break
+  }
+  return sorted
+}
+
+function mapWikiIndexResponse(data: WikiTabIndexQuery['response']): Result<WikiIndexData, ApiError> {
+  const raw = data?.wikiIndex
+  if (!raw) {
+    return err(relayDecodeError('Wiki 인덱스 응답 형식이 올바르지 않습니다.'))
+  }
+  if (!isRuntimeArray(raw.pages)) {
+    return err(relayDecodeError('Wiki 인덱스 응답의 pages 필드가 배열이 아닙니다.'))
+  }
+  if (!isRuntimeArray(raw.unreadablePages)) {
+    return err(relayDecodeError('Wiki 인덱스 응답의 unreadablePages 필드가 배열이 아닙니다.'))
+  }
+  if (!raw.lint) {
+    return err(relayDecodeError('Wiki 인덱스 응답의 lint 필드가 누락되었습니다.'))
+  }
+  try {
+    const pages: WikiPageSummary[] = raw.pages.map((row, index) => {
+      if (!row || typeof row !== 'object') {
+        throw new Error(`Wiki 인덱스 응답의 pages[${index}] 항목은 JSON 객체가 필요합니다.`)
+      }
+      return {
+        slug: row.slug,
+        file: row.file,
+        title: row.title,
+        summary: row.summary,
+        source: mapWikiSource(row.source),
+        author: row.author,
+        created: row.created,
+        updated: row.updated,
+        revision: row.revision,
+        tags: row.tags,
+        backlink_count: row.backlinkCount,
+        outgoing_link_count: row.outgoingLinkCount,
+        sources_count: row.sourcesCount,
+        hearsay_count: row.hearsayCount,
+        sha256: row.sha256,
+      }
+    })
+    const { tags, sources } = deriveWikiIndexFacets(pages)
+    return ok({
+      pages_total: raw.pagesTotal,
+      pages_readable: raw.pagesReadable,
+      pages_unreadable: raw.pagesUnreadable,
+      pages,
+      unreadable_pages: raw.unreadablePages.map((u) => ({ file: u.file, reason: u.reason })),
       tags,
-    },
-    backlinks,
-    outgoing_links,
-    lint_findings,
+      sources,
+      lint: {
+        total_findings: raw.lint.totalFindings,
+        counts: {},
+        log_hole_suppressed: false,
+        orphans: [],
+        duplicate_title_candidates: [],
+        findings: [],
+      },
+    })
+  } catch (cause) {
+    return err(relayDecodeError(cause instanceof Error ? cause.message : 'Wiki 인덱스 응답 해석 실패'))
+  }
+}
+
+function mapWikiPageResponse(data: WikiTabPageQuery['response']): Result<WikiPageData, ApiError> {
+  const p = data?.wikiPage
+  if (!p) {
+    return err(relayDecodeError('Wiki 페이지 응답 형식이 올바르지 않습니다.'))
+  }
+  if (typeof p.slug !== 'string' || typeof p.title !== 'string' || typeof p.bodyMarkdown !== 'string') {
+    return err(relayDecodeError(`Wiki 페이지 응답의 필수 필드(slug/title/bodyMarkdown)가 누락되었습니다 (title=${String(p.title)}).`))
+  }
+  if (!isRuntimeArray(p.tags)) {
+    return err(relayDecodeError('Wiki 페이지 응답의 tags 필드가 배열이 아닙니다.'))
+  }
+  if (!isRuntimeArray(p.outgoingLinks)) {
+    return err(relayDecodeError('Wiki 페이지 응답의 outgoingLinks 필드가 배열이 아닙니다.'))
+  }
+  if (!isRuntimeArray(p.backlinks)) {
+    return err(relayDecodeError('Wiki 페이지 응답의 backlinks 필드가 배열이 아닙니다.'))
+  }
+  if (!isRuntimeArray(p.lintFindings)) {
+    return err(relayDecodeError('Wiki 페이지 응답의 lintFindings 필드가 배열이 아닙니다.'))
+  }
+  try {
+    return ok({
+      page: p.slug,
+      slug: p.slug,
+      file: p.file,
+      frontmatter: {
+        title: p.title,
+        summary: p.summary,
+        source: mapWikiSource(p.source),
+        author: p.author,
+        created: p.created,
+        updated: p.updated,
+        revision: p.revision,
+        tags: p.tags,
+      },
+      sha256: p.sha256,
+      body_markdown: p.bodyMarkdown,
+      outgoing_links: p.outgoingLinks.map((link): WikiOutgoingLink => ({
+        text: link.text,
+        kind: mapWikiLinkKind(link.kind, link.shape),
+        target: link.target,
+        raw: link.raw,
+        line: link.line,
+        exists: link.exists ?? null,
+      })),
+      backlinks: p.backlinks,
+      lint_findings: p.lintFindings.map(mapWikiLintFinding),
+    })
+  } catch (cause) {
+    return err(relayDecodeError(cause instanceof Error ? cause.message : 'Wiki 페이지 응답 해석 실패'))
+  }
+}
+
+function mapWikiLintResponse(data: WikiTabLintQuery['response']): Result<WikiLintData, ApiError> {
+  const l = data?.wikiLint
+  if (!l) {
+    return err(relayDecodeError('Wiki Lint 응답 형식이 올바르지 않습니다.'))
+  }
+  if (!isRuntimeArray(l.counts)) {
+    return err(relayDecodeError('Wiki Lint 응답의 counts 필드가 배열이 아닙니다.'))
+  }
+  if (!isRuntimeArray(l.duplicateTitleCandidates)) {
+    return err(relayDecodeError('Wiki Lint 응답의 duplicateTitleCandidates 필드가 배열이 아닙니다.'))
+  }
+  if (!isRuntimeArray(l.findings)) {
+    return err(relayDecodeError('Wiki Lint 응답의 findings 필드가 배열이 아닙니다.'))
+  }
+  return ok({
+    pages_total: l.pagesTotal,
+    pages_unreadable: l.pagesUnreadable,
+    log_hole_suppressed: l.logHoleSuppressed,
+    log_unknown_action: l.logUnknownAction,
+    log_unreadable_line: l.logUnreadableLine,
+    counts: mapWikiLintCounts(l.counts, l.duplicateTitleCandidates.length),
+    duplicate_title_candidates: l.duplicateTitleCandidates.map(mapWikiDuplicateCandidate),
+    findings: l.findings.map(mapWikiLintFinding),
+  })
+}
+
+function mapWikiLogResponse(data: WikiTabLogQuery['response']): Result<WikiLogData, ApiError> {
+  const l = data?.wikiLog
+  if (!l) {
+    return err(relayDecodeError('Wiki 로그 응답 형식이 올바르지 않습니다.'))
+  }
+  if (!isRuntimeArray(l.entries)) {
+    return err(relayDecodeError('Wiki 로그 응답의 entries 필드가 배열이 아닙니다.'))
+  }
+  return ok({
+    total_lines: l.totalLines,
+    unknown_action: l.unknownAction,
+    unreadable_line: l.unreadableLine,
+    limit: l.limit,
+    entries: l.entries.map((entry): WikiLogEntry => ({
+      idx: entry.idx,
+      written_at_unix: entry.writtenAt,
+      action: entry.action,
+      revision: entry.revision,
+      page: entry.page,
+      author: entry.author ?? null,
+      note: entry.note ?? null,
+    })),
+  })
+}
+
+function mapWikiSearchResponse(data: WikiTabSearchQuery['response']): Result<WikiSearchData, ApiError> {
+  const s = data?.wikiSearch
+  if (!s) {
+    return err(relayDecodeError('Wiki 검색 응답 형식이 올바르지 않습니다.'))
+  }
+  if (!isRuntimeArray(s.results)) {
+    return err(relayDecodeError('Wiki 검색 응답의 results 필드가 배열이 아닙니다.'))
+  }
+  try {
+    const results: WikiSearchResultItem[] = s.results.map((r, index) => {
+      if (!r || typeof r !== 'object') {
+        throw new Error(`Wiki 검색 응답의 results[${index}] 항목은 JSON 객체가 필요합니다.`)
+      }
+      return {
+        slug: r.slug,
+        title: r.title,
+        summary: r.summary,
+        source: mapWikiSource(r.source),
+        updated: r.updated,
+        revision: r.revision,
+        tags: r.tags,
+        score: r.score,
+        match_tier: mapWikiSearchTier(r.matchTier),
+        snippets: r.snippets.map((sn) => ({ line: sn.line, text: sn.text })),
+      }
+    })
+    return ok({
+      query: s.query,
+      count: results.length,
+      limit: s.limit,
+      results,
+    })
+  } catch (cause) {
+    return err(relayDecodeError(cause instanceof Error ? cause.message : 'Wiki 검색 응답 해석 실패'))
   }
 }
 
@@ -269,35 +658,26 @@ type WikiLeftView = 'pages' | 'lint' | 'log'
 type WikiEditorViewMode = 'write' | 'split' | 'preview'
 
 const SPLIT_PREVIEW_DEBOUNCE_MS = 150
-
-function wikiIndexQuery(sort: string, tag: string, source: string): string {
-  const params = new URLSearchParams({ sort })
-  if (tag) params.set('tag', tag)
-  if (source) params.set('source', source)
-  return params.toString()
-}
-
-/** Index query for every page: the embed picker offers all pages even while a tag or source filter narrows the list. */
-const ALL_PAGES_INDEX_QUERY = wikiIndexQuery('updated', '', '')
-
+const WIKI_INDEX_KEY = 'kn:wiki:index'
 const NO_ALL_PAGES_MESSAGE = '전체 위키 목록을 받지 못했습니다.'
 
-function wikiIndexKey(query: string): string {
-  return `kn:wiki:index:${query}`
-}
-
-function readWikiIndex(query: string, reason: 'mount' | 'manual'): Promise<Observed<WikiIndexData>> {
+function readWikiIndex(reason: 'mount' | 'manual'): Promise<Observed<WikiIndexData>> {
   if (!canAccessMemberWorkspace(authSession.peek())) {
-    return Promise.resolve(resourceCache.observe<WikiIndexData>(wikiIndexKey(query)).peek())
+    return Promise.resolve(resourceCache.observe<WikiIndexData>(WIKI_INDEX_KEY).peek())
   }
   return resourceCache.fetch<WikiIndexData>(
-    wikiIndexKey(query),
-    (signal) => apiGetV2<WikiIndexData>(`/api/v1/wiki?${query}`, {
-      signal,
-      decode: decodeWikiIndexData,
-    }),
+    WIKI_INDEX_KEY,
+    async (signal) => {
+      const res = await fetchRelayQuery<WikiTabIndexQuery>(wikiTabIndexQuery, {}, { signal })
+      return res.ok ? mapWikiIndexResponse(res.value) : res
+    },
     { ttlMs: 12_000, topics: ['wiki', 'wiki_updated'], reason },
   )
+}
+
+async function readWikiPage(slug: string, signal?: AbortSignal): Promise<Result<WikiPageData, ApiError>> {
+  const res = await fetchRelayQuery<WikiTabPageQuery>(wikiTabPageQuery, { slug }, { signal })
+  return res.ok ? mapWikiPageResponse(res.value) : res
 }
 
 function embedPagesOf(obs: Observed<WikiIndexData>): WikiEmbedPages {
@@ -538,6 +918,13 @@ export function WikiTab(props: WorkspaceViewProps) {
     return () => clearTimeout(timer)
   }, [editing, editorViewMode, editBody])
 
+  const sortRef = useRef(sort)
+  sortRef.current = sort
+  const tagFilterRef = useRef(tagFilter)
+  tagFilterRef.current = tagFilter
+  const sourceFilterRef = useRef(sourceFilter)
+  sourceFilterRef.current = sourceFilter
+
   const loadIndex = useCallback(async (reason: 'mount' | 'manual' = 'mount') => {
     if (!canAccessMemberWorkspace(authSession.peek())) {
       setLoading(false)
@@ -547,25 +934,30 @@ export function WikiTab(props: WorkspaceViewProps) {
     const startEpoch = currentSessionEpoch()
     setLoading(true)
     setLoadError(null)
-    const obs = await readWikiIndex(wikiIndexQuery(sort, tagFilter, sourceFilter), reason)
+    const obs = await readWikiIndex(reason)
     if (!mountedRef.current || indexSeqRef.current !== seq || !isEpochCurrent(startEpoch)) return
     setLoading(false)
     if (obs.kind === 'value') {
       setWikiIndex(obs.data)
       markViewSynced()
+      const ordered = filterAndSortWikiPages(
+        obs.data.pages,
+        sortRef.current,
+        tagFilterRef.current,
+        sourceFilterRef.current,
+      )
       setSelectedSlug((prev) => {
-        const pages = obs.data.pages
         // A read keeps what is selected: the page the reader picked, or the
         // page a link names, in the index or not. The page is read by its
         // slug, so one the index does not list is shown or says why not.
-        if (prev && (prev === props.entityId || pages.some((p) => p.slug === prev))) return prev
-        return pages[0]?.slug ?? null
+        if (prev && (prev === props.entityId || obs.data.pages.some((p) => p.slug === prev))) return prev
+        return ordered[0]?.slug ?? null
       })
     } else if (obs.kind === 'failed') {
       if (obs.error.kind === 'decode') setWikiIndex(null)
       setLoadError(obs.error.message)
     }
-  }, [sort, tagFilter, sourceFilter, props.entityId])
+  }, [props.entityId])
 
   useEffect(() => {
     if (!canReadMember) {
@@ -575,38 +967,41 @@ export function WikiTab(props: WorkspaceViewProps) {
     void loadIndex('mount')
   }, [loadIndex, canReadMember, epoch])
 
-  // The picker offers every page. A filtered index lists only some pages, so
-  // under a filter the picker reads the index of every page; without one the
-  // index on screen lists every page and the picker uses the same query. The
-  // picker renders that query's cache entry, so a read that fails or ends
-  // absent reaches it, and it never shows an index of another query.
-  const pickerReadsAllPages = tagFilter !== '' || sourceFilter !== ''
-  const pickerIndexQuery = pickerReadsAllPages ? ALL_PAGES_INDEX_QUERY : wikiIndexQuery(sort, '', '')
-
+  // `WIKI_INDEX_KEY` holds every page regardless of client-side filters, so the
+  // embed picker shares the same cache entry without a duplicate fetch.
   const loadPickerPages = useCallback((reason: 'mount' | 'manual') => {
     if (!canAccessMemberWorkspace(authSession.peek())) return
-    if (pickerReadsAllPages) {
-      void readWikiIndex(ALL_PAGES_INDEX_QUERY, reason)
-    } else if (reason === 'manual') {
+    if (reason === 'manual') {
       void loadIndex('manual')
+      return
     }
-  }, [pickerReadsAllPages, loadIndex])
+    const cur = resourceCache.peek<WikiIndexData>(WIKI_INDEX_KEY)
+    if (!cur || (cur.kind === 'value' && cur.stale)) {
+      void loadIndex('mount')
+    }
+  }, [loadIndex])
 
   const loadLint = useCallback((reason: 'mount' | 'manual') => {
     const currentSession = authSession.peek()
     if (!canAccessMemberWorkspace(currentSession) || isSharedWorkspaceReadOnly(currentSession)) return
-    void resourceCache.fetch(
+    void resourceCache.fetch<WikiLintData>(
       'kn:wiki:lint',
-      (signal) => apiGetV2<WikiLintData>('/api/v1/wiki/lint', { signal, decode: decodeWikiLintData }),
+      async (signal) => {
+        const res = await fetchRelayQuery<WikiTabLintQuery>(wikiTabLintQuery, {}, { signal })
+        return res.ok ? mapWikiLintResponse(res.value) : res
+      },
       { reason, topics: ['wiki', 'wiki_updated'] },
     )
   }, [])
   const loadLog = useCallback((reason: 'mount' | 'manual') => {
     const currentSession = authSession.peek()
     if (!canAccessMemberWorkspace(currentSession) || isSharedWorkspaceReadOnly(currentSession)) return Promise.resolve(undefined)
-    return resourceCache.fetch(
+    return resourceCache.fetch<WikiLogData>(
       'kn:wiki:log',
-      (signal) => apiGetV2<WikiLogData>('/api/v1/wiki/log?limit=100', { signal, decode: decodeWikiLogData }),
+      async (signal) => {
+        const res = await fetchRelayQuery<WikiTabLogQuery>(wikiTabLogQuery, { limit: 100 }, { signal })
+        return res.ok ? mapWikiLogResponse(res.value) : res
+      },
       { reason, topics: ['wiki', 'wiki_updated'] },
     )
   }, [])
@@ -617,7 +1012,7 @@ export function WikiTab(props: WorkspaceViewProps) {
     if (leftView === 'log') void loadLog('mount')
   }, [leftView, loadLint, loadLog, canReadMember, epoch])
 
-  // Live search via GET /api/v1/wiki/search?q=
+  // Live search via Query.wikiSearch
   const runSearch = useCallback(async (qRaw: string) => {
     searchAbortRef.current?.abort()
     if (!canAccessMemberWorkspace(authSession.peek())) {
@@ -634,10 +1029,12 @@ export function WikiTab(props: WorkspaceViewProps) {
     searchAbortRef.current = ctrl
     const startEpoch = currentSessionEpoch()
     setSearching(true)
-    const res = await apiGetV2<WikiSearchData>(
-      `/api/v1/wiki/search?q=${encodeURIComponent(q)}&limit=30`,
-      { signal: ctrl.signal, decode: decodeWikiSearchData },
+    const rawRes = await fetchRelayQuery<WikiTabSearchQuery>(
+      wikiTabSearchQuery,
+      { query: q, limit: 30 },
+      { signal: ctrl.signal },
     )
+    const res = rawRes.ok ? mapWikiSearchResponse(rawRes.value) : rawRes
     if (!mountedRef.current || ctrl.signal.aborted || !isEpochCurrent(startEpoch)) return
     setSearching(false)
     if (res.ok) {
@@ -748,10 +1145,7 @@ export function WikiTab(props: WorkspaceViewProps) {
     if (!canAccessMemberWorkspace(authSession.peek())) return null
     const startEpoch = currentSessionEpoch()
     setPageError(null)
-    const res = await apiGetV2<WikiPageData>(`/api/v1/wiki/${encodeURIComponent(slug)}`, {
-      signal,
-      decode: decodeWikiPageData,
-    })
+    const res = await readWikiPage(slug, signal)
     if (!mountedRef.current || signal?.aborted || !isEpochCurrent(startEpoch)) return null
     if (!res.ok) {
       if (res.error.kind === 'decode') setPageDetail(null)
@@ -889,10 +1283,7 @@ export function WikiTab(props: WorkspaceViewProps) {
       if (!res.ok) {
         if (res.error.kind === 'conflict_cas' || res.error.status === 409 || res.error.code === 'conflict_cas') {
           // Explicit 409 conflict_cas reload-and-diff recovery
-          const latestRes = await apiGetV2<WikiPageData>(`/api/v1/wiki/${encodeURIComponent(targetSlug)}`, {
-            signal: saveCtrl.signal,
-            decode: decodeWikiPageData,
-          })
+          const latestRes = await readWikiPage(targetSlug, saveCtrl.signal)
           if (!mountedRef.current || !isEpochCurrent(startEpoch) || saveCtrl.signal.aborted) return
           if (latestRes.ok) {
             const conflict: CasConflictState = {
@@ -993,7 +1384,10 @@ export function WikiTab(props: WorkspaceViewProps) {
     return computeMarkdownLineDiff(casConflict.serverPage.body_markdown, casConflict.localBody)
   }, [casConflict])
 
-  const displayedPages = wikiIndex ? wikiIndex.pages : []
+  const displayedPages = useMemo(
+    () => (wikiIndex ? filterAndSortWikiPages(wikiIndex.pages, sort, tagFilter, sourceFilter) : []),
+    [wikiIndex, sort, tagFilter, sourceFilter],
+  )
 
   const tags = wikiIndex?.tags ?? []
   const activeFilters = Number(Boolean(tagFilter)) + Number(Boolean(sourceFilter)) + Number(sort !== 'updated')
@@ -1481,7 +1875,7 @@ export function WikiTab(props: WorkspaceViewProps) {
                 </button>
               `}
               <${WikiEmbedPicker}
-                wikiPages=${embedPagesOf(resourceCache.observe<WikiIndexData>(wikiIndexKey(pickerIndexQuery)).value)}
+                wikiPages=${embedPagesOf(resourceCache.observe<WikiIndexData>(WIKI_INDEX_KEY).value)}
                 onLoadWikiPages=${loadPickerPages}
                 currentSlug=${creatingNew ? null : editSlug}
                 disabled=${saving}

@@ -75,52 +75,72 @@ function makeWikiMocks(uploadHandler?: (init?: RequestInit) => Promise<Response>
         diagnostics: [],
       })
     }
-    if (url.startsWith('/api/v1/wiki/arch-notes')) {
+    if (url.startsWith('/graphql') && url.includes('WikiTabPageQuery')) {
+      const parsed = new URL(url, 'http://localhost')
+      const vars = parsed.searchParams.get('variables')
+      const slug = vars ? (JSON.parse(vars) as { slug?: string }).slug : 'arch-notes'
+      if (slug === 'media-guide') {
+        return jsonResponse({
+          data: {
+            wikiPage: {
+              slug: 'media-guide',
+              file: 'media-guide.md',
+              title: 'Media Guide',
+              summary: 'How images work',
+              source: 'RESEARCH',
+              author: 'sangsu',
+              created: '2026-11-21T00:00:00Z',
+              updated: '2026-11-25T00:00:00Z',
+              revision: 2,
+              tags: ['media'],
+              sha256: 'b'.repeat(64),
+              bodyMarkdown: '# Media\n\nGuide body.',
+              outgoingLinks: [],
+              backlinks: [],
+              lintFindings: [],
+            },
+          },
+        })
+      }
       return jsonResponse({
-        schema_version: 1,
-        instance_id: 'inst-1',
-        generated_at_unix: 1732430000,
         data: {
-          page: 'arch-notes',
-          slug: 'arch-notes',
-          file: 'arch-notes.md',
-          sha256: 'f'.repeat(64),
-          body_markdown: '# Intro\n\nExisting paragraph.',
-          frontmatter: {
+          wikiPage: {
+            slug: 'arch-notes',
+            file: 'arch-notes.md',
             title: 'Architecture Notes',
             summary: 'Core notes',
-            source: 'observation',
+            source: 'OBSERVATION',
             author: 'librarian',
             created: '2026-11-20T00:00:00Z',
-            updated: '2026-11-25T00:00:00Z',
+            updated: '2026-11-26T00:00:00Z',
             revision: 1,
             tags: ['core'],
+            sha256: 'f'.repeat(64),
+            bodyMarkdown: '# Intro\n\nExisting paragraph.',
+            outgoingLinks: [],
+            backlinks: [],
+            lintFindings: [],
           },
-          outgoing_links: [],
-          backlinks: [],
-          lint_findings: [],
         },
       })
     }
-    if (url.startsWith('/api/v1/wiki?')) {
-      const parsed = new URL(url, 'http://localhost')
-      const tagParam = parsed.searchParams.get('tag')
+    if (url.startsWith('/graphql') && url.includes('WikiTabIndexQuery')) {
       const allPages = [
         {
           slug: 'arch-notes',
           file: 'arch-notes.md',
           title: 'Architecture Notes',
           summary: 'Core notes',
-          source: 'observation',
+          source: 'OBSERVATION',
           author: 'librarian',
           created: '2026-11-20T00:00:00Z',
-          updated: '2026-11-25T00:00:00Z',
+          updated: '2026-11-26T00:00:00Z',
           revision: 1,
           tags: ['core'],
-          backlink_count: 0,
-          outgoing_link_count: 0,
-          sources_count: 0,
-          hearsay_count: 0,
+          backlinkCount: 0,
+          outgoingLinkCount: 0,
+          sourcesCount: 0,
+          hearsayCount: 0,
           sha256: 'f'.repeat(64),
         },
         {
@@ -128,42 +148,28 @@ function makeWikiMocks(uploadHandler?: (init?: RequestInit) => Promise<Response>
           file: 'media-guide.md',
           title: 'Media Guide',
           summary: 'How images work',
-          source: 'research',
+          source: 'RESEARCH',
           author: 'sangsu',
           created: '2026-11-21T00:00:00Z',
-          updated: '2026-11-26T00:00:00Z',
+          updated: '2026-11-25T00:00:00Z',
           revision: 2,
           tags: ['media'],
-          backlink_count: 0,
-          outgoing_link_count: 0,
-          sources_count: 0,
-          hearsay_count: 0,
+          backlinkCount: 0,
+          outgoingLinkCount: 0,
+          sourcesCount: 0,
+          hearsayCount: 0,
           sha256: 'b'.repeat(64),
         },
       ]
-      const filteredPages = tagParam ? allPages.filter((p) => p.tags.includes(tagParam)) : allPages
       return jsonResponse({
-        schema_version: 1,
-        instance_id: 'inst-1',
-        generated_at_unix: 1732430000,
         data: {
-          pages_total: filteredPages.length,
-          pages_readable: filteredPages.length,
-          pages_unreadable: 0,
-          pages: filteredPages,
-          unreadable_pages: [],
-          tags: [
-            { tag: 'core', count: 1 },
-            { tag: 'media', count: 1 },
-          ],
-          sources: { observation: 1, research: 1 },
-          lint: {
-            total_findings: 0,
-            counts: {},
-            log_hole_suppressed: false,
-            orphans: [],
-            duplicate_title_candidates: [],
-            findings: [],
+          wikiIndex: {
+            pagesTotal: allPages.length,
+            pagesReadable: allPages.length,
+            pagesUnreadable: 0,
+            pages: allPages,
+            unreadablePages: [],
+            lint: { totalFindings: 0 },
           },
         },
       })
@@ -473,7 +479,7 @@ describe('WikiTab authoring productivity UX', () => {
     const base = makeWikiMocks()
     let allPagesReads = 0
     const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
-      if (String(input) === '/api/v1/wiki?sort=updated') {
+      if (String(input).startsWith('/graphql') && String(input).includes('WikiTabIndexQuery')) {
         allPagesReads += 1
         // Read 1 is the index on screen before the filter; read 2 is the picker's.
         if (allPagesReads === 2) return jsonResponse({ error: 'internal', message: 'wiki index unavailable' }, 500)
@@ -527,7 +533,7 @@ describe('WikiTab authoring productivity UX', () => {
     const base = makeWikiMocks()
     let failAllPages = false
     const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
-      if (failAllPages && String(input) === '/api/v1/wiki?sort=updated') {
+      if (failAllPages && String(input).startsWith('/graphql') && String(input).includes('WikiTabIndexQuery')) {
         return jsonResponse({ error: 'internal', message: 'wiki index unavailable' }, 500)
       }
       return base(input, init)
@@ -576,7 +582,7 @@ describe('WikiTab authoring productivity UX', () => {
     const base = makeWikiMocks()
     let allPagesReads = 0
     const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
-      if (String(input) === '/api/v1/wiki?sort=updated') {
+      if (String(input).startsWith('/graphql') && String(input).includes('WikiTabIndexQuery')) {
         allPagesReads += 1
         if (allPagesReads === 1) return jsonResponse({ error: 'not_found', message: 'no wiki index' }, 404)
       }

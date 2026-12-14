@@ -251,8 +251,10 @@ describe('ArtifactsTab check toggle and Markdown collaborative draft entrypoint'
           revisions: [],
         }))
       }
-      if (url.endsWith('/api/v1/published-artifact-checks') && (!init?.method || init.method === 'GET')) {
-        return Promise.resolve(jsonResponse({ checks: [], diagnostics: [] }))
+      if (url.startsWith('/graphql') && url.includes('PublishedArtifactChecksQuery')) {
+        return Promise.resolve(jsonResponse({
+          data: { publishedArtifactChecks: { __typename: 'ArtifactChecksListing', checks: [], diagnostics: [] } },
+        }))
       }
       if (url.endsWith('/api/v1/published-artifact-checks') && init?.method === 'POST') {
         expect(init.credentials).toBe('same-origin')
@@ -499,7 +501,7 @@ describe('ArtifactsTab RBAC Zero-404 Matrix & Document Import to Draft', () => {
         expect(view.container.textContent).toContain('Read-only view')
       })
 
-      expect(requestedUrls.some((u) => u.includes('/published-artifact-checks')), entry.label).toBe(false)
+      expect(requestedUrls.some((u) => u.includes('/published-artifact-checks') || u.includes('PublishedArtifactChecksQuery')), entry.label).toBe(false)
       expect(requestedUrls.some((u) => u.includes('/artifact-drafts')), entry.label).toBe(false)
       expect(view.queryByTestId('artifact-check-toggle'), entry.label).toBeNull()
       expect(view.queryByTestId('artifact-open-draft-btn'), entry.label).toBeNull()
@@ -561,8 +563,10 @@ describe('ArtifactsTab RBAC Zero-404 Matrix & Document Import to Draft', () => {
             revisions: [],
           }))
         }
-        if (url.endsWith('/api/v1/published-artifact-checks')) {
-          return Promise.resolve(jsonResponse({ checks: [], diagnostics: [] }))
+        if (url.startsWith('/graphql') && url.includes('PublishedArtifactChecksQuery')) {
+          return Promise.resolve(jsonResponse({
+            data: { publishedArtifactChecks: { __typename: 'ArtifactChecksListing', checks: [], diagnostics: [] } },
+          }))
         }
         if (method === 'POST' && url.endsWith('/api/v1/artifact-drafts')) {
           return Promise.resolve(jsonResponse({
@@ -629,8 +633,10 @@ describe('ArtifactsTab RBAC Zero-404 Matrix & Document Import to Draft', () => {
           const artifacts = importRequests.length > 0 ? [makeArtifactSummary(importedId, '가져온 설계서', 'markdown')] : []
           return Promise.resolve(jsonResponse({ artifacts, diagnostics: [] }))
         }
-        if (url.endsWith('/api/v1/published-artifact-checks')) {
-          return Promise.resolve(jsonResponse({ checks: [], diagnostics: [] }))
+        if (url.startsWith('/graphql') && url.includes('PublishedArtifactChecksQuery')) {
+          return Promise.resolve(jsonResponse({
+            data: { publishedArtifactChecks: { __typename: 'ArtifactChecksListing', checks: [], diagnostics: [] } },
+          }))
         }
         if (method === 'POST' && url.endsWith('/api/v1/artifact-drafts/imports')) {
           importRequests.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>)
@@ -720,7 +726,11 @@ describe('ArtifactsTab RBAC Zero-404 Matrix & Document Import to Draft', () => {
       if (url.endsWith('/api/v1/published-artifacts')) {
         return jsonResponse({ artifacts: imports.mock.calls.length > 0 ? [artifact] : [], diagnostics: [] })
       }
-      if (url.endsWith('/api/v1/published-artifact-checks')) return jsonResponse({ checks: [], diagnostics: [] })
+      if (url.startsWith('/graphql') && url.includes('PublishedArtifactChecksQuery')) {
+        return jsonResponse({
+          data: { publishedArtifactChecks: { __typename: 'ArtifactChecksListing', checks: [], diagnostics: [] } },
+        })
+      }
       if (url.endsWith(`/api/v1/published-artifacts/${artifactId}`)) {
         return jsonResponse({ artifact, content: '설계서 본문', revisions: [] })
       }
@@ -782,8 +792,10 @@ describe('ArtifactsTab RBAC Zero-404 Matrix & Document Import to Draft', () => {
         if (url.endsWith('/api/v1/published-artifacts')) {
           return Promise.resolve(jsonResponse({ artifacts: artifactsList, diagnostics: [] }))
         }
-        if (url.endsWith('/api/v1/published-artifact-checks')) {
-          return Promise.resolve(jsonResponse({ checks: [], diagnostics: [] }))
+        if (url.startsWith('/graphql') && url.includes('PublishedArtifactChecksQuery')) {
+          return Promise.resolve(jsonResponse({
+            data: { publishedArtifactChecks: { __typename: 'ArtifactChecksListing', checks: [], diagnostics: [] } },
+          }))
         }
         if (url.endsWith(`/api/v1/published-artifacts/${otherId}`)) {
           return Promise.resolve(jsonResponse({
@@ -1412,8 +1424,10 @@ describe('ArtifactsTab HTML foundation preview and raw content preservation', ()
           revisions: [],
         }))
       }
-      if (url.endsWith('/api/v1/published-artifact-checks')) {
-        return Promise.resolve(jsonResponse({ checks: [], diagnostics: [] }))
+      if (url.startsWith('/graphql') && url.includes('PublishedArtifactChecksQuery')) {
+        return Promise.resolve(jsonResponse({
+          data: { publishedArtifactChecks: { __typename: 'ArtifactChecksListing', checks: [], diagnostics: [] } },
+        }))
       }
       return Promise.resolve(new Response(null, { status: 404 }))
     }))
@@ -1451,7 +1465,7 @@ describe('ArtifactsTab HTML foundation preview and raw content preservation', ()
       })
 
       // Only expected API endpoints were fetched (zero font/subresource fetches)
-      expect(requestedUrls.every((u) => u.includes('/api/v1/published-artifact'))).toBe(true)
+      expect(requestedUrls.every((u) => u.includes('/api/v1/published-artifact') || (u.startsWith('/graphql') && u.includes('PublishedArtifactChecksQuery')))).toBe(true)
 
       // Copy button preserves untouched raw HTML bytes
       fireEvent.click(view.getByRole('button', { name: '본문 복사' }))

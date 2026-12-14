@@ -54,7 +54,7 @@ describe('Board attachments decode, upload-first submit, and inline gallery rend
           comments: [{ id: 'comment-shared', post_id: post.id, content: '공유 댓글입니다.', author: 'keeper-a' }],
           comment_page: { offset: 0, returned: 1, total: 1, next_offset: null },
         }
-          : pathname === '/api/v1/board/hearths' ? { hearths: [] }
+          : pathname === '/graphql' ? { data: { boardHearths: [] } }
             : { sub_boards: [] }
       return new Response(JSON.stringify(payload), { headers: { 'Content-Type': 'application/json' } })
     })
@@ -146,8 +146,8 @@ describe('Board attachments decode, upload-first submit, and inline gallery rend
           headers: { 'Content-Type': 'application/json' },
         })
       }
-      if (url.pathname === '/api/v1/board/hearths') {
-        return new Response(JSON.stringify({ hearths: [{ name: 'design', count: 1 }] }), {
+      if (url.pathname === '/graphql' && url.search.includes('BoardTabHearthsQuery')) {
+        return new Response(JSON.stringify({ data: { boardHearths: [{ name: 'design', count: 1 }] } }), {
           headers: { 'Content-Type': 'application/json' },
         })
       }
@@ -319,8 +319,8 @@ describe('Board attachments decode, upload-first submit, and inline gallery rend
           headers: { 'Content-Type': 'application/json' },
         })
       }
-      if (url.pathname === '/api/v1/board/hearths') {
-        return new Response(JSON.stringify({ hearths: [] }), { headers: { 'Content-Type': 'application/json' } })
+      if (url.pathname === '/graphql' && url.search.includes('BoardTabHearthsQuery')) {
+        return new Response(JSON.stringify({ data: { boardHearths: [] } }), { headers: { 'Content-Type': 'application/json' } })
       }
       if (url.pathname === '/api/v1/board/sub-boards') {
         return new Response(JSON.stringify({ sub_boards: [] }), { headers: { 'Content-Type': 'application/json' } })

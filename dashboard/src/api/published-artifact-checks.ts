@@ -1,8 +1,37 @@
+import { graphql } from 'relay-runtime'
 import { Schema } from '../lib/wire-schema'
 import type { Result } from '../lib/result'
-import { apiGet, apiMutate, type ApiError } from '../core/transport'
+import { fetchRelayQuery } from '../core/relay-environment'
+import { apiMutate, type ApiError } from '../core/transport'
+import type { PublishedArtifactChecksQuery } from '../__generated__/PublishedArtifactChecksQuery.graphql'
 import { ApiRequestError } from './core'
 import type { PublishedArtifact } from './published-artifacts'
+
+const publishedArtifactChecksQuery = graphql`
+  query PublishedArtifactChecksQuery {
+    publishedArtifactChecks {
+      __typename
+      ... on ArtifactChecksListing {
+        checks {
+          artifactId: id
+          revision
+          bodySha256
+          state
+          changeId
+          changedBy
+          changedAt
+        }
+        diagnostics {
+          file
+          error
+        }
+      }
+      ... on ArtifactChecksUnavailable {
+        detail
+      }
+    }
+  }
+`
 
 const CheckSchema = Schema.Struct({
   id: Schema.String.pipe(Schema.pattern(/^artifact-[0-9a-f]{32}$/)),
@@ -52,18 +81,72 @@ function unwrapTransport<T>(method: 'GET' | 'POST', path: string, res: Result<T,
   })
 }
 
-export async function fetchArtifactChecks(signal?: AbortSignal): Promise<ArtifactCheckList> {
-  const path = '/api/v1/published-artifact-checks'
-  const raw = unwrapTransport('GET', path, await apiGet<unknown>(path, { signal }))
-  const listing = Schema.decodeUnknownSync(ListSchema)(raw)
-  const keys = new Set<string>()
-  for (const check of listing.checks) {
-    validateCheck(check)
-    const key = JSON.stringify([check.id, check.revision])
-    if (keys.has(key)) throw new Error('같은 문서 버전의 확인 기록이 중복됐습니다.')
-    keys.add(key)
+type RelayArtifactCheckState = Extract<
+  PublishedArtifactChecksQuery['response']['publishedArtifactChecks'],
+  { readonly __typename: 'ArtifactChecksListing' }
+>['checks'][number]['state']
+
+function mapArtifactCheckState(state: RelayArtifactCheckState): boolean {
+  switch (state) {
+    case 'CHECKED':
+      return true
+    case 'UNCHECKED':
+      return false
+    default: {
+      const unnamed: '%future added value' = state
+      throw new Error(`알 수 없는 확인 상태입니다: ${String(unnamed)}`)
+    }
   }
-  return listing
+}
+
+export async function fetchArtifactChecks(signal?: AbortSignal): Promise<ArtifactCheckList> {
+  const path = '/graphql'
+  const res = unwrapTransport(
+    'GET',
+    path,
+    await fetchRelayQuery<PublishedArtifactChecksQuery>(publishedArtifactChecksQuery, {}, { signal }),
+  )
+  const result = res.publishedArtifactChecks
+  if (!result) {
+    throw new Error('확인 기록 목록 응답이 비어 있습니다.')
+  }
+  switch (result.__typename) {
+    case 'ArtifactChecksListing': {
+      const listing = Schema.decodeUnknownSync(ListSchema)({
+        checks: result.checks.map((c) => ({
+          id: c.artifactId,
+          revision: c.revision,
+          body_sha256: c.bodySha256,
+          checked: mapArtifactCheckState(c.state),
+          change_id: c.changeId,
+          changed_by: c.changedBy,
+          changed_at: c.changedAt,
+        })),
+        diagnostics: result.diagnostics.map((d) => ({ file: d.file, error: d.error })),
+      })
+      const keys = new Set<string>()
+      for (const check of listing.checks) {
+        validateCheck(check)
+        const key = JSON.stringify([check.id, check.revision])
+        if (keys.has(key)) throw new Error('같은 문서 버전의 확인 기록이 중복됐습니다.')
+        keys.add(key)
+      }
+      return listing
+    }
+    case 'ArtifactChecksUnavailable':
+      throw new ApiRequestError({
+        method: 'GET',
+        path,
+        status: 500,
+        errorCode: 'artifact_checks_unavailable',
+        detail: result.detail,
+        timeout: false,
+      })
+    default: {
+      const unnamed: '%other' = result.__typename
+      throw new Error(`알 수 없는 확인 기록 응답 형식입니다: ${String(unnamed)}`)
+    }
+  }
 }
 
 export async function setArtifactCheck(artifact: PublishedArtifact, previous: ArtifactCheck | null, checked: boolean): Promise<ArtifactCheck> {

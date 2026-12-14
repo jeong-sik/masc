@@ -1,8 +1,20 @@
 import { describe, expect, it } from 'vitest'
-import { entityPath, KEEPER_ENTITY_TABS, keeperPath, patchbayPath, ROUTE, settingsSectionPath } from './paths'
+import { entityPath, KEEPER_ENTITY_TABS, keeperPath, patchbayPath, patchbayTriggersOf, patchbayTriggersPath, ROUTE, settingsSectionPath } from './paths'
 import { resolveRoute, ROUTE_MANIFEST, WORKSPACE_NAV } from './router'
 
 describe('routes/paths', () => {
+  it('retains the selected setup choice and intended recipient on separate axes', () => {
+    const query = (path: string) => Object.fromEntries(new URL(path, 'https://local.test').searchParams)
+    const selected = { tab: 'wizard' as const, choiceId: 'github', installationId: 'acme', keeper: 'bob' }
+    expect(patchbayTriggersOf(query(patchbayPath(undefined, selected)))).toEqual(selected)
+    expect(patchbayTriggersOf(query(patchbayTriggersPath('wizard', ' ops ', ' kim ')))).toEqual({
+      tab: 'wizard', installationId: 'ops', keeper: 'kim',
+    })
+    expect(patchbayTriggersOf(query(patchbayPath(undefined, { ...selected, tab: 'logs' })))).toEqual({
+      tab: 'logs', installationId: 'acme', keeper: 'bob',
+    })
+  })
+
   it('spells each static path once: no two names share a path', () => {
     const paths = Object.values(ROUTE)
     expect(new Set(paths).size).toBe(paths.length)

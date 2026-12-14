@@ -157,6 +157,20 @@ Admins can open **커넥터 타임라인** directly below **Keepers** in the Das
 sidebar. Look for the clock icon when the sidebar is collapsed. On mobile, open
 **More → 커넥터 타임라인**. You can also press **⌘K** or **Ctrl+K** and search
 for `connector timeline`, or bookmark `#/keepers?view=connectors`.
+
+Open **연결 추가** and search for a service or a device. For example, use
+**메신저** to talk with a Keeper in Slack, **외부 도구** to let an operator
+Keeper search messages, or **Webhook** to receive events or send results.
+Choose the Keeper before opening tool settings. Read-only sessions cannot add
+connections.
+
+A Webhook or device choice takes you to **대상 설정** in Patchbay. Review the
+installation, direction and target. For example, select GitHub, inbound and a
+Keeper to preview the route and patch name before saving. **모듈만 저장** leaves
+the cable for later. Device events also require a running bridge on the host.
+Check key registration and wiring separately after saving. **테스트 신호 보내기**
+can trigger real work on an enabled patch.
+
 The timeline includes attached services on the workspace roster for Keepers
 whose private tool history you may read. A switched-off service is marked
 **현재 꺼짐**. Detaching it removes its calls from this view once the list of

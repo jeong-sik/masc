@@ -48,6 +48,7 @@ export const LANES_PATCH_QUERY = 'patch'
 export const LANES_PRACTICE_QUERY = 'practice'
 export const LANES_TRIGGERS_QUERY = 'triggers'
 export const LANES_TRIGGER_INSTALL_QUERY = 'install'
+const LANES_TRIGGER_CHOICE_QUERY = 'choice'
 export const LANES_TRIGGER_KEEPER_QUERY = 'keeper'
 
 export type PatchbayPractice = 'course-1' | 'example' | 'it-studio'
@@ -57,6 +58,11 @@ export interface PatchbayTriggersRequest {
   readonly tab: PatchbayTriggersTab
   readonly installationId: string | null
   readonly keeper?: string | null
+  readonly choiceId?: string
+}
+
+export function patchbayTriggerSetupPath(choiceId: string): string {
+  return patchbayPath(undefined, { tab: 'wizard', installationId: null, choiceId })
 }
 
 export function patchbayTriggersPath(
@@ -64,17 +70,7 @@ export function patchbayTriggersPath(
   installationId?: string | null,
   keeper?: string | null,
 ): string {
-  const params = new URLSearchParams({
-    [LANES_VIEW_QUERY]: 'patchbay',
-    [LANES_TRIGGERS_QUERY]: tab,
-  })
-  if (installationId && installationId.trim() !== '') {
-    params.set(LANES_TRIGGER_INSTALL_QUERY, installationId.trim())
-  }
-  if (keeper && keeper.trim() !== '') {
-    params.set(LANES_TRIGGER_KEEPER_QUERY, keeper.trim())
-  }
-  return `${ROUTE.lanes}?${params}`
+  return patchbayPath(undefined, { tab, installationId: installationId?.trim() || null, keeper })
 }
 
 export function patchbayTriggersOf(
@@ -94,10 +90,9 @@ export function patchbayTriggersOf(
       return null
   }
   const rawInstall = query[LANES_TRIGGER_INSTALL_QUERY]?.trim() ?? ''
-  const rawKeeper = query[LANES_TRIGGER_KEEPER_QUERY]?.trim() ?? ''
-  return rawKeeper !== ''
-    ? { tab, installationId: rawInstall !== '' ? rawInstall : null, keeper: rawKeeper }
-    : { tab, installationId: rawInstall !== '' ? rawInstall : null }
+  const choiceId = tab === 'wizard' ? query[LANES_TRIGGER_CHOICE_QUERY]?.trim() : undefined
+  const keeper = query[LANES_TRIGGER_KEEPER_QUERY]?.trim()
+  return { tab, installationId: rawInstall || null, ...(choiceId && { choiceId }), ...(keeper && { keeper }) }
 }
 
 export function patchbayPracticePath(practice: PatchbayPractice): string {
@@ -128,6 +123,7 @@ export function patchbayPath(patchId?: string, triggers?: PatchbayTriggersReques
     if (trimmedInstall !== '') params.set(LANES_TRIGGER_INSTALL_QUERY, trimmedInstall)
     const trimmedKeeper = triggers.keeper?.trim() ?? ''
     if (trimmedKeeper !== '') params.set(LANES_TRIGGER_KEEPER_QUERY, trimmedKeeper)
+    if (triggers.tab === 'wizard' && triggers.choiceId) params.set(LANES_TRIGGER_CHOICE_QUERY, triggers.choiceId)
   }
   return `${ROUTE.lanes}?${params}`
 }
@@ -175,6 +171,12 @@ export function musicStudioLink(installationId: string, project?: string): strin
 /** The path of one Keeper's tab. */
 export function keeperPath(name: string, tab: KeeperEntityTab): string {
   return `${ROUTE.keepers}/${encodeURIComponent(name)}/${tab}`
+}
+
+export function keeperToolsPath(keeper: string, provider?: string): string {
+  const params = new URLSearchParams({ section: 'oauth' })
+  if (provider) params.set('provider', provider)
+  return `${keeperPath(keeper, 'config')}?${params}`
 }
 
 /** The tabs of the Quotas page, in the order the page shows them. The bare

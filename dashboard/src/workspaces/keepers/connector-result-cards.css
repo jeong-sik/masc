@@ -528,7 +528,13 @@
 .connector-results[data-service="slack"] { --source-color: light-dark(#7b305f, #e3a4d4); }
 .connector-results[data-service="github"] { --source-color: light-dark(#6441a8, #cbb2ff); }
 .connector-results[data-service="gmail"] { --source-color: light-dark(#af3e2c, #ffad9f); }
-.connector-results[data-service="googledrive"] { --source-color: light-dark(#187c58, #8ce0b3); }
+.connector-results[data-service="googledrive"],
+.connector-results[data-service="googlesheets"],
+.connector-results[data-service="googlechat"] { --source-color: light-dark(#187c58, #8ce0b3); }
+.connector-results[data-service="googledocs"],
+.connector-results[data-service="googlecalendar"],
+.connector-results[data-service="googlecontacts"] { --source-color: light-dark(#1a64db, #85b8ff); }
+.connector-results[data-service="googleslides"] { --source-color: light-dark(#b86e00, #f5c156); }
 .connector-results[data-service="asana"] { --source-color: light-dark(#bc3c53, #fd9dab); }
 
 .connector-results ul:has(> .connector-row) {

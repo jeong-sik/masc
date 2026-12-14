@@ -258,7 +258,10 @@
 .ct-view [data-provider="slack"] .identity-mark { color: light-dark(#922187, #ef9dea); }
 .ct-services [data-provider="datadog"] .identity-mark, .ct-services [data-provider="sentry"] .identity-mark { color: light-dark(#7041ba, #c3a6fc); }
 .ct-services [data-provider="googledrive"] .identity-mark, .ct-services [data-provider="googlesheets"] .identity-mark,
-.ct-services [data-provider="spotify"] .identity-mark { color: light-dark(#10844c, #7ad4a7); }
+.ct-services [data-provider="googlechat"] .identity-mark, .ct-services [data-provider="spotify"] .identity-mark { color: light-dark(#10844c, #7ad4a7); }
+.ct-services [data-provider="googledocs"] .identity-mark, .ct-services [data-provider="googlecalendar"] .identity-mark,
+.ct-services [data-provider="googlecontacts"] .identity-mark { color: light-dark(#1a64db, #85b8ff); }
+.ct-services [data-provider="googleslides"] .identity-mark { color: light-dark(#b86e00, #f5c156); }
 .ct-services [data-provider="gmail"] .identity-mark, .ct-services [data-provider="youtube"] .identity-mark { color: light-dark(#c93028,#ffa095); }
 .ct-controls select { max-width: min(16rem, 100%); }
 .ct-dates + .ct-dates { margin-top: var(--sp-2); }

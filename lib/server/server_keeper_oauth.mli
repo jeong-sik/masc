@@ -285,3 +285,27 @@ val account_named : string option -> (Keeper_oauth_account.t, string) result
 val account_in_body : Yojson.Safe.t -> (Keeper_oauth_account.t, string) result
 (** {!account_named} for a JSON request body's ["account"] member. A member
     that is not a string is an [Error]. *)
+
+type google_drive_quota_fetch =
+  access_token:string -> (int * string, string) result
+(** Outbound [GET https://www.googleapis.com/drive/v3/about?fields=storageQuota,user]
+    transport returning [(http_status, body)] or a transport error message. *)
+
+val google_drive_quota_json :
+  ?transports:Keeper_identity_tools.transports ->
+  ?fetch:google_drive_quota_fetch ->
+  ?refresh:bool ->
+  clock:float Eio.Time.clock_ty Eio.Resource.t ->
+  config:Workspace.config ->
+  keeper:string ->
+  account:Keeper_oauth_account.t ->
+  now:float ->
+  unit ->
+  Yojson.Safe.t
+(** Cloud storage quota and signed-in account metadata reported by Google Drive
+    for a Keeper attached to [googledrive].
+
+    Uses the Keeper's attached [googledrive] OAuth bearer token (renewing on
+    demand and retrying once on 401), caches valid responses per
+    [(base_path, keeper, account)] for a short window unless [refresh] is true,
+    and invalidates that entry on disconnect or re-login. Never returns tokens. *)

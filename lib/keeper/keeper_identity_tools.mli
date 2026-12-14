@@ -440,5 +440,26 @@ val renew_if_needed :
     nothing. A provider that rotates its refresh token has the new one
     written down; one that does not keeps what is on disk. *)
 
+val with_fresh_bearer_token :
+  transports:transports ->
+  config:Workspace.config ->
+  keeper_name:string ->
+  provider:Keeper_oauth_provider.t ->
+  account:Keeper_oauth_account.t ->
+  now:float ->
+  (access_token:string -> [ `Ok of 'a | `Unauthorized | `Error of string ]) ->
+  ('a * Keeper_oauth_pending.attachment, string) result
+(** Invoke [f] with this Keeper's host-stored bearer token for [provider] and
+    [account], refreshing proactively via {!renew_if_needed} and retrying once
+    after a forced refresh if [f] reports [`Unauthorized].
+
+    Returns the result alongside the {!Keeper_oauth_pending.attachment} token
+    that remained current when [f] completed; if a concurrent disconnect,
+    re-login, or keeper purge superseded that attachment while [f] ran, returns
+    [Error] so callers never cache or return stale cross-account data.
+
+    The bearer token is passed only to [f] and never returned to the caller.
+    Providers whose credential lives on a remote Keeper endpoint are refused. *)
+
 val identity_dirname : string
 (** The directory {!identity_dir} names below [<base>/.masc]. *)

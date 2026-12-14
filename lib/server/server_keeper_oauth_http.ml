@@ -322,11 +322,46 @@ let handle_disconnect ~clock state _agent_name req reqd =
           Http.Response.json_value ~compress:true ~request:req payload reqd)
 ;;
 
+let handle_google_drive_quota ~clock state _agent_name req reqd =
+  let config = Mcp_server.workspace_config state in
+  let field = Server_utils.query_param req in
+  match field "keeper" with
+  | None ->
+    Http.Response.json_value ~status:`Bad_request ~compress:true ~request:req
+      (`Assoc [ "error", `String "keeper is required" ])
+      reqd
+  | Some raw_keeper ->
+    let keeper = String.trim raw_keeper in
+    if String.equal keeper ""
+    then
+      Http.Response.json_value ~status:`Bad_request ~compress:true ~request:req
+        (`Assoc [ "error", `String "keeper is required" ])
+        reqd
+    else
+      (match Server_keeper_oauth.account_named (field "account") with
+     | Error message ->
+       Http.Response.json_value ~status:`Bad_request ~compress:true ~request:req
+         (`Assoc [ "error", `String message ])
+         reqd
+     | Ok account ->
+       let refresh =
+         match field "refresh" with
+         | Some ("1" | "true") -> true
+         | Some _ | None -> false
+       in
+       let json =
+         Server_keeper_oauth.google_drive_quota_json ~refresh ~clock ~config
+           ~keeper ~account ~now:(Time_compat.now ()) ()
+       in
+       Http.Response.json_value ~compress:true ~request:req json reqd)
+;;
+
 let add_routes ~clock router =
   router
   |> Server_route.get (Server_route.Self_authenticated Route_access.External_oauth_callback) Server_keeper_oauth.callback_path (handle_callback ~clock)
   |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/keepers/oauth/providers" handle_providers
   |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/keepers/oauth/attached-tools" handle_attached_tools
+  |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/keepers/oauth/google-drive-quota" (handle_google_drive_quota ~clock)
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/keepers/oauth/attempt-status" handle_attempt_status
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/keepers/oauth/client" handle_set_client
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/keepers/oauth/disconnect" (handle_disconnect ~clock)

@@ -1352,6 +1352,50 @@ let run_call ~transports ~(config : Workspace.config) ~keeper_name
                  ; _ })) as other -> other
 ;;
 
+let with_fresh_bearer_token ~transports ~(config : Workspace.config) ~keeper_name
+      ~(provider : Provider.t) ~account ~now f =
+  let* () = Provider.accepts_account provider account in
+  let base_path = config.Workspace.base_path in
+  let { token_post; discover; _ } = transports in
+  let attachment =
+    Keeper_oauth_pending.capture_attachment (Keeper_oauth_pending.for_base_path base_path)
+      ~keeper:keeper_name ~provider_id:provider.Provider.id ~account
+  in
+  let* presented = presented_for ~config ~keeper_name ~provider ~account in
+  match presented with
+  | Endpoint _ ->
+    Error "this provider authenticates on the keeper endpoint rather than this host"
+  | Bearer stored_token ->
+    let* credential =
+      Result.map_error renewal_error_message
+        (renew_if_needed ~attachment ~token_post ~discover ~base_path ~keeper_name
+           ~provider ~now ~access_token:stored_token ())
+    in
+    let finish_if_current active_attachment value =
+      if Keeper_oauth_pending.attachment_current active_attachment
+      then Ok (value, active_attachment)
+      else Error superseded_operation
+    in
+    (match f ~access_token:credential.access_token with
+     | `Ok value -> finish_if_current credential.attachment value
+     | `Error reason -> Error reason
+     | `Unauthorized ->
+       (match provider.Provider.credential_source with
+        | Provider.Github_cli _ ->
+          Error "provider rejected the access token (401)"
+        | Provider.Oauth_exchange ->
+          let* refreshed =
+            Result.map_error renewal_error_message
+              (force_refresh ~attachment:credential.attachment ~token_post ~discover
+                 ~base_path ~keeper_name ~provider ~now ())
+          in
+          (match f ~access_token:refreshed.access_token with
+           | `Ok value -> finish_if_current refreshed.attachment value
+           | `Error reason -> Error reason
+           | `Unauthorized ->
+             Error "provider rejected the refreshed access token (401)")))
+;;
+
 let account_parameter = "account"
 
 let schema_takes_account = function

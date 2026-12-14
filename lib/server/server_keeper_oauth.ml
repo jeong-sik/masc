@@ -309,6 +309,7 @@ let declarations_json ?request_authority ~base_path () =
            `Assoc
              ([ "id", `String provider.Provider.id
               ; "label", `String provider.Provider.label
+              ; "client_group", `String provider.Provider.client_group
               ; ( "app_state"
                 , app_state ~base_path ~provider ~account:Keeper_oauth_account.default
                   |> app_state_to_json )
@@ -551,6 +552,7 @@ let attached_tools_json ?request_authority ~base_path ~keeper () =
               `Assoc
                 ([ "provider", `String id
                  ; "provider_label", `String provider.Provider.label
+                 ; "client_group", `String provider.Provider.client_group
                  ; "problem", `String problem
                  ]
                  @ account_fields
@@ -559,6 +561,7 @@ let attached_tools_json ?request_authority ~base_path ~keeper () =
               `Assoc
                 ([ "provider", `String id
                  ; "provider_label", `String provider.Provider.label
+                 ; "client_group", `String provider.Provider.client_group
                  ; "keywords", keywords_json provider
                  ; "attached", `Bool false
                  ]
@@ -578,6 +581,7 @@ let attached_tools_json ?request_authority ~base_path ~keeper () =
               `Assoc
                 ([ "provider", `String id
                  ; "provider_label", `String provider.Provider.label
+                 ; "client_group", `String provider.Provider.client_group
                  ; "keywords", keywords_json provider
                  ; "attached", `Bool true
                  ]
@@ -670,6 +674,300 @@ let write_finished_credential ~base_path ~(provider : Provider.t)
         | Some expires_at -> Printf.sprintf "%.0f" expires_at)
 ;;
 
+let google_drive_provider_id = "googledrive"
+let google_drive_about_url =
+  "https://www.googleapis.com/drive/v3/about?fields=storageQuota,user"
+let google_drive_quota_cache_ttl_sec = 60.
+let google_drive_quota_cache_max_entries = 256
+let google_drive_about_max_body_bytes = 64 * 1024
+
+type google_drive_quota =
+  { usage_bytes : int64
+  ; limit_bytes : int64 option
+  ; usage_in_drive_bytes : int64 option
+  ; usage_in_trash_bytes : int64 option
+  ; email : string option
+  ; display_name : string option
+  ; observed_at : float
+  }
+
+type cached_google_drive_quota =
+  { quota : google_drive_quota
+  ; attachment : Keeper_oauth_pending.attachment
+  }
+
+type google_drive_quota_fetch =
+  access_token:string -> (int * string, string) result
+
+let google_drive_quota_cache
+    : (string * string * string, cached_google_drive_quota) Hashtbl.t =
+  Hashtbl.create 16
+;;
+
+let google_drive_quota_cache_mu = Stdlib.Mutex.create ()
+
+let google_drive_quota_cache_key ~base_path ~keeper ~account =
+  base_path, Workspace_utils.safe_filename keeper, Keeper_oauth_account.to_string account
+;;
+
+let invalidate_google_drive_quota_cache ~base_path ~keeper ~account =
+  let key = google_drive_quota_cache_key ~base_path ~keeper ~account in
+  Stdlib.Mutex.protect google_drive_quota_cache_mu (fun () ->
+    Hashtbl.remove google_drive_quota_cache key)
+;;
+
+let read_google_drive_quota_cache ~base_path ~keeper ~account ~now =
+  let key = google_drive_quota_cache_key ~base_path ~keeper ~account in
+  let cached =
+    Stdlib.Mutex.protect google_drive_quota_cache_mu (fun () ->
+      Hashtbl.find_opt google_drive_quota_cache key)
+  in
+  match cached with
+  | None -> None
+  | Some entry ->
+    (* Check [attachment_current] outside [google_drive_quota_cache_mu]: it
+       acquires a [Cross_context_mutex] that may suspend the Eio fiber. *)
+    if Keeper_oauth_pending.attachment_current entry.attachment
+       && Float.is_finite entry.quota.observed_at
+       && now >= entry.quota.observed_at
+       && now -. entry.quota.observed_at < google_drive_quota_cache_ttl_sec
+    then Some entry.quota
+    else (
+      Stdlib.Mutex.protect google_drive_quota_cache_mu (fun () ->
+        match Hashtbl.find_opt google_drive_quota_cache key with
+        | Some current when current == entry ->
+          Hashtbl.remove google_drive_quota_cache key
+        | Some _ | None -> ());
+      None)
+;;
+
+let write_google_drive_quota_cache ~base_path ~keeper ~account ~now ~attachment quota =
+  if Keeper_oauth_pending.attachment_current attachment
+  then (
+    let key = google_drive_quota_cache_key ~base_path ~keeper ~account in
+    let entry = { quota; attachment } in
+    Stdlib.Mutex.protect google_drive_quota_cache_mu (fun () ->
+      if Hashtbl.length google_drive_quota_cache >= google_drive_quota_cache_max_entries
+      then (
+        let expired =
+          Hashtbl.fold
+            (fun k v acc ->
+              if now -. v.quota.observed_at >= google_drive_quota_cache_ttl_sec
+                 || now < v.quota.observed_at
+              then k :: acc
+              else acc)
+            google_drive_quota_cache []
+        in
+        List.iter (Hashtbl.remove google_drive_quota_cache) expired;
+        if Hashtbl.length google_drive_quota_cache >= google_drive_quota_cache_max_entries
+        then Hashtbl.clear google_drive_quota_cache);
+      Hashtbl.replace google_drive_quota_cache key entry);
+    (* Re-check outside the lock so an entry superseded during insertion does
+       not linger; physical equality preserves any newer write. *)
+    if not (Keeper_oauth_pending.attachment_current attachment)
+    then
+      Stdlib.Mutex.protect google_drive_quota_cache_mu (fun () ->
+        match Hashtbl.find_opt google_drive_quota_cache key with
+        | Some current when current == entry ->
+          Hashtbl.remove google_drive_quota_cache key
+        | Some _ | None -> ()))
+;;
+
+let non_empty_string_field pairs key =
+  match List.assoc_opt key pairs with
+  | Some (`String raw) ->
+    let trimmed = String.trim raw in
+    if String.equal trimmed "" then None else Some trimmed
+  | Some _ | None -> None
+;;
+
+let parse_non_negative_int64 = function
+  | `String raw ->
+    (match Int64.of_string_opt (String.trim raw) with
+     | Some value when Int64.compare value 0L >= 0 -> Some value
+     | Some _ | None -> None)
+  | `Int value when value >= 0 -> Some (Int64.of_int value)
+  | `Intlit raw ->
+    (match Int64.of_string_opt (String.trim raw) with
+     | Some value when Int64.compare value 0L >= 0 -> Some value
+     | Some _ | None -> None)
+  | `Null | `Bool _ | `Int _ | `Float _ | `Assoc _ | `List _ -> None
+;;
+
+let non_negative_int64_field pairs key =
+  match List.assoc_opt key pairs with
+  | Some value -> parse_non_negative_int64 value
+  | None -> None
+;;
+
+let parse_google_drive_about ~now body =
+  match Yojson.Safe.from_string body with
+  | exception Yojson.Json_error detail ->
+    Error (Printf.sprintf "Google Drive quota response was not valid JSON: %s" detail)
+  | `Assoc root ->
+    (match List.assoc_opt "storageQuota" root with
+     | Some (`Assoc sq) ->
+       (match non_negative_int64_field sq "usage" with
+        | None ->
+          Error "Google Drive storageQuota response did not include a valid usage byte count"
+        | Some usage_bytes ->
+          let parsed_limit =
+            match List.assoc_opt "limit" sq with
+            | None | Some `Null -> Ok None
+            | Some raw ->
+              (match parse_non_negative_int64 raw with
+               | Some value -> Ok (Some value)
+               | None ->
+                 Error "Google Drive storageQuota response contained an invalid limit byte count")
+          in
+          let* limit_bytes = parsed_limit in
+          let usage_in_drive_bytes = non_negative_int64_field sq "usageInDrive" in
+          let usage_in_trash_bytes = non_negative_int64_field sq "usageInDriveTrash" in
+          let email, display_name =
+            match List.assoc_opt "user" root with
+            | Some (`Assoc user_fields) ->
+              ( non_empty_string_field user_fields "emailAddress"
+              , non_empty_string_field user_fields "displayName" )
+            | Some _ | None -> None, None
+          in
+          Ok
+            { usage_bytes
+            ; limit_bytes
+            ; usage_in_drive_bytes
+            ; usage_in_trash_bytes
+            ; email
+            ; display_name
+            ; observed_at = now
+            })
+     | Some _ | None ->
+       Error "Google Drive response did not contain a storageQuota object")
+  | _ -> Error "Google Drive quota response was not a JSON object"
+;;
+
+let google_drive_error_message ~status body =
+  let api_message =
+    match Yojson.Safe.from_string body with
+    | exception Yojson.Json_error _ -> None
+    | `Assoc root ->
+      (match List.assoc_opt "error" root with
+       | Some (`Assoc err_fields) -> non_empty_string_field err_fields "message"
+       | Some (`String raw) ->
+         let trimmed = String.trim raw in
+         if String.equal trimmed "" then None else Some trimmed
+       | Some _ | None -> None)
+    | _ -> None
+  in
+  match api_message with
+  | Some detail -> Printf.sprintf "Google Drive API HTTP %d: %s" status detail
+  | None -> Printf.sprintf "Google Drive API returned HTTP %d" status
+;;
+
+let opt_string_json = function
+  | Some s -> `String s
+  | None -> `Null
+;;
+
+let opt_int64_json = function
+  | Some n -> `String (Int64.to_string n)
+  | None -> `Null
+;;
+
+let google_drive_quota_ok_json ~keeper ~account (q : google_drive_quota) =
+  `Assoc
+    [ "status", `String "ok"
+    ; "keeper", `String keeper
+    ; "account", `String (Keeper_oauth_account.to_string account)
+    ; "email", opt_string_json q.email
+    ; "display_name", opt_string_json q.display_name
+    ; "usage_bytes", `String (Int64.to_string q.usage_bytes)
+    ; "limit_bytes", opt_int64_json q.limit_bytes
+    ; "usage_in_drive_bytes", opt_int64_json q.usage_in_drive_bytes
+    ; "usage_in_trash_bytes", opt_int64_json q.usage_in_trash_bytes
+    ; "unlimited", `Bool (Option.is_none q.limit_bytes)
+    ; "observed_at", `Float q.observed_at
+    ]
+;;
+
+let google_drive_quota_error_json ~keeper ~account ~reason =
+  `Assoc
+    [ "status", `String "error"
+    ; "keeper", `String keeper
+    ; "account", `String (Keeper_oauth_account.to_string account)
+    ; "reason", `String reason
+    ]
+;;
+
+let default_google_drive_quota_fetch ~clock ~access_token =
+  match
+    Masc_http_client.get_response_sync ~clock
+      ~timeout_sec:rest_timeout_sec
+      ~max_body_bytes:google_drive_about_max_body_bytes
+      ~url:google_drive_about_url
+      ~headers:
+        [ "Authorization", "Bearer " ^ access_token
+        ; "Accept", "application/json"
+        ]
+      ()
+  with
+  | Ok resp -> Ok (resp.Masc_http_client.status, resp.Masc_http_client.body)
+  | Error detail -> Error detail
+;;
+
+let google_drive_quota_json ?transports ?fetch ?(refresh = false) ~clock
+    ~(config : Workspace.config) ~keeper ~account ~now () =
+  let base_path = config.Workspace.base_path in
+  match provider_of_id google_drive_provider_id with
+  | Error reason -> google_drive_quota_error_json ~keeper ~account ~reason
+  | Ok provider ->
+    (match
+       Keeper_identity_tools.load ~base_path ~keeper_name:keeper
+         ~provider_id:provider.Provider.id ~account
+     with
+     | Error reason -> google_drive_quota_error_json ~keeper ~account ~reason
+     | Ok None ->
+       `Assoc
+         [ "status", `String "not_attached"
+         ; "keeper", `String keeper
+         ; "account", `String (Keeper_oauth_account.to_string account)
+         ]
+     | Ok (Some _) ->
+       (match
+          if refresh
+          then None
+          else read_google_drive_quota_cache ~base_path ~keeper ~account ~now
+        with
+        | Some cached -> google_drive_quota_ok_json ~keeper ~account cached
+        | None ->
+          let transports =
+            match transports with
+            | Some transports -> transports
+            | None -> Keeper_identity_tools.http_transports ~clock
+          in
+          let fetch =
+            match fetch with
+            | Some fetch -> fetch
+            | None -> default_google_drive_quota_fetch ~clock
+          in
+          let result =
+            Keeper_identity_tools.with_fresh_bearer_token ~transports ~config
+              ~keeper_name:keeper ~provider ~account ~now (fun ~access_token ->
+                match fetch ~access_token with
+                | Error detail -> `Error detail
+                | Ok (401, _) -> `Unauthorized
+                | Ok (status, body) when status >= 200 && status < 300 ->
+                  (match parse_google_drive_about ~now body with
+                   | Ok quota -> `Ok quota
+                   | Error reason -> `Error reason)
+                | Ok (status, body) ->
+                  `Error (google_drive_error_message ~status body))
+          in
+          (match result with
+           | Ok (quota, attachment) ->
+             write_google_drive_quota_cache ~base_path ~keeper ~account ~now ~attachment quota;
+             google_drive_quota_ok_json ~keeper ~account quota
+           | Error reason -> google_drive_quota_error_json ~keeper ~account ~reason)))
+;;
+
 let publish_finished ~clock ~(config : Workspace.config) ~state ~finished ~now =
   let base_path = config.Workspace.base_path in
   (* Which provider is the exchange's own answer, not the URL's: the
@@ -702,6 +1000,10 @@ let publish_finished ~clock ~(config : Workspace.config) ~state ~finished ~now =
         "this login was superseded by disconnect or a newer attempt for the same Keeper and \
          provider; its credentials were not written"
   in
+  if String.equal provider.Provider.id google_drive_provider_id
+  then
+    invalidate_google_drive_quota_cache ~base_path ~keeper:keeper_name
+      ~account:finished.Session.account;
   (* The credentials are on disk by now, so this can fail without undoing
      the attachment. Its outcome is carried rather than logged: the operator
      is looking at a page right now. *)
@@ -864,6 +1166,8 @@ let disconnect ?transports ~clock ~(config : Workspace.config) ~keeper ~provider
   let* detached =
     Keeper_identity_tools.detach_local ~base_path ~keeper_name ~provider ~account
   in
+  if String.equal provider.Provider.id google_drive_provider_id
+  then invalidate_google_drive_quota_cache ~base_path ~keeper:keeper_name ~account;
   let refresh_token = detached.Keeper_identity_tools.refresh_token in
   let tools_removed = detached.Keeper_identity_tools.tools_removed in
   let had_refresh_token =

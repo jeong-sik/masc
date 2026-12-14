@@ -8293,7 +8293,7 @@ let test_wait_during_probe_resumes_on_the_first_available_path () =
   check_wait [primary; other] other [primary] 60.
 ;;
 
-let test_probe_retry_after ~refusal () =
+let test_probe_retry_after ~refusal ~expect_wait () =
   let primary = "shared_a.test_model" and other = "other.test_model" in
   let run composition later expect_resume =
     let ids = primary :: later in
@@ -8335,8 +8335,8 @@ let test_probe_retry_after ~refusal () =
          | _ -> Alcotest.fail "expected the stated wait")
       | _ -> Alcotest.fail "only an unsent turn should resume, and only once")
   in
-  run Driver.Scope_probe_only [] true;
-  run Driver.Scope_probe_only [other] true;
+  run Driver.Scope_probe_only [] expect_wait;
+  run Driver.Scope_probe_only [other] expect_wait;
   run (Driver.Composed { transmitted_bytes = 20 }) [] false;
   run Driver.Not_composed [] false;
   run (Driver.Composed { transmitted_bytes = 20 }) [other] false;
@@ -8384,10 +8384,6 @@ let test_unsent_final_candidate_keeps_earlier_and_waiting_rest_waits () =
     Agent_core.Error.Api
       (Agent_core.Retry.PaymentRequired { status = 402; retry_after = Some 60.; message = "pay" })
   in
-  let undated_402 =
-    Agent_core.Error.Api
-      (Agent_core.Retry.PaymentRequired { status = 402; retry_after = None; message = "pay" })
-  in
   let server_503 =
     Agent_core.Error.Api (Agent_core.Retry.ServerError { status = 503; message = "down" })
   in
@@ -8421,14 +8417,14 @@ let test_unsent_final_candidate_keeps_earlier_and_waiting_rest_waits () =
           ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
             let err =
               if String.equal runtime_id primary then first_err
-              else if String.equal runtime_id other then undated_402
+              else if String.equal runtime_id other then payment_error
               else unexpected_candidate runtime_id
             in
             attempt_without_effect (Error err) None)
           ids
       in
       Alcotest.(check bool) "keep the final candidate refusal on the lane" true
-        (result = Error undated_402);
+        (result = Error payment_error);
       match !deferred with
       | [ lane ] ->
         Alcotest.(check string) "resume on the earlier waiting candidate" primary
@@ -8466,12 +8462,12 @@ let test_unsent_final_candidate_keeps_earlier_and_waiting_rest_waits () =
         ~composed_request_of:(fun ~attempt:_ -> Driver.Scope_probe_only)
         ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
           if String.equal runtime_id other
-          then attempt_without_effect (Error undated_402) None
+          then attempt_without_effect (Error payment_error) None
           else unexpected_candidate runtime_id)
         [ other; primary ]
     in
     Alcotest.(check bool) "keep the callable candidate refusal under K5" true
-      (result = Error undated_402);
+      (result = Error payment_error);
     (match !terminal with
      | Some lane_terminal ->
        Alcotest.(check (list string)) "held names the waiting sibling" [ primary ]
@@ -11944,12 +11940,14 @@ let () =
             test_k3_walk_whose_every_candidate_waits_calls_nothing;
           Alcotest.test_case "a wait during a probe preserves the earliest checkpoint retry" `Quick
             test_wait_during_probe_resumes_on_the_first_available_path;
+          Alcotest.test_case "an undated 402 alone cannot schedule a probe retry" `Quick
+            (test_probe_retry_after ~refusal:payment_error ~expect_wait:false);
           Alcotest.test_case "a probe's dated 402 preserves the pending checkpoint" `Quick
-            (test_probe_retry_after ~refusal:(Agent_core.Error.Api
+            (test_probe_retry_after ~expect_wait:true ~refusal:(Agent_core.Error.Api
                (Agent_core.Retry.PaymentRequired
                   { status = 402; retry_after = Some 60.; message = "payment" })));
           Alcotest.test_case "a probe's dated 429 preserves the pending checkpoint" `Quick
-            (test_probe_retry_after ~refusal:(Agent_core.Error.Api
+            (test_probe_retry_after ~expect_wait:true ~refusal:(Agent_core.Error.Api
                (Agent_core.Retry.RateLimited { retry_after = Some 60.; message = "limit" })));
           Alcotest.test_case "a probe wait can elapse while its failure is reported" `Quick
             test_probe_wait_expires_while_reporting;

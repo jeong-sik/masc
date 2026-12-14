@@ -3,26 +3,18 @@ type error =
   | Native of Native.error
   | Inventory of Dashboard_tla_specs.scan_error
   | Filesystem of Unix.error
-type state = Starting | Available | Unavailable of error | Stopped
-
-let state = Atomic.make Starting
-
 let error_detail = function
   | Native error -> Native.error_to_string error
   | Inventory { error; path = _ } -> "source inventory: " ^ Unix.error_message error
   | Filesystem error -> "source watch topology: " ^ Unix.error_message error
 ;;
 
-let health_json () =
-  let status, action, reasons = match Atomic.get state with
-    | Starting -> "unavailable", false, [ "kernel file observation is starting" ]
-    | Available -> "ok", false, []
-    | Unavailable error -> "unavailable", true, [ error_detail error ]
-    | Stopped -> "unavailable", false, [ "kernel file observation is stopped" ]
-  in
-  `Assoc [ "status", `String status; "operator_action_required", `Bool action;
-    "status_reasons", `List (List.map (fun reason -> `String reason) reasons) ]
-;;
+module Worker = Server_verification_watch.Make (struct
+  type t = error
+  let native error = Native error
+  let describe = error_detail
+end)
+include Worker
 
 type topic = Sse_event.Types.dashboard_observation_topic
 type access = Metadata_only | Readable_directory | Access_denied of Unix.error
@@ -143,79 +135,30 @@ let build_plan
     | exception Sys_error _ -> Error (Filesystem Unix.EIO)
 ;;
 
-let announce topics = List.iter Dashboard_observation_commit.process_written topics
-
 let start_with_inventory ~inventory ~after_directory_batch ~sw ~mono_clock ~report =
-  let update next =
-    let previous = Atomic.exchange state next in
-    if previous <> next then report next
+  let scan () = build_plan inventory in
+  let inspect plan changed =
+    let bindings = List.filter (fun binding -> List.mem binding.target changed) plan in
+    let topics =
+      List.concat_map (fun binding -> binding.topics) bindings
+      |> List.sort_uniq Stdlib.compare in
+    let directories = List.filter (fun binding -> binding.target.Native.kind = Native.Directory)
+        bindings in
+    let needs_inventory binding = match binding.role with
+      | Spec_roster -> true
+      | Path_guard -> false in
+    match directories with
+    | [] -> Ok (topics, false)
+    | _ :: _ ->
+      let drift = Eio_unix.run_in_systhread (fun () ->
+        if List.exists needs_inventory directories
+        then Result.map (fun after -> after <> plan) (scan ())
+        else guards_changed directories) in
+      after_directory_batch (List.map (fun binding -> binding.target) directories);
+      Result.map (fun changed -> topics, changed) drift
   in
-  update Starting;
-  Eio.Fiber.fork_daemon ~sw (fun () ->
-    let current = ref None in
-    let scan () = Eio_unix.run_in_systhread (fun () -> build_plan inventory) in
-    let close_current () = Option.iter Native.close !current; current := None in
-    (* Failure-only policy is shared with the server invalidation worker.
-       There is no success-path sleep or new runtime configuration knob. *)
-    let retry_initial_s = Server_observation_retry.initial_delay_s in
-    let rec failed delay error =
-      update (Unavailable error);
-      Eio.Time.Mono.sleep mono_clock delay;
-      establish (Server_observation_retry.next_delay_s delay)
-    and establish delay =
-      match scan () with
-      | Error error -> failed delay error
-      | Ok plan ->
-        (match Native.create ~sw ~targets:(List.map (fun binding -> binding.target) plan) with
-         | Error error -> failed delay (Native error)
-         | Ok fresh ->
-           (* Fresh coverage is armed before old native IDs can be retired.
-              Post-arm inventory carries any topology debt across this swap. *)
-           let after = scan () in
-           close_current ();
-           current := Some fresh;
-           (match after with
-            | Error error -> failed delay error
-            | Ok after ->
-              update Available;
-              announce both;
-              if plan = after then observe fresh plan
-              else begin Eio.Fiber.yield (); establish retry_initial_s end))
-    and observe watcher plan =
-      match Native.await watcher with
-      | Error error -> failed retry_initial_s (Native error)
-      | Ok (Native.Coverage_lost _) -> update Starting; establish retry_initial_s
-      | Ok (Native.Changed targets) ->
-        let topics = targets |> List.concat_map (fun target ->
-          match List.find_opt (fun binding -> binding.target = target) plan with
-          | Some binding -> binding.topics
-          | None -> []) |> List.sort_uniq Stdlib.compare in
-        announce topics;
-        Eio.Fiber.yield ();
-        let directories = List.filter (fun binding ->
-          binding.target.Native.kind = Native.Directory
-          && List.mem binding.target targets) plan in
-        let directory_batch () =
-          after_directory_batch (List.map (fun binding -> binding.target) directories) in
-        let needs_inventory binding = match binding.role with
-          | Spec_roster -> true
-          | Path_guard -> false in
-        if List.exists needs_inventory directories then
-          (match scan () with
-           | Error error -> directory_batch (); failed retry_initial_s error
-           | Ok after ->
-             directory_batch ();
-             if after <> plan then establish retry_initial_s else observe watcher plan)
-        else if directories <> [] then
-          (match Eio_unix.run_in_systhread (fun () -> guards_changed directories) with
-           | Error error -> directory_batch (); failed retry_initial_s error
-           | Ok changed ->
-             directory_batch ();
-             if changed then establish retry_initial_s else observe watcher plan)
-        else observe watcher plan
-    in
-    Fun.protect ~finally:(fun () -> close_current (); Atomic.set state Stopped)
-      (fun () -> establish retry_initial_s))
+  Worker.start ~sw ~mono_clock ~report ~all:both ~scan ~equal:( = )
+    ~targets:(List.map (fun binding -> binding.target)) ~inspect
 ;;
 
 let start ~sw ~mono_clock ~report =

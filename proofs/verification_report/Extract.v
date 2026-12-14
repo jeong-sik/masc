@@ -13,4 +13,5 @@ Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "verification_report_laws.ml"
   review
-  Publication.prepare Publication.finish.
+  Publication.prepare Publication.finish
+  Refresh.decide.

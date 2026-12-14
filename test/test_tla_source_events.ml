@@ -202,7 +202,35 @@ let test_live_symlink_retarget_preserves_destination_writes () =
       write second_source "MODULE Retargeted\n";
       await (fun () -> !specs_count > before)))
 
+(* Create the missing directory during post-registration confirmation.
+   No subscriber may be told coverage is available while the corresponding
+   file is still absent from the sealed native set. *)
+let test_creation_during_registration () =
+  let phase = Atomic.make `Initial and premature = Atomic.make false in
+  let inventory_observed () =
+    match Atomic.get phase with
+    | `Initial -> Atomic.set phase `Confirming
+    | `Confirming ->
+      ignore (add_spec (Sys.getenv "MASC_SPECS_DIR"));
+      Atomic.set phase `Rebinding
+    | `Rebinding ->
+      Atomic.set premature (health_status () = `String "ok");
+      Atomic.set phase `Rebound
+    | `Rebound -> ()
+  in
+  fixture ~inventory_observed
+    (fun ~root:_ ~specs ~results:_ ~start ~await ~specs_count ~results_count:_ ->
+       Eio.Switch.run (fun sw ->
+         start sw;
+         await (fun () -> Atomic.get phase = `Rebound && health_status () = `String "ok"
+           && !specs_count > 0);
+         check bool "no unconfirmed coverage" false (Atomic.get premature);
+         let before = !specs_count in
+         write (Filename.concat specs "boundary/Observed.tla") "MODULE Rebound\n";
+         await (fun () -> !specs_count > before)))
+
 let () = run "tla_source_events" [ "source_to_hook", [
+  test_case "an edit during registration invalidates the tentative bindings" `Quick test_creation_during_registration;
   test_case "actual spec and in-place TLC writes reach typed topics" `Quick test_actual_writes_reach_topics;
   test_case "dangling category target recreation resumes observation" `Quick test_dangling_category_recreation;
   test_case "failed observation is unavailable until recovery" `Quick test_failed_source_is_unavailable_then_recovers;

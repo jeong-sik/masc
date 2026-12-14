@@ -16,3 +16,11 @@ Print Assumptions Publication.complete_iff.
 Print Assumptions Publication.changed_publication.
 Print Assumptions Publication.changed_inputs.
 Print Assumptions Publication.transient_replacement.
+Print Assumptions Refresh.listen_iff.
+Print Assumptions Refresh.retry_iff.
+Print Assumptions Refresh.rebind_iff.
+Print Assumptions Refresh.run_app.
+Print Assumptions Refresh.hold_live.
+Print Assumptions Refresh.coverage_iff.
+Print Assumptions Refresh.unconfirmed_never_live.
+Print Assumptions Refresh.recovery_delivers_all.

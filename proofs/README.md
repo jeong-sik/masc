@@ -82,7 +82,7 @@ module paths are excluded from the run.
 | `writer_budget` | `proofs/writer_budget/WriterBudgetLaws.v` | `lib/keeper/keeper_memory_budget_laws.{ml,mli}` | `lib/keeper/keeper_memory_os_render.ml`, `keeper_memory_source_current.ml`, `keeper_memory_commit_notifications.ml`, `keeper_compaction.ml`, `keeper_tool_memory_validation.ml`, `keeper_memory_writers.ml`, `lib/librarian/librarian_machine.ml` | 72 |
 | `memory_balance` | `proofs/memory_balance/MemoryBalanceLaws.v` | `lib/memory_balance_laws/memory_balance_laws.{ml,mli}` | `lib/masc_tui/ui/memory_flow.ml`, `lib/server/server_memory_balance.ml`, `server_world_balance.ml`, `lib/keeper/keeper_memory_journal_trend.ml` and `lib/librarian/librarian_history_effects.ml`, `lib/librarian/librarian_snapshot_change.ml` | 96 |
 | `memory_support` | `proofs/memory_support/MemorySupportLaws.v` | `lib/memory_balance_laws/memory_support_laws.{ml,mli}` | `lib/librarian/librarian_history_inventory.ml`, `lib/keeper/keeper_memory_support_queue.ml` | 40 |
-| `verification_report` | `proofs/verification_report/VerificationReportLaws.v` | `lib/dashboard_rocq/verification_report_laws.{ml,mli}` | `lib/dashboard_rocq/dashboard_rocq.ml`, `rocq_registry.ml` and `lib/masc_tui/protocol/wire_rocq.ml` | 16 |
+| `verification_report` | `proofs/verification_report/VerificationReportLaws.v` | `lib/dashboard_rocq/verification_report_laws.{ml,mli}` | `lib/dashboard_rocq/dashboard_rocq.ml`, `rocq_registry.ml`, `lib/server/server_verification_watch.ml` and `lib/masc_tui/protocol/wire_rocq.ml` | 24 |
 
 ### Verification reports
 
@@ -98,6 +98,13 @@ The TUI also uses `valid` through the shared registry when checking each
 returned pair of counts. A remote reader cannot compare local source bytes.
 The proof describes those observations. Authenticity of an unsigned
 report and atomic snapshots of multiple files remain outside its scope.
+The server uses `Refresh.decide` to accept batches only from confirmed
+native watches. `coverage_iff` characterizes the active generation over
+an arbitrary trace. A check after registration must confirm the same
+bindings, followed only by batches without drift. Loss, a failed read
+or a changed binding requires new coverage. Recovery invalidates all
+topics of that source. The proof assumes correct kernel hints and source
+scans. It does not establish delivery by the kernel or a connected client.
 See [the operator guide](../docs/guides/ROCQ-VERIFICATION.md).
 
 ### Turn log

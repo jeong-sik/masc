@@ -367,6 +367,10 @@ type shell_inputs =
   ; tasks : shell_tasks
   ; persisted_keepers : int option
   ; profiles : Keeper_types_profile.keeper_profile_snapshot
+  ; turns_24h : int option
+  ; cost_24h : float option
+  ; groups : Yojson.Safe.t
+  ; paths : Yojson.Safe.t
   }
 
 let shell_resolutions ~light ~profile_snapshot ~count_running ~project config =
@@ -430,11 +434,13 @@ let render_shell ?timing ~light ~inputs (config : Workspace.config) =
   (* These timings cover the work done by this view. The first read includes
      the task rollup and unanswered rejections. The paired light view measures
      access to the captured values, without charging the read twice. *)
+  let shared read select =
+    match inputs with
+    | None -> read ()
+    | Some (captured : shell_inputs) -> select captured
+  in
   let common label read select =
-    measure_ms label (fun () ->
-      match inputs with
-      | None -> read ()
-      | Some (shared : shell_inputs) -> select shared)
+    measure_ms label (fun () -> shared read select)
   in
   let measure_json_projection label f =
     measure_ms label (fun () ->
@@ -484,13 +490,13 @@ let render_shell ?timing ~light ~inputs (config : Workspace.config) =
         ~count_running:(fun () -> measure_ms "keepers" (fun () -> running_keeper_count config))
         ~project:measure_json_projection config
     in
-    let scorecard_24h_json, scorecard_24h_ms =
+    let (scorecard_24h_json, turns_24h, cost_24h), scorecard_24h_ms =
       measure_ms "scorecard_24h" (fun () ->
         let turns_24h_opt =
-          fleet_turns_24h_from_pulse
-            ~now:started_at
-            ~base_path:config.Workspace.base_path
-            configured_names
+          shared
+            (fun () ->
+               fleet_turns_24h_from_pulse ~now:started_at ~base_path:config.base_path configured_names)
+            (fun s -> s.turns_24h)
         in
         let verif_passed_opt, verif_rejected_opt =
           match verifications_24h_of_events ~config ~now:started_at ~light with
@@ -501,7 +507,9 @@ let render_shell ?timing ~light ~inputs (config : Workspace.config) =
           board_posts_24h_in_process ~config ~now:started_at ~light
         in
         let cost_24h_opt =
-          cost_24h_usd_in_process ~base_path:config.Workspace.base_path ~now:started_at
+          shared
+            (fun () -> cost_24h_usd_in_process ~base_path:config.base_path ~now:started_at)
+            (fun s -> s.cost_24h)
         in
         let additive_fields =
           (match turns_24h_opt with
@@ -514,15 +522,19 @@ let render_shell ?timing ~light ~inputs (config : Workspace.config) =
             ; "cost_24h_usd", Json_util.float_opt_to_json cost_24h_opt
             ]
         in
-        `Assoc (tasks.scorecard @ additive_fields))
+        `Assoc (tasks.scorecard @ additive_fields), turns_24h_opt, cost_24h_opt)
     in
-    let groups_json = keeper_groups_of_snapshot profile_snapshot configured_names in
+    let groups =
+      shared (fun () -> keeper_groups_of_snapshot profile_snapshot configured_names) (fun s -> s.groups)
+    in
     shell_projection_trace_finish trace Shell_trace_finished;
-    { status = status_json; tasks; persisted_keepers; profiles = profile_snapshot },
+    let paths = shared (fun () -> dashboard_shell_paths_json config) (fun s -> s.paths) in
+    { status = status_json; tasks; persisted_keepers; profiles = profile_snapshot
+    ; turns_24h; cost_24h; groups; paths },
     (`Assoc
       [ "generated_at", `String (Masc_domain.now_iso ())
       ; "status", status_json
-      ; "paths", dashboard_shell_paths_json config
+      ; "paths", paths
       ; ( "counts"
         , `Assoc
             [ "agents", `Int general_agents
@@ -533,7 +545,7 @@ let render_shell ?timing ~light ~inputs (config : Workspace.config) =
             ; "total_runtimes", `Int (general_agents + active_keepers)
             ] )
       ; "scorecard_24h", scorecard_24h_json
-      ; "groups", groups_json
+      ; "groups", groups
       ; "capabilities", Server_health_public.capabilities_json
       ; "persisted_keepers", Json_util.int_opt_to_json persisted_keepers
       ; "configured_keepers", `Int configured_keepers

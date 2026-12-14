@@ -127,9 +127,10 @@ type shell_payloads =
 
 val dashboard_shell_payloads : Workspace.config -> shell_payloads
 (** Build both views for one publication. Status, task and rejection counts,
-    persisted Keeper count and profiles are shared only within this call.
-    The light view keeps its own agent and runtime projections and omits
-    the board and verification scans. *)
+    persisted Keeper count, profiles, groups, paths, and the observations
+    of turns and cost are shared only within this call. The light view
+    keeps its own agent and runtime projections and omits the board and
+    verification scans. *)
 
 (** The two fields the shell payload's scorecard carries about rejections
     nobody has answered. ["unanswered_rejections"] counts those the backlog

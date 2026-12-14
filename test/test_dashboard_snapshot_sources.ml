@@ -25,7 +25,20 @@ let test_shell_inputs_expire_after_one_publication () =
           let views = Server_dashboard_http_core.dashboard_shell_payloads config in
           let count = tasks views.shell in
           check int "both views count the same tasks" count (tasks views.shell_light);
-          let fields = Yojson.Safe.Util.(views.shell_light |> member "scorecard_24h" |> to_assoc) in
+          let scorecard json = Yojson.Safe.Util.(json |> member "scorecard_24h" |> to_assoc) in
+          let fields = scorecard views.shell_light in
+          let full_fields = scorecard views.shell in
+          List.iter
+            (fun key ->
+               check bool ("both views carry the same observation of " ^ key) true
+                 (List.assoc_opt key full_fields = List.assoc_opt key fields))
+            [ "turns_24h"; "cost_24h_usd" ];
+          List.iter
+            (fun key ->
+               let field = Yojson.Safe.Util.member key in
+               check bool ("same " ^ key) true
+                 (Yojson.Safe.equal (field views.shell) (field views.shell_light)))
+            [ "groups"; "paths" ];
           List.iter (fun key ->
             check bool ("light leaves " ^ key ^ " null") true
               (List.assoc_opt key fields = Some `Null))

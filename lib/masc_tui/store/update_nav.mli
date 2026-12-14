@@ -331,7 +331,9 @@ val hidden_verif_toast_msg : Model.t -> Say.t
 (** What a service's row of the identity tab reaches. *)
 type identity_service_accounts =
   | Default_only  (** The service's row acts on [default]. *)
-  | Account_rows_follow  (** The service's row acts on no account. *)
+  | Account_rows_follow
+      (** Refresh and disconnect on the service's row reach no account; a
+          login there still starts [default], the account it names. *)
   | Accounts_unlisted of string
       (** The service's row acts on [default]; the account folders did not list. *)
 

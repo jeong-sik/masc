@@ -9478,6 +9478,19 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
     (row_names m_unlisted);
   Alcotest.(check bool) "U twice on an unlisted service row disconnects default" true
     (has_cmd (disconnects "default") (press_u_twice (select "service:unlisted" m_unlisted)));
+  Alcotest.(check bool) "refresh on an unlisted service row refreshes default" true
+    (has_cmd (refreshes "default") (refresh (select "service:unlisted" m_unlisted)));
+  (* [l] logs default in from its row; another account's login carries a
+     name the pending login does not keep, so it sends nothing. *)
+  let logs_in = function
+    | Cmd.Http_post { req = Cmd.Post_oauth_login { provider = "openai"; _ }; _ } -> true
+    | _ -> false
+  in
+  let press_l m = snd (step m (char_key "l")) in
+  Alcotest.(check bool) "l on the default row logs default in" true
+    (has_cmd logs_in (press_l (select "default" m_two)));
+  Alcotest.(check bool) "l on the work row sends no login" false
+    (has_cmd logs_in (press_l (select "work" m_two)));
 
   (* 6. Space ZERO-POST / ZERO-FETCH guarantee in Keeper_memory (non-Facts-Tree view) *)
   let m_mem_dive =

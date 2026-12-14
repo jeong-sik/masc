@@ -4085,7 +4085,9 @@ let code_fuzzy_matches ~query (m : Model.t) : string list =
    is the service's on every row. *)
 type identity_service_accounts =
   | Default_only  (** The service's row acts on [default]. *)
-  | Account_rows_follow  (** The service's row acts on no account. *)
+  | Account_rows_follow
+      (** Refresh and disconnect on the service's row reach no account; a
+          login there still starts [default], the account it names. *)
   | Accounts_unlisted of string
       (** The service's row acts on [default]; the account folders did not list. *)
 

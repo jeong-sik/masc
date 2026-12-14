@@ -15,8 +15,9 @@ import { apiGet, type ApiError } from '../../core/transport'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { readInstantMs } from '../../lib/format-time'
 import { err, ok, type Result } from '../../lib/result'
+import type { FeedBoardPostsQuery } from '../../__generated__/FeedBoardPostsQuery.graphql'
 import type { FeedTasksQuery } from '../../__generated__/FeedTasksQuery.graphql'
-import { decodeBoardPost, type BoardPostItem } from '../../workspaces/knowledge/types'
+import type { BoardPostItem } from '../../workspaces/knowledge/types'
 import {
   decodeSchedulesResponse,
   type ScheduleRow,
@@ -33,12 +34,31 @@ const tasksKey = 'shell:notifications:tasks'
 const asksKey = 'shell:notifications:asks'
 const schedulesKey = 'shell:notifications:schedules'
 
-/** The Board tab's default view (signal-only, system posts out), shorter. */
-export const NOTIFICATION_BOARD_PATH =
-  '/api/v1/dashboard/board?sort_by=recent&limit=50&signal_only=true&exclude_system=true'
 const OPEN_ASKS_PATH = '/api/v1/keepers/asks?include_resolved=false'
 /** Active rows only: a finished run is read from `lastWake`, an ended one from its absence. */
 const SCHEDULES_PATH = '/api/v1/dashboard/scheduled-automation?active_only=true'
+
+/** The Board tab's default view (signal-only, system posts out), shorter. */
+const feedBoardPostsQuery = graphql`
+  query FeedBoardPostsQuery {
+    boardPosts(
+      sortBy: RECENT
+      limit: 50
+      signalOnly: true
+      excludeSystem: true
+    ) {
+      posts {
+        postId
+        title
+        body
+        author
+        replyCount
+        createdAtIso
+        postKind
+      }
+    }
+  }
+`
 
 const feedTasksQuery = graphql`
   query FeedTasksQuery {
@@ -87,14 +107,70 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function decodeBoardFeed(raw: unknown): BoardFeedPost[] {
-  if (!isRecord(raw) || !Array.isArray(raw.posts)) throw new Error('Board 목록 응답 형식이 잘못되었습니다.')
-  const posts: BoardPostItem[] = []
-  for (const item of raw.posts) {
-    const post = decodeBoardPost(item)
+type RelayBoardFeedPost = FeedBoardPostsQuery['response']['boardPosts']['posts'][number]
+
+function mapFeedBoardPostKind(kind: RelayBoardFeedPost['postKind']): BoardPostItem['postKind'] {
+  switch (kind) {
+    case 'HUMAN':
+      return 'direct'
+    case 'AUTOMATION':
+      return 'automation'
+    case 'SYSTEM':
+      return 'system'
+    default: {
+      const unnamed: '%future added value' = kind
+      void unnamed
+      return null
+    }
+  }
+}
+
+function firstLineTitleFallback(body: string): string {
+  const nl = body.indexOf('\n')
+  const firstLine = (nl === -1 ? body : body.slice(0, nl)).trim()
+  return firstLine.length > 0 ? firstLine.slice(0, 80) : '제목 없음'
+}
+
+function mapFeedBoardPost(raw: RelayBoardFeedPost): BoardFeedPost | null {
+  const id = typeof raw.postId === 'string' ? raw.postId.trim() : ''
+  const author = typeof raw.author === 'string' ? raw.author.trim() : ''
+  if (!id || !author) return null
+  const body = typeof raw.body === 'string' ? raw.body : ''
+  const titleRaw = typeof raw.title === 'string' ? raw.title.trim() : ''
+  const title = titleRaw.length > 0 ? titleRaw : firstLineTitleFallback(body)
+  const commentCount = typeof raw.replyCount === 'number' && Number.isFinite(raw.replyCount)
+    ? raw.replyCount
+    : 0
+  const createdAt = typeof raw.createdAtIso === 'string' ? raw.createdAtIso : ''
+  return {
+    id,
+    title,
+    author,
+    commentCount,
+    createdAt,
+    postKind: mapFeedBoardPostKind(raw.postKind),
+  }
+}
+
+async function fetchBoardFeed(signal: AbortSignal): Promise<Result<readonly BoardFeedPost[], ApiError>> {
+  const res = await fetchRelayQuery<FeedBoardPostsQuery>(feedBoardPostsQuery, {}, { signal })
+  if (!res.ok) return res
+  const rawPosts = res.value?.boardPosts?.posts
+  if (!Array.isArray(rawPosts)) {
+    return err({
+      kind: 'decode',
+      status: 200,
+      code: 'decode_failed',
+      message: 'Board 목록 응답 형식이 잘못되었습니다.',
+      retryable: false,
+    })
+  }
+  const posts: BoardFeedPost[] = []
+  for (const item of rawPosts) {
+    const post = mapFeedBoardPost(item)
     if (post !== null) posts.push(post)
   }
-  return posts
+  return ok(posts)
 }
 
 function decodeOpenAsks(raw: unknown): OpenAskFeedRow[] {
@@ -140,7 +216,7 @@ function valueOf<T>(observed: Observed<T> | null): T | null {
 export async function readBoardFeed(reason: FetchReason): Promise<readonly BoardFeedPost[] | null> {
   return valueOf(await resourceCache.fetch<readonly BoardFeedPost[]>(
     boardKey,
-    (signal) => apiGet<readonly BoardFeedPost[]>(NOTIFICATION_BOARD_PATH, { signal, decode: decodeBoardFeed }),
+    fetchBoardFeed,
     options(reason),
   ))
 }

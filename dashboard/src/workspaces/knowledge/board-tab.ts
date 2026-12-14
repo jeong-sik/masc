@@ -3,9 +3,10 @@
  *
  * - `MasterDetail` + `VirtualList` (zero eager 200-post DOM explosion).
  * - Signal-only default filter ON (matching TUI `#6`), toggleable to All.
- * - Workspace members read the feed from `GET /api/v1/dashboard/board`,
- *   hearths from `Query.boardHearths`, and post detail / sub-boards from `/api/v1/board/*`.
- * - Sub-boards & Hearths filter (`Query.boardHearths`, `/api/v1/board/sub-boards`).
+ * - Workspace members read the feed (`Query.boardPosts`), hearths
+ *   (`Query.boardHearths`), sub-boards (`Query.boardSubBoards`), and post
+ *   detail / comment pagination (`Query.boardPost`) via GraphQL/Relay.
+ * - Sub-boards & Hearths filter (`Query.boardHearths`, `Query.boardSubBoards`).
  * - Succession Chain folding (closed posts with `successor_id` fold into head thread).
  * - Zero-count emoji reactions collapsed behind a single `[+☺]` trigger (`#29` V2!).
  * - Member CRUD (Admin + Worker): create post, reply/comment, upvote/downvote, react.
@@ -50,13 +51,36 @@ import {
   subscribeObserverReconnect,
   subscribeObserverResync,
 } from '../../core/observer'
+import {
+  dedupeAttachments,
+  inferAttachmentKind,
+  type AttachmentKind,
+  type AttachmentOrigin,
+  type AttachmentRef,
+} from '../../api/attachments'
+import { boardTypedMedia, normalizeBoardAttachments, type BoardTypedMedia } from '../../api/board'
 import { graphql } from 'relay-runtime'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
-import { apiGet, apiMutate, type ApiError } from '../../core/transport'
+import { apiMutate, type ApiError } from '../../core/transport'
 import type { BoardTabHearthsQuery } from '../../__generated__/BoardTabHearthsQuery.graphql'
+import type { BoardTabPostQuery } from '../../__generated__/BoardTabPostQuery.graphql'
+import type {
+  BoardAttachmentMediaKind,
+  BoardAttachmentOrigin,
+  BoardPostKind,
+  BoardSortOrder,
+  BoardTabPostsQuery,
+  BoardVisibility,
+  BoardVoteDirection,
+} from '../../__generated__/BoardTabPostsQuery.graphql'
+import type {
+  BoardSubBoardAccess,
+  BoardTabSubBoardsQuery,
+} from '../../__generated__/BoardTabSubBoardsQuery.graphql'
 import { formatRelativeTime } from '../../lib/format-time'
-import { ok } from '../../lib/result'
+import { extractAttachmentIdFromPath, isWorkspaceMediaPath } from '../../lib/keeper-media'
+import { err, ok } from '../../lib/result'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { MasterDetail } from '../../components/primitives/master-detail'
 import { RefreshButton } from '../../components/primitives/refresh-button'
@@ -64,11 +88,11 @@ import { VirtualList } from '../../components/primitives/virtual-list'
 import { currentRoute } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import {
+  asFiniteNumber,
   asNonEmptyString,
   asSafeInt,
   asString,
-  decodeBoardComment,
-  decodeBoardPost,
+  asStringArray,
   foldSuccessionChains,
   isRecord,
   partitionReactions,
@@ -76,6 +100,7 @@ import {
   type BoardCommentItem,
   type BoardCommentPageInfo,
   type BoardHearthItem,
+  type BoardPostCloseState,
   type BoardPostItem,
   type BoardReactionSummary,
   type FoldedBoardEntry,
@@ -112,18 +137,10 @@ function postedCommentId(ack: unknown, postId: string): string | null {
   }
 }
 
-function decodeCommentPageInfo(raw: unknown): BoardCommentPageInfo | null {
-  if (!isRecord(raw)) return null
-  const offset = asSafeInt(raw.offset)
-  const returned = asSafeInt(raw.returned)
-  const total = asSafeInt(raw.total)
-  if (offset === null || returned === null || total === null) return null
-  return {
-    offset,
-    returned,
-    total,
-    nextOffset: asSafeInt(raw.next_offset),
-  }
+function firstLineTitleFallback(body: string): string {
+  const nl = body.indexOf('\n')
+  const firstLine = (nl === -1 ? body : body.slice(0, nl)).trim()
+  return firstLine.length > 0 ? firstLine.slice(0, 80) : '제목 없음'
 }
 
 function renderPostOrigin(post: BoardPostItem) {
@@ -260,6 +277,614 @@ const boardTabHearthsQuery = graphql`
   }
 `
 
+const boardTabPostsQuery = graphql`
+  query BoardTabPostsQuery(
+    $sortBy: BoardSortOrder
+    $limit: Int
+    $signalOnly: Boolean
+    $excludeSystem: Boolean
+    $hearth: String
+  ) {
+    boardPosts(
+      sortBy: $sortBy
+      limit: $limit
+      signalOnly: $signalOnly
+      excludeSystem: $excludeSystem
+      hearth: $hearth
+    ) {
+      hasMore
+      filteredOutCount
+      signalScanTruncated
+      posts {
+        postId
+        author
+        title
+        body
+        origin {
+          turnRef
+          source
+        }
+        hearth
+        postKind
+        visibility
+        audience {
+          __typename
+          ... on BoardAudienceTargets {
+            targets
+          }
+          ... on BoardAudienceBroadcast {
+            broadcast
+          }
+          ... on BoardAudienceThreadParticipants {
+            threadParticipants
+          }
+          ... on BoardAudienceDiscoverable {
+            discoverable
+          }
+        }
+        pinned
+        votes
+        currentVote
+        replyCount
+        createdAtIso
+        updatedAtIso
+        reactions {
+          emoji
+          count
+          reacted
+        }
+        supportedReactionEmojis
+        attachments {
+          attachmentId
+          sha256
+          url
+          mimeType
+          kind
+          bytes
+          width
+          height
+          filename
+          origin
+          createdAtUnix
+          retention
+        }
+        metaJson
+        closed {
+          closedBy
+          closedAtIso
+          successorId
+          summary
+        }
+        isSignal
+      }
+    }
+  }
+`
+
+const boardTabSubBoardsQuery = graphql`
+  query BoardTabSubBoardsQuery {
+    boardSubBoards {
+      __typename
+      ... on BoardSubBoardsReady {
+        subBoards {
+          subBoardId
+          slug
+          name
+          description
+          access
+          postCount
+        }
+      }
+      ... on BoardSubBoardsUnavailable {
+        detail
+      }
+    }
+  }
+`
+
+const boardTabPostQuery = graphql`
+  query BoardTabPostQuery(
+    $id: String!
+    $commentLimit: Int
+    $commentOffset: Int
+    $commentFocus: String
+    $includeContext: Boolean!
+  ) {
+    boardPost(
+      id: $id
+      commentLimit: $commentLimit
+      commentOffset: $commentOffset
+      commentFocus: $commentFocus
+    ) {
+      __typename
+      ... on BoardPostFound {
+        post {
+          postId
+          author
+          title
+          body
+          origin {
+            turnRef
+            source
+          }
+          hearth
+          postKind
+          visibility
+          audience {
+            __typename
+            ... on BoardAudienceTargets {
+              targets
+            }
+            ... on BoardAudienceBroadcast {
+              broadcast
+            }
+            ... on BoardAudienceThreadParticipants {
+              threadParticipants
+            }
+            ... on BoardAudienceDiscoverable {
+              discoverable
+            }
+          }
+          pinned
+          votes
+          currentVote
+          replyCount
+          createdAtIso
+          updatedAtIso
+          reactions {
+            emoji
+            count
+            reacted
+          }
+          supportedReactionEmojis
+          attachments {
+            attachmentId
+            sha256
+            url
+            mimeType
+            kind
+            bytes
+            width
+            height
+            filename
+            origin
+            createdAtUnix
+            retention
+          }
+          metaJson
+          closed {
+            closedBy
+            closedAtIso
+            successorId
+            summary
+          }
+          isSignal
+        }
+        comments {
+          commentId
+          postId
+          parentId
+          author
+          content
+          createdAtIso
+          votes
+          currentVote
+          reactions {
+            emoji
+            count
+            reacted
+          }
+          attachments {
+            attachmentId
+            sha256
+            url
+            mimeType
+            kind
+            bytes
+            width
+            height
+            filename
+            origin
+            createdAtUnix
+            retention
+          }
+          audience {
+            __typename
+            ... on BoardAudienceTargets {
+              targets
+            }
+            ... on BoardAudienceBroadcast {
+              broadcast
+            }
+            ... on BoardAudienceThreadParticipants {
+              threadParticipants
+            }
+            ... on BoardAudienceDiscoverable {
+              discoverable
+            }
+          }
+        }
+        commentPage {
+          offset
+          returned
+          total
+          nextOffset
+        }
+        commentContext @include(if: $includeContext) {
+          comment {
+            commentId
+            postId
+            parentId
+            author
+            content
+            createdAtIso
+            votes
+            currentVote
+            reactions {
+              emoji
+              count
+              reacted
+            }
+            attachments {
+              attachmentId
+              sha256
+              url
+              mimeType
+              kind
+              bytes
+              width
+              height
+              filename
+              origin
+              createdAtUnix
+              retention
+            }
+            audience {
+              __typename
+              ... on BoardAudienceTargets {
+                targets
+              }
+              ... on BoardAudienceBroadcast {
+                broadcast
+              }
+              ... on BoardAudienceThreadParticipants {
+                threadParticipants
+              }
+              ... on BoardAudienceDiscoverable {
+                discoverable
+              }
+            }
+          }
+        }
+      }
+      ... on BoardPostNotFound {
+        postId
+      }
+      ... on BoardPostInvalidPage {
+        detail
+      }
+      ... on BoardPostUnavailable {
+        detail
+      }
+    }
+  }
+`
+
+type RelayBoardPost = BoardTabPostsQuery['response']['boardPosts']['posts'][number]
+type RelayBoardPostFound = Extract<
+  BoardTabPostQuery['response']['boardPost'],
+  { readonly __typename: 'BoardPostFound' }
+>
+type RelayBoardComment = RelayBoardPostFound['comments'][number]
+type RelayBoardAttachment = RelayBoardPost['attachments'][number]
+type RelayBoardAudience = NonNullable<RelayBoardPost['audience']>
+type RelayBoardReaction = RelayBoardPost['reactions'][number]
+type RelayBoardCommentPage = RelayBoardPostFound['commentPage']
+
+function mapRelayBoardSortOrder(
+  sortBy: 'recent' | 'hot' | 'trending' | 'discussed',
+): BoardSortOrder {
+  switch (sortBy) {
+    case 'recent':
+      return 'RECENT'
+    case 'hot':
+      return 'HOT'
+    case 'trending':
+      return 'TRENDING'
+    case 'discussed':
+      return 'DISCUSSED'
+  }
+}
+
+function mapRelayBoardPostKind(kind: BoardPostKind): BoardPostItem['postKind'] {
+  switch (kind) {
+    case 'HUMAN':
+      return 'direct'
+    case 'AUTOMATION':
+      return 'automation'
+    case 'SYSTEM':
+      return 'system'
+    default: {
+      const unnamed: '%future added value' = kind
+      void unnamed
+      return null
+    }
+  }
+}
+
+function mapRelayBoardVisibility(visibility: BoardVisibility): string | null {
+  switch (visibility) {
+    case 'PUBLIC':
+      return 'public'
+    case 'UNLISTED':
+      return 'unlisted'
+    case 'INTERNAL':
+      return 'internal'
+    case 'DIRECT':
+      return 'direct'
+    default: {
+      const unnamed: '%future added value' = visibility
+      void unnamed
+      return null
+    }
+  }
+}
+
+function mapRelayBoardVoteDirection(
+  dir: BoardVoteDirection | null | undefined,
+): 'up' | 'down' | null {
+  if (dir == null) return null
+  switch (dir) {
+    case 'UP':
+      return 'up'
+    case 'DOWN':
+      return 'down'
+    default: {
+      const unnamed: '%future added value' = dir
+      void unnamed
+      return null
+    }
+  }
+}
+
+function mapRelayBoardAudience(
+  raw: RelayBoardAudience | null | undefined,
+): BoardAudience | null {
+  if (!raw) return null
+  switch (raw.__typename) {
+    case 'BoardAudienceTargets':
+      return { kind: 'targets', targets: asStringArray(raw.targets) }
+    case 'BoardAudienceBroadcast':
+      return { kind: 'broadcast' }
+    case 'BoardAudienceThreadParticipants':
+      return { kind: 'thread_participants' }
+    case 'BoardAudienceDiscoverable':
+      return { kind: 'discoverable' }
+    default: {
+      const unnamed: '%other' = raw.__typename
+      void unnamed
+      return null
+    }
+  }
+}
+
+function mapRelayAttachmentKind(
+  kind: BoardAttachmentMediaKind,
+  mimeType: string,
+): AttachmentKind {
+  switch (kind) {
+    case 'IMAGE':
+      return 'image'
+    case 'AUDIO':
+      return 'audio'
+    case 'VIDEO':
+      return 'video'
+    case 'DOCUMENT':
+      return 'document'
+    default: {
+      const unnamed: '%future added value' = kind
+      void unnamed
+      return inferAttachmentKind(mimeType)
+    }
+  }
+}
+
+function mapRelayAttachmentOrigin(
+  origin: BoardAttachmentOrigin,
+): AttachmentOrigin | undefined {
+  switch (origin) {
+    case 'USER_UPLOAD':
+      return 'user_upload'
+    case 'TOOL_CAPTURE':
+      return 'tool_capture'
+    case 'MODEL_GENERATED':
+      return 'model_generated'
+    case 'CONNECTOR_INBOUND':
+      return 'connector_inbound'
+    default: {
+      const unnamed: '%future added value' = origin
+      void unnamed
+      return undefined
+    }
+  }
+}
+
+function mapRelayBoardAttachments(
+  rows: readonly RelayBoardAttachment[] | null | undefined,
+): readonly AttachmentRef[] {
+  if (!rows || !Array.isArray(rows)) return []
+  const decoded: AttachmentRef[] = []
+  for (const row of rows) {
+    const url = asNonEmptyString(row.url)
+    if (!url || !isWorkspaceMediaPath(url)) continue
+    const attachmentId = asNonEmptyString(row.attachmentId) ?? extractAttachmentIdFromPath(url) ?? url
+    const sha256FromId = attachmentId.startsWith('att_') ? attachmentId.slice(4) : ''
+    const sha256 = asNonEmptyString(row.sha256) ?? sha256FromId
+    const mimeType = asNonEmptyString(row.mimeType) ?? 'application/octet-stream'
+    const kind = mapRelayAttachmentKind(row.kind, mimeType)
+    const bytes = Math.max(0, Math.trunc(asFiniteNumber(row.bytes) ?? 0))
+    const width = typeof row.width === 'number' && Number.isInteger(row.width) && row.width > 0
+      ? row.width
+      : null
+    const height = typeof row.height === 'number' && Number.isInteger(row.height) && row.height > 0
+      ? row.height
+      : null
+    const filename = asNonEmptyString(row.filename)
+    const origin = mapRelayAttachmentOrigin(row.origin)
+    const createdAtUnix = asFiniteNumber(row.createdAtUnix) ?? undefined
+    const retention = asNonEmptyString(row.retention) ?? undefined
+    decoded.push({
+      id: attachmentId,
+      attachment_id: attachmentId,
+      sha256,
+      url,
+      mime_type: mimeType,
+      kind,
+      bytes,
+      ...(width !== null ? { width } : {}),
+      ...(height !== null ? { height } : {}),
+      ...(filename !== null ? { filename } : {}),
+      ...(origin !== undefined ? { origin } : {}),
+      ...(createdAtUnix !== undefined ? { created_at_unix: createdAtUnix } : {}),
+      ...(retention !== undefined ? { retention } : {}),
+    })
+  }
+  return dedupeAttachments(decoded)
+}
+
+function parseRelayTypedMedia(metaJson: string | null | undefined): readonly BoardTypedMedia[] {
+  if (typeof metaJson !== 'string' || metaJson.trim().length === 0) return []
+  try {
+    const parsed: unknown = JSON.parse(metaJson)
+    return isRecord(parsed)
+      ? boardTypedMedia(normalizeBoardAttachments(parsed.attachments))
+      : []
+  } catch {
+    return []
+  }
+}
+
+function mapRelayBoardReactions(
+  rows: readonly RelayBoardReaction[] | null | undefined,
+): readonly BoardReactionSummary[] {
+  if (!rows || !Array.isArray(rows)) return []
+  const reactions: BoardReactionSummary[] = []
+  for (const r of rows) {
+    const emoji = asNonEmptyString(r.emoji)
+    if (!emoji) continue
+    reactions.push({
+      emoji,
+      count: asFiniteNumber(r.count) ?? 0,
+      reacted: r.reacted === true,
+    })
+  }
+  return reactions
+}
+
+function mapRelayBoardPost(raw: RelayBoardPost | null | undefined): BoardPostItem | null {
+  if (!raw) return null
+  const id = asNonEmptyString(raw.postId)
+  const author = asNonEmptyString(raw.author)
+  if (!id || !author) return null
+  const body = asString(raw.body, '')
+  const title = asNonEmptyString(raw.title) ?? firstLineTitleFallback(body)
+  const createdAt = asString(raw.createdAtIso, '')
+  const updatedAt = asNonEmptyString(raw.updatedAtIso) ?? createdAt
+
+  let closed: BoardPostCloseState | null = null
+  if (raw.closed) {
+    const closedBy = asNonEmptyString(raw.closed.closedBy)
+    if (closedBy) {
+      closed = {
+        closedBy,
+        closedAt: asString(raw.closed.closedAtIso, ''),
+        successorId: asNonEmptyString(raw.closed.successorId),
+        summary: asNonEmptyString(raw.closed.summary),
+      }
+    }
+  }
+
+  return {
+    id,
+    title,
+    body,
+    author,
+    originatingTurn: asNonEmptyString(raw.origin?.turnRef),
+    keeperAuthored: raw.origin?.source === 'masc_board_post',
+    hearth: asNonEmptyString(raw.hearth),
+    postKind: mapRelayBoardPostKind(raw.postKind),
+    visibility: mapRelayBoardVisibility(raw.visibility),
+    audience: mapRelayBoardAudience(raw.audience),
+    pinned: raw.pinned === true,
+    votes: asFiniteNumber(raw.votes) ?? 0,
+    currentVote: mapRelayBoardVoteDirection(raw.currentVote),
+    commentCount: asFiniteNumber(raw.replyCount) ?? 0,
+    createdAt,
+    updatedAt,
+    tags: [],
+    reactions: mapRelayBoardReactions(raw.reactions),
+    supportedReactionEmojis: asStringArray(raw.supportedReactionEmojis),
+    attachments: mapRelayBoardAttachments(raw.attachments),
+    typedMedia: parseRelayTypedMedia(raw.metaJson),
+    closed,
+    isSignal: typeof raw.isSignal === 'boolean' ? raw.isSignal : null,
+  }
+}
+
+function mapRelayBoardComment(
+  raw: RelayBoardComment | null | undefined,
+): BoardCommentItem | null {
+  if (!raw) return null
+  const id = asNonEmptyString(raw.commentId)
+  const author = asNonEmptyString(raw.author)
+  if (!id || !author) return null
+  return {
+    id,
+    postId: asString(raw.postId, ''),
+    parentId: asNonEmptyString(raw.parentId),
+    author,
+    content: asString(raw.content, ''),
+    createdAt: asString(raw.createdAtIso, ''),
+    votes: asFiniteNumber(raw.votes) ?? 0,
+    currentVote: mapRelayBoardVoteDirection(raw.currentVote),
+    reactions: mapRelayBoardReactions(raw.reactions),
+    attachments: mapRelayBoardAttachments(raw.attachments),
+    audience: mapRelayBoardAudience(raw.audience),
+  }
+}
+
+function mapRelayCommentPageInfo(
+  raw: RelayBoardCommentPage | null | undefined,
+): BoardCommentPageInfo | null {
+  if (!raw) return null
+  const offset = asSafeInt(raw.offset)
+  const returned = asSafeInt(raw.returned)
+  const total = asSafeInt(raw.total)
+  if (offset === null || returned === null || total === null) return null
+  return {
+    offset,
+    returned,
+    total,
+    nextOffset: asSafeInt(raw.nextOffset),
+  }
+}
+
+function mapRelaySubBoardAccess(access: BoardSubBoardAccess): SubBoardItem['access'] {
+  switch (access) {
+    case 'OPEN':
+      return 'open'
+    case 'MEMBERS_ONLY':
+      return 'members_only'
+    case 'OWNER_ONLY':
+      return 'owner_only'
+    default: {
+      const unnamed: '%future added value' = access
+      void unnamed
+      return 'open'
+    }
+  }
+}
+
 const EMPTY_BOARD_BUNDLE: BoardBundle = {
   posts: [],
   hearths: [],
@@ -280,14 +905,14 @@ function boardCacheKeyFor(
   sortBy: 'recent' | 'hot' | 'trending' | 'discussed',
   signalOnly: boolean,
   selectedHearth: string,
-): { readonly params: URLSearchParams; readonly cacheKey: string } {
+): { readonly sortOrder: BoardSortOrder; readonly cacheKey: string } {
   const params = new URLSearchParams({ sort_by: sortBy, limit: '200' })
   if (signalOnly) {
     params.set('signal_only', 'true')
     params.set('exclude_system', 'true')
   }
   if (selectedHearth) params.set('hearth', selectedHearth)
-  return { params, cacheKey: `kn:board:${params.toString()}` }
+  return { sortOrder: mapRelayBoardSortOrder(sortBy), cacheKey: `kn:board:${params.toString()}` }
 }
 
 export function BoardTab(props: WorkspaceViewProps) {
@@ -382,25 +1007,42 @@ export function BoardTab(props: WorkspaceViewProps) {
     }
     if (reason !== 'sse') setLoading(true)
     setLoadError(null)
-    const { params, cacheKey } = boardCacheKeyFor(sortBy, signalOnly, selectedHearth)
+    const { sortOrder, cacheKey } = boardCacheKeyFor(sortBy, signalOnly, selectedHearth)
 
     const obs = await resourceCache.fetch<BoardBundle>(
       cacheKey,
       async (signal) => {
         const [postsRes, hearthsRes, subBoardsRes] = await Promise.all([
-          apiGet<unknown>(`/api/v1/dashboard/board?${params.toString()}`, { signal }),
+          fetchRelayQuery<BoardTabPostsQuery>(
+            boardTabPostsQuery,
+            {
+              sortBy: sortOrder,
+              limit: 200,
+              signalOnly,
+              excludeSystem: signalOnly,
+              hearth: selectedHearth || null,
+            },
+            { signal },
+          ),
           fetchRelayQuery<BoardTabHearthsQuery>(boardTabHearthsQuery, {}, { signal }),
-          apiGet<unknown>('/api/v1/board/sub-boards', { signal }),
+          fetchRelayQuery<BoardTabSubBoardsQuery>(boardTabSubBoardsQuery, {}, { signal }),
         ])
         if (!postsRes.ok) return postsRes
 
-        const rawFeed = isRecord(postsRes.value) ? postsRes.value : null
+        const boardPosts = postsRes.value?.boardPosts
+        if (!boardPosts || !Array.isArray(boardPosts.posts as unknown)) {
+          return err({
+            kind: 'decode',
+            status: 200,
+            code: 'decode_failed',
+            message: 'Board 목록 응답 형식이 잘못되었습니다.',
+            retryable: false,
+          })
+        }
         const posts: BoardPostItem[] = []
-        if (rawFeed && Array.isArray(rawFeed.posts)) {
-          for (const raw of rawFeed.posts) {
-            const p = decodeBoardPost(raw)
-            if (p) posts.push(p)
-          }
+        for (const raw of boardPosts.posts) {
+          const p = mapRelayBoardPost(raw)
+          if (p) posts.push(p)
         }
 
         const hearths: BoardHearthItem[] = []
@@ -418,34 +1060,56 @@ export function BoardTab(props: WorkspaceViewProps) {
         }
 
         const subBoards: SubBoardItem[] = []
-        if (subBoardsRes.ok && isRecord(subBoardsRes.value) && Array.isArray(subBoardsRes.value.sub_boards)) {
-          for (const sb of subBoardsRes.value.sub_boards) {
-            if (!isRecord(sb)) continue
-            const id = asNonEmptyString(sb.id)
-            const slug = asNonEmptyString(sb.slug)
-            if (!id || !slug) continue
-            const access = sb.access === 'members_only' || sb.access === 'owner_only' ? sb.access : 'open'
-            subBoards.push({
-              id,
-              slug,
-              name: asString(sb.name, slug),
-              description: asString(sb.description, ''),
-              access,
-              postCount: asSafeInt(sb.post_count) ?? 0,
-            })
-          }
+        if (!subBoardsRes.ok) {
+          filterFailures.push(`Sub-board 목록 조회 실패: ${subBoardsRes.error.message}`)
         } else {
-          filterFailures.push(
-            `Sub-board 목록 조회 실패: ${subBoardsRes.ok ? '응답 형식이 예상과 다릅니다' : subBoardsRes.error.message}`,
-          )
+          const sbResult = subBoardsRes.value?.boardSubBoards
+          if (!sbResult) {
+            filterFailures.push('Sub-board 목록 조회 실패: 응답 형식이 예상과 다릅니다')
+          } else {
+            switch (sbResult.__typename) {
+              case 'BoardSubBoardsReady': {
+                const rows = sbResult.subBoards
+                if (Array.isArray(rows as unknown)) {
+                  for (const sb of rows) {
+                    const id = asNonEmptyString(sb.subBoardId)
+                    const slug = asNonEmptyString(sb.slug)
+                    if (!id || !slug) continue
+                    subBoards.push({
+                      id,
+                      slug,
+                      name: asString(sb.name, slug),
+                      description: asString(sb.description, ''),
+                      access: mapRelaySubBoardAccess(sb.access),
+                      postCount: asSafeInt(sb.postCount) ?? 0,
+                    })
+                  }
+                } else {
+                  filterFailures.push('Sub-board 목록 조회 실패: 응답 형식이 예상과 다릅니다')
+                }
+                break
+              }
+              case 'BoardSubBoardsUnavailable':
+                filterFailures.push(
+                  `Sub-board 목록 조회 실패: ${asNonEmptyString(sbResult.detail) ?? '소스를 일시적으로 사용할 수 없습니다'}`,
+                )
+                break
+              default: {
+                const unnamed: '%other' = sbResult.__typename
+                void unnamed
+                filterFailures.push('Sub-board 목록 조회 실패: 응답 형식이 예상과 다릅니다')
+                break
+              }
+            }
+          }
         }
         return ok({
           posts,
           hearths,
           subBoards,
-          hasMore: rawFeed?.has_more === true,
-          filteredOutCount: asSafeInt(rawFeed?.filtered_out_count) ?? 0,
-          signalScanTruncated: rawFeed?.signal_scan_truncated === true,
+          hasMore: boardPosts.hasMore === true,
+          filteredOutCount: asSafeInt(boardPosts.filteredOutCount) ?? 0,
+          signalScanTruncated: boardPosts.signalScanTruncated === true,
           filterError: filterFailures.length > 0 ? filterFailures.join(' · ') : null,
         })
       },
@@ -506,13 +1170,17 @@ export function BoardTab(props: WorkspaceViewProps) {
       try {
         const replyView = replyViewRef.current
         const focusId = replyView?.postId === postId ? replyView.commentId : null
-        const params = new URLSearchParams({
-          format: 'flat',
-          comment_limit: String(COMMENT_PAGE_LIMIT),
-          comment_offset: '0',
-        })
-        if (focusId) params.set('comment_focus', focusId)
-        const res = await apiGet<unknown>(`/api/v1/board/${encodeURIComponent(postId)}?${params}`, { signal })
+        const res = await fetchRelayQuery<BoardTabPostQuery>(
+          boardTabPostQuery,
+          {
+            id: postId,
+            commentLimit: COMMENT_PAGE_LIMIT,
+            commentOffset: 0,
+            commentFocus: focusId,
+            includeContext: focusId !== null,
+          },
+          { signal },
+        )
         if (signal?.aborted || seq !== detailSeqRef.current) return
         setDetailLoading(false)
         if (!res.ok) {
@@ -522,24 +1190,52 @@ export function BoardTab(props: WorkspaceViewProps) {
           setDetailError(`게시글 상세/댓글 조회 실패: ${res.error.message}`)
           return
         }
-        if (!isRecord(res.value)) {
+        const boardPost = res.value?.boardPost
+        if (!boardPost) {
           if (!preserveOnError) setDetail(null)
           setDetailError('게시글 상세 응답 형식이 올바르지 않습니다.')
           return
         }
-        const postRaw = isRecord(res.value.post) ? res.value.post : res.value
-        const post = decodeBoardPost(postRaw)
+        let found: RelayBoardPostFound
+        switch (boardPost.__typename) {
+          case 'BoardPostFound':
+            found = boardPost
+            break
+          case 'BoardPostNotFound':
+            setMissingPostId(postId)
+            setDetail(null)
+            return
+          case 'BoardPostInvalidPage':
+            if (!preserveOnError) setDetail(null)
+            setDetailError(
+              `게시글 상세/댓글 조회 실패: ${asNonEmptyString(boardPost.detail) ?? '댓글 페이지 요청이 올바르지 않습니다'}`,
+            )
+            return
+          case 'BoardPostUnavailable':
+            if (!preserveOnError) setDetail(null)
+            setDetailError(
+              `게시글 상세/댓글 조회 실패: ${asNonEmptyString(boardPost.detail) ?? '게시글을 일시적으로 불러올 수 없습니다'}`,
+            )
+            return
+          default: {
+            const unnamed: '%other' = boardPost.__typename
+            void unnamed
+            if (!preserveOnError) setDetail(null)
+            setDetailError('게시글 상세 응답 형식이 올바르지 않습니다.')
+            return
+          }
+        }
+        const post = mapRelayBoardPost(found.post)
         if (!post) {
           if (!preserveOnError) setDetail(null)
           setDetailError('게시글 상세 파싱에 실패했습니다.')
           return
         }
-        const rawContext: readonly unknown[] = Array.isArray(res.value.comment_context) ? res.value.comment_context : []
-        const rawComments: readonly unknown[] = Array.isArray(res.value.comments) ? res.value.comments : rawContext
+        const rawComments = Array.isArray(found.comments as unknown) ? found.comments : []
         const comments: BoardCommentItem[] = []
         const seenIds = new Set<string>()
         for (const c of rawComments) {
-          const dec = decodeBoardComment(c)
+          const dec = mapRelayBoardComment(c)
           if (dec && !seenIds.has(dec.id)) {
             seenIds.add(dec.id)
             comments.push(dec)
@@ -547,15 +1243,18 @@ export function BoardTab(props: WorkspaceViewProps) {
         }
         // Supplemental context contains ancestors and the requested comment. The
         // numeric page alone owns the forward cursor and loaded-row count.
+        const rawContext = Array.isArray(found.commentContext as unknown) ? found.commentContext ?? [] : []
         const focusContext = focusId
-          ? rawContext.map(decodeBoardComment).filter((row): row is BoardCommentItem => row?.postId === postId)
+          ? rawContext
+              .map((entry) => mapRelayBoardComment(entry.comment))
+              .filter((row): row is BoardCommentItem => row !== null && row.postId === postId)
           : []
         let focusedComment = focusId
           ? comments.find((row) => row.id === focusId && row.postId === postId)
             ?? focusContext.find((row) => row.id === focusId)
             ?? null
           : null
-        let commentPage = decodeCommentPageInfo(res.value.comment_page)
+        let commentPage = mapRelayCommentPageInfo(found.commentPage)
 
         // Each HTTP request stays at COMMENT_PAGE_LIMIT (<= server max 100 in
         // Board_types.Limits.max_comment_page_limit). When refreshing a post
@@ -574,13 +1273,15 @@ export function BoardTab(props: WorkspaceViewProps) {
           && commentPage.nextOffset > prevExpectedOffset
         ) {
           const expectedOffset = commentPage.nextOffset
-          const pageParams = new URLSearchParams({
-            format: 'flat',
-            comment_limit: String(COMMENT_PAGE_LIMIT),
-            comment_offset: String(expectedOffset),
-          })
-          const nextRes = await apiGet<unknown>(
-            `/api/v1/board/${encodeURIComponent(postId)}?${pageParams}`,
+          const nextRes = await fetchRelayQuery<BoardTabPostQuery>(
+            boardTabPostQuery,
+            {
+              id: postId,
+              commentLimit: COMMENT_PAGE_LIMIT,
+              commentOffset: expectedOffset,
+              commentFocus: null,
+              includeContext: false,
+            },
             { signal },
           )
           if (signal?.aborted || seq !== detailSeqRef.current) return
@@ -590,19 +1291,46 @@ export function BoardTab(props: WorkspaceViewProps) {
             setDetailError(`게시글 상세/댓글 조회 실패: ${nextRes.error.message}`)
             return
           }
-          if (!isRecord(nextRes.value)) {
+          const nextBoardPost = nextRes.value?.boardPost
+          if (!nextBoardPost) {
             setDetailError('게시글 댓글 페이지 응답 형식이 올바르지 않아 기존 목록을 유지합니다.')
             return
           }
-          const nextPage = decodeCommentPageInfo(nextRes.value.comment_page)
+          let nextFound: RelayBoardPostFound
+          switch (nextBoardPost.__typename) {
+            case 'BoardPostFound':
+              nextFound = nextBoardPost
+              break
+            case 'BoardPostNotFound':
+              setMissingPostId(postId)
+              setDetail(null)
+              return
+            case 'BoardPostInvalidPage':
+              setDetailError(
+                `게시글 상세/댓글 조회 실패: ${asNonEmptyString(nextBoardPost.detail) ?? '댓글 페이지 요청이 올바르지 않습니다'}`,
+              )
+              return
+            case 'BoardPostUnavailable':
+              setDetailError(
+                `게시글 상세/댓글 조회 실패: ${asNonEmptyString(nextBoardPost.detail) ?? '게시글을 일시적으로 불러올 수 없습니다'}`,
+              )
+              return
+            default: {
+              const unnamed: '%other' = nextBoardPost.__typename
+              void unnamed
+              setDetailError('게시글 댓글 페이지 응답 형식이 올바르지 않아 기존 목록을 유지합니다.')
+              return
+            }
+          }
+          const nextPage = mapRelayCommentPageInfo(nextFound.commentPage)
           if (nextPage !== null && nextPage.offset !== expectedOffset) {
             setDetailError('게시글 댓글 페이지 순서가 어긋나 기존 목록을 유지합니다.')
             return
           }
-          const nextRaw = Array.isArray(nextRes.value.comments) ? nextRes.value.comments : []
+          const nextRaw = Array.isArray(nextFound.comments as unknown) ? nextFound.comments : []
           let added = 0
           for (const c of nextRaw) {
-            const dec = decodeBoardComment(c)
+            const dec = mapRelayBoardComment(c)
             if (dec && !seenIds.has(dec.id)) {
               seenIds.add(dec.id)
               comments.push(dec)
@@ -759,8 +1487,15 @@ export function BoardTab(props: WorkspaceViewProps) {
     setLoadingMoreComments(true)
     setDetailError(null)
     try {
-      const res = await apiGet<unknown>(
-        `/api/v1/board/${encodeURIComponent(targetPostId)}?format=flat&comment_limit=${COMMENT_PAGE_LIMIT}&comment_offset=${expectedOffset}`,
+      const res = await fetchRelayQuery<BoardTabPostQuery>(
+        boardTabPostQuery,
+        {
+          id: targetPostId,
+          commentLimit: COMMENT_PAGE_LIMIT,
+          commentOffset: expectedOffset,
+          commentFocus: null,
+          includeContext: false,
+        },
         { signal: ctrl.signal },
       )
       if (
@@ -776,14 +1511,40 @@ export function BoardTab(props: WorkspaceViewProps) {
         setDetailError(`추가 댓글 조회 실패: ${res.error.message}`)
         return
       }
-      if (!isRecord(res.value)) return
-      const rawComments = Array.isArray(res.value.comments) ? res.value.comments : []
+      const boardPost = res.value?.boardPost
+      if (!boardPost) return
+      let found: RelayBoardPostFound
+      switch (boardPost.__typename) {
+        case 'BoardPostFound':
+          found = boardPost
+          break
+        case 'BoardPostNotFound':
+          setMissingPostId(targetPostId)
+          setDetail(null)
+          return
+        case 'BoardPostInvalidPage':
+          setDetailError(
+            `추가 댓글 조회 실패: ${asNonEmptyString(boardPost.detail) ?? '댓글 페이지 요청이 올바르지 않습니다'}`,
+          )
+          return
+        case 'BoardPostUnavailable':
+          setDetailError(
+            `추가 댓글 조회 실패: ${asNonEmptyString(boardPost.detail) ?? '게시글을 일시적으로 불러올 수 없습니다'}`,
+          )
+          return
+        default: {
+          const unnamed: '%other' = boardPost.__typename
+          void unnamed
+          return
+        }
+      }
+      const rawComments = Array.isArray(found.comments as unknown) ? found.comments : []
       const nextComments: BoardCommentItem[] = []
       for (const c of rawComments) {
-        const dec = decodeBoardComment(c)
+        const dec = mapRelayBoardComment(c)
         if (dec) nextComments.push(dec)
       }
-      const nextPage = decodeCommentPageInfo(res.value.comment_page)
+      const nextPage = mapRelayCommentPageInfo(found.commentPage)
       if (nextPage !== null && nextPage.offset !== expectedOffset) return
       let mergedLen = 0
       let applied = false

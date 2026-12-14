@@ -29,6 +29,65 @@ const ATT_POST: AttachmentRef = {
   origin: 'user_upload',
 }
 
+const GQL_ATT_POST = {
+  attachmentId: ATT_POST.attachment_id,
+  sha256: ATT_POST.sha256,
+  url: ATT_POST.url,
+  mimeType: ATT_POST.mime_type,
+  kind: 'IMAGE',
+  bytes: ATT_POST.bytes,
+  width: ATT_POST.width ?? null,
+  height: ATT_POST.height ?? null,
+  filename: ATT_POST.filename ?? null,
+  origin: 'USER_UPLOAD',
+  createdAtUnix: 1_764_205_200,
+  retention: 'permanent',
+}
+
+function gqlBoardPost(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    postId: 'post-default',
+    author: 'keeper-a',
+    title: '제목',
+    body: '본문',
+    origin: null,
+    hearth: null,
+    postKind: 'HUMAN',
+    visibility: 'PUBLIC',
+    audience: null,
+    pinned: false,
+    votes: 0,
+    currentVote: null,
+    replyCount: 0,
+    createdAtIso: '2026-11-27T01:00:00Z',
+    updatedAtIso: '2026-11-27T01:00:00Z',
+    reactions: [],
+    supportedReactionEmojis: [],
+    attachments: [],
+    metaJson: null,
+    closed: null,
+    isSignal: true,
+    ...overrides,
+  }
+}
+
+function gqlBoardComment(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    commentId: 'comment-default',
+    postId: 'post-default',
+    parentId: null,
+    author: 'keeper-a',
+    content: '',
+    createdAtIso: '2026-11-27T01:05:00Z',
+    votes: 0,
+    currentVote: null,
+    reactions: [],
+    attachments: [],
+    audience: null,
+    ...overrides,
+  }
+}
+
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
@@ -41,27 +100,43 @@ describe('Board attachments decode, upload-first submit, and inline gallery rend
     authSession.value = makeSignedInSession({ role: 'admin', contentAccess: 'shared_read_only' })
     bumpSessionEpoch()
 
-    const post = {
-      id: 'post-shared', title: '공유 게시글', body: '공유 원본에서 읽은 본문입니다.',
-      author: 'keeper-a', votes_up: 2, is_signal: true,
-    }
+    const post = gqlBoardPost({
+      postId: 'post-shared',
+      title: '공유 게시글',
+      body: '공유 원본에서 읽은 본문입니다.',
+      author: 'keeper-a',
+      votes: 2,
+      isSignal: true,
+    })
     const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
-      const { pathname } = new URL(String(input), window.location.origin)
+      const url = new URL(String(input), window.location.origin)
       if ((init?.method ?? 'GET') !== 'GET') throw new Error('unexpected write')
-      const payload = pathname === '/api/v1/dashboard/board' ? { posts: [post] }
-        : pathname === '/api/v1/board/post-shared' ? {
-          post,
-          comments: [{ id: 'comment-shared', post_id: post.id, content: '공유 댓글입니다.', author: 'keeper-a' }],
-          comment_page: { offset: 0, returned: 1, total: 1, next_offset: null },
-        }
-          : pathname === '/graphql' ? { data: { boardHearths: [] } }
-            : { sub_boards: [] }
+      const op = url.pathname === '/graphql' ? url.searchParams.get('operationName') : null
+      const payload = op === 'BoardTabPostsQuery'
+        ? { data: { boardPosts: { hasMore: false, filteredOutCount: 0, signalScanTruncated: false, posts: [post] } } }
+        : op === 'BoardTabPostQuery'
+          ? {
+            data: {
+              boardPost: {
+                __typename: 'BoardPostFound',
+                post,
+                comments: [gqlBoardComment({ commentId: 'comment-shared', postId: 'post-shared', content: '공유 댓글입니다.', author: 'keeper-a' })],
+                commentPage: { offset: 0, returned: 1, total: 1, nextOffset: null },
+                commentContext: [],
+              },
+            },
+          }
+          : op === 'BoardTabHearthsQuery'
+            ? { data: { boardHearths: [] } }
+            : op === 'BoardTabSubBoardsQuery'
+              ? { data: { boardSubBoards: { __typename: 'BoardSubBoardsReady', subBoards: [] } } }
+              : {}
       return new Response(JSON.stringify(payload), { headers: { 'Content-Type': 'application/json' } })
     })
     vi.stubGlobal('fetch', fetchMock)
 
-    const view = render(html`<${BoardTab} subroute="board" entityId=${post.id} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
-    await view.findByText(post.body)
+    const view = render(html`<${BoardTab} subroute="board" entityId="post-shared" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    await view.findByText('공유 원본에서 읽은 본문입니다.')
     await view.findByText('공유 댓글입니다.')
     expect(view.queryByRole('button', { name: '+ 새 글' })).toBeNull()
     expect(view.queryByRole('button', { name: /비추천|답글|고정|삭제|반응 추가/ })).toBeNull()
@@ -69,7 +144,7 @@ describe('Board attachments decode, upload-first submit, and inline gallery rend
     expect(view.queryByRole('textbox', { name: /댓글/ })).toBeNull()
     fireEvent.click(view.getByRole('button', { name: '새로고침' }))
     await waitFor(() => {
-      expect(fetchMock.mock.calls.filter(([input]) => String(input).includes('/api/v1/dashboard/board'))).toHaveLength(2)
+      expect(fetchMock.mock.calls.filter(([input]) => String(input).includes('BoardTabPostsQuery'))).toHaveLength(2)
     })
     expect(fetchMock.mock.calls.every(([, init]) => (init?.method ?? 'GET') === 'GET')).toBe(true)
   })
@@ -105,21 +180,21 @@ describe('Board attachments decode, upload-first submit, and inline gallery rend
 
     let submittedPostBody: Record<string, unknown> | null = null
     let submittedCommentBody: Record<string, unknown> | null = null
-    const existingPost = {
-      id: 'post-existing',
+    const existingPost = gqlBoardPost({
+      postId: 'post-existing',
       title: '스크린샷 보고',
       body: '아래 이미지를 참고하세요.',
       author: 'keeper-a',
-      origin: { turn_ref: 'board-origin-trace#19' },
+      origin: { turnRef: 'board-origin-trace#19', source: null },
       hearth: 'design',
-      post_kind: 'direct',
-      is_signal: true,
+      postKind: 'HUMAN',
+      isSignal: true,
       votes: 2,
-      comment_count: 1,
-      created_at: '2026-11-27T01:00:00Z',
-      updated_at: '2026-11-27T01:00:00Z',
-      attachments: [ATT_POST],
-    }
+      replyCount: 1,
+      createdAtIso: '2026-11-27T01:00:00Z',
+      updatedAtIso: '2026-11-27T01:00:00Z',
+      attachments: [GQL_ATT_POST],
+    })
 
     const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
       const url = new URL(String(input), window.location.origin)
@@ -146,27 +221,43 @@ describe('Board attachments decode, upload-first submit, and inline gallery rend
           headers: { 'Content-Type': 'application/json' },
         })
       }
-      if (url.pathname === '/graphql' && url.search.includes('BoardTabHearthsQuery')) {
-        return new Response(JSON.stringify({ data: { boardHearths: [{ name: 'design', count: 1 }] } }), {
-          headers: { 'Content-Type': 'application/json' },
-        })
-      }
-      if (url.pathname === '/api/v1/board/sub-boards') {
-        return new Response(JSON.stringify({ sub_boards: [] }), {
-          headers: { 'Content-Type': 'application/json' },
-        })
-      }
-      if (url.pathname === '/api/v1/board/post-existing') {
-        return new Response(JSON.stringify({
-          post: existingPost,
-          comments: [],
-          comment_page: { offset: 0, returned: 0, total: 0, next_offset: null },
-        }), { headers: { 'Content-Type': 'application/json' } })
-      }
-      if (url.pathname === '/api/v1/dashboard/board') {
-        return new Response(JSON.stringify({ posts: [existingPost] }), {
-          headers: { 'Content-Type': 'application/json' },
-        })
+      if (url.pathname === '/graphql') {
+        const op = url.searchParams.get('operationName')
+        if (op === 'BoardTabHearthsQuery') {
+          return new Response(JSON.stringify({ data: { boardHearths: [{ name: 'design', count: 1 }] } }), {
+            headers: { 'Content-Type': 'application/json' },
+          })
+        }
+        if (op === 'BoardTabSubBoardsQuery') {
+          return new Response(JSON.stringify({ data: { boardSubBoards: { __typename: 'BoardSubBoardsReady', subBoards: [] } } }), {
+            headers: { 'Content-Type': 'application/json' },
+          })
+        }
+        if (op === 'BoardTabPostQuery') {
+          return new Response(JSON.stringify({
+            data: {
+              boardPost: {
+                __typename: 'BoardPostFound',
+                post: existingPost,
+                comments: [],
+                commentPage: { offset: 0, returned: 0, total: 0, nextOffset: null },
+                commentContext: [],
+              },
+            },
+          }), { headers: { 'Content-Type': 'application/json' } })
+        }
+        if (op === 'BoardTabPostsQuery') {
+          return new Response(JSON.stringify({
+            data: {
+              boardPosts: {
+                hasMore: false,
+                filteredOutCount: 0,
+                signalScanTruncated: false,
+                posts: [existingPost],
+              },
+            },
+          }), { headers: { 'Content-Type': 'application/json' } })
+        }
       }
       return new Response(JSON.stringify({}), { headers: { 'Content-Type': 'application/json' } })
     })
@@ -276,20 +367,20 @@ describe('Board attachments decode, upload-first submit, and inline gallery rend
     let uploadMode: 'fail' | 'hang' = 'fail'
     let abortSeen = false
 
-    const existingPost = {
-      id: 'post-existing',
+    const existingPost = gqlBoardPost({
+      postId: 'post-existing',
       title: '기존 게시글',
       body: '본문',
       author: 'keeper-a',
       hearth: 'design',
-      post_kind: 'direct',
-      is_signal: true,
+      postKind: 'HUMAN',
+      isSignal: true,
       votes: 1,
-      comment_count: 0,
-      created_at: '2026-11-27T01:00:00Z',
-      updated_at: '2026-11-27T01:00:00Z',
+      replyCount: 0,
+      createdAtIso: '2026-11-27T01:00:00Z',
+      updatedAtIso: '2026-11-27T01:00:00Z',
       attachments: [],
-    }
+    })
 
     const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
       const url = new URL(String(input), window.location.origin)
@@ -319,21 +410,39 @@ describe('Board attachments decode, upload-first submit, and inline gallery rend
           headers: { 'Content-Type': 'application/json' },
         })
       }
-      if (url.pathname === '/graphql' && url.search.includes('BoardTabHearthsQuery')) {
-        return new Response(JSON.stringify({ data: { boardHearths: [] } }), { headers: { 'Content-Type': 'application/json' } })
-      }
-      if (url.pathname === '/api/v1/board/sub-boards') {
-        return new Response(JSON.stringify({ sub_boards: [] }), { headers: { 'Content-Type': 'application/json' } })
-      }
-      if (url.pathname === '/api/v1/board/post-existing') {
-        return new Response(JSON.stringify({
-          post: existingPost,
-          comments: [],
-          comment_page: { offset: 0, returned: 0, total: 0, next_offset: null },
-        }), { headers: { 'Content-Type': 'application/json' } })
-      }
-      if (url.pathname === '/api/v1/dashboard/board') {
-        return new Response(JSON.stringify({ posts: [existingPost] }), { headers: { 'Content-Type': 'application/json' } })
+      if (url.pathname === '/graphql') {
+        const op = url.searchParams.get('operationName')
+        if (op === 'BoardTabHearthsQuery') {
+          return new Response(JSON.stringify({ data: { boardHearths: [] } }), { headers: { 'Content-Type': 'application/json' } })
+        }
+        if (op === 'BoardTabSubBoardsQuery') {
+          return new Response(JSON.stringify({ data: { boardSubBoards: { __typename: 'BoardSubBoardsReady', subBoards: [] } } }), { headers: { 'Content-Type': 'application/json' } })
+        }
+        if (op === 'BoardTabPostQuery') {
+          return new Response(JSON.stringify({
+            data: {
+              boardPost: {
+                __typename: 'BoardPostFound',
+                post: existingPost,
+                comments: [],
+                commentPage: { offset: 0, returned: 0, total: 0, nextOffset: null },
+                commentContext: [],
+              },
+            },
+          }), { headers: { 'Content-Type': 'application/json' } })
+        }
+        if (op === 'BoardTabPostsQuery') {
+          return new Response(JSON.stringify({
+            data: {
+              boardPosts: {
+                hasMore: false,
+                filteredOutCount: 0,
+                signalScanTruncated: false,
+                posts: [existingPost],
+              },
+            },
+          }), { headers: { 'Content-Type': 'application/json' } })
+        }
       }
       return new Response(JSON.stringify({}), { headers: { 'Content-Type': 'application/json' } })
     })

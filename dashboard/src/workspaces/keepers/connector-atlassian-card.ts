@@ -105,7 +105,7 @@ export function AtlassianCard({ item }: { readonly item: ConnectorItem }) {
             <bdi>${item.title}</bdi><${ExternalLink} size=${15} aria-hidden="true" />
           </a>` : html`<strong><bdi>${item.title}</bdi></strong>`}
         </div>
-        ${!open && (item.body && item.textLabel !== '검색 발췌'
+        ${!open && (item.body && item.textLabel !== '검색 발췌' && item.textLabel !== '문서 요약'
           ? html`<${AtlassianBody} body=${item.body} href=${item.href} preview=${true}>
               ${item.excerpt && html`<p className="ca-excerpt" dir="auto">${item.excerpt}</p>`}
             <//>`

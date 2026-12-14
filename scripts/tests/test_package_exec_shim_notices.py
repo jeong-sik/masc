@@ -9,10 +9,13 @@ import json
 import sys
 import tarfile
 import tempfile
+import threading
 import unittest
 from collections.abc import Mapping, Sequence
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import ModuleType
+from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parents[1] / "package-exec-shim-notices.py"
 
@@ -79,6 +82,30 @@ def never_fetch(url: str) -> bytes:
     raise AssertionError(f"fetched {url}")
 
 
+class Sources(BaseHTTPRequestHandler):
+    """A local stand-in for the musl sources, on 127.0.0.1 only: /cut and /garbage
+    answer the two ways a broken link or a proxy does, /good serves the whole tarball."""
+
+    def do_GET(self) -> None:  # noqa: N802 - the name http.server calls
+        self.close_connection = True
+        if self.path.startswith("/garbage/"):
+            self.wfile.write(b"not http at all\r\n\r\n")
+        elif self.path.startswith("/cut/"):
+            # Content-Length promises far more than is written, then the connection closes.
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(MUSL_RELEASE) * 10))
+            self.end_headers()
+            self.wfile.write(MUSL_RELEASE[:64])
+        else:
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(MUSL_RELEASE)))
+            self.end_headers()
+            self.wfile.write(MUSL_RELEASE)
+
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+
 def write_ocaml_notices(directory: Path, executables: Sequence[str] = ("bin/masc_exec_shim.exe",)) -> Path:
     (directory / "yojson").mkdir(parents=True)
     (directory / "yojson/LICENSE.md").write_bytes(YOJSON_LICENSE)
@@ -131,6 +158,14 @@ class ExecShimNotices(unittest.TestCase):
         text = "\n".join(result.reasons)  # type: ignore[attr-defined]
         for fragment in fragments:
             self.assertIn(fragment, text)
+
+    def local_sources(self) -> str:
+        """Starts the local stand-in and stops it with the test; returns its URL root."""
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Sources)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        return f"http://127.0.0.1:{server.server_address[1]}"
 
     def test_the_release_check_accepts_what_package_wrote(self) -> None:
         self.package_both()
@@ -190,6 +225,37 @@ class ExecShimNotices(unittest.TestCase):
     def test_every_unreachable_source_is_refused_naming_each(self) -> None:
         self.assertRefused(shim_notices.musl_notice(installed(INSTALLED_MUSL), unreachable, PINS),
                            RELEASE_URL, DISTFILES_URL, DEBIAN_URL)
+
+    def test_a_broken_reply_is_refused_naming_what_came_back(self) -> None:
+        base = self.local_sources()
+        self.assertRefused(shim_notices.fetch_url(f"{base}/cut/musl-1.2.5.tar.gz"), "/cut/", "IncompleteRead")
+        # BadStatusLine shows the line it was given, not its own name.
+        self.assertRefused(shim_notices.fetch_url(f"{base}/garbage/musl-1.2.5.tar.gz"), "/garbage/", "not http at all")
+        self.assertEqual(MUSL_RELEASE, shim_notices.fetch_url(f"{base}/good/musl-1.2.5.tar.gz"))
+
+    def test_a_reply_cut_off_mid_body_moves_on_to_the_next_source(self) -> None:
+        base = self.local_sources()
+        good = f"{base}/good/musl-1.2.5.tar.gz"
+        with mock.patch.object(shim_notices, "MUSL_SOURCE_URLS",
+                               (f"{base}/cut/musl-{{version}}.tar.gz", f"{base}/good/musl-{{version}}.tar.gz")):
+            self.musl = shim_notices.musl_notice(installed(INSTALLED_MUSL), shim_notices.fetch_url, PINS)
+        self.assertIsInstance(self.musl, shim_notices.MuslNotice)
+        self.assertEqual((good, MUSL_COPYRIGHT), (self.musl.source, self.musl.data))
+        self.assertEqual(1, self.package("amd64"))
+        provenance = json.loads(members_of(self.dist / shim_notices.notices_asset("amd64"))[shim_notices.PROVENANCE])
+        self.assertEqual(good, provenance["musl"]["source"])
+
+    def test_a_reply_that_is_not_http_moves_on_to_the_next_source(self) -> None:
+        base = self.local_sources()
+        good = f"{base}/good/musl-1.2.5.tar.gz"
+        with mock.patch.object(shim_notices, "MUSL_SOURCE_URLS",
+                               (f"{base}/garbage/musl-{{version}}.tar.gz", f"{base}/good/musl-{{version}}.tar.gz")):
+            self.musl = shim_notices.musl_notice(installed(INSTALLED_MUSL), shim_notices.fetch_url, PINS)
+        self.assertIsInstance(self.musl, shim_notices.MuslNotice)
+        self.assertEqual((good, MUSL_COPYRIGHT), (self.musl.source, self.musl.data))
+        self.assertEqual(1, self.package("amd64"))
+        provenance = json.loads(members_of(self.dist / shim_notices.notices_asset("amd64"))[shim_notices.PROVENANCE])
+        self.assertEqual(good, provenance["musl"]["source"])
 
     def test_notices_collected_for_another_executable_are_not_packaged(self) -> None:
         self.assertRefused(self.package("amd64", ("bin/main_eio.exe",)), "bin/masc_exec_shim.exe")

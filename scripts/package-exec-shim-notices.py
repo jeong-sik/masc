@@ -32,6 +32,7 @@ from __future__ import annotations
 import argparse
 import gzip
 import hashlib
+import http.client
 import importlib.util
 import io
 import json
@@ -123,7 +124,11 @@ def fetch_url(url: str) -> bytes | Refused:
     try:
         with urllib.request.urlopen(url, timeout=FETCH_TIMEOUT_S) as response:
             return cast(bytes, response.read())
-    except OSError as error:  # URLError and HTTPError are OSErrors
+    except (OSError, http.client.HTTPException) as error:
+        # URLError and HTTPError are OSErrors. A reply that stops mid-body
+        # (IncompleteRead) or does not begin with a status line (BadStatusLine)
+        # is an HTTPException. Either way the next source is tried: the pin
+        # checks whatever a source hands back.
         return Refused((f"{url}: {error}",))
 
 

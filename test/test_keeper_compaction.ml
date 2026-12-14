@@ -834,7 +834,7 @@ let test_transcript_evidence_survives_restart () =
   in
   let user = message User [ Text "stale claim" ] in
   let request, _ =
-    W.project_from_atom
+    W.project_from_atom ~first_message:0
       ~measure_message_bytes:msg_bytes
       ~first_atom:0
       [ stale; C.anchor_to_message next; user ]

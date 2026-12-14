@@ -830,7 +830,7 @@ let cut_repeated_id_stores_only_retained_payload () = with_demotion_store @@ fun
   let bodies = repeated_id_bodies () in
   let messages = List.concat_map (closed_cycle ~id:"reused") bodies in
   let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~measure_message_bytes ~sent_from:0 ~demote_before:2 messages in
-  let projection, _ = Window.project_from_atom ~measure_message_bytes ~first_atom:1 planned.messages in
+  let projection, _ = Window.project_from_atom ~first_message:0 ~measure_message_bytes ~first_atom:1 planned.messages in
   let outcome = Demotion.materialize ~store ~addresses:(Demotion.create_address_memo ())
       ~pending:planned.pending projection.messages in
   Alcotest.(check (list string)) "cut retains the second occurrence's body"
@@ -1072,7 +1072,7 @@ let argument_cut_and_failed_store_preserve_occurrences () = with_demotion_store 
   let seed = List.concat_map (argument_cycle ~id:"reused") inputs in
   let completed_arguments = bind_arguments ~completed_before:2 ~seed seed in
   let planned = Demotion.plan ~measure_wire_bytes:stored_wire_bytes ~completed_arguments ~measure_message_bytes ~sent_from:0 ~demote_before:0 seed in
-  let projection, _ = Window.project_from_atom ~measure_message_bytes ~first_atom:1 planned.messages in
+  let projection, _ = Window.project_from_atom ~first_message:0 ~measure_message_bytes ~first_atom:1 planned.messages in
   let outcome = Demotion.materialize ~store ~addresses:(Demotion.create_address_memo ())
       ~pending:planned.pending projection.messages in
   Alcotest.(check int) "only surviving argument is stored" 1 (List.length (Tool_blob_store.list_all store));

@@ -638,6 +638,7 @@ let carried_start_range_on_source
     Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
       Runtime_model_input_tail_window.project_from_atom
         ~allow_empty_history:(first_atom = history_atom_count)
+        ~first_message:(Runtime_model_input_tail_window.openings_first_message openings)
         ~measure_message_bytes
         ~first_atom
         carried_messages)

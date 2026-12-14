@@ -788,7 +788,7 @@ let test_deterministic () =
 let test_from_atom_view_keeps_the_atoms_from_the_front () =
   let history = extra_context :: atoms 5 in
   let projection, transmitted_bytes =
-    Window.project_from_atom ~measure_message_bytes ~first_atom:3 history
+    Window.project_from_atom ~first_message:0 ~measure_message_bytes ~first_atom:3 history
   in
   Alcotest.(check int) "two atoms kept" 2 (count_atoms projection.Window.messages);
   Alcotest.(check int) "three dropped" 3 projection.Window.dropped_atoms;
@@ -810,7 +810,7 @@ let test_from_atom_view_keeps_the_working_state_under_its_own_tag () =
   Alcotest.(check bool) "the per-turn context is not a working state" false
     (Window.is_working_state extra_context);
   let history = working_state :: atoms 5 in
-  let projection, _ = Window.project_from_atom ~measure_message_bytes ~first_atom:3 history in
+  let projection, _ = Window.project_from_atom ~first_message:0 ~measure_message_bytes ~first_atom:3 history in
   Alcotest.(check int) "two atoms kept" 2 (count_atoms projection.Window.messages);
   Alcotest.(check int) "three dropped" 3 projection.Window.dropped_atoms;
   Alcotest.(check int) "five counted" 5 projection.Window.atom_count;
@@ -820,23 +820,23 @@ let test_from_atom_view_keeps_the_working_state_under_its_own_tag () =
 
 let test_from_atom_view_at_zero_is_the_whole_history () =
   let history = atoms 4 in
-  let projection, _ = Window.project_from_atom ~measure_message_bytes ~first_atom:0 history in
+  let projection, _ = Window.project_from_atom ~first_message:0 ~measure_message_bytes ~first_atom:0 history in
   Alcotest.(check bool) "the input list itself" true (projection.Window.messages == history);
   Alcotest.(check int) "nothing dropped" 0 projection.Window.dropped_atoms
 ;;
 
 let test_from_atom_view_past_the_newest_atom_keeps_it () =
   let history = atoms 4 in
-  let projection, _ = Window.project_from_atom ~measure_message_bytes ~first_atom:40 history in
+  let projection, _ = Window.project_from_atom ~first_message:0 ~measure_message_bytes ~first_atom:40 history in
   Alcotest.(check int) "one atom" 1 (count_atoms projection.Window.messages);
   Alcotest.(check int) "three dropped" 3 projection.Window.dropped_atoms;
-  let projection, _ = Window.project_from_atom ~measure_message_bytes ~first_atom:(-3) history in
+  let projection, _ = Window.project_from_atom ~first_message:0 ~measure_message_bytes ~first_atom:(-3) history in
   Alcotest.(check int) "a negative front is the whole history" 0 projection.Window.dropped_atoms
 ;;
 
 let test_saved_summary_controls_only_empty_suffix_preamble () =
   let project ~announced ~first_atom history =
-    let projection, bytes = Window.project_from_atom
+    let projection, bytes = Window.project_from_atom ~first_message:0
       ~allow_empty_history:true ~history_already_announced:announced
       ~measure_message_bytes ~first_atom history in
     Alcotest.(check int) "bytes come from exactly the transmitted messages"
@@ -869,7 +869,7 @@ let test_from_atom_view_measures_only_what_it_sends () =
          measure_message_bytes m
        in
        let projection, bytes =
-         Window.project_from_atom ~allow_empty_history
+         Window.project_from_atom ~first_message:0 ~allow_empty_history
            ~measure_message_bytes:counting_measure ~first_atom history
        in
        let sent = projection.Window.messages in
@@ -1166,6 +1166,28 @@ let grid_cut ?(first_message = 0) ~available_bytes history =
 
 let texts (projection : Window.projection) = List.map (fun m -> first_text [ m ]) projection.messages
 
+let test_empty_tail_announces_only_omitted_history () =
+  List.iter
+    (fun tail ->
+       let capacity_bytes = total_bytes (Window.preamble_message :: tail) in
+       let cut ~first_message history =
+         Window.project_with_drop_from ~first_message ~allow_empty_history:true
+           ~measure_message_bytes ~capacity_bytes ~reserved_bytes:0 history
+         |> ok_exn ~what:"empty tail"
+       in
+       let whole = cut ~first_message:0 (user 0 :: tail) in
+       let suffix = cut ~first_message:1 tail in
+       let initial = cut ~first_message:0 tail in
+       Alcotest.(check bool) "the whole cut announces the omitted atom" true
+         (List.exists is_preamble whole.messages);
+       Alcotest.(check (list string)) "the empty tail sends the same preamble and pinned rows"
+         (texts whole) (texts suffix);
+       fits_budget ~capacity_bytes ~reserved_bytes:0 suffix.messages;
+       Alcotest.(check bool) "an initially empty history stays unchanged" true
+         (initial.messages == tail))
+    [ []; [ extra_context ] ]
+;;
+
 let test_the_grid_counts_message_numbers () =
   Alcotest.(check int) "9,000 bytes keep atoms 2 to 6, which open at message 4" 2
     (grid_cut ~available_bytes:9_000 grid_history).dropped_atoms;
@@ -1195,6 +1217,30 @@ let test_a_tail_cuts_where_the_whole_history_does () =
   Alcotest.(check int)
     "a tail from message 5 offers no cut before the grid line at message 8" 1
     (grid_cut ~first_message:5 ~available_bytes:8_500 (tail_from 5)).dropped_atoms
+;;
+
+(* A tail of [grid_history] carries, from each of its atoms, the range the
+   whole history carries from the same atom: the same messages, the preamble
+   ahead of an assistant head included, and the same bytes. Atoms open at
+   messages 0, 1, 4, 5, 8, 9 and 12, and a tail starts at each of them. *)
+let test_a_range_from_a_tail_is_the_whole_history_range () =
+  let atom_count = 7 in
+  List.iteri
+    (fun atoms_before first_message ->
+       let tail = List.filteri (fun index _ -> index >= first_message) grid_history in
+       for first_atom = 0 to atom_count - atoms_before - 1 do
+         let whole, whole_bytes =
+           Window.project_from_atom ~first_message:0 ~measure_message_bytes
+             ~first_atom:(first_atom + atoms_before) grid_history
+         in
+         let on_tail, tail_bytes =
+           Window.project_from_atom ~first_message ~measure_message_bytes ~first_atom tail
+         in
+         let label = Printf.sprintf "tail from message %d, atom %d" first_message first_atom in
+         Alcotest.(check (list string)) (label ^ " sends the same messages") (texts whole) (texts on_tail);
+         Alcotest.(check int) (label ^ " weighs the same") whole_bytes tail_bytes
+       done)
+    [ 0; 1; 4; 5; 8; 9; 12 ]
 ;;
 
 let test_a_request_start_on_a_tail_is_a_whole_history_number () =
@@ -1319,6 +1365,10 @@ let () =
             test_the_grid_counts_message_numbers
         ; Alcotest.test_case "a tail cuts where the whole history does" `Quick
             test_a_tail_cuts_where_the_whole_history_does
+        ; Alcotest.test_case "an empty tail announces only omitted history" `Quick
+            test_empty_tail_announces_only_omitted_history
+        ; Alcotest.test_case "a range from a tail is the whole history's range" `Quick
+            test_a_range_from_a_tail_is_the_whole_history_range
         ] )
     ]
 ;;

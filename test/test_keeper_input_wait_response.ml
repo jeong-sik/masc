@@ -159,6 +159,156 @@ let test_autonomous_input_owner_rejects_lost_response_lineage () =
     (observed.pending_input=None && observed.messages=(Option.get !accepted).messages);
   ignore (Keeper_owner.begin_stopping owner |> prepared)
 
+let test_tail_source_prepares_or_requires_whole_history () =
+  let root = Filename.temp_dir "tail-input-owner-" "" in
+  Fun.protect ~finally:(fun () -> Eio_main.run (fun env ->
+    Eio.Path.rmtree ~missing_ok:true Eio.Path.(env#fs / root))) @@ fun () ->
+  Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
+  Masc_test_deps.init_eio_clock ~sw env;
+  Fs_compat.set_fs env#fs;
+  ignore (Server_startup_state.mark_state_ready ());
+  let workspace = Workspace.default_config root in
+  ignore (Workspace.init workspace ~agent_name:(Some "tail-input-test"));
+  let original = source_checkpoint (pending ~run_id:"run-a" ~request_id:"request-a") in
+  let keeper_name = original.agent_name in
+  let meta = Masc_test_deps.meta_of_json_fixture (`Assoc [
+    "name", `String keeper_name; "trace_id", `String original.session_id;
+    "activation_mode", `String "manual"]) |> prepared in
+  Keeper_meta_store.replace_snapshot workspace meta |> prepared;
+  Keeper_owner_registry.install_from_store ~sw ~operation_runner:None
+    workspace |> prepared |> ignore;
+  let owner = Keeper_owner_registry.get ~base_path:root ~keeper_name |> prepared in
+  let session_dir = Filename.concat root original.session_id in
+  Unix.mkdir session_dir 0o700;
+  let text_msg role body : Core.Types.message =
+    { origin = Llm_provider.Types.Conversation
+    ; role; content = [Core.Types.Text body]
+    ; name = None; tool_call_id = None; metadata = [] } in
+  let prepare_history source =
+    Keeper_input_checkpoint_producer.prepare ~base_path:root ~keeper_name
+      ~session_dir ~trace_id:meta.runtime.trace_id ~source in
+  let save_closed ckpt =
+    match Store.save_agent_core_for_keeper ~keeper_name ~session_dir
+        ~history_retained:4 ~boundary:Core.Checkpoint_objects.Turn_closes ckpt with
+    | Ok (Store.Saved { checkpoint; _ }) -> checkpoint
+    | Ok (Store.Stale_noop _) -> fail "unexpected stale checkpoint save"
+    | Error detail -> fail detail in
+  let load_tail ~from =
+    match Store.load_agent_core_tail_for_save ~keeper_name ~session_dir
+        ~session_id:original.session_id ~from with
+    | Ok tail -> tail
+    | Error error -> fail (Store.checkpoint_load_error_to_string error) in
+  (match Keeper_owner.run_autonomous_turn owner (fun () ->
+     let producer = prepare_history None |> prepared in
+     let producer = Keeper_input_checkpoint_producer.publish_autonomous producer
+       (Keeper_turn_history.Full original) |> prepared in
+     let candidate = Response.prepare ~net:env#net ~source:(exact original)
+         ~expected_source_ref:(Store.exact_snapshot_reference (exact original))
+         ~pending:(Option.get original.pending_input)
+         ~response:(Core.Hooks.Answer (`String "production")) |> prepared in
+     let consumed = Response.checkpoint candidate in
+     ignore (Keeper_input_checkpoint_producer.publish_autonomous producer
+       (Keeper_turn_history.Full consumed) |> prepared);
+     let turn_1_reply = text_msg Core.Types.Assistant "turn 1 reply" in
+     let turn_2_msgs =
+       [ text_msg Core.Types.User "turn 2 question"
+       ; text_msg Core.Types.Assistant "turn 2 reply" ] in
+     let turn_3_msg = text_msg Core.Types.User "turn 3 follow-up" in
+     let turn_1 = save_closed
+       { consumed with turn_count = 5; messages = consumed.messages @ [turn_1_reply] } in
+     let turn_2 = save_closed
+       { turn_1 with turn_count = 6; messages = turn_1.messages @ turn_2_msgs } in
+     let matching_tail = load_tail ~from:3 in
+     let matching_ckpt = Keeper_turn_history.checkpoint (Keeper_turn_history.Tail matching_tail) in
+     check int "matching tail starts at closed turn 1 boundary" 3
+       (Keeper_turn_history.first_message (Keeper_turn_history.Tail matching_tail));
+     check int "matching tail holds only turn 2 messages" 2 (List.length matching_ckpt.messages);
+     (* 1. Matching stored chain succeeds on Tail just like Full, including after appending open messages. *)
+     ignore (prepare_history (Some (Keeper_turn_history.Full turn_2)) |> prepared);
+     ignore (prepare_history (Some (Keeper_turn_history.Tail matching_tail)) |> prepared);
+     let progressed_full =
+       { turn_2 with turn_count = 7; messages = turn_2.messages @ [turn_3_msg] } in
+     let progressed_tail =
+       Store.tail_with_checkpoint matching_tail
+         { matching_ckpt with turn_count = 7; messages = matching_ckpt.messages @ [turn_3_msg] } in
+     ignore (prepare_history (Some (Keeper_turn_history.Full progressed_full)) |> prepared);
+     ignore (prepare_history (Some (Keeper_turn_history.Tail progressed_tail)) |> prepared);
+     (* Mismatched pending_input on a Tail still fails with Source_changed before prefix lookup. *)
+     let wrong_pending_tail =
+       Store.tail_with_checkpoint matching_tail
+         { matching_ckpt with pending_input = original.pending_input } in
+     (match prepare_history (Some (Keeper_turn_history.Tail wrong_pending_tail)) with
+      | Error Keeper_input_checkpoint_producer.Source_changed -> ()
+      | Error error ->
+        fail ("expected Source_changed for pending_input mismatch, got: "
+              ^ Keeper_input_checkpoint_producer.error_to_string error)
+      | Ok _ -> fail "expected pending_input mismatch on tail to fail");
+     (* 2a. Differing stored chain before tail base requests whole history (while Full reports Source_changed). *)
+     let diverged_1 = save_closed
+       { consumed with turn_count = 7
+       ; messages =
+           [ text_msg Core.Types.User "different retained history"
+           ; text_msg Core.Types.User "different answer"
+           ; turn_1_reply ] } in
+     let diverged_2 = save_closed
+       { diverged_1 with turn_count = 8; messages = diverged_1.messages @ turn_2_msgs } in
+     let diverged_tail = load_tail ~from:3 in
+     check int "diverged tail starts at closed turn 1 boundary" 3
+       (Keeper_turn_history.first_message (Keeper_turn_history.Tail diverged_tail));
+     (match prepare_history (Some (Keeper_turn_history.Full diverged_2)) with
+      | Error Keeper_input_checkpoint_producer.Source_changed -> ()
+      | Error error ->
+        fail ("expected Source_changed for diverged Full history, got: "
+              ^ Keeper_input_checkpoint_producer.error_to_string error)
+      | Ok _ -> fail "expected diverged Full history to fail");
+     (match prepare_history (Some (Keeper_turn_history.Tail diverged_tail)) with
+      | Error (Keeper_input_checkpoint_producer.Whole_history_required
+          (Keeper_input_checkpoint_producer.Retained_prefix_not_shown
+            { retained_messages; first_message })) ->
+        check int "diverged tail reports retained_messages" 2 retained_messages;
+        check int "diverged tail reports first_message" 3 first_message
+      | Error error ->
+        fail ("expected Retained_prefix_not_shown for diverged tail, got: "
+              ^ Keeper_input_checkpoint_producer.error_to_string error)
+      | Ok _ -> fail "expected diverged tail to require whole history");
+     (* 2b. Insufficient proof message count (< retained_messages) requests whole history. *)
+     ignore (save_closed { consumed with turn_count = 9; messages = original.messages });
+     let short_tail = load_tail ~from:0 in
+     check int "short tail starts at message 0" 0
+       (Keeper_turn_history.first_message (Keeper_turn_history.Tail short_tail));
+     (match prepare_history (Some (Keeper_turn_history.Tail short_tail)) with
+      | Error (Keeper_input_checkpoint_producer.Whole_history_required
+          (Keeper_input_checkpoint_producer.Retained_prefix_not_shown
+            { retained_messages; first_message })) ->
+        check int "short tail reports retained_messages" 2 retained_messages;
+        check int "short tail reports first_message" 0 first_message
+      | Error error ->
+        fail ("expected Retained_prefix_not_shown for short tail, got: "
+              ^ Keeper_input_checkpoint_producer.error_to_string error)
+      | Ok _ -> fail "expected short tail to require whole history");
+     (* 3a. Unproven tail (checkpoint messages no longer covered by tail proof) reports Retained_prefix_unread Prefix_not_proven. *)
+     let unproven_tail =
+       Store.tail_with_checkpoint matching_tail { matching_ckpt with messages = [turn_3_msg] } in
+     (match prepare_history (Some (Keeper_turn_history.Tail unproven_tail)) with
+      | Error (Keeper_input_checkpoint_producer.Whole_history_required
+          (Keeper_input_checkpoint_producer.Retained_prefix_unread Store.Prefix_not_proven)) -> ()
+      | Error error ->
+        fail ("expected Retained_prefix_unread Prefix_not_proven, got: "
+              ^ Keeper_input_checkpoint_producer.error_to_string error)
+      | Ok _ -> fail "expected unproven tail to require whole history");
+     (* 3b. Unreadable stored chain (bundle object missing) reports Retained_prefix_unread (Prefix_unreadable _). *)
+     Fs_compat.remove_tree (Filename.concat session_dir Keeper_checkpoint_object_store.dirname);
+     (match prepare_history (Some (Keeper_turn_history.Tail matching_tail)) with
+      | Error (Keeper_input_checkpoint_producer.Whole_history_required
+          (Keeper_input_checkpoint_producer.Retained_prefix_unread (Store.Prefix_unreadable _))) -> ()
+      | Error error ->
+        fail ("expected Retained_prefix_unread Prefix_unreadable, got: "
+              ^ Keeper_input_checkpoint_producer.error_to_string error)
+      | Ok _ -> fail "expected unreadable tail chain to require whole history")) with
+   | Ok (`Ran ()) -> ()
+   | Ok (`Busy _ | `Interrupted) | Error _ -> fail "tail producer check did not run");
+  ignore (Keeper_owner.begin_stopping owner |> prepared)
+
 let test_superseded_retained_input_checkpoint_recovers_on_next_turn () =
   let root = Filename.temp_dir "superseded-input-owner-" "" in
   Fun.protect ~finally:(fun () -> Eio_main.run (fun env ->
@@ -512,6 +662,8 @@ let () =
       "autonomous input ownership",
       [ test_case "consumed answer lineage survives settlement and rejects stale sources" `Quick
           test_autonomous_input_owner_rejects_lost_response_lineage
+      ; test_case "tail source prepares matching chain or requests whole history" `Quick
+          test_tail_source_prepares_or_requires_whole_history
       ; test_case "superseded retained input checkpoint recovers on next turn" `Quick
           test_superseded_retained_input_checkpoint_recovers_on_next_turn ];
       "candidate preparation",

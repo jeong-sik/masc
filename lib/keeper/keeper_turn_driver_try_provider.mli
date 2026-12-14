@@ -70,6 +70,13 @@ type turn_starts =
             than the mark is [Turn_boundary_unknown]: a request it decides
             then opens on the newest atom alone and its origin says so,
             rather than on the whole history. *)
+  ; boundary_before_history : int option
+        (** [Some n] when the last unit of the log on this trace ends after
+            [n] closed messages and the history in hand is a tail that starts
+            past message [n] ([Some 0] when no unit has ended): [boundary] is
+            then [Turn_boundary_unknown], where the whole history names a
+            boundary. [None] otherwise. The driver does not read it; a
+            reader that answers for the whole history from a tail does. *)
   ; this_turn : int option
         (** Where this turn began: the baseline of the log's open [Opened],
             for a run that wrote it before the turn's input
@@ -362,6 +369,7 @@ val carried_working_state :
 
 val project_range_start :
   ?compaction_anchor:Keeper_compaction.compaction_anchor ->
+  first_message:int ->
   working_state:Keeper_model_input_ledger.working_state option ->
   measure_message_bytes:(Agent_core.Types.message -> int) ->
   atom_count:int ->
@@ -379,7 +387,9 @@ val project_range_start :
     [messages] does not hold covers none. The anchor rides whole, as its
     epoch was committed: it is not cut again to the sending candidate's
     window. Only the newest epoch's leading boundary is read: its [beyond]
-    atoms and the other frame's boundary are not. *)
+    atoms and the other frame's boundary are not. [first_message] is the
+    message number of [messages]' first message
+    ({!Runtime_model_input_tail_window.project_from_atom}). *)
 
 type request_input =
   | Keeper_history of { trace_id : string; continuity : continuity }

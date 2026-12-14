@@ -5707,6 +5707,7 @@
 (include stanzas/test_runtime_standing_projection.inc)
 
 (include stanzas/test_keeper_code_progress.inc)
+(include stanzas/test_keeper_next_request_forecast_tail.inc)
 
 (test
  (name test_lane_webhook_binding)

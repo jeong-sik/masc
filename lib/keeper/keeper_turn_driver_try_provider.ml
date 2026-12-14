@@ -90,6 +90,7 @@ type this_turn_opening =
 
 type turn_starts =
   { boundary : Keeper_carried_front.turn_start
+  ; boundary_before_history : int option
   ; this_turn : int option
   ; continues : Keeper_turn_log_store.continuation
   }
@@ -109,44 +110,52 @@ let turn_starts ~config ~keeper_name ~trace_id ~openings =
         unknown
           (Keeper_turn_log_recorder.not_recorded_to_string
              (Keeper_turn_log_recorder.Tail_unread error))
+    ; boundary_before_history = None
     ; this_turn = None
     ; continues = Keeper_turn_log_store.No_rolled_over_turn
     }
   | Ok ((Keeper_turn_log_store.Nothing_written as tail), unit_end) ->
-    { boundary =
-        (* No turn has ended: every message is after the boundary, which a
-           tail cannot hold when it starts past message 0. *)
-        (match atom_after 0 with
-         | Runtime_model_input_tail_window.Position end_atom ->
-           Keeper_carried_front.Turn_boundary { end_atom }
-         | Runtime_model_input_tail_window.Before_list
-         | Runtime_model_input_tail_window.Past_list ->
-           unknown "no turn has ended, so the boundary is before the history in hand")
+    (* No turn has ended: every message is after the boundary, which a tail
+       cannot hold when it starts past message 0. *)
+    let no_turn_ended () =
+      unknown "no turn has ended, so the boundary is before the history in hand"
+    in
+    let boundary, boundary_before_history =
+      match atom_after 0 with
+      | Runtime_model_input_tail_window.Position end_atom ->
+        Keeper_carried_front.Turn_boundary { end_atom }, None
+      | Runtime_model_input_tail_window.Before_list -> no_turn_ended (), Some 0
+      | Runtime_model_input_tail_window.Past_list -> no_turn_ended (), None
+    in
+    { boundary
+    ; boundary_before_history
     ; this_turn = None
     ; continues = Keeper_turn_log_store.continuation ~trace_id tail unit_end
     }
   | Ok
       (( Keeper_turn_log_store.Written { point; open_turn; rows_end = _; last = _ } as tail )
       , unit_end ) ->
-    let boundary =
+    let boundary, boundary_before_history =
       if not (String.equal point.Keeper_turn_log.trace trace_id)
-      then unknown (Printf.sprintf "the turn log's last unit ends on trace %s" point.trace)
+      then unknown (Printf.sprintf "the turn log's last unit ends on trace %s" point.trace), None
       else (
         match atom_after point.closed_messages with
         | Runtime_model_input_tail_window.Position end_atom ->
-          Keeper_carried_front.Turn_boundary { end_atom }
+          Keeper_carried_front.Turn_boundary { end_atom }, None
         | Runtime_model_input_tail_window.Past_list ->
-          unknown
-            (Printf.sprintf
-               "the turn log's last unit ends after %d closed messages; the history holds %d"
-               point.closed_messages
-               (Runtime_model_input_tail_window.openings_message_end openings))
+          ( unknown
+              (Printf.sprintf
+                 "the turn log's last unit ends after %d closed messages; the history holds %d"
+                 point.closed_messages
+                 (Runtime_model_input_tail_window.openings_message_end openings))
+          , None )
         | Runtime_model_input_tail_window.Before_list ->
-          unknown
-            (Printf.sprintf
-               "the turn log's last unit ends after %d closed messages, before the history in \
-                hand starts"
-               point.closed_messages))
+          ( unknown
+              (Printf.sprintf
+                 "the turn log's last unit ends after %d closed messages, before the history in \
+                  hand starts"
+                 point.closed_messages)
+          , Some point.closed_messages ))
     in
     let this_turn =
       match open_turn with
@@ -161,6 +170,7 @@ let turn_starts ~config ~keeper_name ~trace_id ~openings =
         else None
     in
     { boundary
+    ; boundary_before_history
     ; this_turn
     ; continues = Keeper_turn_log_store.continuation ~trace_id tail unit_end
     }
@@ -1885,6 +1895,7 @@ let anchor_rides ~working_state ~first_atom ~has_dropped_current_turn_atoms anch
    carries that atom alone. The second result says whether the anchor rode. *)
 let project_range_start_with_anchor
       ?compaction_anchor
+      ~first_message
       ~has_dropped_current_turn_atoms
       ~working_state
       ~measure_message_bytes
@@ -1911,10 +1922,11 @@ let project_range_start_with_anchor
     match working_state_ahead @ anchor_ahead with
     | [] ->
       Runtime_model_input_tail_window.project_from_atom
-        ~allow_empty_history ~measure_message_bytes ~first_atom messages
+        ~allow_empty_history ~first_message ~measure_message_bytes ~first_atom messages
     | _ :: _ as ahead ->
       Runtime_model_input_tail_window.project_from_atom
-        ~allow_empty_history ~history_already_announced:true ~measure_message_bytes ~first_atom
+        ~allow_empty_history ~history_already_announced:true ~first_message ~measure_message_bytes
+        ~first_atom
         (ahead @ messages)
   in
   projected, (match anchor_ahead with [] -> false | _ :: _ -> true)
@@ -1922,6 +1934,7 @@ let project_range_start_with_anchor
 
 let project_range_start
       ?compaction_anchor
+      ~first_message
       ~working_state
       ~measure_message_bytes
       ~atom_count
@@ -1931,6 +1944,7 @@ let project_range_start
   fst
     (project_range_start_with_anchor
        ?compaction_anchor
+       ~first_message
        ~has_dropped_current_turn_atoms:false
        ~working_state
        ~measure_message_bytes
@@ -2039,6 +2053,7 @@ let compose_carried_model_input_internal
       ~(front : Keeper_carried_front.seed option)
       ~(accepted : Keeper_carried_front.seed option)
       ~(history_digest_at : int -> string option)
+      ~first_message
       ~current_turn_results
       ~base_path
       ~turn_boundary
@@ -2194,6 +2209,7 @@ let compose_carried_model_input_internal
   let (projection, transmitted_bytes), anchor_ahead =
     project_range_start_with_anchor
       ?compaction_anchor
+      ~first_message
       ~has_dropped_current_turn_atoms:(not (Message_indices.is_empty dropped_atoms))
       ~working_state
       ~measure_message_bytes
@@ -2239,6 +2255,7 @@ let compose_carried_model_input
       ~front
       ~accepted
       ~history_digest_at
+      ~first_message
       ~current_turn_results
       ~base_path
       ~turn_boundary
@@ -2262,6 +2279,7 @@ let compose_carried_model_input
     ~front
     ~accepted
     ~history_digest_at
+    ~first_message
     ~current_turn_results
     ~base_path
     ~turn_boundary
@@ -2341,6 +2359,7 @@ let materialize_request_history
       ~front
       ~accepted
       ~history_digest_at
+      ~first_message
       ~current_turn_results
       ~base_path
       ~turn_boundary
@@ -2358,6 +2377,7 @@ let materialize_request_history
         ~front
         ~accepted
         ~history_digest_at
+        ~first_message
         ~current_turn_results
         ~base_path
         ~turn_boundary
@@ -2431,7 +2451,7 @@ let request_view
       ?(in_turn_demotion = No_in_turn_demotion)
       ?(dropped_current_turn_atoms = [])
       ?(tools = []) ~provider_config ~measure_message_bytes ~measure_wire_bytes ~front
-      ~accepted ~history_digest_at ~current_turn_results ~base_path
+      ~accepted ~history_digest_at ~first_message ~current_turn_results ~base_path
       ~turn_boundary ~materialize ~prepare_request_media ~to_wire messages =
   let open Result.Syntax in
   let completed_arguments =
@@ -2463,6 +2483,7 @@ let request_view
         ~in_turn_demotion ~dropped_current_turn_atoms
         ~measure_message_bytes ~measure_wire_bytes ~front ~accepted
         ~history_digest_at
+        ~first_message
         ~current_turn_results ~base_path ~turn_boundary ~materialize
         messages
     in
@@ -2996,6 +3017,7 @@ let bounded_model_input_projection
         ~front
         ~accepted
         ~history_digest_at
+        ~first_message:ctx.first_message
         ~current_turn_results
         ~base_path:demotion_base_path
         ~turn_boundary:ctx.turn_boundary
@@ -3149,6 +3171,7 @@ let bounded_model_input_projection
                  ~front
                  ~accepted
                  ~history_digest_at
+                 ~first_message:ctx.first_message
                  ~current_turn_results:
                    (Current_turn_demoted { refused_atom_count = history_atom_count })
                  ~base_path:demotion_base_path
@@ -5338,8 +5361,9 @@ module For_testing = struct
   let prepare_refusal_anchor = prepare_refusal_anchor
   let settle_refusal_anchor = settle_refusal_anchor
   let droppable_current_turn_tool_atoms = droppable_current_turn_tool_atoms
-  let compose_carried_model_input = compose_carried_model_input
-  let request_view = request_view
+  (* The suites compose whole histories, which start at message 0. *)
+  let compose_carried_model_input = compose_carried_model_input ~first_message:0
+  let request_view = request_view ~first_message:0
   let current_turn_demotion = current_turn_demotion
   let offload_model_input_cpu = offload_model_input_cpu
 end

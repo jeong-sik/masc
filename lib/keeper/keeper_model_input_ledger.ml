@@ -707,6 +707,19 @@ let in_list ~openings (stored : stored) : t option =
     stored
 ;;
 
+(* Whether a stored ledger names an atom before message [first_message]. A
+   list that starts there does not hold that atom; a list that starts earlier
+   may. A demotion boundary and a turn boundary name no atom of the ledger's
+   own, and [in_list] reads them on any list. *)
+let names_before ~first_message (stored : stored) =
+  Option.is_none
+    (map_positions
+       ~identity:(fun message -> if message < first_message then None else Some message)
+       ~lower_bound:Option.some
+       ~boundary:(fun message -> Some (Some message))
+       stored)
+;;
+
 (* [observe] over a stored ledger, on the list the request was composed from.
    A stored ledger that names a position off that list restarts as a history
    that no longer holds it would. *)
@@ -849,8 +862,27 @@ module Table = struct
         (M.find_opt (key ~keeper_name ~runtime_id ~session_id) global.ledgers))
   ;;
 
+  type on_list =
+    | On_list of t
+    | Names_before_list
+    | Not_on_list
+
+  let lookup_on ~keeper_name ~runtime_id ~session_id ~openings =
+    match find_stored ~keeper_name ~runtime_id ~session_id with
+    | None -> Not_on_list
+    | Some stored ->
+      (match in_list ~openings stored with
+       | Some t -> On_list t
+       | None ->
+         if names_before ~first_message:(Window.openings_first_message openings) stored
+         then Names_before_list
+         else Not_on_list)
+  ;;
+
   let lookup ~keeper_name ~runtime_id ~session_id ~openings =
-    Option.bind (find_stored ~keeper_name ~runtime_id ~session_id) (in_list ~openings)
+    match lookup_on ~keeper_name ~runtime_id ~session_id ~openings with
+    | On_list t -> Some t
+    | Names_before_list | Not_on_list -> None
   ;;
 
   type in_history =

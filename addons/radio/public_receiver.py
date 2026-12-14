@@ -163,8 +163,9 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
 
     async def lifespan(_app):
         nonlocal snapshots, relays
-        # The station's own SSE and media limits decide how many streams it
-        # serves, so the relay pool adds no second, lower limit (0 = none).
+        # The relay pool adds no connection limit (0 = none) below the
+        # station's own SSE limits. Each relayed stream still holds two open
+        # files here, so the process's open-file limit bounds both pools.
         async with client(CONNECTOR_LIMIT) as snapshots, client(0) as relays:
             # Serving the producer and noticing a signoff must not wait for
             # a full FFmpeg pass through the station's master recordings.

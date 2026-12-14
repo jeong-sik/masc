@@ -280,6 +280,10 @@ let test_enum_exhaustiveness () =
       , [ "HEALTHY"; "WARNING"; "STALE"; "IDLE" ] )
     ; ( "HarnessVerdictDecision"
       , [ "APPROVE"; "REJECT" ] )
+    ; ( "KeeperAskMode"
+      , [ "SINGLE"; "MULTI" ] )
+    ; ( "KeeperAskScope"
+      , [ "KEEPER"; "FLEET" ] )
     ; ( "McpClientSource"
       , [ "AGENT_RECORD"; "WORKSPACE_STATE"; "KEEPER_REGISTRY" ] )
     ; ( "PatchbayLaneArchetype"
@@ -323,6 +327,84 @@ let test_enum_exhaustiveness () =
       , [ "DEPTH_LIMIT"; "ENTRY_LIMIT"; "SCAN_READ_FAILED" ] )
     ; ( "RuntimeStoreUnavailableReason"
       , [ "NOT_A_DIRECTORY"; "ROOT_READ_FAILED" ] )
+    ; ( "ScheduleActorKind"
+      , [ "HUMAN_OPERATOR"; "AUTOMATED_ACTOR"; "SYSTEM" ] )
+    ; ( "ScheduleDispatchReceiptKind"
+      , [ "KEEPER_WAKE_ENQUEUED"
+        ; "LANE_ACT_HANDED_OVER"
+        ; "KEEPER_RECEIPT_DELIVERED"
+        ; "PATCHBAY_TICK_EMITTED"
+        ; "UNRECOGNIZED"
+        ] )
+    ; ( "ScheduleFsmState"
+      , [ "RUNNING"; "DUE"; "SCHEDULED"; "IDLE" ] )
+    ; ( "ScheduleKeeperWakeDelivery"
+      , [ "QUEUE"; "RECEIPT"; "PATCHBAY" ] )
+    ; ( "ScheduleKeeperWakeUrgency"
+      , [ "IMMEDIATE"; "NORMAL"; "LOW" ] )
+    ; ( "SchedulePayloadSupport"
+      , [ "SUPPORTED"; "UNSUPPORTED"; "UNKNOWN" ] )
+    ; ( "ScheduleQueueStatus"
+      , [ "MATCHED_PENDING"
+        ; "RETAINED_TERMINAL_WAKE"
+        ; "WITHDRAWN_AT_CANCEL"
+        ; "NOT_FOUND"
+        ; "MATCHED_TERMINAL_COMPLETED"
+        ; "MATCHED_TERMINAL_CANCELLED"
+        ; "TERMINAL_PROJECTION_PENDING"
+        ; "TRANSFER_PROJECTION_PENDING"
+        ; "EVIDENCE_INVALID"
+        ; "READ_ERROR"
+        ; "UNRECOGNIZED_RECEIPT"
+        ] )
+    ; ( "ScheduleReactionStatus"
+      , [ "CONFLICTING_TERMINAL_EVIDENCE"
+        ; "MATCHED_TERMINAL_CANCELLED"
+        ; "MATCHED_CONSUMED_ACK"
+        ; "MATCHED_TURN_FINISHED"
+        ; "MATCHED_TURN_STARTED"
+        ; "MATCHED_STIMULUS"
+        ; "NOT_FOUND"
+        ; "QUARANTINED"
+        ; "READ_ERROR"
+        ; "MISSING_STIMULUS_ID"
+        ; "INVALID_STIMULUS_ID"
+        ; "UNRECOGNIZED_RECEIPT"
+        ] )
+    ; ( "ScheduleRunnerStatus"
+      , [ "NOT_STARTED"; "RUNNING"; "STALE"; "DEGRADED"; "OK" ] )
+    ; ( "ScheduleSource"
+      , [ "OPERATOR_REQUEST"; "AUTOMATED_REQUEST"; "SYSTEM_REQUEST" ] )
+    ; ( "ScheduleStatus"
+      , [ "SCHEDULED"
+        ; "DUE"
+        ; "RUNNING"
+        ; "SUCCEEDED"
+        ; "FAILED"
+        ; "CANCELLED"
+        ; "EXPIRED"
+        ] )
+    ; ( "ScheduleTurnDisposition"
+      , [ "COMPLETED"
+        ; "CHECKPOINTED"
+        ; "INPUT_REQUIRED"
+        ; "CANCELLED"
+        ; "SKIPPED"
+        ; "FAILED"
+        ; "RESTED"
+        ] )
+    ; ( "ScheduleWakeSettlementKind"
+      , [ "ACCEPTED"
+        ; "SCHEDULE_REJECTED"
+        ; "OCCURRENCE_REJECTED"
+        ; "RETRYABLE_FAILURE"
+        ; "PROCESS_INTERRUPTED"
+        ; "UNSUPPORTED_PAYLOAD"
+        ; "CANCELLED_SCHEDULE"
+        ; "ORPHANED_ATTEMPT"
+        ] )
+    ; ( "ScheduleWakeStatus"
+      , [ "RUNNING"; "SUCCEEDED"; "FAILED" ] )
     ; ( "TaskLoopWindow"
       , [ "DAY"; "WEEK"; "MONTH" ] )
     ; ( "TaskRejectionDelivery"
@@ -720,6 +802,8 @@ let test_permission_set_narrowing_denies_reads () =
       , "{ verificationEvidence(taskId: \"t\", verificationId: \"v\") { taskId } }" )
     ; ("toolQuality", "{ toolQuality(windowHours: 24.0) { total } }")
     ; ("keeperEfficiency", "{ keeperEfficiency { month } }")
+    ; ("keeperAsks", "{ keeperAsks { __typename } }")
+    ; ("scheduledAutomation", "{ scheduledAutomation { __typename } }")
     ];
   let gid = Graphql_api.encode_global_id Graphql_api.Goal_node "missing-goal" in
   let denied_node =
@@ -793,6 +877,8 @@ let test_permission_set_narrowing_denies_reads () =
     ; "wikiPage"
     ; "wikiSearch"
     ; "worldMemory"
+    ; "keeperAsks"
+    ; "scheduledAutomation"
     ; "tuiPreferences"
     ; "node"
     ];

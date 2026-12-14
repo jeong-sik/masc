@@ -16,6 +16,7 @@
 id = "gmail"
 client_group = "google"
 label = "Gmail"
+keywords = ["구글", "메일", "지메일", "이메일", "email", "inbox"]
 mcp_url = "https://gmailmcp.googleapis.com/mcp/v1"
 
 access_token_env = "GMAIL_ACCESS_TOKEN"

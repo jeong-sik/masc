@@ -194,6 +194,26 @@ describe('Keeper workspace connector timeline', () => {
     expect(dialog.querySelector('a[href*="choice=sig-process_watch"]')).not.toBeNull()
   })
 
+  it('finds a Keeper tool by a word its declaration gives, not only by its English name', async () => {
+    network({ catalog: () => Response.json({
+      providers: [
+        { provider: 'googlecalendar', provider_label: 'Google Calendar', keywords: ['구글', '캘린더', '일정'], attached: false },
+        { provider: 'gmail', provider_label: 'Gmail', keywords: ['구글', '메일'], attached: false },
+      ],
+    }) })
+    resetRouterForTests('/keepers?view=connectors&setup=add')
+    const view = render(html`<${route} />`)
+    const search = await view.findByRole('searchbox', { name: '연결 검색' }, { timeout: 5000 })
+    fireEvent.change(search, { target: { value: '캘린더' } })
+    fireEvent.change(view.getByRole('combobox', { name: '외부 도구를 사용할 Keeper' }), { target: { value: 'studio' } })
+    expect((await view.findByRole('link', { name: 'Google Calendar 설정' })).getAttribute('href'))
+      .toBe('#/keepers/studio/config?section=oauth&provider=googlecalendar')
+    expect(view.queryByRole('link', { name: 'Gmail 설정' })).toBeNull()
+    fireEvent.change(search, { target: { value: '구글' } })
+    expect(view.getByRole('link', { name: 'Gmail 설정' })).not.toBeNull()
+    expect(view.getByRole('link', { name: 'Google Calendar 설정' })).not.toBeNull()
+  })
+
   it('looks up first connections only for the selected Keeper and retires results on switch', async () => {
     vi.mocked(readKeeperIdentityConnections).mockReturnValue(observedValue({ byKeeper: new Map() }))
     const catalog = vi.fn((url: URL) => Response.json({ providers: url.searchParams.get('keeper') === 'art'

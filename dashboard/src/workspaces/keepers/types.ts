@@ -750,6 +750,8 @@ export interface KeeperSandboxData {
 export interface KeeperAttachedProvider {
   readonly provider: string
   readonly provider_label: string
+  /** Other words the declaration gives for finding it, such as 캘린더. */
+  readonly keywords?: readonly string[]
   readonly attached: boolean
   readonly enabled?: boolean
   readonly tools?: readonly string[]

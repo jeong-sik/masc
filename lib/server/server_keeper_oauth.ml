@@ -368,6 +368,10 @@ let refresh_tools ~clock ~(config : Workspace.config) ~keeper ~provider_id ~now 
       ])
 ;;
 
+let keywords_json (provider : Provider.t) =
+  `List (List.map (fun word -> `String word) provider.Provider.keywords)
+;;
+
 let attached_tools_json ?request_authority ~base_path ~keeper () =
   (* Read once for the listing. The screen this feeds carries the on/off
      switch, so what it shows must be the store's answer — an unreadable
@@ -399,6 +403,7 @@ let attached_tools_json ?request_authority ~base_path ~keeper () =
               `Assoc
                 ([ "provider", `String id
                  ; "provider_label", `String provider.Provider.label
+                 ; "keywords", keywords_json provider
                  ; "attached", `Bool false
                  ; "app_state", app_state ~base_path ~provider |> app_state_to_json
                  ]
@@ -415,6 +420,7 @@ let attached_tools_json ?request_authority ~base_path ~keeper () =
               `Assoc
                 ([ "provider", `String id
                  ; "provider_label", `String provider.Provider.label
+                 ; "keywords", keywords_json provider
                  ; "attached", `Bool true
                  ; "app_state", app_state ~base_path ~provider |> app_state_to_json
                  ]

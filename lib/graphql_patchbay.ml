@@ -2836,16 +2836,23 @@ let unknown_group_identities required =
   |> List.sort_uniq String.compare
 
 let unknown_group_identities_message unknown =
-  Printf.sprintf "[requires].identity names services that are not declared: %s"
-    (String.concat ", " unknown)
+  Printf.sprintf "%s names services that are not declared: %s"
+    Keeper_group_config.required_identities_field (String.concat ", " unknown)
 
 (* What a save stores in [[requires]]. A save that passes no list keeps what
    the file it replaces holds, so a client that edits a group without knowing
    the table does not erase it. A file that is there and does not read cannot
-   be kept from, so that save has to pass the list. *)
-let required_identities_for_save ~config_root ~create_only ~id requires =
-  match requires with
-  | Some required -> Ok required
+   be kept from, so that save has to pass the list. Only a list the caller
+   passes is checked against the declared services: a kept one was checked
+   when it was written, and a service a later release stops shipping must not
+   block a rename. *)
+let required_identities_to_store ~config_root ~create_only ~id
+    required_identities =
+  match required_identities with
+  | Some required -> (
+      match unknown_group_identities required with
+      | [] -> Ok required
+      | _ :: _ as unknown -> Error (unknown_group_identities_message unknown))
   | None when create_only -> Ok []
   | None -> (
       match Keeper_group_config.load_one ~config_root ~id with
@@ -2855,19 +2862,11 @@ let required_identities_for_save ~config_root ~create_only ~id requires =
       | Error err ->
           Error
             (Printf.sprintf
-               "the group file does not read, so its [requires] cannot be kept; pass requires to replace it (%s)"
+               "the group file does not read, so its [requires] cannot be kept; pass requiredIdentities to replace it (%s)"
                (Keeper_group_config.read_error_to_string err)))
 
-let required_identities_to_store ~config_root ~create_only ~id requires =
-  match required_identities_for_save ~config_root ~create_only ~id requires with
-  | Error _ as err -> err
-  | Ok required -> (
-      match unknown_group_identities required with
-      | [] -> Ok required
-      | _ :: _ as unknown -> Error (unknown_group_identities_message unknown))
-
 let save_keeper_group ~(config : Workspace_utils.config) ~create_only ~id ~name ~description
-    ~instructions ~goals ~requires : save_group_outcome =
+    ~instructions ~goals ~required_identities : save_group_outcome =
   let base_path = config.base_path in
   let config_root = config_root_of config in
   match Patchbay_first_class.validate_slug id with
@@ -2885,7 +2884,7 @@ let save_keeper_group ~(config : Workspace_utils.config) ~create_only ~id ~name 
       | Group_goals_exist -> (
           match
             required_identities_to_store ~config_root ~create_only ~id:valid_id
-              requires
+              required_identities
           with
           | Error reason -> Save_group_validation_failure reason
           | Ok required_identities -> (
@@ -4504,11 +4503,12 @@ let make_fields (type ctx)
             ; arg "goals" ~typ:(non_null (list (non_null string)))
             ; arg "createOnly" ~typ:bool
                 ~doc:"Refuse to replace any existing group file. Omit or pass false to edit a group."
-            ; arg "requires" ~typ:(list (non_null string))
+            ; arg "requiredIdentities" ~typ:(list (non_null string))
                 ~doc:
                   "Identity service ids a member should be connected to, stored as [requires].identity. Omit to keep what the group file holds; pass [] to clear it."
             ]
-        ~resolve:(fun info () id name description instructions goals create_only requires ->
+        ~resolve:(fun info () id name description instructions goals create_only
+                      required_identities ->
           match authorize_group_write info.ctx with
           | Error msg -> Error msg
           | Ok config ->
@@ -4517,7 +4517,7 @@ let make_fields (type ctx)
                   (fun () ->
                     save_keeper_group ~config ~create_only:(Option.value create_only ~default:false)
                       ~id ~name ~description
-                      ~instructions ~goals ~requires)
+                      ~instructions ~goals ~required_identities)
               in
               (match outcome with
               | Save_group_ok group ->

@@ -40,6 +40,9 @@ val resolve_membership :
     [None] maps to [No_group]. Any [Some raw] that fails {!Patchbay_first_class.validate_slug} maps to
     [Invalid_group_reference raw], preserving the exact stored text. *)
 
+val required_identities_field : string
+(** ["[requires].identity"], as messages about {!t.required_identities} name it. *)
+
 val parse_toml : id:Patchbay_first_class.slug -> string -> (t, read_error) result
 (** Strictly parse a group TOML document via [Otoml_strings.parse].
     Requires a single top-level [[group]] table containing only [name]

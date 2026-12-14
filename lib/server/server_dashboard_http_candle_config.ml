@@ -3022,7 +3022,22 @@ let patch_stores_group ~target file_ops =
 (* RFC keeper-group D6: the patched text has to be a group file the one reader
    accepts, and its goals have to exist, exactly as a group saved through
    GraphQL is checked. A refusal here leaves the file as it was. *)
-let validate_patched_group ~config ~id ~after_text =
+let exact_op_segments = function
+  | Op_set { table; key; _ } | Op_remove { table; key } ->
+    let full_key = if String.equal table "" then key else table ^ "." ^ key in
+    split_dotted_key_segments full_key
+    |> List.map strip_toml_quotes
+;;
+
+let ops_touch_runtime_key ~ops target_segs =
+  List.exists (fun op -> exact_op_segments op = target_segs) ops
+;;
+
+(* RFC a-production-template-brings-qualified-desks-and-typed-checks D2: the
+   services are checked only when this patch writes [[requires].identity], so a
+   service a later release stops shipping does not block an edit of the name.
+   Goals are checked on every write, as before. *)
+let validate_patched_group ~config ~id ~ops ~after_text =
   match Patchbay_first_class.validate_slug id with
   | Error reason -> Error ("invalid group id: " ^ reason)
   | Ok gid -> (
@@ -3035,13 +3050,16 @@ let validate_patched_group ~config ~id ~after_text =
       | Ok group -> (
           match Graphql_patchbay.check_group_goals ~config group.goals with
           | Graphql_patchbay.Group_goals_exist -> (
-              match
-                Graphql_patchbay.unknown_group_identities
-                  group.required_identities
-              with
-              | [] -> Ok []
-              | _ :: _ as unknown ->
-                  Error (Graphql_patchbay.unknown_group_identities_message unknown))
+              if not (ops_touch_runtime_key ~ops [ "requires"; "identity" ])
+              then Ok []
+              else
+                match
+                  Graphql_patchbay.unknown_group_identities
+                    group.required_identities
+                with
+                | [] -> Ok []
+                | _ :: _ as unknown ->
+                    Error (Graphql_patchbay.unknown_group_identities_message unknown))
           | Graphql_patchbay.Group_goals_missing missing ->
             Error
               (Printf.sprintf
@@ -3052,16 +3070,6 @@ let validate_patched_group ~config ~id ~after_text =
               (Printf.sprintf
                  "cannot verify [group].goals: %s"
                  (Goal_store.unavailable_to_string err))))
-
-let exact_op_segments = function
-  | Op_set { table; key; _ } | Op_remove { table; key } ->
-    let full_key = if String.equal table "" then key else table ^ "." ^ key in
-    split_dotted_key_segments full_key
-    |> List.map strip_toml_quotes
-;;
-
-let ops_touch_runtime_key ~ops target_segs =
-  List.exists (fun op -> exact_op_segments op = target_segs) ops
 ;;
 
 let validate_connector_runtime_ops ~ops toml =
@@ -3308,7 +3316,7 @@ let validate_patched_toml ~target ~expected_keeper_name ~after_text ~target_path
     Error ("patched TOML failed to parse: " ^ msg)
   | toml ->
     (match target with
-     | Target_group id -> validate_patched_group ~config ~id ~after_text
+     | Target_group id -> validate_patched_group ~config ~id ~ops ~after_text
      | Target_runtime ->
        (match Keeper_runtime_config.validate_source_text after_text with
         | Error msg -> Error ("runtime config validation failed: " ^ msg)

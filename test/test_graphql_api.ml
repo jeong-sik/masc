@@ -7013,10 +7013,10 @@ let test_patchbay_save_keeper_group_requires_identities () =
   let save_group_mut =
     {|mutation SaveGroup($id: String!, $name: String!, $description: String!,
                          $instructions: String!, $goals: [String!]!,
-                         $requires: [String!]) {
+                         $requiredIdentities: [String!]) {
         saveKeeperGroup(id: $id, name: $name, description: $description,
                         instructions: $instructions, goals: $goals,
-                        requires: $requires) {
+                        requiredIdentities: $requiredIdentities) {
           __typename
           ... on SaveKeeperGroupSuccess { group { id requiredIdentities } }
           ... on KeeperGroupValidationFailure { reason }
@@ -7032,7 +7032,7 @@ let test_patchbay_save_keeper_group_requires_identities () =
           ; ("description", `String "")
           ; ("instructions", `String "")
           ; ("goals", `List [])
-          ; ( "requires",
+          ; ( "requiredIdentities",
               match requires with
               | None -> `Null
               | Some ids -> `List (List.map (fun id -> `String id) ids) )

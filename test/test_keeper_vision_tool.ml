@@ -3164,11 +3164,88 @@ let test_acp_failure_advances_timeout_standing_and_exception_handling () =
     assert reraised)
 ;;
 
+(* An evicted ephemeral capture must not read as "never stored": the prune
+   deletes pin, metadata and bytes together but leaves the eviction marker,
+   and an ephemeral attachment reserved for another Keeper is a retention
+   boundary, not eviction. *)
+let test_native_image_read_absent_cause () =
+  with_temp_base (fun base_path ->
+    let config = Masc.Workspace.default_config base_path in
+    let meta = make_meta "absent-cause-reader" in
+    let store = Attachment_store.create ~base_path in
+    let png =
+      Base64.decode_exn
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    in
+    let put_ephemeral ~keeper ~now bytes =
+      match
+        Attachment_store.put
+          ~ephemeral_max_entries:1
+          ~now
+          ~origin:Attachment_store.Tool_capture
+          ~created_by:keeper
+          ~retention:(Attachment_store.Ephemeral { keeper })
+          store
+          ~bytes
+      with
+      | Ok m -> m
+      | Error err -> failwith (Attachment_store.put_error_to_string err)
+    in
+    let first = put_ephemeral ~keeper:meta.name ~now:100.0 png in
+    let survivor = put_ephemeral ~keeper:meta.name ~now:200.0 (png ^ "-survivor") in
+    (* The prune deleted the first capture's pin, metadata and bytes together. *)
+    assert (Attachment_store.get_meta_by_sha256 store ~sha256:first.sha256 = Ok None);
+    assert (Attachment_store.get_bytes_by_sha256 store ~sha256:first.sha256 = Ok None);
+    assert (Attachment_store.evicted_marker_exists store ~sha256:first.sha256);
+    assert (not (Attachment_store.evicted_marker_exists store ~sha256:survivor.sha256));
+    (match Attachment_store.check_ephemeral_pin store ~keeper:meta.name ~sha256:survivor.sha256 with
+     | Ok true -> ()
+     | Ok false -> failwith "survivor pin present must not fold into absent"
+     | Error detail -> failwith ("survivor pin check failed: " ^ detail));
+    let invoke artifact =
+      Masc.Keeper_image_read.handle ~config ~meta
+        ~args:(`Assoc [ "artifact", `String artifact ]) ()
+    in
+    let detail_of artifact =
+      let rejected = invoke artifact in
+      assert (rejected.disposition <> Tool_result.Completed ());
+      let data =
+        match rejected.data with
+        | Some data -> data
+        | None -> failwith "absent read failure did not retain its typed data"
+      in
+      assert (assoc_string "error" data = "artifact_not_found");
+      assoc_string "detail" data
+    in
+    let evicted_detail = detail_of first.sha256 in
+    assert (String_util.contains_substring evicted_detail "evicted by the store's LRU prune");
+    assert (not (String_util.contains_substring evicted_detail "never stored"));
+    let unknown_detail = detail_of (String.make 64 'a') in
+    assert (String_util.contains_substring unknown_detail "never stored");
+    assert (not (String_util.contains_substring unknown_detail "LRU prune"));
+    let other = put_ephemeral ~keeper:"other-frame-owner" ~now:300.0 (png ^ "-other-owner") in
+    let other_detail = detail_of other.sha256 in
+    assert (String_util.contains_substring other_detail "reserved for Keeper other-frame-owner");
+    assert (String_util.contains_substring other_detail "retention boundary, not eviction");
+    (* Shared bytes: another Keeper still pins them, so evicting this Keeper's
+       pin leaves the metadata behind and the cause names the lost pin. *)
+    let shared = put_ephemeral ~keeper:meta.name ~now:400.0 png in
+    ignore (put_ephemeral ~keeper:"other-frame-owner" ~now:410.0 png);
+    ignore (put_ephemeral ~keeper:meta.name ~now:500.0 (png ^ "-next"));
+    assert (Attachment_store.get_meta_by_sha256 store ~sha256:shared.sha256 <> Ok None);
+    assert (not (Attachment_store.evicted_marker_exists store ~sha256:shared.sha256));
+    let shared_detail = detail_of shared.sha256 in
+    assert (String_util.contains_substring shared_detail "ephemeral pin for it is gone");
+    assert (String_util.contains_substring shared_detail "not a read failure");
+    assert (not (String_util.contains_substring shared_detail "eviction marker remains")))
+;;
+
 let run_all () =
   test_acp_failure_advances_timeout_standing_and_exception_handling ();
   test_native_image_admission_continues_turn ();
   test_native_image_read_artifact_and_authority ();
   test_native_image_read_history_media ();
+  test_native_image_read_absent_cause ();
   test_native_image_admission ();
   test_structured_response_states_never_accept_valid_vision_json ();
   test_missing_vision_guidance_never_calls_provider ();

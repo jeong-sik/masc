@@ -16,34 +16,66 @@ let load_error (kind, code) detail =
   Keeper_blob_lookup_failure.failure_class kind, code, detail
 
 (* Why an attachment handle this Keeper cannot read is missing, told apart by
-   what the store still holds: no metadata at all (the bytes were never stored,
-   or they only ever reached a store this lookup does not read) versus metadata
-   whose ephemeral pin expired, which is eviction. The two used to collapse into
-   one "not found" answer, so a single failure could not name its cause. *)
+   what the store still holds: an eviction marker with no metadata (the LRU
+   prune removed pin, metadata and bytes), metadata whose ephemeral pin is
+   gone (eviction for its owner), metadata reserved for another Keeper (a
+   retention boundary, not eviction), or nothing at all (most likely never
+   stored, though a purge leaves no trace either). These used to collapse into
+   one "not found" answer that claimed "never stored". *)
 type absent_cause =
   | Never_stored
+  | Ephemeral_evicted
   | Ephemeral_pin_evicted
+  | Ephemeral_owned_by_other of string
   | Cause_unreadable
 
 let absent_cause ~config ~(meta : Keeper_meta_contract.keeper_meta) sha256 =
   let store = Attachment_store.create ~base_path:config.Workspace.base_path in
   match Attachment_store.get_meta_by_sha256 store ~sha256 with
-  | Ok None -> Never_stored
+  | Ok None ->
+    if Attachment_store.evicted_marker_exists store ~sha256
+    then Ephemeral_evicted
+    else Never_stored
   | Ok (Some { retention = Attachment_store.Durable; _ }) -> Cause_unreadable
-  | Ok (Some { retention = Attachment_store.Ephemeral _; _ }) ->
-    if Attachment_store.has_ephemeral_pin store ~keeper:meta.name ~sha256
-    then Cause_unreadable
-    else Ephemeral_pin_evicted
+  | Ok (Some { retention = Attachment_store.Ephemeral { keeper = owner }; _ }) ->
+    (match Attachment_store.check_ephemeral_pin store ~keeper:meta.name ~sha256 with
+     | Ok true -> Cause_unreadable
+     | Ok false when String.equal owner meta.name -> Ephemeral_pin_evicted
+     | Ok false -> Ephemeral_owned_by_other owner
+     | Error _ -> Cause_unreadable)
   | Error _ -> Cause_unreadable
 
 let absent_cause_note = function
   | Never_stored ->
-    "cause: the attachment store holds no metadata for this sha256, so the bytes \
-     were never stored there (or only in a store this lookup does not read)."
+    "cause: the attachment store holds neither metadata nor an eviction \
+     marker for this sha256, so the bytes were most likely never stored in \
+     the attachment store this lookup reads (or a purge removed every trace; \
+     this lookup cannot fully prove never-stored)."
+  | Ephemeral_evicted ->
+    "cause: this sha256's ephemeral attachment was evicted by the store's \
+     LRU prune, which removed its pin and, with no pin left, its metadata \
+     and bytes as well (the eviction marker remains). The bytes are no \
+     longer readable: re-run the tool that originally produced the image \
+     instead of retrying this handle - a successful fresh read is re-stored \
+     durably and will not rotate away mid-conversation."
   | Ephemeral_pin_evicted ->
-    "cause: the attachment store still holds metadata for this sha256, but its \
-     ephemeral pin for this Keeper is gone, which is eviction (the bytes are no \
-     longer readable by this Keeper)."
+    "cause: the attachment store still holds metadata for this sha256 as this \
+     Keeper's ephemeral attachment, but this Keeper's ephemeral pin for it is \
+     gone - the LRU prune evicted it (the pin read succeeded and found it \
+     absent, so this is not a read failure). If no other Keeper still pins \
+     the bytes they were deleted with the pin; either way this Keeper cannot \
+     read them. Re-run the tool that originally produced the image instead \
+     of retrying this handle - a successful fresh read is re-stored durably \
+     and will not rotate away mid-conversation."
+  | Ephemeral_owned_by_other owner ->
+    Printf.sprintf
+      "cause: the attachment store still holds this sha256 as an ephemeral \
+       attachment reserved for Keeper %s, and this Keeper holds no ephemeral \
+       pin on it, so this Keeper cannot read the bytes. That is a retention \
+       boundary, not eviction: ask Keeper %s to read the image once (which \
+       re-stores it durably) or obtain the bytes from the source that named \
+       this handle."
+      owner owner
   | Cause_unreadable ->
     "cause: not determined from the attachment store (it holds metadata this \
      Keeper could still read, or reading it failed)."

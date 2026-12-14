@@ -2980,18 +2980,24 @@ let test_keeper_cadence_window_counts_causes () =
 let cadence_schedules json_rows =
   match
     Wire_work.decode_schedules_snapshot
-      (Yojson.Safe.from_string (Printf.sprintf {|{"status":"ok","requests":[%s]}|} json_rows))
+      (Yojson.Safe.from_string
+         (Printf.sprintf
+            {|{"data":{"scheduledAutomation":{"__typename":"ScheduledAutomationPage","requestCount":0,"nextCursor":null,"counts":{"due":0},"wakeCounts":{"succeeded":0,"failed":0},"fsm":{"activeCount":0},"requests":[%s]}}}|}
+            json_rows))
   with
   | Ok (rows, _) -> rows
   | Error e -> Alcotest.fail ("schedules decode: " ^ e)
 
 let cadence_row ~id ~keeper ~next_due =
   Printf.sprintf
-    {|{"schedule_instance_id":"si-%s","schedule_id":"%s","status":"scheduled","source":"operator",
-       "due_at":%s,"next_due_at":%s,"recurrence_kind":"interval","recurrence_summary":"every 15m",
-       "payload_kind":"keeper_wake","payload_support":"supported","payload_target":"%s",
-       "payload_keeper_name":"%s","payload_summary":"poll",
-       "last_wake":{"status":"succeeded","started_at":1795173600.0,"finished_at":1795173605.0}}|}
+    {|{"scheduleInstanceId":"si-%s","scheduleId":"%s","status":"SCHEDULED","source":"OPERATOR_REQUEST",
+       "scheduledBy":{"actorId":"op-1"},"requestedAt":1795173500.0,"createdAt":null,"editedAt":null,
+       "dueAt":%s,"nextDueAt":%s,"recurrenceKind":"interval","recurrenceSummary":"every 15m",
+       "payloadKind":"keeper_wake","payloadSupport":"SUPPORTED","payloadTarget":"%s",
+       "payloadKeeperName":"%s","payloadSummary":"poll",
+       "definition":{"__typename":"ScheduleOpaquePayloadDefinition","kind":"keeper_wake"},
+       "lastWake":{"dueAt":1795173600.0,"startedAt":1795173600.0,"finishedAt":1795173605.0,"status":"SUCCEEDED","error":null,"keeperReactionEvidence":null},
+       "keeperQueueEvidence":null,"runnerHold":null}|}
     id id next_due next_due keeper keeper
 
 (* The earliest due time among the keeper's own schedules decides; another
@@ -3020,10 +3026,13 @@ let test_keeper_cadence_next_due () =
    a late one included, and a row that names no next wake last. *)
 let test_keeper_cadence_by_next_due () =
   let no_next =
-    {|{"schedule_instance_id":"si-none","schedule_id":"none","status":"running","source":"operator",
-       "due_at":1795400100.0,"next_due_at":null,"recurrence_kind":"once","recurrence_summary":"once",
-       "payload_kind":"keeper_wake","payload_support":"supported","payload_target":"alpha",
-       "payload_keeper_name":"alpha","payload_summary":"poll"}|}
+    {|{"scheduleInstanceId":"si-none","scheduleId":"none","status":"RUNNING","source":"OPERATOR_REQUEST",
+       "scheduledBy":{"actorId":"op-1"},"requestedAt":1795173500.0,"createdAt":null,"editedAt":null,
+       "dueAt":1795400100.0,"nextDueAt":null,"recurrenceKind":"once","recurrenceSummary":"once",
+       "payloadKind":"keeper_wake","payloadSupport":"SUPPORTED","payloadTarget":"alpha",
+       "payloadKeeperName":"alpha","payloadSummary":"poll",
+       "definition":{"__typename":"ScheduleOpaquePayloadDefinition","kind":"keeper_wake"},
+       "lastWake":null,"keeperQueueEvidence":null,"runnerHold":null}|}
   in
   let rows =
     cadence_schedules

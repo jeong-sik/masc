@@ -8095,8 +8095,9 @@ let test_keepers_views_request_active_schedules () =
   let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
   let is_active_schedules = function
     | Cmd.Http_get { req = Cmd.Get_schedules { cursor = None } as req; _ } ->
-        String.equal (Cmd.get_request_path req)
-          "/api/v1/dashboard/scheduled-automation?active_only=true"
+        let path = Cmd.get_request_path req in
+        String.equal path (Wire_work.schedules_path ())
+        && String.starts_with ~prefix:"/graphql?query=" path
     | _ -> false
   in
   let requests_active_schedules m =

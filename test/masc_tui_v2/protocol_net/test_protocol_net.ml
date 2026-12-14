@@ -275,12 +275,27 @@ let test_wire_common () =
       ("whoami empty principal id", {|{"principal":{"kind":"human","id":""},"role":"admin","binding":{"kind":"session","id":"s1"}}|});
       ("whoami non-object", {|["oops"]|});
     ];
-  (* The dashboard shell display has an independent decoder. *)
+  (* The dashboard shell display has an independent GraphQL decoder. *)
   let shell_json =
     parse_json
       {|{
-        "generated_at": "2026-11-26T12:00:00Z",
-        "counts": { "agents": 1, "tasks": 2, "tasks_done_24h": 0, "keepers": 3, "total_runtimes": 4 }
+        "data": {
+          "dashboardShell": {
+            "generatedAt": "2026-11-26T12:00:00Z",
+            "status": { "project": "masc-mcp", "version": null },
+            "counts": {
+              "agents": 1,
+              "tasks": 2,
+              "tasksDone24h": 0,
+              "keepers": 3,
+              "persistedKeepers": null,
+              "configuredKeepers": 3,
+              "totalRuntimes": 4
+            },
+            "scorecard24h": null,
+            "groups": []
+          }
+        }
       }|}
   in
   let shell_w =
@@ -306,36 +321,46 @@ let test_wire_common () =
   Alcotest.(check (option string)) "observed_workspace_sha256"
     (Some "sha256-xyz") api_err.observed_workspace_sha256
 
-(* 2. Wire_fleet: real /api/v1/dashboard/shell, Fleet_stream, turns, chat allowlist & history *)
+(* 2. Wire_fleet: Query.dashboardShell, Fleet_stream, turns, chat allowlist & history *)
 let test_wire_fleet () =
   let shell_json =
     parse_json
       {|{
-        "generated_at": "2026-11-21T18:04:28Z",
-        "status": { "project": "masc-mcp", "version": "0.78.0" },
-        "counts": {
-          "agents": 2,
-          "tasks": 18,
-          "tasks_done_24h": 14,
-          "keepers": 4,
-          "persisted_keepers": 4,
-          "total_runtimes": 6
-        },
-        "configured_keepers": 5,
-        "scorecard_24h": {
-          "tasks_done_24h": 14,
-          "tasks_done_total": 120,
-          "tasks_in_progress": 3,
-          "tasks_claimed": 1,
-          "tasks_awaiting_verification": 2,
-          "tasks_todo": 5,
-          "tasks_cancelled": 0
-        },
-        "groups": [
-          { "group": "review", "keeper_count": 2, "keepers": ["review-alpha", "review-beta"] },
-          { "group": "wkbl", "keeper_count": 1, "keepers": ["wkbl-growth"] },
-          { "group": null, "keeper_count": 1, "keepers": ["unassigned"] }
-        ]
+        "data": {
+          "dashboardShell": {
+            "generatedAt": "2026-11-21T18:04:28Z",
+            "status": { "project": "masc-mcp", "version": "0.78.0" },
+            "counts": {
+              "agents": 2,
+              "tasks": 18,
+              "tasksDone24h": 14,
+              "keepers": 4,
+              "persistedKeepers": 4,
+              "configuredKeepers": 5,
+              "totalRuntimes": 6
+            },
+            "scorecard24h": {
+              "tasksDone24h": 14,
+              "tasksDoneTotal": 120,
+              "tasksInProgress": 3,
+              "tasksClaimed": 1,
+              "tasksAwaitingVerification": 2,
+              "tasksTodo": 5,
+              "tasksCancelled": 0,
+              "goalsCompleted24h": null,
+              "verificationsPassed24h": null,
+              "verificationsRejected24h": null,
+              "boardPosts24h": null,
+              "turns24h": null,
+              "cost24hUsd": null
+            },
+            "groups": [
+              { "group": "review", "keeperCount": 2, "keepers": ["review-alpha", "review-beta"] },
+              { "group": "wkbl", "keeperCount": 1, "keepers": ["wkbl-growth"] },
+              { "group": null, "keeperCount": 1, "keepers": ["unassigned"] }
+            ]
+          }
+        }
       }|}
   in
   let shell = expect_ok "dashboard shell" (Wire_fleet.decode_dashboard_shell ~observed_at:t0 shell_json) in
@@ -884,48 +909,86 @@ let test_wire_work () =
     (assoc_keys verdict_json);
   Alcotest.(check string) "verdict reject" "reject"
     (expect_ok "verdict" (Wire_common.required_nonblank_string verdict_json "verdict"));
-  (* Schedules with real "requests" array *)
+  (* Schedules via GraphQL Query.scheduledAutomation page *)
   let scheds, next_cur =
     expect_ok "schedules"
       (Wire_work.decode_schedules_snapshot
          (parse_json
             {|{
-              "status": "ok",
-              "next_cursor": "cur-2",
-              "requests": [
-                {
-                  "schedule_instance_id": "si-1",
-                  "schedule_id": "sched-daily",
-                  "status": "scheduled",
-                  "source": "operator",
-                  "due_at": 1795260000.0,
-                  "next_due_at": 1795260000.0,
-                  "recurrence_kind": "cron",
-                  "recurrence_summary": "0 9 * * *",
-                  "payload_kind": "masc.keeper_wake",
-                  "payload_support": "supported",
-                  "payload_target": "wkbl-growth",
-                  "payload_keeper_name": "wkbl-growth",
-                  "payload_summary": "Daily standup",
-                  "payload": { "body": { "message": "Run the daily standup" } },
-                  "last_wake": { "status": "succeeded", "started_at": 1795173600.0, "finished_at": 1795173605.0 }
-                },
-                {
-                  "schedule_instance_id": "si-2",
-                  "schedule_id": "sched-no-preview",
-                  "status": "scheduled",
-                  "source": "operator",
-                  "due_at": 1795260000.0,
-                  "recurrence_kind": "one_shot",
-                  "recurrence_summary": "once",
-                  "payload_kind": "masc.keeper_wake",
-                  "payload_support": "supported",
-                  "payload": { "body": { "message": 42 } }
+              "data": {
+                "scheduledAutomation": {
+                  "__typename": "ScheduledAutomationPage",
+                  "requestCount": 2,
+                  "nextCursor": "cur-2",
+                  "counts": { "due": 0 },
+                  "wakeCounts": { "succeeded": 1, "failed": 0 },
+                  "fsm": { "activeCount": 2 },
+                  "requests": [
+                    {
+                      "scheduleInstanceId": "si-1",
+                      "scheduleId": "sched-daily",
+                      "status": "SCHEDULED",
+                      "source": "OPERATOR_REQUEST",
+                      "scheduledBy": { "actorId": "op-1" },
+                      "requestedAt": 1795173500.0,
+                      "createdAt": 1795173500.0,
+                      "editedAt": null,
+                      "dueAt": 1795260000.0,
+                      "nextDueAt": 1795260000.0,
+                      "recurrenceKind": "cron",
+                      "recurrenceSummary": "0 9 * * *",
+                      "payloadKind": "masc.keeper_wake",
+                      "payloadSupport": "SUPPORTED",
+                      "payloadTarget": "wkbl-growth",
+                      "payloadKeeperName": "wkbl-growth",
+                      "payloadSummary": "Daily standup",
+                      "definition": {
+                        "__typename": "ScheduleKeeperWakeDefinition",
+                        "message": "Run the daily standup"
+                      },
+                      "lastWake": {
+                        "dueAt": 1795173600.0,
+                        "startedAt": 1795173600.0,
+                        "finishedAt": 1795173605.0,
+                        "status": "SUCCEEDED",
+                        "error": null,
+                        "keeperReactionEvidence": null
+                      },
+                      "keeperQueueEvidence": null,
+                      "runnerHold": null
+                    },
+                    {
+                      "scheduleInstanceId": "si-2",
+                      "scheduleId": "sched-no-preview",
+                      "status": "SCHEDULED",
+                      "source": "OPERATOR_REQUEST",
+                      "scheduledBy": { "actorId": "op-1" },
+                      "requestedAt": 1795173500.0,
+                      "createdAt": null,
+                      "editedAt": null,
+                      "dueAt": 1795260000.0,
+                      "nextDueAt": null,
+                      "recurrenceKind": "one_shot",
+                      "recurrenceSummary": "once",
+                      "payloadKind": "masc.keeper_wake",
+                      "payloadSupport": "SUPPORTED",
+                      "payloadTarget": null,
+                      "payloadKeeperName": null,
+                      "payloadSummary": null,
+                      "definition": {
+                        "__typename": "ScheduleOpaquePayloadDefinition",
+                        "kind": "masc.keeper_wake"
+                      },
+                      "lastWake": null,
+                      "keeperQueueEvidence": null,
+                      "runnerHold": null
+                    }
+                  ]
                 }
-              ]
+              }
             }|}))
   in
-  Alcotest.(check (list string)) "both schedule identities survive a malformed preview"
+  Alcotest.(check (list string)) "both schedule identities survive an opaque payload definition"
     [ "sched-daily"; "sched-no-preview" ]
     (List.map (fun (row : Wire_work.schedule_row) -> row.schedule_id) scheds);
   let previews =
@@ -934,19 +997,23 @@ let test_wire_work () =
         Option.bind row.observation (fun observation -> observation.payload_text))
       scheds
   in
-  Alcotest.(check bool) "only string Keeper messages have a prompt preview" true
+  Alcotest.(check bool) "only KeeperWakeDefinition payloads have a prompt preview" true
     (previews = [ Some (Wire_work.Schedule_prompt "Run the daily standup"); None ]);
   Alcotest.(check (option string)) "next cursor" (Some "cur-2") next_cur;
-  (* Server_dashboard_schedule_projection answers an unreadable store with
-     200 and an empty list; that is a failed read, not "no schedules". *)
+  (* GraphQL ScheduledAutomationUnavailable is a failed read, not "no schedules". *)
   Alcotest.(check string) "unreadable schedule store is an error"
     "schedule store read failed: lock timeout"
-    (expect_err "schedule store unknown"
+    (expect_err "schedule store unavailable"
        (Wire_work.decode_schedules_snapshot
           (parse_json
-             {|{ "status": "unknown", "schedule_store_known": false,
-                 "schedule_store_read_error": "schedule store read failed: lock timeout",
-                 "next_cursor": null, "requests": [] }|})));
+             {|{
+               "data": {
+                 "scheduledAutomation": {
+                   "__typename": "ScheduledAutomationUnavailable",
+                   "detail": "schedule store read failed: lock timeout"
+                 }
+               }
+             }|})));
   let unreadable =
     expect_ok "unreadable backlog receipt"
       (Wire_work.decode_verification_snapshot
@@ -3563,25 +3630,58 @@ let test_v25_data_pipeline_decoders () =
   Alcotest.(check string) "human_runtime_slot_label"
     "Claude Code (alice) · claude-opus-4-6"
     (Wire_runtime.human_runtime_slot_label ~runtimes "alice.opus");
-  (* 5. Live 8935 dashboard/shell without tasks_done_24h + sparklines + 5 companies *)
+  (* 5. GraphQL dashboardShell with null scorecard24h + sparklines + 5 companies *)
   let live_shell =
-    expect_ok "live 8935 shell without counts.tasks_done_24h"
+    expect_ok "GraphQL shell with null scorecard24h and 0 tasksDone24h"
       (Wire_fleet.decode_dashboard_shell ~observed_at:t0
          (parse_json
             {|{
-              "counts": { "agents": 4, "tasks": 12, "keepers": 32, "total_runtimes": 10 },
-              "groups": []
+              "data": {
+                "dashboardShell": {
+                  "generatedAt": "2026-11-26T12:00:00Z",
+                  "status": { "project": "masc-mcp", "version": null },
+                  "counts": {
+                    "agents": 4,
+                    "tasks": 12,
+                    "tasksDone24h": 0,
+                    "keepers": 32,
+                    "persistedKeepers": null,
+                    "configuredKeepers": 32,
+                    "totalRuntimes": 10
+                  },
+                  "scorecard24h": null,
+                  "groups": []
+                }
+              }
             }|}))
   in
-  Alcotest.(check int) "shell.counts.tasks_done_24h defaults to 0" 0
+  Alcotest.(check int) "shell.counts.tasks_done_24h is 0" 0
     live_shell.counts.tasks_done_24h;
   Alcotest.(check (option int)) "scorecard tasks_done_24h unreported" None
     (Observed.to_option live_shell.scorecard_24h.tasks_done_24h);
   ignore
-    (expect_err "negative counts.tasks_done_24h rejected"
+    (expect_err "negative counts.tasksDone24h rejected"
        (Wire_fleet.decode_dashboard_shell ~observed_at:t0
           (parse_json
-             {|{ "counts": { "agents": 1, "tasks": 1, "tasks_done_24h": -2, "keepers": 1, "total_runtimes": 1 } }|}))
+             {|{
+               "data": {
+                 "dashboardShell": {
+                   "generatedAt": "2026-11-26T12:00:00Z",
+                   "status": { "project": "masc-mcp", "version": null },
+                   "counts": {
+                     "agents": 1,
+                     "tasks": 1,
+                     "tasksDone24h": -2,
+                     "keepers": 1,
+                     "persistedKeepers": null,
+                     "configuredKeepers": 1,
+                     "totalRuntimes": 1
+                   },
+                   "scorecard24h": null,
+                   "groups": []
+                 }
+               }
+             }|}))
       : string);
   let live_keeper_json =
     parse_json

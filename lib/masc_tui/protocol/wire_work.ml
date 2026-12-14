@@ -28,20 +28,11 @@ let verification_verdict_path = "/api/v1/verification/verdict"
    from this list, and ended one-shot rows outnumber live ones by about
    twenty to one, so a mixed first page leaves most keepers out. *)
 let schedules_path ?cursor () =
-  match cursor with
-  | None -> "/api/v1/dashboard/scheduled-automation?active_only=true"
-  | Some c ->
-      "/api/v1/dashboard/scheduled-automation?active_only=true&cursor="
-      ^ percent_encode c
+  Scheduled_automation_page_graphql_query.get_path ~active_only:true
+    ~payload_target:None ~cursor
 
 let keeper_asks_path ?keeper ?(include_resolved = false) () =
-  let params =
-    (match keeper with
-    | None -> []
-    | Some k -> [ "name=" ^ percent_encode k ])
-    @ [ Printf.sprintf "include_resolved=%b" include_resolved ]
-  in
-  "/api/v1/keepers/asks?" ^ String.concat "&" params
+  Keeper_asks_graphql_query.get_path ~keeper ~include_resolved
 
 let keeper_ask_answer_path = "/api/v1/keepers/ask-answer"
 let keeper_tool_approvals_path = Keeper_tool_approvals_graphql_query.get_path
@@ -1612,172 +1603,139 @@ type schedule_history = {
 }
 
 let schedule_page_path (query : schedule_page_query) =
-  let parts =
-    [ Some ("active_only=" ^ string_of_bool query.active_only);
-      Option.map (fun keeper -> "payload_target=" ^ percent_encode ("keeper:" ^ keeper))
-        query.keeper;
-      Option.map (fun cursor -> "cursor=" ^ percent_encode cursor) query.cursor ]
-  in
-  "/api/v1/dashboard/scheduled-automation?" ^ String.concat "&" (List.filter_map Fun.id parts)
+  Scheduled_automation_page_graphql_query.get_path ~active_only:query.active_only
+    ~payload_target:
+      (Option.map (fun keeper -> "keeper:" ^ keeper) query.keeper)
+    ~cursor:query.cursor
 
 let schedule_history_path (query : schedule_history_query) =
-  "/api/v1/dashboard/scheduled-automation?schedule_id=" ^ percent_encode query.schedule_id
+  Scheduled_automation_detail_graphql_query.get_path
+    ~schedule_id:query.schedule_id
 
+let sched_nonblank ~field raw =
+  let trimmed = String.trim raw in
+  if String.equal trimmed "" then
+    Error (Printf.sprintf "field %S must not be blank" field)
+  else Ok trimmed
 
-(* The spellings come from the tables the server writes them with. An
-   unknown word is a refused read: showing it as a dispatch that went well
-   would hide a record the server could not read. *)
-let decode_contract_word ~field of_string json =
-  let* raw = required_nonblank_string json field in
-  of_string raw |> Result.map_error Schedule_contract_values.decode_error_to_string
+let sched_opt_nonblank = function
+  | None -> None
+  | Some raw ->
+      let trimmed = String.trim raw in
+      if String.equal trimmed "" then None else Some trimmed
 
-let decode_projection_status of_string evidence =
-  decode_contract_word ~field:"projection_status" of_string evidence
+let sched_nonneg_int ~field value =
+  if value < 0 then
+    Error (Printf.sprintf "field %S must not be negative" field)
+  else Ok value
 
-(* No wildcard arm in the three mappings below: a word the server adds
-   stops the build here instead of reading as an unknown state. *)
-let schedule_status_of_server : Schedule_contract_values.schedule_status -> schedule_status =
-  function
-  | Schedule_contract_values.Scheduled -> Sched_scheduled
-  | Schedule_contract_values.Due -> Sched_due
-  | Schedule_contract_values.Running -> Sched_running
-  | Schedule_contract_values.Succeeded -> Sched_succeeded
-  | Schedule_contract_values.Failed -> Sched_failed
-  | Schedule_contract_values.Cancelled -> Sched_cancelled
-  | Schedule_contract_values.Expired -> Sched_expired
+let sched_finite_float ~field value =
+  if Float.is_finite value then Ok value
+  else Error (Printf.sprintf "field %S must be a finite number" field)
 
-let wake_disposition_of_status ~error : Schedule_contract_values.wake_status -> wake_disposition =
-  function
-  | Schedule_contract_values.Wake_succeeded -> Wake_succeeded
-  | Schedule_contract_values.Wake_running -> Wake_running
-  | Schedule_contract_values.Wake_failed -> Wake_failed error
-
-let schedule_turn_result_of_server
-    : Shared_types.Turn_finished_disposition.t -> schedule_turn_result
-  = function
-  | Shared_types.Turn_finished_disposition.Completed -> Turn_completed
-  | Shared_types.Turn_finished_disposition.Checkpointed -> Turn_checkpointed
-  | Shared_types.Turn_finished_disposition.Input_required -> Turn_input_required
-  | Shared_types.Turn_finished_disposition.Cancelled -> Turn_cancelled
-  | Shared_types.Turn_finished_disposition.Skipped -> Turn_skipped
-  | Shared_types.Turn_finished_disposition.Failed -> Turn_failed
-  | Shared_types.Turn_finished_disposition.Rested -> Turn_rested
-
-let decode_schedule_reaction json =
-  let* value = optional_object_field json "keeper_reaction_evidence" in
-  match value with
+let sched_opt_finite_float ~field = function
   | None -> Ok None
-  | Some evidence ->
-      let* stage =
-        decode_projection_status Schedule_contract_values.reaction_projection_status_of_string
-          evidence
-      in
-      let* outcome =
-        decode_optional_enum ~field:"turn_finished_disposition"
-          (fun word ->
-            Option.map schedule_turn_result_of_server
-              (Shared_types.Turn_finished_disposition.of_string word))
-          evidence
-      in
-      let* turn_started_at = decode_optional_timestamp_unix evidence "turn_started_recorded_at" in
-      let* turn_finished_at = decode_optional_timestamp_unix evidence "turn_finished_recorded_at" in
-      let* acked_at = decode_optional_timestamp_unix evidence "event_queue_ack_recorded_at" in
-      let* cancelled_at = decode_optional_timestamp_unix evidence "event_queue_cancelled_recorded_at" in
-      let* reason = optional_nonblank_string evidence "reason" in
-      Ok (Some { stage; outcome; turn_started_at; turn_finished_at; acked_at; cancelled_at; reason })
+  | Some f ->
+      let* checked = sched_finite_float ~field f in
+      Ok (Some checked)
 
-let decode_schedule_run ~reaction wake =
-  let* planned_at = decode_optional_timestamp_unix wake "due_at" in
-  let* dispatch_started_at = decode_optional_timestamp_unix wake "started_at" in
-  let* dispatch_finished_at = decode_optional_timestamp_unix wake "finished_at" in
-  let* error = optional_nonblank_string wake "error" in
-  let* status =
-    decode_contract_word ~field:"status" Schedule_contract_values.wake_status_of_string wake
-  in
-  let dispatch = wake_disposition_of_status ~error status in
-  Ok { planned_at; dispatch_started_at; dispatch_finished_at; dispatch; reaction }
+let decode_lane_act_action_json raw =
+  try Yojson.Safe.pretty_to_string (Yojson.Safe.from_string raw)
+  with Yojson.Json_error _ -> raw
 
-let decode_schedule_observation ~payload_kind json =
-  let* requested_at = decode_optional_timestamp_unix json "requested_at" in
-  let* created_at = decode_optional_timestamp_unix json "created_at" in
-  let* edited_at = decode_optional_timestamp_unix json "edited_at" in
-  let* actor = optional_object_field json "scheduled_by" in
-  let* scheduled_by =
-    match actor with None -> Ok None | Some actor -> optional_nonblank_string actor "id"
+let make_schedule_reaction ~prefix ~stage ~outcome ~turn_started_at
+    ~turn_finished_at ~acked_at ~cancelled_at ~reason =
+  let* turn_started_at =
+    sched_opt_finite_float ~field:(prefix ^ ".turnStartedRecordedAt")
+      turn_started_at
   in
-  let open Yojson.Safe.Util in
-  let payload_text =
-    match payload_kind, json |> member "payload" with
-    | Some "masc.keeper_wake", (`Assoc _ as payload) ->
-        (match payload |> member "body" with
-        | `Assoc fields ->
-            (match List.assoc_opt "message" fields with
-            | Some (`String text) -> Some (Schedule_prompt text)
-            | _ -> None)
-        | _ -> None)
-    | Some "masc.lane_act", (`Assoc _ as payload) ->
-        (match payload |> member "body" with
-        | `Assoc fields ->
-            List.assoc_opt "action" fields |> Option.map (fun a -> Schedule_action (Yojson.Safe.pretty_to_string a))
-        | _ -> None)
-    | (Some _ | None), _ -> None
+  let* turn_finished_at =
+    sched_opt_finite_float ~field:(prefix ^ ".turnFinishedRecordedAt")
+      turn_finished_at
   in
-  let* wake = optional_object_field json "last_wake" in
-  let* last_run =
-    match wake with
-    | None -> Ok None
-    | Some wake ->
-        let* reaction = decode_schedule_reaction json in
-        decode_schedule_run ~reaction wake |> Result.map Option.some
+  let* acked_at =
+    sched_opt_finite_float ~field:(prefix ^ ".eventQueueAckRecordedAt") acked_at
   in
-  let* queue_evidence = optional_object_field json "keeper_queue_evidence" in
-  let* queue =
-    match queue_evidence with
-    | None -> Ok None
-    | Some evidence ->
-        decode_projection_status Schedule_contract_values.queue_projection_status_of_string
-          evidence
-        |> Result.map Option.some
+  let* cancelled_at =
+    sched_opt_finite_float ~field:(prefix ^ ".eventQueueCancelledRecordedAt")
+      cancelled_at
   in
-  let hold_reason =
-    match json |> member "runner_hold" with
-    | `Assoc fields ->
-        (match List.assoc_opt "reason" fields with
-         | Some (`Assoc reason) ->
-             (match List.assoc_opt "kind" reason with Some (`String s) -> Some s | _ -> None)
-         | _ -> None)
-    | _ -> None
-  in
-  Ok { requested_at; created_at; edited_at; scheduled_by; payload_text; last_run; queue; hold_reason }
+  Ok
+    {
+      stage;
+      outcome;
+      turn_started_at;
+      turn_finished_at;
+      acked_at;
+      cancelled_at;
+      reason = sched_opt_nonblank reason;
+    }
 
-let decode_schedule_row json =
+let make_schedule_run ~prefix ~due_at ~started_at ~finished_at ~dispatch
+    ~reaction =
+  let* planned_at = sched_finite_float ~field:(prefix ^ ".dueAt") due_at in
+  let* dispatch_started_at =
+    sched_finite_float ~field:(prefix ^ ".startedAt") started_at
+  in
+  let* dispatch_finished_at =
+    sched_opt_finite_float ~field:(prefix ^ ".finishedAt") finished_at
+  in
+  Ok
+    {
+      planned_at = Some planned_at;
+      dispatch_started_at = Some dispatch_started_at;
+      dispatch_finished_at;
+      dispatch;
+      reaction;
+    }
+
+let make_schedule_row ~prefix ~schedule_instance_id ~schedule_id ~status ~source
+    ~scheduled_by_id ~requested_at ~created_at ~edited_at ~due_at ~next_due_at
+    ~recurrence_kind ~recurrence_summary ~payload_kind ~payload_support
+    ~payload_target ~payload_keeper_name ~payload_summary ~payload_text
+    ~last_run ~queue ~hold_reason =
   let* schedule_instance_id =
-    required_nonblank_string json "schedule_instance_id"
+    sched_nonblank ~field:(prefix ^ ".scheduleInstanceId") schedule_instance_id
   in
-  let* schedule_id = required_nonblank_string json "schedule_id" in
-  let* status =
-    decode_contract_word ~field:"status" Schedule_contract_values.schedule_status_of_string json
-    |> Result.map schedule_status_of_server
+  let* schedule_id =
+    sched_nonblank ~field:(prefix ^ ".scheduleId") schedule_id
   in
-  let* source = required_nonblank_string json "source" in
-  let* due_at_unix = decode_timestamp_unix json "due_at" in
-  let* next_due_at_unix = decode_optional_timestamp_unix json "next_due_at" in
-  let* recurrence_kind = required_nonblank_string json "recurrence_kind" in
-  let* recurrence_summary = required_string_field json "recurrence_summary" in
-  let* payload_kind = optional_nonblank_string json "payload_kind" in
-  let* payload_support = required_nonblank_string json "payload_support" in
-  let* payload_target = optional_nonblank_string json "payload_target" in
-  let* payload_keeper_name =
-    optional_nonblank_string json "payload_keeper_name"
+  let* requested_at =
+    sched_finite_float ~field:(prefix ^ ".requestedAt") requested_at
   in
-  let* payload_summary = optional_nonblank_string json "payload_summary" in
-  let* observation = decode_schedule_observation ~payload_kind json in
+  let* created_at =
+    sched_opt_finite_float ~field:(prefix ^ ".createdAt") created_at
+  in
+  let* edited_at =
+    sched_opt_finite_float ~field:(prefix ^ ".editedAt") edited_at
+  in
+  let* due_at_unix = sched_finite_float ~field:(prefix ^ ".dueAt") due_at in
+  let* next_due_at_unix =
+    sched_opt_finite_float ~field:(prefix ^ ".nextDueAt") next_due_at
+  in
+  let* recurrence_kind =
+    sched_nonblank ~field:(prefix ^ ".recurrenceKind") recurrence_kind
+  in
+  let observation =
+    {
+      requested_at = Some requested_at;
+      created_at;
+      edited_at;
+      scheduled_by = sched_opt_nonblank (Some scheduled_by_id);
+      payload_text;
+      last_run;
+      queue;
+      hold_reason;
+    }
+  in
   let last_wake_unix, last_disposition =
-    match observation.last_run with
-    | None -> None, Wake_never
-    | Some run -> (match run.dispatch_finished_at with
-        | Some _ as finished -> finished
-        | None -> run.dispatch_started_at), run.dispatch
+    match last_run with
+    | None -> (None, Wake_never)
+    | Some run ->
+        ( (match run.dispatch_finished_at with
+          | Some _ as finished -> finished
+          | None -> run.dispatch_started_at),
+          run.dispatch )
   in
   Ok
     {
@@ -1789,92 +1747,476 @@ let decode_schedule_row json =
       next_due_at_unix;
       recurrence_kind;
       recurrence_summary;
-      payload_kind;
+      payload_kind = sched_opt_nonblank payload_kind;
       payload_support;
-      payload_target;
-      payload_keeper_name;
-      payload_summary;
+      payload_target = sched_opt_nonblank payload_target;
+      payload_keeper_name = sched_opt_nonblank payload_keeper_name;
+      payload_summary = sched_opt_nonblank payload_summary;
       last_wake_unix;
       last_disposition;
       observation = Some observation;
     }
 
-(* The server answers 200 for an unreadable store and for a rejected cursor,
-   each with an empty [requests] list (Server_dashboard_schedule_projection).
-   An empty list there is not "no schedules", so it is a failed read. *)
+let page_schedule_status = function
+  | Scheduled_automation_page_graphql_t.Sched_scheduled -> Sched_scheduled
+  | Scheduled_automation_page_graphql_t.Sched_due -> Sched_due
+  | Scheduled_automation_page_graphql_t.Sched_running -> Sched_running
+  | Scheduled_automation_page_graphql_t.Sched_succeeded -> Sched_succeeded
+  | Scheduled_automation_page_graphql_t.Sched_failed -> Sched_failed
+  | Scheduled_automation_page_graphql_t.Sched_cancelled -> Sched_cancelled
+  | Scheduled_automation_page_graphql_t.Sched_expired -> Sched_expired
+
+let page_schedule_source = function
+  | Scheduled_automation_page_graphql_t.Src_operator_request ->
+      "operator_request"
+  | Scheduled_automation_page_graphql_t.Src_automated_request ->
+      "automated_request"
+  | Scheduled_automation_page_graphql_t.Src_system_request -> "system_request"
+
+let page_payload_support = function
+  | Scheduled_automation_page_graphql_t.Support_supported -> "supported"
+  | Scheduled_automation_page_graphql_t.Support_unsupported -> "unsupported"
+  | Scheduled_automation_page_graphql_t.Support_unknown -> "unknown"
+
+let page_wake_disposition ~error = function
+  | Scheduled_automation_page_graphql_t.Wake_running -> Wake_running
+  | Scheduled_automation_page_graphql_t.Wake_succeeded -> Wake_succeeded
+  | Scheduled_automation_page_graphql_t.Wake_failed -> Wake_failed error
+
+let page_turn_disposition = function
+  | Scheduled_automation_page_graphql_t.Turn_completed -> Turn_completed
+  | Scheduled_automation_page_graphql_t.Turn_checkpointed -> Turn_checkpointed
+  | Scheduled_automation_page_graphql_t.Turn_input_required ->
+      Turn_input_required
+  | Scheduled_automation_page_graphql_t.Turn_cancelled -> Turn_cancelled
+  | Scheduled_automation_page_graphql_t.Turn_skipped -> Turn_skipped
+  | Scheduled_automation_page_graphql_t.Turn_failed -> Turn_failed
+  | Scheduled_automation_page_graphql_t.Turn_rested -> Turn_rested
+
+let page_reaction_stage = function
+  | Scheduled_automation_page_graphql_t.Rx_conflicting_terminal_evidence ->
+      Reaction_conflicting_terminal_evidence
+  | Scheduled_automation_page_graphql_t.Rx_matched_terminal_cancelled ->
+      Reaction_matched_terminal_cancelled
+  | Scheduled_automation_page_graphql_t.Rx_matched_consumed_ack ->
+      Reaction_matched_consumed_ack
+  | Scheduled_automation_page_graphql_t.Rx_matched_turn_finished ->
+      Reaction_matched_turn_finished
+  | Scheduled_automation_page_graphql_t.Rx_matched_turn_started ->
+      Reaction_matched_turn_started
+  | Scheduled_automation_page_graphql_t.Rx_matched_stimulus ->
+      Reaction_matched_stimulus
+  | Scheduled_automation_page_graphql_t.Rx_not_found -> Reaction_not_found
+  | Scheduled_automation_page_graphql_t.Rx_quarantined -> Reaction_quarantined
+  | Scheduled_automation_page_graphql_t.Rx_read_error -> Reaction_read_error
+  | Scheduled_automation_page_graphql_t.Rx_missing_stimulus_id ->
+      Reaction_missing_stimulus_id
+  | Scheduled_automation_page_graphql_t.Rx_invalid_stimulus_id ->
+      Reaction_invalid_stimulus_id
+  | Scheduled_automation_page_graphql_t.Rx_unrecognized_receipt ->
+      Reaction_unrecognized_receipt
+
+let page_queue_status = function
+  | Scheduled_automation_page_graphql_t.Q_matched_pending ->
+      Queue_matched_pending
+  | Scheduled_automation_page_graphql_t.Q_retained_terminal_wake ->
+      Queue_retained_terminal_wake
+  | Scheduled_automation_page_graphql_t.Q_withdrawn_at_cancel ->
+      Queue_withdrawn_at_cancel
+  | Scheduled_automation_page_graphql_t.Q_not_found -> Queue_not_found
+  | Scheduled_automation_page_graphql_t.Q_matched_terminal_completed ->
+      Queue_matched_terminal_completed
+  | Scheduled_automation_page_graphql_t.Q_matched_terminal_cancelled ->
+      Queue_matched_terminal_cancelled
+  | Scheduled_automation_page_graphql_t.Q_terminal_projection_pending ->
+      Queue_terminal_projection_pending
+  | Scheduled_automation_page_graphql_t.Q_transfer_projection_pending ->
+      Queue_transfer_projection_pending
+  | Scheduled_automation_page_graphql_t.Q_evidence_invalid ->
+      Queue_evidence_invalid
+  | Scheduled_automation_page_graphql_t.Q_read_error -> Queue_read_error
+  | Scheduled_automation_page_graphql_t.Q_unrecognized_receipt ->
+      Queue_unrecognized_receipt
+
+let page_payload_text = function
+  | Scheduled_automation_page_graphql_t.ScheduleKeeperWakeDefinition { message }
+    ->
+      Some (Schedule_prompt message)
+  | Scheduled_automation_page_graphql_t.ScheduleLaneActDefinition { action_json }
+    ->
+      Some (Schedule_action (decode_lane_act_action_json action_json))
+  | Scheduled_automation_page_graphql_t.ScheduleOpaquePayloadDefinition _ ->
+      None
+
+let page_hold_reason = function
+  | Scheduled_automation_page_graphql_t.ScheduleHoldWaitingUntil _ ->
+      "waiting_until"
+  | Scheduled_automation_page_graphql_t.ScheduleHoldPreviousOccurrenceUnconsumed
+      _ ->
+      "previous_occurrence_unconsumed"
+  | Scheduled_automation_page_graphql_t.ScheduleHoldTargetIntakeFenced _ ->
+      "target_intake_fenced"
+
+let decode_page_schedule_wake
+    (w : Scheduled_automation_page_graphql_t.schedule_wake) =
+  let* reaction =
+    match w.keeper_reaction_evidence with
+    | None -> Ok None
+    | Some (ev : Scheduled_automation_page_graphql_t.schedule_reaction_evidence)
+      ->
+        make_schedule_reaction
+          ~prefix:"scheduledAutomation.requests[].lastWake.keeperReactionEvidence"
+          ~stage:(page_reaction_stage ev.status)
+          ~outcome:
+            (Option.map page_turn_disposition ev.turn_finished_disposition)
+          ~turn_started_at:ev.turn_started_recorded_at
+          ~turn_finished_at:ev.turn_finished_recorded_at
+          ~acked_at:ev.event_queue_ack_recorded_at
+          ~cancelled_at:ev.event_queue_cancelled_recorded_at ~reason:ev.reason
+        |> Result.map Option.some
+  in
+  make_schedule_run ~prefix:"scheduledAutomation.requests[].lastWake"
+    ~due_at:w.due_at ~started_at:w.started_at ~finished_at:w.finished_at
+    ~dispatch:
+      (page_wake_disposition ~error:(sched_opt_nonblank w.error) w.status)
+    ~reaction
+
+let decode_page_schedule_row
+    (r : Scheduled_automation_page_graphql_t.schedule_request) =
+  let* last_run =
+    match r.last_wake with
+    | None -> Ok None
+    | Some w -> decode_page_schedule_wake w |> Result.map Option.some
+  in
+  let queue =
+    Option.map
+      (fun (q : Scheduled_automation_page_graphql_t.schedule_queue_evidence) ->
+        page_queue_status q.status)
+      r.keeper_queue_evidence
+  in
+  let hold_reason =
+    Option.map
+      (fun (h : Scheduled_automation_page_graphql_t.schedule_runner_hold) ->
+        page_hold_reason h.reason)
+      r.runner_hold
+  in
+  make_schedule_row ~prefix:"scheduledAutomation.requests[]"
+    ~schedule_instance_id:r.schedule_instance_id ~schedule_id:r.schedule_id
+    ~status:(page_schedule_status r.status)
+    ~source:(page_schedule_source r.source)
+    ~scheduled_by_id:r.scheduled_by.actor_id ~requested_at:r.requested_at
+    ~created_at:r.created_at ~edited_at:r.edited_at ~due_at:r.due_at
+    ~next_due_at:r.next_due_at ~recurrence_kind:r.recurrence_kind
+    ~recurrence_summary:r.recurrence_summary ~payload_kind:r.payload_kind
+    ~payload_support:(page_payload_support r.payload_support)
+    ~payload_target:r.payload_target ~payload_keeper_name:r.payload_keeper_name
+    ~payload_summary:r.payload_summary
+    ~payload_text:(page_payload_text r.definition)
+    ~last_run ~queue ~hold_reason
+
 let decode_schedule_page json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* status = required_nonblank_string body "status" in
-  match status with
-  | "ok" ->
-      let* items = required_list_field body "requests" in
-      let* rows = decode_list "requests" decode_schedule_row items in
-      let* next_cursor = optional_nonblank_string body "next_cursor" in
-      let* total = optional_int_field body "request_count" in
-      let* fsm = optional_object_field body "fsm" in
-      let* counts = optional_object_field body "counts" in
-      let* wakes = optional_object_field body "wake_counts" in
-      let count source field =
-        match source with None -> Ok None | Some source -> optional_int_field source field
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Scheduled_automation_page_graphql_t.query_root) =
+    try
+      Ok
+        (Scheduled_automation_page_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("scheduledAutomation GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("scheduledAutomation GraphQL JSON error: " ^ msg)
+  in
+  match root.Scheduled_automation_page_graphql_t.scheduled_automation with
+  | Scheduled_automation_page_graphql_t.ScheduledAutomationPage page ->
+      let* rows =
+        decode_list "scheduledAutomation.requests" decode_page_schedule_row
+          page.requests
       in
-      let* active = count fsm "active_count" in
+      let* total =
+        sched_nonneg_int ~field:"scheduledAutomation.requestCount"
+          page.request_count
+      in
+      let* active =
+        sched_nonneg_int ~field:"scheduledAutomation.fsm.activeCount"
+          page.fsm.active_count
+      in
       let* due =
-        count counts Schedule_contract_values.(schedule_status_to_string Due)
+        sched_nonneg_int ~field:"scheduledAutomation.counts.due" page.counts.due
       in
-      let* delivered = count wakes "succeeded" in
-      let* dispatch_failed = count wakes "failed" in
-      Ok { rows; next_cursor; total; active; due; delivered; dispatch_failed }
-  | "unknown" ->
-      let* reason = required_nonblank_string body "schedule_store_read_error" in
-      Error reason
-  | "invalid_cursor" ->
-      let* reason = required_nonblank_string body "cursor_error" in
-      Error ("schedule cursor rejected: " ^ reason)
-  | other -> Error (Printf.sprintf "unknown scheduled-automation status %S" other)
+      let* delivered =
+        sched_nonneg_int ~field:"scheduledAutomation.wakeCounts.succeeded"
+          page.wake_counts.succeeded
+      in
+      let* dispatch_failed =
+        sched_nonneg_int ~field:"scheduledAutomation.wakeCounts.failed"
+          page.wake_counts.failed
+      in
+      Ok
+        {
+          rows;
+          next_cursor = sched_opt_nonblank page.next_cursor;
+          total = Some total;
+          active = Some active;
+          due = Some due;
+          delivered = Some delivered;
+          dispatch_failed = Some dispatch_failed;
+        }
+  | Scheduled_automation_page_graphql_t.ScheduledAutomationUnavailable { detail }
+    ->
+      Error detail
+  | Scheduled_automation_page_graphql_t.ScheduledAutomationInvalidCursor
+      { detail } ->
+      Error ("schedule cursor rejected: " ^ detail)
+  | Scheduled_automation_page_graphql_t.ScheduledAutomationInvalidId { detail }
+    ->
+      Error detail
+  | Scheduled_automation_page_graphql_t.ScheduledAutomationNotFound _ ->
+      Error "schedule is no longer in the ledger"
+  | Scheduled_automation_page_graphql_t.ScheduledAutomationDetail _ ->
+      Error "expected ScheduledAutomationPage, got ScheduledAutomationDetail"
 
 let decode_schedules_snapshot json =
-  decode_schedule_page json |> Result.map (fun page -> page.rows, page.next_cursor)
+  decode_schedule_page json
+  |> Result.map (fun page -> (page.rows, page.next_cursor))
+
+let detail_schedule_status = function
+  | Scheduled_automation_detail_graphql_t.Sched_scheduled -> Sched_scheduled
+  | Scheduled_automation_detail_graphql_t.Sched_due -> Sched_due
+  | Scheduled_automation_detail_graphql_t.Sched_running -> Sched_running
+  | Scheduled_automation_detail_graphql_t.Sched_succeeded -> Sched_succeeded
+  | Scheduled_automation_detail_graphql_t.Sched_failed -> Sched_failed
+  | Scheduled_automation_detail_graphql_t.Sched_cancelled -> Sched_cancelled
+  | Scheduled_automation_detail_graphql_t.Sched_expired -> Sched_expired
+
+let detail_schedule_source = function
+  | Scheduled_automation_detail_graphql_t.Src_operator_request ->
+      "operator_request"
+  | Scheduled_automation_detail_graphql_t.Src_automated_request ->
+      "automated_request"
+  | Scheduled_automation_detail_graphql_t.Src_system_request -> "system_request"
+
+let detail_payload_support = function
+  | Scheduled_automation_detail_graphql_t.Support_supported -> "supported"
+  | Scheduled_automation_detail_graphql_t.Support_unsupported -> "unsupported"
+  | Scheduled_automation_detail_graphql_t.Support_unknown -> "unknown"
+
+let detail_wake_disposition ~error = function
+  | Scheduled_automation_detail_graphql_t.Wake_running -> Wake_running
+  | Scheduled_automation_detail_graphql_t.Wake_succeeded -> Wake_succeeded
+  | Scheduled_automation_detail_graphql_t.Wake_failed -> Wake_failed error
+
+let detail_turn_disposition = function
+  | Scheduled_automation_detail_graphql_t.Turn_completed -> Turn_completed
+  | Scheduled_automation_detail_graphql_t.Turn_checkpointed -> Turn_checkpointed
+  | Scheduled_automation_detail_graphql_t.Turn_input_required ->
+      Turn_input_required
+  | Scheduled_automation_detail_graphql_t.Turn_cancelled -> Turn_cancelled
+  | Scheduled_automation_detail_graphql_t.Turn_skipped -> Turn_skipped
+  | Scheduled_automation_detail_graphql_t.Turn_failed -> Turn_failed
+  | Scheduled_automation_detail_graphql_t.Turn_rested -> Turn_rested
+
+let detail_reaction_stage = function
+  | Scheduled_automation_detail_graphql_t.Rx_conflicting_terminal_evidence ->
+      Reaction_conflicting_terminal_evidence
+  | Scheduled_automation_detail_graphql_t.Rx_matched_terminal_cancelled ->
+      Reaction_matched_terminal_cancelled
+  | Scheduled_automation_detail_graphql_t.Rx_matched_consumed_ack ->
+      Reaction_matched_consumed_ack
+  | Scheduled_automation_detail_graphql_t.Rx_matched_turn_finished ->
+      Reaction_matched_turn_finished
+  | Scheduled_automation_detail_graphql_t.Rx_matched_turn_started ->
+      Reaction_matched_turn_started
+  | Scheduled_automation_detail_graphql_t.Rx_matched_stimulus ->
+      Reaction_matched_stimulus
+  | Scheduled_automation_detail_graphql_t.Rx_not_found -> Reaction_not_found
+  | Scheduled_automation_detail_graphql_t.Rx_quarantined -> Reaction_quarantined
+  | Scheduled_automation_detail_graphql_t.Rx_read_error -> Reaction_read_error
+  | Scheduled_automation_detail_graphql_t.Rx_missing_stimulus_id ->
+      Reaction_missing_stimulus_id
+  | Scheduled_automation_detail_graphql_t.Rx_invalid_stimulus_id ->
+      Reaction_invalid_stimulus_id
+  | Scheduled_automation_detail_graphql_t.Rx_unrecognized_receipt ->
+      Reaction_unrecognized_receipt
+
+let detail_queue_status = function
+  | Scheduled_automation_detail_graphql_t.Q_matched_pending ->
+      Queue_matched_pending
+  | Scheduled_automation_detail_graphql_t.Q_retained_terminal_wake ->
+      Queue_retained_terminal_wake
+  | Scheduled_automation_detail_graphql_t.Q_withdrawn_at_cancel ->
+      Queue_withdrawn_at_cancel
+  | Scheduled_automation_detail_graphql_t.Q_not_found -> Queue_not_found
+  | Scheduled_automation_detail_graphql_t.Q_matched_terminal_completed ->
+      Queue_matched_terminal_completed
+  | Scheduled_automation_detail_graphql_t.Q_matched_terminal_cancelled ->
+      Queue_matched_terminal_cancelled
+  | Scheduled_automation_detail_graphql_t.Q_terminal_projection_pending ->
+      Queue_terminal_projection_pending
+  | Scheduled_automation_detail_graphql_t.Q_transfer_projection_pending ->
+      Queue_transfer_projection_pending
+  | Scheduled_automation_detail_graphql_t.Q_evidence_invalid ->
+      Queue_evidence_invalid
+  | Scheduled_automation_detail_graphql_t.Q_read_error -> Queue_read_error
+  | Scheduled_automation_detail_graphql_t.Q_unrecognized_receipt ->
+      Queue_unrecognized_receipt
+
+let detail_payload_text = function
+  | Scheduled_automation_detail_graphql_t.ScheduleKeeperWakeDefinition
+      { message } ->
+      Some (Schedule_prompt message)
+  | Scheduled_automation_detail_graphql_t.ScheduleLaneActDefinition
+      { action_json } ->
+      Some (Schedule_action (decode_lane_act_action_json action_json))
+  | Scheduled_automation_detail_graphql_t.ScheduleOpaquePayloadDefinition _ ->
+      None
+
+let detail_hold_reason = function
+  | Scheduled_automation_detail_graphql_t.ScheduleHoldWaitingUntil _ ->
+      "waiting_until"
+  | Scheduled_automation_detail_graphql_t
+    .ScheduleHoldPreviousOccurrenceUnconsumed _ ->
+      "previous_occurrence_unconsumed"
+  | Scheduled_automation_detail_graphql_t.ScheduleHoldTargetIntakeFenced _ ->
+      "target_intake_fenced"
+
+let decode_detail_schedule_wake ~prefix
+    (w : Scheduled_automation_detail_graphql_t.schedule_wake) =
+  let* reaction =
+    match w.keeper_reaction_evidence with
+    | None -> Ok None
+    | Some
+        (ev : Scheduled_automation_detail_graphql_t.schedule_reaction_evidence)
+      ->
+        make_schedule_reaction
+          ~prefix:(prefix ^ ".keeperReactionEvidence")
+          ~stage:(detail_reaction_stage ev.status)
+          ~outcome:
+            (Option.map detail_turn_disposition ev.turn_finished_disposition)
+          ~turn_started_at:ev.turn_started_recorded_at
+          ~turn_finished_at:ev.turn_finished_recorded_at
+          ~acked_at:ev.event_queue_ack_recorded_at
+          ~cancelled_at:ev.event_queue_cancelled_recorded_at ~reason:ev.reason
+        |> Result.map Option.some
+  in
+  make_schedule_run ~prefix ~due_at:w.due_at ~started_at:w.started_at
+    ~finished_at:w.finished_at
+    ~dispatch:
+      (detail_wake_disposition ~error:(sched_opt_nonblank w.error) w.status)
+    ~reaction
+
+let decode_detail_schedule_row
+    (r : Scheduled_automation_detail_graphql_t.schedule_request) =
+  let* last_run =
+    match r.last_wake with
+    | None -> Ok None
+    | Some w ->
+        decode_detail_schedule_wake
+          ~prefix:"scheduledAutomation.request.lastWake" w
+        |> Result.map Option.some
+  in
+  let queue =
+    Option.map
+      (fun (q : Scheduled_automation_detail_graphql_t.schedule_queue_evidence) ->
+        detail_queue_status q.status)
+      r.keeper_queue_evidence
+  in
+  let hold_reason =
+    Option.map
+      (fun (h : Scheduled_automation_detail_graphql_t.schedule_runner_hold) ->
+        detail_hold_reason h.reason)
+      r.runner_hold
+  in
+  make_schedule_row ~prefix:"scheduledAutomation.request"
+    ~schedule_instance_id:r.schedule_instance_id ~schedule_id:r.schedule_id
+    ~status:(detail_schedule_status r.status)
+    ~source:(detail_schedule_source r.source)
+    ~scheduled_by_id:r.scheduled_by.actor_id ~requested_at:r.requested_at
+    ~created_at:r.created_at ~edited_at:r.edited_at ~due_at:r.due_at
+    ~next_due_at:r.next_due_at ~recurrence_kind:r.recurrence_kind
+    ~recurrence_summary:r.recurrence_summary ~payload_kind:r.payload_kind
+    ~payload_support:(detail_payload_support r.payload_support)
+    ~payload_target:r.payload_target ~payload_keeper_name:r.payload_keeper_name
+    ~payload_summary:r.payload_summary
+    ~payload_text:(detail_payload_text r.definition)
+    ~last_run ~queue ~hold_reason
 
 let decode_schedule_history (query : schedule_history_query) json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* status = required_nonblank_string body "status" in
-  match status with
-  | "not_found" -> Error "schedule is no longer in the ledger"
-  | "unavailable" | "invalid_id" ->
-      let* reason = required_nonblank_string body "reason" in
-      Error reason
-  | "found" ->
-      let* echoed = required_nonblank_string body "schedule_id" in
-      let* row = required_object_field body "request" in
-      let* request = decode_schedule_row row in
-      if not (String.equal echoed query.schedule_id
-              && String.equal request.schedule_id query.schedule_id
-              && String.equal request.schedule_instance_id query.instance_id)
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Scheduled_automation_detail_graphql_t.query_root) =
+    try
+      Ok
+        (Scheduled_automation_detail_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("scheduledAutomation detail GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("scheduledAutomation detail GraphQL JSON error: " ^ msg)
+  in
+  match root.Scheduled_automation_detail_graphql_t.scheduled_automation with
+  | Scheduled_automation_detail_graphql_t.ScheduledAutomationNotFound _ ->
+      Error "schedule is no longer in the ledger"
+  | Scheduled_automation_detail_graphql_t.ScheduledAutomationUnavailable
+      { detail }
+  | Scheduled_automation_detail_graphql_t.ScheduledAutomationInvalidId
+      { detail } ->
+      Error detail
+  | Scheduled_automation_detail_graphql_t.ScheduledAutomationInvalidCursor
+      { detail } ->
+      Error ("schedule cursor rejected: " ^ detail)
+  | Scheduled_automation_detail_graphql_t.ScheduledAutomationPage _ ->
+      Error "expected ScheduledAutomationDetail, got ScheduledAutomationPage"
+  | Scheduled_automation_detail_graphql_t.ScheduledAutomationDetail detail ->
+      let* echoed =
+        sched_nonblank ~field:"scheduledAutomation.scheduleId" detail.schedule_id
+      in
+      let* request = decode_detail_schedule_row detail.request in
+      if
+        not
+          (String.equal echoed query.schedule_id
+          && String.equal request.schedule_id query.schedule_id
+          && String.equal request.schedule_instance_id query.instance_id)
       then Error "schedule changed; refresh the schedule list"
       else
-        let* raw_runs = required_list_field body "wakes" in
-        let* raw_prior = optional_list_field body "prior_wakes" in
-        let* retention = optional_int_field body "wake_retention_per_schedule" in
-        let decode_run ~prior raw =
-          let* schedule_id = required_nonblank_string raw "schedule_id" in
-          let* instance_id = required_nonblank_string raw "schedule_instance_id" in
-          let is_current = String.equal instance_id query.instance_id in
-          if not (String.equal schedule_id query.schedule_id) || Bool.equal is_current prior
-          then Error "schedule run belongs to a different schedule instance"
-          else
-            let* reaction = decode_schedule_reaction raw in
-            decode_schedule_run ~reaction raw
+        let* retention =
+          sched_nonneg_int
+            ~field:"scheduledAutomation.wakeRetentionPerSchedule"
+            detail.wake_retention_per_schedule
         in
-        let* runs = decode_list "wakes" (decode_run ~prior:false) raw_runs in
-        let* prior_runs = decode_list "prior_wakes" (decode_run ~prior:true) raw_prior in
+        let decode_run ~prior ~prefix
+            (w : Scheduled_automation_detail_graphql_t.schedule_wake) =
+          let* schedule_id =
+            sched_nonblank ~field:(prefix ^ ".scheduleId") w.schedule_id
+          in
+          let* instance_id =
+            sched_nonblank ~field:(prefix ^ ".scheduleInstanceId")
+              w.schedule_instance_id
+          in
+          let is_current = String.equal instance_id query.instance_id in
+          if
+            (not (String.equal schedule_id query.schedule_id))
+            || Bool.equal is_current prior
+          then Error "schedule run belongs to a different schedule instance"
+          else decode_detail_schedule_wake ~prefix w
+        in
+        let* runs =
+          decode_list "scheduledAutomation.wakes"
+            (decode_run ~prior:false ~prefix:"scheduledAutomation.wakes[]")
+            detail.wakes
+        in
+        let* prior_runs =
+          decode_list "scheduledAutomation.priorWakes"
+            (decode_run ~prior:true ~prefix:"scheduledAutomation.priorWakes[]")
+            detail.prior_wakes
+        in
         let runs =
-          match runs, Option.bind request.observation (fun o -> o.last_run) with
+          match (runs, Option.bind request.observation (fun o -> o.last_run)) with
           | ({ reaction = None; _ } as first) :: rest, Some latest ->
               { first with reaction = latest.reaction } :: rest
-          | _ -> runs
+          | [], _ | _ :: _, None | { reaction = Some _; _ } :: _, Some _ -> runs
         in
-        Ok { request; runs; prior_runs; retention }
-  | other -> Error (Printf.sprintf "unknown exact schedule status %S" other)
+        Ok { request; runs; prior_runs; retention = Some retention }
 
 type schedule_repeat =
   | Repeat_once
@@ -2025,21 +2367,100 @@ let decode_ask_resolution json =
       Ok (Ask_withdrawn { reason; withdrawn_at })
   | other -> Error (Printf.sprintf "unknown ask resolution state %S" other)
 
-let decode_ask_row json =
-  let* ask_id = required_nonblank_string json "ask_id" in
-  let* keeper = required_nonblank_string json "keeper" in
-  let* asked_at = required_finite_float json "asked_at" in
-  let* context = optional_nonblank_string json "context" in
-  let* q_items = required_list_field json "questions" in
-  let* questions = decode_list "questions" decode_ask_question q_items in
-  let* res_obj = required_object_field json "resolution" in
-  let* resolution = decode_ask_resolution res_obj in
-  Ok { ask_id; keeper; asked_at; context; questions; resolution }
+let decode_graphql_ask_choice (c : Keeper_asks_graphql_t.keeper_ask_choice) =
+  let* choice_id =
+    sched_nonblank ~field:"keeperAsks.asks[].questions[].choices[].choiceId"
+      c.choice_id
+  in
+  let* label =
+    sched_nonblank ~field:"keeperAsks.asks[].questions[].choices[].label"
+      c.label
+  in
+  Ok { choice_id; label; description = sched_opt_nonblank c.description }
+
+let decode_graphql_ask_question (q : Keeper_asks_graphql_t.keeper_ask_question) =
+  let* question_id =
+    sched_nonblank ~field:"keeperAsks.asks[].questions[].questionId"
+      q.question_id
+  in
+  let* prompt =
+    sched_nonblank ~field:"keeperAsks.asks[].questions[].prompt" q.prompt
+  in
+  let mode =
+    match q.mode with
+    | Keeper_asks_graphql_t.Mode_single -> Ask_single
+    | Keeper_asks_graphql_t.Mode_multi -> Ask_multi
+  in
+  let* choices =
+    decode_list "keeperAsks.asks[].questions[].choices" decode_graphql_ask_choice
+      q.choices
+  in
+  Ok
+    {
+      question_id;
+      header = q.header;
+      prompt;
+      mode;
+      allow_free_text = q.free_text.allowed;
+      free_text_hint = sched_opt_nonblank q.free_text.hint;
+      choices;
+    }
+
+let decode_graphql_ask_resolution = function
+  | Keeper_asks_graphql_t.KeeperAskOpen _ -> Ok Ask_open
+  | Keeper_asks_graphql_t.KeeperAskAnswered
+      { answered_at; answered_question_ids } ->
+      let* answered_at =
+        sched_finite_float ~field:"keeperAsks.asks[].resolution.answeredAt"
+          answered_at
+      in
+      Ok (Ask_answered { answered_at; question_ids = answered_question_ids })
+  | Keeper_asks_graphql_t.KeeperAskWithdrawn { reason; withdrawn_at } ->
+      let* withdrawn_at =
+        sched_finite_float ~field:"keeperAsks.asks[].resolution.withdrawnAt"
+          withdrawn_at
+      in
+      Ok (Ask_withdrawn { reason; withdrawn_at })
+
+let decode_graphql_ask_row (row : Keeper_asks_graphql_t.keeper_ask) =
+  let* ask_id = sched_nonblank ~field:"keeperAsks.asks[].askId" row.ask_id in
+  let* keeper = sched_nonblank ~field:"keeperAsks.asks[].keeper" row.keeper in
+  let* asked_at =
+    sched_finite_float ~field:"keeperAsks.asks[].askedAt" row.asked_at
+  in
+  let* questions =
+    decode_list "keeperAsks.asks[].questions" decode_graphql_ask_question
+      row.questions
+  in
+  let* resolution = decode_graphql_ask_resolution row.resolution in
+  Ok
+    {
+      ask_id;
+      keeper;
+      asked_at;
+      context = sched_opt_nonblank row.context;
+      questions;
+      resolution;
+    }
 
 let decode_asks_snapshot json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* items = required_list_field body "asks" in
-  decode_list "asks" decode_ask_row items
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Keeper_asks_graphql_t.query_root) =
+    try
+      Ok
+        (Keeper_asks_graphql_j.query_root_of_string (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("keeperAsks GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("keeperAsks GraphQL JSON error: " ^ msg)
+  in
+  match root.Keeper_asks_graphql_t.keeper_asks with
+  | Keeper_asks_graphql_t.KeeperAsksList { asks } ->
+      decode_list "keeperAsks.asks" decode_graphql_ask_row asks
+  | Keeper_asks_graphql_t.KeeperAsksNotFound { keeper_name = _; detail } ->
+      Error detail
+  | Keeper_asks_graphql_t.KeeperAsksUnavailable { detail } -> Error detail
 
 let require_nonblank_approval_field field s =
   let trimmed = String.trim s in

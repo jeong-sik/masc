@@ -1,0 +1,97 @@
+(* TUI read model for GraphQL [Query.keeperAsks].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [keeper_asks_graphql_query.ml] and
+   [keeper_asks_graphql_query.mli].
+
+   [query_variables] are the arguments of [Query.keeperAsks]: [includeResolved]
+   is required while [keeper] is nullable and omitted from the variables JSON
+   when [None].
+
+   Do NOT attach an [adapter.ocaml] to union types here:
+   [Planning_graphql_normalize] rewrites GraphQL union objects
+   [{"__typename":"T", ...}] into atdgen's native [["T", {...}]] form before
+   decoding (RFC #57418 §3.4). *)
+
+type keeper_ask_mode = [
+  | Mode_single <json name="SINGLE">
+  | Mode_multi <json name="MULTI">
+] <ocaml repr="classic">
+
+type keeper_ask_choice = {
+  choice_id <json name="choiceId"> : string;
+  label : string;
+  description : string nullable;
+}
+
+type keeper_ask_free_text = {
+  allowed : bool;
+  hint : string nullable;
+}
+
+type keeper_ask_question = {
+  question_id <json name="questionId"> : string;
+  header : string;
+  prompt : string;
+  mode : keeper_ask_mode;
+  free_text <json name="freeText"> : keeper_ask_free_text;
+  choices : keeper_ask_choice list;
+}
+
+type keeper_ask_open = {
+  is_open <json name="open"> : bool;
+}
+
+type keeper_ask_answered = {
+  answered_at <json name="answeredAt"> : float;
+  answered_question_ids <json name="answeredQuestionIds"> : string list;
+}
+
+type keeper_ask_withdrawn = {
+  reason : string;
+  withdrawn_at <json name="withdrawnAt"> : float;
+}
+
+type keeper_ask_resolution = [
+  | KeeperAskOpen <json name="KeeperAskOpen"> of keeper_ask_open
+  | KeeperAskAnswered <json name="KeeperAskAnswered"> of keeper_ask_answered
+  | KeeperAskWithdrawn <json name="KeeperAskWithdrawn"> of keeper_ask_withdrawn
+] <ocaml repr="classic">
+
+type keeper_ask = {
+  ask_id <json name="askId"> : string;
+  keeper : string;
+  asked_at <json name="askedAt"> : float;
+  context : string nullable;
+  questions : keeper_ask_question list;
+  resolution : keeper_ask_resolution;
+}
+
+type keeper_asks_list = {
+  asks : keeper_ask list;
+}
+
+type keeper_asks_not_found = {
+  keeper_name <json name="keeperName"> : string;
+  detail : string;
+}
+
+type keeper_asks_unavailable = {
+  detail : string;
+}
+
+type keeper_asks_result = [
+  | KeeperAsksList <json name="KeeperAsksList"> of keeper_asks_list
+  | KeeperAsksNotFound <json name="KeeperAsksNotFound"> of keeper_asks_not_found
+  | KeeperAsksUnavailable <json name="KeeperAsksUnavailable"> of keeper_asks_unavailable
+] <ocaml repr="classic">
+
+type query_variables = {
+  keeper : string nullable;
+  include_resolved <json name="includeResolved"> : bool;
+}
+
+type query_root = {
+  keeper_asks <json name="keeperAsks"> : keeper_asks_result;
+}

@@ -61,6 +61,7 @@ PACKAGE_FILES = (
     "stage.py",
     "standby.py",
     "station_breaks.py",
+    "station_service.py",
     "store.py",
     "voice.py",
     "voice_buffer.py",
@@ -555,10 +556,13 @@ def _render_manifest(
     extra_outputs: str,
     dialogue_model: str | None = None,
     dialogue_chime: bool = False,
+    station_socket: Path | None = None,
 ) -> str:
     parsed = tomllib.loads(source)
     cmd = list(parsed["command"])
     cmd[0] = python_bin
+    if station_socket is not None:
+        cmd.extend(["--station-socket", str(station_socket)])
     cmd.extend(["--base-path", str(base_path), "--masc-port", str(masc_port), "--installation", installation])
     if data_dir is not None:
         cmd.extend(["--data-dir", str(data_dir)])
@@ -657,6 +661,21 @@ def install_radio(args) -> dict:
     local_channel = slug(args.local_channel, "local-channel") if args.local_channel else None
 
     python_bin = _preserve_venv_executable(args.python or sys.executable, "python")
+    station_socket = getattr(args, "station_socket", None)
+    if station_socket is not None:
+        station_socket = Path(station_socket)
+        if not station_socket.is_absolute() or station_socket.is_symlink():
+            raise ValueError("station-socket must be an absolute socket path")
+        parent = _validate_data_dir(station_socket.parent)
+        if parent.stat().st_mode & 0o077:
+            raise ValueError("station-socket directory must be private (chmod 700)")
+        if station_socket.exists() and not station_socket.is_socket():
+            raise ValueError("station-socket must not replace an existing file")
+        station_socket = parent / station_socket.name
+        # sun_path holds 108 bytes on Linux and 104 on macOS, including NUL.
+        limit = 107 if sys.platform.startswith("linux") else 103
+        if len(os.fsencode(station_socket)) > limit:
+            raise ValueError(f"Resolved station-socket path exceeds {limit} bytes")
 
     ffmpeg_bin = None
     if args.ffmpeg:
@@ -723,6 +742,7 @@ def install_radio(args) -> dict:
         source=manifest_source.decode("utf-8"),
         installation=installation,
         python_bin=python_bin,
+        station_socket=station_socket,
         base_path=base_path,
         masc_port=masc_port,
         data_dir=data_dir,
@@ -859,6 +879,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--music-dir", type=Path, help="Optional local audio files directory")
     parser.add_argument("--media-dir", type=Path, help="Optional local images/video/audio directory allowed for Keeper vault registration")
     parser.add_argument("--python", type=str, help="Python executable for the radio worker (e.g. venv with aiohttp)")
+    parser.add_argument("--station-socket", type=Path, help="Connect only to an independently supervised radio station")
     parser.add_argument("--ffmpeg", type=str, help="Path to ffmpeg binary")
     parser.add_argument("--elevenlabs-key-file", type=Path, help="chmod 600 file containing ElevenLabs API key")
     parser.add_argument("--dialogue-chime", action="store_true",

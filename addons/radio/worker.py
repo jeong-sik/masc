@@ -52,6 +52,7 @@ from models import (
     StationConfig,
     TrackSource,
     apple_song_id,
+    directory,
     handle,
     identity,
     keeper_segment,
@@ -2119,7 +2120,7 @@ class RadioWorker:
 
         raise Refusal("unknown_tool", "Unhandled radio tool")
 
-    async def call(self, name: str, args: dict) -> dict:
+    async def call(self, name: str, args: dict, *, previous_pending: bool = False) -> dict:
         operator = name == "lane_operator"
         effect_started = False
 
@@ -2146,6 +2147,8 @@ class RadioWorker:
             else:
                 raise Refusal("invalid_entrypoint", "Use a MASC host connection")
 
+            if previous_pending and args["tool"] != "radio_status":
+                raise Refusal("controller_busy", "Check radio_status again after the previous operation settles.")
             result = await self.dispatch(actor, args["tool"], args["arguments"], mark_effect,
                                          grant=args.get("webhook_event_id"))
             if operator:
@@ -2480,6 +2483,36 @@ async def station_break_loop(air, data_dir, revision):
 
 
 async def serve(args):
+    import station_service
+
+    path = getattr(args, "station_socket", None)
+    if path and not args.station_service:
+        # A controller never opens the broadcast database, audio device or
+        # HTTP ports, including when the station is down.
+        await station_service.bridge(args)
+        return
+    if not path and getattr(args, "station_service", False):
+        raise ValueError("--station-service requires --station-socket")
+    loop = asyncio.get_running_loop()
+    current_task = asyncio.current_task()
+    registered = False
+    if current_task is not None:
+        with contextlib.suppress(NotImplementedError):
+            loop.add_signal_handler(signal.SIGTERM, current_task.cancel)
+            registered = True
+    try:
+        with contextlib.ExitStack() as resources:
+            root = directory(args.state_dir)
+            resources.enter_context(station_service.exclusive(root / "radio-clock.lock"))
+            sock = resources.enter_context(station_service.bind_socket(path)) if path else None
+            await run_station(args, sock)
+    finally:
+        if registered:
+            with contextlib.suppress(NotImplementedError):
+                loop.remove_signal_handler(signal.SIGTERM)
+
+
+async def run_station(args, sock):
     version, wired_outputs = _load_wired_outputs(HERE / "lane.toml")
     workspace = workspace_root(args.base_path) if args.base_path else None
     store = RadioStore(args.state_dir)
@@ -2572,12 +2605,6 @@ async def serve(args):
         air.reconcile_on_boot()
         worker = RadioWorker(store, config, search, air, hub=hub)
 
-        loop = asyncio.get_running_loop()
-        current_task = asyncio.current_task()
-        if current_task is not None:
-            with contextlib.suppress(NotImplementedError):
-                loop.add_signal_handler(signal.SIGTERM, current_task.cancel)
-
         if args.web_port:
             try:
                 from web import start_web_servers
@@ -2604,7 +2631,11 @@ async def serve(args):
             asyncio.create_task(signal_loop(air, workspace, args.masc_port, args.installation)),
         ]
 
-        await requests(worker, args.max_reply_bytes, args.installation, version)
+        if sock is None:
+            await requests(worker, args.max_reply_bytes, args.installation, version)
+        else:
+            from station_service import serve_station
+            await serve_station(sock, args, worker, version)
     finally:
         try:
             for task in tasks:
@@ -2635,6 +2666,8 @@ async def serve(args):
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state-dir", type=Path, required=True)
+    parser.add_argument("--station-socket", type=Path, help="Private Unix socket of a separately supervised station")
+    parser.add_argument("--station-service", action="store_true", help="Own the station independently of MCP stdio")
     parser.add_argument("--max-reply-bytes", type=int, default=524288)
     parser.add_argument("--base-path", type=Path)
     parser.add_argument("--masc-port", type=int)

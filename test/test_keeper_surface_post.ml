@@ -183,7 +183,7 @@ let test_discord_thread_foreign_explicit_channel_is_error () =
 let test_mismatched_continuation_does_not_select_channel () =
   let continuation_channel =
     match
-      Keeper_continuation_channel.slack
+      Keeper_continuation_channel.slack ~sender_team_id:None
         ~team_id:(Some "team")
         ~channel_id:"222"
         ~thread_ts:None
@@ -242,7 +242,7 @@ let test_slack_multiple_bindings_require_channel_id () =
 let test_slack_continuation_selects_exact_bound_channel () =
   let continuation_channel =
     match
-      Keeper_continuation_channel.slack
+      Keeper_continuation_channel.slack ~sender_team_id:None
         ~team_id:(Some "team")
         ~channel_id:"BBB"
         ~thread_ts:(Some "thread")
@@ -619,7 +619,7 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
         | Ok (_ : Yojson.Safe.t) -> ()
         | Error detail -> fail detail);
        let slack_cont =
-         Keeper_continuation_channel.slack
+         Keeper_continuation_channel.slack ~sender_team_id:None
            ~team_id:(Some "T-SLACK-77")
            ~channel_id:"C-SLACK-1"
            ~thread_ts:(Some "1700000000.000100")
@@ -1282,13 +1282,13 @@ let test_slack_reaction_reaches_bound_channels_and_the_turns_dm () =
        in
        let dm_turn =
          continuation
-           (Keeper_continuation_channel.slack_direct_message
+           (Keeper_continuation_channel.slack_direct_message ~sender_team_id:None
               ~direct_messages_team_id:"T123" ~team_id:(Some "T123") ~channel_id:"D777"
               ~thread_ts:None ~user_id:"U1")
        in
        let channel_turn =
          continuation
-           (Keeper_continuation_channel.slack ~team_id:(Some "T123") ~channel_id:"C123"
+           (Keeper_continuation_channel.slack ~sender_team_id:None ~team_id:(Some "T123") ~channel_id:"C123"
               ~thread_ts:None ~user_id:"U1")
        in
        let react ?continuation_channel ?(surface = "slack") fields =
@@ -2010,7 +2010,7 @@ let test_slack_files_args_and_replay () =
         | Ok (_ : Yojson.Safe.t) -> ()
         | Error detail -> fail detail);
        let slack_cont =
-         Keeper_continuation_channel.slack ~team_id:(Some "T1")
+         Keeper_continuation_channel.slack ~sender_team_id:None ~team_id:(Some "T1")
            ~channel_id:"C-FILES" ~thread_ts:(Some "1700000000.000100")
            ~user_id:"U123ABC"
          |> Result.get_ok
@@ -2110,7 +2110,7 @@ let test_blocks_args_decode () =
 let test_resolve_explicit_thread_ts_wins_over_continuation () =
   let continuation_channel =
     match
-      Keeper_continuation_channel.slack
+      Keeper_continuation_channel.slack ~sender_team_id:None
         ~team_id:(Some "team")
         ~channel_id:"BBB"
         ~thread_ts:(Some "continuation-thread")
@@ -2344,13 +2344,13 @@ let test_slack_session_shared_rows_routing_and_replay () =
        in
        let dm_turn =
          continuation
-           (Keeper_continuation_channel.slack_direct_message
+           (Keeper_continuation_channel.slack_direct_message ~sender_team_id:None
               ~direct_messages_team_id:"T123" ~team_id:(Some "T123")
               ~channel_id:"D777" ~thread_ts:(Some "1712345678.000100") ~user_id:"U1")
        in
        let channel_turn =
          continuation
-           (Keeper_continuation_channel.slack
+           (Keeper_continuation_channel.slack ~sender_team_id:None
               ~team_id:(Some "T123") ~channel_id:"C123"
               ~thread_ts:(Some "1712345678.000200") ~user_id:"U1")
        in

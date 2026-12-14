@@ -291,6 +291,7 @@ val resolve_turn_walk_owner
   -> turn_kind:Turn_record.turn_kind
   -> wake_reason:Keeper_registry.wake_reason option
   -> person_caller:Keeper_chat_operation_payload.person_caller option
+  -> continuation_channel:Keeper_continuation_channel.t option
   -> (Keeper_turn_driver.walk_owner, Agent_core.Error.t) result
 (** Resolves the typed turn walk owner and channel in single-user or
     multi-account mode. Disallowed channels and missing/mismatched person

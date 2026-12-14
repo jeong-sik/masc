@@ -136,7 +136,7 @@ let with_transfer_lane ?(source_of = Fun.id) f =
         | Error error ->
           Alcotest.fail (Keeper_owner_registry.install_error_to_string error));
        let channel =
-         Keeper_continuation_channel.slack
+         Keeper_continuation_channel.slack ~sender_team_id:None
            ~team_id:(Some "team-1")
            ~channel_id:"channel-1"
            ~thread_ts:(Some "thread-1")

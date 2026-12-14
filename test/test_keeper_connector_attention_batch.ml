@@ -387,7 +387,7 @@ let test_scheduled_batches_preserve_result_delivery () =
   with_ctx "schedule-delivery-batches" (fun ~base_path ~keeper_name ~meta ~ctx ->
     let module Batch = Keeper_heartbeat_source_batch in
     let require = function Ok value -> value | Error detail -> fail detail in
-    let route thread_id = Keeper_continuation_channel.slack
+    let route thread_id = Keeper_continuation_channel.slack ~sender_team_id:None
       ~team_id:(Some "schedule-team") ~channel_id:"same-slack-channel"
       ~thread_ts:(Some thread_id) ~user_id:"schedule-user" |> require in
     let a = route "schedule-origin-a" and b = route "schedule-origin-b" in

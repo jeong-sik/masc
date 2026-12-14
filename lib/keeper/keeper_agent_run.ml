@@ -467,11 +467,51 @@ let is_allowed_person_autonomous_stimulus = function
   | Keeper_event_queue.Task_outcome _ -> false
 ;;
 
+let refused_turn denial =
+  Error
+    (Keeper_turn_driver.account_refused
+       (Runtime_account_access.Turn_refused (Authz_keeper_turn.Denied denial)))
+;;
+
+(* A Slack message carries the account that wrote it, not a person. The
+   person is read from the link log here, when the turn starts, and not from
+   what the gateway saw when the message arrived: an unlink made while the
+   message waited in the queue stops the turn. The gateway's judgment of the
+   same account only decides whether to queue the message and what notice to
+   send (Server_slack_sender_gate). *)
+let person_of_slack_route ~keeper_name
+    (route : Keeper_continuation_channel.t option)
+  : (Authz_types.User_id.t, Agent_core.Error.t) result
+  =
+  match route with
+  | Some (Keeper_continuation_channel.Slack { sender_team_id; user_id; _ }) ->
+    (match
+       Slack_sender_access.decide
+         (Runtime_account_access.keeper_access_environment ())
+         ~keeper:keeper_name ~sender_team_id ~sender_user_id:user_id
+     with
+     | Slack_sender_access.Linked_and_allowed person -> Ok person
+     | Slack_sender_access.Zone_uncertain (_ : Authz_zone.uncertain)
+     | Slack_sender_access.No_access_environment ->
+       refused_turn Authz_decision.Authorization_uncertain
+     | Slack_sender_access.Not_linked
+     | Slack_sender_access.Linked_not_allowed (_ : Slack_sender_access.refusal)
+     | Slack_sender_access.Links_not_in_force ->
+       refused_turn Authz_decision.Invocation_not_allowed)
+  | Some
+      ( Keeper_continuation_channel.Dashboard _ | Keeper_continuation_channel.Discord _
+      | Keeper_continuation_channel.Telegram _ | Keeper_continuation_channel.Imessage _
+      | Keeper_continuation_channel.Gate _ | Keeper_continuation_channel.Keeper _
+      | Keeper_continuation_channel.Unrouted _ )
+  | None -> refused_turn Authz_decision.Invocation_not_allowed
+;;
+
 let resolve_turn_walk_owner
       ~keeper_name
       ~(turn_kind : Turn_record.turn_kind)
       ~(wake_reason : Keeper_registry.wake_reason option)
       ~(person_caller : Keeper_chat_operation_payload.person_caller option)
+      ~(continuation_channel : Keeper_continuation_channel.t option)
   : (Keeper_turn_driver.walk_owner, Agent_core.Error.t) result
   =
   match Runtime_account_access.engine_keeper_admission keeper_name with
@@ -502,10 +542,15 @@ let resolve_turn_walk_owner
       | Turn_record.Direct, (None | Some Keeper_registry.Chat_request), Some caller ->
         Ok (Authz_types.Channel.Direct, caller.stored_scope, Some caller.user_id)
       | Turn_record.Direct, (None | Some Keeper_registry.Chat_request), None ->
-        Error
-          (Keeper_turn_driver.account_refused
-             (Runtime_account_access.Turn_refused
-                (Authz_keeper_turn.Denied Authz_decision.Invocation_not_allowed)))
+        (* No dashboard person: a Slack route names an account, which the
+           link log turns into a person. Its scope is that of a session
+           turn, as [admit_person_caller] gives one without a token. *)
+        Result.map
+          (fun person ->
+             ( Authz_types.Channel.Direct
+             , Authz_types.Pat_binding.scope Authz_types.Pat_binding.Not_pat
+             , Some person ))
+          (person_of_slack_route ~keeper_name continuation_channel)
       | Turn_record.Direct, Some (Keeper_registry.Proactive_tick | Keeper_registry.Woken _), _ ->
         Error
           (Keeper_turn_driver.account_refused
@@ -638,6 +683,7 @@ let run_turn
         ~turn_kind
         ~wake_reason
         ~person_caller
+        ~continuation_channel
     with
     | Error _ as err -> err
     | Ok (Keeper_turn_driver.Fleet_keeper_turn _ as walk_owner) -> Ok walk_owner

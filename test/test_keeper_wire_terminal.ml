@@ -1047,7 +1047,7 @@ let discord_channel () =
     ~parent_channel_id:None ~thread_id:None ~user_id:"u-1" () |> ok_or_fail
 
 let slack_channel () =
-  Keeper_continuation_channel.slack ~team_id:(Some "t-1") ~channel_id:"c-1"
+  Keeper_continuation_channel.slack ~sender_team_id:None ~team_id:(Some "t-1") ~channel_id:"c-1"
     ~thread_ts:(Some "1700.001") ~user_id:"u-1" |> ok_or_fail
 
 let telegram_channel () =

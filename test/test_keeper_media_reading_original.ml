@@ -99,7 +99,7 @@ let capture ?(decl=declaration) ?(execution_id="reserved-media-1") ?channel fixt
   let _, launch = binding fixture decl in
   let channel = match channel with
     | Some channel -> channel
-    | None -> strings (Channel.slack ~team_id:(Some "team") ~channel_id:"channel"
+    | None -> strings (Channel.slack ~sender_team_id:None ~team_id:(Some "team") ~channel_id:"channel"
         ~thread_ts:(Some "thread") ~user_id:"person") in
   original (Original.create ~execution_id ~source:fixture.source ~declaration:decl ~launch
     ~causal_context:(Some (context ())) ~task_id:(Some "task-fixture") ~continuation_channel:channel)

@@ -48,8 +48,9 @@ describe('Recorded MCP tool results', () => {
     view.unmount()
     for (const [output, fields] of [
       [patch, {}],
+      [JSON.stringify(result), {}],
       [{ content: [{ ...block, annotations: { audience: ['assistant'] } }] }, {}],
-      [JSON.stringify(result), { result_bytes: JSON.stringify(result).length + 1 }],
+      [result, { truncated_to: 12 }],
       [result, { disposition: 'failed' }],
     ] as const) {
       const skipped = inspect(output, { ...call, ...fields })

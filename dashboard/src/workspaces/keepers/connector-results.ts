@@ -293,7 +293,7 @@ function pageInfo(service: Template['service'], row: Row | null) {
   return more || incomplete ? { more, incomplete } : undefined
 }
 
-export function connectorResult(name: string, content: string, input?: unknown): ConnectorResult | null {
+export function connectorResult(name: string, content: string | Row, input?: unknown): ConnectorResult | null {
   const template = connectorTemplate(name)
   if (!template) return null
   const read = name === 'github_pull_request_read'
@@ -301,7 +301,8 @@ export function connectorResult(name: string, content: string, input?: unknown):
   const readsDiff = name === 'github_get_pr_diff' || (read && (method === undefined || method === 'get_diff'))
   // Flattened resource bodies no longer carry the audience. Do not
   // reinterpret their contents as a new document or a patch.
-  if ((template.documentSource || readsDiff) && /^[ \t]*MCP resource reference: /m.test(content)) return null
+  if (typeof content === 'string' && (template.documentSource || readsDiff)
+    && /^[ \t]*MCP resource reference: /m.test(content)) return null
   const output = publicToolOutput(content, {
     providerContent: name === 'googledrive_fetch' ? driveFetchProjection : undefined,
     plainText: readsDiff ? githubDiffText : undefined,

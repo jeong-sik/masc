@@ -51,14 +51,15 @@ describe('Reviewing a recorded GitHub change', () => {
     const request = { method: 'get_diff', owner: 'team', repo: 'studio', pullNumber: 78 }
     const block = { type: 'text', text, annotations: { audience: ['user'] } }
     const sdk = { content: [block], resultType: 'complete' }
-    const check = (body: string) => {
+    const check = (body: string | Record<string, unknown>) => {
       const result = connectorResult('github_pull_request_read', body, request)
       expect(result).toMatchObject({ kind: 'changes', files: [{ filename: 'show.ts', patch: text }] })
       expect(result?.kind === 'changes' && result.files).toHaveLength(1)
     }
     expect(connectorResult('github_pull_request_read', text, request)).toBeNull()
-    const payload = JSON.stringify({ jsonrpc: '2.0', id: 1, result: sdk })
+    const payload = { jsonrpc: '2.0', id: 1, result: sdk }
     check(payload)
+    expect(connectorResult('github_pull_request_read', JSON.stringify(payload), request)).toBeNull()
     check(JSON.stringify({ ...sdk, structuredContent: { diff: text } }))
     check(text + '\nstructuredContent: ' + JSON.stringify({ diff: text }))
     expect(connectorResult('github_get_pr_diff', text)).toBeNull()
@@ -72,7 +73,7 @@ describe('Reviewing a recorded GitHub change', () => {
       { ...sdk, isError: true }, { ...sdk, resultType: 'input_required' }, { ...sdk, structuredContent: {} },
       { content: [block, block] }, { content: [block, { type: 'text', text: JSON.stringify({ diff: change }) }] },
       { content: [{ ...block, annotations: { audience: ['assistant'] } }] },
-    ]) expect(connectorResult('github_pull_request_read', JSON.stringify(body), request)).toBeNull()
+    ]) expect(connectorResult('github_pull_request_read', body, request)).toBeNull()
   })
 
   it('matches returned files, switches sides, and preserves the active file in wide view', () => {
@@ -261,7 +262,7 @@ describe('Reviewing a recorded GitHub change', () => {
     const first = mail('a')
     const second = mail('b')
     const diff = first + '\r\n' + second + '-- \r\n2.50.0\r\n\r\n'
-    const sdk = JSON.stringify({ content: [{ type: 'text', text: diff }] })
+    const sdk = { content: [{ type: 'text', text: diff }] }
     expect(connectorResult('github_get_pr_diff', sdk)).toMatchObject({
       files: [{ patch: first.slice(first.indexOf('diff --git')) }, { patch: second.slice(second.indexOf('diff --git')) }],
     })

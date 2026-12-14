@@ -17,7 +17,7 @@ type ProjectionOptions = {
   readonly plainText?: (text: string) => Row | undefined
 }
 
-// Keeper_mcp_content.project joins public text blocks with newlines. A
+// Keeper_mcp_content.project joins assistant-visible text with newlines. A
 // structured value repeated by a text block is kept only there, possibly
 // beside prose. A distinct one has an explicit final line. Never consult
 // the private MCP audit attachment or choose among competing JSON blocks.
@@ -78,8 +78,8 @@ function publicName(block: Row) {
   return name && !isSecretJsonValue(name) ? name : undefined
 }
 
-export function publicToolOutput(text: string, options: ProjectionOptions = {}): PublicResult | null {
-  const projection = projectedValue(text, options)
+export function publicToolOutput(source: string | Row, options: ProjectionOptions = {}): PublicResult | null {
+  const projection = typeof source === 'string' ? projectedValue(source, options) : source
   const row = asRecord(projection)
   if (!row) return { value: projection }
   const result = callResult(row)
@@ -118,10 +118,11 @@ export function publicToolOutput(text: string, options: ProjectionOptions = {}):
       case 'text': {
         if (typeof block.text !== 'string') return null
         if (structured) break
-        // A patch mixed with other blocks may be only part of a series.
+        // Only a block on the original object retains its audience.
+        // A flattened string can itself contain SDK-shaped JSON.
         const plain = options.plainText?.(block.text)
         if (plain) {
-          if (result.content.length !== 1) return null
+          if (typeof source === 'string' || result.content.length !== 1) return null
           value = plain
           break
         }

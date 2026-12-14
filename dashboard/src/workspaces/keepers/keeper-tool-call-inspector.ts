@@ -7,6 +7,7 @@
  */
 
 import { html } from '../../lib/html'
+import { asRecord } from '../../lib/json-coerce'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { StructuredPayloadView } from '../../components/primitives/structured-payload'
@@ -233,8 +234,11 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
   }, [hydratedLoaded, completeOutput, effectiveOutput, showPreview, entry.output])
   const allowCards = canInspectResult && entry.record_kind === 'tool_call' && outcomeTone === 'ok'
     && completeOutput && (hydratedLoaded || (!timelineRead && !executionId))
-  const cards = useMemo(() => allowCards ? connectorResult(entry.tool, effectiveOutput, entry.input) : null,
-    [allowCards, entry.tool, effectiveOutput, entry.input])
+  // Keep an original object distinct from a textual projection, even
+  // when the latter looks like a serialized SDK envelope.
+  const cardOutput = hydratedLoaded ? effectiveOutput : asRecord(entry.output) ?? effectiveOutput
+  const cards = useMemo(() => allowCards ? connectorResult(entry.tool, cardOutput, entry.input) : null,
+    [allowCards, entry.tool, cardOutput, entry.input])
   const gallery = allowCards && canAccessAdmin(session) && !resultState?.isError
     ? imagesForExecution(resultState?.gallery, keeperName, executionId, sessionEpoch.value)
     : undefined

@@ -147,4 +147,53 @@ describe('Atlassian work items', () => {
     expect(show(doc, { id: '42', title: 'Another page' }, { contentUrl: link }).queryByRole('link')).toBeNull()
     expect(connectorResult(issue, JSON.stringify({ issues: { nodes: [{ key, fields }, { key, fields }] } }))).toBeNull()
   })
+
+  it('renders rich formatted markdown preview when collapsed and maps Rovo statusCategory names', () => {
+    const card = show(issue, {
+      data: {
+        key,
+        fields: {
+          ...fields,
+          status: { name: 'Closed', statusCategory: { name: 'Done' } },
+          description: '## 정해진 방식\n\n* 배포 대상: `main` · `release/*`\n\n```diff\n@@ -1 +1 @@\n-old\n+new\n```',
+        },
+      },
+    })
+    const status = card.getByText('Closed')
+    expect(status.getAttribute('data-category')).toBe('done')
+    const preview = document.querySelector('.ca-body--preview')!
+    expect(preview).toBeTruthy()
+    expect(preview.querySelector('h2')?.textContent).toBe('정해진 방식')
+    expect(preview.querySelector('code')?.textContent).toBe('main')
+    expect(preview.textContent).not.toContain('##')
+    expect(card.queryByRole('button', { name: '나란히 보기' })).toBeNull()
+    fireEvent.click(card.getByRole('button', { name: /여기서 보기/ }))
+    expect(document.querySelector('.ca-body--preview')).toBeNull()
+    expect(card.getByRole('button', { name: '나란히 보기' })).toBeTruthy()
+  })
+
+  it('keeps Confluence search excerpts plain and hides empty ADF fallback while collapsed', () => {
+    const hit = show('atlassian_searchConfluenceUsingCql', {
+      results: [{
+        content: { id: '41', title: 'Runbook', body: { representation: 'storage', value: '<p>Full body</p>' } },
+        excerpt: '@@@hl@@@matching@@@endhl@@@ snippet',
+      }],
+    })
+    expect(hit.getByText('matching snippet')).toBeTruthy()
+    expect(document.querySelector('.ca-body--preview')).toBeNull()
+    cleanup()
+
+    const mediaOnly = show(issue, {
+      key,
+      fields: {
+        ...fields,
+        status: { name: 'In Review', statusCategory: { name: 'In Progress' } },
+        description: { type: 'doc', content: [{ type: 'mediaSingle', content: [{ type: 'media', attrs: { id: 'hidden' } }] }] },
+      },
+    })
+    expect(mediaOnly.getByText('In Review').getAttribute('data-category')).toBe('indeterminate')
+    expect(mediaOnly.queryByText('본문은 결과 원문에서 확인하세요.')).toBeNull()
+    fireEvent.click(mediaOnly.getByRole('button', { name: /여기서 보기/ }))
+    expect(mediaOnly.getByText('본문은 결과 원문에서 확인하세요.')).toBeTruthy()
+  })
 })

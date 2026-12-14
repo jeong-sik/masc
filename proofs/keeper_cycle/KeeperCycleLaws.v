@@ -66,7 +66,9 @@ Record inputs := {
   proactive_enabled : bool;
   queued_schedule : bool;
   observed_schedule : bool;
-  approval_carried : bool
+  (* An approved Task, or a Patchbay work event whose cable chose carry, is
+     pending. *)
+  carried : bool
 }.
 
 Definition requested s := queued_schedule s || observed_schedule s.
@@ -77,27 +79,27 @@ Definition requested s := queued_schedule s || observed_schedule s.
 Inductive duty :=
 | Inspect_backlog
 | Serve_schedule
-| Carry_approval
+| Serve_carried
 | Resume_lane.
 
-Definition duties (backlog due approval resume : bool) : list duty :=
+Definition duties (backlog due carry resume : bool) : list duty :=
   let tail := if resume then [Resume_lane] else [] in
-  let tail := if approval then Carry_approval :: tail else tail in
+  let tail := if carry then Serve_carried :: tail else tail in
   let tail := if due then Serve_schedule :: tail else tail in
   if backlog then Inspect_backlog :: tail else tail.
 
-Theorem duty_membership backlog due approval resume :
-  let work := duties backlog due approval resume in
+Theorem duty_membership backlog due carry resume :
+  let work := duties backlog due carry resume in
   (In Inspect_backlog work <-> backlog = true) /\
   (In Serve_schedule work <-> due = true) /\
-  (In Carry_approval work <-> approval = true) /\
+  (In Serve_carried work <-> carry = true) /\
   (In Resume_lane work <-> resume = true).
-Proof. destruct backlog, due, approval, resume; cbn; intuition congruence. Qed.
+Proof. destruct backlog, due, carry, resume; cbn; intuition congruence. Qed.
 
-Theorem duties_distinct backlog due approval resume :
-  NoDup (duties backlog due approval resume).
+Theorem duties_distinct backlog due carry resume :
+  NoDup (duties backlog due carry resume).
 Proof.
-  destruct backlog, due, approval, resume; cbn; repeat constructor; cbn; intuition congruence.
+  destruct backlog, due, carry, resume; cbn; repeat constructor; cbn; intuition congruence.
 Qed.
 
 Inductive refusal := Reactions_disabled | Autonomy_disabled | No_boundary.
@@ -114,13 +116,13 @@ Arguments Skip {A} _.
 
 Definition reactive_work s :=
   duties (at_boundary (source s) && proactive_enabled s)
-    (requested s) (approval_carried s) (deferred (source s)).
+    (requested s) (carried s) (deferred (source s)).
 
-Definition autonomous_work s := duties true (requested s) (approval_carried s) false.
+Definition autonomous_work s := duties true (requested s) (carried s) false.
 
 Definition authorized s :=
   requested s || deferred (source s) ||
-  (at_boundary (source s) && (proactive_enabled s || approval_carried s)).
+  (at_boundary (source s) && (proactive_enabled s || carried s)).
 
 Section Decision.
 Context {A : Type}.
@@ -223,9 +225,9 @@ Proof.
     rewrite !orb_false_iff in D. intuition congruence.
 Qed.
 
-Theorem approval_carried_iff s rs :
-  In Carry_approval (work (decide s rs)) <->
-  runs (decide s rs) = true /\ approval_carried s = true.
+Theorem carried_iff s rs :
+  In Serve_carried (work (decide s rs)) <->
+  runs (decide s rs) = true /\ carried s = true.
 Proof.
   destruct (decide s rs) as [p|h t xs|d xs|why] eqn:E; cbn [work In runs]; try intuition congruence.
   - apply reaction_iff in E as [_ [_ [_ ->]]]. unfold reactive_work.
@@ -249,8 +251,8 @@ Proof.
   unfold authorized. rewrite W. destruct (requested s); reflexivity.
 Qed.
 
-Theorem approval_waits_for_boundary s :
-  paused s = false -> requested s = false -> approval_carried s = true ->
+Theorem carried_waits_for_boundary s :
+  paused s = false -> requested s = false -> carried s = true ->
   proactive_enabled s = false ->
   (source s = Attention -> decide s [] = Skip Autonomy_disabled) /\
   (source s = Periodic -> decide s [] = Autonomous false (autonomous_work s)).

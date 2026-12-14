@@ -1891,6 +1891,10 @@ let start_keeper_loops_owned
   Keeper_keepalive.set_bus event_bus;
   Board_dispatch.set_board_signal_hook (fun signal ->
     let config = Mcp_server.workspace_config state in
+    (* The Board keeps one signal hook, so the patchbay hears the write here.
+       It goes first: it logs its own failure, and a failure of the wake
+       below would otherwise leave the write unheard by the patchbay. *)
+    Patchbay_runtime.observe_board_signal ~config signal;
     Keeper_keepalive.wakeup_relevant_keeper_for_board_signal
       ~dispatch_attention:(Keeper_board_attention_fanout.dispatch ~sw ~clock ~base_path:config.base_path)
       ~dispatch_discoverable_post:(Keeper_board_attention_fanout.enqueue_discoverable_post ~sw ~clock ~config)

@@ -132,7 +132,8 @@ let pending_board_events_of_checked_stimulus ~(config : Workspace_utils.config) 
   | Keeper_event_queue.Hitl_resolved _ | Keeper_event_queue.Ask_answered _
   | Keeper_event_queue.Task_outcome _
   | Keeper_event_queue.Task_cancelled _ | Keeper_event_queue.Workspace_message _
-  | Keeper_event_queue.Delegate_completed _ | Keeper_event_queue.Composition_completed _ ->
+  | Keeper_event_queue.Delegate_completed _ | Keeper_event_queue.Composition_completed _
+  | Keeper_event_queue.Patchbay_event _ ->
   let read_result = pending_board_event_of_stimulus ~base_path ~meta_after_triage stim in
   match read_result with
   | Ok _ -> classify_pending_board_event_result read_result
@@ -260,6 +261,9 @@ let event_queue_trigger_of_stimulus (stim : Keeper_event_queue.stimulus) =
   (* The authoritative approval observation carries the verdict and selects
      its wake policy in the cycle decision. *)
   | Keeper_event_queue.Task_outcome _ -> None
+  (* The observed row carries the cable's wake and the cycle decision reads it
+     there, so a [carry] row cannot open a turn through a trigger. *)
+  | Keeper_event_queue.Patchbay_event _ -> None
   (* Dedicated turn_reason: the author has to be able to tell a cancellation
      wake from an autonomous tick, otherwise the turn is indistinguishable from
      the 96%-of-turns scheduled channel and the cancellation reads as noise. *)
@@ -427,6 +431,12 @@ let observe_single_heartbeat_stimulus
       pending_board_events_of_stimulus_result ~config:ctx.config ~meta_after_triage stim
     | Keeper_event_queue.Task_outcome _ ->
       pending_board_events_of_stimulus_result ~config:ctx.config ~meta_after_triage stim
+    | Keeper_event_queue.Patchbay_event event ->
+      Log.Keeper.info
+        "turn entry: patchbay event observed event_id=%s (keeper=%s)"
+        event.pe_event_id
+        meta_after_triage.name;
+      pending_board_events_of_stimulus_result ~config:ctx.config ~meta_after_triage stim
     | Keeper_event_queue.Workspace_message message ->
       (* The transcript row committed at the delivery boundary carries the
          content and the message lane reads it, so there is no observation to
@@ -499,7 +509,8 @@ let stimulus_ready_for_intake ~base_path (stimulus : Keeper_event_queue.stimulus
   | Keeper_event_queue.Delegate_completed _
   | Keeper_event_queue.Composition_completed _
   | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _
-  | Keeper_event_queue.Task_outcome _ ->
+  | Keeper_event_queue.Task_outcome _
+  | Keeper_event_queue.Patchbay_event _ ->
     true
 ;;
 
@@ -580,7 +591,8 @@ let ready_hitl_resolution_peek ~base_path ~keeper_name =
          | Keeper_event_queue.Delegate_completed _
          | Keeper_event_queue.Composition_completed _
          | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _
-         | Keeper_event_queue.Task_outcome _ -> None)
+         | Keeper_event_queue.Task_outcome _
+         | Keeper_event_queue.Patchbay_event _ -> None)
       (Keeper_event_queue.to_list pending)
 ;;
 
@@ -865,7 +877,9 @@ let reconcile_spent_selection_with
   | Delegate_completed _
   (* A settled composition cannot un-settle, so the selection stays worth a
      turn. *)
-  | Composition_completed _ | Owned_job_completed _ ->
+  | Composition_completed _ | Owned_job_completed _
+  (* The event happened; nothing settles the row elsewhere. *)
+  | Patchbay_event _ ->
     Ok Selection_actionable
 ;;
 
@@ -901,7 +915,7 @@ let source_scope (selection : Keeper_event_queue_state.pending_selection) =
   | Fusion_completed _ | Connector_attention _ | Hitl_resolved _
   | Ask_answered _ | Completion_authority_rejected _ | Task_cancelled _
   | Workspace_message _ | Delegate_completed _ | Composition_completed _
-  | Tool_result_ready _ | Owned_job_completed _ | Task_outcome _ ->
+  | Tool_result_ready _ | Owned_job_completed _ | Task_outcome _ | Patchbay_event _ ->
     match Keeper_event_queue.continuation_channel_of_payload selection.source.payload with
     | None -> General_sources
     | Some _ -> Routed_attention
@@ -922,26 +936,6 @@ let merge_source_scope left right = match left,right with
 let extended_source_scope admitted selection =
   let scope = source_scope selection in
   match admitted with None -> Some scope | Some current -> merge_source_scope current scope
-
-let fusion_selection_ready ~config ~keeper_name selection =
-  match Patchbay_runtime.fusion_selection ~config ~keeper_name selection with
-  | Ordinary_selection | Result_ready -> Ok true
-  | Result_unavailable -> Ok false
-  | Recipient_changed ->
-      Result.map (fun () -> false) (Keeper_registry_event_queue.ack_pending_result
-        ~base_path:config.Workspace_utils.base_path keeper_name ~selection)
-  | Result_consumed ->
-      (* The prior turn committed the private result but stopped before its
-         queue ACK. Complete that exact selection without replaying the turn. *)
-      Result.map (fun _ -> false) (Keeper_registry_event_queue.terminalize_pending_turn_completed_result
-        ~base_path:config.Workspace_utils.base_path keeper_name ~selection ~applied_at:(Time_compat.now ()))
-
-let complete_selected_source ~config ~keeper_name ~selection =
-  match Patchbay_runtime.fusion_selection ~config ~keeper_name selection with
-  | Ordinary_selection | Result_consumed ->
-      Result.map Option.some (Keeper_registry_event_queue.terminalize_pending_turn_completed_result
-        ~base_path:config.Workspace_utils.base_path keeper_name ~selection ~applied_at:(Time_compat.now ()))
-  | Result_ready | Result_unavailable | Recipient_changed -> Ok None
 
 let heartbeat_event_intake
       ~ctx
@@ -975,7 +969,8 @@ let heartbeat_event_intake
     | Keeper_event_queue.Delegate_completed _
     | Keeper_event_queue.Composition_completed _
     | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _
-    | Keeper_event_queue.Task_outcome _ ->
+    | Keeper_event_queue.Task_outcome _
+    | Keeper_event_queue.Patchbay_event _ ->
       None
   in
   let ready_batch selections =
@@ -997,13 +992,6 @@ let heartbeat_event_intake
                   ~base_path ~keeper_name batch resolution with
                 | Ok joined -> hitl_batch := Ok joined; true
                 | Error error -> hitl_batch := Error error; false)
-           | Keeper_event_queue.Schedule_due _ ->
-               (match fusion_selection_ready ~config:ctx.config ~keeper_name selection with
-                | Ok ready -> ready
-                | Error detail ->
-                    Log.Keeper.warn "could not retire a Fusion schedule keeper=%s occurrence=%s: %s"
-                      keeper_name selection.source.post_id detail;
-                    false)
            (* Every other kind is eligible here; the Connector snapshot
               below selects one readable conversation. A new kind is listed here on
               purpose, so whether it may share a batch is decided, not
@@ -1012,6 +1000,7 @@ let heartbeat_event_intake
            | Keeper_event_queue.Board_attention _
            | Keeper_event_queue.Bootstrap
            | Keeper_event_queue.Fusion_completed _
+           | Keeper_event_queue.Schedule_due _
            | Keeper_event_queue.Connector_attention _
            | Keeper_event_queue.Ask_answered _
            | Keeper_event_queue.Completion_authority_rejected _
@@ -1020,7 +1009,8 @@ let heartbeat_event_intake
            | Keeper_event_queue.Delegate_completed _
            | Keeper_event_queue.Composition_completed _
            | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _
-           | Keeper_event_queue.Task_outcome _ ->
+           | Keeper_event_queue.Task_outcome _
+           | Keeper_event_queue.Patchbay_event _ ->
              true)
         selections
     in
@@ -1042,7 +1032,8 @@ let heartbeat_event_intake
     | Keeper_event_queue.Delegate_completed _
     | Keeper_event_queue.Composition_completed _
     | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _
-    | Keeper_event_queue.Task_outcome _ -> false
+    | Keeper_event_queue.Task_outcome _
+    | Keeper_event_queue.Patchbay_event _ -> false
   in
   let observe_batch selections =
     (* Defer the one Connector snapshot until admission reaches a Connector.
@@ -1231,7 +1222,7 @@ let heartbeat_event_intake
              | Keeper_event_queue.Hitl_resolved _ | Keeper_event_queue.Completion_authority_rejected _
              | Keeper_event_queue.Task_cancelled _ | Keeper_event_queue.Workspace_message _
              | Keeper_event_queue.Delegate_completed _ | Keeper_event_queue.Composition_completed _ | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _
-             | Keeper_event_queue.Task_outcome _ -> None
+             | Keeper_event_queue.Task_outcome _ | Keeper_event_queue.Patchbay_event _ -> None
            in
            (match
               observe_single_heartbeat_stimulus
@@ -1439,6 +1430,7 @@ let heartbeat_event_intake
             | Keeper_world_observation.Completion_authority_rejected _
             | Keeper_world_observation.Task_outcome _
             | Keeper_world_observation.Task_cancelled _
+            | Keeper_world_observation.Work_event _
             | Keeper_world_observation.Delegate_completed _
             | Keeper_world_observation.Ask_answered_row _
             | Keeper_world_observation.Composition_completed

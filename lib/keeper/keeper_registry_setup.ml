@@ -567,6 +567,7 @@ let register_with_state_result
     ; fiber_stop = Atomic.make false
     ; fiber_wakeup = Atomic.make false
     ; cadence_sleeping = Atomic.make false
+    ; cycle_before_turn = Atomic.make false
     ; event_queue
     ; event_queue_owner
     ; started_at = Time_compat.now ()
@@ -885,6 +886,7 @@ let register_restarting_internal ?lifecycle_token ?intake_token ~base_path name 
     ; fiber_stop = Atomic.make false
     ; fiber_wakeup = Atomic.make false
     ; cadence_sleeping = Atomic.make false
+    ; cycle_before_turn = Atomic.make false
     ; event_queue
     ; event_queue_owner
     ; started_at = Time_compat.now ()

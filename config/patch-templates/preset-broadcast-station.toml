@@ -85,11 +85,3 @@ to = "addon:radio/radio.in.refresh"
 wake = "now"
 when = "any"
 exclude_actor = false
-
-[[cables]]
-id = "dir-stall-hosts"
-from = "group:broadcast-directors.out.stalled"
-to = "group:broadcast-hosts.in.dispatch_one"
-wake = "now"
-when = "any"
-exclude_actor = false

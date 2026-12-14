@@ -45,6 +45,7 @@ type kind =
   | Kind_delegate
   | Kind_composition
   | Kind_owned_job
+  | Kind_patchbay_event
 
 let kind_token = function
   | Kind_board -> "board"
@@ -64,6 +65,7 @@ let kind_token = function
   | Kind_delegate -> "delegate"
   | Kind_composition -> "composition"
   | Kind_owned_job -> "owned_job"
+  | Kind_patchbay_event -> "patchbay_event"
 ;;
 
 let kinds =
@@ -84,6 +86,7 @@ let kinds =
   ; Kind_delegate
   ; Kind_composition
   ; Kind_owned_job
+  ; Kind_patchbay_event
   ]
 ;;
 
@@ -166,6 +169,7 @@ let fields = function
   | Delegate { operation; keeper } -> Kind_delegate, [ f_operation, operation; f_keeper, keeper ]
   | Composition { request; tool } -> Kind_composition, [ f_request, request; f_tool, tool ]
   | Owned_job { job } -> Kind_owned_job, [ f_job, job ]
+  | Patchbay_event { event } -> Kind_patchbay_event, [ f_event, event ]
 ;;
 
 let to_json stimulus =
@@ -304,4 +308,8 @@ let of_json json =
     let* () = exact [ f_job ] in
     let* job = text f_job in
     Ok (Owned_job { job })
+  | Kind_patchbay_event ->
+    let* () = exact [ f_event ] in
+    let* event = text f_event in
+    Ok (Patchbay_event { event })
 ;;

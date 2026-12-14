@@ -69,13 +69,28 @@ let goal_phase_of_string raw =
 let equal_goal_phase a b =
   String.equal (goal_phase_to_string a) (goal_phase_to_string b)
 
-type fusion_result = Fusion_settled | Fusion_degraded
+type approval_moment =
+  | Approval_requested
+  | Approval_approved
+  | Approval_rejected
+[@@deriving enumerate]
+
+let approval_moment_to_string = function
+  | Approval_requested -> "requested"
+  | Approval_approved -> "approved"
+  | Approval_rejected -> "rejected"
+
+let approval_moment_of_string raw =
+  List.find_opt
+    (fun moment -> String.equal (approval_moment_to_string moment) raw)
+    all_of_approval_moment
 
 type trigger_fact =
   | Tool_called of { tool_name : string }
   | Tool_succeeded of { tool_name : string }
   | Tool_failed of { tool_name : string }
   | Turn_closed
+  | Approval of { moment : approval_moment; tool_name : string }
   | Task_submitted
   | Task_created
   | Task_transitioned of task_transition
@@ -87,11 +102,13 @@ type trigger_fact =
     }
   | Addon_output_committed of { output_id : string }
   | Addon_action_completed of { action_id : string }
-  | Fusion_finished of { result : fusion_result; subject : Patchbay_first_class.payload_ref option }
   | Schedule_tick of { keeper_name : string; message : string }
   | Group_all_idle
-  | Patch_stalled of Patchbay_first_class.payload_ref option
-  | Barrier_released of Patchbay_first_class.payload_ref option
+  | Board_post_published
+  | Board_comment_published
+  | Board_upvoted
+  | Fusion_settled
+  | Fusion_degraded
 
 let schedule_tick_of_fact = function
   | Schedule_tick { keeper_name; message } -> Some (keeper_name, message)
@@ -99,6 +116,7 @@ let schedule_tick_of_fact = function
   | Tool_succeeded _
   | Tool_failed _
   | Turn_closed
+  | Approval _
   | Task_submitted
   | Task_created
   | Task_transitioned _
@@ -107,10 +125,12 @@ let schedule_tick_of_fact = function
   | Verification_verdict _
   | Addon_output_committed _
   | Addon_action_completed _
-  | Fusion_finished _
   | Group_all_idle
-  | Patch_stalled _
-  | Barrier_released _ ->
+  | Board_post_published
+  | Board_comment_published
+  | Board_upvoted
+  | Fusion_settled
+  | Fusion_degraded ->
       None
 
 let trigger_fact_to_string = function
@@ -118,6 +138,8 @@ let trigger_fact_to_string = function
   | Tool_succeeded { tool_name } -> "tool_succeeded:" ^ tool_name
   | Tool_failed { tool_name } -> "tool_failed:" ^ tool_name
   | Turn_closed -> "turn_closed"
+  | Approval { moment; tool_name } ->
+      "approval_" ^ approval_moment_to_string moment ^ ":" ^ tool_name
   | Task_submitted -> "task_submitted"
   | Task_created -> "task_created"
   | Task_transitioned transition ->
@@ -131,57 +153,13 @@ let trigger_fact_to_string = function
       "addon_output_committed:" ^ output_id
   | Addon_action_completed { action_id } ->
       "addon_action_completed:" ^ action_id
-  | Fusion_finished {result=Fusion_settled;_} -> "fusion_settled"
-  | Fusion_finished {result=Fusion_degraded;_} -> "fusion_degraded"
   | Schedule_tick _ -> "schedule_tick"
   | Group_all_idle -> "group_all_idle"
-  | Patch_stalled _ -> "patch_stalled"
-  | Barrier_released _ -> "barrier_released"
-
-let trigger_fact_of_string raw =
-  let head, name =
-    match String.index_opt raw ':' with
-    | None -> (raw, None)
-    | Some at ->
-        ( String.sub raw 0 at,
-          Some (String.sub raw (at + 1) (String.length raw - at - 1)) )
-  in
-  match (head, name) with
-  | "tool_called", Some tool_name -> Some (Tool_called { tool_name })
-  | "tool_succeeded", Some tool_name -> Some (Tool_succeeded { tool_name })
-  | "tool_failed", Some tool_name -> Some (Tool_failed { tool_name })
-  | "turn_closed", None -> Some Turn_closed
-  | "task_submitted", None -> Some Task_submitted
-  | "task_created", None -> Some Task_created
-  | "task_transitioned", Some transition ->
-      Option.map
-        (fun transition -> Task_transitioned transition)
-        (task_transition_of_string transition)
-  | "goal_phase_changed", Some phase ->
-      Option.map
-        (fun phase -> Goal_phase_changed phase)
-        (goal_phase_of_string phase)
-  | "goal_criterion_reviewed", None -> Some Goal_criterion_reviewed
-  | "verification_verdict", Some verdict ->
-      Option.map
-        (fun verdict -> Verification_verdict { verdict; producer = None })
-        (verdict_of_string verdict)
-  | "addon_output_committed", Some output_id ->
-      Some (Addon_output_committed { output_id })
-  | "addon_action_completed", Some action_id ->
-      Some (Addon_action_completed { action_id })
-  | "fusion_settled", None -> Some (Fusion_finished {result=Fusion_settled;subject=None})
-  | "fusion_degraded", None -> Some (Fusion_finished {result=Fusion_degraded;subject=None})
-  | "schedule_tick", None ->
-      Some (Schedule_tick { keeper_name = ""; message = "" })
-  | "group_all_idle", None -> Some Group_all_idle
-  | "patch_stalled", None -> Some (Patch_stalled None)
-  | "barrier_released", None -> Some (Barrier_released None)
-  | _, (None | Some _) -> None
-
-type visit_recipient = Patchbay_task_input.visit_recipient = Keeper_visit of string | Stall_visit of string
-type cable_visit = Patchbay_task_input.cable_visit = { patch_id : string; cable_id : string; recipient : visit_recipient }
-type causal_root = Patchbay_task_input.causal_root = { root_event_id : string; revision_digest : string; visits : cable_visit list }
+  | Board_post_published -> "board_post_published"
+  | Board_comment_published -> "board_comment_published"
+  | Board_upvoted -> "board_upvoted"
+  | Fusion_settled -> "fusion_settled"
+  | Fusion_degraded -> "fusion_degraded"
 
 type trigger_envelope = {
   event_id : string;
@@ -190,7 +168,6 @@ type trigger_envelope = {
   fact : trigger_fact;
   refs : FC.payload_ref list;
   actor : string option;
-  causes : causal_root list;
 }
 
 let is_webhook_event_id value =
@@ -200,33 +177,6 @@ let is_webhook_event_id value =
   match Agent_core_sha256.consistent_of_hex_opt hex with
   | Some digest -> String.equal (Agent_core_sha256.to_hex digest) hex
   | None -> false
-
-let is_addon_action_terminal (event : trigger_envelope) =
-  match event.fact with
-  | Addon_action_completed _ ->
-      (match event.source with
-       | FC.Mod_addon _ -> true
-       | Mod_keeper _ | Mod_group _ | Mod_goal _ | Mod_tasks | Mod_verifier
-       | Mod_board _ | Mod_schedule _ | Mod_fusion _ | Mod_tool _ | Mod_utility _ -> false)
-  | Tool_called _ | Tool_succeeded _ | Tool_failed _ | Turn_closed
-  | Task_submitted | Task_created | Task_transitioned _ | Goal_phase_changed _
-  | Goal_criterion_reviewed | Verification_verdict _ | Addon_output_committed _
-  | Fusion_finished _ | Schedule_tick _ | Group_all_idle | Patch_stalled _ | Barrier_released _ -> false
-
-let is_fusion_terminal (event : trigger_envelope) =
-  match event.fact with
-  | Fusion_finished _ ->
-      (match event.source with
-       | FC.Mod_fusion _ -> true
-       | Mod_keeper _ | Mod_group _ | Mod_goal _ | Mod_tasks | Mod_verifier
-       | Mod_board _ | Mod_schedule _ | Mod_addon _ | Mod_tool _ | Mod_utility _ -> false)
-  | Tool_called _ | Tool_succeeded _ | Tool_failed _ | Turn_closed
-  | Task_submitted | Task_created | Task_transitioned _ | Goal_phase_changed _
-  | Goal_criterion_reviewed | Verification_verdict _ | Addon_output_committed _
-  | Addon_action_completed _ | Schedule_tick _ | Group_all_idle | Patch_stalled _ | Barrier_released _ -> false
-
-let is_native_terminal event = is_fusion_terminal event || is_addon_action_terminal event
-
 type gate_condition =
   | Gate_const of bool
   | Gate_goal_phase_is of { goal_id : string; phase : goal_phase }
@@ -235,17 +185,17 @@ type gate_condition =
   | Gate_all of gate_condition list
   | Gate_not of gate_condition
 
-type insert_point =
-  | Before_turn
-  | Before_tool of { tool_filter : string option }
-  | After_tool of { tool_filter : string option }
-  | Before_transition
+let rec gate_always_opens = function
+  | Gate_const open_ -> open_
+  | Gate_not inner -> gate_never_opens inner
+  | Gate_all conditions -> List.for_all gate_always_opens conditions
+  | Gate_goal_phase_is _ | Gate_group_has_idle _ | Gate_approval_clear -> false
 
-type insert_decision =
-  | Insert_continue
-  | Insert_inject_context of FC.payload_ref list
-  | Insert_refuse of { reason : string }
-  | Insert_require_approval of { reason : string }
+and gate_never_opens = function
+  | Gate_const open_ -> not open_
+  | Gate_not inner -> gate_always_opens inner
+  | Gate_all conditions -> List.exists gate_never_opens conditions
+  | Gate_goal_phase_is _ | Gate_group_has_idle _ | Gate_approval_clear -> false
 
 type cable_filter =
   | Filter_any
@@ -261,26 +211,6 @@ type cable = {
   wake : FC.wake_mode;
   filter : cable_filter;
   exclude_actor : bool;
-  gate : gate_condition option;
-}
-
-type addon_tool_ref = {
-  run_id : string;
-  installation_id : string;
-  tool_name : string;
-}
-
-type insert_scope =
-  [ `All_keepers
-  | `Group of FC.slug
-  | `Keeper of string
-  ]
-
-type insert_binding = {
-  id : string;
-  target_scope : insert_scope;
-  point : insert_point;
-  handler_addon : addon_tool_ref option;
   gate : gate_condition option;
 }
 
@@ -316,14 +246,12 @@ let fusion_seat_fields = function
   | Fusion_output -> ("fusion_output", None)
 
 type utility_spec =
-  [ `Join of string list
-  | `Fusion_seat of fusion_seat
+  [ `Fusion_seat of fusion_seat
   | `Gate of gate_condition
   | `Switch of (string * cable_filter) list
   ]
 
 let utility_kind_of_spec : utility_spec -> FC.utility_kind = function
-  | `Join slots -> FC.Util_join slots
   | `Fusion_seat _ -> FC.Util_fusion_seat
   | `Gate _ -> FC.Util_gate
   | `Switch branches -> FC.Util_switch (List.map fst branches)
@@ -331,10 +259,21 @@ let utility_kind_of_spec : utility_spec -> FC.utility_kind = function
 let utility_out_ports : utility_spec -> FC.out_port list = function
   | `Fusion_seat {role=Fusion_output; _} -> []
   | `Fusion_seat {role=(Fusion_input | Fusion_panel _ | Fusion_first_judge _ | Fusion_final_judge); _}
-  | `Join (_ : string list) | `Gate (_ : gate_condition) -> [ FC.Out_utility_fire ]
+  | `Gate (_ : gate_condition) -> [ FC.Out_utility_fire ]
   | `Switch branches ->
       List.map (fun (branch, (_ : cable_filter)) -> FC.Out_switch_branch branch)
         branches
+
+type cable_ends = { from_end : FC.out_jack; to_end : FC.in_jack }
+
+let ends_of_cable (cable : cable) =
+  { from_end = cable.from_jack; to_end = cable.to_jack }
+
+let equal_cable_ends (a : cable_ends) (b : cable_ends) =
+  FC.equal_module_addr a.from_end.owner b.from_end.owner
+  && FC.equal_out_port a.from_end.port b.from_end.port
+  && FC.equal_module_addr a.to_end.target b.to_end.target
+  && FC.equal_in_port a.to_end.port b.to_end.port
 
 let out_port_of_goal_phase = function
   | Goal_executing -> FC.Out_goal_executing
@@ -350,6 +289,12 @@ let out_ports_of_fact = function
   | Tool_succeeded _ -> [ FC.Out_tool_succeeded ]
   | Tool_failed _ -> [ FC.Out_tool_failed ]
   | Turn_closed -> [ FC.Out_turn_closed ]
+  | Approval { moment = Approval_requested; tool_name = _ } ->
+      [ FC.Out_approval_requested ]
+  | Approval { moment = Approval_approved; tool_name = _ } ->
+      [ FC.Out_approval_approved ]
+  | Approval { moment = Approval_rejected; tool_name = _ } ->
+      [ FC.Out_approval_rejected ]
   | Task_submitted -> [ FC.Out_task_submitted ]
   | Task_created -> [ FC.Out_task_created ]
   | Task_transitioned Task_claimed -> [ FC.Out_task_claimed ]
@@ -366,27 +311,17 @@ let out_ports_of_fact = function
   | Addon_output_committed { output_id } -> [ FC.Out_addon_output output_id ]
   | Addon_action_completed { action_id } ->
       [ FC.Out_addon_action_completed action_id ]
-  | Fusion_finished {result=Fusion_settled;_} -> [FC.Out_fusion_settled]
-  | Fusion_finished {result=Fusion_degraded;_} -> [FC.Out_fusion_degraded]
   | Schedule_tick _ -> [ FC.Out_schedule_tick ]
   | Group_all_idle -> [ FC.Out_group_all_idle ]
-  | Patch_stalled _ -> [ FC.Out_stalled ]
-  | Barrier_released _ -> [ FC.Out_utility_fire ]
-
-let is_patch_stalled = function
-  | Patch_stalled _ -> true
-  | Tool_called _ | Tool_succeeded _ | Tool_failed _
-  | Turn_closed | Task_submitted | Task_created | Task_transitioned _
-  | Goal_phase_changed _ | Goal_criterion_reviewed
-  | Verification_verdict _ | Addon_output_committed _
-  | Addon_action_completed _ | Fusion_finished _ | Schedule_tick _ | Group_all_idle | Barrier_released _ ->
-      false
+  | Board_post_published -> [ FC.Out_board_post_published ]
+  | Board_comment_published -> [ FC.Out_board_comment_published ]
+  | Board_upvoted -> [ FC.Out_board_upvoted ]
+  | Fusion_settled -> [ FC.Out_fusion_settled ]
+  | Fusion_degraded -> [ FC.Out_fusion_degraded ]
 
 let out_port_matches_fact port fact =
-  if FC.equal_out_port port FC.Out_all then
-    not (is_patch_stalled fact)
-  else
-    List.exists (FC.equal_out_port port) (out_ports_of_fact fact)
+  FC.equal_out_port port FC.Out_all
+  || List.exists (FC.equal_out_port port) (out_ports_of_fact fact)
 
 let dedup_addrs addrs =
   let rec loop acc = function
@@ -407,8 +342,8 @@ let keeper_and_group_addrs ~groups_of_keeper raw_keeper =
   | Ok
       ( FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks | FC.Mod_verifier
       | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _
- | FC.Mod_addon _ | FC.Mod_tool _
- | FC.Mod_utility _ )
+      | FC.Mod_addon _ | FC.Mod_tool _
+      | FC.Mod_utility _ )
   | Error _ ->
       []
 
@@ -432,10 +367,13 @@ let heard_fact_class = function
   | Verification_verdict _ ->
       Patchbay_heard_at_laws.FK_Verification_verdict
   | Turn_closed -> Patchbay_heard_at_laws.FK_Turn_closed
-  | Patch_stalled _ -> Patchbay_heard_at_laws.FK_Patch_stalled
+  | Approval _ -> Patchbay_heard_at_laws.FK_Approval
   | Tool_called _ | Tool_succeeded _ | Tool_failed _
-  | Task_transitioned _ | Goal_phase_changed _ | Goal_criterion_reviewed | Addon_output_committed _ | Addon_action_completed _
-  | Fusion_finished _ | Schedule_tick _ | Group_all_idle | Barrier_released _ -> Patchbay_heard_at_laws.FK_Other
+  | Task_transitioned _ | Goal_phase_changed _ | Goal_criterion_reviewed
+  | Addon_output_committed _ | Addon_action_completed _ | Schedule_tick _
+  | Group_all_idle | Board_post_published | Board_comment_published
+  | Board_upvoted | Fusion_settled | Fusion_degraded ->
+      Patchbay_heard_at_laws.FK_Other
 ;;
 
 let heard_keeper_ref (env : trigger_envelope) =
@@ -445,12 +383,16 @@ let heard_keeper_ref (env : trigger_envelope) =
       match env.fact with
       | Verification_verdict { producer; _ } -> producer
       | Tool_called _ | Tool_succeeded _ | Tool_failed _
-      | Turn_closed | Task_submitted | Task_created | Task_transitioned _
+      | Turn_closed | Approval _ | Task_submitted | Task_created
+      | Task_transitioned _
       | Goal_phase_changed _ | Goal_criterion_reviewed
-      | Addon_output_committed _ | Addon_action_completed _ | Fusion_finished _
-      | Schedule_tick _ | Group_all_idle | Patch_stalled _ | Barrier_released _ -> None)
-  | FC.Mod_goal _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_keeper _ | FC.Mod_group _
-  | FC.Mod_fusion _
+      | Addon_output_committed _ | Addon_action_completed _ | Schedule_tick _
+      | Group_all_idle
+      | Board_post_published | Board_comment_published | Board_upvoted
+      | Fusion_settled | Fusion_degraded ->
+          None)
+  | FC.Mod_goal _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_keeper _
+  | FC.Mod_group _ | FC.Mod_fusion _
   | FC.Mod_addon _ | FC.Mod_tool _
   | FC.Mod_utility _ -> None
 ;;
@@ -500,22 +442,27 @@ let filter_matches_envelope filter (env : trigger_envelope) =
       | Verification_verdict { verdict = actual; producer = _ } ->
           equal_verdict expected actual
       | Tool_called _ | Tool_succeeded _ | Tool_failed _
-      | Turn_closed | Task_submitted | Task_created | Task_transitioned _
+      | Turn_closed | Approval _ | Task_submitted | Task_created
+      | Task_transitioned _
       | Goal_phase_changed _ | Goal_criterion_reviewed | Addon_output_committed _
-      | Addon_action_completed _ | Fusion_finished _ | Schedule_tick _ | Group_all_idle | Patch_stalled _
-      | Barrier_released _ ->
+      | Addon_action_completed _ | Schedule_tick _ | Group_all_idle
+      | Board_post_published | Board_comment_published | Board_upvoted
+      | Fusion_settled | Fusion_degraded ->
           false)
   | Filter_tool_name expected -> (
       match env.fact with
       | Tool_called { tool_name }
       | Tool_succeeded { tool_name }
-      | Tool_failed { tool_name } ->
+      | Tool_failed { tool_name }
+      | Approval { tool_name; moment = _ } ->
           String.equal expected tool_name
       | Turn_closed | Task_submitted | Task_created
       | Task_transitioned _
       | Goal_phase_changed _ | Goal_criterion_reviewed | Verification_verdict _
-      | Addon_output_committed _ | Addon_action_completed _ | Fusion_finished _
-      | Schedule_tick _ | Group_all_idle | Patch_stalled _ | Barrier_released _ ->
+      | Addon_output_committed _ | Addon_action_completed _ | Schedule_tick _
+      | Group_all_idle
+      | Board_post_published | Board_comment_published | Board_upvoted
+      | Fusion_settled | Fusion_degraded ->
           false)
   | Filter_goal_id expected ->
       List.exists
@@ -528,33 +475,40 @@ let filter_matches_envelope filter (env : trigger_envelope) =
         (fun (r : FC.payload_ref) -> FC.equal_payload_ref_kind r.kind expected)
         env.refs
 
-let payload_ref_digest (r : FC.payload_ref) =
-  Printf.sprintf "%s:%d:%s@%d:%s"
-    (FC.payload_ref_kind_to_string r.kind)
-    (String.length r.id) r.id
-    (String.length r.revision_digest) r.revision_digest
+type goal_links =
+  | Goal_links_read
+  | Goal_links_unread
 
-let causal_root_digest (r : causal_root) =
-  Printf.sprintf "cause:%d:%s@%d:%s"
-    (String.length r.root_event_id) r.root_event_id
-    (String.length r.revision_digest) r.revision_digest
+type filter_reading =
+  | Filter_passes
+  | Filter_stops
+  | Filter_needs_goal_links
+
+let filter_asks_for_goal = function
+  | Filter_goal_id _ -> true
+  | Filter_has_ref kind -> FC.equal_payload_ref_kind kind FC.Goal_ref
+  | Filter_any | Filter_verdict _ | Filter_tool_name _ -> false
+
+let read_filter ~goal_links filter env =
+  if filter_matches_envelope filter env then Filter_passes
+  else
+    match goal_links with
+    | Goal_links_unread when filter_asks_for_goal filter ->
+        Filter_needs_goal_links
+    | Goal_links_unread | Goal_links_read -> Filter_stops
 
 let envelope_revision_digest (env : trigger_envelope) =
   let parts =
     env.refs
-    |> List.map payload_ref_digest
+    |> List.map (fun (r : FC.payload_ref) ->
+           Printf.sprintf "%s:%d:%s@%d:%s"
+             (FC.payload_ref_kind_to_string r.kind)
+             (String.length r.id) r.id
+             (String.length r.revision_digest) r.revision_digest)
     |> List.sort_uniq String.compare
   in
   match parts with
-  | [] -> (
-      match
-        env.causes
-        |> List.map causal_root_digest
-        |> List.sort_uniq String.compare
-      with
-      | [] -> Printf.sprintf "event:%d:%s" (String.length env.event_id) env.event_id
-      | [ single ] -> single
-      | many -> String.concat "|" many)
+  | [] -> Printf.sprintf "event:%d:%s" (String.length env.event_id) env.event_id
   | [ single ] -> single
   | many -> String.concat "|" many
 
@@ -575,7 +529,6 @@ type validation_error =
   | Duplicate_cable_id of string
   | Invalid_steer_route of string
   | Duplicate_utility_id of string
-  | Invalid_join_slots of { utility_id : string; reason : string }
   | Invalid_switch_branches of { utility_id : string; reason : string }
   | Invalid_jack of { cable_id : string; error : FC.jack_error }
   | Filter_ref_never_produced of {
@@ -596,8 +549,6 @@ let validation_error_to_string = function
       Printf.sprintf "cable '%s': steer requires a direct add-on output to a Keeper inbox" id
   | Duplicate_cable_id id -> Printf.sprintf "duplicate cable id '%s'" id
   | Duplicate_utility_id id -> Printf.sprintf "duplicate utility id '%s'" id
-  | Invalid_join_slots { utility_id; reason } ->
-      Printf.sprintf "utility '%s' has invalid join slots: %s" utility_id reason
   | Invalid_switch_branches { utility_id; reason } ->
       Printf.sprintf "utility '%s' has invalid switch branches: %s" utility_id
         reason
@@ -642,10 +593,6 @@ let check_unique_non_blank names =
 let validate_utility (utility_id, (spec : utility_spec)) =
   let utility_id = FC.slug_to_string utility_id in
   match spec with
-  | `Join slots -> (
-      match check_unique_non_blank slots with
-      | Ok () -> []
-      | Error reason -> [ Invalid_join_slots { utility_id; reason } ])
   | `Gate _ | `Fusion_seat _ -> []
   | `Switch branches -> (
       match check_unique_non_blank (List.map fst branches) with
@@ -701,7 +648,7 @@ let validate_cable ~utilities (cable : cable) =
   @ payload_errors
   @ validate_filter_refs cable
   @ validate_tool_filter cable
-  @ (if Patchbay_wake_laws.Delivery.cue cable.wake
+  @ (if FC.equal_wake_mode cable.wake FC.Wake_steer
         && not (FC.allows_steer cable.from_jack cable.to_jack)
      then [Invalid_steer_route cable.id]
      else [])
@@ -747,6 +694,3 @@ let validate_graph ~patch_id ~utilities ~cables =
   match utility_errors @ cable_id_errors @ cable_errors @ cycle_errors with
   | [] -> Ok ()
   | errors -> Error errors
-
-let merge_causal_roots = Patchbay_causes.merge_causal_roots
-let derived_output_causes = Patchbay_causes.derived_output_causes

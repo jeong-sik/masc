@@ -150,6 +150,7 @@ type start_reason =
   | Start_task_outcome_pending
   | Start_task_cancellation_pending
   | Start_workspace_message_pending
+  | Start_work_event_pending
   | Start_deferred_runtime_lane_pending
   | Start_scheduled_autonomous_turn
   | Start_scheduled_automation_due

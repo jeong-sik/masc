@@ -1,0 +1,499 @@
+(** What the routing engine answers for one event when it keeps nothing
+    between events: a quorum, a condition on a cable, an event passed on
+    through a Gate and a Switch, and a schedule tick. *)
+
+module FC = Patchbay_first_class
+module S = Patchbay_signal
+module E = Patchbay_engine
+
+let patch ~id toml =
+  match Patchbay_toml.parse_toml ~id toml with
+  | Ok doc -> doc
+  | Error error ->
+      Alcotest.failf "patch %s: %s" id
+        (Patchbay_toml.parse_error_to_string error)
+
+let slug text =
+  match Patchbay_toml.validate_patch_slug text with
+  | Ok slug -> slug
+  | Error message -> Alcotest.failf "slug %s: %s" text message
+
+let roster group_id members : E.group_roster =
+  { group_id = slug group_id; members }
+
+let submitted ?(actor = "author") event_id : S.trigger_envelope =
+  {
+    event_id;
+    source = FC.Mod_tasks;
+    subject_key = "task-1";
+    fact = S.Task_submitted;
+    refs = [];
+    actor = Some actor;
+  }
+
+let verdict ~producer verdict event_id : S.trigger_envelope =
+  {
+    event_id;
+    source = FC.Mod_verifier;
+    subject_key = "task-1";
+    fact = S.Verification_verdict { verdict; producer = Some producer };
+    refs = [];
+    actor = Some "verifier";
+  }
+
+let route ?(eval_gate = fun (_ : S.gate_condition) -> E.Gate_opens) ?took
+    ~rosters patches envelope =
+  E.step_trigger ~patches ~rosters
+    ~owner_of_subject:(fun ~subject_key:_ -> None)
+    ~eval_gate ?took envelope
+
+(* The Keepers an answer wakes, in name order, each with the cable that
+   delivers to it. *)
+let woken effects =
+  List.filter_map
+    (function
+      | E.Wake_keeper { keeper_name; cable_id; _ } -> Some (keeper_name, cable_id)
+      | E.Withheld_from_keeper _ | E.Withheld_goal_links_unread _
+      | E.Withheld_no_member _ | E.Withheld_loop _ | E.Withheld_quorum_short _
+      | E.Withheld_gate_unread _ | E.Withheld_gate_shut _ | E.Passed_on _ | E.Trigger_addon_refresh _
+      | E.Trigger_addon_act _ | E.Trigger_fusion_deliberate _ ->
+          None)
+    effects
+  |> List.sort compare
+
+let woken_names effects = List.map fst (woken effects)
+
+let short_quorums effects =
+  List.filter_map
+    (function
+      | E.Withheld_quorum_short { cable_id; required; available; _ } ->
+          Some (cable_id, required, available)
+      | E.Wake_keeper _ | E.Withheld_from_keeper _
+      | E.Withheld_goal_links_unread _ | E.Withheld_no_member _
+      | E.Withheld_loop _ | E.Withheld_gate_unread _ | E.Withheld_gate_shut _ | E.Passed_on _ | E.Trigger_addon_refresh _
+      | E.Trigger_addon_act _ | E.Trigger_fusion_deliberate _ ->
+          None)
+    effects
+
+let unread_gates effects =
+  List.filter_map
+    (function
+      | E.Withheld_gate_unread { cable_id; _ } -> Some cable_id
+      | E.Wake_keeper _ | E.Withheld_from_keeper _
+      | E.Withheld_goal_links_unread _ | E.Withheld_no_member _
+      | E.Withheld_loop _ | E.Withheld_quorum_short _ | E.Withheld_gate_shut _
+      | E.Passed_on _ | E.Trigger_addon_refresh _ | E.Trigger_addon_act _
+      | E.Trigger_fusion_deliberate _ ->
+          None)
+    effects
+
+(* The cables whose condition was shut when the event came. *)
+let shut_gates effects =
+  List.filter_map
+    (function
+      | E.Withheld_gate_shut { cable_id; _ } -> Some cable_id
+      | E.Wake_keeper _ | E.Withheld_from_keeper _
+      | E.Withheld_goal_links_unread _ | E.Withheld_no_member _
+      | E.Withheld_loop _ | E.Withheld_quorum_short _ | E.Withheld_gate_unread _
+      | E.Passed_on _ | E.Trigger_addon_refresh _ | E.Trigger_addon_act _
+      | E.Trigger_fusion_deliberate _ ->
+          None)
+    effects
+
+(* The cables the event went on through, into a Gate or a Switch. *)
+let passed_on effects =
+  List.filter_map
+    (function
+      | E.Passed_on { cable_id; _ } -> Some cable_id
+      | E.Wake_keeper _ | E.Withheld_from_keeper _
+      | E.Withheld_goal_links_unread _ | E.Withheld_no_member _
+      | E.Withheld_loop _ | E.Withheld_quorum_short _ | E.Withheld_gate_unread _
+      | E.Withheld_gate_shut _ | E.Trigger_addon_refresh _
+      | E.Trigger_addon_act _ | E.Trigger_fusion_deliberate _ ->
+          None)
+    effects
+
+let names = Alcotest.(list string)
+let deliveries = Alcotest.(list (pair string string))
+
+let quorum_patch ?(exclude_actor = false) required =
+  patch ~id:"quorum"
+    (Printf.sprintf
+       {|[patch]
+name = "quorum"
+description = ""
+enabled = true
+operator_authority = false
+
+[[cables]]
+id = "to-reviewers"
+from = "domain:tasks.out.task_submitted"
+to = "group:reviewers.in.quorum:%d"
+wake = "now"
+when = "any"
+exclude_actor = %b
+|}
+       required exclude_actor)
+
+let reviewers =
+  roster "reviewers"
+    [
+      ("rev-a", E.Member_idle);
+      ("rev-b", E.Member_busy);
+      ("rev-c", E.Member_idle);
+      ("rev-d", E.Member_stopped);
+    ]
+
+let test_a_quorum_takes_the_members_that_can_start_soonest () =
+  let two = route ~rosters:[ reviewers ] [ quorum_patch 2 ] (submitted "ev-1") in
+  Alcotest.check names "two idle members take a quorum of two"
+    [ "rev-a"; "rev-c" ] (woken_names two);
+  let three =
+    route ~rosters:[ reviewers ] [ quorum_patch 3 ] (submitted "ev-1")
+  in
+  Alcotest.check names "the busy member fills the third seat"
+    [ "rev-a"; "rev-b"; "rev-c" ] (woken_names three);
+  let four = route ~rosters:[ reviewers ] [ quorum_patch 4 ] (submitted "ev-1") in
+  Alcotest.check names "a quorum of every member names each once"
+    [ "rev-a"; "rev-b"; "rev-c"; "rev-d" ] (woken_names four)
+
+let test_a_quorum_names_the_same_members_for_the_same_event () =
+  let all_idle =
+    roster "reviewers"
+      [
+        ("rev-a", E.Member_idle);
+        ("rev-b", E.Member_idle);
+        ("rev-c", E.Member_idle);
+        ("rev-d", E.Member_idle);
+        ("rev-e", E.Member_idle);
+      ]
+  in
+  let pick event_id =
+    woken_names (route ~rosters:[ all_idle ] [ quorum_patch 2 ] (submitted event_id))
+  in
+  Alcotest.check names "routing one event twice names the same two"
+    (pick "ev-again") (pick "ev-again");
+  Alcotest.(check int) "a quorum of two wakes two" 2 (List.length (pick "ev-again"))
+
+let test_a_short_quorum_wakes_no_one () =
+  let effects = route ~rosters:[ reviewers ] [ quorum_patch 5 ] (submitted "ev-1") in
+  Alcotest.check names "no member is woken" [] (woken_names effects);
+  Alcotest.(check (list (triple string int int)))
+    "the cable says how many it needed and how many could take it"
+    [ ("to-reviewers", 5, 4) ]
+    (short_quorums effects);
+  let without_actor =
+    route ~rosters:[ reviewers ]
+      [ quorum_patch ~exclude_actor:true 4 ]
+      (submitted ~actor:"rev-a" "ev-2")
+  in
+  Alcotest.check names "leaving the actor out makes four members three" []
+    (woken_names without_actor);
+  Alcotest.(check (list (triple string int int)))
+    "the actor is not counted" [ ("to-reviewers", 4, 3) ]
+    (short_quorums without_actor)
+
+let hand_over_patch =
+  patch ~id:"hand-over"
+    {|[patch]
+name = "hand over"
+description = ""
+enabled = true
+operator_authority = false
+
+[[cables]]
+id = "to-one-reviewer"
+from = "domain:tasks.out.task_submitted"
+to = "group:reviewers.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false
+|}
+
+(* A source that keeps its row hands the same event over again. The members
+   that took it the first time are busy by then: the row a member holds
+   opens its turn. Their standing alone would name other members, and each
+   would take the event as new. [took] names the members that have it. *)
+let test_an_event_routed_again_names_the_members_that_took_it () =
+  let all = [ "rev-a"; "rev-b"; "rev-c"; "rev-d" ] in
+  let reviewers standing_of =
+    roster "reviewers" (List.map (fun name -> (name, standing_of name)) all)
+  in
+  let again patch_doc =
+    let first =
+      woken_names
+        (route
+           ~rosters:[ reviewers (fun (_ : string) -> E.Member_idle) ]
+           [ patch_doc ] (submitted "ev-kept"))
+    in
+    let took name = List.exists (String.equal name) first in
+    let later =
+      reviewers (fun name -> if took name then E.Member_busy else E.Member_idle)
+    in
+    ( first,
+      woken_names
+        (route ~took ~rosters:[ later ] [ patch_doc ] (submitted "ev-kept")) )
+  in
+  let first, second = again hand_over_patch in
+  Alcotest.(check int) "dispatch_one hands the event to one member" 1
+    (List.length first);
+  Alcotest.check names "routed again, it reaches that member and no other" first
+    second;
+  let first, second = again (quorum_patch 2) in
+  Alcotest.(check int) "a quorum of two hands the event to two" 2
+    (List.length first);
+  Alcotest.check names "routed again, the same two are named and no third"
+    first second
+
+let gated_cable_patch =
+  patch ~id:"gated"
+    {|[patch]
+name = "gated"
+description = ""
+enabled = true
+operator_authority = false
+
+[[cables]]
+id = "when-clear"
+from = "domain:tasks.out.task_submitted"
+to = "keeper:lead.in.inbox"
+wake = "now"
+when = "any"
+exclude_actor = false
+gate = "approval_clear"
+|}
+
+let test_a_cable_condition_answers_three_ways () =
+  let route_with reading =
+    route ~eval_gate:(fun _ -> reading) ~rosters:[] [ gated_cable_patch ]
+      (submitted "ev-1")
+  in
+  Alcotest.check deliveries "an open condition delivers"
+    [ ("lead", "when-clear") ]
+    (woken (route_with E.Gate_opens));
+  let shut = route_with E.Gate_shuts in
+  Alcotest.check deliveries "a shut condition delivers nothing" [] (woken shut);
+  Alcotest.check names "and the cable says its condition was shut"
+    [ "when-clear" ] (shut_gates shut);
+  Alcotest.(check int) "and says nothing else" 1 (List.length shut);
+  let unread = route_with E.Gate_unread in
+  Alcotest.check deliveries "an unread condition delivers nothing" []
+    (woken unread);
+  Alcotest.check names "and the cable says its condition was not read"
+    [ "when-clear" ] (unread_gates unread)
+
+let filtered_gated_cable_patch =
+  patch ~id:"filtered-gated-cable"
+    {|[patch]
+name = "filtered gated cable"
+description = ""
+enabled = true
+operator_authority = false
+
+[[cables]]
+id = "approved-when-clear"
+from = "domain:verifier.out.all"
+to = "keeper:lead.in.inbox"
+wake = "now"
+when = "verdict:approved"
+exclude_actor = false
+gate = "approval_clear"
+|}
+
+let test_a_condition_is_asked_only_for_an_event_the_filter_reads () =
+  let effects =
+    route
+      ~eval_gate:(fun (_ : S.gate_condition) ->
+        Alcotest.fail "the filter stops the event, so the condition is not asked")
+      ~rosters:[]
+      [ filtered_gated_cable_patch ]
+      (verdict ~producer:"author" S.Verdict_rejected "ev-fix")
+  in
+  Alcotest.(check int) "an event the filter stops leaves nothing" 0
+    (List.length effects)
+
+let gate_utility_patch =
+  patch ~id:"gate-utility"
+    {|[patch]
+name = "gate utility"
+description = ""
+enabled = true
+operator_authority = false
+
+[[utilities]]
+id = "clear"
+kind = "gate"
+gate = "approval_clear"
+
+[[cables]]
+id = "into-gate"
+from = "domain:tasks.out.task_submitted"
+to = "utility:clear.in.trigger"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "gate-to-lead"
+from = "utility:clear.out.fire"
+to = "keeper:lead.in.inbox"
+wake = "now"
+when = "any"
+exclude_actor = false
+|}
+
+let test_a_gate_passes_the_event_on_when_its_condition_opens () =
+  let route_with reading =
+    route ~eval_gate:(fun _ -> reading) ~rosters:[] [ gate_utility_patch ]
+      (submitted "ev-1")
+  in
+  let opened = route_with E.Gate_opens in
+  Alcotest.check deliveries "the cable out of the Gate makes the delivery"
+    [ ("lead", "gate-to-lead") ]
+    (woken opened);
+  Alcotest.check names "and the cable into the Gate says the event went on"
+    [ "into-gate" ] (passed_on opened);
+  let shut = route_with E.Gate_shuts in
+  Alcotest.check deliveries "a shut Gate delivers nothing" [] (woken shut);
+  Alcotest.check names "and the cable into it says the condition was shut"
+    [ "into-gate" ] (shut_gates shut);
+  Alcotest.(check int) "and says nothing else" 1 (List.length shut);
+  let unread = route_with E.Gate_unread in
+  Alcotest.check deliveries "an unread Gate delivers nothing" [] (woken unread);
+  Alcotest.(check int) "and says once that it was not read" 1
+    (List.length (unread_gates unread))
+
+let switch_patch =
+  patch ~id:"switch"
+    {|[patch]
+name = "switch"
+description = ""
+enabled = true
+operator_authority = false
+
+[[utilities]]
+id = "by-verdict"
+kind = "switch"
+branches = ["ok=verdict:approved", "fix=verdict:rejected"]
+
+[[cables]]
+id = "into-switch"
+from = "domain:verifier.out.all"
+to = "utility:by-verdict.in.trigger"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "ok-to-release"
+from = "utility:by-verdict.out.branch:ok"
+to = "keeper:release.in.inbox"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "fix-to-author"
+from = "utility:by-verdict.out.branch:fix"
+to = "keeper:author.in.inbox"
+wake = "now"
+when = "any"
+exclude_actor = false
+|}
+
+let test_a_switch_sends_the_event_through_the_branch_that_reads_it () =
+  let approved =
+    route ~rosters:[] [ switch_patch ]
+      (verdict ~producer:"author" S.Verdict_approved "ev-ok")
+  in
+  Alcotest.check deliveries "an approval leaves through the ok branch"
+    [ ("release", "ok-to-release") ]
+    (woken approved);
+  Alcotest.check names "and the cable into the Switch says it went on once"
+    [ "into-switch" ] (passed_on approved);
+  let rejected =
+    route ~rosters:[] [ switch_patch ]
+      (verdict ~producer:"author" S.Verdict_rejected "ev-fix")
+  in
+  Alcotest.check deliveries "a rejection leaves through the fix branch"
+    [ ("author", "fix-to-author") ]
+    (woken rejected)
+
+let tick_patch =
+  patch ~id:"tick"
+    {|[patch]
+name = "tick"
+description = ""
+enabled = true
+operator_authority = false
+
+[[cables]]
+id = "tick-to-lead"
+from = "schedule:morning.out.tick"
+to = "keeper:lead.in.inbox"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "tick-to-other"
+from = "schedule:morning.out.tick"
+to = "keeper:other.in.inbox"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+|}
+
+let test_a_schedule_tick_reaches_only_its_keeper () =
+  let tick : S.trigger_envelope =
+    {
+      event_id = "tick-1";
+      source = FC.Mod_schedule "morning";
+      subject_key = "morning";
+      fact = S.Schedule_tick { keeper_name = "lead"; message = "stand-up" };
+      refs = [];
+      actor = None;
+    }
+  in
+  let effects = route ~rosters:[] [ tick_patch ] tick in
+  Alcotest.check deliveries
+    "only the cable into the tick's own Keeper delivers"
+    [ ("lead", "tick-to-lead") ]
+    (woken effects);
+  Alcotest.(check int) "the other cable answers nothing" 1 (List.length effects)
+
+let () =
+  Alcotest.run "patchbay_stateless_routing"
+    [
+      ( "quorum",
+        [
+          Alcotest.test_case "a quorum takes the members that can start soonest"
+            `Quick test_a_quorum_takes_the_members_that_can_start_soonest;
+          Alcotest.test_case "a quorum names the same members for the same event"
+            `Quick test_a_quorum_names_the_same_members_for_the_same_event;
+          Alcotest.test_case "a short quorum wakes no one" `Quick
+            test_a_short_quorum_wakes_no_one;
+          Alcotest.test_case
+            "an event routed again names the members that took it" `Quick
+            test_an_event_routed_again_names_the_members_that_took_it;
+        ] );
+      ( "conditions",
+        [
+          Alcotest.test_case "a cable condition answers three ways" `Quick
+            test_a_cable_condition_answers_three_ways;
+          Alcotest.test_case
+            "a condition is asked only for an event the filter reads" `Quick
+            test_a_condition_is_asked_only_for_an_event_the_filter_reads;
+          Alcotest.test_case "a Gate passes the event on when its condition opens"
+            `Quick test_a_gate_passes_the_event_on_when_its_condition_opens;
+          Alcotest.test_case
+            "a Switch sends the event through the branch that reads it" `Quick
+            test_a_switch_sends_the_event_through_the_branch_that_reads_it;
+        ] );
+      ( "schedule",
+        [
+          Alcotest.test_case "a schedule tick reaches only its Keeper" `Quick
+            test_a_schedule_tick_reaches_only_its_keeper;
+        ] );
+    ]

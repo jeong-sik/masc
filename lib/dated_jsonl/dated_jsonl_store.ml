@@ -16,6 +16,7 @@ module Root = struct
     | Wire_capture
     | Schedule_signals
     | Telemetry_coverage_gaps
+    | Patchbay_passages
   [@@deriving enumerate]
 
   (* The path below [<base>/.masc]. Schedule signals sit one level down,
@@ -37,6 +38,7 @@ module Root = struct
     | Wire_capture -> [ "wire-capture" ]
     | Schedule_signals -> [ "schedules"; "signals" ]
     | Telemetry_coverage_gaps -> [ "telemetry-coverage-gaps" ]
+    | Patchbay_passages -> [ "patchbay-passages" ]
 
   let relative_path store = String.concat Filename.dir_sep (segments store)
 end
@@ -159,6 +161,9 @@ let root_retention = function
   (* Only the dashboard reads signal rows; [schedules/signal_keys.json]
      keeps a signal from firing twice. *)
   | Root.Schedule_signals | Root.Telemetry_coverage_gaps -> Operator_window
+  (* Evidence of what the patchbay delivered. The rack counts its lines;
+     routing reads none of them. *)
+  | Root.Patchbay_passages -> Operator_window
 
 let keeper_retention = function
   | Keeper.Metrics
@@ -207,7 +212,8 @@ let root_facts = function
   | Root.Provider_usage_history
   | Root.Wire_capture
   | Root.Schedule_signals
-  | Root.Telemetry_coverage_gaps -> Read_from_the_files
+  | Root.Telemetry_coverage_gaps
+  | Root.Patchbay_passages -> Read_from_the_files
 
 let keeper_facts = function
   (* One writer, [Keeper_turn_record_writer], called from the Keeper's turn.
@@ -262,7 +268,8 @@ let root_side_file store name =
   | Root.Provider_usage_history
   | Root.Wire_capture
   | Root.Schedule_signals
-  | Root.Telemetry_coverage_gaps -> false
+  | Root.Telemetry_coverage_gaps
+  | Root.Patchbay_passages -> false
 
 let keeper_side_file store (_ : string) =
   match store with

@@ -452,6 +452,41 @@ let keeper_id_fixture name =
   | Some id -> id
   | None -> failwith "keeper_id_fixture: the keeper name is blank"
 
+(** The patchbay events waiting in [keeper_name]'s event queue: the event id,
+    the urgency and the sentence of each row. A Keeper with no queue file has
+    none. Raises [Failure] when the queue cannot be read. *)
+let queued_patchbay_events ~base_path ~keeper_name =
+  match Keeper_event_queue_persistence.load_result ~base_path ~keeper_name with
+  | Error detail ->
+    failwith
+      (Printf.sprintf
+         "queued_patchbay_events: the event queue of %s: %s"
+         keeper_name
+         detail)
+  | Ok queue ->
+    Keeper_event_queue.to_list queue
+    |> List.filter_map (fun (stimulus : Keeper_event_queue.stimulus) ->
+      match stimulus.payload with
+      | Keeper_event_queue.Patchbay_event event ->
+        Some (event.pe_event_id, stimulus.urgency, event.pe_sentence)
+      | Keeper_event_queue.Board_signal _
+      | Keeper_event_queue.Board_routing_pending _
+      | Keeper_event_queue.Board_attention _
+      | Keeper_event_queue.Bootstrap
+      | Keeper_event_queue.Tool_result_ready _
+      | Keeper_event_queue.Fusion_completed _
+      | Keeper_event_queue.Schedule_due _
+      | Keeper_event_queue.Connector_attention _
+      | Keeper_event_queue.Hitl_resolved _
+      | Keeper_event_queue.Ask_answered _
+      | Keeper_event_queue.Completion_authority_rejected _
+      | Keeper_event_queue.Task_cancelled _
+      | Keeper_event_queue.Workspace_message _
+      | Keeper_event_queue.Delegate_completed _
+      | Keeper_event_queue.Composition_completed _
+      | Keeper_event_queue.Owned_job_completed _
+      | Keeper_event_queue.Task_outcome _ -> None)
+
 (** Walk up the directory tree from [Sys.getcwd()] until [dune-project] is
     found, then return that directory.
     Raises [Failure] with a descriptive message if the marker file

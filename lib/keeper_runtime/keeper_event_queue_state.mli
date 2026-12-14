@@ -85,6 +85,7 @@ type projected_source_kind = Keeper_event_queue_state_core.projected_source_kind
   | Source_composition_completed
   | Source_owned_job_completed
   | Source_tool_result_ready
+  | Source_patchbay_event
 
 val projected_source_kind_to_string : projected_source_kind -> string
 
@@ -236,7 +237,8 @@ val plan_admission :
   admission_identity -> Keeper_event_queue.stimulus -> t -> (admission, string) result
 (** Inspect pending entries and the transition outbox in this immutable snapshot.
     [By_event] uses producer admission identity. [Unique_post_id] rejects a
-    conflicting source even when the snapshot also contains an exact replay.
+    source that is another event under the same post id, by the same identity,
+    even when the snapshot also contains an exact replay.
     [Admit] inserts one new entry in stable urgency order, retaining every
     existing entry's incarnation, arrival and checkpoint evidence. *)
 

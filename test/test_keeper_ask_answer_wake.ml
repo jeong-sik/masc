@@ -416,7 +416,8 @@ let pending_asks ~base_path ~keeper_name =
           | Fusion_completed _ | Composition_completed _ | Schedule_due _
           | Tool_result_ready _ | Owned_job_completed _
           | Connector_attention _ | Hitl_resolved _ | Completion_authority_rejected _
-          | Task_outcome _ | Task_cancelled _ | Workspace_message _ | Delegate_completed _ -> None)
+          | Task_outcome _ | Task_cancelled _ | Workspace_message _ | Delegate_completed _
+          | Patchbay_event _ -> None)
 ;;
 
 let terminalize_answer ~base_path ~keeper_name source =
@@ -909,7 +910,8 @@ let test_followup_matches_committed_answer_input_tool_rows () =
     | Board_reaction_changed _ | Board_vote_cast _ | Fusion_completed
     | Delegate_completed _ | Composition_completed | Owned_job_completed _
     | Schedule_due _ | External_attention _ | Completion_authority_rejected _
-    | Task_outcome _ | Task_cancelled _ -> fail "canonical answer input did not retain its exact source" in
+    | Task_outcome _ | Task_cancelled _ | Work_event _ ->
+      fail "canonical answer input did not retain its exact source" in
   let other_source = Keeper_ask.answer_source_id ~ask_id:ask.ask_id ~answered_at:(answered_at+.1.)
       |> Option.get in
   Keeper_tool_call_log.init ~base_path ();

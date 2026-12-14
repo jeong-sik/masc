@@ -194,6 +194,8 @@ type recorded =
 type ledger_row = {
   event_id : string;
   goal_id : string;
+  recorded_at : float;
+      (** The row's [ts] in Unix seconds: when the Goal store committed it. *)
   recorded : recorded;
   measurement_work : measurement_work option;
 }
@@ -231,5 +233,5 @@ val commit_evidence : Goal_document.pending_event -> (commit_evidence, string) r
 
 val ledger_row_of_line : string -> (ledger_row, string) result
 (** One complete line, without its line break. [Error] says why the line is
-    not a ledger row: not JSON, not a Goal event envelope, or a phase or
-    review row without the fields above. *)
+    not a ledger row: not JSON, not a Goal event envelope, a [ts] that is not
+    an RFC 3339 time, or a phase or review row without the fields above. *)

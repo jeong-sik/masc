@@ -319,7 +319,7 @@ let test_every_kind_of_queue_entry () =
       , {|{"kind":"fusion","run":"run-1"}|} )
     ; ( queued
           (Schedule_due
-             { patchbay = None; occurrence_id = "occurrence-1"
+             { occurrence_id = "occurrence-1"
              ; schedule_instance_id = "instance-1"
              ; schedule_id = "schedule-1"
              ; due_at = 9.0
@@ -371,6 +371,14 @@ let test_every_kind_of_queue_entry () =
              ; cc_terminal = Composition_succeeded
              })
       , {|{"kind":"composition","request":"request-2","tool":"compose"}|} )
+    ; ( queued (Patchbay_event
+           { pe_event_id = "event-1"
+           ; pe_sentence = "a sentence"
+           ; pe_outcome = None
+           ; pe_operator_authority = false
+           ; pe_cue = None
+           })
+      , {|{"kind":"patchbay_event","event":"event-1"}|} )
     ]
   in
   List.iter
@@ -410,9 +418,9 @@ let test_every_kind_of_queue_entry () =
          entries)
   in
   let distinct project = List.length (List.sort_uniq String.compare (List.map project pairs)) in
-  check int "kinds of queue entry here" 16 (distinct fst);
-  check int "line types for them" 16 (distinct snd);
-  check int "one line type for each" 16 (List.length pairs)
+  check int "kinds of queue entry here" 17 (distinct fst);
+  check int "line types for them" 17 (distinct snd);
+  check int "one line type for each" 17 (List.length pairs)
 ;;
 
 let test_a_turn_names_what_woke_it =

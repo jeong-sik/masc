@@ -3,16 +3,6 @@ module Arg = Schema.Arg
 module StringMap = Map.Make (String)
 module StringSet = Set.Make (String)
 
-module PairKey = struct
-  type t = string * string
-
-  let compare (a1, a2) (b1, b2) =
-    let cmp = String.compare a1 b1 in
-    if cmp <> 0 then cmp else String.compare a2 b2
-end
-
-module PairMap = Map.Make (PairKey)
-
 (* ------------------------------------------------------------------------- *)
 (* Payload-free enum projections                                             *)
 (*                                                                           *)
@@ -23,11 +13,18 @@ module PairMap = Map.Make (PairKey)
 type member_status =
   | Member_idle
   | Member_busy
+  | Member_stopped
 [@@deriving enumerate]
+
+let member_status_of : Patchbay_engine.member_status -> member_status = function
+  | Patchbay_engine.Member_idle -> Member_idle
+  | Patchbay_engine.Member_busy -> Member_busy
+  | Patchbay_engine.Member_stopped -> Member_stopped
 
 let member_status_name = function
   | Member_idle -> "IDLE"
   | Member_busy -> "BUSY"
+  | Member_stopped -> "STOPPED"
 
 type unresolved_status =
   | Unresolved_missing_group
@@ -41,7 +38,6 @@ let unresolved_status_name = function
   | Unresolved_unreadable_group -> "UNREADABLE_GROUP"
 
 type utility_kind =
-  | Utility_join
   | Utility_gate
   | Utility_switch
   | Utility_fusion_input | Utility_fusion_panel | Utility_fusion_judge
@@ -49,7 +45,6 @@ type utility_kind =
 [@@deriving enumerate]
 
 let utility_kind_name = function
-  | Utility_join -> "JOIN"
   | Utility_gate -> "GATE"
   | Utility_switch -> "SWITCH"
   | Utility_fusion_input -> "FUSION_INPUT"
@@ -152,18 +147,6 @@ type group_member_view = {
   member_status : member_status;
 }
 
-type inbox_item_view = {
-  item_id : string;
-  event_id : string;
-  source : string;
-  subject_key : string;
-  fact : string;
-  wake : wake_mode;
-  exclude_actor : string option;
-  cable_id : string;
-  inbox_patch_id : string;
-}
-
 type out_jack_view = {
   jack : Patchbay_first_class.out_jack;
   produced : bool;
@@ -176,8 +159,6 @@ type group_view = {
   group_instructions : string;
   group_goals : string list;
   members : group_member_view list;
-  inbox_depth : int;
-  inbox_items : inbox_item_view list;
   group_out_jacks : out_jack_view list;
 }
 
@@ -194,16 +175,139 @@ type unresolved_keeper_view = {
   unresolved_detail : string option;
 }
 
+(* Why a line of the passage record delivered nothing. *)
+type undelivered_reason =
+  | Reason_receiver_refused
+  | Reason_keeper_absent
+  | Reason_operator_patch_required
+  | Reason_addon_not_live
+  | Reason_addon_ambiguous
+  | Reason_goal_links_unread
+  | Reason_no_group_member
+  | Reason_self_running_loop
+  | Reason_no_pointer
+  | Reason_group_members_unread
+  | Reason_keeper_owner_unread
+  | Reason_quorum_short
+  | Reason_gate_unread
+  | Reason_gate_shut
+[@@deriving enumerate]
+
+let undelivered_reason_of : Patchbay_passage.undelivered -> undelivered_reason =
+  function
+  | Patchbay_passage.Receiver_refused -> Reason_receiver_refused
+  | Patchbay_passage.Withheld Patchbay_passage.Keeper_absent ->
+      Reason_keeper_absent
+  | Patchbay_passage.Withheld Patchbay_passage.Operator_patch_required ->
+      Reason_operator_patch_required
+  | Patchbay_passage.Withheld Patchbay_passage.Addon_not_live ->
+      Reason_addon_not_live
+  | Patchbay_passage.Withheld Patchbay_passage.Addon_ambiguous ->
+      Reason_addon_ambiguous
+  | Patchbay_passage.Withheld Patchbay_passage.Goal_links_unread ->
+      Reason_goal_links_unread
+  | Patchbay_passage.Withheld Patchbay_passage.No_group_member ->
+      Reason_no_group_member
+  | Patchbay_passage.Withheld Patchbay_passage.Self_running_loop ->
+      Reason_self_running_loop
+  | Patchbay_passage.Withheld Patchbay_passage.No_pointer -> Reason_no_pointer
+  | Patchbay_passage.Withheld Patchbay_passage.Group_members_unread ->
+      Reason_group_members_unread
+  | Patchbay_passage.Withheld Patchbay_passage.Keeper_owner_unread ->
+      Reason_keeper_owner_unread
+  | Patchbay_passage.Withheld Patchbay_passage.Quorum_short ->
+      Reason_quorum_short
+  | Patchbay_passage.Withheld Patchbay_passage.Gate_unread ->
+      Reason_gate_unread
+  | Patchbay_passage.Withheld Patchbay_passage.Gate_shut -> Reason_gate_shut
+
+let undelivered_reason_name = function
+  | Reason_receiver_refused -> "RECEIVER_REFUSED"
+  | Reason_keeper_absent -> "KEEPER_ABSENT"
+  | Reason_operator_patch_required -> "OPERATOR_PATCH_REQUIRED"
+  | Reason_addon_not_live -> "ADDON_NOT_LIVE"
+  | Reason_addon_ambiguous -> "ADDON_AMBIGUOUS"
+  | Reason_goal_links_unread -> "GOAL_LINKS_UNREAD"
+  | Reason_no_group_member -> "NO_GROUP_MEMBER"
+  | Reason_self_running_loop -> "SELF_RUNNING_LOOP"
+  | Reason_no_pointer -> "NO_POINTER"
+  | Reason_group_members_unread -> "GROUP_MEMBERS_UNREAD"
+  | Reason_keeper_owner_unread -> "KEEPER_OWNER_UNREAD"
+  | Reason_quorum_short -> "QUORUM_SHORT"
+  | Reason_gate_unread -> "GATE_UNREAD"
+  | Reason_gate_shut -> "GATE_SHUT"
+
+(* What became of one passage line. Why an undelivered line delivered
+   nothing is [undelivered_reason]. *)
+type passage_line_outcome =
+  | Line_delivered
+  | Line_already_held
+  | Line_undelivered
+[@@deriving enumerate]
+
+let passage_line_outcome_of : Patchbay_passage.outcome -> passage_line_outcome =
+  function
+  | Patchbay_passage.Delivered _ -> Line_delivered
+  | Patchbay_passage.Already_held _ -> Line_already_held
+  | Patchbay_passage.Refused _ | Patchbay_passage.Not_delivered _ ->
+      Line_undelivered
+
+let passage_line_outcome_name = function
+  | Line_delivered -> "DELIVERED"
+  | Line_already_held -> "ALREADY_HELD"
+  | Line_undelivered -> "UNDELIVERED"
+
+let passage_line_keeper (line : Patchbay_passage.t) =
+  match line.receiver with
+  | Patchbay_passage.Keeper { name; wake = _ } -> Some name
+  | Patchbay_passage.Addon_refresh _
+  | Patchbay_passage.Addon_act _
+  | Patchbay_passage.Fusion _
+  | Patchbay_passage.Cable_end _ ->
+      None
+
+let passage_line_refusal (line : Patchbay_passage.t) =
+  match line.outcome with
+  | Patchbay_passage.Refused { detail } -> Some detail
+  | Patchbay_passage.Delivered _
+  | Patchbay_passage.Already_held _
+  | Patchbay_passage.Not_delivered _ ->
+      None
+
+(* A line as its reader may see it: what a receiver said when it refused can
+   name a host path. *)
+let passage_line_for_reader ~sanitize (line : Patchbay_passage.t) =
+  match line.outcome with
+  | Patchbay_passage.Refused { detail } ->
+      {
+        line with
+        Patchbay_passage.outcome =
+          Patchbay_passage.Refused { detail = sanitize detail };
+      }
+  | Patchbay_passage.Delivered _
+  | Patchbay_passage.Already_held _
+  | Patchbay_passage.Not_delivered _ ->
+      line
+
+(* The rows a cable added to Keeper queues that no turn has taken. *)
+type cable_waiting_view = {
+  waiting_rows : int;
+  waiting_oldest_at : float option;
+}
+
+(* What the passage record says a cable did. *)
+type cable_passage_view = {
+  delivered_count : int;
+  already_held_count : int;
+  undelivered : Patchbay_passage.undelivered_count list;
+  cable_waiting : cable_waiting_view option;
+      (* [None]: the queue of a Keeper the cable added a row for, or the day
+         file that names the row, was not read. *)
+}
+
 type switch_branch_view = {
   branch : string;
   branch_filter : string;
-}
-
-type join_progress_view = {
-  join_subject_key : string;
-  arrived : int;
-  total : int;
-  arrived_slots : string list;
 }
 
 type utility_view = {
@@ -211,11 +315,28 @@ type utility_view = {
   utility_kind : utility_kind;
   fusion_preset : string option;
   fusion_member : string option;
-  slots : string list;
   utility_gate : string option;
   branches : switch_branch_view list;
-  join_progress : join_progress_view list;
   utility_out_jacks : out_jack_view list;
+}
+
+(* A line of a cable's log with what the Keeper's queue says of the row the
+   line added, read when the log is asked for. *)
+type passage_line_view = {
+  passage_line : Patchbay_passage.t;
+  in_queue : bool option;
+      (* [None]: the line added no row to a Keeper's queue, or that queue was
+         not read. *)
+}
+
+type cable_lines_view = {
+  newest_lines : passage_line_view list;
+  lines_total : int;
+  lines_waiting : cable_waiting_view option;
+      (* The cable's rows as [cable_waiting] counts them. A line older than
+         [newest_lines] can have a row in a queue too. *)
+  lines_unread_queues : string list;
+      (* The Keepers the cable added a row for whose queue was not read. *)
 }
 
 type cable_view = {
@@ -227,17 +348,10 @@ type cable_view = {
   when_filter : string;
   cable_exclude_actor : bool;
   cable_gate : string option;
-  last_digest : string option;
   last_subject_key : string option;
   last_fired_at : float option;
-}
-
-type insert_view = {
-  insert_id : string;
-  target_scope : string;
-  point : string;
-  handler_addon : string option;
-  insert_gate : string option;
+  cable_passage : cable_passage_view option;
+      (* [None]: the passage record was not read. *)
 }
 
 type cable_geometry =
@@ -294,12 +408,13 @@ type patch_view = {
   toml : string;
   utilities : utility_view list;
   cables : cable_view list;
-  inserts : insert_view list;
   archetype : lane_archetype option;
   cover : string option;
   mounted : string list;
   bays : bay_pin_view list;
   layout : (rack_layout_view, string) result;
+  self_running_loop : Patchbay_loop.step list option;
+      (* [None]: no cable of the patch is on a loop. *)
 }
 
 type template_view = {
@@ -336,36 +451,16 @@ type goal_throughput_view = {
   patched_group_count : int;
   idle_voice_count : int;
   busy_voice_count : int;
-  queued_inbox_count : int;
-  stalled_digest_count : int;
   active_cable_count : int;
   linked_goal_ids : string list;
 }
 
-(* graphql compares enum values with (==); [emit_refusal] has only constant
-   constructors. *)
-let engine_refusal_name : Patchbay_runtime.emit_refusal -> string = function
-  | Patchbay_runtime.Routing_inputs_unavailable -> "ROUTING_INPUTS_UNAVAILABLE"
-  | Patchbay_runtime.Task_input_unavailable -> "TASK_INPUT_UNAVAILABLE"
-  | Patchbay_runtime.Terminal_routes_unavailable -> "TERMINAL_ROUTES_UNAVAILABLE"
-  | Patchbay_runtime.Addon_output_unavailable -> "ADDON_OUTPUT_UNAVAILABLE"
-  | Patchbay_runtime.Webhook_input_unavailable -> "WEBHOOK_INPUT_UNAVAILABLE"
-  | Patchbay_runtime.Keeper_recipient_unavailable -> "KEEPER_RECIPIENT_UNAVAILABLE"
-  | Patchbay_runtime.State_lock_failed -> "STATE_LOCK_FAILED"
-  | Patchbay_runtime.State_unreadable -> "STATE_UNREADABLE"
-  | Patchbay_runtime.State_malformed -> "STATE_MALFORMED"
-  | Patchbay_runtime.State_unsaved -> "STATE_UNSAVED"
-
-type patchbay_state_load =
-  | Patchbay_state_loaded
-  | Patchbay_state_absent
-  | Patchbay_state_unreadable of string
-  | Patchbay_state_malformed of string
-
-type code_source_state = Code_source_waiting | Code_source_unattestable
-type code_source_view = {
-  code_event_id : string; code_turn_ref : string; code_keeper_name : string;
-  code_state : code_source_state; code_reasons : string list;
+(* What this answer read of the passage record. *)
+type passage_record_view = {
+  passage_read_error : string option;
+  passage_oldest_at : float option;
+  passage_unreadable_lines : int option;
+  passage_unread_queues : string list;
 }
 
 type snapshot_view = {
@@ -381,12 +476,10 @@ type snapshot_view = {
   refused_addons : refused_file_view list;
   out_jacks : out_jack_view list;
   goal_throughput : goal_throughput_view;
-  state_load : patchbay_state_load;
   goal_producer : Patchbay_goal_producer.stopped option;
-  code_sources : code_source_view list;
-  delivery_state : Patchbay_engine.state option;
   configured_keeper_names : string list;
   ai_cover_available : bool;
+  passage_record : passage_record_view;
 }
 
 type group_has_members_view = {
@@ -467,28 +560,6 @@ type set_group_outcome =
   | Set_group_profile_not_found of string
   | Set_group_validation_failure of string
 
-(* ------------------------------------------------------------------------- *)
-(* Formatting helpers (matching Patchbay_toml canonical syntax)              *)
-(* ------------------------------------------------------------------------- *)
-
-let insert_scope_to_string = function
-  | `All_keepers -> "all"
-  | `Group gid -> "group:" ^ Patchbay_first_class.slug_to_string gid
-  | `Keeper name -> "keeper:" ^ name
-
-let insert_point_to_string = function
-  | Patchbay_signal.Before_turn -> "before_turn"
-  | Patchbay_signal.Before_transition -> "before_transition"
-  | Patchbay_signal.Before_tool { tool_filter = None } -> "before_tool"
-  | Patchbay_signal.Before_tool { tool_filter = Some tool } ->
-      "before_tool:" ^ tool
-  | Patchbay_signal.After_tool { tool_filter = None } -> "after_tool"
-  | Patchbay_signal.After_tool { tool_filter = Some tool } ->
-      "after_tool:" ^ tool
-
-let addon_tool_ref_to_string (ref_ : Patchbay_signal.addon_tool_ref) =
-  Printf.sprintf "%s/%s:%s" ref_.run_id ref_.installation_id ref_.tool_name
-
 let group_read_error_reason = function
   | Keeper_group_config.Io_error _ -> Patchbay_toml.Refused_io_error
   | Keeper_group_config.Invalid_toml _ -> Patchbay_toml.Refused_invalid_toml
@@ -513,15 +584,10 @@ let json_bool_opt = function
   | `Null | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ | `List _ ->
       None
 
-let json_list_opt = function
-  | `List items -> Some items
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ ->
-      None
-
 let json_field key fields = List.assoc_opt key fields
 
 (* ------------------------------------------------------------------------- *)
-(* Config root, file loading, and engine state readers                       *)
+(* Config root and file loading                                              *)
 (* ------------------------------------------------------------------------- *)
 
 let config_root_of (config : Workspace_utils.config) =
@@ -583,109 +649,6 @@ let read_regular_file path =
         | exception Sys_error msg ->
             if is_enoent_path path then File_absent else File_read_error msg)
 
-let state_file_path ~config_root =
-  Filename.concat config_root "patchbay-state.json"
-
-let load_engine_state ~config_root :
-    Patchbay_engine.state * patchbay_state_load =
-  let path = state_file_path ~config_root in
-  match read_regular_file path with
-  | File_absent -> (Patchbay_engine.empty_state, Patchbay_state_absent)
-  | File_read_error detail ->
-      (Patchbay_engine.empty_state, Patchbay_state_unreadable detail)
-  | File_contents content -> (
-      match
-        Safe_ops.parse_json_safe ~context:"patchbay-state.json" content
-      with
-      (* Parser and decoder errors may quote stored receiver data. Only
-         disclose the two numeric versions needed to plan an upgrade. *)
-      | Error _ ->
-          (Patchbay_engine.empty_state,
-           Patchbay_state_malformed "patchbay-state.json is not valid JSON")
-      | Ok json -> (
-          match Patchbay_engine.state_of_yojson json with
-          | Ok state -> (state, Patchbay_state_loaded)
-          | Error _ ->
-              let expected = Patchbay_engine.state_version in
-              let detail =
-                match Json_util.assoc_member_opt "version" json with
-                | Some (`Int version) when version <> expected ->
-                    Printf.sprintf "unsupported patchbay state version %d (this build reads %d)"
-                      version expected
-                | _ -> "patchbay-state.json does not match the Patchbay state schema"
-              in
-              (Patchbay_engine.empty_state, Patchbay_state_malformed detail)))
-
-
-type state_index = {
-  joins_by_utility : (string * string list) list PairMap.t;
-  subjects_by_cable : string list PairMap.t;
-  total_digest_count : int;
-}
-
-let index_engine_state (state : Patchbay_engine.state) : state_index =
-  let empty =
-    {
-      joins_by_utility = PairMap.empty;
-      subjects_by_cable = PairMap.empty;
-      total_digest_count = 0;
-    }
-  in
-  match json_assoc_opt (Patchbay_engine.state_to_yojson state) with
-  | None -> empty
-  | Some top ->
-      let joins_by_utility =
-        Patchbay_engine.active_joins state
-        |> List.fold_left (fun acc (patch_id, utility_id, subject, slots) ->
-            PairMap.update (patch_id, utility_id)
-              (function None -> Some [subject, slots]
-               | Some rows -> Some ((subject, slots) :: rows)) acc)
-          PairMap.empty
-        |> PairMap.map (List.sort (fun (a, _) (b, _) -> String.compare a b))
-      in
-      let digest_items =
-        match
-          Option.bind (json_field "sample_hold_digests" top) json_list_opt
-        with
-        | Some items -> items
-        | None -> []
-      in
-      let subjects_by_cable, total_digest_count =
-        List.fold_left
-          (fun (acc, count) item ->
-            match json_assoc_opt item with
-            | None -> (acc, count)
-            | Some fields -> (
-                match
-                  ( Option.bind (json_field "patch_id" fields) json_string_opt
-                  , Option.bind (json_field "cable_id" fields) json_string_opt
-                  , Option.bind (json_field "subject_key" fields)
-                      json_string_opt )
-                with
-                | Some patch_id, Some cable_id, Some subject_key ->
-                    let next =
-                      PairMap.update (patch_id, cable_id)
-                        (function
-                          | None -> Some [ subject_key ]
-                          | Some prev -> Some (subject_key :: prev))
-                        acc
-                    in
-                    (next, count + 1)
-                | ( Some _, Some _, None
-                  | Some _, None, Some _
-                  | Some _, None, None
-                  | None, Some _, Some _
-                  | None, Some _, None
-                  | None, None, Some _
-                  | None, None, None ) ->
-                    (acc, count)))
-          (PairMap.empty, 0) digest_items
-      in
-      let subjects_by_cable =
-        PairMap.map (List.sort_uniq String.compare) subjects_by_cable
-      in
-      { joins_by_utility; subjects_by_cable; total_digest_count }
-
 type patch_read_error =
   | Patch_io_error of string
   | Patch_parse_error of Patchbay_toml.parse_error
@@ -718,41 +681,15 @@ let scan_patches_dir ~config_root :
 (* Projection builders                                                       *)
 (* ------------------------------------------------------------------------- *)
 
-let keeper_member_status ~base_path keeper_name : member_status =
-  match Keeper_registry.get ~base_path keeper_name with
-  | None -> Member_idle
-  | Some (entry : Keeper_registry.registry_entry) -> (
-      match
-        (entry.current_turn_observation, Atomic.get entry.current_turn_switch)
-      with
-      | Some _, _ | _, Some _ -> Member_busy
-      | None, None ->
-          if Atomic.get entry.waiting_for_inference then Member_busy
-          else Member_idle)
-
-let project_inbox_item (item : Patchbay_engine.group_inbox_item) :
-    inbox_item_view =
-  {
-    item_id = item.item_id;
-    event_id = item.envelope.event_id;
-    source = Patchbay_first_class.module_addr_to_string item.envelope.source;
-    subject_key = item.envelope.subject_key;
-    fact = Patchbay_signal.trigger_fact_to_string item.envelope.fact;
-    wake = wake_mode_of item.wake;
-    exclude_actor = item.exclude_actor;
-    cable_id = item.cable_id;
-    inbox_patch_id = item.patch_id;
-  }
-
 (* An offered jack is one a saved cable may name: each is built and checked by
    the grammar the save path uses, so a module or port that grammar refuses is
    not offered. [rings] is [Patchbay_jack_rings.can_ring] applied to the
    place the jack is in, the answer a cable from the same jack gives there.
-   [utilities] are the utilities of the patch the jack is in, [[]] for a jack
-   outside a patch. *)
-let offered_out_jack_view ~utilities ~rings owner port =
+   [utilities] are the utilities of the patch the jack is in; a jack outside
+   a patch names none. *)
+let offered_out_jack_view ?utilities ~rings owner port =
   let jack_val = { Patchbay_first_class.owner; port } in
-  match Patchbay_first_class.validate_out_jack ~utilities jack_val with
+  match Patchbay_first_class.validate_out_jack ?utilities jack_val with
   | Ok () ->
       Some
         {
@@ -768,6 +705,9 @@ let rings_outside_patch ~installed =
 let static_out_ports =
   [
     Patchbay_first_class.Out_turn_closed;
+    Patchbay_first_class.Out_approval_requested;
+    Patchbay_first_class.Out_approval_approved;
+    Patchbay_first_class.Out_approval_rejected;
     Patchbay_first_class.Out_task_submitted;
     Patchbay_first_class.Out_task_created;
     Patchbay_first_class.Out_task_claimed;
@@ -778,7 +718,6 @@ let static_out_ports =
     Patchbay_first_class.Out_verdict_rejected;
 
     Patchbay_first_class.Out_group_all_idle;
-    Patchbay_first_class.Out_stalled;
     Patchbay_first_class.Out_goal_phase_changed;
     Patchbay_first_class.Out_goal_executing;
     Patchbay_first_class.Out_goal_verifying;
@@ -801,30 +740,26 @@ let static_out_ports =
     Patchbay_first_class.Out_tool_called;
     Patchbay_first_class.Out_tool_succeeded;
     Patchbay_first_class.Out_tool_failed;
-
     Patchbay_first_class.Out_utility_fire;
     Patchbay_first_class.Out_all;
   ]
 
 let offered_out_jacks_of_owner ~rings owner =
   List.filter_map
-    (offered_out_jack_view ~utilities:[] ~rings owner)
+    (offered_out_jack_view ~rings owner)
     static_out_ports
 
-let project_group ~base_path ~state ~member_names
-    (group : Keeper_group_config.t) : group_view =
+let project_group ~base_path ~member_names (group : Keeper_group_config.t) :
+    group_view =
   let members =
     member_names
     |> List.sort_uniq String.compare
     |> List.map (fun name ->
            {
              member_name = name;
-             member_status = keeper_member_status ~base_path name;
+             member_status =
+               member_status_of (Patchbay_runtime.keeper_status ~base_path name);
            })
-  in
-  let inbox_items =
-    Patchbay_engine.group_inbox state ~group_id:group.id
-    |> List.map project_inbox_item
   in
   {
     group_id = Patchbay_first_class.slug_to_string group.id;
@@ -833,25 +768,12 @@ let project_group ~base_path ~state ~member_names
     group_instructions = group.instructions;
     group_goals = group.goals;
     members;
-    inbox_depth = List.length inbox_items;
-    inbox_items;
     group_out_jacks =
       (* A group's ports name no add-on, so no installation decides them. *)
       offered_out_jacks_of_owner
         ~rings:(rings_outside_patch ~installed:[])
         (Patchbay_first_class.Mod_group group.id);
   }
-
-let last_digest_for_cable ~state ~(state_index : state_index) ~patch_id
-    cable_id =
-  match PairMap.find_opt (patch_id, cable_id) state_index.subjects_by_cable with
-  | None -> None
-  | Some subjects -> (
-      match List.rev subjects with
-      | [] -> None
-      | subject_key :: _ ->
-          Patchbay_engine.last_sample_hold_digest state ~patch_id ~cable_id
-            ~subject_key)
 
 (* Where each card of a patch stands and how each cable runs between cards.
    The layout engine places every cable end, so a cable whose end has no card
@@ -947,18 +869,290 @@ let project_layout (doc : Patchbay_toml.patch_doc) :
         (fun routed_cables -> { stage_bays; routed_cables })
         (route [] layout.cables)
 
-let project_patch ~installed ~all_patches ~state ~(state_index : state_index)
+(* What the passage record and the Keepers' queues say about every cable,
+   read once for an answer. *)
+type passages = {
+  passage_reading : (Patchbay_passage_store.reading, string) result;
+  rows_waiting : (Patchbay_passage.waitings, string) result;
+  rows_pending : unit Patchbay_passage.Row_map.t;
+      (* The rows the queues that were read hold, by Keeper and event id. *)
+  queues_unread : StringSet.t;
+      (* The Keepers whose queue was not read. *)
+}
+
+(* For a patch that never ran: a shipped template. *)
+let no_passages =
+  {
+    passage_reading =
+      Ok
+        {
+          Patchbay_passage_store.tallies = Patchbay_passage.no_tallies;
+          oldest_at = None;
+          unreadable_lines = 0;
+        };
+    rows_waiting = Ok Patchbay_passage.no_waiting;
+    rows_pending = Patchbay_passage.Row_map.empty;
+    queues_unread = StringSet.empty;
+  }
+
+(* The rows of [keeper_name]'s queue a cable can have added, each as the
+   passage record names a row: the Keeper, the event id and when the row
+   arrived. A cable that wakes on a schedule's tick leaves the row to the
+   scheduler, so the scheduler's row is named by the tick's event id. Only a
+   row some passage line names is counted, and a schedule no cable wakes for
+   has no such line. *)
+let pending_patchbay_rows ~base_path keeper_name =
+  match Keeper_registry_event_queue.snapshot_result ~base_path keeper_name with
+  | Error _ as error -> error
+  | Ok queue ->
+      Ok
+        (List.filter_map
+           (fun (stimulus : Keeper_event_queue.stimulus) ->
+             let event_id =
+               match Keeper_event_queue.patchbay_event stimulus with
+               | Some (event : Keeper_event_queue.patchbay_event) ->
+                   Some event.pe_event_id
+               | None ->
+                   Option.map
+                     (fun (wake : Keeper_event_queue.scheduled_wake) ->
+                       Patchbay_producer.schedule_tick_event_id
+                         ~occurrence_id:wake.occurrence_id)
+                     (Keeper_event_queue.scheduled_wake stimulus)
+             in
+             Option.map
+               (fun event_id -> (keeper_name, event_id, stimulus.arrived_at))
+               event_id)
+           (Keeper_event_queue.to_list queue))
+  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+  | exception exn -> Error (Printexc.to_string exn)
+
+let load_passages ~(config : Workspace_utils.config) : passages =
+  let masc_root = Workspace.masc_dir config in
+  match Patchbay_passage_store.read ~masc_root ~now:(Time_compat.now ()) with
+  | Error _ as passage_reading -> { no_passages with passage_reading }
+  | Ok reading ->
+      (* Only a Keeper some cable added a row for can hold a cable's row. *)
+      let keepers =
+        StringSet.of_list (Patchbay_passage.row_keepers reading.tallies)
+      in
+      let pending, queues_unread =
+        StringSet.fold
+          (fun keeper (pending, unread) ->
+            match pending_patchbay_rows ~base_path:config.base_path keeper with
+            | Ok rows -> (List.rev_append rows pending, unread)
+            | Error detail ->
+                Log.Keeper.warn
+                  "graphql_patchbay: keeper queue not read keeper=%s: %s"
+                  keeper detail;
+                (pending, StringSet.add keeper unread))
+          keepers ([], StringSet.empty)
+      in
+      {
+        passage_reading = Ok reading;
+        rows_waiting = Patchbay_passage_store.waiting ~masc_root ~pending;
+        rows_pending =
+          List.fold_left
+            (fun rows (keeper, event_id, _arrived_at) ->
+              Patchbay_passage.Row_map.add (keeper, event_id) () rows)
+            Patchbay_passage.Row_map.empty pending;
+        queues_unread;
+      }
+
+(* The Keepers a line under the cable id added a row for, whatever the cable
+   was when the line was written. *)
+let row_keepers_under (reading : Patchbay_passage_store.reading) ~patch_id
+    ~cable_id =
+  Option.fold ~none:[]
+    ~some:(fun (tally : Patchbay_passage.tally) -> tally.row_keepers)
+    (Patchbay_passage.tally_under reading.tallies ~patch_id ~cable_id)
+
+(* The rows [held] finds among those still waiting. [None] when the queues
+   were not read, or the queue of one of [row_keepers] was not: a row may
+   wait there uncounted. *)
+let rows_waiting_view (passages : passages) ~row_keepers held =
+  match passages.rows_waiting with
+  | Error _ -> None
+  | Ok waiting ->
+      if
+        List.exists
+          (fun keeper -> StringSet.mem keeper passages.queues_unread)
+          row_keepers
+      then None
+      else
+        Some
+          (match held waiting with
+          | None -> { waiting_rows = 0; waiting_oldest_at = None }
+          | Some (held : Patchbay_passage.waiting) ->
+              {
+                waiting_rows = held.rows;
+                waiting_oldest_at = Some held.oldest_at;
+              })
+
+(* When a cable last delivered and what, and its counts: of the lines under
+   its id that were written with the two ends it has now
+   ({!Patchbay_passage.tally_of}). A cable whose end was moved, or that took
+   the id of a removed one, does not answer for the lines written before.
+   Two cables under one id with the same two ends are the same cable: an end
+   moved back, or a cable made again with the ends of the removed one,
+   answers for those lines again. All three are [None] when the record was
+   not read. *)
+let project_cable_passage (passages : passages) ~patch_id
+    ~(cable : Patchbay_signal.cable) =
+  match passages.passage_reading with
+  | Error _ -> (None, None, None)
+  | Ok reading ->
+      let tally = Patchbay_passage.tally_of reading.tallies ~patch_id cable in
+      let cable_waiting =
+        rows_waiting_view passages
+          ~row_keepers:
+            (Option.fold tally ~none:[]
+               ~some:(fun (t : Patchbay_passage.tally) -> t.row_keepers))
+          (fun waiting -> Patchbay_passage.waiting_of waiting ~patch_id cable)
+      in
+      let last =
+        Option.bind tally (fun (t : Patchbay_passage.tally) ->
+            t.last_delivered)
+      in
+      ( Option.map snd last,
+        Option.map fst last,
+        Some
+          {
+            delivered_count =
+              Option.fold tally ~none:0
+                ~some:(fun (t : Patchbay_passage.tally) -> t.delivered);
+            already_held_count =
+              Option.fold tally ~none:0
+                ~some:(fun (t : Patchbay_passage.tally) -> t.already_held);
+            undelivered =
+              Option.fold tally ~none:[]
+                ~some:(fun (t : Patchbay_passage.tally) -> t.undelivered);
+            cable_waiting;
+          } )
+
+(* Whether the row [line] added is in the Keeper's queue. [None] when the
+   line added no row to a Keeper's queue, or that queue was not read. *)
+let line_in_queue (passages : passages) (line : Patchbay_passage.t) =
+  match line.receiver with
+  | Patchbay_passage.Addon_refresh _
+  | Patchbay_passage.Addon_act _
+  | Patchbay_passage.Fusion _
+  | Patchbay_passage.Cable_end _ ->
+      None
+  | Patchbay_passage.Keeper { name; wake = _ } -> (
+      match line.outcome with
+      | Patchbay_passage.Already_held _
+      | Patchbay_passage.Refused _
+      | Patchbay_passage.Not_delivered _ ->
+          None
+      | Patchbay_passage.Delivered _ ->
+          if StringSet.mem name passages.queues_unread then None
+          else
+            Some
+              (Patchbay_passage.Row_map.mem
+                 (name, line.envelope.event_id)
+                 passages.rows_pending))
+
+(* The newest lines under a cable id, whatever the cable was when each was
+   written, then what the Keepers' queues hold of the rows those lines added.
+   The queues are read after the lines, so the second read asks every Keeper
+   a line names. *)
+let view_cable_lines ~(config : Workspace_utils.config) ~patch_id ~cable_id
+    ~limit =
+  match
+    Patchbay_passage_store.cable_lines
+      ~masc_root:(Workspace.masc_dir config)
+      ~now:(Time_compat.now ()) ~patch_id ~cable_id ~limit
+  with
+  | Error detail -> Error detail
+  | Ok (lines : Patchbay_passage_store.cable_lines) -> (
+      let passages = load_passages ~config in
+      match passages.passage_reading with
+      | Error detail -> Error detail
+      | Ok reading ->
+          let row_keepers = row_keepers_under reading ~patch_id ~cable_id in
+          Ok
+            {
+              newest_lines =
+                List.map
+                  (fun passage_line ->
+                    {
+                      passage_line;
+                      in_queue = line_in_queue passages passage_line;
+                    })
+                  lines.newest;
+              lines_total = lines.total;
+              lines_waiting =
+                rows_waiting_view passages ~row_keepers (fun waiting ->
+                    Patchbay_passage.waiting_under waiting ~patch_id ~cable_id);
+              lines_unread_queues =
+                List.filter
+                  (fun keeper -> StringSet.mem keeper passages.queues_unread)
+                  row_keepers;
+            })
+
+(* The Keepers of a group as the routing engine's rosters name them now. *)
+let group_members_now ~(config : Workspace_utils.config) ~config_root =
+  let groups =
+    Patchbay_runtime.load_group_members ~base_path:config.base_path
+      ~config_root
+  in
+  fun group ->
+    match
+      List.find_opt
+        (fun (id, (_ : string list)) ->
+          Patchbay_first_class.equal_slug id group)
+        groups
+    with
+    | Some ((_ : Patchbay_first_class.slug), names) -> names
+    | None -> []
+
+(* For each patch of [docs], the loop one of its cables is on with the
+   groups' members as they are now: the loop a save of the patch is refused
+   for ({!Patchbay_toml.save_atomic}), found by the same function. [docs] are
+   the patches that deliver beside one another, each id once. A patch that
+   is off delivers nothing and is on no loop. It is worked out for the answer
+   and not stored: a Keeper joining a group can close a loop in a patch
+   nobody saved again. *)
+let loops_among ~(config : Workspace_utils.config)
+    (docs : Patchbay_toml.patch_doc list) =
+  match
+    List.filter_map
+      (fun (doc : Patchbay_toml.patch_doc) ->
+        if doc.enabled then
+          Some
+            {
+              Patchbay_loop.patch_id = doc.id;
+              utilities = doc.utilities;
+              cables = doc.cables;
+            }
+        else None)
+      docs
+  with
+  | [] -> fun (_ : Patchbay_toml.patch_doc) -> None
+  | _ :: _ as delivering ->
+      let deliveries =
+        Patchbay_loop.read
+          ~members:
+            (group_members_now ~config ~config_root:(config_root_of config))
+          delivering
+      in
+      fun (doc : Patchbay_toml.patch_doc) ->
+        if doc.enabled then
+          Patchbay_loop.loop_through deliveries ~patch_id:doc.id
+        else None
+
+let project_patch ~installed ~all_patches ~(passages : passages) ~loop_of
     (doc : Patchbay_toml.patch_doc) : patch_view =
   (* What the cable grammar checks a utility jack against: each utility of
-     this patch with its slots or branch names. *)
+     this patch with its branch names. *)
   let utility_pairs =
     List.map
       (fun (utility_slug, spec) ->
         (utility_slug, Patchbay_signal.utility_kind_of_spec spec))
       doc.utilities
   in
-  (* One walk of this patch's cables answers every jack in it. An add-on
-     action also completes when another running patch asks for it. *)
+  (* One read of the cables around this patch answers every jack in it. An
+     add-on action also completes when another running patch asks for it. *)
   let rings =
     Patchbay_jack_rings.can_ring ~installed
       (Patchbay_jack_rings.In_patch { patch = doc; others = all_patches })
@@ -973,62 +1167,42 @@ let project_patch ~installed ~all_patches ~state ~(state_index : state_index)
     List.map
       (fun (utility_slug, spec) ->
         let utility_id = Patchbay_first_class.slug_to_string utility_slug in
-        let out_jacks =
+        let utility_out_jacks =
           utility_out_jacks utility_slug
             (Patchbay_signal.utility_out_ports spec)
         in
         match spec with
-        | `Fusion_seat seat ->
-            let utility_kind, fusion_member = match seat.role with
-              | Fusion_input -> Utility_fusion_input, None
-              | Fusion_panel id -> Utility_fusion_panel, Some id
-              | Fusion_first_judge id -> Utility_fusion_judge, Some id
-              | Fusion_final_judge -> Utility_fusion_final, None
-              | Fusion_output -> Utility_fusion_output, None in
-            { utility_id; utility_kind;
-              fusion_preset=Some (Patchbay_first_class.slug_to_string seat.preset); fusion_member;
-              slots=[];utility_gate=None;branches=[];join_progress=[];utility_out_jacks=out_jacks }
-        | `Join slots ->
-            let progress_entries =
-              match
-                PairMap.find_opt (doc.id, utility_id)
-                  state_index.joins_by_utility
-              with
-              | None -> []
-              | Some rows ->
-                  List.map
-                    (fun (subject_key, arrived_slots) ->
-                      let arrived_slots =
-                        List.filter (fun slot -> List.exists (String.equal slot) slots) arrived_slots
-                      in
-                      {
-                        join_subject_key = subject_key;
-                        arrived = List.length arrived_slots;
-                        total = List.length slots;
-                        arrived_slots;
-                      })
-                    rows
+        | `Fusion_seat (seat : Patchbay_signal.fusion_seat) ->
+            let utility_kind, fusion_member =
+              match seat.role with
+              | Patchbay_signal.Fusion_input -> (Utility_fusion_input, None)
+              | Patchbay_signal.Fusion_panel id ->
+                  (Utility_fusion_panel, Some id)
+              | Patchbay_signal.Fusion_first_judge id ->
+                  (Utility_fusion_judge, Some id)
+              | Patchbay_signal.Fusion_final_judge ->
+                  (Utility_fusion_final, None)
+              | Patchbay_signal.Fusion_output -> (Utility_fusion_output, None)
             in
             {
               utility_id;
-              utility_kind = Utility_join;
-              fusion_preset = None; fusion_member = None;
-              slots;
+              utility_kind;
+              fusion_preset =
+                Some (Patchbay_first_class.slug_to_string seat.preset);
+              fusion_member;
               utility_gate = None;
               branches = [];
-              join_progress = progress_entries;
-              utility_out_jacks = out_jacks;
+              utility_out_jacks;
             }
         | `Gate cond ->
             {
               utility_id;
               utility_kind = Utility_gate;
-              fusion_preset = None; fusion_member = None;
-              slots = [];
+              fusion_preset = None;
+              fusion_member = None;
               utility_gate = Some (Patchbay_toml.gate_to_string cond);
               branches = [];
-              join_progress = [];
-              utility_out_jacks = out_jacks;
+              utility_out_jacks;
             }
         | `Switch branch_specs ->
             let branches =
@@ -1043,33 +1217,21 @@ let project_patch ~installed ~all_patches ~state ~(state_index : state_index)
             {
               utility_id;
               utility_kind = Utility_switch;
-              fusion_preset = None; fusion_member = None;
-              slots = [];
+              fusion_preset = None;
+              fusion_member = None;
               utility_gate = None;
               branches;
-              join_progress = [];
-              utility_out_jacks = out_jacks;
+              utility_out_jacks;
             })
       doc.utilities
   in
   let cables =
     List.map
       (fun (cable : Patchbay_signal.cable) ->
-        let last_digest, last_subject_key, last_fired_at =
-          match
-            Patchbay_engine.cable_activity_on_wiring state ~patch_id:doc.id
-              ~cable
-          with
-          | Patchbay_engine.Activity_on_wiring { subject_key; digest; fired_at } ->
-              (Some digest, Some subject_key, fired_at)
-          (* The id was rewired: the Sample & Hold digest below was also
-             written over the earlier jack pair. *)
-          | Patchbay_engine.Activity_on_other_wiring -> (None, None, None)
-          | Patchbay_engine.Activity_unrecorded ->
-              ( last_digest_for_cable ~state ~state_index ~patch_id:doc.id
-                  cable.id
-              , None
-              , None )
+        (* When the cable last delivered, and what, is read from the passage
+           record. *)
+        let last_subject_key, last_fired_at, cable_passage =
+          project_cable_passage passages ~patch_id:doc.id ~cable
         in
         {
           cable_view_id = cable.id;
@@ -1080,23 +1242,11 @@ let project_patch ~installed ~all_patches ~state ~(state_index : state_index)
           when_filter = Patchbay_toml.filter_to_string cable.filter;
           cable_exclude_actor = cable.exclude_actor;
           cable_gate = Option.map Patchbay_toml.gate_to_string cable.gate;
-          last_digest;
           last_subject_key;
           last_fired_at;
+          cable_passage;
         })
       doc.cables
-  in
-  let inserts =
-    List.map
-      (fun (ins : Patchbay_signal.insert_binding) ->
-        {
-          insert_id = ins.id;
-          target_scope = insert_scope_to_string ins.target_scope;
-          point = insert_point_to_string ins.point;
-          handler_addon = Option.map addon_tool_ref_to_string ins.handler_addon;
-          insert_gate = Option.map Patchbay_toml.gate_to_string ins.gate;
-        })
-      doc.inserts
   in
   {
     patch_id = doc.id;
@@ -1107,7 +1257,6 @@ let project_patch ~installed ~all_patches ~state ~(state_index : state_index)
     toml = Patchbay_toml.to_toml_string doc;
     utilities;
     cables;
-    inserts;
     archetype = Option.map lane_archetype_of doc.archetype;
     cover = doc.cover;
     mounted =
@@ -1123,21 +1272,22 @@ let project_patch ~installed ~all_patches ~state ~(state_index : state_index)
           })
         doc.bays;
     layout = project_layout doc;
+    self_running_loop = loop_of doc;
   }
 
-(* A template is projected like a patch over an empty engine state, so its
-   cables have no last fire and its joins no progress: pass history belongs to
-   the engine state of a saved patch (RFC §7.9). *)
+(* A template is projected like a patch with no passage record, so its
+   cables have no last delivery: that history belongs to a saved patch. It
+   delivers nothing until it is saved as one, so it is on no loop. *)
 let project_template (doc : Patchbay_toml.patch_doc) : template_view =
-  let state = Patchbay_engine.empty_state in
   {
     template_id = doc.id;
     template_patch =
       (* Templates are projected at module init, before any workspace is
          read, so no add-on is installed for them. A template seat names a
          role, not an installation. *)
-      project_patch ~installed:[] ~all_patches:[ doc ] ~state
-        ~state_index:(index_engine_state state) doc;
+      project_patch ~installed:[] ~all_patches:[ doc ] ~passages:no_passages
+        ~loop_of:(fun (_ : Patchbay_toml.patch_doc) -> None)
+        doc;
   }
 
 (* The templates this binary ships, projected once at module init from the
@@ -1204,7 +1354,7 @@ let load_available_tools ~rings ~addon_names : tool_port_view list =
     (fun tool_name ->
       let owner = Patchbay_first_class.Mod_tool tool_name in
       match
-        List.filter_map (offered_out_jack_view ~utilities:[] ~rings owner)
+        List.filter_map (offered_out_jack_view ~rings owner)
           [
             Patchbay_first_class.Out_tool_called;
             Patchbay_first_class.Out_tool_succeeded;
@@ -1353,7 +1503,7 @@ let addon_port_views ~rings (Visible declarations) : addon_port_view list =
          in
          let addon_out_jacks =
            List.filter_map
-             (offered_out_jack_view ~utilities:[] ~rings owner)
+             (offered_out_jack_view ~rings owner)
              (List.map
                 (fun output_id -> Patchbay_first_class.Out_addon_output output_id)
                 outputs
@@ -1387,6 +1537,14 @@ let addon_port_views ~rings (Visible declarations) : addon_port_view list =
          if cmp <> 0 then cmp
          else String.compare a.installation_id b.installation_id)
 
+let collect_filter_goal_ids acc = function
+  | Patchbay_signal.Filter_any
+  | Patchbay_signal.Filter_verdict _
+  | Patchbay_signal.Filter_tool_name _
+  | Patchbay_signal.Filter_has_ref _ ->
+      acc
+  | Patchbay_signal.Filter_goal_id goal_id -> StringSet.add goal_id acc
+
 let rec collect_gate_goal_ids acc = function
   | Patchbay_signal.Gate_const _
   | Patchbay_signal.Gate_group_has_idle _
@@ -1397,14 +1555,6 @@ let rec collect_gate_goal_ids acc = function
   | Patchbay_signal.Gate_all conds ->
       List.fold_left collect_gate_goal_ids acc conds
   | Patchbay_signal.Gate_not inner -> collect_gate_goal_ids acc inner
-
-let collect_filter_goal_ids acc = function
-  | Patchbay_signal.Filter_any
-  | Patchbay_signal.Filter_verdict _
-  | Patchbay_signal.Filter_tool_name _
-  | Patchbay_signal.Filter_has_ref _ ->
-      acc
-  | Patchbay_signal.Filter_goal_id goal_id -> StringSet.add goal_id acc
 
 let add_group_addr ~valid_group_ids acc = function
   | Patchbay_first_class.Mod_group gid ->
@@ -1521,6 +1671,7 @@ let sanitize_refused ~base_path ~config_root ~access ~dir_label
       | Patchbay_toml.Refused_dir_error -> dir_label
       | Refused_invalid_filename
       | Refused_io_error
+      | Refused_not_regular_file
       | Refused_invalid_toml
       | Refused_invalid_schema
       | Refused_invalid_graph
@@ -1717,9 +1868,8 @@ let load_snapshot ~(config : Workspace_utils.config)
   let visible = visible_declarations ~access addon_load.declarations in
   let installed = installed_addons visible in
   let rings = rings_outside_patch ~installed in
-  let state, state_load = load_engine_state ~config_root in
   let goal_producer = Patchbay_goal_producer.stopped ~config in
-  let state_index = index_engine_state state in
+  let passages = load_passages ~config in
   let group_scan = Keeper_group_config.scan_dir ~config_root in
   let group_table = Hashtbl.create (max 4 (List.length group_scan.groups)) in
   let valid_groups, group_errors =
@@ -1827,7 +1977,7 @@ let load_snapshot ~(config : Workspace_utils.config)
         let member_names =
           Option.value ~default:[] (StringMap.find_opt gid_str members_by_group)
         in
-        project_group ~base_path ~state ~member_names group)
+        project_group ~base_path ~member_names group)
       valid_groups
   in
   let unresolved_keepers =
@@ -1839,7 +1989,8 @@ let load_snapshot ~(config : Workspace_utils.config)
   let patch_docs, refused_patches = scan_patches_dir ~config_root in
   let patches =
     List.map
-      (project_patch ~installed ~all_patches:patch_docs ~state ~state_index)
+      (project_patch ~installed ~all_patches:patch_docs ~passages
+         ~loop_of:(loops_among ~config patch_docs))
       patch_docs
   in
   let valid_group_ids =
@@ -1856,7 +2007,7 @@ let load_snapshot ~(config : Workspace_utils.config)
             List.fold_left
               (fun acc (_, spec) ->
                 match spec with
-                | `Join _ | `Fusion_seat _ -> acc
+                | `Fusion_seat (_ : Patchbay_signal.fusion_seat) -> acc
                 | `Gate cond -> collect_gate_goal_ids acc cond
                 | `Switch branches ->
                     List.fold_left
@@ -1883,34 +2034,27 @@ let load_snapshot ~(config : Workspace_utils.config)
                 (pg_acc, n_acc + 1, g_acc))
               (pg, cables_n, gids) doc.cables
           in
-          let gids =
-            List.fold_left
-              (fun acc (ins : Patchbay_signal.insert_binding) ->
-                match ins.gate with
-                | None -> acc
-                | Some cond -> collect_gate_goal_ids acc cond)
-              gids doc.inserts
-          in
           (pg, cables_n, gids))
       (StringSet.empty, 0, StringSet.empty)
       patch_docs
   in
-  let idle_voice_count, busy_voice_count, queued_inbox_count, linked_goal_ids =
+  let idle_voice_count, busy_voice_count, linked_goal_ids =
     List.fold_left
-      (fun (idle_n, busy_n, inbox_n, gids) (g : group_view) ->
+      (fun (idle_n, busy_n, gids) (g : group_view) ->
         let idle_n, busy_n =
           List.fold_left
             (fun (i, b) (m : group_member_view) ->
               match m.member_status with
               | Member_idle -> (i + 1, b)
-              | Member_busy -> (i, b + 1))
+              | Member_busy -> (i, b + 1)
+              | Member_stopped -> (i, b))
             (idle_n, busy_n) g.members
         in
         let gids =
           List.fold_left (fun acc gid -> StringSet.add gid acc) gids g.group_goals
         in
-        (idle_n, busy_n, inbox_n + g.inbox_depth, gids))
-      (0, 0, 0, patch_goal_ids) groups
+        (idle_n, busy_n, gids))
+      (0, 0, patch_goal_ids) groups
   in
   let loaded_goals =
     match Goal_store.list_goals_result config () with
@@ -1929,8 +2073,6 @@ let load_snapshot ~(config : Workspace_utils.config)
       patched_group_count = StringSet.cardinal patched_groups;
       idle_voice_count;
       busy_voice_count;
-      queued_inbox_count;
-      stalled_digest_count = state_index.total_digest_count;
       active_cable_count;
       linked_goal_ids = StringSet.elements linked_goal_ids;
     }
@@ -1997,32 +2139,6 @@ let load_snapshot ~(config : Workspace_utils.config)
         (refused_addons ~access addon_load);
     out_jacks;
     goal_throughput;
-    state_load =
-      (match state_load with
-       | Patchbay_state_loaded | Patchbay_state_absent -> state_load
-       | Patchbay_state_unreadable detail ->
-           Patchbay_state_unreadable
-             (sanitize_host_paths ~base_path ~config_root ~access detail)
-       | Patchbay_state_malformed _ -> state_load);
-    (* Only the operator may see receiver identities. Enumerate the pending
-       deliveries only if selected, from the same read as the state field. *)
-    delivery_state =
-      (match state_load with
-       | Patchbay_state_loaded when is_operator_access access -> Some state
-       | Patchbay_state_loaded | Patchbay_state_absent
-       | Patchbay_state_unreadable _ | Patchbay_state_malformed _ -> None);
-    code_sources =
-      (let sanitize = sanitize_host_paths ~base_path ~config_root ~access in
-       Patchbay_engine.pending_code_sources state
-       |> List.map (fun (row:Patchbay_engine.pending_code_source) ->
-         let code_state,reasons = match row.source.status with
-           | Patchbay_code_obligation.Waiting_on_source reasons -> Code_source_waiting,reasons
-           | Unattestable reasons -> Code_source_unattestable,reasons in
-         {code_event_id=row.source_event_id;code_turn_ref=row.source.descriptor.turn_ref;
-          code_keeper_name=row.source.descriptor.keeper_name;code_state;
-          code_reasons=List.map (function
-            | Patchbay_code_obligation.Source_unreadable detail -> sanitize detail
-            | Baseline_unattestable detail -> sanitize detail) reasons}));
     goal_producer =
       (let sanitize = sanitize_host_paths ~base_path ~config_root ~access in
        Option.map
@@ -2031,13 +2147,6 @@ let load_snapshot ~(config : Workspace_utils.config)
              ->
                let reason : Patchbay_goal_producer.hold_reason =
                  match held.reason with
-                 | Patchbay_goal_producer.Engine_refused_row row ->
-                     Patchbay_goal_producer.Engine_refused_row
-                       {
-                         row with
-                         error =
-                           { row.error with detail = sanitize row.error.detail };
-                       }
                  | Patchbay_goal_producer.Ledger_unreadable detail ->
                      Patchbay_goal_producer.Ledger_unreadable (sanitize detail)
                  | Patchbay_goal_producer.Pass_raised detail ->
@@ -2054,6 +2163,26 @@ let load_snapshot ~(config : Workspace_utils.config)
       (try (active_lane_cover_generator ()).is_available () with
        | Eio.Cancel.Cancelled _ as exn -> raise exn
        | _ -> false);
+    passage_record =
+      (let sanitize = sanitize_host_paths ~base_path ~config_root ~access in
+       match passages.passage_reading with
+       | Error detail ->
+           {
+             passage_read_error = Some (sanitize detail);
+             passage_oldest_at = None;
+             passage_unreadable_lines = None;
+             passage_unread_queues = [];
+           }
+       | Ok reading ->
+           {
+             passage_read_error =
+               (match passages.rows_waiting with
+               | Ok _ -> None
+               | Error detail -> Some (sanitize detail));
+             passage_oldest_at = reading.oldest_at;
+             passage_unreadable_lines = Some reading.unreadable_lines;
+             passage_unread_queues = StringSet.elements passages.queues_unread;
+           });
   }
 
 let sanitize_prompt_fragment raw =
@@ -2308,7 +2437,10 @@ let save_patch ~(config : Workspace_utils.config)
                               |> Result.map_error (fun detail -> Patchbay_toml.Save_rejected detail) in
                             match Result.bind checked (fun () ->
                               Patchbay_toml.save_atomic ~config_root ~caller
-                                ~existing candidate)
+                                ~existing
+                                ~group_members:
+                                  (group_members_now ~config ~config_root)
+                                candidate)
                             with
                             | Error (Patchbay_toml.Save_rejected reason) ->
                                 Error (Save_patch_validation_failure reason)
@@ -2339,8 +2471,6 @@ let save_patch ~(config : Workspace_utils.config)
                   name = String.trim candidate.name;
                 }
               in
-              let state, _ = load_engine_state ~config_root in
-              let state_index = index_engine_state state in
               let active_patches, _ = scan_patches_dir ~config_root in
               let all_patches =
                 if
@@ -2354,7 +2484,10 @@ let save_patch ~(config : Workspace_utils.config)
               let view =
                 project_patch
                   ~installed:(installed_addons_of_config ~access config)
-                  ~all_patches ~state ~state_index normalized
+                  ~all_patches
+                  ~passages:(load_passages ~config)
+                  ~loop_of:(loops_among ~config all_patches)
+                  normalized
               in
               Save_patch_ok view))
 
@@ -2462,11 +2595,12 @@ let view_draft ~(config : Workspace_utils.config)
   let config_root = config_root_of config in
   Result.map
     (fun (doc, others) ->
-      let state, _ = load_engine_state ~config_root in
       project_patch
         ~installed:(installed_addons_of_config ~access config)
-        ~all_patches:(doc :: others) ~state
-        ~state_index:(index_engine_state state) doc)
+        ~all_patches:(doc :: others)
+        ~passages:(load_passages ~config)
+        ~loop_of:(loops_among ~config (doc :: others))
+        doc)
     (draft_among_stored ~config_root draft)
 
 (* The draft with [occupant] in the seat [seat] names, drawn like
@@ -2484,12 +2618,13 @@ let reseat_draft ~(config : Workspace_utils.config)
     Result.map_error Patchbay_reseat.refusal_to_string
       (Patchbay_reseat.reseat ~seat ~occupant doc)
   in
-  let state, _ = load_engine_state ~config_root in
   Ok
     (project_patch
        ~installed:(installed_addons_of_config ~access config)
-       ~all_patches:(reseated :: others) ~state
-       ~state_index:(index_engine_state state) reseated)
+       ~all_patches:(reseated :: others)
+       ~passages:(load_passages ~config)
+       ~loop_of:(loops_among ~config (reseated :: others))
+       reseated)
 
 let enabled_patches (patches : Patchbay_toml.patch_doc list) =
   List.filter (fun (patch : Patchbay_toml.patch_doc) -> patch.enabled) patches
@@ -2531,8 +2666,7 @@ let dock_patch ~(config : Workspace_utils.config)
             }
         | Drag_module_template
             (Tpl_keeper | Tpl_group | Tpl_goal | Tpl_fusion | Tpl_board
-            | Tpl_addon | Tpl_tool | Tpl_utility_join
-            | Tpl_utility_gate | Tpl_utility_switch)
+            | Tpl_addon | Tpl_tool | Tpl_utility_gate | Tpl_utility_switch)
         | Drag_module_bound _ | Drag_cable_from_jack _ | Drag_cable_from_card _ ->
             ground.dock_catalog
       in
@@ -2549,16 +2683,14 @@ let dock_patch ~(config : Workspace_utils.config)
       | Ok (Patchbay_dock.Needs_answers { questions; rejected }) ->
           Graphql_patchbay_dock.Needs_answers { questions; rejected }
       | Ok (Patchbay_dock.Docked { doc; focus }) ->
-          let state, _ =
-            load_engine_state ~config_root:(config_root_of config)
-          in
-          let state_index = index_engine_state state in
           Graphql_patchbay_dock.Docked
             {
               patch =
                 project_patch ~installed:ground.dock_installed
                   ~all_patches:(doc :: ground.dock_others)
-                  ~state ~state_index doc;
+                  ~passages:(load_passages ~config)
+                  ~loop_of:(loops_among ~config (doc :: ground.dock_others))
+                  doc;
               focus;
             })
 
@@ -2732,12 +2864,11 @@ let save_keeper_group ~(config : Workspace_utils.config) ~create_only ~id ~name 
                   goals = List.map String.trim goals;
                 }
               in
-              let state, _ = load_engine_state ~config_root in
               let member_names, _ =
                 keeper_references_for_group ~exact_slug:true ~base_path valid_id
               in
               Save_group_ok
-                (project_group ~base_path ~state ~member_names normalized)))
+                (project_group ~base_path ~member_names normalized)))
 
 let delete_keeper_group ~(config : Workspace_utils.config) ~id :
     delete_group_outcome =
@@ -2849,7 +2980,6 @@ let set_keeper_group ~(config : Workspace_utils.config) ~keeper_name ~group_id :
               with
               | Ok () ->
                   Keeper_types_profile.invalidate_keeper_profile_snapshots ();
-                  Patchbay_runtime.on_group_membership_changed ~config;
                   Set_group_ok
                     {
                       assigned_keeper_name = valid_keeper_name;
@@ -2858,8 +2988,7 @@ let set_keeper_group ~(config : Workspace_utils.config) ~keeper_name ~group_id :
               | Error failure ->
                   (match failure.stage with
                   | Fs_compat.After_rename ->
-                      Keeper_types_profile.invalidate_keeper_profile_snapshots ();
-                      Patchbay_runtime.on_group_membership_changed ~config
+                      Keeper_types_profile.invalidate_keeper_profile_snapshots ()
                   | Fs_compat.Before_rename -> ());
                   Set_group_validation_failure
                     (Fs_compat.atomic_replace_failure_to_string failure))))
@@ -2907,6 +3036,8 @@ let make_fields (type ctx)
     ~(authorize_draft :
        ctx -> (Workspace_utils.config * Lane_addon_sources.access, string) result)
     ~(authorize_reseat :
+       ctx -> (Workspace_utils.config * Lane_addon_sources.access, string) result)
+    ~(authorize_cable_passages :
        ctx -> (Workspace_utils.config * Lane_addon_sources.access, string) result)
     :
     (ctx, unit) Schema.field list * (ctx, unit) Schema.field list =
@@ -2968,47 +3099,6 @@ let make_fields (type ctx)
             ~resolve:(fun _ (m : group_member_view) -> m.member_status)
         ]
   in
-  let inbox_item_typ =
-    Schema.obj "PatchbayInboxItem"
-      ~fields:
-        [ Schema.field "itemId"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (i : inbox_item_view) -> i.item_id)
-        ; Schema.field "eventId"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (i : inbox_item_view) -> i.event_id)
-        ; Schema.field "source"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (i : inbox_item_view) -> i.source)
-        ; Schema.field "subjectKey"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (i : inbox_item_view) -> i.subject_key)
-        ; Schema.field "fact"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (i : inbox_item_view) -> i.fact)
-        ; Schema.field "wake"
-            ~typ:(Schema.non_null wake_mode_typ)
-            ~args:Arg.[]
-            ~resolve:(fun _ (i : inbox_item_view) -> i.wake)
-        ; Schema.field "excludeActor"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (i : inbox_item_view) -> i.exclude_actor)
-        ; Schema.field "cableId"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (i : inbox_item_view) -> i.cable_id)
-        ; Schema.field "patchId"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (i : inbox_item_view) -> i.inbox_patch_id)
-        ]
-  in
   let out_jack_typ =
     Schema.obj "PatchbayOutJack"
       ~fields:
@@ -3058,15 +3148,6 @@ let make_fields (type ctx)
               (Schema.non_null (Schema.list (Schema.non_null group_member_typ)))
             ~args:Arg.[]
             ~resolve:(fun _ (g : group_view) -> g.members)
-        ; Schema.field "inboxDepth"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (g : group_view) -> g.inbox_depth)
-        ; Schema.field "inboxItems"
-            ~typ:
-              (Schema.non_null (Schema.list (Schema.non_null inbox_item_typ)))
-            ~args:Arg.[]
-            ~resolve:(fun _ (g : group_view) -> g.inbox_items)
         ; Schema.field "outJacks"
             ~typ:out_jack_list_typ
             ~args:Arg.[]
@@ -3112,6 +3193,33 @@ let make_fields (type ctx)
             ~resolve:(fun _ (u : unresolved_keeper_view) -> u.unresolved_detail)
         ]
   in
+  let undelivered_reason_typ =
+    Schema.enum "PatchbayUndeliveredReason"
+      ~values:
+        (List.map
+           (fun v -> Schema.enum_value (undelivered_reason_name v) ~value:v)
+           all_of_undelivered_reason)
+  in
+  let undelivered_typ =
+    Schema.obj "PatchbayUndelivered"
+      ~fields:
+        [ Schema.field "reason"
+            ~typ:(Schema.non_null undelivered_reason_typ)
+            ~args:Arg.[]
+            ~resolve:(fun _ (u : Patchbay_passage.undelivered_count) ->
+              undelivered_reason_of u.reason)
+        ; Schema.field "count"
+            ~typ:(Schema.non_null Schema.int)
+            ~args:Arg.[]
+            ~resolve:(fun _ (u : Patchbay_passage.undelivered_count) ->
+              u.lines)
+        ; Schema.field "lastAt"
+            ~typ:(Schema.non_null Schema.float)
+            ~args:Arg.[]
+            ~resolve:(fun _ (u : Patchbay_passage.undelivered_count) ->
+              u.newest_at)
+        ]
+  in
   let switch_branch_typ =
     Schema.obj "PatchbaySwitchBranch"
       ~fields:
@@ -3125,27 +3233,6 @@ let make_fields (type ctx)
             ~resolve:(fun _ (b : switch_branch_view) -> b.branch_filter)
         ]
   in
-  let join_progress_typ =
-    Schema.obj "PatchbayJoinProgress"
-      ~fields:
-        [ Schema.field "subjectKey"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (j : join_progress_view) -> j.join_subject_key)
-        ; Schema.field "arrived"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (j : join_progress_view) -> j.arrived)
-        ; Schema.field "total"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (j : join_progress_view) -> j.total)
-        ; Schema.field "arrivedSlots"
-            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
-            ~args:Arg.[]
-            ~resolve:(fun _ (j : join_progress_view) -> j.arrived_slots)
-        ]
-  in
   let utility_typ =
     Schema.obj "PatchbayUtility"
       ~fields:
@@ -3157,14 +3244,14 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null utility_kind_typ)
             ~args:Arg.[]
             ~resolve:(fun _ (u : utility_view) -> u.utility_kind)
-        ; Schema.field "fusionPreset" ~typ:Schema.string ~args:Arg.[]
-            ~resolve:(fun _ (u : utility_view) -> u.fusion_preset)
-        ; Schema.field "fusionMember" ~typ:Schema.string ~args:Arg.[]
-            ~resolve:(fun _ (u : utility_view) -> u.fusion_member)
-        ; Schema.field "slots"
-            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+        ; Schema.field "fusionPreset"
+            ~typ:Schema.string
             ~args:Arg.[]
-            ~resolve:(fun _ (u : utility_view) -> u.slots)
+            ~resolve:(fun _ (u : utility_view) -> u.fusion_preset)
+        ; Schema.field "fusionMember"
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (u : utility_view) -> u.fusion_member)
         ; Schema.field "gate"
             ~typ:Schema.string
             ~args:Arg.[]
@@ -3175,16 +3262,44 @@ let make_fields (type ctx)
                  (Schema.list (Schema.non_null switch_branch_typ)))
             ~args:Arg.[]
             ~resolve:(fun _ (u : utility_view) -> u.branches)
-        ; Schema.field "joinProgress"
-            ~typ:
-              (Schema.non_null
-                 (Schema.list (Schema.non_null join_progress_typ)))
-            ~args:Arg.[]
-            ~resolve:(fun _ (u : utility_view) -> u.join_progress)
         ; Schema.field "outJacks"
             ~typ:out_jack_list_typ
             ~args:Arg.[]
             ~resolve:(fun _ (u : utility_view) -> u.utility_out_jacks)
+        ]
+  in
+  let cable_waiting_typ =
+    Schema.obj "PatchbayCableWaiting"
+      ~fields:
+        [ Schema.field "rowCount"
+            ~typ:(Schema.non_null Schema.int)
+            ~args:Arg.[]
+            ~resolve:(fun _ (w : cable_waiting_view) -> w.waiting_rows)
+        ; Schema.field "oldestAt"
+            ~typ:Schema.float
+            ~args:Arg.[]
+            ~resolve:(fun _ (w : cable_waiting_view) -> w.waiting_oldest_at)
+        ]
+  in
+  let cable_passage_typ =
+    Schema.obj "PatchbayCablePassage"
+      ~fields:
+        [ Schema.field "deliveredCount"
+            ~typ:(Schema.non_null Schema.int)
+            ~args:Arg.[]
+            ~resolve:(fun _ (p : cable_passage_view) -> p.delivered_count)
+        ; Schema.field "alreadyHeldCount"
+            ~typ:(Schema.non_null Schema.int)
+            ~args:Arg.[]
+            ~resolve:(fun _ (p : cable_passage_view) -> p.already_held_count)
+        ; Schema.field "undelivered"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null undelivered_typ)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (p : cable_passage_view) -> p.undelivered)
+        ; Schema.field "waiting"
+            ~typ:cable_waiting_typ
+            ~args:Arg.[]
+            ~resolve:(fun _ (p : cable_passage_view) -> p.cable_waiting)
         ]
   in
   let cable_typ =
@@ -3232,10 +3347,6 @@ let make_fields (type ctx)
             ~typ:Schema.string
             ~args:Arg.[]
             ~resolve:(fun _ (c : cable_view) -> c.cable_gate)
-        ; Schema.field "lastDigest"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : cable_view) -> c.last_digest)
         ; Schema.field "lastSubjectKey"
             ~typ:Schema.string
             ~args:Arg.[]
@@ -3244,31 +3355,10 @@ let make_fields (type ctx)
             ~typ:Schema.float
             ~args:Arg.[]
             ~resolve:(fun _ (c : cable_view) -> c.last_fired_at)
-        ]
-  in
-  let insert_typ =
-    Schema.obj "PatchbayInsert"
-      ~fields:
-        [ Schema.field "id"
-            ~typ:(Schema.non_null Schema.string)
+        ; Schema.field "passage"
+            ~typ:cable_passage_typ
             ~args:Arg.[]
-            ~resolve:(fun _ (i : insert_view) -> i.insert_id)
-        ; Schema.field "targetScope"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (i : insert_view) -> i.target_scope)
-        ; Schema.field "point"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (i : insert_view) -> i.point)
-        ; Schema.field "handlerAddon"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (i : insert_view) -> i.handler_addon)
-        ; Schema.field "gate"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (i : insert_view) -> i.insert_gate)
+            ~resolve:(fun _ (c : cable_view) -> c.cable_passage)
         ]
   in
   let string_list_typ =
@@ -3385,6 +3475,32 @@ let make_fields (type ctx)
             ~resolve:(fun _ (l : rack_layout_view) -> l.routed_cables)
         ]
   in
+  let loop_step_typ =
+    Schema.obj "PatchbayLoopStep"
+      ~fields:
+        [ Schema.field "patchId"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (step : Patchbay_loop.step) -> step.patch_id)
+        ; Schema.field "cableId"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (step : Patchbay_loop.step) -> step.cable_id)
+        ; Schema.field "keeperName"
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (step : Patchbay_loop.step) ->
+              (* The Keeper whose turn the delivery opens. An action, a new
+                 reading and a deliberation open no turn. *)
+              match step.receiver with
+              | Patchbay_loop.Turn keeper_name -> Some keeper_name
+              | Patchbay_loop.Action
+                  { run_id = _; installation_id = _; action_id = _ }
+              | Patchbay_loop.Refresh { run_id = _; installation_id = _ }
+              | Patchbay_loop.Deliberation (_ : Patchbay_first_class.slug) ->
+                  None)
+        ]
+  in
   let patch_typ =
     Schema.obj "PatchbayPatch"
       ~fields:
@@ -3420,10 +3536,6 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null (Schema.list (Schema.non_null cable_typ)))
             ~args:Arg.[]
             ~resolve:(fun _ (p : patch_view) -> p.cables)
-        ; Schema.field "inserts"
-            ~typ:(Schema.non_null (Schema.list (Schema.non_null insert_typ)))
-            ~args:Arg.[]
-            ~resolve:(fun _ (p : patch_view) -> p.inserts)
         ; Schema.field "archetype"
             ~typ:lane_archetype_typ
             ~args:Arg.[]
@@ -3445,6 +3557,10 @@ let make_fields (type ctx)
             ~args:Arg.[]
             ~resolve:(fun _ (p : patch_view) ->
               Result.map Option.some p.layout)
+        ; Schema.field "selfRunningLoop"
+            ~typ:(Schema.list (Schema.non_null loop_step_typ))
+            ~args:Arg.[]
+            ~resolve:(fun _ (p : patch_view) -> p.self_running_loop)
         ]
   in
   let template_typ =
@@ -3552,15 +3668,6 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
             ~resolve:(fun _ (t : goal_throughput_view) -> t.busy_voice_count)
-        ; Schema.field "queuedInboxCount"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (t : goal_throughput_view) -> t.queued_inbox_count)
-        ; Schema.field "stalledDigestCount"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (t : goal_throughput_view) ->
-              t.stalled_digest_count)
         ; Schema.field "activeCableCount"
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
@@ -3571,104 +3678,9 @@ let make_fields (type ctx)
             ~resolve:(fun _ (t : goal_throughput_view) -> t.linked_goal_ids)
         ]
   in
-  let patchbay_state_read_typ :
-      (ctx, [ `PatchbayStateRead ]) Schema.abstract_typ =
-    Schema.union "PatchbayStateRead"
-  in
-  let patchbay_state_absent_typ =
-    Schema.obj "PatchbayStateAbsent"
-      ~fields:
-        [ Schema.field "absent"
-            ~typ:(Schema.non_null Schema.bool)
-            ~args:Arg.[]
-            ~resolve:(fun _ () -> true)
-        ]
-  in
-  let patchbay_state_as_absent =
-    Schema.add_type patchbay_state_read_typ patchbay_state_absent_typ
-  in
-  let patchbay_state_loaded_typ =
-    Schema.obj "PatchbayStateLoaded"
-      ~fields:
-        [ Schema.field "loaded"
-            ~typ:(Schema.non_null Schema.bool)
-            ~args:Arg.[]
-            ~resolve:(fun _ () -> true)
-        ]
-  in
-  let patchbay_state_as_loaded =
-    Schema.add_type patchbay_state_read_typ patchbay_state_loaded_typ
-  in
-  let patchbay_state_malformed_typ =
-    Schema.obj "PatchbayStateMalformed"
-      ~fields:
-        [ Schema.field "detail"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (detail : string) -> detail)
-        ]
-  in
-  let patchbay_state_as_malformed =
-    Schema.add_type patchbay_state_read_typ patchbay_state_malformed_typ
-  in
-  let patchbay_state_unreadable_typ =
-    Schema.obj "PatchbayStateUnreadable"
-      ~fields:
-        [ Schema.field "detail"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (detail : string) -> detail)
-        ]
-  in
-  let patchbay_state_as_unreadable =
-    Schema.add_type patchbay_state_read_typ patchbay_state_unreadable_typ
-  in
-  let patchbay_state_as_read = function
-    | Patchbay_state_loaded -> patchbay_state_as_loaded ()
-    | Patchbay_state_absent -> patchbay_state_as_absent ()
-    | Patchbay_state_unreadable detail ->
-        patchbay_state_as_unreadable detail
-    | Patchbay_state_malformed detail ->
-        patchbay_state_as_malformed detail
-  in
-  let engine_refusal_typ =
-    Schema.enum "PatchbayEngineRefusal"
-      ~values:
-        (List.map
-           (fun v -> Schema.enum_value (engine_refusal_name v) ~value:v)
-           Patchbay_runtime.all_of_emit_refusal)
-  in
   let goal_producer_hold_typ :
       (ctx, [ `PatchbayGoalProducerHold ]) Schema.abstract_typ =
     Schema.union "PatchbayGoalProducerHold"
-  in
-  let goal_producer_refused_typ =
-    Schema.obj "PatchbayGoalProducerRefused"
-      ~fields:
-        [ Schema.field "eventId"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ ((row : Patchbay_goal_producer.refused_row), _) ->
-              row.event_id)
-        ; Schema.field "refusal"
-            ~typ:(Schema.non_null engine_refusal_typ)
-            ~args:Arg.[]
-            ~resolve:(fun _ ((row : Patchbay_goal_producer.refused_row), _) ->
-              row.error.refusal)
-        ; Schema.field "detail"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ ((row : Patchbay_goal_producer.refused_row), _) ->
-              row.error.detail)
-        ; Schema.field "since"
-            ~typ:(Schema.non_null Schema.float)
-            ~args:Arg.[]
-            ~resolve:(fun _ ((_ : Patchbay_goal_producer.refused_row), since) ->
-              since)
-        ]
-  in
-  let goal_producer_as_refused =
-    Schema.add_type goal_producer_hold_typ goal_producer_refused_typ
   in
   (* A stop that carries only why and since when. *)
   let goal_producer_failure_typ name =
@@ -3707,8 +3719,6 @@ let make_fields (type ctx)
   let goal_producer_hold = function
     | Patchbay_goal_producer.Held { reason; since } -> (
         match reason with
-        | Patchbay_goal_producer.Engine_refused_row row ->
-            goal_producer_as_refused (row, since)
         | Patchbay_goal_producer.Ledger_unreadable detail ->
             goal_producer_as_ledger_unreadable (detail, since)
         | Patchbay_goal_producer.Pass_raised detail ->
@@ -3716,21 +3726,29 @@ let make_fields (type ctx)
     | Patchbay_goal_producer.Unreadable detail ->
         goal_producer_as_unreadable detail
   in
-  let code_source_state_typ = Schema.enum "PatchbayCodeSourceState"
-      ~values:[Schema.enum_value "WAITING_ON_SOURCE" ~value:Code_source_waiting;
-               Schema.enum_value "UNATTESTABLE" ~value:Code_source_unattestable] in
-  let code_source_typ = Schema.obj "PatchbayCodeSourceHold" ~fields:[
-      Schema.field "eventId" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-        ~resolve:(fun _ (row:code_source_view) -> row.code_event_id);
-      Schema.field "turnRef" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-        ~resolve:(fun _ (row:code_source_view) -> row.code_turn_ref);
-      Schema.field "keeperName" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-        ~resolve:(fun _ (row:code_source_view) -> row.code_keeper_name);
-      Schema.field "state" ~typ:(Schema.non_null code_source_state_typ) ~args:Arg.[]
-        ~resolve:(fun _ (row:code_source_view) -> row.code_state);
-      Schema.field "reasons" ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string))) ~args:Arg.[]
-        ~resolve:(fun _ (row:code_source_view) -> row.code_reasons)] in
-  let pending_delivery_typ = Graphql_patchbay_delivery.make_type () in
+  let passage_record_typ =
+    Schema.obj "PatchbayPassageRecord"
+      ~fields:
+        [ Schema.field "readError"
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (r : passage_record_view) -> r.passage_read_error)
+        ; Schema.field "oldestAt"
+            ~typ:Schema.float
+            ~args:Arg.[]
+            ~resolve:(fun _ (r : passage_record_view) -> r.passage_oldest_at)
+        ; Schema.field "unreadableLineCount"
+            ~typ:Schema.int
+            ~args:Arg.[]
+            ~resolve:(fun _ (r : passage_record_view) ->
+              r.passage_unreadable_lines)
+        ; Schema.field "unreadQueues"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (r : passage_record_view) ->
+              r.passage_unread_queues)
+        ]
+  in
   let snapshot_typ =
     Schema.obj "PatchbaySnapshot"
       ~fields:
@@ -3790,25 +3808,11 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null goal_throughput_typ)
             ~args:Arg.[]
             ~resolve:(fun _ (s : snapshot_view) -> s.goal_throughput)
-        ; Schema.field "state"
-            ~typ:(Schema.non_null patchbay_state_read_typ)
-            ~args:Arg.[]
-            ~resolve:(fun _ (s : snapshot_view) ->
-              patchbay_state_as_read s.state_load)
         ; Schema.field "goalProducerHold"
             ~typ:goal_producer_hold_typ
             ~args:Arg.[]
             ~resolve:(fun _ (s : snapshot_view) ->
               Option.map goal_producer_hold s.goal_producer)
-        ; Schema.field "codeSourceHolds"
-            ~typ:(Schema.non_null (Schema.list (Schema.non_null code_source_typ)))
-            ~args:Arg.[]
-            ~resolve:(fun _ (s:snapshot_view) -> s.code_sources)
-        ; Schema.field "pendingDeliveries"
-            ~typ:(Schema.list (Schema.non_null pending_delivery_typ))
-            ~args:Arg.[]
-            ~resolve:(fun _ (s : snapshot_view) ->
-              Option.map Patchbay_engine.pending_deliveries s.delivery_state)
         ; Schema.field "configuredKeeperNames"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]
@@ -3817,6 +3821,10 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null Schema.bool)
             ~args:Arg.[]
             ~resolve:(fun _ (s : snapshot_view) -> s.ai_cover_available)
+        ; Schema.field "passageRecord"
+            ~typ:(Schema.non_null passage_record_typ)
+            ~args:Arg.[]
+            ~resolve:(fun _ (s : snapshot_view) -> s.passage_record)
         ]
   in
   (* Mutation union member object types *)
@@ -4145,6 +4153,153 @@ let make_fields (type ctx)
   let draft_as_validation_failure =
     Schema.add_type draft_result_typ patch_validation_failure_typ
   in
+  let passage_line_outcome_typ =
+    Schema.enum "PatchbayPassageOutcome"
+      ~values:
+        (List.map
+           (fun v -> Schema.enum_value (passage_line_outcome_name v) ~value:v)
+           all_of_passage_line_outcome)
+  in
+  let passage_line_typ =
+    Schema.obj "PatchbayCablePassageLine"
+      ~fields:
+        [ Schema.field "at"
+            ~typ:(Schema.non_null Schema.float)
+            ~args:Arg.[]
+            ~resolve:(fun _ (view : passage_line_view) -> view.passage_line.at)
+        ; Schema.field "subjectKey"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (view : passage_line_view) ->
+              view.passage_line.envelope.subject_key)
+        ; Schema.field "keeperName"
+            ~doc:
+              "The Keeper the line was for. Null when it was for an add-on, or \
+               when the patchbay stopped before it chose a Keeper."
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (view : passage_line_view) ->
+              passage_line_keeper view.passage_line)
+        ; Schema.field "outcome"
+            ~typ:(Schema.non_null passage_line_outcome_typ)
+            ~args:Arg.[]
+            ~resolve:(fun _ (view : passage_line_view) ->
+              passage_line_outcome_of view.passage_line.outcome)
+        ; Schema.field "undelivered"
+            ~doc:"Why nothing was delivered. Set when outcome is UNDELIVERED."
+            ~typ:undelivered_reason_typ
+            ~args:Arg.[]
+            ~resolve:(fun _ (view : passage_line_view) ->
+              Option.map undelivered_reason_of
+                (Patchbay_passage.undelivered_of_outcome
+                   view.passage_line.outcome))
+        ; Schema.field "refusalDetail"
+            ~doc:"What the receiver said when it refused."
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (view : passage_line_view) ->
+              passage_line_refusal view.passage_line)
+        ; Schema.field "inQueue"
+            ~doc:
+              "Whether the row this line added is in the Keeper's queue at the \
+               time of the call. A row leaves the queue when the turn that \
+               took it ends. Null when the line added no row to a Keeper's \
+               queue, or that queue was not read."
+            ~typ:Schema.bool
+            ~args:Arg.[]
+            ~resolve:(fun _ (view : passage_line_view) -> view.in_queue)
+        ]
+  in
+  let passage_lines_typ =
+    Schema.obj "PatchbayCablePassageLines"
+      ~fields:
+        [ Schema.field "newest"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null passage_line_typ)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (lines : cable_lines_view) -> lines.newest_lines)
+        ; Schema.field "total"
+            ~typ:(Schema.non_null Schema.int)
+            ~args:Arg.[]
+            ~resolve:(fun _ (lines : cable_lines_view) -> lines.lines_total)
+        ; Schema.field "waiting"
+            ~doc:
+              "The rows the cable added that are in a Keeper's queue at the \
+               time of the call, lines older than `newest` included. Null \
+               when a queue or the day file that names a row was not read."
+            ~typ:cable_waiting_typ
+            ~args:Arg.[]
+            ~resolve:(fun _ (lines : cable_lines_view) -> lines.lines_waiting)
+        ; Schema.field "unreadQueues"
+            ~doc:
+              "The Keepers the cable added a row for whose queue was not read."
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (lines : cable_lines_view) ->
+              lines.lines_unread_queues)
+        ]
+  in
+  let passage_lines_unreadable_typ =
+    Schema.obj "PatchbayCablePassageLinesUnreadable"
+      ~fields:
+        [ Schema.field "detail"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (detail : string) -> detail)
+        ]
+  in
+  let passage_lines_result_typ :
+      (ctx, [ `PatchbayCablePassageLinesResult ]) Schema.abstract_typ =
+    Schema.union "PatchbayCablePassageLinesResult"
+  in
+  let passage_lines_as_lines =
+    Schema.add_type passage_lines_result_typ passage_lines_typ
+  in
+  let passage_lines_as_unreadable =
+    Schema.add_type passage_lines_result_typ passage_lines_unreadable_typ
+  in
+  let cable_passages_field =
+    Schema.io_field "patchbayCablePassages"
+      ~doc:
+        "The newest lines the passage record holds for one cable. Nothing is \
+         stored."
+      ~typ:(Schema.non_null passage_lines_result_typ)
+      ~args:
+        Arg.
+          [ arg "patchId" ~typ:(non_null string)
+          ; arg "cableId" ~typ:(non_null string)
+          ; arg "limit" ~typ:(non_null int)
+          ]
+      ~resolve:(fun info () patch_id cable_id limit ->
+        if limit < 1 then Error "limit must be at least 1"
+        else
+          match authorize_cable_passages info.ctx with
+          | Error msg -> Error msg
+          | Ok (config, access) ->
+              Ok
+                (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+                     let sanitize =
+                       sanitize_host_paths ~base_path:config.base_path
+                         ~config_root:(config_root_of config) ~access
+                     in
+                     match view_cable_lines ~config ~patch_id ~cable_id ~limit with
+                     | Ok lines ->
+                         passage_lines_as_lines
+                           {
+                             lines with
+                             newest_lines =
+                               List.map
+                                 (fun (view : passage_line_view) ->
+                                   {
+                                     view with
+                                     passage_line =
+                                       passage_line_for_reader ~sanitize
+                                         view.passage_line;
+                                   })
+                                 lines.newest_lines;
+                           }
+                     | Error detail ->
+                         passage_lines_as_unreadable (sanitize detail))))
+  in
   let draft_field =
     Schema.io_field "patchbayDraft"
       ~doc:
@@ -4170,8 +4325,8 @@ let make_fields (type ctx)
     Schema.io_field "patchbayReseat"
       ~doc:
         "The editor's unsaved patch document with another module in a seat it \
-         names: every cable end, mounted entry, bay pin, gate and filter that \
-         named the seat names the occupant. Both are module addresses, such \
+         names: every cable end, mounted entry, bay pin and filter that named \
+         the seat names the occupant. Both are module addresses, such \
          as keeper:coordinator. Nothing is stored."
       ~typ:(Schema.non_null draft_result_typ)
       ~args:
@@ -4367,4 +4522,6 @@ let make_fields (type ctx)
                     generate_cover_as_validation_failure reason))
     ]
   in
-  ((query_field :: dock_fields) @ [ draft_field; reseat_field ], mutation_fields)
+  ( (query_field :: dock_fields)
+    @ [ draft_field; reseat_field; cable_passages_field ],
+    mutation_fields )

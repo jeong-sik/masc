@@ -405,6 +405,8 @@ let keeper_world_task_outcomes_heading = "keeper.world.task_outcomes.heading"
 let keeper_world_task_outcomes_intro = "keeper.world.task_outcomes.intro"
 let keeper_world_task_cancellations_heading = "keeper.world.task_cancellations.heading"
 let keeper_world_task_cancellations_intro = "keeper.world.task_cancellations.intro"
+let keeper_world_work_events_heading = "keeper.world.work_events.heading"
+let keeper_world_work_events_intro = "keeper.world.work_events.intro"
 let keeper_world_own_recent_actions_heading = "keeper.world.own_recent_actions.heading"
 let keeper_world_own_recent_actions_intro = "keeper.world.own_recent_actions.intro"
 

@@ -4,60 +4,68 @@
 
     {!Patchbay_addon_driver} walks the receipt ledger. This module gives it
     the three real Lane calls, runs every ledger call one after another, and
-    hands the completed signal to the durable terminal receiver.
+    publishes the completed signal through [emit].
 
-    Before dispatch, {!accept_act} returns any hold to the engine. After
-    admission, the receipt on disk keeps what is still owed. A settlement
-    notification and {!retry_publications} both reconcile that worker's answer.
+    Each function reports a failure in the log and returns: the receipt on
+    disk keeps what is still owed. A completed signal that was not published
+    stays owed: the next {!publish_owed}, or a {!settle} that reads its
+    receipt, publishes it. {!recover} settles every open receipt it can read
+    again at the next start.
 
     @stability Evolving *)
 
-(** Publishes one envelope to the enabled patches. *)
-type emit = Patchbay_signal.trigger_envelope -> (unit, string) result
+(** Publishes one envelope to the enabled patches. [happened_at] is when the
+    action settled, as its receipt recorded it. [Ok] once the routing pass is
+    done; the receipt is then marked sent. After an [Error] the signal waits
+    for the next {!publish_owed}. *)
+type emit =
+  happened_at:float ->
+  Patchbay_signal.trigger_envelope ->
+  (unit, string) result
 
 val requester : string
 (** The requester name every patchbay [Act] carries in the worker's receipt. *)
 
-val install_terminal_receiver :
-  receive:(config:Workspace.config -> subject_inputs:Patchbay_frozen_input.t list ->
-    Patchbay_signal.trigger_envelope -> (bool,string) result) ->
-  forget:(config:Workspace.config -> event_id:string -> (unit,string) result) ->
-  after_release:(config:Workspace.config -> event_id:string -> (unit,string) result) -> unit
+val dispatch_act :
+  config:Workspace.config ->
+  emit:emit ->
+  event:Patchbay_signal.trigger_envelope ->
+  Patchbay_addon_driver.request ->
+  Patchbay_passage.outcome
+(** Hands one [Trigger_addon_act] to the add-on's live worker. Nothing is sent
+    unless exactly one live instance belongs to the add-on. When the worker
+    answers with a finished action, the completed signal is published before
+    this returns.
 
-val acknowledge_terminal :
-  config:Workspace.config -> Patchbay_signal.trigger_envelope -> (unit,string) result
-(** Acknowledge only the exact confirmed native event after every original
-    receiver accepts. The producer records that ACK before releasing custody. *)
+    [event] is the event the request was made for. An action that one of the
+    installation's webhook ports declares is posted by the host
+    ({!Patchbay_webhook_outbound}) and the package's worker is not called.
+    When [event] is a Fusion ending, the post also carries the result the
+    Fusion host recorded for it; a result that cannot be read refuses the
+    request before it takes a receipt.
 
-module For_testing : sig
-  val with_before_act_admission : (unit -> unit) -> (unit -> 'a) -> 'a
-  (** Called after a durable instance selection and before Lane takes custody. *)
-  val with_before_terminal_ack : (unit -> (unit,string) result) -> (unit -> 'a) -> 'a
-  val with_pending_terminal : (unit -> unit) -> (unit -> 'a) -> 'a
-end
+    The answer is what became of the request, for the passage record:
+    - [Delivered] with the request id: a receipt was written and [Act] was
+      sent.
+    - [Already_held] with the request id: a receipt already named the
+      request, so nothing was sent again.
+    - [Refused]: the worker refused the action, the request could not be
+      built, the Fusion result a webhook post carries could not be read, or
+      the call failed. A call that failed may still have reached the worker;
+      the receipt settles which.
+    - [Not_delivered]: [Addon_not_live] or [Addon_ambiguous]. *)
 
-type act_error = Held of Patchbay_engine.addon_act_hold | Refused of string
-
-val accept_act :
-  ?inputs:Patchbay_frozen_input.t list ->
-  ?event:Patchbay_signal.trigger_envelope -> executor:Patchbay_engine.addon_executor ->
-  config:Workspace.config -> Patchbay_addon_driver.request -> (unit, act_error) result
-(** Dispatches or reconciles the same request. Success means the add-on
-    receipt ledger has taken custody. [Held] keeps the original executor and
-    request with the caller until the selected worker and authority agree. *)
-
-val settle : config:Workspace.config -> request_id:string -> unit
+val settle : config:Workspace.config -> emit:emit -> request_id:string -> unit
 (** Reads the worker's answer for a request sent earlier and moves its receipt
     as far as that answer allows. A confirmed action publishes its completed
-    signal once and closes the receipt. A request with no receipt is left
-    alone. *)
-
-val requested_outputs : config:Workspace.config -> instance_id:string -> Lane_addon_output_source.t ->
-  (Patchbay_signal.trigger_envelope list,string) result
-(** Resolve the exact committed worker observation and its original Patchbay causal receipt. *)
+    signal, read from its receipt as it stands then, and the receipt closes
+    once [emit] answers [Ok]. One signal is published by one fiber at a time.
+    A request with no receipt is left alone. A settle that fails before the
+    completed signal is owed is logged, and the next start settles the
+    receipt again. *)
 
 val publish_outputs :
-  emit:emit ->
+  emit:(Patchbay_signal.trigger_envelope -> unit) ->
   run_id:string ->
   installation_id:string ->
   instance_id:string ->
@@ -65,19 +73,22 @@ val publish_outputs :
   output_ids:string list ->
   unit
 (** Publishes [addon:<run_id>/<installation_id>.out.<output_id>] for each of
-    [output_ids] of one independently committed observation. Each carries one [addon_output]
+    [output_ids] of one committed observation. Each carries one [addon_output]
     pointer whose revision names the commit: the digest of [instance_id] and
     [seq], so every output of one commit shares it and the next commit is a
-    new revision. An output whose name no jack can hold is skipped. The host
-    offers the observation once. The runtime saves its coordinates with the
-    pending source before routing. A stop before that write can lose the offer. *)
+    new revision. An output whose name no jack can hold is skipped. The signal
+    is sent once, with no receipt: one lost to a stopped server is not sent
+    again. *)
 
-val retry_publications : config:Workspace.config -> unit
-(** Recheck pending worker answers and interrupted transfers for this
-    workspace. Reads only the recorded worker, never resubmits an action.
-    Startup recovery restores these obligations from the native receipts. *)
+val recover : config:Workspace.config -> emit:emit -> unit
+(** {!settle} for every receipt a stopped server left open. A request the
+    worker never received, or whose outcome can no longer be read, is closed
+    as aborted and is not sent again. A receipt that cannot be read is logged
+    and left as it is until the next start. *)
 
-val recover : config:Workspace.config -> unit
-(** Reconcile every unresolved dispatch a stopped server left open. The
-    engine alone resumes an explicit [Waiting_for_worker]. A failed read
-    remains pending. A worker that confirms absence settles the request. *)
+val publish_owed : config:Workspace.config -> emit:emit -> unit
+(** Publishes each completed signal this server knows is still owed: one
+    that failed, was cancelled, or is waiting for a patch to be read. One
+    being published now is left to the fiber publishing it. It reads no
+    receipt when none is owed, and asks no worker: an owed signal's action
+    has already settled. *)

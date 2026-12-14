@@ -18,7 +18,7 @@ let identity_payload = function
     | Ask_answered _
     | Completion_authority_rejected _ | Workspace_message _
     | Delegate_completed _ | Composition_completed _ | Tool_result_ready _ | Owned_job_completed _ | Task_outcome _
-    ) as payload ->
+    | Patchbay_event _ ) as payload ->
     payload
 
 type payload_identity =
@@ -31,6 +31,7 @@ type payload_identity =
       string * board_attention_admission * float
   | Identity_fusion_completed of string * fusion_terminal * string
   | Identity_schedule_due
+  | Identity_patchbay_event of string
   | Identity_canonical_payload of stimulus_payload
 
 type stimulus_identity =
@@ -78,6 +79,11 @@ let payload_identity_of_payload = function
        first committed row owns the payload, so comparing the payload again
        would turn that representation upgrade into a second execution. *)
     Identity_schedule_due
+  | Patchbay_event event ->
+    (* The event is the row. The sentence is wording, and a build that words
+       an event differently must not turn its replay into a second row or a
+       conflict. *)
+    Identity_patchbay_event event.pe_event_id
   | ( Board_signal { kind = Reaction_changed _ | Vote_cast _; _ }
     | Board_routing_pending { kind = Reaction_changed _ | Vote_cast _; _ }
     | Board_attention
@@ -108,6 +114,7 @@ let payload_identity_rank = function
   | Identity_fusion_completed _ -> 5
   | Identity_schedule_due -> 6
   | Identity_canonical_payload _ -> 7
+  | Identity_patchbay_event _ -> 8
 
 let compare_board_attention_admission left right =
   let rank = function
@@ -457,6 +464,7 @@ let stimulus_payload_rank = function
   | Composition_completed _ -> 13
   | Owned_job_completed _ -> 14
   | Task_outcome _ -> 15
+  | Patchbay_event _ -> 17
 
 let compare_stimulus_payload (left : stimulus_payload) (right : stimulus_payload) =
   match left, right with
@@ -581,6 +589,26 @@ let compare_stimulus_payload (left : stimulus_payload) (right : stimulus_payload
                 (String.compare l.to_producer r.to_producer)
                 (fun () ->
                    compare_completion_authority l.to_authority r.to_authority)))
+  | Patchbay_event l, Patchbay_event r ->
+    compare_chain
+      (String.compare l.pe_event_id r.pe_event_id)
+      (fun () ->
+         compare_chain
+           (String.compare l.pe_sentence r.pe_sentence)
+           (fun () ->
+              compare_chain
+                (Option.compare String.compare l.pe_outcome r.pe_outcome)
+                (fun () ->
+                   compare_chain
+                     (Bool.compare l.pe_operator_authority r.pe_operator_authority)
+                     (fun () ->
+                        Option.compare
+                          (fun (a : patchbay_cue) (b : patchbay_cue) ->
+                             compare_chain
+                               (String.compare a.cue_installation_id b.cue_installation_id)
+                               (fun () -> String.compare a.cue_output_id b.cue_output_id))
+                          l.pe_cue
+                          r.pe_cue))))
   | ( ( Board_signal _
       | Board_routing_pending _
       | Board_attention _
@@ -597,7 +625,8 @@ let compare_stimulus_payload (left : stimulus_payload) (right : stimulus_payload
       | Delegate_completed _
       | Composition_completed _
       | Owned_job_completed _
-      | Task_outcome _ )
+      | Task_outcome _
+      | Patchbay_event _ )
     , ( Board_signal _
       | Board_routing_pending _
       | Board_attention _
@@ -614,7 +643,8 @@ let compare_stimulus_payload (left : stimulus_payload) (right : stimulus_payload
       | Delegate_completed _
       | Composition_completed _
       | Owned_job_completed _
-      | Task_outcome _ ) ) ->
+      | Task_outcome _
+      | Patchbay_event _ ) ) ->
     Int.compare (stimulus_payload_rank left) (stimulus_payload_rank right)
 
 let compare_payload_identity left right =
@@ -650,6 +680,8 @@ let compare_payload_identity left right =
     else (
       let cmp = compare_fusion_terminal l_term r_term in
       if cmp <> 0 then cmp else String.compare l_post r_post)
+  | Identity_patchbay_event l_event, Identity_patchbay_event r_event ->
+    String.compare l_event r_event
   | Identity_canonical_payload l_payload, Identity_canonical_payload r_payload ->
     compare_stimulus_payload l_payload r_payload
   | ( ( Identity_board_post_created
@@ -659,6 +691,7 @@ let compare_payload_identity left right =
       | Identity_board_attention_post_updated _
       | Identity_fusion_completed _
       | Identity_schedule_due
+      | Identity_patchbay_event _
       | Identity_canonical_payload _ )
     , ( Identity_board_post_created
       | Identity_board_comment_added _
@@ -667,6 +700,7 @@ let compare_payload_identity left right =
       | Identity_board_attention_post_updated _
       | Identity_fusion_completed _
       | Identity_schedule_due
+      | Identity_patchbay_event _
       | Identity_canonical_payload _ ) ) ->
     Int.compare (payload_identity_rank left) (payload_identity_rank right)
 
@@ -700,6 +734,10 @@ let admission_identity (stimulus : stimulus) =
   let identity = stimulus_identity stimulus in
   match stimulus.payload with
   | Board_signal _ | Board_routing_pending _ -> { identity with id_urgency = Normal }
+  (* A cable chooses when its event wakes the Keeper, and two cables or two
+     passes can deliver one event with different wakes. The event is still one
+     row: the first admitted row stays, with its wake. *)
+  | Patchbay_event _ -> { identity with id_urgency = Normal }
   | Board_attention _ | Bootstrap | Tool_result_ready _ | Fusion_completed _
   | Schedule_due _ | Connector_attention _ | Hitl_resolved _ | Ask_answered _
   | Completion_authority_rejected _ | Task_cancelled _ | Workspace_message _

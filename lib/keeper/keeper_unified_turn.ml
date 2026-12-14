@@ -145,8 +145,6 @@ let run_keeper_cycle
       ()
   : (turn_success, turn_failure) result
   =
-  let selected = Keeper_heartbeat_source_batch.selections (Keeper_heartbeat_source_batch.sources turn_input) in
-  Patchbay_runtime.with_selected_turn_causality ~keeper_name:meta.name selected (fun () ->
   let wake = Keeper_heartbeat_source_batch.wake turn_input in
   let continuation_channel = continuation_channel_of_wake wake in
   match
@@ -192,7 +190,6 @@ let run_keeper_cycle
       ; deferred_runtime_lane = None
       }
   | Ok (entry_profile_defaults, meta) ->
-  Patchbay_runtime.note_turn_profile_group ~keeper_name:meta.name entry_profile_defaults.group;
   let lane =
     match execution_path with
     | Keeper_unified_metrics_decision.Direct_turn -> Keeper_execution_outcome.Direct
@@ -290,10 +287,9 @@ let run_keeper_cycle
 
      State-aware runtime routing resumes inside [main_path]. *)
   let observation_token = Keeper_turn_observation_token.fresh () in
-  (* What the patchbay saw of this turn's start. [build_turn_prompt] sets it,
-     so a turn that never built its prompt settles nothing. *)
-  let patchbay_turn = ref None in
-  let code_progress = ref None in
+  (* The turn's ref once its first request was built: the id its [Turn_closed]
+     patchbay event takes. [build_turn_prompt] sets it. *)
+  let first_request_turn = ref None in
   let finish_observation outcome =
     (* The final turn result owns the audit. The registry's token check also
        makes cleanup safe when the main path raised before installing it. *)
@@ -312,9 +308,11 @@ let run_keeper_cycle
          Keeper_metrics.(to_string TurnCleanupFailures)
          ~labels:[ "keeper", meta.name; "site", Keeper_turn_cleanup_failure_site.(to_label Mark_turn_finished) ]
          ());
-    Patchbay_runtime.on_keeper_turn_finished_with ~config ~keeper_name:meta.name
-      ~started:!patchbay_turn ~outcome
-      ~publish:(Keeper_code_progress.close_turn ~config !code_progress)
+    (* The rows this turn carried are still in the queue here. The heartbeat
+       settles them and then lets the patchbay look at the group
+       ([Patchbay_runtime.on_keeper_rows_settled]). *)
+    Patchbay_runtime.on_keeper_turn_closed ~config ~keeper_name:meta.name
+      ~turn:!first_request_turn
   in
   let main_path (turn_state : Keeper_unified_turn_execution.turn_state)
     : (turn_success, Agent_core.Error.t) result
@@ -638,34 +636,8 @@ let run_keeper_cycle
                     (943/945 identical frames in one live checkpoint, #25193)
                     and exhausted the request window. Persisted user content is utterances
                     only (wake marker, answered Asks, and HITL resolutions). *)
-                 let turn_started, carry_block =
-                   Patchbay_runtime.on_keeper_turn_started_with_sources
-                     ~config ~keeper_name:meta.name ~turn:preparation_turn_ref
-                     selected
-                 in
-                 patchbay_turn := Some turn_started;
-                 code_progress := Keeper_code_progress.begin_turn ~config ~meta turn_started;
-                 (* The first request of a turn sends the projection whenever
-                    there is one, so the carry rides there too. *)
-                 let with_carry world =
-                   match carry_block with
-                   | None -> world
-                   | Some block ->
-                     let separator =
-                       if Keeper_context_layers.text world = "" then "" else "\n\n"
-                     in
-                     Keeper_context_layers.append_unattributed world Patchbay_carry
-                       (separator ^ block)
-                 in
-                 { dynamic_context =
-                     String.concat "\n\n"
-                       (List.filter
-                          (fun text -> text <> "")
-                          (world_state :: Option.to_list carry_block))
-                 ; dynamic_context_for_tools =
-                     Option.map
-                       (fun project access -> with_carry (project access))
-                       dynamic_context_for_tools }
+                 first_request_turn := Some preparation_turn_ref;
+                 { dynamic_context = world_state; dynamic_context_for_tools }
                in
                (* 5. Run via Agent_core.Agent.run() with transient-error retry.
                   The turn-local AGENT_CORE Event_bus preserves factual
@@ -1382,5 +1354,5 @@ let run_keeper_cycle
        let backtrace = Printexc.get_raw_backtrace () in
        finish_observation
          (Some (Keeper_transition_audit.completed_turn_outcome_of_raised e));
-       Printexc.raise_with_backtrace e backtrace))
+       Printexc.raise_with_backtrace e backtrace)
 ;;

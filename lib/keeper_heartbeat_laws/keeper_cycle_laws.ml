@@ -44,7 +44,7 @@ let deferred = function
 
 type inputs = { source : wake; paused : bool; reactive_enabled : bool;
                 proactive_enabled : bool; queued_schedule : bool;
-                observed_schedule : bool; approval_carried : bool }
+                observed_schedule : bool; carried : bool }
 
 (** val requested : inputs -> bool **)
 
@@ -54,14 +54,14 @@ let requested s =
 type duty =
 | Inspect_backlog
 | Serve_schedule
-| Carry_approval
+| Serve_carried
 | Resume_lane
 
 (** val duties : bool -> bool -> bool -> bool -> duty list **)
 
-let duties backlog due approval resume =
+let duties backlog due carry resume =
   let tail = if resume then Resume_lane :: [] else [] in
-  let tail0 = if approval then Carry_approval :: tail else tail in
+  let tail0 = if carry then Serve_carried :: tail else tail in
   let tail1 = if due then Serve_schedule :: tail0 else tail0 in
   if backlog then Inspect_backlog :: tail1 else tail1
 
@@ -80,19 +80,18 @@ type 'a choice =
 
 let reactive_work s =
   duties ((&&) (at_boundary s.source) s.proactive_enabled) (requested s)
-    s.approval_carried (deferred s.source)
+    s.carried (deferred s.source)
 
 (** val autonomous_work : inputs -> duty list **)
 
 let autonomous_work s =
-  duties true (requested s) s.approval_carried false
+  duties true (requested s) s.carried false
 
 (** val authorized : inputs -> bool **)
 
 let authorized s =
   (||) ((||) (requested s) (deferred s.source))
-    ((&&) (at_boundary s.source)
-      ((||) s.proactive_enabled s.approval_carried))
+    ((&&) (at_boundary s.source) ((||) s.proactive_enabled s.carried))
 
 (** val fallback : inputs -> bool -> 'a1 choice **)
 

@@ -161,7 +161,6 @@ type degrade_reason =
   | Gate_denied of Fusion_types.deny_reason
   | Panel_quorum_skipped of Fusion_types.skip_reason
   | Judge_failed_terminal of Fusion_types.judge_failure
-  | Empty_payload_refs
   | Invalid_seat_graph of string
   | Ref_resolution_failed of
       { ref_kind : string
@@ -177,7 +176,6 @@ let equal_degrade_reason a b =
     Fusion_types.equal_skip_reason x y
   | Judge_failed_terminal x, Judge_failed_terminal y ->
     Fusion_types.equal_judge_failure x y
-  | Empty_payload_refs, Empty_payload_refs -> true
   | Invalid_seat_graph x, Invalid_seat_graph y -> String.equal x y
   | ( Ref_resolution_failed { ref_kind = k1; ref_id = i1; detail = d1 }
     , Ref_resolution_failed { ref_kind = k2; ref_id = i2; detail = d2 } ) ->
@@ -185,32 +183,22 @@ let equal_degrade_reason a b =
   | Interrupted_unknown_outcome, Interrupted_unknown_outcome -> true
   | ( Invalid_seat_graph _,
         (Gate_denied _ | Panel_quorum_skipped _ | Judge_failed_terminal _
-        | Empty_payload_refs | Ref_resolution_failed _ | Interrupted_unknown_outcome))
+        | Ref_resolution_failed _ | Interrupted_unknown_outcome))
   | ( Gate_denied _
     , ( Panel_quorum_skipped _
       | Judge_failed_terminal _
-      | Empty_payload_refs
       | Invalid_seat_graph _
       | Ref_resolution_failed _
       | Interrupted_unknown_outcome ) )
   | ( Panel_quorum_skipped _
     , ( Gate_denied _
       | Judge_failed_terminal _
-      | Empty_payload_refs
       | Invalid_seat_graph _
       | Ref_resolution_failed _
       | Interrupted_unknown_outcome ) )
   | ( Judge_failed_terminal _
     , ( Gate_denied _
       | Panel_quorum_skipped _
-      | Empty_payload_refs
-      | Invalid_seat_graph _
-      | Ref_resolution_failed _
-      | Interrupted_unknown_outcome ) )
-  | ( Empty_payload_refs
-    , ( Gate_denied _
-      | Panel_quorum_skipped _
-      | Judge_failed_terminal _
       | Invalid_seat_graph _
       | Ref_resolution_failed _
       | Interrupted_unknown_outcome ) )
@@ -219,13 +207,11 @@ let equal_degrade_reason a b =
       | Gate_denied _
       | Panel_quorum_skipped _
       | Judge_failed_terminal _
-      | Empty_payload_refs
       | Interrupted_unknown_outcome ) )
   | ( Interrupted_unknown_outcome
     , ( Gate_denied _
       | Panel_quorum_skipped _
       | Judge_failed_terminal _
-      | Empty_payload_refs
       | Invalid_seat_graph _
       | Ref_resolution_failed _ ) ) -> false
 
@@ -233,7 +219,6 @@ let validate_degrade_reason = function
   | Gate_denied _
   | Panel_quorum_skipped _
   | Judge_failed_terminal _
-  | Empty_payload_refs
   | Interrupted_unknown_outcome -> Ok ()
   | Invalid_seat_graph detail -> require_non_blank ~field:"degrade_reason.detail" detail
   | Ref_resolution_failed { ref_kind; ref_id; detail } ->
@@ -247,7 +232,6 @@ let degrade_reason_to_string = function
     "panel_quorum_skipped:" ^ Fusion_types.show_skip_reason r
   | Judge_failed_terminal r ->
     "judge_failed_terminal:" ^ Fusion_types.judge_failure_text r
-  | Empty_payload_refs -> "empty_payload_refs"
   | Invalid_seat_graph detail -> "invalid_seat_graph: " ^ detail
   | Ref_resolution_failed { ref_kind; ref_id; detail } ->
     Printf.sprintf "ref_resolution_failed:%s:%s:%s" ref_kind ref_id detail
@@ -269,7 +253,6 @@ let degrade_reason_to_yojson = function
       [ ("kind", `String "judge_failed_terminal")
       ; ("reason", Fusion_types.judge_failure_to_yojson r)
       ]
-  | Empty_payload_refs -> `Assoc [ ("kind", `String "empty_payload_refs") ]
   | Invalid_seat_graph detail -> `Assoc ["kind", `String "invalid_seat_graph"; "detail", `String detail]
   | Ref_resolution_failed { ref_kind; ref_id; detail } ->
     `Assoc
@@ -319,9 +302,6 @@ let degrade_reason_of_yojson json =
         (Fusion_types.judge_failure_of_yojson raw)
     in
     Ok (Judge_failed_terminal r)
-  | "empty_payload_refs" ->
-    let* () = check_allowed_keys ~context ~allowed_keys:[ "kind" ] fields in
-    Ok Empty_payload_refs
   | "invalid_seat_graph" ->
     let* () = check_allowed_keys ~context ~allowed_keys:["kind"; "detail"] fields in
     let* detail = req_non_blank_string ~context fields "detail" in
@@ -550,36 +530,87 @@ let read_terminal ~masc_dir ~run_id ?expected_digest () =
 
 (* A recipient can act on the final decision or the typed cause of a failure.
    The evidence file also contains private prompts, considered answers and
-   provider diagnostics. Only the public outcome below is delivered. *)
-let delivery_reason reason =
-  let tagged kind fields = `Assoc (("kind", `String kind) :: fields) in
-  match reason with
-  | Gate_denied why ->
-      tagged "gate_denied" ["cause", `String (Fusion_types.deny_reason_label why)]
-  | Panel_quorum_skipped (No_panel_answers {total}) ->
-      tagged "panel_quorum_skipped" ["cause", `String "no_panel_answers"; "total", `Int total]
-  | Panel_quorum_skipped (Quorum_shortfall {answered; required}) ->
-      tagged "panel_quorum_skipped"
-        ["cause", `String "quorum_shortfall"; "answered", `Int answered; "required", `Int required]
-  | Judge_failed_terminal why ->
-      tagged "judge_failed_terminal" ["cause", `String (Fusion_types.judge_failure_tag why)]
-  | Empty_payload_refs -> tagged "empty_payload_refs" []
-  | Invalid_seat_graph _ -> tagged "invalid_seat_graph" []
-  | Ref_resolution_failed {ref_kind; _} -> tagged "ref_resolution_failed" ["ref_kind", `String ref_kind]
-  | Interrupted_unknown_outcome -> tagged "interrupted_unknown_outcome" []
+   provider diagnostics. Only the public outcome below is delivered: as JSON
+   for a receiver that parses it, and as text for a Keeper that reads it. Both
+   are written from the same value, so neither says more than the other. *)
+type public_value =
+  | Public_text of string
+  | Public_count of int
 
-let read_delivery_result ~masc_dir ~run_id ~expected_digest =
+let delivery_reason_fields = function
+  | Gate_denied why ->
+      "gate_denied", ["cause", Public_text (Fusion_types.deny_reason_label why)]
+  | Panel_quorum_skipped (No_panel_answers {total}) ->
+      "panel_quorum_skipped", ["cause", Public_text "no_panel_answers"; "total", Public_count total]
+  | Panel_quorum_skipped (Quorum_shortfall {answered; required}) ->
+      "panel_quorum_skipped",
+      ["cause", Public_text "quorum_shortfall"; "answered", Public_count answered;
+       "required", Public_count required]
+  | Judge_failed_terminal why ->
+      "judge_failed_terminal", ["cause", Public_text (Fusion_types.judge_failure_tag why)]
+  | Invalid_seat_graph _ -> "invalid_seat_graph", []
+  | Ref_resolution_failed {ref_kind; _} -> "ref_resolution_failed", ["ref_kind", Public_text ref_kind]
+  | Interrupted_unknown_outcome -> "interrupted_unknown_outcome", []
+
+type delivery =
+  | Delivery_settled of
+      { decision : Fusion_types.judge_decision
+      ; resolved_answer : string
+      }
+  | Delivery_degraded of degrade_reason
+
+let read_delivery ~masc_dir ~run_id ~expected_digest =
   let* stored = read_terminal ~masc_dir ~run_id ~expected_digest () in
   match stored.record.target with
   | Keeper_chat_lane _ -> Error "a Keeper chat result has no Patchbay delivery"
   | Patchbay_signal_target _ ->
       match stored.record.body with
-      | Degraded_terminal reason ->
-          Ok (`Assoc ["outcome", `String "degraded"; "reason", delivery_reason reason])
+      | Degraded_terminal reason -> Ok (Delivery_degraded reason)
       | Settled_evidence evidence ->
           match evidence.judge with
           | Error _ -> Error "settled Fusion evidence requires a successful final judge"
           | Ok synthesis ->
-              Ok (`Assoc ["outcome", `String "settled";
-                          "decision", Fusion_judge_parse.decision_to_wire synthesis.decision;
-                          "resolved_answer", `String synthesis.resolved_answer])
+              Ok (Delivery_settled
+                    { decision = synthesis.decision; resolved_answer = synthesis.resolved_answer })
+
+let delivery_to_json = function
+  | Delivery_degraded reason ->
+      let kind, fields = delivery_reason_fields reason in
+      let value = function
+        | Public_text text -> `String text
+        | Public_count count -> `Int count
+      in
+      `Assoc ["outcome", `String "degraded";
+              "reason",
+              `Assoc (("kind", `String kind) :: List.map (fun (key, v) -> key, value v) fields)]
+  | Delivery_settled {decision; resolved_answer} ->
+      `Assoc ["outcome", `String "settled";
+              "decision", Fusion_judge_parse.decision_to_wire decision;
+              "resolved_answer", `String resolved_answer]
+
+let delivery_to_text = function
+  | Delivery_degraded reason ->
+      let kind, fields = delivery_reason_fields reason in
+      let value = function
+        | Public_text text -> text
+        | Public_count count -> string_of_int count
+      in
+      String.concat " "
+        (("Degraded: " ^ kind) :: List.map (fun (key, v) -> key ^ "=" ^ value v) fields)
+  | Delivery_settled {decision; resolved_answer} ->
+      let detail =
+        match decision with
+        | Fusion_types.Answer answer -> answer
+        | Fusion_types.Recommend {Fusion_types.action; rationale} ->
+            "Recommendation: " ^ action ^ "\n" ^ rationale
+        | Fusion_types.Insufficient {Fusion_types.missing_for_decision} ->
+            "Missing: " ^ String.concat ", " missing_for_decision
+      in
+      if String.equal resolved_answer "" || String.equal resolved_answer detail then detail
+      else resolved_answer ^ "\n" ^ detail
+
+let read_delivery_result ~masc_dir ~run_id ~expected_digest =
+  Result.map delivery_to_json (read_delivery ~masc_dir ~run_id ~expected_digest)
+
+let read_delivery_text ~masc_dir ~run_id ~expected_digest =
+  Result.map delivery_to_text (read_delivery ~masc_dir ~run_id ~expected_digest)

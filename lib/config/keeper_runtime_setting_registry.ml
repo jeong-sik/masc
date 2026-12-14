@@ -412,7 +412,6 @@ let all =
         [ "Runtime_settings.keeper_turn_tick_sec"
         ; "Keeper_heartbeat_loop"
         ; "Keeper_keepalive_signal"
-        ; "Patchbay_runtime"
         ]
       ~category:Heartbeat
       "Keeper tick length in seconds, or off: an at_tick wake waits for that Keeper's next tick boundary, and off wakes at once"

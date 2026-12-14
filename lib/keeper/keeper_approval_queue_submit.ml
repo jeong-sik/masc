@@ -161,6 +161,7 @@ let submit_pending
   | Ok (`Created entry) ->
     notify_waiting_approval ~source:Approval_count entry;
     let audit_receipt = record_pending ~call_summary entry in
+    tell_approval_moment Approval_requested entry;
     Ok
       { approval_id = entry.id
       ; disposition = Pending_created audit_receipt

@@ -5,7 +5,7 @@
 
     The engine decides what rings. One patch draws a cable from every jack
     below to one listening Keeper, and each producer's envelope is routed
-    through [Patchbay_engine.step_trigger] on a fresh state. *)
+    through [Patchbay_engine.step_trigger]. *)
 
 module FC = Patchbay_first_class
 module S = Patchbay_signal
@@ -27,7 +27,7 @@ let producers : P.t list =
         event_id = "ev-task";
         task_id = "task-1";
         move;
-        goal_ids;
+        goals = P.Goals_linked goal_ids;
         revision_digest = "rev-1";
         actor = Some "k";
       }
@@ -39,7 +39,7 @@ let producers : P.t list =
         task_id = "task-1";
         verification_id = "ver-1";
         verdict;
-        goal_ids = [];
+        goals = P.Goals_linked [];
         producer = Some "k";
         actor = Some "run-1";
       }
@@ -67,13 +67,20 @@ let producers : P.t list =
        )
   @ List.map verdict S.[ Verdict_approved; Verdict_rejected ]
   @ List.map tool P.[ Succeeded; Failed ]
-  @ List.map (fun result -> P.Fusion_finished {event_id="ev-fusion";preset=slug "f";
-      subject_key="task-1";result;subject_ref=Some (pointer FC.Task_ref "task-1");
-      output_ref=pointer FC.Fusion_run_ref "fusion-1";causes=[]})
-      S.[Fusion_settled;Fusion_degraded]
   @ List.map goal
       (P.Criterion_reviewed
       :: List.map (fun phase -> P.Phase_moved phase) S.all_of_goal_phase)
+  @ List.map
+      (fun moment ->
+        P.Approval_moved
+          {
+            approval_id = "appr-1";
+            keeper_name = "k";
+            tool_name = "t";
+            moment;
+            task = Some ("task-1", P.Goals_linked [ "g1" ]);
+          })
+      S.all_of_approval_moment
   @ [
       P.Keeper_turn_closed { event_id = "ev-turn"; keeper_name = "k" };
       P.Schedule_due
@@ -84,7 +91,7 @@ let producers : P.t list =
           message = "Start the show" };
       P.Addon_output_committed
         {
-          event_id = "ev-out"; parents=None;
+          event_id = "ev-out";
           run_id = "r";
           installation_id = "i";
           output_id = "rows";
@@ -93,16 +100,45 @@ let producers : P.t list =
       P.Addon_action_completed
         {
           event_id = "ev-act";
-          parents = [];
           run_id = "r";
           installation_id = "i";
           action_id = "compose";
           subject_key = "task-1";
           output_ref = pointer FC.Addon_output_ref "r/i:act:compose";
-          subject_ref = None;
         };
       P.Group_all_idle { event_id = "ev-idle"; group_id = slug "g" };
     ]
+  @ List.concat_map
+      (fun board ->
+        List.map
+          (fun move ->
+            P.Board_moved
+              {
+                event_id = "ev-board";
+                board;
+                post_id = "post-1";
+                move;
+                actor = Some "k";
+              })
+          P.
+            [
+              Post_published;
+              Comment_published { comment_id = "c1" };
+              Post_upvoted { voter = "k" };
+            ])
+      [ Some (slug "b"); None ]
+  @ List.map
+      (fun ending ->
+        P.Fusion_finished
+          {
+            event_id = "ev-fusion";
+            preset = slug "f";
+            subject_key = "task-1";
+            ending;
+            run_id = "run-1";
+            evidence_digest = "digest-1";
+          })
+      P.[ Settled; Degraded ]
 
 let modules =
   [
@@ -118,9 +154,6 @@ let modules =
     FC.Mod_schedule "s";
     FC.Mod_addon { run_id = "r"; installation_id = "i" };
     FC.Mod_tool "t";
-
-
-    FC.Mod_utility (slug "u");
   ]
 
 let ports =
@@ -128,6 +161,9 @@ let ports =
     [
       Out_all;
       Out_turn_closed;
+      Out_approval_requested;
+      Out_approval_approved;
+      Out_approval_rejected;
       Out_task_submitted;
       Out_task_created;
       Out_task_claimed;
@@ -138,7 +174,6 @@ let ports =
       Out_verdict_rejected;
 
       Out_group_all_idle;
-      Out_stalled;
       Out_goal_phase_changed;
       Out_goal_executing;
       Out_goal_verifying;
@@ -159,9 +194,6 @@ let ports =
       Out_tool_called;
       Out_tool_succeeded;
       Out_tool_failed;
-
-      Out_utility_fire;
-      Out_switch_branch "x";
     ]
 
 (* Every jack the grammar lets a cable start from, keyed by its cable id. *)
@@ -211,7 +243,6 @@ let patch : Patchbay_toml.patch_doc =
     bays = [];
     utilities = [];
     cables = List.map cable cabled;
-    inserts = [];
   }
 
 let rosters : Patchbay_engine.group_roster list =
@@ -220,12 +251,12 @@ let rosters : Patchbay_engine.group_roster list =
 (* The cables that woke the listener for [producer]'s envelope, each with the
    jack it starts from. *)
 let rung_by producer =
-  let _state, effects =
+  let effects =
     Patchbay_engine.step_trigger ~patches:[ patch ]
-      ~eval_gate:(fun (_ : S.gate_condition) -> true)
       ~rosters
       ~owner_of_subject:(fun ~subject_key:_ -> None)
-      Patchbay_engine.empty_state (P.envelope producer)
+      ~eval_gate:(fun (_ : S.gate_condition) -> Patchbay_engine.Gate_opens)
+      (P.envelope producer)
   in
   List.map
     (function
@@ -233,9 +264,12 @@ let rung_by producer =
           match List.assoc_opt cable_id cabled with
           | Some jack -> (cable_id, jack)
           | None -> Alcotest.failf "unknown cable %s" cable_id)
-      | Patchbay_engine.Enqueued_group_inbox _
-      | Patchbay_engine.Emit_derived_trigger _
-      | Patchbay_engine.Quorum_understaffed _
+      | Patchbay_engine.Withheld_from_keeper _
+      | Patchbay_engine.Withheld_goal_links_unread _
+      | Patchbay_engine.Withheld_no_member _
+      | Patchbay_engine.Withheld_loop _
+      | Patchbay_engine.Withheld_quorum_short _
+      | Patchbay_engine.Withheld_gate_unread _ | Patchbay_engine.Withheld_gate_shut _ | Patchbay_engine.Passed_on _
       | Patchbay_engine.Trigger_addon_refresh _
       | Patchbay_engine.Trigger_addon_act _
       | Patchbay_engine.Trigger_fusion_deliberate _ ->
@@ -274,7 +308,6 @@ let test_every_produced_jack_is_rung_by_a_producer () =
     cabled
 
 let test_has_runtime_source_matches_producers_and_engine_jacks () =
-  let g = slug "g" in
   let u = slug "u" in
   let sw = slug "sw" in
   let b = slug "b" in
@@ -299,26 +332,20 @@ let test_has_runtime_source_matches_producers_and_engine_jacks () =
       ( "unproduced tool called",
         { FC.owner = FC.Mod_tool "t"; port = FC.Out_tool_called },
         false );
-      ( "unproduced board post_published",
+      ( "produced board post_published",
         { FC.owner = FC.Mod_board (FC.Sub_board b); port = FC.Out_board_post_published },
-        false );
-      ( "unproduced board comment_published",
+        true );
+      ( "produced board comment_published",
         { FC.owner = FC.Mod_board (FC.Sub_board b); port = FC.Out_board_comment_published },
-        false );
-      ( "unproduced board upvoted",
+        true );
+      ( "produced board upvoted",
         { FC.owner = FC.Mod_board (FC.Sub_board b); port = FC.Out_board_upvoted },
-        false );
-      ( "unproduced domain:board out.all",
+        true );
+      ( "produced domain:board out.all",
         { FC.owner = FC.Mod_board FC.All_boards; port = FC.Out_all },
-        false );
-      ( "engine stall notice on keeper",
-        { FC.owner = FC.Mod_keeper "k"; port = FC.Out_stalled },
         true );
-      ( "engine stall notice on group",
-        { FC.owner = FC.Mod_group g; port = FC.Out_stalled },
-        true );
-      ( "invalid stall notice on tasks",
-        { FC.owner = FC.Mod_tasks; port = FC.Out_stalled },
+      ( "invalid turn_closed on tasks",
+        { FC.owner = FC.Mod_tasks; port = FC.Out_turn_closed },
         false );
       ( "declared utility fire",
         { FC.owner = FC.Mod_utility u; port = FC.Out_utility_fire },
@@ -350,7 +377,7 @@ let test_a_task_created_under_a_goal_points_at_it () =
            event_id = "ev-created";
            task_id = "task-1";
            move = P.Created;
-           goal_ids = Option.to_list goal_id;
+           goals = P.Goals_linked (Option.to_list goal_id);
            revision_digest = "rev-1";
            actor = Some "k";
          })
@@ -389,7 +416,7 @@ let test_a_submission_and_a_verdict_point_at_the_tasks_goals () =
            event_id = "ev-submitted";
            task_id = "task-1";
            move = P.Submitted;
-           goal_ids;
+           goals = P.Goals_linked goal_ids;
            revision_digest = "rev-1";
            actor = Some "k";
          })
@@ -402,7 +429,7 @@ let test_a_submission_and_a_verdict_point_at_the_tasks_goals () =
            task_id = "task-1";
            verification_id = "ver-1";
            verdict = S.Verdict_approved;
-           goal_ids;
+           goals = P.Goals_linked goal_ids;
            producer = Some "k";
            actor = Some "run-1";
          })
@@ -429,6 +456,240 @@ let test_a_submission_and_a_verdict_point_at_the_tasks_goals () =
   Alcotest.(check bool)
     "goal:g1 hears neither with no Goal" false
     (hears_g1 (submitted []) || hears_g1 (approved []))
+
+let task_done goals =
+  P.Task_moved
+    {
+      event_id = "ev-done";
+      task_id = "task-1";
+      move = P.Transitioned S.Task_done;
+      goals;
+      revision_digest = "rev-1";
+      actor = Some "k";
+    }
+
+(* What the engine does with [producer]'s event over the cables of [doc]: who
+   is woken through which cables, and which cables were withheld. *)
+let routed_through (doc : Patchbay_toml.patch_doc) producer =
+  let effects =
+    Patchbay_engine.step_trigger ~patches:[ doc ]
+      ~rosters
+      ~owner_of_subject:(fun ~subject_key:_ -> None)
+      ~eval_gate:(fun (_ : S.gate_condition) -> Patchbay_engine.Gate_opens)
+      ~goal_links:(P.goal_links producer)
+      (P.envelope producer)
+  in
+  List.map
+    (function
+      | Patchbay_engine.Wake_keeper { keeper_name; cable_id; also_via; _ } ->
+          Printf.sprintf "wake %s via %s" keeper_name
+            (String.concat "+"
+               (cable_id
+               :: List.map
+                    (fun (via : Patchbay_engine.cable_ref) -> via.ref_cable_id)
+                    also_via))
+      | Patchbay_engine.Withheld_goal_links_unread { cable_id; ends; _ } ->
+          Printf.sprintf "withheld %s at %s" cable_id
+            (FC.in_jack_to_string ends.to_end)
+      | Patchbay_engine.Withheld_from_keeper _
+      | Patchbay_engine.Withheld_no_member _
+      | Patchbay_engine.Withheld_loop _
+      | Patchbay_engine.Withheld_quorum_short _
+      | Patchbay_engine.Withheld_gate_unread _ | Patchbay_engine.Withheld_gate_shut _ | Patchbay_engine.Passed_on _
+      | Patchbay_engine.Trigger_addon_refresh _
+      | Patchbay_engine.Trigger_addon_act _
+      | Patchbay_engine.Trigger_fusion_deliberate _ ->
+          Alcotest.fail "a cable into a Keeper inbox wakes it or is withheld")
+    effects
+
+
+(* The engine routes a move whose Goal links were not read: a cable that asks
+   for a Goal delivers nothing and is named with the jack it ends at, and a
+   cable that asks for none still delivers. *)
+let test_unread_goal_links_withhold_the_goal_cables () =
+  let from_done : FC.out_jack =
+    { owner = FC.Mod_tasks; port = FC.Out_task_done }
+  in
+  let to_keeper id filter keeper_name : S.cable =
+    {
+      id;
+      from_jack = from_done;
+      to_jack = { target = FC.Mod_keeper keeper_name; port = FC.In_keeper_inbox };
+      wake = FC.Wake_carry;
+      filter;
+      exclude_actor = false;
+      gate = None;
+    }
+  in
+  let goal_watch =
+    {
+      patch with
+      id = "goal-watch";
+      cables =
+        [
+          to_keeper "of-goal-1" (S.Filter_goal_id "goal-1") "planner";
+          to_keeper "of-any-goal" (S.Filter_has_ref FC.Goal_ref) "planner";
+          to_keeper "every-task" S.Filter_any "watcher";
+        ];
+    }
+  in
+  let routed = routed_through goal_watch in
+  Alcotest.(check (list string))
+    "with the links read, both Goal cables carry the Task of goal-1"
+    [ "wake planner via of-goal-1+of-any-goal"; "wake watcher via every-task" ]
+    (routed (task_done (P.Goals_linked [ "goal-1" ])));
+  Alcotest.(check (list string))
+    "a Task linked to no Goal passes the Goal cables over"
+    [ "wake watcher via every-task" ]
+    (routed (task_done (P.Goals_linked [])));
+  Alcotest.(check (list string))
+    "with the links unread, each Goal cable is withheld and named"
+    [
+      "withheld of-goal-1 at keeper:planner.in.inbox";
+      "withheld of-any-goal at keeper:planner.in.inbox";
+      "wake watcher via every-task";
+    ]
+    (routed (task_done P.Goals_unread))
+
+let approval ?(task = Some ("task-1", P.Goals_linked [ "g1" ])) moment =
+  P.Approval_moved
+    { approval_id = "appr-1"; keeper_name = "k"; tool_name = "t"; moment; task }
+
+(* An approval's moments come from the Keeper whose call waits. Each moment is
+   an event of its own, named by the request and the moment alone, and it
+   points at the request's Task and that Task's Goals at the moment's own
+   revision. *)
+let test_an_approvals_moments_are_events_of_its_keeper () =
+  let requested = P.envelope (approval S.Approval_requested) in
+  let approved = P.envelope (approval S.Approval_approved) in
+  let rejected = P.envelope (approval S.Approval_rejected) in
+  Alcotest.(check (list string))
+    "one event id for each moment"
+    [
+      "approval:appr-1:requested";
+      "approval:appr-1:approved";
+      "approval:appr-1:rejected";
+    ]
+    (List.map
+       (fun (env : S.trigger_envelope) -> env.event_id)
+       [ requested; approved; rejected ]);
+  Alcotest.(check string) "the request is the subject" "appr-1"
+    requested.subject_key;
+  Alcotest.(check (option string))
+    "the Keeper is the actor" (Some "k") requested.actor;
+  Alcotest.(check (list string))
+    "heard at the Keeper and at its group"
+    [ "keeper:k"; "group:g" ]
+    (List.map FC.module_addr_to_string
+       (S.heard_at
+          ~groups_of_keeper:(fun (_ : string) -> [ slug "g" ])
+          requested));
+  let ref_text (r : FC.payload_ref) =
+    String.concat " "
+      [ FC.payload_ref_kind_to_string r.kind; r.id; r.revision_digest ]
+  in
+  Alcotest.(check (list string))
+    "the Task and its Goal, at the moment's revision"
+    [
+      "task task-1 approval:appr-1:approved";
+      "goal g1 approval:appr-1:approved";
+    ]
+    (List.map ref_text approved.refs);
+  Alcotest.(check (list string))
+    "a request that names no Task carries no pointer" []
+    (List.map ref_text
+       (P.envelope (approval ~task:None S.Approval_requested)).refs);
+  let revision producer = S.envelope_revision_digest (P.envelope producer) in
+  Alcotest.(check bool)
+    "the request and its decision are two revisions" false
+    (String.equal
+       (revision (approval S.Approval_requested))
+       (revision (approval S.Approval_approved)));
+  Alcotest.(check bool)
+    "also when the request names no Task" false
+    (String.equal
+       (revision (approval ~task:None S.Approval_requested))
+       (revision (approval ~task:None S.Approval_approved)))
+
+(* The engine routes each moment to the cables of its own port, from the
+   Keeper's jack and from its group's. A [tool:<name>] filter reads the tool
+   the call asks for. A cable that asks for a Goal is withheld when the Goal
+   links of the request's Task were not read. *)
+let test_an_approvals_moments_ring_their_own_ports () =
+  let keeper_k = FC.Mod_keeper "k" in
+  let group_g = FC.Mod_group (slug "g") in
+  let to_keeper id owner port filter keeper_name : S.cable =
+    {
+      id;
+      from_jack = { owner; port };
+      to_jack = { target = FC.Mod_keeper keeper_name; port = FC.In_keeper_inbox };
+      wake = FC.Wake_carry;
+      filter;
+      exclude_actor = false;
+      gate = None;
+    }
+  in
+  let approvals =
+    {
+      patch with
+      id = "approvals";
+      cables =
+        [
+          to_keeper "asked" keeper_k FC.Out_approval_requested S.Filter_any
+            "lead";
+          to_keeper "asked-in-group" group_g FC.Out_approval_requested
+            S.Filter_any "watcher";
+          to_keeper "asked-for-t" keeper_k FC.Out_approval_requested
+            (S.Filter_tool_name "t") "tool-watcher";
+          to_keeper "asked-for-other" keeper_k FC.Out_approval_requested
+            (S.Filter_tool_name "other") "other-watcher";
+          to_keeper "approved" group_g FC.Out_approval_approved S.Filter_any
+            "approval-watcher";
+          to_keeper "rejected" keeper_k FC.Out_approval_rejected S.Filter_any
+            "rejection-watcher";
+          to_keeper "of-goal" keeper_k FC.Out_all (S.Filter_goal_id "g1")
+            "planner";
+        ];
+    }
+  in
+  let routed producer =
+    List.sort String.compare (routed_through approvals producer)
+  in
+  Alcotest.(check (list string))
+    "a request rings the request cables of the Keeper and of its group"
+    [
+      "wake lead via asked";
+      "wake planner via of-goal";
+      "wake tool-watcher via asked-for-t";
+      "wake watcher via asked-in-group";
+    ]
+    (routed (approval S.Approval_requested));
+  Alcotest.(check (list string))
+    "an approval rings the approval cable"
+    [ "wake approval-watcher via approved"; "wake planner via of-goal" ]
+    (routed (approval S.Approval_approved));
+  Alcotest.(check (list string))
+    "a rejection rings the rejection cable"
+    [ "wake planner via of-goal"; "wake rejection-watcher via rejected" ]
+    (routed (approval S.Approval_rejected));
+  Alcotest.(check (list string))
+    "a request that names no Task has no Goal for the Goal cable"
+    [
+      "wake lead via asked";
+      "wake tool-watcher via asked-for-t";
+      "wake watcher via asked-in-group";
+    ]
+    (routed (approval ~task:None S.Approval_requested));
+  Alcotest.(check (list string))
+    "with the Task's Goal links unread, the Goal cable is withheld and named"
+    [
+      "wake lead via asked";
+      "wake tool-watcher via asked-for-t";
+      "wake watcher via asked-in-group";
+      "withheld of-goal at keeper:planner.in.inbox";
+    ]
+    (routed
+       (approval ~task:(Some ("task-1", P.Goals_unread)) S.Approval_requested))
 
 (* A Goal ledger row is heard at its own Goal and at every Goal, with one
    [goal] pointer whose revision is the Goal's. *)
@@ -482,7 +743,6 @@ let test_schedule_occurrence_is_the_causal_source () =
     "exact reference" [ ("schedule_occurrence", ("occurrence-42", "occurrence-42")) ]
     (List.map reference event.refs);
   Alcotest.(check (option string)) "no actor" None event.actor;
-  Alcotest.(check int) "root event has no prior causes" 0 (List.length event.causes);
   match event.fact with
   | S.Schedule_tick { keeper_name; message } ->
       Alcotest.(check (pair string string))
@@ -508,9 +768,18 @@ let () =
             test_a_task_created_under_a_goal_points_at_it;
           Alcotest.test_case "a submission and a verdict point at the Task's Goals"
             `Quick test_a_submission_and_a_verdict_point_at_the_tasks_goals;
+          Alcotest.test_case "unread Goal links withhold the Goal cables"
+            `Quick test_unread_goal_links_withhold_the_goal_cables;
           Alcotest.test_case "a Goal row points at its Goal" `Quick
             test_a_goal_row_points_at_its_goal;
           Alcotest.test_case "a tick uses the exact schedule occurrence" `Quick
             test_schedule_occurrence_is_the_causal_source;
+        ] );
+      ( "approvals",
+        [
+          Alcotest.test_case "an approval's moments are events of its Keeper"
+            `Quick test_an_approvals_moments_are_events_of_its_keeper;
+          Alcotest.test_case "an approval's moments ring their own ports"
+            `Quick test_an_approvals_moments_ring_their_own_ports;
         ] );
     ]

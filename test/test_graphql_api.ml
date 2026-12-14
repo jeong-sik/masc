@@ -284,7 +284,7 @@ let test_enum_exhaustiveness () =
     ; ( "PatchbayLaneArchetype"
       , [ "GOAL"; "PIPELINE"; "WATCH"; "SOLO" ] )
     ; ( "PatchbayMemberStatus"
-      , [ "IDLE"; "BUSY" ] )
+      , [ "IDLE"; "BUSY"; "STOPPED" ] )
     ; ( "PatchbayToolCategory"
       , [ "PLAN"
         ; "OPERATOR"
@@ -311,7 +311,7 @@ let test_enum_exhaustiveness () =
     ; ( "PatchbayUnresolvedStatus"
       , [ "MISSING_GROUP"; "INVALID_REFERENCE"; "UNREADABLE_GROUP" ] )
     ; ( "PatchbayUtilityKind"
-      , [ "JOIN"; "GATE"; "SWITCH"; "FUSION_INPUT"; "FUSION_PANEL"; "FUSION_JUDGE"; "FUSION_FINAL"; "FUSION_OUTPUT" ] )
+      , [ "GATE"; "SWITCH"; "FUSION_INPUT"; "FUSION_PANEL"; "FUSION_JUDGE"; "FUSION_FINAL"; "FUSION_OUTPUT" ] )
     ; ( "PatchbayWakeMode"
       , [ "STEER"; "NOW"; "AT_TICK"; "CARRY" ] )
     ; ( "RuntimeStorePartialReason"
@@ -5107,8 +5107,8 @@ let make_admin_caller ~narrowing () : Auth_gate.authenticated =
   { (make_worker_caller ~narrowing ()) with Auth_gate.role = Masc_domain.Admin }
 
 (* 14. Query.patchbay snapshot: groups, refused files, unresolved keepers,
-       patches, availableTools, goalThroughput, and patchbay-state.json errors. *)
-let test_patchbay_query_and_state_error () =
+       patches, availableTools and goalThroughput. *)
+let test_patchbay_query () =
   with_workspace @@ fun ~base_path ~config ->
   let config_root =
     Config_dir_resolver.config_root_path_for_base_path ~base_path
@@ -5119,36 +5119,26 @@ let test_patchbay_query_and_state_error () =
   let query =
     {|{
         patchbay {
-          state {
-            __typename
-            ... on PatchbayStateAbsent { absent }
-            ... on PatchbayStateLoaded { loaded }
-            ... on PatchbayStateMalformed { detail }
-            ... on PatchbayStateUnreadable { detail }
-          }
           groups {
-            id name description instructions goals inboxDepth
+            id name description instructions goals
             members { name status }
-            inboxItems { itemId eventId source subjectKey fact wake excludeActor cableId patchId }
           }
           refusedGroups { idOrFile reason detail }
           unresolvedKeepers { keeperName rawGroup status detail }
           patches {
             id name description enabled operatorAuthority toml
             utilities {
-              id kind slots gate
+              id kind gate
               branches { branch whenFilter }
-              joinProgress { subjectKey arrived total arrivedSlots }
             }
-            cables { id fromJack toJack wake whenFilter excludeActor gate lastDigest }
-            inserts { id targetScope point handlerAddon gate }
+            cables { id fromJack toJack wake whenFilter excludeActor gate }
           }
           refusedPatches { idOrFile reason detail }
           availableTools { toolName category outPorts }
           availableAddons { runId installationId enabled title outputs actions inPorts outPorts }
           goalThroughput {
             activeGoalCount patchedGroupCount idleVoiceCount busyVoiceCount
-            queuedInboxCount stalledDigestCount activeCableCount linkedGoalIds
+            activeCableCount linkedGoalIds
           }
         }
       }|}
@@ -5157,9 +5147,6 @@ let test_patchbay_query_and_state_error () =
     exec_ok ~config ~allow_mutations:false query
     |> gql_member "data" |> gql_member "patchbay"
   in
-  Alcotest.(check string)
-    "absent patchbay-state.json yields PatchbayStateAbsent" "PatchbayStateAbsent"
-    (gql_string (gql_member "__typename" (gql_member "state" empty_snap)));
   Alcotest.(check int)
     "empty groups" 0 (List.length (gql_list (gql_member "groups" empty_snap)));
   Alcotest.(check int)
@@ -5175,7 +5162,7 @@ let test_patchbay_query_and_state_error () =
          && List.mem "tool:masc_transition.out.succeeded"
               (List.map gql_string (gql_list (gql_member "outPorts" row))))
        tools);
-  (* Populate groups, keepers, patches, and a corrupt patchbay-state.json. *)
+  (* Populate groups, keepers and patches. *)
   mkdir_p groups_dir;
   mkdir_p patches_dir;
   mkdir_p keepers_dir;
@@ -5196,134 +5183,15 @@ let test_patchbay_query_and_state_error () =
   write_raw (Filename.concat patches_dir "review-loop.toml")
     "[patch]\nname = \"Review Loop\"\ndescription = \"Route tasks\"\n\
      enabled = true\noperator_authority = false\n\n\
-     [[utilities]]\nid = \"j1\"\nkind = \"join\"\nslots = [\"build\", \"lint\"]\n\n\
      [[cables]]\nid = \"c1\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
      to = \"group:reviewers.in.dispatch_one\"\nwake = \"now\"\n\
      when = \"goal:goal-alpha\"\nexclude_actor = true\n";
   write_raw (Filename.concat patches_dir "bad-patch.toml")
     "[patch]\nname = \"Bad\"\nunknown_key = true\n";
-  let state_path = Filename.concat config_root "patchbay-state.json" in
-  let valid_state_json =
-    {|{
-        "version": 3,
-        "goal_inputs": [],
-        "last_goal_event": null,
-        "task_outputs": [],
-        "routed_task_sequence": 0,
-        "last_task_input": null,
-        "pending_sources": [],
-        "code_sources": [],
-        "code_turns": [],
-        "pending_deliveries": [],
-        "next_seq": 3,
-        "join_arrivals": [
-          {
-            "patch_id": "review-loop",
-            "utility_id": "j1",
-            "subject_key": "task-1",
-            "arrivals": [
-              {
-                "slot": "build",
-                "envelope": {
-                  "event_id": "ev-1",
-                  "source": "domain:tasks",
-                  "subject_key": "task-1",
-                  "fact": { "kind": "task_submitted" },
-                  "refs": [
-                    { "kind": "task", "id": "task-1", "revision_digest": "r1" }
-                  ],
-                  "actor": "builder-a"
-                }
-              }
-            ]
-          }
-        ],
-        "sample_hold_digests": [
-          {
-            "patch_id": "review-loop",
-            "cable_id": "c1",
-            "subject_key": "task-1",
-            "digest": "task:6:task-1@2:r1"
-          }
-        ],
-        "stall_announcements": [],
-        "cable_activity": [],
-        "group_rr_cursor": [],
-        "group_inboxes": [
-          {
-            "group_id": "reviewers",
-            "items": [
-              {
-                "item_id": "item-1",
-                "group_id": "reviewers",
-                "envelope": {
-                  "event_id": "ev-2",
-                  "source": "tool:masc_transition",
-                  "subject_key": "task-1",
-                  "fact": { "kind": "tool_succeeded", "tool_name": "masc_transition" },
-                  "refs": [],
-                  "actor": null
-                },
-                "wake": "now",
-                "exclude_actor": "builder-a",
-                "patch_id": "review-loop",
-                "cable_id": "c1"
-              }
-            ]
-          }
-        ]
-      }|}
-  in
-  write_raw state_path valid_state_json;
-  let valid_snap =
-    exec_ok ~config ~allow_mutations:false query
-    |> gql_member "data" |> gql_member "patchbay"
-  in
-  Alcotest.(check string)
-    "valid patchbay-state.json yields PatchbayStateLoaded" "PatchbayStateLoaded"
-    (gql_string (gql_member "__typename" (gql_member "state" valid_snap)));
-  let valid_rev = List.hd (gql_list (gql_member "groups" valid_snap)) in
-  Alcotest.(check int)
-    "group inboxDepth" 1 (gql_int (gql_member "inboxDepth" valid_rev));
-  let inbox_item = List.hd (gql_list (gql_member "inboxItems" valid_rev)) in
-  Alcotest.(check string)
-    "inbox item source preserves tool:" "tool:masc_transition"
-    (gql_string (gql_member "source" inbox_item));
-  Alcotest.(check string)
-    "inbox item fact encodes tool_succeeded" "tool_succeeded:masc_transition"
-    (gql_string (gql_member "fact" inbox_item));
-  Alcotest.(check string)
-    "inbox item patchId surfaces owning patch" "review-loop"
-    (gql_string (gql_member "patchId" inbox_item));
-  let valid_patch = List.hd (gql_list (gql_member "patches" valid_snap)) in
-  let j_util = List.hd (gql_list (gql_member "utilities" valid_patch)) in
-  let jp = List.hd (gql_list (gql_member "joinProgress" j_util)) in
-  Alcotest.(check int) "join arrived" 1 (gql_int (gql_member "arrived" jp));
-  Alcotest.(check int) "join total" 2 (gql_int (gql_member "total" jp));
-  Alcotest.(check (list string))
-    "join arrivedSlots" [ "build" ]
-    (List.map gql_string (gql_list (gql_member "arrivedSlots" jp)));
-  let c1 = List.hd (gql_list (gql_member "cables" valid_patch)) in
-  Alcotest.(check (option string))
-    "cable lastDigest scoped by patch_id" (Some "task:6:task-1@2:r1")
-    (gql_string_opt (gql_member "lastDigest" c1));
-  let valid_tp = gql_member "goalThroughput" valid_snap in
-  Alcotest.(check int)
-    "queuedInboxCount" 1 (gql_int (gql_member "queuedInboxCount" valid_tp));
-  Alcotest.(check int)
-    "stalledDigestCount" 1 (gql_int (gql_member "stalledDigestCount" valid_tp));
-  (* Now corrupt patchbay-state.json and confirm stateError surfaces explicitly. *)
-  write_raw state_path "{not-valid-json";
   let snap =
     exec_ok ~config ~allow_mutations:false query
     |> gql_member "data" |> gql_member "patchbay"
   in
-  Alcotest.(check bool)
-    "corrupt patchbay-state.json yields PatchbayStateMalformed detail" true
-    (String.equal
-       (gql_string (gql_member "__typename" (gql_member "state" snap)))
-       "PatchbayStateMalformed"
-     && Option.is_some (gql_string_opt (gql_member "detail" (gql_member "state" snap))));
   let groups = gql_list (gql_member "groups" snap) in
   Alcotest.(check int) "1 valid group" 1 (List.length groups);
   let rev = List.hd groups in
@@ -5331,7 +5199,7 @@ let test_patchbay_query_and_state_error () =
   let members = gql_list (gql_member "members" rev) in
   Alcotest.(check int) "1 reviewer member" 1 (List.length members);
   Alcotest.(check string)
-    "member status IDLE" "IDLE"
+    "a declared Keeper that does not run is STOPPED" "STOPPED"
     (gql_string (gql_member "status" (List.hd members)));
   Alcotest.(check int)
     "2 refused groups (Bad_Name.toml + broken)" 2
@@ -5356,7 +5224,7 @@ let test_patchbay_query_and_state_error () =
     (List.length (gql_list (gql_member "refusedPatches" snap)));
   let tp = gql_member "goalThroughput" snap in
   Alcotest.(check int) "patchedGroupCount" 1 (gql_int (gql_member "patchedGroupCount" tp));
-  Alcotest.(check int) "idleVoiceCount" 1 (gql_int (gql_member "idleVoiceCount" tp));
+  Alcotest.(check int) "idleVoiceCount" 0 (gql_int (gql_member "idleVoiceCount" tp));
   Alcotest.(check int) "busyVoiceCount" 0 (gql_int (gql_member "busyVoiceCount" tp));
   Alcotest.(check int) "activeCableCount" 1 (gql_int (gql_member "activeCableCount" tp));
   Alcotest.(check (list string))
@@ -5643,7 +5511,6 @@ let test_patchbay_save_and_delete_patch_authority () =
             patch {
               id name enabled operatorAuthority toml
               cables { id fromJack toJack wake whenFilter excludeActor }
-              inserts { id targetScope point }
             }
           }
           ... on PatchValidationFailure { reason }
@@ -5797,40 +5664,8 @@ let test_patchbay_save_and_delete_patch_authority () =
   Alcotest.(check string)
     "worker blocked on operator_authority = true" "PatchAuthorityDenied"
     (gql_string (gql_member "__typename" r_op_denied));
-  let protected_toml =
-    "[patch]\nname = \"Guard Insert\"\ndescription = \"Operator hook\"\n\
-     enabled = true\noperator_authority = true\n\n\
-     [[inserts]]\nid = \"ins1\"\nscope = \"all\"\npoint = \"before_turn\"\n\
-     addon = \"run1/guard:check_turn\"\ngate = \"approval_clear\"\n"
-  in
-  let r_denied = run_save ~caller:worker ~id:"guard-insert" ~toml:protected_toml in
-  Alcotest.(check string)
-    "worker blocked on operator_authority/inserts" "PatchAuthorityDenied"
-    (gql_string (gql_member "__typename" r_denied));
-  let inserts_no_flag =
-    "[patch]\nname = \"Bad Insert\"\noperator_authority = false\n\n\
-     [[inserts]]\nid = \"ins1\"\nscope = \"all\"\npoint = \"before_turn\"\n\
-     gate = \"approval_clear\"\n"
-  in
-  let r_no_flag = run_save ~caller:worker ~id:"bad-ins" ~toml:inserts_no_flag in
-  Alcotest.(check string)
-    "inserts without operator_authority fails validation"
-    "PatchValidationFailure"
-    (gql_string (gql_member "__typename" r_no_flag));
-  (* Nothing runs [[inserts]] until RFC-a-patch-cable Stage 3, so even an
-     admin cannot save a patch that declares them (#58026). *)
-  let r_admin_inserts =
-    run_save ~caller:admin ~id:"guard-insert" ~toml:protected_toml
-  in
-  Alcotest.(check string)
-    "admin refused on [[inserts]] until they run" "PatchValidationFailure"
-    (gql_string (gql_member "__typename" r_admin_inserts));
-  let reason = gql_string (gql_member "reason" r_admin_inserts) in
-  Alcotest.(check bool)
-    "the refusal names [[inserts]]" true
-    (String.length reason >= 11 && String.equal (String.sub reason 0 11) "[[inserts]]");
-  (* #58026: savePatch refuses dead/unproduced cables such as tool:*.out.called
-     or board:*.out.* so unproduced wires are never saved. *)
+  (* savePatch refuses a cable from an out jack no producer rings, such as
+     tool:*.out.called. *)
   let dead_tool_called_toml =
     "[patch]\nname = \"Dead Tool Called\"\noperator_authority = false\n\n\
      [[cables]]\nid = \"c-called\"\nfrom = \"tool:masc_transition.out.called\"\n\
@@ -5843,19 +5678,7 @@ let test_patchbay_save_and_delete_patch_authority () =
   Alcotest.(check string)
     "dead tool out.called cable fails validation" "PatchValidationFailure"
     (gql_string (gql_member "__typename" r_dead_tool));
-  let dead_board_toml =
-    "[patch]\nname = \"Dead Board\"\noperator_authority = false\n\n\
-     [[cables]]\nid = \"c-board\"\nfrom = \"board:rfc.out.post_published\"\n\
-     to = \"keeper:alpha.in.inbox\"\nwake = \"now\"\nwhen = \"any\"\n\
-     exclude_actor = false\n"
-  in
-  let r_dead_board =
-    run_save ~caller:admin ~id:"dead-board" ~toml:dead_board_toml
-  in
-  Alcotest.(check string)
-    "dead board cable fails validation" "PatchValidationFailure"
-    (gql_string (gql_member "__typename" r_dead_board));
-  let r_admin = run_save ~caller:admin ~id:"guard-insert" ~toml:op_only_toml in
+  let r_admin = run_save ~caller:admin ~id:"op-guard" ~toml:op_only_toml in
   Alcotest.(check string)
     "admin allowed on operator_authority" "SavePatchSuccess"
     (gql_string (gql_member "__typename" r_admin));
@@ -5863,12 +5686,12 @@ let test_patchbay_save_and_delete_patch_authority () =
     "operatorAuthority is true" true
     (gql_bool (gql_member "operatorAuthority" (gql_member "patch" r_admin)));
   let r_overwrite_denied =
-    run_save ~caller:worker ~id:"guard-insert" ~toml:normal_toml
+    run_save ~caller:worker ~id:"op-guard" ~toml:normal_toml
   in
   Alcotest.(check string)
     "worker blocked overwriting operator patch" "PatchAuthorityDenied"
     (gql_string (gql_member "__typename" r_overwrite_denied));
-  let r_del_denied = run_delete ~caller:worker ~id:"guard-insert" in
+  let r_del_denied = run_delete ~caller:worker ~id:"op-guard" in
   Alcotest.(check string)
     "worker blocked deleting operator patch" "PatchAuthorityDenied"
     (gql_string (gql_member "__typename" r_del_denied));
@@ -5884,7 +5707,7 @@ let test_patchbay_save_and_delete_patch_authority () =
   Alcotest.(check string)
     "invalid patch id rejected" "PatchValidationFailure"
     (gql_string (gql_member "__typename" r_del_invalid));
-  let r_admin_del = run_delete ~caller:admin ~id:"guard-insert" in
+  let r_admin_del = run_delete ~caller:admin ~id:"op-guard" in
   Alcotest.(check string)
     "admin deletes operator patch" "DeletePatchSuccess"
     (gql_string (gql_member "__typename" r_admin_del))
@@ -6140,44 +5963,7 @@ let test_patchbay_keeper_refusal_over_unparsable_patch_quotes_no_stored_value
   Alcotest.(check bool)
     "the stored patch is still on disk" true (Sys.file_exists stored_path)
 
-(* #58026: savePatch refuses [[inserts]] until they run, but a patch file
-   that already declares them still loads, and Query.patchbay still shows
-   its hooks. *)
-let test_patchbay_query_reads_inserts_from_a_file () =
-  with_workspace @@ fun ~base_path ~config ->
-  let config_root =
-    Config_dir_resolver.config_root_path_for_base_path ~base_path
-  in
-  let patches_dir = Filename.concat config_root "patches" in
-  Fs_compat.mkdir_p patches_dir;
-  write_raw
-    (Filename.concat patches_dir "hook-on-disk.toml")
-    "[patch]\nname = \"Hook On Disk\"\ndescription = \"\"\n\
-     enabled = true\noperator_authority = true\n\n\
-     [[inserts]]\nid = \"ins1\"\nscope = \"all\"\npoint = \"before_turn\"\n\
-     gate = \"approval_clear\"\n";
-  let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
-  let patches =
-    exec_ok ~config ~caller:admin
-      "{ patchbay { patches { id inserts { id point } } } }"
-    |> gql_member "data" |> gql_member "patchbay" |> gql_member "patches"
-    |> gql_list
-  in
-  match
-    List.find_opt
-      (fun row -> String.equal (gql_string (gql_member "id" row)) "hook-on-disk")
-      patches
-  with
-  | None -> Alcotest.fail "hook-on-disk is not listed by Query.patchbay"
-  | Some row ->
-      Alcotest.(check (list (pair string string)))
-        "the hook read from the file" [ ("ins1", "before_turn") ]
-        (row |> gql_member "inserts" |> gql_list
-        |> List.map (fun insert ->
-               ( gql_string (gql_member "id" insert),
-                 gql_string (gql_member "point" insert) )))
-
-let test_patchbay_available_addons_visibility_and_path_sanitization () =
+let test_patchbay_available_addons_visibility () =
   with_workspace @@ fun ~base_path ~config ->
   let config_root =
     Config_dir_resolver.config_root_path_for_base_path ~base_path
@@ -6252,8 +6038,6 @@ kind = "fusion_run"
 run_id = "gql-patchbay-scope-bob"
 |}
        manifest_path);
-  (* Non-regular patchbay-state.json directory produces a path-bearing stateError. *)
-  Fs_compat.mkdir_p (Filename.concat config_root "patchbay-state.json");
   let make_named_worker name =
     let user_id = id_or_fail "user_id" (Authz_types.User_id.of_string name) in
     {
@@ -6264,41 +6048,17 @@ run_id = "gql-patchbay-scope-bob"
   let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
   let alice = make_named_worker "alice" in
   let mallory = make_named_worker "mallory" in
-  let has_substr ~needle text =
-    let nlen = String.length needle in
-    let tlen = String.length text in
-    let rec loop i =
-      if i > tlen - nlen then false
-      else if String.equal (String.sub text i nlen) needle then true
-      else loop (i + 1)
-    in
-    nlen = 0 || (tlen >= nlen && loop 0)
-  in
   let query_for caller =
-    let data =
-      exec_ok ~config ~caller
-        "{ patchbay { availableAddons { installationId } state { __typename ... on PatchbayStateUnreadable { detail } ... on PatchbayStateMalformed { detail } } } }"
-      |> gql_member "data" |> gql_member "patchbay"
-    in
-    let ids =
-      data |> gql_member "availableAddons" |> gql_list
-      |> List.map (fun row -> gql_string (gql_member "installationId" row))
-      |> List.sort String.compare
-    in
-    let state_err = gql_string_opt (gql_member "detail" (gql_member "state" data)) in
-    (ids, state_err)
+    exec_ok ~config ~caller "{ patchbay { availableAddons { installationId } } }"
+    |> gql_member "data" |> gql_member "patchbay"
+    |> gql_member "availableAddons" |> gql_list
+    |> List.map (fun row -> gql_string (gql_member "installationId" row))
+    |> List.sort String.compare
   in
-  let admin_ids, admin_err = query_for admin in
   Alcotest.(check (list string))
     "admin sees Shared, Keeper_only, and Operator_only declarations"
     [ "alice-addon"; "op-addon"; "shared-addon" ]
-    admin_ids;
-  (match admin_err with
-  | Some msg ->
-      Alcotest.(check bool)
-        "admin stateError keeps host path" true
-        (has_substr ~needle:config_root msg)
-  | None -> Alcotest.fail "expected stateError for directory patchbay-state.json");
+    (query_for admin);
   (* The package names three outputs. Only a jack the cable grammar accepts is
      offered: "report.v1" holds a '.', and "all" is the name of out.all. *)
   let shared_row =
@@ -6322,31 +6082,14 @@ run_id = "gql-patchbay-scope-bob"
     "offered out jacks leave out what the grammar refuses"
     [ "addon:r1/shared-addon.out.report"; "addon:r1/shared-addon.out.all" ]
     (strings "outPorts");
-  let alice_ids, alice_err = query_for alice in
   Alcotest.(check (list string))
     "keeper alice sees Shared and own Keeper_only declaration"
     [ "alice-addon"; "shared-addon" ]
-    alice_ids;
-  (match alice_err with
-  | Some msg ->
-      Alcotest.(check bool)
-        "alice stateError replaces host config_root" true
-        (has_substr ~needle:"<config_root>/patchbay-state.json" msg);
-      Alcotest.(check bool)
-        "alice stateError omits host base_path" false
-        (has_substr ~needle:base_path msg)
-  | None -> Alcotest.fail "expected sanitized stateError for alice");
-  let mallory_ids, mallory_err = query_for mallory in
+    (query_for alice);
   Alcotest.(check (list string))
     "foreign keeper mallory sees only Shared declaration"
     [ "shared-addon" ]
-    mallory_ids;
-  (match mallory_err with
-  | Some msg ->
-      Alcotest.(check bool)
-        "mallory stateError omits host base_path" false
-        (has_substr ~needle:base_path msg)
-  | None -> Alcotest.fail "expected sanitized stateError for mallory")
+    (query_for mallory)
 
 (* A declaration directory the server cannot read is not "no add-on
    installed": the snapshot names it in [refusedAddons] for every reader. An
@@ -7088,7 +6831,7 @@ let test_patchbay_keeper_group_mutations () =
         ) {
           __typename
           ... on SaveKeeperGroupSuccess {
-            group { id name description instructions goals inboxDepth }
+            group { id name description instructions goals }
           }
           ... on KeeperGroupValidationFailure { reason }
         }
@@ -7297,7 +7040,7 @@ let test_patchbay_rbac_and_get_mutation_rejection () =
   in
   let player = { read_only_worker with Auth_gate.role = Masc_domain.Player; narrowing = Auth.Unnarrowed } in
   let denied_read =
-    exec_ok ~config ~caller:player "{ patchbay { state { __typename } } }"
+    exec_ok ~config ~caller:player "{ patchbay { groups { id } } }"
   in
   Alcotest.(check bool)
     "player denied Query.patchbay" true
@@ -7334,169 +7077,9 @@ let gql_float_opt = function
       Alcotest.failf "expected JSON float/int/null, got %s"
         (Yojson.Safe.to_string other)
 
-let test_patchbay_pending_deliveries () =
-  with_workspace @@ fun ~base_path ~config ->
-  let module E = Patchbay_engine in
-  let root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
-  Fs_compat.mkdir_p root;
-  let path = Filename.concat root "patchbay-state.json" in
-  let write state = write_raw path (Yojson.Safe.to_string (E.state_to_yojson state)) in
-  let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
-  let read ?(caller = admin) expected_state =
-    let snapshot =
-      exec_ok ~config ~caller ~allow_mutations:false
-        {|{ patchbay {
-              state { __typename ... on PatchbayStateMalformed { detail } }
-              pendingDeliveries { deliveryId patchId cableId fromJack toJack plannedAt eventId target status detail }
-           } }|}
-      |> gql_member "data" |> gql_member "patchbay"
-    in
-    Alcotest.(check string) "same state read" expected_state
-      (snapshot |> gql_member "state" |> gql_member "__typename" |> gql_string);
-    Alcotest.(check bool) "state diagnostics never echo private receiver data" false
-      (String_util.contains_substring (Yojson.Safe.to_string snapshot) "provider-secret");
-    match snapshot with
-    | `Assoc fields when List.mem_assoc "pendingDeliveries" fields ->
-        List.assoc "pendingDeliveries" fields
-    | _ -> Alcotest.fail "missing pendingDeliveries field"
-  in
-  Alcotest.(check bool) "no state file gives no reading" true
-    (read "PatchbayStateAbsent" = `Null);
-  let envelope = Patchbay_producer.envelope
-      (Task_moved { event_id = "submit-1"; task_id = "private-task";
-        move = Submitted; goal_ids = []; revision_digest = "private-revision"; actor = None }) in
-  let state, rows = E.stage_deliveries ~now:1. ~due_for:(fun _ -> None) E.empty_state
-      [E.Trigger_addon_refresh {patch_id = "triage"; cable_id = "notify";
-         endpoints = (Result.get_ok (Patchbay_first_class.parse_out_jack "domain:tasks.out.task_submitted"),
-                      Result.get_ok (Patchbay_first_class.parse_in_jack "addon:ops/probe.in.refresh"));
-         run_id = "ops"; installation_id = "probe"; envelope}] in
-  let only = function
-    | [row] -> row
-    | [] | _ :: _ :: _ -> Alcotest.fail "expected a single pending delivery"
-  in
-  let check_row (expected : E.pending_delivery) status =
-    let row = read "PatchbayStateLoaded" |> gql_list |> only in
-    let text field = gql_string (gql_member field row) in
-    Alcotest.(check (list string)) "selection survives a state read and refresh fan-out"
-      ["domain:tasks.out.task_submitted"; "addon:ops/probe.in.refresh"]
-      (List.map text ["fromJack";"toJack"]);
-    Alcotest.(check bool) "time belongs to the original selection" true
-      (Yojson.Safe.Util.to_number (gql_member "plannedAt" row) = 1.);
-    Alcotest.(check (list string)) "delivery and primary cable identify the receiver"
-      [string_of_int expected.id; "triage"; "notify"; "submit-1"; "addon:ops/probe.in.refresh"; status]
-      (List.map text ["deliveryId"; "patchId"; "cableId"; "eventId"; "target"; "status"]);
-    List.iter (fun secret ->
-        Alcotest.(check bool) "no payload, instance id, host path or raw receiver error" false
-          (String_util.contains_substring (Yojson.Safe.to_string row) secret))
-      ["private-task"; "private-revision"; "private-instance"; base_path; "provider-secret"];
-    gql_string_opt (gql_member "detail" row)
-  in
-  let refresh = only rows in
-  write state;
-  Alcotest.(check (option string)) "ready needs no recovery advice" None
-    (check_row refresh "READY");
-  let reason = Filename.concat base_path "provider-secret" in
-  let refused = E.settle_delivery state ~id:refresh.id (Some (E.Receiver_refused reason)) in
-  write refused;
-  Alcotest.(check bool) "refusal has a safe recovery hint" true
-    (Option.is_some (check_row refresh "RECEIVER_REFUSED"));
-  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
-  let admin_pat =
-    { admin with
-      Auth_gate.binding = Auth_gate.Pat (id_or_fail "pat" (Authz_types.Pat_id.of_string "admin-pat"));
-      pat_binding = Authz_types.Pat_binding.Pat
-        {scope = Authz_types.Authorization_scope.all; expires_at = None} }
-  in
-  List.iter (fun caller ->
-      Alcotest.(check bool) "ordinary readers see no delivery metadata" true
-        (read ~caller "PatchbayStateLoaded" = `Null)) [worker; admin_pat];
-  let bound, instances = E.bind_refresh_instances refused ~id:refresh.id ["private-instance"] in
-  let instance = only instances in
-  let waiting = E.settle_delivery bound ~id:instance.id (Some (E.Awaiting_receipt reason)) in
-  write waiting;
-  ignore (check_row instance "AWAITING_RECEIPT" : string option);
-  write (E.settle_delivery waiting ~id:instance.id (Some (E.Outcome_unknown reason)));
-  ignore (check_row instance "OUTCOME_UNKNOWN" : string option);
-  write (E.settle_delivery waiting ~id:instance.id None);
-  Alcotest.(check bool) "acknowledged delivery disappears" true
-    (read "PatchbayStateLoaded" = `List []);
-  let patch = Patchbay_toml.parse_toml ~id:"ops" {|[patch]
-name = "Publish"
-operator_authority = true
-[[cables]]
-id = "publish"
-from = "domain:tasks.out.task_submitted"
-to = "addon:ops/probe.in.act:send"
-|} |> Result.get_ok in
-  let patches = Filename.concat root "patches" in
-  Fs_compat.mkdir_p patches;
-  write_raw (Filename.concat patches "ops.toml") (Patchbay_toml.to_toml_string patch);
-  let selected,effects = E.step_trigger ~patches:[patch] ~rosters:[]
-      ~eval_gate:(fun _ -> true) ~owner_of_subject:(fun ~subject_key:_ -> None) E.empty_state envelope in
-  let fingerprint = Agent_core_sha256.(digest_string "private grant" |> to_hex) in
-  List.iter (fun (reason,word) ->
-    let addon_executor_for ~run_id:_ ~installation_id:_ ~action_id:_ =
-      if reason = E.Authority_unverified then E.Unverified_action else E.Webhook_action fingerprint in
-    let state, queued = E.stage_deliveries ~addon_executor_for ~now:2. ~due_for:(fun _ -> None) selected effects in
-    let delivery = only queued in
-    write (E.settle_delivery state ~id:delivery.id (Some (E.Addon_act_held reason)));
-    let snapshot =
-      exec_ok ~config ~caller:admin ~allow_mutations:false
-        {|{ patchbay {
-              state { __typename }
-              patches {
-                id name description enabled operatorAuthority toml
-                utilities { id kind } inserts { id }
-                cables { id fromJack toJack fromJackProduced wake whenFilter excludeActor gate }
-              }
-              pendingDeliveries { deliveryId patchId cableId fromJack toJack plannedAt eventId target status detail }
-           } }|}
-      |> gql_member "data" |> gql_member "patchbay" in
-    Alcotest.(check string) "operator loaded the queued request" "PatchbayStateLoaded"
-      (snapshot |> gql_member "state" |> gql_member "__typename" |> gql_string);
-    let row = snapshot |> gql_member "pendingDeliveries" |> gql_list |> only in
-    let saved = snapshot |> gql_member "patches" |> gql_list |> only in
-    let cable = saved |> gql_member "cables" |> gql_list |> only in
-    let value obj key = gql_member key obj |> gql_string in
-    Alcotest.(check (list string)) "a held action opens its saved cable"
-      [value saved "id"; value cable "id"; value cable "fromJack"; value cable "toJack"]
-      (List.map (value row) ["patchId"; "cableId"; "fromJack"; "toJack"]);
-    Alcotest.(check string) "typed action hold" word (gql_member "status" row |> gql_string);
-    Alcotest.(check bool) "safe action guidance" true (Option.is_some (gql_string_opt (gql_member "detail" row)));
-    (* The browser can replay the operator's actual GraphQL response from
-       this isolated workspace. Emit only the checked, public fixture. *)
-    let wire = Yojson.Safe.to_string snapshot in
-    List.iter (fun secret ->
-      Alcotest.(check bool) "no private input or grant in the reading" false
-        (String_util.contains_substring wire secret))
-      [fingerprint; "private-task"; "private-revision"; base_path; "provider-secret"];
-    Printf.printf "Patchbay delivery fixture %s\n%!" wire)
-    [ E.Authority_unverified, "AUTHORITY_UNVERIFIED"; E.Authority_unavailable, "AUTHORITY_UNAVAILABLE";
-      E.Authority_changed, "AUTHORITY_CHANGED"; E.Worker_not_ready, "WORKER_NOT_READY";
-      E.Request_target_conflict, "REQUEST_TARGET_CONFLICT" ];
-  List.iter (fun contents ->
-    write_raw path contents;
-    List.iter (fun caller ->
-      Alcotest.(check bool) "malformed state does not claim an empty queue" true
-        (read ~caller "PatchbayStateMalformed" = `Null))
-      [admin; worker; admin_pat])
-    [{|{"pending_deliveries":[{"detail":"provider-secret"|};
-     Printf.sprintf {|{"version":%d,"provider-secret":true}|} E.state_version];
-  write_raw path {|{"version":2}|};
-  let legacy = exec_ok ~config ~caller:admin ~allow_mutations:false
-      "{ patchbay { state { ... on PatchbayStateMalformed { detail } } } }"
-    |> gql_member "data" |> gql_member "patchbay" |> gql_member "state" in
-  Alcotest.(check string) "operators can still identify an incompatible state version"
-    (Printf.sprintf "unsupported patchbay state version 2 (this build reads %d)" E.state_version)
-    (gql_string (gql_member "detail" legacy));
-  Unix.unlink path;
-  Unix.mkdir path 0o700;
-  Alcotest.(check bool) "unreadable state does not claim an empty queue" true
-    (read "PatchbayStateUnreadable" = `Null)
-
 (* Query.patchbay shows why the Goal ledger producer does not read on: null
-   while it reads, the row the engine refused, a ledger it could not read, a
-   pass that raised, or that its file cannot be read. *)
+   while it reads, a ledger it could not read, a pass that raised, or that
+   its file cannot be read. *)
 let test_patchbay_goal_producer_hold () =
   with_workspace @@ fun ~base_path ~config ->
   let path =
@@ -7507,7 +7090,6 @@ let test_patchbay_goal_producer_hold () =
   let hold () =
     exec_ok ~config ~allow_mutations:false
       {|{ patchbay { goalProducerHold { __typename
-          ... on PatchbayGoalProducerRefused { eventId refusal detail since }
           ... on PatchbayGoalProducerLedgerUnreadable { detail since }
           ... on PatchbayGoalProducerPassRaised { detail since }
           ... on PatchbayGoalProducerFileUnreadable { detail } } } }|}
@@ -7521,16 +7103,6 @@ let test_patchbay_goal_producer_hold () =
   (match hold () with
    | `Null -> ()
    | other -> Alcotest.failf "expected null while reading, got %s" (Yojson.Safe.to_string other));
-  write_raw path
-    {|{"cursor":{"kind":"start_of_file"},"goals":{},"held":{"kind":"engine_refused_row","event_id":"row-7","refusal":"state_malformed","detail":"bad state","since":1700000000.5}}|};
-  let refused = hold () in
-  Alcotest.(check string) "the refused row" "PatchbayGoalProducerRefused"
-    (gql_string (gql_member "__typename" refused));
-  Alcotest.(check string) "its event id" "row-7" (gql_string (gql_member "eventId" refused));
-  Alcotest.(check string) "the refusal" "STATE_MALFORMED" (gql_string (gql_member "refusal" refused));
-  Alcotest.(check string) "the detail" "bad state" (gql_string (gql_member "detail" refused));
-  Alcotest.(check (option (float 0.))) "since" (Some 1700000000.5)
-    (gql_float_opt (gql_member "since" refused));
   List.iter
     (fun (kind, typename) ->
       write_raw path
@@ -7551,10 +7123,10 @@ let test_patchbay_goal_producer_hold () =
   Alcotest.(check bool) "with why" true
     (Option.is_some (gql_string_opt (gql_member "detail" unreadable)))
 
-(* 18. PatchbayCable.{lastSubjectKey,lastFiredAt}, PatchbaySnapshot.configuredKeeperNames,
-       and Mutation.setKeeperGroup (assign, unassign, missing group/profile,
-       validation, CanAdmin RBAC, GET rejection). *)
-let test_patchbay_cable_activity_and_set_keeper_group () =
+(* 18. PatchbaySnapshot.configuredKeeperNames and Mutation.setKeeperGroup
+       (assign, unassign, missing group/profile, validation, CanAdmin RBAC,
+       GET rejection). *)
+let test_patchbay_configured_keepers_and_set_keeper_group () =
   with_workspace @@ fun ~base_path ~config ->
   Alcotest.(check bool)
     "field_permissions declares Mutation.setKeeperGroup with CanAdmin" true
@@ -7567,106 +7139,24 @@ let test_patchbay_cable_activity_and_set_keeper_group () =
     Config_dir_resolver.config_root_path_for_base_path ~base_path
   in
   let groups_dir = Filename.concat config_root "groups" in
-  let patches_dir = Filename.concat config_root "patches" in
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
   mkdir_p groups_dir;
-  mkdir_p patches_dir;
   mkdir_p keepers_dir;
   write_raw (Filename.concat groups_dir "builders.toml")
     "[group]\nname = \"Builders\"\ndescription = \"\"\ninstructions = \"\"\ngoals = []\n";
   let keeper_path = Filename.concat keepers_dir "dev-one.toml" in
   write_raw keeper_path
     "[keeper]\nname = \"dev-one\"\ninstructions = \"Build cleanly\"\n";
-  write_raw (Filename.concat patches_dir "live-flow.toml")
-    "[patch]\nname = \"Live Flow\"\ndescription = \"\"\nenabled = true\n\
-     operator_authority = false\n\n\
-     [[cables]]\nid = \"c-live\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
-     to = \"group:builders.in.dispatch_one\"\nwake = \"now\"\nwhen = \"any\"\n\
-     exclude_actor = false\n\n\
-     [[cables]]\nid = \"c-idle\"\nfrom = \"domain:verifier.out.verdict_approved\"\n\
-     to = \"keeper:dev-one.in.inbox\"\nwake = \"carry\"\nwhen = \"any\"\n\
-     exclude_actor = false\n";
-  write_raw (Filename.concat config_root "patchbay-state.json")
-    {|{
-        "version": 3,
-        "goal_inputs": [],
-        "last_goal_event": null,
-        "task_outputs": [],
-        "routed_task_sequence": 0,
-        "last_task_input": null,
-        "pending_sources": [],
-        "code_sources": [],
-        "code_turns": [],
-        "pending_deliveries": [],
-        "next_seq": 2,
-        "join_arrivals": [],
-        "sample_hold_digests": [],
-        "stall_announcements": [],
-        "cable_activity": [
-          {
-            "patch_id": "live-flow",
-            "cable_id": "c-live",
-            "subject_key": "task-123",
-            "digest": "task:8:task-123@2:r9",
-            "fired_at": 1700001234.5
-          }
-        ],
-        "group_rr_cursor": [],
-        "group_inboxes": []
-      }|};
   let read_q =
-    {|{
-        patchbay {
-          state {
-            __typename
-            ... on PatchbayStateAbsent { absent }
-            ... on PatchbayStateLoaded { loaded }
-            ... on PatchbayStateMalformed { detail }
-            ... on PatchbayStateUnreadable { detail }
-          }
-          configuredKeeperNames
-          groups { id members { name } }
-          patches {
-            id
-            cables { id lastDigest lastSubjectKey lastFiredAt }
-          }
-        }
-      }|}
+    "{ patchbay { configuredKeeperNames groups { id members { name } } } }"
   in
   let snap1 =
     exec_ok ~config ~allow_mutations:false read_q
     |> gql_member "data" |> gql_member "patchbay"
   in
-  Alcotest.(check string)
-    "cable_activity state parses cleanly" "PatchbayStateLoaded"
-    (gql_string (gql_member "__typename" (gql_member "state" snap1)));
   Alcotest.(check (list string))
     "configuredKeeperNames exposed on PatchbaySnapshot" [ "dev-one" ]
     (List.map gql_string (gql_list (gql_member "configuredKeeperNames" snap1)));
-  let cables =
-    gql_list (gql_member "patches" snap1)
-    |> List.hd |> gql_member "cables" |> gql_list
-  in
-  let find_cable cid =
-    List.find (fun c -> String.equal (gql_string (gql_member "id" c)) cid) cables
-  in
-  let c_live = find_cable "c-live" in
-  Alcotest.(check (option string))
-    "c-live lastDigest from cable_activity" (Some "task:8:task-123@2:r9")
-    (gql_string_opt (gql_member "lastDigest" c_live));
-  Alcotest.(check (option string))
-    "c-live lastSubjectKey" (Some "task-123")
-    (gql_string_opt (gql_member "lastSubjectKey" c_live));
-  Alcotest.(check (option (float 0.001)))
-    "c-live lastFiredAt" (Some 1700001234.5)
-    (gql_float_opt (gql_member "lastFiredAt" c_live));
-  let c_idle = find_cable "c-idle" in
-  Alcotest.(check (option string))
-    "c-idle lastSubjectKey null" None
-    (gql_string_opt (gql_member "lastSubjectKey" c_idle));
-  Alcotest.(check (option (float 0.001)))
-    "c-idle lastFiredAt null" None
-    (gql_float_opt (gql_member "lastFiredAt" c_idle));
   (* Mutation.setKeeperGroup *)
   let set_mut =
     {|mutation SetKeeperGroup($keeperName: String!, $groupId: String) {
@@ -9240,10 +8730,8 @@ let () =
             `Quick test_relay_shaped_query
         ] )
     ; ( "patchbay"
-      , [ test_case "Query.patchbay snapshot, unresolved statuses, tools, stateError"
-            `Quick test_patchbay_query_and_state_error
-        ; test_case "pending deliveries follow the receiver and stay operator-only"
-            `Quick test_patchbay_pending_deliveries
+      , [ test_case "Query.patchbay snapshot, unresolved statuses, tools"
+            `Quick test_patchbay_query
         ; test_case "patchbay goalProducerHold shows why the Goal producer stopped"
             `Quick test_patchbay_goal_producer_hold
         ; test_case "savePatch and deletePatch validation and 2-tier authority"
@@ -9264,10 +8752,8 @@ let () =
              stored value"
             `Quick
             test_patchbay_keeper_refusal_over_unparsable_patch_quotes_no_stored_value
-        ; test_case "Query.patchbay reads [[inserts]] from a patch file" `Quick
-            test_patchbay_query_reads_inserts_from_a_file
-        ; test_case "Query.patchbay availableAddons visibility and path sanitization"
-            `Quick test_patchbay_available_addons_visibility_and_path_sanitization
+        ; test_case "Query.patchbay availableAddons visibility"
+            `Quick test_patchbay_available_addons_visibility
         ; test_case
             "Query.patchbay produced counts utility outputs and installed add-ons"
             `Quick test_patchbay_produced_counts_utility_outputs_and_installed_addons
@@ -9284,8 +8770,8 @@ let () =
             `Quick test_patchbay_save_keeper_group_refuses_unknown_goal
         ; test_case "patchbay field_permissions, RBAC narrowing, GET mutation rejection"
             `Quick test_patchbay_rbac_and_get_mutation_rejection
-        ; test_case "cable lastSubjectKey/lastFiredAt, configuredKeeperNames, setKeeperGroup"
-            `Quick test_patchbay_cable_activity_and_set_keeper_group
+        ; test_case "configuredKeeperNames, setKeeperGroup"
+            `Quick test_patchbay_configured_keepers_and_set_keeper_group
         ; test_case "patch archetype/cover round-trip, validation, and lock-safe delete"
             `Quick test_patchbay_archetype_and_cover_roundtrip
         ; test_case "patch mounted, pinned bays and stage layout"

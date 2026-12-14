@@ -1,7 +1,7 @@
 # Role seats: assign real Keepers/groups before enabling this template.
 [patch]
 name = "IT 제품 개발·리뷰·배포"
-description = "Submitted Task -> review, producer verdict -> fix or approval; approval + completion of the same Task -> release. The release team also receives a review stall when an unchanged submission repeats."
+description = "Submitted Task -> review, producer verdict -> fix or approval; approval -> release when a release Keeper is idle."
 enabled = false
 operator_authority = false
 archetype = "pipeline"
@@ -11,11 +11,6 @@ cover = "it-studio"
 id = "verdict-mux"
 kind = "switch"
 branches = ["ok=verdict:approved", "fix=verdict:rejected"]
-
-[[utilities]]
-id = "ship-join"
-kind = "join"
-slots = ["review", "done"]
 
 [[utilities]]
 id = "deploy-vca"
@@ -47,24 +42,8 @@ when = "any"
 exclude_actor = true
 
 [[cables]]
-id = "mux-ok-join"
+id = "mux-ok-vca"
 from = "utility:verdict-mux.out.branch:ok"
-to = "utility:ship-join.in.slot:review"
-wake = "now"
-when = "any"
-exclude_actor = false
-
-[[cables]]
-id = "task-done-join"
-from = "domain:tasks.out.task_done"
-to = "utility:ship-join.in.slot:done"
-wake = "now"
-when = "any"
-exclude_actor = false
-
-[[cables]]
-id = "join-to-vca"
-from = "utility:ship-join.out.fire"
 to = "utility:deploy-vca.in.trigger"
 wake = "now"
 when = "any"
@@ -73,14 +52,6 @@ exclude_actor = false
 [[cables]]
 id = "vca-to-sre"
 from = "utility:deploy-vca.out.fire"
-to = "group:sre-release.in.dispatch_one"
-wake = "now"
-when = "any"
-exclude_actor = false
-
-[[cables]]
-id = "stall-to-sre"
-from = "group:code-review.out.stalled"
 to = "group:sre-release.in.dispatch_one"
 wake = "now"
 when = "any"

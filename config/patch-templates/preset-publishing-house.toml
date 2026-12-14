@@ -1,16 +1,11 @@
 # Role seats: assign real Keepers/groups before enabling this template.
 [patch]
 name = "출판 원고·교열·조판·인쇄"
-description = "Manuscript Task submission -> copy edit and parallel layout notification; submission + verdict on that same manuscript Task -> chief. Only an editing stall alerts the chief on a repeated draft. Layout is independent."
+description = "Manuscript Task submission -> copy edit and parallel layout notification; approval of that manuscript Task -> approval_clear -> chief. Layout completion is independent."
 enabled = false
 operator_authority = false
 archetype = "pipeline"
 cover = "publishing-house"
-
-[[utilities]]
-id = "press-join"
-kind = "join"
-slots = ["proof", "draft"]
 
 [[utilities]]
 id = "print-gate"
@@ -42,24 +37,8 @@ when = "any"
 exclude_actor = true
 
 [[cables]]
-id = "proof-ok-join"
+id = "proof-ok-gate"
 from = "group:writers-desk.out.verdict_approved"
-to = "utility:press-join.in.slot:proof"
-wake = "now"
-when = "any"
-exclude_actor = false
-
-[[cables]]
-id = "draft-ready-join"
-from = "group:writers-desk.out.task_submitted"
-to = "utility:press-join.in.slot:draft"
-wake = "now"
-when = "any"
-exclude_actor = false
-
-[[cables]]
-id = "press-to-gate"
-from = "utility:press-join.out.fire"
 to = "utility:print-gate.in.trigger"
 wake = "now"
 when = "any"
@@ -68,14 +47,6 @@ exclude_actor = false
 [[cables]]
 id = "gate-to-chief"
 from = "utility:print-gate.out.fire"
-to = "group:chief-press.in.dispatch_one"
-wake = "now"
-when = "any"
-exclude_actor = false
-
-[[cables]]
-id = "edit-stall-chief"
-from = "group:copy-edit.out.stalled"
 to = "group:chief-press.in.dispatch_one"
 wake = "now"
 when = "any"

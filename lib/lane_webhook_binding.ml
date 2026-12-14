@@ -106,7 +106,7 @@ let principal = function
   | Keeper keeper -> Lane_webhook_grant.principal_json keeper |> Result.map_error (fun _ -> Identity_unavailable)
 let keeper_recipient_at_selection = Lane_webhook_grant.keeper_recipient_at_selection
 let keeper_subject keeper = Lane_webhook_grant.keeper_subject keeper |> Result.map_error (fun _ -> Identity_unavailable)
-let load_with_declarations ~config ~installation_id =
+let load ~config ~installation_id =
   let base_path = config.Workspace.base_path in
   let resolved = Config_dir_resolver.resolve_for_base_path ~base_path in
   let* () = match resolved.status with
@@ -117,10 +117,8 @@ let load_with_declarations ~config ~installation_id =
       ~directory:(Lane_addon_config.directory ~config_root:resolved.config_root.path)) in
   if not snapshot.complete then Error Configuration_unavailable else
   match List.filter (fun (d:Lane_addon_config.declaration) -> String.equal d.id installation_id) snapshot.declarations with
-  | [d] when d.enabled -> Ok (d, snapshot.declarations)
+  | [d] when d.enabled -> Ok d
   | [] | [_] | _::_::_ -> Error Binding_unavailable
-let load ~config ~installation_id =
-  Result.map fst (load_with_declarations ~config ~installation_id)
 let owner ~config (d:Lane_addon_config.declaration) =
   Lane_addon_runtime.installation_keeper_owner_at_revision ~config ~installation_id:d.id ~run_id:d.run_id ~configuration_revision:d.revision
 let resolve_inbound ~config ~installation_id ~binding_id =
@@ -146,25 +144,16 @@ let read_inbound_secret_for_remote_registration
 let resolve_outbound ~config ~installation_id ~binding_id =
   let* declaration = load ~config ~installation_id in
   make_outbound ~declaration ~owner:(owner ~config declaration) ~principal ~read_key:(read_key ~base_path:config.base_path) ~binding_id
-let outbound_for_action ~config ~run_id ~installation_id ~action_id ~resolve_owner =
-  let* declaration,declarations = load_with_declarations ~config ~installation_id in
+let find_outbound ~config ~run_id ~installation_id ~action_id =
+  let* declaration = load ~config ~installation_id in
   if not (String.equal run_id declaration.run_id) then Error Owner_mismatch else
   match List.find_opt (fun (item:C.t) -> match item.direction with
     | Inbound _ -> false | Outbound port -> String.equal port.action_id action_id) declaration.webhooks with
   | None -> Ok (Lane_addon_runtime.Package_at_revision declaration.revision)
   | Some item ->
-    let+ value = make_outbound ~declaration ~owner:(resolve_owner ~declarations declaration)
+    let+ value = make_outbound ~declaration ~owner:(owner ~config declaration)
         ~principal ~read_key:(read_key ~base_path:config.base_path) ~binding_id:item.id in
     Lane_addon_runtime.Host_webhook value
-let plan_outbound ~config ~run_id ~installation_id ~action_id =
-  let+ planned = outbound_for_action ~config ~run_id ~installation_id ~action_id
-      ~resolve_owner:Lane_addon_runtime.declared_keeper_owner in
-  match planned with
-  | Lane_addon_runtime.Package_at_revision revision -> Lane_addon_runtime.Package_at_revision revision
-  | Lane_addon_runtime.Host_webhook binding -> Lane_addon_runtime.Host_webhook binding.connection.authority_revision
-let find_outbound ~config ~run_id ~installation_id ~action_id =
-  outbound_for_action ~config ~run_id ~installation_id ~action_id
-    ~resolve_owner:(fun ~declarations:_ declaration -> owner ~config declaration)
 let provision ~config ~caller ~keeper ~installation_id ~binding_id ~expected_source_revision ~key =
   let* declaration = load ~config ~installation_id |> Result.map_error (fun _ -> Lane_webhook_grant.Connection_denied) in
   let* existing = Lane_addon_runtime.installation_keeper_owner_for_provision ~config ~installation_id

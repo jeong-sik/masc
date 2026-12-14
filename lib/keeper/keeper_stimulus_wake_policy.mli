@@ -25,7 +25,8 @@ type input_kind =
     - [At_tick]: coalesce onto the Keeper's deterministic staggered tick grid.
     - [Carry]: persist the input without notifying the Keeper. An independently
       opened turn can carry it. At a due periodic boundary, a queued approved
-      Task is served even when spontaneous activity is disabled for the Keeper
+      Task or a patchbay event its cable carried is served even when
+      spontaneous activity is disabled for the Keeper
       (RFC keeper-reaction-and-queue §4.2 and §5.5). *)
 type stimulus_wake_policy =
   | Now
@@ -42,11 +43,18 @@ val task_verdict_wake_policy :
 val urgency_of_stimulus_wake_policy :
   stimulus_wake_policy -> Keeper_event_queue.urgency
 
+val stimulus_wake_policy_of_urgency :
+  Keeper_event_queue.urgency -> stimulus_wake_policy
+(** Inverse of {!urgency_of_stimulus_wake_policy}: the wake a recorded urgency
+    stands for. *)
+
 val effective_urgency : Keeper_event_queue.stimulus -> Keeper_event_queue.urgency
 (** Verdicts carry the authority that owns their wake timing. Other inputs
     retain the timing their producer recorded. The queued row stays intact. *)
 
-val exact_occurrence :
-  Keeper_event_queue.stimulus -> Keeper_event_queue.scheduled_wake -> bool
-(** Both stored IDs must match the instance, schedule, deadline and payload
-    digest used by the schedule runner. *)
+val carried : Keeper_event_queue.stimulus -> bool
+(** Whether the row opens no turn of its own: a patchbay cable's event whose
+    cable chose [carry], or a Task outcome whose verdict the policy table
+    carries. Such a row is served at a due periodic boundary, or by a turn
+    that runs for another reason. Every other row gives the cycle that reads
+    it a reason for a turn, whatever urgency it was queued with. *)

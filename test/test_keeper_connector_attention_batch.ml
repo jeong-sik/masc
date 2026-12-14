@@ -236,7 +236,7 @@ let scheduled_wake_stimulus ~occurrence ~arrived_at : Q.stimulus =
   ; arrived_at
   ; payload =
       Q.Schedule_due
-        { patchbay = None; occurrence_id
+        { occurrence_id
         ; schedule_instance_id = "instance-batch"
         ; schedule_id = "schedule-batch"
         ; due_at = arrived_at
@@ -281,7 +281,8 @@ let connector_event_ids_of_queue queue =
        | Q.Completion_authority_rejected _
        | Q.Task_outcome _
        | Q.Task_cancelled _ | Q.Workspace_message _
-       | Q.Delegate_completed _ | Q.Composition_completed _ | Q.Tool_result_ready _ | Q.Owned_job_completed _ -> None)
+       | Q.Delegate_completed _ | Q.Composition_completed _ | Q.Tool_result_ready _ | Q.Owned_job_completed _
+       | Q.Patchbay_event _ -> None)
   |> List.sort String.compare
 ;;
 
@@ -394,7 +395,7 @@ let test_scheduled_batches_preserve_result_delivery () =
     let scheduled id arrived_at result_delivery : Q.stimulus =
       { post_id = id; urgency = Q.Immediate; arrived_at
       ; payload = Q.Schedule_due
-          { patchbay = None; occurrence_id = id; schedule_instance_id = "instance-" ^ id
+          { occurrence_id = id; schedule_instance_id = "instance-" ^ id
           ; schedule_id = "schedule-" ^ id; due_at = arrived_at
           ; payload_digest = "digest-" ^ id; title = None
           ; message = "independent request " ^ id; result_delivery } } in
@@ -1784,7 +1785,9 @@ let test_checkpoint_preserves_results_and_services_successors () =
                                          car_reason="original reason";car_authority=authority}
       ; Q.Task_cancelled {tc_task_id="cancelled-task";tc_cancelled_by="original-owner";tc_reason=Some "cancelled"}
       ; Q.Task_outcome {to_task_id="approved-task";to_verification_id="approved";
-                        to_producer=keeper_name;to_authority=authority} ] in
+                        to_producer=keeper_name;to_authority=authority}
+      ; Q.Patchbay_event {pe_event_id="original-event";pe_sentence="original sentence";
+                         pe_outcome=None;pe_operator_authority=false;pe_cue=None} ] in
     let originals = List.mapi (fun index payload ->
       let post_id = Printf.sprintf "original-%d" index in
       let source : Q.stimulus = {post_id;urgency=Immediate;arrived_at=1.;payload} in

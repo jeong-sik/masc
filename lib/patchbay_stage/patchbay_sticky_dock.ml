@@ -76,7 +76,6 @@ type module_template =
   | Tpl_schedule
   | Tpl_addon
   | Tpl_tool
-  | Tpl_utility_join
   | Tpl_utility_gate
   | Tpl_utility_switch
 
@@ -89,7 +88,6 @@ let module_template_to_string = function
   | Tpl_schedule -> "schedule"
   | Tpl_addon -> "addon"
   | Tpl_tool -> "tool"
-  | Tpl_utility_join -> "utility_join"
   | Tpl_utility_gate -> "utility_gate"
   | Tpl_utility_switch -> "utility_switch"
 
@@ -99,7 +97,6 @@ let template_is_output_only = function
   | Tpl_group
   | Tpl_fusion
   | Tpl_addon
-  | Tpl_utility_join
   | Tpl_utility_gate
   | Tpl_utility_switch ->
       false
@@ -297,7 +294,6 @@ let default_wake_of_in_port = function
   | FC.In_fusion_deliberate
   | FC.In_addon_refresh
   | FC.In_addon_act _
-  | FC.In_utility_slot _
   | FC.In_utility_trigger ->
       FC.Wake_now
 
@@ -310,7 +306,6 @@ let default_exclude_of_in_port ~is_feedback = function
   | FC.In_fusion_deliberate
   | FC.In_addon_refresh
   | FC.In_addon_act _
-  | FC.In_utility_slot _
   | FC.In_utility_trigger ->
       is_feedback
 
@@ -321,7 +316,6 @@ let is_undeclared_switch_branch = function
   | FC.Incompatible_module_port _
   | FC.Invalid_quorum _
   | FC.Undeclared_utility _
-  | FC.Undeclared_join_slot _
   | FC.Disjoint_payload_refs _ ->
       false
 
@@ -406,20 +400,20 @@ let group_out_options : intake_option list =
     opt FC.Out_verdict_approved "검증 승인 (verdict_approved)";
     opt FC.Out_verdict_rejected "검증 반려 (verdict_rejected)";
     opt FC.Out_turn_closed "턴 종료 (turn_closed)";
+    opt FC.Out_approval_requested "도구 승인 요청 (approval_requested)";
+    opt FC.Out_approval_approved "도구 승인 허용 (approval_approved)";
+    opt FC.Out_approval_rejected "도구 승인 거절 (approval_rejected)";
     opt FC.Out_group_all_idle "전원 대기 (all_idle)";
-    opt FC.Out_stalled "정체 (stalled)";
   ]
 
-(* The parser and layout still accept saved wires for these legacy observers.
-   Only results of a tool run have a producer. Publishing via a Board tool
-   is also a tool result, not a general Board event. *)
+(* The parser and layout still accept a saved wire from a tool's call port.
+   Nothing produces that event: a tool run is heard at its result. *)
 let legacy_output ({ owner; port } : FC.out_jack) =
   match owner with
-  | FC.Mod_board _ -> true
   | FC.Mod_tool _ -> FC.equal_out_port port FC.Out_tool_called
-  | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
-  | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_schedule _ | FC.Mod_addon _
-  | FC.Mod_utility _ -> false
+  | FC.Mod_board _ | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _
+  | FC.Mod_tasks | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_schedule _
+  | FC.Mod_addon _ | FC.Mod_utility _ -> false
 
 let candidate_out_options ~(for_splice : bool) (ctx : patch_context)
     (addr : FC.module_addr) : intake_option list =
@@ -435,7 +429,9 @@ let candidate_out_options ~(for_splice : bool) (ctx : patch_context)
           opt FC.Out_task_created "작업 생성 (task_created)";
           opt FC.Out_verdict_approved "검증 승인 (verdict_approved)";
           opt FC.Out_verdict_rejected "검증 반려 (verdict_rejected)";
-          opt FC.Out_stalled "정체 탈출 (stalled)";
+          opt FC.Out_approval_requested "도구 승인 요청 (approval_requested)";
+          opt FC.Out_approval_approved "도구 승인 허용 (approval_approved)";
+          opt FC.Out_approval_rejected "도구 승인 거절 (approval_rejected)";
         ]
   | FC.Mod_group _ -> group_out_options
   | FC.Mod_goal _ ->
@@ -472,7 +468,12 @@ let candidate_out_options ~(for_splice : bool) (ctx : patch_context)
           opt FC.Out_fusion_settled "심의 확정 (settled)";
           opt FC.Out_fusion_degraded "심의 저하 (degraded)";
         ]
-  | FC.Mod_board _ -> []
+  | FC.Mod_board _ ->
+      [
+        opt FC.Out_board_post_published "게시글 발행 (post_published)";
+        opt FC.Out_board_comment_published "댓글 발행 (comment_published)";
+        opt FC.Out_board_upvoted "추천 (upvoted)";
+      ]
   | FC.Mod_schedule _ ->
       [
         opt FC.Out_schedule_tick "스케줄 틱 (tick)";
@@ -502,7 +503,7 @@ let candidate_out_options ~(for_splice : bool) (ctx : patch_context)
   | FC.Mod_utility uid -> (
       match find_utility_decl ctx.utilities uid with
       | None -> []
-      | Some { kind = FC.Util_join _ | FC.Util_gate | FC.Util_fusion_seat; _ } ->
+      | Some { kind = FC.Util_gate | FC.Util_fusion_seat; _ } ->
           [ opt FC.Out_utility_fire "통과 (fire)" ]
       | Some { kind = FC.Util_switch branches; _ } ->
           List.map
@@ -520,22 +521,6 @@ type in_candidates_result =
       is_group : bool;
     }
 
-let first_unoccupied_join_slot (ctx : patch_context) (uid : FC.slug)
-    (slots : string list) =
-  let occupied s =
-    List.exists
-      (fun (c : BL.cable_edge) ->
-        FC.equal_module_addr c.BL.to_jack.FC.target (FC.Mod_utility uid)
-        && FC.equal_in_port c.BL.to_jack.FC.port (FC.In_utility_slot s))
-      ctx.cables
-  in
-  match List.find_opt (fun s -> not (occupied s)) slots with
-  | Some free -> Some ("slot:" ^ free)
-  | None -> (
-      match slots with
-      | first :: _ -> Some ("slot:" ^ first)
-      | [] -> None)
-
 let candidate_in_options (ctx : patch_context) (addr : FC.module_addr) =
   match addr with
   | FC.Mod_keeper _ ->
@@ -551,7 +536,7 @@ let candidate_in_options (ctx : patch_context) (addr : FC.module_addr) =
         {
           options =
             [
-              { key = "dispatch_one"; label = "쉬는 Keeper 1명 (dispatch_one)" };
+              { key = "dispatch_one"; label = "구성원 1명 (dispatch_one)" };
               { key = "route_owner"; label = "원 작성자 (route_owner)" };
               { key = "broadcast"; label = "그룹 전체 (broadcast)" };
               { key = "quorum"; label = "k명 합동 (quorum:k)" };
@@ -619,23 +604,7 @@ let candidate_in_options (ctx : patch_context) (addr : FC.module_addr) =
               default_key = Some "trigger";
               has_operator_option = false;
               is_group = false;
-            }
-      | Some { kind = FC.Util_join slots; _ } -> (
-          match slots with
-          | [] -> In_empty
-          | _ :: _ ->
-              let options =
-                List.map
-                  (fun s -> { key = "slot:" ^ s; label = "슬롯: " ^ s })
-                  slots
-              in
-              In_available
-                {
-                  options;
-                  default_key = first_unoccupied_join_slot ctx uid slots;
-                  has_operator_option = false;
-                  is_group = false;
-                }))
+            })
   | FC.Mod_goal _
   | FC.Mod_tasks
   | FC.Mod_verifier
@@ -704,12 +673,7 @@ let concrete_card_in_jacks (ctx : patch_context) (dst_addr : FC.module_addr) :
       | None -> Card_in_finite []
       | Some { kind = FC.Util_gate | FC.Util_switch _ | FC.Util_fusion_seat; _ } ->
           Card_in_finite
-            [ { FC.target = dst_addr; FC.port = FC.In_utility_trigger } ]
-      | Some { kind = FC.Util_join slots; _ } ->
-          Card_in_finite
-            (List.map
-               (fun s -> { FC.target = dst_addr; FC.port = FC.In_utility_slot s })
-               slots))
+            [ { FC.target = dst_addr; FC.port = FC.In_utility_trigger } ])
   | FC.Mod_goal _
   | FC.Mod_tasks
   | FC.Mod_verifier
@@ -1066,7 +1030,6 @@ let evaluate_target_compatibility ~(ctx : patch_context)
                 | Tpl_schedule
                 | Tpl_addon
                 | Tpl_tool
-                | Tpl_utility_join
                 | Tpl_utility_gate
                 | Tpl_utility_switch ->
                     Ok ()))
@@ -1417,21 +1380,6 @@ let template_identity_questions (ctx : patch_context) (tpl : module_template) =
               { placeholder = "masc_transition"; suggestions = ctx.known_tools };
         };
       ]
-  | Tpl_utility_join ->
-      [
-        {
-          field_id = "utility_id";
-          prompt_ko = "합류(Join) 모듈 슬러그";
-          required = true;
-          kind = Q_slug { placeholder = "join-stage"; suggestions = [] };
-        };
-        {
-          field_id = "slots";
-          prompt_ko = "합류 슬롯 목록 (최소 2개)";
-          required = true;
-          kind = Q_string_list { min_items = 2; default_items = [ "a"; "b" ] };
-        };
-      ]
   | Tpl_utility_gate ->
       [
         {
@@ -1593,7 +1541,7 @@ let questions_for_drop ~(ctx : patch_context) ~(subject : drag_subject)
                     {
                       options =
                         [
-                          { key = "dispatch_one"; label = "쉬는 Keeper 1명 (dispatch_one)" };
+                          { key = "dispatch_one"; label = "구성원 1명 (dispatch_one)" };
                           { key = "route_owner"; label = "원 작성자 (route_owner)" };
                           { key = "broadcast"; label = "그룹 전체 (broadcast)" };
                           { key = "quorum"; label = "k명 합동 (quorum:k)" };
@@ -1663,7 +1611,6 @@ let questions_for_drop ~(ctx : patch_context) ~(subject : drag_subject)
         | Tpl_board
         | Tpl_schedule
         | Tpl_tool
-        | Tpl_utility_join
         | Tpl_utility_gate ->
             []
       in
@@ -1713,8 +1660,7 @@ let questions_for_drop ~(ctx : patch_context) ~(subject : drag_subject)
   | Drag_cable_from_jack out_j, Snap_in_card dst_addr ->
       let in_qs =
         match candidate_in_options ctx dst_addr with
-        | In_available { options; default_key; has_operator_option = _; is_group }
-          ->
+        | In_available { options; default_key; has_operator_option = _; is_group } ->
             let options, default_key =
               filter_in_options_for_out ~cables:ctx.cables out_j dst_addr options
                 default_key
@@ -2244,20 +2190,6 @@ let resolve_template_module (ctx : patch_context) (tpl : module_template)
           | Ok a -> Ok (a, None)
           | Error detail ->
               Error (Invalid_answer { field_id = "tool_name"; detail }))
-  | Tpl_utility_join ->
-      Result.bind (get_string_answer ~required:true "utility_id" answers)
-        (fun raw ->
-          match FC.validate_slug raw with
-          | Error detail ->
-              Error (Invalid_answer { field_id = "utility_id"; detail })
-          | Ok slug ->
-              Result.bind (ensure_unique_util_id slug) (fun s ->
-                  Result.map
-                    (fun slots ->
-                      ( FC.Mod_utility s,
-                        Some { id = s; kind = FC.Util_join slots; gate_expr = None }
-                      ))
-                    (get_string_list_answer ~min_items:2 "slots" answers)))
   | Tpl_utility_gate ->
       Result.bind (get_string_answer ~required:true "utility_id" answers)
         (fun raw ->
@@ -2327,7 +2259,7 @@ let resolve_cable_meta_from_answers ~answers ~use_feedback_answers ~is_feedback
            ~default:(FC.wake_mode_to_string default_wake) "wake_mode" answers)
         (fun raw ->
           match FC.wake_mode_of_string raw with
-          | Some w when Patchbay_wake_laws.Delivery.cue w && not (FC.allows_steer cable.from_jack cable.to_jack) ->
+          | Some w when FC.equal_wake_mode w FC.Wake_steer && not (FC.allows_steer cable.from_jack cable.to_jack) ->
               Error (Invalid_answer
                 { field_id = "wake_mode"; detail = "steer requires a direct add-on output to a Keeper inbox" })
           | Some w -> Ok w
@@ -2756,13 +2688,12 @@ let commit_drop ~(ctx : patch_context) ~(asked_fields : string list)
             | Tpl_board
             | Tpl_schedule
             | Tpl_tool
-            | Tpl_utility_join
             | Tpl_utility_gate ->
                 false
           in
           let optional_in_port_default =
             match tpl with
-            | Tpl_addon | Tpl_utility_join -> true
+            | Tpl_addon -> true
             | Tpl_keeper
             | Tpl_group
             | Tpl_goal

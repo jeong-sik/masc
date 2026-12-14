@@ -5,18 +5,10 @@
     ([Config_dir_resolver.resolve_for_base_path]):
     - [<config_root>/groups/<id>.toml] via {!Keeper_group_config}
     - [<config_root>/patches/<id>.toml] via {!Patchbay_toml}
-    - [<config_root>/patchbay-state.json] via {!Patchbay_engine.state_of_yojson}
-      ([state] distinguishes loaded, absent, unreadable and malformed files.
-      [pendingDeliveries] lists delivery identities, status, planning timestamp
-      and the original jacks when known for an operator
-      reading loaded state. It is null for other readers or unloaded state
-      and empty when the loaded state has no pending deliveries. Raw receiver
-      errors and delivery payloads are private.)
     - [<config_root>/patchbay-goal-producer.json] via
       {!Patchbay_goal_producer.stopped} ([goalProducerHold]: why the last
-      pass stopped, as the Goal ledger row the engine refused, a ledger that
-      could not be read or a pass that raised, or why the file cannot be
-      read; [null] while the producer reads on)
+      pass stopped, as a ledger that could not be read or a pass that raised,
+      or why the file cannot be read; [null] while the producer reads on)
     - [<config_root>/lane-addons/*.toml] via {!Lane_addon_config.load}
       (declarative read-only; never starts workers)
     - MCP tool names from {!Config.all_tool_names} and
@@ -82,14 +74,22 @@ val make_fields :
     ('ctx -> (Workspace_utils.config * Lane_addon_sources.access, string) result) ->
   authorize_reseat:
     ('ctx -> (Workspace_utils.config * Lane_addon_sources.access, string) result) ->
+  authorize_cable_passages:
+    ('ctx -> (Workspace_utils.config * Lane_addon_sources.access, string) result) ->
   ('ctx, unit) Graphql.Schema.field list * ('ctx, unit) Graphql.Schema.field list
 (** Construct the [Query] fields ([patchbay], [patchbayDock],
-    [patchbayDockTargets], [patchbayDraft], [patchbayReseat]) and the six
+    [patchbayDockTargets], [patchbayDraft], [patchbayReseat],
+    [patchbayCablePassages]) and the six
     [Mutation] fields ([savePatch], [deletePatch], [saveKeeperGroup],
     [deleteKeeperGroup], [setKeeperGroup], [generateLaneCover]). The two dock
     fields store nothing; see {!Graphql_patchbay_dock}. [patchbayDraft] reads
     the editor's unsaved document as a patch, with the stages and cable routes
     a stored patch gets, and [patchbayReseat] reads it with another module in
     a seat it names ({!Patchbay_reseat}); neither stores anything.
+    [patchbayCablePassages] reads the newest lines the passage record holds
+    for one cable ({!Patchbay_passage_store.cable_lines}); a caller that is
+    not an operator reads the host paths in them as placeholders.
+    It also says, for each line that added a row to a Keeper's queue, whether
+    the queue holds the row at the time of the call.
     Must be invoked exactly once at top level when constructing the schema so
     every [Graphql.Schema.add_type] union registration executes once. *)

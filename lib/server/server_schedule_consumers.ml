@@ -589,32 +589,41 @@ let accept_keeper_wake_occurrence ?intake_token ~base_path ~keeper_name ~expecte
 
 let keeper_wake_stimulus_for_occurrence = Keeper_schedule_input.for_occurrence
 
-let dispatch_keeper_wake
-      ?patchbay_route
+(* Where a keeper-wake dispatch stopped. The Keeper's queue answers once.
+   Its answer stands when a later step fails: the row is in the queue, and
+   the occurrence handed over again finds it there. *)
+type keeper_wake_failure =
+  | Queue_not_asked of Schedule_runner.consumer_dispatch_error
+  | Failed_after_queue of
+      keeper_wake_acceptance * Schedule_runner.consumer_dispatch_error
+
+let keeper_wake_intake
       config
       ~now
       (signal : Schedule_runner.wake_signal)
       (request : Schedule_domain.schedule_request)
       ~commit_acceptance
-      _payload
   =
+  let not_asked result = Result.map_error (fun error -> Queue_not_asked error) result in
   let base_path = config.Workspace_utils.base_path in
   let* keeper_name, stimulus =
-    terminal_dispatch_result
-      (Keeper_schedule_input.for_routed_occurrence ~patchbay_route ~request
-         ~occurrence_id:(Schedule_occurrence_id.to_string signal.occurrence_id)
-         ~due_at:request.due_at ~arrived_at:now)
+    not_asked
+      (terminal_dispatch_result
+         (Keeper_schedule_input.for_occurrence ~request
+            ~occurrence_id:(Schedule_occurrence_id.to_string signal.occurrence_id)
+            ~due_at:request.due_at ~arrived_at:now))
   in
   let* wake =
     match Keeper_event_queue.scheduled_wake stimulus with
     | Some wake -> Ok wake
-    | None -> terminal_dispatch_result (Error "decoded keeper wake has no scheduled source")
+    | None ->
+      not_asked (terminal_dispatch_result (Error "decoded keeper wake has no scheduled source"))
   in
   let stimulus_id = Keeper_reaction_ledger.stimulus_id_of_event_queue stimulus in
   let* initial_disposition =
     match resolve_keeper_wake_occurrence ~base_path ~keeper_name ~stimulus_id with
     | Ok disposition -> Ok disposition
-    | Error detail -> retryable_dispatch_failure detail
+    | Error detail -> not_asked (retryable_dispatch_failure detail)
   in
   let intake_owner = resolved_occurrence_owner initial_disposition in
   (* The store is consulted only where enqueue or owner activation can
@@ -627,18 +636,23 @@ let dispatch_keeper_wake
     | Pending_at _ | Absent_at _ | Transfer_projecting_at _ ->
       read_owner_meta config intake_owner
       |> Result.map (fun read -> Owner_meta_consulted read)
+      |> not_asked
   in
   let dispatch_while_fenced intake_token =
     let* acceptance, stimulus =
-      accept_keeper_wake_with_source
-        ~intake_token
-        ~base_path
-        ~keeper_name
-        ~expected_owner:intake_owner
-        ~stimulus_id
-        ~now
-        ~wake
-        stimulus
+      not_asked
+        (accept_keeper_wake_with_source
+           ~intake_token
+           ~base_path
+           ~keeper_name
+           ~expected_owner:intake_owner
+           ~stimulus_id
+           ~now
+           ~wake
+           stimulus)
+    in
+    let after_queue result =
+      Result.map_error (fun error -> Failed_after_queue (acceptance, error)) result
     in
     let occurrence_status =
       match acceptance with
@@ -655,6 +669,8 @@ let dispatch_keeper_wake
     (* [accept_keeper_wake_occurrence] rejects an owner that differs from
        [intake_owner], so [owner_meta] is the activation Keeper's answer. *)
     let* activation_outcome =
+      after_queue
+      @@
       match acceptance, owner_meta with
       | (Already_acked | Already_cancelled), _ ->
         Ok Keeper_wake_activation_not_required
@@ -701,7 +717,7 @@ let dispatch_keeper_wake
           ; urgency = Keeper_event_queue.urgency_to_string stimulus.urgency
           ; post_id = stimulus.post_id; queue = keeper_event_queue_label
           ; stimulus = Keeper_event_queue.payload_kind_label stimulus.payload
-          ; patchbay_route; stimulus_id = Some stimulus_id
+          ; stimulus_id = Some stimulus_id
           ; reaction_ledger_status = Some Keeper_wake_reaction_ledger_recorded
           ; result_delivery_policy; occurrence_status; activation_outcome })
     in
@@ -710,8 +726,8 @@ let dispatch_keeper_wake
     | Already_pending _
     | Already_acked
     | Already_cancelled ->
-      let* acceptance_commit = commit_acceptance detail in
-      Ok (Schedule_runner.Work_accepted { detail; acceptance_commit })
+      let* acceptance_commit = after_queue (commit_acceptance detail) in
+      Ok (acceptance, Schedule_runner.Work_accepted { detail; acceptance_commit })
   in
   match
     Keeper_shutdown_intake_fence.run_durable_intake_if_open
@@ -721,11 +737,18 @@ let dispatch_keeper_wake
   with
   | Keeper_shutdown_intake_fence.Intake_committed result -> result
   | Keeper_shutdown_intake_fence.Intake_shutdown_reserved operation_id ->
-    retryable_dispatch_failure
-      (Printf.sprintf
-         "scheduled keeper wake rejected by shutdown fence keeper=%s operation=%s"
-         intake_owner
-         (Keeper_shutdown_types.Operation_id.to_string operation_id))
+    not_asked
+      (retryable_dispatch_failure
+         (Printf.sprintf
+            "scheduled keeper wake rejected by shutdown fence keeper=%s operation=%s"
+            intake_owner
+            (Keeper_shutdown_types.Operation_id.to_string operation_id)))
+;;
+
+let dispatch_keeper_wake config ~now signal request ~commit_acceptance _payload =
+  match keeper_wake_intake config ~now signal request ~commit_acceptance with
+  | Ok ((_ : keeper_wake_acceptance), accepted) -> Ok accepted
+  | Error (Queue_not_asked error | Failed_after_queue (_, error)) -> Error error
 ;;
 
 (* RFC operator-quiz §4.7. The schedule's scheduler acts with the access a
@@ -870,15 +893,24 @@ let dispatch_keeper_receipt config (request : Schedule_domain.schedule_request)
   Ok (Schedule_runner.Work_accepted { detail; acceptance_commit })
 ;;
 
-let patchbay_tick config ~pass ~now ~occurrence_id
+(* How a due occurrence of a [delivery = "patchbay"] schedule reaches its
+   Keeper as the patches stand now. Nothing is delivered here, so the due
+   scan and the claim both ask. *)
+let patchbay_tick config ~now ~occurrence_id
       (request : Schedule_domain.schedule_request) payload
   =
   let* keeper_name = body_keeper_name payload in
   let* message = Schedule_payload_projection.body_required_string payload "message" in
   let* result_delivery = Schedule_payload_projection.body_result_delivery payload in
-  Patchbay_runtime.emit_schedule_tick ~config ~pass ~now ~due_at:request.due_at
+  Patchbay_runtime.schedule_tick ~config ~now ~due_at:request.due_at
     ~schedule_id:request.schedule_id ~occurrence_id ~keeper_name ~message
     ~needs_reply:(Option.is_some result_delivery)
+;;
+
+let dispatch_error_detail = function
+  | Schedule_runner.Retryable_dispatch_failure detail
+  | Schedule_runner.Occurrence_dispatch_rejection detail
+  | Schedule_runner.Terminal_dispatch_rejection detail -> detail
 ;;
 
 let dispatch_patchbay_tick config ~now (signal : Schedule_runner.wake_signal)
@@ -886,28 +918,38 @@ let dispatch_patchbay_tick config ~now (signal : Schedule_runner.wake_signal)
   let schedule_id = request.schedule_id in
   let occurrence_id = Schedule_occurrence_id.to_string signal.occurrence_id in
   let* tick =
-    patchbay_tick config ~pass:Claimed ~now ~occurrence_id request payload
+    patchbay_tick config ~now ~occurrence_id request payload
     |> Result.map_error (fun detail -> Schedule_runner.Retryable_dispatch_failure detail)
   in
-  match tick.decision with
-  | Patchbay_engine.Wake_scheduled_keeper patchbay_route ->
-      let intake () =
-        if patchbay_route.wake_at > now then
-          (* The cable changed between the due scan and this claim. *)
-          retryable_dispatch_failure "the selected Keeper's next tick has not arrived"
-        else
-          dispatch_keeper_wake ~patchbay_route config ~now signal request ~commit_acceptance payload
+  match tick with
+  | Patchbay_runtime.Scheduler_wakes { wake_at; settle } ->
+      if wake_at > now then
+        (* The cable changed between the due scan and this claim. *)
+        retryable_dispatch_failure "the selected Keeper's next tick has not arrived"
+      else (
+        (* The row is the scheduler's own, so its id is the occurrence. The
+           cable's line says what the Keeper's queue answered, also when a
+           later step of the dispatch failed. *)
+        let queued = function
+          | Wake_required -> Patchbay_passage.Delivered { row_id = Some occurrence_id }
+          | Already_pending _ | Already_acked | Already_cancelled ->
+              Patchbay_passage.Already_held { row_id = occurrence_id }
+        in
+        match keeper_wake_intake config ~now signal request ~commit_acceptance with
+        | Ok (acceptance, accepted) ->
+            settle (queued acceptance);
+            Ok accepted
+        | Error (Failed_after_queue (acceptance, error)) ->
+            settle (queued acceptance);
+            Error error
+        | Error (Queue_not_asked error) ->
+            settle (Patchbay_passage.Refused { detail = dispatch_error_detail error });
+            Error error)
+  | Patchbay_runtime.Tick_only { deliver } ->
+      let* () =
+        deliver ()
+        |> Result.map_error (fun detail -> Schedule_runner.Retryable_dispatch_failure detail)
       in
-      (* A new route records cable activity even if intake fails and the
-         operator then cancels. A successful retry adds the receipt and
-         queue entry. Announce once when both change in the same attempt. *)
-      let announce () = Workspace_dataset_event.announce Workspace_dataset_event.Patchbay in
-      if tick.newly_routed then Fun.protect intake ~finally:announce
-      else
-        let+ accepted = intake () in
-        announce ();
-        accepted
-  | Tick_only ->
       let detail =
         dispatch_receipt_to_yojson
           (Patchbay_tick_emitted
@@ -1108,10 +1150,10 @@ let patchbay_tick_hold config ~now ~occurrence_id request =
   match P.dispatch_view_detailed request with
   | Ok (P.Keeper_wake, payload) when body_keeper_wake_route payload = Ok P.Patchbay_route ->
       let occurrence_id = Schedule_occurrence_id.to_string occurrence_id in
-      (match patchbay_tick config ~pass:Preview ~now ~occurrence_id request payload with
-       | Ok { decision = Patchbay_engine.Wake_scheduled_keeper route; _ } when route.wake_at > now ->
-           Some (Schedule_runner.Waiting_until route.wake_at)
-       | Ok { decision = (Wake_scheduled_keeper _ | Tick_only); _ } | Error _ -> None)
+      (match patchbay_tick config ~now ~occurrence_id request payload with
+       | Ok (Patchbay_runtime.Scheduler_wakes { wake_at; settle = _ }) when wake_at > now ->
+           Some (Schedule_runner.Waiting_until wake_at)
+       | Ok (Patchbay_runtime.Scheduler_wakes _ | Patchbay_runtime.Tick_only _) | Error _ -> None)
   | Ok (P.Keeper_wake, _) | Ok (P.Lane_act, _) | Error _ -> None
 ;;
 

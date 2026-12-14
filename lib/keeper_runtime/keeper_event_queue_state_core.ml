@@ -66,6 +66,7 @@ type projected_source_kind =
   | Source_composition_completed
   | Source_owned_job_completed
   | Source_tool_result_ready
+  | Source_patchbay_event
 
 type projected_disposition_witness =
   { transition_id : string
@@ -346,6 +347,7 @@ let projected_source_kind = function
   | Keeper_event_queue.Composition_completed _ -> Source_composition_completed
   | Keeper_event_queue.Tool_result_ready _ -> Source_tool_result_ready
   | Keeper_event_queue.Owned_job_completed _ -> Source_owned_job_completed
+  | Keeper_event_queue.Patchbay_event _ -> Source_patchbay_event
 ;;
 
 let transition_ref transition =
@@ -511,8 +513,12 @@ let plan_admission identity (source : Keeper_event_queue.stimulus) state =
       (exists (fun candidate ->
          same_post candidate && Keeper_event_queue.admission_identity_equal candidate source))
   | Unique_post_id ->
+    (* Another event under this post id conflicts. Whether two sources are one
+       event is the producer admission identity: a [Patchbay_event] delivered
+       again with another wake is the row already held, and every payload
+       whose admission identity keeps its urgency conflicts as before. *)
     if exists (fun candidate ->
-         same_post candidate && not (Keeper_event_queue.stimulus_identity_equal candidate source))
+         same_post candidate && not (Keeper_event_queue.admission_identity_equal candidate source))
     then Error (Printf.sprintf "conflicting durable stimulus already exists for post_id=%s"
                   source.post_id)
     else present_or_admit (exists same_post)
@@ -546,6 +552,10 @@ let project_accepted_transfer ?admitted_at (transfer : accepted_transfer) state 
   let unique_post (stimulus : Keeper_event_queue.stimulus) =
     match stimulus.payload with
     | Task_outcome _ | Completion_authority_rejected _ | Schedule_due _ -> true
+    (* The row id names the event, and the queue admits one row per event
+       whatever wake each cable gave it ([Unique_post_id] admission). A row
+       under that id at the target is this event, not a new one. *)
+    | Patchbay_event _ -> true
     | Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap
     | Tool_result_ready _ | Fusion_completed _ | Connector_attention _ | Hitl_resolved _
     | Ask_answered _ | Task_cancelled _ | Workspace_message _ | Delegate_completed _
@@ -1002,7 +1012,11 @@ let source_terminal_receipt_of_stimulus source =
   (* Same reason: an async composition's result belongs to the Keeper that
      submitted it. *)
   | Keeper_event_queue.Composition_completed _
-  | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _ ->
+  | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _
+  (* A patchbay event carries a sentence and, for a deliberation's end, its
+     outcome, and no terminal payload an operator could acknowledge in the
+     Keeper's place. *)
+  | Keeper_event_queue.Patchbay_event _ ->
     Error "source event does not carry a typed terminal receipt"
 ;;
 

@@ -1564,6 +1564,8 @@ vm.runInNewContext(APP_JS, sandbox);
         patch_doc = tomllib.loads(Path(res["patch_path"]).read_text(encoding="utf-8"))
         cable_ids = {c["id"] for c in patch_doc["cables"]}
         self.assertIn("external-requests-host-a", cable_ids)
+        # Personal Keepers take rows only from an operator patch.
+        self.assertTrue(patch_doc["patch"]["operator_authority"])
 
         # Loose permissions on agent-clients fails closed
         os.chmod(clients_file, 0o644)

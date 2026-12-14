@@ -8,7 +8,7 @@
     The enums are payload-free closed sums with [[@@deriving enumerate]]
     because [graphql] 0.14.0 compares enum values with [==]. A port that
     carries a value ([out.<output>], [out.action_completed:<id>],
-    [out.branch:<name>], [in.act:<id>], [in.slot:<name>], [in.quorum:<n>])
+    [out.branch:<name>], [in.act:<id>], [in.quorum:<n>])
     shows it in a field of its own.
 
     @stability Evolving *)
@@ -45,6 +45,9 @@ val addon_ids : Patchbay_first_class.module_addr -> (string * string) option
 type out_port_kind =
   | Out_all
   | Out_turn_closed
+  | Out_approval_requested
+  | Out_approval_approved
+  | Out_approval_rejected
   | Out_task_submitted
   | Out_task_created
   | Out_task_claimed
@@ -54,7 +57,6 @@ type out_port_kind =
   | Out_verdict_approved
   | Out_verdict_rejected
   | Out_group_all_idle
-  | Out_stalled
   | Out_goal_phase_changed
   | Out_goal_executing
   | Out_goal_verifying
@@ -95,7 +97,6 @@ type in_port_kind =
   | In_fusion_deliberate
   | In_addon_refresh
   | In_addon_act
-  | In_utility_slot
   | In_utility_trigger
 [@@deriving enumerate]
 
@@ -103,7 +104,7 @@ val in_port_kind_name : in_port_kind -> string
 val in_port_kind : Patchbay_first_class.in_port -> in_port_kind
 
 val in_port_argument : Patchbay_first_class.in_port -> string option
-(** The add-on action id or the Join slot; [None] otherwise. *)
+(** The add-on action id; [None] otherwise. *)
 
 val in_port_quorum : Patchbay_first_class.in_port -> int option
 (** How many members [in.quorum:<n>] needs; [None] for any other port. *)

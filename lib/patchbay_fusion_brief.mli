@@ -1,0 +1,48 @@
+(** What a deliberation started by a patch cable is given to read: the records
+    the event points at, as they are when the deliberation starts.
+
+    A cable carries pointers and no text ({!Patchbay_producer}), so the
+    prompt is made here. A Task, a Goal, a Board post with its comments, an
+    earlier deliberation, the body a signed webhook received, the output an
+    Add-on committed and the result of an action it finished are read as
+    text. A pointer of any other kind is named by its kind, id and revision.
+
+    An Add-on's output is read at the revision the pointer names
+    ({!Patchbay_addon_evidence}): the commit the event is about, whatever the
+    Add-on committed after it.
+
+    A Board post is read as a reader the Board names nowhere, who opens every
+    post but a Direct one.
+
+    @stability Evolving *)
+
+(** Why a pointer's record gave no text. *)
+type cause =
+  | Record_absent
+      (** Nothing is stored under the pointer's id, or it is a Direct post,
+          or the Lane store holds no Add-on record at the pointer's
+          revision. *)
+  | Record_unreadable
+      (** The store could not be read, or the deliberation the pointer names
+          is not at the revision it names. The log has the detail. *)
+  | Kind_unread
+      (** Nothing reads this kind of pointer as text, and the event carries
+          no pointer of a kind that is. *)
+
+val cause_to_string : cause -> string
+
+type unread = {
+  pointer : Patchbay_first_class.payload_ref;
+  cause : cause;
+}
+
+val read :
+  config:Workspace.config ->
+  headline:string ->
+  event:Patchbay_signal.trigger_envelope ->
+  Patchbay_first_class.payload_ref ->
+  Patchbay_first_class.payload_ref list ->
+  (string, unread) result
+(** The prompt for [event], which carries the given pointers, the first and
+    the rest: [headline], then what each one names. [Error] names the first
+    pointer whose record gave no text. *)

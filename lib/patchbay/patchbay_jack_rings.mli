@@ -3,13 +3,11 @@
     starts from ([PatchbayCable.fromJackProduced])
     ([docs/rfc/RFC-patchbay-stages-first-class-modules-across-bays.md] §7.2).
 
-    A jack rings in one of four ways.
+    A jack rings in one of three ways.
     - An observer publishes an event the jack hears
       ({!Patchbay_producer.produces}).
-    - The engine's sample-hold stalls a cable and sends the stall notice a
-      Keeper's or a group's [out.stalled] hears.
-    - A Join, a Gate or a Switch passes on what a cable of its patch brings
-      it, on [out.fire] or [out.branch:<name>].
+    - A Gate or a Switch passes on what a cable of its patch brings it, on
+      [out.fire] or [out.branch:<name>].
     - An add-on's observer publishes it, and only for an add-on the server
       runs that announces the output or takes actions. Inside a patch an
       action completes only when a cable asks for it.
@@ -43,7 +41,6 @@ type installed_addon = {
 (** Where the events of a jack would come from. *)
 type source =
   | Observer  (** A {!Patchbay_producer.t} constructor. *)
-  | Stall_notice  (** The engine's stall notice, on [out.stalled]. *)
   | Utility_output  (** What a utility passes on: [out.fire], a branch. *)
   | Addon_output of string  (** The add-on's observer, for this output. *)
   | Addon_action of string
@@ -74,12 +71,10 @@ val can_ring :
 (** [true] when the jack passes {!Patchbay_first_class.validate_out_jack}
     with the place's utilities and its {!source} can send.
     - {!Observer}: {!Patchbay_producer.produces}.
-    - {!Stall_notice}: always.
     - {!Utility_output}: a cable of the patch that rings brings the utility
-      something. A Gate or a Switch needs one on [in.trigger]; a Join needs
-      one on each of its slots and at least one slot. A Gate whose condition
-      is shut by its constants never fires, and a cable whose gate is shut
-      by its constants carries nothing.
+      something on [in.trigger]. A Gate whose condition is shut by its
+      constants never fires, and a cable whose gate is shut by its constants
+      carries nothing.
     - An add-on source: {!Patchbay_producer.produces}, and an [installed]
       add-on with the jack's run id and installation id announces the
       output or takes actions. In a patch, [out.action_completed:<id>] also

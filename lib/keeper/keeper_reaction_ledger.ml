@@ -38,6 +38,7 @@ let stimulus_kind_of_event_queue (stimulus : Keeper_event_queue.stimulus) =
   | Keeper_event_queue.Composition_completed _ -> Composition_completed
   | Keeper_event_queue.Tool_result_ready _ -> Tool_result_ready
   | Keeper_event_queue.Owned_job_completed _ -> Owned_job_completed
+  | Keeper_event_queue.Patchbay_event _ -> Patchbay_event
 ;;
 
 let stimulus_id_of_event_queue (stimulus : Keeper_event_queue.stimulus) =
@@ -62,7 +63,8 @@ let stimulus_id_of_event_queue (stimulus : Keeper_event_queue.stimulus) =
       | Keeper_event_queue.Workspace_message _
       | Keeper_event_queue.Delegate_completed _
       | Keeper_event_queue.Composition_completed _ | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _
-      | Keeper_event_queue.Task_outcome _ )
+      | Keeper_event_queue.Task_outcome _
+      | Keeper_event_queue.Patchbay_event _ )
     , (( Board_signal
        | Bootstrap
        | Fusion_completed
@@ -76,7 +78,7 @@ let stimulus_id_of_event_queue (stimulus : Keeper_event_queue.stimulus) =
        | Workspace_message
        | Delegate_completed
        | Composition_completed
-       | Owned_job_completed | Tool_result_ready ) as kind) ) ->
+       | Owned_job_completed | Tool_result_ready | Patchbay_event ) as kind) ) ->
     digest_id
       "stimulus"
       (String.concat
@@ -232,7 +234,8 @@ let save_schedule_occurrence_receipt ~state ~base_path ~keeper_name
   | Keeper_event_queue.Workspace_message _
   | Keeper_event_queue.Delegate_completed _
   | Keeper_event_queue.Composition_completed _
-  | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _ -> Ok ()
+  | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _
+  | Keeper_event_queue.Patchbay_event _ -> Ok ()
 ;;
 
 let base_fields ~record_kind ~event_id ~keeper_name ~recorded_at =
@@ -244,17 +247,21 @@ let base_fields ~record_kind ~event_id ~keeper_name ~recorded_at =
   ]
 ;;
 
+(* How much caller-authored text one preview line keeps. *)
+let preview_text_max_bytes = 256
+
+let preview_text text =
+  if String.length text <= preview_text_max_bytes
+  then text
+  else String_util.utf8_prefix ~max_bytes:preview_text_max_bytes text ^ "...[truncated]"
+;;
+
 let stimulus_payload_preview (payload : Keeper_event_queue.stimulus_payload) =
   match payload with
   | Keeper_event_queue.Board_routing_pending _ -> "board_routing_pending"
   | Keeper_event_queue.Board_signal bs
   | Keeper_event_queue.Board_attention { signal = bs; _ } ->
-    let limit = 256 in
-    let title =
-      if String.length bs.title <= limit
-      then bs.title
-      else String_util.utf8_prefix ~max_bytes:limit bs.title ^ "...[truncated]"
-    in
+    let title = preview_text bs.title in
     Printf.sprintf
       "board_signal kind=%s author=%s title=%s"
       (match bs.kind with
@@ -348,6 +355,7 @@ let stimulus_payload_preview (payload : Keeper_event_queue.stimulus_payload) =
   | Keeper_event_queue.Owned_job_completed completion ->
     "owned_job_completed job_id=" ^ Keeper_owned_job_identity.Job_id.to_string completion.oj_job_id
     ^ " source=" ^ Yojson.Safe.to_string (Keeper_owned_job_identity.source_to_json completion.oj_source)
+  | Keeper_event_queue.Patchbay_event event -> preview_text event.pe_sentence
 
 ;;
 
@@ -372,7 +380,8 @@ let stimulus_json ~keeper_name (stimulus : Keeper_event_queue.stimulus) =
     | Keeper_event_queue.Workspace_message _ -> None
     | Keeper_event_queue.Delegate_completed _ -> None
     | Keeper_event_queue.Composition_completed _
-    | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _ -> None
+    | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _
+    | Keeper_event_queue.Patchbay_event _ -> None
   in
   `Assoc
     (base_fields
@@ -1173,11 +1182,13 @@ let strict_delivery_evidence_error_to_string = function
 ;;
 
 (* What the rows of some day files say about delivery. [proven] holds the
-   [(post_id, stimulus_kind)] of every row that proves a delivery; [rows]
-   counts every row read; the other fields count the rows that could not be
-   read as evidence, with the reason of the first one. The value is a pure
-   function of the rows and [keeper_name], which lets a day file's part be
-   kept while the file only grows. *)
+   [(post_id, stimulus_kind)] of every row that proves a delivery, and
+   [finished] those whose row this Keeper finished or cancelled: a handover
+   delivers a row to another Keeper's queue without finishing it, and the
+   row can come back. [rows] counts every row read; the other fields count
+   the rows that could not be read as evidence, with the reason of the first
+   one. The value is a pure function of the rows and [keeper_name], which
+   lets a day file's part be kept while the file only grows. *)
 module Delivery_source_set = Set.Make (struct
   type t = string * stimulus_kind
 
@@ -1186,6 +1197,7 @@ end)
 
 type delivery_evidence =
   { proven : Delivery_source_set.t
+  ; finished : Delivery_source_set.t
   ; rows : int
   ; malformed_rows : int
   ; semantic_invalid_rows : int
@@ -1194,6 +1206,7 @@ type delivery_evidence =
 
 let no_delivery_evidence =
   { proven = Delivery_source_set.empty
+  ; finished = Delivery_source_set.empty
   ; rows = 0
   ; malformed_rows = 0
   ; semantic_invalid_rows = 0
@@ -1224,10 +1237,8 @@ let add_delivery_evidence ~keeper_name evidence entry =
        }
      | Ok (Current_stimulus _) -> evidence
      | Ok (Current_reaction { metadata; reaction }) ->
-       if not
-            (delivery_reaction_matches
-               (reaction_kind_of_reaction reaction)
-               (transition_receipt_of_reaction reaction))
+       let receipt = transition_receipt_of_reaction reaction in
+       if not (delivery_reaction_matches (reaction_kind_of_reaction reaction) receipt)
        then evidence
        else
          let reference = match Json_util.assoc_member_opt "reaction" metadata.raw with
@@ -1235,7 +1246,19 @@ let add_delivery_evidence ~keeper_name evidence entry =
            | Some reaction -> decode_reaction_stimulus_reference reaction in
          match reference with
          | Ok source ->
-             { evidence with proven = Delivery_source_set.add source evidence.proven }
+             let finished =
+               match receipt with
+               | Some
+                   { transition =
+                       ( Keeper_event_queue_state.Ack_source_terminal _
+                       | Keeper_event_queue_state.Cancel_accepted _ )
+                   ; _
+                   } -> Delivery_source_set.add source evidence.finished
+               | Some { transition = Keeper_event_queue_state.Transfer_accepted _; _ }
+               (* A turn's entry, which the match above admits without a receipt. *)
+               | None -> evidence.finished
+             in
+             { evidence with proven = Delivery_source_set.add source evidence.proven; finished }
          | Error reason ->
              { evidence with semantic_invalid_rows = evidence.semantic_invalid_rows + 1;
                first_invalid = note_first_invalid evidence reason })
@@ -1245,6 +1268,7 @@ let add_delivery_evidence ~keeper_name evidence entry =
    first invalid row of the pair is the earlier one's when it has any. *)
 let append_delivery_evidence earlier later =
   { proven = Delivery_source_set.union earlier.proven later.proven
+  ; finished = Delivery_source_set.union earlier.finished later.finished
   ; rows = earlier.rows + later.rows
   ; malformed_rows = earlier.malformed_rows + later.malformed_rows
   ; semantic_invalid_rows = earlier.semantic_invalid_rows + later.semantic_invalid_rows
@@ -1434,13 +1458,37 @@ let strict_source_delivery_snapshot_incomplete snapshot =
       }
 ;;
 
-let source_delivery_seen_in_snapshot snapshot ~post_id ~stimulus_kind =
+let source_in_snapshot sources snapshot ~post_id ~stimulus_kind =
   if String.equal post_id "" then
     Error (Delivery_evidence_unavailable Evidence_invalid_stimulus_id)
-  else if Delivery_source_set.mem (post_id, stimulus_kind) snapshot.proven then Ok true
+  else if Delivery_source_set.mem (post_id, stimulus_kind) sources then Ok true
   else match strict_source_delivery_snapshot_incomplete snapshot with
     | None -> Ok false
     | Some incomplete -> Error (Evidence_incomplete incomplete)
+;;
+
+let source_delivery_seen_in_snapshot snapshot ~post_id ~stimulus_kind =
+  source_in_snapshot snapshot.proven snapshot ~post_id ~stimulus_kind
+;;
+
+(* Over every retained day: the Keeper may have finished the event before
+   the row now handed to it arrived anywhere. The caller holds this Keeper's
+   queue lock, and a worker of the shared pool can be waiting on that lock,
+   so the read runs on its own thread, as the verdict history's does. *)
+let source_finished_result ~base_path ~keeper_name (source : Keeper_event_queue.stimulus) =
+  let store = store_for_base_path ~base_path ~keeper_name in
+  match
+    Eio_guard.run_in_systhread ~label:"keeper-transfer-finished" (fun () ->
+      read_delivery_evidence_uncached ~keeper_name store ~not_before:0.)
+  with
+  | Error error ->
+    Error
+      (strict_delivery_evidence_error_to_string
+         (Delivery_evidence_unavailable (Evidence_read_error error)))
+  | Ok snapshot ->
+    source_in_snapshot snapshot.finished snapshot ~post_id:source.post_id
+      ~stimulus_kind:(stimulus_kind_of_event_queue source)
+    |> Result.map_error strict_delivery_evidence_error_to_string
 ;;
 
 let retained_verdict_result ~base_path ~keeper_name source =
@@ -1454,6 +1502,7 @@ let retained_verdict_result ~base_path ~keeper_name source =
 let transfer_history ~base_path ~keeper_name : Keeper_event_queue_persistence.transfer_history =
   { retained_verdict = retained_verdict_result ~base_path ~keeper_name
   ; schedule_receipt = schedule_occurrence_receipt_result ~base_path ~keeper_name
+  ; source_finished = source_finished_result ~base_path ~keeper_name
   }
 ;;
 
@@ -1649,7 +1698,7 @@ let board_stimulus_token metadata stimulus_kind =
   | Task_cancelled
   | Workspace_message
   | Delegate_completed
-  | Composition_completed | Owned_job_completed | Tool_result_ready -> None
+  | Composition_completed | Owned_job_completed | Tool_result_ready | Patchbay_event -> None
 ;;
 
 (* The per-keeper status this module publishes. The fleet roll-up used to
@@ -1747,7 +1796,8 @@ let summarize_rows ~keeper_name ~pending_queue rows =
        | Board_signal | Bootstrap | Fusion_completed | Connector_attention
        | Hitl_resolved | Ask_answered | Completion_authority_rejected
        | Task_outcome | Task_cancelled | Workspace_message | Delegate_completed
-       | Composition_completed | Tool_result_ready | Owned_job_completed -> false
+       | Composition_completed | Tool_result_ready | Owned_job_completed
+       | Patchbay_event -> false
   in
   let remember_stimulus (metadata : current_row_metadata) stimulus_kind =
     let stimulus_id = metadata.stimulus_id in
@@ -2153,7 +2203,8 @@ let fleet_summary_json ~base_path ~keeper_names ~owner_lifecycle ~limit_per_keep
                   | Fusion_completed _ | Connector_attention _ | Hitl_resolved _
                   | Ask_answered _ | Completion_authority_rejected _ | Task_outcome _
                   | Task_cancelled _ | Workspace_message _ | Delegate_completed _
-                  | Composition_completed _ | Tool_result_ready _ | Owned_job_completed _ ->
+                  | Composition_completed _ | Tool_result_ready _ | Owned_job_completed _
+                  | Patchbay_event _ ->
                     (* A non-scheduled selection can carry the same canonical
                        ledger ID as a scheduled one; its presence makes the
                        schedule witness ambiguous either way. *)

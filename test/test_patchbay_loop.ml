@@ -1,0 +1,682 @@
+(** A patch whose cables close a loop that turns with no Keeper choosing a
+    step is refused when it is saved, and a delivery that would close such a
+    loop is kept back when the rosters close it afterwards
+    ({!Patchbay_loop}).
+
+    The rows are the patches the rule was drawn up against. Each is read
+    under two rosters. Apart: every group has two members of its own, and no
+    Keeper the patch names is in a group. Together: every group holds every
+    Keeper the patch names and the same two members besides, the roster
+    that closes the most loops. *)
+
+module FC = Patchbay_first_class
+module S = Patchbay_signal
+module E = Patchbay_engine
+module P = Patchbay_producer
+
+type verdict =
+  | Saved
+  | Refused
+
+let verdict_to_string = function
+  | Saved -> "saved"
+  | Refused -> "refused"
+
+type cable_row = {
+  from : string;
+  into : string;
+  wake : string;
+  filter : string;
+  exclude_actor : bool;
+}
+
+let cable ?(wake = "now") ?(filter = "any") ?(exclude_actor = false) from into
+    =
+  { from; into; wake; filter; exclude_actor }
+
+let read_patch ?(id = "row") ?(operator_authority = false) cables =
+  let toml =
+    String.concat "\n"
+      (Printf.sprintf
+         "[patch]\n\
+          name = \"row\"\n\
+          description = \"a row of the loop table\"\n\
+          enabled = true\n\
+          operator_authority = %b\n"
+         operator_authority
+      :: List.mapi
+           (fun index row ->
+             Printf.sprintf
+               "[[cables]]\n\
+                id = \"c%d\"\n\
+                from = %S\n\
+                to = %S\n\
+                wake = %S\n\
+                when = %S\n\
+                exclude_actor = %b\n"
+               (index + 1) row.from row.into row.wake row.filter
+               row.exclude_actor)
+           cables)
+  in
+  match Patchbay_toml.parse_toml ~id toml with
+  | Ok doc -> doc
+  | Error err ->
+      Alcotest.failf "the row does not read: %s\n%s"
+        (Patchbay_toml.parse_error_to_string err)
+        toml
+
+let keeper_of_addr = function
+  | FC.Mod_keeper name -> Some name
+  | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks | FC.Mod_verifier
+  | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _
+  | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_utility _ ->
+      None
+
+let keepers_named (doc : Patchbay_toml.patch_doc) =
+  List.concat_map
+    (fun (c : S.cable) ->
+      List.filter_map keeper_of_addr [ c.from_jack.owner; c.to_jack.target ])
+    doc.cables
+  |> List.sort_uniq String.compare
+
+let apart (group : FC.slug) =
+  let name = FC.slug_to_string group in
+  [ name ^ "-1"; name ^ "-2" ]
+
+let together doc (_ : FC.slug) = keepers_named doc @ [ "member-1"; "member-2" ]
+
+let verdict ~members (doc : Patchbay_toml.patch_doc) =
+  match
+    Patchbay_loop.loop_through
+      (Patchbay_loop.read ~members
+         [
+           {
+             Patchbay_loop.patch_id = doc.id;
+             utilities = doc.utilities;
+             cables = doc.cables;
+           };
+         ])
+      ~patch_id:doc.id
+  with
+  | None -> Saved
+  | Some (_ : Patchbay_loop.step list) -> Refused
+
+let check_rows ?operator_authority rows =
+  List.iter
+    (fun (label, cables, when_apart, when_together) ->
+      let doc = read_patch ?operator_authority cables in
+      Alcotest.(check string)
+        (label ^ " / apart")
+        (verdict_to_string when_apart)
+        (verdict_to_string (verdict ~members:apart doc));
+      Alcotest.(check string)
+        (label ^ " / together")
+        (verdict_to_string when_together)
+        (verdict_to_string (verdict ~members:(together doc) doc)))
+    rows
+
+(* No filter and [wake = "now"] on every cable. The verdicts are the same
+   whether every cable leaves out the Keeper that made the event or none
+   does: in a loop of Keepers that wake one another, the Keeper woken is not
+   the one whose turn ended. *)
+let plain_rows ~exclude_actor =
+  let cable = cable ~exclude_actor in
+  [
+    ( "turn_closed: a wakes b, b wakes a",
+      [
+        cable "keeper:a.out.turn_closed" "keeper:b.in.inbox";
+        cable "keeper:b.out.turn_closed" "keeper:a.in.inbox";
+      ],
+      Refused,
+      Refused );
+    ( "out.all: a wakes b, b wakes a",
+      [
+        cable "keeper:a.out.all" "keeper:b.in.inbox";
+        cable "keeper:b.out.all" "keeper:a.in.inbox";
+      ],
+      Refused,
+      Refused );
+    ( "a group's turn_closed into the same group",
+      [ cable "group:g.out.turn_closed" "group:g.in.broadcast" ],
+      Refused,
+      Refused );
+    ( "all_idle wakes one of its own group",
+      [ cable "group:g.out.all_idle" "group:g.in.dispatch_one" ],
+      Refused,
+      Refused );
+    ( "all_idle wakes a Keeper",
+      [ cable "group:g.out.all_idle" "keeper:a.in.inbox" ],
+      Saved,
+      Refused );
+    ( "a's turn_closed to b, the group's turn_closed to a",
+      [
+        cable "keeper:a.out.turn_closed" "keeper:b.in.inbox";
+        cable "group:g.out.turn_closed" "keeper:a.in.inbox";
+      ],
+      Saved,
+      Refused );
+    ( "turn_closed: a wakes b, nothing comes back",
+      [ cable "keeper:a.out.turn_closed" "keeper:b.in.inbox" ],
+      Saved,
+      Saved );
+    ( "a turn_closed relay a, b, c",
+      [
+        cable "keeper:a.out.turn_closed" "keeper:b.in.inbox";
+        cable "keeper:b.out.turn_closed" "keeper:c.in.inbox";
+      ],
+      Saved,
+      Saved );
+    ( "task_created: a wakes b, b wakes a",
+      [
+        cable "keeper:a.out.task_created" "keeper:b.in.inbox";
+        cable "keeper:b.out.task_created" "keeper:a.in.inbox";
+      ],
+      Saved,
+      Saved );
+    ( "submitted to the reviewer, rejected back to the maker",
+      [
+        cable "domain:tasks.out.task_submitted" "keeper:b.in.inbox";
+        cable "domain:verifier.out.verdict_rejected" "keeper:a.in.inbox";
+      ],
+      Saved,
+      Saved );
+    ( "every Task event to the whole team",
+      [ cable "domain:tasks.out.all" "group:g.in.broadcast" ],
+      Saved,
+      Saved );
+    ( "a tool's result to a Keeper, to a group, to another Keeper",
+      [
+        cable "tool:masc_lane_act.out.all" "keeper:a.in.inbox";
+        cable "tool:masc_lane_act.out.failed" "group:g.in.dispatch_one";
+        cable "tool:masc_lane_act.out.failed" "keeper:b.in.inbox";
+      ],
+      Saved,
+      Saved );
+  ]
+
+let test_plain_cables () =
+  check_rows (plain_rows ~exclude_actor:false);
+  check_rows (plain_rows ~exclude_actor:true)
+
+(* The rows where the wake, the filter or [exclude_actor] decides. *)
+let test_wake_filter_and_exclude_actor () =
+  check_rows
+    [
+      ( "a's turn_closed to a, exclude_actor = false",
+        [ cable "keeper:a.out.turn_closed" "keeper:a.in.inbox" ],
+        Refused,
+        Refused );
+      ( "a's turn_closed to a, exclude_actor = true",
+        [
+          cable ~exclude_actor:true "keeper:a.out.turn_closed"
+            "keeper:a.in.inbox";
+        ],
+        Saved,
+        Saved );
+      ( "an at_tick turn_closed round trip",
+        [
+          cable ~wake:"at_tick" "keeper:a.out.turn_closed" "keeper:b.in.inbox";
+          cable ~wake:"at_tick" "keeper:b.out.turn_closed" "keeper:a.in.inbox";
+        ],
+        Refused,
+        Refused );
+      ( "a carry turn_closed round trip",
+        [
+          cable ~wake:"carry" "keeper:a.out.turn_closed" "keeper:b.in.inbox";
+          cable ~wake:"carry" "keeper:b.out.turn_closed" "keeper:a.in.inbox";
+        ],
+        Saved,
+        Saved );
+      ( "now there, carry back",
+        [
+          cable "keeper:a.out.turn_closed" "keeper:b.in.inbox";
+          cable ~wake:"carry" "keeper:b.out.turn_closed" "keeper:a.in.inbox";
+        ],
+        Saved,
+        Saved );
+      ( "an out.all round trip under when = goal:x",
+        [
+          cable ~filter:"goal:x" "keeper:a.out.all" "keeper:b.in.inbox";
+          cable ~filter:"goal:x" "keeper:b.out.all" "keeper:a.in.inbox";
+        ],
+        Saved,
+        Saved );
+      ( "no filter there, when = goal:x back",
+        [
+          cable "keeper:a.out.all" "keeper:b.in.inbox";
+          cable ~filter:"goal:x" "keeper:b.out.all" "keeper:a.in.inbox";
+        ],
+        Saved,
+        Saved );
+      ( "a group's out.all into the same group, exclude_actor = true",
+        [
+          cable ~exclude_actor:true "group:g.out.all" "group:g.in.dispatch_one";
+        ],
+        Refused,
+        Refused );
+      (* The group falling idle names nobody to leave out. *)
+      ( "a group's out.all to a Keeper, exclude_actor = true",
+        [ cable ~exclude_actor:true "group:g.out.all" "keeper:a.in.inbox" ],
+        Saved,
+        Refused );
+      ( "a group's turn_closed to a Keeper, exclude_actor = true",
+        [
+          cable ~exclude_actor:true "group:g.out.turn_closed"
+            "keeper:a.in.inbox";
+        ],
+        Saved,
+        Saved );
+      ( "a group's turn_closed to a Keeper, exclude_actor = false",
+        [ cable "group:g.out.turn_closed" "keeper:a.in.inbox" ],
+        Saved,
+        Refused );
+      ( "a group's out.all to a Keeper outside it, back by that Keeper's \
+         turn_closed",
+        [
+          cable ~exclude_actor:true "group:g.out.all" "keeper:lead.in.inbox";
+          cable ~exclude_actor:true "keeper:lead.out.turn_closed"
+            "group:g.in.dispatch_one";
+        ],
+        Refused,
+        Refused );
+    ]
+
+(* Through an add-on's action, its new reading and a Fusion. An action's
+   completion and the output it committed follow the action, the output a
+   new reading changed follows the reading, and a Fusion's end follows its
+   deliberation; a turn's end carries no pointer for a Fusion to deliberate
+   on. *)
+let test_through_addons_and_fusions () =
+  let go = "addon:ops/x.in.act:go" in
+  let went = "addon:ops/x.out.action_completed:go" in
+  let a_ended = "keeper:a.out.turn_closed" in
+  let a = "keeper:a.in.inbox" in
+  check_rows ~operator_authority:true
+    [
+      ( "a's turn_closed runs go, its completion wakes a",
+        [ cable a_ended go; cable went a ],
+        Refused,
+        Refused );
+      ( "the group's all_idle runs go, its completion goes to the group",
+        [
+          cable "group:g.out.all_idle" go; cable went "group:g.in.broadcast";
+        ],
+        Refused,
+        Refused );
+      ( "go, then another add-on's run, then a",
+        [
+          cable a_ended go;
+          cable went "addon:ops/y.in.act:run";
+          cable "addon:ops/y.out.action_completed:run" a;
+        ],
+        Refused,
+        Refused );
+      ( "go, then the add-on's out.all wakes a",
+        [ cable a_ended go; cable "addon:ops/x.out.all" a ],
+        Refused,
+        Refused );
+      ( "go, then the add-on's output wakes a",
+        [ cable a_ended go; cable "addon:ops/x.out.y" a ],
+        Refused,
+        Refused );
+      ( "the group's all_idle runs go, the add-on's output goes to the group",
+        [
+          cable "group:g.out.all_idle" go;
+          cable "addon:ops/x.out.y" "group:g.in.broadcast";
+        ],
+        Refused,
+        Refused );
+      ( "go, its completion wakes a under has_ref:addon_output",
+        [ cable a_ended go; cable ~filter:"has_ref:addon_output" went a ],
+        Refused,
+        Refused );
+      ( "go, its completion asks a Fusion, settled wakes a",
+        [
+          cable a_ended go;
+          cable went "fusion:r.in.deliberate";
+          cable "fusion:r.out.settled" a;
+        ],
+        Refused,
+        Refused );
+      ( "go, its output asks a Fusion, degraded wakes a",
+        [
+          cable a_ended go;
+          cable "addon:ops/x.out.y" "fusion:r.in.deliberate";
+          cable "fusion:r.out.degraded" a;
+        ],
+        Refused,
+        Refused );
+      (* A new reading is a step as an action is: what it reads may be what
+         the turn before it changed. *)
+      ( "go, its completion refreshes another add-on whose output wakes a",
+        [
+          cable a_ended go;
+          cable went "addon:ops/z.in.refresh";
+          cable "addon:ops/z.out.w" a;
+        ],
+        Refused,
+        Refused );
+      ( "a refresh, then the add-on's out.all wakes a",
+        [
+          cable a_ended "addon:ops/x.in.refresh"; cable "addon:ops/x.out.all" a;
+        ],
+        Refused,
+        Refused );
+      ( "a refresh, then the add-on's output wakes a",
+        [ cable a_ended "addon:ops/x.in.refresh"; cable "addon:ops/x.out.y" a ],
+        Refused,
+        Refused );
+      ( "the group's all_idle refreshes, the output goes to the group",
+        [
+          cable "group:g.out.all_idle" "addon:ops/x.in.refresh";
+          cable "addon:ops/x.out.y" "group:g.in.broadcast";
+        ],
+        Refused,
+        Refused );
+      ( "a refresh, its output asks a Fusion, settled wakes a",
+        [
+          cable a_ended "addon:ops/x.in.refresh";
+          cable "addon:ops/x.out.y" "fusion:r.in.deliberate";
+          cable "fusion:r.out.settled" a;
+        ],
+        Refused,
+        Refused );
+      (* A completion carries no Task pointer. *)
+      ( "go, its completion wakes a under has_ref:task",
+        [ cable a_ended go; cable ~filter:"has_ref:task" went a ],
+        Saved,
+        Saved );
+      ( "go, the completion of another action wakes a",
+        [ cable a_ended go; cable "addon:ops/x.out.action_completed:other" a ],
+        Saved,
+        Saved );
+      ( "go, its completion carried to a",
+        [ cable a_ended go; cable ~wake:"carry" went a ],
+        Saved,
+        Saved );
+      ( "go, the add-on's output carried to a",
+        [ cable a_ended go; cable ~wake:"carry" "addon:ops/x.out.y" a ],
+        Saved,
+        Saved );
+      ( "go, its completion wakes b, nothing comes back",
+        [ cable a_ended go; cable went "keeper:b.in.inbox" ],
+        Saved,
+        Saved );
+      (* A new reading completes no action. *)
+      ( "a refresh, then the completion of go wakes a",
+        [ cable a_ended "addon:ops/x.in.refresh"; cable went a ],
+        Saved,
+        Saved );
+      ( "a refresh, then the add-on's output carried to a",
+        [
+          cable a_ended "addon:ops/x.in.refresh";
+          cable ~wake:"carry" "addon:ops/x.out.y" a;
+        ],
+        Saved,
+        Saved );
+      ( "a's turn_closed to a Fusion, settled wakes a",
+        [ cable a_ended "fusion:r.in.deliberate"; cable "fusion:r.out.settled" a ],
+        Saved,
+        Saved );
+      ( "a's turn_closed to a Fusion, degraded and out.all wake a",
+        [
+          cable a_ended "fusion:r.in.deliberate";
+          cable "fusion:r.out.degraded" a;
+          cable "fusion:r.out.all" a;
+        ],
+        Saved,
+        Saved );
+      ( "a's turn_closed to a Fusion, settled wakes b, b's turn_closed wakes a",
+        [
+          cable a_ended "fusion:r.in.deliberate";
+          cable "fusion:r.out.settled" "keeper:b.in.inbox";
+          cable "keeper:b.out.turn_closed" a;
+        ],
+        Saved,
+        Saved );
+      ( "a's out.all to a Fusion, settled wakes a",
+        [
+          cable "keeper:a.out.all" "fusion:r.in.deliberate";
+          cable "fusion:r.out.settled" a;
+        ],
+        Saved,
+        Saved );
+      ( "the group's out.all to a Fusion, settled goes to the group",
+        [
+          cable "group:g.out.all" "fusion:r.in.deliberate";
+          cable "fusion:r.out.settled" "group:g.in.broadcast";
+        ],
+        Saved,
+        Saved );
+    ]
+
+let rec rm_rf path =
+  match Unix.lstat path with
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
+  | st ->
+      if st.Unix.st_kind = Unix.S_DIR then (
+        Array.iter
+          (fun entry -> rm_rf (Filename.concat path entry))
+          (Sys.readdir path);
+        Unix.rmdir path)
+      else Unix.unlink path
+
+let with_temp_dir fn =
+  let dir = Filename.temp_dir "masc_patchbay_loop_test_" "" in
+  Fun.protect ~finally:(fun () -> rm_rf dir) (fun () -> fn dir)
+
+let contains ~needle haystack =
+  let n = String.length needle and h = String.length haystack in
+  let rec at i = i + n <= h && (String.sub haystack i n = needle || at (i + 1)) in
+  at 0
+
+(* The loop is read across the enabled patches: the second patch closes it
+   and is refused, with the cables of both patches named. The same patch
+   saves when its cable carries. *)
+let test_saving_refuses_the_patch_that_closes_a_loop () =
+  with_temp_dir (fun config_root ->
+      let save doc =
+        Patchbay_toml.save_atomic ~config_root ~caller:Patchbay_toml.Operator
+          ~existing:None ~group_members:apart doc
+      in
+      let there =
+        read_patch ~id:"there"
+          [ cable "keeper:a.out.turn_closed" "keeper:b.in.inbox" ]
+      in
+      let back wake =
+        read_patch ~id:"back"
+          [ cable ~wake "keeper:b.out.turn_closed" "keeper:a.in.inbox" ]
+      in
+      (match save there with
+       | Ok () -> ()
+       | Error (Patchbay_toml.Save_rejected reason) ->
+           Alcotest.failf "the first patch closes nothing: %s" reason
+       | Error (Patchbay_toml.Save_storage_failed { detail; step = _ }) ->
+           Alcotest.failf "the first patch was not written: %s" detail
+       | Error (Patchbay_toml.Save_unproduced_cables cables) ->
+           Alcotest.failf "the first patch names a jack no event rings: %s"
+             (String.concat "; " (List.map Patchbay_toml.unproduced_cable_to_string cables)));
+      (match save (back "now") with
+       | Error (Patchbay_toml.Save_rejected reason) ->
+           List.iter
+             (fun needle ->
+               Alcotest.(check bool)
+                 (Printf.sprintf "the refusal names %s" needle)
+                 true
+                 (contains ~needle reason))
+             [
+               "self-running loop";
+               "cable 'c1' of patch 'back'";
+               "cable 'c1' of patch 'there'";
+               "keeper 'a'";
+               "keeper 'b'";
+             ]
+       | Error (Patchbay_toml.Save_storage_failed { detail; step = _ }) ->
+           Alcotest.failf "the second patch was not read: %s" detail
+       | Error (Patchbay_toml.Save_unproduced_cables cables) ->
+           Alcotest.failf "the second patch names a jack no event rings: %s"
+             (String.concat "; " (List.map Patchbay_toml.unproduced_cable_to_string cables))
+       | Ok () -> Alcotest.fail "the second patch closes a loop and was saved");
+      match save (back "carry") with
+      | Ok () -> ()
+      | Error (Patchbay_toml.Save_rejected reason) ->
+          Alcotest.failf "a carry cable is no step of a loop: %s" reason
+      | Error (Patchbay_toml.Save_storage_failed { detail; step = _ }) ->
+          Alcotest.failf "the carry patch was not written: %s" detail
+      | Error (Patchbay_toml.Save_unproduced_cables cables) ->
+          Alcotest.failf "the carry patch names a jack no event rings: %s"
+            (String.concat "; " (List.map Patchbay_toml.unproduced_cable_to_string cables)))
+
+let group_of name =
+  match FC.validate_slug name with
+  | Ok id -> id
+  | Error detail -> Alcotest.failf "group id: %s" detail
+
+(* What the engine does with [moment]: the deliveries it makes and the ones
+   it keeps back as closing a loop. *)
+let routed ?operator_authority ~rosters cables moment =
+  E.step_trigger
+    ~patches:[ read_patch ?operator_authority cables ]
+    ~rosters
+    ~owner_of_subject:(fun ~subject_key:(_ : string) -> None)
+    ~eval_gate:(fun (_ : S.gate_condition) -> E.Gate_opens)
+    (P.envelope moment)
+  |> List.filter_map (function
+       | E.Wake_keeper { keeper_name; cable_id; _ } ->
+           Some (Printf.sprintf "wake %s via %s" keeper_name cable_id)
+       | E.Trigger_addon_act { action_id; cable_id; _ } ->
+           Some (Printf.sprintf "run %s via %s" action_id cable_id)
+       | E.Trigger_addon_refresh { installation_id; cable_id; _ } ->
+           Some (Printf.sprintf "refresh %s via %s" installation_id cable_id)
+       | E.Withheld_loop
+           { held = E.Loop_wake { keeper_name; wake = _ }; cable_id; _ } ->
+           Some (Printf.sprintf "kept back from %s via %s" keeper_name cable_id)
+       | E.Withheld_loop
+           {
+             held = E.Loop_act { action_id; run_id = _; installation_id = _ };
+             cable_id;
+             _;
+           } ->
+           Some (Printf.sprintf "kept back %s via %s" action_id cable_id)
+       | E.Withheld_loop
+           { held = E.Loop_refresh { installation_id; run_id = _ }; cable_id; _ }
+         ->
+           Some
+             (Printf.sprintf "kept back the refresh of %s via %s"
+                installation_id cable_id)
+       | E.Withheld_from_keeper _ | E.Withheld_goal_links_unread _
+       | E.Withheld_no_member _ | E.Withheld_quorum_short _
+       | E.Withheld_gate_unread _ | E.Withheld_gate_shut _ | E.Passed_on _
+       | E.Trigger_fusion_deliberate _ ->
+           None)
+  |> List.sort String.compare
+
+let lead_and_second =
+  [
+    {
+      E.group_id = group_of "g";
+      members = [ ("lead", E.Member_idle); ("second", E.Member_idle) ];
+    };
+  ]
+
+(* A roster can close a loop after the patch was saved. The engine then
+   keeps back the delivery that closes it and makes the others: of the two
+   members the broadcast reaches, only the one whose turn end wakes the
+   lead again is left untold. *)
+let test_routing_keeps_back_the_delivery_that_closes_a_loop () =
+  Alcotest.(check (list string))
+    "the lead's turn end"
+    [ "kept back from first via c1"; "wake second via c1" ]
+    (routed
+       ~rosters:
+         [
+           {
+             E.group_id = group_of "g";
+             members = [ ("first", E.Member_idle); ("second", E.Member_idle) ];
+           };
+         ]
+       [
+         cable "keeper:lead.out.turn_closed" "group:g.in.broadcast";
+         cable "keeper:first.out.turn_closed" "keeper:lead.in.inbox";
+       ]
+       (P.Keeper_turn_closed { event_id = "turn-1"; keeper_name = "lead" }))
+
+(* The same when the event is a group falling idle, and when the delivery is
+   an add-on action whose completion comes back to the Keeper's group. *)
+let test_routing_keeps_back_a_group_idle_wake_and_an_action () =
+  Alcotest.(check (list string))
+    "the group falls idle and wakes one of its members"
+    [ "kept back from lead via c1" ]
+    (routed ~rosters:lead_and_second
+       [ cable "group:g.out.all_idle" "keeper:lead.in.inbox" ]
+       (P.Group_all_idle { event_id = "idle-1"; group_id = group_of "g" }));
+  Alcotest.(check (list string))
+    "the lead's turn end runs an action whose completion goes to its group"
+    [ "kept back go via c1" ]
+    (routed ~operator_authority:true ~rosters:lead_and_second
+       [
+         cable "keeper:lead.out.turn_closed" "addon:ops/x.in.act:go";
+         cable "addon:ops/x.out.action_completed:go" "group:g.in.broadcast";
+       ]
+       (P.Keeper_turn_closed { event_id = "turn-2"; keeper_name = "lead" }))
+
+(* A new reading is kept back as an action is, and made when its output
+   reaches nobody whose turn ended. *)
+let test_routing_keeps_back_a_refresh_whose_output_leads_back () =
+  let cables back =
+    [
+      cable "keeper:lead.out.turn_closed" "addon:ops/x.in.refresh";
+      cable "addon:ops/x.out.y" back;
+    ]
+  in
+  let lead_ended =
+    P.Keeper_turn_closed { event_id = "turn-4"; keeper_name = "lead" }
+  in
+  Alcotest.(check (list string))
+    "the lead's turn end refreshes an add-on whose output goes to its group"
+    [ "kept back the refresh of x via c1" ]
+    (routed ~rosters:lead_and_second (cables "group:g.in.broadcast") lead_ended);
+  Alcotest.(check (list string))
+    "the output goes to a Keeper whose turn end no cable hears"
+    [ "refresh x via c1" ]
+    (routed ~rosters:lead_and_second (cables "keeper:other.in.inbox") lead_ended)
+
+(* A carry row starts no turn, so it is delivered even when its receiver's
+   turn end wakes the sender. *)
+let test_routing_delivers_a_carry_row_beside_a_way_back () =
+  Alcotest.(check (list string))
+    "a's turn end"
+    [ "wake b via c1" ]
+    (routed ~rosters:[]
+       [
+         cable ~wake:"carry" "keeper:a.out.turn_closed" "keeper:b.in.inbox";
+         cable "keeper:b.out.turn_closed" "keeper:a.in.inbox";
+         cable "domain:tasks.out.task_created" "keeper:b.in.inbox";
+       ]
+       (P.Keeper_turn_closed { event_id = "turn-3"; keeper_name = "a" }))
+
+let () =
+  Alcotest.run "patchbay_loop"
+    [
+      ( "saving",
+        [
+          Alcotest.test_case "plain cables" `Quick test_plain_cables;
+          Alcotest.test_case "wake, filter and exclude_actor" `Quick
+            test_wake_filter_and_exclude_actor;
+          Alcotest.test_case "through add-ons and Fusions" `Quick
+            test_through_addons_and_fusions;
+          Alcotest.test_case "the patch that closes a loop is refused" `Quick
+            test_saving_refuses_the_patch_that_closes_a_loop;
+        ] );
+      ( "routing",
+        [
+          Alcotest.test_case "the delivery that closes a loop is kept back"
+            `Quick test_routing_keeps_back_the_delivery_that_closes_a_loop;
+          Alcotest.test_case "a group's idle wake and an action are kept back"
+            `Quick test_routing_keeps_back_a_group_idle_wake_and_an_action;
+          Alcotest.test_case "a refresh whose output leads back is kept back"
+            `Quick test_routing_keeps_back_a_refresh_whose_output_leads_back;
+          Alcotest.test_case "a carry row beside a way back is delivered"
+            `Quick test_routing_delivers_a_carry_row_beside_a_way_back;
+        ] );
+    ]

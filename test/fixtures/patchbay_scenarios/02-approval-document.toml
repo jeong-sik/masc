@@ -1,6 +1,6 @@
 [patch]
 name = "결재 문서 · 기안에서 시행까지"
-description = "A draft goes to the team leads, then to finance and legal at the same time; each desk hands its own task to the approvers, the records office executes only when the verdict on the approvers' task is approved, and a draft the drafters submit a second time, unchanged, reaches the executives instead of the team leads again"
+description = "A draft goes to the team leads, then to finance and legal at the same time; each desk hands its own task to the approvers, and the records office executes only when the verdict on the approvers' task is approved"
 enabled = false
 operator_authority = false
 archetype = "pipeline"
@@ -50,14 +50,6 @@ exclude_actor = false
 id = "c-execute"
 from = "group:approvers.out.verdict_approved"
 to = "group:records-office.in.dispatch_one"
-wake = "now"
-when = "any"
-exclude_actor = false
-
-[[cables]]
-id = "c-repeat-escalates"
-from = "group:team-leads.out.stalled"
-to = "group:executives.in.dispatch_one"
 wake = "now"
 when = "any"
 exclude_actor = false

@@ -97,6 +97,8 @@ let every_stimulus : (Log.stimulus * string) list =
   ; ( Composition { request = "request-2"; tool = "compose" }
     , {|{"kind":"composition","request":"request-2","tool":"compose"}|} )
   ; Owned_job { job = "job-1" }, {|{"kind":"owned_job","job":"job-1"}|}
+  ; ( Patchbay_event { event = "event-1" }
+    , {|{"kind":"patchbay_event","event":"event-1"}|} )
   ]
 ;;
 

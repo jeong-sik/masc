@@ -26,37 +26,7 @@ let body_keeper_wake_urgency payload =
     Ok (Some urgency)
 ;;
 
-let original_receipt (request : Schedule_domain.schedule_request) =
-  let system = match request.source with
-    | System_request -> true
-    | Operator_request | Automated_request -> false in
-  let actor = match request.requested_by.kind with
-    | System -> true
-    | Human_operator | Automated_actor -> false in
-  let primary (r : Patchbay_engine.wake_receipt) =
-    Patchbay_runtime.wake_requester_id ~patch_id:r.primary.ref_patch_id ~cable_id:r.primary.ref_cable_id in
-  let matches (r : Patchbay_engine.wake_receipt) =
-    if not r.steer then true else
-    let once = match request.recurrence with
-      | One_shot -> true
-      | Interval _ | Daily _ | Cron _ -> false in
-    let matched = match Schedule_payload_projection.wake_keeper_name request with
-      | None -> false
-      | Some keeper_name ->
-          Patchbay_runtime.matches_wake_schedule ~keeper_name ~schedule_id:request.schedule_id
-            ~due_at:request.due_at r in
-    let valid time = Result.is_ok (Schedule_domain.valid_unix_seconds "deadline" time) in
-    Patchbay_wake_laws.Issuance.original valid Float.equal once matched request.requested_at request.due_at in
-  let* receipt = Schedule_payload_projection.patchbay_wake_receipt request in
-  match Patchbay_wake_laws.Cue.intake String.equal primary matches system actor request.requested_by.id receipt with
-  | Detached -> Ok None
-  | Attached row -> Ok (Some row)
-  | Wrong_cable -> Error "patchbay wake requester differs from its primary cable"
-  | Wrong_schedule -> Error "patchbay steering cue differs from its original one-shot schedule"
-;;
-
-let for_routed_occurrence
-      ~(patchbay_route : Patchbay_engine.schedule_wake option)
+let for_occurrence
       ~(request : Schedule_domain.schedule_request)
       ~occurrence_id ~due_at ~arrived_at
   =
@@ -79,23 +49,8 @@ let for_routed_occurrence
     |> Option.value ~default:Schedule_supported_kinds.default_keeper_wake_urgency
     |> keeper_queue_urgency_of_schedule_urgency
   in
-  let* route = Schedule_payload_projection.body_keeper_wake_route payload in
-  let* patchbay, message = match route, patchbay_route with
-    | Schedule_payload_projection.Patchbay_route, Some selected ->
-        let event = Patchbay_producer.envelope
-            (Schedule_due { schedule_id = request.schedule_id; occurrence_id; keeper_name; message }) in
-        let receipt : Patchbay_engine.wake_receipt =
-          { steer = false; primary = selected.primary_cable; also_via = selected.other_cables;
-            active_via = selected.active_cables; event } in
-        Ok (Some receipt, Patchbay_runtime.schedule_wake_message ~occurrence_id ~message)
-    | Patchbay_route, None -> Error "Patchbay wake is missing its selected cables"
-    | (Queue_route | Receipt_route _), Some _ -> Error "unexpected scheduled Patchbay route"
-    | (Queue_route | Receipt_route _), None ->
-      let+ receipt = original_receipt request in
-      receipt, message
-  in
   let wake : Keeper_event_queue.scheduled_wake =
-    { patchbay; occurrence_id
+    { occurrence_id
     ; schedule_instance_id = request.schedule_instance_id
     ; schedule_id = request.schedule_id
     ; due_at
@@ -103,17 +58,11 @@ let for_routed_occurrence
     ; title; message; result_delivery
     }
   in
-  let stimulus : Keeper_event_queue.stimulus =
-    { post_id = occurrence_id; urgency; arrived_at; payload = Schedule_due wake } in
-  match patchbay with
-  | Some receipt when receipt.steer &&
-      not (Float.equal due_at request.due_at &&
-           Keeper_stimulus_wake_policy.exact_occurrence stimulus wake) ->
-      Error "patchbay steering cue does not match its scheduled occurrence"
-  | Some _ | None -> Ok (keeper_name, stimulus)
+  Ok (keeper_name,
+      { Keeper_event_queue.post_id = occurrence_id; urgency; arrived_at
+      ; payload = Keeper_event_queue.Schedule_due wake })
 ;;
 
-let for_occurrence = for_routed_occurrence ~patchbay_route:None
 
 let verify_source ~(expected : Keeper_event_queue.stimulus) durable =
   let module State = Keeper_event_queue_state in

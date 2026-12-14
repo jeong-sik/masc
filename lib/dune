@@ -16,7 +16,6 @@
   world_memory_history_check
   keeper_mcp_image_preview
   keeper_raster_payload
-  patchbay_keeper_fusion_result
   keeper_message_wire_value
   keeper_checkpoint_read_observation
   keeper_turn_checkpoint
@@ -155,7 +154,6 @@
   keeper_chat_store_audio_clip
   keeper_chat_store_turn_transcript
   keeper_runtime_trust_snapshot_core
-  graphql_patchbay_delivery
   graphql_runtime_observables
   graphql_rocq
   graphql_patchbay)
@@ -366,6 +364,8 @@
   masc.media_ref_scan
   masc.activity_graph
   masc.dated_jsonl
+  ; Patchbay_passage_store keeps what the passage record's day files said.
+  masc.dated_jsonl_kept_days
   masc.prompt_registry
   masc.mcp_transport_protocol
   masc.tool_invocation_ref

@@ -16,7 +16,7 @@ type fact_class =
 | FK_Task_created
 | FK_Verification_verdict
 | FK_Turn_closed
-| FK_Patch_stalled
+| FK_Approval
 | FK_Other
 
 val all_fact_classes : fact_class list

@@ -1,0 +1,602 @@
+module FC = Patchbay_first_class
+module Laws = Patchbay_loop_laws
+
+type receiver =
+  | Turn of string
+  | Action of {
+      run_id : string;
+      installation_id : string;
+      action_id : string;
+    }
+  | Refresh of { run_id : string; installation_id : string }
+  | Deliberation of FC.slug
+
+type turn_end =
+  | Keeper_turn_closed of string
+  | Group_fell_idle of FC.slug
+
+let keeper_of_addr = function
+  | FC.Mod_keeper name -> Some name
+  | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks | FC.Mod_verifier
+  | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_addon _
+  | FC.Mod_tool _ | FC.Mod_utility _ ->
+      None
+
+let group_of_addr = function
+  | FC.Mod_group group -> Some group
+  | FC.Mod_keeper _ | FC.Mod_goal _ | FC.Mod_tasks | FC.Mod_verifier
+  | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_addon _
+  | FC.Mod_tool _ | FC.Mod_utility _ ->
+      None
+
+let turn_end (envelope : Patchbay_signal.trigger_envelope) =
+  match envelope.fact with
+  | Patchbay_signal.Turn_closed ->
+      Option.map
+        (fun name -> Keeper_turn_closed name)
+        (keeper_of_addr envelope.source)
+  | Patchbay_signal.Group_all_idle ->
+      Option.map
+        (fun group -> Group_fell_idle group)
+        (group_of_addr envelope.source)
+  | Patchbay_signal.Tool_called _
+  | Patchbay_signal.Tool_succeeded _ | Patchbay_signal.Tool_failed _
+  | Patchbay_signal.Approval _ | Patchbay_signal.Task_submitted
+  | Patchbay_signal.Task_created | Patchbay_signal.Task_transitioned _
+  | Patchbay_signal.Goal_phase_changed _
+  | Patchbay_signal.Goal_criterion_reviewed
+  | Patchbay_signal.Verification_verdict _
+  | Patchbay_signal.Addon_output_committed _
+  | Patchbay_signal.Addon_action_completed _
+  | Patchbay_signal.Schedule_tick _
+  | Patchbay_signal.Board_post_published
+  | Patchbay_signal.Board_comment_published
+  | Patchbay_signal.Board_upvoted | Patchbay_signal.Fusion_settled
+  | Patchbay_signal.Fusion_degraded ->
+      None
+
+let compare_receiver a b =
+  match (a, b) with
+  | Turn x, Turn y -> String.compare x y
+  | Action x, Action y -> (
+      match String.compare x.run_id y.run_id with
+      | 0 -> (
+          match String.compare x.installation_id y.installation_id with
+          | 0 -> String.compare x.action_id y.action_id
+          | order -> order)
+      | order -> order)
+  | Refresh x, Refresh y -> (
+      match String.compare x.run_id y.run_id with
+      | 0 -> String.compare x.installation_id y.installation_id
+      | order -> order)
+  | Deliberation x, Deliberation y -> FC.compare_slug x y
+  | Turn _, (Action _ | Refresh _ | Deliberation _) -> -1
+  | Action _, Turn _ -> 1
+  | Action _, (Refresh _ | Deliberation _) -> -1
+  | Refresh _, (Turn _ | Action _) -> 1
+  | Refresh _, Deliberation _ -> -1
+  | Deliberation _, (Turn _ | Action _ | Refresh _) -> 1
+
+module Receivers = Map.Make (struct
+  type t = receiver
+
+  let compare = compare_receiver
+end)
+
+module Owners = Map.Make (struct
+  type t = FC.module_addr
+
+  let compare = FC.compare_module_addr
+end)
+
+(* --- A cable as the laws read it --- *)
+
+let owner_kind : FC.module_addr -> Laws.owner_kind = function
+  | FC.Mod_keeper (_ : string) -> Laws.OK_Keeper
+  | FC.Mod_group (_ : FC.slug) -> Laws.OK_Group
+  | FC.Mod_addon { run_id = _; installation_id = _ } -> Laws.OK_Addon
+  | FC.Mod_fusion (_ : FC.slug) -> Laws.OK_Fusion
+  | FC.Mod_goal _ | FC.Mod_tasks | FC.Mod_verifier | FC.Mod_board _
+  | FC.Mod_schedule _ | FC.Mod_tool _ | FC.Mod_utility _ ->
+      Laws.OK_Other
+
+(* The port, and the action whose completion it names. *)
+let read_out_port : FC.out_port -> Laws.out_kind * string option = function
+  | FC.Out_all -> (Laws.OP_All, None)
+  | FC.Out_turn_closed -> (Laws.OP_Turn_closed, None)
+  | FC.Out_group_all_idle -> (Laws.OP_All_idle, None)
+  | FC.Out_addon_action_completed action_id ->
+      (Laws.OP_Action_completed, Some action_id)
+  | FC.Out_addon_output (_ : string) -> (Laws.OP_Addon_output, None)
+  | FC.Out_fusion_settled -> (Laws.OP_Fusion_settled, None)
+  | FC.Out_fusion_degraded -> (Laws.OP_Fusion_degraded, None)
+  | FC.Out_approval_requested | FC.Out_approval_approved
+  | FC.Out_approval_rejected | FC.Out_task_submitted | FC.Out_task_created
+  | FC.Out_task_claimed | FC.Out_task_started | FC.Out_task_done
+  | FC.Out_task_cancelled | FC.Out_verdict_approved | FC.Out_verdict_rejected
+  | FC.Out_goal_phase_changed | FC.Out_goal_executing | FC.Out_goal_verifying
+  | FC.Out_goal_awaiting_confirmation | FC.Out_goal_completed
+  | FC.Out_goal_blocked | FC.Out_goal_paused | FC.Out_goal_dropped
+  | FC.Out_goal_criterion_reviewed | FC.Out_board_post_published
+  | FC.Out_board_comment_published | FC.Out_board_upvoted
+  | FC.Out_schedule_tick
+  | FC.Out_tool_called | FC.Out_tool_succeeded | FC.Out_tool_failed
+  | FC.Out_utility_fire | FC.Out_switch_branch (_ : string) ->
+      (Laws.OP_Other, None)
+
+(* An add-on's event carries one [addon_output] pointer and a Fusion's end
+   one [fusion_run] pointer ([Patchbay_producer]); a turn's end and a group
+   falling idle carry none. *)
+let filter_kind : Patchbay_signal.cable_filter -> Laws.filter_kind = function
+  | Patchbay_signal.Filter_any -> Laws.FL_None
+  | Patchbay_signal.Filter_has_ref FC.Addon_output_ref ->
+      Laws.FL_Addon_output_ref
+  | Patchbay_signal.Filter_has_ref FC.Fusion_run_ref -> Laws.FL_Fusion_run_ref
+  | Patchbay_signal.Filter_has_ref
+      ( FC.Task_ref | FC.Goal_ref | FC.Verification_ref | FC.Board_post_ref
+      | FC.Schedule_occurrence_ref )
+  | Patchbay_signal.Filter_verdict _ | Patchbay_signal.Filter_tool_name _
+  | Patchbay_signal.Filter_goal_id _ ->
+      Laws.FL_Other
+
+(* A [steer] row opens a turn as a [now] row does. That it is also shown to
+   a turn that runs does not change what it starts. *)
+let wake_kind : FC.wake_mode -> Laws.wake_kind = function
+  | FC.Wake_steer | FC.Wake_now -> Laws.WK_Now
+  | FC.Wake_at_tick -> Laws.WK_At_tick
+  | FC.Wake_carry -> Laws.WK_Carry
+
+(* What a delivery of [cable] starts. A quorum hands the event to members of
+   the group as the other group jacks do. *)
+let started_by (cable : Patchbay_signal.cable) =
+  let wake = wake_kind cable.wake in
+  match cable.to_jack.port with
+  | FC.In_keeper_inbox -> Laws.starts Laws.IP_Keeper_inbox wake
+  | FC.In_group_dispatch_one | FC.In_group_route_owner | FC.In_group_broadcast
+  | FC.In_group_quorum (_ : int) ->
+      Laws.starts Laws.IP_Group wake
+  | FC.In_addon_act (_ : string) -> Laws.starts Laws.IP_Addon_act wake
+  | FC.In_addon_refresh -> Laws.starts Laws.IP_Addon_refresh wake
+  | FC.In_fusion_deliberate -> Laws.starts Laws.IP_Fusion_deliberate wake
+  (* A Gate or a Switch starts no work: it passes the event on ([ways_in]). *)
+  | FC.In_utility_trigger -> Laws.S_Nothing
+
+(* The work a delivery of [cable] can start. A group's jack reaches each of
+   its members: [dispatch_one] and [route_owner] can hand the event to any
+   of them. *)
+let started_work ~members (cable : Patchbay_signal.cable) started =
+  match (started, cable.to_jack.target) with
+  | Laws.S_Nothing, (_ : FC.module_addr) -> []
+  | Laws.S_Turn, FC.Mod_keeper name -> [ Turn name ]
+  | Laws.S_Turn, FC.Mod_group group ->
+      List.map (fun name -> Turn name) (members group)
+  | Laws.S_Action, FC.Mod_addon { run_id; installation_id } -> (
+      match cable.to_jack.port with
+      | FC.In_addon_act action_id ->
+          [ Action { run_id; installation_id; action_id } ]
+      | FC.In_keeper_inbox | FC.In_group_dispatch_one
+      | FC.In_group_route_owner | FC.In_group_broadcast
+      | FC.In_group_quorum (_ : int) | FC.In_addon_refresh
+      | FC.In_fusion_deliberate | FC.In_utility_trigger ->
+          [])
+  | Laws.S_Refresh, FC.Mod_addon { run_id; installation_id } ->
+      [ Refresh { run_id; installation_id } ]
+  | Laws.S_Deliberation, FC.Mod_fusion preset -> [ Deliberation preset ]
+  (* A port of another kind of module: [validate_in_jack] refuses the cable. *)
+  | ( Laws.S_Turn,
+      ( FC.Mod_addon _ | FC.Mod_fusion _ | FC.Mod_goal _ | FC.Mod_tasks
+      | FC.Mod_verifier | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_tool _
+      | FC.Mod_utility _ ) )
+  | ( (Laws.S_Action | Laws.S_Refresh),
+      ( FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_fusion _ | FC.Mod_goal _
+      | FC.Mod_tasks | FC.Mod_verifier | FC.Mod_board _ | FC.Mod_schedule _
+      | FC.Mod_tool _ | FC.Mod_utility _ ) )
+  | ( Laws.S_Deliberation,
+      ( FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_addon _ | FC.Mod_goal _
+      | FC.Mod_tasks | FC.Mod_verifier | FC.Mod_board _ | FC.Mod_schedule _
+      | FC.Mod_tool _ | FC.Mod_utility _ ) ) ->
+      []
+
+(* --- The deliveries of a set of patches --- *)
+
+type patch = {
+  patch_id : string;
+  utilities : (FC.slug * Patchbay_signal.utility_spec) list;
+  cables : Patchbay_signal.cable list;
+}
+
+(* The way an event takes to a delivery: the cable that hears it, and the
+   cable that makes the delivery. They differ when a Gate or a Switch stands
+   between them. The utility passes the same event on, so every filter on
+   the way reads it. *)
+type way_in = {
+  hearing : Patchbay_signal.cable;
+  filters : Patchbay_signal.cable_filter list;
+  delivering : Patchbay_signal.cable;
+}
+
+let may_open (cable : Patchbay_signal.cable) =
+  match cable.gate with
+  | None -> true
+  | Some condition -> not (Patchbay_signal.gate_never_opens condition)
+
+(* A condition counts as open unless its constants shut it: a Goal's phase or
+   a cleared approval is no Keeper choosing the step. A Fusion seat passes
+   nothing on. A utility is passed once on a way, as the engine passes it. *)
+let ways_in (patch : patch) =
+  let leaving utility port =
+    List.filter
+      (fun (cable : Patchbay_signal.cable) ->
+        FC.equal_module_addr cable.from_jack.owner (FC.Mod_utility utility)
+        && FC.equal_out_port cable.from_jack.port port
+        && may_open cable)
+      patch.cables
+  in
+  let rec onward ~hearing ~filters ~passed (cable : Patchbay_signal.cable) =
+    let filters = cable.filter :: filters in
+    match cable.to_jack.target with
+    | FC.Mod_utility utility -> (
+        if List.exists (FC.equal_slug utility) passed then []
+        else
+          let passed = utility :: passed in
+          let pass ~filters port =
+            List.concat_map
+              (onward ~hearing ~filters ~passed)
+              (leaving utility port)
+          in
+          match
+            List.find_opt
+              (fun ((id : FC.slug), (_ : Patchbay_signal.utility_spec)) ->
+                FC.equal_slug id utility)
+              patch.utilities
+          with
+          | Some ((_ : FC.slug), `Gate condition) ->
+              if Patchbay_signal.gate_never_opens condition then []
+              else pass ~filters FC.Out_utility_fire
+          | Some ((_ : FC.slug), `Switch branches) ->
+              List.concat_map
+                (fun (branch, when_) ->
+                  pass ~filters:(when_ :: filters)
+                    (FC.Out_switch_branch branch))
+                branches
+          | Some ((_ : FC.slug), `Fusion_seat (_ : Patchbay_signal.fusion_seat))
+          | None ->
+              [])
+    | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
+    | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _
+    | FC.Mod_addon _ | FC.Mod_tool _ ->
+        [ { hearing; filters; delivering = cable } ]
+  in
+  List.concat_map
+    (fun (cable : Patchbay_signal.cable) ->
+      match cable.from_jack.owner with
+      (* What leaves a utility is on the way of the cable that entered it. *)
+      | FC.Mod_utility (_ : FC.slug) -> []
+      | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
+      | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _
+      | FC.Mod_addon _ | FC.Mod_tool _ ->
+          if may_open cable then
+            onward ~hearing:cable ~filters:[] ~passed:[] cable
+          else [])
+    patch.cables
+
+(* What the way hears, and the action whose completion its first cable
+   names. One filter that never reads the event shuts the way. *)
+let heard_on (way : way_in) =
+  let owner = owner_kind way.hearing.from_jack.owner in
+  let out_kind, completes = read_out_port way.hearing.from_jack.port in
+  let heard =
+    List.fold_left
+      (fun heard filter ->
+        match Laws.hears owner out_kind (filter_kind filter) with
+        | Laws.H_Nothing -> Laws.H_Nothing
+        | Laws.H_Turn_end | Laws.H_All_idle | Laws.H_Turn_end_and_all_idle
+        | Laws.H_Action_end | Laws.H_Addon_work_end | Laws.H_Fusion_end ->
+            heard)
+      (Laws.hears owner out_kind (filter_kind way.hearing.filter))
+      way.filters
+  in
+  (heard, completes)
+
+(* [w_source] is where the event is heard and [w_cable] the cable that makes
+   the delivery. *)
+type wired = {
+  w_patch_id : string;
+  w_source : FC.module_addr;
+  w_cable : Patchbay_signal.cable;
+  w_heard : Laws.heard;
+  w_completes : string option;
+  w_started : Laws.started;
+  w_work : receiver list;
+}
+
+(* One delivery: the cable that makes it and the work it starts, by number. *)
+type edge = {
+  e_patch_id : string;
+  e_cable_id : string;
+  e_target : int;
+}
+
+(* Every piece of work a cable can start has a number. [out] is the
+   deliveries that follow the end of each, [targets] the work those start,
+   each once. [reached] keeps what {!Laws.reached_from} answered. *)
+type t = {
+  members : FC.slug -> string list;
+  ids : int Receivers.t;
+  receivers : receiver array;
+  out : edge list array;
+  targets : int list array;
+  all : int list;
+  reached : int list option array;
+}
+
+let read ~members patches =
+  let wired =
+    List.concat_map
+      (fun (patch : patch) ->
+        List.map
+          (fun (way : way_in) ->
+            let w_heard, w_completes = heard_on way in
+            let w_started = started_by way.delivering in
+            {
+              w_patch_id = patch.patch_id;
+              w_source = way.hearing.from_jack.owner;
+              w_cable = way.delivering;
+              w_heard;
+              w_completes;
+              w_started;
+              w_work = started_work ~members way.delivering w_started;
+            })
+          (ways_in patch))
+      patches
+  in
+  let ids, count =
+    List.fold_left
+      (fun numbered w ->
+        List.fold_left
+          (fun (ids, next) work ->
+            if Receivers.mem work ids then (ids, next)
+            else (Receivers.add work next ids, next + 1))
+          numbered w.w_work)
+      (Receivers.empty, 0) wired
+  in
+  let by_owner =
+    List.fold_right
+      (fun w acc ->
+        match w.w_heard with
+        | Laws.H_Nothing -> acc
+        | Laws.H_Turn_end | Laws.H_All_idle | Laws.H_Turn_end_and_all_idle
+        | Laws.H_Action_end | Laws.H_Addon_work_end | Laws.H_Fusion_end ->
+            Owners.update w.w_source
+              (fun heard -> Some (w :: Option.value heard ~default:[]))
+              acc)
+      wired Owners.empty
+  in
+  let heard_at owner =
+    Option.value (Owners.find_opt owner by_owner) ~default:[]
+  in
+  (* The groups a cable leaves, with their members: a turn's end is heard at
+     the Keeper's address and at its groups'. *)
+  let groups =
+    Owners.fold
+      (fun owner (_ : wired list) acc ->
+        match group_of_addr owner with
+        | Some group -> (group, members group) :: acc
+        | None -> acc)
+      by_owner []
+  in
+  let after work =
+    let follow kind ~same_action ~is_actor cables =
+      List.concat_map
+        (fun w ->
+          List.filter_map
+            (fun next ->
+              if
+                Laws.continues kind w.w_heard (same_action w) w.w_started
+                  w.w_cable.exclude_actor (is_actor next)
+              then Some (w, next)
+              else None)
+            w.w_work)
+        cables
+    in
+    (* An add-on's event and a Fusion's end name nobody who made them. *)
+    let nobody (_ : receiver) = false in
+    match work with
+    | Turn name ->
+        let at_groups =
+          List.concat_map
+            (fun (group, names) ->
+              if List.exists (String.equal name) names then
+                heard_at (FC.Mod_group group)
+              else [])
+            groups
+        in
+        follow Laws.W_Turn
+          ~same_action:(fun (_ : wired) -> false)
+          ~is_actor:(function
+            | Turn next -> String.equal next name
+            | Action _ | Refresh _ | Deliberation _ -> false)
+          (heard_at (FC.Mod_keeper name) @ at_groups)
+    | Action { run_id; installation_id; action_id } ->
+        follow Laws.W_Action
+          ~same_action:(fun w ->
+            match w.w_completes with
+            | Some named -> String.equal named action_id
+            | None -> false)
+          ~is_actor:nobody
+          (heard_at (FC.Mod_addon { run_id; installation_id }))
+    | Refresh { run_id; installation_id } ->
+        follow Laws.W_Refresh
+          ~same_action:(fun (_ : wired) -> false)
+          ~is_actor:nobody
+          (heard_at (FC.Mod_addon { run_id; installation_id }))
+    | Deliberation preset ->
+        follow Laws.W_Deliberation
+          ~same_action:(fun (_ : wired) -> false)
+          ~is_actor:nobody
+          (heard_at (FC.Mod_fusion preset))
+  in
+  let receivers =
+    Receivers.bindings ids
+    |> List.sort (fun ((_ : receiver), a) ((_ : receiver), b) ->
+           Int.compare a b)
+    |> List.map fst |> Array.of_list
+  in
+  let out =
+    Array.map
+      (fun work ->
+        List.filter_map
+          (fun (w, next) ->
+            Option.map
+              (fun e_target ->
+                {
+                  e_patch_id = w.w_patch_id;
+                  e_cable_id = w.w_cable.id;
+                  e_target;
+                })
+              (Receivers.find_opt next ids))
+          (after work))
+      receivers
+  in
+  let targets =
+    Array.map
+      (fun edges ->
+        List.sort_uniq Int.compare (List.map (fun e -> e.e_target) edges))
+      out
+  in
+  {
+    members;
+    ids;
+    receivers;
+    out;
+    targets;
+    all = List.init count Fun.id;
+    reached = Array.make count None;
+  }
+
+(* The work [start] leads to, [start] among it. [t.all] holds every number
+   and [t.targets] names only numbers, which is what
+   [Laws.reached_from]'s completeness asks. *)
+let reached t start =
+  match t.reached.(start) with
+  | Some work -> work
+  | None ->
+      let work =
+        Laws.reached_from Int.equal (fun node -> t.targets.(node)) t.all start
+      in
+      t.reached.(start) <- Some work;
+      work
+
+let leads_back t ended ~patch_id ~cable_id receiver =
+  match Receivers.find_opt receiver t.ids with
+  | None -> false
+  | Some target ->
+      let ended_turns =
+        match ended with
+        | Keeper_turn_closed name -> [ name ]
+        | Group_fell_idle group -> t.members group
+      in
+      List.exists
+        (fun name ->
+          match Receivers.find_opt (Turn name) t.ids with
+          | None -> false
+          | Some turn ->
+              List.exists
+                (fun e ->
+                  Int.equal e.e_target target
+                  && String.equal e.e_patch_id patch_id
+                  && String.equal e.e_cable_id cable_id)
+                t.out.(turn)
+              && List.exists (Int.equal turn) (reached t target))
+        ended_turns
+
+type step = {
+  patch_id : string;
+  cable_id : string;
+  receiver : receiver;
+}
+
+(* The deliveries that lead from [start] to [goal], the fewest there are;
+   none when [start] is [goal]. Whether [goal] is reached at all is
+   [reached]'s to say: this only names the way for the error. *)
+let way t ~start ~goal =
+  let count = Array.length t.out in
+  let seen = Array.make count false in
+  let came_by : (int * edge) option array = Array.make count None in
+  let queue = Queue.create () in
+  seen.(start) <- true;
+  Queue.push start queue;
+  let rec search () =
+    match Queue.take_opt queue with
+    | None -> ()
+    | Some node ->
+        if not (Int.equal node goal) then (
+          List.iter
+            (fun e ->
+              if not seen.(e.e_target) then (
+                seen.(e.e_target) <- true;
+                came_by.(e.e_target) <- Some (node, e);
+                Queue.push e.e_target queue))
+            t.out.(node);
+          search ())
+  in
+  search ();
+  let rec back node acc =
+    if Int.equal node start then acc
+    else
+      match came_by.(node) with
+      | None -> acc
+      | Some (before, e) -> back before (e :: acc)
+  in
+  back goal []
+
+let loop_through t ~patch_id =
+  let closing =
+    Seq.find_map
+      (fun (from, edges) ->
+        List.find_map
+          (fun e ->
+            if
+              String.equal e.e_patch_id patch_id
+              && List.exists (Int.equal from) (reached t e.e_target)
+            then Some (from, e)
+            else None)
+          edges)
+      (Array.to_seqi t.out)
+  in
+  Option.map
+    (fun (from, e) ->
+      List.map
+        (fun e ->
+          {
+            patch_id = e.e_patch_id;
+            cable_id = e.e_cable_id;
+            receiver = t.receivers.(e.e_target);
+          })
+        (e :: way t ~start:e.e_target ~goal:from))
+    closing
+
+let receiver_to_string = function
+  | Turn name -> Printf.sprintf "a turn of keeper '%s'" name
+  | Action { run_id; installation_id; action_id } ->
+      Printf.sprintf "action '%s' of addon:%s/%s" action_id run_id
+        installation_id
+  | Refresh { run_id; installation_id } ->
+      Printf.sprintf "a new reading of addon:%s/%s" run_id installation_id
+  | Deliberation preset ->
+      Printf.sprintf "fusion '%s'" (FC.slug_to_string preset)
+
+let loop_to_string steps =
+  Printf.sprintf
+    "self-running loop: %s. Each step follows the end of the one before, the \
+     first follows the last, and no Keeper chooses any of them. Taking one \
+     of these cables out ends the loop. A cable into a Keeper or a group \
+     with wake = \"carry\" is saved, and the round then moves one step at \
+     each periodic check of its receiver, which opens a turn for the row."
+    (String.concat ", then "
+       (List.map
+          (fun { patch_id; cable_id; receiver } ->
+            Printf.sprintf "cable '%s' of patch '%s' starts %s" cable_id
+              patch_id
+              (receiver_to_string receiver))
+          steps))

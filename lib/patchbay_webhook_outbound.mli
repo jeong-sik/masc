@@ -8,12 +8,19 @@ val terminal_of_event : Patchbay_signal.trigger_envelope -> terminal option
 type error = Binding of Lane_webhook_binding.error | Fusion_evidence of string
 val error_to_string : error -> string
 
-val prepare :
-  config:Workspace.config -> executor:Patchbay_engine.addon_executor ->
-  ?terminal:terminal -> Patchbay_addon_driver.request ->
+val executor :
+  config:Workspace.config -> ?terminal:terminal -> Patchbay_addon_driver.request ->
   (Lane_addon_runtime.patchbay_host_action Lane_addon_runtime.patchbay_executor, error) result
-(** Verify the frozen executor against the applied connection before Act
-    custody. The Lane worker must still own the returned revision. *)
+(** What carries the request's action out, as the installation is declared
+    now: the package at its declared revision, or the host's sender for the
+    webhook port that declares the action. *)
+
+val preflight :
+  config:Workspace.config -> terminal:terminal -> Patchbay_addon_driver.request ->
+  (Lane_addon_runtime.patchbay_host_action option, error) result
+(** Resolves a genuine terminal and its bound destination before the action
+    takes its receipt. A read failure leaves no receipt, so the same event
+    sent again starts the action. *)
 
 module For_testing : sig
   type transport = {

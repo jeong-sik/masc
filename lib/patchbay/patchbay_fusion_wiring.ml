@@ -35,7 +35,7 @@ let members (utilities : utilities) : (string * S.fusion_seat) list =
   List.filter_map (fun (id, spec) ->
     match spec with
     | `Fusion_seat stage -> Some (FC.slug_to_string id, stage)
-    | `Gate _ | `Switch _ | `Join _ -> None) utilities
+    | `Gate _ | `Switch _ -> None) utilities
 
 let presets ~utilities =
   members utilities

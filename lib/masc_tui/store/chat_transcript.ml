@@ -1675,6 +1675,8 @@ let start_reason_label = function
       Say.make ~ko:"Task 취소" ~en:"Task cancelled"
   | Wire_fleet.Start_workspace_message_pending ->
       Say.make ~ko:"작업공간 메시지" ~en:"Workspace message"
+  | Wire_fleet.Start_work_event_pending ->
+      Say.make ~ko:"패치베이 이벤트" ~en:"Patchbay event"
   | Wire_fleet.Start_deferred_runtime_lane_pending ->
       Say.make ~ko:"보류한 실행 재개" ~en:"Deferred run resumed"
   | Wire_fleet.Start_scheduled_autonomous_turn ->

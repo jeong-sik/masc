@@ -233,7 +233,7 @@ let payload_to_yojson = function
       ]
   | Schedule_due sw ->
     `Assoc
-      ([ "kind", `String "schedule_due"
+      [ "kind", `String "schedule_due"
       ; "occurrence_id", `String sw.occurrence_id
       ; "schedule_instance_id", `String sw.schedule_instance_id
       ; "schedule_id", `String sw.schedule_id
@@ -245,8 +245,7 @@ let payload_to_yojson = function
         , match sw.result_delivery with
           | None -> `Null
           | Some channel -> Keeper_continuation_channel.to_yojson channel )
-      ] @ (match sw.patchbay with None -> [] | Some receipt ->
-          [ "patchbay", Patchbay_engine.wake_receipt_to_yojson receipt ]))
+      ]
   | Ask_answered a ->
     `Assoc
       [ "kind", `String "ask_answered"
@@ -346,6 +345,22 @@ let payload_to_yojson = function
       ; ( "authority_actor"
         , `String
             (Masc_domain.completion_authority_actor outcome.to_authority) )
+      ]
+  | Patchbay_event event ->
+    `Assoc
+      [ "kind", `String "patchbay_event"
+      ; "event_id", `String event.pe_event_id
+      ; "sentence", `String event.pe_sentence
+      ; "outcome", option_json (fun value -> `String value) event.pe_outcome
+      ; "operator_authority", `Bool event.pe_operator_authority
+      ; ( "cue"
+        , option_json
+            (fun cue ->
+               `Assoc
+                 [ "installation_id", `String cue.cue_installation_id
+                 ; "output_id", `String cue.cue_output_id
+                 ])
+            event.pe_cue )
       ]
 
 let continuation_channel_field fields =
@@ -526,7 +541,6 @@ let payload_of_yojson json =
       ; "payload_digest"
       ; "title"
       ; "message"
-      ; "patchbay"
       ; "result_delivery"
       ]
     in
@@ -559,9 +573,6 @@ let payload_of_yojson json =
     let* payload_digest = string_field ~context "payload_digest" fields in
     let* title = optional_string_field ~context "title" fields in
     let* message = string_field ~context "message" fields in
-    let* patchbay = match List.assoc_opt "patchbay" fields with
-      | None -> Ok None
-      | Some raw -> Result.map Option.some (Patchbay_engine.wake_receipt_of_yojson raw) in
     let* result_delivery =
       match List.assoc_opt "result_delivery" fields with
       | None | Some `Null -> Ok None
@@ -580,7 +591,7 @@ let payload_of_yojson json =
     in
     Ok
       (Schedule_due
-         { patchbay; occurrence_id
+         { occurrence_id
          ; schedule_instance_id
          ; schedule_id
          ; due_at
@@ -826,6 +837,38 @@ let payload_of_yojson json =
     let* channel = required_field ~context "channel" fields in
     let* oj_channel = Keeper_continuation_channel.of_yojson channel in
     Ok (Owned_job_completed {oj_job_id;oj_source;oj_channel})
+  | "patchbay_event" ->
+    let* () =
+      exact_fields ~context
+        ~expected:
+          [ "kind"; "event_id"; "sentence"; "outcome"; "operator_authority"; "cue" ]
+        fields
+    in
+    let* event_id = string_field ~context "event_id" fields in
+    let* sentence = string_field ~context "sentence" fields in
+    let* outcome = optional_string_field ~context "outcome" fields in
+    let* operator_authority = bool_field ~context "operator_authority" fields in
+    let* cue =
+      match optional_field "cue" fields with
+      | None -> Ok None
+      | Some json ->
+        let context = context ^ ".cue" in
+        let* cue_fields = assoc_fields ~context json in
+        let* () =
+          exact_fields ~context ~expected:[ "installation_id"; "output_id" ] cue_fields
+        in
+        let* cue_installation_id = string_field ~context "installation_id" cue_fields in
+        let* cue_output_id = string_field ~context "output_id" cue_fields in
+        Ok (Some { cue_installation_id; cue_output_id })
+    in
+    Ok
+      (Patchbay_event
+         { pe_event_id = event_id
+         ; pe_sentence = sentence
+         ; pe_outcome = outcome
+         ; pe_operator_authority = operator_authority
+         ; pe_cue = cue
+         })
   | value -> Error (Printf.sprintf "unknown stimulus payload kind: %s" value)
 
 let stimulus_to_yojson (stimulus : stimulus) =

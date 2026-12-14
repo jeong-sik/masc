@@ -24,6 +24,7 @@ module Root : sig
     | Wire_capture
     | Schedule_signals
     | Telemetry_coverage_gaps
+    | Patchbay_passages
 
   val all : t list
 

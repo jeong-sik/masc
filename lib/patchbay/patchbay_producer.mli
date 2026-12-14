@@ -5,10 +5,8 @@
     {!envelope} builds the envelope the engine routes. {!produces} reads the
     same constructors, so a jack it reports is a jack some event rings.
 
-    The engine's own signals are not producers here: the [Patch_stalled] a
-    blocked cable sends, the [Barrier_released] a Join sends, and what a Gate
-    or a Switch passes on. {!produces} is [false] for [out.stalled] and for a
-    utility's ports. *)
+    What a Gate or a Switch passes on is the engine's own and is no producer
+    here. {!produces} is [false] for a utility's ports. *)
 
 (** Where a Task went. [Created] is a new Task in the backlog, and
     [Submitted] is the move into verification. *)
@@ -17,8 +15,18 @@ type task_move =
   | Submitted
   | Transitioned of Patchbay_signal.task_transition
 
-val task_move_of_action : Patchbay_task_input.Action.t -> task_move
 val task_voice : task_move -> Patchbay_first_class.module_addr * Patchbay_signal.trigger_fact
+
+(** The Goals a Task is linked to, as the observer of its move or of its
+    verdict read them. *)
+type task_goals =
+  | Goals_linked of string list
+      (** Every Goal the Task is linked to; [[]] when it has none. A creation
+          names the Goal it linked the Task to. A later move and a verdict
+          name what the link registry holds when they are told. *)
+  | Goals_unread
+      (** The link registry was not read. The event carries no Goal pointer,
+          and {!goal_links} says so. *)
 
 (** How a tool call settled. A deferred call has not settled and publishes
     nothing. *)
@@ -34,18 +42,34 @@ type goal_move =
       (** Rings [out.phase_changed] and the port of the phase moved to. *)
   | Criterion_reviewed  (** Rings [out.criterion_reviewed]. *)
 
+(** What happened to one Board post: it was written, a comment was added
+    under it, or it got an upvote. *)
+type board_move =
+  | Post_published
+  | Comment_published of { comment_id : string }
+  | Post_upvoted of { voter : string }  (** Who voted. *)
+
+(** How a deliberation a cable started ended. *)
+type fusion_ending =
+  | Settled  (** The judge gave a synthesis. Rings [out.settled]. *)
+  | Degraded
+      (** No synthesis: the run was refused, a pointer could not be read,
+          the panel or the judge failed, or a restart cut the run. Rings
+          [out.degraded]. *)
+
 (** Each constructor fixes the module an event comes from and the fact it
-    carries. The backlog retains the original occurrence for a Task creation
-    or move. A verdict uses the verification ID, a closed turn its turn
-    reference when available, an add-on its commit or request digest, and
-    a Goal the ledger row's ID. *)
+    carries. [event_id] is the observer's: a process counter for a Task move,
+    a verdict, a tool call, a closed turn or a Board move, and a digest of the
+    commit or the request for an add-on or a Fusion run, so a signal sent
+    again keeps its id, and the ledger row's id for a Goal. An approval's
+    moment has no [event_id] field: {!envelope} makes it. *)
 type t =
   | Task_moved of {
       event_id : string;
       task_id : string;
       move : task_move;
-      goal_ids : string list;
-          (** The Goals the Task was linked to at the move. A
+      goals : task_goals;
+          (** The Goals the Task is linked to when the move is heard. A
               creation names the Goal it was created under. *)
       revision_digest : string;
           (** Of the move: its action and its details without the fields
@@ -55,14 +79,14 @@ type t =
               event is heard only at [domain:tasks]. *)
     }
       (** From [domain:tasks], with one [task] pointer and one [goal] pointer
-          per Goal in [goal_ids], all with the move's revision. *)
+          per Goal of [goals], all with the move's revision. *)
   | Verdict_given of {
       event_id : string;
       task_id : string;
       verification_id : string;
       verdict : Patchbay_signal.verdict;
-      goal_ids : string list;
-          (** The Goals the Task was linked to at the verdict. *)
+      goals : task_goals;
+          (** The Goals the Task is linked to when the verdict is heard. *)
       producer : string option;
           (** The Keeper whose work was judged, when known. Blank strings are
               normalized to [None]. *)
@@ -70,7 +94,7 @@ type t =
     }
       (** From [domain:verifier], with a [task] pointer at the verification,
           a [verification] pointer at the verdict, and one [goal] pointer per
-          Goal in [goal_ids]. The [task] and [goal] pointers take the
+          Goal of [goals]. The [task] and [goal] pointers take the
           verification id as their revision. *)
   | Tool_settled of {
       event_id : string;
@@ -85,6 +109,24 @@ type t =
     }
       (** From [keeper:<keeper_name>], with no pointer. The Keeper is the
           actor. *)
+  | Approval_moved of {
+      approval_id : string;  (** The request's id in the approval queue. *)
+      keeper_name : string;  (** The Keeper whose call waits. *)
+      tool_name : string;
+          (** The name the approval request carries for the call
+              ({!Patchbay_signal.trigger_fact}'s [Approval]). *)
+      moment : Patchbay_signal.approval_moment;
+      task : (string * task_goals) option;
+          (** The Task the request names and the Goals it is linked to;
+              [None] when the request names no Task. *)
+    }
+      (** From [keeper:<keeper_name>], heard at that Keeper's groups too. The
+          Keeper is the actor and the request is the subject. The event's id
+          is made of [approval_id] and [moment] alone, so it is the same
+          before and after a restart. It carries a [task] pointer and one [goal]
+          pointer at each Goal of the Task, all with the event's id as their
+          revision; without a Task it carries no pointer. The tool's input is
+          not carried. *)
   | Schedule_due of {
       schedule_id : string;
       occurrence_id : string;
@@ -98,7 +140,6 @@ type t =
       run_id : string;
       installation_id : string;
       output_id : string;
-      parents : Patchbay_signal.causal_root list option;
       output_ref : Patchbay_first_class.payload_ref;
           (** The [addon_output] pointer at the commit. Its id is the
               subject. *)
@@ -112,26 +153,15 @@ type t =
       subject_key : string;  (** The subject of the act it completes. *)
       output_ref : Patchbay_first_class.payload_ref;
           (** The [addon_output] pointer at the action's result. *)
-      subject_ref : Patchbay_first_class.payload_ref option;
-          (** The act's input event's [Patchbay_engine.subject_pointer], when
-              it had one. The envelope carries it after [output_ref], so a
-              Join keys the completion under the same typed work. *)
-      parents : Patchbay_signal.causal_root list;
-          (** The inputs retained by the native Act receipt before dispatch. *)
     }
       (** From [addon:<run_id>/<installation_id>] on
           [out.action_completed:<action_id>]. *)
-  | Fusion_finished of {
-      event_id : string; preset : Patchbay_first_class.slug; subject_key : string;
-      result : Patchbay_signal.fusion_result; subject_ref : Patchbay_first_class.payload_ref option;
-      output_ref : Patchbay_first_class.payload_ref; causes : Patchbay_signal.causal_root list;
-    }
   | Group_all_idle of {
       event_id : string;
       group_id : Patchbay_first_class.slug;
     }
-      (** From [group:<group_id>] on [out.all_idle] when no work-stealing item
-          is drained, the group inbox is empty, and every member is idle. *)
+      (** From [group:<group_id>] on [out.all_idle] when a member's turn ends
+          with a member idle and none busy. *)
   | Goal_recorded of {
       event_id : string;  (** The ledger row's own id. *)
       goal_id : string;
@@ -144,13 +174,63 @@ type t =
     }
       (** From [goal:<goal_id>], with one [goal] pointer, and heard at
           [domain:goals] too. One row of [goal_events.jsonl] is one event. *)
+  | Board_moved of {
+      event_id : string;
+      board : Patchbay_first_class.slug option;
+          (** The sub-board the post is in. [None] for a post in none, or in
+              one whose name is no patchbay slug. *)
+      post_id : string;
+      move : board_move;
+      actor : string option;
+          (** Who wrote the post or the comment, or who voted. *)
+    }
+      (** From [board:<board>], heard at [domain:board] too; from
+          [domain:board] alone when [board] is [None]. The post is the
+          subject. The one [board_post] pointer names the post, the comment
+          as [<post_id>#c:<comment_id>], or the upvote as
+          [<post_id>#v:<voter>], with the event's id as its revision. Title
+          and body are not carried: a receiver reads the post with its own
+          access. *)
+  | Fusion_finished of {
+      event_id : string;
+      preset : Patchbay_first_class.slug;
+      subject_key : string;
+          (** The subject of the event that started the deliberation. *)
+      ending : fusion_ending;
+      run_id : string;
+      evidence_digest : string;
+          (** The digest of the run's stored evidence file. *)
+    }
+      (** From [fusion:<preset>], with one [fusion_run] pointer: the run's
+          id at the digest of its evidence. It names nobody who made it. *)
 
 val envelope : t -> Patchbay_signal.trigger_envelope
 
-val task_event :
-  event_id:string -> task_id:string -> work:Patchbay_task_input.work ->
-  goal_ids:string list -> revision_digest:string -> actor:string option -> Patchbay_signal.trigger_envelope
-(** Reconstitute the committed Task fact without consulting a later Task revision. *)
+val of_task_work :
+  event_id:string ->
+  task_id:string ->
+  work:Patchbay_task_input.work ->
+  goals:task_goals ->
+  revision_digest:string ->
+  actor:string option ->
+  t
+(** The event a row of the backlog's Task outbox is: a move is
+    {!Task_moved}, and a verdict is {!Verdict_given} with [event_id] as its
+    verification id and the producer the row names. *)
+
+val schedule_tick_event_id : occurrence_id:string -> string
+(** The id of the {!Schedule_due} event of one occurrence. *)
+
+val board_pointer_post_id : string -> string
+(** The post a [board_post] pointer's id names: the id itself for a post,
+    and the part before the comment or the voter for the other two
+    ({!Board_moved}). *)
+
+val goal_links : t -> Patchbay_signal.goal_links
+(** [Goal_links_unread] for a Task move or a verdict whose [goals] is
+    [Goals_unread], and for an approval's moment whose Task's are. Every other
+    event read all it carries. The engine takes it beside the envelope
+    ({!Patchbay_engine.step_trigger}). *)
 
 val produces : Patchbay_first_class.out_jack -> bool
 (** Whether some constructor rings [jack] through {!Patchbay_signal.heard_at}
@@ -164,7 +244,6 @@ val has_runtime_source :
   ?utilities:(Patchbay_first_class.slug * Patchbay_first_class.utility_kind) list ->
   Patchbay_first_class.out_jack ->
   bool
-(** Whether [jack] can be rung at runtime by a producer ({!produces}), by the
-    engine's stall notice ([out.stalled]), or by a declared utility
-    ([out.fire], [out.branch:<name>]). A jack refused by
+(** Whether [jack] can be rung at runtime by a producer ({!produces}) or by a
+    declared utility ([out.fire], [out.branch:<name>]). A jack refused by
     {!Patchbay_first_class.validate_out_jack} returns [false]. *)

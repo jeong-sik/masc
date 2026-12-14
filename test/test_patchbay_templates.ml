@@ -2,7 +2,7 @@
     ([docs/rfc/RFC-patchbay-stages-first-class-modules-across-bays.md] §7.9).
 
     Every template reads and saves as a patch does, ships turned off, and
-    dispatches every cable in the routing engine from real producer inputs.
+    starts every cable from a jack a producer rings or a utility it declares.
     masc reads templates from the binary instead of seeding them into a
     workspace, and Query.patchbay offers them. *)
 
@@ -113,7 +113,9 @@ let test_every_template_saves_as_a_patch () =
       with_temp_dir (fun config_root ->
           (match
              Patchbay_toml.save_atomic ~config_root
-               ~caller:Patchbay_toml.Operator ~existing:None template
+               ~caller:Patchbay_toml.Operator ~existing:None
+               ~group_members:(fun (_ : FC.slug) -> [])
+               template
            with
           | Ok () -> ()
           | Error (Patchbay_toml.Save_rejected detail)
@@ -134,6 +136,24 @@ let test_every_template_saves_as_a_patch () =
             Alcotest.failf "%s reads back as:\n%s" template.id
               (String.concat "\n"
                  (List.map Patchbay_toml.to_toml_string scan.active_patches))))
+    shipped.templates
+
+(* Every cable starts from a jack a producer rings. *)
+let test_every_cable_starts_from_a_ringing_jack () =
+  List.iter
+    (fun (template : Patchbay_toml.patch_doc) ->
+      List.iter
+        (fun (cable : S.cable) ->
+          Alcotest.(check bool)
+            (Printf.sprintf "%s cable %s starts from %s, which a producer rings"
+               template.id cable.id
+               (FC.out_jack_to_string cable.from_jack))
+            true
+            (P.produces cable.from_jack
+             || List.exists (fun (id, _) ->
+                  FC.equal_module_addr cable.from_jack.owner (FC.Mod_utility id))
+                  template.utilities))
+        template.cables)
     shipped.templates
 
 (* A template names roles, not the modules of a workspace. *)
@@ -292,7 +312,7 @@ let created ?created_by task_id =
       event_id = "ev-" ^ task_id;
       task_id;
       move = P.Created;
-      goal_ids = [];
+      goals = P.Goals_linked [];
       revision_digest = "created:" ^ task_id;
       actor = created_by;
     }
@@ -304,45 +324,40 @@ let verdict ~producer ~verification_id verdict =
       task_id = "task-1";
       verification_id;
       verdict;
-      goal_ids = [];
+      goals = P.Goals_linked [];
       producer = Some producer;
       actor = Some "verifier-run";
     }
 
-(* Where the patch sends [producer]'s envelope, each with its cable: a Keeper
-   it wakes, or a group it leaves the envelope with until a member is idle. *)
-let step ?(rosters = rosters) state producer =
-  let state, effects =
-    Patchbay_engine.step_trigger ~patches:[ make_and_review () ]
-      ~eval_gate:(fun (_ : S.gate_condition) -> true)
-      ~rosters
-      ~owner_of_subject:(fun ~subject_key:_ -> None)
-      state (P.envelope producer)
-  in
-  ( state,
-    List.map
-      (function
-        | Patchbay_engine.Wake_keeper { keeper_name; cable_id; _ } ->
-            (keeper_name, cable_id)
-        | Patchbay_engine.Enqueued_group_inbox item ->
-            ( FC.module_addr_to_string
-                (FC.Mod_group item.Patchbay_engine.group_id),
-              item.Patchbay_engine.cable_id )
-        | Patchbay_engine.Emit_derived_trigger _
-        | Patchbay_engine.Quorum_understaffed _
-        | Patchbay_engine.Trigger_addon_refresh _
-        | Patchbay_engine.Trigger_addon_act _
-        | Patchbay_engine.Trigger_fusion_deliberate _ ->
-            Alcotest.fail "make-and-review only reaches Keepers and groups")
-      effects )
+(* The Keepers the patch wakes for [producer]'s envelope, each with its
+   cable. *)
+let step producer =
+  List.map
+    (function
+      | Patchbay_engine.Wake_keeper { keeper_name; cable_id; _ } ->
+          (keeper_name, cable_id)
+      | Patchbay_engine.Withheld_from_keeper _
+      | Patchbay_engine.Withheld_goal_links_unread _
+      | Patchbay_engine.Withheld_no_member _
+      | Patchbay_engine.Withheld_loop _
+      | Patchbay_engine.Withheld_quorum_short _
+      | Patchbay_engine.Withheld_gate_unread _ | Patchbay_engine.Withheld_gate_shut _ | Patchbay_engine.Passed_on _
+      | Patchbay_engine.Trigger_addon_refresh _
+      | Patchbay_engine.Trigger_addon_act _
+      | Patchbay_engine.Trigger_fusion_deliberate _ ->
+          Alcotest.fail "make-and-review only wakes Keepers")
+    (Patchbay_engine.step_trigger ~patches:[ make_and_review () ]
+       ~rosters
+       ~owner_of_subject:(fun ~subject_key:_ -> None)
+       ~eval_gate:(fun (_ : S.gate_condition) -> Patchbay_engine.Gate_opens)
+       (P.envelope producer))
 
 let woken = Alcotest.(list (pair string string))
 let coordinator = [ ("coordinator", "approved-to-coordinator") ]
 
 let test_approval_wakes_the_coordinator () =
-  let _, woke =
-    step Patchbay_engine.empty_state
-      (verdict ~producer:"w1" ~verification_id:"vrf-1" S.Verdict_approved)
+  let woke =
+    step (verdict ~producer:"w1" ~verification_id:"vrf-1" S.Verdict_approved)
   in
   Alcotest.check woken "woken" coordinator woke
 
@@ -350,23 +365,20 @@ let test_approval_wakes_the_coordinator () =
    submitted (lib/completion_authority_wakeup.mli). A cable here would wake
    that worker twice. *)
 let test_rejection_wakes_no_one_through_the_patch () =
-  let _, woke =
-    step Patchbay_engine.empty_state
-      (verdict ~producer:"w1" ~verification_id:"vrf-1" S.Verdict_rejected)
+  let woke =
+    step (verdict ~producer:"w1" ~verification_id:"vrf-1" S.Verdict_rejected)
   in
   Alcotest.check woken "woken" [] woke
 
 let test_approval_outside_the_group_wakes_no_one () =
-  let _, woke =
-    step Patchbay_engine.empty_state
+  let woke =
+    step
       (verdict ~producer:"outsider" ~verification_id:"vrf-1" S.Verdict_approved)
   in
   Alcotest.check woken "woken" [] woke
 
 let test_a_task_the_coordinator_creates_wakes_an_idle_worker () =
-  let _, woke =
-    step Patchbay_engine.empty_state (created ~created_by:"coordinator" "task-2")
-  in
+  let woke = step (created ~created_by:"coordinator" "task-2") in
   Alcotest.check woken "woken" [ ("w1", "created-to-workers") ] woke
 
 (* A worker's own Task, or one made outside the patch, is not the
@@ -374,46 +386,13 @@ let test_a_task_the_coordinator_creates_wakes_an_idle_worker () =
 let test_a_task_another_keeper_creates_wakes_no_one () =
   List.iter
     (fun created_by ->
-      let _, woke =
-        step Patchbay_engine.empty_state (created ~created_by "task-2")
-      in
+      let woke = step (created ~created_by "task-2") in
       Alcotest.check woken created_by [] woke)
     [ "w1"; "outsider" ]
 
 let test_a_task_with_no_creator_wakes_no_one () =
-  let _, woke = step Patchbay_engine.empty_state (created "task-2") in
+  let woke = step (created "task-2") in
   Alcotest.check woken "woken" [] woke
-
-let test_with_every_worker_busy_the_task_waits_for_the_group () =
-  let busy : Patchbay_engine.group_roster list =
-    [
-      {
-        group_id = slug "workers";
-        members =
-          [ ("w1", Patchbay_engine.Member_busy); ("w2", Patchbay_engine.Member_busy) ];
-      };
-    ]
-  in
-  let _, reached =
-    step ~rosters:busy Patchbay_engine.empty_state
-      (created ~created_by:"coordinator" "task-2")
-  in
-  Alcotest.check woken "reached" [ ("group:workers", "created-to-workers") ] reached
-
-(* Every submission gets a new verification id, so the approval of a redone
-   task is new to Sample & Hold. This is why the template has no stalled cable
-   yet. *)
-let test_a_redone_approval_wakes_the_coordinator_again () =
-  let state, first =
-    step Patchbay_engine.empty_state
-      (verdict ~producer:"w1" ~verification_id:"vrf-1" S.Verdict_approved)
-  in
-  let _, second =
-    step state
-      (verdict ~producer:"w1" ~verification_id:"vrf-2" S.Verdict_approved)
-  in
-  Alcotest.check woken "first approval" coordinator first;
-  Alcotest.check woken "second approval" coordinator second
 
 (* Query.patchbay offers what this build ships, each template projected as a
    patch under its own id. *)
@@ -469,8 +448,7 @@ let test_query_offers_the_shipped_templates () =
         "refusedTemplates" 0
         (List.length (patchbay |> field "refusedTemplates" |> items)))
 
-(* Imported preset workflows use the producer's real subject/attribution.
-   No event is relabelled to make a Join finish. *)
+(* Imported preset workflows use the producer's real subject/attribution. *)
 let preset id =
   match List.find_opt (fun (doc : Patchbay_toml.patch_doc) -> String.equal doc.id id) shipped.templates with
   | Some doc -> {doc with enabled = true}
@@ -479,243 +457,93 @@ let preset id =
 let roster group names : Patchbay_engine.group_roster =
   {group_id = slug group; members = List.map (fun name -> name, Patchbay_engine.Member_idle) names}
 
-let route_preset ?(eval_gate = fun _ -> true) id rosters state producer =
+let route_preset ?(eval_gate = fun _ -> Patchbay_engine.Gate_opens) id rosters producer =
   Patchbay_engine.step_trigger ~patches:[preset id] ~eval_gate
     ~rosters ~owner_of_subject:(fun ~subject_key:_ -> Some "maker")
-    state (P.envelope producer)
+    (P.envelope producer)
 
 let wake_names effects = List.filter_map (function
   | Patchbay_engine.Wake_keeper {keeper_name; _} -> Some keeper_name
-  | Enqueued_group_inbox _ | Emit_derived_trigger _ | Quorum_understaffed _
+  | Withheld_from_keeper _ | Withheld_goal_links_unread _ | Withheld_no_member _
+  | Withheld_loop _ | Withheld_quorum_short _ | Withheld_gate_unread _ | Withheld_gate_shut _ | Passed_on _
   | Trigger_addon_refresh _ | Trigger_addon_act _ | Trigger_fusion_deliberate _ -> None) effects
 let check_wakes label names effects = Alcotest.(check (list string)) label names (wake_names effects)
-let task ?(goals = []) ?event_id ~actor task_id move =
+let task ?(goals = []) ~actor task_id move =
   let move_name = match move with
     | P.Created -> "created"
     | P.Submitted -> "submitted"
     | P.Transitioned transition -> S.task_transition_to_string transition in
   let revision = task_id ^ "-" ^ move_name in
-  let event_id = Option.value event_id ~default:("event-" ^ revision) in
-  P.Task_moved { event_id; task_id; move; goal_ids = goals;
+  P.Task_moved { event_id = "event-" ^ revision; task_id; move; goals = P.Goals_linked goals;
     revision_digest = "revision-" ^ revision; actor = Some actor }
 let judged ~task_id ~producer outcome =
   P.Verdict_given {event_id = "verdict-" ^ task_id; task_id;
     verification_id = "verification-" ^ task_id; verdict = outcome;
-    goal_ids = []; producer = Some producer; actor = Some "verifier-run"}
-let radio_output output_id =
-  let event_id = "radio-" ^ output_id in
-  P.Addon_output_committed {
-    event_id; parents = None; run_id = "radio"; installation_id = "radio"; output_id;
-    output_ref = {kind = FC.Addon_output_ref; id = "radio/radio:" ^ output_id;
-      revision_digest = event_id} }
-
+    goals = P.Goals_linked []; producer = Some producer; actor = Some "verifier-run"}
 let tool tool_name =
   P.Tool_settled {event_id = "tool-" ^ tool_name; tool_name; outcome = P.Succeeded; actor = Some "maker"}
 
-(* The named workflows below check who gets each delivery. This inventory
-   also checks intermediate cables. Only producers supply inputs. Repeating
-   unchanged work lets the engine itself generate a stall. *)
-let dispatch_walks =
-  let walk ?gate id groups inputs =
-    let run () =
-      let patch = preset id in
-      if patch.cables = [] then Alcotest.failf "%s has no cable to dispatch" id;
-      let eval_gate condition =
-        if Some condition = gate then true
-        else Alcotest.failf "%s asked about an unexpected gate %s" id
-            (Patchbay_toml.gate_to_string condition)
-      in
-      let step state input =
-        Patchbay_engine.step_trigger ~patches:[patch] ~rosters:groups ~eval_gate
-          ~owner_of_subject:(fun ~subject_key:_ -> Some "maker")
-          state (P.envelope input) |> fst
-      in
-      let state = List.fold_left step Patchbay_engine.empty_state inputs in
-      List.iter (fun (cable : S.cable) ->
-          if Option.is_none (Patchbay_engine.cable_last_activity state
-              ~patch_id:id ~cable_id:cable.id) then
-            Alcotest.failf "%s cable %s from %s never dispatched" id cable.id
-              (FC.out_jack_to_string cable.from_jack)) patch.cables
-    in
-    id, run
-  in
-  let submit = task ~actor:"maker" "task-1" P.Submitted in
-  let resubmit = task ~event_id:"resubmitted" ~actor:"maker" "task-1" P.Submitted in
-  let approve = judged ~task_id:"task-1" ~producer:"maker" S.Verdict_approved in
-  let reject = judged ~task_id:"rework" ~producer:"maker" S.Verdict_rejected in
-  let post = tool "masc_board_post" in
-  let idle group = S.Gate_group_has_idle (slug group) in
-  [ walk "make-and-review" rosters
-      [created ~created_by:"coordinator" "task-1";
-       verdict ~producer:"w1" ~verification_id:"review" S.Verdict_approved];
-    walk "preset-starter-handoff"
-      [roster "builders" ["maker"]; roster "reviewers" ["reviewer"]] [submit; reject];
-    walk "preset-solo-workbench" [roster "solo-desk" ["maker"]] [submit; reject];
-    walk ~gate:S.Gate_approval_clear "preset-goal-campaign"
-      [roster "campaign-squad" ["maker"]; roster "campaign-leads" ["lead"]]
-      [task ~goals:["goal-1"] ~actor:"operator" "task-1" P.Created; submit; approve];
-    walk ~gate:S.Gate_approval_clear "preset-publishing-house"
-      [roster "writers-desk" ["maker"]; roster "copy-edit" ["editor"];
-       roster "art-layout" ["layout"]; roster "chief-press" ["chief"]]
-      [submit; resubmit; approve; reject];
-    walk ~gate:(idle "sre-release") "preset-it-studio"
-      [roster "app-builders" ["maker"]; roster "code-review" ["reviewer"];
-       roster "sre-release" ["release"]]
-      [submit; resubmit; approve; task ~actor:"maker" "task-1" (P.Transitioned S.Task_done);
-       reject];
-    walk "preset-music-studio"
-      [roster "mix-bus" ["maker"]; roster "master-qc" ["qc-a"; "qc-b"];
-       roster "studio-leads" ["lead"]]
-      [tool "music_add_phrase"; tool "music_edit_audio"; submit; resubmit; reject; approve];
-    walk ~gate:S.Gate_approval_clear "preset-tool-safety-audit"
-      [roster "security-auditors" ["maker"]; roster "release-desk" ["release"]]
-      [post; approve];
-    walk "preset-watch-radar"
-      [roster "radar-patrol" ["patrol"]; roster "duty-leads" ["lead"]]
-      [post; post; P.Group_all_idle {event_id = "idle"; group_id = slug "radar-patrol"}];
-    walk ~gate:(idle "incident-group") "preset-tool-tapout-rescue"
-      [roster "incident-group" ["responder"]; roster "ops-chronicle" ["scribe"]]
-      [P.Tool_settled {event_id = "failed"; tool_name = "masc_lane_act";
-         outcome = P.Failed; actor = Some "maker"}; tool "masc_transition"];
-    walk "preset-addon-bidirectional" [roster "triage-analysts" ["maker"]]
-      [P.Addon_output_committed {event_id = "probe"; parents = None; run_id = "telemetry";
-         installation_id = "metrics-probe"; output_id = "anomaly_detected";
-         output_ref = {kind = FC.Addon_output_ref; id = "telemetry/metrics-probe:anomaly_detected";
-           revision_digest = "sample"}}; approve; reject];
-    walk "preset-broadcast-station"
-      [roster "broadcast-producers" ["maker"]; roster "broadcast-directors" ["director"];
-       roster "broadcast-hosts" ["host"];
-       roster "broadcast-editors" ["editor"]]
-      [P.Addon_output_committed {event_id = "ext-req"; parents = None; run_id = "radio";
-         installation_id = "radio"; output_id = "external_requests";
-         output_ref = {kind = FC.Addon_output_ref; id = "radio/radio:external_requests";
-           revision_digest = "ext-1"}};
-       P.Addon_output_committed {event_id = "human-req"; parents = None; run_id = "radio";
-         installation_id = "radio"; output_id = "human_requests";
-         output_ref = {kind = FC.Addon_output_ref; id = "radio/radio:human_requests";
-           revision_digest = "hum-1"}};
-       tool "radio_generate"; tool "radio_cue";
-       radio_output "script_review";
-       submit; resubmit; reject; approve] ]
-
-let test_every_template_has_a_walk () =
-  Alcotest.(check (list string)) "one dispatch walk per shipped template"
-    (List.map (fun (d : Patchbay_toml.patch_doc) -> d.id) shipped.templates |> List.sort String.compare)
-    (List.map fst dispatch_walks |> List.sort String.compare)
-
 let test_starter_returns_the_producers_verdict () =
   let groups = [roster "builders" ["maker"]; roster "reviewers" ["reviewer"]] in
-  let state, fx = route_preset "preset-starter-handoff" groups Patchbay_engine.empty_state
+  let fx = route_preset "preset-starter-handoff" groups
       (task ~actor:"maker" "task-1" P.Submitted) in
   check_wakes "submission reaches review" ["reviewer"] fx;
-  let _, fx = route_preset "preset-starter-handoff" groups state
+  let fx = route_preset "preset-starter-handoff" groups
       (judged ~task_id:"task-1" ~producer:"maker" S.Verdict_rejected) in
   check_wakes "the submitted work's rejection returns to its maker" ["maker"] fx
-
-let test_repeat_escalates_at_the_blocked_reviewer () =
-  let check id groups expected =
-    let step state event_id =
-      route_preset id groups state
-        (task ~event_id ~actor:"maker" "work" P.Submitted) in
-    let state, initial = step Patchbay_engine.empty_state "original" in
-    check_wakes "original reviewers" expected initial;
-    let state, repeated = step state "resubmitted" in
-    check_wakes "only one lead hears the first blocked handoff" ["lead"] repeated;
-    let _, unchanged = step state "still-unchanged" in
-    check_wakes "no further escalation until the work changes" [] unchanged
-  in
-  check "preset-publishing-house"
-    [roster "writers-desk" ["maker"]; roster "copy-edit" ["editor"];
-     roster "art-layout" ["layout"]; roster "chief-press" ["lead"]]
-    ["editor"; "layout"];
-  check "preset-it-studio"
-    [roster "app-builders" ["maker"]; roster "code-review" ["reviewer"];
-     roster "sre-release" ["lead"]] ["reviewer"];
-  check "preset-music-studio"
-    [roster "mix-bus" ["maker"]; roster "master-qc" ["a"; "b"];
-     roster "studio-leads" ["lead"]] ["a"; "b"];
-  check "preset-broadcast-station"
-    [roster "broadcast-producers" ["maker"]; roster "broadcast-directors" ["director"];
-     roster "broadcast-hosts" ["lead"];
-     roster "broadcast-editors" ["editor"]] ["director"]
-
-let test_campaign_joins_only_the_same_task () =
-  let groups = [roster "campaign-squad" ["maker"]; roster "campaign-leads" ["lead"]] in
-  let step = route_preset "preset-goal-campaign" groups in
-  let state, fx = step Patchbay_engine.empty_state
-      (task ~goals:["goal-1"] ~actor:"operator" "task-1" P.Created) in
-  check_wakes "a Goal-linked task starts the squad" ["maker"] fx;
-  let state, fx = step state (task ~actor:"maker" "task-1" P.Submitted) in
-  check_wakes "submission alone does not report completion" [] fx;
-  let state, fx = step state (judged ~task_id:"task-other" ~producer:"maker" S.Verdict_approved) in
-  check_wakes "a different task cannot release the Join" [] fx;
-  let _, fx = step state (judged ~task_id:"task-1" ~producer:"maker" S.Verdict_approved) in
-  check_wakes "same task submission and approval reach the lead" ["lead"] fx
-
-let test_publication_joins_manuscript_submission_and_approval () =
-  let groups = [roster "writers-desk" ["maker"]; roster "copy-edit" ["editor"];
-    roster "art-layout" ["layout"]; roster "chief-press" ["chief"]] in
-  let step = route_preset "preset-publishing-house" groups in
-  let state, fx = step Patchbay_engine.empty_state (task ~actor:"maker" "manuscript" P.Submitted) in
-  check_wakes "submission notifies editing and layout" ["editor"; "layout"] fx;
-  let state, fx = step state (judged ~task_id:"layout-task" ~producer:"layout" S.Verdict_approved) in
-  check_wakes "layout's separate task is not manuscript approval" [] fx;
-  let _, fx = step state (judged ~task_id:"manuscript" ~producer:"maker" S.Verdict_approved) in
-  check_wakes "the same manuscript reaches the chief" ["chief"] fx
-
-let test_it_release_joins_task_completion_not_a_tool_name () =
-  let groups = [roster "app-builders" ["maker"]; roster "code-review" ["reviewer"];
-    roster "sre-release" ["release"]] in
-  let step = route_preset "preset-it-studio" groups in
-  let state, fx = step Patchbay_engine.empty_state (task ~actor:"maker" "task-1" P.Submitted) in
-  check_wakes "submitted work reaches review" ["reviewer"] fx;
-  let state, fx = step state (judged ~task_id:"task-1" ~producer:"maker" S.Verdict_approved) in
-  check_wakes "approval waits for completion" [] fx;
-  let state, fx = step state (tool "masc_transition") in
-  check_wakes "a tool-name subject does not stand in for task completion" [] fx;
-  let state, fx = step state (task ~actor:"maker" "other-task" (P.Transitioned S.Task_done)) in
-  check_wakes "other task completion cannot release" [] fx;
-  let _, fx = step state (task ~actor:"maker" "task-1" (P.Transitioned S.Task_done)) in
-  check_wakes "the same task reaches release" ["release"] fx
 
 let test_board_post_success_notifies_audit_and_radar () =
   let groups = [roster "security-auditors" ["auditor"]; roster "release-desk" ["release"];
     roster "radar-patrol" ["patrol"]] in
   let post = tool "masc_board_post" in
-  let state, fx = route_preset "preset-tool-safety-audit" groups Patchbay_engine.empty_state post in
+  let fx = route_preset "preset-tool-safety-audit" groups post in
   check_wakes "successful post reaches the auditor at tick" ["auditor"] fx;
-  let _, fx = route_preset "preset-tool-safety-audit" groups state
+  let fx = route_preset "preset-tool-safety-audit" groups
       (judged ~task_id:"audit-task" ~producer:"auditor" S.Verdict_approved) in
   check_wakes "approval of the auditor's own Task reaches release" ["release"] fx;
-  let _, fx = route_preset "preset-watch-radar" groups Patchbay_engine.empty_state post in
+  let fx = route_preset "preset-watch-radar" groups post in
   check_wakes "successful tool post reaches patrol" ["patrol"] fx;
   let failed = P.Tool_settled {event_id = "failed-post"; tool_name = "masc_board_post";
     outcome = P.Failed; actor = Some "maker"} in
   List.iter (fun id ->
-    let _, fx = route_preset id groups Patchbay_engine.empty_state failed in
+    let fx = route_preset id groups failed in
     check_wakes "failed post is not a completed publication" [] fx)
     ["preset-tool-safety-audit"; "preset-watch-radar"]
 
 let test_music_independent_tools_and_mix_task_verdict () =
   let groups = [roster "mix-bus" ["maker"]; roster "master-qc" ["qc-a"; "qc-b"]] in
   let step = route_preset "preset-music-studio" groups in
-  let state, fx = step Patchbay_engine.empty_state (tool "music_add_phrase") in
+  let fx = step (tool "music_add_phrase") in
   check_wakes "phrase success independently notifies mix" ["maker"] fx;
-  let state, fx = step state (tool "music_edit_audio") in
+  let fx = step (tool "music_edit_audio") in
   check_wakes "edit success independently notifies mix" ["maker"] fx;
-  let state, fx = step state (task ~actor:"maker" "mix-task" P.Submitted) in
-  check_wakes "submitted mix reaches both mastering reviewers" ["qc-a"; "qc-b"] fx;
-  let _, fx = step state (judged ~task_id:"mix-task" ~producer:"maker" S.Verdict_rejected) in
+  let fx = step (task ~actor:"maker" "mix-task" P.Submitted) in
+  (* A quorum names the members it picked in an order the event's id turns. *)
+  Alcotest.(check (list string)) "submitted mix reaches both mastering reviewers"
+    ["qc-a"; "qc-b"] (List.sort String.compare (wake_names fx));
+  let fx = step (judged ~task_id:"mix-task" ~producer:"maker" S.Verdict_rejected) in
   check_wakes "mix rejection returns to its producer" ["maker"] fx;
-  let _, fx = step state (judged ~task_id:"mix-task" ~producer:"maker" S.Verdict_approved) in
+  let fx = step (judged ~task_id:"mix-task" ~producer:"maker" S.Verdict_approved) in
   Alcotest.(check bool) "approved mix refreshes the bounce add-on" true
     (List.exists (function
       | Patchbay_engine.Trigger_addon_refresh {run_id; installation_id; _} ->
         String.equal run_id "studio" && String.equal installation_id "master-deck"
-      | Wake_keeper _ | Enqueued_group_inbox _ | Emit_derived_trigger _ | Quorum_understaffed _
+      | Wake_keeper _ | Withheld_from_keeper _ | Withheld_goal_links_unread _
+      | Withheld_no_member _ | Withheld_loop _ | Withheld_quorum_short _
+      | Withheld_gate_unread _ | Withheld_gate_shut _ | Passed_on _
       | Trigger_addon_act _ | Trigger_fusion_deliberate _ -> false) fx)
 
-let check_only_wake label keeper mode = function
+(* What a step delivers or keeps back. That the event went on through a
+   Gate or a Switch is a line of its own on the cable into it. *)
+let beyond_utilities effects = List.filter (function
+  | Patchbay_engine.Passed_on _ -> false
+  | Wake_keeper _ | Withheld_from_keeper _ | Withheld_goal_links_unread _
+  | Withheld_no_member _ | Withheld_loop _ | Withheld_quorum_short _
+  | Withheld_gate_unread _ | Withheld_gate_shut _
+  | Trigger_addon_refresh _ | Trigger_addon_act _ | Trigger_fusion_deliberate _ -> true) effects
+
+let check_only_wake label keeper mode effects =
+  match beyond_utilities effects with
   | [Patchbay_engine.Wake_keeper {keeper_name; wake; _}] ->
       Alcotest.(check (pair string string)) label
         (keeper, FC.wake_mode_to_string mode) (keeper_name, FC.wake_mode_to_string wake)
@@ -724,26 +552,21 @@ let check_only_wake label keeper mode = function
 let test_addon_triage_verdict_switch () =
   let triage = roster "triage-analysts" ["maker"] in
   let anomaly = P.Addon_output_committed {
-    event_id = "anomaly-1"; parents = None; run_id = "telemetry";
+    event_id = "anomaly-1"; run_id = "telemetry";
     installation_id = "metrics-probe"; output_id = "anomaly_detected";
     output_ref = {kind = FC.Addon_output_ref; id = "telemetry/metrics-probe:anomaly_detected";
       revision_digest = "sample-1"} } in
-  let state, fx = route_preset "preset-addon-bidirectional" [triage]
-      Patchbay_engine.empty_state anomaly in
+  let fx = route_preset "preset-addon-bidirectional" [triage] anomaly in
   check_only_wake "an anomaly starts triage" "maker" FC.Wake_now fx;
   (* A recheck belongs to the busy owner even when another analyst is idle. *)
   let step = route_preset "preset-addon-bidirectional"
       [{triage with members = ["maker", Patchbay_engine.Member_busy; "other", Member_idle]}] in
-  let state, fx = step state (task ~actor:"maker" "triage-task" P.Submitted) in
+  let fx = step (task ~actor:"maker" "triage-task" P.Submitted) in
   Alcotest.(check int) "submission alone takes neither branch" 0 (List.length fx);
-  List.iter (fun outcome ->
-    let _, effects = step state (judged ~task_id:"unrelated" ~producer:"outsider" outcome) in
-    Alcotest.(check int) "another group's verdict cannot refresh or wake triage" 0
-      (List.length effects)) [S.Verdict_approved; S.Verdict_rejected];
-  let decide outcome = step state (judged ~task_id:"triage-task" ~producer:"maker" outcome) in
-  let _, fx = decide S.Verdict_rejected in
+  let decide outcome = step (judged ~task_id:"triage-task" ~producer:"maker" outcome) in
+  let fx = decide S.Verdict_rejected in
   check_only_wake "a rejection returns to the triage owner" "maker" FC.Wake_now fx;
-  match snd (decide S.Verdict_approved) with
+  match beyond_utilities (decide S.Verdict_approved) with
   | [Patchbay_engine.Trigger_addon_refresh {run_id; installation_id; _}] ->
       Alcotest.(check (pair string string)) "approval refreshes the originating probe"
         ("telemetry", "metrics-probe") (run_id, installation_id)
@@ -755,14 +578,18 @@ let test_tool_failure_rescue_gate () =
       {group_id = slug "incident-group"; members = ["responder", status]} in
     let eval_gate = function
       | S.Gate_group_has_idle group ->
-          FC.equal_slug group incident.group_id && status = Patchbay_engine.Member_idle
+          if FC.equal_slug group incident.group_id && status = Patchbay_engine.Member_idle
+          then Patchbay_engine.Gate_opens else Patchbay_engine.Gate_shuts
       | _ -> Alcotest.fail "expected the incident group's idle gate" in
     route_preset ~eval_gate "preset-tool-tapout-rescue"
-      [incident; roster "ops-chronicle" ["scribe"]] Patchbay_engine.empty_state event |> snd in
+      [incident; roster "ops-chronicle" ["scribe"]] event in
   let failed = P.Tool_settled {event_id = "failed-act"; tool_name = "masc_lane_act";
     outcome = P.Failed; actor = Some "maker"} in
-  Alcotest.(check int) "a closed gate neither wakes nor queues a rescue" 0
-    (List.length (step Member_busy failed));
+  (match step Member_busy failed with
+   | [Patchbay_engine.Withheld_gate_shut {cable_id; _}] ->
+       Alcotest.(check string) "a closed gate wakes no one and says so on the cable into it"
+         "act-fail-gate" cable_id
+   | _ -> Alcotest.fail "a closed gate leaves one line: its condition was shut");
   check_only_wake "an idle responder gets an immediate rescue" "responder" FC.Wake_now
     (step Member_idle failed);
   Alcotest.(check int) "a successful action needs no rescue" 0
@@ -779,39 +606,31 @@ let test_broadcast_station_routes_requests_media_speech_and_qc () =
     roster "broadcast-editors" ["editor"];
   ] in
   let step = route_preset "preset-broadcast-station" groups in
-  let ext_req = P.Addon_output_committed {
-    event_id = "radio-ext-1"; parents = None; run_id = "radio";
-    installation_id = "radio"; output_id = "external_requests";
-    output_ref = {kind = FC.Addon_output_ref; id = "radio/radio:external_requests";
-      revision_digest = "ext-1"} } in
-  let human_req = P.Addon_output_committed {
-    event_id = "radio-human-1"; parents = None; run_id = "radio";
-    installation_id = "radio"; output_id = "human_requests";
-    output_ref = {kind = FC.Addon_output_ref; id = "radio/radio:human_requests";
-      revision_digest = "hum-1"} } in
-  let state, fx = step Patchbay_engine.empty_state ext_req in
-  check_wakes "external agent request wakes a producer" ["maker"] fx;
-  let state, fx = step state human_req in
-  check_wakes "human request wakes a director" ["director"] fx;
-  let state, fx = step state (tool "radio_generate") in
-  check_wakes "generated media wakes a host" ["host"] fx;
-  let state, fx = step state (tool "radio_cue") in
-  check_wakes "stage cue wakes a host" ["host"] fx;
-  let state, fx = step state (tool "radio_speak") in
-  check_wakes "a tool result alone does not open the panel" [] fx;
-  let state, fx = step state (radio_output "script_review") in
-  check_wakes "submitted copy goes to the editor" ["editor"] fx;
-  let state, fx = step state (task ~actor:"maker" "show-task" P.Submitted) in
-  check_wakes "producer submission reaches director review" ["director"] fx;
-  let _, fx = step state (judged ~task_id:"show-task" ~producer:"maker" S.Verdict_rejected) in
-  check_wakes "rejection returns to the producer" ["maker"] fx;
-  let _, fx = step state (judged ~task_id:"show-task" ~producer:"maker" S.Verdict_approved) in
+  let request ~event_id ~output_id ~revision_digest = P.Addon_output_committed {
+    event_id; run_id = "radio"; installation_id = "radio"; output_id;
+    output_ref = {kind = FC.Addon_output_ref; id = "radio/radio:" ^ output_id; revision_digest} } in
+  check_wakes "external agent request wakes a producer" ["maker"]
+    (step (request ~event_id:"radio-ext-1" ~output_id:"external_requests" ~revision_digest:"ext-1"));
+  check_wakes "human request wakes a director" ["director"]
+    (step (request ~event_id:"radio-human-1" ~output_id:"human_requests" ~revision_digest:"hum-1"));
+  check_wakes "generated media wakes a host" ["host"] (step (tool "radio_generate"));
+  check_wakes "stage cue wakes a host" ["host"] (step (tool "radio_cue"));
+  check_wakes "a tool result alone does not open the panel" [] (step (tool "radio_speak"));
+  check_wakes "submitted copy goes to the editor" ["editor"]
+    (step (request ~event_id:"radio-script-1" ~output_id:"script_review" ~revision_digest:"script-1"));
+  check_wakes "producer submission reaches director review" ["director"]
+    (step (task ~actor:"maker" "show-task" P.Submitted));
+  check_wakes "rejection returns to the producer" ["maker"]
+    (step (judged ~task_id:"show-task" ~producer:"maker" S.Verdict_rejected));
   Alcotest.(check bool) "approval refreshes the radio add-on" true
     (List.exists (function
       | Patchbay_engine.Trigger_addon_refresh {run_id; installation_id; _} ->
         String.equal run_id "radio" && String.equal installation_id "radio"
-      | Wake_keeper _ | Enqueued_group_inbox _ | Emit_derived_trigger _ | Quorum_understaffed _
-      | Trigger_addon_act _ | Trigger_fusion_deliberate _ -> false) fx)
+      | Wake_keeper _ | Withheld_from_keeper _ | Withheld_goal_links_unread _
+      | Withheld_no_member _ | Withheld_loop _ | Withheld_quorum_short _
+      | Withheld_gate_unread _ | Withheld_gate_shut _ | Passed_on _
+      | Trigger_addon_act _ | Trigger_fusion_deliberate _ -> false)
+      (step (judged ~task_id:"show-task" ~producer:"maker" S.Verdict_approved)))
 
 let () =
   Alcotest.run "Patchbay_templates"
@@ -822,22 +641,15 @@ let () =
             test_every_template_reads;
           Alcotest.test_case "every template saves as a patch" `Quick
             test_every_template_saves_as_a_patch;
-          Alcotest.test_case "every template has a dispatch walk"
-            `Quick test_every_template_has_a_walk;
+          Alcotest.test_case "every cable starts from a jack a producer rings"
+            `Quick test_every_cable_starts_from_a_ringing_jack;
           Alcotest.test_case "every template ships turned off" `Quick
             test_every_template_ships_turned_off;
           Alcotest.test_case "templates are read in place" `Quick
             test_templates_are_read_in_place;
         ] );
-      ( "every cable dispatches",
-        List.map (fun (id, run) -> Alcotest.test_case id `Quick run) dispatch_walks );
       ( "preset event paths", [
-          Alcotest.test_case "repeated work escalates from the blocked reviewer" `Quick
-            test_repeat_escalates_at_the_blocked_reviewer;
           Alcotest.test_case "starter returns producer verdict" `Quick test_starter_returns_the_producers_verdict;
-          Alcotest.test_case "campaign joins the same task" `Quick test_campaign_joins_only_the_same_task;
-          Alcotest.test_case "publication joins manuscript submission and approval" `Quick test_publication_joins_manuscript_submission_and_approval;
-          Alcotest.test_case "IT release joins task completion" `Quick test_it_release_joins_task_completion_not_a_tool_name;
           Alcotest.test_case "successful Board-post tool paths" `Quick test_board_post_success_notifies_audit_and_radar;
           Alcotest.test_case "music tools and mix task verdict" `Quick test_music_independent_tools_and_mix_task_verdict;
           Alcotest.test_case "add-on triage verdict switch" `Quick test_addon_triage_verdict_switch;
@@ -862,16 +674,12 @@ let () =
             test_a_task_another_keeper_creates_wakes_no_one;
           Alcotest.test_case "a Task with no creator wakes no one" `Quick
             test_a_task_with_no_creator_wakes_no_one;
-          Alcotest.test_case "with every worker busy the Task waits for the group"
-            `Quick test_with_every_worker_busy_the_task_waits_for_the_group;
           Alcotest.test_case "an approval wakes the coordinator" `Quick
             test_approval_wakes_the_coordinator;
           Alcotest.test_case "a rejection wakes no one through the patch"
             `Quick test_rejection_wakes_no_one_through_the_patch;
           Alcotest.test_case "an approval outside the group wakes no one"
             `Quick test_approval_outside_the_group_wakes_no_one;
-          Alcotest.test_case "a redone approval wakes the coordinator again"
-            `Quick test_a_redone_approval_wakes_the_coordinator_again;
         ] );
       ( "query",
         [

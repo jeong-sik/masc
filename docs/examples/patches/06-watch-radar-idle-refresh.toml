@@ -1,0 +1,23 @@
+[patch]
+name = "작업 순찰 레이더 · 유휴 갱신"
+description = "Submitted tasks wake the patrol at the next tick, and all_idle refreshes the radar add-on"
+enabled = false
+operator_authority = false
+archetype = "pipeline"
+cover = "radar-telemetry"
+
+[[cables]]
+id = "c-task-tick"
+from = "domain:tasks.out.task_submitted"
+to = "group:watch-analysts.in.dispatch_one"
+wake = "at_tick"
+when = "any"
+exclude_actor = true
+
+[[cables]]
+id = "c-idle-refresh"
+from = "group:watch-analysts.out.all_idle"
+to = "addon:ops/radar-feed.in.refresh"
+wake = "now"
+when = "any"
+exclude_actor = false

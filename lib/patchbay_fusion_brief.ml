@@ -1,0 +1,178 @@
+module FC = Patchbay_first_class
+
+type cause =
+  | Record_absent
+  | Record_unreadable
+  | Kind_unread
+
+let cause_to_string = function
+  | Record_absent -> "no record is stored under this id"
+  | Record_unreadable -> "the record could not be read"
+  | Kind_unread -> "nothing reads this kind of pointer as text"
+
+type unread = { pointer : FC.payload_ref; cause : cause }
+
+(* What one pointer gives the prompt. *)
+type part =
+  | Text of string
+  | Name_only
+
+let task_text (task : Masc_domain.task) =
+  Printf.sprintf "Task %s: %s\nStatus: %s\n%s" task.id task.title
+    (Masc_domain.task_status_to_string task.task_status)
+    task.description
+
+let goal_text (goal : Goal_store.goal) =
+  let review =
+    match goal.last_review_note with
+    | Some note -> "\nLast review: " ^ note
+    | None -> ""
+  in
+  Printf.sprintf "Goal %s: %s\nPhase: %s\nMeasure: %s\nProcedure: %s%s" goal.id
+    goal.title
+    (Goal_phase.to_string goal.phase)
+    (Yojson.Safe.to_string (Goal_measure.to_yojson goal.measure))
+    goal.procedure review
+
+let post_text ~post_id (post : Board.post) (comments : Board.comment list) =
+  let comment_text (comment : Board.comment) =
+    Printf.sprintf "Comment by %s:\n%s"
+      (Board.Agent_id.to_string comment.author)
+      comment.content
+  in
+  String.concat "\n\n"
+    (Printf.sprintf "Board post %s by %s: %s\n%s" post_id
+       (Board.Agent_id.to_string post.author)
+       post.title post.body
+    :: List.map comment_text comments)
+
+let fusion_text (record : Fusion_evidence_store.terminal_record) =
+  let no_answer why =
+    Printf.sprintf "Deliberation %s ended without an answer: %s" record.run_id
+      why
+  in
+  match record.body with
+  | Fusion_evidence_store.Settled_evidence evidence -> (
+      match evidence.judge with
+      | Ok synthesis ->
+          Printf.sprintf "Deliberation %s was given:\n%s\n\nIts answer:\n%s"
+            record.run_id evidence.question synthesis.resolved_answer
+      | Error failure -> no_answer (Fusion_types.judge_failure_text failure))
+  | Fusion_evidence_store.Degraded_terminal reason ->
+      no_answer (Fusion_evidence_store.degrade_reason_to_string reason)
+
+let webhook_text ~(pointer : FC.payload_ref) record =
+  Printf.sprintf "Webhook %s received:\n%s" pointer.id
+    (Yojson.Safe.pretty_to_string record)
+
+let addon_text ~(pointer : FC.payload_ref) record =
+  Printf.sprintf "Add-on output %s:\n%s" pointer.id
+    (Yojson.Safe.pretty_to_string record)
+
+let board_reader = Masc_board_handlers.Board_access.Anonymous
+
+let board_cause ~(pointer : FC.payload_ref) = function
+  | Board.Read_post_not_found (_ : string)
+  | Board.Read_invalid_id (_ : string)
+  | Board.Read_comment_not_found (_ : string) ->
+      Record_absent
+  | Board.Read_source_unavailable (_ : Board.board_error) as error ->
+      Log.Keeper.warn "patchbay_fusion_brief: board post %s not read: %s"
+        pointer.id
+        (Board.show_board_read_error error);
+      Record_unreadable
+
+let read_pointer ~(config : Workspace.config)
+    ~(event : Patchbay_signal.trigger_envelope) (pointer : FC.payload_ref) :
+    (part, cause) result =
+  match pointer.kind with
+  | FC.Task_ref -> (
+      match
+        List.find_opt
+          (fun (task : Masc_domain.task) -> String.equal task.id pointer.id)
+          (Workspace.get_tasks_safe config)
+      with
+      | Some task -> Ok (Text (task_text task))
+      | None -> Error Record_absent)
+  | FC.Goal_ref -> (
+      match Goal_store.find_goal config ~goal_id:pointer.id with
+      | Goal_store.Goal_found goal -> Ok (Text (goal_text goal))
+      | Goal_store.Goal_absent -> Error Record_absent
+      | Goal_store.Store_unavailable unavailable ->
+          Log.Keeper.warn "patchbay_fusion_brief: goal %s not read: %s"
+            pointer.id
+            (Goal_store.unavailable_to_string unavailable);
+          Error Record_unreadable)
+  | FC.Board_post_ref -> (
+      let post_id = Patchbay_producer.board_pointer_post_id pointer.id in
+      match Board_dispatch.read_post ~reader:board_reader ~post_id with
+      | Error error -> Error (board_cause ~pointer error)
+      | Ok post -> (
+          match Board_dispatch.read_comments ~reader:board_reader ~post_id with
+          | Error error -> Error (board_cause ~pointer error)
+          | Ok comments -> Ok (Text (post_text ~post_id post comments))))
+  | FC.Fusion_run_ref -> (
+      match
+        Fusion_evidence_store.read_terminal_opt
+          ~masc_dir:(Workspace.masc_dir config) ~run_id:pointer.id
+          ~expected_digest:pointer.revision_digest ()
+      with
+      | Ok (Some stored) -> Ok (Text (fusion_text stored.record))
+      | Ok None -> Error Record_absent
+      | Error detail ->
+          Log.Keeper.warn "patchbay_fusion_brief: fusion run %s not read: %s"
+            pointer.id detail;
+          Error Record_unreadable)
+  (* A signed webhook's event points at the body it received. An output an
+     Add-on committed and an action it finished point at a record of the
+     Lane store. *)
+  | FC.Addon_output_ref -> (
+      match
+        Lane_webhook_ingress_store.read_event_ref
+          ~decode:Lane_webhook_wire.payload ~config ~event pointer
+      with
+      | Ok (Some record) -> Ok (Text (webhook_text ~pointer record))
+      | Error detail ->
+          Log.Keeper.warn "patchbay_fusion_brief: webhook %s not read: %s"
+            pointer.id detail;
+          Error Record_unreadable
+      | Ok None -> (
+          match Patchbay_addon_evidence.read ~config ~event pointer with
+          | Ok (Some record) -> Ok (Text (addon_text ~pointer record))
+          | Ok None -> Ok Name_only
+          | Error (Patchbay_addon_evidence.Absent detail) ->
+              Log.Keeper.info
+                "patchbay_fusion_brief: add-on output %s has no record: %s"
+                pointer.id detail;
+              Error Record_absent
+          | Error (Patchbay_addon_evidence.Unreadable detail) ->
+              Log.Keeper.warn
+                "patchbay_fusion_brief: add-on output %s not read: %s"
+                pointer.id detail;
+              Error Record_unreadable))
+  | FC.Verification_ref | FC.Schedule_occurrence_ref -> Ok Name_only
+
+let name_only (pointer : FC.payload_ref) =
+  Printf.sprintf "%s %s (revision %s)"
+    (FC.payload_ref_kind_to_string pointer.kind)
+    pointer.id pointer.revision_digest
+
+let read ~config ~headline ~event first rest =
+  let rec gather texts names = function
+    | [] -> Ok (List.rev texts, List.rev names)
+    | pointer :: more -> (
+        match read_pointer ~config ~event pointer with
+        | Ok (Text text) -> gather (text :: texts) names more
+        | Ok Name_only -> gather texts (name_only pointer :: names) more
+        | Error cause -> Error { pointer; cause })
+  in
+  match gather [] [] (first :: rest) with
+  | Error (_ : unread) as unread -> unread
+  | Ok ([], (_ : string list)) -> Error { pointer = first; cause = Kind_unread }
+  | Ok ((_ :: _ as texts), names) ->
+      let named =
+        match names with
+        | [] -> []
+        | _ :: _ -> [ "Also named: " ^ String.concat ", " names ]
+      in
+      Ok (String.concat "\n\n" ((headline :: texts) @ named))

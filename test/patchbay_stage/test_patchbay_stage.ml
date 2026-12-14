@@ -160,7 +160,6 @@ let test_first_class_roundtrip () =
       "fusion:joj-panel.in.deliberate";
       "addon:run1/ego.in.refresh";
       "addon:run1/ego.in.act:publish";
-      "utility:join-4.in.slot:a";
       "utility:gate-1.in.trigger";
     ]
   in
@@ -474,34 +473,7 @@ let test_diamond_with_vertical_spine () =
       Alcotest.(check string)
         ("fan-in " ^ cid) "fwd(1->2,span=1)"
         (geometry_label (find_cable_geometry layout cid)))
-    [ "fi-a"; "fi-b"; "fi-c"; "fi-d" ];
-  (* Variant feeding utility:join-4 barrier before keeper:na *)
-  let join_cables =
-    [
-      cable "j-fo-a" "group:ga.out.task_submitted" "keeper:a.in.inbox";
-      cable "j-fo-b" "group:ga.out.task_submitted" "keeper:b.in.inbox";
-      cable "j-fo-c" "group:ga.out.task_submitted" "keeper:c.in.inbox";
-      cable "j-fo-d" "group:ga.out.task_submitted" "keeper:d.in.inbox";
-      cable "j-sp-ab" "keeper:a.out.turn_closed" "keeper:b.in.inbox";
-      cable "j-sp-bc" "keeper:b.out.turn_closed" "keeper:c.in.inbox";
-      cable "j-sp-cd" "keeper:c.out.turn_closed" "keeper:d.in.inbox";
-      cable "j-fi-a" "keeper:a.out.task_submitted" "utility:join-4.in.slot:a";
-      cable "j-fi-b" "keeper:b.out.task_submitted" "utility:join-4.in.slot:b";
-      cable "j-fi-c" "keeper:c.out.task_submitted" "utility:join-4.in.slot:c";
-      cable "j-fi-d" "keeper:d.out.task_submitted" "utility:join-4.in.slot:d";
-      cable "j-fire" "utility:join-4.out.fire" "keeper:na.in.inbox";
-    ]
-  in
-  let join_layout = layout_ok ~ctx:"diamond-join" (BL.compute ~cables:join_cables ()) in
-  Alcotest.(check (list (list string)))
-    "4 bays through join barrier"
-    [
-      [ "group:ga" ];
-      [ "keeper:a"; "keeper:b"; "keeper:c"; "keeper:d" ];
-      [ "utility:join-4" ];
-      [ "keeper:na" ];
-    ]
-    (bay_module_strings join_layout)
+    [ "fi-a"; "fi-b"; "fi-c"; "fi-d" ]
 
 (* ------------------------------------------------------------------------- *)
 (* 5. User Topology 2C: Diamond with Bidirectional Peer Cyclic Spine         *)
@@ -722,8 +694,7 @@ let test_schedule_targets () =
     [ "group:crew.in.broadcast"; "group:crew.in.dispatch_one";
       "group:crew.in.route_owner"; "group:crew.in.quorum:2";
       "addon:run1/player.in.refresh"; "addon:run1/player.in.act:play";
-      "utility:gate.in.trigger"; "utility:join.in.slot:show";
-      "fusion:show.in.deliberate" ]
+      "utility:gate.in.trigger"; "fusion:show.in.deliberate" ]
   in
   let accepts source target =
     Result.is_ok (FC.validate_cable_payload_refs (out_exn source) (in_exn target))
@@ -769,9 +740,6 @@ let test_payload_ref_kinds_and_cable_validation () =
     "all_idle produces no refs" []
     (List.map FC.payload_ref_kind_to_string
        (FC.produced_ref_kinds FC.Out_group_all_idle));
-  Alcotest.(check int)
-    "stalled forwards the available ref kinds" (List.length FC.all_payload_ref_kinds)
-    (List.length (FC.produced_ref_kinds FC.Out_stalled));
   Alcotest.(check int)
     "turn_closed forwards the available ref kinds" (List.length FC.all_payload_ref_kinds)
     (List.length (FC.produced_ref_kinds FC.Out_turn_closed));
@@ -842,16 +810,6 @@ let test_payload_ref_kinds_and_cable_validation () =
   | Error err ->
       Alcotest.failf "expected Disjoint_payload_refs, got %s"
         (FC.jack_error_to_string err));
-  (* stalled -> group route_owner & fusion deliberate accepted (#57826 env.refs forwarding) *)
-  (match
-     FC.validate_cable_payload_refs
-       (out_exn "group:builders.out.stalled")
-       (in_exn "group:architects.in.route_owner")
-   with
-  | Ok () -> ()
-  | Error err ->
-      Alcotest.failf "stalled -> route_owner should pass: %s"
-        (FC.jack_error_to_string err));
   (* board publication -> fusion in.deliberate accepted *)
   (match
      FC.validate_cable_payload_refs
@@ -888,23 +846,14 @@ let test_payload_ref_kinds_and_cable_validation () =
 (* ------------------------------------------------------------------------- *)
 
 let test_utilities_validation () =
-  let join_id = slug_exn "join-2" in
   let gate_id = slug_exn "gate-1" in
   let sw_id = slug_exn "router" in
   let utilities =
     [
-      (join_id, FC.Util_join [ "a"; "b" ]);
       (gate_id, FC.Util_gate);
       (sw_id, FC.Util_switch [ "fast"; "slow" ]);
     ]
   in
-  (match
-     FC.validate_in_jack ~utilities (in_exn "utility:join-2.in.slot:a")
-   with
-  | Ok () -> ()
-  | Error errs ->
-      Alcotest.failf "declared join slot should pass: %s"
-        (String.concat "; " (List.map FC.jack_error_to_string errs)));
   (match
      FC.validate_in_jack ~utilities (in_exn "utility:missing.in.trigger")
    with
@@ -912,30 +861,6 @@ let test_utilities_validation () =
   | Ok () -> Alcotest.fail "undeclared utility must fail"
   | Error errs ->
       Alcotest.failf "expected Undeclared_utility, got %s"
-        (String.concat "; " (List.map FC.jack_error_to_string errs)));
-  (match
-     FC.validate_in_jack ~utilities (in_exn "utility:join-2.in.slot:z")
-   with
-  | Error [ FC.Undeclared_join_slot { utility_id = "join-2"; slot = "z" } ] -> ()
-  | Ok () -> Alcotest.fail "undeclared join slot must fail"
-  | Error errs ->
-      Alcotest.failf "expected Undeclared_join_slot, got %s"
-        (String.concat "; " (List.map FC.jack_error_to_string errs)));
-  (match
-     FC.validate_in_jack ~utilities (in_exn "utility:join-2.in.trigger")
-   with
-  | Error [ FC.Incompatible_module_port _ ] -> ()
-  | Ok () -> Alcotest.fail "join utility must reject in.trigger"
-  | Error errs ->
-      Alcotest.failf "expected Incompatible_module_port, got %s"
-        (String.concat "; " (List.map FC.jack_error_to_string errs)));
-  (match
-     FC.validate_in_jack ~utilities (in_exn "utility:gate-1.in.slot:a")
-   with
-  | Error [ FC.Incompatible_module_port _ ] -> ()
-  | Ok () -> Alcotest.fail "gate utility must reject in.slot"
-  | Error errs ->
-      Alcotest.failf "expected Incompatible_module_port, got %s"
         (String.concat "; " (List.map FC.jack_error_to_string errs)));
   (match
      FC.validate_out_jack ~utilities (out_exn "utility:router.out.branch:fast")

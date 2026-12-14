@@ -11,8 +11,10 @@
 (** Inbound queue handling mode for a stimulus arriving while a turn runs.
     - [Steer]: an urgent human, connector, interrupt or explicitly routed add-on
       signal shown at the next tool boundary, ahead of non-steering rows.
-      A scheduled cue requires a committed output and both IDs of the exact
-      occurrence. Schedule priority alone does not confer steering authority.
+      Queue priority alone does not confer steering authority: a patchbay row
+      steers only when a [steer] cable delivered it (the [pe_cue] of
+      {!Keeper_event_queue.patchbay_event}). A row an operator transfers to
+      another Keeper keeps its cue.
     - [FollowUp]: own-async completion or due work queued to run immediately
       after the active turn finishes.
     - [Coalesce]: ambient/low-urgency stimulus batched into the next staggered
@@ -23,6 +25,25 @@ type inbound_queue_mode =
   | Coalesce
 
 val inbound_mode_of_stimulus : Keeper_event_queue.stimulus -> inbound_queue_mode
+
+val usable_wake_input : Keeper_event_queue.stimulus -> bool
+(** Whether the row can ask for a cycle: its times are finite
+    ({!Keeper_event_queue_time.finite}) and a Task verdict row is well formed
+    ({!Keeper_verdict_input.check}). A row that is not stays in the queue for
+    inspection and asks for no cycle. *)
+
+val follows_up_at_once : Keeper_event_queue.stimulus -> bool
+(** Whether the row is {!usable_wake_input} and [Steer] or [FollowUp]. Once a
+    cycle has acknowledged its batch, the heartbeat starts the next cycle for
+    such a row without sleeping. *)
+
+val wakes_at_tick : Keeper_event_queue.stimulus -> bool
+(** Whether the row is {!usable_wake_input} and its wake is [Now] or
+    [At_tick] ({!Keeper_stimulus_wake_policy.effective_urgency}): the
+    heartbeat's sleep ends at the Keeper's next tick for it. A row that is
+    neither this nor {!follows_up_at_once} waits for the periodic boundary,
+    or for a wake signal. *)
+
 val inbound_queue_mode_to_string : inbound_queue_mode -> string
 
 type row =
@@ -36,7 +57,8 @@ type row =
         coalesced batching. *)
   ; arrived_at : float
     (** In the running turn's preview, use the observed arrival of an active
-        add-on cue when available. A scheduler tick may predate the run. *)
+        add-on cue when available. The patchbay pass that wrote the row may
+        have begun before the run. *)
   ; preview : string
     (** The ledger description plus the output and evidence identifier of a
         verified add-on cue. The signed body stays in the evidence store. *)

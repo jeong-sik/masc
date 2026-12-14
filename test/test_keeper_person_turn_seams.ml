@@ -701,6 +701,31 @@ let test_a2_2_person_turn_seams () =
             ~wake_reason:(Some (Keeper_registry.Woken [ Eq.Bootstrap ]))
             ~person_caller:None
             (expect_person ~channel:Channel.Autonomous ~owner:alice.user_id);
+          let patchbay_row ~operator_authority =
+            Eq.Patchbay_event
+              { pe_event_id = "ev-1"
+              ; pe_sentence = "Task task-1 was submitted for verification by ana."
+              ; pe_outcome = None
+              ; pe_operator_authority = operator_authority
+              ; pe_cue = None
+              }
+          in
+          check_walk
+            "autonomous Woken [Patchbay_event of an operator patch] allowed"
+            ~keeper_name:alice.engine_name
+            ~turn_kind:Turn_record.Autonomous
+            ~wake_reason:
+              (Some (Keeper_registry.Woken [ patchbay_row ~operator_authority:true ]))
+            ~person_caller:None
+            (expect_person ~channel:Channel.Autonomous ~owner:alice.user_id);
+          check_walk
+            "autonomous Woken [Patchbay_event of any other patch] refused"
+            ~keeper_name:alice.engine_name
+            ~turn_kind:Turn_record.Autonomous
+            ~wake_reason:
+              (Some (Keeper_registry.Woken [ patchbay_row ~operator_authority:false ]))
+            ~person_caller:None
+            expect_refused;
           check_walk
             "autonomous Woken [] refused fail-closed"
             ~keeper_name:alice.engine_name
@@ -716,7 +741,7 @@ let test_a2_2_person_turn_seams () =
               (Some
                  (Keeper_registry.Woken
                     [ Eq.Schedule_due
-                        { patchbay = None; occurrence_id = "occ-1"
+                        { occurrence_id = "occ-1"
                         ; schedule_instance_id = "inst-1"
                         ; schedule_id = "sched-1"
                         ; due_at = 1.0

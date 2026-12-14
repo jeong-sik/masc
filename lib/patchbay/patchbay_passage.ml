@@ -1,0 +1,563 @@
+open Patchbay_json
+module FC = Patchbay_first_class
+
+type receiver =
+  | Keeper of { name : string; wake : Patchbay_first_class.wake_mode }
+  | Addon_refresh of { run_id : string; installation_id : string }
+  | Addon_act of {
+      run_id : string;
+      installation_id : string;
+      action_id : string;
+    }
+  | Fusion of { preset : Patchbay_first_class.slug }
+  | Cable_end of Patchbay_first_class.in_jack
+
+type not_delivered =
+  | Keeper_absent
+  | Operator_patch_required
+  | Addon_not_live
+  | Addon_ambiguous
+  | Goal_links_unread
+  | No_group_member
+  | Self_running_loop
+  | No_pointer
+  | Group_members_unread
+  | Keeper_owner_unread
+  | Quorum_short
+  | Gate_unread
+  | Gate_shut
+[@@deriving enumerate]
+
+type outcome =
+  | Delivered of { row_id : string option }
+  | Already_held of { row_id : string }
+  | Refused of { detail : string }
+  | Not_delivered of not_delivered
+
+type t = {
+  at : float;
+  patch_id : string;
+  cable_id : string;
+  ends : Patchbay_signal.cable_ends;
+  envelope : Patchbay_signal.trigger_envelope;
+  receiver : receiver;
+  outcome : outcome;
+}
+
+(* --- The stored line --- *)
+
+let kind name = ("kind", `String name)
+
+let receiver_to_yojson : receiver -> Yojson.Safe.t = function
+  | Keeper { name; wake } ->
+      `Assoc
+        [
+          kind "keeper";
+          ("name", `String name);
+          ("wake", `String (Patchbay_first_class.wake_mode_to_string wake));
+        ]
+  | Addon_refresh { run_id; installation_id } ->
+      `Assoc
+        [
+          kind "addon_refresh";
+          ("run_id", `String run_id);
+          ("installation_id", `String installation_id);
+        ]
+  | Addon_act { run_id; installation_id; action_id } ->
+      `Assoc
+        [
+          kind "addon_act";
+          ("run_id", `String run_id);
+          ("installation_id", `String installation_id);
+          ("action_id", `String action_id);
+        ]
+  | Fusion { preset } ->
+      `Assoc
+        [
+          kind "fusion";
+          ("preset", `String (Patchbay_first_class.slug_to_string preset));
+        ]
+  | Cable_end jack ->
+      `Assoc
+        [
+          kind "cable_end";
+          ("jack", `String (Patchbay_first_class.in_jack_to_string jack));
+        ]
+
+let receiver_of_yojson ~ctx j =
+  let* fields = expect_json_assoc ~ctx j in
+  let* kind = require_string ~ctx fields "kind" in
+  match kind with
+  | "keeper" -> (
+      let* () =
+        check_allowed_fields ~ctx ~allowed:[ "kind"; "name"; "wake" ] fields
+      in
+      let* name = require_non_blank_string ~ctx fields "name" in
+      let* wake_raw = require_string ~ctx fields "wake" in
+      match Patchbay_first_class.wake_mode_of_string wake_raw with
+      | Some wake -> Ok (Keeper { name; wake })
+      | None -> Error (Printf.sprintf "%s.wake: unknown wake '%s'" ctx wake_raw)
+      )
+  | "addon_refresh" ->
+      let* () =
+        check_allowed_fields ~ctx
+          ~allowed:[ "kind"; "run_id"; "installation_id" ]
+          fields
+      in
+      let* run_id = require_non_blank_string ~ctx fields "run_id" in
+      let+ installation_id =
+        require_non_blank_string ~ctx fields "installation_id"
+      in
+      Addon_refresh { run_id; installation_id }
+  | "addon_act" ->
+      let* () =
+        check_allowed_fields ~ctx
+          ~allowed:[ "kind"; "run_id"; "installation_id"; "action_id" ]
+          fields
+      in
+      let* run_id = require_non_blank_string ~ctx fields "run_id" in
+      let* installation_id =
+        require_non_blank_string ~ctx fields "installation_id"
+      in
+      let+ action_id = require_non_blank_string ~ctx fields "action_id" in
+      Addon_act { run_id; installation_id; action_id }
+  | "fusion" -> (
+      let* () =
+        check_allowed_fields ~ctx ~allowed:[ "kind"; "preset" ] fields
+      in
+      let* raw = require_string ~ctx fields "preset" in
+      match Patchbay_first_class.validate_slug raw with
+      | Ok preset -> Ok (Fusion { preset })
+      | Error detail -> Error (Printf.sprintf "%s.preset: %s" ctx detail))
+  | "cable_end" -> (
+      let* () = check_allowed_fields ~ctx ~allowed:[ "kind"; "jack" ] fields in
+      let* raw = require_string ~ctx fields "jack" in
+      match Patchbay_first_class.parse_in_jack raw with
+      | Ok jack -> Ok (Cable_end jack)
+      | Error detail -> Error (Printf.sprintf "%s.jack: %s" ctx detail))
+  | other -> Error (Printf.sprintf "%s.kind: unknown receiver '%s'" ctx other)
+
+let not_delivered_to_string = function
+  | Keeper_absent -> "keeper_absent"
+  | Operator_patch_required -> "operator_patch_required"
+  | Addon_not_live -> "addon_not_live"
+  | Addon_ambiguous -> "addon_ambiguous"
+  | Goal_links_unread -> "goal_links_unread"
+  | No_group_member -> "no_group_member"
+  | Self_running_loop -> "self_running_loop"
+  | No_pointer -> "no_pointer"
+  | Group_members_unread -> "group_members_unread"
+  | Keeper_owner_unread -> "keeper_owner_unread"
+  | Quorum_short -> "quorum_short"
+  | Gate_unread -> "gate_unread"
+  | Gate_shut -> "gate_shut"
+
+let not_delivered_of_string raw =
+  List.find_opt
+    (fun reason -> String.equal (not_delivered_to_string reason) raw)
+    all_of_not_delivered
+
+let outcome_to_yojson : outcome -> Yojson.Safe.t = function
+  | Delivered { row_id } ->
+      `Assoc
+        [
+          kind "delivered";
+          ( "row_id",
+            match row_id with
+            | None -> `Null
+            | Some id -> `String id );
+        ]
+  | Already_held { row_id } ->
+      `Assoc [ kind "already_held"; ("row_id", `String row_id) ]
+  | Refused { detail } -> `Assoc [ kind "refused"; ("detail", `String detail) ]
+  | Not_delivered reason ->
+      `Assoc
+        [
+          kind "not_delivered";
+          ("reason", `String (not_delivered_to_string reason));
+        ]
+
+let outcome_of_yojson ~ctx j =
+  let* fields = expect_json_assoc ~ctx j in
+  let* kind = require_string ~ctx fields "kind" in
+  match kind with
+  | "delivered" ->
+      let* () = check_allowed_fields ~ctx ~allowed:[ "kind"; "row_id" ] fields in
+      let+ row_id = require_non_blank_string_opt ~ctx fields "row_id" in
+      Delivered { row_id }
+  | "already_held" ->
+      let* () = check_allowed_fields ~ctx ~allowed:[ "kind"; "row_id" ] fields in
+      let+ row_id = require_non_blank_string ~ctx fields "row_id" in
+      Already_held { row_id }
+  | "refused" ->
+      let* () = check_allowed_fields ~ctx ~allowed:[ "kind"; "detail" ] fields in
+      let+ detail = require_string ~ctx fields "detail" in
+      Refused { detail }
+  | "not_delivered" -> (
+      let* () = check_allowed_fields ~ctx ~allowed:[ "kind"; "reason" ] fields in
+      let* raw = require_string ~ctx fields "reason" in
+      match not_delivered_of_string raw with
+      | Some reason -> Ok (Not_delivered reason)
+      | None -> Error (Printf.sprintf "%s.reason: unknown reason '%s'" ctx raw))
+  | other -> Error (Printf.sprintf "%s.kind: unknown outcome '%s'" ctx other)
+
+let to_yojson (line : t) : Yojson.Safe.t =
+  `Assoc
+    [
+      ("at", `Float line.at);
+      ("patch_id", `String line.patch_id);
+      ("cable_id", `String line.cable_id);
+      ("from", `String (FC.out_jack_to_string line.ends.from_end));
+      ("to", `String (FC.in_jack_to_string line.ends.to_end));
+      ("event", envelope_to_yojson line.envelope);
+      ("receiver", receiver_to_yojson line.receiver);
+      ("outcome", outcome_to_yojson line.outcome);
+    ]
+
+let of_yojson j =
+  let ctx = "passage" in
+  let* fields = expect_json_assoc ~ctx j in
+  let* () =
+    check_allowed_fields ~ctx
+      ~allowed:
+        [
+          "at"; "patch_id"; "cable_id"; "from"; "to"; "event"; "receiver";
+          "outcome";
+        ]
+      fields
+  in
+  let* at_opt = require_float_opt ~ctx fields "at" in
+  let* at =
+    match at_opt with
+    | Some at -> Ok at
+    | None -> Error (ctx ^ ".at: must not be null")
+  in
+  let* patch_id = require_patch_id ~ctx fields "patch_id" in
+  let* cable_id = require_non_blank_string ~ctx fields "cable_id" in
+  let* from_raw = require_string ~ctx fields "from" in
+  let* from_end =
+    Result.map_error
+      (fun detail -> Printf.sprintf "%s.from: %s" ctx detail)
+      (FC.parse_out_jack from_raw)
+  in
+  let* to_raw = require_string ~ctx fields "to" in
+  let* to_end =
+    Result.map_error
+      (fun detail -> Printf.sprintf "%s.to: %s" ctx detail)
+      (FC.parse_in_jack to_raw)
+  in
+  let* event = require_field ~ctx fields "event" in
+  let* envelope = envelope_of_yojson ~ctx:(ctx ^ ".event") event in
+  let* receiver = require_field ~ctx fields "receiver" in
+  let* receiver = receiver_of_yojson ~ctx:(ctx ^ ".receiver") receiver in
+  let* outcome = require_field ~ctx fields "outcome" in
+  let+ outcome = outcome_of_yojson ~ctx:(ctx ^ ".outcome") outcome in
+  {
+    at;
+    patch_id;
+    cable_id;
+    ends = { Patchbay_signal.from_end; to_end };
+    envelope;
+    receiver;
+    outcome;
+  }
+
+(* --- Counting lines --- *)
+
+type undelivered =
+  | Receiver_refused
+  | Withheld of not_delivered
+[@@deriving enumerate]
+
+(* The place of a reason in [all_of_undelivered]. *)
+let undelivered_rank = function
+  | Receiver_refused -> 0
+  | Withheld Keeper_absent -> 1
+  | Withheld Operator_patch_required -> 2
+  | Withheld Addon_not_live -> 3
+  | Withheld Addon_ambiguous -> 4
+  | Withheld Goal_links_unread -> 5
+  | Withheld No_group_member -> 6
+  | Withheld Self_running_loop -> 7
+  | Withheld No_pointer -> 8
+  | Withheld Group_members_unread -> 9
+  | Withheld Keeper_owner_unread -> 10
+  | Withheld Quorum_short -> 11
+  | Withheld Gate_unread -> 12
+  | Withheld Gate_shut -> 13
+
+let equal_undelivered a b =
+  Int.equal (undelivered_rank a) (undelivered_rank b)
+
+let undelivered_of_outcome = function
+  | Delivered _ | Already_held _ -> None
+  | Refused _ -> Some Receiver_refused
+  | Not_delivered reason -> Some (Withheld reason)
+
+module Pair = struct
+  type t = string * string
+
+  let compare (a1, a2) (b1, b2) =
+    match String.compare a1 b1 with
+    | 0 -> String.compare a2 b2
+    | order -> order
+end
+
+module Cable_map = Map.Make (Pair)
+
+type undelivered_count = {
+  reason : undelivered;
+  lines : int;
+  newest_at : float;
+}
+
+type tally = {
+  delivered : int;
+  already_held : int;
+  last_delivered : (float * string) option;
+  undelivered : undelivered_count list;
+  row_keepers : string list;
+}
+
+let empty_tally =
+  {
+    delivered = 0;
+    already_held = 0;
+    last_delivered = None;
+    undelivered = [];
+    row_keepers = [];
+  }
+
+(* The later of two deliveries. Two at one instant are told apart by the
+   subject, so the answer does not depend on which was given first. *)
+let newer_delivery a b =
+  match (a, b) with
+  | None, other | other, None -> other
+  | Some (at_a, subject_a), Some (at_b, subject_b) ->
+      if at_b > at_a then b
+      else if Float.equal at_a at_b && String.compare subject_b subject_a > 0
+      then b
+      else a
+
+let add_undelivered counts (added : undelivered_count) =
+  let rec place = function
+    | [] -> [ added ]
+    | (head : undelivered_count) :: rest ->
+        let order =
+          Int.compare (undelivered_rank head.reason)
+            (undelivered_rank added.reason)
+        in
+        if order = 0 then
+          {
+            head with
+            lines = head.lines + added.lines;
+            newest_at = Float.max head.newest_at added.newest_at;
+          }
+          :: rest
+        else if order > 0 then added :: head :: rest
+        else head :: place rest
+  in
+  place counts
+
+let merge_tally a b =
+  {
+    delivered = a.delivered + b.delivered;
+    already_held = a.already_held + b.already_held;
+    last_delivered = newer_delivery a.last_delivered b.last_delivered;
+    undelivered = List.fold_left add_undelivered a.undelivered b.undelivered;
+    row_keepers =
+      List.sort_uniq String.compare (List.rev_append a.row_keepers b.row_keepers);
+  }
+
+let tally_of_line (line : t) =
+  let one reason =
+    {
+      empty_tally with
+      undelivered = [ { reason; lines = 1; newest_at = line.at } ];
+    }
+  in
+  match line.outcome with
+  | Delivered _ ->
+      {
+        empty_tally with
+        delivered = 1;
+        last_delivered = Some (line.at, line.envelope.subject_key);
+        row_keepers =
+          (match line.receiver with
+          | Keeper { name; wake = _ } -> [ name ]
+          | Addon_refresh _ | Addon_act _ | Fusion _ | Cable_end _ -> []);
+      }
+  | Already_held _ -> { empty_tally with already_held = 1 }
+  | Refused _ -> one Receiver_refused
+  | Not_delivered reason -> one (Withheld reason)
+
+(* --- The cable a line is of --- *)
+
+(* A cable id names whichever cable holds it: an end of a cable can be moved,
+   and a removed cable's id can be given to a new one. A line carries the two
+   jacks its cable joined when it was written. What is counted under one id
+   is kept apart by those, and a cable is given what was written with its own
+   ends. *)
+
+let add_at_ends ~merge held ends added =
+  let rec place = function
+    | [] -> [ (ends, added) ]
+    | ((held_ends, held_value) as entry) :: rest ->
+        if Patchbay_signal.equal_cable_ends held_ends ends then
+          (held_ends, merge held_value added) :: rest
+        else entry :: place rest
+  in
+  place held
+
+let find_at_ends held ends =
+  List.find_map
+    (fun (held_ends, value) ->
+      if Patchbay_signal.equal_cable_ends held_ends ends then Some value
+      else None)
+    held
+
+let under by_cable ~patch_id ~cable_id =
+  Option.value (Cable_map.find_opt (patch_id, cable_id) by_cable) ~default:[]
+
+type tallies = (Patchbay_signal.cable_ends * tally) list Cable_map.t
+
+let no_tallies = Cable_map.empty
+
+let tally_line tallies (line : t) =
+  Cable_map.update
+    (line.patch_id, line.cable_id)
+    (fun held ->
+      Some
+        (add_at_ends ~merge:merge_tally
+           (Option.value held ~default:[])
+           line.ends (tally_of_line line)))
+    tallies
+
+let merge_tallies a b =
+  Cable_map.union
+    (fun _ held added ->
+      Some
+        (List.fold_left
+           (fun held (ends, tally) ->
+             add_at_ends ~merge:merge_tally held ends tally)
+           held added))
+    a b
+
+let sum_tallies = function
+  | [] -> None
+  | first :: rest -> Some (List.fold_left merge_tally first rest)
+
+let tally_of tallies ~patch_id (cable : Patchbay_signal.cable) =
+  find_at_ends
+    (under tallies ~patch_id ~cable_id:cable.id)
+    (Patchbay_signal.ends_of_cable cable)
+
+let tally_under tallies ~patch_id ~cable_id =
+  sum_tallies (List.map snd (under tallies ~patch_id ~cable_id))
+
+let row_keepers tallies =
+  List.sort_uniq String.compare
+    (Cable_map.fold
+       (fun _ by_ends names ->
+         List.fold_left
+           (fun names ((_ : Patchbay_signal.cable_ends), (tally : tally)) ->
+             List.rev_append tally.row_keepers names)
+           names by_ends)
+       tallies [])
+
+(* --- Rows still waiting --- *)
+
+module Row_map = Map.Make (Pair)
+
+type row_cable = {
+  row_patch_id : string;
+  row_cable_id : string;
+  row_ends : Patchbay_signal.cable_ends;
+  row_at : float;
+}
+
+type delivered_rows = row_cable list Row_map.t
+
+let no_delivered_rows = Row_map.empty
+
+let index_delivered_row rows (line : t) =
+  match (line.receiver, line.outcome) with
+  | Keeper { name; wake = _ }, Delivered _ ->
+      let cable =
+        {
+          row_patch_id = line.patch_id;
+          row_cable_id = line.cable_id;
+          row_ends = line.ends;
+          row_at = line.at;
+        }
+      in
+      Row_map.update
+        (name, line.envelope.event_id)
+        (function
+          | None -> Some [ cable ]
+          | Some cables -> Some (cable :: cables))
+        rows
+  | Keeper _, (Already_held _ | Refused _ | Not_delivered _)
+  | ( (Addon_refresh _ | Addon_act _ | Fusion _ | Cable_end _),
+      (Delivered _ | Already_held _ | Refused _ | Not_delivered _) ) ->
+      rows
+
+let merge_delivered_rows a b =
+  Row_map.union (fun _ held added -> Some (held @ added)) a b
+
+type waiting = { rows : int; oldest_at : float }
+
+let merge_waiting (a : waiting) (b : waiting) =
+  { rows = a.rows + b.rows; oldest_at = Float.min a.oldest_at b.oldest_at }
+
+(* One row counts once for a cable id, at the earliest line the id has for
+   it. *)
+let earliest_by_cable cables =
+  List.fold_left
+    (fun acc (cable : row_cable) ->
+      Cable_map.update
+        (cable.row_patch_id, cable.row_cable_id)
+        (function
+          | Some (held : row_cable) when held.row_at <= cable.row_at ->
+              Some held
+          | Some _ | None -> Some cable)
+        acc)
+    Cable_map.empty cables
+
+(* The rows waiting under each cable id, apart by the ends of the cable that
+   added each. *)
+type waitings = (Patchbay_signal.cable_ends * waiting) list Cable_map.t
+
+let no_waiting = Cable_map.empty
+
+let waiting_by_cable rows ~pending =
+  List.fold_left
+    (fun acc row ->
+      match Row_map.find_opt row rows with
+      | None -> acc
+      | Some cables ->
+          Cable_map.fold
+            (fun cable (line : row_cable) acc ->
+              Cable_map.update cable
+                (fun held ->
+                  Some
+                    (add_at_ends ~merge:merge_waiting
+                       (Option.value held ~default:[])
+                       line.row_ends
+                       { rows = 1; oldest_at = line.row_at }))
+                acc)
+            (earliest_by_cable cables) acc)
+    Cable_map.empty
+    (List.sort_uniq Pair.compare pending)
+
+let sum_waiting = function
+  | [] -> None
+  | (first : waiting) :: rest -> Some (List.fold_left merge_waiting first rest)
+
+let waiting_of waitings ~patch_id (cable : Patchbay_signal.cable) =
+  find_at_ends
+    (under waitings ~patch_id ~cable_id:cable.id)
+    (Patchbay_signal.ends_of_cable cable)
+
+let waiting_under waitings ~patch_id ~cable_id =
+  sum_waiting (List.map snd (under waitings ~patch_id ~cable_id))

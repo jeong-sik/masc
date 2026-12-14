@@ -105,10 +105,7 @@ let accept_resolved ~resolve ~after_commit ~config ~now ~headers ~body =
   | Ok (Challenge_response _) -> Error (Invalid_payload "unexpected challenge response")
   | Error _ as err -> err
 
-let offer ~config _row =
-  match Patchbay_runtime.offer_webhook_sources ~config with
-  | Ok () -> ()
-  | Error error -> Log.Keeper.warn "accepted webhook remains pending: %s" (Patchbay_runtime.emit_error_to_string error)
+let offer ~config _row = Patchbay_runtime.offer_webhook_sources ~config
 
 let accept ~config ~installation_id ~binding_id ~headers ~body =
   let resolve () = B.resolve_inbound ~config ~installation_id ~binding_id in

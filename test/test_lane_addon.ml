@@ -2736,7 +2736,8 @@ let test_a_consumer_refused_during_a_call_captures_again () =
 
 (* The add-on callback runs before the Keeper dispatch observers. Exercise
    both through a real attached export, then wait for each source drainer
-   before counting receipts. Only the fixture worker is substituted. *)
+   before reading the cable's passage record and the Keeper's queue. Only
+   the fixture worker is substituted. *)
 let test_one_patchbay_source_per_keeper_addon_call () = with_fixture (fun env _ config dir _ ->
   let keeper = "fixture-keeper" and name = "fixture_program" in
   ignore (Workspace.init config ~agent_name:None);
@@ -2776,7 +2777,8 @@ exclude_actor = false
   let publication_recovery = { Keeper_publication_recovery_availability.provider =
       Keeper_publication_recovery_availability.non_runtime_provider; keeper_name = keeper } in
   let ctx_snapshot = Keeper_context_runtime.create ~eio:false ~system_prompt:"Program fixture" in
-  let path = Patchbay_runtime.carry_file_path ~config_root ~keeper_name:"observer" |> unwrap in
+  (* The Keeper the cable fills: a name no Keeper has takes no row. *)
+  Masc_test_deps.declare_fixture_keeper ~base_path:dir ~sandbox_profile:None "observer";
   Patchbay_runtime.register_active_config config;
   Patchbay_runtime.install ();
   let run fields =
@@ -2789,22 +2791,31 @@ exclude_actor = false
             ~keeper_turn_id:None ~name ~descriptor ~input:(`Assoc fields) () in
         if not (Tool_result.is_success result.tool_result) then
           fail (Tool_result.message result.tool_result)));
-    Yojson.Safe.from_string (In_channel.with_open_bin path In_channel.input_all)
-    |> member "items" |> Yojson.Safe.Util.to_list
+    (* The events on the cable's passage record lines, oldest first. *)
+    match Patchbay_passage_store.cable_lines ~masc_root:(Workspace.masc_dir config)
+            ~now:(Unix.gettimeofday ()) ~patch_id:"program" ~cable_id:"start" ~limit:16 with
+    | Ok lines -> List.rev_map (fun (line : Patchbay_passage.t) -> line.envelope) lines.newest
+    | Error detail -> fail detail
   in
   let subject = String.make 64 'a' in
   let key = "patchbay_subject", `String subject in
-  let subjects items = List.map (text "subject_key") items in
+  let subjects = List.map (fun (event : Patchbay_signal.trigger_envelope) -> event.subject_key) in
   let initial = run [key] in
   check (list string) "only the prepared program" [subject] (subjects initial);
   let retry = run [key; "patchbay_retry", `Bool true] in
   check (list string) "explicit retry keeps its subject" [subject; subject] (subjects retry);
   check Alcotest.int "retry is a new event" 2
-    (List.map (text "event_id") retry |> List.sort_uniq String.compare |> List.length);
+    (List.map (fun (event : Patchbay_signal.trigger_envelope) -> event.event_id) retry
+     |> List.sort_uniq String.compare |> List.length);
   check (list string) "invalid key keeps the ordinary event" [subject; subject; name]
     (subjects (run ["patchbay_subject", `String "bad"]));
+  let delivered = run [] in
   check (list string) "missing key still uses the ordinary event" [subject; subject; name; name]
-    (subjects (run []));
+    (subjects delivered);
+  check (list string) "the observer's queue holds each event once"
+    (List.map (fun (event : Patchbay_signal.trigger_envelope) -> event.event_id) delivered)
+    (Masc_test_deps.queued_patchbay_events ~base_path:dir ~keeper_name:"observer"
+     |> List.map (fun (event_id, _urgency, _sentence) -> event_id));
   detach config instance_id)
 
 let () = run "Lane Add-on runtime" ["optional extension", [

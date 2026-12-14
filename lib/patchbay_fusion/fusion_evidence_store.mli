@@ -45,7 +45,6 @@ type degrade_reason =
   | Gate_denied of Fusion_types.deny_reason
   | Panel_quorum_skipped of Fusion_types.skip_reason
   | Judge_failed_terminal of Fusion_types.judge_failure
-  | Empty_payload_refs
   | Invalid_seat_graph of string
   | Ref_resolution_failed of
       { ref_kind : string
@@ -130,3 +129,10 @@ val read_terminal :
     cause, are the only fields selected from the evidence. *)
 val read_delivery_result :
   masc_dir:string -> run_id:string -> expected_digest:string -> (Yojson.Safe.t, string) result
+
+(** The same outcome as {!read_delivery_result}, as the text a Keeper is told
+    with the event: the answer and the decision, or ["Degraded: <kind>"] with
+    its cause. It is written from the fields {!read_delivery_result} selects
+    and from no other part of the evidence. *)
+val read_delivery_text :
+  masc_dir:string -> run_id:string -> expected_digest:string -> (string, string) result

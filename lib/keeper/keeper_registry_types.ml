@@ -98,6 +98,12 @@ type registry_entry =
         while the heartbeat fiber is inside its inter-cycle sleep. A cadence
         wake consumes it with CAS, so active pre-turn work cannot queue an
         extra paid cycle. *)
+  ; cycle_before_turn : bool Atomic.t
+    (** Ephemeral: [true] from the start of a heartbeat cycle until its turn
+        starts or the cycle ends without one. The heartbeat loop writes it,
+        and so does the turn it hands to the Owner when that turn starts. A
+        cycle whose request waits behind the Keeper's chat turn stays before
+        its turn for as long as it waits. *)
   ; event_queue : Keeper_event_queue.t Atomic.t
   ; event_queue_owner : Keeper_event_queue_persistence.owner_identity
   ; started_at : float

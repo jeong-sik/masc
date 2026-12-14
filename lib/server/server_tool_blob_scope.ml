@@ -37,7 +37,9 @@ let dated_store root =
   | Agent_core_events
   | Costs
   | Provider_usage_history
-  | Telemetry_coverage_gaps -> Some (no_reference name)
+  | Telemetry_coverage_gaps
+  (* A passage line names records by id and digest. *)
+  | Patchbay_passages -> Some (no_reference name)
   (* Rows carry observability previews truncated to 200 bytes
      ([Observability_redact.default_max_len]) and [_seq] is a plain counter;
      no reader resolves blobs from here, while authoritative stores

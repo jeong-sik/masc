@@ -38,6 +38,7 @@ type wake_producer =
   | Keeper_delegate
   | Keeper_composition
   | Keeper_job
+  | Patchbay_runtime
   | Read_model_reader
 
 (* Whether a row puts its Keeper in a state. A reservation whose time has not
@@ -184,6 +185,7 @@ let wake_producer_to_string = function
   | Completion_authority -> "completion_authority"
   | Keeper_composition -> "keeper_composition"
   | Keeper_job -> "keeper_job"
+  | Patchbay_runtime -> "patchbay_runtime"
   | Keeper_workspace_message -> "keeper_workspace_message"
   | Keeper_delegate -> "keeper_delegate"
   | Read_model_reader -> "read_model_reader"
@@ -207,6 +209,7 @@ let wake_producer_of_payload : Keeper_event_queue.stimulus_payload -> wake_produ
   | Composition_completed _ -> Keeper_composition
   | Tool_result_ready _ -> Keeper_owner_actor
   | Owned_job_completed _ -> Keeper_job
+  | Patchbay_event _ -> Patchbay_runtime
 ;;
 
 let unix_iso_json = function
@@ -282,6 +285,7 @@ let queue_payload_detail_fields : Keeper_event_queue.stimulus_payload -> (string
     [ "composition_request_id", `String cc.cc_request_id
     ; "composition_tool", `String cc.cc_tool
     ]
+  | Patchbay_event event -> [ "patchbay_event_id", `String event.pe_event_id ]
 ;;
 
 (* One operator sentence per payload kind, from the payload's own typed
@@ -336,6 +340,7 @@ let queue_payload_what : Keeper_event_queue.stimulus_payload -> string = functio
        Printf.sprintf "%s 실패 · %s" cc.cc_tool cc.cc_request_id
      | Composition_cancelled _ ->
        Printf.sprintf "%s 취소됨 · %s" cc.cc_tool cc.cc_request_id)
+  | Patchbay_event event -> "패치베이 케이블이 전한 사건 · " ^ event.pe_sentence
 ;;
 
 let urgency_what_suffix : Keeper_event_queue.urgency -> string = function
@@ -399,7 +404,7 @@ let rows_for_queue_snapshot ~keeper_name ~source ~next_action selections =
          | Fusion_completed _ | Schedule_due _ | Hitl_resolved _ | Ask_answered _
          | Completion_authority_rejected _ | Task_cancelled _ | Workspace_message _
          | Delegate_completed _ | Composition_completed _ | Tool_result_ready _
-         | Owned_job_completed _ | Task_outcome _ -> groups)
+         | Owned_job_completed _ | Task_outcome _ | Patchbay_event _ -> groups)
       By_urgency.empty selections
   in
   (* Members keep queue order, so the first one is the row the group takes
@@ -420,7 +425,7 @@ let rows_for_queue_snapshot ~keeper_name ~source ~next_action selections =
          | Fusion_completed _ | Schedule_due _ | Connector_attention _ | Hitl_resolved _
          | Ask_answered _ | Completion_authority_rejected _ | Task_cancelled _
          | Workspace_message _ | Delegate_completed _ | Composition_completed _
-         | Owned_job_completed _ | Task_outcome _ -> groups)
+         | Owned_job_completed _ | Task_outcome _ | Patchbay_event _ -> groups)
       By_urgency.empty selections
     |> By_urgency.map List.rev
   in
@@ -440,7 +445,8 @@ let rows_for_queue_snapshot ~keeper_name ~source ~next_action selections =
          | Board_routing_pending _ | Board_signal _ | Board_attention _ | Bootstrap | Fusion_completed _
          | Connector_attention _ | Hitl_resolved _ | Ask_answered _
          | Completion_authority_rejected _ | Task_outcome _ | Task_cancelled _
-         | Workspace_message _ | Delegate_completed _ | Composition_completed _ | Tool_result_ready _ | Owned_job_completed _ -> acc)
+         | Workspace_message _ | Delegate_completed _ | Composition_completed _ | Tool_result_ready _ | Owned_job_completed _
+         | Patchbay_event _ -> acc)
       String_map.empty selections
   in
   let schedule_group wake_schedule_id =
@@ -474,7 +480,8 @@ let rows_for_queue_snapshot ~keeper_name ~source ~next_action selections =
         | Bootstrap | Fusion_completed _ | Schedule_due _ | Connector_attention _
         | Hitl_resolved _ | Ask_answered _ | Completion_authority_rejected _
         | Task_outcome _ | Task_cancelled _ | Workspace_message _ | Delegate_completed _
-        | Composition_completed _ | Tool_result_ready _ | Owned_job_completed _ ->
+        | Composition_completed _ | Tool_result_ready _ | Owned_job_completed _
+        | Patchbay_event _ ->
         [ "queue_index", `Int queue_index
         ; "post_id", `String stimulus.post_id
         ; ( "source_ref"
@@ -511,7 +518,7 @@ let rows_for_queue_snapshot ~keeper_name ~source ~next_action selections =
         | Keeper_event_queue.Ask_answered _ | Keeper_event_queue.Completion_authority_rejected _
         | Keeper_event_queue.Task_cancelled _ | Keeper_event_queue.Workspace_message _
         | Keeper_event_queue.Delegate_completed _ | Keeper_event_queue.Composition_completed _ | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _
-        | Keeper_event_queue.Task_outcome _ -> None
+        | Keeper_event_queue.Task_outcome _ | Keeper_event_queue.Patchbay_event _ -> None
       in
       (match grouped_schedule with
        | Some (wake, _) when String_set.mem wake.schedule_id !schedules_emitted ->
@@ -671,7 +678,7 @@ let rows_for_queue_snapshot ~keeper_name ~source ~next_action selections =
           | Fusion_completed _ | Schedule_due _ | Hitl_resolved _ | Ask_answered _
           | Completion_authority_rejected _ | Task_cancelled _ | Workspace_message _
           | Delegate_completed _ | Composition_completed _
-          | Owned_job_completed _ | Task_outcome _ -> single_row ()))
+          | Owned_job_completed _ | Task_outcome _ | Patchbay_event _ -> single_row ()))
   in
   go 0 [] selections
 ;;

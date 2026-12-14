@@ -498,7 +498,7 @@ let test_invalid_time_at_intake () =
     { post_id=occurrence_id; urgency=Immediate; arrived_at=1.
     ; payload=Schedule_due { occurrence_id; schedule_instance_id="instance"
         ; schedule_id="clock"; due_at=Float.infinity; title=None; message="bad"
-        ; payload_digest="digest"; result_delivery=None; patchbay=None } }
+        ; payload_digest="digest"; result_delivery=None } }
   in
   seed wake;
   seed { wake with post_id="bad-arrival"; arrived_at=Float.nan; payload=Bootstrap };

@@ -103,6 +103,20 @@ type pending_board_event_kind =
           author's only account of why the work it asked for stopped, and the
           flat [title]/[preview] fields are a rendering of it, not its only
           copy. *)
+  | Work_event of {
+      sentence : string;
+      outcome : string option;
+      wake : Keeper_stimulus_wake_policy.stimulus_wake_policy;
+    }
+      (** A patchbay cable delivered an event to this Keeper
+          ({!Keeper_event_queue.Patchbay_event}). The row is the one sentence
+          about the Work: which Task or Goal, what changed, who did it, and
+          [outcome] when the event is a deliberation's end: what it
+          concluded. It is rendered without the row's id, so the Keeper
+          reads no patchbay structure. [wake] is the cable's wake, read back
+          from the queued row's urgency: [Now] and [At_tick] rows are
+          reactive input, a [Carry] row is served at a due periodic boundary
+          or by a turn that runs for another reason. *)
 
 val delegate_reply_preview_max_len : int
 (** The byte ceiling the delegate-completed row's [preview] is cut at. The
@@ -354,6 +368,7 @@ type turn_reason = Keeper_world_observation_turn_types.turn_reason =
   | Task_outcome_pending
   | Task_cancellation_pending
   | Workspace_message_pending
+  | Work_event_pending
   | Deferred_runtime_lane_pending
   | Scheduled_autonomous_turn
   | Scheduled_automation_due

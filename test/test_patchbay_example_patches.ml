@@ -72,7 +72,7 @@ let addon_named (addr : FC.module_addr) =
    add-on the patch names is taken as installed the way the patch expects:
    announcing every output a cable of the patch starts from, and taking
    actions. What is left to decide whether a cable rings is the patch's own
-   wiring: its observers, its utilities and what feeds them. *)
+   wiring. *)
 let addons_the_patch_expects (doc : Toml.patch_doc) :
     Patchbay_jack_rings.installed_addon list =
   let cables = doc.Toml.cables in
@@ -92,7 +92,6 @@ let addons_the_patch_expects (doc : Toml.patch_doc) :
                  match Patchbay_jack_rings.source cable.from_jack with
                  | Patchbay_jack_rings.Addon_output output_id -> Some output_id
                  | Patchbay_jack_rings.Observer
-                 | Patchbay_jack_rings.Stall_notice
                  | Patchbay_jack_rings.Utility_output
                  | Patchbay_jack_rings.Addon_action _
                  | Patchbay_jack_rings.Addon_any ->
@@ -143,13 +142,12 @@ let test_every_scenario_has_its_start_and_end_named () =
     (patch_names scenarios_dir)
     (List.sort String.compare (List.map (fun (file, _, _) -> file) scenarios))
 
-(* A rework cable (a rejected verdict, or carry) and an escalation (stalled)
-   do not carry the work toward its end, so they are left out when asking
-   whether the end is reached. Every cable, those included, still has to start
-   at a module the work reaches. *)
+(* A rework cable (a rejected verdict, or carry) does not carry the work
+   toward its end, so it is left out when asking whether the end is reached.
+   Every cable, those included, still has to start at a module the work
+   reaches. *)
 let moves_the_work_on (cable : Patchbay_signal.cable) =
   (not (FC.equal_wake_mode cable.wake FC.Wake_carry))
-  && (not (FC.equal_out_port cable.from_jack.FC.port FC.Out_stalled))
   && not (FC.equal_out_port cable.from_jack.FC.port FC.Out_verdict_rejected)
 
 (* Modules the work can reach from [start], following each forward cable from
@@ -202,100 +200,6 @@ let test_the_work_reaches_its_end_and_no_cable_is_cut_off () =
         (file ^ ": cables that nothing reaches") [] cut_off)
     scenarios
 
-(* A join opens when every slot has been fed. The parser accepts a join whose
-   slot no cable plugs into, and such a join never opens. *)
-let test_every_join_slot_has_a_cable dir () =
-  let unfed =
-    List.concat_map
-      (fun name ->
-        let doc = parse_patch dir name in
-        List.concat_map
-          (fun (utility_id, spec) ->
-            match spec with
-            | `Join slots ->
-                List.filter_map
-                  (fun slot ->
-                    let fed =
-                      List.exists
-                        (fun (cable : Patchbay_signal.cable) ->
-                          FC.equal_in_port cable.to_jack.FC.port
-                            (FC.In_utility_slot slot)
-                          && String.equal
-                               (FC.module_addr_to_string
-                                  cable.to_jack.FC.target)
-                               ("utility:" ^ FC.slug_to_string utility_id))
-                        doc.Toml.cables
-                    in
-                    if fed then None
-                    else
-                      Some
-                        (Printf.sprintf "%s: join %s slot %s has no cable" name
-                           (FC.slug_to_string utility_id)
-                           slot))
-                  slots
-            | `Gate _ | `Switch _ | `Fusion_seat _ -> [])
-          doc.Toml.utilities)
-      (patch_names dir)
-  in
-  Alcotest.(check (list string)) "join slots nothing plugs into" [] unfed
-
-let run_example name groups =
-  let patch = { (parse_patch examples_dir name) with Toml.enabled = true } in
-  let rosters = List.map (fun (group_id, names) ->
-    let group_id = match FC.validate_slug group_id with
-      | Ok id -> id | Error reason -> Alcotest.fail reason in
-    { Patchbay_engine.group_id; members =
-      List.map (fun name -> name, Patchbay_engine.Member_idle) names }) groups in
-  fun state input ->
-    Patchbay_engine.step_trigger ~patches:[patch] ~rosters
-      ~eval_gate:(fun _ -> true) ~owner_of_subject:(fun ~subject_key:_ -> None)
-      state (Patchbay_producer.envelope input)
-
-let example_effects effects =
-  List.map (function
-    | Patchbay_engine.Wake_keeper {keeper_name; _} -> "wake " ^ keeper_name
-    | Trigger_addon_refresh {run_id; installation_id; _} ->
-        "refresh " ^ run_id ^ "/" ^ installation_id
-    | Trigger_fusion_deliberate _ | Trigger_addon_act _ | Quorum_understaffed _
-    | Enqueued_group_inbox _ | Emit_derived_trigger _ ->
-        Alcotest.fail "unexpected example delivery") effects
-
-let test_creation_then_handoff () =
-  let module P = Patchbay_producer in
-  let step = run_example "01-starter-group-handoff.toml"
-      ["builders", ["builder"; "peer"]; "reviewers", ["reviewer"]] in
-  let move state move actor event_id expected =
-    let next, effects = step state (P.Task_moved {
-        event_id; task_id = "task"; move; goal_ids = [];
-        revision_digest = event_id; actor = Some actor }) in
-    Alcotest.(check (list string)) "only the intended desk wakes"
-      ["wake " ^ expected] (example_effects effects);
-    next
-  in
-  let state = move Patchbay_engine.empty_state P.Created "coordinator" "create" "builder" in
-  ignore (move state P.Submitted "builder" "submit" "reviewer")
-
-let test_only_triage_verdicts_drive_the_probe () =
-  let module P = Patchbay_producer in
-  let step = run_example "04-addon-bidirectional-loop.toml"
-      ["triage-analysts", ["triage"]] in
-  let effects producer verdict =
-    step Patchbay_engine.empty_state (P.Verdict_given {
-      event_id = "decision"; task_id = "incident"; verification_id = "check";
-      verdict; goal_ids = []; producer = Some producer; actor = Some "judge" })
-    |> snd
-  in
-  List.iter (fun verdict ->
-    Alcotest.(check int) "another group's verdict cannot launch triage work" 0
-      (List.length (effects "outsider" verdict)))
-    [Patchbay_signal.Verdict_approved; Verdict_rejected];
-  Alcotest.(check (list string)) "approved triage refreshes its probe"
-    ["refresh telemetry/metrics-probe"]
-    (example_effects (effects "triage" Patchbay_signal.Verdict_approved));
-  Alcotest.(check (list string)) "rejection returns to triage"
-    ["wake triage"]
-    (example_effects (effects "triage" Patchbay_signal.Verdict_rejected))
-
 let suite_for label dir =
   ( label
   , [ Alcotest.test_case "the directory holds patches" `Quick
@@ -308,20 +212,12 @@ let suite_for label dir =
     ; Alcotest.test_case "every cable starts from a jack something rings"
         `Quick
         (test_every_cable_starts_from_a_jack_something_rings dir)
-    ; Alcotest.test_case "every join slot has a cable" `Quick
-        (test_every_join_slot_has_a_cable dir)
     ] )
 
 let () =
   Alcotest.run "patchbay_example_patches"
     [ suite_for "docs/examples/patches" examples_dir
     ; suite_for "fixtures/patchbay_scenarios" scenarios_dir
-    ; ( "example routing"
-      , [ Alcotest.test_case "creation and submission go to distinct desks" `Quick
-            test_creation_then_handoff
-        ; Alcotest.test_case "only triage verdicts control the probe" `Quick
-            test_only_triage_verdicts_drive_the_probe
-        ] )
     ; ( "office scenarios"
       , [ Alcotest.test_case "every scenario has its start and end named"
             `Quick test_every_scenario_has_its_start_and_end_named

@@ -585,7 +585,8 @@ let stimulus_owns_turn_reaction (stimulus : Keeper_event_queue.stimulus) =
   | Keeper_event_queue.Delegate_completed _
   | Keeper_event_queue.Composition_completed _
   | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _
-  | Keeper_event_queue.Task_outcome _ -> false
+  | Keeper_event_queue.Task_outcome _
+  | Keeper_event_queue.Patchbay_event _ -> false
 ;;
 
 let record_replay_owned_turn_finished_reactions ~ctx ~keeper_name ~disposition stimuli =
@@ -619,7 +620,8 @@ let record_replay_owned_turn_started_reactions ~ctx ~keeper_name stimuli =
        | Keeper_event_queue.Delegate_completed _
        | Keeper_event_queue.Composition_completed _
        | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _
-       | Keeper_event_queue.Task_outcome _ -> ())
+       | Keeper_event_queue.Task_outcome _
+       | Keeper_event_queue.Patchbay_event _ -> ())
     stimuli
 ;;
 
@@ -808,7 +810,10 @@ let checkpoint_source_policy : Keeper_event_queue.stimulus_payload -> Checkpoint
   | Keeper_event_queue.Owned_job_completed _
   | Keeper_event_queue.Workspace_message _ | Keeper_event_queue.Ask_answered _
   | Keeper_event_queue.Completion_authority_rejected _ | Keeper_event_queue.Task_cancelled _
-  | Keeper_event_queue.Task_outcome _ | Keeper_event_queue.Schedule_due _ -> Preserve_and_rotate
+  | Keeper_event_queue.Task_outcome _ | Keeper_event_queue.Schedule_due _
+  (* Work the Keeper has yet to take up: a rotated session may have lost the
+     request that carried the sentence. *)
+  | Keeper_event_queue.Patchbay_event _ -> Preserve_and_rotate
   | Keeper_event_queue.Bootstrap | Keeper_event_queue.Board_routing_pending _ | Keeper_event_queue.Board_signal _
   | Keeper_event_queue.Board_attention _
   | Keeper_event_queue.Hitl_resolved _ -> Attention_delivered
@@ -975,7 +980,7 @@ let select_hitl_resolutions ~base_path ~keeper_name ~stimuli ~peek =
       | Board_attention _ | Fusion_completed _ | Schedule_due _ | Connector_attention _
       | Ask_answered _ | Completion_authority_rejected _ | Task_cancelled _
       | Workspace_message _ | Delegate_completed _ | Composition_completed _
-      | Tool_result_ready _ | Owned_job_completed _ | Task_outcome _ -> None)
+      | Tool_result_ready _ | Owned_job_completed _ | Task_outcome _ | Patchbay_event _ -> None)
     stimuli in
   match resolutions with
   | [] -> Ok (Option.fold ~none:Keeper_hitl_resolution_batch.empty
@@ -1013,7 +1018,7 @@ let hitl_selection_has_recorded_continuation ~projections
   | Board_attention _ | Fusion_completed _ | Schedule_due _ | Connector_attention _
   | Ask_answered _ | Completion_authority_rejected _ | Task_cancelled _
   | Workspace_message _ | Delegate_completed _ | Composition_completed _
-  | Tool_result_ready _ | Owned_job_completed _ | Task_outcome _ -> true
+  | Tool_result_ready _ | Owned_job_completed _ | Task_outcome _ | Patchbay_event _ -> true
 ;;
 
 
@@ -1063,13 +1068,6 @@ let refresh_failure_reason_after_turn ~registry_entry ~turn_fail_count =
     ())
 ;;
 
-(* Retained rows that fail static input validation must not keep asking
-   for another cycle. Intake rechecks all live authorities separately. *)
-let usable_wake_input stimulus =
-  Keeper_event_queue_time.finite stimulus
-  && Result.is_ok (Keeper_verdict_input.check stimulus)
-;;
-
 (* Whether the event queue still holds a pending entry that warrants an
    immediate follow-up turn ([Steer] or [FollowUp]). [Coalesce] entries
    wait cleanly for the staggered tick or periodic boundary instead of
@@ -1080,11 +1078,7 @@ let pending_stimulus_remains ~ctx ~keeper_name =
       ~base_path:ctx.config.base_path
       keeper_name
       ~now:(Time_compat.now ())
-      ~ready:(fun (stimulus : Keeper_event_queue.stimulus) ->
-        usable_wake_input stimulus
-        && match Keeper_arrived_stimuli.inbound_mode_of_stimulus stimulus with
-        | Keeper_arrived_stimuli.Steer | Keeper_arrived_stimuli.FollowUp -> true
-        | Keeper_arrived_stimuli.Coalesce -> false)
+      ~ready:Keeper_arrived_stimuli.follows_up_at_once
   with
   | Ok (Some _) -> true
   | Ok None -> false
@@ -1149,11 +1143,7 @@ let pending_at_tick_stimulus_remains ~ctx ~keeper_name =
       ~base_path:ctx.config.base_path
       keeper_name
       ~now:(Time_compat.now ())
-      ~ready:(fun (stimulus : Keeper_event_queue.stimulus) ->
-        usable_wake_input stimulus
-        && match Keeper_stimulus_wake_policy.effective_urgency stimulus with
-        | Keeper_event_queue.Immediate | Keeper_event_queue.Normal -> true
-        | Keeper_event_queue.Low -> false)
+      ~ready:Keeper_arrived_stimuli.wakes_at_tick
   with
   | Ok (Some _) -> true
   | Ok None -> false
@@ -1306,6 +1296,23 @@ let run_keepalive_unified_turn
     (* Only a reactive turn that actually opens can pull the next self-wake
        forward. Admission and HITL revalidation can still end the cycle. *)
     let decided_channel = ref None in
+    (* A cycle whose turn started looks at the Keeper's group once the Owner
+       has answered for the turn, whether the turn completed, failed or was
+       interrupted by the operator. The rows the turn carried are
+       acknowledged or left for another turn by then, so the queue shows only
+       what still waits; at the turn's own end they were all still in it and
+       the Keeper read as busy to its group. A cycle whose turn the Owner
+       stopped does not look, and neither does one cancelled from outside:
+       the Keeper or the server is stopping. *)
+    let turn_started = ref false in
+    let look_at_group_after_turn outcome =
+      if !turn_started
+      then
+        Patchbay_runtime.on_keeper_rows_settled
+          ~config:ctx.config
+          ~keeper_name:meta_after_triage.name;
+      outcome
+    in
     match
       Keeper_owner_registry.run_autonomous_turn
         ~base_path:ctx.config.base_path
@@ -1637,6 +1644,8 @@ let run_keepalive_unified_turn
               let outcome =
                 run_keeper_cycle
                   ~on_turn_started:(fun () ->
+                    turn_started := true;
+                    Atomic.set registry_entry.cycle_before_turn false;
                     decided_channel := Some turn_decision.channel;
                     pulse_cause := Keeper_turn_pulse.cause_of_decision turn_decision;
                     record_replay_owned_turn_started_reactions
@@ -1702,11 +1711,12 @@ let run_keepalive_unified_turn
         Some settlement
       in
       let terminalize_completed_selection ~selection =
-        match Stimulus_intake.complete_selected_source ~config:ctx.config
-                ~keeper_name:meta_after_triage.name ~selection with
-        | Ok None -> None
-        | Ok (Some result) -> record_terminal_selection_result ~label:"turn completion" ~selection (Ok result)
-        | Error _ as error -> record_terminal_selection_result ~label:"turn completion" ~selection error
+        Keeper_registry_event_queue.terminalize_pending_turn_completed_result
+          ~base_path:ctx.config.base_path
+          meta_after_triage.name
+          ~applied_at:(Time_compat.now ())
+          ~selection
+        |> record_terminal_selection_result ~label:"turn completion" ~selection
       in
       let disposition =
         batch_disposition_of_cycle_outcome !cycle_outcome_ref
@@ -1813,12 +1823,13 @@ let run_keepalive_unified_turn
         ~cause:!pulse_cause
         exn)))
     with
-  | Ok (`Ran outcome) -> outcome
+  | Ok (`Ran outcome) -> look_at_group_after_turn outcome
   | Ok `Interrupted ->
-    interrupted_cycle_outcome
-      ~meta:meta_after_triage
-      ~decided_channel:!decided_channel
-      ~wake:!outcome_wake
+    look_at_group_after_turn
+      (interrupted_cycle_outcome
+         ~meta:meta_after_triage
+         ~decided_channel:!decided_channel
+         ~wake:!outcome_wake)
   | Ok (`Busy ((Keeper_owner.Turn_busy (Some in_flight)) as block)) ->
     Log.Keeper.info
       ~keeper_name:meta_after_triage.name
@@ -1951,6 +1962,11 @@ let run_heartbeat_loop
     if Atomic.get stop
     then ()
     else (
+      (* The cycle is before its turn from here until the turn starts or the
+         cycle ends without one. Set ahead of the yield: the wake that started
+         this cycle is already consumed, and the Keeper's group reads this in
+         its place ([Patchbay_runtime.keeper_status]). *)
+      Atomic.set registry_entry.cycle_before_turn true;
       (* Yield before each heartbeat cycle to prevent N keeper fibers
                from monopolizing the Eio scheduler during CPU-bound phases
                (tool filtering, snapshot construction, prompt building). *)
@@ -2102,6 +2118,7 @@ let run_heartbeat_loop
             Keeper_keepalive_signal.post_turn_complete_heartbeat ~turn_running;
             r)
         in
+        Atomic.set registry_entry.cycle_before_turn false;
         let turn_outcome, stall_retry_pending =
           let count, after_failure =
             settle_stall_retry
@@ -2355,6 +2372,10 @@ let run_heartbeat_loop
                ~stop
                ~wakeup
                sleep_duration);
+        (* The wake that ended the sleep is consumed, and the invalidation
+           below can suspend. The next cycle is before its turn from here. A
+           stop leaves through the [finally] that clears this. *)
+        Atomic.set registry_entry.cycle_before_turn true;
         if not
              (Runtime.same_keeper_dispatch dispatch_snapshot
                 (Runtime.keeper_dispatch_snapshot ~keeper_name:m.name))
@@ -2382,6 +2403,7 @@ let run_heartbeat_loop
     (fun () ->
       Fun.protect
         ~finally:(fun () ->
+          Atomic.set registry_entry.cycle_before_turn false;
           Keeper_keepalive_signal.clear_at_tick_pending
             ~base_path:ctx.config.base_path
             ~keeper_name:m.name)

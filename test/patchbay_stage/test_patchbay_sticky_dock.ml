@@ -367,15 +367,6 @@ let test_hysteresis_and_refusals () =
   | Ok () -> Alcotest.fail "schedule.out.tick -> group.in.route_owner must be refused"
   | Error r ->
       Alcotest.failf "expected Refuse_incompatible_payload_refs, got %s"
-        (SD.refusal_reason_to_string r));
-  (match
-     SD.evaluate_target_compatibility ~ctx
-       ~subject:(SD.Drag_cable_from_jack (out_exn "group:builders.out.stalled"))
-       (SD.Snap_in_jack (in_exn "group:reviewers.in.route_owner"))
-   with
-  | Ok () -> ()
-  | Error r ->
-      Alcotest.failf "stalled -> group.in.route_owner should pass (#57826 parity): %s"
         (SD.refusal_reason_to_string r))
 
 (* ------------------------------------------------------------------------- *)
@@ -497,7 +488,7 @@ let test_fast_path_cable_drag () =
 
 let test_template_sticky_intake_and_preservation () =
   let ctx = empty_ctx ~mounted:[ FC.Mod_keeper "a" ] () in
-  let s0 = SD.start_drag (SD.Drag_module_template SD.Tpl_utility_join) in
+  let s0 = SD.start_drag (SD.Drag_module_template SD.Tpl_addon) in
   let gap = SD.Snap_bay_gap { insert_index = 1 } in
   let s1 =
     SD.move_drag ~ctx ~thresholds:default_thresholds
@@ -509,11 +500,11 @@ let test_template_sticky_intake_and_preservation () =
     match SD.drop_drag ~ctx s1 with
     | Ok ((SD.Session_awaiting_intake _ as st), SD.Drop_awaiting_intake { questions; _ }) ->
         Alcotest.(check (list string))
-          "join template prompts utility_id and slots"
-          [ "utility_id"; "slots" ]
+          "add-on template prompts run_id and installation_id"
+          [ "run_id"; "installation_id" ]
           (question_ids questions);
         st
-    | Ok _ | Error _ -> Alcotest.fail "expected Drop_awaiting_intake for Tpl_utility_join"
+    | Ok _ | Error _ -> Alcotest.fail "expected Drop_awaiting_intake for Tpl_addon"
   in
   (* Pointer moves far away -> latch stays frozen! *)
   let still_frozen =
@@ -527,62 +518,48 @@ let test_template_sticky_intake_and_preservation () =
         (SD.equal_snap_target latch.target gap)
   | SD.Session_idle | SD.Session_dragging _ ->
       Alcotest.fail "latch must remain frozen while awaiting intake");
-  (* Invalid < 2 slots keeps latch AND valid utility_id draft answer *)
+  (* An installation_id no add-on address takes keeps latch AND valid run_id draft answer *)
   let preserved =
     match
       SD.submit_intake ~ctx
         ~answers:
           [
-            ("utility_id", SD.Ans_string "join-4");
-            ("slots", SD.Ans_string_list [ "only-one" ]);
+            ("run_id", SD.Ans_string "run1");
+            ("installation_id", SD.Ans_string "bad/slash");
           ]
         still_frozen
     with
-    | Error (st, SD.Invalid_answer { field_id = "slots"; _ }) -> st
-    | Ok _ | Error _ -> Alcotest.fail "expected Invalid_answer on slots < 2"
+    | Error (st, SD.Invalid_answer { field_id = "installation_id"; _ }) -> st
+    | Ok _ | Error _ -> Alcotest.fail "expected Invalid_answer on installation_id"
   in
-  (* Fix ONLY slots; previously entered utility_id is preserved! *)
+  (* Fix ONLY installation_id; previously entered run_id is preserved! *)
   match
     SD.submit_intake ~ctx
-      ~answers:[ ("slots", SD.Ans_string_list [ "a"; "b"; "c"; "d" ]) ]
+      ~answers:[ ("installation_id", SD.Ans_string "ego") ]
       preserved
   with
   | Ok (SD.Session_idle, commit) ->
-      Alcotest.(check int) "1 utility created" 1 (List.length commit.utilities);
       Alcotest.(check (list (list string)))
-        "join-4 placed in Bay 1"
-        [ [ "keeper:a" ]; [ "utility:join-4" ] ]
+        "addon:run1/ego placed in Bay 1"
+        [ [ "keeper:a" ]; [ "addon:run1/ego" ] ]
         (bay_strings commit.layout);
       Alcotest.(check bool)
         "cancel_session returns idle" true
         (match SD.cancel_session preserved with
         | SD.Session_idle -> true
         | SD.Session_dragging _ | SD.Session_awaiting_intake _ -> false)
-  | Ok _ -> Alcotest.fail "expected Session_idle commit after fixing slots"
+  | Ok _ ->
+      Alcotest.fail "expected Session_idle commit after fixing installation_id"
   | Error (_, err) ->
-      Alcotest.failf "expected commit after fixing slots, got %s"
+      Alcotest.failf "expected commit after fixing installation_id, got %s"
         (SD.intake_error_to_string err)
 
 (* ------------------------------------------------------------------------- *)
-(* 5. Multi-port card cable drop: Group quorum:3 & Join first-free-slot      *)
+(* 5. Multi-port card cable drop: Group quorum:3                             *)
 (* ------------------------------------------------------------------------- *)
 
 let test_multi_port_card_drop () =
-  let join_slug = slug_exn "join-4" in
-  let ctx =
-    empty_ctx
-      ~utilities:
-        [
-          {
-            SD.id = join_slug;
-            kind = FC.Util_join [ "a"; "b"; "c"; "d" ];
-            gate_expr = None;
-          };
-        ]
-      ~cables:
-        [ cable "occ-a" "keeper:a.out.task_submitted" "utility:join-4.in.slot:a" ]
-      ()
-  in
+  let ctx = empty_ctx () in
   (* Drop cable onto Group card -> pick quorum + k=3 *)
   let g0 =
     SD.start_drag (SD.Drag_cable_from_jack (out_exn "group:ga.out.task_submitted"))
@@ -609,12 +586,12 @@ let test_multi_port_card_drop () =
         st
     | Ok _ | Error _ -> Alcotest.fail "expected intake for Group card drop"
   in
-  (match
-     SD.submit_intake ~ctx
-       ~answers:
-         [ ("in_port", SD.Ans_string "quorum"); ("quorum_k", SD.Ans_int 3) ]
-       g_wait
-   with
+  match
+    SD.submit_intake ~ctx
+      ~answers:
+        [ ("in_port", SD.Ans_string "quorum"); ("quorum_k", SD.Ans_int 3) ]
+      g_wait
+  with
   | Ok (SD.Session_idle, commit) ->
       let added = List.hd commit.added_cables in
       Alcotest.(check string)
@@ -623,37 +600,7 @@ let test_multi_port_card_drop () =
   | Ok _ -> Alcotest.fail "expected Session_idle after group quorum commit"
   | Error (_, err) ->
       Alcotest.failf "group quorum commit failed: %s"
-        (SD.intake_error_to_string err));
-  (* Drop cable onto Join card where slot:a is occupied -> default_key is slot:b *)
-  let j0 =
-    SD.start_drag (SD.Drag_cable_from_jack (out_exn "keeper:b.out.task_submitted"))
-  in
-  let j1 =
-    SD.move_drag ~ctx ~thresholds:default_thresholds
-      ~pointer:{ x = 0.0; y = 0.0 }
-      ~candidates:
-        [
-          {
-            SD.target = SD.Snap_in_card (FC.Mod_utility join_slug);
-            anchor = { x = 0.0; y = 0.0 };
-          };
-        ]
-      j0
-  in
-  match SD.drop_drag ~ctx j1 with
-  | Ok (_, SD.Drop_awaiting_intake { questions = [ q ]; _ }) -> (
-      match q.kind with
-      | SD.Q_select_one { default_key; _ } ->
-          Alcotest.(check (option string))
-            "first unoccupied join slot preselected" (Some "slot:b") default_key
-      | SD.Q_ident _
-      | SD.Q_slug _
-      | SD.Q_positive_int _
-      | SD.Q_string_list _
-      | SD.Q_bool _
-      | SD.Q_confirm_operator_authority _ ->
-          Alcotest.fail "expected Q_select_one for Join slot")
-  | Ok _ | Error _ -> Alcotest.fail "expected single slot question on Join card"
+        (SD.intake_error_to_string err)
 
 (* ------------------------------------------------------------------------- *)
 (* 6. Operator authority promotion (in.act:* & fusion:*.in.deliberate)       *)
@@ -1216,14 +1163,12 @@ let test_tool_results_and_saved_wires () =
       Alcotest.(check (list string)) "new result wire preserves the old call"
         [ call; "tool:masc_transition.out.failed" ] (List.sort String.compare sources)
   | Error (_, err) -> Alcotest.fail (SD.intake_error_to_string err));
-  List.iter
-    (fun subject ->
-      match SD.evaluate_target_compatibility ~ctx ~subject target with
-      | Error (SD.Refuse_no_compatible_ports _) -> ()
-      | Error _ | Ok () -> Alcotest.fail "an event without a producer was offered")
-    [ SD.Drag_cable_from_jack (out_exn call);
-      SD.Drag_cable_from_card (FC.Mod_board FC.All_boards);
-      SD.Drag_cable_from_card (FC.Mod_board (FC.Sub_board (slug_exn "rfc"))) ]
+  match
+    SD.evaluate_target_compatibility ~ctx
+      ~subject:(SD.Drag_cable_from_jack (out_exn call)) target
+  with
+  | Error (SD.Refuse_no_compatible_ports _) -> ()
+  | Error _ | Ok () -> Alcotest.fail "an event without a producer was offered"
 
 let test_schedule_targets () =
   let source = FC.Mod_schedule "daily-radio" in
@@ -1323,7 +1268,7 @@ let () =
             test_schedule_targets;
           Alcotest.test_case "template drop freezes latch & keeps draft" `Quick
             test_template_sticky_intake_and_preservation;
-          Alcotest.test_case "multi-port card drop (Group quorum & Join slot)"
+          Alcotest.test_case "multi-port card drop (Group quorum)"
             `Quick test_multi_port_card_drop;
           Alcotest.test_case "operator authority promotion (in.act & fusion)"
             `Quick test_operator_authority_promotion;

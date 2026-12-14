@@ -1691,6 +1691,7 @@ type transfer_history =
   { retained_verdict : Keeper_event_queue.stimulus -> (retained_verdict, string) result
   ; schedule_receipt : occurrence_id:string ->
       (Keeper_event_queue_state.projected_disposition_witness option, string) result
+  ; source_finished : Keeper_event_queue.stimulus -> (bool, string) result
   }
 
 
@@ -1745,24 +1746,58 @@ let with_transfer_target ~base_path ~keeper_name ~(transfer : accepted_transfer)
       f owner current next result)
 ;;
 
+let patchbay_event_finished_at_target =
+  "target already finished or cancelled this patchbay event"
+
+(* An entry of the target's outbox that finished or cancelled the same
+   Patchbay event. A handover away from the target is not one. *)
+let finishes_patchbay_event (source : Keeper_event_queue.stimulus) (entry : State.outbox_entry) =
+  (match entry.receipt.transition with
+   | State.Ack_source_terminal _ | State.Cancel_accepted _ -> true
+   | State.Transfer_accepted _ -> false)
+  && List.exists (fun (candidate : Keeper_event_queue.stimulus) ->
+       String.equal candidate.post_id source.post_id
+       && Option.is_some (Keeper_event_queue.patchbay_event candidate))
+       entry.stimuli
+
 let plan_first_projection ~owner ~history ~current ~next ~result (transfer : accepted_transfer) =
   let open Result.Syntax in
+  let inserted = result = Transfer_projected in
   let* () =
-    if not (is_scheduled_source transfer.source) then Ok ()
-    else
+    match transfer.source.payload with
+    | Schedule_due _ ->
       let occurrence_id = transfer.source.post_id in
       let* receipt = history.schedule_receipt ~occurrence_id in
       let rows = State.schedule_occurrences next
         |> List.filter (fun (row : State.schedule_occurrence) ->
           String.equal row.occurrence_id occurrence_id) in
       let* selected = Keeper_schedule_generation.resolve ~state:next rows receipt in
-      match selected with
-      | Some row when row.occurrence_state = State.Occurrence_pending -> Ok ()
-      | None | Some _ -> Error "target already disposed of this scheduled occurrence"
+      (match selected with
+       | Some row when row.occurrence_state = State.Occurrence_pending -> Ok ()
+       | None | Some _ -> Error "target already disposed of this scheduled occurrence")
+    | Patchbay_event _ ->
+      (* A cable gives a Keeper an event once, and a handover must not give
+         it the same event a second time. A row for the event that the target
+         still holds is attached or refused by the projection itself. A
+         finish or cancel reaches the target's outbox before its ledger row
+         is written, and this lock can be taken in between, so both are read,
+         the outbox first, as the queue admission reads it. *)
+      if not inserted then Ok ()
+      else if List.exists (finishes_patchbay_event transfer.source) (State.transition_outbox current)
+      then Error patchbay_event_finished_at_target
+      else
+        let* finished = history.source_finished transfer.source in
+        if finished then Error patchbay_event_finished_at_target else Ok ()
+    | Task_outcome _ | Completion_authority_rejected _
+    (* [Keeper_verdict_receipt.plan_incoming] below plans these. *)
+    | Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap
+    | Tool_result_ready _ | Fusion_completed _ | Connector_attention _ | Hitl_resolved _
+    | Ask_answered _ | Task_cancelled _ | Workspace_message _ | Delegate_completed _
+    | Composition_completed _ | Owned_job_completed _ -> Ok ()
   in
   Keeper_verdict_receipt.plan_incoming ~owner ~directory:(keeper_runtime_dir_of_owner owner)
     ~retained_verdict:history.retained_verdict
-    ~current ~next ~inserted:(result = Transfer_projected) transfer
+    ~current ~next ~inserted transfer
 ;;
 
 let check_fresh_transfer_result ~history ~base_path ~keeper_name ~transfer =

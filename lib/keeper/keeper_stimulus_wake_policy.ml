@@ -122,6 +122,22 @@ let urgency_of_stimulus_wake_policy = function
   | Carry -> Keeper_event_queue.Low
 ;;
 
+let stimulus_wake_policy_of_urgency = function
+  | Keeper_event_queue.Immediate -> Now
+  | Keeper_event_queue.Normal -> At_tick
+  | Keeper_event_queue.Low -> Carry
+;;
+
+(* A wake recorded as an urgency reads back as the same wake. *)
+let () =
+  List.iter
+    (fun policy ->
+       let policy = policy_of_laws policy in
+       assert (
+         stimulus_wake_policy_of_urgency (urgency_of_stimulus_wake_policy policy) = policy))
+    Laws.all_stimulus_wake_policies
+;;
+
 let effective_urgency (stimulus : Keeper_event_queue.stimulus) =
   match stimulus.payload with
   | Task_outcome outcome ->
@@ -133,14 +149,27 @@ let effective_urgency (stimulus : Keeper_event_queue.stimulus) =
   | Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap
   | Tool_result_ready _ | Fusion_completed _ | Schedule_due _ | Connector_attention _
   | Hitl_resolved _ | Ask_answered _ | Task_cancelled _ | Workspace_message _
-  | Delegate_completed _ | Composition_completed _ | Owned_job_completed _ ->
+  | Delegate_completed _ | Composition_completed _ | Owned_job_completed _
+  (* The cable chose the wake and the row records it. *)
+  | Patchbay_event _ ->
     stimulus.urgency
 ;;
 
-let exact_occurrence (stimulus : Keeper_event_queue.stimulus)
-    (wake : Keeper_event_queue.scheduled_wake) =
-  Patchbay_wake_laws.Cue.current String.equal stimulus.post_id wake.occurrence_id
-       (Schedule_occurrence_id.make ~schedule_id:wake.schedule_id
-          ~schedule_instance_id:wake.schedule_instance_id ~due_at:wake.due_at
-          ~payload_digest:wake.payload_digest |> Schedule_occurrence_id.to_string)
+(* The two rows [Keeper_world_observation.keeper_cycle_decision] serves at a
+   due periodic boundary instead of opening a turn for: a cable's event whose
+   cable chose [carry], and a Task outcome whose verdict the table carries.
+   Every other row gives the cycle that reads it a reason for a turn,
+   whatever urgency it was queued with. *)
+let carried (stimulus : Keeper_event_queue.stimulus) =
+  match stimulus.payload with
+  | Patchbay_event _ | Task_outcome _ ->
+    (match stimulus_wake_policy_of_urgency (effective_urgency stimulus) with
+     | Carry -> true
+     | Now | At_tick -> false)
+  | Completion_authority_rejected _ | Board_signal _ | Board_routing_pending _
+  | Board_attention _ | Bootstrap | Tool_result_ready _ | Fusion_completed _
+  | Schedule_due _ | Connector_attention _ | Hitl_resolved _ | Ask_answered _
+  | Task_cancelled _ | Workspace_message _ | Delegate_completed _
+  | Composition_completed _ | Owned_job_completed _ ->
+    false
 ;;

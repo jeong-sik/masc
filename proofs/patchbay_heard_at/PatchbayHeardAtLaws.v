@@ -5,10 +5,6 @@
     executable decision core to
     [lib/patchbay_heard_at_laws/patchbay_heard_at_laws.{ml,mli}].
 
-    The wake decision table (coalescing, Sample & Hold, stall announcement)
-    is proved by the separate [patchbay_wake] suite; this suite covers only
-    the heard-address shape that suite does not mention.
-
     Outside the Rocq proof boundary (in
     [lib/patchbay/patchbay_signal.ml]):
     - Module-address parsing ([keeper_and_group_addrs]) and the actual
@@ -36,19 +32,19 @@ Definition all_source_kinds : list source_kind :=
   ; SK_Tasks; SK_Verifier; SK_Keeper; SK_Other ].
 
 (** Fact classes: only task submission and creation, verification verdict,
-    turn close, and patch stall expand the heard set beyond the source
-    itself. *)
+    turn close, and an approval's moments expand the heard set beyond the
+    source itself. *)
 Inductive fact_class :=
 | FK_Task_submitted
 | FK_Task_created
 | FK_Verification_verdict
 | FK_Turn_closed
-| FK_Patch_stalled
+| FK_Approval
 | FK_Other.
 
 Definition all_fact_classes : list fact_class :=
   [ FK_Task_submitted; FK_Task_created; FK_Verification_verdict
-  ; FK_Turn_closed; FK_Patch_stalled; FK_Other ].
+  ; FK_Turn_closed; FK_Approval; FK_Other ].
 
 (** Shape of the heard-address list beyond the source address itself,
     which every shape includes. *)
@@ -90,7 +86,7 @@ Definition heard_decide (source : source_kind) (fact : fact_class)
       else HS_Source_only
   | SK_Keeper =>
       match fact with
-      | FK_Turn_closed | FK_Patch_stalled => HS_Source_and_groups
+      | FK_Turn_closed | FK_Approval => HS_Source_and_groups
       | _ => HS_Source_only
       end
   | SK_Other => HS_Source_only
@@ -114,15 +110,14 @@ Proof.
     try discriminate; reflexivity.
 Qed.
 
-Theorem groups_only_from_keeper_close_or_stall :
+Theorem groups_only_from_keeper_close_or_approval :
   forall source fact has_keeper,
     heard_decide source fact has_keeper = HS_Source_and_groups ->
-    source = SK_Keeper /\
-    (fact = FK_Turn_closed \/ fact = FK_Patch_stalled).
+    source = SK_Keeper /\ (fact = FK_Turn_closed \/ fact = FK_Approval).
 Proof.
   intros s f h H; destruct s; destruct f; destruct h; simpl in H;
-    try discriminate; split; try reflexivity;
-    try (left; reflexivity); try (right; reflexivity).
+    try discriminate;
+    (split; [ reflexivity | first [ left; reflexivity | right; reflexivity ] ]).
 Qed.
 
 Theorem keeper_groups_only_from_tasks_or_verifier_with_keeper :
@@ -159,12 +154,12 @@ Proof.
     intros f h; destruct f; destruct h; reflexivity.
 Qed.
 
-Theorem keeper_source_expands_groups_exactly_on_close_or_stall :
+Theorem keeper_source_expands_groups_exactly_on_close_or_approval :
   forall fact has_keeper,
     (heard_decide SK_Keeper fact has_keeper = HS_Source_and_groups <->
-     fact = FK_Turn_closed \/ fact = FK_Patch_stalled) /\
+     (fact = FK_Turn_closed \/ fact = FK_Approval)) /\
     (heard_decide SK_Keeper fact has_keeper = HS_Source_only <->
-     fact <> FK_Turn_closed /\ fact <> FK_Patch_stalled).
+     (fact <> FK_Turn_closed /\ fact <> FK_Approval)).
 Proof.
   intros f h; destruct f; destruct h; simpl; repeat split;
     intuition congruence.

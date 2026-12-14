@@ -323,6 +323,7 @@ type recorded =
 type ledger_row = {
   event_id : string;
   goal_id : string;
+  recorded_at : float;
   recorded : recorded;
   measurement_work : measurement_work option;
 }
@@ -455,7 +456,15 @@ let ledger_row_of_event (event : Goal_document.pending_event) =
         let+ review = review_of_payload event.payload in
         review, None
   in
-  Ok { event_id = event.event_id; goal_id = event.goal_id; recorded; measurement_work }
+  let* recorded_at =
+    match Masc_domain.parse_iso8601_opt event.recorded_at with
+    | Some at -> Ok at
+    | None ->
+        Error
+          (Printf.sprintf "Goal event %s: ts %S is not an RFC 3339 time" event.event_id
+             event.recorded_at)
+  in
+  Ok { event_id = event.event_id; goal_id = event.goal_id; recorded_at; recorded; measurement_work }
 
 type commit_evidence =
   | Supporting_row

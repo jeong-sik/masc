@@ -1,0 +1,299 @@
+
+(** val negb : bool -> bool **)
+
+let negb = function
+| true -> false
+| false -> true
+
+(** val app : 'a1 list -> 'a1 list -> 'a1 list **)
+
+let app x =
+  let rec app0 l m =
+    match l with
+    | [] -> m
+    | a :: l1 -> a :: (app0 l1 m)
+  in app0 x
+
+(** val flat_map : ('a1 -> 'a2 list) -> 'a1 list -> 'a2 list **)
+
+let flat_map f =
+  let rec flat_map0 = function
+  | [] -> []
+  | x :: t -> app (f x) (flat_map0 t)
+  in flat_map0
+
+type owner_kind =
+| OK_Keeper
+| OK_Group
+| OK_Addon
+| OK_Fusion
+| OK_Other
+
+type out_kind =
+| OP_All
+| OP_Turn_closed
+| OP_All_idle
+| OP_Action_completed
+| OP_Addon_output
+| OP_Fusion_settled
+| OP_Fusion_degraded
+| OP_Other
+
+type filter_kind =
+| FL_None
+| FL_Addon_output_ref
+| FL_Fusion_run_ref
+| FL_Other
+
+type heard =
+| H_Nothing
+| H_Turn_end
+| H_All_idle
+| H_Turn_end_and_all_idle
+| H_Action_end
+| H_Addon_work_end
+| H_Fusion_end
+
+(** val hears : owner_kind -> out_kind -> filter_kind -> heard **)
+
+let hears o p f =
+  match o with
+  | OK_Keeper ->
+    (match f with
+     | FL_None ->
+       (match p with
+        | OP_All -> H_Turn_end
+        | OP_Turn_closed -> H_Turn_end
+        | OP_All_idle -> H_Nothing
+        | OP_Action_completed -> H_Nothing
+        | OP_Addon_output -> H_Nothing
+        | OP_Fusion_settled -> H_Nothing
+        | OP_Fusion_degraded -> H_Nothing
+        | OP_Other -> H_Nothing)
+     | FL_Addon_output_ref -> H_Nothing
+     | FL_Fusion_run_ref -> H_Nothing
+     | FL_Other -> H_Nothing)
+  | OK_Group ->
+    (match f with
+     | FL_None ->
+       (match p with
+        | OP_All -> H_Turn_end_and_all_idle
+        | OP_Turn_closed -> H_Turn_end
+        | OP_All_idle -> H_All_idle
+        | OP_Action_completed -> H_Nothing
+        | OP_Addon_output -> H_Nothing
+        | OP_Fusion_settled -> H_Nothing
+        | OP_Fusion_degraded -> H_Nothing
+        | OP_Other -> H_Nothing)
+     | FL_Addon_output_ref -> H_Nothing
+     | FL_Fusion_run_ref -> H_Nothing
+     | FL_Other -> H_Nothing)
+  | OK_Addon ->
+    (match f with
+     | FL_None ->
+       (match p with
+        | OP_All -> H_Addon_work_end
+        | OP_Turn_closed -> H_Nothing
+        | OP_All_idle -> H_Nothing
+        | OP_Action_completed -> H_Action_end
+        | OP_Addon_output -> H_Addon_work_end
+        | OP_Fusion_settled -> H_Nothing
+        | OP_Fusion_degraded -> H_Nothing
+        | OP_Other -> H_Nothing)
+     | FL_Addon_output_ref ->
+       (match p with
+        | OP_All -> H_Addon_work_end
+        | OP_Turn_closed -> H_Nothing
+        | OP_All_idle -> H_Nothing
+        | OP_Action_completed -> H_Action_end
+        | OP_Addon_output -> H_Addon_work_end
+        | OP_Fusion_settled -> H_Nothing
+        | OP_Fusion_degraded -> H_Nothing
+        | OP_Other -> H_Nothing)
+     | FL_Fusion_run_ref -> H_Nothing
+     | FL_Other -> H_Nothing)
+  | OK_Fusion ->
+    (match f with
+     | FL_None ->
+       (match p with
+        | OP_All -> H_Fusion_end
+        | OP_Turn_closed -> H_Nothing
+        | OP_All_idle -> H_Nothing
+        | OP_Action_completed -> H_Nothing
+        | OP_Addon_output -> H_Nothing
+        | OP_Fusion_settled -> H_Fusion_end
+        | OP_Fusion_degraded -> H_Fusion_end
+        | OP_Other -> H_Nothing)
+     | FL_Addon_output_ref -> H_Nothing
+     | FL_Fusion_run_ref ->
+       (match p with
+        | OP_All -> H_Fusion_end
+        | OP_Turn_closed -> H_Nothing
+        | OP_All_idle -> H_Nothing
+        | OP_Action_completed -> H_Nothing
+        | OP_Addon_output -> H_Nothing
+        | OP_Fusion_settled -> H_Fusion_end
+        | OP_Fusion_degraded -> H_Fusion_end
+        | OP_Other -> H_Nothing)
+     | FL_Other -> H_Nothing)
+  | OK_Other -> H_Nothing
+
+type in_kind =
+| IP_Keeper_inbox
+| IP_Group
+| IP_Addon_act
+| IP_Addon_refresh
+| IP_Fusion_deliberate
+
+type wake_kind =
+| WK_Now
+| WK_At_tick
+| WK_Carry
+
+type started =
+| S_Nothing
+| S_Turn
+| S_Action
+| S_Refresh
+| S_Deliberation
+
+(** val starts : in_kind -> wake_kind -> started **)
+
+let starts i w =
+  match i with
+  | IP_Keeper_inbox ->
+    (match w with
+     | WK_Now -> S_Turn
+     | WK_At_tick -> S_Turn
+     | WK_Carry -> S_Nothing)
+  | IP_Group ->
+    (match w with
+     | WK_Now -> S_Turn
+     | WK_At_tick -> S_Turn
+     | WK_Carry -> S_Nothing)
+  | IP_Addon_act -> S_Action
+  | IP_Addon_refresh -> S_Refresh
+  | IP_Fusion_deliberate -> S_Deliberation
+
+type work =
+| W_Turn
+| W_Action
+| W_Refresh
+| W_Deliberation
+
+(** val follows : work -> heard -> bool -> bool **)
+
+let follows w h same_action =
+  match w with
+  | W_Turn ->
+    (match h with
+     | H_Nothing -> false
+     | H_Turn_end -> true
+     | H_All_idle -> true
+     | H_Turn_end_and_all_idle -> true
+     | H_Action_end -> false
+     | H_Addon_work_end -> false
+     | H_Fusion_end -> false)
+  | W_Action ->
+    (match h with
+     | H_Nothing -> false
+     | H_Turn_end -> false
+     | H_All_idle -> false
+     | H_Turn_end_and_all_idle -> false
+     | H_Action_end -> same_action
+     | H_Addon_work_end -> true
+     | H_Fusion_end -> false)
+  | W_Refresh ->
+    (match h with
+     | H_Nothing -> false
+     | H_Turn_end -> false
+     | H_All_idle -> false
+     | H_Turn_end_and_all_idle -> false
+     | H_Action_end -> false
+     | H_Addon_work_end -> true
+     | H_Fusion_end -> false)
+  | W_Deliberation ->
+    (match h with
+     | H_Nothing -> false
+     | H_Turn_end -> false
+     | H_All_idle -> false
+     | H_Turn_end_and_all_idle -> false
+     | H_Action_end -> false
+     | H_Addon_work_end -> false
+     | H_Fusion_end -> true)
+
+(** val asks : work -> started -> bool **)
+
+let asks w = function
+| S_Nothing -> false
+| S_Turn -> true
+| S_Action -> true
+| S_Refresh -> true
+| S_Deliberation ->
+  (match w with
+   | W_Turn -> false
+   | W_Action -> true
+   | W_Refresh -> true
+   | W_Deliberation -> true)
+
+(** val leaves_out : heard -> bool -> bool -> bool **)
+
+let leaves_out h exclude_actor receiver_is_actor =
+  match h with
+  | H_Nothing -> false
+  | H_Turn_end -> (&&) exclude_actor receiver_is_actor
+  | H_All_idle -> false
+  | H_Turn_end_and_all_idle -> false
+  | H_Action_end -> false
+  | H_Addon_work_end -> false
+  | H_Fusion_end -> false
+
+(** val continues :
+    work -> heard -> bool -> started -> bool -> bool -> bool **)
+
+let continues w h same_action s exclude_actor receiver_is_actor =
+  (&&) ((&&) (follows w h same_action) (asks w s))
+    (negb (leaves_out h exclude_actor receiver_is_actor))
+
+(** val mem : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 list -> bool **)
+
+let mem eqb =
+  let rec mem0 x = function
+  | [] -> false
+  | y :: l' -> if eqb x y then true else mem0 x l'
+  in mem0
+
+(** val add_new :
+    ('a1 -> 'a1 -> bool) -> 'a1 list -> 'a1 list -> 'a1 list * 'a1 list **)
+
+let add_new eqb =
+  let rec add_new0 xs seen =
+    match xs with
+    | [] -> ([], seen)
+    | x :: xs' ->
+      if mem eqb x seen
+      then add_new0 xs' seen
+      else let (fresh, seen') = add_new0 xs' (x :: seen) in
+           ((x :: fresh), seen')
+  in add_new0
+
+(** val closure :
+    ('a1 -> 'a1 -> bool) -> ('a1 -> 'a1 list) -> 'a1 list -> 'a1 list -> 'a1
+    list -> 'a1 list **)
+
+let closure eqb succ =
+  let rec closure0 fuel frontier seen =
+    match fuel with
+    | [] -> seen
+    | _ :: fuel' ->
+      let (l, seen') = add_new eqb (flat_map succ frontier) seen in
+      (match l with
+       | [] -> seen
+       | x :: fresh -> closure0 fuel' (x :: fresh) seen')
+  in closure0
+
+(** val reached_from :
+    ('a1 -> 'a1 -> bool) -> ('a1 -> 'a1 list) -> 'a1 list -> 'a1 -> 'a1 list **)
+
+let reached_from eqb succ nodes start =
+  closure eqb succ nodes (start :: []) (start :: [])

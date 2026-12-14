@@ -165,6 +165,9 @@ type stimulus =
       ; tool : string
       }
   | Owned_job of { job : string }
+  | Patchbay_event of { event : string }
+  (** An event a patchbay cable delivered, by the event's id. The sentence
+      the Keeper read is in the turn's own messages. *)
 
 type line =
   | Log_started of

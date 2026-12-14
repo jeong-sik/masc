@@ -851,7 +851,8 @@ let answered_ask_rows (observation : Keeper_world_observation.world_observation)
     | Keeper_world_observation.Delegate_completed _ | Keeper_world_observation.Schedule_due _
     | Keeper_world_observation.External_attention _
     | Keeper_world_observation.Completion_authority_rejected _
-    | Keeper_world_observation.Task_outcome _ | Keeper_world_observation.Task_cancelled _ -> None)
+    | Keeper_world_observation.Task_outcome _ | Keeper_world_observation.Task_cancelled _
+    | Keeper_world_observation.Work_event _ -> None)
 ;;
 
 let answered_ask_inputs observation =
@@ -1097,6 +1098,7 @@ let format_completion_authority_rejection_observations
          | Keeper_world_observation.Schedule_due _
          | Keeper_world_observation.External_attention _
          | Keeper_world_observation.Task_cancelled _
+         | Keeper_world_observation.Work_event _
          | Keeper_world_observation.Delegate_completed _
          | Keeper_world_observation.Ask_answered_row _
          | Keeper_world_observation.Composition_completed
@@ -1148,6 +1150,7 @@ let format_task_outcome_observations
          | Keeper_world_observation.External_attention _
          | Keeper_world_observation.Completion_authority_rejected _
          | Keeper_world_observation.Task_cancelled _
+         | Keeper_world_observation.Work_event _
          | Keeper_world_observation.Delegate_completed _
          | Keeper_world_observation.Ask_answered_row _
          | Keeper_world_observation.Composition_completed
@@ -1203,6 +1206,7 @@ let format_task_cancellation_observations
          | Keeper_world_observation.External_attention _
          | Keeper_world_observation.Completion_authority_rejected _
          | Keeper_world_observation.Task_outcome _
+         | Keeper_world_observation.Work_event _
          | Keeper_world_observation.Delegate_completed _
          | Keeper_world_observation.Ask_answered_row _
          | Keeper_world_observation.Composition_completed
@@ -1223,6 +1227,56 @@ let format_task_cancellation_observations
           change how the author follows it up. The cancelled_by field on each
           row carries who it actually was. *)
        ^ render_fragment Prompt_names.keeper_world_task_cancellations_intro []
+       ^ "\n"
+       ^ String.concat "" rows
+       ^ "\n")
+;;
+
+(* Events patchbay cables delivered. A row is the event's one sentence, and
+   a deliberation's end adds what it concluded. The row's post id is not
+   shown: it is the event id, and a Keeper that read it would be reading
+   patchbay structure to do its work. The sentence names Tasks, Goals and
+   actors as callers gave them, and the outcome is a model's answer, so both
+   cross the same quoting as every other row field. *)
+let format_work_event_observations
+    (events : Keeper_world_observation.pending_board_event list) =
+  let rows =
+    List.filter_map
+      (fun (event : Keeper_world_observation.pending_board_event) ->
+         match event.event_kind with
+         | Keeper_world_observation.Work_event { sentence; outcome; wake = _ } ->
+           let outcome =
+             match outcome with
+             | None -> []
+             | Some outcome -> [ "outcome", outcome ]
+           in
+           Some (format_prompt_row (("event", sentence) :: outcome) ^ "\n")
+         | Keeper_world_observation.Board_post_created _
+         | Keeper_world_observation.Board_post_updated _
+         | Keeper_world_observation.Board_comment_added _
+         | Keeper_world_observation.Board_reaction_changed _
+         | Keeper_world_observation.Board_vote_cast _
+         | Keeper_world_observation.Fusion_completed
+         | Keeper_world_observation.Schedule_due _
+         | Keeper_world_observation.External_attention _
+         | Keeper_world_observation.Completion_authority_rejected _
+         | Keeper_world_observation.Task_outcome _
+         | Keeper_world_observation.Task_cancelled _
+         | Keeper_world_observation.Delegate_completed _
+         | Keeper_world_observation.Ask_answered_row _
+         | Keeper_world_observation.Composition_completed
+         | Keeper_world_observation.Owned_job_completed _ -> None)
+      events
+  in
+  match rows with
+  | [] -> None
+  | _ ->
+    Some
+      (render_fragment
+         Prompt_names.keeper_world_work_events_heading
+         [ "count", string_of_int (List.length rows) ]
+       ^ "\n"
+       ^ render_fragment Prompt_names.keeper_world_work_events_intro []
        ^ "\n"
        ^ String.concat "" rows
        ^ "\n")
@@ -2170,6 +2224,10 @@ let prepare_prompt_internal
        cancellation produces no post. *)
     | Keeper_context_layers.Task_cancellations ->
       format_task_cancellation_observations observation.pending_board_events
+    (* 6c. Events patchbay cables delivered to this Keeper: one sentence a
+       row about the Work, and a deliberation's outcome beside its end. *)
+    | Keeper_context_layers.Work_events ->
+      format_work_event_observations observation.pending_board_events
     (* Pending message rows are rendered once in exact source order as
        row-level [Head_and_rows] in [prepared_of] below so resumed sessions
        omit already-held mention rows (RFC §3.4). *)
@@ -2230,7 +2288,7 @@ let prepare_prompt_internal
     | ( Active_goals | Direct_input_source | Goal_observations | Goals_awaiting_proof
       | Current_task | Approval_authority | Connected_surfaces | Namespace_state
       | Workspace_memory | Wiki | Shared_storage | Lane_updates | Autonomous_trigger
-      | Scheduled_automation | Completion_authority | Task_cancellations
+      | Scheduled_automation | Completion_authority | Task_cancellations | Work_events
       | Own_board_posts | Board_activity | Own_recent_actions | Recent_work ) as layer ->
       Option.map Keeper_context_layers.prepare_content (content_of layer)
   in
@@ -2307,7 +2365,7 @@ let project_prompt prepared ?workspace_memory_access ?own_recent_actions
     | Active_goals | Direct_input_source | Goal_observations | Goals_awaiting_proof | Current_task | Approval_authority
     | Connected_surfaces
     | Namespace_state | Lane_updates | Autonomous_trigger | Scheduled_automation
-    | Completion_authority | Task_cancellations | Pending_mentions
+    | Completion_authority | Task_cancellations | Work_events | Pending_mentions
     | Own_board_posts | Board_activity | Fleet_messages ->
       (* Captured and assembled through the same immutable [ordered] keys. *)
       Layer_map.find layer prepared.common_layers

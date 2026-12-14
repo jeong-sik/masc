@@ -127,6 +127,7 @@ type stimulus =
       ; tool : string
       }
   | Owned_job of { job : string }
+  | Patchbay_event of { event : string }
 
 type line =
   | Log_started of

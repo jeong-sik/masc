@@ -8,11 +8,19 @@ let access_name = function Read -> "read" | Read_write -> "read_write"
 type grant = { keeper : Name.t; uid : Uid.t; access : access }
 type lane = { installation_id : string; worker_revision : string }
 type lane_grant = { lane : lane; permission : access }
+type s3_target =
+  { config : S3_sigv4.endpoint_config
+  ; access_key_hint : string
+  }
+
+type backend =
+  | Local_backend of { device : int; inode : int }
+  | S3_backend of s3_target
+
 type folder =
   { name : string
   ; path : string
-  ; device : int
-  ; inode : int
+  ; backend : backend
   ; grants : grant list
   ; lane_grants : lane_grant list
   }
@@ -64,7 +72,7 @@ let validate_grants grants lane_grants =
   else Error Invalid_grants
 ;;
 
-let render {path; device; inode; grants; lane_grants; name = _} =
+let render {path; backend; grants; lane_grants; name = _} =
   let grant {keeper; uid; access} =
     Otoml.TomlTable
       [ "keeper", TomlString (Name.to_string keeper)
@@ -83,14 +91,40 @@ let render {path; device; inode; grants; lane_grants; name = _} =
     | [] -> []
     | rows -> ["lane", Otoml.TomlTableArray (List.map lane_row rows)]
   in
+  let grant_field =
+    "grant", (match grants with
+              | [] -> Otoml.TomlArray []
+              | _ :: _ -> Otoml.TomlTableArray (List.map grant grants))
+  in
   let fields : (string * Otoml.t) list =
-    [ "path", TomlString path
-    ; "device", TomlInteger device
-    ; "inode", TomlInteger inode
-    ; "grant", (match grants with
-                | [] -> TomlArray []
-                | _ :: _ -> TomlTableArray (List.map grant grants))
-    ]
+    match backend with
+    | Local_backend { device; inode } ->
+        [ "path", TomlString path
+        ; "device", TomlInteger device
+        ; "inode", TomlInteger inode
+        ; grant_field
+        ]
+    | S3_backend { config; access_key_hint } ->
+        let prefix_field =
+          match config.prefix with
+          | None -> []
+          | Some p -> [ "prefix", Otoml.TomlString p ]
+        in
+        let path_style =
+          match config.addressing with
+          | S3_sigv4.Path_style -> true
+          | S3_sigv4.Virtual_hosted -> false
+        in
+        [ "backend", TomlString "s3"
+        ; "provider", TomlString (S3_sigv4.provider_to_string config.provider)
+        ; "endpoint", TomlString config.endpoint
+        ; "region", TomlString config.region
+        ; "bucket", TomlString config.bucket
+        ; "path_style", TomlBoolean path_style
+        ; "access_key_hint", TomlString access_key_hint
+        ]
+        @ prefix_field
+        @ [ grant_field ]
   in
   Otoml.Printer.to_string (Otoml.TomlTable (fields @ lanes))
 ;;
@@ -100,6 +134,13 @@ let revision name contents =
 ;;
 
 let keeper_revision keeper uid = revision (Name.to_string keeper) (Uid.to_string uid)
+
+let valid_hint raw =
+  let len = String.length raw in
+  len >= 4 && len <= 8
+  && String.starts_with ~prefix:"****" raw
+  && String.for_all (fun c -> let code = Char.code c in code >= 33 && code <= 126) raw
+;;
 
 let parse ~name content =
   let checked value = Result.map_error (fun _ -> Invalid_config) value in
@@ -137,22 +178,168 @@ let parse ~name content =
   let* t = checked (Otoml_strings.parse content) in
   let* keys = checked (Otoml.list_table_keys_result t) in
   let has_lanes = List.mem "lane" keys in
-  let* () = fields t (if has_lanes then ["device"; "grant"; "inode"; "lane"; "path"]
-                     else ["device"; "grant"; "inode"; "path"]) in
-  let* path = text t "path" in
-  if Filename.is_relative path || String.contains path '\000' then Error Invalid_config else
-  let* device = checked (Otoml.find_result t Otoml.get_integer ["device"]) in
-  let* inode = checked (Otoml.find_result t Otoml.get_integer ["inode"]) in
   let rows key = checked (Otoml.find_result t (Otoml.get_array Otoml.get_value) [key]) in
-  let* grants = Result.bind (rows "grant") (collect read_grant []) in
-  let* lane_grants =
-    if has_lanes then Result.bind (rows "lane") (collect read_lane []) else Ok []
-  in
-  let* () = validate_grants grants lane_grants in
-  Ok {name; path; device; inode; grants; lane_grants}
+  if List.mem "backend" keys then (
+    let* backend_tag = text t "backend" in
+    if not (String.equal backend_tag "s3") then Error Invalid_config
+    else
+      let has_prefix = List.mem "prefix" keys in
+      let expected =
+        List.sort String.compare
+          ([ "access_key_hint"; "backend"; "bucket"; "endpoint"
+           ; "grant"; "path_style"; "provider"; "region" ]
+           @ (if has_prefix then [ "prefix" ] else [])
+           @ (if has_lanes then [ "lane" ] else []))
+      in
+      let* () = fields t expected in
+      let* provider_raw = text t "provider" in
+      let* provider =
+        S3_sigv4.provider_of_string provider_raw
+        |> Option.to_result ~none:Invalid_config
+      in
+      let* endpoint = text t "endpoint" in
+      let* region = text t "region" in
+      let* bucket = text t "bucket" in
+      let* path_style = checked (Otoml.find_result t Otoml.get_boolean ["path_style"]) in
+      let* prefix =
+        if has_prefix then
+          let* p = text t "prefix" in
+          if p = "" then Error Invalid_config else Ok (Some p)
+        else Ok None
+      in
+      let* access_key_hint = text t "access_key_hint" in
+      if not (valid_hint access_key_hint) then Error Invalid_config
+      else
+        let addressing =
+          if path_style then S3_sigv4.Path_style else S3_sigv4.Virtual_hosted
+        in
+        let* config =
+          S3_sigv4.validate_config ~provider ~endpoint ~region ~bucket ?prefix ~addressing ()
+          |> Result.map_error (fun _ -> Invalid_config)
+        in
+        let* grants = Result.bind (rows "grant") (collect read_grant []) in
+        let* lane_grants =
+          if has_lanes then Result.bind (rows "lane") (collect read_lane []) else Ok []
+        in
+        let* () = validate_grants grants lane_grants in
+        Ok
+          { name
+          ; path = S3_sigv4.display_uri config
+          ; backend = S3_backend { config; access_key_hint }
+          ; grants
+          ; lane_grants
+          })
+  else (
+    let* () = fields t (if has_lanes then ["device"; "grant"; "inode"; "lane"; "path"]
+                        else ["device"; "grant"; "inode"; "path"]) in
+    let* path = text t "path" in
+    if Filename.is_relative path || String.contains path '\000' then Error Invalid_config else
+    let* device = checked (Otoml.find_result t Otoml.get_integer ["device"]) in
+    let* inode = checked (Otoml.find_result t Otoml.get_integer ["inode"]) in
+    let* grants = Result.bind (rows "grant") (collect read_grant []) in
+    let* lane_grants =
+      if has_lanes then Result.bind (rows "lane") (collect read_lane []) else Ok []
+    in
+    let* () = validate_grants grants lane_grants in
+    Ok { name; path; backend = Local_backend { device; inode }; grants; lane_grants })
 ;;
 
 let file registry name = Filename.concat registry (name ^ ".toml")
+let credentials_dir registry = Filename.concat registry ".credentials"
+let credentials_file registry name = Filename.concat (credentials_dir registry) (name ^ ".toml")
+
+(* Never quote offending TOML lines when decoding credentials, since they hold
+   secret access keys. *)
+let parse_credentials content =
+  let checked value = Result.map_error (fun _ -> Invalid_config) value in
+  let* t = checked (Otoml_strings.parse content) in
+  let* keys = checked (Otoml.list_table_keys_result t) in
+  if List.sort String.compare keys <> [ "access_key_id"; "secret_access_key" ]
+  then Error Invalid_config
+  else
+    let* access_key_id = checked (Otoml.find_result t Otoml.get_string [ "access_key_id" ]) in
+    let* secret_access_key = checked (Otoml.find_result t Otoml.get_string [ "secret_access_key" ]) in
+    S3_sigv4.validate_credentials ~access_key_id ~secret_access_key
+    |> Result.map_error (fun _ -> Invalid_config)
+;;
+
+let render_credentials (creds : S3_sigv4.credentials) =
+  Otoml.Printer.to_string
+    (Otoml.TomlTable
+       [ "access_key_id", Otoml.TomlString creds.access_key_id
+       ; "secret_access_key", Otoml.TomlString creds.secret_access_key
+       ])
+;;
+
+let load_credentials ~root ~registry ~name ~expected_hint =
+  let cred_dir = credentials_dir registry in
+  match Unix.lstat cred_dir with
+  | exception Unix.Unix_error _ -> Error Folder_unavailable
+  | dir_st when not (dir_st.st_kind = Unix.S_DIR
+                     && dir_st.st_uid = Unix.geteuid ()
+                     && dir_st.st_perm land 0o077 = 0) ->
+      Error Folder_unavailable
+  | (_ : Unix.stats) ->
+      (match Fs_compat.load_owned_regular_file_with_snapshot
+               ~owner_uid:(Unix.geteuid ()) ~single_link:true ~ownership_root:root
+               (credentials_file registry name) with
+       | Ok (Some record) when record.snapshot.permissions land 0o077 = 0 ->
+           (match parse_credentials record.content with
+            | Ok creds
+              when String.equal (S3_sigv4.access_key_hint creds.access_key_id) expected_hint ->
+                Ok creds
+            | Ok _ | Error _ -> Error Folder_unavailable)
+       | Ok (Some _ | None) | Error _ -> Error Folder_unavailable)
+;;
+
+let save_credentials ~root ~registry ~name (creds : S3_sigv4.credentials) =
+  let cred_dir = credentials_dir registry in
+  let ensure_dir =
+    try
+      (match Unix.mkdir cred_dir 0o700 with
+       | () -> Keeper_fs_durable_directory.fsync_directory registry
+       | exception Unix.Unix_error (Unix.EEXIST, _, _) -> ());
+      let st = Unix.lstat cred_dir in
+      if st.st_kind = Unix.S_DIR && st.st_uid = Unix.geteuid () && st.st_perm land 0o077 = 0
+      then Ok ()
+      else Error Registry_unavailable
+    with Unix.Unix_error _ -> Error Registry_unavailable
+  in
+  let* () = ensure_dir in
+  let content = render_credentials creds in
+  let path = credentials_file registry name in
+  match
+    Fs_compat.write_file_atomic_strict_staged_blocking path ~write:(fun oc ->
+      Unix.fchmod (Unix.descr_of_out_channel oc) 0o600;
+      output_string oc content;
+      flush oc)
+  with
+  | Error { stage = Before_rename; _ } -> Error Registry_unavailable
+  | Error { stage = After_rename; _ } -> Error Change_unconfirmed
+  | Ok () ->
+      let expected_hint = S3_sigv4.access_key_hint creds.access_key_id in
+      (match load_credentials ~root ~registry ~name ~expected_hint with
+       | Ok saved when saved = creds -> Ok ()
+       | Ok _ | Error _ -> Error Change_unconfirmed)
+;;
+
+let remove_credentials_best_effort ~registry name =
+  let cred_dir = credentials_dir registry in
+  let cred_path = credentials_file registry name in
+  try
+    let dir_st = Unix.lstat cred_dir in
+    if dir_st.st_kind = Unix.S_DIR
+       && dir_st.st_uid = Unix.geteuid ()
+       && dir_st.st_perm land 0o077 = 0
+    then (
+      (match Unix.lstat cred_path with
+       | file_st when file_st.st_kind = Unix.S_REG && file_st.st_uid = Unix.geteuid () ->
+           Unix.unlink cred_path
+       | _ -> ()
+       | exception Unix.Unix_error _ -> ());
+      Keeper_fs_durable_directory.fsync_directory cred_dir)
+  with Unix.Unix_error _ -> ()
+;;
 let owned_dir (stat : Unix.stats) =
   stat.st_kind = Unix.S_DIR && stat.st_uid = Unix.geteuid () && stat.st_perm land 0o022 = 0
 ;;
@@ -281,7 +468,12 @@ let set ~base_path ~name ~path ~grants =
     with Unix.Unix_error _ -> Error Folder_unavailable
   in
   let* _ = check_directory ~root ~config ~device ~inode path in
-  save ~root ~registry { name; path; device; inode; grants; lane_grants = [] }
+  let* () =
+    save ~root ~registry
+      { name; path; backend = Local_backend { device; inode }; grants; lane_grants = [] }
+  in
+  remove_credentials_best_effort ~registry name;
+  Ok ()
 ;;
 
 let remove ~base_path ~name =
@@ -289,6 +481,7 @@ let remove ~base_path ~name =
   with_registry ~base_path ~create:false ~absent:(Ok ()) @@ fun ~root:_ ~registry ~config:_ ->
   with_writer registry @@ fun () ->
   (try Unix.unlink (file registry name) with Unix.Unix_error (Unix.ENOENT, _, _) -> ());
+  remove_credentials_best_effort ~registry name;
   try Keeper_fs_durable_directory.fsync_directory registry; Ok ()
   with Unix.Unix_error _ -> Error Change_unconfirmed
 ;;
@@ -308,6 +501,7 @@ let remove_checked ~base_path ~name ~expected_revision =
       | Unix.Unix_error (Unix.ENOENT, _, _) -> Error Registration_changed
       | Unix.Unix_error _ -> Error Registry_unavailable
     in
+    remove_credentials_best_effort ~registry name;
     try Keeper_fs_durable_directory.fsync_directory registry; Ok ()
     with Unix.Unix_error _ -> Error Change_unconfirmed
 ;;
@@ -742,9 +936,10 @@ let presets ?home_dir ?xdg_data_home ?external_roots ~base_path () =
           let registered_name =
             List.find_map (fun (f : folder) ->
               let same_path = String.equal f.path target_path in
-              let same_inode = match target_stat with
-                | Some (st : Unix.stats) -> f.device = st.st_dev && f.inode = st.st_ino
-                | None -> false
+              let same_inode = match f.backend, target_stat with
+                | Local_backend { device; inode }, Some (st : Unix.stats) ->
+                    device = st.st_dev && inode = st.st_ino
+                | (Local_backend _ | S3_backend _), _ -> false
               in
               if same_path || same_inode then Some f.name else None) folders
           in
@@ -873,8 +1068,7 @@ let register_preset ?home_dir ?xdg_data_home ?external_roots ?name ?subfolder ~b
          save ~root ~registry
            { name = effective_name
            ; path = target_path
-           ; device = target_stat.st_dev
-           ; inode = target_stat.st_ino
+           ; backend = Local_backend { device = target_stat.st_dev; inode = target_stat.st_ino }
            ; grants = []
            ; lane_grants = []
            }
@@ -882,6 +1076,118 @@ let register_preset ?home_dir ?xdg_data_home ?external_roots ?name ?subfolder ~b
   with
   | Ok result -> result
   | Error err -> Error (Storage err)
+;;
+
+type s3_connect_error =
+  | S3_already_registered
+  | S3_invalid_name
+  | S3_invalid_config of S3_sigv4.config_error
+  | S3_probe of Keeper_s3_client.probe_error
+  | S3_storage of error
+
+type s3_probe_error =
+  | Probe_not_found
+  | Probe_not_s3
+  | Probe_credentials_unavailable
+  | Probe_failed of Keeper_s3_client.probe_error
+  | Probe_storage of error
+
+let set_s3 ~base_path ~name ~provider ~endpoint ~region ~bucket ?prefix ?addressing
+    ~access_key_id ~secret_access_key () =
+  let* () = validate_name name |> Result.map_error (fun _ -> S3_invalid_name) in
+  let* s3_config =
+    S3_sigv4.validate_config ~provider ~endpoint ~region ~bucket ?prefix ?addressing ()
+    |> Result.map_error (fun e -> S3_invalid_config e)
+  in
+  let* creds =
+    S3_sigv4.validate_credentials ~access_key_id ~secret_access_key
+    |> Result.map_error (fun e -> S3_invalid_config e)
+  in
+  let precheck =
+    with_registry ~base_path ~create:false ~absent:(Ok ()) @@ fun ~root:_ ~registry ~config:_ ->
+    match Unix.lstat (file registry name) with
+    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ()
+    | _ -> Error Registration_changed
+  in
+  let* () =
+    match precheck with
+    | Ok () -> Ok ()
+    | Error Registration_changed -> Error S3_already_registered
+    | Error ((Invalid_name | Invalid_grants | Invalid_config | Registry_unavailable
+             | Change_unconfirmed | Keeper_changed | Folder_unavailable | Denied) as err) ->
+        Error (S3_storage err)
+  in
+  (* Live connectivity and credential probe runs on the Eio fiber outside the
+     registry writer lock so outbound network I/O never stalls local storage. *)
+  let* () =
+    Keeper_s3_client.probe ~config:s3_config ~credentials:creds ()
+    |> Result.map_error (fun e -> S3_probe e)
+  in
+  match
+    with_registry ~base_path ~create:true ~absent:(Error Registry_unavailable)
+    @@ fun ~root ~registry ~config:_ ->
+    Ok
+      (with_writer_result
+         ~on_lock_error:(S3_storage Registry_unavailable)
+         ~on_release_error:(S3_storage Change_unconfirmed)
+         registry
+       @@ fun () ->
+       let* () =
+         match Unix.lstat (file registry name) with
+         | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ()
+         | _ -> Error S3_already_registered
+       in
+       let* () =
+         save_credentials ~root ~registry ~name creds
+         |> Result.map_error (fun e -> S3_storage e)
+       in
+       let access_key_hint = S3_sigv4.access_key_hint creds.access_key_id in
+       let folder =
+         { name
+         ; path = S3_sigv4.display_uri s3_config
+         ; backend = S3_backend { config = s3_config; access_key_hint }
+         ; grants = []
+         ; lane_grants = []
+         }
+       in
+       match save ~root ~registry folder with
+       | Ok () -> Ok ()
+       | Error Change_unconfirmed ->
+           (* The registration TOML may already have been renamed into place;
+              keep the credentials file intact until operator inspects/removes it. *)
+           Error (S3_storage Change_unconfirmed)
+       | Error ((Invalid_name | Invalid_grants | Invalid_config | Registry_unavailable
+                | Registration_changed | Keeper_changed | Folder_unavailable | Denied) as err) ->
+           remove_credentials_best_effort ~registry name;
+           Error (S3_storage err))
+  with
+  | Ok result -> result
+  | Error err -> Error (S3_storage err)
+;;
+
+let test_s3 ~base_path ~name =
+  let* () = validate_name name |> Result.map_error (fun e -> Probe_storage e) in
+  let loaded =
+    with_registry ~base_path ~create:false ~absent:(Error Denied)
+    @@ fun ~root ~registry ~config:_ ->
+    let* folder, _ = load ~missing:Denied ~root ~registry name in
+    match folder.backend with
+    | Local_backend _ -> Ok (Error Probe_not_s3)
+    | S3_backend { config; access_key_hint } ->
+        (match load_credentials ~root ~registry ~name ~expected_hint:access_key_hint with
+         | Ok creds -> Ok (Ok (config, creds))
+         | Error _ -> Ok (Error Probe_credentials_unavailable))
+  in
+  let* config, credentials =
+    match loaded with
+    | Error Denied -> Error Probe_not_found
+    | Error ((Invalid_name | Invalid_grants | Invalid_config | Registry_unavailable
+             | Change_unconfirmed | Registration_changed | Keeper_changed | Folder_unavailable) as err) ->
+        Error (Probe_storage err)
+    | Ok inner -> inner
+  in
+  Keeper_s3_client.probe ~config ~credentials ()
+  |> Result.map_error (fun e -> Probe_failed e)
 ;;
 
 let access_for ~keeper ~uid folder =
@@ -904,15 +1210,45 @@ let visible_with ~base_path permission =
 let visible ~base_path ~keeper ~uid = visible_with ~base_path (access_for ~keeper ~uid)
 let visible_to_lane ~base_path ~lane = visible_with ~base_path (lane_access lane)
 
-type binding = { directory : string; registry : string; stat : Unix.stats; access : access }
+type binding_target =
+  | Local_target of { directory : string; stat : Unix.stats }
+  | S3_target of
+      { config : S3_sigv4.endpoint_config
+      ; credentials : S3_sigv4.credentials
+      }
+
+type binding =
+  { registry : string
+  ; target : binding_target
+  ; access : access
+  }
+
+let verify_folder_target ~root ~registry ~config (folder : folder) =
+  match folder.backend with
+  | Local_backend { device; inode } ->
+      let* _ = check_directory ~root ~config ~device ~inode folder.path in
+      Ok ()
+  | S3_backend { config = _; access_key_hint } ->
+      let* _ =
+        load_credentials ~root ~registry ~name:folder.name ~expected_hint:access_key_hint
+      in
+      Ok ()
+;;
 
 let resolve_with ~base_path ~name permission =
   let* () = validate_name name in
   with_registry ~base_path ~create:false ~absent:(Error Denied) @@ fun ~root ~registry ~config ->
   let* folder, _ = load ~root ~registry name in
   let* access = permission folder |> Option.to_result ~none:Denied in
-  let* stat = check_directory ~root ~config ~device:folder.device ~inode:folder.inode folder.path in
-  Ok {directory = folder.path; registry; stat; access}
+  match folder.backend with
+  | Local_backend { device; inode } ->
+      let* stat = check_directory ~root ~config ~device ~inode folder.path in
+      Ok { registry; target = Local_target { directory = folder.path; stat }; access }
+  | S3_backend { config = s3_config; access_key_hint } ->
+      let* credentials =
+        load_credentials ~root ~registry ~name:folder.name ~expected_hint:access_key_hint
+      in
+      Ok { registry; target = S3_target { config = s3_config; credentials }; access }
 ;;
 
 let resolve ~base_path ~keeper ~uid ~name = resolve_with ~base_path ~name (access_for ~keeper ~uid)
@@ -974,9 +1310,7 @@ let edit ~base_path ~name ~expected_revision update =
   if not (String.equal (revision name data) expected_revision)
   then Error Registration_changed
   else
-    let verify () =
-      check_directory ~root ~config ~device:folder.device ~inode:folder.inode folder.path
-    in
+    let verify () = verify_folder_target ~root ~registry ~config folder in
     let* next = update ~verify folder in
     save ~root ~registry next
 ;;
@@ -1031,9 +1365,14 @@ let change_lane ~base_path ~name ~expected_revision change =
 
 type identity = Current | Replaced | Unverified
 
+type inspection_backend =
+  | Local_inspection
+  | S3_inspection of s3_target
+
 type inspection =
   { name : string
   ; path : string
+  ; backend : inspection_backend
   ; revision : string
   ; directory_verified : bool
   ; checked_grants : (grant * identity) list
@@ -1059,10 +1398,24 @@ let inspect ~base_path ~reads_keeper =
     in
     grant, identity
   in
-  map_folders ~base_path @@ fun ~root ~config ~data folder ->
-  let directory_verified =
-    Result.is_ok (check_directory ~root ~config ~device:folder.device ~inode:folder.inode folder.path)
-  in
-  { name = folder.name; path = folder.path; revision = revision folder.name data; directory_verified
-  ; checked_grants = List.map check folder.grants; lane_grants = folder.lane_grants }
+  with_registry ~base_path ~create:false ~absent:(Ok []) @@ fun ~root ~registry ~config ->
+  let* entries = read_registry_folders ~root ~registry in
+  Ok
+    (List.map (fun (folder, data) ->
+       let directory_verified =
+         Result.is_ok (verify_folder_target ~root ~registry ~config folder)
+       in
+       let backend =
+         match folder.backend with
+         | Local_backend _ -> Local_inspection
+         | S3_backend s3 -> S3_inspection s3
+       in
+       { name = folder.name
+       ; path = folder.path
+       ; backend
+       ; revision = revision folder.name data
+       ; directory_verified
+       ; checked_grants = List.map check folder.grants
+       ; lane_grants = folder.lane_grants
+       }) entries)
 ;;

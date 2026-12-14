@@ -669,6 +669,258 @@ let test_external_drives_and_linux_fallbacks ~base_path ~root:_ ~path:_ =
      = Error Storage.Preset_unavailable)
 ;;
 
+let test_s3_bucket_lifecycle_and_exchange ~base_path ~root ~path:_ =
+  let module S3_client = Masc.Keeper_s3_client in
+  let module Exchange = Masc.Keeper_host_exchange in
+  let check = Alcotest.(check bool) in
+  let objects : (string, string) Hashtbl.t = Hashtbl.create 16 in
+  let force_status : int option ref = ref None in
+  let force_timeout = ref false in
+  let refuse_host = ref false in
+  let request_count = ref 0 in
+  let fixed_now = Option.get (Ptime.of_date_time ((2026, 12, 14), ((5, 0, 0), 0))) in
+  let xml_escape s =
+    let buf = Buffer.create (String.length s) in
+    String.iter (function
+      | '&' -> Buffer.add_string buf "&amp;"
+      | '<' -> Buffer.add_string buf "&lt;"
+      | '>' -> Buffer.add_string buf "&gt;"
+      | c -> Buffer.add_char buf c) s;
+    Buffer.contents buf
+  in
+  let header_ci name headers =
+    List.find_map
+      (fun (k, v) -> if String.equal (String.lowercase_ascii k) name then Some v else None)
+      headers
+  in
+  let render_list ~prefix ~delimiter =
+    let items = Buffer.create 256 in
+    let prefixes = Hashtbl.create 8 in
+    Hashtbl.iter (fun key body ->
+      if prefix = "" || String.starts_with ~prefix key then (
+        let rest = String.sub key (String.length prefix) (String.length key - String.length prefix) in
+        match delimiter with
+        | Some "/" when String.contains rest '/' ->
+            let idx = String.index rest '/' in
+            let cp = prefix ^ String.sub rest 0 (idx + 1) in
+            Hashtbl.replace prefixes cp ()
+        | _ ->
+            Printf.bprintf items "<Contents><Key>%s</Key><Size>%d</Size></Contents>"
+              (xml_escape key) (String.length body))) objects;
+    Hashtbl.iter (fun cp () ->
+      Printf.bprintf items "<CommonPrefixes><Prefix>%s</Prefix></CommonPrefixes>" (xml_escape cp))
+      prefixes;
+    Printf.sprintf
+      "<?xml version=\"1.0\" encoding=\"UTF-8\"?><ListBucketResult><IsTruncated>false</IsTruncated>%s</ListBucketResult>"
+      (Buffer.contents items)
+  in
+  let transport : S3_client.transport =
+    { resolve =
+        (fun _uri ->
+          if !refuse_host then Error (Masc.Outbound_address.Refused_address Masc.Outbound_address.Private_network)
+          else Ok [ Eio.Net.Ipaddr.of_raw "\001\001\001\001" ])
+    ; now = (fun () -> Some fixed_now)
+    ; send =
+        (fun ~resolved_addresses:_ ~max_body_bytes (req : S3_sigv4.signed_request) ->
+          incr request_count;
+          (* Verify SigV4 headers are always present on every request. *)
+          (match header_ci "authorization" req.headers, header_ci "x-amz-content-sha256" req.headers with
+           | Some auth, Some _ when String.starts_with ~prefix:"AWS4-HMAC-SHA256 " auth -> ()
+           | _ -> Alcotest.fail "missing AWS SigV4 headers on S3 request");
+          if !force_timeout then
+            Error (Masc_http_client.Request_failed (Masc_http_client.Pool.Timed_out { after_seconds = 30.0 }))
+          else
+            match !force_status with
+            | Some 403 ->
+                Ok { status = 403; headers = []
+                   ; body = "<Error><Code>AccessDenied</Code><Message>Access Denied</Message></Error>" }
+            | Some 404 ->
+                Ok { status = 404; headers = []
+                   ; body = "<Error><Code>NoSuchBucket</Code><Message>Not Found</Message></Error>" }
+            | Some code -> Ok { status = code; headers = []; body = "" }
+            | None ->
+                let uri = Uri.of_string req.url in
+                let raw_path = Uri.path uri in
+                let bucket_prefix = "/studio-assets" in
+                let key =
+                  if String.equal raw_path bucket_prefix then ""
+                  else if String.starts_with ~prefix:(bucket_prefix ^ "/") raw_path then
+                    Uri.pct_decode
+                      (String.sub raw_path (String.length bucket_prefix + 1)
+                         (String.length raw_path - String.length bucket_prefix - 1))
+                  else ""
+                in
+                (match req.method_ with
+                 | S3_sigv4.GET when key = "" ->
+                     let prefix = Option.value ~default:"" (Uri.get_query_param uri "prefix") in
+                     let delimiter = Uri.get_query_param uri "delimiter" in
+                     Ok { status = 200; headers = []; body = render_list ~prefix ~delimiter }
+                 | S3_sigv4.GET ->
+                     (match Hashtbl.find_opt objects key with
+                      | None ->
+                          let body =
+                            "<Error><Code>NoSuchKey</Code><Message>The specified key does not exist.</Message></Error>"
+                          in
+                          if String.length body > max_body_bytes then
+                            Error
+                              (Masc_http_client.Request_failed
+                                 (Masc_http_client.Pool.Body_limit_exceeded { status = 404; limit = max_body_bytes }))
+                          else Ok { status = 404; headers = []; body }
+                      | Some body ->
+                          if String.length body > max_body_bytes then
+                            Error
+                              (Masc_http_client.Request_failed
+                                 (Masc_http_client.Pool.Body_limit_exceeded { status = 200; limit = max_body_bytes }))
+                          else Ok { status = 200; headers = []; body })
+                 | S3_sigv4.PUT ->
+                     let exclusive = header_ci "if-none-match" req.headers = Some "*" in
+                     if exclusive && Hashtbl.mem objects key then
+                       Ok { status = 412; headers = []
+                          ; body = "<Error><Code>PreconditionFailed</Code><Message>Exists</Message></Error>" }
+                     else (
+                       Hashtbl.replace objects key req.body;
+                       Ok { status = 200; headers = []; body = "" })
+                 | S3_sigv4.HEAD | S3_sigv4.DELETE ->
+                     Ok { status = 405; headers = []; body = "" }))
+    }
+  in
+  S3_client.with_transport transport @@ fun () ->
+  let ak = "TESTKEYID00000000001" in
+  let sk = "test-secret-access-key-masc-storage-0001" in
+  let connect () =
+    Storage.set_s3 ~base_path ~name:"r2-studio"
+      ~provider:S3_sigv4.Cloudflare_r2
+      ~endpoint:"https://acct123.r2.cloudflarestorage.com"
+      ~region:"auto"
+      ~bucket:"studio-assets"
+      ~prefix:"team"
+      ~access_key_id:ak
+      ~secret_access_key:sk
+      ()
+  in
+  (* Failed probes never provision registry or credential files. *)
+  force_status := Some 403;
+  check "auth failure refuses registration" true (connect () = Error (Storage.S3_probe S3_client.Auth_failed));
+  force_status := Some 404;
+  check "missing bucket refuses registration" true
+    (connect () = Error (Storage.S3_probe S3_client.Bucket_not_found));
+  force_status := None;
+  refuse_host := true;
+  (match connect () with
+   | Error (Storage.S3_probe (S3_client.Endpoint_refused _)) -> ()
+   | _ -> Alcotest.fail "expected Endpoint_refused for private network address");
+  refuse_host := false;
+  check "failed probes left registry uncreated" false
+    (Sys.file_exists (Filename.concat root "storage"));
+
+  (* Successful connect stores public TOML without secrets and 0600 credentials separately. *)
+  check "connect R2 bucket succeeds" true (connect () = Ok ());
+  check "duplicate R2 registration refused" true (connect () = Error Storage.S3_already_registered);
+  let public_toml = Fs_compat.load_file (Filename.concat root "storage/r2-studio.toml") in
+  let contains_substring ~needle haystack =
+    let n_len = String.length needle and h_len = String.length haystack in
+    let rec scan i =
+      if i + n_len > h_len then false
+      else if String.sub haystack i n_len = needle then true
+      else scan (i + 1)
+    in
+    n_len = 0 || scan 0
+  in
+  check "public TOML does not contain secret key" false
+    (contains_substring ~needle:sk public_toml);
+  check "public TOML does not contain raw access key" false
+    (contains_substring ~needle:ak public_toml);
+  check "public TOML stores masked hint" true
+    (contains_substring ~needle:"****0001" public_toml);
+  let cred_path = Filename.concat root "storage/.credentials/r2-studio.toml" in
+  let cred_st = Unix.lstat cred_path in
+  check "credentials file has 0600 permissions" true (cred_st.st_perm land 0o077 = 0);
+
+  (* Inspect verifies credentials offline with zero network calls. *)
+  let reqs_before_inspect = !request_count in
+  let inspected = ok (Storage.inspect ~base_path ~reads_keeper:(Fun.const false)) in
+  Alcotest.(check int) "inspect makes no network calls" reqs_before_inspect !request_count;
+  let r2_info = List.find (fun (i : Storage.inspection) -> String.equal i.name "r2-studio") inspected in
+  check "R2 inspection verified" true r2_info.directory_verified;
+  Alcotest.(check string) "R2 display path" "s3://studio-assets/team" r2_info.path;
+  (match r2_info.backend with
+   | Storage.S3_inspection s3 ->
+       Alcotest.(check string) "masked hint in inspection" "****0001" s3.access_key_hint;
+       Alcotest.(check string) "R2 bucket in inspection" "studio-assets" s3.config.bucket
+   | Storage.Local_inspection -> Alcotest.fail "expected S3_inspection");
+  check "on-demand test_s3 passes" true (Storage.test_s3 ~base_path ~name:"r2-studio" = Ok ());
+
+  (* Assign a Lane Add-on Read_write grant and run full Keeper_host_exchange transfer cycle. *)
+  let lane : Storage.lane =
+    { installation_id = "inst-r2"
+    ; worker_revision = String.make 64 'a'
+    }
+  in
+  ok (Storage.change_lane ~base_path ~name:"r2-studio" ~expected_revision:r2_info.revision
+        (Storage.Allow_lane { lane; permission = Storage.Read_write }));
+  let room =
+    match Exchange.select_lane ~base_path ~lane ~storage:"r2-studio" ~directory:[ "renders" ] ~access:Storage.Read_write with
+    | Ok r -> r
+    | Error err -> Alcotest.fail (Exchange.error_message err)
+  in
+  let sent =
+    match Exchange.send room ~name:"frame.txt" ~content:"hello r2" with
+    | Ok entry -> entry
+    | Error err -> Alcotest.fail (Exchange.error_message err)
+  in
+  Alcotest.(check int) "uploaded byte count" 8 sent.bytes;
+  check "identical retry is idempotent over 412" true
+    (Result.is_ok (Exchange.send room ~name:"frame.txt" ~content:"hello r2"));
+  check "conflicting content fails closed with Different_file" true
+    (Exchange.send room ~name:"frame.txt" ~content:"different" = Error Exchange.Different_file);
+  force_timeout := true;
+  check "timeout during PUT reports Publication_uncertain" true
+    (Exchange.send room ~name:"uncertain.txt" ~content:"x" = Error Exchange.Publication_uncertain);
+  force_timeout := false;
+
+  (* Seed an oversized object and a nested directory object to verify incoming classification. *)
+  Hashtbl.replace objects "team/renders/huge.bin" (String.make 64 'z');
+  Hashtbl.replace objects "team/renders/nested/child.txt" "nested";
+  let listing =
+    match Exchange.incoming room ~max_bytes:16 with
+    | Ok l -> l
+    | Error err -> Alcotest.fail (Exchange.error_message err)
+  in
+  Alcotest.(check (list (pair string int))) "lists files within size limit"
+    [ "frame.txt", 8 ] listing.files;
+  Alcotest.(check (list string)) "lists nested directory" [ "nested" ] listing.directories;
+  Alcotest.(check (list string)) "classifies oversized object as unavailable"
+    [ "huge.bin" ] listing.unavailable;
+  check "downloads object bytes" true
+    (Exchange.receive room ~name:"frame.txt" ~max_bytes:16 = Ok "hello r2");
+  check "oversized download fails with Too_large" true
+    (Exchange.receive room ~name:"huge.bin" ~max_bytes:16 = Error Exchange.Too_large);
+  check "missing object fails with Unsupported_file" true
+    (Exchange.receive room ~name:"missing.txt" ~max_bytes:16 = Error Exchange.Unsupported_file);
+
+  (* Loosening credentials file permissions fails inspection and runtime resolution closed. *)
+  Unix.chmod cred_path 0o644;
+  let tampered =
+    List.find (fun (i : Storage.inspection) -> String.equal i.name "r2-studio")
+      (ok (Storage.inspect ~base_path ~reads_keeper:(Fun.const false)))
+  in
+  check "0644 credentials fails verification" false tampered.directory_verified;
+  check "0644 credentials refuses runtime resolve" true
+    (Storage.resolve_lane ~base_path ~lane ~name:"r2-studio" = Error Storage.Folder_unavailable);
+  Unix.chmod cred_path 0o600;
+
+  (* CAS removal removes both registration TOML and 0600 credentials file. *)
+  let latest_rev =
+    (List.find (fun (i : Storage.inspection) -> String.equal i.name "r2-studio")
+       (ok (Storage.inspect ~base_path ~reads_keeper:(Fun.const false)))).revision
+  in
+  ok (Storage.remove_checked ~base_path ~name:"r2-studio" ~expected_revision:latest_rev);
+  check "registration TOML removed" false
+    (Sys.file_exists (Filename.concat root "storage/r2-studio.toml"));
+  check "credentials file removed alongside registration" false
+    (Sys.file_exists cred_path)
+;;
+
 let () =
   Eio_main.run @@ fun env ->
   let fs = Eio.Stdenv.fs env in
@@ -687,6 +939,8 @@ let () =
           (with_workspace fs test_presets_and_checked_remove)
       ; Alcotest.test_case "discover writable external drives and Linux/XDG local fallbacks" `Quick
           (with_workspace fs test_external_drives_and_linux_fallbacks)
+      ; Alcotest.test_case "connect S3/R2 bucket with 0600 credentials and exchange objects" `Quick
+          (with_workspace fs test_s3_bucket_lifecycle_and_exchange)
       ]
     ; "transfer",
       [ Alcotest.test_case "invalid selectors fail before transfer" `Quick test_storage_requests

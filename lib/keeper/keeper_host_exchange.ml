@@ -109,12 +109,20 @@ let with_inbox t f =
   | Ok (Some result) -> result
   | Ok None | Error _ -> Error Unavailable
 
-let read_shared (binding : Keeper_storage.binding) components max_bytes =
+let error_of_s3_transfer = function
+  | Keeper_s3_client.Not_found -> Unsupported_file
+  | Keeper_s3_client.Too_large -> Too_large
+  | Keeper_s3_client.Different_file -> Different_file
+  | Keeper_s3_client.Publication_uncertain -> Publication_uncertain
+  | Keeper_s3_client.Unavailable -> Unavailable
+;;
+
+let read_local_shared ~directory ~stat components max_bytes =
   Systhread_host.run ~label:__FUNCTION__ @@ fun () ->
-  match Fs_compat.with_owned_inventory_root binding.directory (fun root ->
+  match Fs_compat.with_owned_inventory_root directory (fun root ->
     let held = Fs_compat.owned_inventory_root_stat root in
-    if held.st_dev <> binding.stat.st_dev || held.st_ino <> binding.stat.st_ino
-       || not (String.equal (Fs_compat.owned_inventory_root_path root) binding.directory)
+    if held.st_dev <> stat.Unix.st_dev || held.st_ino <> stat.Unix.st_ino
+       || not (String.equal (Fs_compat.owned_inventory_root_path root) directory)
     then Ok (Error Unavailable)
     else Ok (read_at root components max_bytes)) with
   | Ok result -> result
@@ -124,7 +132,13 @@ let receive folder ~name ~max_bytes =
   if not (valid_leaf name) then Error Invalid_name else
   match folder with
   | Exchange t -> with_inbox t (fun root _ -> read_at root [name] max_bytes)
-  | Storage {binding; directory} -> read_shared binding (directory @ [name]) max_bytes
+  | Storage {binding; directory} ->
+      (match binding.target with
+       | Keeper_storage.Local_target { directory = root_dir; stat } ->
+           read_local_shared ~directory:root_dir ~stat (directory @ [name]) max_bytes
+       | Keeper_storage.S3_target { config; credentials } ->
+           Keeper_s3_client.get_object ~config ~credentials ~directory ~name ~max_bytes ()
+           |> Result.map_error error_of_s3_transfer)
 
 let private_incoming t ~max_bytes =
   with_inbox t @@ fun root names ->
@@ -149,7 +163,7 @@ let owned_directory (st : Eio.File.Stat.t) =
 
 (* Open one directory at a time. Compare each held capability with the
    no-follow observation, including the registration at the root. *)
-let with_shared_dir (binding : Keeper_storage.binding) directory ~detached use =
+let with_shared_dir ~root_dir ~stat directory ~detached use =
   match Fs_compat.get_fs_opt () with
   | None -> Error Unavailable
   | Some fs ->
@@ -174,28 +188,36 @@ let with_shared_dir (binding : Keeper_storage.binding) directory ~detached use =
           in
           if attached () then Ok result else Error detached
         in
-        descend Eio.Path.(fs / binding.directory)
-          (Int64.of_int binding.stat.st_dev) (Int64.of_int binding.stat.st_ino) directory
+        descend Eio.Path.(fs / root_dir)
+          (Int64.of_int stat.Unix.st_dev) (Int64.of_int stat.Unix.st_ino) directory
       with Eio.Io _ -> Error Unavailable
 
 (* Directory browsing must not open every file. On a sync drive even a
    read-only open may start downloading a file that is only online. *)
-let shared_incoming binding directory ~max_bytes =
-  with_shared_dir binding directory ~detached:Unavailable @@ fun _ dir _ ->
-  let classify name acc =
-    if not (valid_leaf name) then acc else
-    let skip () = {acc with unavailable = name :: acc.unavailable} in
-    match Eio.Path.stat ~follow:false Eio.Path.(dir / name) with
-    | stat when owned_directory stat ->
-        {acc with directories = name :: acc.directories}
-    | stat when stat.kind = `Regular_file && stat.nlink = 1L
-                && stat.uid = Int64.of_int (Unix.geteuid ()) && stat.perm land 0o022 = 0
-                && Optint.Int63.compare stat.size (Optint.Int63.of_int max_bytes) <= 0 ->
-        {acc with files = (name, Optint.Int63.to_int stat.size) :: acc.files}
-    | _ | exception Eio.Io _ -> skip ()
-  in
-  Ok (List.fold_right classify (Eio.Path.read_dir dir)
-        {files = []; directories = []; unavailable = []})
+let shared_incoming (binding : Keeper_storage.binding) directory ~max_bytes =
+  match binding.target with
+  | Keeper_storage.Local_target { directory = root_dir; stat } ->
+      with_shared_dir ~root_dir ~stat directory ~detached:Unavailable @@ fun _ dir _ ->
+      let classify name acc =
+        if not (valid_leaf name) then acc else
+        let skip () = {acc with unavailable = name :: acc.unavailable} in
+        match Eio.Path.stat ~follow:false Eio.Path.(dir / name) with
+        | stat when owned_directory stat ->
+            {acc with directories = name :: acc.directories}
+        | stat when stat.kind = `Regular_file && stat.nlink = 1L
+                    && stat.uid = Int64.of_int (Unix.geteuid ()) && stat.perm land 0o022 = 0
+                    && Optint.Int63.compare stat.size (Optint.Int63.of_int max_bytes) <= 0 ->
+            {acc with files = (name, Optint.Int63.to_int stat.size) :: acc.files}
+        | _ | exception Eio.Io _ -> skip ()
+      in
+      Ok (List.fold_right classify (Eio.Path.read_dir dir)
+            {files = []; directories = []; unavailable = []})
+  | Keeper_storage.S3_target { config; credentials } ->
+      let* res =
+        Keeper_s3_client.list_directory ~config ~credentials ~directory ~max_bytes ~valid_leaf ()
+        |> Result.map_error error_of_s3_transfer
+      in
+      Ok { files = res.files; directories = res.directories; unavailable = res.unavailable }
 
 let incoming folder ~max_bytes =
   match folder with
@@ -270,27 +292,36 @@ let send folder ~name ~content =
   | Exchange t -> send_private t ~name ~content
   | Storage {binding = {access = Read; _}; _} -> Error (Storage_error Denied)
   | Storage {binding = ({access = Read_write; _} as binding); directory} ->
-      (* Exclusive creation takes a non-waiting lease on the physical parent,
-         even for distinct new names. Wait on that same identity, without
-         creating a sidecar in the shared folder or holding it open. *)
-      let* fs, parent =
-        with_shared_dir binding directory ~detached:Unavailable (fun fs _ held -> Ok (fs, held))
-      in
-      let key = Filename.concat Filename.dir_sep
-          (Printf.sprintf "keeper-storage:%Ld:%Ld" parent.dev parent.ino) in
-      File_lock_eio.with_mutex_canonical key @@ fun () ->
-      try
-        Eio.Path.with_open_dir Eio.Path.(fs / Filename.dirname binding.registry) @@ fun state ->
-        with_private_child state (Filename.basename binding.registry) @@ fun registry_root ->
-        let with_outbox write =
-          (* Resolve again after both waits. A sync client may have moved
-             the directory or put another one under the same name. *)
-          with_shared_dir binding directory ~detached:Publication_uncertain @@ fun _ outbox held ->
-          if held.dev = parent.dev && held.ino = parent.ino then write outbox
-          else Error Unavailable
-        in
-        publish ~fs ~registry_root ~with_outbox ~root:binding.directory
-          ~dev:(Int64.of_int binding.stat.st_dev) ~ino:(Int64.of_int binding.stat.st_ino)
-          ~components:directory ~name ~content
-          ~existing:(fun () -> read_shared binding (directory @ [name]) (String.length content))
-      with Eio.Io _ -> Error Unavailable
+      (match binding.target with
+       | Keeper_storage.S3_target { config; credentials } ->
+           let* receipt =
+             Keeper_s3_client.put_object_exclusive ~config ~credentials ~directory ~name ~content ()
+             |> Result.map_error error_of_s3_transfer
+           in
+           Ok { name = receipt.name; bytes = receipt.bytes; sha256 = receipt.sha256 }
+       | Keeper_storage.Local_target { directory = root_dir; stat } ->
+           (* Exclusive creation takes a non-waiting lease on the physical parent,
+              even for distinct new names. Wait on that same identity, without
+              creating a sidecar in the shared folder or holding it open. *)
+           let* fs, parent =
+             with_shared_dir ~root_dir ~stat directory ~detached:Unavailable (fun fs _ held -> Ok (fs, held))
+           in
+           let key = Filename.concat Filename.dir_sep
+               (Printf.sprintf "keeper-storage:%Ld:%Ld" parent.dev parent.ino) in
+           File_lock_eio.with_mutex_canonical key @@ fun () ->
+           try
+             Eio.Path.with_open_dir Eio.Path.(fs / Filename.dirname binding.registry) @@ fun state ->
+             with_private_child state (Filename.basename binding.registry) @@ fun registry_root ->
+             let with_outbox write =
+               (* Resolve again after both waits. A sync client may have moved
+                  the directory or put another one under the same name. *)
+               with_shared_dir ~root_dir ~stat directory ~detached:Publication_uncertain @@ fun _ outbox held ->
+               if held.dev = parent.dev && held.ino = parent.ino then write outbox
+               else Error Unavailable
+             in
+             publish ~fs ~registry_root ~with_outbox ~root:root_dir
+               ~dev:(Int64.of_int stat.st_dev) ~ino:(Int64.of_int stat.st_ino)
+               ~components:directory ~name ~content
+               ~existing:(fun () ->
+                 read_local_shared ~directory:root_dir ~stat (directory @ [name]) (String.length content))
+           with Eio.Io _ -> Error Unavailable)

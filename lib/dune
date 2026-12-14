@@ -361,6 +361,7 @@
   masc.masc_tool_blob_store
   masc.attachment_store
   masc.media_format
+  (re_export masc.s3_sigv4)
   ; Wiki_link and Published_artifact read media references through it.
   masc.media_ref_scan
   masc.activity_graph

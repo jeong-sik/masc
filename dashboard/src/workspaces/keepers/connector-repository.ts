@@ -6,7 +6,9 @@ import {
 
 export function markdownBody(value: unknown) {
   // Leading spaces and trailing hard breaks have meaning in Markdown.
-  return typeof value === 'string' && value.trim() && value.trim() !== '[REDACTED]' ? value : undefined
+  if (typeof value !== 'string') return
+  const text = value.trim()
+  return text && text !== '[REDACTED]' ? value : undefined
 }
 
 function repository(row: Row) {
@@ -24,22 +26,11 @@ function discussion(row: Row) {
   return { href, repo: match[1]!.toLowerCase(), kind: match[2], number: Number(match[3]) }
 }
 
-export function githubItemLink(row: Row, kind: 'pull' | 'issues', number: number, wrapper?: Row) {
-  const target = discussion(row) ?? (wrapper && discussion(wrapper))
-  if (!target || target.kind !== kind || target.number !== number) return null
-  for (const source of wrapper ? [row, wrapper] : [row]) {
-    const repo = repository(source)
-    if (repo && repo !== target.repo) return null
-    if ([source.number, source.issue_number, source.pr_number].some(id => id != null && id !== number)) return null
-  }
-  return target.href
-}
-
 function commentLink(row: Row, envelope: Row | null) {
   const target = discussion(row)
   if (!target) return null
   if (envelope && (asString(envelope.display_url) || asString(envelope.url))) {
-    const parent = discussion(envelope)
+    const parent = discussion({ display_url: envelope.display_url, url: envelope.url })
     if (!parent || parent.repo !== target.repo || parent.number !== target.number || parent.kind !== target.kind) return null
   }
   return target.href
@@ -76,8 +67,7 @@ const reviewStates = new Set(['APPROVED', 'CHANGES_REQUESTED', 'COMMENTED', 'DIS
 function comment(row: Row, envelope: Row | null): ConnectorItem | null {
   const review = asRecord(row.review)
   if (hasError(review)) return null
-  const state = asString(row.state) ?? asString(review?.state)
-  const status = state && reviewStates.has(state) ? state : undefined
+  const status = [asString(row.state), asString(review?.state)].find(state => state && reviewStates.has(state))
   const body = markdownBody(row.body)
   if (!body && !status) return null
   const account = asRecord(row.user) ?? asRecord(review?.user)

@@ -9,7 +9,7 @@ import {
 import { mediaTemplates, portraitSource, resultImage } from './connector-media'
 import { studioTemplates } from './connector-studio'
 import { recordedChanges } from './connector-changes'
-import { githubItemLink, markdownBody, repositoryTemplates } from './connector-repository'
+import { markdownBody, repositoryTemplates } from './connector-repository'
 import { developmentTemplates } from './connector-development'
 import { operationsTemplates } from './connector-operations'
 import { metricTemplates } from './connector-metrics'
@@ -113,7 +113,8 @@ function githubFetchLink(row: Row, wrapper: Row, args: Row | null, field: 'issue
     value != null && value !== number && value !== String(number))) return null
   const base = asRecord(asRecord(row.base)?.repo) ?? asRecord(row.repository)
   const repos = [args?.repo_full_name, args?.repository_full_name, row.repo_full_name, row.repository_full_name,
-    base?.full_name, wrapper.repo_full_name, wrapper.repository_full_name]
+    base?.full_name, asString(row.repository), wrapper.repo_full_name, wrapper.repository_full_name,
+    asRecord(wrapper.repository)?.full_name, asString(wrapper.repository)]
   const owner = asString(args?.owner)
   const repo = asString(args?.repo)
   if (owner && repo) repos.push(owner + '/' + repo)
@@ -126,7 +127,7 @@ function githubFetchLink(row: Row, wrapper: Row, args: Row | null, field: 'issue
     repos.push(slug)
   }
   let href: string | null = null
-  for (const raw of [row.html_url, row.display_url, wrapper.display_url, row.url, wrapper.url]) {
+  for (const raw of [row.html_url, row.display_url, wrapper.display_url, wrapper.html_url, row.url, wrapper.url]) {
     const url = serviceLink(raw, 'github.com', 'api.github.com')
     if (!url) continue
     const { hostname, pathname } = new URL(url)
@@ -145,8 +146,9 @@ function githubFetchLink(row: Row, wrapper: Row, args: Row | null, field: 'issue
 function githubItem(row: Row, kind: 'issue' | 'pull_request', wrapper?: Row, verifiedHref?: string | null): ConnectorItem | null {
   const displayTitle = asString(row.display_title) ?? asString(wrapper?.display_title)
   const title = asString(row.title) ?? asString(wrapper?.title) ?? displayTitle
-  const number = row.number ?? row.issue_number ?? row.pr_number ?? wrapper?.number ?? wrapper?.issue_number ?? wrapper?.pr_number
-  if (!title || !Number.isSafeInteger(number) || Number(number) <= 0) return null
+  const number = row.number ?? row.issue_number ?? row.pr_number
+    ?? wrapper?.number ?? wrapper?.issue_number ?? wrapper?.pr_number
+  if (!title || typeof number !== 'number' || !Number.isSafeInteger(number) || number <= 0) return null
   const ref = (value: unknown) => asString(asRecord(value)?.ref) ?? asString(value)
   const added = nonnegativeInt(row.additions)
   const deleted = nonnegativeInt(row.deletions)
@@ -159,7 +161,7 @@ function githubItem(row: Row, kind: 'issue' | 'pull_request', wrapper?: Row, ver
   const merged = row.merged === true || date(row.merged_at) || date(asRecord(row.pull_request)?.merged_at)
   const status = pull && merged ? 'merged'
     : pull && row.draft === true && row.state === 'open' ? 'draft' : row.state
-  const href = wrapper ? verifiedHref ?? null : githubItemLink(row, pull ? 'pull' : 'issues', Number(number))
+  const href = wrapper ? verifiedHref ?? null : githubFetchLink(row, {}, null, kind)
   const repository = href && new URL(href).pathname.match(/^\/([^/]+\/[^/]+)\/(?:pull|issues)\/\d+\/?$/)?.[1]
   return {
     kind, title: '#' + number + ' · ' + title,

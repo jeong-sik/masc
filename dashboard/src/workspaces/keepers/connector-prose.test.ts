@@ -187,6 +187,21 @@ describe('GitHub discussion and change provenance', () => {
       expect(view.getByText('#7 · Test')).toBeTruthy()
     })
 
+  it('checks a wrapper against the pull API identity without turning an API URL into a browser link', () => {
+    const api = 'https://api.github.com/repos/team/studio/pulls/7'
+    for (const url of [api.replace('team/', 'other/'), api.replace('/7', '/8')]) {
+      const view = read('github_fetch_pr', {
+        pull_request: { number: 7, title: 'Test', url }, display_url: pullUrl, diff,
+      })
+      expect(view.queryByRole('link')).toBeNull()
+      view.unmount()
+    }
+    const valid = read('github_fetch_pr', {
+      pull_request: { ...pull, url: api }, display_url: pullUrl,
+    })
+    expect(valid.getByRole('link', { name: '#7 · Test' }).getAttribute('href')).toBe(pullUrl)
+  })
+
   it('keeps only links to comments within the recorded discussion', () => {
     const target = pullUrl + '#pullrequestreview-123'
     const view = read('github_fetch_pr_comments', { display_url: pullUrl, comments: [
@@ -196,6 +211,21 @@ describe('GitHub discussion and change provenance', () => {
       { body: 'Other page', url },
     ] })
     expect(view.getAllByRole('link').map(link => link.getAttribute('href'))).toEqual([target])
+  })
+
+  it('keeps an issue comment on its own issue and a percent-encoded path on its own blob', () => {
+    const issueUrl = pullUrl.replace('/pull/', '/issues/')
+    const target = issueUrl + '#issuecomment-91'
+    const issue = read('github_fetch_issue_comments', { display_url: issueUrl, comments: [
+      { body: 'Issue', html_url: target }, { body: 'Elsewhere', url: pullUrl + '#issuecomment-91' },
+    ] })
+    expect(issue.getAllByRole('link').map(link => link.getAttribute('href'))).toEqual([target])
+    issue.unmount()
+    const encoded = url.replace('guide.md', 'docs/quick%20start.md')
+    const doc = read('github_fetch_file', {
+      ...file, display_title: 'quick start.md', display_url: encoded, content: 'Text',
+    })
+    expect(doc.getByRole('link', { name: 'quick start.md' }).getAttribute('href')).toBe(encoded)
   })
 
   it('uses a file link only for its own blob and filename', () => {

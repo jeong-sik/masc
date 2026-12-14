@@ -8293,7 +8293,7 @@ let test_wait_during_probe_resumes_on_the_first_available_path () =
   check_wait [primary; other] other [primary] 60.
 ;;
 
-let test_probe_retry_after ~refusal ~expect_wait () =
+let test_probe_retry_after ?(during_attempt = ignore) ~refusal ~expect_wait () =
   let primary = "shared_a.test_model" and other = "other.test_model" in
   let run composition later expect_resume =
     let ids = primary :: later in
@@ -8314,7 +8314,8 @@ let test_probe_retry_after ~refusal ~expect_wait () =
             reported := (runtime_id, dispatch, error) :: !reported)
           ~composed_request_of:(fun ~attempt ->
             if attempt = 0 then composition else Driver.Scope_probe_only)
-          ~run_attempt:(fun ~idx:_ ~runtime_id:_ _ ->
+          ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
+            during_attempt runtime_id;
             attempt_without_effect (Error refusal) None)
           ids in
       Alcotest.(check bool) "keep the provider refusal on the lane" true
@@ -8341,6 +8342,17 @@ let test_probe_retry_after ~refusal ~expect_wait () =
   run Driver.Not_composed [] false;
   run (Driver.Composed { transmitted_bytes = 20 }) [other] false;
   run Driver.Not_composed [other] false
+;;
+
+let test_probe_concurrent_release ~refusal () =
+  (* A sibling learns the provider's reset after admission, while the
+     probe is in flight. The refusal itself gives no retry time. *)
+  let during_attempt runtime_id =
+    let scope = Option.get (Runtime.quota_scope_of_runtime_id runtime_id) in
+    Runtime_quota_window.note_exhausted ~scope ~source:Payment_refused
+      ~resets_at:(Unix.gettimeofday () +. 60.)
+  in
+  test_probe_retry_after ~during_attempt ~refusal ~expect_wait:true ()
 ;;
 
 let test_probe_wait_expires_while_reporting () =
@@ -11942,6 +11954,12 @@ let () =
             test_wait_during_probe_resumes_on_the_first_available_path;
           Alcotest.test_case "an undated 402 alone cannot schedule a probe retry" `Quick
             (test_probe_retry_after ~refusal:payment_error ~expect_wait:false);
+          Alcotest.test_case "a reset learned during an undated 402 probe keeps the checkpoint"
+            `Quick (test_probe_concurrent_release ~refusal:payment_error);
+          Alcotest.test_case "a reset learned during an unexplained refusal keeps the checkpoint"
+            `Quick (test_probe_concurrent_release ~refusal:refused_without_reason_error);
+          Alcotest.test_case "an unexplained refusal alone cannot schedule a probe retry"
+            `Quick (test_probe_retry_after ~refusal:refused_without_reason_error ~expect_wait:false);
           Alcotest.test_case "a probe's dated 402 preserves the pending checkpoint" `Quick
             (test_probe_retry_after ~expect_wait:true ~refusal:(Agent_core.Error.Api
                (Agent_core.Retry.PaymentRequired

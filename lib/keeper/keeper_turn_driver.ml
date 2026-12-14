@@ -1420,8 +1420,21 @@ let attempt_runtime_candidates
           short wait. A release already past makes a retry claimable now,
           without discarding its checkpoint or starting the wait again. *)
        let observed_at = Unix.gettimeofday () in
-       let check_release route =
+       let check_release error route =
          let module Route = Keeper_runtime_failure_route in
+         (* A sibling can learn a reset while the probe is in flight.
+            Its refusal may carry no date. Only a provider-stated time
+            holds the unsent turn, never the local observation's expiry. *)
+         let probe_release retry_after =
+           match
+             Runtime_candidate_standing.stated_until ~now:observed_at
+               ~quota_scope_of:(fun _ -> attempt_quota_scope)
+               ~candidate_backpressure_of:(fun _ -> attempt_candidate_backpressure)
+               candidate
+           with
+           | Some _ as until -> until
+           | None -> Option.map (fun delay -> observed_at +. delay) retry_after
+         in
          match route, last_composed_request with
          | ( Route.Wait_for_stated_release { release_at; _ }
            , (Scope_probe_only | Composed _ | Not_composed) ) ->
@@ -1430,29 +1443,20 @@ let attempt_runtime_candidates
                { retry_class =
                    ( Route.Rate_limited
                    | Route.Hard_quota (Route.Payment_refused | Route.Provider_quota_refused) )
-               ; retry_after = Some delay
+               ; retry_after
                }
            , Scope_probe_only ) ->
-           let until =
-             Runtime_candidate_standing.stated_until ~now:observed_at
-               ~quota_scope_of:(fun _ -> attempt_quota_scope)
-               ~candidate_backpressure_of:(fun _ -> attempt_candidate_backpressure)
-               candidate in
-           Some (Option.value until ~default:(observed_at +. delay))
+           probe_release retry_after
+         | Route.Rotate_now _, Scope_probe_only
+           when Keeper_scope_probe.refused_without_reason error ->
+           probe_release None
          | ( Route.Retry_after_observed
                { retry_class =
                    ( Route.Rate_limited
                    | Route.Hard_quota (Route.Payment_refused | Route.Provider_quota_refused) )
-               ; retry_after = Some _
+               ; retry_after = Some _ | None
                }
            , (Composed _ | Not_composed) )
-         | ( Route.Retry_after_observed
-               { retry_class =
-                   ( Route.Rate_limited
-                   | Route.Hard_quota (Route.Payment_refused | Route.Provider_quota_refused) )
-               ; retry_after = None
-               }
-           , (Scope_probe_only | Composed _ | Not_composed) )
          | ( Route.Retry_after_observed
                { retry_class =
                    ( Route.Provider_capacity
@@ -1473,7 +1477,7 @@ let attempt_runtime_candidates
          match record_route_evidence () with
          | () ->
            let error, route = promote_usage_confirmed_403 () in
-           let release = check_release route in
+           let release = check_release error route in
            report_attempt_error error ();
            error, route, release
          | exception (Eio.Cancel.Cancelled _ as cancelled) ->

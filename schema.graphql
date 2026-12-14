@@ -2843,6 +2843,88 @@ enum ProviderRuntimeUnread {
   KEY_UNREADABLE
 }
 
+type PublishedArtifactBlob {
+  sha256: String!
+  bytes: Int!
+  mime: String!
+  preview: String!
+}
+
+type PublishedArtifactDiagnostic {
+  file: String!
+  error: String!
+}
+
+type PublishedArtifactDocument {
+  artifact: PublishedArtifactSummary!
+  content: String!
+  mediaRefs: [String!]!
+  revisions: [PublishedArtifactRevision!]!
+  shared: Boolean!
+  shareVersion: Int!
+  workspaceMatched: Boolean!
+}
+
+enum PublishedArtifactFormat {
+  MARKDOWN
+  HTML
+}
+
+type PublishedArtifactInvalidRequest {
+  message: String!
+}
+
+type PublishedArtifactNotFound {
+  artifactId: String!
+}
+
+union PublishedArtifactResult = PublishedArtifactDocument | PublishedArtifactInvalidRequest | PublishedArtifactNotFound | PublishedArtifactUnavailable | PublishedArtifactWorkspaceMismatch
+
+type PublishedArtifactRevision {
+  revision: Int!
+  title: String!
+  summary: String!
+  format: PublishedArtifactFormat!
+  author: String!
+  createdAt: String!
+  body: PublishedArtifactBlob!
+  taskId: String
+  goalId: String
+}
+
+type PublishedArtifactSummary {
+  artifactId: String!
+  url: String!
+  revision: Int!
+  title: String!
+  summary: String!
+  format: PublishedArtifactFormat!
+  author: String!
+  createdAt: String!
+  body: PublishedArtifactBlob!
+  taskId: String
+  goalId: String
+}
+
+type PublishedArtifactUnavailable {
+  message: String!
+}
+
+type PublishedArtifactWorkspaceMismatch {
+  message: String!
+}
+
+type PublishedArtifactsListing {
+  artifacts: [PublishedArtifactSummary!]!
+  diagnostics: [PublishedArtifactDiagnostic!]!
+}
+
+union PublishedArtifactsResult = PublishedArtifactsListing | PublishedArtifactsUnavailable
+
+type PublishedArtifactsUnavailable {
+  message: String!
+}
+
 enum PullCheckState {
   PASSING
   FAILING
@@ -3066,6 +3148,8 @@ type Query {
   boardPosts(author: String, excludeAutomation: Boolean, excludeSystem: Boolean, hearth: String, limit: Int, offset: Int, query: String, signalOnly: Boolean, sortBy: BoardSortOrder, subBoard: String): BoardPostsPage!
   keeperAsks(includeResolved: Boolean, keeper: String): KeeperAsksResult!
   scheduledAutomation(activeOnly: Boolean, cursor: String, payloadTarget: String, scheduleId: String): ScheduledAutomationResult!
+  publishedArtifacts: PublishedArtifactsResult!
+  publishedArtifact(artifactId: String!, expectedBasePath: String, expectedMascRoot: String, revision: Int): PublishedArtifactResult!
 }
 
 type Repository {

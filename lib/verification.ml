@@ -600,31 +600,34 @@ let look_up listing base_path id =
    ever submitted, so it opens those files and no others. The lookups run on
    the domain pool when one is installed, as the full walk does. *)
 let list_projected_ids listing base_path ids =
-  Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-    (* Each id once, in the order asked. *)
-    let ids =
-      List.fold_left
-        (fun (seen, kept) id ->
-          if Set_util.StringSet.mem id seen then (seen, kept)
-          else (Set_util.StringSet.add id seen, id :: kept))
-        (Set_util.StringSet.empty, [])
-        ids
-      |> snd
-      |> List.rev
-    in
-    let readable, unreadable, absent =
-      List.fold_left
-        (fun (readable, unreadable, absent) id ->
-          match look_up listing base_path id with
-          | Found kept -> (kept :: readable, unreadable, absent)
-          | Unreadable entry -> (readable, entry :: unreadable, absent)
-          | Absent -> (readable, unreadable, id :: absent))
-        ([], [], [])
-        ids
-    in
-    { named = { readable = List.rev readable; unreadable = List.rev unreadable }
-    ; absent = List.rev absent
-    })
+  match ids with
+  | [] -> { named = { readable = []; unreadable = [] }; absent = [] }
+  | _ :: _ ->
+    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+      (* Each id once, in the order asked. *)
+      let ids =
+        List.fold_left
+          (fun (seen, kept) id ->
+            if Set_util.StringSet.mem id seen then (seen, kept)
+            else (Set_util.StringSet.add id seen, id :: kept))
+          (Set_util.StringSet.empty, [])
+          ids
+        |> snd
+        |> List.rev
+      in
+      let readable, unreadable, absent =
+        List.fold_left
+          (fun (readable, unreadable, absent) id ->
+            match look_up listing base_path id with
+            | Found kept -> (kept :: readable, unreadable, absent)
+            | Unreadable entry -> (readable, entry :: unreadable, absent)
+            | Absent -> (readable, unreadable, id :: absent))
+          ([], [], [])
+          ids
+      in
+      { named = { readable = List.rev readable; unreadable = List.rev unreadable }
+      ; absent = List.rev absent
+      })
 
 (** High-level API *)
 

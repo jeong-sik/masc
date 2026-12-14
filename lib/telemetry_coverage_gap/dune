@@ -14,4 +14,5 @@
   masc_types
   otel_metric_store
   time_compat
+  unix
   yojson))

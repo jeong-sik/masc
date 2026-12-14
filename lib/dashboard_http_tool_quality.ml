@@ -361,132 +361,156 @@ let empty_summary ~sampling ~deferred ~unsettled ~malformed : Summary.t =
   ; hourly_trend = []
   }
 
-(* The payload over already-read [records]; the read is [aggregate]'s. *)
-let summarize ~sampling records : Summary.t =
-  let deferred, unsettled, malformed, records =
-    List.fold_left
-      (fun (deferred, unsettled, malformed, acc) record ->
-        match tool_outcome_of_record record, result_bytes_of_record record with
-        | (Lifecycle_event | Composition_summary), _ -> deferred, unsettled, malformed, acc
-        | _, None -> deferred, unsettled, malformed + 1, acc
-        | Settled success, Some result_bytes ->
-          deferred, unsettled, malformed, (record, result_bytes, success) :: acc
-        | Deferred, Some _ -> deferred + 1, unsettled, malformed, acc
-        | Unsettled, Some _ -> deferred, unsettled + 1, malformed, acc
-        | Malformed_outcome, Some _ -> deferred, unsettled, malformed + 1, acc)
-      (0, 0, 0, []) records
+type settled_row =
+  { sr_ts : float
+  ; sr_ok : bool
+  ; sr_result_bytes : int
+  ; sr_tool : string
+  ; sr_keeper : string
+  ; sr_duration_ms : float
+  ; sr_was_truncated : bool
+  ; sr_hour_key : string
+  ; sr_runtime_key : string
+  ; sr_model_key : string
+  ; sr_lane_key : string
+  ; sr_thinking_mode_key : string
+  ; sr_tool_choice_key : string
+  ; sr_failure_category : string option
+  }
+
+type projected_row =
+  | Proj_settled of settled_row
+  | Proj_deferred of float
+  | Proj_unsettled of float
+  | Proj_malformed of float
+
+let projected_row_ts = function
+  | Proj_settled row -> row.sr_ts
+  | Proj_deferred ts | Proj_unsettled ts | Proj_malformed ts -> ts
+
+let failure_output_of_record record =
+  match record with
+  | `Assoc fields ->
+    (match List.assoc_opt "output" fields with
+     | Some (`String s) -> s
+     | Some (`Assoc [("_blob", `Assoc blob)]) ->
+       (* Normalized blob object — failure classifier wants the
+          preview (where the error JSON body lives) rather than
+          the marker envelope. *)
+       (match List.assoc_opt "preview" blob with
+        | Some (`String p) -> p
+        | _ -> "")
+     | _ -> "")
+  | _ -> ""
+
+let project_record ~ts record : projected_row option =
+  match tool_outcome_of_record record, result_bytes_of_record record with
+  | (Lifecycle_event | Composition_summary), (None | Some _) -> None
+  | (Settled _ | Deferred | Unsettled | Malformed_outcome), None ->
+    Some (Proj_malformed ts)
+  | Deferred, Some _ -> Some (Proj_deferred ts)
+  | Unsettled, Some _ -> Some (Proj_unsettled ts)
+  | Malformed_outcome, Some _ -> Some (Proj_malformed ts)
+  | Settled ok, Some result_bytes ->
+    (* [tool] and [keeper] become bucket keys in the dashboard
+       histogram.  A bare "unknown" bucket appears in the same column
+       as a legitimate tool named "unknown", so the operator cannot
+       tell "the tool field was missing from N records" apart from
+       "tool 'unknown' was invoked N times".  Use structured markers
+       so a non-zero bucket on either is a producer-side fix
+       signal. *)
+    let tool =
+      Safe_ops.json_string_opt "tool" record
+      |> Option.value ~default:"<missing tool field>"
+    in
+    let keeper =
+      Safe_ops.json_string_opt "keeper" record
+      |> Option.value ~default:"<missing keeper field>"
+    in
+    let dur =
+      match record with
+      | `Assoc fields ->
+        (match List.assoc_opt "duration_ms" fields with
+         | Some (`Float f) when Float.is_finite f && f >= 0.0 -> f
+         | Some (`Int i) when i >= 0 -> Float.of_int i
+         | _ -> 0.0)
+      | _ -> 0.0
+    in
+    let was_truncated =
+      match record with
+      | `Assoc fields -> Option.is_some (List.assoc_opt "truncated_to" fields)
+      | _ -> false
+    in
+    let failure_category =
+      if ok then None
+      else Some (classify_failure_output (failure_output_of_record record))
+    in
+    Some
+      (Proj_settled
+         { sr_ts = ts
+         ; sr_ok = ok
+         ; sr_result_bytes = result_bytes
+         ; sr_tool = tool
+         ; sr_keeper = keeper
+         ; sr_duration_ms = dur
+         ; sr_was_truncated = was_truncated
+         ; sr_hour_key = hour_key_of_record record
+         ; sr_runtime_key = runtime_bucket_key record
+         ; sr_model_key = bucket_key record "model" ~default:"unknown"
+         ; sr_lane_key = bucket_key record "lane" ~default:"unknown"
+         ; sr_thinking_mode_key = thinking_mode_of_record record
+         ; sr_tool_choice_key = bucket_key record "tool_choice" ~default:"unknown"
+         ; sr_failure_category = failure_category
+         })
+
+let fold_settled_row acc (row : settled_row) =
+  let ok = row.sr_ok in
+  let cur_tool =
+    String_map.find_opt row.sr_tool acc.tool_stats
+    |> Option.value ~default:empty_tool_entry
   in
-  let records = List.rev records in
-  if records = [] then
+  let tool_stats =
+    String_map.add
+      row.sr_tool
+      { calls = cur_tool.calls + 1
+      ; successes = cur_tool.successes + (if ok then 1 else 0)
+      ; total_ms = cur_tool.total_ms +. row.sr_duration_ms
+      ; truncated_count =
+          cur_tool.truncated_count + (if row.sr_was_truncated then 1 else 0)
+      ; total_output_chars = cur_tool.total_output_chars + row.sr_result_bytes
+      }
+      acc.tool_stats
+  in
+  let failure_cats =
+    match row.sr_failure_category with
+    | None -> acc.failure_cats
+    | Some cat ->
+      let cur_cat =
+        String_map.find_opt cat acc.failure_cats |> Option.value ~default:0
+      in
+      String_map.add cat (cur_cat + 1) acc.failure_cats
+  in
+  { total = acc.total + 1
+  ; success = acc.success + (if ok then 1 else 0)
+  ; hourly_trend =
+      update_hour_map acc.hourly_trend row.sr_hour_key ok row.sr_result_bytes
+  ; tool_stats
+  ; keeper_stats = update_rate_map acc.keeper_stats row.sr_keeper ok
+  ; runtime_stats = update_rate_map acc.runtime_stats row.sr_runtime_key ok
+  ; model_stats = update_rate_map acc.model_stats row.sr_model_key ok
+  ; lane_stats = update_rate_map acc.lane_stats row.sr_lane_key ok
+  ; thinking_mode_stats =
+      update_rate_map acc.thinking_mode_stats row.sr_thinking_mode_key ok
+  ; tool_choice_stats =
+      update_rate_map acc.tool_choice_stats row.sr_tool_choice_key ok
+  ; failure_cats
+  }
+
+let finish_summary ~sampling ~deferred ~unsettled ~malformed (acc : summary_acc)
+  : Summary.t =
+  if acc.total = 0 then
     empty_summary ~sampling ~deferred ~unsettled ~malformed
   else
-  let acc =
-    List.fold_left
-      (fun acc (record, output_chars, ok) ->
-        (* [tool] and [keeper] become bucket keys in the dashboard
-           histogram.  A bare "unknown" bucket appears in the same column
-           as a legitimate tool named "unknown", so the operator cannot
-           tell "the tool field was missing from N records" apart from
-           "tool 'unknown' was invoked N times".  Use structured markers
-           so a non-zero bucket on either is a producer-side fix
-           signal. *)
-        let tool =
-          Safe_ops.json_string_opt "tool" record
-          |> Option.value ~default:"<missing tool field>"
-        in
-        let keeper =
-          Safe_ops.json_string_opt "keeper" record
-          |> Option.value ~default:"<missing keeper field>"
-        in
-        let dur =
-          match record with
-          | `Assoc fields ->
-            (match List.assoc_opt "duration_ms" fields with
-             | Some (`Float f) when Float.is_finite f && f >= 0.0 -> f
-             | Some (`Int i) when i >= 0 -> Float.of_int i
-             | _ -> 0.0)
-          | _ -> 0.0
-        in
-        let was_truncated =
-          match record with
-          | `Assoc fields -> Option.is_some (List.assoc_opt "truncated_to" fields)
-          | _ -> false
-        in
-        let hour_key = hour_key_of_record record in
-        let cur_tool =
-          String_map.find_opt tool acc.tool_stats
-          |> Option.value ~default:empty_tool_entry
-        in
-        let tool_stats =
-          String_map.add
-            tool
-            { calls = cur_tool.calls + 1
-            ; successes = cur_tool.successes + (if ok then 1 else 0)
-            ; total_ms = cur_tool.total_ms +. dur
-            ; truncated_count =
-                cur_tool.truncated_count + (if was_truncated then 1 else 0)
-            ; total_output_chars = cur_tool.total_output_chars + output_chars
-            }
-            acc.tool_stats
-        in
-        let failure_cats =
-          if ok then acc.failure_cats
-          else
-            let output =
-              match record with
-              | `Assoc fields ->
-                (match List.assoc_opt "output" fields with
-                 | Some (`String s) -> s
-                 | Some (`Assoc [("_blob", `Assoc blob)]) ->
-                   (* Normalized blob object — failure classifier wants the
-                      preview (where the error JSON body lives) rather than
-                      the marker envelope. *)
-                   (match List.assoc_opt "preview" blob with
-                    | Some (`String p) -> p
-                    | _ -> "")
-                 | _ -> "")
-              | _ -> ""
-            in
-            let cat = classify_failure_output output in
-            let cur_cat =
-              String_map.find_opt cat acc.failure_cats
-              |> Option.value ~default:0
-            in
-            String_map.add cat (cur_cat + 1) acc.failure_cats
-        in
-        { total = acc.total + 1
-        ; success = acc.success + (if ok then 1 else 0)
-        ; hourly_trend =
-            update_hour_map acc.hourly_trend hour_key ok output_chars
-        ; tool_stats
-        ; keeper_stats = update_rate_map acc.keeper_stats keeper ok
-        ; runtime_stats =
-            update_rate_map acc.runtime_stats (runtime_bucket_key record) ok
-        ; model_stats =
-            update_rate_map
-              acc.model_stats
-              (bucket_key record "model" ~default:"unknown")
-              ok
-        ; lane_stats =
-            update_rate_map
-              acc.lane_stats
-              (bucket_key record "lane" ~default:"unknown")
-              ok
-        ; thinking_mode_stats =
-            update_rate_map
-              acc.thinking_mode_stats
-              (thinking_mode_of_record record)
-              ok
-        ; tool_choice_stats =
-            update_rate_map
-              acc.tool_choice_stats
-              (bucket_key record "tool_choice" ~default:"unknown")
-              ok
-        ; failure_cats
-        })
-      empty_summary_acc
-      records
-  in
   let total_n = acc.total in
   let success_n = acc.success in
   let rate =
@@ -654,17 +678,758 @@ let summary_to_json (summary : Summary.t) : Yojson.Safe.t =
        ; ("hourly_trend", `List (List.map hour_json hourly_trend))
        ])
 
+let summarize ~sampling records : Summary.t =
+  let deferred, unsettled, malformed, acc =
+    List.fold_left
+      (fun (deferred, unsettled, malformed, acc) record ->
+        match project_record ~ts:0.0 record with
+        | None -> deferred, unsettled, malformed, acc
+        | Some (Proj_settled row) ->
+          deferred, unsettled, malformed, fold_settled_row acc row
+        | Some (Proj_deferred _) -> deferred + 1, unsettled, malformed, acc
+        | Some (Proj_unsettled _) -> deferred, unsettled + 1, malformed, acc
+        | Some (Proj_malformed _) -> deferred, unsettled, malformed + 1, acc)
+      (0, 0, 0, empty_summary_acc)
+      records
+  in
+  finish_summary ~sampling ~deferred ~unsettled ~malformed acc
+
+let log_write_generation = Atomic.make 0
+
+let (_tool_call_log_written_sub : unit -> unit) =
+  Keeper_tool_call_log.subscribe_written (fun _ ->
+    Atomic.incr log_write_generation)
+
+type dir_stamp =
+  { ds_dev : int
+  ; ds_ino : int
+  ; ds_mtime : float
+  ; ds_ctime : float
+  ; ds_perm : int
+  ; ds_uid : int
+  ; ds_gid : int
+  }
+
+type dir_observation =
+  | Dir_missing
+  | Dir_present of dir_stamp
+  | Dir_unusable
+
+type file_stamp =
+  { fs_dev : int
+  ; fs_ino : int
+  ; fs_size : int
+  ; fs_mtime : float
+  ; fs_ctime : float
+  ; fs_perm : int
+  ; fs_uid : int
+  ; fs_gid : int
+  }
+
+type file_observation =
+  | File_missing
+  | File_present of file_stamp
+  | File_unusable
+
+let settle_window_s = 0.05
+
+let is_settled ~now ~mtime ~ctime =
+  now -. mtime >= settle_window_s && now -. ctime >= settle_window_s
+
+let observe_dir path =
+  match Unix.lstat path with
+  | { Unix.st_kind = Unix.S_DIR
+    ; st_dev; st_ino; st_mtime; st_ctime; st_perm; st_uid; st_gid; _ } ->
+    Dir_present
+      { ds_dev = st_dev; ds_ino = st_ino; ds_mtime = st_mtime; ds_ctime = st_ctime
+      ; ds_perm = st_perm; ds_uid = st_uid; ds_gid = st_gid }
+  | { Unix.st_kind =
+        Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK
+    ; _ } -> Dir_unusable
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Dir_missing
+  | exception Unix.Unix_error _ -> Dir_unusable
+
+let dir_stamp_equal (a : dir_stamp) (b : dir_stamp) =
+  a.ds_dev = b.ds_dev
+  && a.ds_ino = b.ds_ino
+  && Float.equal a.ds_mtime b.ds_mtime
+  && Float.equal a.ds_ctime b.ds_ctime
+  && a.ds_perm = b.ds_perm
+  && a.ds_uid = b.ds_uid
+  && a.ds_gid = b.ds_gid
+
+let dir_obs_settled_equal ~now a b =
+  match a, b with
+  | Dir_missing, Dir_missing -> true
+  | Dir_present sa, Dir_present sb ->
+    dir_stamp_equal sa sb && is_settled ~now ~mtime:sb.ds_mtime ~ctime:sb.ds_ctime
+  | Dir_unusable, (Dir_missing | Dir_present _ | Dir_unusable)
+  | (Dir_missing | Dir_present _), Dir_unusable
+  | Dir_missing, Dir_present _
+  | Dir_present _, Dir_missing -> false
+
+let observe_optional_file path =
+  match Unix.lstat path with
+  | { Unix.st_kind = Unix.S_REG
+    ; st_dev; st_ino; st_size; st_mtime; st_ctime; st_perm; st_uid; st_gid; _ } ->
+    File_present
+      { fs_dev = st_dev; fs_ino = st_ino; fs_size = st_size
+      ; fs_mtime = st_mtime; fs_ctime = st_ctime
+      ; fs_perm = st_perm; fs_uid = st_uid; fs_gid = st_gid }
+  | { Unix.st_kind =
+        Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK
+    ; _ } -> File_unusable
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> File_missing
+  | exception Unix.Unix_error _ -> File_unusable
+
+let file_stamp_equal (a : file_stamp) (b : file_stamp) =
+  a.fs_dev = b.fs_dev
+  && a.fs_ino = b.fs_ino
+  && a.fs_size = b.fs_size
+  && Float.equal a.fs_mtime b.fs_mtime
+  && Float.equal a.fs_ctime b.fs_ctime
+  && a.fs_perm = b.fs_perm
+  && a.fs_uid = b.fs_uid
+  && a.fs_gid = b.fs_gid
+
+let file_obs_settled_equal ~now a b =
+  match a, b with
+  | File_missing, File_missing -> true
+  | File_present sa, File_present sb ->
+    file_stamp_equal sa sb && is_settled ~now ~mtime:sb.fs_mtime ~ctime:sb.fs_ctime
+  | File_unusable, (File_missing | File_present _ | File_unusable)
+  | (File_missing | File_present _), File_unusable
+  | File_missing, File_present _
+  | File_present _, File_missing -> false
+
+let lstat_regular_file path =
+  match observe_optional_file path with
+  | File_present st -> Some st
+  | File_missing | File_unusable -> None
+
+let ts_of_record = function
+  | `Assoc fields ->
+    (match List.assoc_opt "ts" fields with
+     | Some (`Float f) -> Some f
+     | Some (`Int i) -> Some (Float.of_int i)
+     | Some _ | None -> None)
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
+
+let fold_window_day_entry rows = function
+  | Dated_jsonl.Malformed_json _ -> rows
+  | Dated_jsonl.Parsed json ->
+    (match ts_of_record json with
+     | None -> rows
+     | Some ts ->
+       (match project_record ~ts json with
+        | Some projected -> projected :: rows
+        | None -> rows))
+
+let month_dirs_for ~base_dir (days : Dated_jsonl_kept_days.day list) =
+  let rec collect seen acc = function
+    | [] -> List.rev acc
+    | (day : Dated_jsonl_kept_days.day) :: rest ->
+      if String.length day.date >= 7 then
+        let month = String.sub day.date 0 7 in
+        if List.exists (String.equal month) seen then collect seen acc rest
+        else collect (month :: seen) (Filename.concat base_dir month :: acc) rest
+      else collect seen acc rest
+  in
+  collect [] [] days
+
+let days_range_dates = function
+  | [] -> None
+  | (first : Dated_jsonl_kept_days.day) :: rest ->
+    let last = List.fold_left (fun _ d -> d) first rest in
+    Some (first.date, last.date)
+
+let capture_dir_observations ~now paths =
+  let rec loop acc = function
+    | [] -> Some (List.rev acc)
+    | path :: rest ->
+      (match observe_dir path with
+       | Dir_missing -> loop ((path, Dir_missing) :: acc) rest
+       | Dir_present st when is_settled ~now ~mtime:st.ds_mtime ~ctime:st.ds_ctime ->
+         loop ((path, Dir_present st) :: acc) rest
+       | Dir_present _ | Dir_unusable -> None)
+  in
+  loop [] paths
+
+let capture_file_stamps ~now_before ~now_after paths =
+  let rec loop acc = function
+    | [] -> Some (List.rev acc)
+    | path :: rest ->
+      (match lstat_regular_file path with
+       | Some st
+         when is_settled ~now:now_before ~mtime:st.fs_mtime ~ctime:st.fs_ctime
+              && is_settled ~now:now_after ~mtime:st.fs_mtime ~ctime:st.fs_ctime ->
+         loop ((path, st) :: acc) rest
+       | Some _ | None -> None)
+  in
+  loop [] paths
+
+type window_stamps =
+  { ws_gen : int
+  ; ws_root_obs : dir_observation
+  ; ws_month_obs : (string * dir_observation) list
+  ; ws_file_stamps : (string * file_stamp) list
+  }
+
+type cached_window_store =
+  { cws_kept : projected_row list Dated_jsonl_kept_days.t
+  ; cws_stamps : window_stamps option
+  }
+
+type cached_window_summary =
+  { cws_summary_kept : projected_row list Dated_jsonl_kept_days.t
+  ; cws_excluded_max_ts : float
+  ; cws_included_min_ts : float
+  ; cws_summary : Summary.t
+  }
+
+let window_store_cache_max = 16
+let window_summary_cache_max = 16
+let window_cache_mu = Stdlib.Mutex.create ()
+let window_store_cache : (string * string list, cached_window_store) Hashtbl.t =
+  Hashtbl.create 8
+let window_summary_cache : (string * float, cached_window_summary) Hashtbl.t =
+  Hashtbl.create 8
+
+let window_stamps_match ~now ~gen ~base_dir (stamps : window_stamps) =
+  stamps.ws_gen = gen
+  && dir_obs_settled_equal ~now stamps.ws_root_obs (observe_dir base_dir)
+  && List.for_all
+       (fun (dir_path, expected) ->
+         dir_obs_settled_equal ~now expected (observe_dir dir_path))
+       stamps.ws_month_obs
+  && List.for_all
+       (fun (file_path, expected) ->
+         match lstat_regular_file file_path with
+         | Some observed ->
+           file_stamp_equal expected observed
+           && is_settled ~now ~mtime:observed.fs_mtime ~ctime:observed.fs_ctime
+         | None -> false)
+       stamps.ws_file_stamps
+
+let clear_window_cache base_dir =
+  Stdlib.Mutex.protect window_cache_mu (fun () ->
+    let store_keys =
+      Hashtbl.fold
+        (fun ((dir, _) as key) _ acc ->
+          if String.equal dir base_dir then key :: acc else acc)
+        window_store_cache []
+    in
+    List.iter (Hashtbl.remove window_store_cache) store_keys;
+    let to_remove =
+      Hashtbl.fold
+        (fun ((dir, _) as key) _ acc ->
+          if String.equal dir base_dir then key :: acc else acc)
+        window_summary_cache []
+    in
+    List.iter (Hashtbl.remove window_summary_cache) to_remove)
+
+let summarize_window_kept ~hours ~since_ts kept =
+  let deferred = ref 0 in
+  let unsettled = ref 0 in
+  let malformed = ref 0 in
+  let acc = ref empty_summary_acc in
+  let excluded_max_ts = ref Float.neg_infinity in
+  let included_min_ts = ref Float.infinity in
+  let all_finite = ref (Float.is_finite since_ts) in
+  Dated_jsonl_kept_days.fold kept ~init:() ~f:(fun () _day rows ->
+    List.iter
+      (fun row ->
+        let ts = projected_row_ts row in
+        if not (Float.is_finite ts) then all_finite := false;
+        if ts >= since_ts then (
+          if Float.compare ts !included_min_ts < 0 then included_min_ts := ts;
+          match row with
+          | Proj_settled s -> acc := fold_settled_row !acc s
+          | Proj_deferred _ -> incr deferred
+          | Proj_unsettled _ -> incr unsettled
+          | Proj_malformed _ -> incr malformed)
+        else if Float.compare ts !excluded_max_ts > 0 then
+          excluded_max_ts := ts)
+      rows);
+  let summary =
+    finish_summary
+      ~sampling:(Window_hours hours)
+      ~deferred:!deferred
+      ~unsettled:!unsettled
+      ~malformed:!malformed
+      !acc
+  in
+  summary, !all_finite, !excluded_max_ts, !included_min_ts
+
+let aggregate_window_hours hours : (Summary.t, Keeper_tool_call_log.index_error) result =
+  let fallback () =
+    match Keeper_tool_call_log.read_window_result ~window_hours:hours () with
+    | Ok records -> Ok (summarize ~sampling:(Window_hours hours) records)
+    | Error (Keeper_tool_call_log.Index_unavailable _ as error) -> Error error
+  in
+  if not (Float.is_finite hours) || hours <= 0.0 then
+    Ok (empty_summary ~sampling:(Window_hours hours) ~deferred:0 ~unsettled:0 ~malformed:0)
+  else
+    match Keeper_tool_call_log.store () with
+    | None ->
+      Error
+        (Keeper_tool_call_log.Index_unavailable
+           "keeper tool-call log store is not initialized")
+    | Some store ->
+      let now = Time_compat.now () in
+      let since_ts = now -. (hours *. Masc_time_constants.hour) in
+      if not (Float.is_finite now && Float.is_finite since_ts)
+         || since_ts < 0.0
+         || now < 0.0
+      then fallback ()
+      else
+        let base_dir = Dated_jsonl.base_dir store in
+        let days = Dated_jsonl_kept_days.days_between ~since:since_ts ~until:now in
+        let days_dates =
+          List.map (fun (day : Dated_jsonl_kept_days.day) -> day.date) days
+        in
+        let store_key = (base_dir, days_dates) in
+        let prior =
+          Stdlib.Mutex.protect window_cache_mu (fun () ->
+            Hashtbl.find_opt window_store_cache store_key)
+        in
+        let now_before = Unix.gettimeofday () in
+        let gen_before = Atomic.get log_write_generation in
+        let warm_kept =
+          match prior with
+          | Some cached ->
+            (match cached.cws_stamps with
+             | Some stamps
+               when window_stamps_match ~now:now_before ~gen:gen_before ~base_dir stamps ->
+               Some cached.cws_kept
+             | Some _ | None -> None)
+          | None -> None
+        in
+        let kept_result =
+          match warm_kept with
+          | Some kept -> Ok kept
+          | None ->
+            let month_dirs = month_dirs_for ~base_dir days in
+            let root_before = observe_dir base_dir in
+            let months_before = capture_dir_observations ~now:now_before month_dirs in
+            let previous_kept =
+              match prior with
+              | Some cached -> cached.cws_kept
+              | None -> Dated_jsonl_kept_days.empty
+            in
+            (match
+               Dated_jsonl_kept_days.refresh
+                 store
+                 ~days
+                 ~init:[]
+                 ~f:fold_window_day_entry
+                 previous_kept
+             with
+             | Ok kept ->
+               let now_after = Unix.gettimeofday () in
+               let gen_after = Atomic.get log_write_generation in
+               let stamps =
+                 if gen_before <> gen_after then None
+                 else
+                   match root_before, months_before, days_range_dates days with
+                   | Dir_unusable, (None | Some _), (None | Some _)
+                   | (Dir_missing | Dir_present _), None, (None | Some _)
+                   | (Dir_missing | Dir_present _), Some _, None -> None
+                   | (Dir_missing | Dir_present _) as root_before
+                   , Some months_before
+                   , Some (since, until) ->
+                     let root_after = observe_dir base_dir in
+                     if not
+                          (dir_obs_settled_equal ~now:now_before root_before root_after
+                           && dir_obs_settled_equal ~now:now_after root_before root_after)
+                     then None
+                     else
+                       (match
+                          Dated_jsonl.range_day_file_paths_result store ~since ~until
+                        with
+                        | Error _ -> None
+                        | Ok paths ->
+                          let months_ok =
+                            List.for_all
+                              (fun (dir_path, expected) ->
+                                let after = observe_dir dir_path in
+                                dir_obs_settled_equal ~now:now_before expected after
+                                && dir_obs_settled_equal ~now:now_after expected after)
+                              months_before
+                          in
+                          if not months_ok then None
+                          else
+                            (match capture_file_stamps ~now_before ~now_after paths with
+                             | None -> None
+                             | Some ws_file_stamps ->
+                               Some
+                                 { ws_gen = gen_after
+                                 ; ws_root_obs = root_after
+                                 ; ws_month_obs = months_before
+                                 ; ws_file_stamps
+                                 }))
+               in
+               Stdlib.Mutex.protect window_cache_mu (fun () ->
+                 if not (Hashtbl.mem window_store_cache store_key)
+                    && Hashtbl.length window_store_cache >= window_store_cache_max
+                 then (
+                   Hashtbl.clear window_store_cache;
+                   Hashtbl.clear window_summary_cache);
+                 Hashtbl.replace
+                   window_store_cache
+                   store_key
+                   { cws_kept = kept; cws_stamps = stamps });
+               Ok kept
+             | Error (Dated_jsonl.Io_error { operation = Dated_jsonl.Read_file; _ }) ->
+               clear_window_cache base_dir;
+               Error `Fallback
+             | Error
+                 (( Dated_jsonl.Invalid_offset _
+                  | Dated_jsonl.Invalid_date_range _
+                  | Dated_jsonl.Not_a_directory _
+                  | Dated_jsonl.Invalid_layout_entry _
+                  | Dated_jsonl.Non_regular_file _
+                  | Dated_jsonl.Io_error
+                      { operation =
+                          Dated_jsonl.Inspect
+                          | Dated_jsonl.List_directory
+                          | Dated_jsonl.Open_file
+                      ; _
+                      } ) as detail) ->
+               clear_window_cache base_dir;
+               Error
+                 (`Index
+                    (Keeper_tool_call_log.Index_unavailable
+                       (Dated_jsonl.read_error_to_string detail))))
+        in
+        (match kept_result with
+         | Error `Fallback -> fallback ()
+         | Error (`Index err) -> Error err
+         | Ok kept ->
+           let key = (base_dir, hours) in
+           let cached_summary =
+             Stdlib.Mutex.protect window_cache_mu (fun () ->
+               match Hashtbl.find_opt window_summary_cache key with
+               | Some entry
+                 when entry.cws_summary_kept == kept
+                      && Float.compare since_ts entry.cws_excluded_max_ts > 0
+                      && Float.compare since_ts entry.cws_included_min_ts <= 0 ->
+                 Some { entry.cws_summary with Summary.generated_at = Masc_domain.now_iso () }
+               | Some _ | None -> None)
+           in
+           (match cached_summary with
+            | Some summary -> Ok summary
+            | None ->
+              let summary, all_finite, excluded_max_ts, included_min_ts =
+                summarize_window_kept ~hours ~since_ts kept
+              in
+              if all_finite then
+                Stdlib.Mutex.protect window_cache_mu (fun () ->
+                  if not (Hashtbl.mem window_summary_cache key)
+                     && Hashtbl.length window_summary_cache >= window_summary_cache_max
+                  then Hashtbl.clear window_summary_cache;
+                  Hashtbl.replace
+                    window_summary_cache
+                    key
+                    { cws_summary_kept = kept
+                    ; cws_excluded_max_ts = excluded_max_ts
+                    ; cws_included_min_ts = included_min_ts
+                    ; cws_summary = summary
+                    });
+              Ok summary))
+
+type recent_ledger_stamps =
+  { rls_gen : int
+  ; rls_today : string
+  ; rls_root_obs : dir_observation
+  ; rls_month_obs : (string * dir_observation) list
+  ; rls_file_stamps : (string * file_stamp) list
+  ; rls_db_obs : file_observation
+  ; rls_wal_obs : file_observation
+  ; rls_shm_obs : file_observation
+  ; rls_continuity_dir_obs : dir_observation
+  ; rls_continuity_stamps : (string * file_stamp) list
+  }
+
+type cached_recent_summary =
+  { crs_stamps : recent_ledger_stamps
+  ; crs_summary : Summary.t
+  }
+
+let recent_summary_cache_max = 16
+let recent_max_tracked_months = 64
+let recent_max_tracked_files = 1024
+let recent_max_tracked_continuity_files = 2048
+let recent_summary_mu = Stdlib.Mutex.create ()
+let recent_summary_cache : (string * int, cached_recent_summary) Hashtbl.t = Hashtbl.create 8
+
+let is_month_dir_name name =
+  String.length name = 7
+  && Char.equal name.[4] '-'
+  && let is_digit c = c >= '0' && c <= '9' in
+     is_digit name.[0] && is_digit name.[1] && is_digit name.[2] && is_digit name.[3]
+     && is_digit name.[5] && is_digit name.[6]
+
+let file_stamps_all_settled_match ~now stamps =
+  List.for_all
+    (fun (fpath, expected) ->
+      match lstat_regular_file fpath with
+      | Some observed ->
+        file_stamp_equal expected observed
+        && is_settled ~now ~mtime:observed.fs_mtime ~ctime:observed.fs_ctime
+      | None -> false)
+    stamps
+
+let recent_stamps_match
+      ~now
+      ~today
+      ~gen
+      ~base_dir
+      ~db_path
+      ~wal_path
+      ~shm_path
+      ~continuity_dir
+      (stamps : recent_ledger_stamps)
+  =
+  stamps.rls_gen = gen
+  && String.equal stamps.rls_today today
+  && dir_obs_settled_equal ~now stamps.rls_root_obs (observe_dir base_dir)
+  && file_obs_settled_equal ~now stamps.rls_db_obs (observe_optional_file db_path)
+  && file_obs_settled_equal ~now stamps.rls_wal_obs (observe_optional_file wal_path)
+  && file_obs_settled_equal ~now stamps.rls_shm_obs (observe_optional_file shm_path)
+  && dir_obs_settled_equal ~now stamps.rls_continuity_dir_obs (observe_dir continuity_dir)
+  && file_stamps_all_settled_match ~now stamps.rls_continuity_stamps
+  && List.for_all
+       (fun (mpath, expected) ->
+         dir_obs_settled_equal ~now expected (observe_dir mpath))
+       stamps.rls_month_obs
+  && file_stamps_all_settled_match ~now stamps.rls_file_stamps
+
+let capture_continuity_stamps ~now_before ~now_after continuity_dir =
+  match observe_dir continuity_dir with
+  | Dir_missing -> Some (Dir_missing, [])
+  | Dir_unusable -> None
+  | Dir_present cst
+    when is_settled ~now:now_before ~mtime:cst.ds_mtime ~ctime:cst.ds_ctime
+         && is_settled ~now:now_after ~mtime:cst.ds_mtime ~ctime:cst.ds_ctime ->
+    let entries =
+      try Some (Sys.readdir continuity_dir |> Array.to_list)
+      with Sys_error _ | Unix.Unix_error _ -> None
+    in
+    (match entries with
+     | None -> None
+     | Some names ->
+       let rec walk acc count = function
+         | [] -> Some (Dir_present cst, List.rev acc)
+         | name :: rest ->
+           if count >= recent_max_tracked_continuity_files then None
+           else
+             let cpath = Filename.concat continuity_dir name in
+             (match lstat_regular_file cpath with
+              | Some fst
+                when is_settled ~now:now_before ~mtime:fst.fs_mtime ~ctime:fst.fs_ctime
+                     && is_settled ~now:now_after ~mtime:fst.fs_mtime ~ctime:fst.fs_ctime ->
+                walk ((cpath, fst) :: acc) (count + 1) rest
+              | Some _ | None -> None)
+       in
+       walk [] 0 names)
+  | Dir_present _ -> None
+
+let capture_recent_stamps
+      ~now_before
+      ~now_after
+      ~today_before
+      ~gen
+      ~base_dir
+      ~root_before
+      ~db_path
+      ~wal_path
+      ~shm_path
+      ~continuity_dir
+  =
+  let today_after = Jsonl_writer.day_key ~ts:now_after in
+  let root_after = observe_dir base_dir in
+  let db_obs = observe_optional_file db_path in
+  let wal_obs = observe_optional_file wal_path in
+  let shm_obs = observe_optional_file shm_path in
+  let files_settled =
+    String.equal today_before today_after
+    && file_obs_settled_equal ~now:now_before db_obs db_obs
+    && file_obs_settled_equal ~now:now_after db_obs db_obs
+    && file_obs_settled_equal ~now:now_before wal_obs wal_obs
+    && file_obs_settled_equal ~now:now_after wal_obs wal_obs
+    && file_obs_settled_equal ~now:now_before shm_obs shm_obs
+    && file_obs_settled_equal ~now:now_after shm_obs shm_obs
+  in
+  if not
+       (files_settled
+        && dir_obs_settled_equal ~now:now_before root_before root_after
+        && dir_obs_settled_equal ~now:now_after root_before root_after)
+  then None
+  else
+    match capture_continuity_stamps ~now_before ~now_after continuity_dir with
+    | None -> None
+    | Some (continuity_dir_obs, continuity_stamps) ->
+      (match root_after with
+       | Dir_missing ->
+         Some
+           { rls_gen = gen
+           ; rls_today = today_after
+           ; rls_root_obs = Dir_missing
+           ; rls_month_obs = []
+           ; rls_file_stamps = []
+           ; rls_db_obs = db_obs
+           ; rls_wal_obs = wal_obs
+           ; rls_shm_obs = shm_obs
+           ; rls_continuity_dir_obs = continuity_dir_obs
+           ; rls_continuity_stamps = continuity_stamps
+           }
+       | Dir_unusable -> None
+       | Dir_present _ ->
+         let entries =
+           try Some (Sys.readdir base_dir |> Array.to_list)
+           with Sys_error _ | Unix.Unix_error _ -> None
+         in
+         (match entries with
+          | None -> None
+          | Some names ->
+            let month_names = List.filter is_month_dir_name names in
+            let rec walk_months macc facc mcount fcount = function
+              | [] ->
+                Some
+                  { rls_gen = gen
+                  ; rls_today = today_after
+                  ; rls_root_obs = root_after
+                  ; rls_month_obs = List.rev macc
+                  ; rls_file_stamps = List.rev facc
+                  ; rls_db_obs = db_obs
+                  ; rls_wal_obs = wal_obs
+                  ; rls_shm_obs = shm_obs
+                  ; rls_continuity_dir_obs = continuity_dir_obs
+                  ; rls_continuity_stamps = continuity_stamps
+                  }
+              | mname :: rest ->
+                if mcount >= recent_max_tracked_months then None
+                else
+                  let mpath = Filename.concat base_dir mname in
+                  (match observe_dir mpath with
+                   | Dir_present mst
+                     when is_settled ~now:now_before ~mtime:mst.ds_mtime ~ctime:mst.ds_ctime
+                          && is_settled ~now:now_after ~mtime:mst.ds_mtime ~ctime:mst.ds_ctime ->
+                     let fnames_opt =
+                       try Some (Sys.readdir mpath |> Array.to_list)
+                       with Sys_error _ | Unix.Unix_error _ -> None
+                     in
+                     (match fnames_opt with
+                      | None -> None
+                      | Some fnames ->
+                        let rec walk_files facc fcount = function
+                          | [] -> Some (facc, fcount)
+                          | fname :: frest ->
+                            if not (Filename.check_suffix fname ".jsonl") then
+                              walk_files facc fcount frest
+                            else if fcount >= recent_max_tracked_files then None
+                            else
+                              let fpath = Filename.concat mpath fname in
+                              (match lstat_regular_file fpath with
+                               | Some fst
+                                 when is_settled ~now:now_before ~mtime:fst.fs_mtime ~ctime:fst.fs_ctime
+                                      && is_settled ~now:now_after ~mtime:fst.fs_mtime ~ctime:fst.fs_ctime ->
+                                 walk_files ((fpath, fst) :: facc) (fcount + 1) frest
+                               | Some _ | None -> None)
+                        in
+                        (match walk_files facc fcount fnames with
+                         | None -> None
+                         | Some (facc, fcount) ->
+                           walk_months ((mpath, Dir_present mst) :: macc) facc (mcount + 1) fcount rest))
+                   | Dir_present _ | Dir_missing | Dir_unusable -> None)
+            in
+            walk_months [] [] 0 0 month_names))
+
+let aggregate_recent_n n : (Summary.t, Keeper_tool_call_log.index_error) result =
+  if n <= 0 then
+    Ok (empty_summary ~sampling:(Recent_n n) ~deferred:0 ~unsettled:0 ~malformed:0)
+  else
+    match Keeper_tool_call_log.store () with
+    | None ->
+      Ok (empty_summary ~sampling:(Recent_n n) ~deferred:0 ~unsettled:0 ~malformed:0)
+    | Some store ->
+      let base_dir = Dated_jsonl.base_dir store in
+      let db_path = Keeper_tool_call_index.database_path ~ledger_dir:base_dir in
+      let wal_path = db_path ^ "-wal" in
+      let shm_path = db_path ^ "-shm" in
+      let continuity_dir = Filename.concat base_dir ".continuity" in
+      let key = (base_dir, n) in
+      let now_before = Unix.gettimeofday () in
+      let today_before = Jsonl_writer.day_key ~ts:now_before in
+      let gen_before = Atomic.get log_write_generation in
+      let cached =
+        let entry_opt =
+          Stdlib.Mutex.protect recent_summary_mu (fun () ->
+            Hashtbl.find_opt recent_summary_cache key)
+        in
+        match entry_opt with
+        | Some entry
+          when recent_stamps_match
+                 ~now:now_before
+                 ~today:today_before
+                 ~gen:gen_before
+                 ~base_dir
+                 ~db_path
+                 ~wal_path
+                 ~shm_path
+                 ~continuity_dir
+                 entry.crs_stamps ->
+          Some { entry.crs_summary with Summary.generated_at = Masc_domain.now_iso () }
+        | Some _ | None -> None
+      in
+      (match cached with
+       | Some summary -> Ok summary
+       | None ->
+         let root_before = observe_dir base_dir in
+         (match Keeper_tool_call_log.read_recent ~n () with
+          | Error (Keeper_tool_call_log.Index_unavailable _ as error) ->
+            Stdlib.Mutex.protect recent_summary_mu (fun () ->
+              Hashtbl.remove recent_summary_cache key);
+            Error error
+          | Ok records ->
+            let summary = summarize ~sampling:(Recent_n n) records in
+            let now_after = Unix.gettimeofday () in
+            let gen_after = Atomic.get log_write_generation in
+            let to_store =
+              if gen_before <> gen_after then None
+              else
+                match
+                  capture_recent_stamps
+                    ~now_before
+                    ~now_after
+                    ~today_before
+                    ~gen:gen_after
+                    ~base_dir
+                    ~root_before
+                    ~db_path
+                    ~wal_path
+                    ~shm_path
+                    ~continuity_dir
+                with
+                | Some crs_stamps -> Some { crs_stamps; crs_summary = summary }
+                | None -> None
+            in
+            Stdlib.Mutex.protect recent_summary_mu (fun () ->
+              match to_store with
+              | None -> Hashtbl.remove recent_summary_cache key
+              | Some entry ->
+                if not (Hashtbl.mem recent_summary_cache key)
+                   && Hashtbl.length recent_summary_cache >= recent_summary_cache_max
+                then Hashtbl.clear recent_summary_cache;
+                Hashtbl.replace recent_summary_cache key entry);
+            Ok summary))
+
 let aggregate_summary sampling
   : (Summary.t, Keeper_tool_call_log.index_error) result =
   match sampling with
-  | Window_hours hours ->
-    (match Keeper_tool_call_log.read_window_result ~window_hours:hours () with
-     | Ok records -> Ok (summarize ~sampling:(Window_hours hours) records)
-     | Error (Keeper_tool_call_log.Index_unavailable _ as error) -> Error error)
-  | Recent_n n ->
-    (match Keeper_tool_call_log.read_recent ~n () with
-     | Ok records -> Ok (summarize ~sampling:(Recent_n n) records)
-     | Error (Keeper_tool_call_log.Index_unavailable _ as error) -> Error error)
+  | Window_hours hours -> aggregate_window_hours hours
+  | Recent_n n -> aggregate_recent_n n
 ;;
 
 let aggregate sampling : (Yojson.Safe.t, Keeper_tool_call_log.index_error) result =

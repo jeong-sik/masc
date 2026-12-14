@@ -1681,6 +1681,52 @@ let test_summary_and_all_requests_coalesce_cache_and_invalidate_on_writes () =
                "second scan started after settle_s caches cleanly"
                2 (Atomic.get slow_scans)))))
 
+let test_task_id_index_and_empty_id_lookup () =
+  with_temp_base_path (fun base_path ->
+    let req_a1 =
+      create_pending_request ~base_path ~task_id:"task-idx-a"
+        ~worker:"w" ~criteria:[ "a1" ] ~evidence:[]
+    in
+    let req_b =
+      create_pending_request ~base_path ~task_id:"task-idx-b"
+        ~worker:"w" ~criteria:[ "b1" ] ~evidence:[]
+    in
+    let req_a2 =
+      create_pending_request ~base_path ~task_id:"task-idx-a"
+        ~worker:"w" ~criteria:[ "a2" ] ~evidence:[]
+    in
+    let save_at (req : V.verification_request) created_at =
+      Yojson.Safe.to_file
+        (Workspace_verification_store.request_path base_path req.V.id)
+        (V.request_to_yojson { req with V.created_at })
+    in
+    save_at req_a1 1_700_000_010.0;
+    save_at req_b 1_700_000_020.0;
+    save_at req_a2 1_700_000_030.0;
+    let read ?task_id () =
+      match P.read_page ~base_path ?task_id ~view:P.All_requests () with
+      | Ok page -> page
+      | Error detail -> Alcotest.fail detail
+    in
+    let all = read () in
+    Alcotest.(check int) "all total" 3 all.P.total;
+    let only_a = read ~task_id:"task-idx-a" () in
+    Alcotest.(check int) "task-a total" 2 only_a.P.total;
+    Alcotest.(check (list string)) "task-a newest first"
+      [ req_a2.V.id; req_a1.V.id ]
+      (List.map (fun (o : P.observed) -> o.P.request.P.request_id) only_a.P.requests);
+    let only_b = read ~task_id:"task-idx-b" () in
+    Alcotest.(check int) "task-b total" 1 only_b.P.total;
+    Alcotest.(check (list string)) "task-b single id"
+      [ req_b.V.id ]
+      (List.map (fun (o : P.observed) -> o.P.request.P.request_id) only_b.P.requests);
+    let absent = read ~task_id:"task-idx-missing" () in
+    Alcotest.(check int) "missing task total" 0 absent.P.total;
+    let listing = V.listing ~project:(fun (r : V.verification_request) -> Ok r.V.id) () in
+    let empty_lookup = V.list_projected_ids listing base_path [] in
+    Alcotest.(check int) "empty lookup readable" 0 (List.length empty_lookup.V.named.V.readable);
+    Alcotest.(check int) "empty lookup absent" 0 (List.length empty_lookup.V.absent))
+
 let () =
   Alcotest.run "dashboard_verification" [
     "requests_json", [
@@ -1722,6 +1768,8 @@ let () =
         test_a_request_whose_row_cannot_be_built_is_reported_unreadable;
       Alcotest.test_case "summary and all-requests coalesce, cache, and invalidate on writes" `Quick
         test_summary_and_all_requests_coalesce_cache_and_invalidate_on_writes;
+      Alcotest.test_case "task_id index preserves order and empty id lookup short-circuits" `Quick
+        test_task_id_index_and_empty_id_lookup;
     ];
     "queue_view", [
       Alcotest.test_case "attempt observations refresh separately from cached submissions" `Quick

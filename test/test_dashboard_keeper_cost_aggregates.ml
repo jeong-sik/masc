@@ -1114,6 +1114,65 @@ let test_keeper_costs_coalesces_concurrent_windows_and_reflects_appends () =
          check int "freshly appended turn is visible immediately" 2
            fresh.Keeper_cost_view.reconciliation.Keeper_cost_view.total_turns)
 
+let test_keeper_costs_warm_cache_and_invalidation () =
+  let base_dir = temp_dir "keeper_costs_warm_cache" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_dir) @@ fun () ->
+  let config = Workspace.default_config base_dir in
+  ignore (Workspace.init config ~agent_name:None);
+  let keeper_name = "warm-cache-keeper" in
+  let meta = make_meta keeper_name in
+  let meta_path = Masc.Keeper_types_profile.keeper_meta_path config keeper_name in
+  Fs_compat.mkdir_p (Filename.dirname meta_path);
+  (match Masc.Keeper_fs.save_json_atomic meta_path (Masc.Keeper_meta_json.meta_to_json meta) with
+   | Ok () -> ()
+   | Error detail -> fail ("keeper meta save failed: " ^ detail));
+  let append_turn ts cost =
+    append_metric config keeper_name
+      (Keeper_metrics_record.fields Keeper_metrics_record.Turn
+       @ [ ("ts_unix", `Float ts)
+         ; ("cost_usd", `Float cost)
+         ; ("latency_ms", `Int 90)
+         ; ( "usage"
+           , `Assoc
+               [ ("input_tokens", `Int 40)
+               ; ("output_tokens", `Int 20)
+               ; ("total_tokens", `Int 60)
+               ] )
+         ])
+  in
+  append_turn (Unix.gettimeofday () -. 10.0) 0.15;
+  Unix.sleepf 0.08;
+  let read_ok window_minutes =
+    match Dashboard_http_keeper_feeds.keeper_costs ~config ~window_minutes with
+    | Ok v -> v
+    | Error detail -> fail detail
+  in
+  let v1 = read_ok 1440 in
+  let v2 = read_ok 1440 in
+  let v30 = read_ok 30 in
+  check int "initial 1440m turns" 1 v1.Keeper_cost_view.reconciliation.Keeper_cost_view.total_turns;
+  check int "warm 1440m turns" 1 v2.Keeper_cost_view.reconciliation.Keeper_cost_view.total_turns;
+  check int "warm 30m turns" 1 v30.Keeper_cost_view.reconciliation.Keeper_cost_view.total_turns;
+  append_turn (Unix.gettimeofday ()) 0.35;
+  let v3 = read_ok 1440 in
+  check int "append invalidates warm cache immediately" 2
+    v3.Keeper_cost_view.reconciliation.Keeper_cost_view.total_turns;
+  let inv_dir = Workspace.keepers_runtime_dir config in
+  let saved_inv = inv_dir ^ ".saved" in
+  Unix.rename inv_dir saved_inv;
+  Out_channel.with_open_bin inv_dir (fun _ -> ());
+  Fun.protect
+    ~finally:(fun () ->
+      Sys.remove inv_dir;
+      Unix.rename saved_inv inv_dir)
+    (fun () ->
+      match Dashboard_http_keeper_feeds.keeper_costs ~config ~window_minutes:1440 with
+      | Error _ -> ()
+      | Ok _ -> fail "broken keepers inventory must not return cached keeper_costs");
+  let v4 = read_ok 1440 in
+  check int "recovers after inventory restore" 2
+    v4.Keeper_cost_view.reconciliation.Keeper_cost_view.total_turns
+
 let () =
   run "dashboard_keeper_cost_aggregates"
     [
@@ -1161,5 +1220,7 @@ let () =
             test_metrics_snapshot_unreported_cache_roundtrip;
           test_case "concurrent windows coalesce and reflect appends" `Quick
             test_keeper_costs_coalesces_concurrent_windows_and_reflects_appends;
+          test_case "warm cache serves settled reads and invalidates on append or fault" `Quick
+            test_keeper_costs_warm_cache_and_invalidation;
         ] );
     ]

@@ -1069,15 +1069,28 @@ candidates = ["safe.model"]
       if (op === 'SetupInventoryReadQuery') {
         return jsonResponse(setupInventoryCodexGql('Codex Subscription'))
       }
-      if (url === '/api/v1/auth/provider-accounts') {
+      if (url.startsWith('/graphql') && url.includes('ProviderAccountsReadQuery')) {
         return jsonResponse({
-          provider_accounts: [{ provider_account_id: 'acct-ref-77', integration_id: 'codex_subscription', display_name: 'Codex Personal', kind: 'login' }],
+          data: {
+            providerAccounts: {
+              accounts: [{ providerAccountId: 'acct-ref-77', integrationId: 'codex_subscription', kind: 'LOGIN', blocked: null }],
+              runtimes: [],
+            },
+          },
         })
       }
-      if (url === '/api/v1/auth/integrations') {
+      if (url.startsWith('/graphql') && url.includes('IntegrationsReadQuery')) {
         // The model an account is checked against is one the server lists for the integration.
         return jsonResponse({
-          integrations: [{ integration_id: 'codex_subscription', display_name: 'Codex Subscription', connect: ['login'], models: ['gpt-5-codex'] }],
+          data: {
+            personIntegrations: [{
+              integrationId: 'codex_subscription',
+              displayName: 'Codex Subscription',
+              connect: ['LOGIN'],
+              models: ['gpt-5-codex'],
+              calls: { __typename: 'PersonIntegrationCallsAllowed', allowed: true },
+            }],
+          },
         })
       }
       if (op === 'HostProvidersPanelRuntimeConfigRawQuery') {

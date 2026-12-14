@@ -1317,6 +1317,8 @@ describe('KeeperToolCallInspector & Work/Debug Companion QuickPeekDrawer Wiring'
           entries: [sampleRow],
         })
       }
+      const parsed = new URL(url, 'http://localhost')
+      const op = parsed.pathname === '/graphql' ? parsed.searchParams.get('operationName') : null
       if (url.includes('/tool-stats')) {
         return jsonResponse({ keeper: 'code-reviewer-sister', window_hours: 24, total_entries: 1, tools: [] })
       }
@@ -1326,8 +1328,16 @@ describe('KeeperToolCallInspector & Work/Debug Companion QuickPeekDrawer Wiring'
       if (url.includes('/infra/sandboxes')) {
         return jsonResponse({ data: { keeper: 'code-reviewer-sister', probe_state: { kind: 'ready' }, sandbox: { backend: 'microvm' } } })
       }
-      if (url.includes('/dashboard/execution')) {
-        return jsonResponse({ tasks: [] })
+      if (op === 'KeepersApiLinkedTasksQuery') {
+        return jsonResponse({
+          data: {
+            tasks: {
+              __typename: 'TasksSnapshot',
+              backlog: { todo: 0, claimed: 0, inProgress: 0, awaitingVerification: 0, done: 0, cancelled: 0 },
+              currentTasks: [],
+            },
+          },
+        })
       }
       if (url.includes('/turn-records')) {
         return jsonResponse({ keeper: 'code-reviewer-sister', count: 0, live_turn_in_progress: false, health: 'ok', entries: [] })

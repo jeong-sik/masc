@@ -20,18 +20,18 @@ const CLAUDE: MultiAccountIntegration = {
 describe('personal runtime choices', () => {
   it('offers only runtimes that can start, tells two of the same model apart, and keeps an unoffered held runtime as what it is', () => {
     const data = decodePersonalProviderAccounts({
-      provider_accounts: [
-        { provider_account_id: 'pa-login', kind: 'login', integration_id: 'claude_code' },
-        { provider_account_id: 'pa-key', kind: 'key', key: 'readable', integration_id: 'claude_code' },
-        { provider_account_id: 'pa-nokey', kind: 'key', key: 'key_missing', integration_id: 'claude_code' },
-        { provider_account_id: 'pa-codex', kind: 'login', integration_id: 'codex' },
+      accounts: [
+        { providerAccountId: 'pa-login', kind: 'LOGIN', integrationId: 'claude_code', blocked: null },
+        { providerAccountId: 'pa-key', kind: 'KEY_READABLE', integrationId: 'claude_code', blocked: null },
+        { providerAccountId: 'pa-nokey', kind: 'KEY_MISSING', integrationId: 'claude_code', blocked: null },
+        { providerAccountId: 'pa-codex', kind: 'LOGIN', integrationId: 'codex', blocked: null },
       ],
       runtimes: [
-        { runtime_id: 'pa-login.sonnet', provider_account_id: 'pa-login', model: 'sonnet' },
-        { runtime_id: 'pa-key.sonnet', provider_account_id: 'pa-key', model: 'sonnet' },
-        { runtime_id: 'pa-login.gone', provider_account_id: 'pa-login', model: null, unread: 'model_not_bound' },
-        { runtime_id: 'pa-nokey.sonnet', provider_account_id: 'pa-nokey', model: 'sonnet' },
-        { runtime_id: 'pa-codex.gpt', provider_account_id: 'pa-codex', model: 'gpt' },
+        { runtimeId: 'pa-login.sonnet', providerAccountId: 'pa-login', model: { __typename: 'ProviderRuntimeModelKnown', model: 'sonnet' } },
+        { runtimeId: 'pa-key.sonnet', providerAccountId: 'pa-key', model: { __typename: 'ProviderRuntimeModelKnown', model: 'sonnet' } },
+        { runtimeId: 'pa-login.gone', providerAccountId: 'pa-login', model: { __typename: 'ProviderRuntimeModelUnread', reason: 'MODEL_NOT_BOUND' } },
+        { runtimeId: 'pa-nokey.sonnet', providerAccountId: 'pa-nokey', model: { __typename: 'ProviderRuntimeModelKnown', model: 'sonnet' } },
+        { runtimeId: 'pa-codex.gpt', providerAccountId: 'pa-codex', model: { __typename: 'ProviderRuntimeModelKnown', model: 'gpt' } },
       ],
     })
     const list = runtimeList(data, [
@@ -63,12 +63,16 @@ describe('personal runtime choices', () => {
       { provider_account_id: 'pa-c', kind: 'key', key: 'readable', integration_id: 'claude_code' },
     ]
     const data = decodePersonalProviderAccounts({
-      provider_accounts: accounts,
+      accounts: [
+        { providerAccountId: 'pa-a', kind: 'KEY_READABLE', integrationId: 'claude_code', blocked: null },
+        { providerAccountId: 'pa-b', kind: 'KEY_READABLE', integrationId: 'claude_code', blocked: null },
+        { providerAccountId: 'pa-c', kind: 'KEY_READABLE', integrationId: 'claude_code', blocked: null },
+      ],
       runtimes: [
-        { runtime_id: 'pa-b.sonnet', provider_account_id: 'pa-b', model: 'sonnet' },
-        { runtime_id: 'pa-a.sonnet', provider_account_id: 'pa-a', model: 'sonnet' },
-        { runtime_id: 'pa-a.opus', provider_account_id: 'pa-a', model: 'opus' },
-        { runtime_id: 'pa-c.opus', provider_account_id: 'pa-c', model: 'opus' },
+        { runtimeId: 'pa-b.sonnet', providerAccountId: 'pa-b', model: { __typename: 'ProviderRuntimeModelKnown', model: 'sonnet' } },
+        { runtimeId: 'pa-a.sonnet', providerAccountId: 'pa-a', model: { __typename: 'ProviderRuntimeModelKnown', model: 'sonnet' } },
+        { runtimeId: 'pa-a.opus', providerAccountId: 'pa-a', model: { __typename: 'ProviderRuntimeModelKnown', model: 'opus' } },
+        { runtimeId: 'pa-c.opus', providerAccountId: 'pa-c', model: { __typename: 'ProviderRuntimeModelKnown', model: 'opus' } },
       ],
     })
     const labels = new Map(menuChoices(runtimeList(data, [CLAUDE]).menu).map((c) => [c.runtimeId, c.label]))
@@ -93,18 +97,18 @@ describe('personal runtime choices', () => {
   })
 
   it('says the runtime settings are unreadable, not that every runtime is broken, when the server cannot read them', () => {
-    const accounts = [{ provider_account_id: 'pa-login', kind: 'login', integration_id: 'claude_code' }]
-    const unread = (code: string) => runtimeList(decodePersonalProviderAccounts({
-      provider_accounts: accounts,
-      runtimes: [{ runtime_id: 'pa-login.sonnet', provider_account_id: 'pa-login', model: null, unread: code }],
+    const accounts = [{ providerAccountId: 'pa-login', kind: 'LOGIN' as const, integrationId: 'claude_code', blocked: null }]
+    const unread = (reason: 'CONFIGURATION_UNAVAILABLE' | 'MODEL_NOT_BOUND') => runtimeList(decodePersonalProviderAccounts({
+      accounts,
+      runtimes: [{ runtimeId: 'pa-login.sonnet', providerAccountId: 'pa-login', model: { __typename: 'ProviderRuntimeModelUnread', reason } }],
     }), null)
 
-    const settings = unread('configuration_unavailable')
+    const settings = unread('CONFIGURATION_UNAVAILABLE')
     expect(settings.menu).toEqual({ kind: 'empty', why: 'settings_unread' })
     expect(menuWords(settings.menu).connect).toBe(false)
     expect(heldRuntime('pa-login.sonnet', settings)).toMatchObject({ kind: 'not_offered', why: 'settings_unread' })
 
-    const unbound = unread('model_not_bound')
+    const unbound = unread('MODEL_NOT_BOUND')
     expect(unbound.menu).toEqual({ kind: 'empty', why: 'nothing_ready' })
     expect(menuWords(unbound.menu).connect).toBe(true)
     expect(heldWords(heldRuntime('pa-login.sonnet', settings)).reason)

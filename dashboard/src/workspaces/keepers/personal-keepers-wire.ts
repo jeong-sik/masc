@@ -1,9 +1,10 @@
 /**
  * Strict fail-closed wire decoders, validators, and epoch-fenced API clients
- * for Multi-Account Personal Keepers (`/api/v1/auth/keepers*` and
- * `/api/v1/auth/provider-accounts`).
+ * for Multi-Account Personal Keepers (`Query.personalKeepers`,
+ * `Query.providerAccounts`, and `/api/v1/auth/keepers*` mutations/conversations).
  *
  * Server contracts verified against:
+ * - `lib/graphql_api.ml` (`Query.personalKeepers`, `Query.providerAccounts`)
  * - `lib/auth_preview_keeper.ml` (`list`, `make`, `assign`, `set_readers`)
  * - `lib/server/server_preview_keeper_turn.ml` (`run`)
  * - `lib/server/server_preview_keeper_conversation.ml` (`start`, `read`, `delete`)
@@ -12,11 +13,21 @@
  * - `lib/server/server_account_dashboard_bridge.ml` (`observer_event_visible_to`)
  */
 
+import { graphql } from 'relay-runtime'
+import type {
+  PersonalKeepersWireListQuery,
+  PersonalKeepersWireListQuery$data,
+} from '../../__generated__/PersonalKeepersWireListQuery.graphql'
+import type {
+  PersonalKeepersWireProviderAccountsQuery,
+  PersonalKeepersWireProviderAccountsQuery$data,
+} from '../../__generated__/PersonalKeepersWireProviderAccountsQuery.graphql'
 import { authSession } from '../../core/auth'
 import type { ObserverFrame } from '../../core/observer'
+import { fetchRelayQuery } from '../../core/relay-environment'
 import { apiGet, apiMutate, type ApiError } from '../../core/transport'
-import { err, type Result } from '../../lib/result'
-import { keyStateOf, knownCode, type KeyState } from '../provider-credentials/account-facts'
+import { err, ok, type Result } from '../../lib/result'
+import type { KeyState } from '../provider-credentials/account-facts'
 import { isSignedInAccountMember } from './keeper-access'
 import {
   describeWireType,
@@ -33,7 +44,6 @@ export const PERSONAL_KEEPERS_ASSIGN_PATH = '/api/v1/auth/keepers/assign'
 export const PERSONAL_KEEPERS_READERS_PATH = '/api/v1/auth/keepers/readers'
 export const PERSONAL_KEEPERS_TURN_PATH = '/api/v1/auth/keepers/turn'
 export const PERSONAL_KEEPERS_CONVERSATION_PATH = '/api/v1/auth/keepers/conversation'
-export const PERSONAL_PROVIDER_ACCOUNTS_PATH = '/api/v1/auth/provider-accounts'
 
 /** Server `Server_preview_keeper_turn.max_message_bytes`. */
 export const PERSONAL_KEEPER_MESSAGE_MAX_BYTES = 4096
@@ -339,39 +349,6 @@ function expectNullableNonEmptyStringField(
   return value
 }
 
-function expectNullableStringField(
-  record: Record<string, unknown>,
-  field: string,
-  context: string,
-): string | null {
-  if (!(field in record)) {
-    throw new Error(`${context}: "${field}" 필드가 누락되었습니다 (null 또는 문자열 필요).`)
-  }
-  const value = record[field]
-  if (value === null) return null
-  if (typeof value !== 'string') {
-    throw new Error(
-      `${context}: "${field}" 필드는 null 또는 문자열이어야 합니다 (${describeWireType(value)} 수신).`,
-    )
-  }
-  return value
-}
-
-function expectOptionalStringField(
-  record: Record<string, unknown>,
-  field: string,
-  context: string,
-): string | null {
-  const value = record[field]
-  if (value === undefined) return null
-  if (typeof value !== 'string' || value.trim().length === 0) {
-    throw new Error(
-      `${context}: "${field}" 필드는 문자열이어야 합니다 (${describeWireType(value)} 수신).`,
-    )
-  }
-  return value
-}
-
 function expectRequiredBooleanField(
   record: Record<string, unknown>,
   field: string,
@@ -408,21 +385,89 @@ function expectReadersField(rec: Record<string, unknown>, ctx: string): Personal
   return readers
 }
 
-export function decodePersonalKeepersList(raw: unknown): readonly PersonalKeeper[] {
-  const ctx = `GET ${PERSONAL_KEEPERS_PATH}`
-  const rec = expectWireRecord(raw, ctx)
-  const rawKeepers = expectRequiredArrayField<unknown>(rec, 'keepers', ctx)
-  const rows = expectRecordElements<Record<string, unknown>>(rawKeepers, 'keepers', ctx)
+const personalKeepersWireListQuery = graphql`
+  query PersonalKeepersWireListQuery {
+    personalKeepers {
+      keeperId
+      engineName
+      runtimeId
+      readers
+    }
+  }
+`
+
+const personalKeepersWireProviderAccountsQuery = graphql`
+  query PersonalKeepersWireProviderAccountsQuery {
+    providerAccounts {
+      accounts {
+        providerAccountId
+        integrationId
+        kind
+        blocked
+      }
+      runtimes {
+        runtimeId
+        providerAccountId
+        model {
+          __typename
+          ... on ProviderRuntimeModelKnown {
+            model
+          }
+          ... on ProviderRuntimeModelUnread {
+            reason
+          }
+        }
+      }
+    }
+  }
+`
+
+type RelayPersonalKeeperRow = PersonalKeepersWireListQuery$data['personalKeepers'][number]
+type RelayProviderAccountsPayload = PersonalKeepersWireProviderAccountsQuery$data['providerAccounts']
+type RelayProviderAccountKind = RelayProviderAccountsPayload['accounts'][number]['kind']
+type RelayProviderAccountBlocked = NonNullable<RelayProviderAccountsPayload['accounts'][number]['blocked']>
+type RelayProviderRuntimeModel = RelayProviderAccountsPayload['runtimes'][number]['model']
+type RelayProviderRuntimeUnread = Extract<
+  RelayProviderRuntimeModel,
+  { readonly __typename: 'ProviderRuntimeModelUnread' }
+>['reason']
+
+function mapRelayPersonalKeeperReaders(
+  readers: RelayPersonalKeeperRow['readers'],
+  ctx: string,
+): PersonalKeeperReaders {
+  switch (readers) {
+    case 'OWNER_ONLY':
+      return 'owner_only'
+    case 'SHARED_POOL':
+      return 'shared_pool'
+    default: {
+      const _: '%future added value' = readers
+      throw new Error(`${ctx}: "readers" 필드는 OWNER_ONLY 또는 SHARED_POOL이어야 합니다 (${String(_)} 수신).`)
+    }
+  }
+}
+
+export function decodePersonalKeepersList(
+  raw: PersonalKeepersWireListQuery$data['personalKeepers'],
+): readonly PersonalKeeper[] {
+  const ctx = 'Query.personalKeepers'
+  if (!Array.isArray(raw)) {
+    throw new Error(`${ctx}: personalKeepers 필드는 배열이어야 합니다 (${describeWireType(raw)} 수신).`)
+  }
   const seen = new Set<string>()
   const seenEngineNames = new Set<string>()
   const out: PersonalKeeper[] = []
-  for (let i = 0; i < rows.length; i += 1) {
-    const row = rows[i]!
-    const rowCtx = `${ctx} keepers[${i}]`
-    const keeperId = expectNonEmptyStringField(row, 'keeper_id', rowCtx)
-    const engineName = expectNonEmptyStringField(row, 'engine_name', rowCtx)
-    const runtimeId = expectNullableNonEmptyStringField(row, 'runtime_id', rowCtx)
-    const readers = expectReadersField(row, rowCtx)
+  for (let i = 0; i < raw.length; i += 1) {
+    const row = raw[i]
+    const rowCtx = `${ctx}[${i}]`
+    if (typeof row !== 'object' || row === null || Array.isArray(row)) {
+      throw new Error(`${rowCtx}: 항목은 객체여야 합니다 (${describeWireType(row)} 수신).`)
+    }
+    const keeperId = expectNonEmptyStringField(row as unknown as Record<string, unknown>, 'keeperId', rowCtx)
+    const engineName = expectNonEmptyStringField(row as unknown as Record<string, unknown>, 'engineName', rowCtx)
+    const runtimeId = expectNullableNonEmptyStringField(row as unknown as Record<string, unknown>, 'runtimeId', rowCtx)
+    const readers = mapRelayPersonalKeeperReaders(row.readers, rowCtx)
     if (seen.has(keeperId)) {
       throw new Error(`${ctx}: 중복된 keeper_id "${keeperId}"가 응답에 포함되었습니다.`)
     }
@@ -437,43 +482,110 @@ export function decodePersonalKeepersList(raw: unknown): readonly PersonalKeeper
   return out
 }
 
-function keyOf(code: string | null): KeyState | null {
-  return code === null ? null : keyStateOf(code)
+function mapRelayAccountKind(
+  kind: RelayProviderAccountKind,
+  ctx: string,
+): { readonly kind: 'login' | 'key'; readonly key: KeyState | null } {
+  switch (kind) {
+    case 'LOGIN':
+      return { kind: 'login', key: null }
+    case 'KEY_READABLE':
+      return { kind: 'key', key: 'readable' }
+    case 'KEY_MISSING':
+      return { kind: 'key', key: 'key_missing' }
+    case 'KEY_UNREADABLE':
+      return { kind: 'key', key: 'key_unreadable' }
+    case 'KEY_NOT_LOOKED_AT':
+      return { kind: 'key', key: 'not_looked_at' }
+    default: {
+      const _: '%future added value' = kind
+      throw new Error(`${ctx}: 알 수 없는 ProviderAccountKind (${String(_)}).`)
+    }
+  }
 }
 
-function modelUnreadOf(code: string | null): ModelUnread {
-  return code === null ? 'unrecognised' : knownCode(MODEL_UNREAD_CODES, code)
+function mapRelayAccountBlocked(
+  blocked: RelayProviderAccountBlocked | null | undefined,
+  ctx: string,
+): { readonly removal: string | null; readonly replacement: string | null } {
+  if (blocked == null) return { removal: null, replacement: null }
+  switch (blocked) {
+    case 'REMOVAL_START_GIVEN_UP':
+      return { removal: 'start_given_up', replacement: null }
+    case 'REMOVAL_KEY_NOT_REMOVED':
+      return { removal: 'key_not_removed', replacement: null }
+    case 'REMOVAL_HOME_NOT_REMOVED':
+      return { removal: 'home_not_removed', replacement: null }
+    case 'REPLACEMENT_START_GIVEN_UP':
+      return { removal: null, replacement: 'start_given_up' }
+    default: {
+      const _: '%future added value' = blocked
+      throw new Error(`${ctx}: 알 수 없는 ProviderAccountBlocked (${String(_)}).`)
+    }
+  }
 }
 
-export function decodePersonalProviderAccounts(raw: unknown): PersonalProviderAccountsData {
-  const ctx = `GET ${PERSONAL_PROVIDER_ACCOUNTS_PATH}`
-  const rec = expectWireRecord(raw, ctx)
-  const rawAccounts = expectRequiredArrayField<unknown>(rec, 'provider_accounts', ctx)
-  const accountRows = expectRecordElements<Record<string, unknown>>(rawAccounts, 'provider_accounts', ctx)
-  const rawRuntimes = expectRequiredArrayField<unknown>(rec, 'runtimes', ctx)
-  const runtimeRows = expectRecordElements<Record<string, unknown>>(rawRuntimes, 'runtimes', ctx)
+function mapRelayRuntimeUnread(reason: RelayProviderRuntimeUnread): ModelUnread {
+  switch (reason) {
+    case 'CONFIGURATION_UNAVAILABLE':
+      return 'configuration_unavailable'
+    case 'TEMPLATE_NOT_DECLARED':
+      return 'template_not_declared'
+    case 'MODEL_NOT_BOUND':
+      return 'model_not_bound'
+    case 'RUNTIME_NOT_BOUND':
+      return 'runtime_not_bound'
+    case 'NOT_MATERIALIZED':
+      return 'not_materialized'
+    case 'KEY_MISSING':
+      return 'key_missing'
+    case 'KEY_UNREADABLE':
+      return 'key_unreadable'
+    default: {
+      const _: '%future added value' = reason
+      void _
+      return 'unrecognised'
+    }
+  }
+}
+
+export function decodePersonalProviderAccounts(
+  raw: RelayProviderAccountsPayload,
+): PersonalProviderAccountsData {
+  const ctx = 'Query.providerAccounts'
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    throw new Error(`${ctx}: 응답이 객체가 아닙니다 (${describeWireType(raw)} 수신).`)
+  }
+  if (!Array.isArray(raw.accounts)) {
+    throw new Error(`${ctx}: accounts 필드는 배열이어야 합니다 (${describeWireType(raw.accounts)} 수신).`)
+  }
+  if (!Array.isArray(raw.runtimes)) {
+    throw new Error(`${ctx}: runtimes 필드는 배열이어야 합니다 (${describeWireType(raw.runtimes)} 수신).`)
+  }
 
   const accountById = new Map<string, PersonalProviderAccount>()
   const providerAccounts: PersonalProviderAccount[] = []
-  for (let i = 0; i < accountRows.length; i += 1) {
-    const row = accountRows[i]!
-    const rowCtx = `${ctx} provider_accounts[${i}]`
-    const providerAccountId = expectNonEmptyStringField(row, 'provider_account_id', rowCtx)
-    const integrationId = expectNonEmptyStringField(row, 'integration_id', rowCtx)
-    const kindRaw = expectNonEmptyStringField(row, 'kind', rowCtx)
-    if (kindRaw !== 'login' && kindRaw !== 'key') {
-      throw new Error(`${rowCtx}: "kind" 필드는 "login" 또는 "key"여야 합니다 ("${kindRaw}" 수신).`)
+  for (let i = 0; i < raw.accounts.length; i += 1) {
+    const row = raw.accounts[i]
+    const rowCtx = `${ctx}.accounts[${i}]`
+    if (typeof row !== 'object' || row === null || Array.isArray(row)) {
+      throw new Error(`${rowCtx}: 항목은 객체여야 합니다 (${describeWireType(row)} 수신).`)
     }
+    const rec = row as unknown as Record<string, unknown>
+    const providerAccountId = expectNonEmptyStringField(rec, 'providerAccountId', rowCtx)
+    const integrationId = expectNonEmptyStringField(rec, 'integrationId', rowCtx)
+    const { kind, key } = mapRelayAccountKind(row.kind, rowCtx)
+    const { removal, replacement } = mapRelayAccountBlocked(row.blocked, rowCtx)
     if (accountById.has(providerAccountId)) {
       throw new Error(`${ctx}: 중복된 provider_account_id "${providerAccountId}"가 응답에 포함되었습니다.`)
     }
     const account: PersonalProviderAccount = {
       provider_account_id: providerAccountId,
-      kind: kindRaw,
+      kind,
       integration_id: integrationId,
-      key: keyOf(expectOptionalStringField(row, 'key', rowCtx)),
-      removal: expectOptionalStringField(row, 'removal', rowCtx),
-      replacement: expectOptionalStringField(row, 'replacement', rowCtx),
+      key,
+      removal,
+      replacement,
     }
     accountById.set(providerAccountId, account)
     providerAccounts.push(account)
@@ -481,12 +593,15 @@ export function decodePersonalProviderAccounts(raw: unknown): PersonalProviderAc
 
   const seenRuntimes = new Set<string>()
   const runtimes: PersonalRuntimeOption[] = []
-  for (let i = 0; i < runtimeRows.length; i += 1) {
-    const row = runtimeRows[i]!
-    const rowCtx = `${ctx} runtimes[${i}]`
-    const runtimeId = expectNonEmptyStringField(row, 'runtime_id', rowCtx)
-    const providerAccountId = expectNonEmptyStringField(row, 'provider_account_id', rowCtx)
-    const model = expectNullableStringField(row, 'model', rowCtx)
+  for (let i = 0; i < raw.runtimes.length; i += 1) {
+    const row = raw.runtimes[i]
+    const rowCtx = `${ctx}.runtimes[${i}]`
+    if (typeof row !== 'object' || row === null || Array.isArray(row)) {
+      throw new Error(`${rowCtx}: 항목은 객체여야 합니다 (${describeWireType(row)} 수신).`)
+    }
+    const rec = row as unknown as Record<string, unknown>
+    const runtimeId = expectNonEmptyStringField(rec, 'runtimeId', rowCtx)
+    const providerAccountId = expectNonEmptyStringField(rec, 'providerAccountId', rowCtx)
     if (seenRuntimes.has(runtimeId)) {
       throw new Error(`${ctx}: 중복된 runtime_id "${runtimeId}"가 응답에 포함되었습니다.`)
     }
@@ -497,9 +612,27 @@ export function decodePersonalProviderAccounts(raw: unknown): PersonalProviderAc
       provider_account_id: providerAccountId,
       integration_id: linked?.integration_id ?? null,
     }
-    runtimes.push(model === null
-      ? { ...facts, model, unread: modelUnreadOf(expectOptionalStringField(row, 'unread', rowCtx)) }
-      : { ...facts, model })
+    const model = row.model
+    if (typeof model !== 'object' || model === null) {
+      throw new Error(`${rowCtx}: "model" 필드가 누락되었거나 올바르지 않습니다.`)
+    }
+    switch (model.__typename) {
+      case 'ProviderRuntimeModelKnown': {
+        if (typeof model.model !== 'string') {
+          throw new Error(`${rowCtx}: "model.model" 필드는 문자열이어야 합니다.`)
+        }
+        runtimes.push({ ...facts, model: model.model })
+        break
+      }
+      case 'ProviderRuntimeModelUnread': {
+        runtimes.push({ ...facts, model: null, unread: mapRelayRuntimeUnread(model.reason) })
+        break
+      }
+      default: {
+        const _: '%other' = model.__typename
+        throw new Error(`${rowCtx}: 알 수 없는 ProviderRuntimeModel 분기입니다 (${String(_)}).`)
+      }
+    }
   }
 
   return { provider_accounts: providerAccounts, runtimes }
@@ -849,26 +982,56 @@ function requireSignedInMemberSession(): Result<true, ApiError> {
   return { ok: true, value: true }
 }
 
-export function fetchPersonalKeepersApi(
+export async function fetchPersonalKeepersApi(
   signal?: AbortSignal,
 ): Promise<Result<readonly PersonalKeeper[], ApiError>> {
   const guard = requireSignedInMemberSession()
-  if (!guard.ok) return Promise.resolve(guard)
-  return apiGet<readonly PersonalKeeper[]>(PERSONAL_KEEPERS_PATH, {
-    signal,
-    decode: decodePersonalKeepersList,
-  })
+  if (!guard.ok) return guard
+  const res = await fetchRelayQuery<PersonalKeepersWireListQuery>(
+    personalKeepersWireListQuery,
+    {},
+    { signal },
+  )
+  if (!res.ok) return res
+  try {
+    return ok(decodePersonalKeepersList(res.value.personalKeepers))
+  } catch (cause) {
+    const message = cause instanceof Error ? cause.message : '개인 Keeper 목록 응답 형식이 올바르지 않습니다.'
+    return err({
+      kind: 'decode',
+      status: 200,
+      code: 'decode_failed',
+      message,
+      retryable: false,
+      cause,
+    })
+  }
 }
 
-export function fetchPersonalProviderAccountsApi(
+export async function fetchPersonalProviderAccountsApi(
   signal?: AbortSignal,
 ): Promise<Result<PersonalProviderAccountsData, ApiError>> {
   const guard = requireSignedInMemberSession()
-  if (!guard.ok) return Promise.resolve(guard)
-  return apiGet<PersonalProviderAccountsData>(PERSONAL_PROVIDER_ACCOUNTS_PATH, {
-    signal,
-    decode: decodePersonalProviderAccounts,
-  })
+  if (!guard.ok) return guard
+  const res = await fetchRelayQuery<PersonalKeepersWireProviderAccountsQuery>(
+    personalKeepersWireProviderAccountsQuery,
+    {},
+    { signal },
+  )
+  if (!res.ok) return res
+  try {
+    return ok(decodePersonalProviderAccounts(res.value.providerAccounts))
+  } catch (cause) {
+    const message = cause instanceof Error ? cause.message : '개인 제공자 계정 응답 형식이 올바르지 않습니다.'
+    return err({
+      kind: 'decode',
+      status: 200,
+      code: 'decode_failed',
+      message,
+      retryable: false,
+      cause,
+    })
+  }
 }
 
 export function createPersonalKeeperApi(

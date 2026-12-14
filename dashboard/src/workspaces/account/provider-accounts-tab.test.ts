@@ -13,7 +13,9 @@ import {
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession, makeSignedOutSession } from '../../test-support/auth-session'
 import { AccountWorkspace } from './index'
+import { decodeRelayProviderAccounts } from './provider-accounts-read'
 import { ProviderAccountsTab } from './provider-accounts-tab'
+import { decodeRelayPersonIntegrations } from '../provider-credentials/integrations-read'
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -26,13 +28,18 @@ async function flushUi(ms = 25): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-const CODEX_INTEGRATION = {
-  integration_id: 'openai_codex',
-  display_name: 'OpenAI Codex',
-  connect: ['login', 'key'],
+const CODEX_INTEGRATION_GQL = {
+  integrationId: 'openai_codex',
+  displayName: 'OpenAI Codex',
+  connect: ['LOGIN', 'KEY'],
   models: ['gpt-5-codex'],
-  calls: 'allowed',
+  calls: { __typename: 'PersonIntegrationCallsAllowed', allowed: true },
 } as const
+
+function graphqlOpName(url: string): string | null {
+  const parsed = new URL(url, 'http://localhost')
+  return parsed.pathname === '/graphql' ? parsed.searchParams.get('operationName') : null
+}
 
 function verifiedBody(runtimeId: string) {
   return {
@@ -124,18 +131,28 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
         if (url === '/api/v1/setup/accounts/verify') return jsonResponse(verifiedBody('pa-codex-01.gpt-5-codex'))
         return jsonResponse({ ok: true })
       }
-      if (url.startsWith('/api/v1/auth/provider-accounts')) {
+      if (graphqlOpName(url) === 'ProviderAccountsReadQuery') {
         return jsonResponse({
-          provider_accounts: [{
-            provider_account_id: 'pa-codex-01',
-            integration_id: 'openai_codex',
-            kind: 'login',
-          }, ...(registered ? [newAccount] : [])],
-          runtimes: [],
+          data: {
+            providerAccounts: {
+              accounts: [{
+                providerAccountId: 'pa-codex-01',
+                integrationId: 'openai_codex',
+                kind: 'LOGIN',
+                blocked: null,
+              }, ...(registered ? [{
+                providerAccountId: newAccount.provider_account_id,
+                integrationId: newAccount.integration_id,
+                kind: 'KEY_READABLE',
+                blocked: null,
+              }] : [])],
+              runtimes: [],
+            },
+          },
         })
       }
-      if (url.startsWith('/api/v1/auth/integrations')) {
-        return jsonResponse({ integrations: [CODEX_INTEGRATION] })
+      if (graphqlOpName(url) === 'IntegrationsReadQuery') {
+        return jsonResponse({ data: { personIntegrations: [CODEX_INTEGRATION_GQL] } })
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -219,24 +236,32 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       seenUrls.push(url)
-      if (url.startsWith('/api/v1/auth/provider-accounts')) {
+      if (graphqlOpName(url) === 'ProviderAccountsReadQuery') {
         return jsonResponse({
-          provider_accounts: [{
-            provider_account_id: 'pa-worker-1',
-            integration_id: 'openai_codex',
-            kind: 'login',
-          }],
-          runtimes: [],
+          data: {
+            providerAccounts: {
+              accounts: [{
+                providerAccountId: 'pa-worker-1',
+                integrationId: 'openai_codex',
+                kind: 'LOGIN',
+                blocked: null,
+              }],
+              runtimes: [],
+            },
+          },
         })
       }
-      if (url.startsWith('/api/v1/auth/integrations')) {
+      if (graphqlOpName(url) === 'IntegrationsReadQuery') {
         return jsonResponse({
-          integrations: [{
-            integration_id: 'openai_codex',
-            display_name: 'OpenAI Codex',
-            connect: ['login', 'key'],
-            models: ['gpt-5-codex'],
-          }],
+          data: {
+            personIntegrations: [{
+              integrationId: 'openai_codex',
+              displayName: 'OpenAI Codex',
+              connect: ['LOGIN', 'KEY'],
+              models: ['gpt-5-codex'],
+              calls: { __typename: 'PersonIntegrationCallsAllowed', allowed: true },
+            }],
+          },
         })
       }
       if (url === '/api/v1/setup/accounts/login?auth_hints=1' && init?.method === 'POST') {
@@ -299,7 +324,7 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
     expect(signedOutSeen).toEqual([])
   })
 
-  it('surfaces an inline decode alert when /api/v1/auth/integrations payload is malformed', async () => {
+  it('surfaces an inline decode alert when Query.personIntegrations payload is malformed', async () => {
     authSession.value = makeSignedInSession({
       accountId: 'acct-worker-bad-integ',
       email: 'worker@example.com',
@@ -309,11 +334,11 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
     })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url === '/api/v1/auth/provider-accounts') {
-        return jsonResponse({ accounts: [] })
+      if (graphqlOpName(url) === 'ProviderAccountsReadQuery') {
+        return jsonResponse({ data: { providerAccounts: { accounts: [], runtimes: [] } } })
       }
-      if (url === '/api/v1/auth/integrations') {
-        return jsonResponse({ integrations: 'not-an-array' })
+      if (graphqlOpName(url) === 'IntegrationsReadQuery') {
+        return jsonResponse({ data: { personIntegrations: 'not-an-array' } })
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -322,7 +347,7 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
     render(html`<${ProviderAccountsTab} />`, { container })
     await vi.waitFor(() => {
       expect(container.querySelector('[role="alert"]')?.textContent).toContain('제공자 연동 목록 조회 실패')
-      expect(container.textContent).toContain('integrations')
+      expect(container.textContent).toContain('personIntegrations')
     })
   })
 
@@ -336,12 +361,17 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
     })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.includes('/api/v1/auth/provider-accounts')) {
+      if (graphqlOpName(url) === 'ProviderAccountsReadQuery') {
         return jsonResponse({
-          provider_accounts: [
-            { provider_account_id: 'pa-login', integration_id: 'openai', kind: 'login' },
-            { provider_account_id: 'pa-key', integration_id: 'anthropic', kind: 'key', key: 'sk-***' },
-          ],
+          data: {
+            providerAccounts: {
+              accounts: [
+                { providerAccountId: 'pa-login', integrationId: 'openai', kind: 'LOGIN', blocked: null },
+                { providerAccountId: 'pa-key', integrationId: 'anthropic', kind: 'KEY_READABLE', blocked: null },
+              ],
+              runtimes: [],
+            },
+          },
         })
       }
       return jsonResponse({})
@@ -376,12 +406,29 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
           { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
         )
       }
-      if (url.includes('/api/v1/auth/provider-accounts')) {
-        return jsonResponse({ provider_accounts: [{ provider_account_id: 'pa-old', integration_id: 'codex', kind: 'login' }] })
+      if (graphqlOpName(url) === 'ProviderAccountsReadQuery') {
+        return jsonResponse({
+          data: {
+            providerAccounts: {
+              accounts: [{ providerAccountId: 'pa-old', integrationId: 'codex', kind: 'LOGIN', blocked: null }],
+              runtimes: [],
+            },
+          },
+        })
       }
-      if (url.includes('/api/v1/auth/integrations')) {
+      if (graphqlOpName(url) === 'IntegrationsReadQuery') {
         // Every binding of the provider is withheld: the server lists no model.
-        return jsonResponse({ integrations: [{ integration_id: 'codex', display_name: 'Codex', connect: ['login'], models: [] }] })
+        return jsonResponse({
+          data: {
+            personIntegrations: [{
+              integrationId: 'codex',
+              displayName: 'Codex',
+              connect: ['LOGIN'],
+              models: [],
+              calls: { __typename: 'PersonIntegrationCallsAllowed', allowed: true },
+            }],
+          },
+        })
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -449,18 +496,23 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
       if (url === '/api/v1/setup/accounts/verify' && init?.method === 'POST') {
         return jsonResponse(verifyPayloads.shift() ?? {})
       }
-      if (url.startsWith('/api/v1/auth/provider-accounts')) {
+      if (graphqlOpName(url) === 'ProviderAccountsReadQuery') {
         return jsonResponse({
-          provider_accounts: [{
-            provider_account_id: 'pa-codex-01',
-            integration_id: 'openai_codex',
-            kind: 'key',
-          }],
-          runtimes: [],
+          data: {
+            providerAccounts: {
+              accounts: [{
+                providerAccountId: 'pa-codex-01',
+                integrationId: 'openai_codex',
+                kind: 'KEY_READABLE',
+                blocked: null,
+              }],
+              runtimes: [],
+            },
+          },
         })
       }
-      if (url.startsWith('/api/v1/auth/integrations')) {
-        return jsonResponse({ integrations: [CODEX_INTEGRATION] })
+      if (graphqlOpName(url) === 'IntegrationsReadQuery') {
+        return jsonResponse({ data: { personIntegrations: [CODEX_INTEGRATION_GQL] } })
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -520,18 +572,141 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       seenUrls.push(url)
-      if (url.startsWith('/api/v1/auth/provider-accounts')) return jsonResponse({ provider_accounts: [], runtimes: [] })
-      if (url.startsWith('/api/v1/auth/integrations')) return jsonResponse({ integrations: [] })
+      if (graphqlOpName(url) === 'ProviderAccountsReadQuery') {
+        return jsonResponse({ data: { providerAccounts: { accounts: [], runtimes: [] } } })
+      }
+      if (graphqlOpName(url) === 'IntegrationsReadQuery') {
+        return jsonResponse({ data: { personIntegrations: [] } })
+      }
       return jsonResponse({})
     }) as typeof fetch
 
     render(html`<${AccountWorkspace} subroute="providers" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
-      expect(seenUrls.some((u) => u.includes('/api/v1/auth/provider-accounts'))).toBe(true)
+      expect(seenUrls.some((u) => graphqlOpName(u) === 'ProviderAccountsReadQuery')).toBe(true)
       expect(container.querySelector('[data-testid="personal-provider-accounts-section"]')).not.toBeNull()
     })
     // The personal tab holds no host inventory: that is Settings → Providers & Models.
     expect(container.querySelector('[data-testid="host-provider-inventory-section"]')).toBeNull()
     expect(seenUrls.some((u) => u.includes('/api/v1/setup/inventory'))).toBe(false)
+  })
+
+  it('decodes every ProviderAccountKind, ProviderAccountBlocked, PersonConnectMethod, and PersonIntegrationCalls variant and fails closed on unknown enums/unions', () => {
+    const accountsRes = decodeRelayProviderAccounts({
+      accounts: [
+        { providerAccountId: 'pa-1', integrationId: 'openai', kind: 'LOGIN', blocked: null },
+        { providerAccountId: 'pa-2', integrationId: 'anthropic', kind: 'KEY_READABLE', blocked: 'REMOVAL_START_GIVEN_UP' },
+        { providerAccountId: 'pa-3', integrationId: 'google', kind: 'KEY_MISSING', blocked: 'REMOVAL_KEY_NOT_REMOVED' },
+        { providerAccountId: 'pa-4', integrationId: 'xai', kind: 'KEY_UNREADABLE', blocked: 'REMOVAL_HOME_NOT_REMOVED' },
+        { providerAccountId: 'pa-5', integrationId: 'openrouter', kind: 'KEY_NOT_LOOKED_AT', blocked: 'REPLACEMENT_START_GIVEN_UP' },
+      ],
+      runtimes: [
+        { runtimeId: 'rt-1', providerAccountId: 'pa-1' },
+        { runtimeId: 'rt-orphan', providerAccountId: 'pa-missing' },
+      ],
+    })
+    expect(accountsRes).toEqual({
+      ok: true,
+      value: {
+        provider_accounts: [
+          { provider_account_id: 'pa-1', integration_id: 'openai', kind: 'login' },
+          { provider_account_id: 'pa-2', integration_id: 'anthropic', kind: 'key', key: 'readable', removal: 'start_given_up' },
+          { provider_account_id: 'pa-3', integration_id: 'google', kind: 'key', key: 'key_missing', removal: 'key_not_removed' },
+          { provider_account_id: 'pa-4', integration_id: 'xai', kind: 'key', key: 'key_unreadable', removal: 'home_not_removed' },
+          { provider_account_id: 'pa-5', integration_id: 'openrouter', kind: 'key', key: 'not_looked_at', replacement: 'start_given_up' },
+        ],
+        runtimes: [
+          { runtime_id: 'rt-1', provider_account_id: 'pa-1', integration_id: 'openai' },
+          { runtime_id: 'rt-orphan', provider_account_id: 'pa-missing' },
+        ],
+      },
+    })
+
+    expect(decodeRelayProviderAccounts({
+      accounts: [{ providerAccountId: 'pa-bad', integrationId: 'openai', kind: '%future added value', blocked: null }],
+      runtimes: [],
+    }).ok).toBe(false)
+    expect(decodeRelayProviderAccounts({
+      accounts: [{ providerAccountId: 'pa-bad', integrationId: 'openai', kind: 'LOGIN', blocked: '%future added value' }],
+      runtimes: [],
+    }).ok).toBe(false)
+
+    const integrationsRes = decodeRelayPersonIntegrations([
+      {
+        integrationId: 'openai',
+        displayName: 'OpenAI',
+        connect: ['LOGIN', 'KEY'],
+        models: ['gpt-5'],
+        calls: { __typename: 'PersonIntegrationCallsAllowed', allowed: true },
+      },
+      {
+        integrationId: 'a1',
+        displayName: 'A1',
+        connect: ['KEY'],
+        models: [],
+        calls: { __typename: 'PersonIntegrationCallsRefused', refusal: 'NATIVE_UNPUBLISHED' },
+      },
+      {
+        integrationId: 'a2',
+        displayName: 'A2',
+        connect: ['LOGIN'],
+        models: [],
+        calls: { __typename: 'PersonIntegrationCallsRefused', refusal: 'NATIVE_TOOLS_REACH_OTHER_HOMES' },
+      },
+      {
+        integrationId: 'a3',
+        displayName: 'A3',
+        connect: [],
+        models: [],
+        calls: { __typename: 'PersonIntegrationCallsRefused', refusal: 'NATIVE_TOOLS_REACH_PERSON_HOMES' },
+      },
+      {
+        integrationId: 'a4',
+        displayName: 'A4',
+        connect: [],
+        models: [],
+        calls: { __typename: 'PersonIntegrationCallsRefused', refusal: 'PERSON_HOMES_UNREAD' },
+      },
+    ])
+    expect(integrationsRes).toEqual({
+      ok: true,
+      value: {
+        integrations: [
+          { integration_id: 'openai', display_name: 'OpenAI', connect: ['login', 'key'], models: ['gpt-5'], calls: 'allowed' },
+          { integration_id: 'a1', display_name: 'A1', connect: ['key'], models: [], calls: 'refused', refusal: 'native_unpublished' },
+          { integration_id: 'a2', display_name: 'A2', connect: ['login'], models: [], calls: 'refused', refusal: 'native_tools_reach_other_homes' },
+          { integration_id: 'a3', display_name: 'A3', connect: [], models: [], calls: 'refused', refusal: 'native_tools_reach_person_homes' },
+          { integration_id: 'a4', display_name: 'A4', connect: [], models: [], calls: 'refused', refusal: 'person_homes_unread' },
+        ],
+      },
+    })
+
+    expect(decodeRelayPersonIntegrations([
+      {
+        integrationId: 'bad-connect',
+        displayName: 'Bad',
+        connect: ['%future added value'],
+        models: [],
+        calls: { __typename: 'PersonIntegrationCallsAllowed', allowed: true },
+      },
+    ]).ok).toBe(false)
+    expect(decodeRelayPersonIntegrations([
+      {
+        integrationId: 'bad-refusal',
+        displayName: 'Bad',
+        connect: ['KEY'],
+        models: [],
+        calls: { __typename: 'PersonIntegrationCallsRefused', refusal: '%future added value' },
+      },
+    ]).ok).toBe(false)
+    expect(decodeRelayPersonIntegrations([
+      {
+        integrationId: 'bad-union',
+        displayName: 'Bad',
+        connect: ['KEY'],
+        models: [],
+        calls: { __typename: '%other' },
+      },
+    ]).ok).toBe(false)
   })
 })

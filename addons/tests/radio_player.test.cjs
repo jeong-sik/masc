@@ -880,6 +880,7 @@ function videoReceiver(options = {}) {
     playing(seconds) { at = seconds; signal(1); },
     buffer() { signal(3); },
     pause() { signal(2); },
+    blocked() { events.onAutoplayBlocked(); },
     position(seconds) { at = seconds; },
     failed() { events.onError({ data: 5 }); },
   };
@@ -1123,6 +1124,48 @@ test("an ordinary rebuffer keeps its eight-second watch through a tab return", a
     assert.deepEqual(r.audio.plays, action === "resumed" ? [] : [0], action);
     r.radio.stop();
   }
+});
+
+test("pausing a rebuffer across refocus never reloads the video or starts a substitute", async () => {
+  for (const timing of ["before", "during", "expired"]) {
+    const r = await bufferingVideo();
+    if (timing === "before") r.pause();
+    r.radio.onVisible();
+    if (timing === "expired") await r.expire();
+    if (timing !== "before") r.pause();
+    const remaining = timing === "expired" ? 49 : 57;
+    r.radio.sync(announcedSong(remaining, { track: r.clip.playing.track }));
+    await flush();
+    await r.expireNext();
+    assert.deepEqual(r.audio.plays, [], timing);
+    assert.deepEqual(r.loads, [60], timing);
+    r.playing(120 - remaining);
+    r.buffer();
+    await r.expireNext();
+    assert.deepEqual(r.audio.plays, [0], timing);
+    r.radio.stop();
+  }
+});
+
+test("late provider events and unmute respect a paused seek until the listener retries", async () => {
+  const r = await bufferingVideo({ seek: true });
+  r.pause();
+  r.blocked();
+  r.failed();
+  r.buffer();
+  r.radio.toggleMute();
+  await r.expireNext();
+  r.radio.toggleMute();
+  await flush();
+  assert.deepEqual(r.audio.plays, []);
+  assert.deepEqual(r.loads, [60]);
+  r.radio.unmuteNow();
+  await flush();
+  assert.equal(r.loads.length, 2);
+  r.failed();
+  await flush();
+  assert.deepEqual(r.audio.plays, [0]);
+  r.radio.stop();
 });
 
 test("a song expiring mid-buffer hands back once without offering a dead retry", async () => {

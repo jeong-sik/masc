@@ -99,6 +99,7 @@
   let ytLastSeek = null;
   let ytBlockTimer = null;
   let ytBufferWatch = null;
+  let ytPausedBufferSeq = null;
   let ytRetrySegId = null;
   let ytRetryCount = 0;
 
@@ -837,7 +838,8 @@
   }
 
   function youtubeFailed(mySeq, errorCode) {
-    if (mySeq !== seq || !tuned || activeSource !== "youtube" || !activeSegId || retryPlayer(mySeq)) return;
+    if (mySeq !== seq || mySeq === ytPausedBufferSeq || !tuned || activeSource !== "youtube"
+        || !activeSegId || retryPlayer(mySeq)) return;
     // Bound both initialization and playback retries for a slot without a backup.
     if (ytRetrySegId !== activeSegId) {
       ytRetrySegId = activeSegId;
@@ -867,7 +869,7 @@
   }
 
   function youtubeBlocked(mySeq, buffering = false) {
-    if (mySeq !== seq || !tuned || activeSource !== "youtube" || ytPlaying) return;
+    if (mySeq !== seq || mySeq === ytPausedBufferSeq || !tuned || activeSource !== "youtube" || ytPlaying) return;
     // A rebuffer is not evidence that the original recording failed.
     if (buffering || outputSilent() || !retryPlayer(mySeq)) requestGesture();
   }
@@ -977,6 +979,10 @@
               } catch (_) {}
               return;
             }
+            // A pause that cancels a stall must survive refocus and late
+            // provider callbacks. Playing or loading a new deck releases it.
+            if (isPlaying) ytPausedBufferSeq = null;
+            else if (ytBufferWatch && ev.data === YT.PlayerState.PAUSED) ytPausedBufferSeq = ytLoadSeq;
             if (ev.data !== YT.PlayerState.BUFFERING) clearYouTubeBufferWatch();
             else if (ytPlaying) watchYouTubeBuffer(p, ytLoadSeq);
             ytPlaying = isPlaying;
@@ -1556,7 +1562,8 @@
     if (activeSource === "spotify") return Boolean(spotifyRequest || spSoloist) && !spPlaying && !spSoloist?.pending;
     // Keep a mid-song stall on its own clock through refocus. Reloading
     // the same video would replace that watch with a startup timeout.
-    if (activeSource === "youtube") return !ytPlaying && !ytBufferWatch && (!ytLastSeek?.pending || gestureSeq === seq);
+    if (activeSource === "youtube") return !ytPlaying && !ytBufferWatch && ytPausedBufferSeq !== seq
+      && (!ytLastSeek?.pending || gestureSeq === seq);
     if (activeSource === "apple_music") {
       return Boolean(mkInitPromise) || (mkOwner !== null && (!mkPlaying || mkInstance?.isPlaying === false));
     }
@@ -1572,6 +1579,7 @@
     applyVolume();
     if (outputSilent()) resumeProvider = false;
     if (!wasSilent || outputSilent() || !tuned || !lastSyncOnAir) return;
+    if (ytPausedBufferSeq === seq) return;
     if (awaitingFirstSnapshot) {
       resumeProvider = gestureSeq === seq || providerNeedsStart();
       return;

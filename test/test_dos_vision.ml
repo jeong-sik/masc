@@ -85,6 +85,16 @@ let test_keeper_screen_carries_the_frame () =
                    | Some blocks ->
                        List.exists (function Llm_provider.Types.Text _ -> true | _ -> false) blocks
                    | None -> false);
+                check bool "a model reads the stored image's attachment_id" true
+                  (match result.content_blocks with
+                   | Some blocks ->
+                       List.exists (function
+                         | Llm_provider.Types.Text text ->
+                             String.starts_with ~prefix:"Stored media" text
+                             && List.exists (String.starts_with ~prefix:"att_")
+                                  (String.split_on_char ' ' text)
+                         | _ -> false) blocks
+                   | None -> false);
                 let png = match result.content_blocks with
                   | Some blocks ->
                       (match List.find_map (function

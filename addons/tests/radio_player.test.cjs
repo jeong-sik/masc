@@ -157,25 +157,132 @@ function conversation(overlap = true) {
 
 function conversationReceiver(options = {}) {
   let timer, active = true;
+  const checks = [];
   const downloads = [];
   const r = receiver({
+    atob,
     setTimeout(callback, ms) {
-      if (ms === 2800) { timer = callback; return callback; }
+      if (ms <= 2800) { timer = { callback, ms }; return timer; }
       return setTimeout(callback, ms);
     },
+    clearTimeout(handle) {
+      if (handle === timer) timer = null;
+      else clearTimeout(handle);
+    },
     fetch: async url => {
-      if (url.startsWith("/on-air")) return { ok: true, json: async () => conversation(active) };
+      if (url.startsWith("/on-air")) {
+        checks.push(url);
+        return { ok: true, json: async () => options.check?.(checks.length) || conversation(active) };
+      }
       downloads.push(url);
       return { ok: true, arrayBuffer: async () => new ArrayBuffer(1) };
     },
   }, options);
-  return { ...r, downloads, async reachCue(valid = true) {
+  return { ...r, downloads, checks, pending: () => timer?.ms, async reachCue(valid = true) {
     active = valid;
-    r.advance(2.8);
-    timer();
+    const { callback, ms } = timer;
+    timer = null;
+    r.advance(ms / 1000);
+    callback();
     await flush();
   } };
 }
+
+test("an early server clock retries at opening, accepts inline audio once and respects withdrawal", async () => {
+  for (const action of ["open", "withdraw", "stale", "late"]) {
+    const early = conversation();
+    early.now = 12.799;
+    early.playing.started_at = 10;
+    early.playing.backchannel = { at_ms: 2800, duration: 0.6 };
+    const live = conversation();
+    live.playing.backchannel.audio_base64 = "AQI=";
+    const r = conversationReceiver({ check: n => n === 1 || action === "stale" ? early : live });
+    r.radio.sync(early);
+    await flush();
+    r.decodes.shift()(speech(16));
+    await flush();
+    await r.reachCue();
+    assert.ok(r.pending() >= 1 && r.pending() <= 2);
+    if (action === "withdraw") r.radio.sync(conversation(false));
+    else {
+      if (action === "late") r.advance(1);
+      await r.reachCue();
+    }
+    assert.equal(r.pending(), undefined);
+    assert.deepEqual(r.downloads, [voice(16, 0).audio_url]);
+    assert.equal(r.checks.length, ["withdraw", "late"].includes(action) ? 1 : 2);
+    assert.equal(r.decodes.length, action === "open" ? 1 : 0);
+    if (action === "open") {
+      assert.equal(new URL(r.checks[1], "https://radio.example").searchParams.get("cue"), "intro");
+      r.decodes.shift()(speech(0.6));
+      await flush();
+      assert.equal(r.starts.length, 2);
+    }
+  }
+});
+
+test("a restored tab needs a fresh snapshot to re-arm a guest while the host continues", async () => {
+  const r = conversationReceiver();
+  const original = station(10, conversation().playing);
+  r.radio.sync(original);
+  await flush();
+  r.decodes.shift()(speech(16));
+  await flush();
+  r.radio.onVisible();
+  r.radio.sync(original);
+  assert.equal(r.pending(), undefined);
+  r.radio.sync(station(10, conversation().playing));
+  await r.reachCue();
+  r.decodes.shift()(speech(0.6));
+  await flush();
+  assert.equal(r.starts.length, 2);
+  r.advance(0.2);
+  r.radio.onVisible();
+  r.radio.sync(station(13, { ...conversation().playing, elapsed: 3 }));
+  assert.equal(r.pending(), undefined);
+});
+
+test("after fresh standby a returning listener hears the opening and its one authorized guest", async () => {
+  const r = conversationReceiver();
+  r.radio.sync(station(10, null));
+  r.radio.onVisible();
+  r.radio.sync(station(11, null));
+  r.radio.sync(station(12.2, { ...conversation().playing, duration: 5, elapsed: 1.15 }));
+  await flush();
+  r.decodes.shift()(speech(5));
+  await flush();
+  assert.ok(r.starts[0].offset <= 1);
+  await r.reachCue();
+  r.decodes.shift()(speech(0.6));
+  await flush();
+  r.advance(0.1);
+  assert.equal(r.radio.sync(station(16.05, null, "intro")), "deferred");
+  assert.equal(r.starts.length, 2);
+  assert.equal(r.starts[1].source.stopped, undefined);
+  assert.equal(r.checks.length, 1);
+  r.radio.stop();
+});
+
+test("an authorized guest can finish with a natural host tail but not after a skip", async () => {
+  for (const witnessed of [true, false]) {
+    const r = conversationReceiver();
+    if (witnessed) r.radio.sync(station(10, song(1)));
+    r.radio.sync(station(11, { ...conversation().playing, duration: 5 }));
+    await flush();
+    r.decodes.shift()(speech(5));
+    await flush();
+    await r.reachCue();
+    r.decodes.shift()(speech(0.6));
+    await flush();
+    r.advance(0.1);
+    const guest = r.starts[1].source;
+    assert.equal(r.radio.sync(station(16, song(0), "intro")), "deferred");
+    assert.equal(guest.stopped, undefined);
+    r.radio.sync(station(16, song(0)));
+    assert.equal(guest.stopped, true);
+    r.radio.stop();
+  }
+});
 
 test("a timed guest shares the host's clock, ducks once and withdraws without stopping the host", async () => {
   const caption = mount();

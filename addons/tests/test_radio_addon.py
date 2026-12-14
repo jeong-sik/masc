@@ -2333,11 +2333,14 @@ id = "cinema" """))
 
         async def silence():
             stopped.set()
+            await hold.wait()
 
         with patch.object(mix.monitor, "stop_async", side_effect=silence):
             closing = asyncio.create_task(self.air.shutdown())
             try:
                 await asyncio.wait_for(stopped.wait(), 2)
+                self.assertTrue(mix.closed)
+                self.assertFalse(self.air._tick_lock.locked())
                 self.assertFalse(rendering.done())
             finally:
                 hold.set()

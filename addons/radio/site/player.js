@@ -1746,13 +1746,22 @@
     const channel = activeChannelId;
     mixer.scheduleCue(seg.id, cue, start, voiceClock.end, async signal => {
       const options = { credentials: "same-origin", cache: "no-store", signal };
-      const check = await fetch("/on-air?ch=" + encodeURIComponent(channel), options);
+      const check = await fetch("/on-air?ch=" + encodeURIComponent(channel) + "&cue=" + encodeURIComponent(seg.id), options);
       if (!check.ok || signal.aborted) return null;
       const live = await check.json();
       const part = live?.playing?.backchannel;
       if (signal.aborted || live?.channel?.id !== channel || live.state !== "live"
           || live.playing?.id !== seg.id || part?.at_ms !== cue.at_ms
-          || !VOICE_PATH_RE.test(part.audio_url)) return null;
+          || part.duration !== cue.duration || part.window_closed) return null;
+      if (!part.audio_url && Number.isFinite(live.playing.started_at) && Number.isFinite(live.now)) {
+        const waitMs = Math.ceil((live.playing.started_at + part.at_ms / 1000 - live.now) * 1000);
+        return waitMs > 0 ? { waitMs } : null;
+      }
+      if (!VOICE_PATH_RE.test(part.audio_url)) return null;
+      if (part.audio_base64) {
+        const bytes = Uint8Array.from(atob(part.audio_base64), c => c.charCodeAt(0)).buffer;
+        return { bytes, speaker: part.speaker, text: part.text };
+      }
       const audio = await fetch(part.audio_url, options);
       return audio.ok ? { bytes: await audio.arrayBuffer(), speaker: part.speaker, text: part.text } : null;
     }, bytes => decodeAudioCompat(audioCtx, bytes));
@@ -2532,12 +2541,12 @@
     },
     sync(onAir, extraDriftSec, opts) {
       if (awaitingFirstSnapshot && onAir && snapshotBeforeReturn === onAir) return;
-      syncCue(onAir);
       const extraDrift = Math.max(0, Number(extraDriftSec) || 0);
       // Finishing the previous voice ages the playback clock, but the listener
       // already witnessed this poll, even if it showed a brief standby.
       const observedDrift = opts?.observedDrift ?? extraDrift;
       if (tuned && (!awaitingFirstSnapshot || voiceSource) && holdForVoice(onAir, extraDrift, observedDrift)) {
+        mixer?.finishCue(activeSegId);
         if (awaitingFirstSnapshot) {
           restoredItem = onAir.playing?.id ?? null;
           awaitingFirstSnapshot = false;
@@ -2549,6 +2558,8 @@
       const receivedAt = performance.now();
       const remSpeech = remainingVoiceTailSec(onAir);
       if (remSpeech !== null) {
+        if (onAir.finished_voice_ids?.[0] === activeSegId) mixer?.finishCue(activeSegId);
+        else mixer?.stopCue();
         // Keep the current stage and audio together. New polls can refresh the
         // next song, but cannot extend the timeout when Web Audio is suspended.
         pendingAfterVoice = { onAir, receivedAt, extraDrift, observedDrift };
@@ -2628,6 +2639,7 @@
         snapshotBeforeReturn = null;
       }
       const force = restartDirect || restartProvider || Boolean(opts && opts.force);
+      syncCue(onAir);
       const segHasVoice = Boolean(
         seg && (seg.kind === "voice" || seg.kind === "spot") && seg.audio_url
         && (VOICE_PATH_RE.test(seg.audio_url) || MEDIA_PATH_RE.test(seg.audio_url))
@@ -2803,7 +2815,6 @@
           && seg.id === activeSegId && stageYtKey === activeStageYtId
           && desiredDeckKey === activeDeckKey && (activeRoute === (route?.key || null) || sameApplePlayer)) {
         activeRoute = route?.key || null;
-        syncCue(onAir);
         if (fresh && refreshInterval) refreshInterval(playbackClock(seg));
         refreshYouTubeClock(stageYtKey ? stage : seg, restoring);
         return;

@@ -780,7 +780,6 @@ class AirEngine:
     async def shutdown(self):
         async with self._tick_lock:
             self._shutting_down = True
-            await self.panel_mix.stop()
             self._host_turns.clear()
             tasks = [t for t in self._fallback_tasks.values() if not t.done()]
             for task in tasks:
@@ -788,7 +787,10 @@ class AirEngine:
                     task.cancel()
             self._fallback_channels.clear()
             self._fallback_retry_after.clear()
-            await self._discard_standby(list(self._standby))
+        # Close the cue gate before waiting on any subprocess. A slow local
+        # monitor or standby render must not hold the playout lock.
+        await self.panel_mix.stop()
+        await self._discard_standby(list(self._standby))
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
         self._fallback_tasks.clear()
@@ -1222,7 +1224,6 @@ class AirEngine:
         self._fallback_channels.clear()
         if self._shutting_down:
             self._retire_fallbacks()
-            await self._discard_standby(list(self._standby))
             return ("stop", None)
         # Cancelling in-flight audio for a removed channel can cross a
         # playout deadline. Sample the live clock after that wait.
@@ -3449,8 +3450,8 @@ class AirEngine:
                 "started_at": started,
                 "ends_at": ends,
                 "duration": max(0.0, ends - started),
-                "elapsed": round(elapsed, 2),
-                "remaining": round(remaining, 2),
+                "elapsed": elapsed,
+                "remaining": remaining,
                 "audio_url": f"/voice/{cur['audio_file']}" if cur.get("audio_file") else None,
                 "track": public_track(cur.get("track")),
                 "music_after": self.store.music_offset(cur) if cur["kind"] == SegmentKind.SPOT else None,

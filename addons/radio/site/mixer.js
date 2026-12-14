@@ -15,6 +15,7 @@
   let context = null;
   let duck = null;
   let interjection = null;
+  let lastCueId = null;
   let saved;
   try { saved = JSON.parse(window.localStorage?.getItem(key) || "{}"); } catch (_) {}
   for (const bus of buses) {
@@ -144,27 +145,41 @@
     if (caption.hidden === Boolean(active)) caption.hidden = !active;
   }
 
+  function finishCue(id) {
+    // Only already authorized playback can drain with its own host.
+    if (interjection?.id !== id || !interjection?.source) stopCue();
+  }
+
   function scheduleCue(id, data, start, end, fetchAudio, decode) {
-    if (data.window_closed) {
-      if (interjection?.id !== id || !interjection.source) stopCue();
-      return;
-    }
+    if (data.window_closed) return finishCue(id);
     if (interjection?.id === id) return;
     stopCue();
-    if (!context || start < context.currentTime || end <= start || !(data.duration > 0)) return;
+    if (lastCueId === id || !context || end <= start || !Number.isFinite(data.duration) || !(data.duration > 0)) return;
+    const deadline = Math.min(start + data.duration, end);
+    if (context.currentTime >= deadline) return;
     // Schedule a consent check, never the actual audio. No SSE connection
     // is required to suppress a withdrawal that precedes this cue.
     const cue = interjection = { id, controller: new AbortController() };
-    cue.timer = window.setTimeout(() => {
-      if (interjection !== cue || context.state !== "running" || context.currentTime >= start + data.duration) return;
-      playCue(cue, start + data.duration, end, fetchAudio, decode);
-    }, (start - context.currentTime) * 1000);
+    const check = () => {
+      if (interjection !== cue || context.state !== "running" || context.currentTime >= deadline) return;
+      playCue(cue, deadline, end, fetchAudio, decode, check);
+    };
+    cue.timer = window.setTimeout(check, Math.max(0, Math.ceil((start - context.currentTime) * 1000)));
   }
 
-  async function playCue(cue, deadline, end, fetchAudio, decode) {
+  async function playCue(cue, deadline, end, fetchAudio, decode, check) {
     try {
       const live = await fetchAudio(cue.controller.signal);
       if (interjection !== cue || !live) return;
+      if (live.waitMs > 0) {
+        // The browser timer can fire before the station clock opens. Only
+        // re-arm for a progressing clock within this same playback window.
+        if (live.waitMs < (cue.waitMs ?? Infinity) && context.currentTime + live.waitMs / 1000 < deadline) {
+          cue.waitMs = live.waitMs;
+          cue.timer = window.setTimeout(check, live.waitMs);
+        }
+        return;
+      }
       const decoded = await decode(live.bytes);
       const start = context.currentTime + 0.025;
       if (interjection !== cue || context.state !== "running" || start >= deadline
@@ -178,6 +193,7 @@
       cue.end = start + decoded.duration;
       duckHost(cue);
       source.start(start);
+      lastCueId = cue.id;
     } catch (_) {
       // A failed cue must not restart a fetch on each host poll.
       if (interjection === cue && cue.source) stopCue();
@@ -185,7 +201,7 @@
   }
 
   window.RadioMixer = {
-    scheduleCue, stopCue, showCue,
+    scheduleCue, stopCue, finishCue, showCue,
     configure, gain, setLevel, toggleMute, reset, save,
     onChange(callback) { changed = callback; },
     attach(ctx, master) {

@@ -7,6 +7,7 @@ environments while always running installer, operator CLI, and static UI checks.
 from __future__ import annotations
 
 import asyncio
+import base64
 from datetime import datetime
 import importlib.util
 import json
@@ -1462,15 +1463,35 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(question["id"], turn["voice_segment"]["id"])
         self.assertEqual(question["backchannel"], {"at_ms": 2500, "duration": 0.52})
         self.assertEqual((await self.client.get(url)).status, 404)
-        self.now += 2.5
+        check = f"/on-air?ch=main&cue={question['id']}"
+        self.now += 2.499
+        early = (await (await self.client.get(check)).json())["playing"]
+        self.assertLess(early["elapsed"], 2.5)
+        self.assertEqual(early["backchannel"], question["backchannel"])
+        self.now = question["started_at"] + 2.5
         question = (await (await self.client.get("/on-air?ch=main")).json())["playing"]
         self.assertEqual(question["backchannel"], {
             "speaker": "Guest Charlie", "text": "아하.", "at_ms": 2500, "duration": 0.52, "audio_url": url})
         clip = await self.client.get(url)
         self.assertEqual(clip.status, 200)
         self.assertEqual(clip.headers.get("Cache-Control"), "no-store")
+        inline = await self.client.get(check)
+        self.assertEqual(inline.headers.get("Cache-Control"), "no-store")
+        cue_data = (await inline.json())["playing"]["backchannel"]
+        self.assertEqual(base64.b64decode(cue_data["audio_base64"], validate=True), await clip.read())
+        other = (await (await self.client.get(check + "wrong")).json())["playing"]
+        self.assertNotIn("audio_base64", other["backchannel"])
         self.assertEqual((await self.client.get(url, headers={"Range": "bytes=0-3"})).status, 206)
-        self.now += 0.54
+        read = radio_web._read_voice_safe
+
+        def expire_during_read(*args, **kwargs):
+            result = read(*args, **kwargs)
+            self.now += 0.54
+            return result
+
+        with patch.object(radio_web, "_read_voice_safe", side_effect=expire_during_read):
+            closed = (await (await self.client.get(check)).json())["playing"]
+        self.assertEqual(closed["backchannel"], {"at_ms": 2500, "duration": 0.52, "window_closed": True})
         await self.air.tick()
         expired = (await (await self.client.get("/on-air?ch=main")).json())["playing"]
         self.assertEqual(expired["backchannel"], {"at_ms": 2500, "duration": 0.52, "window_closed": True})

@@ -10,7 +10,7 @@ import { SharedStoragePanel } from './shared-storage-panel'
 import { registerPresetFolder, removeSharedFolder } from './storage-grants'
 
 const icloudPreset: StoragePreset = {
-  id: 'icloud',
+  presetId: 'icloud',
   provider: 'ICLOUD',
   accountLabel: null,
   defaultName: 'icloud',
@@ -21,7 +21,7 @@ const icloudPreset: StoragePreset = {
 }
 
 const localPreset: StoragePreset = {
-  id: 'local',
+  presetId: 'local',
   provider: 'LOCAL',
   accountLabel: null,
   defaultName: 'shared',
@@ -32,7 +32,7 @@ const localPreset: StoragePreset = {
 }
 
 const gdrivePreset: StoragePreset = {
-  id: 'google-drive',
+  presetId: 'google-drive',
   provider: 'GOOGLE_DRIVE',
   accountLabel: 'team@example.com',
   defaultName: 'gdrive',
@@ -331,7 +331,7 @@ describe('One-touch shared storage presets and removal', () => {
 
   it('connects a writable external drive preset and renders Linux XDG fallback labels distinctly', async () => {
     const externalPreset: StoragePreset = {
-      id: 'external-0123456789ab',
+      presetId: 'external-0123456789ab',
       provider: 'EXTERNAL_DRIVE',
       accountLabel: 'Studio SSD',
       defaultName: 'external',
@@ -341,7 +341,7 @@ describe('One-touch shared storage presets and removal', () => {
       defaultNameTaken: false,
     }
     const xdgPreset: StoragePreset = {
-      id: 'local-xdg',
+      presetId: 'local-xdg',
       provider: 'LOCAL',
       accountLabel: 'XDG',
       defaultName: 'shared',
@@ -377,14 +377,14 @@ describe('One-touch shared storage presets and removal', () => {
     await view.findByText(/external 공유 폴더를 연결했습니다/)
     expect(server.writes).toEqual([{
       op: 'register',
-      variables: { presetId: externalPreset.id, name: 'external', subfolder: null },
+      variables: { presetId: externalPreset.presetId, name: 'external', subfolder: null },
     }])
     expect(quick.getByText('연결됨 · external')).toBeTruthy()
   })
 
   it.each([false, true])('checks an unverified external registration even when directoryExists is %s', async exists => {
     const drive: StoragePreset = {
-      id: 'external-0123456789ab', provider: 'EXTERNAL_DRIVE', accountLabel: 'Studio SSD',
+      presetId: 'external-0123456789ab', provider: 'EXTERNAL_DRIVE', accountLabel: 'Studio SSD',
       defaultName: 'external', targetPath: '/Volumes/Studio SSD/MASC',
       directoryExists: false, registeredName: null, defaultNameTaken: false,
     }

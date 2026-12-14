@@ -16,6 +16,7 @@ import {
   setServerBoot,
 } from './server-boot'
 import {
+  activeWorkspaceId,
   authSession,
   currentSessionEpoch,
   getActiveCsrfToken,
@@ -24,6 +25,8 @@ import {
   resolveWorkspaceUrl,
   scheduleForbiddenRoleRecheck,
   sessionEpoch,
+  workspaceTargets,
+  type AuthSession,
 } from './auth'
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
@@ -79,6 +82,7 @@ const UNSAFE_METHODS: ReadonlySet<HttpMethod> = new Set(['POST', 'PUT', 'PATCH',
 
 interface EtagCacheEntry {
   readonly epoch: number
+  readonly scopeGen: number
   readonly etag: string
   readonly parsedBody: unknown
   readonly status: number
@@ -97,10 +101,115 @@ interface SharedGetFlight {
   readonly promise: Promise<Result<RawGetOutcome, ApiError>>
 }
 
-const ETAG_CACHE_MAX_ENTRIES = 64
+const ETAG_CACHE_MAX_ENTRIES = 256
 const inflightGetsByFetch = new WeakMap<typeof fetch, Map<string, SharedGetFlight>>()
-const etagCacheByFetch = new WeakMap<typeof fetch, Map<string, EtagCacheEntry>>()
+let etagCacheByFetch = new WeakMap<typeof fetch, Map<string, EtagCacheEntry>>()
 const mutationGenByFetch = new WeakMap<typeof fetch, number>()
+
+function authSessionScopeKey(session: AuthSession): string {
+  switch (session.kind) {
+    case 'signed_in':
+      return `signed_in:${session.accountId}:${session.role}:${session.workspaceId}:${session.contentAccess ?? ''}`
+    case 'account_changed':
+      return `account_changed:${session.previousAccountId ?? ''}:${session.nextAccountId ?? ''}`
+    case 'probing':
+    case 'signed_out':
+    case 'unavailable':
+      return session.kind
+  }
+}
+
+function activeWorkspaceBaseUrl(): string {
+  const activeId = activeWorkspaceId.peek()
+  return workspaceTargets.peek().find((t) => t.id === activeId)?.baseUrl?.trim() ?? ''
+}
+
+function currentPageOrigin(): string {
+  return typeof window !== 'undefined' && window.location?.origin
+    ? window.location.origin
+    : ''
+}
+
+let etagScopeGen = 0
+let lastObservedEpoch = sessionEpoch.peek()
+let lastObservedWorkspaceId = activeWorkspaceId.peek()
+let lastObservedBaseUrl = activeWorkspaceBaseUrl()
+let lastObservedAuthScope = authSessionScopeKey(authSession.peek())
+let lastObservedOrigin = currentPageOrigin()
+
+function resetEtagCaches(): void {
+  etagScopeGen += 1
+  etagCacheByFetch = new WeakMap()
+}
+
+function syncOriginScope(): number {
+  const origin = currentPageOrigin()
+  if (origin !== lastObservedOrigin) {
+    lastObservedOrigin = origin
+    resetEtagCaches()
+  }
+  return etagScopeGen
+}
+
+// Immediately discard cached ETags on auth, role, account, workspace, baseUrl,
+// or session-epoch transitions (including test resets back to epoch 1 / probing)
+// so no cached response body can ever cross caller, workspace, or origin boundaries.
+let epochSubscribed = false
+sessionEpoch.subscribe((epoch) => {
+  if (!epochSubscribed) {
+    epochSubscribed = true
+    lastObservedEpoch = epoch
+    return
+  }
+  if (epoch !== lastObservedEpoch) {
+    lastObservedEpoch = epoch
+    resetEtagCaches()
+  }
+})
+
+let workspaceSubscribed = false
+activeWorkspaceId.subscribe((workspaceId) => {
+  if (!workspaceSubscribed) {
+    workspaceSubscribed = true
+    lastObservedWorkspaceId = workspaceId
+    lastObservedBaseUrl = activeWorkspaceBaseUrl()
+    return
+  }
+  const nextBaseUrl = activeWorkspaceBaseUrl()
+  if (workspaceId !== lastObservedWorkspaceId || nextBaseUrl !== lastObservedBaseUrl) {
+    lastObservedWorkspaceId = workspaceId
+    lastObservedBaseUrl = nextBaseUrl
+    resetEtagCaches()
+  }
+})
+
+let targetsSubscribed = false
+workspaceTargets.subscribe(() => {
+  const nextBaseUrl = activeWorkspaceBaseUrl()
+  if (!targetsSubscribed) {
+    targetsSubscribed = true
+    lastObservedBaseUrl = nextBaseUrl
+    return
+  }
+  if (nextBaseUrl !== lastObservedBaseUrl) {
+    lastObservedBaseUrl = nextBaseUrl
+    resetEtagCaches()
+  }
+})
+
+let authSubscribed = false
+authSession.subscribe((session) => {
+  const nextScope = authSessionScopeKey(session)
+  if (!authSubscribed) {
+    authSubscribed = true
+    lastObservedAuthScope = nextScope
+    return
+  }
+  if (nextScope !== lastObservedAuthScope || session.kind === 'probing') {
+    lastObservedAuthScope = nextScope
+    resetEtagCaches()
+  }
+})
 
 function currentMutationGen(fetchImpl: typeof fetch): number {
   return mutationGenByFetch.get(fetchImpl) ?? 0
@@ -108,8 +217,11 @@ function currentMutationGen(fetchImpl: typeof fetch): number {
 
 function bumpMutationGenFor(fetchImpl: typeof fetch): void {
   mutationGenByFetch.set(fetchImpl, currentMutationGen(fetchImpl) + 1)
+  // Drop in-flight pre-mutation GET flights so post-mutation reads start fresh,
+  // but preserve ETag entries: every subsequent GET still revalidates against
+  // the server via `If-None-Match` (getting 200 on mutated resources and 304 on
+  // unchanged ones).
   inflightGetsByFetch.get(fetchImpl)?.clear()
-  etagCacheByFetch.get(fetchImpl)?.clear()
 }
 
 function inflightMapFor(fetchImpl: typeof fetch): Map<string, SharedGetFlight> {
@@ -348,14 +460,15 @@ async function executeRequest<T>(
       return err({ kind: 'aborted', status: null, code: null, message: 'Request aborted', retryable: false })
     }
 
+    const startScopeGen = syncOriginScope()
     const baseHeaders = buildHeaders('GET', false, opts.headers)
     const resolvedUrl = resolveWorkspaceUrl(opts.path)
     const hdrSig = getBodyFormat + '\0' + headerSignature(baseHeaders)
     const etagEligible = opts.cache !== 'no-store' && !hasHeaderCI(opts.headers, 'if-none-match')
-    const etagKey = `${resolvedUrl}\0${hdrSig}`
+    const etagKey = `${lastObservedOrigin}\0${resolvedUrl}\0${hdrSig}`
 
     const flightGen = currentMutationGen(fetchImpl)
-    const flightKey = `${startEpoch}\0${flightGen}\0${resolvedUrl}\0${opts.cache ?? ''}\0${hdrSig}`
+    const flightKey = `${startEpoch}\0${startScopeGen}\0${flightGen}\0${resolvedUrl}\0${opts.cache ?? ''}\0${hdrSig}`
     const flights = inflightMapFor(fetchImpl)
     let flight = flights.get(flightKey)
     if (flight && flight.controller.signal.aborted) {
@@ -373,7 +486,10 @@ async function executeRequest<T>(
         }
       })
       const cachedEtag = etagEligible ? etagCacheFor(fetchImpl).get(etagKey) : undefined
-      const validCachedEtag = cachedEtag && cachedEtag.epoch === startEpoch ? cachedEtag : undefined
+      const validCachedEtag =
+        cachedEtag && cachedEtag.epoch === startEpoch && cachedEtag.scopeGen === startScopeGen
+          ? cachedEtag
+          : undefined
       const wireHeaders = validCachedEtag
         ? { ...baseHeaders, 'If-None-Match': validCachedEtag.etag }
         : baseHeaders
@@ -412,6 +528,9 @@ async function executeRequest<T>(
           }
 
           if (response.status === 304 && validCachedEtag) {
+            if (currentMutationGen(fetchImpl) === flightGen && syncOriginScope() === startScopeGen) {
+              putEtagEntry(fetchImpl, etagKey, validCachedEtag)
+            }
             return ok({
               status: validCachedEtag.status,
               ok: true,
@@ -452,15 +571,23 @@ async function executeRequest<T>(
             return err({ kind: 'epoch_stale', status: null, code: 'epoch_stale', message: 'Dropped stale response after epoch change', retryable: false })
           }
 
-          if (response.ok && etagEligible && currentMutationGen(fetchImpl) === flightGen) {
+          if (
+            response.ok
+            && etagEligible
+            && currentMutationGen(fetchImpl) === flightGen
+            && syncOriginScope() === startScopeGen
+          ) {
             const responseEtag = response.headers.get('etag')
             if (responseEtag) {
               putEtagEntry(fetchImpl, etagKey, {
                 epoch: startEpoch,
+                scopeGen: startScopeGen,
                 etag: responseEtag,
                 parsedBody,
                 status: response.status,
               })
+            } else {
+              etagCacheByFetch.get(fetchImpl)?.delete(etagKey)
             }
           }
 

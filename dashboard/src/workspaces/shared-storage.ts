@@ -60,7 +60,7 @@ const query = graphql`
       workerRevision
     }
     sharedStoragePresets {
-      id
+      presetId: id
       provider
       accountLabel
       defaultName

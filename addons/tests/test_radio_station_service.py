@@ -284,6 +284,69 @@ default_host = "host-a"
         self.assertFalse(self.link.exists())
         self.assertEqual(await asyncio.wait_for(third.wait(), 10), 0)
 
+    async def _attach_before_station(self, *, stale):
+        if stale:
+            with socket.socket(socket.AF_UNIX) as old:
+                old.bind(str(self.link))
+            self.link.chmod(0o600)
+
+        attempted = asyncio.Event()
+        info = station_service.socket_info
+        connect = asyncio.open_unix_connection
+
+        def inspect(path):
+            try:
+                return info(path)
+            except FileNotFoundError:
+                attempted.set()
+                raise
+
+        async def open_socket(path, **options):
+            try:
+                return await connect(path, **options)
+            except ConnectionRefusedError:
+                attempted.set()
+                raise
+
+        async def initialize(rx, tx):
+            tx.write(b'{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}\n')
+            await tx.drain()
+            reply = json.loads(await asyncio.wait_for(rx.readline(), 5))
+            self.assertEqual(reply["id"], 1)
+            self.assertEqual(reply["result"]["serverInfo"]["name"], "radio")
+
+        with patch.object(station_service, "socket_info", inspect), \
+                patch.object(asyncio, "open_unix_connection", open_socket), \
+                patch.object(station_service, "relay", side_effect=initialize) as stdio:
+            controller = asyncio.create_task(bridge(self.service_args()))
+            await asyncio.wait_for(attempted.wait(), 5)
+            self.assertFalse(self.state.exists())
+            service = await self.launch()
+            await asyncio.wait_for(controller, 10)
+            stdio.assert_awaited_once()
+            self.assertIsNone(service.returncode)
+
+    async def test_controller_before_socket_keeps_first_initialize(self):
+        await self._attach_before_station(stale=False)
+
+    async def test_controller_before_stale_socket_replacement_keeps_first_initialize(self):
+        await self._attach_before_station(stale=True)
+
+    async def test_controller_never_retries_a_connected_session(self):
+        service = await self.launch()
+        with patch.object(station_service, "relay", side_effect=ConnectionRefusedError) as relay_once:
+            with self.assertRaises(ConnectionRefusedError):
+                await bridge(self.service_args())
+            relay_once.assert_awaited_once()
+        self.assertIsNone(service.returncode)
+
+    async def test_controller_wait_does_not_replace_an_unrelated_file(self):
+        self.link.write_bytes(b"operator file")
+        with self.assertRaises(ValueError):
+            await bridge(self.service_args())
+        self.assertEqual(self.link.read_bytes(), b"operator file")
+        self.assertFalse(self.state.exists())
+
     async def test_unavailable_station_never_falls_back_to_a_second_clock(self):
         proxy = await self.start()
         self.assertNotEqual(await asyncio.wait_for(proxy.wait(), 15), 0)

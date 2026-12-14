@@ -18,6 +18,7 @@ from radio_mcp import frame_limit, output_pipe, serve_frames, write_frame
 
 PROBE_TIMEOUT = 1.0
 HANDSHAKE_TIMEOUT = 5.0
+CONNECT_RETRY_SECONDS = 0.05
 MAX_CLIENTS = 8
 
 
@@ -216,22 +217,33 @@ async def station_link(sock, args):
 async def bridge(args):
     """Relay one stdio lifetime, with independent backpressure in each direction."""
     path = endpoint(args.station_socket)
-    socket_info(path)
-    rx, tx = await asyncio.open_unix_connection(path)
+    tx = None
     try:
-        expected = identity(args)
-        tx.write(expected)
-        await asyncio.wait_for(tx.drain(), timeout=HANDSHAKE_TIMEOUT)
-        if await asyncio.wait_for(rx.readexactly(len(expected)), timeout=HANDSHAKE_TIMEOUT) != expected:
-            raise RuntimeError("This station does not match the installed radio controller")
+        async with asyncio.timeout(HANDSHAKE_TIMEOUT):
+            # The supervisor can launch us just before the station binds or
+            # replaces a stale socket. No bytes have crossed the link yet.
+            while True:
+                try:
+                    socket_info(path)
+                    rx, tx = await asyncio.open_unix_connection(path)
+                    break
+                except (FileNotFoundError, ConnectionRefusedError):
+                    await asyncio.sleep(CONNECT_RETRY_SECONDS)
+            expected = identity(args)
+            tx.write(expected)
+            await tx.drain()
+            if await rx.readexactly(len(expected)) != expected:
+                raise RuntimeError("This station does not match the installed radio controller")
         await relay(rx, tx)
     except BaseException:
-        tx.transport.abort()
+        if tx is not None:
+            tx.transport.abort()
         raise
     finally:
-        tx.close()
-        with contextlib.suppress(ConnectionError):
-            await tx.wait_closed()
+        if tx is not None:
+            tx.close()
+            with contextlib.suppress(ConnectionError):
+                await tx.wait_closed()
 
 
 async def relay(rx, tx):

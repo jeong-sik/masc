@@ -54,3 +54,24 @@ type validate_decision =
 | PV_Duplicated
 
 val validate_decide : count_class -> bool -> bool -> validate_decision
+
+module Verdict :
+ sig
+  type evidence =
+  | Absent
+  | Pending
+  | Settled
+  | Conflict
+
+  type decision =
+  | Insert
+  | Resume
+  | Confirm
+  | Withhold
+
+  val observe : bool -> bool -> bool -> evidence
+
+  val combine : evidence -> evidence -> evidence
+
+  val decide : evidence -> decision
+ end

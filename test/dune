@@ -1244,6 +1244,8 @@
 
 (include stanzas/test_keeper_event_queue_state_v2_working_context_signal.inc)
 
+(include stanzas/test_keeper_verdict_receipt.inc)
+
 (test
  (name test_keeper_event_queue_stimulus_admission)
  (modules test_keeper_event_queue_stimulus_admission)

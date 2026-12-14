@@ -267,7 +267,25 @@ val observe_snapshot_with_errors :
     a concurrent snapshot/WAL generation change is an explicit read error
     rather than a healthy empty projection. *)
 
+type verdict_admission = Verdict_pending | Verdict_settled
+
+val enqueue_verdict_result :
+  ?after_commit:(Keeper_event_queue.t -> unit) ->
+  base_path:string -> keeper_name:string -> Keeper_event_queue.stimulus ->
+  (verdict_admission, string) result
+(** Resolve all evidence for one approval or rejection under the owner lock.
+    [Verdict_pending] covers a new or still-pending source. [Verdict_settled]
+    confirms an earlier handoff without enqueueing or waking. Both require
+    strict snapshot durability. Any conflict or unreadable receipt is an error. *)
+
 module For_testing : sig
+  val enqueue_verdict_with_confirmation :
+    confirm_snapshot:(string -> Keeper_event_queue_state.t -> (unit, string) result) ->
+    base_path:string -> keeper_name:string -> Keeper_event_queue.stimulus ->
+    (verdict_admission, string) result
+
+  val verdict_receipt_path : owner_identity -> post_id:string -> string
+
   val ack_pending_with_before_write :
     before_write:(unit -> unit) ->
     ?after_commit:(Keeper_event_queue.t -> unit) ->

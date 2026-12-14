@@ -91,3 +91,59 @@ let validate_decide count entry_equal source_equal =
     then PV_Exact
     else if source_equal then PV_Incarnation_changed else PV_Snapshot_changed
   | CC_Many -> PV_Duplicated
+
+module Verdict =
+ struct
+  type evidence =
+  | Absent
+  | Pending
+  | Settled
+  | Conflict
+
+  type decision =
+  | Insert
+  | Resume
+  | Confirm
+  | Withhold
+
+  (** val observe : bool -> bool -> bool -> evidence **)
+
+  let observe same_post same_payload terminal =
+    if same_post
+    then if same_payload
+         then if terminal then Settled else Pending
+         else Conflict
+    else Absent
+
+  (** val combine : evidence -> evidence -> evidence **)
+
+  let combine a b =
+    match a with
+    | Absent -> b
+    | Pending ->
+      (match b with
+       | Absent -> a
+       | Pending -> Conflict
+       | Settled -> Conflict
+       | Conflict -> Conflict)
+    | Settled ->
+      (match b with
+       | Absent -> a
+       | Pending -> Conflict
+       | Settled -> Settled
+       | Conflict -> Conflict)
+    | Conflict ->
+      (match b with
+       | Absent -> a
+       | Pending -> Conflict
+       | Settled -> Conflict
+       | Conflict -> Conflict)
+
+  (** val decide : evidence -> decision **)
+
+  let decide = function
+  | Absent -> Insert
+  | Pending -> Resume
+  | Settled -> Confirm
+  | Conflict -> Withhold
+ end

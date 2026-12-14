@@ -301,3 +301,150 @@ Proof.
   - repeat (constructor; [simpl; intuition discriminate |]); constructor.
   - repeat (constructor; [simpl; intuition discriminate |]); constructor.
 Qed.
+
+(** Reconciliation can race the earlier publication's removal from
+    pending. Accumulate all evidence for this Keeper and post. Two pending
+    entries are inconsistent. Several matching terminal records are normal
+    while a projection is being retired. Delivery only confirms the handoff
+    to the queue, including a later cancellation or transfer. *)
+Module Verdict.
+
+Inductive evidence := Absent | Pending | Settled | Conflict.
+Inductive decision := Insert | Resume | Confirm | Withhold.
+
+Definition observe (same_post same_payload terminal : bool) :=
+  if same_post then
+    if same_payload then if terminal then Settled else Pending
+    else Conflict
+  else Absent.
+
+Definition combine a b :=
+  match a, b with
+  | Absent, e | e, Absent => e
+  | Settled, Settled => Settled
+  | _, _ => Conflict
+  end.
+
+Definition collect entries := fold_right combine Absent entries.
+
+Definition decide evidence :=
+  match evidence with
+  | Absent => Insert
+  | Pending => Resume
+  | Settled => Confirm
+  | Conflict => Withhold
+  end.
+
+Theorem observe_exact post payload terminal :
+  observe post payload terminal = Settled <->
+  post = true /\ payload = true /\ terminal = true.
+Proof. destruct post, payload, terminal; simpl; intuition congruence. Qed.
+
+Theorem order_independent a b rest :
+  combine a (combine b rest) = combine b (combine a rest).
+Proof. destruct a,b,rest; reflexivity. Qed.
+
+Theorem evidence_append xs ys :
+  collect (xs ++ ys) = combine (collect xs) (collect ys).
+Proof.
+  induction xs as [|x xs IH]; [reflexivity|].
+  change (combine x (collect (xs ++ ys)) = combine (combine x (collect xs)) (collect ys)).
+  rewrite IH. destruct x, (collect xs), (collect ys); reflexivity.
+Qed.
+
+Theorem insert_iff entries :
+  decide (collect entries) = Insert <-> Forall (fun x => x = Absent) entries.
+Proof.
+  induction entries as [|x xs IH].
+  - split; constructor.
+  - rewrite Forall_cons_iff, <- IH.
+    cbn [collect fold_right]. fold (collect xs).
+    destruct x, (collect xs); simpl; intuition congruence.
+Qed.
+
+Theorem resume_iff entries :
+  decide (collect entries) = Resume <->
+  exists before after, entries = before ++ Pending :: after /\
+    Forall (fun e => e = Absent) before /\ Forall (fun e => e = Absent) after.
+Proof.
+  split.
+  - induction entries as [|e es IH]; [discriminate|].
+    change (collect (e :: es)) with (combine e (collect es)).
+    destruct e.
+    + intro D. destruct (IH D) as (b & a & -> & B & A).
+      exists (Absent :: b), a. split; [reflexivity|]. split; auto.
+    + intro D. exists [], es. split; [reflexivity|]. split; [constructor|].
+      apply insert_iff. destruct (collect es); simpl in *; congruence.
+    + destruct (collect es); discriminate.
+    + destruct (collect es); discriminate.
+  - intros (b & a & -> & B & A).
+    apply insert_iff in B, A. rewrite evidence_append.
+    change (decide (combine (collect b) (combine Pending (collect a))) = Resume).
+    destruct (collect b), (collect a); simpl in *; congruence.
+Qed.
+
+Theorem confirm_iff entries :
+  decide (collect entries) = Confirm <->
+  In Settled entries /\ Forall (fun x => x = Absent \/ x = Settled) entries.
+Proof.
+  induction entries as [|e es IH].
+  - simpl. intuition congruence.
+  - assert (Clean : Forall (fun x => x = Absent \/ x = Settled) es <->
+        (collect es = Absent \/ collect es = Settled)).
+    { clear IH. induction es as [|r rs H]; [simpl; intuition|].
+      rewrite Forall_cons_iff, H. change (collect (r :: rs)) with (combine r (collect rs)).
+      destruct r, (collect rs); simpl; intuition congruence. }
+    rewrite Forall_cons_iff, Clean. rewrite Clean in IH.
+    change (collect (e :: es)) with (combine e (collect es)).
+    destruct e, (collect es); simpl in *; intuition congruence.
+Qed.
+
+Theorem conflict_dominates before after :
+  decide (collect (before ++ Conflict :: after)) = Withhold.
+Proof.
+  rewrite evidence_append.
+  change (decide (combine (collect before) (combine Conflict (collect after))) = Withhold).
+  destruct (collect before), (collect after); reflexivity.
+Qed.
+
+Theorem settled_never_requeues before after :
+  decide (collect (before ++ Settled :: after)) = Confirm \/
+  decide (collect (before ++ Settled :: after)) = Withhold.
+Proof.
+  rewrite evidence_append.
+  change (decide (combine (collect before) (combine Settled (collect after))) = Confirm \/
+          decide (combine (collect before) (combine Settled (collect after))) = Withhold).
+  destruct (collect before), (collect after); simpl; auto.
+Qed.
+
+Theorem project_then_retire others :
+  decide (collect (Settled :: Settled :: others)) =
+  decide (collect (Settled :: others)).
+Proof.
+  change (decide (combine Settled (combine Settled (collect others))) =
+          decide (combine Settled (collect others))).
+  destruct (collect others); reflexivity.
+Qed.
+Theorem left_scan entries acc :
+  fold_left combine entries acc = combine acc (collect entries).
+Proof.
+  revert acc. induction entries as [|e es IH]; intro acc.
+  - destruct acc; reflexivity.
+  - change (fold_left combine es (combine acc e) =
+            combine acc (combine e (collect es))).
+    rewrite IH. destruct acc,e,(collect es); reflexivity.
+Qed.
+
+Theorem interrupted_publication rows :
+  decide (collect rows) = Insert ->
+  decide (collect (Pending :: rows)) = Resume /\
+  decide (collect (Settled :: rows)) = Confirm /\
+  decide (collect (Pending :: Settled :: rows)) = Withhold.
+Proof.
+  change (decide (collect rows) = Insert ->
+     decide (combine Pending (collect rows)) = Resume /\
+     decide (combine Settled (collect rows)) = Confirm /\
+     decide (combine Pending (combine Settled (collect rows))) = Withhold).
+  destruct (collect rows); simpl; intuition congruence.
+Qed.
+End Verdict.

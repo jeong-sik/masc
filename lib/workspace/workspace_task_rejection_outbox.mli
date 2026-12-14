@@ -46,6 +46,11 @@ val pending_in_backlog :
     [committed_at]. A delivered relation may still authorize intake, but
     cannot authorize another delivery or a release. *)
 
+val is_retired :
+  Workspace_utils_backend_setup.config -> item:Masc_domain.pending_completion_rejection -> bool
+(** A fresh authoritative snapshot positively retires this submission.
+    An unreadable or conflicting source never suppresses a retry. *)
+
 type 'a publication = Published of 'a | Superseded
 
 val deliver_if_pending :

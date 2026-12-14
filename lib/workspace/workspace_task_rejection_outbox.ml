@@ -85,6 +85,11 @@ let inspect (backlog : D.backlog) (item : D.pending_completion_rejection) =
   | Source.Conflict -> Error "conflicting pending completion rejection"
   | Source.Current -> Ok Current
 
+let is_retired config ~item =
+  match Workspace_backlog.read_backlog_r config with
+  | Ok backlog -> inspect backlog item = Ok Obsolete
+  | Error _ -> false
+
 let pending_in_backlog backlog ~(item : D.pending_completion_rejection) =
   let* current = inspect backlog item in
   match current with

@@ -3,6 +3,11 @@ val pending :
   Workspace_utils_backend_setup.config ->
   (Masc_domain.pending_completion_approval list, string) result
 
+val is_retired :
+  Workspace_utils_backend_setup.config -> item:Masc_domain.pending_completion_approval -> bool
+(** A fresh authoritative snapshot positively retires this submission.
+    An unreadable or conflicting source never suppresses a retry. *)
+
 type 'a publication = Published of 'a | Superseded
 
 val deliver_if_pending :

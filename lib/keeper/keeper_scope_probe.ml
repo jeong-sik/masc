@@ -4,12 +4,14 @@ type outcome =
   | Answered
   | Refused_without_reason of Agent_core.Error.t
   | Payment_refused of Agent_core.Error.t
+  | Wait_stated of Agent_core.Error.t
   | Inconclusive of Agent_core.Error.t
 
 let outcome_label = function
   | Answered -> "answered"
   | Refused_without_reason (_ : Agent_core.Error.t) -> "refused_without_reason"
   | Payment_refused (_ : Agent_core.Error.t) -> "payment_refused"
+  | Wait_stated (_ : Agent_core.Error.t) -> "provider_wait"
   | Inconclusive (_ : Agent_core.Error.t) -> "inconclusive"
 
 let refused_without_reason = function
@@ -74,9 +76,15 @@ let outcome_of_result ~provider = function
     let error =
       Agent_core.Provider_failure_attribution.core_error_of_http_error ~provider http_error
     in
-    (match Keeper_runtime_failure_route.hard_quota_source error with
-     | Some Keeper_runtime_failure_route.Payment_refused -> Payment_refused error
-     | Some Keeper_runtime_failure_route.Provider_quota_refused | None ->
+    let module Route = Keeper_runtime_failure_route in
+    (match Route.route_of_error ~boundary:Route.Agent_core_execution error with
+     | Retry_after_observed
+         { retry_class = Rate_limited | Hard_quota _; retry_after = Some _ } ->
+       Wait_stated error
+     | Retry_after_observed { retry_class = Hard_quota Payment_refused; retry_after = None } ->
+       Payment_refused error
+     | Retry_after_observed _ | Rotate_now _ | Exhausted_visible_alive _
+     | Wait_for_stated_release _ ->
        if refused_without_reason error then Refused_without_reason error else Inconclusive error)
 
 let probe ~sw ~net ~provider config =
@@ -87,12 +95,6 @@ let probe ~sw ~net ~provider config =
     outcome_of_result ~provider
       (Keeper_provider_subcall.complete ~sw ~net ~clock ~config ~messages ())
 
-(* An answer to the smallest request is an answer on the scope, the same
-   observation a turn's answer leaves. *)
-let answered ~scope =
-  Runtime_candidate_standing.observe ~candidate:None ~quota_scope:(Some scope)
-    (Runtime_candidate_standing.Answered { started_at = None })
-
 let note_after_send ~now ~scope ~error_of result =
   (match error_of result with
    | Some error when refused_without_reason error ->
@@ -101,8 +103,17 @@ let note_after_send ~now ~scope ~error_of result =
    | Some (_ : Agent_core.Error.t) | None -> ());
   result
 
-let around_attempt ~now ~scope ~probe ~send ~error_of ~skipped =
+let around_attempt ~now ~scope ~candidate ~waiting_error ~probe ~send ~error_of ~skipped =
   let send_and_note () = note_after_send ~now ~scope ~error_of (send ()) in
+  let resume () =
+    (* While checking, a different Keeper may have learnt a provider deadline
+       for the account or this binding. Reapply the walk's K1 rule. *)
+    match Runtime_candidate_standing.stated_until ~now:(now ())
+            ~quota_scope_of:(fun _ -> Some scope)
+            ~candidate_backpressure_of:Option.some candidate with
+    | Some release_at -> skipped (waiting_error ~release_at)
+    | None -> send_and_note ()
+  in
   match Runtime_credential_refusal.refused ~scope with
   | Some (Runtime_credential_refusal.Credential_rejected, _) -> send_and_note ()
   | (Some ((Runtime_credential_refusal.Refused_without_reason
@@ -114,15 +125,15 @@ let around_attempt ~now ~scope ~probe ~send ~error_of ~skipped =
          suppress the turn only if that request repeats a known refusal. *)
       match probe () with
       | Answered ->
-        (match payment with
-         | None -> answered ~scope
-         | Some observation ->
-           Runtime_quota_window.payment_answered observation;
-           if Option.is_some refusal then Runtime_credential_refusal.note_answered ~scope);
-        send_and_note ()
+        Option.iter Runtime_quota_window.payment_answered payment;
+        Option.iter (Runtime_credential_refusal.probe_answered ~scope) refusal;
+        resume ()
+      | Wait_stated error -> skipped error
       | Payment_refused error when Option.is_some payment -> skipped error
-      | Refused_without_reason error when Option.is_some refusal ->
-        Runtime_credential_refusal.note_refused ~scope ~at:(now ())
-          Runtime_credential_refusal.Every_request_refused;
-        skipped error
-      | Payment_refused _ | Refused_without_reason _ | Inconclusive _ -> send_and_note ()
+      | Refused_without_reason error ->
+        (match refusal with
+         | Some observed ->
+           Runtime_credential_refusal.probe_refused ~scope ~at:(now ()) observed;
+           skipped error
+         | None -> resume ())
+      | Payment_refused _ | Inconclusive _ -> resume ()

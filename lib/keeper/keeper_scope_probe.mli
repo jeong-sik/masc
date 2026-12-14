@@ -30,14 +30,16 @@ type outcome =
   | Refused_without_reason of Agent_core.Error.t
       (** refused with no machine-readable reason, as {!refused_without_reason} reads it *)
   | Payment_refused of Agent_core.Error.t
-      (** The small request received a typed HTTP 402. *)
+      (** The small request received a typed HTTP 402 without a stated wait. *)
+  | Wait_stated of Agent_core.Error.t
+      (** A rate or quota response named a usable wait. The walk handles it. *)
   | Inconclusive of Agent_core.Error.t
       (** failed some other way (a timeout, a rate limit, a refused
           credential, an empty reply): it neither proves nor clears a note *)
 
 val outcome_label : outcome -> string
-(** ["answered"], ["refused_without_reason"], ["payment_refused"] or
-    ["inconclusive"], for the runtime manifest. *)
+(** ["answered"], ["refused_without_reason"], ["payment_refused"],
+    ["provider_wait"] or ["inconclusive"], for the runtime manifest. *)
 
 val refused_without_reason : Agent_core.Error.t -> bool
 (** The provider refused the request body and the reply named nothing the
@@ -73,6 +75,8 @@ val probe :
 val around_attempt :
   now:(unit -> float) ->
   scope:Runtime_quota_window.scope ->
+  candidate:Runtime_candidate_backpressure.candidate ->
+  waiting_error:(release_at:float -> Agent_core.Error.t) ->
   probe:(unit -> outcome) ->
   send:(unit -> 'r) ->
   error_of:('r -> Agent_core.Error.t option) ->
@@ -80,8 +84,9 @@ val around_attempt :
   'r
 (** One attempt on [scope], as the module comment says. At most one [probe]
     runs before [send], even if the scope has both reasons for checking.
-    [skipped e] takes the new error only when it repeats a refusal observed
-    on this scope. A rejected credential does not trigger a probe.
+    [skipped e] takes a repeated refusal or a new provider-stated wait.
+    [waiting_error] projects a deadline learned by another attempt during
+    the probe. A rejected credential does not trigger a probe.
     After [send], an error
     {!refused_without_reason} reads notes [Refused_without_reason] at
     [now ()], unless the scope is noted [Every_request_refused], which it

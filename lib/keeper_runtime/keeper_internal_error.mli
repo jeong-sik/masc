@@ -230,11 +230,12 @@ and masc_internal_error =
       runtime_id : string;
       release_at : float;
     }
-      (** Every candidate in the walk is inside a provider-stated wait (429
-          Retry-After or dated quota reset), so no provider call was made
-          (RFC-provider-path-rest §6.1, K3). [runtime_id] names the candidate
-          whose stated release is earliest, and [release_at] is that time
-          (Unix seconds). *)
+      (** A provider-stated wait (429 Retry-After or dated quota reset)
+          holds a turn. At walk entry all candidates wait and [runtime_id]
+          names the first to return (RFC-provider-path-rest §6.1, K3).
+          During a scope check only this candidate may have begun waiting,
+          so the walk can still try a callable sibling. [release_at] is
+          the provider's release time in Unix seconds. *)
 
 val runtime_runner_execute_site : string
 

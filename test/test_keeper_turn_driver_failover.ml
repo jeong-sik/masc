@@ -5965,6 +5965,8 @@ let run_probe_attempt ~scope ~probe_answers ~sent =
     Scope_probe.around_attempt
       ~now:(fun () -> 1_000.)
       ~scope
+      ~candidate:(quota_lane_candidate "other.test_model")
+      ~waiting_error:(fun ~release_at:_ -> Alcotest.fail "unexpected provider wait")
       ~probe
       ~send:(fun () ->
         incr sends;
@@ -6168,6 +6170,29 @@ let test_a_quota_hint_that_names_no_time_is_recorded_as_observed () =
               ~now:(Unix.gettimeofday () +. 1.0)))
       [ None; Some 0.0; Some (-30.0); Some Float.nan ];
     reset_quota_lane_rests ())
+;;
+
+let test_a_wait_learned_during_check_leaves_another_account_callable () =
+  with_runtime_config runtime_toml_quota_lane (fun () ->
+    reset_quota_lane_rests ();
+    Fun.protect ~finally:reset_quota_lane_rests (fun () ->
+      let first = "shared_a.test_model" and other = "other.test_model" in
+      let scope = Option.get (Runtime.quota_scope_of_runtime_id first) in
+      let attempted = ref [] in
+      let try_candidate runtime_id =
+        attempted := runtime_id :: !attempted;
+        if String.equal runtime_id first then (
+          let release_at = Unix.gettimeofday () +. 60. in
+          Runtime_quota_window.note_exhausted ~scope ~source:Payment_refused
+            ~resets_at:release_at;
+          Error (Keeper_internal_error.core_error_of_masc_internal_error
+                   (Provider_paths_waiting { runtime_id; release_at })))
+        else Ok ()
+      in
+      let result = walk_once try_candidate [first; "shared_b.test_model"; other] in
+      Alcotest.(check bool) "other account answers" true (Result.is_ok result);
+      Alcotest.(check (list string)) "skip the held sibling, try the other account"
+        [first; other] (List.rev !attempted)))
 ;;
 
 let test_the_production_answer_test_reads_provider_turns () =
@@ -11645,6 +11670,8 @@ let () =
             test_other_outcomes_send_no_smallest_request_and_note_nothing;
           Alcotest.test_case "a quota hint that names no time is recorded as observed" `Quick
             test_a_quota_hint_that_names_no_time_is_recorded_as_observed;
+          Alcotest.test_case "a wait learned during a check leaves another account callable" `Quick
+            test_a_wait_learned_during_check_leaves_another_account_callable;
           Alcotest.test_case "a deferred suffix waits only while its walk head rests" `Quick
             test_a_deferred_suffix_waits_only_while_its_walk_head_rests;
           Alcotest.test_case "short provider wait keeps a later throttle" `Quick

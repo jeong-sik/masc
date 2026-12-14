@@ -1475,11 +1475,19 @@ let attempt_runtime_candidates
          else true
        in
        let error_is_retryable =
-         lane_should_retry
-           ~is_last
-           ~allow_retry:true
-           ~allow_accept_no_progress_retry
-           error
+         match route with
+         | Keeper_runtime_failure_route.Wait_for_stated_release _ ->
+           (* This candidate came under a wait during its scope check.
+              The rest of the walk still has its own eligibility. *)
+           not is_last
+         | Keeper_runtime_failure_route.Retry_after_observed _
+         | Keeper_runtime_failure_route.Rotate_now _
+         | Keeper_runtime_failure_route.Exhausted_visible_alive _ ->
+           lane_should_retry
+             ~is_last
+             ~allow_retry:true
+             ~allow_accept_no_progress_retry
+             error
        in
        (* Read once the attempt has ended, so it is that attempt's last
           composition and an overflow kept for a later report keeps it. *)
@@ -4060,11 +4068,15 @@ let run_named
             }
           in
           (* Check an unexplained refusal or an observed 402 without a reset
-             before assembling this turn. Only a repeat of a known refusal
-             skips the turn (RFC quotas-says-who-works-what-is-usable-and-when-limits-free §4 Q1). *)
+             before assembling this turn. Respect a provider wait learned
+             during the check (RFC-provider-path-rest §6.1 K1). *)
           Keeper_scope_probe.around_attempt
             ~now:Unix.gettimeofday
             ~scope:(Runtime_instance.quota_scope_of_runtime runtime)
+            ~candidate:runtime.candidate_backpressure
+            ~waiting_error:(fun ~release_at ->
+              Keeper_internal_error.core_error_of_masc_internal_error
+                (Provider_paths_waiting { runtime_id = attempt_runtime_id; release_at }))
             ~probe:(fun () ->
               let outcome =
                 Keeper_scope_probe.probe ~sw ~net ~provider:runtime.provider.id provider_config
@@ -4084,8 +4096,8 @@ let run_named
               | Error error -> Some error)
             ~skipped:(fun error ->
               Option.iter (fun consume -> consume ()) on_deferred_runtime_consumed;
-              (* The provider saw the smallest request, and [error] is its
-                 answer: dispatched, though the turn's request was not. *)
+              (* The small request was dispatched. A repeat or a newly
+                 stated wait leaves the turn's own request unsent. *)
               ( Error error
               , None
               , Keeper_provider_attempt_effect.No_effect_observed

@@ -59,6 +59,14 @@ val note_answered : scope:Runtime_quota_window.scope -> unit
 val refused : scope:Runtime_quota_window.scope -> (refusal * float) option
 (** [scope]'s last refusal with no answer since, and when it was noted. *)
 
+val probe_answered : scope:Runtime_quota_window.scope -> refusal * float -> unit
+(** Clear only the observation returned by {!refused} before the probe.
+    A sibling's later refusal survives even if its kind and timestamp match. *)
+
+val probe_refused : scope:Runtime_quota_window.scope -> at:float -> refusal * float -> unit
+(** Promote that same observation to [Every_request_refused] only if it
+    still holds when the probe finishes. *)
+
 val refused_at : scope:Runtime_quota_window.scope -> float option
 (** When [scope] was last refused for a fact about the account
     ([Credential_rejected] or [Every_request_refused]) with no answer since.

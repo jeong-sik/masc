@@ -18,8 +18,13 @@ let isolated f () =
   Fun.protect ~finally:clear f
 ;;
 
-let attempt ?(at = now) ~probe send =
-  Probe.around_attempt ~now:at ~scope ~probe ~send
+let candidate () =
+  Runtime_candidate_backpressure.create_candidate
+    ~binding:(Http_binding_unavailable "payment-fixture")
+
+let attempt ?(at = now) ?(candidate = candidate ())
+    ?(waiting_error = fun ~release_at:_ -> fail "unexpected provider wait") ~probe send =
+  Probe.around_attempt ~now:at ~scope ~candidate ~waiting_error ~probe ~send
     ~error_of:(function Ok _ -> None | Error error -> Some error)
     ~skipped:(fun error -> Error error)
 ;;
@@ -97,18 +102,57 @@ let test_fresh_reset_survives_skip () =
 ;;
 
 let test_late_answer_preserves_newer_observation () =
+  List.iter (fun (payment_first, request_first) ->
+    Window.reset_for_testing ();
+    Refusal.note_answered ~scope;
+    if payment_first then payment ();
+    if request_first then Refusal.note_refused ~scope ~at:(now ()) Refused_without_reason;
+    let probe () =
+      payment ();
+      Refusal.note_refused ~scope ~at:(now ()) Credential_rejected;
+      Probe.Answered
+    in
+    let result = attempt ~probe (fun () -> Ok ()) in
+    check bool "turn reached send" true (Result.is_ok result);
+    check bool "sibling payment refusal remains" true
+      (Option.is_some (Window.observed_payment ~scope ~now:(now ())));
+    check bool "sibling credential refusal remains" true
+      (Option.map fst (Refusal.refused ~scope) = Some Refusal.Credential_rejected))
+    [true, false; false, true; true, true]
+;;
+
+let test_wait_stated_by_probe () =
   payment ();
-  let probe () =
+  let probe () = refused ~code:429 ~retry_after_header:60. "{}" in
+  match attempt ~probe (fun () -> fail "sent before Retry-After") with
+  | Error (Agent_core.Error.Api (Llm_provider.Retry.RateLimited { retry_after = Some 60.; _ })) -> ()
+  | _ -> fail "the walk needs the check's Retry-After"
+;;
+
+let test_wait_stated_while_checking () =
+  let check_wait note reply =
+    Window.reset_for_testing ();
     payment ();
-    Refusal.note_refused ~scope ~at:(now ()) Credential_rejected;
-    Probe.Answered
+    let candidate = candidate () and started = now () in
+    let probe () = note candidate started; reply in
+    let waiting_error ~release_at =
+      check (float 0.001) "original provider deadline" (started +. 60.) release_at;
+      Agent_core.Error.Internal "fixture wait"
+    in
+    match attempt ~candidate ~waiting_error ~probe (fun () -> fail "sent during a wait") with
+    | Error (Agent_core.Error.Internal "fixture wait") -> ()
+    | _ -> fail "expected the new wait"
   in
-  let result = attempt ~probe (fun () -> Ok ()) in
-  check bool "turn reached send" true (Result.is_ok result);
-  check bool "sibling payment refusal remains" true
-    (Option.is_some (Window.observed_payment ~scope ~now:(now ())));
-  check bool "sibling credential refusal remains" true
-    (Option.map fst (Refusal.refused ~scope) = Some Refusal.Credential_rejected)
+  let account _ started =
+    Window.note_exhausted ~scope ~source:Payment_refused ~resets_at:(started +. 60.)
+  and binding candidate started =
+    Runtime_candidate_backpressure.note_rate_limit_at
+      ~candidate ~noted_at:started ~retry_after:(Some 60.)
+  in
+  List.iter (fun note ->
+    check_wait note Probe.Answered;
+    check_wait note (Probe.Inconclusive (Agent_core.Error.Internal "fixture timeout")))
+    [account; binding]
 ;;
 
 let test_first_refusal_repeat_and_recovery () =
@@ -181,6 +225,8 @@ let () =
       ; test_case "new reset survives the skip" `Quick (isolated test_fresh_reset_survives_skip)
       ; test_case "a late answer preserves newer evidence" `Quick
           (isolated test_late_answer_preserves_newer_observation)
+      ; test_case "a probe respects Retry-After" `Quick (isolated test_wait_stated_by_probe)
+      ; test_case "a sibling learns a deadline" `Quick (isolated test_wait_stated_while_checking)
       ; test_case "HTTP refusal, repeat and recovery" `Quick
           (isolated test_first_refusal_repeat_and_recovery)
       ] ]

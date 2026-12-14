@@ -1063,9 +1063,11 @@ Without a retry time the first refusal still goes straight to failover. While
 that account observation is current, a Keeper trying the same account first
 sends one short message without the conversation or tools. A second 402 lets
 the lane move on without assembling the turn. If the provider answers, the
-Keeper sends the full turn immediately. The short call can incur a charge.
+Keeper sends the full turn immediately unless a new provider wait applies.
+The short call can incur a charge.
 The runtime manifest records `smallest_request_sent` with
-`routing_reason: payment_refused` when the check receives a 402.
+`routing_reason: payment_refused` on an undated 402 or
+`routing_reason: provider_wait` when the check returns a rate or quota wait.
 
 ## Starting, stopping, watching
 

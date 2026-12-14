@@ -1567,3 +1567,99 @@ Theorem first_visible request later :
 Proof. simpl. apply interleavings. Qed.
 
 End Claim.
+
+(** A historical lookup trimmed the producer for metadata, but kept its
+    original spelling in a queued approval. A possible legacy destination
+    prevents retirement without authorizing a new delivery. An explicit
+    transfer changes the recipient, never the producer. *)
+Module VerdictProducer.
+
+Inductive spelling := Exact | Padded | Blank.
+Definition classify {name : Type} (equal : name -> name -> bool)
+    (empty raw trimmed : name) : spelling :=
+  if equal trimmed empty then Blank else
+  if equal raw trimmed then Exact else Padded.
+
+Inductive route (name : Type) :=
+  | Deliver (keeper : name)
+  | No_queue
+  | Ambiguous.
+Arguments Deliver {name}.
+Arguments No_queue {name}.
+Arguments Ambiguous {name}.
+
+(** A successful, read-only lookup. A lookup error never reaches this
+    decision. [None] is an established absence, including a blank name. *)
+Definition resolve {name : Type} (written : spelling)
+    (destination : option name) : route name :=
+  match destination with
+  | None => No_queue
+  | Some keeper =>
+    match written with Exact => Deliver keeper | Padded | Blank => Ambiguous end
+  end.
+
+(** Only an approval encodes its original producer. Rejection standing
+    is checked against the Task relation before consumption. *)
+Definition admissible (finite : bool) (producer : option spelling) :=
+  match producer with
+  | Some Padded | Some Blank => false
+  | Some Exact | None => finite
+  end.
+
+Theorem absent_iff name written (destination : option name) :
+  resolve written destination = No_queue <-> destination = None.
+Proof. destruct written, destination; simpl; intuition congruence. Qed.
+
+Theorem legacy_held name (keeper : name) :
+  resolve Padded (Some keeper) = Ambiguous /\
+  admissible true (Some Padded) = false.
+Proof. split; reflexivity. Qed.
+
+Theorem rejection_needs_time finite :
+  admissible finite None = true <-> finite = true.
+Proof. reflexivity. Qed.
+
+Section Comparison.
+Variable name : Type.
+Variable equal : name -> name -> bool.
+Hypothesis equality : forall x y, equal x y = true <-> x = y.
+Variable empty raw trimmed : name.
+Let written := classify equal empty raw trimmed.
+
+Theorem exact_iff :
+  written = Exact <-> trimmed <> empty /\ raw = trimmed.
+Proof.
+  unfold written, classify.
+  destruct (equal trimmed empty) eqn:E.
+  - apply equality in E. intuition congruence.
+  - assert (Ne : trimmed <> empty) by (intro H; apply equality in H; congruence).
+    destruct (equal raw trimmed) eqn:R.
+    + apply equality in R. intuition congruence.
+    + assert (Different : raw <> trimmed) by (intro H; apply equality in H; congruence).
+      intuition congruence.
+Qed.
+
+Theorem deliver_iff destination (keeper : name) :
+  resolve written destination = Deliver keeper <->
+    trimmed <> empty /\ raw = trimmed /\ destination = Some keeper.
+Proof.
+  assert (Step : resolve written destination = Deliver keeper <->
+    written = Exact /\ destination = Some keeper).
+  { destruct written, destination; simpl; intuition congruence. }
+  now rewrite Step, exact_iff, and_assoc.
+Qed.
+
+Theorem approval_iff finite :
+  admissible finite (Some written) = true <->
+    finite = true /\ trimmed <> empty /\ raw = trimmed.
+Proof.
+  rewrite <- exact_iff. destruct written, finite; simpl; intuition congruence.
+Qed.
+
+Theorem approved_projection finite destination (keeper : name) :
+  resolve written destination = Deliver keeper -> finite = true ->
+  admissible finite (Some written) = true.
+Proof. rewrite deliver_iff, approval_iff. intuition. Qed.
+
+End Comparison.
+End VerdictProducer.

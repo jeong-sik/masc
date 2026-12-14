@@ -35,4 +35,5 @@ Extraction "keeper_event_queue_transition_laws.ml"
   Observation.reusable Observation.resolve
   TransferAdmission.plan
   Restoration.decide
-  Claim.claim.
+  Claim.claim
+  VerdictProducer.classify VerdictProducer.resolve VerdictProducer.admissible.

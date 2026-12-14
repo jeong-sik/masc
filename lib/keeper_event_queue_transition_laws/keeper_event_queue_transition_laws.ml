@@ -610,3 +610,42 @@ module Claim =
             | Error e -> Error e)
     | Error e -> Error e
  end
+
+module VerdictProducer =
+ struct
+  type spelling =
+  | Exact
+  | Padded
+  | Blank
+
+  (** val classify : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 -> 'a1 -> spelling **)
+
+  let classify equal empty raw trimmed =
+    if equal trimmed empty
+    then Blank
+    else if equal raw trimmed then Exact else Padded
+
+  type 'name route =
+  | Deliver of 'name
+  | No_queue
+  | Ambiguous
+
+  (** val resolve : spelling -> 'a1 option -> 'a1 route **)
+
+  let resolve written = function
+  | Some keeper ->
+    (match written with
+     | Exact -> Deliver keeper
+     | Padded -> Ambiguous
+     | Blank -> Ambiguous)
+  | None -> No_queue
+
+  (** val admissible : bool -> spelling option -> bool **)
+
+  let admissible finite = function
+  | Some s -> (match s with
+               | Exact -> finite
+               | Padded -> false
+               | Blank -> false)
+  | None -> finite
+ end

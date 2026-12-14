@@ -241,6 +241,70 @@ class ListeningTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((await self.client.get(self.url)).status, 404)
         self.assertEqual(self.store.current_segment("main")["track_id"], SONG)
 
+    async def test_listeners_share_a_channel_rotation_without_replacing_the_requested_track(self):
+        self.master.rename(self.introduced)
+        row, = json.loads(self.catalog.read_text())
+        row.update(music_after=4, manual_only=False, months=[6], channels=["main"])
+        pool = [row]
+        for title in ("바닷길", "그늘"):
+            audio = (title.encode() + self.body)[:len(self.body)]
+            digest = hashlib.sha256(audio).hexdigest()
+            path = master_path(self.folder, digest, True)
+            path.write_bytes(audio)
+            path.chmod(0o600)
+            pool.append({**row, "key": title, "title": title, "digest": digest})
+        # A repeated entry or an ineligible seasonal release must not take a turn.
+        self.catalog.write_text(json.dumps([*pool, row, {**row, "months": [7], "title": "7월"}]))
+        offered = []
+        for i in range(7):
+            seg = self.store.enqueue_segment(kind=SegmentKind.TRACK, track_id=SONG, duration=190,
+                                             now=self.now, seg_id=f"request-{i}") if i else self.seg
+            self.store.start_segment(seg["id"], self.now)
+            current = await self.on_air()
+            self.assertEqual((current["id"], current["track"]["id"]), (seg["id"], SONG))
+            choice = current["announced_interval"]
+            self.assertEqual(choice["music_after"], 4)
+            self.assertEqual((await self.on_air())["announced_interval"], choice)
+            url = choice["audio_url"]
+            self.assertEqual((await self.client.get(url, headers={"Range": "bytes=0-5"})).status, 206)
+            if offered:
+                self.assertEqual((await self.client.get(offered[-1])).status, 404)
+            offered.append(url)
+            self.now += 190
+            self.store.finish_segment(seg["id"], now=self.now)
+        self.assertEqual(len(set(offered[:3])), 3)
+        self.assertEqual(offered[:-3], offered[3:])
+
+    async def test_rotation_commits_only_when_this_channel_starts_music_and_survives_reopen(self):
+        self.assertIsNone(self.store.interval_rotation("main"))
+        with self.assertRaises(RuntimeError):
+            with self.store.transaction():
+                self.store.start_segment(self.seg["id"], self.now)
+                raise RuntimeError("interrupted playout")
+        self.assertIsNone(self.store.interval_rotation("main"))
+        self.store.start_segment(self.seg["id"], self.now)
+        self.assertIsNone(self.store.start_segment(self.seg["id"], self.now))
+        for channel in ("cinema", "main"):
+            item = self.store.enqueue_segment(channel=channel, kind=SegmentKind.TRACK, track_id=SONG,
+                                              duration=190, now=self.now)
+            if channel == "main":
+                self.assertIsNone(self.store.start_segment(item["id"], self.now))
+                self.store.cancel_queued(channel)
+            else:
+                self.store.start_segment(item["id"], self.now)
+        self.store.finish_segment(self.seg["id"], now=self.now + 190)
+        spot = self.store.enqueue_segment(kind=SegmentKind.SPOT, duration=8, speaker="station", now=self.now + 190)
+        self.store.start_segment(spot["id"], self.now + 190)
+        self.store.finish_segment(spot["id"], now=self.now + 198)
+        reopened = RadioStore(self.root / "state")
+        self.addCleanup(reopened.close)
+        self.assertEqual(reopened.interval_rotation("main"), 1)
+        self.assertEqual(reopened.interval_rotation("cinema"), 1)
+        song = reopened.enqueue_segment(kind=SegmentKind.TRACK, track_id=SONG, duration=190, now=self.now + 198)
+        reopened.start_segment(song["id"], self.now + 198)
+        self.assertEqual(reopened.interval_rotation("main"), 2)
+        self.assertEqual(reopened.interval_rotation("cinema"), 1)
+
     async def test_out_of_season_recordings_do_not_change_the_draw_for_an_existing_song(self):
         row, = json.loads(self.catalog.read_text())
         row.update(music_after=5, months=[6], manual_only=False)

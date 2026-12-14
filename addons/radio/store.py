@@ -681,6 +681,11 @@ class RadioStore:
         value = self.get_meta(f"stopped_at:{channel}")
         return None if value is None else float(value)
 
+    def interval_rotation(self, channel: str) -> int | None:
+        """Number of track starts since this channel began rotating listener music."""
+        value = self.get_meta(f"interval_rotation:{channel}")
+        return int(value) if value is not None else None
+
     def mode(self) -> PlaybackMode:
         raw = self.get_meta("mode", PlaybackMode.LIVE.value)
         try:
@@ -1312,6 +1317,14 @@ class RadioStore:
                 return None
             if cur.rowcount != 1:
                 return None
+            # Advance once per aired track, even with no listeners. A rolled-back
+            # start, a station break and a receiver poll must not consume a turn.
+            if row["kind"] == SegmentKind.TRACK:
+                self.db.execute(
+                    """INSERT INTO meta(key, value) VALUES(?, '1')
+                       ON CONFLICT(key) DO UPDATE SET value = value + 1""",
+                    (f"interval_rotation:{row['channel']}",),
+                )
             self.db.execute("DELETE FROM meta WHERE key = ?", (f"stopped_at:{row['channel']}",))
             # A prepared answer can jump ahead of an earlier admission. A
             # wall-clock correction can also reverse started_at. Record the

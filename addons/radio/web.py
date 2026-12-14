@@ -604,9 +604,10 @@ def build_app(
                 return
 
     def music_slot(channel: str, item: dict) -> MusicSlot:
-        start, end = ((item["started_at"], item["ends_at"]) if "started_at" in item
-                      else (item["started"], item["until"]))
-        return MusicSlot(channel, item["id"], start, end, config.station.tz())
+        if "started_at" in item:
+            return MusicSlot(channel, item["id"], item["started_at"], item["ends_at"],
+                             config.station.tz(), store.interval_rotation(channel))
+        return MusicSlot(channel, item["id"], item["started"], item["until"], config.station.tz())
 
     def active_music():
         if store.mode() != PlaybackMode.LIVE:

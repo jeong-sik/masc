@@ -79,14 +79,14 @@ let failed_token : Librarian_read_result.failed -> string = function
 (* The same reading the writer's next ask makes (§9.2): the first unit with
    an item past the store's tail. A turn log that does not read is counted
    as unread, as the next ask counts it. *)
-let unread ~config ~keeper store =
+let unread ~check ~config ~keeper store =
   let turns_path =
     Keeper_turn_log_store.path_for_keepers_dir
       ~keepers_dir:(Workspace.keepers_runtime_dir config)
       ~keeper_id:keeper
   in
   Librarian_unread.has_unread
-    (Librarian_unread.read ~turns_path ~until:(First_with_items 1) (Store.tail store))
+    (Librarian_unread.read ~check ~turns_path ~until:(First_with_items 1) (Store.tail store))
 ;;
 
 let position_json : Log_line.position -> Yojson.Safe.t = function
@@ -399,7 +399,7 @@ let open_fields store =
     ]
 ;;
 
-let row_with_level ~config ~keepers_dir ~keeper
+let row_with_level ~check ~config ~keepers_dir ~keeper
   : Librarian_writer.held -> Level.level * Yojson.Safe.t * row
   = function
   | Held_booting ->
@@ -437,9 +437,10 @@ let row_with_level ~config ~keepers_dir ~keeper
       | Refused_at_bottom store ->
         Some store, open_fields store, State_refused_at_bottom, None
     in
-    let unread = Option.fold ~none:false ~some:(unread ~config ~keeper) store in
+    let unread = Option.fold ~none:false ~some:(unread ~check ~config ~keeper) store in
     let request =
       Request_start.standing
+        ~check
         ~config
         ~keeper_name:keeper
         (Option.map (fun store -> Librarian_writer.view (Store.tail store)) store)
@@ -493,12 +494,28 @@ let read_rows ~config =
   in
   Option.map
     (fun writers ->
-       List.map
-         (fun (keeper, held) -> keeper, row_with_level ~config ~keepers_dir ~keeper held)
-         (List.sort
-            (fun ((a : string), (_ : Librarian_writer.held)) (b, (_ : Librarian_writer.held)) ->
-               String.compare a b)
-            (held_by_keeper ~config writers)))
+       let held =
+         List.sort
+           (fun ((a : string), (_ : Librarian_writer.held)) (b, (_ : Librarian_writer.held)) ->
+              String.compare a b)
+           (held_by_keeper ~config writers)
+       in
+       let read ~check =
+         List.map
+           (fun (keeper, machine) ->
+              check ();
+              let row = row_with_level ~check ~config ~keepers_dir ~keeper machine in
+              check ();
+              keeper, row)
+           held
+       in
+       (* The worker already owns the CPU work. Read the held rows in
+          one blocking job instead of dispatching each log window. The
+          table and callbacks stay on the caller. Each window still takes
+          and releases its own file lock. *)
+       if Executor_pool_ref.in_worker_context () && not (List.is_empty held)
+       then Eio_guard.run_in_systhread_with_cancel_check ~label:__FUNCTION__ read
+       else read ~check:Fun.id)
     table
 ;;
 
@@ -550,7 +567,7 @@ let keeper_rows_for_binding ~config { Keeper_memory_writers.keepers_dir; table; 
     fun keeper ->
       (match List.assoc_opt keeper held with
        | Some held ->
-         let (_ : Level.level), row, (_ : row) = row_with_level ~config ~keepers_dir ~keeper held in
+         let (_ : Level.level), row, (_ : row) = row_with_level ~check:Fun.id ~config ~keepers_dir ~keeper held in
          `Assoc [ "kind", `String "writer"; "row", row ]
        | None -> `Assoc [ "kind", `String "no_writer" ])
 ;;

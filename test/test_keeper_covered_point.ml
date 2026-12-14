@@ -258,7 +258,7 @@ let scanned ?request ?(within = Librarian_log.Whole) ?(after = 2) ?past turns_pa
       if line < 0 || line >= String.length bytes then 0
       else String.index_from bytes line '\n' + 1
   in
-  unread_label (Point.read_unread_lines ~turns_path ~turn_log:log_id ~request
+  unread_label (Point.read_unread_lines ~check:Fun.id ~turns_path ~turn_log:log_id ~request
     ~offset ~covered:(log_mark after) ~line ~within)
 ;;
 

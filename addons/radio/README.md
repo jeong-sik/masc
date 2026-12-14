@@ -1224,8 +1224,14 @@ authorize a review. No editor name or group membership belongs in station data.
    queued draft does not extend it. A request for changes returns the turn
    to the author. If review stalls, normal host reminders and failover resume
    while the script remains available for review or withdrawal.
-   A disconnected patch leaves work pending. After rewiring, withdraw an
-   undelivered script and resubmit to issue a fresh event. A channel stop
+   Once Patchbay retains a review request, the editor has a full preparation
+   window from that receipt before the same output sends one reminder for
+   the outstanding revision. Transport retries keep the original event ID.
+   The reminder has its own ID. Each recipient uses their own receipt, and
+   the first committed decision closes both. Reconnecting the patch before
+   the reminder lets a new editor pick up the same draft. If both notices
+   go unanswered, check the wiring and withdraw and resubmit the draft
+   if necessary. A channel stop
    cancels outstanding copy. Old-show decisions cannot air in another show.
 
 Use `radio_scripts(script_id=...)` to see the submission, feedback, reviewer,

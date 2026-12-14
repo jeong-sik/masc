@@ -406,6 +406,7 @@ CREATE TABLE IF NOT EXISTS radio_script_versions (
     copy_json TEXT NOT NULL,
     submitted_at REAL NOT NULL,
     review_event_id TEXT UNIQUE,
+    review_reminder_event_id TEXT,
     reviewer TEXT,
     decision TEXT,
     feedback TEXT,
@@ -507,6 +508,13 @@ class RadioStore:
         self.db.executescript(SCHEMA)
         self._migrate_schema()
         with self.transaction():
+            versions = {c["name"] for c in self.db.execute("PRAGMA table_info(radio_script_versions)")}
+            if "review_reminder_event_id" not in versions:
+                self.db.execute("ALTER TABLE radio_script_versions ADD COLUMN review_reminder_event_id TEXT")
+            self.db.execute(
+                """CREATE UNIQUE INDEX IF NOT EXISTS idx_radio_review_reminder
+                   ON radio_script_versions(review_reminder_event_id) WHERE review_reminder_event_id IS NOT NULL"""
+            )
             holds = {row["name"] for row in self.db.execute("PRAGMA table_info(news_initial_conflicts)")}
             if "sources_json" not in holds:
                 self.db.execute("ALTER TABLE news_initial_conflicts ADD COLUMN sources_json TEXT")

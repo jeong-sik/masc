@@ -412,6 +412,118 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(SignalKind.BREAK_DUE, self.main_wakes())
         self.assertEqual(self.store.get_shift("main", start)["missed_breaks"], 0)
 
+    def retain_review(self, ref):
+        signal, = [s for s in self.store.due_signals(self.now, limit=50)
+                   if s["kind"] == SignalKind.SCRIPT_REVIEW]
+        self.assertEqual(json.loads(signal["payload_json"]), {**ref, "channel": "main"})
+        grant = event_id("radio", signal["binding"], signal["id"])
+        self.store.mark_signal_delivered(signal["id"], grant, self.now)
+        return grant
+
+    async def test_upgrade_preserves_inflight_review_and_only_reminds_on_a_live_station(self):
+        ref = await self.draft()
+        original = self.retain_review(ref)
+        await self.air.shutdown()
+        self.store.db.executescript("""
+            DROP INDEX idx_radio_review_reminder;
+            ALTER TABLE radio_script_versions DROP COLUMN review_reminder_event_id;
+        """)
+        self.store.set_mode(PlaybackMode.REHEARSAL)
+        self.open_worker()
+        self.now += self.air.scripts._review_window()
+        self.air.reconcile_on_boot()
+        self.store.set_mode(PlaybackMode.LIVE)
+        self.assertIsNone(self.event(ref))
+        self.air.scripts.reconcile("main", self.now)
+        reminder = self.event(ref)
+        self.assertIsNotNone(reminder)
+        await self.call(EDITOR, "radio_script_review", **ref, decision="approve", grant=original)
+        self.assertIsNone(self.event(ref))
+        await self.call("night-editor", "radio_scripts", grant=reminder, rejected=True)
+        self.assertEqual(len(self.voice.calls), 1)
+
+    async def test_one_review_reminder_after_retention_survives_restarts_and_keeps_the_original_grant(self):
+        ref = await self.draft()
+        first = self.event(ref)
+        station = self.cfg_live.station
+        window = max(station.pre_break_seconds, station.standby_failover_seconds)
+        self.now += window
+        self.air.scripts.reconcile("main", self.now)
+        self.assertEqual(self.retain_review(ref), first)  # Never replace an HTTP retry.
+        self.now += window - 1
+        self.air.scripts.reconcile("main", self.now)
+        self.assertIsNone(self.event(ref))
+        await self.air.shutdown()
+        self.open_worker()
+        self.now += 1
+        self.air.reconcile_on_boot()
+        reminder = self.retain_review(ref)
+        self.assertNotEqual(first, reminder)
+        self.now += window
+        await self.air.shutdown()
+        self.open_worker()
+        self.air.reconcile_on_boot()
+        self.assertIsNone(self.event(ref))
+        original = await self.call(EDITOR, "radio_scripts", grant=first)
+        followup = await self.call("night-editor", "radio_scripts", grant=reminder)
+        self.assertEqual(original["history"], followup["history"])
+        await self.call("host-a", "radio_script_review", **ref, decision="approve", grant=reminder, rejected=True)
+        approved = await self.call("night-editor", "radio_script_review", **ref, decision="approve", grant=reminder)
+        await self.call(EDITOR, "radio_script_review", **ref, decision="approve", grant=first, rejected=True)
+        self.assertEqual(approved["voice_segment_id"], self.store.current_segment()["id"])
+        self.assertEqual([s["id"] for s in self.store.queued_segments()], [approved["track_segment_id"]])
+
+    async def test_review_reminder_cannot_overtake_rewrite_or_age_while_waiting_behind_it(self):
+        first = await self.draft(track_id=None, text="Opener.")
+        later = await self.draft()
+        initial = self.retain_review(first)
+        window = self.air.scripts._review_window()
+        self.now += window
+        self.air.scripts.reconcile("main", self.now)
+        reminder = self.event(first)
+        self.assertIsNotNone(reminder)
+        self.assertIsNone(self.event(later))
+        await self.call(EDITOR, "radio_script_review", **first, decision="revise", feedback=NOTE, grant=initial)
+        self.now += window
+        self.air.scripts.reconcile("main", self.now)
+        self.assertIsNone(self.event(first))
+        self.assertIsNone(self.event(later))
+        await self.call("host-a", "radio_script_revise", **first, text=REVISION, consent=True)
+        await self.call("night-editor", "radio_scripts", grant=reminder, rejected=True)
+        await self.call("night-editor", "radio_script_review", script_id=first["script_id"], revision=2,
+                        decision="approve", grant=reminder, rejected=True)
+        await self.call("host-a", "radio_script_cancel", script_id=first["script_id"], revision=2)
+        self.retain_review(later)
+        self.air.scripts.reconcile("main", self.now)
+        self.assertIsNone(self.event(later))
+        self.now += window
+        self.air.scripts.reconcile("main", self.now)
+        self.assertIsNotNone(self.event(later))
+        await self.call("host-a", "radio_script_cancel", **later)
+        self.assertIsNone(self.event(later))
+
+    async def test_rewrite_from_reminder_wins_while_original_approval_is_rendering(self):
+        ref = await self.draft()
+        initial = self.retain_review(ref)
+        self.now += self.air.scripts._review_window()
+        self.air.scripts.reconcile("main", self.now)
+        reminder = self.retain_review(ref)
+        render = self.voice.synthesize
+
+        async def interrupted(*args, **kwargs):
+            audio = await render(*args, **kwargs)
+            await self.call("night-editor", "radio_script_review", **ref, decision="revise",
+                            feedback=NOTE, grant=reminder)
+            return audio
+
+        with patch.object(self.voice, "synthesize", side_effect=interrupted):
+            await self.call(EDITOR, "radio_script_review", **ref, decision="approve", grant=initial, rejected=True)
+        self.assertFalse(self.store.current_segment())
+        self.assertFalse(self.store.queued_segments())
+        self.assertFalse(list(self.store.audio_dir.iterdir()))
+        old = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual((old["state"], old["history"][0]["reviewer"]), ("changes_requested", "night-editor"))
+
     async def test_restart_retires_previously_issued_calls_during_review(self):
         await self.advance_failover()
         offer, = self.store.open_standby_offers(channel="main", active_at=self.now)

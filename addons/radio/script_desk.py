@@ -84,7 +84,7 @@ class ScriptDesk:
 
     def _get(self, script_id: str) -> dict:
         row = self.db.execute(
-            """SELECT s.*, v.copy_json, v.review_event_id, v.submitted_at
+            """SELECT s.*, v.copy_json, v.review_event_id, v.review_reminder_event_id, v.submitted_at
                FROM radio_scripts s JOIN radio_script_versions v USING(script_id, revision)
                WHERE s.script_id = ?""", (token(script_id),),
         ).fetchone()
@@ -139,34 +139,62 @@ class ScriptDesk:
         ).fetchone()
         return f"{key}:{row['script_id']}:{row['revision']}" if row else key
 
+    def _review_window(self) -> int:
+        st = self.air.config.station
+        return max(st.pre_break_seconds, st.standby_failover_seconds)
+
     def _waiting_host(self, row: dict | Row | None, now: float) -> str | None:
         """Only the first live revision can be waiting for the editor."""
         if row is None or row["state"] != State.REVIEW or "newsroom" in json.loads(row["copy_json"]):
             return None
-        st = self.air.config.station
         # Allow one preparation window, at least the normal failover delay.
         # Persisted submission time keeps a restart or another draft from extending it.
-        if 0 <= now - row["submitted_at"] < max(st.pre_break_seconds, st.standby_failover_seconds):
+        if 0 <= now - row["submitted_at"] < self._review_window():
             return row["author"]
         return None
 
-    def _signal(self, row: dict, kind: SignalKind, now: float):
+    def _signal(self, row: dict, kind: SignalKind, now: float, *, reminder: bool = False):
         review = kind == SignalKind.SCRIPT_REVIEW
         binding = "script_review" if review else binding_id("script", row["author"])
         delivery = self.store.enqueue_signal(
             binding=binding, kind=kind,
             payload={k: row[k] for k in ("script_id", "revision", "channel")},
-            dedup_key=f"{row['script_id']}:{row['revision']}",
+            dedup_key=f"{row['script_id']}:{row['revision']}" + (":reminder" if reminder else ""),
             coalesce_key=f"script:{row['script_id']}", now=now,
         )
 
         if review:
             # Predict the signed event before the HTTP response can race a Keeper wake.
             # An event ID by itself grants nothing. The host verifies the actual recipient.
+            column = "review_reminder_event_id" if reminder else "review_event_id"
             self.db.execute(
-                "UPDATE radio_script_versions SET review_event_id=? WHERE script_id=? AND revision=?",
+                f"UPDATE radio_script_versions SET {column}=? WHERE script_id=? AND revision=?",
                 (event_id(self.installation, binding, delivery), row["script_id"], row["revision"]),
             )
+
+    def _remind_editor(self, row: Row, now: float):
+        # A transport retry keeps its identity. Only a retained invitation
+        # without a decision gets one new wake on the same Patchbay output.
+        cutoff = now - self._review_window()
+        if (row["state"] != State.REVIEW or not row["review_event_id"] or row["review_reminder_event_id"]
+                or row["submitted_at"] > cutoff or self.store.mode() != PlaybackMode.LIVE):
+            return
+        retained = self.db.execute(
+            """SELECT 1 FROM signals WHERE coalesce_key=? AND receipt_id=? AND delivered_at<=?""",
+            (f"script:{row['script_id']}", row["review_event_id"], cutoff),
+        ).fetchone()
+        if not retained:
+            return
+        with self.store.transaction():
+            current = self._get(row["script_id"])
+            if (current["state"] == State.REVIEW and current["revision"] == row["revision"]
+                    and not current["review_reminder_event_id"]
+                    and self._first(current["programme"]) == row["script_id"]):
+                self._signal(current, SignalKind.SCRIPT_REVIEW, now, reminder=True)
+
+    @staticmethod
+    def _review_grant(row: dict, grant: str | None) -> bool:
+        return bool(grant) and grant in (row["review_event_id"], row["review_reminder_event_id"])
 
     def _retire_calls(self, row: dict | Row | None, now: float):
         if host := self._waiting_host(row, now):
@@ -244,7 +272,8 @@ class ScriptDesk:
         if grant:
             authorized = self.db.execute(
                 """SELECT s.script_id, s.revision FROM radio_script_versions v
-                   JOIN radio_scripts s USING(script_id, revision) WHERE v.review_event_id=?""", (grant,),
+                   JOIN radio_scripts s USING(script_id, revision)
+                   WHERE v.review_event_id=? OR v.review_reminder_event_id=?""", (grant, grant),
             ).fetchone()
             if not authorized or (script_id is not None and script_id != authorized["script_id"]):
                 raise ValueError("The delivery does not identify a current script revision")
@@ -529,8 +558,8 @@ class ScriptDesk:
                     with self.store.transaction():
                         self._cancel_pair(row, reason, now)
         rows = self.db.execute(
-            """SELECT s.*, v.copy_json, v.submitted_at FROM radio_scripts s
-               JOIN radio_script_versions v USING(script_id,revision)
+            """SELECT s.*, v.copy_json, v.submitted_at, v.review_event_id, v.review_reminder_event_id
+               FROM radio_scripts s JOIN radio_script_versions v USING(script_id,revision)
                WHERE s.channel=? AND s.state IN (?,?) ORDER BY s.rowid""", (channel, State.REVIEW, State.CHANGES),
         ).fetchall()
         stale = []
@@ -539,8 +568,10 @@ class ScriptDesk:
             copy = json.loads(row["copy_json"])
             if reason := self._stale_reason(row, copy, now):
                 stale.append((row, reason))
-            elif first is None and "newsroom" not in copy:
-                first = row
+            else:
+                self._remind_editor(row, now)
+                if first is None and "newsroom" not in copy:
+                    first = row
         if stale:
             with self.store.transaction():
                 for row, reason in stale:
@@ -749,7 +780,7 @@ class ScriptDesk:
             if source and not self._news_item(source, script_id):
                 raise ValueError("This newsroom item is already closed")
             if (not actor or actor == row["author"] or (source and actor == source["author"])
-                    or not grant or grant != row["review_event_id"]):
+                    or not self._review_grant(row, grant)):
                 raise ValueError("Only an independent Patchbay recipient for this revision can review it")
             note = plain(feedback, 600) if feedback is not None else None
             if verdict == Verdict.REVISE:
@@ -804,7 +835,7 @@ class ScriptDesk:
 
     def check_approval(self, approval: Approval, now: float, *, admitted_voice: str | None = None) -> dict:
         row = self._pending(approval.script_id, approval.revision, State.REVIEW, now, admitted_voice=admitted_voice)
-        if (self.store.mode() != PlaybackMode.LIVE or approval.event_id != row["review_event_id"]
+        if (self.store.mode() != PlaybackMode.LIVE or not self._review_grant(row, approval.event_id)
                 or approval.reviewer == row["author"]):
             raise ValueError("The programme, recording or approved copy changed")
         return row

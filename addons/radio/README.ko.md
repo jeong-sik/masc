@@ -377,6 +377,9 @@ python3 scripts/prepare-radio-breaks.py --data-dir "$RADIO_HOME" \
 기본값은 `ad_lib`이며 즉흥 멘트에는 `delivery="ad_lib"`을 지정할 수 있습니다.
 
 검수 요청이 멈췄다면 `radio_scripts(script_id=...)`의 `delivery`와 패치베이의 **전체 전달 대기**를 확인하세요.
-`retained`는 호스트가 요청을 받았다는 뜻입니다. 연결을 고친 뒤에도 담당자가 받지 못한 원고는
-작성자가 현재 버전을 철회하고 다시 보내면 새 검수 요청이 발행됩니다.
+`retained`는 호스트가 요청을 받았다는 뜻입니다. 그때부터 `pre_break_seconds`와
+`standby_failover_seconds` 중 긴 시간이 지나도 선두 원고의 판정이 없으면 같은 검수선으로
+한 번 더 알립니다. 검수자는 자신이 받은 알림의 영수증으로 해당 판본을 엽니다. 먼저 확정한
+판정이 적용되고 두 영수증 모두 닫힙니다. 재알림 전에 연결을 고치면 새 담당자가 이어받을 수
+있습니다. 두 알림이 모두 누락됐다면 연결을 확인한 뒤 필요할 때만 현재 판본을 철회하고 다시 보내세요.
 [검수 설정과 이력 조회](README.md#route-broadcast-copy-through-patchbay) · [패치베이 실습](../../docs/guides/patchbay-walkthrough.md)

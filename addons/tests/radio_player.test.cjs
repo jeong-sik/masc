@@ -741,6 +741,57 @@ function spotifySetup() {
   return { ...start, events, connect() { ready(); } };
 }
 
+test("muting the music cancels an old controller and only the live song can resume", async () => {
+  const { radio, mixer, events, connect, advance } = spotifySetup();
+  radio.sync(spotify("A"));
+  await flush();
+  mixer.toggleMute("music");
+  connect();
+  await flush();
+  assert.equal(events.some(([name]) => name === "play"), false);
+  radio.sync(spotify("B"));
+  advance(6);
+  mixer.toggleMute("music");
+  await flush();
+  connect();
+  await flush();
+  assert.deepEqual(events.slice(-2), [["seek", 8], ["play", "spotify:track:" + "B".repeat(22)]]);
+  mixer.setLevel("music", 0);
+  assert.equal(events.at(-1)[0], "pause");
+});
+
+test("a local fader never sends commands to a paired external Spotify app", async () => {
+  const calls = [];
+  const { radio, mixer } = receiver({ fetch: async path => { calls.push(path); return { ok: true }; } });
+  radio.setCapabilities({ spotify_soloist: true, local_channel: "main" });
+  radio.sync(spotify("A"));
+  await flush();
+  mixer.toggleMute("music");
+  mixer.reset();
+  await flush();
+  assert.deepEqual(calls, ["/spotify/sync"]);
+});
+
+test("a muted music bus cannot autoplay a fallback embed or revive an expired stage", async () => {
+  for (const state of [apple("123"), { state: "live", stage: { ...stage(2), apple_music: "123", duration: 20 } },
+    track("sc", { soundcloud_url: "https://soundcloud.com/artist/song" })]) {
+    const { radio, mixer, embed, advance } = receiver();
+    mixer.setLevel("music", 0);
+    radio.sync(state);
+    await flush();
+    assert.equal(embed.children.length, 0);
+    mixer.setLevel("music", 80);
+    await flush();
+    assert.equal(embed.children.length, 1);
+    mixer.toggleMute("music");
+    assert.equal(embed.children.length, 0);
+    advance(121);
+    mixer.toggleMute("music");
+    await flush();
+    assert.equal(embed.children.length, 0);
+  }
+});
+
 test("Spotify initialization belongs to the latest song, including time spent loading", async () => {
   const { radio, advance, events, connect } = spotifySetup();
   radio.sync(spotify("A"));
@@ -1018,6 +1069,9 @@ function videoReceiver(options = {}) {
           events = opts.events;
           if (!options.delayReady) queueMicrotask(events.onReady);
         }
+        isMuted() { return this.muted === true; }
+        mute() { this.muted = true; }
+        unMute() { this.muted = false; }
         loadVideoById({ startSeconds }) { loads.push(startSeconds); }
         stopVideo() { stops.push(at); }
         getCurrentTime() { return at; }
@@ -1041,6 +1095,21 @@ function videoReceiver(options = {}) {
     failed() { events.onError({ data: 5 }); },
   };
 }
+
+test("the music mute on YouTube is not reported as an autoplay error", async () => {
+  const r = videoReceiver();
+  r.mixer.toggleMute("music");
+  r.radio.sync(track("jazz", { video: "A".repeat(11) }));
+  await flush();
+  r.playing(2);
+  assert.equal(r.elements.hear.hidden, true);
+  assert.equal(r.radio.youtubePlayback(), null);
+  r.mixer.toggleMute("music");
+  assert.equal(r.elements.hear.hidden, true);
+  assert.equal(r.radio.youtubePlayback(), "playing");
+  assert.equal(r.loads.length, 1);
+  r.radio.stop();
+});
 
 test("a song that resumed just before focus catches up once on the fresh station clock", async () => {
   const r = videoReceiver();

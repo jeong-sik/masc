@@ -400,7 +400,7 @@
 
   function requestGesture() {
     gestureSeq = seq;
-    if (hearBtn) hearBtn.hidden = outputSilent();
+    if (hearBtn) hearBtn.hidden = outputSilent() || (activeSource === "youtube" && !musicLevel());
     if (activeSource === "youtube") listening?.render(listening.slot(lastSyncOnAir));
   }
 
@@ -1016,7 +1016,7 @@
             }
             if (ytPlaying) {
               gestureSeq = null;
-              if (p.isMuted && p.isMuted() && !outputSilent() && hearBtn) {
+              if (p.isMuted && p.isMuted() && !musicSilent() && hearBtn) {
                 hearBtn.hidden = false;
               } else if (hearBtn) {
                 hearBtn.hidden = true;
@@ -1107,6 +1107,10 @@
     return muted || volume === 0;
   }
 
+  function musicSilent() {
+    return muted || musicLevel() === 0;
+  }
+
   function mountSpotifyFallbackIframe(spotifyId) {
     if (!spotifyStage) return;
     let mount = document.getElementById("spotify-player");
@@ -1166,14 +1170,14 @@
     stopYouTube();
     stopAppleMusic();
     stopEmbed();
+    const desktop = allowDesktop && canUseDesktop();
     const current = () => mySeq === seq && tuned && activeSource === "spotify"
-      && !outputSilent() && clock.position() < clock.end;
+      && !outputSilent() && (desktop || musicLevel() > 0) && clock.position() < clock.end;
     if (!current()) {
       stopSpotify();
       return;
     }
     const uri = `spotify:track:${spotifyId}`;
-    const desktop = allowDesktop && canUseDesktop();
     if (spSoloist && !desktop) stopSpotify();
     else clearSpotifyFrame();
     if (spotifyStage) spotifyStage.hidden = false;
@@ -1322,7 +1326,7 @@
   }
 
   function mountAppleEmbedIframe(songId) {
-    if (!embedStage || outputSilent()) return;
+    if (!embedStage || musicSilent()) return;
     embedStage.textContent = "";
     const iframe = document.createElement("iframe");
     iframe.className = "embed-iframe";
@@ -1471,7 +1475,7 @@
     if (!current()) return;
     // Install the message listener before a cached iframe can emit READY.
     const Widget = await loadSoundCloudAPI().catch(() => null);
-    if (!current()) return;
+    if (!current() || (!Widget && musicSilent())) return;
     const iframe = document.createElement("iframe");
     iframe.className = "embed-iframe";
     iframe.height = "166";
@@ -1507,7 +1511,9 @@
           widget.play();
         } catch (_) {}
       });
-    } catch (_) {}
+    } catch (_) {
+      if (musicSilent()) stopEmbed();
+    }
   }
 
   function applyVolume() {
@@ -1554,12 +1560,13 @@
     if (outputSilent()) {
       discardNextVoice();
       if (hearBtn) hearBtn.hidden = true;
-      if (activeSource === "spotify" || spPlaying || spSoloist) {
-        stopSpotify();
-      }
-      if (embedStage && !embedStage.hidden) {
-        stopEmbed();
-      }
+    }
+    if (musicSilent()) {
+      if (hearBtn && activeSource === "youtube") hearBtn.hidden = true;
+      // Spotify desktop belongs to its app. A receiver fader must not
+      // issue play or stop commands to an already synced device.
+      if ((activeSource === "spotify" || spPlaying || spSoloist) && (!spSoloist || outputSilent())) stopSpotify();
+      if (embedStage && !embedStage.hidden && (!scWidget || outputSilent())) stopEmbed();
     }
   }
 
@@ -2280,8 +2287,16 @@
   });
 
   restoreListening(false);
-  mixer?.onChange(bus => {
-    if (bus === "music") applyVolume();
+  mixer?.onChange((bus, value, previous) => {
+    if (bus === "music") {
+      const suspended = previous === 0 && value > 0 && (
+        (activeSource === "spotify" && !spSoloist)
+        || (activeSource === "apple_music" && mkOwner === null)
+        || (activeSource === "soundcloud" && !scWidget)
+        || (activeSource === "youtube" && !ytPlaying && gestureSeq === seq)
+      );
+      updateOutput(suspended);
+    }
     refreshVisibleMeter();
   });
 
@@ -2297,7 +2312,7 @@
       return outputSilent() ? 0 : volume;
     },
     youtubePlayback() {
-      if (activeSource !== "youtube" || !tuned || outputSilent()) return null;
+      if (activeSource !== "youtube" || !tuned || musicSilent()) return null;
       return ytPlaying ? "playing" : gestureSeq === seq ? "retry" : "waiting";
     },
     syncSoloist(channel) {

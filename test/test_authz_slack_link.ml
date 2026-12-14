@@ -148,8 +148,62 @@ let member t =
   | Ok (Login.Signed_in _) | Error _ -> Alcotest.fail "the member did not join"
 ;;
 
+(* Only Oidc_slack.verify makes the identity a link names, so the test plays
+   Slack: an ID token signed with an RSA key made for the run, for this
+   client and nonce, verified against that key. *)
+let client_id = "fixture-client.slack"
+let nonce = "nonce-of-this-link"
+
+(* 2026-12-14T00:00:00Z. *)
+let token_now_s = 1_797_206_400
+
+let token_now =
+  match Ptime.of_float_s (Float.of_int token_now_s) with
+  | Some instant -> instant
+  | None -> Alcotest.fail "the clock left the range of Ptime"
+;;
+
+(* One key for the run: 2048-bit generation is slow. *)
+let key =
+  lazy
+    (Mirage_crypto_rng_unix.use_default ();
+     Jose.Jwk.make_priv_rsa ~use:`Sig (Mirage_crypto_pk.Rsa.generate ~bits:2048 ()))
+;;
+
+let jwks () =
+  Yojson.Safe.to_string
+    (`Assoc [ "keys", `List [ Jose.Jwk.to_pub_json (Jose.Jwk.pub_of_priv (Lazy.force key)) ] ])
+;;
+
+let proof account =
+  let key = Lazy.force key in
+  let claims =
+    [ "iss", `String Oidc_slack.issuer
+    ; "aud", `String client_id
+    ; "nonce", `String nonce
+    ; "iat", `Int token_now_s
+    ; "exp", `Int (token_now_s + 3600)
+    ; "https://slack.com/team_id", `String (Slack_team_id.to_string team)
+    ; "https://slack.com/user_id", `String (Slack_user_id.to_string account)
+    ]
+  in
+  let token =
+    match
+      Jose.Jws.sign
+        ~header:(Jose.Header.make_header ~typ:"JWT" key)
+        ~payload:(Yojson.Safe.to_string (`Assoc claims))
+        key
+    with
+    | Ok jws -> Jose.Jws.to_string jws
+    | Error (`Msg message) -> Alcotest.fail message
+  in
+  match Oidc_slack.verify ~jwks:(jwks ()) ~now:token_now ~client_id ~nonce token with
+  | Ok identity -> identity
+  | Error error -> Alcotest.failf "the fixture token was refused: %s" (Oidc_slack.error_to_string error)
+;;
+
 let link ?(draw = drawing [ "link-1" ]) ?(account = alice_account) t ~person =
-  match Sl.link t.zone ~person ~draw ~team_id:team ~slack_user_id:account with
+  match Sl.link t.zone ~person ~draw (proof account) with
   | Ok link_id -> link_id
   | Error error -> Alcotest.failf "no link was written: %s" (Sl.error_to_string error)
 ;;
@@ -239,7 +293,7 @@ let a_linked_account_is_not_linked_again () =
     let store = read_file t.store_path in
     let again person =
       state_refusal
-        (Sl.link t.zone ~person ~draw:(drawing [ "link-2" ]) ~team_id:team ~slack_user_id:alice_account)
+        (Sl.link t.zone ~person ~draw:(drawing [ "link-2" ]) (proof alice_account))
     in
     let linked =
       Authz_state.refusal_to_string
@@ -307,9 +361,8 @@ let a_taken_id_is_drawn_again () =
             t.zone
             ~person:t.admin
             ~draw:(drawing [ "link-1"; "link-1"; "link-1" ])
-            ~team_id:team
-            ~slack_user_id:bob_account));
-    match Sl.link t.zone ~person:t.admin ~draw:(drawing [ "" ]) ~team_id:team ~slack_user_id:bob_account with
+            (proof bob_account)));
+    match Sl.link t.zone ~person:t.admin ~draw:(drawing [ "" ]) (proof bob_account) with
     | Error (Sl.Id_not_drawn Authz_id.Empty) -> ()
     | Ok _ | Error _ -> Alcotest.fail "an empty id was not refused")
 ;;
@@ -387,7 +440,7 @@ let a_stopped_zone_lets_no_account_act () =
     Alcotest.(check string) "acts while the zone can be trusted" (acts_as t.admin) (acts t);
     Out_channel.with_open_gen [ Open_append; Open_binary ] 0o600 t.log_path (fun channel ->
       Out_channel.output_string channel "{}\n");
-    (match Sl.link t.zone ~person:t.admin ~draw:(drawing [ "link-2" ]) ~team_id:team ~slack_user_id:bob_account with
+    (match Sl.link t.zone ~person:t.admin ~draw:(drawing [ "link-2" ]) (proof bob_account) with
      | Ok (_ : Slack_link_id.t) -> Alcotest.fail "the zone wrote over a log another writer moved"
      | Error (_ : Sl.error) -> ());
     Alcotest.(check int)

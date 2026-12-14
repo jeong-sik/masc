@@ -9,4 +9,4 @@
 (test
  (name test_authz_slack_link)
  (modules test_authz_slack_link)
- (libraries alcotest eio_main unix masc.auth))
+ (libraries alcotest eio_main unix masc.auth jose mirage-crypto-pk mirage-crypto-rng.unix ptime yojson))

@@ -351,11 +351,15 @@ val source_delivery_seen_in_snapshot :
 
 val retained_verdict_result :
   base_path:string -> keeper_name:string ->
-  Keeper_event_queue.stimulus -> (bool, string) result
+  Keeper_event_queue.stimulus -> (Keeper_event_queue_persistence.retained_verdict, string) result
 (** Match a displaced Task verdict against validated source-bearing
     transitions in this Keeper's retained ledger. Start-of-turn evidence
     cannot stand in for an exact terminal receipt. Incomplete negative
     evidence and two payloads for the same post both return errors. *)
+
+val transfer_history :
+  base_path:string -> keeper_name:string -> Keeper_event_queue_persistence.transfer_history
+(** Read the destination's own archived evidence under its queue lock. *)
 
 val event_queue_delivery_seen_for_source_strict_result :
   not_before:float ->

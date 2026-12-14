@@ -32,4 +32,5 @@ Extraction "keeper_event_queue_transition_laws.ml"
   ReturnedVerdict.route
   VerdictArchive.store VerdictArchive.route
   Generation.select
-  Observation.reusable Observation.resolve.
+  Observation.reusable Observation.resolve
+  TransferAdmission.plan.

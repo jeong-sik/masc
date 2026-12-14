@@ -115,3 +115,10 @@ Print Assumptions Observation.stable.
 Print Assumptions Observation.no_retry_for_io.
 Print Assumptions Observation.reread.
 Print Assumptions Observation.confirmed_disagreement.
+Print Assumptions TransferAdmission.finished_no_entry.
+Print Assumptions TransferAdmission.invalid_no_entry.
+Print Assumptions TransferAdmission.attach_never_creates.
+Print Assumptions TransferAdmission.needs_binding.
+Print Assumptions TransferAdmission.confirmed_return.
+Print Assumptions TransferAdmission.forward_only.
+Print Assumptions TransferAdmission.first_delivery.

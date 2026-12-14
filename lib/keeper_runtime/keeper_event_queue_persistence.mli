@@ -279,19 +279,31 @@ val observe_snapshot_with_errors :
 
 type verdict_admission = Verdict_pending | Verdict_settled
 
+type retained_verdict = No_record | Forwarded_only | Incomplete_transfers | Delivered
+
+type transfer_history =
+  { retained_verdict : Keeper_event_queue.stimulus -> (retained_verdict, string) result
+  ; schedule_receipt : occurrence_id:string ->
+      (Keeper_event_queue_state.projected_disposition_witness option, string) result
+  }
+(** [Forwarded_only] requires complete retained history and at least one
+    matching transfer. [Incomplete_transfers] confirms the earlier handoff
+    but a gap prevents a return until the ledger is repaired. [Delivered]
+    means completion or cancellation was confirmed. *)
+
 val verdict_fingerprint : Keeper_event_queue.stimulus -> string
 (** Digest of a typed verdict without its urgency or arrival time.
     Compare the Keeper and post identity separately. *)
 
 val enqueue_verdict_result :
-  previously_settled:(Keeper_event_queue.stimulus -> (bool, string) result) ->
+  retained_verdict:(Keeper_event_queue.stimulus -> (retained_verdict, string) result) ->
   ?after_commit:(Keeper_event_queue.t -> unit) ->
   base_path:string -> keeper_name:string -> Keeper_event_queue.stimulus ->
   (verdict_admission, string) result
 (** Resolve all evidence for one approval or rejection under the owner lock.
     [Verdict_pending] covers a new or still-pending source. [Verdict_settled]
     confirms an earlier handoff without enqueueing or waking. Both require
-    strict snapshot durability. Check [previously_settled] only before
+    strict snapshot durability. Check [retained_verdict] only before
     insertion, under the owner lock, to recover an older full terminal
     receipt displaced before digest retention. An unavailable answer,
     a conflict or an unreadable receipt is an error. *)
@@ -728,7 +740,14 @@ type 'authorization_error guarded_transfer_projection_result =
   | Transfer_projection_result of transfer_projection_result
   | First_projection_rejected of 'authorization_error
 
+val check_fresh_transfer_result :
+  history:transfer_history -> base_path:string -> keeper_name:string ->
+  transfer:accepted_transfer -> (unit, string) result
+(** Read-only destination check under its owner lock before committing a
+    new source operation. Replays must use the guarded projection. *)
+
 val project_accepted_transfer_guarded_result :
+  history:transfer_history ->
   authorize_first_projection:(unit -> (unit, 'authorization_error) result) ->
   after_commit:(Keeper_event_queue.t -> unit) ->
   base_path:string ->

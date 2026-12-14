@@ -1365,3 +1365,56 @@ Theorem confirmed_disagreement first last :
 Proof. intros H K. rewrite (reread first H). exact K. Qed.
 End Read.
 End Observation.
+
+(** Validate an incoming Task verdict against the same evidence used by
+    ordinary delivery. A new receiving binding cannot manufacture proof
+    of a previously installed arrival. Exact replays are handled before
+    this decision, including after consumption. *)
+Module TransferAdmission.
+
+Inductive action := No_marker | Save_return | Confirm_return | Refuse.
+
+Definition plan (new_entry eligible : bool) prior pending past :=
+  match VerdictArchive.route prior eligible pending past with
+  | ReturnedVerdict.Ordinary Receipt.Resume =>
+    match past with
+    | Verdict.Absent => No_marker
+    | Verdict.Settled => if new_entry then Save_return else Confirm_return
+    | Verdict.Pending | Verdict.Conflict => Refuse
+    end
+  | ReturnedVerdict.Sync_return => if new_entry then Save_return else Confirm_return
+  | ReturnedVerdict.Ordinary (Receipt.Insert | Receipt.Confirm_queue | Receipt.Sync_digest | Receipt.Withhold) => Refuse
+  end.
+
+Theorem finished_no_entry fresh eligible pending past :
+  plan fresh eligible VerdictArchive.Finished pending past = Refuse.
+Proof. destruct fresh, eligible, pending, past; reflexivity. Qed.
+
+Theorem invalid_no_entry fresh eligible pending past :
+  plan fresh eligible VerdictArchive.Invalid pending past = Refuse.
+Proof. destruct fresh, eligible, pending, past; reflexivity. Qed.
+
+Theorem attach_never_creates eligible prior pending past :
+  plan false eligible prior pending past <> Save_return.
+Proof. unfold plan. destruct (VerdictArchive.route prior eligible pending past) as [[]|];
+  destruct past; discriminate. Qed.
+
+Theorem needs_binding fresh past :
+  plan fresh false VerdictArchive.Forwarded Verdict.Pending past = Refuse.
+Proof. destruct fresh, past; reflexivity. Qed.
+
+Theorem confirmed_return fresh eligible :
+  plan fresh eligible VerdictArchive.Forwarded Verdict.Pending Verdict.Absent =
+    if eligible then if fresh then Save_return else Confirm_return else Refuse.
+Proof. destruct fresh, eligible; reflexivity. Qed.
+
+Theorem forward_only fresh eligible :
+  plan fresh eligible VerdictArchive.Missing Verdict.Pending Verdict.Settled =
+    if eligible then if fresh then Save_return else Confirm_return else Refuse.
+Proof. destruct fresh, eligible; reflexivity. Qed.
+
+Theorem first_delivery fresh eligible :
+  plan fresh eligible VerdictArchive.Missing Verdict.Pending Verdict.Absent = No_marker.
+Proof. destruct fresh, eligible; reflexivity. Qed.
+
+End TransferAdmission.

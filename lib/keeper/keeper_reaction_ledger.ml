@@ -1451,6 +1451,12 @@ let retained_verdict_result ~base_path ~keeper_name source =
   Keeper_verdict_history.retained_result ~store ~keeper_name ~encode source
 ;;
 
+let transfer_history ~base_path ~keeper_name : Keeper_event_queue_persistence.transfer_history =
+  { retained_verdict = retained_verdict_result ~base_path ~keeper_name
+  ; schedule_receipt = schedule_occurrence_receipt_result ~base_path ~keeper_name
+  }
+;;
+
 let event_queue_delivery_seen_for_source_strict_result
       ~not_before ~base_path ~keeper_name ~post_id ~stimulus_kind =
   if String.equal post_id "" then

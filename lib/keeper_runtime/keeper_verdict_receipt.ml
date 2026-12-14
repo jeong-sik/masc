@@ -6,6 +6,8 @@ module Archive = Keeper_event_queue_transition_laws.VerdictArchive
 
 type admission = Insert | Resume | Confirm
 
+type retained_verdict = No_record | Forwarded_only | Incomplete_transfers | Delivered
+
 let digest fields =
   fields |> List.map (fun s -> `String s) |> (fun fields -> `List fields)
   |> Yojson.Safe.to_string |> Agent_core_sha256.digest_string |> Agent_core_sha256.to_hex
@@ -69,13 +71,23 @@ let store ~save ~forward ~owner ~directory (source : Q.stimulus) =
     let* prior = receipt ~owner ~directory source in
     (* Re-issue the strict save even when retaining an earlier digest.
        Its rename may have been visible before a failed parent sync. *)
+    let save path bytes =
+      (* A retained ledger can outlive its queue files. The strict queue
+         checkpoint following import confirms the directory ancestors. *)
+      let* () =
+        try Ok (Fs_compat.mkdir_p directory) with
+        | Eio.Cancel.Cancelled _ as exn -> raise exn
+        | exn -> Error (Printexc.to_string exn) in
+      save path bytes in
     match Archive.store prior forward with
     | Missing | Invalid -> Error "conflicting Task verdict receipt"
     | Forwarded -> save (path ~owner ~directory ~post_id) (forwarded owner source)
     | Finished -> save (path ~owner ~directory ~post_id) (signature owner source)
 
-let import_terminal ?(save = Fs_compat.save_file_atomic_strict) ~owner ~directory source =
-  store ~save ~forward:false ~owner ~directory source
+let import_history ?(save = Fs_compat.save_file_atomic_strict) ~owner ~directory source = function
+  | No_record -> Ok ()
+  | Forwarded_only | Incomplete_transfers -> store ~save ~forward:true ~owner ~directory source
+  | Delivered -> store ~save ~forward:false ~owner ~directory source
 
 let record ~owner ~directory (receipt : State.transition_receipt) =
   let forward = match receipt.transition with
@@ -140,40 +152,74 @@ let inspect source_kind (source : Q.stimulus) state =
     outbox (State.projected_dispositions state) in
   pending, past, received
 
-(* Written only for a fresh insertion with an earlier outgoing transfer.
-   It authorizes nothing by itself. If installation of the queue fails,
-   there is no corresponding operation and arrival in the snapshot. *)
-let capture_return ~owner ~directory ~current ~next (transfer : State.accepted_transfer) =
+let return_matches ~owner ~directory state (entry : State.pending_selection) =
   let open Result.Syntax in
-  let source = transfer.source in
-  match kind source with
-  | None -> Ok ()
-  | Some (source_kind, _) ->
-    let* prior = receipt ~owner ~directory source in
-    let _, past, _ = inspect source_kind source current in
-    if prior = Archive.Invalid || past = Laws.Conflict
-    then Error "transferred verdict conflicts with prior delivery"
-    else if prior <> Archive.Forwarded && past <> Laws.Settled then Ok ()
-    else
-      match List.find_opt (fun (entry : State.pending_selection) -> entry.source = source)
-              (State.pending_selections next) with
-      | None -> Error "transferred verdict is missing its new selection"
-      | Some entry ->
-        Fs_compat.save_file_atomic_strict (return_path ~owner ~directory source.post_id)
-          (return_signature ~owner ~arrival:entry.arrival transfer)
-
-let confirm_return ~owner ~directory state (entry : State.pending_selection) =
-  let open Result.Syntax in
-  let file = return_path ~owner ~directory entry.source.post_id in
-  let* marker = read ~owner file in
+  let+ marker = read ~owner (return_path ~owner ~directory entry.source.post_id) in
   match marker with
-  | Some bytes when List.exists (fun (t : State.accepted_transfer) ->
+  | Some bytes -> List.exists (fun (t : State.accepted_transfer) ->
       { t.source with urgency = entry.source.urgency } = entry.source &&
       String.equal bytes (return_signature ~owner ~arrival:entry.arrival t))
-      (State.accepted_transfer_projections state) ->
-    let+ () = Fs_compat.sync_file_and_parent_strict file in
+      (State.accepted_transfer_projections state)
+  | None -> false
+
+let confirm_return ~owner ~directory state entry =
+  let open Result.Syntax in
+  let* matches = return_matches ~owner ~directory state entry in
+  if not matches then Ok false
+  else
+    let+ () = Fs_compat.sync_file_and_parent_strict
+        (return_path ~owner ~directory entry.source.post_id) in
     true
-  | Some _ | None -> Ok false
+
+(* Plan under the target lock. Preflight discards the returned write.
+   For a new binding to an existing entry only the current snapshot can
+   authenticate a return marker. The proposed binding has no standing yet. *)
+let plan_incoming ~owner ~directory ~retained_verdict ~current ~next ~inserted
+      (transfer : State.accepted_transfer) =
+  let open Result.Syntax in
+  let source = transfer.source in
+  let unchanged () = Ok () in
+  match kind source with
+  | None -> Ok unchanged
+  | Some (_, post_id) when not (String.equal post_id source.post_id) ->
+    Error "transferred verdict post does not match its payload"
+  | Some (source_kind, post_id) ->
+    let* digest = receipt ~owner ~directory source in
+    let pending, past, candidate = inspect source_kind source next in
+    let* retained =
+      (* A pre-upgrade completion can survive only in the ledger, even
+         if the queue or its digest still records a transfer. *)
+      match digest with
+      | Missing | Forwarded -> retained_verdict source
+      | Finished | Invalid -> Ok No_record in
+    let prior = match retained with
+      | No_record -> digest
+      | Forwarded_only -> Archive.Forwarded
+      | Delivered | Incomplete_transfers -> Archive.Finished in
+    let* eligible = match candidate with
+      | None -> Ok false
+      | Some _ when inserted -> Ok true
+      | Some entry when prior = Archive.Forwarded || past = Laws.Settled ->
+        return_matches ~owner ~directory current entry
+      | Some _ -> Ok false in
+    let ensure_history () =
+      if digest = Archive.Forwarded then Fs_compat.sync_file_and_parent_strict
+          (path ~owner ~directory ~post_id)
+      else import_history ~owner ~directory source retained in
+    let module Plan = Keeper_event_queue_transition_laws.TransferAdmission in
+    match Plan.plan inserted eligible prior pending past, candidate with
+    | No_marker, _ -> Ok unchanged
+    | Save_return, Some entry ->
+      Ok (fun () ->
+        let* () = ensure_history () in
+        Fs_compat.save_file_atomic_strict (return_path ~owner ~directory post_id)
+          (return_signature ~owner ~arrival:entry.arrival transfer))
+    | Confirm_return, Some _ ->
+      Ok (fun () ->
+        let* () = ensure_history () in
+        Fs_compat.sync_file_and_parent_strict (return_path ~owner ~directory post_id))
+    | (Confirm_return | Save_return), None | Refuse, _ ->
+      Error "transferred verdict conflicts with prior delivery"
 
 let classify ?(sync_receipt = Fs_compat.sync_file_and_parent_strict)
       ~owner ~directory (source : Q.stimulus) state =

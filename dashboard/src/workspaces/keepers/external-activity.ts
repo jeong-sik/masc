@@ -97,8 +97,12 @@ export interface WebhookReceiptEvidence {
 
 function invalid(): never { throw new Error('수발신 기록의 형식을 확인할 수 없습니다.') }
 
+export function isActivityId(value: unknown): value is string {
+  return typeof value === 'string' && /^[0-9a-f]{64}$/.test(value)
+}
+
 function id(value: unknown): string {
-  return typeof value === 'string' && /^[0-9a-f]{64}$/.test(value) ? value : invalid()
+  return isActivityId(value) ? value : invalid()
 }
 
 function label(value: unknown): string | null {
@@ -285,55 +289,80 @@ interface Request {
   readonly before: string | null
 }
 interface History extends Page {
-  readonly webhooks: WebhookVisibility
+  readonly source: string
   readonly pending: Request | null
   readonly failed: Request | null
 }
 
-function firstPage(webhooks: WebhookVisibility): History {
-  return { webhooks, entries: [], next: null, pending: { before: null }, failed: null }
+type ReceiptSource = WebhookVisibility | { readonly fromId: string }
+
+function firstPage(source: string): History {
+  return { source, entries: [], next: null, pending: { before: null }, failed: null }
 }
 
-// Mounted under the account, observer and roster ownership key. The external
-// reader is independent of all per-Keeper tool queues and result pages.
-export function useExternalActivity(webhooks: WebhookVisibility = 'all', personal = false) {
-  const [history, setHistory] = useState<History>(() => firstPage(webhooks))
-  // A cursor belongs to the view that produced it. Reset only receipt pages,
-  // without restarting any of the tool and patch reads.
-  if (history.webhooks !== webhooks) setHistory(firstPage(webhooks))
+function sameSource(first: Receipt, entry: Receipt): boolean {
+  if (first.service !== entry.service || first.label !== entry.label) return false
+  if (first.service === 'webhook') return entry.service === 'webhook' && first.installation === entry.installation
+  return entry.service !== 'webhook' && first.keeper === entry.keeper && first.tenantId === entry.tenantId
+}
+
+// The URL of the first page identifies the entire cursor chain. Direct
+// links and normal Webhook visibility are mutually exclusive on the wire.
+export function useExternalActivity(view: ReceiptSource = 'all', personal = false) {
+  const base = activityPath(personal)
+  const fromId = typeof view === 'string' ? null : view.fromId
+  const query = new URLSearchParams()
+  if (typeof view !== 'string') query.set('from_id', view.fromId)
+  else if (view !== 'all') query.set('webhooks', view)
+  const source = base + (query.size ? '?' + query.toString() : '')
+  const [history, setHistory] = useState<History>(() => firstPage(source))
+  if (history.source !== source) setHistory(firstPage(source))
   const pending = history.pending
   useEffect(() => {
     if (!pending) return
     const controller = new AbortController()
     const epoch = currentSessionEpoch()
     const current = () => !controller.signal.aborted && currentSessionEpoch() === epoch
-    const params = new URLSearchParams()
-    if (webhooks !== 'all') params.set('webhooks', webhooks)
-    if (pending.before) params.set('before', pending.before)
-    const path = activityPath(personal) + (params.size ? '?' + params.toString() : '')
-    const failed = () => {
-      if (current()) setHistory(old => old.pending !== pending ? old : { ...old, pending: null, failed: pending })
+    const path = pending.before
+      ? source + (source.includes('?') ? '&' : '?') + new URLSearchParams({ before: pending.before })
+      : source
+    const failed = (discard = false) => {
+      if (!current()) return
+      setHistory(old => {
+        if (old.pending !== pending) return old
+        return discard ? { ...firstPage(source), pending: null, failed: { before: null } }
+          : { ...old, pending: null, failed: pending }
+      })
     }
     void apiGet(path, { signal: controller.signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS, decode: decodeActivity })
       .then(result => {
         if (!current()) return
-        if (!result.ok) return failed()
+        if (!result.ok) {
+          const { status } = result.error
+          return failed(fromId !== null && (status === 400 || status === 401 || status === 403 || status === 404))
+        }
         setHistory(old => {
           if (old.pending !== pending) return old
           const page = result.value
-          if (pending.before === null) return { webhooks, ...page, pending: null, failed: null }
+          if (fromId !== null) {
+            const first = pending.before === null ? page.entries[0] : old.entries[0]
+            if (!first || first.id !== fromId || page.entries.some(row => !sameSource(first, row))) {
+              return { ...firstPage(source), pending: null, failed: { before: null } }
+            }
+          }
+          if (pending.before === null) return { source, ...page, pending: null, failed: null }
           const seen = new Set(old.entries.map(e => e.id))
           const last = old.entries.at(-1)
           if (!last || page.entries.some(entry => entry.ts > last.ts || seen.has(entry.id))) {
             return { ...old, pending: null, failed: pending }
           }
-          return { webhooks, entries: [...old.entries, ...page.entries], next: page.next, pending: null, failed: null }
+          return { source, entries: [...old.entries, ...page.entries], next: page.next, pending: null, failed: null }
         })
-      }, failed)
+      }, () => failed())
     return () => controller.abort()
-  }, [pending, webhooks, personal])
+  }, [pending, source, fromId])
 
-  const refresh = useCallback(() => setHistory(firstPage(webhooks)), [webhooks])
+  const refresh = useCallback(() => setHistory(firstPage(source)), [source])
   const requestMore = useCallback(() => setHistory(old => {
     if (old.pending || (!old.failed && !old.next)) return old
     return { ...old, pending: old.failed ?? { before: old.next }, failed: null }

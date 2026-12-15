@@ -87,6 +87,7 @@ function timelineEntry(target?: ConnectorTimelineTarget): { filters: TimelineFil
   }
 }
 
+const receiptOutcomes = new Set<string>(['succeeded', 'failed', 'unsettled'] satisfies TimelineOutcome[])
 const batch = 12
 
 function useExpandedRows() {
@@ -127,6 +128,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   })
   const [managerOpen, setManagerOpen] = useState(false)
   const [focused, setFocused] = useState(false)
+  const linked = target?.kind === 'receipt'
   const workLink = target?.kind === 'task' || target?.kind === 'goal'
   const [byWork, setByWork] = useState(() => workLink || (!target && !!preferences?.view.work))
   const [scale, setScale] = useState<TimeScale>(() => preferences?.view.scale ?? 'minute')
@@ -180,7 +182,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   const next = useRef<HTMLButtonElement>(null)
   const close = () => { setPanel(null); setNeedle('') }
   const start = useRef<HTMLDivElement>(null)
-  const pendingScroll = useRef(false)
+  const pendingScroll = useRef(linked)
   const returnToStart = () => {
     pendingScroll.current = true
     setLimit(batch)
@@ -414,7 +416,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   const recovery = changeRecovery(changes, filters)
   const canMatchReceipts = (!filters.flow || filters.flow === 'in' || filters.flow === 'out')
     && (!filters.tool || filters.tool.startsWith('receipt:'))
-    && (!filters.outcome || ['succeeded', 'failed', 'unsettled'].includes(filters.outcome))
+    && (!filters.outcome || receiptOutcomes.has(filters.outcome))
   const canPageReceipts = moreReceipts && canMatchReceipts
     && (!filters.services?.length || filters.services.some(id => Object.hasOwn(providers, id)))
     && (!pickedScopes.length || pickedScopes.some(s => s.channel || s.webhook))
@@ -446,6 +448,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   const reversedDates = filters.from && filters.to && filters.from > filters.to
   const active = hasFilters(filters)
   const renderEvent = (row: TimelineRow, playing = false) => html`<${TimelineEvent} key=${row.id} row=${row} playing=${playing}
+    selected=${linked && (row.flow === 'in' || row.flow === 'out') && target.id === row.receipt.id}
     names=${accounts?.personal} services=${services} decisions=${decisions} personal=${personal} compact=${compact}
     state=${row.flow === 'tool' ? switches.get(row.entry.keeper)?.find(c => c.providerId === row.connection.providerId)?.state : undefined}
     renderResult=${renderResult} patch=${patch} onKeeper=${onKeeper} onService=${onService}
@@ -479,10 +482,10 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     <div className="ct-view" data-work=${work.active} data-focused=${focused} data-layout=${mode} data-more=${moreFilters} data-compact=${compact} ref=${start}>
       <div className="ct-controls" ref=${bar}>
         <div className="ct-title">
-          <h2><${Clock3} size=${20} aria-hidden="true" />커넥터 타임라인</h2>
+          <h2><${Clock3} size=${20} aria-hidden="true" />${linked ? '수발신 기록' : '커넥터 타임라인'}</h2>
           <span className="ct-count" aria-live="polite">${results.length.toLocaleString()}건</span>
           ${scopeSwitch?.(work.active ? work.link : workLink ? target : undefined)}
-          ${!beforeWaiting && html`<button type="button" className="ct-by-work" aria-pressed=${work.active}
+          ${!linked && !beforeWaiting && html`<button type="button" className="ct-by-work" aria-pressed=${work.active}
             title=${workLink ? '내 보기로' : '작업별 보기'}
             onClick=${() => {
               if (workLink && work.active) { onResetTarget?.(); return }
@@ -519,7 +522,8 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
             <button type="button" aria-label="전체 활동" aria-pressed=${!filters.flow} onClick=${() => patch({ flow: undefined })}>
               전체 <small>${Object.values(directions).reduce((sum, n) => sum + n, 0).toLocaleString()}</small>
             </button>
-            ${choicesByFlow.filter(({ id }) => !personal || (id !== 'patch' && id !== 'change')).map(({ id, label, Icon }) => html`
+            ${choicesByFlow.filter(({ id }) => linked ? id === 'in' || id === 'out'
+              : !personal || (id !== 'patch' && id !== 'change')).map(({ id, label, Icon }) => html`
               <button type="button" key=${id} aria-label=${label} aria-pressed=${filters.flow === id}
                 onClick=${() => patch({ flow: filters.flow === id ? undefined : id })}>
                 <${Icon} size=${15} aria-hidden="true" />
@@ -560,19 +564,20 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
                 <option value="hour">1시간</option>
               </select>`}
           </div>
-          <div className="ct-density" role="group" aria-label="타임라인 표시 방식">
+          ${!linked && html`<div className="ct-density" role="group" aria-label="타임라인 표시 방식">
             <button type="button" aria-pressed=${!compact} onClick=${() => setCompact(false)}>
               <${PanelsTopLeft} size=${14} aria-hidden="true" /> 상세
             </button>
             <button type="button" aria-pressed=${compact} onClick=${() => setCompact(true)}>
               <${List} size=${15} aria-hidden="true" /> 목록
             </button>
-          </div>
+          </div>`}
         </div>
         <div className="ct-options">
           <label className="ct-search">
             <${Search} size=${16} aria-hidden="true" />
-            <input type="search" aria-label="Keeper, 서비스, 작업 검색" placeholder="서비스, 채널, 작업, 질문과 결정 검색"
+            <input type="search" aria-label=${linked ? '수발신 검색' : 'Keeper, 서비스, 작업 검색'}
+              placeholder=${linked ? 'Keeper, 채널, 상태 검색' : '서비스, 채널, 작업, 질문과 결정 검색'}
               value=${filters.query ?? ''} onChange=${(e: ChangeEvent<HTMLInputElement>) => patch({ query: input(e) })} />
           </label>
           <button className="ct-more-filters" type="button" aria-controls=${optionsId}
@@ -581,13 +586,13 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
           </button>
           <div id=${optionsId} className="ct-advanced" data-open=${moreFilters}>
             ${picker('keepers', 'Keeper', filters.keepers?.length ?? 0, Users)}
-            ${picker('services', '서비스', filters.services?.length ?? 0, ListFilter)}
+            ${!linked && picker('services', '서비스', filters.services?.length ?? 0, ListFilter)}
             ${picker('scopes', '범위', filters.scopes?.length ?? 0, Layers3)}
             ${picker('date', '기간', Number(hasDates) + Number(hasHour), Clock3)}
             <select aria-label="활동 상태" value=${filters.outcome ?? ''} onChange=${(e: ChangeEvent<HTMLSelectElement>) =>
               patch({ outcome: (input(e) || undefined) as TimelineOutcome | undefined })}>
               <option value="">모든 상태</option>
-              ${Object.entries(outcomes).filter(([id]) => !personal || id !== 'observed').map(([id, name]) => html`<option key=${id} value=${id}>${name}</option>`)}
+              ${Object.entries(outcomes).filter(([id]) => linked ? receiptOutcomes.has(id) : !personal || id !== 'observed').map(([id, name]) => html`<option key=${id} value=${id}>${name}</option>`)}
             </select>
             ${(tools.size > 1 || filters.tool) && html`
               <select aria-label="작업" value=${filters.tool ?? ''} onChange=${(e: ChangeEvent<HTMLSelectElement>) =>
@@ -642,7 +647,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
             </div>
           `}
         </div>`}
-        ${(active || target) && html`
+        ${(active || (target && !linked)) && html`
           <div className="ct-picked">
             ${filters.keepers?.map(name => chip('keeper:' + name, accounts?.personal.get(name) ?? name, () => patch({ keepers: toggle(filters.keepers, name) })))}
             ${filters.services?.map(id => chip('service:' + id, services.get(id) ?? (Object.hasOwn(providers, id) ? providers[id as keyof typeof providers] : id), () => patch({ services: toggle(filters.services, id) })))}
@@ -736,7 +741,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
         ${preferences?.saveFailed && html`<span role="status" className="ct-partial">이 기기에 보기 설정을 저장할 수 없습니다.</span>`}
       </div>
       ${reversedDates ? html`<p role="alert">종료일을 시작일과 같거나 더 늦게 선택하세요.</p>`
-        : !results.length && html`<div className="ct-empty" role="status">
+        : !results.length && (!linked || active) && html`<div className="ct-empty" role="status">
           ${webhookConflict ? html`
             ${webhookConflict}
             <button type="button" className="ct-next" onClick=${() => showWebhooks('all')}>Webhook 모두로 변경</button>`

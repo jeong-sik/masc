@@ -45,3 +45,6 @@ Print Assumptions Episode.progress_monotone.
 Print Assumptions Episode.each_request_resolves_or_is_cancelled.
 Print Assumptions Episode.waiter_resolves.
 Print Assumptions Episode.undelivered_notice_counterexample.
+Print Assumptions Admission.claimable_iff.
+Print Assumptions Admission.retain_iff.
+Print Assumptions Admission.release_once.

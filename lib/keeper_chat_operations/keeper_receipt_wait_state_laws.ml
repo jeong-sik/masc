@@ -1,4 +1,10 @@
 
+(** val negb : bool -> bool **)
+
+let negb = function
+| true -> false
+| false -> true
+
 (** val app : 'a1 list -> 'a1 list -> 'a1 list **)
 
 let app x =
@@ -289,3 +295,65 @@ let dispatch aw gate_resolved =
 
 let requeue_on_restart checkpoint retry gate input_restart =
   (||) ((||) ((||) checkpoint retry) gate) input_restart
+
+module Admission =
+ struct
+  type phase =
+  | Plain
+  | Saved
+  | Preparing
+  | Binding
+  | Await_input
+  | Gate of bool
+  | Retry of bool
+  | Restart_input of bool
+
+  (** val verdict : phase -> bool option **)
+
+  let verdict = function
+  | Plain -> None
+  | Saved -> None
+  | Preparing -> None
+  | Binding -> None
+  | Await_input -> None
+  | Gate resolved -> Some resolved
+  | Retry _ -> None
+  | Restart_input _ -> None
+
+  (** val open_phase : phase -> bool **)
+
+  let open_phase = function
+  | Plain -> true
+  | Saved -> true
+  | Preparing -> false
+  | Binding -> false
+  | Await_input -> false
+  | Gate resolved -> resolved
+  | Retry early -> negb early
+  | Restart_input early -> negb early
+
+  (** val claimable : awaiting -> phase -> bool **)
+
+  let claimable aw p =
+    match dispatch aw (verdict p) with
+    | Dispatch_block -> false
+    | Dispatch_admit -> true
+    | Dispatch_phase -> open_phase p
+
+  (** val release_at_tail : bool -> bool -> bool **)
+
+  let release_at_tail before after =
+    (&&) (negb before) after
+
+  (** val retain : phase -> bool **)
+
+  let retain = function
+  | Plain -> requeue_on_restart false false false false
+  | Saved -> requeue_on_restart true false false false
+  | Preparing -> requeue_on_restart true false false false
+  | Binding -> requeue_on_restart false false false false
+  | Await_input -> requeue_on_restart false false false false
+  | Gate _ -> requeue_on_restart false false true false
+  | Retry _ -> requeue_on_restart false true false false
+  | Restart_input _ -> requeue_on_restart false false false true
+ end

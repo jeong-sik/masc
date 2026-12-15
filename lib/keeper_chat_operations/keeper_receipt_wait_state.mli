@@ -26,22 +26,21 @@ val first_conflict :
   owner:(string -> Keeper_execution_scope_id.t option) ->
   scope:Keeper_execution_scope_id.t -> string list -> string option
 
-type dispatch = Block | Admit | Check_phase
+(** Full readiness of a queued row. Receipt arrival is necessary for an
+    owner with obligations. Input, approval and retry clocks still apply. *)
+val claimable : now:float -> Keeper_semantic_execution.t -> bool
 
-(** A pending receipt blocks even a resolved gate. With no gate, the
-    operation's own phase, input delay and retry clock still apply. *)
-val dispatch : awaiting -> gate_resolved:bool option -> dispatch
+(** A transition from blocked to claimable joins the queue tail once. *)
+val release_at_tail : before:bool -> after:bool -> bool
 
-(** After native calls and interrupted checkpoint preparation have been
-    handled, a running row with a durable continuation goes back on the
-    queue. Recheck what is still stored at interruption time. *)
-val requeue_on_restart :
-  checkpoint:bool -> retry:bool -> gate:bool -> input_restart:bool -> bool
+(** Only for a running row after handling native calls and interrupted
+    checkpoint preparation. Retaining a continuation does not claim it. *)
+val requeue_on_restart : now:float -> Keeper_semantic_execution.t option -> bool
 
 type task =
-  | Queued  (** Never waited; claimable. *)
+  | Queued  (** No receipts. Other waits can still block a claim. *)
   | Waiting  (** Turn ended and a receipt is pending; not claimable. *)
-  | Ready  (** Every awaited receipt arrived; claimable. *)
+  | Ready  (** Every awaited receipt arrived. Check the phase before a claim. *)
   | Running  (** Holds the slot. *)
   | Succeeded
   | Failed

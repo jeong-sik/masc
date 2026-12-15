@@ -19,6 +19,7 @@ Extraction "keeper_receipt_wait_state_laws.ml"
   first_conflict
   register_once
   resolve_matching
-  dispatch
-  requeue_on_restart
+  Admission.claimable
+  Admission.retain
+  Admission.release_at_tail
   step.

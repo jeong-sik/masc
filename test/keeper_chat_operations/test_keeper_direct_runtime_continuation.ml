@@ -186,6 +186,8 @@ let test_cooling_retry_is_not_claimable_until_not_before () = with_path (fun pat
     check bool "first backoff wins over an idempotent re-defer" true (Store.has_claimable_queued store ~now:150. |> ok));
   with_open path (fun store ->
     check bool "backoff survives a restart" false (Store.has_claimable_queued store ~now:99. |> ok);
+    check bool "eligible at the exact retry deadline" true
+      (Store.has_claimable_queued store ~now:100. |> ok);
     check bool "backoff elapsed makes the retry claimable" true (Store.has_claimable_queued store ~now:201. |> ok);
     match Store.claim_next store ~now:201. |> ok with
     | Some operation -> check bool "original operation claimed after backoff" true

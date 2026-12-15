@@ -1423,42 +1423,11 @@ let gate_state = function
           | Semantic.Unconfirmed_sources | Semantic.Confirmed_undispatched | Semantic.Input_restart _ | Semantic.Interrupted_execution | Semantic.Gate_binding _ | Semantic.Input_wait _); _}); _}
   | None -> None
 
-type readiness = Blocked | Claimable
-
-let queued_readiness ~now (execution : Semantic.t) =
-  let gate_resolved = match gate_state (Some execution) with
-    | None -> None
-    | Some {resolution; _} -> Some (Option.is_some resolution) in
-  match Receipt_wait_state.dispatch (Receipt_wait_state.awaiting execution.receipt_obligations)
-          ~gate_resolved with
-  | Block -> Blocked
-  | Admit -> Claimable
-  | Check_phase ->
-    (match execution.phase with
-     | Semantic.Preparation_wait _
-     | Semantic.Recovering {origin=(Semantic.Gate_binding _ | Semantic.Input_wait _); _} -> Blocked
-     (* A deferred runtime retry whose provider-throttle backoff is still
-        running is not claimable: claiming it would re-issue the very call
-        the provider just rejected, in a tight loop. The owner re-offers it once [not_before] passes or an exact
-        live dependency witness commits a replacement wait. *)
-     | Semantic.Recovering {origin=Semantic.Runtime_retry {Semantic.not_before=Some not_before; _}; _}
-         when not_before > now -> Blocked
-     (* A turn that stalled runs again from its input only after the wait the
-        restart named: claiming it sooner would call the path that just
-        stalled again at once. *)
-     | Semantic.Recovering {origin=Semantic.Input_restart {Semantic.earliest_start; _}; _}
-         when earliest_start > now -> Blocked
-     | Semantic.Preparing | Semantic.Ready | Semantic.Running | Semantic.Preparing_checkpoint _ | Semantic.Resuming_runtime_retry _
-     | Semantic.Resuming_gate _ | Semantic.Suspended _ | Semantic.Settled _
-     | Semantic.Recovering {origin=(Semantic.Runtime_retry _ | Semantic.Gate_wait _ | Semantic.Checkpointed _ | Semantic.Official_checkpointed _
-         | Semantic.Unconfirmed_sources | Semantic.Confirmed_undispatched | Semantic.Input_restart _ | Semantic.Interrupted_execution); _} -> Claimable)
-
 let blocked_queued_scopes db ~now =
   let* executions = semantic_rows db ~active_only:true in
   let blocked = List.filter_map (fun (execution : Semantic.t) ->
-    match queued_readiness ~now execution with
-    | Blocked -> Some execution.id
-    | Claimable -> None) executions in
+    if Receipt_wait_state.claimable ~now execution then None else Some execution.id)
+    executions in
   (* Keep complete semantic validation above. Only membership uses this local
      index; it never selects queue order or survives the observation's [now]. *)
   Ok (Scope_set.of_list blocked)
@@ -2125,8 +2094,8 @@ let requeue_continuation_with_db db operation =
    queues behind input that arrived while it waited. A repeated request that
    leaves it in the same readiness keeps its position (#52408). *)
 let reorder_after_release_with_db db operation ~before ~after =
-  match before, after with
-  | Blocked, Claimable ->
+  if Receipt_wait_state.release_at_tail ~before ~after
+  then
     let* sequence = next_sequence db in
     let* moved = Reducer.apply operation (Reducer.Move_queued {sequence})
       |> Result.map_error (reducer_error operation.Operation.operation_id) in
@@ -2138,14 +2107,12 @@ let reorder_after_release_with_db db operation ~before ~after =
         let* () = expect_done db statement ~operation:"move released operation" in
         if Sqlite3.changes db = 1 then Ok () else Error (Not_queued operation.operation_id)) in
     Ok moved
-  | Blocked, Blocked
-  | Claimable, Blocked
-  | Claimable, Claimable -> Ok operation
+  else Ok operation
 ;;
 
 let reorder_released_execution_with_db db ~now operation ~expected next =
   reorder_after_release_with_db db operation
-    ~before:(queued_readiness ~now expected) ~after:(queued_readiness ~now next)
+    ~before:(Receipt_wait_state.claimable ~now expected) ~after:(Receipt_wait_state.claimable ~now next)
 ;;
 
 let semantic_error_to_store_error = function
@@ -3433,11 +3400,7 @@ let settle_running_without_executor_with_journal_terminal
               [Recovering Input_restart], so a process that died between the
               claim and [begin_direct_input_restart] puts it back in the queue
               instead of failing the operation under a live restart row. *)
-           if Receipt_wait_state.requeue_on_restart
-                ~checkpoint:(Option.is_some (pending_checkpoint execution))
-                ~retry:(Option.is_some (pending_retry execution))
-                ~gate:(Option.is_some (gate_state execution))
-                ~input_restart:(Option.is_some (pending_input_restart execution))
+           if Receipt_wait_state.requeue_on_restart ~now execution
            then requeue_continuation_with_db store.db operation |> Result.map (fun _ -> interrupted)
            else Ok (operation :: interrupted))) (Ok []) running in
     let interrupted = List.rev interrupted in

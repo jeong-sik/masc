@@ -1,4 +1,6 @@
 
+val negb : bool -> bool
+
 val app : 'a1 list -> 'a1 list -> 'a1 list
 
 val existsb : ('a1 -> bool) -> 'a1 list -> bool
@@ -87,3 +89,26 @@ type dispatch_decision =
 val dispatch : awaiting -> bool option -> dispatch_decision
 
 val requeue_on_restart : bool -> bool -> bool -> bool -> bool
+
+module Admission :
+ sig
+  type phase =
+  | Plain
+  | Saved
+  | Preparing
+  | Binding
+  | Await_input
+  | Gate of bool
+  | Retry of bool
+  | Restart_input of bool
+
+  val verdict : phase -> bool option
+
+  val open_phase : phase -> bool
+
+  val claimable : awaiting -> phase -> bool
+
+  val release_at_tail : bool -> bool -> bool
+
+  val retain : phase -> bool
+ end

@@ -21,6 +21,7 @@ import { navigate, resetRouterForTests } from '../../routes/router'
 import { HOST_STORAGE_PATH } from '../../routes/paths'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
 import { isSandboxesFleetGqlUrl, sandboxesFleetFromLegacy } from '../../test-support/sandboxes-graphql'
+import { isLogsReadGqlUrl, logsReadFromLegacy, logsReadVariables } from '../../test-support/logs-read-graphql'
 import { InfraWorkspace, type WorkspaceInspectPayload } from './index'
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -997,7 +998,7 @@ describe('workspaces/infra', () => {
         return jsonResponse({ principal: { kind: 'human', id: 'operator-1' }, role: 'admin' })
       }
       return status === 200
-        ? jsonResponse({ entries: [{ seq: 1, message: 'Log snapshot row' }] })
+        ? jsonResponse(logsReadFromLegacy({ entries: [{ seq: 1, message: 'Log snapshot row' }] }))
         : jsonResponse({ error: 'Log access refused' }, status)
     })
     globalThis.fetch = request as typeof fetch
@@ -1007,11 +1008,10 @@ describe('workspaces/infra', () => {
     })
 
     expect(activeViewStreamKey.value).toBeNull()
-    const logCalls = request.mock.calls.filter(([u]) => String(u).startsWith('/api/v1/dashboard/logs'))
+    const logCalls = request.mock.calls.filter(([u]) => isLogsReadGqlUrl(String(u)))
     expect(logCalls).toHaveLength(1)
-    expect(request).toHaveBeenCalledWith('/api/v1/dashboard/logs?limit=200', expect.objectContaining({
-      credentials: 'same-origin',
-    }))
+    expect(logsReadVariables(String(logCalls[0]![0]))).toEqual({ limit: 200, installation: null })
+    expect(request).toHaveBeenCalledWith(logCalls[0]![0], expect.objectContaining({ credentials: 'same-origin' }))
     expect(container.querySelector('[role="alert"]')?.textContent ?? null)
       .toBe(status === 200 ? null : '로그 조회 실패: Log access refused')
     if (status === 200) expect(container.textContent).toContain('Log snapshot row')
@@ -1045,8 +1045,8 @@ describe('workspaces/infra', () => {
         seenStreamCalls.push({ url, instanceHeader: hdrs[OBSERVER_INSTANCE_HEADER] })
         return pendingSseResponse()
       }
-      if (url.includes('/api/v1/dashboard/logs')) {
-        return jsonResponse({ entries })
+      if (isLogsReadGqlUrl(url)) {
+        return jsonResponse(logsReadFromLegacy({ entries }))
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -1132,8 +1132,8 @@ describe('workspaces/infra', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url.includes('/api/v1/dashboard/logs/stream')) return pendingSseResponse()
-      if (url.includes('/api/v1/dashboard/logs')) {
-        return jsonResponse({ entries: [{ seq: 1, ts: logTs, level: 'INFO', module: 'keeper_runtime', message: 'the only log line' }] })
+      if (isLogsReadGqlUrl(url)) {
+        return jsonResponse(logsReadFromLegacy({ entries: [{ seq: 1, ts: logTs, level: 'INFO', module: 'keeper_runtime', message: 'the only log line' }] }))
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -1189,7 +1189,7 @@ describe('workspaces/infra', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url.includes('/api/v1/dashboard/logs/stream')) return pendingSseResponse()
-      if (url.includes('/api/v1/dashboard/logs')) return jsonResponse({ entries: [] })
+      if (isLogsReadGqlUrl(url)) return jsonResponse(logsReadFromLegacy({ entries: [] }))
       return jsonResponse({})
     }) as typeof fetch
     render(html`<${InfraWorkspace} subroute="logs" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
@@ -1243,7 +1243,7 @@ describe('workspaces/infra', () => {
 
       timeline.send(true, [liveLog])
       await vi.waitFor(() => expect(container.textContent).toContain(liveLog.message))
-      finishSnapshot(jsonResponse({ entries: [oldLog] }))
+      finishSnapshot(jsonResponse(logsReadFromLegacy({ entries: [oldLog] })))
       timeline.send(false, [
         { seq: 12, ts: '2026-11-25T00:00:02Z', message: 'next fixture row' },
         liveLog,
@@ -1283,7 +1283,7 @@ describe('workspaces/infra', () => {
       await vi.waitFor(() => expect(container.textContent).toContain('line while refreshing'))
 
       // The refresh answers with what the server held when it was asked.
-      snapshots[1]!(jsonResponse({ entries: [oldLog, liveLog] }))
+      snapshots[1]!(jsonResponse(logsReadFromLegacy({ entries: [oldLog, liveLog] })))
       await flushUi()
 
       expect(container.textContent).toContain('line while refreshing')
@@ -1292,7 +1292,7 @@ describe('workspaces/infra', () => {
     })
 
     it('applies a buffered stream reset even when no rows follow it', async () => {
-      const timeline = openTimeline(Promise.resolve(jsonResponse({ entries: [oldLog] })))
+      const timeline = openTimeline(Promise.resolve(jsonResponse(logsReadFromLegacy({ entries: [oldLog] }))))
       await vi.waitFor(() => expect(container.textContent).toContain(oldLog.message))
       const pause = container.querySelector<HTMLButtonElement>('[data-testid="logs-pause-toggle"]')!
       pause.click()
@@ -1309,7 +1309,7 @@ describe('workspaces/infra', () => {
     })
 
     it('requires a log sample before LIVE and lets an idle stream be retried', async () => {
-      const timeline = openTimeline(Promise.resolve(jsonResponse({ entries: [oldLog] })), 250)
+      const timeline = openTimeline(Promise.resolve(jsonResponse(logsReadFromLegacy({ entries: [oldLog] }))), 250)
       const status = () => container.querySelector('[data-testid="logs-stream-status"]')?.textContent
       const retry = () => [...container.querySelectorAll('button')].find(button => button.textContent?.includes('다시 연결'))
 
@@ -1351,8 +1351,8 @@ describe('workspaces/infra', () => {
       if (url.startsWith('/api/v1/ide/repository-activity')) {
         return jsonResponse({ ok: true, data: { repo_id: 'repo-masc' } })
       }
-      if (url.startsWith('/api/v1/dashboard/logs')) {
-        return jsonResponse({ entries: [] })
+      if (isLogsReadGqlUrl(url)) {
+        return jsonResponse(logsReadFromLegacy({ entries: [] }))
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -1555,11 +1555,11 @@ describe('workspaces/infra', () => {
     let logFetchCount = 0
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.includes('/api/v1/dashboard/logs')) {
+      if (isLogsReadGqlUrl(url)) {
         logFetchCount += 1
-        return jsonResponse({
+        return jsonResponse(logsReadFromLegacy({
           entries: [{ seq: logFetchCount, ts: '2026-11-27T01:00:00Z', level: 'INFO', module: 'http', message: `log-${logFetchCount}` }],
-        })
+        }))
       }
       return jsonResponse({})
     }) as typeof fetch

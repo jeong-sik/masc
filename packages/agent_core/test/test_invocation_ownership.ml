@@ -189,10 +189,12 @@ let test_second_prompt ~wrong_first () =
   let restored = Agent.resume ~net:env#net ~media_store ~options ~checkpoint ()
       |> Result.get_ok in
   let published = ref None in
-  let reopen locator = Agent.execution_store ~runtime ~dir:copy
+  let reopen ?(after_exit=false) locator =
+    let resume = if after_exit then Agent.Resume_after_writer_exit locator
+      else Agent.Resume_writer_exit_unproven locator in
+    Agent.execution_store ~runtime ~dir:copy ~resume
       ~on_scope_ready:(fun value ->
-        published := Some (Agent.execution_locator_to_yojson value); Ok ())
-      ~resume:(Agent.Resume_writer_exit_unproven locator) () in
+        published := Some (Agent.execution_locator_to_yojson value); Ok ()) () in
   let resume = reopen original in
   if wrong_first then (
     let snapshot () =
@@ -220,7 +222,12 @@ let test_second_prompt ~wrong_first () =
         (Result.is_error (Agent.execution_locator_of_yojson json))) malformed;
     let reopen_json json = Agent.execution_locator_of_yojson json |> Result.get_ok |> reopen in
     let plain = `Assoc ["version", `Int 1; "run_id", List.assoc "run_id" fields] in
-    rejected (run ~execution_store:(reopen_json plain) restored "previous");
+    let unbound = Agent.execution_locator_of_yojson plain |> Result.get_ok in
+    rejected (run ~execution_store:(reopen unbound) restored "previous");
+    (* Even a matching message and proof of writer exit cannot supply the
+       prompt binding absent from an old locator. *)
+    rejected (run ~execution_store:(reopen unbound) restored "current");
+    rejected (run ~execution_store:(reopen ~after_exit:true unbound) restored "current");
     rejected (run ~execution_store:(reopen_json (replace "index" (`Int 0))) restored "previous");
     rejected (run ~execution_store:(reopen_json (replace "index" (`Int max_int))) restored "current");
     let changed = reopen_json (replace "sha256" (`String (String.make 64 '0'))) in

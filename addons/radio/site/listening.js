@@ -407,7 +407,7 @@
       // Preserve the same confirmed widget, including a listener pause.
       const speechOnly = seg.station_fallback === null && Array.isArray(seg.station_promos);
       const current = ready.pausedRoute || ready.playingRoute;
-      if (preferred === "auto" && !pendingSelection && current && (speechOnly || ready.continuity)) {
+      if (preferred === "auto" && !pendingSelection && current && (ready.pausedRoute || speechOnly || ready.continuity)) {
         const widget = originals.find(item => !item.connected && item.key === current);
         if (widget && !unavailable.has(widget.key)) available.unshift(widget);
       }

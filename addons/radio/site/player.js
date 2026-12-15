@@ -131,6 +131,7 @@
 
   let scApiPromise = null;
   let scWidget = null;
+  let scClock = null;
   let scPlaying = false;
   // Only a controller that actually played this selection can hold it.
   // Neither a cold widget nor a pending desktop sync owns a pause.
@@ -876,6 +877,7 @@
 
   function stopEmbed() {
     scPlaying = false;
+    scClock = null;
     if (scWidget) {
       const widget = scWidget;
       if (heldWidget === widget) heldWidget = null;
@@ -1542,7 +1544,7 @@
               && Number.isFinite(data.position) && data.position >= data.duration;
             const playing = started || (!finished && data.isPaused === false && !data.isBuffering);
             if (playing || finished) heldWidget = null;
-            else if (spPlaying && !awaitingFirstSnapshot && (data.isPaused || data.isBuffering)) heldWidget = request;
+            else if (spPlaying && (data.isPaused || data.isBuffering)) heldWidget = request;
             spPlaying = playing;
           };
           ctrl.addListener("playback_started", ev => observe(ev, true));
@@ -1551,6 +1553,22 @@
         } catch (err) { reject(err); }
       });
     }));
+  }
+
+  // A retained controller can receive a late progress event long after a
+  // new poll shortened the recording. Follow the cut without replaying it.
+  function widgetClock(clock) {
+    let observed = lastSyncOnAir?.now;
+    return {
+      get end() { return clock.end; },
+      position: () => clock.position(),
+      observe(part) {
+        const at = lastSyncOnAir?.now;
+        if (Number.isFinite(observed) && Number.isFinite(at) && at <= observed) return;
+        observed = at;
+        clock = playbackClock(part, lastSyncAt, lastSyncExtraDrift, clock);
+      },
+    };
   }
 
   async function playSpotify(spotifyId, clock, mySeq, syncKey, allowDesktop = true, retrySoloist = false) {
@@ -1597,15 +1615,10 @@
 
     // A delayed script, READY or policy event can outlive the cut seen
     // on a newer poll. Updating the clock never replays an active player.
-    let observed = lastSyncOnAir?.now;
+    clock = widgetClock(clock);
     const request = {
       current: () => spotifyRequest === request && current(),
-      observe(part) {
-        const at = lastSyncOnAir?.now;
-        if (Number.isFinite(observed) && Number.isFinite(at) && at <= observed) return;
-        observed = at;
-        clock = playbackClock(part, lastSyncAt, lastSyncExtraDrift, clock);
-      },
+      observe: clock.observe,
     };
     spotifyRequest = request;
     try {
@@ -1886,7 +1899,7 @@
     return scApiPromise;
   }
 
-  async function playSoundCloud(scUrl, clock, mySeq) {
+  async function playSoundCloud(scUrl, initialClock, mySeq) {
     const safe = safeSoundCloudUrl(scUrl);
     if (!safe || !embedStage) return;
     stopVoice();
@@ -1895,6 +1908,8 @@
     stopSpotify();
     stopAppleMusic();
     stopEmbed();
+    const clock = widgetClock(initialClock);
+    scClock = clock;
     const current = () => mySeq === seq && tuned && activeSource === "soundcloud"
       && !outputSilent() && clock.position() < clock.end;
     if (!current()) return;
@@ -1929,7 +1944,7 @@
         widget.bind(event, () => {
           if (widget !== scWidget) return;
           if (event !== PAUSE) heldWidget = null;
-          else if (scPlaying && !awaitingFirstSnapshot && owns()) heldWidget = widget;
+          else if (scPlaying && owns()) heldWidget = widget;
           scPlaying = false;
         });
       }
@@ -3670,6 +3685,10 @@
       observation = stamp && { ...stamp, witnessed };
       const stage = onAir.stage || null;
       const restoring = fresh && awaitingFirstSnapshot;
+      // A pause can arrive on either side of onVisible. Wait for the first
+      // fresh offer before choosing. Ordinary songs rejoin at live time.
+      if (restoring && heldWidget && !onAir.continuity && !seg?.station_fallback_pending
+          && !Object.hasOwn(seg || {}, "station_fallback")) heldWidget = null;
       // A click before the first fresh poll belongs to that exact pause.
       // PLAYING or another PAUSED replaces it before this handoff.
       if (restoring && ytBufferPause?.seq === seq && ytBufferPause.retryOnReturn) {
@@ -3950,6 +3969,7 @@
           && desiredDeckKey === activeDeckKey && (activeRoute === (route?.key || null) || sameApplePlayer)) {
         activeRoute = route?.key || null;
         if (fresh && activeSource === "spotify") spotifyRequest?.observe(seg);
+        if (fresh && activeSource === "soundcloud") scClock?.observe(seg);
         if (fresh && refreshInterval) refreshInterval(onceClock || playbackClock(seg));
         refreshYouTubeClock(stageYtKey ? stage : seg, restoring);
         return;

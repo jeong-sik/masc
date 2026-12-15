@@ -23,7 +23,7 @@ let fresh_test_base_path () =
       (Printf.sprintf "masc-test-subboard-wa-%06x" (Random.bits ()))
   in
   Fs_compat.mkdir_p dir;
-  Unix.putenv "MASC_BASE_PATH" dir;
+  Masc_test_deps.adopt_workspace dir;
   dir
 
 (* Deny board writes through permissions instead of breaking the workspace

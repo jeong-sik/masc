@@ -12,7 +12,7 @@ let fresh_test_base_path () =
       (Printf.sprintf "masc-test-board-recipient-%06x" (Random.bits ()))
   in
   Fs_compat.mkdir_p dir;
-  Unix.putenv "MASC_BASE_PATH" dir;
+  Masc_test_deps.adopt_workspace dir;
   dir
 ;;
 

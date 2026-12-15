@@ -7968,7 +7968,8 @@ test("hidden station remembers the cut even if expiry is delivered before an ext
     station_fallback: { ...original, seconds: 38, manual_only: false, music_after: 6 },
     elapsed, duration, started_at: 10, ends_at: 10 + duration, ...extra,
   });
-  for (const event of ["timer", "ended", "return", "context", "same cut", "new channel", "new file", "new song", "stop"]) {
+  const resume = ["timer", "ended", "return", "context", "same cut", "offline", "offline first", "relay"];
+  for (const event of [...resume, "new channel", "new file", "new notice", "new song", "stop"]) {
     const r = hiddenStation(t);
     let onState;
     r.context.addEventListener = (name, fn) => { if (name === "statechange") onState = fn; };
@@ -7984,7 +7985,11 @@ test("hidden station remembers the cut even if expiry is delivered before an ext
       r.browser.document.visibilityState = "visible";
       r.audio.readyState = 4;
       r.radio.onVisible();
-    } else node.onended();
+    } else if (event !== "offline first") node.onended();
+    if (event.startsWith("offline")) {
+      assert.equal(r.radio.keepStationAudio({ grace: false }), false);
+      r.radio.stop({ interrupted: true });
+    }
     r.advance(1);
     assert.ok(node.disconnected, event);
     if (event === "stop") { r.radio.toggleTune(); r.radio.toggleTune(); }
@@ -7993,11 +7998,22 @@ test("hidden station remembers the cut even if expiry is delivered before an ext
       await flush();
       assert.equal(r.requests.length, 1);
     }
-    const next = slot(31);
+    if (event === "relay") {
+      const relay = slot(31);
+      delete relay.playing.station_fallback;
+      delete relay.playing.station_promos;
+      relay.continuity = true;
+      r.radio.sync(relay);
+      await flush();
+      assert.equal(r.requests.length, 1);
+      r.advance(1);
+    }
+    const next = slot(event === "relay" ? 32 : 31);
+    if (event === "new notice") next.playing.station_fallback.music_after = 9;
     if (event === "new channel") next.channel.id = "cinema";
     if (event === "new file") next.playing.station_fallback.audio_url = "/interval/" + "9".repeat(64) + ".mp3";
     if (event === "new song") next.playing.id = "successor";
-    r.radio.sync(next);
+    r.radio.sync(next, 0, { force: event.startsWith("offline") });
     await flush();
     if (event === "return") {
       assert.deepEqual(r.audio.plays, [30]);
@@ -8006,8 +8022,7 @@ test("hidden station remembers the cut even if expiry is delivered before an ext
     assert.equal(r.requests.at(-1).url, next.playing.station_fallback.audio_url);
     r.decodes.shift()(speech(38));
     await flush();
-    const resume = ["timer", "ended", "context", "same cut"].includes(event);
-    assert.equal(r.starts[1].offset, resume ? 30 : 0, event);
+    assert.equal(r.starts[1].offset, resume.includes(event) ? 30 : 0, event);
     assert.equal(r.starts[1].source.until, 90);
   }
 });

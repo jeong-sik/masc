@@ -3296,7 +3296,9 @@
       if (options?.interrupted) {
         // The browser can pause a buffer without delivering an error event.
         const cursor = pausedInterval || (hasIntervalPosition() && !directAudio.ended && intervalPosition());
-        if (cursor?.once && cursor.withinSlot()) resume = cursor;
+        // A dropped poll can coincide with a scheduled cut. The cursor
+        // alone cannot reopen it. A fresh offer and later cut are needed.
+        if (cursor?.once && (cursor.withinSlot() || cursor.at > 0)) resume = cursor;
       }
       stopAll();
       pausedInterval = resume;
@@ -3606,7 +3608,8 @@
         announced.retryOnReturn = null;
         announced.startingApple = route?.provider === "apple_music" && route.connected && !mkPlaying ? route.key : null;
       }
-      pausedInterval = route?.checking || announced?.startingApple ? announced : null;
+      const waitingForOrigin = relay && route?.waiting && announced?.once && announced.at > 0;
+      pausedInterval = route?.checking || announced?.startingApple || waitingForOrigin ? announced : null;
       // Keep legacy tracks without a selector match, but never revive an
       // already failed original just because its substitute no longer fits.
       const tr = seg?.kind === "track" && !listening?.exhausted ? route?.track || seg.track : null;

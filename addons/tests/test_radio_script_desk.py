@@ -326,6 +326,37 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
     async def test_recent_host_lines_clock_reversal_after_silent_assignment(self):
         await self._host_line_clock("silent shift")
 
+    async def test_recent_host_lines_need_only_the_recent_sequence_range(self):
+        import shift_log
+
+        db = self.store.db
+        sql = """INSERT INTO segments(id, channel, kind, status, speaker, duration, created_at,
+                                      started_at, ends_at, programme_key, text, audio_file, start_seq)
+                 VALUES(?, ?, 'voice', 'finished', 'host-a', 1, ?, ?, ?+1, 'show', '말', 'a.mp3', ?)"""
+        db.executemany(sql, [(f"new-{n}", "main", n, n, n, n) for n in range(5001, 5004)])
+
+        def read():
+            ticks = 0
+
+            def step():
+                nonlocal ticks
+                ticks += 1
+                return 0
+
+            db.set_progress_handler(step, 100)
+            try:
+                view = shift_log.recent_host_lines(self.store, "main", 5000, 5100, "show", "host-a", 5020)
+            finally:
+                db.set_progress_handler(None, 0)
+            self.assertEqual(len(view["lines"]), 3)
+            return ticks
+
+        baseline = read()
+        with self.store.transaction():
+            db.executemany(sql, [(f"old-{n}", "cinema", n, n, n, n) for n in range(1, 4001)])
+        # A full walk of even one instruction per older start would add 40 ticks.
+        self.assertLess(read(), baseline + 40)
+
     async def after_reply(self, actor="host-a"):
         view = await self.call(actor, "radio_status", channel="main", discussion=True)
         return view["channel"].get("after_reply")

@@ -134,7 +134,9 @@ def recent_host_lines(store, channel: str, start: int, end: int, programme: str,
              FROM lines l LEFT JOIN songs s ON s.intro_segment_id=l.id AND s.start_seq>l.start_seq
             WHERE l.start_seq > COALESCE((
                SELECT MAX(later.start_seq) FROM segments later INDEXED BY idx_segments_start_seq
-                WHERE later.start_seq>0 AND later.start_seq>=(SELECT MIN(start_seq) FROM lines)
+                -- Put the tight bound first. On an unanalyzed database
+                -- SQLite can otherwise choose zero for the index seek.
+                WHERE later.start_seq>=(SELECT MIN(start_seq) FROM lines) AND later.start_seq>0
                   AND later.channel=:channel
                   AND (later.programme_key IS NOT :key OR EXISTS (
                       SELECT 1 FROM channel_closures c WHERE c.segment_id=later.id AND c.channel=:channel

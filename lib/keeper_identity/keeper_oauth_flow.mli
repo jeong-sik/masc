@@ -1,16 +1,11 @@
 (** The authorization-code exchange, for one Keeper and one declared
     provider.
 
-    This module knows the shape of the exchange, not the provider. Every URL
-    and scope comes from {!Keeper_oauth_discovery.t}, which is the server's
-    own answer; anything a particular server wants beyond the specs comes
-    from the declaration's [authorize_params]. There is no branch here that
-    names a service, and adding one would mean one of those two was missing
-    something.
-
-    A public client: no secret is sent, because there is nowhere on an
-    operator's machine to keep one that a browser redirect could not also
-    reach. PKCE is the proof instead.
+    Discovery supplies endpoint URLs. The login selects the registered
+    client's scopes or the filed app's scopes. The provider declaration can
+    also supply [authorize_params]. Every exchange uses PKCE S256. A client
+    secret, when issued, travels in the token form body and stays out of the
+    browser redirect.
 
     What it does not do: decide where tokens are stored, open a browser, or
     hold state between the two halves of the exchange. Those belong to the
@@ -58,10 +53,8 @@ val begin_authorization :
   discovered:Keeper_oauth_discovery.t ->
   client_id:string ->
   scopes:string list ->
-      (** What to ask for. Empty asks for everything the resource publishes,
-          which is right for a client registered here. An app an operator
-          brought is the authority on what it may be granted, so what they
-          recorded beside it wins. *)
+      (** The selected client's scopes. Empty asks for the scopes the
+          resource publishes. *)
   redirect_uri:string ->
   keeper:string ->
   account:Keeper_oauth_account.t ->

@@ -2,8 +2,7 @@
     back.
 
     Two halves with a browser in the middle. {!start} asks the server where
-    its authorization lives, registers a client when no operator app is on
-    file,
+    its authorization lives, registers a client when no operator app is selected,
     builds the URL the operator opens, and holds what the second half will
     need. {!finish} is what the callback calls.
 
@@ -58,8 +57,8 @@ val start :
      (Keeper_oauth_registration.registered, Keeper_oauth_registration.error) result) ->
   provider:Keeper_oauth_provider.t ->
   app:Keeper_oauth_client_store.filed_app option ->
-      (** The app an operator made at this provider, if one is on file for
-          this login ({!Keeper_oauth_client_store.app_for_login}). Used as it
+      (** The app selected for this login, normally the result of
+          {!Keeper_oauth_client_store.app_for_login}. Used as it
           is, and the login records which account's app it was. Without one,
           the login registers a fresh client naming [redirect_uri]; a client
           registered by an earlier login is never reused, because it names

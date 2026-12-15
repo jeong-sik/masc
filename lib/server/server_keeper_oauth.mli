@@ -75,13 +75,10 @@ val set_client :
   (Yojson.Safe.t, string) result
 (** Record an app an operator made themselves.
 
-    For a provider whose authorization server offers no registration
-    endpoint there is no other way in: Slack, GitHub and Figma all publish
-    one client per app and expect the operator to have made it. {!start}
-    uses an app on file instead of registering, so this is the road in.
-
-    One per client group for this install rather than one per Keeper: the app
-    belongs to the install, and every Keeper's login uses it.
+    Providers such as Google and Asana require an operator app. Each
+    account name can have one app per client group for this install.
+    {!start} uses the filed app unless the operator explicitly chooses a
+    dynamic registration name for this login.
 
     The answer says whether a secret is on file and never what it is. It does
     say the scopes, which are not a credential and are the thing an operator
@@ -89,16 +86,16 @@ val set_client :
 
 val start :
   ?request_authority:Server_request_authority.authority ->
+  ?registration_client_name:string ->
+      (** Explicitly request one of this provider's dynamic registration
+          names for this login only. Without a choice a filed app takes
+          precedence over the provider's default registration. *)
   ?transports:Keeper_identity_tools.transports ->
       (** How the provider is reached; production passes nothing and gets
           {!Keeper_identity_tools.http_transports}. *)
-  ?register:
-    (registration_url:string ->
-     client_name:string ->
-     redirect_uri:string ->
-     (Keeper_oauth_registration.registered, Keeper_oauth_registration.error) result) ->
-      (** How a client is registered; production passes nothing and gets the
-          clock-bound RFC 7591 request. *)
+  ?registration_post:Keeper_oauth_registration.post ->
+      (** Transport for the RFC 7591 request. Defaults to a clock-bound
+          HTTP POST. *)
   clock:float Eio.Time.clock_ty Eio.Resource.t ->
   config:Workspace.config ->
   keeper:string ->

@@ -156,3 +156,18 @@
 .ap-oauth-guide a {
   font-weight: 600;
 }
+
+.ap-registration-choice {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+  max-width: 100%;
+}
+
+.ap-registration-choice .ap-input {
+  width: auto;
+  max-width: 100%;
+}

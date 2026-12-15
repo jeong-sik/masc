@@ -48,11 +48,20 @@ type client_setup = {
   limits : string list;
 }
 
+type token_endpoint_auth_method = Public_client | Client_secret_post
+
+type oauth = {
+  client_name : string option;
+  alternative_client_names : string list;
+  token_endpoint_auth_method : token_endpoint_auth_method;
+  scopes : string list;
+}
+
 type t = {
   id : string;
   client_group : string;
   label : string;
-  client_name : string option;
+  oauth : oauth;
   keywords : string list;
   mcp_url : string;
   access_token_env : string;
@@ -198,6 +207,74 @@ let only_fields ~known entries =
   | Some (name, _) -> Error (Unknown_field name)
   | None -> Ok ()
 
+(* RFC 6749 section 3.3. A scope-token excludes spaces, quotes and backslashes. *)
+let registration_scopes = function
+  | None -> Ok []
+  | Some value ->
+    let tokens = String.split_on_char ' ' value in
+    let allowed c = Char.Ascii.is_graphic c && c <> '"' && c <> '\\' in
+    if List.for_all (fun s -> s <> "" && String.for_all allowed s) tokens
+    then Ok tokens
+    else Error (Wrong_type { field = "oauth.scope"; expected = "space-separated OAuth scope tokens" })
+
+(* The name belongs in the RFC 7591 registration body, never in the
+   authorization URL. The server advertises only the choices declared by
+   the operator, so a login cannot supply arbitrary registration metadata. *)
+let registration_keys =
+  [ "client_name"; "alternative_client_names"; "token_endpoint_auth_method"; "scope" ]
+
+let registration_fields pairs =
+  let* top = optional_string_field pairs "client_name" in
+  let* fields =
+    match List.assoc_opt "oauth" pairs with
+    | None -> Ok []
+    | Some (Otoml.TomlTable fields | Otoml.TomlInlineTable fields) -> Ok fields
+    | Some
+        ( Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _
+        | Otoml.TomlBoolean _ | Otoml.TomlOffsetDateTime _
+        | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
+        | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlTableArray _ ) ->
+      Error (Wrong_type { field = "oauth"; expected = "a table" })
+  in
+  let in_oauth result = Result.map_error (within "oauth") result in
+  let* () = in_oauth (only_fields ~known:registration_keys fields) in
+  let* nested = in_oauth (optional_string_field fields "client_name") in
+  let* alternatives = in_oauth (string_list_field fields "alternative_client_names") in
+  let* method_ = in_oauth (optional_string_field fields "token_endpoint_auth_method") in
+  let* token_endpoint_auth_method =
+    match method_ with
+    | None | Some "none" -> Ok Public_client
+    | Some "client_secret_post" -> Ok Client_secret_post
+    | Some _ ->
+      Error (Wrong_type { field = "oauth.token_endpoint_auth_method"; expected = "none or client_secret_post" })
+  in
+  let* scope = in_oauth (optional_string_field fields "scope") in
+  let* scopes = registration_scopes scope in
+  let* name =
+    match top, nested with
+    | Some _, Some _ ->
+      Error (Wrong_type { field = "oauth.client_name"; expected = "absent when client_name is given" })
+    | None, None when alternatives <> [] -> Error (Missing_field "oauth.client_name")
+    | None, None -> Ok None
+    | Some name, None | None, Some name -> Ok (Some (String.trim name))
+  in
+  let alternatives = List.map String.trim alternatives in
+  let names = Option.to_list name @ alternatives in
+  if List.exists (String.exists Char.Ascii.is_control) names
+  then Error (Wrong_type { field = "oauth.client_name"; expected = "free of control characters" })
+  else if List.length names <> List.length (List.sort_uniq String.compare names)
+  then Error (Wrong_type { field = "oauth.alternative_client_names"; expected = "distinct names" })
+  else Ok { client_name = name; alternative_client_names = alternatives; token_endpoint_auth_method; scopes }
+
+let registration_names (provider : t) =
+  Option.to_list provider.oauth.client_name @ provider.oauth.alternative_client_names
+
+let registration_name (provider : t) ~requested =
+  match requested with
+  | None -> Ok (Option.value provider.oauth.client_name ~default:"masc")
+  | Some name when List.mem name (registration_names provider) -> Ok name
+  | Some _ -> Error "Choose a registration client name declared by this provider."
+
 let step_looks = "\"type_in\", \"tick\", \"press\" or \"copy_back\""
 
 (* One [[client_setup.steps]] table. Each look reads only its own keys, so a
@@ -296,6 +373,14 @@ let load ~file_name ~contents =
   match Otoml.Parser.from_string_result contents with
   | Error message -> Error (Malformed_toml message)
   | Ok (Otoml.TomlTable pairs) ->
+    let* () =
+      only_fields
+        ~known:[ "id"; "client_group"; "label"; "client_name"; "oauth"; "keywords"
+               ; "mcp_url"; "access_token_env"; "expires_at_env"; "refresh_token_file"
+               ; "renew_before_sec"; "credential_source"; "credential_source_host"
+               ; "callback"; "client_setup"; "authorize_params" ]
+        pairs
+    in
     let* id = string_field pairs "id" in
     let* () =
       if not (single_path_component id)
@@ -313,10 +398,15 @@ let load ~file_name ~contents =
         Error (Wrong_type { field = "client_group"; expected = "one path component" })
     in
     let* label = string_field pairs "label" in
-    let* client_name = optional_string_field pairs "client_name" in
+    let* oauth = registration_fields pairs in
     let* keywords = string_list_field pairs "keywords" in
     let* mcp_url = https_field pairs "mcp_url" in
     let* authorize_params = string_table_field pairs "authorize_params" in
+    let* () =
+      match List.find_opt (fun (key, _) -> List.mem key registration_keys) authorize_params with
+      | None -> Ok ()
+      | Some (key, _) -> Error (Wrong_type { field = "authorize_params." ^ key; expected = "under [oauth]" })
+    in
     let* client_setup = client_setup_field pairs in
     (* Absent is this server's own callback; any spelling other than
        "loopback" or "https" is an error, for the same reason as
@@ -343,6 +433,8 @@ let load ~file_name ~contents =
       let* declared = optional_string_field pairs "credential_source" in
       match declared with
       | None | Some "oauth_exchange" -> Ok Oauth_exchange
+      | Some "github_cli" when Option.is_some oauth.client_name || List.mem_assoc "oauth" pairs ->
+        Error (Wrong_type { field = "oauth"; expected = "absent for github_cli" })
       | Some "github_cli" ->
         let* hostname = string_field pairs "credential_source_host" in
         Ok (Github_cli { hostname })
@@ -360,7 +452,7 @@ let load ~file_name ~contents =
         { id
         ; client_group
         ; label
-        ; client_name
+        ; oauth
         ; keywords
         ; mcp_url
         ; access_token_env

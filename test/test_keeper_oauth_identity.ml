@@ -57,15 +57,41 @@ let shipped_figma () =
   | None ->
       Alcotest.fail "config/identity/figma.toml is not in the embedded config tree"
 
-(* A provider that names nothing is registered under masc's own name; Figma's
-   shipped file names the one arranged with its endpoint. *)
 let test_a_declaration_may_name_the_registered_client () =
+  let module Provider = Keeper_oauth_provider in
   let named = load_or_fail ~file_name:"figma" (shipped_figma ()) in
-  check (Alcotest.option str) "figma registers under its own arranged name"
-    (Some "masc system") named.Keeper_oauth_provider.client_name;
+  check (Alcotest.list str) "Figma registration choices, default first"
+    [ "Claude Code"; "Codex" ] (Provider.registration_names named);
+  let from_keys keys = load_or_fail (keys ^ "\n" ^ atlassian_toml) in
+  List.iter
+    (fun keys ->
+      let provider = from_keys keys in
+      check (Alcotest.list str) "registration name is trimmed once"
+        [ "Office Tools" ] (Provider.registration_names provider))
+    [ {|oauth.client_name = " Office Tools "|}; {|client_name = "Office Tools"|} ];
+  List.iter
+    (fun keys -> expect_rejected ~why:keys (keys ^ "\n" ^ atlassian_toml))
+    [ {|oauth.client_name = "  "|}
+    ; {|oauth.client_name = 42|}
+    ; {|oauth.scope = "read  write"|}
+    ; {|oauth.token_endpoint_auth_method = "unknown"|}
+    ; {|oauth.client_name = "one\ntwo"|}
+    ; {|oauth.alternative_client_names = ["Codex"]|}
+    ; {|oauth = {client_name="A", alternative_client_names=[" A "]}|}
+    ; {|oauth = {client_name="A", alternative_client_names=[1]}|}
+    ; {|client_name = "A"
+oauth.client_name = "B"|}
+    ; {|oauth.client_nam = "A"|}
+    ; {|ouath.client_name = "A"|}
+    ; {|credential_source = "github_cli"
+credential_source_host = "github.com"
+oauth.client_name = "A"|}
+    ];
+  expect_rejected ~why:"puts a registration name on the authorization URL"
+    (atlassian_toml ^ {|client_name = "A"|});
   let unnamed = load_or_fail atlassian_toml in
   check (Alcotest.option str) "an unnamed provider takes masc's name" None
-    unnamed.Keeper_oauth_provider.client_name;
+    unnamed.Keeper_oauth_provider.oauth.client_name;
   expect_rejected ~why:"gives an empty client_name"
     {|
 client_name = ""
@@ -1817,9 +1843,7 @@ let test_ask_outcome_of_failure_separates_origin_from_exchange () =
 
 (* ── registering this installation as a client ───────────────────────── *)
 
-(* Shaped like the real 201 from Atlassian's /dcr/register on 2026-08-26. The
-   secret is a placeholder: the real one is not kept anywhere, which is the
-   behaviour the last case here pins. *)
+(* A public registration can still return a secret. *)
 let registration_answer =
   {|{"client_id":"registered-client-id","client_id_issued_at":1787720214,
      "client_name":"masc","client_secret":"PLACEHOLDER-NOT-KEPT",
@@ -1828,9 +1852,10 @@ let registration_answer =
      "token_endpoint_auth_method":"none"}|}
 
 let test_registration_asks_as_a_public_client () =
+  let provider = load_or_fail atlassian_toml in
   let post, seen = recording_post (Ok (201, registration_answer)) in
   let result =
-    Keeper_oauth_registration.register ~post
+    Keeper_oauth_registration.register ~post ~oauth:provider.oauth ~application_type:Native
       ~registration_url:"https://auth.example.com/dcr/register"
       ~client_name:"masc" ~redirect_uri:"http://127.0.0.1:8935/cb" ()
   in
@@ -1856,11 +1881,10 @@ let test_registration_asks_as_a_public_client () =
       Alcotest.failf "registration failed: %s"
         (Keeper_oauth_registration.error_to_string err)
 
-let test_registration_does_not_keep_a_secret_it_will_not_send () =
-  (* The answer carries one. Nothing in [registered] can hold it, so it stops
-     at the boundary rather than becoming a stored credential nobody sends. *)
+let test_registration_keeps_an_issued_secret () =
+  let provider = load_or_fail atlassian_toml in
   match
-    Keeper_oauth_registration.register
+    Keeper_oauth_registration.register ~oauth:provider.oauth ~application_type:Native
       ~post:(fun ~url:_ ~headers:_ ~body:_ -> Ok (201, registration_answer))
       ~registration_url:"https://auth.example.com/dcr/register"
       ~client_name:"masc" ~redirect_uri:"http://127.0.0.1:8935/cb" ()
@@ -1869,12 +1893,15 @@ let test_registration_does_not_keep_a_secret_it_will_not_send () =
       Alcotest.failf "registration failed: %s"
         (Keeper_oauth_registration.error_to_string err)
   | Ok registered ->
+      check Alcotest.bool "issued secret available to the exchange" true
+        (Option.is_some registered.Keeper_oauth_registration.client_secret);
       check (Alcotest.float 0.001) "issued_at is the server's" 1787720214.0
         registered.Keeper_oauth_registration.issued_at
 
 let test_registration_keeps_the_servers_reason () =
+  let provider = load_or_fail atlassian_toml in
   match
-    Keeper_oauth_registration.register
+    Keeper_oauth_registration.register ~oauth:provider.oauth ~application_type:Web
       ~post:(fun ~url:_ ~headers:_ ~body:_ ->
         Ok (400, {|{"error":"invalid_redirect_uri"}|}))
       ~registration_url:"https://auth.example.com/dcr/register"
@@ -1908,6 +1935,60 @@ let stub_discover
 
 let never_register ~registration_url:_ ~client_name:_ ~redirect_uri:_ =
   Alcotest.fail "registered a client when an operator app was on file"
+
+let test_figma_confidential_registration () =
+  let module Registration = Keeper_oauth_registration in
+  let module Session = Keeper_oauth_session in
+  let provider = load_or_fail ~file_name:"figma" (shipped_figma ()) in
+  let pending = Keeper_oauth_pending.create ~base_path:"figma-fixture" () in
+  let login requested body =
+    let client_name =
+      match Keeper_oauth_provider.registration_name provider ~requested with
+      | Ok name -> name
+      | Error message -> Alcotest.fail message
+    in
+    let post ~url:_ ~headers:_ ~body:payload =
+      let open Yojson.Safe.Util in
+      let json = Yojson.Safe.from_string payload in
+      let field key = member key json |> to_string in
+      check str "registered name" (Option.value requested ~default:"Claude Code") (field "client_name");
+      check str "registered scope" "mcp:connect" (field "scope");
+      check str "confidential registration" "client_secret_post" (field "token_endpoint_auth_method");
+      Ok (201, body)
+    in
+    let register ~registration_url ~client_name ~redirect_uri =
+      Registration.register ~post ~oauth:provider.oauth ~application_type:Native
+        ~registration_url ~client_name ~redirect_uri ()
+    in
+    Session.start ~provider ~discover:(stub_discover ()) ~register ~app:None ~client_name
+      ~redirect_uri ~keeper:"fixture" ~account:Keeper_oauth_account.default ~pending ~now:0. ~ttl_sec:600. ()
+  in
+  (match login None {|{"client_id":"missing-secret"}|} with
+   | Error (Session.Registration_failed (Registration.Malformed _)) -> ()
+   | Error err -> Alcotest.fail (Session.start_error_to_string err)
+   | Ok _ -> Alcotest.fail "confidential registration without a secret reached consent");
+  List.iter (fun requested ->
+    let started =
+      match login requested {|{"client_id":"new-client","client_secret":"fixture-only"}|} with
+      | Ok started -> started
+      | Error err -> Alcotest.fail (Session.start_error_to_string err)
+    in
+    let query = query_of started.authorize_url in
+    check str "consent scope" "mcp:connect" (param query "scope");
+    check str "PKCE" "S256" (param query "code_challenge_method");
+    check Alcotest.bool "no client secret in browser" false (List.mem_assoc "client_secret" query);
+    let post ~url:_ ~headers:_ ~body =
+      let form = query_of ("?" ^ body) in
+      check str "registered id" "new-client" (param form "client_id");
+      check Alcotest.bool "returns issued secret to token endpoint" true
+        (String.equal (param form "client_secret") "fixture-only");
+      check str "verifier" (param query "code_challenge") (Pkce.s256 (param form "code_verifier"));
+      ok_answer
+    in
+    match Session.finish ~post ~pending ~state:started.state ~code:"fixture" ~now:1. () with
+    | Ok _ -> ()
+    | Error err -> Alcotest.fail (Session.finish_error_to_string err))
+    [ None; Some "Codex" ]
 
 let operator_app ?secret ?(scopes = []) client_id =
   { Keeper_oauth_client_store.App.client_id; client_secret = secret; scopes }
@@ -2808,10 +2889,12 @@ let () =
             test_where_the_grammar_stops_is_named;
         ] );
       ( "registration",
-        [ Alcotest.test_case "asks as a public client" `Quick
+        [ Alcotest.test_case "Figma registers and redeems with a per-login secret" `Quick
+            test_figma_confidential_registration;
+          Alcotest.test_case "asks as a public client" `Quick
             test_registration_asks_as_a_public_client;
-          Alcotest.test_case "does not keep a secret it will not send" `Quick
-            test_registration_does_not_keep_a_secret_it_will_not_send;
+          Alcotest.test_case "keeps a secret when the provider issues one" `Quick
+            test_registration_keeps_an_issued_secret;
           Alcotest.test_case "keeps the server's reason" `Quick
             test_registration_keeps_the_servers_reason;
         ] );

@@ -20,7 +20,7 @@ import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import type { KeeperActivationMode } from '../../lib/keeper-activation-mode'
 import { keeperGroupName } from '../../lib/keeper-group'
 import { decodeOAuthClientSetup } from '../../lib/oauth-client-setup'
-import { decodeProviderApps } from '../../lib/oauth-provider-apps'
+import { decodeProviderApps, registrationClientNames } from '../../lib/oauth-provider-apps'
 import { isSseResponse, readSse } from '../../lib/sse-reader'
 /**
  * Keepers Workspace — Epoch-fenced RBAC API & AG-UI SSE transport layer.
@@ -4743,6 +4743,7 @@ function decodeKeeperAttachedProviders(raw: unknown): readonly KeeperAttachedPro
       callback_url: cb ? (asStr(cb.url) ?? undefined) : undefined,
       callback_problem: cb ? (asStr(cb.problem) ?? undefined) : undefined,
       client_setup: decodeOAuthClientSetup(p.client_setup),
+      registration_client_names: registrationClientNames(p.registration_client_names),
       several_accounts: p.several_accounts === true,
       apps: decodeProviderApps(p.apps),
       apps_problem: asStr(p.apps_problem) ?? undefined,

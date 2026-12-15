@@ -1,9 +1,55 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import { isDismissEscape, isUnmodifiedKeyDown } from '../../lib/keyboard'
+import { DEFAULT_ACCOUNT } from '../../lib/oauth-account'
+import { mayHaveLoginApp, type OAuthProviderApp } from '../../lib/oauth-provider-apps'
 import type { OAuthClientSetup, OAuthSetupStep } from '../../lib/oauth-client-setup'
 import { copyToClipboard } from './copyable-code'
 import './oauth-client.css'
+
+interface LoginProps {
+  readonly providerLabel: string
+  readonly names: readonly string[]
+  readonly apps: readonly OAuthProviderApp[]
+  readonly onLogin: (name?: string) => void
+}
+
+/** An empty selection leaves the account's filed app and its scopes in charge. */
+export function OAuthRegistrationChoice({ providerLabel, names, hasApp, value, onChange }: {
+  readonly providerLabel: string
+  readonly names: readonly string[]
+  readonly hasApp: boolean
+  readonly value?: string
+  readonly onChange: (name?: string) => void
+}) {
+  if (!names.length) return null
+  return html`
+    <label className="ap-registration-choice">
+      등록 이름
+      <select className="ap-input" aria-label=${`${providerLabel} 등록 이름`}
+        value=${value ?? ''}
+        onChange=${(e: SyntheticEvent<HTMLSelectElement>) => onChange(e.currentTarget.value || undefined)}>
+        <option value="">${hasApp ? `저장된 앱 우선 · 없으면 ${names[0]}` : names[0]}</option>
+        ${(hasApp ? names : names.slice(1)).map(name => html`
+          <option key=${name} value=${name}>${hasApp ? `새 등록 · ${name}` : name}</option>
+        `)}
+      </select>
+      ${hasApp && value && html`<span role="note">이번 연결은 저장된 앱 대신 새 앱으로 권한을 요청합니다.</span>`}
+    </label>
+  `
+}
+
+export function OAuthConnectButton({ providerLabel, names, apps, onLogin }: LoginProps) {
+  const [choice, setChoice] = useState<string>()
+  const hasApp = mayHaveLoginApp(apps, DEFAULT_ACCOUNT)
+  const selected = choice && names.includes(choice) ? choice : undefined
+  return html`
+    <${OAuthRegistrationChoice} providerLabel=${providerLabel} names=${names} hasApp=${hasApp}
+      value=${selected} onChange=${setChoice} />
+    <button type="button" className="btn-primary" aria-label=${`${providerLabel} 연결`}
+      onClick=${() => onLogin(selected)}>연결</button>
+  `
+}
 
 export interface OAuthClientDraft {
   readonly provider: string

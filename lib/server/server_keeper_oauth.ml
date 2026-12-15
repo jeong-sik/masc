@@ -14,20 +14,23 @@ open Result.Syntax
    which {!Keeper_identity_tools.http_transports} owns. *)
 let rest_timeout_sec = Masc_http_client.default_request_timeout_sec
 
-let register_with ~clock ~registration_url ~client_name ~redirect_uri =
-  Keeper_oauth_registration.register
-    ~post:(Keeper_oauth_registration.http_post ~clock ~timeout_sec:rest_timeout_sec)
-    ~registration_url ~client_name ~redirect_uri ()
+let register_with ~clock ~registration_post ~oauth ~registration_url ~client_name ~redirect_uri =
+  let module Registration = Keeper_oauth_registration in
+  let post =
+    match registration_post with
+    | Some post -> post
+    | None -> Registration.http_post ~clock ~timeout_sec:rest_timeout_sec
+  in
+  let application_type =
+    if Uri.of_string redirect_uri |> Uri.host |> Host_address.is_loopback_host_opt
+    then Registration.Native
+    else Registration.Web
+  in
+  Registration.register ~post ~oauth ~application_type ~registration_url ~client_name ~redirect_uri ()
 
 (* Long enough for an operator to read a consent screen and decide, short
    enough that a verifier nobody came back for does not sit around. *)
 let login_window_sec = 600.
-
-(* What the provider's consent screen calls this client unless its
-   declaration names another. Registration names the software, not the
-   install or the login: the Keeper being attached is a masc-side fact that
-   the provider has no use for. *)
-let client_name = "masc"
 
 (* Callbacks, tool discovery and renewal share the process-local owner. *)
 let pending_for_base_path = Keeper_oauth_pending.for_base_path
@@ -261,16 +264,21 @@ let setup_step_json = function
 ;;
 
 let client_setup_fields (provider : Provider.t) =
+  let names =
+    match Provider.registration_names provider with
+    | [] -> []
+    | names -> [ "registration_client_names", `List (List.map (fun name -> `String name) names) ]
+  in
   match provider.Provider.client_setup with
-  | None -> []
+  | None -> names
   | Some { Provider.url; steps; limits } ->
-    [ ( "client_setup"
+    ( "client_setup"
       , `Assoc
           [ "url", `String url
           ; "steps", `List (List.map setup_step_json steps)
           ; "limits", `List (List.map (fun limit -> `String limit) limits)
           ] )
-    ]
+    :: names
 ;;
 
 (* Every account name with an app filed for this provider's group, and the
@@ -398,8 +406,8 @@ let set_client ~base_path ~provider_id ~account ~client_id ~client_secret ~scope
         ])
 ;;
 
-let start ?request_authority ?transports ?register ~clock ~(config : Workspace.config) ~keeper ~provider_id
-    ~account ~now () =
+let start ?request_authority ?registration_client_name ?transports ?registration_post
+    ~clock ~(config : Workspace.config) ~keeper ~provider_id ~account ~now () =
   let base_path = config.Workspace.base_path in
   let* provider = provider_of_id provider_id in
   let transports =
@@ -407,12 +415,8 @@ let start ?request_authority ?transports ?register ~clock ~(config : Workspace.c
     | Some transports -> transports
     | None -> Keeper_identity_tools.http_transports ~clock
   in
-  let register =
-    match register with
-    | Some register -> register
-    | None -> register_with ~clock
-  in
   let* () = Provider.accepts_account provider account in
+  let* client_name = Provider.registration_name provider ~requested:registration_client_name in
   match provider.Provider.credential_source with
   | Provider.Github_cli { hostname } ->
     let attachment =
@@ -454,25 +458,32 @@ let start ?request_authority ?transports ?register ~clock ~(config : Workspace.c
            ]))
   | Provider.Oauth_exchange ->
     let* redirect_uri = redirect_uri_for ?request_authority provider in
-    let* app = Store.app_for_login ~identity_dir:(identity_dir ~base_path) ~provider ~account in
+    let register = register_with ~clock ~registration_post ~oauth:provider.Provider.oauth in
+    let* app =
+      match registration_client_name with
+      | None -> Store.app_for_login ~identity_dir:(identity_dir ~base_path) ~provider ~account
+      | Some _ -> Ok None
+    in
     let* started =
       Result.map_error Session.start_error_to_string
         (Session.start ~discover:transports.Keeper_identity_tools.discover
-           ~register ~provider ~app
-           ~client_name:(Option.value provider.Provider.client_name ~default:client_name)
+           ~register ~provider ~app ~client_name
            ~redirect_uri ~keeper ~account ~pending:(pending_for_base_path base_path) ~now
            ~ttl_sec:login_window_sec ())
     in
     Ok
       (`Assoc
-        [ "keeper", `String keeper
+        ([ "keeper", `String keeper
         ; "provider", `String provider.Provider.id
         ; "account", `String (Keeper_oauth_account.to_string account)
         ; "provider_label", `String provider.Provider.label
         ; "authorize_url", `String started.Session.authorize_url
         ; "attempt_id", `String started.Session.attempt_id
         ; "expires_in", `Float login_window_sec
-        ])
+        ]
+        @ match started.Session.client with
+          | Store.Registered _ -> [ "registration_client_name", `String client_name ]
+          | Store.Operator_app _ -> []))
 ;;
 
 let refresh_tools ~clock ~(config : Workspace.config) ~keeper ~provider_id ~account ~now =

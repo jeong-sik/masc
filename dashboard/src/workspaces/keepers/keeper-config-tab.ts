@@ -17,7 +17,7 @@ import { readFailureMessage } from '../../lib/read-failure'
 import { ShellIcon } from '../../shell/icons'
 import { hasOtherAccounts, heldUnderAnyAccount, OAuthServiceList } from '../../components/common/oauth-service-list'
 import { DEFAULT_ACCOUNT } from '../../lib/oauth-account'
-import { OAuthClientForm, useOAuthFocus, type OAuthClientDraft } from '../../components/common/oauth-client'
+import { OAuthClientForm, OAuthConnectButton, useOAuthFocus, type OAuthClientDraft } from '../../components/common/oauth-client'
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type MouseEvent, type SyntheticEvent } from 'react'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
 import { RefreshButton } from '../../components/primitives/refresh-button'
@@ -345,7 +345,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   }
 
   // Opens the login window, so it runs inside the click that asked for it.
-  const startLogin = (prov: KeeperAttachedProvider, account?: string) => {
+  const startLogin = (prov: KeeperAttachedProvider, account?: string, registrationClientName?: string) => {
     const cur = authSession.peek()
     if (!canAdminOperatorKeeper(ownership, cur)) return
     oauthFlowRef.current?.cancel()
@@ -367,6 +367,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
       keeper: keeperName,
       provider: prov.provider,
       account,
+      registrationClientName,
       providerLabel: accountLabel(prov, account),
       onUpdate: (st) => {
         setActiveOAuthFlow(st)
@@ -834,14 +835,9 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                             `}
                           `
                         : html`
-                            <button
-                              type="button"
-                              className="btn-primary"
-                              aria-label=${`${prov.provider_label} 연결`}
-                              onClick=${() => startLogin(prov)}
-                            >
-                              연결
-                            </button>
+                            <${OAuthConnectButton} providerLabel=${prov.provider_label}
+                              names=${prov.registration_client_names ?? []} apps=${prov.apps}
+                              onLogin=${(name?: string) => startLogin(prov, undefined, name)} />
                           `}
                     </div>
                   ` : undefined}
@@ -869,11 +865,12 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                         heldProblem=${prov.accounts_problem}
                         apps=${prov.apps}
                         appsProblem=${prov.apps_problem}
-                        onLogin=${(account: string) => {
+                        registrationNames=${prov.registration_client_names}
+                        onLogin=${(account: string, name?: string) => {
                           setAddingAccountFor(null)
                           // The form goes; its button is where the operator was.
                           addAccountOpener.current?.focus()
-                          startLogin(prov, account)
+                          startLogin(prov, account, name)
                         }}
                         onCancel=${() => {
                           setAddingAccountFor(null)

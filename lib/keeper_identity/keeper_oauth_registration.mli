@@ -1,14 +1,9 @@
 (** Registering this installation as a client, when the authorization server
     lets a client register itself (RFC 7591).
 
-    An operator who has already created an app has a client id and should
-    keep using it. This is for the case where nobody has: the server hands
-    one out, and the installation stops needing a step in a browser that has
-    nothing to do with what the operator was trying to do.
-
-    The registration is per installation, not per Keeper. Which person a
-    Keeper acts as is decided at consent; the client id only says which
-    software is asking. *)
+    Each dynamic login registers a new client for the current callback.
+    [client_name] is display metadata. The server issues the client id and
+    the user chooses an account and grants access at consent. *)
 
 type error =
   | Transport of string
@@ -25,8 +20,8 @@ type registered = {
   client_secret : string option;
       (** What the server handed back beside the id, when it handed one back.
 
-          Registration asks for a public client and most servers answer with
-          one. Some answer with a secret anyway, and then it is not optional
+          Most servers register a public client. Some answer with a secret
+          anyway, and then it is not optional
           decoration: their token endpoint refuses a redemption without it.
           Measured 2026-08-27 -- monday.com returns one; Vercel and Hugging
           Face echo [none] and return nothing, even though neither lists
@@ -53,8 +48,12 @@ val http_post :
 (** The production transport: one request bounded by [timeout_sec] on
     [clock]. The only way to register outside a test. *)
 
+type application_type = Native | Web
+
 val register :
   post:post ->
+  oauth:Keeper_oauth_provider.oauth ->
+  application_type:application_type ->
   registration_url:string ->
   client_name:string ->
   redirect_uri:string ->
@@ -62,7 +61,5 @@ val register :
   (registered, error) result
 (** Ask for a client id.
 
-    Asks for a public client: the token endpoint is told [none], and PKCE
-    proves the redemption. A server that answers with a secret anyway is
-    telling the caller its token endpoint wants one, so the secret comes back
-    in {!registered} rather than being dropped. *)
+    PKCE applies in both modes. A [client_secret_post] registration must
+    issue a secret. A public registration can also return one. *)

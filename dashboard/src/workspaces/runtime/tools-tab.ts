@@ -54,9 +54,9 @@ import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
 import { fetchConfiguredKeeperGroups } from '../../api/dashboard-shell-groups'
 import { OAuthServiceList, hasOtherAccounts, heldUnderAnyAccount } from '../../components/common/oauth-service-list'
-import { OAuthClientForm, useOAuthFocus, type OAuthClientDraft } from '../../components/common/oauth-client'
+import { OAuthClientForm, OAuthConnectButton, useOAuthFocus, type OAuthClientDraft } from '../../components/common/oauth-client'
 import { decodeOAuthClientSetup } from '../../lib/oauth-client-setup'
-import { decodeProviderApps } from '../../lib/oauth-provider-apps'
+import { decodeProviderApps, registrationClientNames } from '../../lib/oauth-provider-apps'
 import { DEFAULT_ACCOUNT } from '../../lib/oauth-account'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { useStoreRead, type UnansweredRead } from '../../core/relay-store-read'
@@ -713,6 +713,7 @@ interface KeeperOAuthProviderRow {
   }
   /** Read through decodeOAuthClientSetup: this row is the server's JSON as sent. */
   readonly client_setup?: unknown
+  readonly registration_client_names?: unknown
 }
 
 const TOOL_SERIES_SPECS: readonly UPlotSeriesSpec[] = [
@@ -1577,7 +1578,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
   }
 
   // Keeper OAuth actions (synchronous popup + postMessage + attempt-status reads on change + GitHub device SSE)
-  const handleOAuthAttach = (providerRow: KeeperOAuthProviderRow) => {
+  const handleOAuthAttach = (providerRow: KeeperOAuthProviderRow, registrationClientName?: string) => {
     if (!hasAdminToolsAccess()) return
     const keeper = oauthKeeper
     if (!keeper) {
@@ -1601,7 +1602,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
     }
     oauthFlowRef.current = providerRow.provider === 'github'
       ? startKeeperGithubDeviceFlow(options)
-      : startKeeperOAuthPopupFlow({ ...options, provider: providerRow.provider })
+      : startKeeperOAuthPopupFlow({ ...options, provider: providerRow.provider, registrationClientName })
   }
 
   const handleSaveOAuthClient = async (ev: SyntheticEvent) => {
@@ -2135,8 +2136,9 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                         </button>
                       `}
                       ${!p.problem && (!heldUnderAnyAccount(p)
-                        ? html`<button type="button" className="btn-primary" aria-label=${`${p.provider_label ?? p.provider} 연결`}
-                            onClick=${() => handleOAuthAttach(p)}>연결</button>`
+                        ? html`<${OAuthConnectButton} providerLabel=${p.provider_label ?? p.provider}
+                            names=${registrationClientNames(p.registration_client_names)} apps=${decodeProviderApps(p.apps)}
+                            onLogin=${(name?: string) => handleOAuthAttach(p, name)} />`
                         : html`
                             <button type="button" className="btn-ghost" disabled=${p.switch_problem != null}
                               aria-label=${`${p.provider_label ?? p.provider} ${p.enabled === false ? '켜기' : '끄기'}`}

@@ -855,14 +855,18 @@ let test_a_login_names_the_callback_its_provider_accepts () =
   with_env "MASC_HOST" "127.0.0.1" @@ fun () ->
   with_env "MASC_HTTP_PORT" "55137" @@ fun () ->
   let registered_for = ref [] in
-  let register ~registration_url:_ ~client_name:_ ~redirect_uri =
-    registered_for := redirect_uri :: !registered_for;
-    Ok
-      { Keeper_oauth_registration.client_id = "client-for-test"
-      ; client_secret = None
-      ; secret_expires_at = None
-      ; issued_at = 0.
-      }
+  let registration_post ~url:_ ~headers:_ ~body =
+    let json = Yojson.Safe.from_string body in
+    (match member json "redirect_uris" with
+     | Some (`List [ `String uri ]) ->
+       registered_for := uri :: !registered_for;
+       let expected =
+         if Host_address.is_loopback_host_opt (Uri.host (Uri.of_string uri)) then "native" else "web"
+       in
+       check bool "application type follows callback" true
+         (member json "application_type" = Some (`String expected))
+     | Some _ | None -> Alcotest.fail "expected one callback");
+    Ok (201, {|{"client_id":"client-for-test"}|})
   in
   let transports =
     { Masc.Keeper_identity_tools.mcp_post =
@@ -878,7 +882,7 @@ let test_a_login_names_the_callback_its_provider_accepts () =
   in
   let authorize_redirect ?request_authority provider_id =
     match
-      Server_keeper_oauth.start ~account:Keeper_oauth_account.default ?request_authority ~transports ~register ~clock
+      Server_keeper_oauth.start ~account:Keeper_oauth_account.default ?request_authority ~transports ~registration_post ~clock
         ~config:(workspace_config ()) ~keeper ~provider_id ~now:0. ()
     with
     | Error message -> Alcotest.failf "%s start failed: %s" provider_id message
@@ -905,24 +909,30 @@ let test_a_login_names_the_callback_its_provider_accepts () =
     [ loopback; public; local_request_cb; public ] (List.rev !registered_for)
 ;;
 
-(* Registration names the client the provider's file names, and masc's own
-   name for a file that names none. Sending masc's name every time, or the
-   file's name every time, fails here. *)
+(* Inspect the actual registration JSON. A name is a choice for this login,
+   never a change to the account's filed app or the next login's scopes. *)
 let test_a_login_registers_under_the_name_its_provider_declares () =
   with_disconnect_router
-  @@ fun ~base_path:_ ~clock ~router:_ ~headers:_ ->
-  with_env "MASC_HTTP_BASE_URL" "https://masc.example.org" @@ fun () ->
-  with_env "MASC_HOST" "127.0.0.1" @@ fun () ->
-  with_env "MASC_HTTP_PORT" "55137" @@ fun () ->
+  @@ fun ~base_path ~clock ~router:_ ~headers:_ ->
   let registered_as = ref [] in
-  let register ~registration_url:_ ~client_name ~redirect_uri:_ =
-    registered_as := client_name :: !registered_as;
-    Ok
-      { Keeper_oauth_registration.client_id = "client-for-test"
-      ; client_secret = None
-      ; secret_expires_at = None
-      ; issued_at = 0.
-      }
+  let registration_post ~url ~headers:_ ~body =
+    check string "uses the discovered registration endpoint" "https://auth.example.com/register" url;
+    let request = Yojson.Safe.from_string body in
+    (match member request "client_name" with
+     | Some (`String name) -> registered_as := name :: !registered_as
+     | Some _ | None -> Alcotest.fail "registration missing client_name");
+    match member request "token_endpoint_auth_method", member request "scope" with
+    | Some (`String "client_secret_post"), Some (`String "mcp:connect") ->
+      Ok (201, {|{"client_id":"figma-client","client_secret":"fixture-secret"}|})
+    | Some (`String "none"), None -> Ok (201, {|{"client_id":"public-client"}|})
+    | _ -> Alcotest.fail "wrong registration metadata"
+  in
+  let discovered = ref false in
+  let discover ~mcp_url =
+    discovered := true;
+    Fake_provider.discover ~mcp_url
+    |> Result.map (fun (metadata : Keeper_oauth_discovery.t) ->
+         { metadata with scopes_supported = [ "published" ] })
   in
   let transports =
     { Masc.Keeper_identity_tools.mcp_post =
@@ -933,25 +943,59 @@ let test_a_login_registers_under_the_name_its_provider_declares () =
         }
     ; endpoint_post = (fun _ -> Alcotest.fail "reached a Remote_ssh endpoint")
     ; token_post = (fun ~url:_ ~headers:_ ~body:_ -> Alcotest.fail "a login start redeemed a token")
-    ; discover = Fake_provider.discover
+    ; discover
     }
   in
-  let registered_name provider_id =
+  let start ?registration_client_name ~account provider_id =
+    discovered := false;
     registered_as := [];
-    match
-      Server_keeper_oauth.start ~account:Keeper_oauth_account.default ~transports ~register ~clock
-        ~config:(workspace_config ()) ~keeper ~provider_id ~now:0. ()
-    with
-    | Error message -> Alcotest.failf "%s start failed: %s" provider_id message
-    | Ok _ ->
-      (match !registered_as with
-       | [ name ] -> name
-       | names ->
-         Alcotest.failf "%s registered %d times, want once" provider_id (List.length names))
+    Server_keeper_oauth.start ~account ?registration_client_name
+      ~request_authority:(loopback_request_authority ()) ~transports ~registration_post ~clock
+      ~config:(workspace_config ()) ~keeper ~provider_id ~now:0. ()
   in
-  check string "figma registers under the name its file declares" "masc system"
-    (registered_name "figma");
-  check string "a provider that names none registers as masc" "masc" (registered_name "linear")
+  let login ?registration_client_name ~account provider_id expected_name =
+    match start ?registration_client_name ~account provider_id with
+    | Error message -> Alcotest.failf "%s start failed: %s" provider_id message
+    | Ok answer ->
+      check (list string) "outgoing registrations" (Option.to_list expected_name) !registered_as;
+      check bool "receipt identifies the registration only when one was made" true
+        (member answer "registration_client_name" = Option.map (fun s -> `String s) expected_name);
+      check bool "login remains scoped to the requested account" true
+        (member answer "account" = Some (`String (Keeper_oauth_account.to_string account)));
+      let url =
+        match member answer "authorize_url" with
+        | Some (`String url) -> Uri.of_string url
+        | Some _ | None -> Alcotest.fail "missing authorize_url"
+      in
+      let client_id, scope =
+        match expected_name with
+        | Some "masc" -> "public-client", "published"
+        | Some _ -> "figma-client", "mcp:connect"
+        | None -> "work-app", "limited"
+      in
+      check (option string) "authorizing client" (Some client_id) (Uri.get_query_param url "client_id");
+      check (option string) "scopes of that client" (Some scope) (Uri.get_query_param url "scope");
+      check (option string) "name stays out of the consent query" None (Uri.get_query_param url "client_name")
+  in
+  let default = Keeper_oauth_account.default and work = work_account () in
+  login ~account:default "figma" (Some "Claude Code");
+  login ~account:default "linear" (Some "masc");
+  (match Server_keeper_oauth.set_client ~base_path ~provider_id:"figma" ~account:work
+           ~client_id:"work-app" ~client_secret:None ~scopes:(Some "limited") with
+   | Ok _ -> ()
+   | Error message -> Alcotest.fail message);
+  login ~account:work "figma" None;
+  login ~account:work ~registration_client_name:"Codex" "figma" (Some "Codex");
+  login ~account:work ~registration_client_name:"Claude Code" "figma" (Some "Claude Code");
+  login ~account:work "figma" None;
+  login ~account:default "figma" (Some "Claude Code");
+  List.iter
+    (fun (provider, name) ->
+      check bool "undeclared choice refused" true
+        (Result.is_error (start ~registration_client_name:name ~account:work provider));
+      check bool "refused before discovery" false !discovered;
+      check (list string) "no registration on refusal" [] !registered_as)
+    [ "figma", "unknown"; "linear", "Codex" ]
 ;;
 
 (* The consent window is also given as the seconds left, so a reader on
@@ -961,13 +1005,8 @@ let test_a_login_gives_the_seconds_left_to_consent () =
   with_disconnect_router
   @@ fun ~base_path ~clock ~router:_ ~headers:_ ->
   with_env "MASC_HTTP_BASE_URL" "https://masc.example.org" @@ fun () ->
-  let register ~registration_url:_ ~client_name:_ ~redirect_uri:_ =
-    Ok
-      { Keeper_oauth_registration.client_id = "client-for-test"
-      ; client_secret = None
-      ; secret_expires_at = None
-      ; issued_at = 0.
-      }
+  let registration_post ~url:_ ~headers:_ ~body:_ =
+    Ok (201, {|{"client_id":"client-for-test"}|})
   in
   let transports =
     { Masc.Keeper_identity_tools.mcp_post =
@@ -984,7 +1023,7 @@ let test_a_login_gives_the_seconds_left_to_consent () =
   let started_at = 1_000. in
   let answer =
     match
-      Server_keeper_oauth.start ~account:Keeper_oauth_account.default ~transports ~register ~clock ~config:(workspace_config ())
+      Server_keeper_oauth.start ~account:Keeper_oauth_account.default ~transports ~registration_post ~clock ~config:(workspace_config ())
         ~keeper ~provider_id:"linear" ~now:started_at ()
     with
     | Ok answer -> answer
@@ -1037,7 +1076,7 @@ let test_a_login_starts_with_the_app_filed_for_its_account () =
   check int "a malformed account is refused, not filed as default" 400 status;
   let status, _ = file [ "client_id", `String "default-app"; "scopes", `List [ `String "read" ] ] in
   check int "scopes that are not a string are refused, not read as left out" 400 status;
-  let register ~registration_url:_ ~client_name:_ ~redirect_uri:_ =
+  let registration_post ~url:_ ~headers:_ ~body:_ =
     Alcotest.fail "a login with an app on file registered a client"
   in
   let transports =
@@ -1059,7 +1098,7 @@ let test_a_login_starts_with_the_app_filed_for_its_account () =
       | Error problem -> Alcotest.fail problem
     in
     match
-      Server_keeper_oauth.start ~account ~transports ~register ~clock
+      Server_keeper_oauth.start ~account ~transports ~registration_post ~clock
         ~config:(workspace_config ()) ~keeper ~provider_id:"linear" ~now:0. ()
     with
     | Error message -> Alcotest.failf "%s start failed: %s" name message

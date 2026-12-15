@@ -792,6 +792,7 @@ class StationConfig:
     standby_failover_seconds: int = 90
     standby_offer_timeout_seconds: int = 120
     idle_spot_delay_seconds: int = 12
+    notice_repeat_seconds: int = 0
     panel_ask_timeout_seconds: int = 120
     panel_buffer_seconds: int = 0
     max_consecutive_spots: int = 3
@@ -1163,7 +1164,8 @@ class StationConfig:
             "name", "motto", "timezone", "outlet", "language", "country", "device_name",
             "pre_break_seconds", "max_pre_break_seconds", "break_reminder_seconds",
             "standby_failover_seconds", "standby_offer_timeout_seconds",
-            "idle_spot_delay_seconds", "panel_ask_timeout_seconds", "panel_buffer_seconds", "review_repeated_questions",
+            "idle_spot_delay_seconds", "notice_repeat_seconds",
+            "panel_ask_timeout_seconds", "panel_buffer_seconds", "review_repeated_questions",
             "max_consecutive_spots", "auto_dj_enabled", "one_song_ahead", "trust_cf_headers",
             "allow_open_hosting", "default_host", "script_delivery", "station_music", "one_play_per_day",
             "repeat_break_music",
@@ -1209,6 +1211,8 @@ class StationConfig:
         panel_buffer = _strict_int(
             st.get("panel_buffer_seconds", 0), "panel_buffer_seconds", minimum=0, maximum=900,
         )
+        notice_repeat = _strict_int(st.get("notice_repeat_seconds", 0), "notice_repeat_seconds",
+                                    minimum=0, maximum=3600)
         panel_timeout = _strict_int(
             st.get("panel_ask_timeout_seconds", 120), "panel_ask_timeout_seconds", minimum=30, maximum=900,
         )
@@ -1325,6 +1329,7 @@ class StationConfig:
             break_reminder_seconds=break_reminder, standby_failover_seconds=standby_failover,
             standby_offer_timeout_seconds=standby_timeout, idle_spot_delay_seconds=idle_delay,
             panel_ask_timeout_seconds=panel_timeout, panel_buffer_seconds=panel_buffer,
+            notice_repeat_seconds=notice_repeat,
             max_consecutive_spots=max_spots, auto_dj_enabled=auto_dj, one_song_ahead=one_song_ahead,
             trust_cf_headers=trust_cf,
             allow_open_hosting=allow_open, default_host=default_host,

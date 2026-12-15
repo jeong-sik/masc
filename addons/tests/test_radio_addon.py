@@ -4533,6 +4533,195 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertEqual(self.store.current_segment("cinema")["ends_at"], cutoff)
         self.assertEqual(self.store.get_listener_request(request["id"])["status"], "played")
 
+    def _rest_notices(self, seconds=90):
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML.replace(
+            "[station]", f"[station]\nnotice_repeat_seconds = {seconds}\nrepeat_break_music = false",
+        ))
+        self.config.reload_strict()
+        self._add_breaks()
+
+    async def test_notice_rest_releases_a_prepared_pair_instead_of_repeating_the_notice(self):
+        self._rest_notices()
+        self.air.prepare_panel = True
+        self.cfg_path.write_text(self.cfg_path.read_text().replace(
+            "[station]", "[station]\npanel_buffer_seconds = 180", 1))
+        self.config.reload_strict()
+        turn = await self.ask_without_track()
+        self.assertEqual(self.store.current_segment()["audio_file"], "station-notice.mp3")
+        self.assertEqual((await self._panel_inbox_entry(turn))["phase"], "preparing")
+        reply = await self.answer_panel(turn)
+        self.assertEqual((await self.finish_current())["id"], turn["voice_segment"]["id"])
+        self.assertEqual((await self.finish_current())["id"], reply["id"])
+        self.assertIsNone(await self.finish_current())
+
+    async def test_notice_rest_during_a_question_leaves_room_for_the_real_answer(self):
+        self._rest_notices()
+        turn = await self.ask_without_track()
+        notice = await self.finish_current()
+        self.assertEqual(notice["title"], "Station notice")
+        self.assertIsNone(await self.finish_current())
+        self.now += 20
+        await self.air.tick()
+        self.assertIsNone(self.store.current_segment())
+        answer = await self.answer_panel(turn)
+        self.assertEqual(self.store.current_segment()["id"], answer["id"])
+        self.assertIsNone(await self.finish_current())  # No theme during the handback.
+        close = await self.air.speak(actor="host-a", text="That explains it.", consent=True,
+                                     thread_id=turn["panel_ask"]["thread_id"])
+        self.assertEqual(self.store.current_segment()["id"], close["voice_segment"]["id"])
+
+    async def test_notice_rest_skips_the_old_file_not_the_next_available_voice(self):
+        self._rest_notices()
+        second = StationClip("Another notice", "Next", "station-next.mp3", 10, None, Rotation("promo"))
+        (self.store.audio_dir / second.filename).write_bytes(b"ID3EXAMPLE")
+        self.air.breaks = StationBreaks(self.store.audio_dir, [*self.air.breaks.short, second, *self.air.breaks.music])
+        await self.ask_without_track()
+        first = await self.finish_current()
+        other = await self.finish_current()
+        self.assertEqual({first["audio_file"], other["audio_file"]}, {"station-notice.mp3", "station-next.mp3"})
+        self.assertIsNone(await self.finish_current())
+        self.now = first["started_at"] + 89.9
+        await self.air.tick()
+        self.assertIsNone(self.store.current_segment())
+        self.now = first["started_at"] + 90
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["audio_file"], first["audio_file"])
+
+    async def test_notice_rest_survives_restart_and_never_supplies_unplanned_music(self):
+        self._rest_notices()
+        await self.air.tick()
+        start = self.now
+        self.assertEqual(self.store.current_segment()["title"], "Station notice")
+        self.assertEqual((await self._next_break())["title"], "Our instrumental")
+        self.assertIsNone(await self._next_break())
+        await self._restart_for_panel(connected=True)
+        self._add_breaks()
+        self.now = start + 89
+        await self.air.tick()
+        self.assertIsNone(self.store.current_segment())
+        self.now += 1
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["title"], "Station notice")
+
+    async def test_notice_rest_does_not_reserve_another_channel_or_a_timed_campaign(self):
+        self._rest_notices()
+        ad = StationClip("Ad", "Sponsor", "station-ad.mp3", 9, None,
+                         Rotation("ad", start=self.now, end=self.now + 120, minute=16))
+        (self.store.audio_dir / ad.filename).write_bytes(b"ID3EXAMPLE")
+        self.air.breaks = StationBreaks(self.store.audio_dir, [*self.air.breaks.short, *self.air.breaks.music, ad])
+        await self.air.tick()
+        for channel in ("main", "cinema"):
+            self.assertEqual(self.store.current_segment(channel)["title"], "Station notice")
+        self.assertEqual((await self._next_break())["title"], "Our instrumental")
+        self.assertIsNone(await self._next_break())
+        self.now = _kst_ts(16, 16)
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["title"], "Ad")
+        self.assertIsNone(await self._next_break())
+
+    async def test_notice_rest_invalidates_the_buffer_at_reload(self):
+        self._rest_notices(0)
+        await self.air.tick()
+        theme = await self._next_break()
+        self.now = theme["ends_at"] - 2
+        await self.air.tick()
+        ch = self.config.station.channel("main")
+        self.assertIsNotNone(self.air.next_station_voice(ch, self.config.station, self.now, theme))
+        self.cfg_path.write_text(self.cfg_path.read_text().replace("notice_repeat_seconds = 0",
+                                                                   "notice_repeat_seconds = 90"))
+        self.config.reload_strict()
+        self.assertIsNone(self.air.next_station_voice(ch, self.config.station, self.now, theme))
+        await self.air.tick()
+        self.assertNotIn("main", self.air.breaks.upcoming)
+        self.assertIsNone(await self._next_break())
+
+    async def _waiting_for_host_after_notice(self, reminder):
+        self._rest_notices(300)
+        self.cfg_path.write_text(self.cfg_path.read_text().replace(
+            "[station]", f"[station]\nbreak_reminder_seconds = {reminder}", 1))
+        self.config.reload_strict()
+        await self.air.tick()
+        call, = [s for s in self.store.due_signals(self.now, limit=50)
+                 if s["kind"] == SignalKind.BREAK_DUE and json.loads(s["payload_json"])["channel"] == "main"]
+        self.store.mark_signal_delivered(call["id"], "received", self.now)
+        self.assertEqual((await self._next_break())["title"], "Our instrumental")
+        self.assertIsNone(await self._next_break())
+        return call
+
+    async def test_notice_rest_tracks_silence_without_recalling_a_presenter_after_restart(self):
+        original = await self._waiting_for_host_after_notice(0)
+        await self._restart_for_panel(connected=True)
+        self._add_breaks()
+        await self.air.tick()
+        self.now += 65
+        await self.air.tick()
+        await self.air.tick()
+        self.assertEqual(self.air.realtime_status()["channels"]["main"]["idle_seconds"], 65)
+        self.assertEqual(self.air._last_idle_call["main"][1], original["id"])
+        self.assertFalse([s for s in self.store.due_signals(self.now, limit=50)
+                          if s["kind"] in (SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER)
+                          and json.loads(s["payload_json"])["channel"] == "main"])
+        _, row, _, _ = self.air.effective_host(self.config.station.channel("main"), self.now, self.config.station.tz())
+        self.assertEqual(row["missed_breaks"], 1)
+        self.assertTrue(self.store.open_standby_offers(channel="main", active_at=self.now))
+
+    async def test_notice_rest_counts_the_same_gap_once_across_restarts(self):
+        original = await self._waiting_for_host_after_notice(0)
+        delay = self.config.station.idle_spot_delay_seconds
+
+        def missed():
+            ch = self.config.station.channel("main")
+            return self.air.effective_host(ch, self.now, self.config.station.tz())[1]["missed_breaks"]
+
+        self.now += delay
+        await self.air.tick()
+        self.assertEqual(missed(), 1)
+        await self._restart_for_panel(connected=True)
+        self._add_breaks()
+        await self.air.tick()
+        self.now += delay
+        await self.air.tick()
+        self.assertEqual(self.air._last_idle_call["main"][1], original["id"])
+        self.assertEqual(missed(), 1)
+
+        # A new start separates this gap from the next one.
+        self.now = original["created_at"] + 300
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["title"], "Station notice")
+        self.assertIsNone(await self._next_break())
+        self.now += delay
+        await self.air.tick()
+        self.assertEqual(missed(), 2)
+
+    async def test_notice_rest_keeps_one_deliverable_reminder_for_the_original_call(self):
+        original = await self._waiting_for_host_after_notice(60)
+        self.now += 20
+        await self.air.tick()
+        await self.air.tick()
+        reminder, = [s for s in self.store.due_signals(self.now, limit=50)
+                     if s["kind"] in (SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER)
+                     and json.loads(s["payload_json"])["channel"] == "main"]
+        self.assertEqual(reminder["kind"], SignalKind.BREAK_REMINDER)
+        payload = json.loads(reminder["payload_json"])
+        self.assertEqual(payload["fill_call_id"], original["id"])
+        self.assertTrue(self.air.signal_current(reminder, payload, self.now))
+        self.store.mark_signal_delivered(reminder["id"], "received", self.now)
+        self.now += 60
+        await self.air.tick()
+        self.assertFalse([s for s in self.store.due_signals(self.now, limit=50)
+                          if s["kind"] in (SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER)
+                          and json.loads(s["payload_json"])["channel"] == "main"])
+
+    async def test_notice_rest_is_optional_and_validated(self):
+        self.assertEqual(self.config.station.notice_repeat_seconds, 0)
+        for invalid in ("true", "0.1", "-1", "3601"):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "notice_repeat_seconds"):
+                self._rest_notices(invalid)
+        self._rest_notices(0)
+        await self.ask_without_track()
+        for _ in range(3):
+            self.assertEqual((await self.finish_current())["title"], "Station notice")
+
     def _single_theme(self):
         self.cfg_path.write_text(MULTI_CHANNEL_TOML.replace("[station]", "[station]\nrepeat_break_music = false"))
         self.config.reload_strict()

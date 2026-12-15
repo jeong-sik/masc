@@ -1654,6 +1654,14 @@ class RadioStore:
             (channel, SegmentStatus.QUEUED.value),
         ).fetchone()[0]
 
+    def recent_notices(self, channel: str, since: float) -> set[str]:
+        """Count starts on the station clock, even if a notice was skipped."""
+        return {r[0] for r in self.db.execute(
+            """SELECT s.audio_file FROM segments s JOIN station_plays p ON s.id=p.segment_id
+                 WHERE s.channel=? AND s.started_at>? AND p.slot IS NULL
+                   AND p.category IN ('bumper','promo')""", (channel, since),
+        )}
+
     def recent_timed_clips(self, channel: str, since: float) -> set[str]:
         return {r[0] for r in self.db.execute(
             """SELECT s.audio_file FROM station_plays p JOIN segments s ON s.id=p.segment_id
@@ -2977,10 +2985,14 @@ class RadioStore:
              max(shift["created_at"], shift["slot_start"]), since, now, shift["id"]),
         ).fetchone() is not None
 
-    def record_shift_miss(self, channel: str, slot_start: int, now: float) -> None:
+    def record_shift_miss(self, channel: str, slot_start: int, now: float, *, after_notice: bool = False) -> None:
         cid = slug(channel, "channel")
         with self.transaction():
-            self.db.execute(
+            # Restarting the clock cannot make a second gap after the same start.
+            last = self._last_start(cid) if after_notice else None
+            if last and self.get_meta(f"notice_miss:{cid}") == last["id"]:
+                return
+            changed = self.db.execute(
                 """
                 UPDATE shifts
                 SET missed_breaks = missed_breaks + 1, updated_at = ?
@@ -2988,6 +3000,8 @@ class RadioStore:
                 """,
                 (now, cid, int(slot_start), ShiftStatus.COMMITTED.value, ShiftStatus.ON_AIR.value),
             )
+            if last and changed.rowcount:
+                self.set_meta(f"notice_miss:{cid}", last["id"])
 
     def panel_turns(self, channel: str, start: int, end: int, *, airtime_key: str | None = None,
                     previous_line: tuple[float, str] | None = None, after_programme: float | None = None) -> sqlite3.Cursor:
@@ -4198,7 +4212,8 @@ class RadioStore:
     def uncovered_fill_call(self, signal_id: str, channel: str, host: str, programme: str) -> sqlite3.Row | None:
         """A later song cue that reached this presenter covers the break."""
         return self.db.execute(
-            """SELECT notice.binding, notice.delivered_at, notice.terminal_error FROM signals AS notice
+            """SELECT notice.binding, notice.delivered_at, notice.terminal_error,
+                      json_extract(notice.payload_json,'$.segment_id') AS segment_id FROM signals AS notice
                WHERE notice.id=? AND notice.kind=?
                  AND json_extract(notice.payload_json, '$.reason')='station_fill'
                  AND NOT EXISTS (

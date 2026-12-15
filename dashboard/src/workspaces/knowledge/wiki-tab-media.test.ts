@@ -4,6 +4,10 @@ import { html } from '../../lib/html'
 import { render } from '@testing-library/react'
 import { authSession, wipeTransientSecrets } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import {
+  isPublishedArtifactsListGqlUrl,
+  makePublishedArtifactsListingGqlEnvelope,
+} from '../../test-support/published-artifacts-graphql'
 import { resourceCache } from '../../core/resource-cache'
 import { shellToasts } from '../../shell/shell-state'
 import { WikiTab } from './wiki-tab'
@@ -58,8 +62,8 @@ function makeWikiMocks(uploadHandler?: (init?: RequestInit) => Promise<Response>
       if (uploadHandler) return uploadHandler(init)
       return makeAttachmentResponse(VALID_SHA)
     }
-    if (url === '/api/v1/published-artifacts') {
-      return jsonResponse({
+    if (isPublishedArtifactsListGqlUrl(url)) {
+      return jsonResponse(makePublishedArtifactsListingGqlEnvelope({
         artifacts: [
           {
             id: ARTIFACT_ID,
@@ -73,7 +77,7 @@ function makeWikiMocks(uploadHandler?: (init?: RequestInit) => Promise<Response>
           },
         ],
         diagnostics: [],
-      })
+      }))
     }
     if (url.startsWith('/graphql') && url.includes('WikiTabPageQuery')) {
       const parsed = new URL(url, 'http://localhost')

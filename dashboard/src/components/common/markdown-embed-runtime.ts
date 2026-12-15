@@ -15,7 +15,8 @@ import {
 import { graphql } from 'relay-runtime'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
-import { apiGet, type ApiError } from '../../core/transport'
+import type { ApiError } from '../../core/transport'
+import type { MarkdownEmbedRuntimeArtifactsQuery } from '../../__generated__/MarkdownEmbedRuntimeArtifactsQuery.graphql'
 import type { MarkdownEmbedRuntimeWikiIndexQuery } from '../../__generated__/MarkdownEmbedRuntimeWikiIndexQuery.graphql'
 import {
   classifyWorkspaceMediaMime,
@@ -54,10 +55,6 @@ type EmbedMetadata =
 export function clearEmbedMetadataCache(): void {
   resourceCache.invalidateKey(WIKI_EMBED_META_KEY)
   resourceCache.invalidateKey(ARTIFACT_EMBED_META_KEY)
-}
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v)
 }
 
 function nonEmptyStr(v: unknown): string | null {
@@ -115,27 +112,87 @@ async function loadWikiIndexMetaMap(signal: AbortSignal): Promise<Result<Map<str
   return ok(map)
 }
 
+const markdownEmbedRuntimeArtifactsQuery = graphql`
+  query MarkdownEmbedRuntimeArtifactsQuery {
+    publishedArtifacts {
+      __typename
+      ... on PublishedArtifactsListing {
+        artifacts {
+          artifactId
+          title
+          summary
+          format
+          revision
+        }
+      }
+      ... on PublishedArtifactsUnavailable {
+        message
+      }
+    }
+  }
+`
+
+type RelayEmbedArtifactFormat = Extract<
+  MarkdownEmbedRuntimeArtifactsQuery['response']['publishedArtifacts'],
+  { readonly __typename: 'PublishedArtifactsListing' }
+>['artifacts'][number]['format']
+
+function formatEmbedArtifactLabel(format: RelayEmbedArtifactFormat): string | null {
+  switch (format) {
+    case 'HTML':
+      return 'HTML'
+    case 'MARKDOWN':
+      return 'MARKDOWN'
+    default: {
+      const unnamed: '%future added value' = format
+      void unnamed
+      return null
+    }
+  }
+}
+
 async function loadArtifactIndexMetaMap(signal: AbortSignal): Promise<Result<Map<string, EmbedMetadata>, ApiError>> {
-  const res = await apiGet<unknown>('/api/v1/published-artifacts', { signal })
+  const res = await fetchRelayQuery<MarkdownEmbedRuntimeArtifactsQuery>(
+    markdownEmbedRuntimeArtifactsQuery,
+    {},
+    { signal },
+  )
   if (!res.ok) return res
-  if (!isRecord(res.value) || !Array.isArray(res.value.artifacts)) {
-    return err(decodeError('Invalid GET /api/v1/published-artifacts index payload'))
+  const listing = res.value?.publishedArtifacts
+  if (!listing) {
+    return err(decodeError('Invalid publishedArtifacts GraphQL payload'))
   }
-  const map = new Map<string, EmbedMetadata>()
-  for (const row of res.value.artifacts) {
-    if (!isRecord(row)) continue
-    const id = nonEmptyStr(row.id)
-    if (!id) continue
-    const title = nonEmptyStr(row.title) ?? id
-    const summary = nonEmptyStr(row.summary)
-    const format = row.format === 'html' ? 'HTML' : 'MARKDOWN'
-    const rev = typeof row.revision === 'number' && Number.isFinite(row.revision)
-      ? `rev ${row.revision}`
-      : null
-    const meta = rev ? `${format} · ${rev}` : format
-    map.set(id, { status: 'found', title, summary, meta })
+  switch (listing.__typename) {
+    case 'PublishedArtifactsListing': {
+      const map = new Map<string, EmbedMetadata>()
+      for (const row of listing.artifacts) {
+        const id = nonEmptyStr(row.artifactId)
+        if (!id) continue
+        const format = formatEmbedArtifactLabel(row.format)
+        if (!format) continue
+        const title = nonEmptyStr(row.title) ?? id
+        const summary = nonEmptyStr(row.summary)
+        const rev = typeof row.revision === 'number' && Number.isFinite(row.revision)
+          ? `rev ${row.revision}`
+          : null
+        const meta = rev ? `${format} · ${rev}` : format
+        map.set(id, { status: 'found', title, summary, meta })
+      }
+      return ok(map)
+    }
+    case 'PublishedArtifactsUnavailable':
+      return err({
+        kind: 'server',
+        status: 500,
+        code: 'published_artifacts_unavailable',
+        message: listing.message,
+        retryable: true,
+      })
+    default: {
+      const unnamed: '%other' = listing.__typename
+      return err(decodeError(`Unknown publishedArtifacts GraphQL union member: ${String(unnamed)}`))
+    }
   }
-  return ok(map)
 }
 
 async function fetchWikiEmbedMeta(slug: string, epoch: number, signal: AbortSignal): Promise<EmbedMetadata | null> {

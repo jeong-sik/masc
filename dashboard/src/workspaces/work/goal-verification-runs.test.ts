@@ -180,6 +180,17 @@ async function renderGoals(goals: readonly Fixture[], goalId: string, answers: R
           },
         })
       }
+      if (operationName === 'PublishedArtifactsListQuery') {
+        return Response.json({
+          data: {
+            publishedArtifacts: {
+              __typename: 'PublishedArtifactsListing',
+              artifacts: [],
+              diagnostics: [],
+            },
+          },
+        })
+      }
       graphqlCalls.push({ operationName, variables })
       if (operationName === 'GoalsTabGoalsQuery') {
         return Response.json({ data: { goals: { __typename: 'GoalsSnapshot', goals: goalsAnswer } } })

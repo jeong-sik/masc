@@ -1,7 +1,7 @@
 /**
  * `3 Knowledge > Artifacts` Tab (`artifacts-tab.ts`)
  *
- * - `MasterDetail` + `VirtualList`: Published HTML / Markdown artifact list (`GET /api/v1/published-artifacts`).
+ * - `MasterDetail` + `VirtualList`: Published HTML / Markdown artifact list (`Query.publishedArtifacts`).
  * - Multi-document `DocumentTabs` bar with dirty indicator dot & tab reorder/close guard.
  * - Artifact Check (`✓ 확인됨` / `확인`) badge & toggle wired to `published-artifact-checks.ts`.
  * - Collaborative block-based Markdown editing (`ArtifactDraftEditor`) for Markdown artifacts.
@@ -40,7 +40,11 @@ import {
   type ArtifactCheckList,
   type ArtifactCheckState,
 } from '../../api/published-artifact-checks'
-import type { PublishedArtifact } from '../../api/published-artifacts'
+import {
+  fetchPublishedArtifactGql,
+  mapPublishedArtifactFormat,
+  type PublishedArtifact,
+} from '../../api/published-artifacts'
 import {
   authSession,
   canAccessMemberWorkspace,
@@ -51,7 +55,6 @@ import {
 } from '../../core/auth'
 import { currentRoute } from '../../routes/router'
 import { markViewSnapshot } from '../../core/observer'
-import { apiGet } from '../../core/transport'
 import {
   prepareArtifactHtmlPreview,
   readArtifactFoundationTheme,
@@ -73,11 +76,10 @@ import { ArtifactShareControl } from './artifact-share'
 import { DocumentTabs, reorderDocumentTabs, type DocumentTabItem } from './document-tabs'
 import { ArtifactDraftEditor, type DraftDirtyBlockMap } from './unified-doc-editor'
 import {
+  asNonEmptyString,
   asSafeInt,
   asString,
-  decodePublishedArtifactItem,
   formatBytes,
-  isRecord,
   type ArtifactDocumentData,
   type ArtifactRevisionRef,
   type ArtifactShareState,
@@ -333,41 +335,55 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   const loadDocument = useCallback(async (id: string, revision: string | null, signal?: AbortSignal) => {
     if (!canAccessMemberWorkspace(authSession.peek())) return
     setDocError(null)
-    const revQuery = revision !== null ? `?revision=${encodeURIComponent(revision)}` : ''
-    const res = await apiGet<unknown>(`/api/v1/published-artifacts/${encodeURIComponent(id)}${revQuery}`, { signal })
+    const res = await fetchPublishedArtifactGql(id, revision ?? undefined, { signal })
     if (signal?.aborted) return
     if (!res.ok) {
       setDocError(res.error.message)
       return
     }
-    if (!isRecord(res.value)) {
-      setDocError('아티팩트 문서 형식이 올바르지 않습니다.')
-      return
-    }
-    const artifact = decodePublishedArtifactItem(res.value.artifact)
-    if (!artifact) {
+    const rawArtifact = res.value.artifact
+    const artifactId = asNonEmptyString(rawArtifact?.artifactId)
+    const title = asNonEmptyString(rawArtifact?.title)
+    if (!rawArtifact || !artifactId || !title) {
       setDocError('아티팩트 메타데이터를 해석하지 못했습니다.')
       return
+    }
+    let format: 'markdown' | 'html'
+    try {
+      format = mapPublishedArtifactFormat(rawArtifact.format)
+    } catch (error) {
+      setDocError(error instanceof Error ? error.message : '아티팩트 메타데이터를 해석하지 못했습니다.')
+      return
+    }
+    const artifact: PublishedArtifactItem = {
+      id: artifactId,
+      revision: asSafeInt(rawArtifact.revision) ?? 1,
+      title,
+      summary: asString(rawArtifact.summary, ''),
+      format,
+      author: asString(rawArtifact.author, 'unknown'),
+      createdAt: asString(rawArtifact.createdAt, ''),
+      sha256: asNonEmptyString(rawArtifact.body?.sha256) ?? '',
+      bytes: asSafeInt(rawArtifact.body?.bytes),
+      taskId: asNonEmptyString(rawArtifact.taskId),
+      goalId: asNonEmptyString(rawArtifact.goalId),
     }
     const content = asString(res.value.content, '')
     const revisions: ArtifactDocumentData['revisions'][number][] = []
     if (Array.isArray(res.value.revisions)) {
       for (const r of res.value.revisions) {
-        if (!isRecord(r)) continue
         const revNum = asSafeInt(r.revision)
         if (revNum === null) continue
-        const bodyObj = isRecord(r.body) ? r.body : null
-        const blobObj = bodyObj && isRecord(bodyObj._blob) ? bodyObj._blob : bodyObj
         revisions.push({
           revision: revNum,
           title: asString(r.title, artifact.title),
-          createdAt: asString(r.created_at, ''),
-          sha256: (blobObj ? asString(blobObj.sha256, '') : '') || asString(r.sha256, ''),
+          createdAt: asString(r.createdAt, ''),
+          sha256: asString(r.body?.sha256, ''),
         })
       }
     }
     if (signal?.aborted) return
-    const shareVersion = asSafeInt(res.value.share_version)
+    const shareVersion = asSafeInt(res.value.shareVersion)
     const share: ArtifactShareState = typeof res.value.shared === 'boolean' && shareVersion !== null
       ? { shared: res.value.shared, version: shareVersion }
       : 'unknown'

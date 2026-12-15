@@ -364,6 +364,17 @@ describe('Relay schema, artifacts, and transport contract', () => {
             },
           })
         }
+        if (url.startsWith('/graphql') && asked.includes('PublishedArtifactsListQuery')) {
+          return jsonResponse({
+            data: {
+              publishedArtifacts: {
+                __typename: 'PublishedArtifactsListing',
+                artifacts: [],
+                diagnostics: [],
+              },
+            },
+          })
+        }
         if (url.startsWith('/graphql')) {
           return jsonResponse({
             data: {
@@ -406,12 +417,11 @@ describe('Relay schema, artifacts, and transport contract', () => {
       expect(view.container.textContent).toContain('Relay Degraded Goal')
       expect(view.container.textContent).toContain('연결된 Task 목록을 모두 확인하지 못했습니다.')
     })
-    // Both GoalsTabGoalsQuery and GoalsTabReadsVerificationRequestsQuery travel over /graphql.
+    // GoalsTabGoalsQuery, GoalsTabReadsVerificationRequestsQuery, and PublishedArtifactsListQuery travel over /graphql.
     const gqlCalls = fetched.filter((call) => call.url.startsWith('/graphql'))
-    expect(gqlCalls).toHaveLength(2)
+    expect(gqlCalls).toHaveLength(3)
     const allowedPrefixes = [
       '/api/v1/goals/confirmation',
-      '/api/v1/published-artifacts',
       '/graphql',
     ]
     expect(

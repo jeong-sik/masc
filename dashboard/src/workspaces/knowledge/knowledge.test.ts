@@ -32,6 +32,13 @@ import { resetRouterForTests, resolveRoute } from '../../routes/router'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
 import { isWorldMemoryGraphql, worldMemoryGraphqlBody } from '../../test-support/world-memory-graphql'
 import {
+  isPublishedArtifactDetailGqlUrl,
+  isPublishedArtifactsListGqlUrl,
+  makePublishedArtifactDocumentGqlEnvelope,
+  makePublishedArtifactsListingGqlEnvelope,
+  parseGqlVariables,
+} from '../../test-support/published-artifacts-graphql'
+import {
   KnowledgeWorkspace,
   buildMemoryFlowSeries,
   buildMemoryRecoveryPayload,
@@ -865,9 +872,9 @@ describe('workspaces/knowledge', () => {
     }
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url === '/api/v1/published-artifacts') return jsonResponse({ artifacts: [artifact], diagnostics: [] })
-      if (url === `/api/v1/published-artifacts/${artifact.id}`) {
-        return jsonResponse({ artifact, content: 'Member readable runbook body', revisions: [] })
+      if (isPublishedArtifactsListGqlUrl(url)) return jsonResponse(makePublishedArtifactsListingGqlEnvelope({ artifacts: [artifact], diagnostics: [] }))
+      if (isPublishedArtifactDetailGqlUrl(url) && parseGqlVariables(url).artifactId === artifact.id) {
+        return jsonResponse(makePublishedArtifactDocumentGqlEnvelope({ artifact, content: 'Member readable runbook body', revisions: [] }))
       }
       return jsonResponse({ error: 'unexpected route' }, 404)
     }) as typeof fetch
@@ -1075,8 +1082,8 @@ describe('workspaces/knowledge', () => {
     const sha = 'a'.repeat(64)
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url === '/api/v1/published-artifacts') {
-        return jsonResponse({
+      if (isPublishedArtifactsListGqlUrl(url)) {
+        return jsonResponse(makePublishedArtifactsListingGqlEnvelope({
           artifacts: [
             {
               id: 'artifact-0123456789abcdef0123456789abcdef',
@@ -1092,10 +1099,10 @@ describe('workspaces/knowledge', () => {
             },
           ],
           diagnostics: [],
-        })
+        }))
       }
-      if (url.startsWith('/api/v1/published-artifacts/artifact-')) {
-        return jsonResponse({
+      if (isPublishedArtifactDetailGqlUrl(url)) {
+        return jsonResponse(makePublishedArtifactDocumentGqlEnvelope({
           artifact: {
             id: 'artifact-0123456789abcdef0123456789abcdef',
             revision: 2,
@@ -1110,7 +1117,7 @@ describe('workspaces/knowledge', () => {
           },
           content: '<h1>Report</h1><script>alert(1)</script>',
           revisions: [],
-        })
+        }))
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -2248,9 +2255,9 @@ describe('workspaces/knowledge', () => {
     const linked = artifact(`artifact-${'2'.repeat(32)}`, 'Linked report')
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url === '/api/v1/published-artifacts') return jsonResponse({ artifacts: [first, linked], diagnostics: [] })
-      if (url.startsWith(`/api/v1/published-artifacts/${linked.id}`)) {
-        return jsonResponse({ artifact: linked, content: 'Text of the linked report', revisions: [] })
+      if (isPublishedArtifactsListGqlUrl(url)) return jsonResponse(makePublishedArtifactsListingGqlEnvelope({ artifacts: [first, linked], diagnostics: [] }))
+      if (isPublishedArtifactDetailGqlUrl(url) && parseGqlVariables(url).artifactId === linked.id) {
+        return jsonResponse(makePublishedArtifactDocumentGqlEnvelope({ artifact: linked, content: 'Text of the linked report', revisions: [] }))
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -2351,11 +2358,17 @@ describe('workspaces/knowledge', () => {
     })
     const artifactFetch = (artifacts: readonly ReturnType<typeof artifact>[]) => vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url === '/api/v1/published-artifacts') return jsonResponse({ artifacts, diagnostics: [] })
-      const id = /^\/api\/v1\/published-artifacts\/([a-z0-9-]+)/.exec(url)?.[1]
-      const found = artifacts.find((one) => one.id === id)
-      if (found) return jsonResponse({ artifact: found, content: `Text of ${found.title}`, revisions: [] })
-      if (id !== undefined) return jsonResponse({ error: 'no such artifact' }, 404)
+      if (isPublishedArtifactsListGqlUrl(url)) return jsonResponse(makePublishedArtifactsListingGqlEnvelope({ artifacts, diagnostics: [] }))
+      if (isPublishedArtifactDetailGqlUrl(url)) {
+        const id = parseGqlVariables(url).artifactId
+        const found = artifacts.find((one) => one.id === id)
+        if (found) return jsonResponse(makePublishedArtifactDocumentGqlEnvelope({ artifact: found, content: `Text of ${found.title}`, revisions: [] }))
+        if (typeof id === 'string') {
+          return jsonResponse({
+            data: { publishedArtifact: { __typename: 'PublishedArtifactNotFound', artifactId: id } },
+          })
+        }
+      }
       return jsonResponse({})
     }) as typeof fetch
     const detail = () => container.querySelector('.md-detail')!
@@ -2868,8 +2881,8 @@ describe('workspaces/knowledge', () => {
           data: { scope: 'world', window: '24h', buckets: [], summary: { promoted: 0, retracted: 0, net_total: 0 } },
         })
       }
-      if (url === '/api/v1/published-artifacts') {
-        return jsonResponse({ artifacts: [], diagnostics: [] })
+      if (isPublishedArtifactsListGqlUrl(url)) {
+        return jsonResponse(makePublishedArtifactsListingGqlEnvelope({ artifacts: [], diagnostics: [] }))
       }
       const gql = parseGraphqlOp(input, init)
       if (gql?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
@@ -2904,11 +2917,11 @@ describe('workspaces/knowledge', () => {
       return jsonResponse({ error: 'unexpected' }, 404)
     }) as typeof fetch
 
-    // 1. Admin: Artifacts reads /api/v1/published-artifacts; Memory reads /api/v1/memory/world without legacy fallback
+    // 1. Admin: Artifacts reads GraphQL PublishedArtifactsListQuery; Memory reads GraphQL WorldMemory without legacy fallback
     authSession.value = makeSignedInSession({ role: 'admin' })
     render(html`<${KnowledgeWorkspace} subroute="artifacts" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(8)
-    expect(seenUrls.some((u) => u === '/api/v1/published-artifacts')).toBe(true)
+    expect(seenUrls.some((u) => isPublishedArtifactsListGqlUrl(u))).toBe(true)
 
     render(null, { container })
     resourceCache.clearAll()
@@ -2932,7 +2945,7 @@ describe('workspaces/knowledge', () => {
     resourceCache.clearAll()
     render(html`<${KnowledgeWorkspace} subroute="artifacts" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(10)
-    expect(seenUrls.some((u) => u === '/api/v1/published-artifacts')).toBe(true)
+    expect(seenUrls.some((u) => isPublishedArtifactsListGqlUrl(u))).toBe(true)
 
     // 3. Player: denied Artifacts, Memory, and Wiki (0 fetches)
     seenUrls.length = 0

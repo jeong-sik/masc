@@ -986,6 +986,8 @@ let test_a_login_starts_with_the_app_filed_for_its_account () =
   check int "the work app is filed" 200 status;
   let status, _ = file [ "account", `String "Work!"; "client_id", `String "stray-app" ] in
   check int "a malformed account is refused, not filed as default" 400 status;
+  let status, _ = file [ "client_id", `String "default-app"; "scopes", `List [ `String "read" ] ] in
+  check int "scopes that are not a string are refused, not read as left out" 400 status;
   let register ~registration_url:_ ~client_name:_ ~redirect_uri:_ =
     Alcotest.fail "a login with an app on file registered a client"
   in

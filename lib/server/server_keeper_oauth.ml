@@ -324,27 +324,62 @@ let declarations_json ?request_authority ~base_path () =
 
 (* An app an operator made themselves, for a provider that registers none or
    whose granted scopes the operator wants to decide. One per client group and
-   account name for this install, not one per Keeper. A secret is optional -- some providers issue an app without one --
-   and clearing it is saying "this app has none" rather than "leave what is
-   there", so an absent field and an empty one mean the same. *)
+   account name for this install, not one per Keeper. A secret is optional --
+   some providers issue an app without one.
+
+   The secret never comes back out once it is on file, so no screen can send
+   it again, and a screen without a scope field cannot send the scopes. A save
+   that leaves either out keeps what the same app -- the same client id --
+   has on file. A different client id is a different app and starts from
+   what the save gives: the old app's secret is no use to it, and each app is
+   the authority on the scopes it may be granted. A secret given blank says
+   "this app has none"; scopes given blank ask for what the service
+   publishes. *)
 let set_client ~base_path ~provider_id ~account ~client_id ~client_secret ~scopes =
   let* provider = provider_of_id provider_id in
   let trimmed = String.trim client_id in
   if String.equal trimmed ""
   then Error "a client id is required"
   else
+    let dir = identity_dir ~base_path in
+    (* The app this client id names, read only when the save leaves a field
+       out: a save that gives both says everything the app is. *)
+    let* same_app =
+      match client_secret, scopes with
+      | Some (_ : string), Some (_ : string) -> Ok None
+      | None, (Some (_ : string) | None) | Some (_ : string), None ->
+        (match Store.load_app ~identity_dir:dir ~provider ~account with
+         | Error problem ->
+           (* What is left out is kept, and what cannot be read cannot be
+              kept: writing over the file would replace credentials that may
+              still be good. *)
+           Error
+             (Printf.sprintf
+                "the app on file could not be read (%s), so what this save leaves out cannot \
+                 be kept; nothing was saved"
+                problem)
+         | Ok (Some (app : Store.App.t)) when String.equal app.client_id trimmed -> Ok (Some app)
+         | Ok (Some (_ : Store.App.t) | None) -> Ok None)
+    in
     let client_secret =
       match client_secret with
-      | Some secret when String.trim secret <> "" -> Some (String.trim secret)
-      | Some _ | None -> None
+      | Some secret ->
+        (match String.trim secret with
+         | "" -> None
+         | secret -> Some secret)
+      | None -> Option.bind same_app (fun (app : Store.App.t) -> app.client_secret)
     in
     let scopes =
-      List.filter
-        (fun scope -> not (String.equal scope ""))
-        (String.split_on_char ' ' (String.trim scopes))
+      match scopes, same_app with
+      | Some scopes, (Some (_ : Store.App.t) | None) ->
+        List.filter
+          (fun scope -> not (String.equal scope ""))
+          (String.split_on_char ' ' (String.trim scopes))
+      | None, Some app -> app.scopes
+      | None, None -> []
     in
     let* () =
-      Store.save_app ~identity_dir:(identity_dir ~base_path) ~provider ~account
+      Store.save_app ~identity_dir:dir ~provider ~account
         { Store.App.client_id = trimmed; client_secret; scopes }
     in
     Ok

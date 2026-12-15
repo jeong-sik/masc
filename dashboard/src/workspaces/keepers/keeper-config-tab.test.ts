@@ -434,7 +434,7 @@ describe('Keeper connections', () => {
     await waitFor(() => expect(writes).toHaveLength(1))
     expect(writes[0]).toEqual({
       path: '/api/v1/keepers/oauth/client',
-      body: { provider: 'slack', client_id: 'home-client', account: 'home' },
+      body: { provider: 'slack', client_id: 'home-client', account: 'home', scopes: '' },
     })
   })
 

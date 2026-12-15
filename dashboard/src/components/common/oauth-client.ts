@@ -208,7 +208,7 @@ export function OAuthClientForm({ draft, busy, focus, onEdit, onSubmit, onClose 
       </div>
       <p id=${scopeId} className="ap-service-note">
         같은 클라이언트 그룹의 모든 서비스와 Keeper가 아래 계정으로 로그인할 때 씁니다.
-        Client Secret을 비워 저장하면 기존 값이 삭제됩니다.
+        Client ID가 같으면 Client Secret을 비워 두어도 저장된 값을 그대로 씁니다.
         Scopes를 비우면 다음 인증에서 서비스가 공개한 권한 전체를 요청할 수 있습니다.
       </p>
       ${draft.callbackUrl && !setupShowsCallback(draft.setup) && html`

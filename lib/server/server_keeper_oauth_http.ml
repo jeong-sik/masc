@@ -267,17 +267,27 @@ let handle_set_client = (fun state _agent_name req reqd ->
               | Some (`String value) -> Some value
               | Some _ | None -> None
             in
+            (* Leaving the secret or the scopes out keeps what the app has on
+               file, so a value that is there but not a string is refused
+               rather than read as left out. *)
+            let optional_field key =
+              match List.assoc_opt key pairs with
+              | None -> Ok None
+              | Some (`String value) -> Ok (Some value)
+              | Some (_ : Yojson.Safe.t) -> Error (Printf.sprintf "%s must be a string" key)
+            in
             (match field "provider" with
              | None -> Error "provider is required"
              | Some provider_id ->
                (match field "client_id" with
                 | None -> Error "client_id is required"
                 | Some client_id ->
-                  Result.bind (Server_keeper_oauth.account_in_body (`Assoc pairs))
-                    (fun account ->
-                      Server_keeper_oauth.set_client ~base_path ~provider_id ~account
-                        ~client_id ~client_secret:(field "client_secret")
-                        ~scopes:(Option.value (field "scopes") ~default:""))))
+                  Result.bind (optional_field "client_secret") (fun client_secret ->
+                    Result.bind (optional_field "scopes") (fun scopes ->
+                      Result.bind (Server_keeper_oauth.account_in_body (`Assoc pairs))
+                        (fun account ->
+                          Server_keeper_oauth.set_client ~base_path ~provider_id ~account
+                            ~client_id ~client_secret ~scopes)))))
           | _ -> Error "the request body is not an object"
         in
         match answer with

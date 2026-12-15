@@ -3203,16 +3203,45 @@ class RadioStore:
             (channel, RequestStatus.PENDING.value, since, since),
         ).fetchone() is not None
 
+    # Older workers linked requests only at playout. Index the active
+    # queue once per read, using the song for pairs and the voice otherwise.
+    @staticmethod
+    def _unlinked_replies_sql(channel: str | None) -> str:
+        index = "idx_segments_queue" if channel is not None else "idx_segments_active"
+        scope = "AND seg.channel=?1" if channel is not None else ""
+        return f"""
+            WITH unlinked AS (
+                SELECT r.id AS request_id, seg.id AS segment_id
+                  FROM segments seg INDEXED BY {index}
+                  CROSS JOIN radio_scripts s ON s.rowid=CASE seg.kind
+                      WHEN 'track' THEN (SELECT rowid FROM radio_scripts WHERE track_segment_id=seg.id)
+                      WHEN 'voice' THEN (SELECT rowid FROM radio_scripts
+                                         WHERE voice_segment_id=seg.id AND track_segment_id IS NULL)
+                  END
+                  CROSS JOIN radio_script_versions v USING(script_id,revision)
+                  CROSS JOIN listener_requests r ON r.id=json_extract(v.copy_json,'$.request_id')
+                 WHERE seg.status='queued' {scope}
+                   AND s.state='queued' AND s.channel=seg.channel AND r.channel=seg.channel
+                   AND r.status='pending' AND r.reply_segment_id IS NULL
+                 GROUP BY r.id
+                HAVING COUNT(*)=1
+            )
+        """
+
     def count_pending_requests(self, channel: str | None = None, *, since: float | None = None) -> int:
         """Count requests requiring attention. Reserved ones still count towards capacity."""
         cid = slug(channel, "channel") if channel is not None else None
+        scope = "channel=?1 AND " if cid is not None else ""
+        params = (cid,) if cid is not None else ()
         row = self.db.execute(
-            """SELECT COUNT(*) AS c FROM listener_requests
-               WHERE (? IS NULL OR channel=?) AND status=?
+            self._unlinked_replies_sql(cid) + f"""
+               SELECT COUNT(*) AS c FROM listener_requests
+               WHERE {scope}status=?
                AND (? IS NULL OR created_at >= ?)
                AND NOT EXISTS (SELECT 1 FROM segments WHERE id=listener_requests.reply_segment_id
-                               AND status=?)""",
-            (cid, cid, RequestStatus.PENDING.value, since, since, SegmentStatus.QUEUED.value),
+                               AND status=?)
+               AND id NOT IN (SELECT request_id FROM unlinked)""",
+            (*params, RequestStatus.PENDING.value, since, since, SegmentStatus.QUEUED.value),
         ).fetchone()
         return int(row["c"])
 
@@ -3268,7 +3297,7 @@ class RadioStore:
         clauses: list[str] = []
         params: list = []
         if channel is not None:
-            clauses.append("channel = ?")
+            clauses.append("channel = ?1")
             params.append(slug(channel, "channel"))
         if status is not None:
             clauses.append("status = ?")
@@ -3277,12 +3306,14 @@ class RadioStore:
         params.extend((json.dumps(sorted(reserved)) if reserved else None, priority_since,
                        max(1, min(int(limit), 100))))
         rows = self.db.execute(
-            f"""SELECT *, (SELECT id FROM segments WHERE id=listener_requests.reply_segment_id
-                     AND status='queued') AS queued_segment_id
-                FROM listener_requests {where}
+            self._unlinked_replies_sql(channel) + f"""
+                SELECT listener_requests.*, COALESCE(
+                    (SELECT id FROM segments WHERE id=listener_requests.reply_segment_id AND status='queued'),
+                    unlinked.segment_id) AS queued_segment_id
+                FROM listener_requests LEFT JOIN unlinked ON unlinked.request_id=listener_requests.id {where}
                 ORDER BY CASE WHEN queued_segment_id IS NOT NULL OR id IN (SELECT value FROM json_each(?))
                               THEN 2 WHEN created_at >= ? THEN 0 ELSE 1 END,
-                         created_at, rowid LIMIT ?""",
+                         created_at, listener_requests.rowid LIMIT ?""",
             params,
         ).fetchall()
         tracks = self.tracks_by_id([row["track_id"] for row in rows if row["track_id"]])

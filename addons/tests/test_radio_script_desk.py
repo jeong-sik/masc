@@ -5027,6 +5027,68 @@ frequency = "FM 98.7"
         self.assertEqual(self.store.get_segment(accepted["track_segment_id"])["status"], "cancelled")
         self.assertEqual(self.store.get_listener_request(rid)["status"], "pending")
 
+    async def test_infer_only_one_queued_reply_and_only_for_an_unlinked_request(self):
+        await self.call("host-a", "radio_play", channel="main", track_id=self.track["id"])
+        rid = self.store.add_listener_request(listener_name="L", query_text="Question", now=self.now)["id"]
+        first = await self.draft(text="Here is the first answer.", track_id=None, request_id=rid)
+        linked = (await self.review(EDITOR, **first, decision="approve"))["voice_segment_id"]
+        second = await self.draft(text="Here is another answer.", track_id=None)
+        other = (await self.review(EDITOR, **second, decision="approve"))["voice_segment_id"]
+        # Restore an older queue in which two approved scripts claim the same request.
+        self.store.db.execute(
+            """UPDATE radio_script_versions SET copy_json=json_set(copy_json, '$.request_id', ?)
+               WHERE script_id=? AND revision=?""", (rid, second["script_id"], second["revision"]),
+        )
+
+        def inbox():
+            row, = self.store.list_listener_requests(channel="main")
+            return self.store.count_pending_requests("main"), row["queued_segment_id"]
+
+        self.assertEqual(inbox(), (0, linked))
+        self.store.db.execute("UPDATE listener_requests SET reply_segment_id=NULL WHERE id=?", (rid,))
+        self.assertEqual(inbox(), (1, None))
+        self.store.attach_listener_request(rid, self.store.get_segment(linked))
+        self.air.scripts.cancel_unplayed(linked, "withdrawn", self.now)
+        self.assertEqual(inbox(), (1, None))
+        self.assertEqual(self.store.get_listener_request(rid)["reply_segment_id"], linked)
+        self.store.db.execute("UPDATE listener_requests SET reply_segment_id=NULL WHERE id=?", (rid,))
+        self.assertEqual(inbox(), (0, other))
+
+    async def test_unlinked_script_reserves_the_song_until_playout_after_restart(self):
+        second = self.next_song_policy()
+        await self.call("host-a", "radio_play", channel="main", track_id=second)
+        rid = self.request()
+        ref = await self.draft(request_id=rid)
+
+        def needs_reply():
+            return self.air.scripts.reserved_requests("main", self.now, include_queued=False)
+
+        self.assertEqual(needs_reply(), {rid})
+        approved = await self.review(EDITOR, **ref, decision="approve")
+        self.store.db.execute("UPDATE listener_requests SET reply_segment_id=NULL WHERE id=?", (rid,))
+        self.open_worker()
+        self.air.reconcile_on_boot()
+
+        async def cue(state):
+            channel = (await self.call("host-a", "radio_status", channel="main"))["channel"]
+            self.assertEqual(self.air.scripts.reserved_requests("main", self.now), {rid})
+            self.assertEqual(needs_reply(), set())
+            self.assertEqual(channel["pending_request_count"], 0)
+            self.assertEqual(channel["next_break"]["state"], state)
+            self.assertTrue(channel["next_break"]["request_holds_fill"])
+            inbox = await self.call("host-a", "radio_requests", channel="main")
+            self.assertEqual(inbox["requests"][0]["queued_segment_id"], approved["track_segment_id"])
+            self.assertIsNone(self.store.get_listener_request(rid)["reply_segment_id"])
+
+        await cue("ready")
+        self.now = self.store.current_segment()["ends_at"]
+        await self.air.tick()
+        await cue("at_mic")
+        self.now = self.store.current_segment()["ends_at"]
+        await self.air.tick()
+        self.assertEqual(self.store.get_listener_request(rid)["status"], "played")
+        self.assertFalse(self.air.next_break(self.cfg_live.station.channel("main"), self.now)["request_holds_fill"])
+
     async def test_restored_request_without_a_segment_link_needs_the_full_recording(self):
         end = _kst_ts(23, 59) + 60
         self.now = end - self.track["seconds"] - 6
@@ -5038,9 +5100,13 @@ frequency = "FM 98.7"
         self.store.db.execute("UPDATE listener_requests SET reply_segment_id=NULL WHERE id=?", (rid,))
         self.open_worker()
         self.air.reconcile_on_boot()
+        self.assertEqual(self.store.count_pending_requests("main"), 0)
+        self.assertEqual(self.store.list_listener_requests()[0]["queued_segment_id"], song["id"])
         self.now = self.store.current_segment("main")["ends_at"] + 0.2
         await self.air.tick()
         self.assertEqual(self.store.get_segment(song["id"])["status"], "cancelled")
+        self.assertEqual(self.store.count_pending_requests("main"), 1)
+        self.assertIsNone(self.store.list_listener_requests()[0]["queued_segment_id"])
         self.assertEqual(self.store.check_listener_request(rid, "main", self.track["id"])["status"], "pending")
         self.air.scripts.check_request_available("main", rid, self.now)
 
@@ -6057,6 +6123,7 @@ frequency = "FM 98.7"
         await self.review(EDITOR, **ref, decision="revise", feedback=NOTE)
         self.assertTrue(self.air.listener_has_priority(ch, self.now, for_fill=True))
         self.assertTrue(self.air.next_break(ch, self.now)["request_holds_fill"])
+        self.assertEqual(self.air.next_break(ch, self.now)["state"], "listener_request")
         await self.call("host-a", "radio_script_cancel", **ref)
         self.assertFalse(self.air.listener_has_priority(ch, self.now, for_fill=True))
         self.assertEqual(self.air.next_break(ch, self.now)["state"], "at_mic")

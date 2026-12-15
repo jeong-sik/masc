@@ -416,6 +416,42 @@ let test_a_walk_answers_and_leaves_the_host_as_it_was () =
        check bool "the walk sent the guest's message" true (contains ~sub:"GUEST GOAL" prompt))
 ;;
 
+(* Exercise the other user of the disposable host and its actual
+   named-runtime boundary, using the same local CLI transport. *)
+let test_fork_has_its_own_input_and_no_parent_files () =
+  with_walk_fixture
+    (Answer [assistant "FORK ANSWER"; result "FORK ANSWER"])
+    (fun ~base_path ~config_dir ~cwd_marker ~cli_path ->
+      Masc_test_deps.declare_fixture_keeper ~base_path ~sandbox_profile:None host_name;
+      let input : Keeper_fork.input =
+        { keeper=host_name; trace="host-trace"; parent="turn:7"; task=None; basis=None
+        ; persona="HOST PERSONA"; route="claude.claude"; subject="FORK QUESTION"
+        ; context="FORK EVIDENCE"
+        ; source=Thought {turn="turn:7";call="call-3";resource=None;channel=None} } in
+      let module Isolated = Keeper_isolated_walk in
+      let folder = Isolated.base (Forks {base_path}) ~walk_id:(Keeper_fork.id input) |> Result.get_ok in
+      let name = Isolated.throwaway_keeper_name Fork folder in
+      Unix.mkdir (Filename.concat config_dir "official-clients") 0o700;
+      with_runtime ~cli_path (fun _env ->
+        let stores = host_stores ~base_path in
+        let snapshot () = host_snapshot ~skip:(Filename.dirname (folder :> string))
+            ~base_path ~config_dir stores in
+        let before = snapshot () in
+        let draft = match Keeper_fork_walk.run ~base_path ~config_dir:(Some config_dir) input with
+          | Ok draft -> draft
+          | Error reason -> fail reason in
+        check string "result only" "FORK ANSWER" draft.text;
+        check string "runtime that answered" "claude.claude" draft.runtime;
+        check bool "parent stores unchanged" true (before = snapshot ());
+        check bool "private client removed" false (exists (planted_folder ~cwd_marker));
+        check bool "temporary workspace gone" false (exists (folder :> string));
+        check string "separate session name" name (read_file (cwd_marker ^ ".names"));
+        let prompt = read_file (cwd_marker ^ ".prompt") in
+        check bool "only explicit question and selected evidence" true
+          (contains ~sub:"FORK QUESTION" prompt && contains ~sub:"FORK EVIDENCE" prompt);
+        check bool "no persisted control fields" false (contains ~sub:"host-trace" prompt)))
+;;
+
 let test_a_failed_walk_still_removes_what_it_made () =
   with_walk_fixture Exit_before_initialize (fun ~base_path ~config_dir ~cwd_marker ~cli_path ->
     let outcome = with_runtime ~cli_path (fun _env -> run_walk ~base_path ~config_dir ()) in
@@ -760,6 +796,8 @@ let () =
     [ ( "walk"
       , [ test_case "a walk answers and leaves the host as it was" `Quick
             test_a_walk_answers_and_leaves_the_host_as_it_was
+        ; test_case "fork returns on its own request without changing the Keeper" `Quick
+            test_fork_has_its_own_input_and_no_parent_files
         ; test_case "a failed walk still removes what it made" `Quick
             test_a_failed_walk_still_removes_what_it_made
         ; test_case "a blank answer is its own failure" `Quick

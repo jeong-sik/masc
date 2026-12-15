@@ -12,6 +12,9 @@ type sessionless =
       (** Program-owned completion evidence. Its admission checks that the
           runtime consumes the submitted media even under the provider's
           default output. *)
+  | Fork_snapshot
+      (** A single sealed snapshot. Only a disposable [Fork_walk] may take
+          this input, with neither native tools nor the parent session. *)
   | Slack_guest
       (** A Slack guest's message, answered without the Keeper's session. *)
 

@@ -1,5 +1,6 @@
 type sessionless =
   | Completion_review
+  | Fork_snapshot
   | Slack_guest
 
 type t =

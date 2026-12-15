@@ -283,6 +283,10 @@ type guest_host =
 type walk_owner =
   | Fleet_keeper_turn of fleet_turn
   | Person_keeper_turn of person_turn
+  | Fork_walk of fleet_turn
+      (** A sessionless computation of a registered operator Keeper.
+          The assignment and account belong to this Keeper. The request
+          runs under its own name and base with all tools disabled. *)
   | Guest_walk of guest_host
   | One_shot_walk
 

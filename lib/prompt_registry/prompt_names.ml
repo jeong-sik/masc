@@ -175,6 +175,8 @@ let keeper_official_client_resume = "keeper.official_client.resume"
 (* The guidance a Slack guest walk puts before its host Keeper's persona
    (RFC a-keeper-answers-its-slack-guests 3.3). *)
 let keeper_slack_guest = "keeper.slack_guest"
+let keeper_fork = "keeper.fork"
+let keeper_fork_panel = "keeper.fork.panel"
 
 let eval_calibration_few_shot = "eval.calibration.few_shot"
 let eval_calibration_few_shot_example = "eval.calibration.few_shot.example"

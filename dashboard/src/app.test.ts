@@ -85,7 +85,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
       expect(container.querySelector('[data-testid="route-gate-auth-required"]')).not.toBeNull()
     })
     if (path === '/work/tasks') {
-      expect(preload).toHaveBeenCalledWith('tasks')
+      expect(preload).toHaveBeenCalledWith('tasks', 'navigation')
       await preload.mock.results[0]?.value
       expect(requestedUrls.some(url => url.startsWith('/api/v1/dashboard/'))).toBe(false)
     }

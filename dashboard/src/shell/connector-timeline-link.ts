@@ -9,7 +9,7 @@ import { mobileMoreOpen } from './shell-state'
 function preloadTimeline(): void {
   if (!canAccessMemberWorkspace(authSession.peek())) return
   preloadWorkspace('keepers')
-  preloadEntrySubroute('keepers', KEEPER_TIMELINE.id)
+  preloadEntrySubroute('keepers', KEEPER_TIMELINE.id, 'link_reached')
 }
 
 export function ConnectorTimelineLink({ placement, active }: {

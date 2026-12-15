@@ -7,11 +7,14 @@
  *   bounded to the shell + vendor runtime.
  */
 
+import { authSession, canAccessMemberWorkspace, currentSessionEpoch } from '../core/auth'
 import { createPreloadableLazy, type PreloadableLazy } from '../lib/lazy-component'
 import { KEEPER_TIMELINE } from '../routes/router'
 import { connectorTimeline } from './keepers/connector-timeline-entry'
+import { preloadObservabilitySubroute } from './observability/subroutes'
 import { preloadWorkSubroute } from './work/subroutes'
 import type {
+  SubroutePreloadCause,
   WorkspaceComponent,
   WorkspaceId,
   WorkspaceInspectPayload,
@@ -25,6 +28,26 @@ export type {
   WorkspaceInspectPayload,
   WorkspaceLoaderEntry,
   WorkspaceViewProps,
+}
+
+/**
+ * The session a navigation found allowed to read, by its epoch, or `null`
+ * when the preload reads nothing. It is judged at the event, before the
+ * workspace's module arrives (lesson 2 of
+ * docs/rfc/RFC-a-client-asks-by-name-and-the-shape-is-written-once.md). A page
+ * load preloads while the session is still probed; such a screen reads when it
+ * mounts, after the sign-in answer. A link that a pointer or the focus reaches
+ * gets `null`, so Observability loads only the code for it: the screen may never
+ * open, and Pulse sends 15 reads. Work's Goals and Lanes' Workflows judge the
+ * session themselves and read on such a link too.
+ */
+function readEpochAtEvent(cause: SubroutePreloadCause): number | null {
+  switch (cause) {
+    case 'link_reached':
+      return null
+    case 'navigation':
+      return canAccessMemberWorkspace(authSession.peek()) ? currentSessionEpoch() : null
+  }
 }
 
 export const WORKSPACE_LOADERS: Readonly<Record<WorkspaceId, WorkspaceLoaderEntry>> = Object.freeze({
@@ -71,10 +94,8 @@ export const WORKSPACE_LOADERS: Readonly<Record<WorkspaceId, WorkspaceLoaderEntr
   observability: {
     id: 'observability',
     title: '5 Observability',
-    preloadSubroute: async (subroute: string) => {
-      const mod = await import('./observability/index')
-      await mod.preloadObservabilitySubroute(subroute)
-    },
+    preloadSubroute: (subroute: string, cause: SubroutePreloadCause) =>
+      preloadObservabilitySubroute(subroute, readEpochAtEvent(cause)),
     load: async () => {
       const mod = await import('./observability/index')
       return { default: mod.ObservabilityWorkspace }
@@ -108,12 +129,13 @@ export function registerSubroutePreloader(
   subroutePreloaders.set(id, preloader)
 }
 
-export function preloadEntrySubroute(id: WorkspaceId, subroute: string): void {
-  void WORKSPACE_LOADERS[id].preloadSubroute?.(subroute).catch(() => {})
+export function preloadEntrySubroute(id: WorkspaceId, subroute: string, cause: SubroutePreloadCause): void {
+  void WORKSPACE_LOADERS[id].preloadSubroute?.(subroute, cause).catch(() => {})
 }
 
+/** A pointer or the keyboard focus reached a link to the subroute. */
 export function preloadWorkspaceSubroute(id: WorkspaceId, subroute: string): void {
-  preloadEntrySubroute(id, subroute)
+  preloadEntrySubroute(id, subroute, 'link_reached')
   subroutePreloaders.get(id)?.(subroute)
 }
 

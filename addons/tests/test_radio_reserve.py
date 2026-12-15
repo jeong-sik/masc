@@ -292,6 +292,52 @@ class EmergencyMusic(unittest.IsolatedAsyncioTestCase):
         await self.air.tick()
         self.assertEqual(self.store.current_segment()["title"], "Campaign")
 
+    async def test_reserve_before_panel_keeps_a_short_booking_at_the_first_cut_after_restart(self):
+        q = await self.panel_gap()
+        self.assertIn("먼 바다", (await self.boundary())["text"])
+        await self.air.shutdown()
+        self.air = AirEngine(self.store, self.config, self.voice, clock=lambda: self.now, prepare_panel=True,
+                             wired_outputs={"mic-host-a", "panel-guest-c"})
+        self.addAsyncCleanup(self.air.shutdown)
+        self.reel()
+        from datetime import datetime
+        at = (int(self.now // 60) + 1) * 60
+        minute = datetime.fromtimestamp(at, self.config.station.tz()).minute
+        spot = StationClip("Campaign", "C", "campaign.mp3", 12, None, Rotation("campaign", minute=minute, end=at + 17))
+        (self.store.audio_dir / spot.filename).write_bytes(b"ID3" + bytes(512))
+        self.air.breaks = StationBreaks(self.store.audio_dir, [*self.air.breaks.short, *self.air.breaks.music, spot])
+        self.now = at + 1
+        self.air.reconcile_on_boot()
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["title"], "Campaign")
+        self.assertEqual(self.store.next_queued()["id"], q["voice_segment"]["id"])
+
+    async def test_reserve_before_panel_excludes_a_catalog_alias_of_the_station_theme(self):
+        audio = (bytes.fromhex("fffb9000") + bytes(413)) * 2000
+        digest = hashlib.sha256(audio).hexdigest()
+        await self.panel_gap(master=digest)
+        self.assertIn("main", self.air.reserve.prepared)
+        folder = self.home / "programme-music"
+        folder.mkdir()
+        master = folder / (digest + ".mp3")
+        master.write_bytes(audio)
+        master.chmod(0o600)
+        plan = self.home / "programme-music.toml"
+        plan.write_text(f"""station_owned = true
+[[opening]]
+channel = "main"
+start_hour = 0
+programme = "All-Day Main"
+talk_at = 2
+title = "Opening"
+sha256 = "{digest}"
+""")
+        plan.chmod(0o600)
+        await self.air.music.refresh()
+        self.assertFalse(self.air.music.error)
+        self.assertEqual((await self.boundary())["title"], "bumper")
+        self.assertIn(self.track["id"], self.air.reserve._held(self.air, "main", self.now))
+
     async def test_instrumental_wait_hands_back_to_ready_reserve_instead_of_running_to_end(self):
         await self.history()
         body = (bytes.fromhex("fffb9000") + bytes(413)) * 2000

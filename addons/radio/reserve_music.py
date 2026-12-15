@@ -149,8 +149,8 @@ def _approved(store, channel, before, script=None):
 
 
 class MusicReserve:
-    def __init__(self):
-        self.home = None
+    def __init__(self, home: Path | None = None):
+        self.home = home
         self.plan = None
         self.prepared: dict[str, Pick] = {}
         self.retry = {}
@@ -217,6 +217,7 @@ class MusicReserve:
         # Releasing a station master through an external catalogue does not
         # turn it into a reserve song. Credits alone do not prove identity.
         masters = {c.original_sha256 for c in air.breaks.music if c.original_sha256} if air.breaks else set()
+        masters.update(cue.sha256 for cue in air.music.library.values())
         return expand(air.store, air.config.station, set(), masters, match_credits=False).catalog
 
     @staticmethod
@@ -319,9 +320,10 @@ class MusicReserve:
 
     def panel_booking(self, air, ch, now, remaining):
         """A due spot has first claim on the same private opening window."""
+        # The first cut can precede the asynchronous reserve voice loop.
+        self._configure()
         if not self.plan or not self.plan.before_panel:
             return None
-        self._configure()
         window = self._opening(air, ch, now, booking=True)
         if not window or not window.question:
             return None

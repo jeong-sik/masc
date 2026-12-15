@@ -359,7 +359,7 @@ class AirEngine:
         self._block_closing: dict[str, tuple[str, bool]] = {}
         self.weather = WeatherDesk()
         self.traffic = TrafficDesk()
-        self.reserve = MusicReserve()
+        self.reserve = MusicReserve(config.data_dir)
         self._updated_reports: set[str] = set()
         self._spot_streak: dict[str, int] = {}
         # Remember an opted-in reel across restarts. A missing file is not

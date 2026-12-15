@@ -478,7 +478,8 @@ module For_testing : sig
 
   (** {!Keeper_turn_driver.next_dispatch_after_failure} mapped onto the
       heartbeat sleep. [assignment_id] is what a turn without a deferred suffix
-      walks. *)
+      walks. The walk names no Keeper, so it keeps to the assignment; the loop
+      itself walks as the failed turn's Keeper. *)
   val after_failure :
     now:float ->
     assignment_id:string ->

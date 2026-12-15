@@ -28,7 +28,8 @@ module For_testing : sig
       cools. [After_stall_interval]: the connection did not open, which marks
       no path, and the walk would call the runtime that could not connect
       again, so the retry waits the stall retry interval and no path standing
-      releases it early. *)
+      releases it early. The walk here names no Keeper and keeps to the
+      assignment; a deferred retry walks as its Keeper. *)
   type retry_start =
     | Claimable_now
     | After_path_rest of float

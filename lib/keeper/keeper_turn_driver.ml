@@ -139,8 +139,11 @@ let deferred_runtime_ids hint =
    that hint belongs to. [Untried]: the hint names it, so no turn of the chain
    has attempted it (for a chat operation resumed on the path it failed on,
    the hint names that path). [Retry_of_tried]: a candidate of the lane the
-   hint does not name. [Failed_last]: the runtime whose failure recorded the
-   hint. A walk that did not resume a hint has only [Untried] candidates. *)
+   hint does not name. A spare candidate the recording walk did not hold is
+   one too: the hint cannot tell it from a candidate tried before the
+   failure, so it is not counted as a candidate still behind. [Failed_last]:
+   the runtime whose failure recorded the hint. A walk that did not resume a
+   hint has only [Untried] candidates. *)
 type resumed_member =
   | Untried
   | Retry_of_tried

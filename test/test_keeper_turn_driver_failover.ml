@@ -727,20 +727,149 @@ let test_an_effect_fence_holds_the_walk_before_the_spare () =
     Alcotest.(check (list string)) "only the candidate that may have had an effect is called"
       [ "own_a.wide_model" ] !attempts)
 
-(* Only an operator Keeper's own turn spills: a guest walk hosted by that same
-   Keeper and a one-shot walk do not. *)
+(* Only an operator Keeper's own turn spills: a person's Keeper turn, a guest
+   walk whoever hosts it, and a one-shot walk do not. *)
 let test_only_an_operator_turn_spills () =
   let spill_name owner =
     match Driver.spill_of_walk_owner owner with
     | Runtime.Operator_keeper_spill -> "operator_keeper_spill"
     | Runtime.Own_assignment_only -> "own_assignment_only"
   in
+  let owner =
+    match Authz_types.User_id.of_string (String.make 32 'a') with
+    | Ok id -> id
+    | Error _ -> Alcotest.fail "fixture user_id refused"
+  in
+  let keeper_id =
+    match Authz_types.Keeper_id.of_string "person-keeper" with
+    | Ok id -> id
+    | Error _ -> Alcotest.fail "fixture keeper_id refused"
+  in
   Alcotest.(check string) "an operator Keeper's turn" "operator_keeper_spill"
     (spill_name (Driver.Fleet_keeper_turn test_fleet_turn));
+  Alcotest.(check string) "a person's Keeper turn" "own_assignment_only"
+    (spill_name
+       (Driver.Person_keeper_turn
+          { owner
+          ; keeper_id
+          ; engine_name = "person-keeper"
+          ; channel = Authz_types.Channel.Direct
+          ; stored_scope = Authz_types.Authorization_scope.all
+          ; pat = Authz_types.Pat_binding.Not_pat
+          }));
+  Alcotest.(check string) "a guest walk a person's Keeper hosts" "own_assignment_only"
+    (spill_name
+       (Driver.Guest_walk
+          (Driver.Person_host { owner; keeper_id; engine_name = "person-keeper" })));
   Alcotest.(check string) "a guest walk the operator Keeper hosts" "own_assignment_only"
     (spill_name (Driver.Guest_walk (Driver.Operator_host { keeper_name = "failover-test" })));
   Alcotest.(check string) "a one-shot walk" "own_assignment_only"
     (spill_name Driver.One_shot_walk)
+
+(* The walk [run_named] takes is the one its owner allows. The assignment is a
+   runtime named directly, whose only candidate rests until a time its provider
+   stated; the spare lane holds a live listener. An operator Keeper's turn goes
+   on into the spare lane and is answered there; a one-shot walk on the same
+   assignment waits for the stated release and never reaches the listener. *)
+let spare_run_catalog =
+  {|[[models]]
+model_id = "wide-model"
+provider_name = "own_a"
+base = "openai_chat"
+max_context_tokens = 200000
+max_output_tokens = 128
+supports_tools = true
+supports_native_streaming = false
+
+[[models]]
+model_id = "wide-model"
+provider_name = "spare_c"
+base = "openai_chat"
+max_context_tokens = 200000
+max_output_tokens = 128
+supports_tools = true
+supports_native_streaming = false
+|}
+
+let spare_run_toml ~spare_endpoint =
+  Printf.sprintf
+    {|
+[runtime]
+default = "own_a.wide_model"
+spare = "reserve"
+
+[runtime.lanes.reserve]
+candidates = [ "spare_c.wide_model" ]
+
+[providers.own_a]
+display-name = "Own A"
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:1"
+
+[providers.spare_c]
+display-name = "Spare C"
+protocol = "openai-compatible-http"
+endpoint = %S
+
+[models.wide_model]
+api-name = "wide-model"
+max-context = 200000
+tools-support = true
+streaming = false
+
+[own_a.wide_model]
+is-default = true
+
+[spare_c.wide_model]
+|}
+    spare_endpoint
+
+(* Long enough that the rest written below does not end during the case. *)
+let spare_run_rest_s = 3600.0
+
+let test_run_named_spills_only_for_an_operator_turn () =
+  Eio_main.run
+  @@ fun env ->
+  Eio.Switch.run
+  @@ fun sw ->
+  Masc_test_deps.init_eio_clock ~sw env;
+  let server =
+    Exact_output_fixture.start_server ~sw ~net:env#net ~clock:env#clock
+      (Exact_output_fixture.Reply
+         (Exact_output_fixture.openai_response (`Assoc [ "answer", `String "spare" ])))
+  in
+  with_model_catalog_content spare_run_catalog (fun () ->
+    with_runtime_config
+      (spare_run_toml ~spare_endpoint:server.Exact_output_fixture.base_url)
+      (fun () ->
+         Fun.protect ~finally:Runtime_quota_window.reset_for_testing (fun () ->
+           (match Runtime.quota_scope_of_runtime_id "own_a.wide_model" with
+            | Some scope ->
+              Runtime_quota_window.note_exhausted ~scope
+                ~source:Runtime_quota_window.Provider_quota_refused
+                ~resets_at:(Unix.gettimeofday () +. spare_run_rest_s)
+            | None -> Alcotest.fail "own_a.wide_model has no quota scope");
+           let run walk_owner =
+             Driver.run_named
+               ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = "spare-run" })
+               ~raw_trace:None ~walk_owner
+               ~system_prompt:"You are the runtime failover test Keeper."
+               ~runtime_id:"own_a.wide_model" ~keeper_name:"failover-test"
+               ~base_path:(Filename.get_temp_dir_name ())
+               ~media_store:(Tool_blob_media_store.of_base_path ~base_path:(Filename.get_temp_dir_name ()))
+               ~agent_core_tools:[] ~goal:"answer from the spare" ~sw ~net:env#net ()
+           in
+           (match run Driver.One_shot_walk with
+            | Ok _ -> Alcotest.fail "a one-shot walk was answered while its only candidate rests"
+            | Error (_ : Agent_core.Error.t) -> ());
+           Alcotest.(check int) "a one-shot walk does not reach the spare lane" 0
+             (Exact_output_fixture.post_count server);
+           (match run (Driver.Fleet_keeper_turn test_fleet_turn) with
+            | Ok _ -> ()
+            | Error error ->
+              Alcotest.failf "the operator turn was not answered: %s" (Agent_core.Error.to_string error));
+           Alcotest.(check int) "the operator turn is answered on the spare lane" 1
+             (Exact_output_fixture.post_count server))))
 
 (* Every own candidate rests until a time its provider stated, and a spare
    candidate can answer now: the walk serves on the spare candidate. When the
@@ -782,9 +911,9 @@ let test_a_marked_own_candidate_stays_ahead_of_the_spare () =
       [ "own_b.wide_model"; "spare_c.wide_model"; "own_a.wide_model" ]
       (spare_walk_order ~spill:Runtime.Operator_keeper_spill ~walk:Driver.Every_mark_demotes).Driver.order)
 
-(* The walk that resumes a hint reaches the runtime that failed after the
-   untried spare candidate; a spare candidate resting until a stated time goes
-   behind it. *)
+(* The walk that resumes a hint calls the spare candidate, which the hint
+   does not name, before the runtime that failed; a spare candidate resting
+   until a stated time goes behind that runtime. *)
 let test_a_resumed_operator_walk_reaches_the_failed_runtime_after_the_spare () =
   with_spare_lane (fun () ->
     let hint =
@@ -6722,7 +6851,8 @@ let test_provider_resets_outlive_the_fallback_cap () =
    A quota the provider did not date ends at MASC's cap, fixed when it was
    noted, so the row does not move between reads. *)
 let quota_lane_path_rest ~now =
-  Masc.Keeper_tool_surface_ops.runtime_path_rest_json ~now "quota_lane"
+  Masc.Keeper_tool_surface_ops.runtime_path_rest_json ~keeper_name:"failover-test" ~now
+    "quota_lane"
 ;;
 
 let check_path_rest label ~status ~runtime_id ~release_basis json =
@@ -12026,6 +12156,8 @@ let () =
         ; Alcotest.test_case "an effect fence holds the walk before the spare" `Quick
             test_an_effect_fence_holds_the_walk_before_the_spare
         ; Alcotest.test_case "only an operator turn spills" `Quick test_only_an_operator_turn_spills
+        ; Alcotest.test_case "run_named spills only for an operator turn" `Quick
+            test_run_named_spills_only_for_an_operator_turn
         ; Alcotest.test_case "a spare candidate serves while every own candidate rests" `Quick
             test_a_spare_candidate_serves_while_every_own_candidate_rests
         ; Alcotest.test_case "a marked own candidate stays ahead of the spare" `Quick

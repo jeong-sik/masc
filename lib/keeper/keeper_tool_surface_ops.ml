@@ -334,13 +334,10 @@ let walk_rest_json = function
       ; "release_basis", `String (Keeper_turn_driver.release_basis_to_wire release_basis)
       ]
 
-let runtime_path_rest_json ?keeper_name ~now assignment_id =
-  let spill =
-    match keeper_name with
-    | Some keeper_name -> Runtime.spill_of_keeper ~keeper_name
-    | None -> Runtime.Own_assignment_only
-  in
-  walk_rest_json (Keeper_turn_driver.assignment_walk_rest ?keeper_name ~spill ~now assignment_id)
+let runtime_path_rest_json ~keeper_name ~now assignment_id =
+  walk_rest_json
+    (Keeper_turn_driver.assignment_walk_rest ~keeper_name
+       ~spill:(Runtime.spill_of_keeper ~keeper_name) ~now assignment_id)
 
 (* What one row of the Keeper list carries. A roster row answers which Keepers
    exist and whether each can take work: name, status, phase, health, paused

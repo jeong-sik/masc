@@ -2573,6 +2573,12 @@ supports-tool-choice = true
            Alcotest.fail "a person's Keeper was named as the operator's"
          | Error refusal ->
            Alcotest.failf "kp-alice has no host: %s" (Access.refusal_to_string refusal));
+        (* The same admission names a person's Keeper: its walk keeps to the
+           owner's assignment and takes no spare candidate. *)
+        Alcotest.(check bool) "kp-alice walks its own assignment only" true
+          (match Runtime.spill_of_keeper ~keeper_name:"kp-alice" with
+           | Runtime.Own_assignment_only -> true
+           | Runtime.Operator_keeper_spill -> false);
         (match Masc.Keeper_slack_guest_walk_parts.person_host ~engine_name:"kp-nobody" with
          | Error (Access.No_operator_keeper _) -> ()
          | Error refusal ->

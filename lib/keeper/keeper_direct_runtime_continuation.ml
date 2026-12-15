@@ -233,7 +233,7 @@ type retry_start =
   | After_path_rest of float
   | After_stall_interval of float
 
-let retry_start ?keeper_name ~now (lane : Keeper_turn_driver.deferred_runtime_lane) =
+let retry_start_walking ?keeper_name ~spill ~now (lane : Keeper_turn_driver.deferred_runtime_lane) =
   let route =
     Keeper_runtime_failure_route.route_of_error
       ~boundary:Keeper_runtime_failure_route.Agent_core_execution
@@ -242,10 +242,7 @@ let retry_start ?keeper_name ~now (lane : Keeper_turn_driver.deferred_runtime_la
   match
     Keeper_turn_driver.next_dispatch_after_failure
       ?keeper_name
-      ~spill:
-        (match keeper_name with
-         | Some keeper_name -> Runtime.spill_of_keeper ~keeper_name
-         | None -> Runtime.Own_assignment_only)
+      ~spill
       ~now
       ~route
       ~assignment_id:lane.assignment_id
@@ -261,6 +258,11 @@ let retry_start ?keeper_name ~now (lane : Keeper_turn_driver.deferred_runtime_la
         (now +. Env_config_keeper.KeeperKeepalive.stall_retry_interval_sec ())
     else Claimable_now
   | None -> Claimable_now
+
+(* A Keeper's deferred retry walks as that Keeper: its spread order and, for an
+   operator Keeper, the spare lane. *)
+let retry_start ~keeper_name ~now lane =
+  retry_start_walking ~keeper_name ~spill:(Runtime.spill_of_keeper ~keeper_name) ~now lane
 
 let not_before_of_start = function
   | Claimable_now -> None
@@ -297,7 +299,7 @@ module For_testing = struct
     | Claimable_now
     | After_path_rest of float
     | After_stall_interval of float
-  let retry_start ~now lane = retry_start ~now lane
+  let retry_start ~now lane = retry_start_walking ~spill:Runtime.Own_assignment_only ~now lane
   let retry_wait = retry_wait
   let restore_retry = restore_retry
 end

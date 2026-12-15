@@ -109,15 +109,17 @@ type slot =
 type place =
   { walks_at : int  (** 0 walks first. *)
   ; declared_at : int option
-        (** The candidate's index in the lane's declaration; [None] when the
-            walk carries an id the lane does not declare. *)
+        (** The candidate's index in [walk.declared]; [None] when the walk
+            carries an id [declared] does not hold. *)
   ; rest : Keeper_turn_driver.path_rest
         (** Whether the path rests now (RFC-provider-path-rest §3.3). *)
   }
 
 type walk =
   { lane_id : string
-  ; declared : string list  (** The lane as declared, head first. *)
+  ; declared : string list
+        (** The lane as declared, head first, then, for an operator Keeper,
+            the spare candidates its walk may call. *)
   }
 
 type walk_refusal = Keeper_turn_driver.assignment_refusal

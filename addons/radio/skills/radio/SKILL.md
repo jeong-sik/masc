@@ -50,6 +50,11 @@ Read the actual exchange before a follow-up. A host reads `channel.panel_thread`
 
 ## 원고를 보내고 다시 읽는 방법
 
+진행자가 `radio_script_changes`나 `radio_script_queued`를 받으면 그 알림의
+`webhook_event_id`로 `radio_scripts`를 여세요. 수정 요청은 `history[0].feedback`과
+제안 문구를 읽고 해당 판본을 고칩니다. 편성 알림은 예약 상태와 다음 순서를 확인합니다.
+이미 판본이 바뀌었다면 원고 ID로 다시 열고, 검수는 검수 요청을 받은 담당자에게 맡기세요.
+
 `channel.show.review_music_breaks`가 켜져 있으면 진행자가 질문과 곡을 분리합니다. 덜 풀린 대목은 먼저 되묻습니다. 음악으로 넘어갈 때는 `break_note`에 대화에서 무엇이 달라졌고 무엇이 남았는지, 지금 곡이 필요한 이유를 씁니다. 검수자는 `history[0].copy.break_note`를 실제 대화와 비교하고 빈틈을 짚어 주세요. 이 제작 메모는 읽어 주지 않습니다. 검수 통과 알림을 받았으면 예약을 확인하고 다음 대담을 준비하세요.
 
 준비한 원고는 `delivery="scripted"`로 검수에 보냅니다. 기본값은 `channel.script_delivery`에 있습니다. 즉흥 대화에는 `delivery="ad_lib"`을 쓸 수 있습니다. 반려된 원고는 수정한 뒤 다시 검수받습니다.

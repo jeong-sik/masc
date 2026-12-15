@@ -293,6 +293,58 @@ class ScriptDesk:
                 out[f"{name}_status"] = seg["status"]
         return out
 
+    def _author_result(self, actor: str | None, grant: str) -> str | None:
+        """Locate the author's own copy. A result notification never grants review access."""
+        if actor is None or not self.air.config.station.is_participant(actor):
+            return None
+        binding = binding_id("script", actor)
+        # A verified Patchbay wake can arrive before the outbox records the
+        # receipt. Also check that bounded set of still-pending deliveries.
+        rows = self.db.execute(
+            """SELECT id, kind, payload_json FROM signals
+               WHERE binding=? AND kind IN (?, ?) AND terminal_error IS NULL
+                 AND (receipt_id=? OR (delivered_at IS NULL AND receipt_id IS NULL))""",
+            (binding, SignalKind.SCRIPT_CHANGES, SignalKind.SCRIPT_QUEUED, grant),
+        )
+        for signal in rows:
+            if event_id(self.installation, binding, signal["id"]) != grant:
+                continue
+            ref = json.loads(signal["payload_json"])
+            current = self._get(ref["script_id"])
+            expected = State.CHANGES if signal["kind"] == SignalKind.SCRIPT_CHANGES else State.QUEUED
+            if (current["author"] != actor or current["revision"] != ref["revision"]
+                    or current["channel"] != ref["channel"] or current["state"] != expected):
+                return None
+            # A paused clock can leave an old decision in storage until
+            # reconciliation. Check it without changing the script or queue.
+            now = float(self.air.clock())
+            if expected == State.CHANGES:
+                self._pending(current["script_id"], current["revision"], State.CHANGES, now)
+            else:
+                pair = self._queued(current["voice_segment_id"])
+                if not pair:
+                    return None
+                if pair["started_at"] is None:
+                    start = self._next_start(current["channel"], now)
+                    if (pair["queued_at"] < self.store.queue_cutoff(now)
+                            or self._queue_reason(pair, now, start_at=start)):
+                        return None
+            return current["script_id"]
+        return None
+
+    def _delivered_copy(self, actor: str | None, grant: str) -> str:
+        review = self.db.execute(
+            """SELECT s.script_id, s.revision FROM radio_script_versions v
+               JOIN radio_scripts s USING(script_id, revision) WHERE v.review_event_id=?""", (grant,),
+        ).fetchone()
+        if review:
+            self._pending(review["script_id"], review["revision"], State.REVIEW, float(self.air.clock()))
+            return review["script_id"]
+        author_copy = self._author_result(actor, grant)
+        if author_copy is None:
+            raise ValueError("The delivery does not identify a current script revision")
+        return author_copy
+
     def list(self, actor: str | None, *, script_id: str | None, channel: str | None,
              before_revision: int | None = None, include_closed: bool = False,
              before: str | None = None, grant: str | None = None) -> dict:
@@ -300,14 +352,10 @@ class ScriptDesk:
         if channel is not None:
             station.channel(channel)
         if grant:
-            authorized = self.db.execute(
-                """SELECT s.script_id, s.revision FROM radio_script_versions v
-                   JOIN radio_scripts s USING(script_id, revision) WHERE v.review_event_id=?""", (grant,),
-            ).fetchone()
-            if not authorized or (script_id is not None and script_id != authorized["script_id"]):
+            authorized = self._delivered_copy(actor, grant)
+            if script_id is not None and script_id != authorized:
                 raise ValueError("The delivery does not identify a current script revision")
-            script_id = authorized["script_id"]
-            self._pending(script_id, authorized["revision"], State.REVIEW, float(self.air.clock()))
+            script_id = authorized
         if script_id is not None:
             if before is not None or include_closed:
                 raise ValueError("Use before and include_closed only for the list")
@@ -696,6 +744,10 @@ class ScriptDesk:
         if not self._request_pending(request_id):
             raise ValueError("The listener request has already been handled")
 
+    def _next_start(self, channel: str, now: float) -> float:
+        current = self.store.current_segment(channel)
+        return max(now, current["ends_at"] or now) if current else now
+
     def reconcile(self, channel: str, now: float) -> str | None:
         """Cancel stale work and identify the host waiting on the current review."""
         # Check approved pairs while the current song can still cover a rewrite.
@@ -704,8 +756,7 @@ class ScriptDesk:
             (channel,),
         ).fetchall()
         if pending:
-            current = self.store.current_segment(channel)
-            start = max(now, current["ends_at"] or now) if current else now
+            start = self._next_start(channel, now)
             for row in pending:
                 if reason := self._queue_reason(row, now, start_at=start):
                     with self.store.transaction():
@@ -787,7 +838,7 @@ class ScriptDesk:
         return bool(request and request["status"] == RequestStatus.PENDING)
 
     _QUEUED = """SELECT s.*, v.copy_json, v.submitted_at, line.duration, line.started_at,
-                        line.status AS voice_status
+                        line.status AS voice_status, line.created_at AS queued_at
                  FROM radio_scripts s JOIN radio_script_versions v USING(script_id,revision)
                  JOIN segments line ON line.id=s.voice_segment_id"""
 

@@ -155,6 +155,12 @@ YouTube 후보가 있습니다. 빈 목록이면 대체 연주곡이 나오거�
 감상 포인트를 따로 받지 않습니다. 검수자는 `history[0].copy.recording`과 소개를 대조하고
 동명곡이나 다른 버전을 소개하면 수정을 요청합니다.
 
+수정 요청이나 편성 알림을 받은 작성자는 그 알림의 `webhook_event_id`로
+`radio_scripts(webhook_event_id=...)`를 호출합니다. 수정할 내용은 `history[0].feedback`에,
+제안 문구는 `history[0].suggestion`에 있습니다. 해당 판본이 최신이고 유효한 동안 작성자는
+그 알림으로 자기 원고의 수정 이력을 열 수 있습니다. 실제 송출이 시작된 기록은 회차가 끝나도 남습니다.
+다시 제출하거나 취소한 뒤에는 원고 ID로 기록을 확인하세요.
+
 **송출 확인**은 작성자나 운영자가 맡습니다. 예약되었거나 끝난 원고의 ID는 `radio_scripts(include_closed=true)`에서 찾습니다.
 `radio_scripts(script_id=...)`의 `history`로 수정 이유와 버전을 보고,
 `voice_status`와 `track_status`로 멘트와 곡의 재생 상태를 확인하세요. `queued`는 대기 중, `playing`은 재생 중입니다.

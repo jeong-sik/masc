@@ -82,6 +82,7 @@ import { QuotasLimitsView } from './quotas-limits-view'
 import { QuotasNowView } from './quotas-now-view'
 import { loadRunningLaneRuns, readRunningLaneRuns } from './use-running-lane-runs'
 import { QuotasUsageView } from './quotas-usage-view'
+import { scopeReportsOpencodeGoUsage } from './quotas-gateway-spend'
 import { freshnessText, tabFreshness } from './quotas-freshness'
 import {
   loadRuntimeResolved,
@@ -160,6 +161,7 @@ function mapQuotasKeeperCosts(
 /** The days of the OpenCode Go table. The server refuses more days than the
  *  ledger keeps (`maintenance.jsonl_retention_days`). */
 const GATEWAY_SPEND_WINDOW_DAYS = 7
+const GATEWAY_SPEND_TTL_MS = 60_000
 const QUOTAS_GATEWAY_SPEND_KEY = `runtime:quotas:gateway-spend:${GATEWAY_SPEND_WINDOW_DAYS}d`
 
 const quotasTabKeeperGatewaySpendQuery = graphql`
@@ -500,8 +502,9 @@ export function QuotasTab(props: WorkspaceViewProps) {
     ]
 
     if (canAccessAdmin(curSession)) {
+      const accountsLoad = loadRuntimeAccounts(reason)
       jobs.push(
-        loadRuntimeAccounts(reason),
+        accountsLoad,
         loadProviderUsageHistory(providerDays, reason),
         loadSetupInventory(reason),
         resourceCache.fetch<RuntimeMetrics24hSnapshot>(
@@ -535,23 +538,26 @@ export function QuotasTab(props: WorkspaceViewProps) {
             retainOnRetryableError: true,
           },
         ),
-        resourceCache.fetch<KeeperGatewaySpendPayload>(
-          QUOTAS_GATEWAY_SPEND_KEY,
-          async (signal) => {
-            const res = await fetchRelayQuery<QuotasTabKeeperGatewaySpendQuery>(
-              quotasTabKeeperGatewaySpendQuery,
-              { days: GATEWAY_SPEND_WINDOW_DAYS },
-              { signal },
-            )
-            if (!res.ok) return res
-            return mapQuotasKeeperGatewaySpend(res.value.keeperGatewaySpend)
-          },
-          {
-            ttlMs: 60_000,
-            topics: ['keeper_costs', 'keeper_turn_complete', 'cost'],
-            reason,
-            retainOnRetryableError: true,
-          },
+        // The spend table is the OpenCode Go account's: read it when an
+        // account reports that plan's usage window, and no other time. Each
+        // read walks the days of the window, so it follows no cost event; it
+        // is read again after its TTL, when the tab loads again.
+        accountsLoad.then((accounts) =>
+          accounts.kind === 'value' && accounts.data.provider_usage_windows.some(scopeReportsOpencodeGoUsage)
+            ? resourceCache.fetch<KeeperGatewaySpendPayload>(
+                QUOTAS_GATEWAY_SPEND_KEY,
+                async (signal) => {
+                  const res = await fetchRelayQuery<QuotasTabKeeperGatewaySpendQuery>(
+                    quotasTabKeeperGatewaySpendQuery,
+                    { days: GATEWAY_SPEND_WINDOW_DAYS },
+                    { signal },
+                  )
+                  if (!res.ok) return res
+                  return mapQuotasKeeperGatewaySpend(res.value.keeperGatewaySpend)
+                },
+                { ttlMs: GATEWAY_SPEND_TTL_MS, reason, retainOnRetryableError: true },
+              )
+            : null,
         ),
       )
     }
@@ -673,9 +679,11 @@ export function QuotasTab(props: WorkspaceViewProps) {
     metrics: metricsRead(runtimeMetricsObs, canManageHost),
     keeperCosts: keeperCostsObs.kind === 'value' ? keeperCostsObs.data : null,
     keeperCostsError: keeperCostsObs.kind === 'failed' ? keeperCostsObs.error.message : null,
-    gatewaySpend: gatewaySpendObs.kind === 'value' ? gatewaySpendObs.data : null,
-    gatewaySpendError: gatewaySpendObs.kind === 'failed' ? gatewaySpendObs.error.message : null,
-    gatewaySpendDays: GATEWAY_SPEND_WINDOW_DAYS,
+    gatewaySpend: {
+      days: GATEWAY_SPEND_WINDOW_DAYS,
+      payload: gatewaySpendObs.kind === 'value' ? gatewaySpendObs.data : null,
+      error: gatewaySpendObs.kind === 'failed' ? gatewaySpendObs.error.message : null,
+    },
     nowUnix,
     onInspect: props.onInspect,
   }

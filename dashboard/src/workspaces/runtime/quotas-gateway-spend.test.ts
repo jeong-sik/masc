@@ -114,9 +114,7 @@ describe('the OpenCode Go table on the limits tab', () => {
           accountEmails=${new Map()}
           metrics=${{ kind: 'loading' }}
           keeperCosts=${null}
-          gatewaySpend=${read.spend}
-          gatewaySpendError=${read.error}
-          gatewaySpendDays=${DAYS}
+          gatewaySpend=${{ days: DAYS, payload: read.spend, error: read.error }}
           nowUnix=${NOW}
           onInspect=${() => {}}
           onOpenAccount=${() => {}}
@@ -126,13 +124,25 @@ describe('the OpenCode Go table on the limits tab', () => {
     return host.querySelector('[data-testid="qo-gateway-spend"]')
   }
 
-  it('shows each Keeper and the label the gateway sent when an account reports the OpenCode Go window', () => {
+  it('puts each amount on the line of its Keeper and the label the gateway sent', () => {
     const section = draw(OPENCODE_GO_USAGE_SOURCE, { spend, error: null })
     expect(section).not.toBeNull()
-    const text = section?.textContent ?? ''
-    for (const needle of ['alpha', 'beta', 'go-plus', 'future-plan', '1.5000', '0.2500']) {
-      expect(text).toContain(needle)
+    const lineOf = (...needles: readonly string[]): string => {
+      const lines = Array.from(section?.querySelectorAll('tr') ?? [])
+        .map((row) => row.textContent ?? '')
+        .filter((text) => needles.every((needle) => text.includes(needle)))
+      expect(lines).toHaveLength(1)
+      return lines[0] ?? ''
     }
+    expect(lineOf('beta', 'go-plus')).toContain('1.5')
+    expect(lineOf('beta', 'go-plus')).not.toContain('0.25')
+    expect(lineOf('alpha', 'go-plus')).toContain('0.25')
+    expect(lineOf('alpha', 'future-plan')).not.toContain('1.5')
+  })
+
+  it('says how many of the days carried a record', () => {
+    const section = draw(OPENCODE_GO_USAGE_SOURCE, { spend, error: null })
+    expect(section?.textContent ?? '').toContain(`${DAYS}일 중 ${spend.days_with_rows}일`)
   })
 
   it('draws nothing when no account reports the OpenCode Go window', () => {

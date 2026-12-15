@@ -15,13 +15,26 @@ import type { ProviderPoolRow } from './quotas-overview-model'
 import {
   OPENCODE_GO_USAGE_SOURCE,
   type KeeperGatewaySpendPayload,
+  type ProviderUsageScope,
 } from './types'
+
+/** Whether the account reports the OpenCode Go usage window. The table is
+ *  read and drawn only for an install that does. */
+export function scopeReportsOpencodeGoUsage(scope: ProviderUsageScope): boolean {
+  return scope.windows.some((window) => window.source === OPENCODE_GO_USAGE_SOURCE)
+}
 
 /** Whether one of the pool's accounts reports the OpenCode Go usage window. */
 export function poolReportsOpencodeGoUsage(pool: ProviderPoolRow): boolean {
-  return pool.accounts.some((account) =>
-    account.enriched.scope.windows.some((window) => window.source === OPENCODE_GO_USAGE_SOURCE),
-  )
+  return pool.accounts.some((account) => scopeReportsOpencodeGoUsage(account.enriched.scope))
+}
+
+/** What the tab read of the spend window: the days it asked for, and the
+ *  payload or the reason it has none. */
+export interface GatewaySpendRead {
+  readonly days: number
+  readonly payload: KeeperGatewaySpendPayload | null
+  readonly error: string | null
 }
 
 export interface GatewaySpendLine {
@@ -75,13 +88,8 @@ const columns: readonly DataTableColumn<GatewaySpendLine>[] = [
   },
 ]
 
-export function OpencodeGoGatewaySpend(props: {
-  readonly spend: KeeperGatewaySpendPayload | null
-  readonly error: string | null
-  /** How many days the payload covers; the caller asked for them. */
-  readonly days: number
-}) {
-  const { spend, error, days } = props
+export function OpencodeGoGatewaySpend(props: { readonly read: GatewaySpendRead }) {
+  const { payload: spend, error, days } = props.read
   const title = `OpenCode Go · Keeper별 한도 사용(최근 ${days}일)`
   if (spend === null) {
     return html`
@@ -109,7 +117,7 @@ export function OpencodeGoGatewaySpend(props: {
             />
           `}
       <p className="qo-card-foot">
-        ${spend.first_day} ~ ${spend.last_day} (UTC) · 합계는 정산 금액이 아니라 게이트웨이가 요청마다 알려 준 값의 합입니다.
+        ${spend.first_day} ~ ${spend.last_day} (UTC) · ${days}일 중 ${spend.days_with_rows}일에 기록이 있습니다 · 합계는 정산 금액이 아니라 게이트웨이가 요청마다 알려 준 값의 합입니다.
       </p>
     </section>
   `

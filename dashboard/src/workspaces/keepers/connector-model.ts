@@ -19,7 +19,7 @@ export const serviceName = {
   spotify: 'Spotify', applemusic: 'Apple Music', youtube: 'YouTube', daw: 'DAW', figma: 'Figma',
   mcp: 'MCP', masc: 'MASC', vscode: 'VS Code', ide: 'IDE', xcode: 'Xcode', adb: 'ADB', playwright: 'Playwright', 'ego-lite': 'ego-lite',
   microsoft: 'Microsoft', google: 'Google', googledocs: 'Google Docs', googleslides: 'Google Slides',
-  googlechat: 'Google Chat', googlecontacts: 'Google Contacts',
+  googlechat: 'Google Chat', googlecontacts: 'Google Contacts', googletasks: 'Google Tasks',
   googlecalendar: 'Google Calendar', dropbox: 'Dropbox', icloud: 'iCloud', ppt: 'PowerPoint', hwp: '한글', docs: 'Docs',
 }
 export type Service = keyof typeof serviceName

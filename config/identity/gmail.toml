@@ -1,20 +1,7 @@
-# Gmail's remote MCP server, one of the eight Google Workspace publishes.
-#
 # https://developers.google.com/workspace/guides/configure-mcp-servers
-#
-# Google registers no client for a stranger, so this needs an app you make:
-# a Google Cloud project with an OAuth 2.0 client, its redirect URI set to
-# this masc's /api/v1/keepers/oauth/callback, and its id and secret posted to
-# /api/v1/keepers/oauth/client. One app serves all eight -- they share a
-# client_group, so entering it once is entering it for every one.
-#
-# Measured 2026-08-27: the endpoint answers an initialize without a token,
-# publishes its protected-resource document where RFC 9728 computes it, and
-# names accounts.google.com, which offers S256 and asks for the secret in the
-# form body. It names 5 scopes, all of which are asked for.
-
 id = "gmail"
 client_group = "google"
+client_setup = "group"
 label = "Gmail"
 keywords = ["구글", "메일", "지메일", "이메일", "email", "inbox"]
 mcp_url = "https://gmailmcp.googleapis.com/mcp/v1"
@@ -22,72 +9,9 @@ mcp_url = "https://gmailmcp.googleapis.com/mcp/v1"
 access_token_env = "GMAIL_ACCESS_TOKEN"
 expires_at_env = "GMAIL_ACCESS_TOKEN_EXPIRES_AT"
 refresh_token_file = "/home/keeper/.google/gmail_refresh_token"
-
-# Margin, not a copy of a lifetime: the server states its own expiry on every
-# exchange and this only decides how early to go back.
 renew_before_sec = 600
 
-# Google issues a refresh token only when the authorize call asks to keep
-# working while the operator is away. masc refuses an exchange that comes
-# back without one, so without this every login would fail at the last step.
-#
-# Without select_account a login goes straight through with the account the
-# browser is signed in to, so a second Google account could not be picked.
-# A prompt written here replaces the "consent" masc sends on its own, so
-# consent is named again: a repeat login still shows the consent screen.
+# Ask again for account selection and offline access when reconnecting.
 [authorize_params]
 access_type = "offline"
 prompt = "select_account consent"
-
-# How to make the one app all eight share. The shortcut is Google's personal
-# setup: one page enables the APIs and creates the client. The labels below
-# are the ones Google's guide quotes for that page (read 2026-12-14). An app
-# made there signs in only the Google account that made it, has no test-user
-# list and no 7-day expiry, and shows its secret once, at creation.
-# https://developers.google.com/workspace/guides/configure-mcp-servers
-# https://support.google.com/cloud/answer/15549945
-# https://support.google.com/cloud/answer/15549257
-[client_setup]
-url = "https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=web&isAgent=true"
-limits = [
-  "이 앱으로는 앱을 만든 Google 계정 하나만 로그인할 수 있습니다. 다른 계정은 client_user_mismatch 오류가 납니다.",
-  "회사(Google Workspace) 계정은 조직 관리자가 이 서비스를 막아 두었으면 로그인되지 않습니다.",
-]
-
-[[client_setup.steps]]
-look = "press"
-field = "Create a new project"
-say = "프로젝트를 고르라고 하면 쓰던 프로젝트를 고르거나 Create a new project를 누르세요."
-
-[[client_setup.steps]]
-look = "type_in"
-field = "Name"
-value = "masc"
-say = "앱 이름은 아무거나 넣으세요."
-
-[[client_setup.steps]]
-look = "type_in"
-field = "Authorized redirect URIs"
-button = "+ Add URI"
-value_from = "callback_url"
-say = "+ Add URI를 누르고 masc의 Callback URL을 붙여 넣으세요."
-
-[[client_setup.steps]]
-look = "tick"
-field = "Use this client for an AI-powered agent"
-say = "링크가 미리 체크해 둡니다. 체크돼 있는지 확인하세요. 빠지면 로그인 뒤 invalid token 오류가 납니다."
-
-[[client_setup.steps]]
-look = "tick"
-field = "I agree to the Google API Services: User Data Policy"
-say = "정책 동의에 체크하세요."
-
-[[client_setup.steps]]
-look = "press"
-field = "Continue"
-say = "Continue를 누르세요. API가 켜지고 앱이 만들어집니다."
-
-[[client_setup.steps]]
-look = "copy_back"
-fields = ["Client ID", "Client Secret"]
-say = "나온 두 값을 아래 칸에 붙여 넣으세요. Client Secret은 지금 한 번만 보입니다."

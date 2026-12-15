@@ -168,6 +168,12 @@ export function argumentScopes(provider: string, args: unknown): ActivityScope[]
         if (presId) scopes.push(activityScope('project', presId, provider))
         break
       }
+      case 'googletasks': {
+        const id = args.taskListId ?? (isRecord(args.filter) ? args.filter.taskListId : null)
+        const list = id === '~default' ? id : coordinate(id)
+        if (list) scopes.push(activityScope('project', list, provider))
+        break
+      }
       case 'googlecalendar': {
         const calendarId = googleCalendarId(args.calendarId ?? args.calendar_id)
         if (calendarId) scopes.push(activityScope('tenant', calendarId, provider))

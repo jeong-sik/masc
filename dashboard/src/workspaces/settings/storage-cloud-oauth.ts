@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, ty
 import { Cloud, ExternalLink, KeyRound, Link2, Plus } from 'lucide-react'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { OAuthClientSetupGuide, setupShowsCallback } from '../../components/common/oauth-client'
+import { GoogleOAuthImport } from '../../components/common/google-oauth-import'
+import { GOOGLE_WORKSPACE_SERVICES, type GoogleWebClient } from '../../lib/google-workspace'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { fetchKeeperRosterNamesGql } from '../../api/keeper-roster-names'
 import {
@@ -44,7 +46,7 @@ const CLOUD_DRIVE_META: Readonly<Record<CloudDriveProviderId, {
 }>> = {
   googledrive: {
     requiresApp: true,
-    hint: 'Google Drive MCP 도구입니다. 같은 OAuth 앱을 Google 서비스 8개가 같이 쓰고, 로그인은 서비스마다 따로 합니다.',
+    hint: `Google Workspace 서비스 ${GOOGLE_WORKSPACE_SERVICES.length}개가 같은 OAuth 앱을 씁니다. 필요한 서비스만 선택해 로그인하세요.`,
   },
   dropbox: {
     requiresApp: false,
@@ -1059,7 +1061,7 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
                     <div className="storage-editor" role="region" aria-label="Google Drive 다른 계정 추가">
                       <strong>다른 Google 계정 추가 (${selectedKeeper})</strong>
                       <p className="storage-note">
-                        Google Personal OAuth 앱은 만든 본인 계정 1개만 로그인할 수 있습니다. 새 Google 계정마다 별칭(예: <code>yhhjsjmk</code>, <code>kidsnote</code>)으로 앱을 1회 등록하면 같은 별칭으로 Drive·Docs·Sheets·Slides·Gmail·Calendar·Contacts·Chat 8종을 함께 연결할 수 있습니다.
+                        Google Personal OAuth 앱은 만든 계정에서만 쓸 수 있습니다. 계정마다 별칭을 정해 앱을 한 번 등록하세요. 같은 별칭으로 Google Workspace 서비스 ${GOOGLE_WORKSPACE_SERVICES.length}개에 각각 연결할 수 있습니다.
                       </p>
                       ${row.appsProblem
                         ? html`<p role="alert" className="storage-warning">${row.appsProblem}</p>`
@@ -1123,7 +1125,14 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
                               `}
                               ${copyFeedback && html`<span role="status" className="storage-note">${copyFeedback}</span>`}
                               ${row.clientSetup && html`
-                                <${OAuthClientSetupGuide} providerLabel=${`${row.label} (${validAlias})`} setup=${row.clientSetup} callbackUrl=${row.callbackUrl} />
+                                <${OAuthClientSetupGuide} providerLabel=${`${row.label} (${validAlias})`} setup=${row.clientSetup} callbackUrl=${row.callbackUrl} compact />
+                              `}
+                              ${row.callbackUrl && html`
+                                <${GoogleOAuthImport} key=${validAlias} callbackUrl=${row.callbackUrl} busy=${busy}
+                                  onImport=${(client: GoogleWebClient) => {
+                                    setSecondaryClientId(client.clientId)
+                                    setSecondaryClientSecret(client.clientSecret)
+                                  }} />
                               `}
                               <label className="storage-field">
                                 <span>Client ID (${validAlias})</span>
@@ -1262,7 +1271,15 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
                   `}
                   ${copyFeedback && html`<span role="status" className="storage-note">${copyFeedback}</span>`}
                   ${row.clientSetup && html`
-                    <${OAuthClientSetupGuide} providerLabel=${row.label} setup=${row.clientSetup} callbackUrl=${row.callbackUrl} />
+                    <${OAuthClientSetupGuide} providerLabel=${row.label} setup=${row.clientSetup} callbackUrl=${row.callbackUrl}
+                      compact=${row.id === 'googledrive'} />
+                  `}
+                  ${row.id === 'googledrive' && row.callbackUrl && html`
+                    <${GoogleOAuthImport} callbackUrl=${row.callbackUrl} busy=${busy}
+                      onImport=${(client: GoogleWebClient) => {
+                        setClientId(client.clientId)
+                        setClientSecret(client.clientSecret)
+                      }} />
                   `}
                   <label className="storage-field">
                     <span>Client ID</span>

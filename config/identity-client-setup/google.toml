@@ -1,0 +1,47 @@
+# One Web application per Google account. The setup link preselects Workspace MCP services and the agent setting.
+# https://developers.google.com/workspace/guides/configure-mcp-servers
+# https://support.google.com/cloud/answer/15549257
+url = "https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=web&isAgent=true"
+limits = [
+  "이 앱으로는 앱을 만든 Google 계정 하나만 로그인할 수 있습니다. 다른 계정은 client_user_mismatch 오류가 납니다.",
+  "회사(Google Workspace) 계정은 조직 관리자가 이 서비스를 막아 두었으면 로그인되지 않습니다.",
+  "Google Chat에서 메시지를 보내려면 Chat 앱도 설정하세요. 도구가 추가 동의를 요청하면 커넥터의 응답 대기를 확인하세요.",
+]
+
+[[steps]]
+look = "press"
+field = "Create a new project"
+say = "프로젝트를 고르라고 하면 쓰던 프로젝트를 고르거나 Create a new project를 누르세요."
+
+[[steps]]
+look = "type_in"
+field = "Name"
+value = "masc"
+say = "앱 이름은 아무거나 넣으세요."
+
+[[steps]]
+look = "type_in"
+field = "Authorized redirect URIs"
+button = "+ Add URI"
+value_from = "callback_url"
+say = "+ Add URI를 누르고 masc의 Callback URL을 붙여 넣으세요."
+
+[[steps]]
+look = "tick"
+field = "Use this client for an AI-powered agent"
+say = "링크가 미리 체크해 둡니다. 체크돼 있는지 확인하세요. 빠지면 로그인 뒤 invalid token 오류가 납니다."
+
+[[steps]]
+look = "tick"
+field = "I agree to the Google API Services: User Data Policy"
+say = "정책 동의에 체크하세요."
+
+[[steps]]
+look = "press"
+field = "Continue"
+say = "Continue를 누르세요. API가 켜지고 앱이 만들어집니다."
+
+[[steps]]
+look = "copy_back"
+fields = ["Client ID", "Client Secret"]
+say = "웹 애플리케이션 JSON을 내려받아 불러오거나 두 값을 붙여 넣으세요. Client Secret은 생성할 때만 확인할 수 있습니다."

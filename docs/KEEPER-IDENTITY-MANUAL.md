@@ -87,13 +87,10 @@ Then hand over the id and secret:
 This belongs to the whole masc, not to one Keeper, so it is entered once. The
 answer says whether a secret is on file and never what it is.
 
-**Google's eight share one app.** Make one OAuth client in a Cloud project,
-enter it against any one of them, and Gmail, Drive, Docs, Sheets, Slides,
-Calendar, Chat and Contacts all read it. A client belongs to an authorization
-server rather than to a resource, and all eight sit behind the same
-`accounts.google.com`. The app form, and the Google Drive card under
-Settings → Storage, link Google's personal setup page and draw each step as
-the control that page shows.
+**Nine Google Workspace services share one app per account.** File a web
+client once through Gmail, Drive, Docs, Sheets, Slides, Calendar, Chat,
+Contacts (People API) or Tasks. Each service still asks for its own
+permissions the first time you connect.
 
 **With several Google accounts** each account gets an app of its own. An app
 made on the personal setup page signs in only the Google account that made it;
@@ -155,15 +152,26 @@ through a tunnel it does not recognise is refused with
 5. Dashboard → that Keeper → `업무 서비스 연결` → `앱 설정` on the Slack row.
 6. Press Slack to connect.
 
-**2. Google — one app for eight**
+**2. Google Workspace personal setup**
 
-1. Google Cloud Console → your project → APIs & Services → Credentials.
-2. Create an OAuth client ID (Web application).
-3. Add the callback under Authorized redirect URIs.
-4. Enter the id and secret under `앱 설정` **once**. Whether you enter it
-   against Gmail or Sheets, all eight read it.
-5. Press each product you want. One app, but **one consent per product** --
-   each asks for its own scopes.
+1. Open **앱 설정** on any Google service or **Google Drive OAuth 앱 설정** under
+   Settings → Storage. Choose the account alias first. Changing accounts
+   clears the app fields.
+2. Open [Google personal setup](https://developers.google.com/workspace/guides/configure-mcp-servers)
+   from the form. Choose **Web application**, copy the exact Callback URL into
+   **Authorized redirect URIs** and check **Use this client for an AI-powered agent**.
+   Expand **앱 만들기 전체 단계** for the detailed steps.
+3. Download the web client JSON when you create the client. Select it with
+   **Google OAuth JSON 불러오기**. The browser checks the redirect URL and fills
+   the ID and secret locally. It never uploads the file. Desktop and service
+   account files are rejected. Manual entry is available if you have no file.
+4. OAuth scopes apply to the entire Google account group. Leave the field
+   blank to request each service's published scopes. Importing a new app clears
+   this field. Press **공용 앱 저장** or **앱 저장**, then connect each service and
+   review the account and permissions on the consent screen.
+5. For an existing project adding [Google Tasks](https://developers.google.com/workspace/tasks/guides/configure-mcp-server),
+   enable `tasksmcp.googleapis.com`. Try `list_task_lists` after connecting.
+   Sending Chat messages also requires Chat app configuration.
 
 **3. Asana**
 
@@ -458,6 +466,7 @@ Use **도구 호출** to return to just the tool result cards.
 | Jira, GitHub and Asana work, Slack messages, Gmail or Resend mail, Notion pages | Sort multiple items in **표** (table). When a grouping field such as status, assignee or channel is available, choose **차트** (chart). Select a bar to inspect that group in the table. **필터 해제** clears the filter. |
 | Notion and Asana | Inspect property values and project sections. A date or a person can have a different meaning in each Notion database, so each keeps its field name. The reader marks partial Markdown pages. Asana notes preserve the supplied formatting. |
 | Gmail, Outlook, Resend | Use **여기서 보기** to read the recorded message or a labeled snippet, recipients and attachment sizes. When both formats were returned, switch from plain text to **서식 보기**. Remote images stay unloaded. The button does not contact the mailbox or change read status. |
+| Google Tasks | Browse lists and tasks, see completion, due dates, descriptions and whether another page exists. The default task list ID is `~default`. |
 | Google Calendar | Read timed events in the displayed time zone. All-day cards show the last included date. **일정 상세** preserves the exclusive end, guest replies and the supplied description. Open a returned attachment or follow the Meet link on an active invitation. |
 | Keeper file input and output | In a chat tool card, use **서식 보기** on Markdown and **소스 보기** to return. The **편집 입력** block compares the submitted strings for Edit. It does not establish which lines changed on disk or whether the call succeeded. |
 | GitHub files, descriptions and comments | Switch between **소스 보기** (source) and **서식 보기** (formatted) for a Markdown file. Read tables, quotations, task lists and code blocks. A `diff` block supports side-by-side comparison. External images and workspace embeds do not load automatically. |
@@ -692,6 +701,7 @@ Drop a TOML into `config/identity/` and rebuild. No OCaml. The file name and
 | `oauth.token_endpoint_auth_method` | Defaults to `none`. Use `client_secret_post` to require a secret from the registration server for the token exchange and renewal. Keep secrets out of TOML. |
 | `callback` | `"loopback"` for a service that accepts only an RFC 8252 redirect (`http://127.0.0.1:<port>/api/v1/keepers/oauth/callback`); `"https"` for a service that refuses plain `http://` loopback redirects and requires an `https://` callback (via `MASC_HTTP_BASE_URL` or an `https://` request, e.g. Slack and Calendly); absent follows the address the request arrived on (falling back to `MASC_HTTP_BASE_URL` or the bound loopback address). Measure `"loopback"` or `"https"` before writing it. |
 | `[authorize_params]` | anything the service asks for beyond the specs |
+| `client_setup = "group"` | Load the shared guide from `config/identity-client-setup/<client_group>.toml` with top-level `url`, `limits` and `[[steps]]`. |
 | `[client_setup]` | for a service whose app you make yourself: `url` is the https page that makes it, `limits` what an app made there cannot do. What to do on that page goes in `[[client_setup.steps]]`, in order. `look` is `type_in` (a text field: `value` or `value_from = "callback_url"`, and an optional `button`), `tick` (a checkbox), `press` (a button) or `copy_back` (`fields` brought back to masc); `field` is the page's own label and `say` the instruction. The dashboard's app form draws each step as that control |
 
 Put all top-level keys before table headers. For example, a provider can declare

@@ -1,0 +1,16 @@
+# https://developers.google.com/workspace/tasks/guides/configure-mcp-server
+id = "googletasks"
+client_group = "google"
+client_setup = "group"
+label = "Google Tasks"
+keywords = ["구글", "태스크", "할일", "할 일", "작업", "todo"]
+mcp_url = "https://tasksmcp.googleapis.com/mcp/v1"
+
+access_token_env = "GOOGLE_TASKS_ACCESS_TOKEN"
+expires_at_env = "GOOGLE_TASKS_ACCESS_TOKEN_EXPIRES_AT"
+refresh_token_file = "/home/keeper/.google/googletasks_refresh_token"
+renew_before_sec = 600
+
+[authorize_params]
+access_type = "offline"
+prompt = "select_account consent"

@@ -195,10 +195,59 @@ describe('Google Workspace reads', () => {
       .toMatchObject({ items: [{ title: '스레드 알림', metadata: { status: 'FOLLOWING' } }] })
   })
 
-  it('renders dedicated SVG glyphs for all 8 Google Workspace services and extracts timeline scopes', () => {
+  it('keeps Google Tasks lists, incomplete tasks, and continuation metadata distinct', () => {
+    const task = { id: 'task-a', title: 'Board notes', completed: false, deadlineDate: '2026-12-21',
+      taskListId: 'list-a', link: 'https://tasks.google.com/task/task-a' }
+    expect(read('googletasks_list_task_lists', { taskLists: [{ id: 'list-a', title: 'Design' }], hasMoreItems: true }))
+      .toMatchObject({ items: [{ title: 'Design' }], page: { more: true } })
+    expect(read('googletasks_list_task_lists', { hasMoreItems: false })).toMatchObject({ items: [] })
+    expect(read('googletasks_list_task_lists', { hasMoreItems: 'false' })).toBeNull()
+    expect(read('googletasks_list_tasks', { tasks: [task], nextPageToken: 'continue' }))
+      .toMatchObject({ items: [{ metadata: { status: '미완료', due: '2026-12-21' } }], page: { more: true } })
+    expect(read('googletasks_get_task', task, { taskId: 'task-b' })).toBeNull()
+    expect(read('googletasks_complete_task', { ...task, completed: true, link: 'https://example.org/' }, { taskId: task.id }))
+      .toMatchObject({ items: [{ metadata: { status: '완료' }, href: null }] })
+    const view = open('googletasks_get_task', task, { taskId: task.id })
+    expect(view.getByRole('link', { name: task.title }).getAttribute('href')).toBe(task.link)
+  })
+
+  it('keeps untitled Google Tasks in mixed lists without accepting malformed task identities', () => {
+    const tasks = [
+      { id: 'a', title: 'Review' },
+      { id: 'b', description: 'Read the notes' },
+      { id: 'c', title: '', deleted: true },
+      { id: 'd', title: '  ', completed: false },
+    ]
+    expect(read('googletasks_list_tasks', { tasks })).toMatchObject({ items: [
+      { title: 'Review' }, { title: 'b', excerpt: 'Read the notes' },
+      { title: 'c', metadata: { status: '삭제됨' } }, { title: 'd', metadata: { status: '미완료' } },
+    ] })
+    expect(read('googletasks_get_task', { id: 'b' }, { taskId: 'b' })).toMatchObject({ items: [{ title: 'b' }] })
+    expect(read('googletasks_list_tasks', { tasks: [{ id: ' ', title: 'Review' }] })).toBeNull()
+    expect(read('googletasks_list_tasks', { tasks: [{ id: 'a', title: 42 }] })).toBeNull()
+    expect(read('googletasks_list_task_lists', { taskLists: [{ id: 'list-a' }] })).toBeNull()
+  })
+
+  it('allows a different occurrence ID only on an explicit Google Tasks series update', () => {
+    const returned = { id: 'current', title: 'Sync', link: 'https://tasks.google.com/task/current' }
+    const args = { taskId: 'previous', updateSeries: true }
+    expect(read('googletasks_update_task', returned, { taskId: returned.id }))
+      .toMatchObject({ items: [{ title: 'Sync', href: returned.link }] })
+    expect(read('googletasks_update_task', returned, JSON.stringify(args)))
+      .toMatchObject({ items: [{ title: 'Sync', href: returned.link }] })
+    expect(read('googletasks_update_task', { title: 'Sync' }, args)).toBeNull()
+    for (const updateSeries of [undefined, false, 'true']) {
+      expect(read('googletasks_update_task', returned, { ...args, updateSeries })).toBeNull()
+    }
+    for (const op of ['get_task', 'complete_task', 'uncomplete_task', 'delete_task', 'undelete_task']) {
+      expect(read(`googletasks_${op}`, returned, args)).toBeNull()
+    }
+  })
+
+  it('renders dedicated SVG glyphs for Google Workspace services and extracts timeline scopes', () => {
     const allGoogle = [
       'googledrive', 'googledocs', 'googlesheets', 'googleslides',
-      'gmail', 'googlecalendar', 'googlecontacts', 'googlechat',
+      'gmail', 'googlecalendar', 'googlecontacts', 'googlechat', 'googletasks',
     ] as const
     for (const id of allGoogle) {
       const view = render(html`<${IdentityMark} providerId=${id} providerLabel=${id} />`)
@@ -233,6 +282,12 @@ describe('Google Workspace reads', () => {
       .toEqual([expect.objectContaining({ group: 'tenant', label: 'en.korean#holiday@group.v.calendar.google.com', service: 'googlecalendar' })])
     expect(callScopes('googlecalendar', baseEntry, { calendarId: 'alice+work@gmail.com' }))
       .toEqual([expect.objectContaining({ group: 'tenant', label: 'alice+work@gmail.com', service: 'googlecalendar' })])
+    expect(callScopes('googletasks', baseEntry, { filter: { taskListId: 'list-a' } }))
+      .toEqual([expect.objectContaining({ group: 'project', label: 'list-a', service: 'googletasks' })])
+    for (const args of [{ taskListId: '~default' }, { filter: { taskListId: '~default' } }]) {
+      expect(callScopes('googletasks', baseEntry, args))
+        .toEqual([expect.objectContaining({ group: 'project', label: '~default', service: 'googletasks' })])
+    }
     expect(callScopes('googlechat', baseEntry, { parent: 'spaces/AAAA1234' }))
       .toEqual([expect.objectContaining({ group: 'tenant', label: 'AAAA1234', service: 'googlechat' })])
   })

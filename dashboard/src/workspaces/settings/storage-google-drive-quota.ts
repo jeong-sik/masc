@@ -2,21 +2,14 @@ import { useId, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { Link2, RefreshCw } from 'lucide-react'
 import { IdentityMark } from '../../components/common/identity-mark'
 import { html } from '../../lib/html'
+import { GOOGLE_WORKSPACE_SERVICES } from '../../lib/google-workspace'
 import { focusNavigationControl } from '../../lib/keyboard'
 import { DEFAULT_ACCOUNT } from '../../lib/oauth-account'
 import { isRecord } from '../../lib/type-guards'
 import { connectorTimelinePath, keeperToolsPath } from '../../routes/paths'
 import { formatVolumeBytes } from '../shared-storage'
 
-const GOOGLE_WORKSPACE_SIBLING_ORDER = [
-  'googledocs',
-  'googlesheets',
-  'googleslides',
-  'gmail',
-  'googlecalendar',
-  'googlecontacts',
-  'googlechat',
-] as const
+const GOOGLE_WORKSPACE_SIBLING_ORDER = GOOGLE_WORKSPACE_SERVICES.filter(id => id !== 'googledrive')
 
 const GOOGLE_WORKSPACE_SIBLING_SET: ReadonlySet<string> = new Set(GOOGLE_WORKSPACE_SIBLING_ORDER)
 

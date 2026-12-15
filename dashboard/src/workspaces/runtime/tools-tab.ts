@@ -694,6 +694,7 @@ function mapToolsToolSeries(
 interface KeeperOAuthProviderRow {
   readonly provider: string
   readonly provider_label?: string
+  readonly client_group?: string
   readonly keywords?: readonly string[]
   readonly attached?: boolean
   readonly tools?: readonly string[]
@@ -2115,6 +2116,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                             setClientDrawer({
                               provider: p.provider,
                               providerLabel: p.provider_label ?? p.provider,
+                              clientGroup: p.client_group,
                               account: DEFAULT_ACCOUNT,
                               accountChoices: [...new Set([
                                 DEFAULT_ACCOUNT,

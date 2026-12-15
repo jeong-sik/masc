@@ -1818,6 +1818,7 @@ candidates = ["safe.model"]
             {
               provider: 'googlecalendar',
               provider_label: 'Google Calendar',
+              client_group: 'google',
               attached: false,
               client_setup: {
                 url: setupPage,
@@ -1859,12 +1860,26 @@ candidates = ["safe.model"]
         const clientForm = await ui.findByRole('form', { name })
         const guide = within(clientForm).queryByRole('list', { name: `${label} 앱 만드는 순서` })
         if (label === 'Google Calendar') {
+          fireEvent.click(within(clientForm).getByRole('button', { name: '앱 만들기 전체 단계' }))
           expect(within(guide!).getByRole('link').getAttribute('href')).toBe(setupPage)
           expect(within(guide!).getByRole('link').getAttribute('target')).toBe('_blank')
           expect(guide!.textContent).toContain('꼭 체크하세요.')
           expect(guide!.textContent).toContain('Use this client for an AI-powered agent')
+          const app = within(clientForm)
+          const upload = app.getByLabelText('Google OAuth JSON 불러오기')
+          const id = app.getByLabelText<HTMLInputElement>('OAuth Client ID')
+          const secret = app.getByLabelText<HTMLInputElement>('OAuth Client Secret')
+          const scopes = app.getByLabelText<HTMLInputElement>('OAuth Scopes')
+          const web = { client_id: 'my-web-id', client_secret: 'my-web-secret',
+            redirect_uris: ['http://127.0.0.1:8935/api/v1/keepers/oauth/callback'] }
+          fireEvent.change(upload, { target: { files: [new File([JSON.stringify({ web })], 'web.json')] } })
+          await vi.waitFor(() => expect([id.value, secret.value]).toEqual(['my-web-id', 'my-web-secret']))
+          fireEvent.input(scopes, { target: { value: 'calendar.readonly' } })
+          fireEvent.input(app.getByLabelText('계정'), { target: { value: 'other' } })
+          await vi.waitFor(() => expect([id.value, secret.value, scopes.value]).toEqual(['', '', '']))
         } else {
           expect(guide).toBeNull()
+          expect(within(clientForm).queryByLabelText('Google OAuth JSON 불러오기')).toBeNull()
         }
         fireEvent.click(within(clientForm).getByRole('button', { name: '닫기' }))
         await vi.waitFor(() => expect(clientForm.isConnected).toBe(false))

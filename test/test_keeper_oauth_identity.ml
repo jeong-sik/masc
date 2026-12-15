@@ -249,6 +249,8 @@ let page = {|url = "https://example.com/apps"|}
    inside it, and [callback] there would otherwise vanish. Each step look
    reads only its own keys, for the same reason. *)
 let test_client_setup_is_read_and_a_stray_key_is_refused () =
+  expect_rejected ~why:"references a missing group guide"
+    (with_top_level_keys [ {|client_setup = "group"|}; {|client_group = "no-guide"|} ]);
   check Alcotest.bool "absent is none" true
     (Option.is_none
        (load_or_fail atlassian_toml).Keeper_oauth_provider.client_setup);
@@ -545,7 +547,17 @@ let test_google_logins_ask_which_account () =
    | _ :: _ -> ());
   List.iter
     (fun provider ->
+      (match provider.Keeper_oauth_provider.client_setup with
+       | Some setup ->
+         check (Alcotest.option str) "Google web client requested" (Some "web")
+           (Uri.get_query_param (Uri.of_string setup.url) "clientType");
+         check (Alcotest.option str) "agent client requested" (Some "true")
+           (Uri.get_query_param (Uri.of_string setup.url) "isAgent");
+         check (Alcotest.option str) "Workspace and Tasks MCP services requested"
+           (Some "ws,wsmcp,tasksmcp") (Uri.get_query_param (Uri.of_string setup.url) "apis")
+       | None -> Alcotest.fail "missing Google Workspace app guide");
       let query = query_of (begin_for provider).Keeper_oauth_flow.authorize_url in
+      check str "request offline access" "offline" (param query "access_type");
       check
         Alcotest.(list string)
         (provider.Keeper_oauth_provider.id ^ " prompt")

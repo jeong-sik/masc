@@ -366,9 +366,22 @@ let setup_steps entries =
 (* An optional [client_setup] table. Its url is the one thing it cannot do
    without; steps alone would tell an operator what to do on a page nobody
    named. *)
-let client_setup_field pairs =
+let client_setup_field ~client_group pairs =
   let key = "client_setup" in
-  match List.assoc_opt key pairs with
+  let declared = List.assoc_opt key pairs in
+  let* source =
+    match Option.map classify declared with
+    | Some (S_string "group") ->
+      let path = "identity-client-setup/" ^ client_group ^ ".toml" in
+      (match Embedded_config.read path with
+       | None -> Error (Missing_field (key ^ " guide " ^ path))
+       | Some contents ->
+         (match Otoml.Parser.from_string_result contents with
+          | Ok table -> Ok (Some table)
+          | Error message -> Error (Malformed_toml (path ^ ": " ^ message))))
+    | Some (S_string _ | S_array _ | S_int _ | S_other _) | None -> Ok declared
+  in
+  match source with
   | None -> Ok None
   | Some (Otoml.TomlTable entries) | Some (Otoml.TomlInlineTable entries) ->
     let* () =
@@ -383,7 +396,7 @@ let client_setup_field pairs =
       | Otoml.TomlBoolean _ | Otoml.TomlOffsetDateTime _
       | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
       | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlTableArray _ ) ->
-    Error (Wrong_type { field = key; expected = "a table" })
+    Error (Wrong_type { field = key; expected = "a table or \"group\"" })
 
 let load ~file_name ~contents =
   match Otoml.Parser.from_string_result contents with
@@ -423,7 +436,7 @@ let load ~file_name ~contents =
       | None -> Ok ()
       | Some (key, _) -> Error (Wrong_type { field = "authorize_params." ^ key; expected = "under [oauth]" })
     in
-    let* client_setup = client_setup_field pairs in
+    let* client_setup = client_setup_field ~client_group pairs in
     (* Absent is this server's own callback; any spelling other than
        "loopback" or "https" is an error, for the same reason as
        credential_source. *)

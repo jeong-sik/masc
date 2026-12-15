@@ -12,6 +12,7 @@ import {
 import { keeperIdentityChanges } from '../../core/keeper-oauth-flow'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { html } from '../../lib/html'
+import { GOOGLE_WORKSPACE_SERVICES } from '../../lib/google-workspace'
 import { connectorTimelinePath, keeperToolsPath, sharedStoragePath } from '../../routes/paths'
 import {
   decodeKeeperIdentityConnections,
@@ -19,19 +20,8 @@ import {
   type IdentityConnection,
 } from '../keepers/keeper-identity-connections'
 
-const GOOGLE_WORKSPACE_ORDER = [
-  'googledrive',
-  'googledocs',
-  'googlesheets',
-  'googleslides',
-  'gmail',
-  'googlecalendar',
-  'googlecontacts',
-  'googlechat',
-] as const
-
 const GOOGLE_ORDER_INDEX: ReadonlyMap<string, number> = new Map(
-  GOOGLE_WORKSPACE_ORDER.map((id, index) => [id, index]),
+  GOOGLE_WORKSPACE_SERVICES.map((id, index) => [id, index]),
 )
 
 interface ServiceAggregate {
@@ -190,7 +180,7 @@ export function ConnectorOAuthSummary({
           `}
           ${state.kind === 'ready' && googleCount > 0 && html`
             <span className="kp-pill" data-tone="brass">
-              Google Workspace ${googleCount}/${GOOGLE_WORKSPACE_ORDER.length}
+              Google Workspace ${googleCount}/${GOOGLE_WORKSPACE_SERVICES.length}
             </span>
           `}
         </div>
@@ -205,7 +195,7 @@ export function ConnectorOAuthSummary({
       </div>
 
       <p className="conn-desc">
-        Keeper가 작업 중 직접 호출하는 외부 서비스(Google Drive·Docs·Sheets·Slides·Gmail·Calendar·Contacts·Chat·GitHub 등) OAuth 연결 현황입니다.
+        Keeper가 작업 중 직접 호출하는 외부 서비스(Google Workspace, GitHub 등)의 OAuth 연결 현황입니다.
       </p>
 
       ${state.kind === 'loading' && html`

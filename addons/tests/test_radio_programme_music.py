@@ -260,6 +260,53 @@ sha256 = "{self.master(500)}"
         self.assertTrue(guest["is_panel"])
         self.assertEqual(self.store.get_segment(signal["id"])["status"], SegmentStatus.FINISHED)
 
+    async def test_panel_holds_declared_recordings_including_local_master_pins(self):
+        master, local = "a" * 64, "local:" + "b" * 64
+        (self.home / "station.toml").write_text(MULTI_CHANNEL_TOML + f"""
+[[recordings]]
+tracks = ["vault:{master}", "{local}"]
+local_sha256 = {{ "{local}" = "{self.signal}" }}
+""")
+        self.config.reload_strict()
+        self.air.breaks = StationBreaks(self.store.audio_dir, [*self.air.breaks.short, StationClip(
+            "Different label", "Intro", "station-song.mp3", 31, 4, Rotation("original"), master,
+        )])
+        opened = await self.at(self.now)
+        await self.talk(ask_guest="guest-c", question="무엇이 남았나요?")
+        await self.at(self.now + 1)
+        question = await self.at(opened["started_at"] + 3.5)
+        notice = await self.at(question["ends_at"])
+        self.assertEqual(notice["title"], "Usual")
+        self.assertNotIn("vault:" + self.signal, self.air.scripts.reserved_tracks("cinema", self.now))
+
+    async def test_panel_holds_an_equivalent_signal_but_keeps_a_separate_bed(self):
+        master = "a" * 64
+        other = self.master(1800)
+        for digest in (master, self.signal, other):
+            self.store.upsert_track(track_id="vault:" + digest, source=TrackSource.VAULT,
+                                    artist="Station", title="Blue signal", seconds=50)
+        (self.home / "station.toml").write_text(MULTI_CHANNEL_TOML + f"""
+[[recordings]]
+tracks = ["vault:{master}", "vault:{self.signal}"]
+""")
+        self.config.reload_strict()
+        self.listing.write_text(self.plan + f"""
+[[signal]]
+channel = "cinema"
+title = "Blue signal"
+bpm = 80
+sha256 = "{other}"
+""")
+        await self.air.music.refresh()
+        self.air.breaks = StationBreaks(self.store.audio_dir, [*self.air.breaks.short, StationClip(
+            "Blue signal", "Intro", "station-song.mp3", 31, 4, Rotation("original"), master,
+        )])
+        channel = self.config.station.channel("cinema")
+        before = self.air._available_signal(channel, self.config.station, self.now, "show")
+        held = self.air._available_signal(channel, self.config.station, self.now, "show", preparing=True)
+        self.assertEqual(before.sha256, self.signal)
+        self.assertEqual(held.sha256, other)
+
     async def test_a_song_reused_as_a_signal_stays_out_of_both_sides_of_the_answer(self):
         self.air.breaks = StationBreaks(self.store.audio_dir, [*self.air.breaks.short, StationClip(
             "Also a song", "Intro", "station-song.mp3", 31, 4, Rotation("original"), self.signal,

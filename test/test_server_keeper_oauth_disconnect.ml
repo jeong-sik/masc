@@ -857,15 +857,10 @@ let test_a_login_names_the_callback_its_provider_accepts () =
   let registered_for = ref [] in
   let registration_post ~url:_ ~headers:_ ~body =
     let json = Yojson.Safe.from_string body in
-    (match member json "redirect_uris" with
-     | Some (`List [ `String uri ]) ->
-       registered_for := uri :: !registered_for;
-       let expected =
-         if Host_address.is_loopback_host_opt (Uri.host (Uri.of_string uri)) then "native" else "web"
-       in
-       check bool "application type follows callback" true
-         (member json "application_type" = Some (`String expected))
-     | Some _ | None -> Alcotest.fail "expected one callback");
+    (match member json "redirect_uris", member json "application_type" with
+     | Some (`List [ `String uri ]), Some (`String kind) ->
+       registered_for := (uri, kind) :: !registered_for
+     | _ -> Alcotest.fail "expected one callback and its application type");
     Ok (201, {|{"client_id":"client-for-test"}|})
   in
   let transports =
@@ -905,8 +900,9 @@ let test_a_login_names_the_callback_its_provider_accepts () =
     local_request_cb (authorize_redirect ~request_authority:local_authority "linear");
   check string "calendly still authorizes with the https base URL when started locally"
     public (authorize_redirect ~request_authority:local_authority "calendly");
-  check (list string) "and each registered for the callback it authorizes with"
-    [ loopback; public; local_request_cb; public ] (List.rev !registered_for)
+  check (list (pair string string)) "registration follows the callback in use"
+    [ loopback, "native"; public, "web"; local_request_cb, "native"; public, "web" ]
+    (List.rev !registered_for)
 ;;
 
 (* Inspect the actual registration JSON. A name is a choice for this login,

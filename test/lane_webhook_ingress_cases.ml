@@ -661,6 +661,13 @@ sources=[]
       check int "bad visibility query" 400 (fst (filtered query admin)))
       ["webhooks=unknown"; "webhooks=hidden&webhooks=all"];
     let receipt = List.hd rows in
+    let anchor = "from_id=" ^ Yojson.Safe.Util.(member "id" receipt |> to_string) in
+    let status, linked = filtered anchor admin in
+    check int "an activity id opens its delivery history" 200 status;
+    check bool "the same summarized receipt leads the linked page" true
+      Yojson.Safe.Util.(Yojson.Safe.from_string linked |> member "entries" |> to_list |> List.hd = receipt);
+    List.iter (fun query -> check int "bad receipt selection" 400 (fst (filtered query admin)))
+      ["from_id="; anchor ^ "&" ^ anchor; anchor ^ "&webhooks=all"; "webhooks=hidden&" ^ anchor];
     check string "declared port" binding Yojson.Safe.Util.(member "label" receipt |> to_string);
     check bool "neither payload nor signature nor authority" true
       (List.for_all (fun field -> Yojson.Safe.Util.member field receipt = `Null)
@@ -690,6 +697,13 @@ sources=[]
     check (list string) "admin personal view excludes worker, operator and installation" [] (mine_names admin);
     check int "an installation cursor cannot enter a personal page" 400
       (fst (mine ("?before=" ^ Yojson.Safe.Util.(member "id" receipt |> to_string)) worker));
+    check int "a linked installation is unavailable to a member" 400 (fst (mine ("?" ^ anchor) worker));
+    check int "a linked installation cannot bypass workspace access" 403 (fst (filtered anchor worker));
+    check int "a linked receipt cannot select tool decisions" 400 (fst (mine ("/decisions?" ^ anchor) worker));
+    let mine_id = Yojson.Safe.Util.(snd (mine "" worker) |> Yojson.Safe.from_string
+      |> member "entries" |> to_list |> List.hd |> member "id" |> to_string) in
+    check int "a member can open an owned receipt" 200 (fst (mine ("?from_id=" ^ mine_id) worker));
+    check int "an administrator cannot open it as a personal receipt" 400 (fst (mine ("?from_id=" ^ mine_id) admin));
     let pat = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
     if protocol = Config.Masc_v1 then
       check_answer_scope ~base_path ~workspace ~mine ~worker ~admin ~pat ~target ~stranger;
@@ -719,7 +733,7 @@ sources=[]
     check int "worker cannot ask for operator outcomes" 403 (fst (workspace "/latest" worker));
     check int "PAT cannot read a personal summary" 403 (fst (mine "/latest" pat));
     List.iter (fun path -> check int "latest has no timeline range" 400 (fst (workspace path admin)))
-      ["/latest?webhooks=hidden";"/latest?before=cursor"];
+      ["/latest?webhooks=hidden";"/latest?before=cursor"; "/latest?" ^ anchor];
     let settled name =
       External_activity.observe_settlement ~base_path ~owner:(activity_owner name)
         ~approval_id:"timeline-wait" ~tool:"github_get_pr_info" ~asked_at:110. ~at:120.

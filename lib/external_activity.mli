@@ -61,6 +61,14 @@ val page_with_visibility :
     chat. [Problems] keeps rejections and unsuccessful or unconfirmed sends.
     A cursor must itself be visible in the requested view. *)
 
+val from_receipt :
+  id:string -> base_path:string -> readers:owner list -> before:string option ->
+  (Yojson.Safe.t, error) result
+(** Start with this authorized activity row and read older records from its
+    original Keeper, service, tenant and room, or its Webhook installation
+    and binding. A continuation must be inside that window. Missing and
+    inaccessible ids both yield [Invalid_cursor]. *)
+
 val page :
   base_path:string -> readers:owner list -> before:string option ->
   (Yojson.Safe.t, error) result

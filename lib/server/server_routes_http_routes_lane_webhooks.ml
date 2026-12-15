@@ -94,13 +94,14 @@ let with_activity_scope scope request reqd use =
           denied ()
 
 type activity_kind = Traffic | Latest_traffic | Tool_decisions
+type traffic_selection = Visibility of External_activity.webhook_visibility | From_receipt of string
 
 let activity scope kind state _actor request reqd =
   let module A = External_activity in
   let module Access = Server_auth_context in
   let bad_cursor () = failure request reqd `Bad_request "invalid activity cursor" in
   with_activity_scope scope request reqd (fun authz caller names ->
-      let read webhooks before =
+      let read selection before =
         (* Establish the reader set before applying the cursor or page size.
            A shared-pool read grant never adds someone else's Keeper. *)
         let readers = names
@@ -114,7 +115,9 @@ let activity scope kind state _actor request reqd =
         let page = match kind with
           | Traffic ->
               let operator = Server_auth.request_credential_standing () = Server_auth.Operator_credential in
-              A.page_with_visibility ~webhooks ~base_path ~readers ~before
+              (match selection with
+               | Visibility webhooks -> A.page_with_visibility ~webhooks ~base_path ~readers ~before
+               | From_receipt id -> A.from_receipt ~id ~base_path ~readers ~before)
               |> Result.map (Lane_webhook_activity.enrich_page ~config ~operator ~readers)
           | Latest_traffic -> A.latest ~base_path ~readers
           | Tool_decisions -> A.settlements ~base_path ~readers ~before in
@@ -122,15 +125,17 @@ let activity scope kind state _actor request reqd =
         | Ok json -> reply request reqd `OK json
         | Error Invalid_cursor -> bad_cursor ()
         | Error Unavailable -> failure request reqd `Service_unavailable "external activity unavailable" in
-      let rec parse before webhooks = function
-        | [] -> read (Option.value webhooks ~default:A.All) before
+      let rec parse before selection = function
+        | [] -> read (Option.value selection ~default:(Visibility A.All)) before
         | ("before", [id]) :: rest when kind <> Latest_traffic && id <> "" && Option.is_none before ->
-            parse (Some id) webhooks rest
-        | ("webhooks", [mode]) :: rest when kind = Traffic && Option.is_none webhooks ->
+            parse (Some id) selection rest
+        | ("from_id", [id]) :: rest when kind = Traffic && id <> "" && Option.is_none selection ->
+            parse before (Some (From_receipt id)) rest
+        | ("webhooks", [mode]) :: rest when kind = Traffic && Option.is_none selection ->
             (match mode with
-             | "all" -> parse before (Some A.All) rest
-             | "problems" -> parse before (Some A.Problems) rest
-             | "hidden" -> parse before (Some A.Hidden) rest
+             | "all" -> parse before (Some (Visibility A.All)) rest
+             | "problems" -> parse before (Some (Visibility A.Problems)) rest
+             | "hidden" -> parse before (Some (Visibility A.Hidden)) rest
              | _ -> failure request reqd `Bad_request "invalid Webhook visibility")
         | _ -> bad_cursor () in
       parse None None (read_query request))

@@ -47,6 +47,8 @@ MAX_MP3_BYTES = 16 * 1024 * 1024
 ELEVENLABS_BASE = "https://api.elevenlabs.io/v1/text-to-speech"
 DEFAULT_ELEVENLABS_MODEL = "eleven_multilingual_v2"
 DIALOGUE_FIRST_AUDIO_TIMEOUT = 5.0
+# A live line must be ready while the segment before it still plays.
+SUPERTONIC_LIVE_TIMEOUT_SECONDS = 45.0
 SUPERTONIC_STYLES = ("F1", "M1", "F2", "M2")
 
 
@@ -753,6 +755,7 @@ class VoiceSynthesizer:
         timing: SpeechTiming = SpeechTiming.NORMAL,
         spot_kind: str | None = None,
         spot_mood: str | None = None,
+        timeout_seconds: float = SUPERTONIC_LIVE_TIMEOUT_SECONDS,
     ) -> bool:
         if not (self.voice_python and self.voice_model_dir and self.voice_model_dir.exists() and self.ffmpeg):
             return False
@@ -776,7 +779,7 @@ class VoiceSynthesizer:
             cmd.extend(["--threads", "2"])
         try:
             proc = subprocess.run(
-                cmd, input=words.encode("utf-8"), capture_output=True, timeout=45, check=False
+                cmd, input=words.encode("utf-8"), capture_output=True, timeout=timeout_seconds, check=False
             )
             if proc.returncode != 0 or not proc.stdout:
                 return False

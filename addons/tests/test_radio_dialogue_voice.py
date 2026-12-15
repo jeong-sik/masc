@@ -142,6 +142,20 @@ class RuntimeMasteringTests(unittest.TestCase):
             self.assertFalse(dest.exists())
 
 
+class SupertonicTimeoutTests(unittest.TestCase):
+    def test_live_speech_keeps_its_limit_and_a_recording_run_sets_its_own(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            synth = VoiceSynthesizer(folder, dialogue_model=DialogueModel.SUPERTONIC, voice_python="/bin/true",
+                                     voice_model_dir=folder, ffmpeg="/bin/true")
+            failed = subprocess.CompletedProcess([], 1, b"", b"")
+            with patch.object(voice.subprocess, "run", return_value=failed) as run:
+                synth._synth_supertonic_sync("station", "안녕하세요.", folder / "live.mp3", "ko")
+                synth._synth_supertonic_sync("station", "안녕하세요.", folder / "book.mp3", "ko", timeout_seconds=600.0)
+        self.assertEqual([c.kwargs["timeout"] for c in run.call_args_list],
+                         [voice.SUPERTONIC_LIVE_TIMEOUT_SECONDS, 600.0])
+
+
 class SpeakerRouteTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

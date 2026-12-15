@@ -6,6 +6,10 @@ readings.json, a `text_file` (UTF-8, relative to the plan) and the spoken
 `intro` and `resume` lines. Every book's rights, names and text are checked
 before any character is billed.
 
+One engine reads every text of a run: the ElevenLabs station voice, or a
+local Supertonic preset chosen with --supertonic-voice. A failed take stops
+the run instead of switching engines, so a book is never read in two voices.
+
 The result is written to readings.next.json: every approved book from
 readings.json, with a planned book of the same id replacing it in place and
 new books added at the end. An operator listens to it and replaces
@@ -26,11 +30,14 @@ import shutil
 import sys
 import tempfile
 import time
+from typing import assert_never
 import unicodedata
 
 HERE = Path(__file__).resolve().parents[1] / "addons" / "radio"
 sys.path.insert(0, str(HERE))
-from models import MAX_CONFIG_BYTES, StationConfig, directory, identity, read_private_file, spoken
+from models import (
+    MAX_CONFIG_BYTES, DialogueModel, StationConfig, VoiceRoute, directory, identity, read_private_file, spoken,
+)
 from readings import (
     INDEX_NAME, MASTERS_DIR, NOTICE_TEXT_MAX_CHARS, PIECE_MAX_SECONDS, PIECE_TEXT_MAX_CHARS,
     READINGS_VERSION, STAGED_INDEX_NAME, BookRefused, RefusalReason, check_names, check_rights,
@@ -42,10 +49,53 @@ from voice import MAX_MP3_BYTES, VoiceSynthesizer, _atomic_write_mp3
 BOOK_FIELDS = ("id", "title", "author", "author_died", "source_url", "translation")
 PLAN_KEYS = frozenset({*BOOK_FIELDS, "text_file", "intro", "resume"})
 SPEAKER = "station"
+# Each take starts Supertonic cold. On 2026-12-15 a 769-character piece took
+# 262 s at a load average of about 100, and a 488-character piece took 438 s
+# at about 300. A piece holds at most PIECE_TEXT_MAX_CHARS (950), about 850 s
+# at the slower rate, so a recording run waits twice that.
+SUPERTONIC_TAKE_TIMEOUT_SECONDS = 1800.0
+
+
+@dataclass(frozen=True, slots=True)
+class StationVoice:
+    """ElevenLabs with the station voice from voices.json. Every request is billed."""
+
+
+@dataclass(frozen=True, slots=True)
+class LocalPreset:
+    """Local Supertonic with one preset from the model's voice_styles. Nothing is billed."""
+
+    preset: str
+
+
+type Reader = StationVoice | LocalPreset
+
+
+def speak(voice: VoiceSynthesizer, reader: Reader, text: str, take: Path, language: str) -> bool:
+    match reader:
+        case StationVoice():
+            return voice._synth_elevenlabs_sync(SPEAKER, text, take, language)
+        case LocalPreset():
+            return voice._synth_supertonic_sync(SPEAKER, text, take, language,
+                                                timeout_seconds=SUPERTONIC_TAKE_TIMEOUT_SECONDS)
+        case _:
+            assert_never(reader)
+
+
+def failure(reader: Reader) -> str:
+    match reader:
+        case StationVoice():
+            return ("ElevenLabs did not record a piece; readings use no other voice. The failed request "
+                    "may already be billed. Run again later: finished takes are kept.")
+        case LocalPreset(preset):
+            return (f"Supertonic {preset} did not record a piece; readings use no other voice. "
+                    "Run again: finished takes are kept.")
+        case _:
+            assert_never(reader)
 
 
 class Budget:
-    """Characters the voice service may still bill in this run."""
+    """Characters this run may still record."""
 
     def __init__(self, limit: int):
         self.left = limit
@@ -96,23 +146,21 @@ def measured_take(take: Path, text: str, ffmpeg: str) -> tuple[float, tuple[str,
     return seconds, ()
 
 
-def record(voice: VoiceSynthesizer, text: str, *, takes: Takes, masters: Path, ffmpeg: str,
+def record(voice: VoiceSynthesizer, reader: Reader, text: str, *, takes: Takes, masters: Path, ffmpeg: str,
            budget: Budget) -> list[dict]:
     """Record one text. A take too long to prefetch is cut in two and both halves are recorded."""
     take = takes.path(text)
     if not take.is_file():
         budget.spend(text)
         started = time.monotonic()
-        # ElevenLabs only. Another engine would read the book in a different voice.
-        if not voice._synth_elevenlabs_sync(SPEAKER, text, take, takes.language):
-            raise SystemExit("ElevenLabs did not record a piece; readings use no other voice. The failed request "
-                             "may already be billed. Run again later: finished takes are kept.")
+        if not speak(voice, reader, text, take, takes.language):
+            raise SystemExit(failure(reader))
         print(f"  recorded {len(text)} characters in {time.monotonic() - started:.1f}s", flush=True)
     seconds, halves = measured_take(take, text, ffmpeg)
     if halves:
         print(f"  {seconds:.0f}s is too long to prefetch; recording it in {len(halves)} parts", flush=True)
         return [p for half in halves
-                for p in record(voice, half, takes=takes, masters=masters, ffmpeg=ffmpeg, budget=budget)]
+                for p in record(voice, reader, half, takes=takes, masters=masters, ffmpeg=ffmpeg, budget=budget)]
     data = read_private_file(take, max_bytes=MAX_MP3_BYTES)
     digest = hashlib.sha256(data).hexdigest()
     _atomic_write_mp3(masters / f"{digest}.mp3", data)
@@ -192,10 +240,23 @@ def main():
     parser.add_argument("--data-dir", type=Path, required=True)
     parser.add_argument("--plan", type=Path, required=True)
     parser.add_argument("--max-characters", type=int, required=True,
-                        help="Stop before the voice service bills more than this many characters")
+                        help="Stop before recording more than this many new characters")
     parser.add_argument("--elevenlabs-key-file", type=Path)
+    parser.add_argument("--supertonic-voice", metavar="PRESET",
+                        help="Read with this local Supertonic preset instead of the ElevenLabs station voice")
+    parser.add_argument("--voice-python", help="Python with Supertonic installed (with --supertonic-voice)")
+    parser.add_argument("--voice-model-dir", type=Path, help="Supertonic model directory (with --supertonic-voice)")
     parser.add_argument("--dry-run", action="store_true", help="Check the plan and count characters only")
     args = parser.parse_args()
+    local = (args.voice_python, args.voice_model_dir)
+    if args.supertonic_voice is None:
+        if any(local):
+            parser.error("--voice-python and --voice-model-dir only apply with --supertonic-voice")
+        reader: Reader = StationVoice()
+    elif not all(local):
+        parser.error("--supertonic-voice needs --voice-python and --voice-model-dir")
+    else:
+        reader = LocalPreset(args.supertonic_voice)
     root = args.data_dir
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg or not shutil.which("ffprobe"):
@@ -226,12 +287,26 @@ def main():
 
     masters = directory(root / MASTERS_DIR)
     takes_dir = directory(masters / "takes")
-    voice = VoiceSynthesizer(takes_dir, voices_path=root / "voices.json",
-                             elevenlabs_key_file=args.elevenlabs_key_file, ffmpeg=ffmpeg)
-    voice_id = voice._voice_id_for(SPEAKER)
-    if not voice_id:
-        raise SystemExit(f"voices.json names no voice for {SPEAKER}")
-    takes = Takes(takes_dir, voice_id, voice.elevenlabs_model, station.language)
+    match reader:
+        case StationVoice():
+            voice = VoiceSynthesizer(takes_dir, voices_path=root / "voices.json",
+                                     elevenlabs_key_file=args.elevenlabs_key_file, ffmpeg=ffmpeg)
+            voice_id = voice._voice_id_for(SPEAKER)
+            if not voice_id:
+                raise SystemExit(f"voices.json names no voice for {SPEAKER}")
+            takes = Takes(takes_dir, voice_id, voice.elevenlabs_model, station.language)
+        case LocalPreset(preset):
+            try:
+                route = VoiceRoute.parse({"model": DialogueModel.SUPERTONIC.value, "voice": preset}, {})
+            except ValueError as exc:
+                raise SystemExit(f"--supertonic-voice: {exc}") from None
+            if not (args.voice_model_dir / "voice_styles" / f"{preset}.json").is_file():
+                raise SystemExit(f"{args.voice_model_dir} has no Supertonic preset {preset}")
+            voice = VoiceSynthesizer(takes_dir, dialogue_model=route, voice_python=args.voice_python,
+                                     voice_model_dir=args.voice_model_dir, ffmpeg=ffmpeg)
+            takes = Takes(takes_dir, preset, DialogueModel.SUPERTONIC.value, station.language)
+        case _:
+            assert_never(reader)
     counted: set[Path] = set()
 
     def new_characters(text: str) -> int:
@@ -255,13 +330,13 @@ def main():
     if args.dry_run:
         return
 
-    if not voice._elevenlabs_key():
+    if isinstance(reader, StationVoice) and not voice._elevenlabs_key():
         raise SystemExit("No ElevenLabs key; readings use no other voice")
     budget = Budget(args.max_characters)
     entries: dict[str, dict] = {}
     for book in books:
         def one(text):
-            return record(voice, text, takes=takes, masters=masters, ffmpeg=ffmpeg, budget=budget)
+            return record(voice, reader, text, takes=takes, masters=masters, ffmpeg=ffmpeg, budget=budget)
         intro, resume = one(book.intro), one(book.resume)
         if len(intro) != 1 or len(resume) != 1:
             raise SystemExit(f"{book.row['id']}: shorten the intro and resume lines")

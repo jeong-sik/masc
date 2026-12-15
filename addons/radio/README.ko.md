@@ -850,6 +850,8 @@ python3 scripts/prepare-radio-breaks.py --data-dir "$RADIO_HOME" \
 
 읽을 책은 데이터 폴더의 `readings.json`과 `readings/` 폴더의 녹음 원본입니다.
 `scripts/prepare-radio-readings.py`로 녹음하면 `readings.next.json`이 생깁니다. 들어 보고 `readings.json`으로 이름을 바꾸세요.
+기본은 ElevenLabs 방송국 목소리입니다. `--supertonic-voice <프리셋>`과 `--voice-python`, `--voice-model-dir`을 함께 주면 로컬 Supertonic 프리셋으로 녹음하고 요금이 들지 않습니다.
+한 번 실행하면 엔진 하나만 씁니다. 녹음이 실패하면 다른 엔진으로 넘어가지 않고 멈춥니다.
 워커는 3초마다 목록을 확인합니다. 저작권이 끝나지 않았거나 출처가 없는 책은 빠지고, 빠진 이유가 로그에 남습니다.
 ffprobe 가 없거나 시간 안에 끝나지 않아 길이를 재지 못한 책은, 목록을 고치지 않아도 30초마다 다시 잽니다. 길이 기록을 읽다 DB 오류가 나면 기록 없이 모든 녹음을 다시 잽니다.
 

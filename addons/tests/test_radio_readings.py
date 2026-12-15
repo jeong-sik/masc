@@ -242,6 +242,10 @@ def _fake_take(_self, _speaker: str, words: str, dest: Path, _language: str) -> 
     return True
 
 
+def _fake_local_take(_self, _speaker: str, words: str, dest: Path, _language: str, **_options) -> bool:
+    return _fake_take(_self, _speaker, words, dest, _language)
+
+
 def _fake_length(_ffmpeg, path: Path, **_options) -> float:
     """Eight characters a second, read back from the fake take."""
     return len(path.read_bytes()[3:].decode()) / 8
@@ -268,7 +272,7 @@ class PrepareScriptTest(unittest.TestCase):
     def write_text(self, name: str, text: str, encoding: str = "utf-8"):
         (self.root / name).write_text(text, encoding=encoding)
 
-    def run_plan(self, rows: dict | list[dict], *extra: str, take=_fake_take,
+    def run_plan(self, rows: dict | list[dict], *extra: str, take=_fake_take, local_take=_fake_local_take,
                  loader_length=_fake_length) -> tuple[str, int]:
         plan = self.root / "plan.json"
         plan.write_text(json.dumps(rows if isinstance(rows, list) else [rows], ensure_ascii=False))
@@ -278,6 +282,7 @@ class PrepareScriptTest(unittest.TestCase):
         synth = self.script.VoiceSynthesizer
         with patch.object(sys, "argv", argv), patch.object(self.script.shutil, "which", return_value="/bin/true"), \
                 patch.object(synth, "_synth_elevenlabs_sync", autospec=True, side_effect=take) as voice, \
+                patch.object(synth, "_synth_supertonic_sync", autospec=True, side_effect=local_take) as local, \
                 patch.object(synth, "_elevenlabs_key", return_value="***"), \
                 patch.object(self.script, "probe_audio_duration", side_effect=_fake_length), \
                 patch("readings.probe_audio", side_effect=lambda *a, **k: Measured(loader_length(*a, **k))), \
@@ -286,7 +291,14 @@ class PrepareScriptTest(unittest.TestCase):
                 self.script.main()
             except SystemExit as exc:
                 out.write(f"\nexit: {exc}")
+        self.local = local
         return out.getvalue(), voice.call_count
+
+    def local_voice(self, preset: str = "M1") -> tuple[str, ...]:
+        styles = self.root / "model" / "voice_styles"
+        styles.mkdir(parents=True, exist_ok=True)
+        (styles / "M1.json").write_text("{}")
+        return ("--supertonic-voice", preset, "--voice-python", "/bin/true", "--voice-model-dir", str(self.root / "model"))
 
     def row(self, **overrides) -> dict:
         row = {"id": "book", "title": "책", "author": "현진건", "author_died": 1943,
@@ -404,6 +416,44 @@ class PrepareScriptTest(unittest.TestCase):
             output, takes = self.run_plan(self.row(), "--max-characters", "100000")
         self.assertIn("cannot be cut at a sentence or a space", output)
         self.assertEqual(takes, 3)
+
+    def test_a_local_preset_reads_every_text_without_the_station_voice(self):
+        (self.root / "voices.json").unlink()
+        row = self.row()
+        output, billed = self.run_plan(row, "--max-characters", str(self.characters(row)), *self.local_voice())
+        self.assertNotIn("exit:", output)
+        self.assertEqual((billed, self.local.call_count), (0, 3))
+        self.assertEqual({c.kwargs["timeout_seconds"] for c in self.local.call_args_list},
+                         {self.script.SUPERTONIC_TAKE_TIMEOUT_SECONDS})
+        with patch("readings.probe_audio_duration", side_effect=_fake_length):
+            result = load_readings_document(self.staged(), self.root, self.root / "audio", year=YEAR)
+        self.assertEqual(result.refused, ())
+
+    def test_a_local_preset_never_reuses_a_station_voice_take(self):
+        row = self.row()
+        self.run_plan(row, "--max-characters", "100000")
+        output, _ = self.run_plan(row, "--max-characters", "100000", "--dry-run", *self.local_voice())
+        self.assertIn(f"Total new characters: {self.characters(row)} ", output)
+
+    def test_a_local_failure_stops_the_run_without_another_engine(self):
+        output, billed = self.run_plan(self.row(), "--max-characters", "100000", *self.local_voice(),
+                                       local_take=lambda *_, **__: False)
+        self.assertIn("readings use no other voice", output)
+        self.assertEqual((billed, self.local.call_count), (0, 1))
+        self.assertFalse((self.root / "readings.next.json").exists())
+
+    def test_a_preset_the_model_lacks_stops_before_any_recording(self):
+        output, billed = self.run_plan(self.row(), "--max-characters", "100000", *self.local_voice("M9"))
+        self.assertIn("has no Supertonic preset M9", output)
+        self.assertEqual((billed, self.local.call_count), (0, 0))
+
+    def test_local_voice_options_come_together(self):
+        local = self.local_voice()
+        for extra in (local[2:], local[:4]):
+            with contextlib.redirect_stderr(io.StringIO()):
+                output, billed = self.run_plan(self.row(), "--max-characters", "100000", *extra)
+            self.assertIn("exit: 2", output)
+            self.assertEqual((billed, self.local.call_count), (0, 0))
 
     def test_a_rerun_bills_nothing_it_already_recorded(self):
         row = self.row()

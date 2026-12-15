@@ -270,8 +270,11 @@ Create an owner-only directory (`chmod 700 /path/to/radio-data`) containing:
   stays idle and continues to signal the host.
 - `readings.json` (`chmod 600`, optional) with its masters in `readings/`: the
   books a reading programme reads. `scripts/prepare-radio-readings.py` writes
-  `readings.next.json`; listen to it, then rename it to `readings.json`. The
-  worker checks for a replacement every three seconds. A book that breaks the
+  `readings.next.json`; listen to it, then rename it to `readings.json`. It
+  records with the ElevenLabs station voice, or with a local Supertonic preset
+  when given `--supertonic-voice <preset>`, `--voice-python` and
+  `--voice-model-dir`. One run uses one engine and stops on a failed take
+  instead of switching. The worker checks for a replacement every three seconds. A book that breaks the
   rights, source or length rules is refused and the others still load. A
   recording ffprobe could not measure (missing, killed or timed out) is
   measured again every 30 seconds without an edit. A database error while

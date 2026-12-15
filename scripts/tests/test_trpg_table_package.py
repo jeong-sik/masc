@@ -1,7 +1,7 @@
 """Tests for scripts/lib/package.py: the package is published as it is
 in the repository, whole, with the shared modules its worker imports beside it."""
 
-from trpg_table_install_case import ADDONS, InstallCase, imported_modules, package_files
+from trpg_table_install_case import ADDONS, PLAYER_SKILL, InstallCase, imported_modules, package_files
 
 
 class Install(InstallCase):
@@ -11,10 +11,14 @@ class Install(InstallCase):
                          ["action_input.py", "answers.py", "asks.py", "events.py", "flow.py", "lane.toml", "narrate.py",
                           "projection.py", "protocol.py", "records.py", "rules.py", "schemas.py", "server.py",
                           "strict.py", "table.py"])
-        self.assertIn("skills/trpg-table/SKILL.md", files)
+        self.assertIn(f"skills/{PLAYER_SKILL}/SKILL.md", files)
         self.assertIn("prompts/narrate.md", files)
         self.assertIn("schemas/narrate.json", files)
         self.assertFalse(any("Dockerfile" in name or "README" in name or "__pycache__" in name for name in files))
+
+    def test_the_player_skill_the_installer_names_is_the_one_the_package_ships(self):
+        skill = package_files(ADDONS)[f"skills/{PLAYER_SKILL}/SKILL.md"].decode("utf-8")
+        self.assertIn(f"name: {PLAYER_SKILL}\n", skill)
 
     def test_a_manifest_that_breaks_a_host_process_rule_is_refused(self):
         manifest = self.repo / "addons" / "trpg-table" / "lane.toml"

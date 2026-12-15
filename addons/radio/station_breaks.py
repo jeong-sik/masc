@@ -7,6 +7,7 @@ come from their live calls. Nothing here searches the ordinary song catalog.
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 import hashlib
@@ -265,7 +266,7 @@ class StationBreaks:
                now: float, tz, timed: bool = False, last_slot: float | None = None,
                recent_timed: set[str] | None = None, preferred: StationClip | None = None,
                recent_notices: set[str] | None = None,
-               played: frozenset[str] | None = None, held: frozenset[str] | None = None,
+               played_at: Callable[[float], frozenset[str]] | None = None, held: frozenset[str] | None = None,
                opening: TimedOpening | None = None) -> StationClip | None:
         history = self.recent.setdefault((channel, music), [])
         valid = []
@@ -279,10 +280,10 @@ class StationBreaks:
             # A live reservation outlasts midnight on a continuous programme.
             if music and held and clip.original_sha256 in held:
                 continue
-            if music and played and (clip.filename in played or clip.original_sha256 in played):
-                # Only the music onset consumes today's turn. An introduction
-                # just before local midnight may lead to tomorrow's music.
-                if datetime.fromtimestamp(now + clip.music_after, tz).date() == datetime.fromtimestamp(now, tz).date():
+            if music and played_at:
+                # The first note can cross midnight or the end of a cooldown.
+                played = played_at(now + clip.music_after)
+                if clip.filename in played or clip.original_sha256 in played:
                     continue
             if timed:
                 slot = clip.rotation.due_at(now, tz)

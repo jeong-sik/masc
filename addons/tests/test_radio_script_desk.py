@@ -643,6 +643,38 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         await self.call("host-a", "radio_play", track_id=other["id"])
         self.assertEqual(self.store.current_segment()["track_id"], other["id"])
 
+    async def test_song_cooldown_retains_the_original_when_an_intro_spans_midnight(self):
+        self.song_limit()
+        self.now = _kst_ts(1)
+        await self.call("host-a", "radio_play", track_id=self.track["id"])
+        self.now += self.track["seconds"]
+        await self.air.tick()
+        self.daily_request_reel(continuous=True)
+        self.cfg.write_text(self.cfg.read_text().replace("[station]", "[station]\nsong_cooldown_hours = 48", 1))
+        self.cfg_live.reload_strict()
+        self.now = _kst_ts(23, 59) + 49
+        # The next notice ends at 23:59:57. The theme's music would start at 00:00:03.
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["title"], "Notice")
+        self.assertEqual((await self.next_daily_item())["title"], "Notice")
+
+    async def test_song_cooldown_keeps_airtime_credits_on_restart_and_unseen_uploads(self):
+        self.song_limit()
+        self.now = _kst_ts(1)
+        await self.call("host-a", "radio_play", track_id=self.track["id"])
+        self.now += 86400
+        await self.air.tick()
+        self.store.upsert_track(track_id=self.track["id"], source=TrackSource.YOUTUBE,
+                                artist="새 표기", title="수정한 제목", seconds=181)
+        await self.air.shutdown()
+        self.store.close()
+        self.open_worker()
+        upload = {"artist": "하늘", "title": "먼 바다"}
+        held = self.air.scripts.reserved_tracks("main", self.now, previews={"JJJJJJJJJJJ": upload})
+        self.assertIn("JJJJJJJJJJJ", held)
+        self.assertIsNone(self.store.get_track("JJJJJJJJJJJ"))
+        self.assertIn(self.track["id"], held)
+
     async def test_song_cooldown_can_stand_alone_or_extend_the_station_day(self):
         self.song_limit(2, daily=False)
         self.now = _kst_ts(1)

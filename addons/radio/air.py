@@ -13,6 +13,7 @@ from collections.abc import Callable
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
+from functools import cache
 import inspect
 import json
 import logging
@@ -3305,12 +3306,16 @@ class AirEngine:
                 music_first = False
             # If no lawful short route exists, preserve the station's normal
             # rotation (including deliberate rests) rather than add dead air.
+            @cache
+            def played_at(onset: float) -> frozenset[str]:
+                return used_in_rotation(self.store, st, reel, ch.id, onset).originals
+
             windows = (opening, None) if opening else (None,)
             for window in windows:
                 for music in (music_first, not music_first):
-                    played = held = None
+                    history = held = None
                     if music and st.limits_song_repeats:
-                        played = used_in_rotation(self.store, st, reel, ch.id, now).originals
+                        history = played_at
                         pending = self.scripts.pending_tracks(ch.id, now)
                         turn = self._host_turns.get(ch.id)
                         if turn and turn.preparing_track:
@@ -3318,7 +3323,7 @@ class AirEngine:
                         held = expand(self.store, st, pending, set()).originals
                     clip = reel.select(ch.id, music=music, remaining=left, now=now, tz=tz, preferred=preferred,
                                        recent_notices=None if music else self._recent_notices(ch, st, now),
-                                       played=played, held=held, opening=window)
+                                       played_at=history, held=held, opening=window)
                     if clip:
                         return clip
                     if not music and self._notice_on_hold(ch, st, now, slot_end, opening=window):

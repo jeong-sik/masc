@@ -8,6 +8,8 @@ import {
   makeKeepersTurnsGqlEnvelope,
   parseKeepersGqlVariables,
 } from '../../test-support/keepers-graphql'
+import { OBSERVER_INSTANCE_HEADER } from '../../lib/observer-protocol'
+import * as changes from '../../test-support/connector-change-wire'
 import { html } from '../../lib/html'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { resetObserverStateForTests } from '../../core/observer'
@@ -1981,6 +1983,66 @@ describe('Keeper workspace connector timeline', () => {
     expect(calls[started]).toBe('voice')
     await view.findByText('#1 · voice revision')
     expect(calls.slice().sort()).toEqual(roster.map(r => r.name))
+  })
+
+  it('reconciles active subscriptions by operator through a failed refresh and an unrelated roster change', async () => {
+    const roster = keepers.slice(0, 2)
+    const studio = changes.socket('one'), art = changes.socket('one')
+    const opened: string[] = []
+    network({ roster, extra: (url, init) => {
+      if (url.pathname !== '/api/v1/connector-changes') return
+      if (init?.method !== 'POST') {
+        if (new Headers(init?.headers).get(OBSERVER_INSTANCE_HEADER) !== 'one') return new Response(null, { status: 409 })
+        return Response.json({ ...changes.picker, instance: 'one', keeper: url.searchParams.get('keeper') })
+      }
+      const { keeper } = JSON.parse(String(init.body))
+      opened.push(keeper)
+      return keeper === 'studio' ? studio.response : art.response
+    } })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    await view.findByText('#1 · studio revision')
+    fireEvent.click(view.getByRole('button', { name: '변경 구독' }))
+    for (const [keeper, stream] of [['studio', studio], ['art', art]] as const) {
+      fireEvent.change(view.getByRole('combobox', { name: '서비스 · Keeper' }), {
+        target: { value: JSON.stringify([keeper, 'github']) },
+      })
+      fireEvent.click(await view.findByRole('button', { name: '구독 시작' }))
+      await act(async () => stream.send(changes.ack({ ...changes.ready(), keeper, slots: [] }) + changes.update(1)))
+    }
+    fireEvent.click(view.getByRole('button', { name: '닫기' }))
+    const rows = () => view.container.querySelectorAll('article[data-flow="change"]')
+    await waitFor(() => expect(rows()).toHaveLength(2))
+    const byKeeper = new Map([['studio', [github]], ['art', [github]]])
+    vi.mocked(readKeeperIdentityConnections).mockReturnValue({
+      kind: 'value', stale: true, data: { byKeeper }, updatedAt: Date.now(),
+      refreshError: { kind: 'server', status: 503, code: null, message: 'retry', retryable: true },
+    })
+    view.rerender(html`<${route} />`)
+    expect(rows()).toHaveLength(2)
+    expect(view.queryByText('#1 · studio revision')).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: '변경 구독' }))
+    expect(view.getAllByRole('button', { name: /구독 중지/ })).toHaveLength(2)
+    expect(view.queryByRole('combobox', { name: '서비스 · Keeper' })).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: '닫기' }))
+
+    vi.mocked(readKeeperIdentityConnections).mockReturnValue(observedLoading())
+    roster.push({ name: 'added', ownership: operator })
+    await act(async () => { await loadKeeperRosterSource('listing', 'manual') })
+    await act(async () => studio.send(changes.update(2)))
+    await waitFor(() => expect(rows()).toHaveLength(3))
+    expect(studio.cancel).not.toHaveBeenCalled()
+    expect(art.cancel).not.toHaveBeenCalled()
+    roster[1] = { name: 'art', ownership: { kind: 'person', owner_account_id: 'other' } }
+    await act(async () => { await loadKeeperRosterSource('listing', 'manual') })
+    await waitFor(() => expect(art.cancel).toHaveBeenCalledOnce())
+    expect(rows()).toHaveLength(2)
+    expect(studio.cancel).not.toHaveBeenCalled()
+    vi.mocked(readKeeperIdentityConnections).mockReturnValue(observedValue({ byKeeper: new Map() }))
+    view.rerender(html`<${route} />`)
+    expect(studio.cancel).toHaveBeenCalledOnce()
+    expect(rows()).toHaveLength(0)
+    expect(opened).toEqual(['studio', 'art'])
   })
 
   it('retains a Keeper filter and the deeper history across a connection switch, but evicts detached results', async () => {

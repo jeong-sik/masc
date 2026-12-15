@@ -3,11 +3,14 @@ import {
   type ChangeEvent, type ReactNode,
 } from 'react'
 import {
-  Columns3, PanelsLeftBottom, PanelTopClose, PanelTopOpen, ListChecks, ArrowDownLeft, ArrowUpRight, ArrowDownWideNarrow, Cable, Check, ChevronDown, Clock3, FileCode2, Layers3, List, ListFilter, PanelsTopLeft, Search, Users, Webhook, Wrench, X,
+  BellRing, Columns3, PanelsLeftBottom, PanelTopClose, PanelTopOpen, ListChecks, ArrowDownLeft, ArrowUpRight, ArrowDownWideNarrow, Cable, Check, ChevronDown, Clock3, FileCode2, Layers3, List, ListFilter, PanelsTopLeft, Search, Users, Webhook, Wrench, X,
 } from 'lucide-react'
 import { html } from '../../lib/html'
 import type { ConnectorTimelineTarget } from '../../routes/paths'
-import { outcomes, ServiceMark, TimelineEvent } from './connector-timeline-event'
+import { changeRecovery, serviceKey, type ConnectorChanges } from './connector-change-feed'
+import { ChangeManager } from './connector-change-panel'
+import { flows, outcomes } from './connector-timeline-labels'
+import { ServiceMark, TimelineEvent } from './connector-timeline-event'
 import { WorkTimeline, useConnectorWork } from './connector-work-view'
 import { TimelineColumns, type ColumnMode, type TimeScale, type TimelineAccounts } from './connector-timeline-columns'
 import { decisionStates } from './connector-decision-model'
@@ -15,19 +18,17 @@ import type { DecisionControls } from './connector-decision-read'
 import { providers, type WebhookVisibility } from './external-activity'
 import { recentRange, rememberedScope, type PatchVisibility, type RawToolVisibility, type TimelinePreferences } from './connector-timeline-preferences'
 import { onEventClock, receiptRow, rowKeeper, timelineOptions, type TimelineOutcome, type TimelineCall, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
-import { activityScope, scopeGroups, webhookScope, type ActivityScope } from './connector-timeline-scope'
+import { activityScope, connectionAccountScope, scopeGroups, webhookScope, type ActivityScope } from './connector-timeline-scope'
 import { displayZone, HourPicker, HourSummary, hourLabel, scopeIndex, scopeName, ScopePicker } from './connector-timeline-facets'
 import { useDeliverySummaries } from './connector-webhook-receipt'
 import './connector-timeline.css'
 import './connector-timeline-results.css'
 
-const choicesByFlow = [
-  { id: 'in', label: '수신', Icon: ArrowDownLeft },
-  { id: 'out', label: '발신', Icon: ArrowUpRight },
-  { id: 'tool', label: '도구 호출', Icon: Wrench },
-  { id: 'patch', label: '패치', Icon: Cable },
-  { id: 'decision', label: '결정', Icon: ListChecks },
-] as const
+const flowIcons = {
+  in: ArrowDownLeft, out: ArrowUpRight, tool: Wrench, patch: Cable, decision: ListChecks, change: BellRing,
+}
+const choicesByFlow = (Object.keys(flows) as (keyof typeof flows)[])
+  .map(id => ({ id, label: flows[id], Icon: flowIcons[id] }))
 
 const dateLabel = new Intl.DateTimeFormat('ko-KR', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' })
 type RenderResult = (row: TimelineCall) => ReactNode
@@ -35,6 +36,7 @@ interface TimelineProps {
   readonly personal?: boolean
   readonly summaries?: boolean
   readonly accounts?: TimelineAccounts
+  readonly changes?: ConnectorChanges
   readonly decisions?: DecisionControls
   readonly scopeSwitch?: (work?: ConnectorTimelineTarget) => ReactNode
   readonly onWorkTarget?: (work: ConnectorTimelineTarget) => void
@@ -118,11 +120,12 @@ interface TimelineViewProps extends TimelineProps {
 
 function TimelineView({ target, sources, rows: initialRows, renderResult, notice, busy, incomplete, moreReceipts, sourcesReady,
   actions, onKeeper, onService, onSelection, onFilter, onResetTarget, compact, setCompact,
-  preferences, directWebhook, personal, summaries, decisions, scopeSwitch, onWorkTarget, accounts }: TimelineViewProps) {
+  preferences, directWebhook, personal, summaries, decisions, changes, scopeSwitch, onWorkTarget, accounts }: TimelineViewProps) {
   const [mode, setMode] = useState<ColumnMode | 'stream'>(() => {
     const saved = preferences?.view.columns
     return saved === 'runtime' && personal ? 'keeper' : saved ?? 'stream'
   })
+  const [managerOpen, setManagerOpen] = useState(false)
   const [focused, setFocused] = useState(false)
   const workLink = target?.kind === 'task' || target?.kind === 'goal'
   const [byWork, setByWork] = useState(() => workLink || (!target && !!preferences?.view.work))
@@ -397,12 +400,17 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   const hasHour = filters.hour !== undefined
   const pickedScopes = (filters.scopes ?? []).map((key, index) => {
     const scope = (scopes.get(key) ?? hiddenScopes.get(key) ?? hiddenRawScopes.get(key))?.scope
-    const { group, service } = scope ?? rememberedScope(key) ?? {}
+    const { group, service, account } = scope ?? rememberedScope(key) ?? {}
+    // A saved filter identifies an alias. It does not authorize an account.
+    const choice = account && changes?.choices.get(serviceKey(account))
     const channel = group === 'tenant' && (service === 'slack' || service === 'discord')
-    const label = scope ? scopeName(scope, services) : `${group ? scopeGroups[group] : '범위'} · 목록 밖 ${index + 1}`
-    return { key, label, channel, event: group === 'eventSource', webhook: group === 'installation' || group === 'binding' || group === 'eventSource' }
+    const label = scope ? scopeName(scope, services) : choice && account
+      ? scopeName(connectionAccountScope(account.keeper, account.provider, account.account), services)
+      : `${group ? scopeGroups[group] : '범위'} · 목록 밖 ${index + 1}`
+    return { key, label, channel, account: choice ? account : undefined, event: group === 'eventSource', webhook: group === 'installation' || group === 'binding' || group === 'eventSource' }
   })
-  const canMatchReceipts = filters.flow !== 'decision' && filters.flow !== 'tool' && filters.flow !== 'patch'
+  const recovery = changeRecovery(changes, filters)
+  const canMatchReceipts = (!filters.flow || filters.flow === 'in' || filters.flow === 'out')
     && (!filters.tool || filters.tool.startsWith('receipt:'))
     && (!filters.outcome || ['succeeded', 'failed', 'unsettled'].includes(filters.outcome))
   const canPageReceipts = moreReceipts && canMatchReceipts
@@ -494,6 +502,8 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
               <${ListChecks} size=${15} aria-hidden="true" />${beforeWaiting ? '이전 보기' : '응답 대기'} <b>${waiting}</b>
             </button>`}
           <div className="ct-actions">
+            ${!personal && changes && (managerOpen || changes.choices.size > 0 || changes.feeds.length > 0) && html`<${ChangeManager} changes=${changes} open=${managerOpen} setOpen=${setManagerOpen}
+              preferred=${pickedScopes.length === 1 ? pickedScopes[0]?.account : undefined} />`}
             ${actions}
             <button className="ct-focus" type="button" aria-pressed=${focused} data-filtered=${focused && active}
               title=${focused && active ? '필터 적용 중 · 필터 펼치기' : focused ? '필터 펼치기' : '필터 접기'}
@@ -508,10 +518,13 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
             <button type="button" aria-label="전체 활동" aria-pressed=${!filters.flow} onClick=${() => patch({ flow: undefined })}>
               전체 <small>${Object.values(directions).reduce((sum, n) => sum + n, 0).toLocaleString()}</small>
             </button>
-            ${choicesByFlow.filter(({ id }) => !personal || id !== 'patch').map(({ id, label, Icon }) => html`
+            ${choicesByFlow.filter(({ id }) => !personal || (id !== 'patch' && id !== 'change')).map(({ id, label, Icon }) => html`
               <button type="button" key=${id} aria-label=${label} aria-pressed=${filters.flow === id}
                 onClick=${() => patch({ flow: filters.flow === id ? undefined : id })}>
-                <${Icon} size=${15} aria-hidden="true" />${label} <small>${directions[id].toLocaleString()}</small>
+                <${Icon} size=${15} aria-hidden="true" />
+                ${id === 'change' || id === 'tool' ? html`
+                  <span className="ct-flow-full">${label}</span><span className="ct-flow-short">${id === 'change' ? '알림' : '도구'}</span>` : label}
+                <small>${directions[id].toLocaleString()}</small>
               </button>`)}
           </div>
           <${HourSummary} counts=${hours} selected=${filters.hour} open=${panel === 'date'} panelId=${panelId}
@@ -573,7 +586,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
             <select aria-label="활동 상태" value=${filters.outcome ?? ''} onChange=${(e: ChangeEvent<HTMLSelectElement>) =>
               patch({ outcome: (input(e) || undefined) as TimelineOutcome | undefined })}>
               <option value="">모든 상태</option>
-              ${Object.entries(outcomes).map(([id, name]) => html`<option key=${id} value=${id}>${name}</option>`)}
+              ${Object.entries(outcomes).filter(([id]) => !personal || id !== 'observed').map(([id, name]) => html`<option key=${id} value=${id}>${name}</option>`)}
             </select>
             ${(tools.size > 1 || filters.tool) && html`
               <select aria-label="작업" value=${filters.tool ?? ''} onChange=${(e: ChangeEvent<HTMLSelectElement>) =>
@@ -735,6 +748,12 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
             : hiddenPatches > 0 && later === filters ? html`
               패치 활동은 Keeper별로 나뉘지 않습니다. 필터를 해제하면 ${hiddenPatches.toLocaleString()}건을 볼 수 있습니다.
               <button type="button" className="ct-next" onClick=${() => patch({ keepers: [] }, { stayOnLink: true })}>Keeper 필터 해제</button>`
+            : recovery
+              ? recovery.live ? '선택한 구독에서 아직 변경 알림을 받지 않았습니다.'
+                : recovery.opening ? '서비스에서 구독을 확인하고 있습니다…'
+                  : html`선택한 범위에 수신 중인 구독이 없습니다. 알림을 받으려면 계정을 선택하세요.
+                      <button type="button" className="ct-next" aria-haspopup="dialog"
+                        onClick=${() => setManagerOpen(true)}>구독 설정 열기</button>`
             : busy ? '외부 활동을 확인하고 있습니다…'
             : incomplete ? '조회가 불완전합니다. 위의 목록과 기록 상태를 확인하세요.'
               : canPageReceipts ? '불러온 기록에 일치하는 활동이 없습니다. 이전 수발신 더 보기로 범위를 넓혀 보세요.'

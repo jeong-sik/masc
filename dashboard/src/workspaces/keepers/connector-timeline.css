@@ -204,13 +204,17 @@
   .ct-panel { position: static; margin-top: var(--sp-2); overscroll-behavior: auto; }
 }
 
-.ct-content .connector-frame { container-type: normal; }
+/* In one column the action belongs beside the header. Anchor it to the
+   row, since a schema or app reference can precede the result frame. */
+.ct-view[data-layout="stream"] .ct-content .connector-frame { container-type: normal; }
 @container connector-feed (min-width: 43rem) {
-  .ct-row[data-flow="tool"]:has(.connector-frame) .ct-line { padding-inline-end: 6.3rem; }
-  .ct-row[data-flow="tool"] .connector-frame > .connector-enlarge {
+  .ct-view[data-layout="stream"] .ct-row[data-flow="tool"]:has(.connector-frame) { position: relative; }
+  .ct-view[data-layout="stream"] .ct-row[data-flow="tool"]:has(.connector-frame) .ct-line { padding-inline-end: 6.3rem; }
+  .ct-view[data-layout="stream"] .ct-content .connector-frame { position: static; }
+  .ct-view[data-layout="stream"] .ct-row[data-flow="tool"] .connector-frame > .connector-enlarge {
     position: absolute;
     inset-inline-end: 0;
-    inset-block-start: -40px;
+    inset-block-start: 4px;
   }
 }
 @container connector-feed (max-width: 43rem) {
@@ -348,7 +352,7 @@
   border-color: var(--selection-border);
   color: var(--info-fg);
 }
-.ct-flows small { color: var(--ct-muted); font-size: var(--fs-12); font-weight: 450; }
+.ct-flows small { color: var(--ct-muted); font-size: var(--fs-12); font-weight: 450; white-space: nowrap; }
 .ct-flows button[aria-pressed="true"] small { color: inherit; }
 .ct-row:is([data-flow="in"],[data-flow="out"]) .ct-line { padding-block: var(--sp-3); }
 .ct-operation { display: inline-flex; align-items: center; gap: var(--sp-1); min-width: 0; }
@@ -365,22 +369,30 @@
 .ct-receipt-error { color: var(--err-fg, #b91c1c); }
 .ct-receipt-json { margin: 0; padding: var(--sp-2); max-height: 20rem; overflow: auto; border-radius: var(--radius-sm); background: var(--bg-1); border: 1px solid var(--line-1); font-family: var(--font-mono, monospace); font-size: var(--fs-12); line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
 .ct-service svg { flex: none; }
-@container connector-feed (max-width: 32rem) {
-  .ct-flows { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.45fr) repeat(2, minmax(0, 1fr)); }
-  .ct-controls .ct-flows button { flex-direction: column; padding: 4px 1px; gap: 1px; }
-  .ct-flows button svg { display: none; }
-}
+.ct-flow-short { display: none; }
 
-.ct-display, .ct-density, .ct-hours > div:first-child {
+.ct-density, .ct-hours > div:first-child {
   display: flex;
   align-items: center;
   gap: var(--sp-2);
   flex-wrap: wrap;
 }
-.ct-display { justify-content: space-between; margin-block-end: var(--sp-3); }
+/* Keep the column selector and density switch together. Give the
+   optional activity graph the space left after the activity counts. */
+.ct-display {
+  display: grid;
+  align-items: center;
+  gap: var(--sp-2);
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  margin-block-end: var(--sp-3);
+}
+@container connector-feed (width > 72rem) {
+  .ct-display:has(.ct-hour-summary) { grid-template-columns: auto minmax(9rem, 1fr) auto auto; }
+}
 .ct-controls button.ct-hour-summary {
   border-color: transparent;
-  flex: 0 1 19rem;
+  width: 100%;
+  max-width: 19rem;
   margin-inline-start: auto;
   padding: 4px;
   min-height: 34px;
@@ -437,19 +449,38 @@
 .ct-hour-bars button:is(:hover, [aria-pressed="true"]) span { opacity: 1; }
 .ct-hour-bars small { font-size: 11px; }
 .ct-layout + .ct-density { margin-inline-start: 0; }
+@container connector-feed (max-width: 84rem) {
+  .ct-controls .ct-flows button { gap: 4px; padding-inline: 6px; }
+  .ct-view:not([data-layout="stream"]) .ct-flows button svg { display: none; }
+}
 @container connector-feed (max-width: 72rem) {
   .ct-controls button.ct-hour-summary { display: none; }
-  .ct-layout { margin-inline-start: auto; }
+}
+@container connector-feed (max-width: 66rem) {
+  .ct-flows button svg { display: none; }
+}
+@container connector-feed (max-width: 57rem) {
+  .ct-display { grid-template-columns: minmax(0, 1fr) auto; }
+  .ct-flows {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(max-content, 1fr);
+    gap: 2px;
+    overflow-x: auto;
+  }
+  .ct-controls .ct-flows button { padding-inline: 1px; }
+  .ct-controls .ct-flows button:focus-visible { outline-offset: -2px; }
 }
 @container connector-feed (max-width: 47rem) {
-  .ct-flows { flex: 1 1 auto; }
+  .ct-controls .ct-flows button { flex-direction: column; padding: 4px 1px; gap: 1px; }
   .ct-hour-bars { grid-template-columns: repeat(12, minmax(0, 1fr)); }
   .ct-controls .ct-hour-bars button { height: 68px; padding: 3px 2px; }
 }
 @container connector-feed (max-width: 33rem) {
   .ct-display { gap: 5px; margin-bottom: var(--sp-2); }
-  .ct-layout { margin-inline-start: 0; }
-  .ct-flows { flex-basis: 100%; }
+  .ct-flow-short { display: inline; }
+  .ct-flow-full { display: none; }
   .ct-controls .ct-density button { min-height: 30px; padding: 2px 8px; }
   .ct-options { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .ct-options .ct-search { grid-column: 1 / span 3; margin: 0; }
@@ -463,6 +494,12 @@
   .ct-options .ct-sort { grid-column: span 2; }
   .ct-options select + select + .ct-sort { grid-column: 1 / -1; width: 100%; }
   .ct-options button { white-space: nowrap; }
+}
+
+@container connector-feed (max-width: 20rem) {
+  .ct-flows small { font-size: var(--fs-11); }
+  .ct-display .ct-layout label { padding-left: 3px; }
+  .ct-layout label svg { display: none; }
 }
 
 .ct-row[data-flow="patch"] .ct-line { padding-top: var(--sp-2); }
@@ -486,8 +523,7 @@
 
 .ct-view[data-focused="true"] :is(.ct-actions > :not(.ct-focus), .ct-flows, .ct-hour-summary, .ct-options, .ct-services, .ct-webhook-mode, .ct-coverage-toggle, .ct-coverage, .ct-picked) { display: none; }
 .ct-view[data-focused="true"] .ct-notice { padding: 0; }
-.ct-view[data-focused="true"] .ct-display { justify-content: start; margin: 0; }
-.ct-view[data-focused="true"] .ct-display .ct-layout { margin-inline-start: 0; }
+.ct-view[data-focused="true"] .ct-display { display: flex; flex-wrap: wrap; margin: 0; }
 .ct-view[data-focused="true"] .ct-controls { padding-block: var(--sp-2); }
 @container connector-feed (min-width: 60rem) {
   .ct-view[data-focused="true"] .ct-controls { display: flex; align-items: center; gap: var(--sp-3); }

@@ -41,7 +41,9 @@ describe('connector prompt contract', () => {
     const canonical = inputRow(item)
     const rows = groupDecisions([canonical], [])
     expect(rows[0]?.request).toBe(canonical)
-    expect(rows[0]?.scopes).toMatchObject([{ group: 'project', label: 'demo/app' }])
+    expect(rows[0]?.scopes).toMatchObject([
+      { group: 'project', label: 'demo/app' }, { group: 'account', service: 'github', label: 'studio / team-a' },
+    ])
     for (const tool of ['github_pull_request_read', 'github_pull_request_read:get_diff']) {
       const options = timelineOptions(rows, { services: ['github'], tool, query: 'team-a' })
       expect(options.results).toEqual(rows)

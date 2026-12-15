@@ -9,20 +9,12 @@
 
 import { useEffect, useId, useRef, useState, type ReactElement, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
-import { DEFAULT_ACCOUNT } from '../../lib/oauth-account'
+import { DEFAULT_ACCOUNT, accountNameProblem } from '../../lib/oauth-account'
 import type { OAuthProviderApp } from '../../lib/oauth-provider-apps'
 import type { KeeperAttachedAccount } from './types'
 import './keeper-identity-accounts.css'
 
-/** The server's name rule: lowercase letters, digits and `-`, 1 to 24 characters, the first not `-`. */
-const ACCOUNT_NAME = /^[a-z0-9][a-z0-9-]{0,23}$/
-
-/** Why a typed account name cannot be used, or null when it can. */
-export function accountNameProblem(name: string): string | null {
-  if (name === '') return '계정 이름을 적어 주세요.'
-  if (!ACCOUNT_NAME.test(name)) return '영문 소문자, 숫자, -로 24자까지 적어 주세요. 첫 글자는 영문 소문자나 숫자입니다.'
-  return null
-}
+export { accountNameProblem } from '../../lib/oauth-account'
 
 /** Which app a login would use: its own, `default`'s, or one to check first. */
 export type AppNote = 'own' | 'default' | 'check' | 'default_check'

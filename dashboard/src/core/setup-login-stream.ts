@@ -11,14 +11,12 @@
  */
 
 import {
-  authSession,
   currentSessionEpoch,
-  getActiveCsrfToken,
   isEpochCurrent,
   resolveWorkspaceUrl,
   sessionEpoch,
 } from './auth'
-import { apiMutate, type ApiError } from './transport'
+import { apiMutate, ssePostHeaders, type ApiError } from './transport'
 import type { Result } from '../lib/result'
 import { isSseResponse, readSse } from '../lib/sse-reader'
 import { isRecord } from '../lib/type-guards'
@@ -114,18 +112,6 @@ export function decodeSetupLoginReceipt(
     accountRef,
     authentication: asNonEmptyStr(rec.authentication),
   }
-}
-
-function buildSsePostHeaders(): Record<string, string> {
-  const headers: Record<string, string> = {
-    Accept: 'text/event-stream',
-    'Content-Type': 'application/json',
-  }
-  if (authSession.peek().kind === 'signed_in') {
-    const csrf = getActiveCsrfToken()
-    if (csrf) headers['x-masc-csrf-token'] = csrf
-  }
-  return headers
 }
 
 export type SetupLoginScope = 'personal' | 'host'
@@ -279,7 +265,7 @@ export async function streamSetupAccountLogin(params: {
     const res = await fetchImpl(resolveWorkspaceUrl(`${loginBasePath}?auth_hints=1`), {
       method: 'POST',
       credentials: 'same-origin',
-      headers: buildSsePostHeaders(),
+      headers: ssePostHeaders(true),
       body: JSON.stringify(body),
       signal: controller.signal,
     })

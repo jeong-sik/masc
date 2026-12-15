@@ -7,6 +7,7 @@ import type { KeeperToolCallEntry } from './types'
 
 export const scopeGroups = {
   tenant: '워크스페이스 · 서버',
+  account: '연결 계정',
   project: '프로젝트',
   installation: 'Webhook 설치',
   binding: 'Webhook 연결',
@@ -16,7 +17,14 @@ export const scopeGroups = {
   patch: '패치',
 } as const
 
+export interface AccountCoordinate {
+  readonly keeper: string
+  readonly provider: string
+  readonly account: string
+}
+
 export interface ActivityScope {
+  readonly account?: AccountCoordinate
   readonly group: keyof typeof scopeGroups
   readonly key: string
   readonly label: string
@@ -29,6 +37,13 @@ export interface ActivityScope {
 // server on another provider called T1 must stay independent of fuzzy search.
 export function activityScope(group: Exclude<ActivityScope['group'], 'binding' | 'eventSource'>, label: string, service?: string): ActivityScope {
   return { group, label, service, key: JSON.stringify([group, service, label]) }
+}
+
+// The same account alias in another Keeper or provider can belong to
+// another tenant. Only an explicit connection identity establishes a scope.
+export function connectionAccountScope(keeper: string, provider: string, account: string): ActivityScope {
+  return { ...activityScope('account', keeper + ' / ' + account, provider), rowLabel: account,
+    account: { keeper, provider, account } }
 }
 
 export function webhookScope(installation: string, binding?: string | null): ActivityScope {

@@ -20,9 +20,7 @@
  */
 
 import {
-  authSession,
   currentSessionEpoch,
-  getActiveCsrfToken,
   isEpochCurrent,
   resolveWorkspaceUrl,
   sessionEpoch,
@@ -30,7 +28,7 @@ import {
 import { signal } from '@preact/signals-react'
 import { subscribeObserverFrames, subscribeObserverReconnect, type ObserverFrame } from './observer'
 import { resourceCache } from './resource-cache'
-import { apiGet, apiMutate, type ApiError } from './transport'
+import { apiGet, apiMutate, ssePostHeaders, type ApiError } from './transport'
 import { extractDeviceCode, extractOAuthUrl, stripAnsi } from './setup-login-stream'
 import type { Result } from '../lib/result'
 import { DEFAULT_ACCOUNT } from '../lib/oauth-account'
@@ -511,11 +509,7 @@ export function startKeeperGithubDeviceFlow(params: {
   emit({})
 
   void (async () => {
-    const headers: Record<string, string> = { Accept: 'text/event-stream' }
-    if (authSession.peek().kind === 'signed_in') {
-      const csrf = getActiveCsrfToken()
-      if (csrf) headers['x-masc-csrf-token'] = csrf
-    }
+    const headers = ssePostHeaders(false)
 
     let streamError: string | null = null
     let sawComplete = false

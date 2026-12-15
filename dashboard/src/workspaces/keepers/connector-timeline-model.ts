@@ -1,9 +1,10 @@
+import { accountNameProblem } from '../../lib/oauth-account'
 import type { TimelineDecision } from './connector-decision-model'
 import { canAccessAdmin, type AuthSession } from '../../core/auth'
 import { recordedToolOutcome, type RecordedToolOutcome } from '../../lib/recorded-tool-outcome'
 import { canAccessKeeperPrivateContent } from './keeper-access'
 import type { IdentityConnection } from './keeper-identity-connections'
-import { argumentScopes, callScopes, receiptScopes, type ActivityScope } from './connector-timeline-scope'
+import { argumentScopes, callScopes, connectionAccountScope, receiptScopes, type ActivityScope } from './connector-timeline-scope'
 import { serviceName } from './connector-model'
 import { isSlackPost } from './connector-slack-text'
 import { connectorOperation, connectorTemplate } from './connector-results'
@@ -96,6 +97,21 @@ export interface TimelinePatch {
   readonly search: string
 }
 
+export interface TimelineChange {
+  readonly flow: 'change'
+  readonly id: string
+  readonly keeper: string
+  readonly connection: Pick<IdentityConnection, 'providerId' | 'providerLabel'>
+  readonly operation: string
+  readonly outcome: 'observed'
+  readonly seq: number
+  readonly ts: number
+  readonly instant: Date
+  readonly day: string
+  readonly scopes: readonly ActivityScope[]
+  readonly search: string
+}
+
 // Keep the canonical request when the display is grouped with its service.
 // The original object is the write guard for the current decision snapshot.
 type DisplayDecision = TimelineDecision & {
@@ -104,11 +120,12 @@ type DisplayDecision = TimelineDecision & {
   readonly operationKey?: string
   readonly toolName?: string
 }
-export type TimelineRow = TimelineReceipt | TimelineCall | TimelineCallSummary | TimelinePatch | DisplayDecision
+export type TimelineRow = TimelineReceipt | TimelineCall | TimelineCallSummary | TimelinePatch | TimelineChange | DisplayDecision
 export type TimelineOutcome = TimelineRow['outcome']
 
 export function rowKeeper(row: TimelineRow): string | null {
   switch (row.flow) {
+    case 'change':
     case 'decision': return row.keeper
     case 'tool': return row.entry.keeper
     case 'in':
@@ -125,6 +142,7 @@ function operationKey(row: TimelineRow) {
     case 'out': return 'receipt:' + row.receipt.kind
     // Patch signals and deliveries use the status picker. They are not
     // individual operations a Keeper can run.
+    case 'change':
     case 'patch': return null
   }
 }
@@ -135,6 +153,7 @@ function timestamp(row: TimelineRow) {
     case 'tool': return row.entry.ts
     case 'in':
     case 'out':
+    case 'change':
     case 'patch': return row.ts
   }
 }
@@ -206,10 +225,11 @@ export function groupDecisions(rows: readonly TimelineDecision[], sources: reado
     if (row.decision.kind === 'input') {
       // A live prompt has an explicit owner and provider even for a member
       // who cannot read the admin tool catalog. Never infer it by prefix.
-      const { provider, label, tool, arguments: args } = row.decision.item
+      const { provider, label, keeper, account, tool, arguments: args } = row.decision.item
       const name = provider + '_' + tool
       const projected = toolProjection(provider, name, tool, args)
       const scopes = argumentScopes(provider, projected.args)
+      if (!accountNameProblem(account)) scopes.push(connectionAccountScope(keeper, provider, account))
       return { ...row, request: row, connection: { providerId: provider, providerLabel: label },
         operation: projected.operation, operationKey: projected.known?.key ?? name, toolName: name, scopes,
         search: row.search + normalizeActivity([name, projected.operation, projected.known?.method,
@@ -304,7 +324,7 @@ export function timelineOptions<T extends TimelineRow>(rows: readonly T[], filte
   // The clock is a facet of the current selection. Keep its other hours
   // visible while narrowing the list, including midnight (0).
   const hours = Array<number>(24).fill(0)
-  const directions: Record<Flow, number> = { in: 0, out: 0, tool: 0, patch: 0, decision: 0 }
+  const directions: Record<Flow, number> = { in: 0, out: 0, tool: 0, patch: 0, decision: 0, change: 0 }
   let total = 0
   let hiddenPatches = 0
   for (const row of rows) {

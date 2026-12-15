@@ -268,7 +268,7 @@ let prepare ~(config : Workspace.config) (row : Store.row) ~compute =
               "invitation authority changed before model dispatch" in
           same_host ~base_path:config.base_path original running in
         Radio.prepare d.wire running ~read:(fun () -> Ok payload)
-          ~compute:(fun () -> compute ~authorize) ~send)
+          ~compute:(fun () -> compute ~running ~authorize) ~send)
 ;;
 
 let observe ~(config : Workspace.config) (row : Store.row) =
@@ -308,7 +308,7 @@ let panel ~sw ~(config : Workspace.config) : Keeper_fork_service.panel =
          let unsubscribe = Lane_addon_runtime.subscribe_owner_events ~config ~package_id
              (function
                | Export_inventory_changed | Configuration_observed ->
-                 if Atomic.get live then Runner.pulse runner
+                 if Atomic.get live then Runner.station_changed runner ~installation:package_id
                | Exact_result_delivered _ -> ()) in
          Eio.Switch.on_release sw (fun () -> Atomic.set live false; unsubscribe ());
          Hashtbl.add watched package_id ())

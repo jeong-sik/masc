@@ -578,17 +578,35 @@ let request_cancel t ~now observed =
       append db ~now ~expected:r.revision r (Update Cancel))
 ;;
 
-let can_issue t (intent : row) clearance =
-  if intent.database.device <> t.device || intent.database.inode <> t.inode
-     || not (String.equal intent.database.path t.path) then Error Stale_revision
+let confirm_closed t ~now observed proof =
+  if not (held observed) then Error Invalid_transition
+  else with_current t observed ~same_input:true (fun db r ->
+    if not (Option.equal String.equal (receipt observed) (receipt r)) then Error Receipt_mismatch
+    else if Option.is_some r.resolution then Ok r
+    else append db ~now ~expected:r.revision r (Update (Destination_closed proof)))
+;;
+
+let authorized t (observed : row) allows =
+  if observed.database <> t then Error Stale_revision
   else
-    let* found = get t ~keeper:intent.input.keeper ~id:intent.id in
+    let* found = get t ~keeper:observed.input.keeper ~id:observed.id in
     match found with
-    | Some actual when Int64.equal actual.ticket intent.ticket
-                       && actual.input = intent.input && actual.phase = intent.phase ->
-      Ok (Laws.issue_allowed Int64.equal (Fork.scope actual.input)
-            actual.revision intent.revision actual.phase clearance)
+    | Some actual when Int64.equal actual.ticket observed.ticket
+                       && actual.input = observed.input && actual.phase = observed.phase ->
+      Ok (allows actual)
     | Some _ | None -> Ok false
+;;
+
+let can_compute t observed =
+  authorized t observed (fun current ->
+    current.phase = Running
+    && Laws.prepared Int64.equal current.revision (Some observed.revision))
+;;
+
+let can_issue t intent clearance =
+  authorized t intent (fun actual ->
+    Laws.issue_allowed Int64.equal (Fork.scope actual.input)
+      actual.revision intent.revision actual.phase clearance)
 ;;
 
 module Resources = Hashtbl.Make(struct

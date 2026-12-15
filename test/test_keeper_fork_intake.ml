@@ -10,7 +10,7 @@ let completion : Q.fork_completion =
   ; fk_channel = ok (Keeper_continuation_channel.dashboard ~thread_id:"review") }
 
 let stimulus c : Q.stimulus =
-  { post_id = Q.fork_completion_post_id c; arrived_at = 1.; urgency = Immediate
+  { post_id = Q.fork_completion_post_id c; arrived_at = 1.; urgency = Normal
   ; payload = Fork_completed c }
 
 let insert source state =
@@ -106,10 +106,145 @@ let admission () =
     check "one enqueued" (List.length (pending ()) = 1))
 ;;
 
+let conflicting_snapshot () =
+  let first = stimulus completion in
+  let second = stimulus {completion with fk_receipt=String.make 64 'b'} in
+  let pending state sources =
+    State.with_pending (List.fold_left Q.enqueue Q.empty sources) state in
+  let malformed state =
+    check "conflicting fork admissions cannot be recovered as separate work"
+      (Result.is_error (State.of_yojson (State.to_yojson state))) in
+  malformed (pending State.empty [first;second]);
+  malformed (pending State.empty [first;{first with urgency=Low}]);
+  let live = insert first State.empty in
+  let selection = List.hd (State.pending_selections live) in
+  let outbox,_ = ok (State.terminalize_pending_turn_completed ~applied_at:3. ~selection live) in
+  malformed (pending outbox [second])
+;;
+
+let served_in_turn () =
+  let event id urgency : Q.stimulus =
+    { post_id=id;urgency;arrived_at=0.;payload=Bootstrap } in
+  let normal = event "current-goal" Normal and low = event "other-goal" Low in
+  let initial = State.empty |> insert normal |> insert low in
+  let take digest state =
+    let pocket = stimulus {completion with fk_id=String.make 64 digest} in
+    let state = insert pocket state in
+    let selection = List.hd (State.intake_ordered_selections state) in
+    selection.source,ok (State.ack_pending ~selection state) in
+  let one,next = take '1' initial in
+  let two,next = take '2' next in
+  let three,_ = take '3' next in
+  check "existing work remains first" (one = normal);
+  check "non-immediate alternation remains in effect" (two = low);
+  check "first completed pocket keeps its place" (three = stimulus completion)
+;;
+
+let with_queue f () =
+  let base_path = Filename.temp_dir "fork-handoff" "" in
+  Fun.protect ~finally:(fun () -> remove_tree base_path)
+    (fun () -> f ~base_path ~keeper_name:"author")
+;;
+
+let unavailable_receipt ~base_path ~keeper_name =
+  let source = stimulus completion in
+  let add () = Queue.enqueue_stimulus_if_absent_result ~base_path ~keeper_name source in
+  check "admitted" (ok (add ()) = Enqueued);
+  let selections = ok (Queue.load_state_result ~base_path ~keeper_name) |> State.pending_selections in
+  let selection = List.hd selections in
+  ignore (ok (Queue.terminalize_pending_turn_completed_result ~base_path ~keeper_name
+    ~applied_at:3. ~selection ()));
+  let owner = Queue.resolve_owner_identity ~base_path ~keeper_name
+    |> Result.map_error Queue.owner_identity_error_to_string |> ok in
+  let path = Queue.For_testing.fork_receipt_path owner ~id:completion.fk_id in
+  let projected = ref 0 in
+  let append_before_retire _ _ = incr projected;Ok () in
+  let project () = Queue.project_transition_outbox_result ~base_path ~keeper_name
+      ~append_before_retire ~retain_previous:(fun _ -> false) in
+  Unix.mkdir path 0o700;
+  check "unreadable receipt refuses retirement" (Result.is_error (project ()));
+  check "no ledger append before receipt" (!projected = 0);
+  check "outbox still owns delivery" (ok (add ()) = Already_present);
+  Unix.rmdir path;
+  ok (project ());
+  check "retry confirms the only projection" (!projected = 1);
+  check "receipt also protects by-event admission" (ok (add ()) = Already_present);
+  Out_channel.with_open_bin path (fun channel -> output_string channel "conflicting digest");
+  check "conflicting evidence cannot authorize retry" (Result.is_error (add ()))
+;;
+
+let retired mode ~base_path ~keeper_name =
+  let seen () = Alcotest.fail "must not ask a date-partitioned ledger about a fork" in
+  let add source =
+    Queue.enqueue_stimulus_once_result ~already_delivered:seen ~base_path ~keeper_name source in
+  let pending () = ok (Queue.load_state_result ~base_path ~keeper_name)
+      |> State.pending_selections in
+  let only () = match pending () with
+    | [entry] -> entry
+    | _ -> Alcotest.fail "expected one queued result" in
+  let source = {(stimulus completion) with urgency=Low;arrived_at=172801.} in
+  check "fresh" (ok (add source) = Enqueued);
+  let selection = only () in
+  let before = State.pending (ok (Queue.load_state_result ~base_path ~keeper_name)) in
+  let conflicting () = add (stimulus {completion with fk_receipt=String.make 64 'c'}) in
+  check "pending identity cannot split" (Result.is_error (conflicting ()));
+  let ack () = ok (Queue.ack_pending_result ~base_path ~keeper_name ~selection ()) in
+  let project () =
+    let append_before_retire _ _ = Ok () in
+    let retain_previous _ = false in
+    ok (Queue.project_transition_outbox_result ~append_before_retire ~retain_previous
+          ~base_path ~keeper_name) in
+  let terminal selection =
+    ignore (ok (Queue.terminalize_pending_turn_completed_result ~base_path ~keeper_name
+        ~applied_at:17. ~selection ()));
+    if selection.source.post_id = source.post_id then
+      check "outbox identity cannot split" (Result.is_error (conflicting ()));
+    project () in
+  (match mode with
+   | `Direct -> ack ()
+   | `Guarded ->
+     let withhold () = Ok (None : string option) in
+     check "guarded ACK" (ok (Queue.ack_pending_unless_result ~base_path ~keeper_name
+         ~selection ~withhold ()) = Ack_committed)
+   | `Interrupted ->
+     let before_write () = failwith "interrupted before the queue snapshot" in
+     check "snapshot failed" (Result.is_error (Queue.For_testing.ack_pending_with_before_write
+           ~before_write ~base_path ~keeper_name ~selection ()));
+     check "pending stays authoritative" (only () = selection);
+     check "pending and receipt do not duplicate" (ok (add source) = Already_present);
+     ack ()
+   | `Projected ->
+     terminal selection;
+     let other = stimulus {completion with fk_id=String.make 64 '2'} in
+     check "unrelated handoff" (ok (add other) = Enqueued);
+     terminal (only ()));
+  Queue.For_testing.reset_snapshot_cache_for_testing ();
+  check "after consumption" (pending () = []);
+  check "priority and clock rollback cannot duplicate a delivery"
+    (ok (add (stimulus completion)) = Already_present);
+  check "whole queue replacement cannot restore a retired source"
+    (Result.is_error (Queue.update_result ~base_path ~keeper_name (fun _ -> before)));
+  check "a replay keeps the queue empty" (pending () = []);
+  let changed = {completion with fk_channel=Keeper_continuation_channel.unrouted "changed"} in
+  check "cannot redirect consumed result" (Result.is_error (add (stimulus changed)));
+  check "cannot substitute a result under this id"
+    (Result.is_error (add (stimulus {completion with fk_receipt=String.make 64 'b'})));
+  check "other owner has no commitment"
+    (ok (Queue.enqueue_stimulus_once_result ~already_delivered:seen
+           ~base_path ~keeper_name:"other" source) = Enqueued)
+;;
+
 let () =
   let case label run = Alcotest.test_case label `Quick run in
   Alcotest.run "Keeper fork delivery"
     [ "queue", [case "receipt, restart, ownership and consumption" roundtrip;
                 case "mismatched or malformed receipt" reject_mismatch;
-                case "only the unclaimed source can be forked" admission] ]
+                case "only the unclaimed source can be forked" admission;
+                case "conflicting snapshot" conflicting_snapshot;
+                case "regular work is not starved by results" served_in_turn];
+      "receipt", [case "unreadable receipt then recovery" (with_queue unavailable_receipt);
+                  case "direct ACK" (with_queue (retired `Direct));
+                  case "guarded ACK" (with_queue (retired `Guarded));
+                  case "interrupted strict write" (with_queue (retired `Interrupted));
+                  case "projected and replaced across clock rollback" (with_queue (retired `Projected))] ]
 ;;

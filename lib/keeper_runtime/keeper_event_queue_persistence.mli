@@ -363,6 +363,7 @@ module For_testing : sig
   (** Inject failure on the initial retained-receipt write or its
       confirmation without changing the queue checkpoint callbacks. *)
 
+  val fork_receipt_path : owner_identity -> id:string -> string
   val board_receipt_path : owner_identity -> candidate_id:string -> string
   val verdict_receipt_path : owner_identity -> post_id:string -> string
 
@@ -745,7 +746,7 @@ val enqueue_or_claim_once_result :
   base_path:string -> keeper_name:string -> Keeper_event_queue.stimulus ->
   ((enqueue_stimulus_result, 'a) Either.t, string) result
 (** Under the owner lock, after proving absence from the queue, outbox
-    and reaction ledger, [claim] may commit the source to a different
+    and the source's durable receipts, [claim] may commit the source to a different
     durable owner. Return [Some] only for a committed claim or its exact
     replay. [None] admits to the normal queue before releasing the lock.
     No model, network I/O or re-entry into this queue is permitted in [claim]. *)
@@ -764,8 +765,9 @@ val enqueue_stimulus_once_result :
     confirmed: by this call, or by an earlier strict commit in this process
     whose snapshot and transition WAL are still the files on disk. That replay
     writes nothing and does not run [after_commit] again.
-    [already_delivered] must return an error when absence is unproven; it runs
-    only when the source is absent from the full state. *)
+    [already_delivered] must return an error when absence is unproven. It
+    runs only when the source is absent from the full state. Forks have
+    their own date-independent identity receipt in place of this lookup. *)
 
 val with_stimulus_admission :
   ?after_commit:(Keeper_event_queue.t -> unit) ->

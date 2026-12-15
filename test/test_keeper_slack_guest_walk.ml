@@ -590,9 +590,23 @@ let test_fork_replay_and_delivery () =
           let deliver () = require (Service.deliver ~base_path cancelled ~receipt) in
           check string "durable commit" receipt (deliver ());
           check string "lost ack replay" receipt (deliver ());
-          check int "one arrival" 1
-            (List.length (require (Keeper_registry_event_queue.pending_selections_result
-              ~base_path keeper)));
+          let queue () = require (Keeper_registry_event_queue.pending_selections_result ~base_path keeper) in
+          let selection = match queue () with
+            | [only] -> only | _ -> fail "expected one fork handoff" in
+          check bool "new results preserve ordinary work"
+            true (selection.source.urgency = Keeper_event_queue.Normal);
+          (match require (Keeper_registry_event_queue.terminalize_pending_turn_completed_result
+              ~base_path keeper ~applied_at:1. ~selection) with
+           | Turn_source_acked (Acked _) -> ()
+           | Turn_source_acked (Ack_committed_followup_failed {detail;_}) -> fail detail
+           | Turn_source_acked (Already_acked _) | Turn_selection_withdrawn ->
+             fail "the first accepted turn was not projected");
+          let state = require (Keeper_event_queue_persistence.load_state_result
+              ~base_path ~keeper_name:keeper) in
+          check bool "handoff survives outbox retirement" true
+            (Keeper_event_queue_state.transition_outbox state = []);
+          check string "lost producer ACK after consumption" receipt (deliver ());
+          check int "no second parent turn" 0 (List.length (queue ()));
           let retired = require (Masc_test_deps.meta_of_json_fixture
             (`Assoc ["name", `String keeper; "trace_id", `String "retired"])) in
           Keeper_registry.For_testing.unsafe_put_entry ~base_path keeper {registered with meta=retired};

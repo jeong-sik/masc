@@ -51,14 +51,21 @@ type hooks =
 
 type t
 
-val start : sw:Eio.Switch.t -> Store.t -> hooks -> t
+val start : ?sleep:(float -> unit) -> sw:Eio.Switch.t -> Store.t -> hooks -> t
 (** Invoke once for a workspace, after previous writers have exited. The
-    server switch owns the supervisor. It must outlive tool invocations. *)
+    server switch owns the supervisor. It must outlive tool invocations.
+    [sleep] is the scheduler clock for a displaced question. The default
+    uses Eio's monotonic clock. It never times out a worker RPC. *)
 val signal : t -> unit
 (** Request discovery after ordinary intake, cancellation or owner changes.
     These hints coalesce and do not retry a deferred station. *)
+val unchanged_inventory : t -> Keeper_fork.input -> unit -> bool
+(** Capture the installation version before a yielding authority check.
+    Calling the returned check performs only an atomic read. *)
+val station_changed : t -> installation:string -> unit
+(** Invalidate only reads bound to this installation's previous inventory. *)
 val pulse : t -> unit
-(** Release deferred station reads on export readiness or maintenance. *)
+(** Retry deferred reads on maintenance without invalidating other reads. *)
 val submit : t -> Keeper_fork.input -> (Store.admission, Store.error) result
 val cancel : t -> Store.row -> (Store.row, Store.error) result
 (** A committed request can be [Stopping] until its exact child exits. *)

@@ -82,10 +82,10 @@ let hooks ~slots ~deliver : R.hooks =
   ; error=(fun ~keeper:_ detail -> Format.eprintf "%s@." detail) }
 ;;
 
-let serve db hooks f =
+let serve ?sleep db hooks f =
   Eio_main.run (fun env ->
     Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 10. (fun () ->
-      Eio.Switch.run (fun sw -> f (R.start ~sw db hooks))))
+      Eio.Switch.run (fun sw -> f (R.start ?sleep ~sw db hooks))))
 ;;
 
 let slow_preflight db =
@@ -160,7 +160,7 @@ let suspended_conversation db =
   require "second still waits" ((Option.get (ok (S.get db ~keeper ~id:second.id))).phase = Waiting)
 ;;
 
-let superseded_read db =
+let superseded_read ~changed db =
   let waiting = add db (question "authority") in
   let reading,begun = P.create () and released,allow = P.create () in
   let done_,finish = P.create () in
@@ -175,11 +175,150 @@ let superseded_read db =
   serve db {(hooks ~slots:1 ~deliver) with panel} (fun runner ->
     P.await reading;
     R.pulse runner;
+    R.station_changed runner ~installation:(if changed then "studio" else "elsewhere");
     P.resolve allow ();
     P.await done_);
-  require "superseded answer never reaches the model" (!ran = [2]);
+  require "only original station changes invalidate a read" (!ran = [if changed then 2 else 1]);
   require "original ticket still settles"
     (Option.is_some (Option.get (ok (S.get db ~keeper ~id:waiting.id))).joined)
+;;
+
+let paused_read db =
+  ignore (add db (question "paused"));
+  let reading,begun = P.create () and released,allow = P.create () in
+  let paused,observed = P.create () and done_,finish = P.create () in
+  let active = ref true and reads = ref 0 and entered = ref [] in
+  let active_trace ~keeper:_ =
+    if !active then Some trace else (ignore (P.try_resolve observed () : bool);None) in
+  let panel _ =
+    incr reads;
+    let attempt = !reads in
+    if attempt = 1 then (P.resolve begun (); P.await released);
+    R.Prepared (fun r -> entered := attempt :: !entered;proposal r.id) in
+  let deliver _ ~receipt = P.resolve finish (); Ok receipt in
+  serve db {(hooks ~slots:1 ~deliver) with panel;active_trace} (fun runner ->
+    P.await reading;
+    active := false; R.signal runner;
+    P.await paused;
+    active := true; R.signal runner;
+    Eio.Fiber.yield ();
+    P.resolve allow ();
+    P.await done_);
+  require "same trace must recheck after a pause" (!entered = [2])
+;;
+
+let interrupted_grant db =
+  let r = add db (thought "stop") in
+  let done_,finish = P.create () and calls = ref 0 and stopped = ref false in
+  let run f =
+    let value = f () in
+    if not !stopped then (
+      let current = Option.get (ok (S.get db ~keeper ~id:r.id)) in
+      if current.phase = Running then (
+        stopped := true;
+        ignore (ok (S.request_cancel db ~now:2. current))));
+    value in
+  let deliver (row:S.row) ~receipt =
+    require "cancellation survives racing claim" (row.phase = Ready Cancelled);
+    P.resolve finish ();Ok receipt in
+  let prepare (row:S.row) = incr calls;proposal row.id in
+  serve db {(hooks ~slots:1 ~deliver) with prepare;io={run}} (fun _ -> P.await done_);
+  require "no model on a cancelled reservation" (!stopped && !calls = 0)
+;;
+
+let displaced ~slow db =
+  let question = add db (question "expires") in
+  let first = add db (thought "first") in
+  let other = add db (thought "other") in
+  let started,enter = P.create () and answered,ready = P.create () in
+  let later,second = P.create () and done_,finish = P.create () in
+  let checked = ref 0 and runs = ref [] and delivered = ref 0 and outdated = ref false in
+  let panel _ =
+    incr checked;
+    match !checked with
+    | 1 ->
+      P.await started;
+      P.resolve ready ();
+      R.Prepared (fun row -> outdated := true;proposal row.id)
+    | n ->
+      if n = 2 && slow then P.await later;
+      R.Prepared (fun r ->
+        runs := r.id :: !runs;
+        R.Failed "invitation withdrawn") in
+  let prepare (row:S.row) =
+    runs := row.id :: !runs;
+    if row.id = first.id then (P.resolve enter (); P.await answered)
+    else P.resolve second ();
+    proposal row.id in
+  let deliver _ ~receipt =
+    incr delivered;
+    if !delivered = 3 then P.resolve finish ();
+    Ok receipt in
+  serve db {(hooks ~slots:1 ~deliver) with panel;prepare} (fun _ -> P.await done_);
+  require "first payload discarded before model" (not !outdated && !checked > 1);
+  let expected = if slow then [first.id;other.id;question.id] else [first.id;question.id;other.id] in
+  require "fast rechecks get one turn and slow ones cannot occupy it" (List.rev !runs = expected)
+;;
+
+let repeated_contention db =
+  let panelist = add db (question "contest") in
+  let count = 7 in
+  ignore (List.init count (fun n -> add db (thought (string_of_int n))));
+  (* Simulate a station that takes longer than the first two chances.
+     At a longer opportunity, the read finishes before any later job.
+     No wall clock or scheduler speed participates in this test. *)
+  let alarms = ref [] and reads = ref 0 and started = ref [] in
+  let waiters = Queue.create () and finished,finish = P.create () in
+  let sleep duration =
+    alarms := duration :: !alarms;
+    if List.length !alarms <= 2 then Eio.Fiber.yield () else Eio.Fiber.await_cancel () in
+  let prepare (row:S.row) =
+    started := row.id :: !started;
+    if not (Queue.is_empty waiters) then P.resolve (Queue.take waiters) ();
+    proposal row.id in
+  let panel _ =
+    incr reads;
+    if !reads <= 3 then (
+      let ready,release = P.create () in
+      Queue.add release waiters;
+      P.await ready);
+    R.Prepared prepare in
+  let delivered = ref 0 in
+  let deliver _ ~receipt =
+    incr delivered;
+    if !delivered = count+1 then P.resolve finish ();
+    Ok receipt in
+  serve ~sleep db {(hooks ~slots:1 ~deliver) with prepare;panel} (fun _ -> P.await finished);
+  require "a delayed question does not wait for the queue to empty"
+    (List.nth (List.rev !started) 3 = panelist.id);
+  require "observed displacement increases the next opportunity"
+    (match List.rev !alarms with a::b::c::_ -> a<b && b<c | _ -> false)
+;;
+
+let observation_after_ack db =
+  let q = add db (question "unconfirmed") in
+  let r = Option.get (ok (S.claim db ~keeper ~trace ~slots:1 ~now:2.)) in
+  let step r c = ok (S.change db ~now:3. r c) in
+  let draft : F.draft = {text="line";runtime="model";input_tokens=None;output_tokens=None} in
+  let uncertain = step (step r (Begin_effect (draft, Authorized))) (Outcome_unknown "lost") in
+  let next = add db (question "later") in
+  let reading,begin_read = P.create () and done_,finish = P.create () and calls = ref 0 in
+  let deliver (row:S.row) ~receipt =
+    if row.id = q.id then P.await reading else if row.id = next.id then P.resolve finish ();
+    Ok receipt in
+  let observe _ =
+    incr calls;
+    if !calls > 1 then None
+    else (
+      P.resolve begin_read ();
+      while Option.is_none (Option.get (ok (S.get db ~keeper ~id:q.id))).joined do
+        Eio.Fiber.yield ()
+      done;
+      Some "original destination closed") in
+  serve db {(hooks ~slots:1 ~deliver) with observe} (fun _ -> P.await done_);
+  let released = Option.get (ok (S.get db ~keeper ~id:q.id)) in
+  require "no second read needed" (!calls = 1 && not (S.held released));
+  require "original uncertainty unchanged" (S.receipt uncertain = S.receipt released)
 ;;
 
 let concurrent_observation db =
@@ -275,7 +414,14 @@ let () =
     ; "supervision", [case "second read takes no slot" slow_preflight;
                       case "old reads cannot re-deliver" interleaving;
                       case "other sealed conversation at the same station" suspended_conversation;
-                      case "owner changes while reading" superseded_read;
+                      case "owner changes while reading" (superseded_read ~changed:true);
+                      case "other installations retain their read" (superseded_read ~changed:false);
+                      case "fresh check when a slot opens" (displaced ~slow:false);
+                      case "unresponsive recheck releases capacity" (displaced ~slow:true);
+                      case "same owner returned after a pause" paused_read;
+                      case "cancel before model dispatch" interrupted_grant;
+                      case "repeated displacement" repeated_contention;
+                      case "closure after acceptance" observation_after_ack;
                       case "one receipt during closure" concurrent_observation;
                       case "distinct installations have a read budget" read_limit;
                       case "check each destination once per pulse" observation_budget] ]

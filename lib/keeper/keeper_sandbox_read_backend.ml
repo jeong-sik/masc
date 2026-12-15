@@ -398,10 +398,15 @@ let run_command_with_capture ?read_authority ?turn_sandbox_factory
         let head_program =
           match command_argv with prog :: _ -> prog | [] -> "?"
         in
-        match Keeper_sandbox_runtime.ensure_keeper_sandbox_image_present ~image ~timeout_sec with
-        | Error err ->
+        match
+          Keeper_sandbox_runtime.ensure_keeper_sandbox_image_present_with_class
+            ~image ~timeout_sec
+        with
+        | Error failure ->
           Error
-            (Printf.sprintf "docker_%s_failed: image_not_found: %s" head_program err)
+            (Keeper_sandbox_runtime.docker_image_preflight_failure_message
+               ~prefix:(Printf.sprintf "docker_%s_failed" head_program)
+               failure)
         | Ok () ->
         match Keeper_sandbox_runtime.ensure_keeper_sandbox_runtime ~timeout_sec with
         | Error err -> Error err

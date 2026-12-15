@@ -22,12 +22,6 @@ let restore key prior =
   | None -> unsetenv key
 ;;
 
-let with_env key value f =
-  let prior = Sys.getenv_opt key in
-  Unix.putenv key value;
-  Fun.protect ~finally:(fun () -> restore key prior) f
-;;
-
 let without_env key f =
   let prior = Sys.getenv_opt key in
   unsetenv key;
@@ -74,7 +68,7 @@ let write_file path contents =
 let with_explicit_voice_config contents f =
   with_temp_dir "voice-capture-refusal-" @@ fun root ->
   without_env "MASC_CONFIG_DIR" @@ fun () ->
-  with_env "MASC_BASE_PATH" root @@ fun () ->
+  Masc_test_deps.with_workspace root @@ fun () ->
   let path = Voice_config.config_path () in
   mkdir_p (Filename.dirname path);
   write_file path contents;

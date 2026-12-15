@@ -281,7 +281,7 @@ let test_uses_explicit_base_path_not_ambient_resolver () =
        ~keepers_dir:ambient_keepers_dir
        ~keeper_id:"ambient"
        [ fact "ambient fact" ]);
-  with_env "MASC_BASE_PATH" ambient_base (fun () ->
+  Masc_test_deps.with_workspace ambient_base (fun () ->
     let json = Health.keeper_memory_health_http_json ~base_path:target_base in
     Alcotest.(check (list string)) "explicit base path" [ "target" ] (keeper_ids json))
 ;;

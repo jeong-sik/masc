@@ -4382,7 +4382,7 @@ function spotifyCut(kind, elapsed, remaining, song = "A", channel = "main") {
     return { ...poll, playing: { ...spotify(song).playing, ...timing,
       started_at: 1200, ends_at: poll.now + remaining } };
   }
-  const stage = { ...timing, started: 1200, spotify_uri: "spotify:track:" + song.repeat(22) };
+  const stage = { ...timing, started: 1200, until: poll.now + remaining, spotify_uri: "spotify:track:" + song.repeat(22) };
   if (kind === "track") stage.track = spotify(song).playing.track;
   return { ...poll, stage };
 }
@@ -4405,6 +4405,28 @@ test("a pending Spotify card and controller follow a closer cut for the same rec
       assert.equal(r.radio.manualSpotify("slot"), false);
       if (!block) assert.deepEqual(r.events.filter(([k]) => k !== "pause"), []);
       r.radio.stop();
+    }
+  }
+});
+
+test("a delayed Spotify poll cannot extend the cut beyond the station's actual extension", async () => {
+  for (const kind of ["segment", "track", "stage"]) {
+    for (const [extend, wait, live] of [[0, 0.5, false], [5, 0.5, true], [5, 5.5, false]]) {
+      for (const block of [true, false]) {
+        const r = block ? spotifyScriptReceiver() : spotifySetup();
+        r.radio.sync(spotifyCut(kind, 118, 2));
+        await flush();
+        r.advance(1.8);
+        r.radio.sync(spotifyCut(kind, 118.2, 1.8 + extend));
+        r.advance(wait);
+        if (block) r.block();
+        else r.connect();
+        await flush();
+        if (block) assert.equal(r.spotifyFrame.children.length, live ? 1 : 0, kind);
+        else assert.deepEqual(r.events.filter(([k]) => k !== "pause"),
+          live ? [["seek", 120], ["play", "spotify:track:" + "A".repeat(22)]] : [], kind);
+        r.radio.stop();
+      }
     }
   }
 });

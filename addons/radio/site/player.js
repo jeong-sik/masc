@@ -399,12 +399,22 @@
 
   // Capture this response's airtime. Later polls can arrive before metadata or
   // decoding finishes and must not reset the clock for an in-flight start.
-  function playbackClock(part, at = lastSyncAt, drift = lastSyncExtraDrift) {
+  function playbackClock(part, at = lastSyncAt, drift = lastSyncExtraDrift, previous = null) {
     const elapsed = Math.max(0, Number(part.elapsed) || 0);
-    const initial = elapsed + drift;
+    let initial = elapsed + drift;
     const end = Number.isFinite(part.remaining) ? elapsed + part.remaining
       : Number.isFinite(part.duration) ? part.duration : Infinity;
-    return { end, position: () => initial + (performance.now() - at) / 1000 };
+    const cut = part.ends_at ?? part.until;
+    if (previous && Number.isFinite(previous.end) && Number.isFinite(end)) {
+      // For the same recording a later response may be slower. Allow
+      // only the station's actual change to the cut to extend the deck.
+      const change = Number.isFinite(cut) && Number.isFinite(previous.cut)
+        ? cut - previous.cut : end - previous.end;
+      const remaining = (previous.deadline - at) / 1000 + change;
+      initial = Math.max(initial, end - remaining);
+    }
+    return { end, cut, deadline: at + (end - initial) * 1000,
+      position: () => initial + (performance.now() - at) / 1000 };
   }
 
   function gestureSilent() {
@@ -1329,7 +1339,7 @@
         const at = lastSyncOnAir?.now;
         if (Number.isFinite(observed) && Number.isFinite(at) && at <= observed) return;
         observed = at;
-        clock = playbackClock(part);
+        clock = playbackClock(part, lastSyncAt, lastSyncExtraDrift, clock);
       },
     };
     spotifyRequest = request;

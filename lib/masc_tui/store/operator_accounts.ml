@@ -183,9 +183,11 @@ let credential_is_broken = function
   | None ->
       false
 
-let window_short (w : Wire_runtime.usage_window) =
+let window_short (m : Model.t) (w : Wire_runtime.usage_window) =
   let label = Usage_window_text.compact_label w.kind in
-  match Usage_window_text.used_pct w with
+  if Runtime_store.meter_awaits_observation ~now_unix:m.freshness.last_wall_unix w then
+    label ^ say m ~ko:" 관측 대기" ~en:" awaiting update"
+  else match Usage_window_text.used_pct w with
   | Some pct -> label ^ " " ^ Usage_window_text.format_used_pct pct
   | None -> label
 
@@ -197,7 +199,7 @@ let usage_summary m (acct : Wire_runtime.account_usage) =
       say m ~ko:"한도 창 없음" ~en:"no windows"
   | Wire_runtime.Account_reported [] -> say m ~ko:"한도 창 없음" ~en:"no windows"
   | Wire_runtime.Account_reported windows ->
-      windows |> List.map window_short |> String.concat " · "
+      windows |> List.map (window_short m) |> String.concat " · "
 
 let row_text m (acct : Wire_runtime.account_usage) =
   let credential =
@@ -220,7 +222,7 @@ let window_detail m ~now_unix (w : Wire_runtime.usage_window) =
           ~en:(" · resets in " ^ Format_val.format_duration_s (ts -. now_unix))
     | Some _ | None -> ""
   in
-  "  " ^ window_short w ^ reset
+  "  " ^ window_short m w ^ reset
 
 let names_or ~empty names =
   match names with [] -> empty | names -> String.concat ", " names

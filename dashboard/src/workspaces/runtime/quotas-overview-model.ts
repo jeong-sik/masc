@@ -707,7 +707,9 @@ function buildAccountRow(
       .map((chip) => (!isMeteredChip(chip) && (chip.kind === 'credit_or_note' || chip.kind === 'reset_elapsed') ? chip.text : ''))
       .filter((t) => t.length > 0)
       .join(' · ') || '가용'
-    summaryObserved = oldestObservation(windows.filter((chip) => chip.kind === 'credit_or_note'))
+    summaryObserved = oldestObservation(
+      windows.filter((chip) => chip.kind === 'credit_or_note' && !isMeteredChip(chip)),
+    )
   }
 
   return {

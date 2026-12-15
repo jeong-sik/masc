@@ -1536,6 +1536,18 @@ let is_window_spent_at ~now_unix (w : Wire_runtime.usage_window) =
 let window_spent ~now_unix w =
   is_window_spent_at ~now_unix:(valid_now_unix (Some now_unix)) w
 
+let meter_awaits_observation ~now_unix (w : Wire_runtime.usage_window) =
+  match w.role, w.utilization with
+  | Wire_runtime.Role_unclassified_limit,
+    (Wire_runtime.Util_percent _ | Wire_runtime.Util_fraction _) ->
+      is_window_reset_elapsed ~now_unix:(valid_now_unix (Some now_unix)) w
+  | (Wire_runtime.Role_gates_model_calls | Wire_runtime.Role_counts_other_use), _
+  | Wire_runtime.Role_unclassified_limit,
+    ( Wire_runtime.Util_usd _ | Wire_runtime.Util_credit_balance _
+    | Wire_runtime.Util_credit_unlimited | Wire_runtime.Util_credit_overage _
+    | Wire_runtime.Util_credit_retracted ) ->
+      false
+
 let window_reset_for_display ~now_unix (w : Wire_runtime.usage_window) =
   match w.resets_at_unix with
   | Some t when t <= now_unix && window_spent ~now_unix w -> None

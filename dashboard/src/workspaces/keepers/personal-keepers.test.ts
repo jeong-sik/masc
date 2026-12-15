@@ -819,7 +819,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
         u.startsWith('/api/v1/keepers')
         || u.startsWith('/api/v1/config/schema')
         || u.startsWith('/api/v1/infra/sandboxes')
-        || u.startsWith('/api/v1/candle/ledger')
+        || gqlOp(u) === 'KeeperCandleLedgerQuery'
         || u.startsWith('/api/v1/workspace')
         || u.startsWith('/api/v1/lsp'),
       )).toBe(false)

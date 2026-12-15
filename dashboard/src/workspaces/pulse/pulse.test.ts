@@ -48,6 +48,10 @@ import {
 } from '../../shell/shell-state'
 import type { ReviewObservation } from '../../lib/review-observation'
 import {
+  gqlCandleLedgerReady,
+  isPulseCandleLedgerRead,
+} from '../../test-support/candle-graphql'
+import {
   isRuntimeAccountsGqlUrl,
   runtimeAccountsForbiddenGqlBody,
   runtimeAccountsGqlBody,
@@ -768,6 +772,20 @@ describe('PulseWorkspace DOM Integration', () => {
           },
         })
       }
+      if (isPulseCandleLedgerRead(input)) {
+        return json({
+          data: gqlCandleLedgerReady({
+            ledgerState: 'MISSING',
+            totalEvents: 0,
+            policy: {
+              configuration: 'OFF',
+              disabledReason: null,
+              pricingMode: 'OFF',
+              halfLife: { mode: 'OFF', halfLifeHours: null, halfLifeSec: null },
+            },
+          }),
+        })
+      }
       if (url.startsWith('/graphql')) {
         return json({
           data: {
@@ -787,9 +805,6 @@ describe('PulseWorkspace DOM Integration', () => {
             },
           },
         })
-      }
-      if (url.includes('/api/v1/candle/ledger')) {
-        return json({ schema_version: 1, instance_id: 'i1', generated_at_unix: 1, data: { ledger_state: 'missing', total_events: 0, policy: { configuration: 'off', disabled_reason: null, pricing_mode: 'off', half_life: { mode: 'off', half_life_hours: null } }, supply: { issued_milli: '0', burned_milli: '0', circulating_milli: '0', active_keepers: 0 } } })
       }
       return json({})
     })
@@ -1712,7 +1727,7 @@ describe('PulseWorkspace DOM Integration', () => {
       const url = String(input)
       if (
         (url.startsWith('/graphql') && url.includes('PulseDataWorldMemoryQuery'))
-        || url.includes('/api/v1/candle/ledger')
+        || isPulseCandleLedgerRead(input)
         || isKeepersRosterGqlUrl(url)
       ) {
         return new Response(JSON.stringify({ error: 'backend timeout' }), {

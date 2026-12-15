@@ -34,6 +34,14 @@ import { resourceCache } from '../../core/resource-cache'
 import { resetPortraitCacheForTests } from '../../lib/portrait-cache'
 import { shellToasts } from '../../shell/shell-state'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
+import { mapRelayCandleTabLedger } from '../../api/candle-relay'
+import {
+  gqlCandleLedgerReady,
+  gqlGoalCandleObserved,
+  isCandleTabLedgerRead,
+  isGoalCandleObservationRead,
+  parseCandleGraphqlRequest,
+} from '../../test-support/candle-graphql'
 import {
   gqlKeeperAskFromRest,
   gqlKeeperAsksListData,
@@ -51,7 +59,6 @@ import {
   buildCandleTrendSeries,
   checkTaskGoalLinkable,
   computeTaskFilterCounts,
-  decodeCandleLedger,
   decodeGoalConfirmation,
   decodeGoalPhaseStrict,
   formatMilliCandles,
@@ -2425,57 +2432,60 @@ describe('workspaces/work', () => {
     expect(formatMilliCandles(null)).toBe('없음')
 
     const samplePayload = {
-      ledger_state: 'present',
-      total_events: 2,
-      balance_error: null,
+      __typename: 'CandleLedgerReady' as const,
+      ledgerState: 'PRESENT' as const,
+      totalEvents: 2,
+      balanceError: null,
       policy: {
-        configuration: 'enabled',
-        disabled_reason: null,
-        pricing_mode: 'supply_scaled',
-        half_life: { mode: 'decay', half_life_hours: 168, half_life_sec: 604800 },
-        half_life_sec: 604800,
+        configuration: 'ENABLED' as const,
+        disabledReason: null,
+        pricingMode: 'SUPPLY_SCALED' as const,
+        halfLife: { mode: 'DECAY' as const, halfLifeHours: 168, halfLifeSec: 604800 },
       },
       supply: {
-        issued_milli: '50000',
-        burned_milli: '0',
-        circulating_milli: '42500.5',
-        total_supply_milli: '50000',
-        active_keepers: 1,
+        issuedMilli: '50000',
+        burnedMilli: '0',
+        circulatingMilli: '42500.5',
+        totalSupplyMilli: '50000',
+        activeKeepers: 1,
       },
       balances: [
         {
           keeper: 'sangsu',
-          balance_milli: 50000,
-          decayed_milli: '42500.5',
-          last_event_unix: 1732430000,
-          owned_items: ['crown'],
-          equipped: { face: null, neck: null, head: 'crown', hand: null, base: null },
+          balanceMilli: '50000',
+          decayedMilli: '42500.5',
+          lastEventUnix: 1732430000,
+          ownedItems: ['crown'],
+          equipped: { face: null, neck: null, head: 'crown', hand: null, base: null, back: null },
         },
       ],
       diagnostics: {
-        unattributed_count: 0,
-        backlog_fenced_count: 0,
-        zero_linked_tasks_goals: 0,
-        held_windows_count: 1,
+        unattributedCount: 0,
+        backlogFencedCount: 0,
+        zeroLinkedTasksGoals: 0,
+        heldWindowsCount: 1,
         items: [
           {
-            goal_id: 'goal-held-1',
+            goalId: 'goal-held-1',
             title: 'Held Payout Goal',
-            kind: 'candidate_window_held',
+            kind: 'CANDIDATE_WINDOW_HELD' as const,
+            reason: null,
             observation: 'Waiting for candidate fence',
-            linked_task_count: 2,
-            at_unix: 1732430000,
-            diagnostic_hint: 'Release hold after verifying linked tasks',
+            linkedTaskCount: 2,
+            candidateTaskCount: null,
+            candidateKeeperCount: null,
+            atUnix: 1732430000,
+            diagnosticHint: 'Release hold after verifying linked tasks',
           },
         ],
       },
-      recent_events: [
-        { seq: 1, at_unix: 1732400000, at_rfc3339: '2026-11-24T00:00:00Z', kind: 'paid', total_milli: '30000' },
-        { seq: 2, at_unix: 1732430000, at_rfc3339: '2026-11-24T08:00:00Z', kind: 'paid', total_milli: '20000' },
+      recentEvents: [
+        { seq: 1, atUnix: 1732400000, atRfc3339: '2026-11-24T00:00:00Z', kind: 'PAID' as const, totalMilli: '30000', amountMilli: null, allocations: [] },
+        { seq: 2, atUnix: 1732430000, atRfc3339: '2026-11-24T08:00:00Z', kind: 'PAID' as const, totalMilli: '20000', amountMilli: null, allocations: [] },
       ],
     }
 
-    const decoded = decodeCandleLedger(samplePayload)
+    const decoded = mapRelayCandleTabLedger(samplePayload)
     expect(decoded.ok).toBe(true)
     if (decoded.ok) {
       expect(decoded.value.supply.circulatingMilli).toBe(42500.5)
@@ -2499,20 +2509,19 @@ describe('workspaces/work', () => {
           headers: { 'Content-Type': 'image/png' },
         })
       }
-      if (url.startsWith('/api/v1/candle/ledger')) {
-        return jsonResponse({ schema_version: 1, instance_id: 'i1', generated_at_unix: 1, data: samplePayload })
+      if (isCandleTabLedgerRead(input, init)) {
+        return jsonResponse({ data: { candleLedger: samplePayload } })
       }
       if (url === '/health?full=1') {
         return jsonResponse({ paths: { effective_base_path: '/work', effective_masc_root: '/work/.masc' } })
       }
-      if (url.startsWith('/api/v1/dashboard/goals/candle?')) {
-        expect(new URLSearchParams(url.split('?')[1]).get('expected_masc_root')).toBe('/work/.masc')
+      if (isGoalCandleObservationRead(input, init)) {
+        const parsed = parseCandleGraphqlRequest(input, init)
+        expect(parsed?.vars.expectedMascRoot).toBe('/work/.masc')
         return jsonResponse({
-          goal_id: 'goal-held-1',
-          ledger: {
-            state: 'observed',
-            payout: { state: 'held', origin: 'stored', request_id: 'request-1', verification_run_id: 'verification-2' },
-          },
+          data: gqlGoalCandleObserved({
+            goalId: 'goal-held-1',
+          }),
         })
       }
       if (url === '/api/v1/dashboard/goals/candle/hold/release' && init?.method === 'POST') {
@@ -3199,6 +3208,20 @@ describe('workspaces/work', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (isGoalsVerificationRead(url, init)) return gqlVerificationRequests()
+      if (isCandleTabLedgerRead(input, init)) {
+        return jsonResponse({
+          data: gqlCandleLedgerReady({
+            totalEvents: 1,
+            supply: {
+              issuedMilli: '1000',
+              burnedMilli: '0',
+              circulatingMilli: '1000',
+              totalSupplyMilli: '1000',
+              activeKeepers: 1,
+            },
+          }),
+        })
+      }
       if (url.startsWith('/graphql')) {
         return gqlGoals([
           gqlGoal({
@@ -3210,41 +3233,6 @@ describe('workspaces/work', () => {
             procedure: 'Run vitest',
           }),
         ])
-      }
-      if (url.startsWith('/api/v1/candle/ledger')) {
-        return jsonResponse({
-          schema_version: 1,
-          instance_id: 'i1',
-          generated_at_unix: 1000,
-          data: {
-            ledger_state: 'present',
-            total_events: 1,
-            balance_error: null,
-            policy: {
-              configuration: 'enabled',
-              disabled_reason: null,
-              pricing_mode: 'supply_scaled',
-              half_life: { mode: 'decay', half_life_hours: 168, half_life_sec: 604800 },
-              half_life_sec: 604800,
-            },
-            supply: {
-              issued_milli: '1000',
-              burned_milli: '0',
-              circulating_milli: '1000',
-              total_supply_milli: '1000',
-              active_keepers: 1,
-            },
-            balances: [],
-            recent_events: [],
-            diagnostics: {
-              held_windows_count: 0,
-              unattributed_count: 0,
-              backlog_fenced_count: 0,
-              zero_linked_tasks_goals: 0,
-              items: [],
-            },
-          },
-        })
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -4309,51 +4297,33 @@ describe('workspaces/work', () => {
           ])
         }
         if (asked.includes('TaskSourcesExecutionQuery')) return gqlTasks([])
+        if (isCandleTabLedgerRead(input, init)) {
+          return jsonResponse({
+            data: gqlCandleLedgerReady({
+              diagnostics: {
+                heldWindowsCount: 1,
+                unattributedCount: 0,
+                backlogFencedCount: 0,
+                zeroLinkedTasksGoals: 0,
+                items: [
+                  {
+                    kind: 'CANDIDATE_WINDOW_HELD',
+                    goalId: 'goal-rbac-1',
+                    title: 'Ship RBAC',
+                    reason: null,
+                    observation: 'Held',
+                    linkedTaskCount: 0,
+                    candidateTaskCount: null,
+                    candidateKeeperCount: null,
+                    diagnosticHint: 'Pending release',
+                    atUnix: 1000,
+                  },
+                ],
+              },
+            }),
+          })
+        }
         return gqlPlanning()
-      }
-      if (url.startsWith('/api/v1/candle/ledger')) {
-        return jsonResponse({
-          schema_version: 1,
-          instance_id: 'i1',
-          generated_at_unix: 1000,
-          data: {
-            ledger_state: 'present',
-            total_events: 0,
-            balance_error: null,
-            policy: {
-              configuration: 'enabled',
-              disabled_reason: null,
-              pricing_mode: 'supply_scaled',
-              half_life: { mode: 'decay', half_life_hours: 168, half_life_sec: 604800 },
-              half_life_sec: 604800,
-            },
-            supply: {
-              issued_milli: '0',
-              burned_milli: '0',
-              circulating_milli: '0',
-              total_supply_milli: '0',
-              active_keepers: 0,
-            },
-            balances: [],
-            recent_events: [],
-            diagnostics: {
-              held_windows_count: 1,
-              unattributed_count: 0,
-              backlog_fenced_count: 0,
-              zero_linked_tasks_goals: 0,
-              items: [
-                {
-                  kind: 'candidate_window_held',
-                  goal_id: 'goal-rbac-1',
-                  title: 'Ship RBAC',
-                  observation: 'Held',
-                  diagnostic_hint: 'Pending release',
-                  at_unix: 1000,
-                },
-              ],
-            },
-          },
-        })
       }
       return jsonResponse({ error: 'unexpected route' }, 404)
     }) as typeof fetch
@@ -4391,7 +4361,7 @@ describe('workspaces/work', () => {
     resourceCache.clearAll()
     render(html`<${WorkWorkspace} subroute="candle" entityId="goal-rbac-1" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(10)
-    expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/goals/candle'))).toBe(false)
+    expect(seenUrls.some((u) => isGoalCandleObservationRead(u))).toBe(false)
     expect(seenUrls.some((u) => u.startsWith('/health?full=1'))).toBe(false)
     expect(container.querySelector('[data-testid="candle-goal-admin-locked"]')).not.toBeNull()
     expect(container.querySelector('input[aria-label="Goal Candle 조회 ID"]')).toBeNull()

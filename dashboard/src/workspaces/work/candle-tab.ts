@@ -1,18 +1,23 @@
 /**
  * `2 Work > Candle & Scorecard` Tab (`candle-tab.ts`)
  *
- * - Wired to `GET /api/v1/candle/ledger?limit=100` (`apiGetV2`, `V2Envelope`), safely parsing
- *   decimal-string `supply.*_milli` & `decayed_milli` vs numeric `balance_milli` (`#36`).
+ * - Wired to Relay `Query.candleLedger(limit: 100)` (`CandleTabLedgerQuery`), safely
+ *   preserving 64-bit decimal-string `supply.*Milli`, `balanceMilli`, and `decayedMilli`.
  * - `UPlotChart` Decayed Supply vs Cumulative Issuance trend.
  * - Native `<progress class="wk-gauge">` half-life decay gauge (zero inline styles!).
  * - Keeper Candle Leaderboard (`DataTable` with `<KeeperBadge portrait={true} />`).
  * - Unattributed / Backlog-Fenced / Held-Window diagnostics & Goal Candle Hold/Release action
- *   (`GET /api/v1/dashboard/goals/candle`, `POST /api/v1/dashboard/goals/candle/hold/release`).
+ *   (Relay `Query.goalCandle`, `POST /api/v1/dashboard/goals/candle/hold/release`).
  */
 
 import { html } from '../../lib/html'
 import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import type uPlot from 'uplot'
+import {
+  fetchCandleTabLedger,
+  fetchGoalCandleObservation,
+  type GoalCandleHeldIdentity,
+} from '../../api/candle-relay'
 import {
   activeWorkspaceId,
   authSession,
@@ -22,9 +27,8 @@ import {
 } from '../../core/auth'
 import { markViewSynced } from '../../core/observer'
 import { observedAbsent, observedValue, resourceCache } from '../../core/resource-cache'
-import { apiGet, apiGetV2, apiMutate } from '../../core/transport'
+import { apiMutate } from '../../core/transport'
 import { formatRelativeTime } from '../../lib/format-time'
-import { err, ok } from '../../lib/result'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
 import { RefreshButton } from '../../components/primitives/refresh-button'
@@ -33,9 +37,7 @@ import { TargetLockedAction } from '../../components/primitives/target-locked-ac
 import { UPlotChart, type UPlotSeriesSpec } from '../../components/primitives/uplot-chart'
 import { pushShellToast } from '../../shell/shell-state'
 import {
-  asNonEmptyString,
   buildCandleTrendSeries,
-  decodeCandleLedger,
   formatMilliCandles,
   isRecord,
   readWorkspacePrecondition,
@@ -55,6 +57,7 @@ interface GoalCandleObservation {
   readonly workspace: ExpectedWorkspace
   readonly workspaceId: string
   readonly epoch: number
+  readonly held: GoalCandleHeldIdentity | null
   readonly data: Record<string, unknown>
 }
 
@@ -83,21 +86,7 @@ export function CandleTab(props: WorkspaceViewProps) {
     setLoadError(null)
     const obs = await resourceCache.fetch<CandleLedgerData>(
       'work:candle:ledger',
-      async (signal) => {
-        const res = await apiGetV2<unknown>('/api/v1/candle/ledger?limit=100', { signal })
-        if (!res.ok) return res
-        const decoded = decodeCandleLedger(res.value)
-        if (!decoded.ok) {
-          return err({
-            kind: 'decode',
-            status: 200,
-            code: 'candle_decode_error',
-            message: decoded.error,
-            retryable: false,
-          })
-        }
-        return ok(decoded.value)
-      },
+      async (signal) => fetchCandleTabLedger(100, signal),
       { ttlMs: 15_000, topics: ['candle', 'goals'], reason },
     )
     setLoading(false)
@@ -139,21 +128,26 @@ export function CandleTab(props: WorkspaceViewProps) {
       return
     }
     const workspace = { base_path: wsRes.value.base_path, masc_root: wsRes.value.masc_root }
-    const params = new URLSearchParams({
-      goal_id: goalId,
-      expected_base_path: workspace.base_path,
-      expected_masc_root: workspace.masc_root,
+    const res = await fetchGoalCandleObservation({
+      goalId,
+      expectedBasePath: workspace.base_path,
+      expectedMascRoot: workspace.masc_root,
+      signal,
     })
-    const res = await apiGet<Record<string, unknown>>(`/api/v1/dashboard/goals/candle?${params.toString()}`, { signal })
     if (signal.aborted) return
     setGoalCandleLoading(false)
     if (sessionEpoch.peek() !== epoch) return
     if (!res.ok) {
       setGoalCandleError(res.error.message)
-    } else if (!isRecord(res.value) || res.value.goal_id !== goalId) {
-      setGoalCandleError('요청한 Goal의 Candle 지급 상태를 확인할 수 없습니다.')
     } else {
-      setObservation({ goalId, workspace, workspaceId, epoch, data: res.value })
+      setObservation({
+        goalId,
+        workspace,
+        workspaceId,
+        epoch,
+        held: res.value.held,
+        data: res.value.data,
+      })
     }
   }, [])
 
@@ -171,11 +165,8 @@ export function CandleTab(props: WorkspaceViewProps) {
   }, [props.entityId, canInspectGoalCandle, inspectGoalCandle])
 
   const currentObservation = observation?.goalId === inspectGoalId.trim() ? observation : null
-  const observedLedger = currentObservation?.data.ledger
-  const payout = isRecord(observedLedger) && observedLedger.state === 'observed' ? observedLedger.payout : null
-  const held = isRecord(payout) && payout.state === 'held' && payout.origin === 'stored' ? payout : null
-  const heldRequestId = asNonEmptyString(held?.request_id)
-  const heldVerificationId = asNonEmptyString(held?.verification_run_id)
+  const heldRequestId = currentObservation?.held?.requestId ?? null
+  const heldVerificationId = currentObservation?.held?.verificationRunId ?? null
 
   const handleReleaseHold = async (target: GoalCandleObservation, requestId: string, verificationRunId: string) => {
     if (!canAccessAdmin(authSession.peek())) return
@@ -235,7 +226,7 @@ export function CandleTab(props: WorkspaceViewProps) {
       numeric: true,
       sortable: true,
       sortValue: (r) => r.decayedMilli ?? -1,
-      observed: (r) => r.decayedMilli === null ? observedAbsent() : observedValue(r.decayedMilli),
+      observed: (r) => r.decayedMilli === null ? observedAbsent() : observedValue(r.decayedMilliRaw),
       formatValue: (v) => formatMilliCandles(v),
     },
     {
@@ -244,7 +235,7 @@ export function CandleTab(props: WorkspaceViewProps) {
       numeric: true,
       sortable: true,
       sortValue: (r) => r.balanceMilli,
-      observed: (r) => observedValue(r.balanceMilli),
+      observed: (r) => observedValue(r.balanceMilliRaw),
       formatValue: (v) => formatMilliCandles(v),
     },
     {
@@ -296,15 +287,15 @@ export function CandleTab(props: WorkspaceViewProps) {
         <div className="ov-kpis">
           <div className="ov-kpi">
             <div className="ov-kpi-k">유통량 (Circulating)</div>
-            <div className="ov-kpi-v volt">${isMissingLedger ? '없음' : formatMilliCandles(ledger.supply.circulatingMilli)}</div>
+            <div className="ov-kpi-v volt">${isMissingLedger ? '없음' : formatMilliCandles(ledger.supply.circulatingMilliRaw)}</div>
           </div>
           <div className="ov-kpi">
             <div className="ov-kpi-k">누적 발행 (Issued)</div>
-            <div className="ov-kpi-v">${isMissingLedger ? '없음' : formatMilliCandles(ledger.supply.issuedMilli)}</div>
+            <div className="ov-kpi-v">${isMissingLedger ? '없음' : formatMilliCandles(ledger.supply.issuedMilliRaw)}</div>
           </div>
           <div className="ov-kpi">
             <div className="ov-kpi-k">소각량 (Burned)</div>
-            <div className="ov-kpi-v">${isMissingLedger ? '없음' : formatMilliCandles(ledger.supply.burnedMilli)}</div>
+            <div className="ov-kpi-v">${isMissingLedger ? '없음' : formatMilliCandles(ledger.supply.burnedMilliRaw)}</div>
           </div>
           <div className="ov-kpi">
             <div className="ov-kpi-k">참여 Keeper</div>

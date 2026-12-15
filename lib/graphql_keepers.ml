@@ -99,6 +99,8 @@ type context_observation =
   ; ctx_provenance : context_provenance
   ; ctx_estimated_ratio : float option
   ; ctx_unavailable_reason : string option
+  ; ctx_observed_at : string option
+  ; ctx_absolute_turn : int option
   }
 
 type effective_meta_error =
@@ -559,6 +561,9 @@ let context_observation_of_fields fields =
     | Some "estimated" -> Ctx_estimated
     | Some _ | None -> Ctx_unavailable
   in
+  let nested_ctx = obj_opt "context" fields in
+  let ctx_observed_at = Option.bind nested_ctx (string_opt "observed_at") in
+  let ctx_absolute_turn = Option.bind nested_ctx (int_opt "absolute_turn") in
   { ctx_ratio = float_opt "context_ratio" fields
   ; ctx_tokens = int_opt "context_tokens" fields
   ; ctx_max = int_opt "context_max" fields
@@ -567,6 +572,8 @@ let context_observation_of_fields fields =
   ; ctx_estimated_ratio = float_opt "estimated_context_ratio" fields
   ; ctx_unavailable_reason =
       string_opt "context_metrics_unavailable_reason" fields
+  ; ctx_observed_at
+  ; ctx_absolute_turn
   }
 
 let requirement_of_json (json : Yojson.Safe.t) =
@@ -1287,6 +1294,14 @@ let make_fields ~authorize =
             ~typ:Schema.string
             ~args:Arg.[]
             ~resolve:(fun _ (c : context_observation) -> c.ctx_unavailable_reason)
+        ; Schema.field "observedAt"
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (c : context_observation) -> c.ctx_observed_at)
+        ; Schema.field "absoluteTurn"
+            ~typ:Schema.int
+            ~args:Arg.[]
+            ~resolve:(fun _ (c : context_observation) -> c.ctx_absolute_turn)
         ]
   in
   let preparation_requirement_enum =

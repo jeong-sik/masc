@@ -342,7 +342,7 @@ export function startKeeperOAuthPopupFlow(params: {
     }
 
     const registration = typeof res.value.registration_client_name === 'string'
-      ? `MASC가 ${res.value.registration_client_name} 이름으로 등록했습니다. ` : ''
+      ? `이번 연결에는 ${res.value.registration_client_name} 이름으로 새 앱을 등록했습니다. ` : ''
     emit({
       phase: 'awaiting_user',
       authorizeUrl: safeUrl,

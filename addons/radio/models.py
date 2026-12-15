@@ -891,6 +891,7 @@ class StationConfig:
     device_name: str = "MASC Radio"
     script_delivery: Delivery = Delivery.AD_LIB
     review_repeated_questions: bool = False
+    explicit_panel_turns: bool = False
     station_music: bool = True
     prefer_auto_sources: bool = False
     one_play_per_day: bool = False
@@ -1289,6 +1290,7 @@ class StationConfig:
             "standby_failover_seconds", "standby_offer_timeout_seconds",
             "idle_spot_delay_seconds", "notice_repeat_seconds",
             "panel_ask_timeout_seconds", "panel_buffer_seconds", "panel_followup_seconds", "review_repeated_questions",
+            "explicit_panel_turns",
             "max_consecutive_spots", "auto_dj_enabled", "one_song_ahead", "trust_cf_headers",
             "allow_open_hosting", "default_host", "script_delivery", "station_music", "one_play_per_day",
             "repeat_break_music", "prefer_auto_sources",
@@ -1359,6 +1361,9 @@ class StationConfig:
         review_repeats = st.get("review_repeated_questions", False)
         if type(review_repeats) is not bool:
             raise ValueError("review_repeated_questions must be a boolean")
+        explicit_panel_turns = st.get("explicit_panel_turns", False)
+        if type(explicit_panel_turns) is not bool:
+            raise ValueError("explicit_panel_turns must be a boolean")
         station_music = st.get("station_music", True)
         if type(station_music) is not bool:
             raise ValueError("station_music must be a boolean")
@@ -1456,6 +1461,7 @@ class StationConfig:
             name=name, motto=motto, timezone=tz_name, outlet=outlet,
             language=language, country=country, device_name=device_name, script_delivery=script_delivery,
             review_repeated_questions=review_repeats,
+            explicit_panel_turns=explicit_panel_turns,
             station_music=station_music, prefer_auto_sources=prefer_auto_sources, one_play_per_day=one_play_per_day,
             repeat_break_music=repeat_break_music, recordings=recordings,
             pre_break_seconds=pre_break, max_pre_break_seconds=max_pre_break,

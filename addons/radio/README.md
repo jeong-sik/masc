@@ -99,7 +99,7 @@ participating Keepers through Patchbay cables.
   replaced in place. Literal artist and song names in free text remain the
   presenter's responsibility.
 - **Multi-turn host ↔ panelist conversations**: Hosts can invite available
-  panel Keepers with `ask_guest` and continue a conversation with `thread_id`.
+  panel Keepers with `ask_guest`. Send both `thread_id` and `ask_guest` on every follow-up.
   Ask the full question in `text`. In `radio_inbox`, answer `host_text`,
   the exact recorded line, even when reading without history. The optional
   `question` is a private prompt and defaults to that line. Listeners
@@ -1414,8 +1414,11 @@ When time runs out, a route disappears, other programming joins the
 queue or handover approaches, normal live rules apply. Guest consent and
 the live response deadline still apply.
 
-For several quick turns, send the first question with `ask_guest`, continue
-on the returned `thread_id`, and attach the song to the closing line. Each
+Send the opening question with `ask_guest`. Repeat `ask_guest` alongside the
+returned `thread_id` for every follow-up. Include the question in `text`.
+If the guest asks you a question, put your own answer and your follow-up
+in the same `text`. Reserve `no_reply=true` for a line that gives the floor
+back to the programme. Automatic music may resume after that line. Each
 guest still decides whether to reply. A reply ready by the question's end
 can follow it directly even when the host has already cued the song.
 
@@ -1459,8 +1462,16 @@ microphone to the host.
 For a conversation, ask without a track. Wait for the guest's decision
 before submitting music. A host who explicitly pairs a track with a
 question is introducing a song and a timely answer plays before it.
-To keep talking, use the same `thread_id` and introduce music in a
-separate closing turn after the final answer.
+Keep the same `thread_id` and choose an `ask_guest` for each question.
+Introduce music in a separate closing turn after the final answer.
+
+Set `explicit_panel_turns = true` in `[station]` to require this choice.
+A new `radio_speak` with `thread_id` must include either `ask_guest` or
+`no_reply=true`. The latter leaves this one line without an invitation.
+A missing choice is refused before review or synthesis. The default is
+`false`, which preserves solo lines sent with just the thread ID.
+Existing drafts retain their original routing. Read
+`channel.explicit_panel_turns` in `radio_status(discussion=true)` to check.
 
 The chime is off by default and independent of the voice model. FFmpeg
 renders it once on worker startup. There are no additional API calls.

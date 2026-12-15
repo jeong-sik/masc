@@ -3013,6 +3013,7 @@ class AirEngine:
         listen_for: str | None = None,
         break_note: str | None = None,
         ask_guest: str | None = None,
+        no_reply: bool = False,
         question: str | None = None,
         thread_id: str | None = None,
         request_id: str | None = None,
@@ -3027,7 +3028,7 @@ class AirEngine:
                 turn=turn, actor=actor, text=text, consent=consent, channel=cid,
                 delivery=delivery, approval=approval,
                 break_note=break_note,
-                track_id=track_id, listen_for=listen_for, ask_guest=ask_guest,
+                track_id=track_id, listen_for=listen_for, ask_guest=ask_guest, no_reply=no_reply,
                 question=question, thread_id=thread_id, request_id=request_id,
                 queue_revision=queue_revision, now=now, mark_effect=mark_effect,
             )
@@ -3112,6 +3113,7 @@ class AirEngine:
         listen_for: str | None = None,
         break_note: str | None = None,
         ask_guest: str | None = None,
+        no_reply: bool = False,
         question: str | None = None,
         thread_id: str | None = None,
         request_id: str | None = None,
@@ -3141,6 +3143,8 @@ class AirEngine:
 
         clean_guest: str | None = None
         clean_prompt: str | None = None
+        if type(no_reply) is not bool or (no_reply and (not thread_id or ask_guest is not None)):
+            raise ValueError("Use no_reply=true only for a solo line with thread_id and no ask_guest")
         if question is not None and ask_guest is None:
             raise ValueError("question requires ask_guest")
         if ask_guest is not None:
@@ -3169,6 +3173,17 @@ class AirEngine:
         else:
             effective_thread_id = None
 
+        def check_panel_turn(station: StationConfig):
+            # An approved copy already has an immutable invitation decision.
+            # A question mark cannot tell us who should be asked to answer.
+            if (approval is None and station.explicit_panel_turns and thread_id
+                    and not clean_guest and not no_reply):
+                raise ValueError(
+                    "thread_id alone will not invite a panelist. Send the same thread_id with ask_guest "
+                    "for every follow-up, or no_reply=true for a solo comment or closing line."
+                )
+
+        check_panel_turn(st)
         req_row = None
         if request_id is not None:
             req_id = token(request_id)
@@ -3258,6 +3273,7 @@ class AirEngine:
                 raise ValueError("Programme changed during speech synthesis")
             if thread_id is not None and not self.thread_current(effective_thread_id, channel, at):
                 raise ValueError("Panel exchange changed during speech synthesis")
+            check_panel_turn(station)
             if clean_guest and not station.panel_allowed(channel, at, clean_guest):
                 raise ValueError("The guest is no longer on the panel roster")
             if clean_guest is not None and clean_guest in self.busy_hosts(station, at, channel.id):

@@ -116,6 +116,74 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.store.get_segment(reply["segment"]["id"])["status"], "finished")
         return {**speech, "thread_id": ask["thread_id"]}, ask["ask_id"], answer
 
+    def require_panel_choice(self, value="true"):
+        self.cfg.write_text(STATION.replace("[station]", f"[station]\nexplicit_panel_turns = {value}"))
+        self.cfg_live.reload_strict()
+
+    async def test_followup_requires_an_invitation_or_an_explicit_solo_line(self):
+        self.require_panel_choice()
+        speech, _, _ = await self.aired_panel_pair(implicit=True)
+        status = await self.call("host-a", "radio_status", channel="main", discussion=True)
+        self.assertTrue(status["channel"]["explicit_panel_turns"])
+        rendered = len(self.voice.calls)
+        follow = dict(channel="main", thread_id=speech["thread_id"], consent=True,
+                      text="같은 북소리라도 출근 시간에 쫓기지 않는 아침이면 반갑게 들릴까요?")
+        for delivery in ("scripted", "ad_lib"):
+            refused = await self.call("host-a", "radio_speak", **follow, delivery=delivery, rejected=True)
+            self.assertIn("ask_guest", str(refused))
+            self.assertIn("no_reply", str(refused))
+        self.assertEqual(len(self.voice.calls), rendered)
+        self.assertFalse(self.store.queued_segments())
+        self.assertFalse(self.store.open_panel_asks(channel="main"))
+        self.assertIsNone(self.air.scripts.pending_host_script("main", "host-a", self.now))
+        pending = await self.call("host-a", "radio_speak", **follow, delivery="scripted", ask_guest="guest-c")
+        self.assertTrue(pending["next_for_review"])
+        await self.review(EDITOR, script_id=pending["script_id"], revision=1, decision="approve")
+        invitation, = (await self.call("guest-c", "radio_inbox"))["questions"]
+        self.assertEqual(invitation["host_text"], follow["text"])
+        self.assertEqual((invitation["thread_id"], invitation["turn_index"]), (speech["thread_id"], 2))
+        answer = await self.call("guest-c", "radio_panel_reply", ask_id=invitation["ask_id"],
+                                 consent=True, decision="accept", text="쉬는 날이면 다시 틀어 놓죠.")
+        self.now = self.store.current_segment("main")["ends_at"]
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["id"], answer["segment"]["id"])
+
+    async def test_explicit_solo_lines_can_be_reviewed_without_an_invitation(self):
+        self.require_panel_choice()
+        speech, _, _ = await self.aired_panel_pair(implicit=True)
+        ref = await self.draft(track_id=None, thread_id=speech["thread_id"], no_reply=True,
+                               text="누구 발소리였을까요? 영화는 답을 남겨두네요.")
+        item = await self.review(EDITOR, **ref, decision="approve")
+        self.assertEqual(self.store.current_segment("main")["id"], item["voice_segment_id"])
+        self.assertFalse(self.store.open_panel_asks(channel="main"))
+
+    async def test_a_solo_line_cannot_silently_override_a_guest(self):
+        speech, _, _ = await self.aired_panel_pair(implicit=True)
+        await self.call("host-a", "radio_speak", **speech, no_reply=True, rejected=True)
+        await self.call("host-a", "radio_speak", **speech, no_reply="true", rejected=True)
+        await self.call("host-a", "radio_speak", **self.speech, no_reply=True, rejected=True)
+        self.assertFalse(self.store.open_panel_asks(channel="main"))
+
+    async def test_legacy_thread_comment_keeps_its_existing_review_when_policy_changes(self):
+        speech, _, _ = await self.aired_panel_pair(implicit=True)
+        ref = await self.draft(track_id=None, thread_id=speech["thread_id"], text="오늘은 여기까지입니다.")
+        self.require_panel_choice()
+        await self.review(EDITOR, **ref, decision="approve")
+        self.assertFalse(self.store.open_panel_asks(channel="main"))
+
+    async def test_reloading_the_panel_choice_during_recording_cannot_queue_an_orphan(self):
+        speech, _, _ = await self.aired_panel_pair(implicit=True)
+        self.voice.on_before_finish = self.require_panel_choice
+        await self.call("host-a", "radio_speak", thread_id=speech["thread_id"], consent=True,
+                        delivery="ad_lib", text="어떤 대목을 더 듣고 싶으세요?", rejected=True)
+        self.assertIsNone(self.store.current_segment("main"))
+        self.assertFalse(self.store.queued_segments())
+
+    def test_explicit_panel_turns_is_optional_and_boolean(self):
+        self.assertFalse(self.cfg_live.station.explicit_panel_turns)
+        with self.assertRaisesRegex(ValueError, "explicit_panel_turns"):
+            self.require_panel_choice("1")
+
     def enable_repeat_review(self):
         self.cfg.write_text(STATION.replace("[station]", "[station]\nreview_repeated_questions = true"))
         self.cfg_live.reload_strict()

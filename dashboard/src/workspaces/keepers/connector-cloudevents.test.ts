@@ -180,3 +180,29 @@ describe('scoped delivery summaries and details', () => {
     expect(item({ ...header, data_base64: 'AP8=' })?.excerpt).toContain('2 B')
   })
 })
+
+it('combines the remembered columns with occurrence time and resets the comparison viewport', async () => {
+  const saved = { compact: false, work: false, columns: 'service', scale: 'hour', webhooks: 'all', filters: {} }
+  window.localStorage.setItem('events', JSON.stringify(saved))
+  const first = render(html`<${Feed} />`)
+  expect((first.getByLabelText('열 나누기') as HTMLSelectElement).value).toBe('service')
+  expect((first.getByLabelText('시간축 단위') as HTMLSelectElement).value).toBe('hour')
+  expect((first.getByLabelText('이벤트 시간 기준') as HTMLSelectElement).value).toBe('received')
+  const pane = first.getByRole('region', { name: '시간대별 활동 비교' })
+  pane.scrollTop = 400
+  pane.scrollLeft = 250
+  fireEvent.change(first.getByLabelText('이벤트 시간 기준'), { target: { value: 'occurred' } })
+  await waitFor(() => expect(first.container.querySelector('.ct-row')?.textContent).toContain('lab'))
+  const rows = first.container.querySelectorAll('.ct-row')
+  expect(rows[1]?.querySelector('time')?.dateTime).toBe(new Date(0).toISOString())
+  expect(rows[1]?.textContent).toContain('최초 수신')
+  expect(rows[1]?.querySelector('.ct-status .ct-settings')?.getAttribute('aria-label')).toBe('Webhook 설정 · studio / orders')
+  expect(JSON.parse(window.localStorage.getItem('events')!)).toMatchObject({ ...saved, clock: 'occurred' })
+  expect(pane.scrollTop).toBe(0)
+  expect(pane.scrollLeft).toBe(0)
+  first.unmount()
+  const next = render(html`<${Feed} />`)
+  expect((next.getByLabelText('이벤트 시간 기준') as HTMLSelectElement).value).toBe('occurred')
+  expect((next.getByLabelText('시간축 단위') as HTMLSelectElement).value).toBe('hour')
+  expect(next.container.querySelector('.ct-row')?.textContent).toContain('lab')
+})

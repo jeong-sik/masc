@@ -290,6 +290,7 @@ function TimelineView({ target, sources, rows: loaded, renderResult, notice, bus
     onSelection?.({ keepers: filters.keepers, services: filters.services })
   }, [filters.keepers, filters.services, onSelection])
   const later = useDeferredValue(filters)
+  const columnSelection = useMemo(() => ({ later, timeBasis }), [later, timeBasis])
   const scopes = useMemo(() => {
     const index = scopeIndex(rows)
     if (entry.scope && !index.has(entry.scope.key)) index.set(entry.scope.key, { scope: entry.scope, count: 0 })
@@ -430,7 +431,7 @@ function TimelineView({ target, sources, rows: loaded, renderResult, notice, bus
   </button>`
   const feed = mode !== 'stream' && shown.length > 0 ? html`
         <${TimelineColumns} rows=${shown} mode=${mode} scale=${scale} accounts=${accounts}
-          selection=${later} all=${matching} onKeeper=${(name: string) => patch({ keepers: [name] })}
+          selection=${columnSelection} all=${matching} onKeeper=${(name: string) => patch({ keepers: [name] })}
           onProvider=${(id: string) => patch({ services: [id] })} render=${renderEvent} more=${more}
           mark=${(id: string, label: string) => html`<${ServiceMark} id=${id} label=${label} />`} />
       ` : html`

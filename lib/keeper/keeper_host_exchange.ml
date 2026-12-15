@@ -35,7 +35,9 @@ let valid_leaf name = valid_component name && not (Fs_compat.is_unpublished_writ
 let error_message = function
   | Invalid_name -> "Choose one file name. Use directory for a shared subfolder."
   | Unavailable -> "The host folder is unavailable. Check its owner and permissions on the host."
-  | Unsupported_file -> "The requested exchange file must be a regular file owned by the host service, with one link."
+  | Unsupported_file ->
+      "The file is missing or unsupported. Check the folder and file name. \
+       Local exchange files must be regular files owned by the host service with one link."
   | Too_large -> "This file exceeds the configured Keeper file transfer size."
   | Different_file -> "Another file has this name in the destination. Choose another name or move it on the host."
   | Publication_incomplete -> "The host file was created, but sync or cleanup failed. Check the file on the host."

@@ -788,8 +788,17 @@ let method_to_piaf : http_method -> Piaf.Method.t = function
   | `HEAD   -> `HEAD
   | `PATCH  -> `Other "PATCH"
 
-let path_and_query uri =
-  let p = Uri.path uri in
+(* Preserve escaped punctuation in object names. Uri.path normally emits
+   characters such as '+' literally, even when the URL supplied "%2B". *)
+let unreserved_path =
+  Uri.pct_encoder ~path:(`Custom (`Path, "", "!$&'()*+,;=:@")) ()
+
+let path_and_query ?(path_encoding = `Default) uri =
+  let p =
+    match path_encoding with
+    | `Default -> Uri.path uri
+    | `Unreserved -> Uri.path ~pct_encoder:unreserved_path uri
+  in
   let p = if p = "" then "/" else p in
   match Uri.verbatim_query uri with
   | None | Some "" -> p
@@ -1023,7 +1032,8 @@ let request_body body =
 (* Wrap a single request: acquire-or-create client, send, release.
    Errors return [Error request_error]; the connection is dropped (close)
    on error, parked on success. *)
-let do_request t ?headers ?body ?max_body_bytes ?resolved_addresses ~method_ uri : (response, request_error) result =
+let do_request t ?headers ?body ?max_body_bytes ?resolved_addresses ?path_encoding
+    ~method_ uri : (response, request_error) result =
   let key = Host_key.of_uri uri in
   let host_origin = Uri.with_uri ~path:(Some "") ~query:None uri in
   let acquired =
@@ -1041,7 +1051,7 @@ let do_request t ?headers ?body ?max_body_bytes ?resolved_addresses ~method_ uri
       ~release:(release t key client)
       ~close:client.request_close
       (fun ~release:release_once ->
-        let path = path_and_query uri in
+        let path = path_and_query ?path_encoding uri in
         let body_piaf = Option.map request_body body in
         t.counters.inflight <- t.counters.inflight + 1;
         let result =
@@ -1100,7 +1110,8 @@ let with_optional_timeout
   | _ -> f ()
 
 let request t ?(clock : [> float Eio.Time.clock_ty ] Eio.Resource.t option)
-    ?timeout_seconds ?max_body_bytes ?resolved_addresses ~method_ ~url ?headers ?body () =
+    ?timeout_seconds ?max_body_bytes ?resolved_addresses ?path_encoding
+    ~method_ ~url ?headers ?body () =
   match max_body_bytes with
   | Some limit when limit < 0 -> Error (Invalid_request (Negative_body_limit limit))
   | Some _ | None ->
@@ -1110,7 +1121,7 @@ let request t ?(clock : [> float Eio.Time.clock_ty ] Eio.Resource.t option)
     with_optional_timeout ?clock ?timeout_seconds
       ~timed_out:(fun after_seconds -> Timed_out { after_seconds }) @@ fun () ->
     let uri = Uri.of_string url in
-    do_request t ?headers ?body ?max_body_bytes ?resolved_addresses ~method_ uri
+    do_request t ?headers ?body ?max_body_bytes ?resolved_addresses ?path_encoding ~method_ uri
 
 (* ── idle-timeout request with streaming progress ────── *)
 
@@ -1395,6 +1406,7 @@ let stats t : stats =
 module For_testing = struct
   module Lease = Pool_client_lease
 
+  let path_and_query = path_and_query
   let request_body = request_body
   let with_request_timeout ~clock ~timeout_seconds f =
     with_optional_timeout ~clock ~timeout_seconds

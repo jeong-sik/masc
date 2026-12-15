@@ -13,8 +13,12 @@
     {!Server_login_http}).
 
     - [GET /dashboard] and [GET /dashboard/<spa-deep-link>]: the unified
-      dashboard [index.html] from the dashboard bundle under {!policy}, never
-      stored. When the bundle cannot give [index.html], answers 503 with an
+      dashboard [index.html] from the dashboard bundle, never stored or
+      transformed, under {!policy} with the answer's own nonce added to
+      [style-src]. The same nonce is in [<meta property="csp-nonce">] at the
+      end of the page's head: the dashboard puts it on the [<style>] elements
+      of an artifact preview, an iframe [srcdoc] that runs under the page's
+      policy. When the bundle cannot give [index.html], answers 503 with an
       {!Account_page} fallback that discloses no server paths or reasons.
     - [GET /dashboard/assets/<path>]: static files under [assets/] in the
       dashboard bundle, served via {!Server_routes_http_pages.serve_dashboard_asset}
@@ -35,12 +39,13 @@ val dashboard_path : string
 (** [/dashboard#account], the redirect target of {!page_path}. *)
 val console_redirect_target : string
 
-(** Strict zero-inline-script content security policy applied to the unified
-    dashboard page and its served assets: scripts, stylesheets, fonts, images
-    (plus [data:] URIs), and same-origin connections only, with
-    [script-src-attr 'none'], [object-src 'none'], [style-src-attr 'unsafe-inline']
-    (for dynamic chart and virtualized row positioning), no inline scripts, no
-    forms, and no framing. *)
+(** Strict zero-inline-script content security policy of the served
+    dashboard assets, and of the dashboard page apart from the page's style
+    nonce: scripts, stylesheets, fonts, images (plus [data:] URIs), and
+    same-origin connections only, with [script-src-attr 'none'],
+    [object-src 'none'], [style-src-attr 'unsafe-inline'] (for dynamic chart
+    and virtualized row positioning), no inline scripts, no forms, and no
+    framing. *)
 val policy : string
 
 (** Why the bundle cannot give the dashboard page ([index.html]) now, in words

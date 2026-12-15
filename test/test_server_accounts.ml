@@ -1195,18 +1195,38 @@ let directives policy =
     | '0' .. '9' | 'a' .. 'f' -> true
     | _ -> false
   in
-  let without_nonce directive =
-    match String.split_on_char '\'' directive with
-    | [ before; value; after ]
-      when String.starts_with ~prefix:"nonce-" value
-           && String.length value = String.length "nonce-" + 64
-           && String.for_all hex (String.sub value (String.length "nonce-") 64) ->
-      before ^ "'nonce-N'" ^ after
-    | _ -> directive
+  let without_nonce token =
+    let prefix = "'nonce-" in
+    let length = String.length prefix + 64 + 1 in
+    if String.starts_with ~prefix token
+       && String.length token = length
+       && String.ends_with ~suffix:"'" token
+       && String.for_all hex (String.sub token (String.length prefix) 64)
+    then "'nonce-N'"
+    else token
   in
   String.split_on_char ';' policy
-  |> List.map (fun directive -> without_nonce (String.trim directive))
+  |> List.map (fun directive ->
+    String.trim directive
+    |> String.split_on_char ' '
+    |> List.filter (fun token -> token <> "")
+    |> List.map without_nonce
+    |> String.concat " ")
   |> List.sort String.compare
+;;
+
+(* The nonce of the style-src directive of a policy, without its quotes. *)
+let style_nonce policy =
+  String.split_on_char ';' policy
+  |> List.concat_map (fun directive ->
+    match String.split_on_char ' ' (String.trim directive) with
+    | "style-src" :: sources -> sources
+    | _ -> [])
+  |> List.find_map (fun source ->
+    let prefix = "'nonce-" in
+    if String.starts_with ~prefix source && String.ends_with ~suffix:"'" source
+    then Some (String.sub source (String.length prefix) (String.length source - String.length prefix - 1))
+    else None)
 ;;
 
 (* The policy of the dashboard, as [directives] reads it. The whole policy is
@@ -1228,7 +1248,27 @@ let dashboard_directives =
   ; "style-src-attr 'unsafe-inline'"
   ]
 ;;
-let operator_page = "<!doctype html><title>the operator dashboard of the case</title>"
+(* The page itself also lets in the sheets that carry the nonce of its
+   answer: those of an artifact preview, a srcdoc under the page's policy. *)
+let dashboard_page_directives =
+  List.map
+    (function
+      | "style-src 'self'" -> "style-src 'self' 'nonce-N'"
+      | directive -> directive)
+    dashboard_directives
+;;
+
+let operator_head = "<!doctype html><head><title>the operator dashboard of the case</title>"
+let operator_page = operator_head ^ "</head>"
+
+(* The page as the server answers it under [policy]: the bundle's page with
+   the meta of the answer's style nonce at the end of its head. *)
+let operator_page_answered policy =
+  match style_nonce policy with
+  | None -> Alcotest.fail "the dashboard page names no style nonce"
+  | Some nonce ->
+    operator_head ^ "<meta property=\"csp-nonce\" nonce=\"" ^ nonce ^ "\"></head>"
+;;
 let operator_script = "export const built = 'the operator dashboard of the case';\n"
 
 let test_serves_its_table_alone () =
@@ -1526,14 +1566,27 @@ let test_serves_its_table_alone () =
             exchange ~net ~port ~meth:"GET" Server_account_console.dashboard_path
           in
           Alcotest.(check int) "the unified dashboard" 200 status;
-          Alcotest.(check string) "it is the dashboard page, byte for byte" operator_page body;
-          Alcotest.(check (option (list string)))
-            "the strict zero-inline-script CSP of the dashboard"
-            (Some dashboard_directives)
-            (Option.map directives (header "content-security-policy" headers));
+          let policy = Option.value ~default:"" (header "content-security-policy" headers) in
+          Alcotest.(check string)
+            "it is the dashboard page with the meta of its style nonce"
+            (operator_page_answered policy)
+            body;
+          Alcotest.(check (list string))
+            "the strict zero-inline-script CSP of the dashboard, with a style nonce"
+            dashboard_page_directives
+            (directives policy);
+          (let (_ : int), headers_again, (_ : string) =
+             exchange ~net ~port ~meth:"GET" Server_account_console.dashboard_path
+           in
+           Alcotest.(check bool)
+             "each answer of the page draws its own nonce"
+             false
+             (Option.equal String.equal
+                (style_nonce policy)
+                (Option.bind (header "content-security-policy" headers_again) style_nonce)));
           Alcotest.(check (option string))
-            "a browser does not keep the dashboard page"
-            (Some "no-store")
+            "a browser does not keep the dashboard page, nor does anything between rewrite it"
+            (Some "no-store, no-transform")
             (header "cache-control" headers);
           Alcotest.(check (option string))
             "a link to another site carries no address of this server"
@@ -1543,11 +1596,15 @@ let test_serves_its_table_alone () =
              exchange ~net ~port ~meth:"GET" (Server_account_console.dashboard_path ^ "/settings")
            in
            Alcotest.(check int) "a dashboard SPA deep link" 200 status;
-           Alcotest.(check string) "deep link serves dashboard index.html" operator_page body;
-           Alcotest.(check (option (list string)))
+           let policy = Option.value ~default:"" (header "content-security-policy" headers) in
+           Alcotest.(check string)
+             "deep link serves dashboard index.html"
+             (operator_page_answered policy)
+             body;
+           Alcotest.(check (list string))
              "deep link carries the same strict CSP"
-             (Some dashboard_directives)
-             (Option.map directives (header "content-security-policy" headers)));
+             dashboard_page_directives
+             (directives policy));
           (let status, headers, body =
              exchange ~net ~port ~meth:"GET" (Server_account_console.dashboard_path ^ "/assets/operator.js")
            in
@@ -1567,14 +1624,18 @@ let test_serves_its_table_alone () =
              (header "cache-control" headers));
           (* A query names no other file: the page and assets with one are the
              same bytes as without. *)
-          List.iter
-            (fun (path, expected) ->
-              let status, body = request ~net ~port ~meth:"GET" path in
-              Alcotest.(check int) ("GET " ^ path) 200 status;
-              Alcotest.(check string) ("the answer of " ^ path ^ " is the same bytes") expected body)
-            [ Server_account_console.dashboard_path ^ "?from=home", operator_page
-            ; Server_account_console.dashboard_path ^ "/assets/operator.js?v=1", operator_script
-            ];
+          (let path = Server_account_console.dashboard_path ^ "?from=home" in
+           let status, headers, body = exchange ~net ~port ~meth:"GET" path in
+           Alcotest.(check int) ("GET " ^ path) 200 status;
+           Alcotest.(check string)
+             ("the answer of " ^ path ^ " is the same page")
+             (operator_page_answered
+                (Option.value ~default:"" (header "content-security-policy" headers)))
+             body);
+          (let path = Server_account_console.dashboard_path ^ "/assets/operator.js?v=1" in
+           let status, body = request ~net ~port ~meth:"GET" path in
+           Alcotest.(check int) ("GET " ^ path) 200 status;
+           Alcotest.(check string) ("the answer of " ^ path ^ " is the same bytes") operator_script body);
           (* Traversal attempts and unserved bundle paths stay 404. *)
           List.iter
             (fun path ->
@@ -1585,7 +1646,7 @@ let test_serves_its_table_alone () =
                 false
                 (List.exists
                    (fun part -> holds ~part body)
-                   [ operator_page; operator_script ]))
+                   [ operator_head; operator_script ]))
             [ Server_account_console.dashboard_path ^ "/assets/"
             ; Server_account_console.dashboard_path ^ "/assets//operator.js"
             ; Server_account_console.dashboard_path ^ "/assets/../index.html"

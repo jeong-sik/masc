@@ -132,6 +132,9 @@ describe('dashboard production bundle preloads', () => {
 
     const preloads = modulePreloads(html)
     expect(preloads).toEqual([dashboardHrefForManifestEntry(vendorEntry)])
+    // The server puts the meta of its style nonce before the one end of the head
+    // (Server_account_console.with_nonce_meta); without it, artifact previews get no sheet.
+    expect(html.split('</head>')).toHaveLength(2)
 
     const outputs = (Array.isArray(buildResult) ? buildResult : [buildResult]) as Rollup.RollupOutput[]
     const chunks = outputs.flatMap(output => output.output)

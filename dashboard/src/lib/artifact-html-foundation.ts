@@ -1494,9 +1494,48 @@ function serializeDoctype(doctype: DocumentType | null): string {
   return `<!DOCTYPE ${doctype.name}>\n`
 }
 
+const DASHBOARD_STYLE_NONCE_META = 'meta[property="csp-nonce"]'
+
+/**
+ * The style nonce of this answer of the dashboard page, from the
+ * `<meta property="csp-nonce">` the server puts in its head (the name Vite's
+ * own loader reads). Undefined where the page has none: the dev server and
+ * tests send no content security policy, so no sheet needs one.
+ */
+export function readDashboardStyleNonce(
+  doc: Document | undefined = typeof document !== 'undefined' ? document : undefined,
+): string | undefined {
+  const meta = doc?.querySelector<HTMLMetaElement>(DASHBOARD_STYLE_NONCE_META)
+  if (!meta) return undefined
+  // A browser hides the attribute once the page has a policy; the property keeps it.
+  const nonce = meta.nonce || meta.getAttribute('nonce') || ''
+  return nonce === '' ? undefined : nonce
+}
+
+// A preview is an iframe srcdoc, and a srcdoc document runs under the policy
+// of the dashboard page. That policy lets in a <style> only when it carries the
+// nonce of the page's answer, so every sheet of the document gets it: the
+// foundation's and the author's own, in HTML and in SVG.
+function applyStyleNonce(doc: Document, nonce: string): void {
+  for (const styleEl of doc.querySelectorAll('style')) {
+    styleEl.setAttribute('nonce', nonce)
+  }
+}
+
+function serializeDocument(doc: Document, htmlEl: HTMLElement): string {
+  return serializeDoctype(doc.doctype) + htmlEl.outerHTML
+}
+
+/**
+ * The document an HTML artifact preview shows: the foundation sheet and
+ * synthesized charts added to `rawHtml`. With `styleNonce`, every `<style>`
+ * carries it, as the dashboard page's policy requires of a preview; a
+ * download is prepared without one.
+ */
 export function prepareArtifactHtmlPreview(
   rawHtml: string,
   theme?: ArtifactFoundationTheme,
+  styleNonce?: string,
 ): string {
   if (typeof DOMParser === 'undefined') {
     return rawHtml
@@ -1507,7 +1546,9 @@ export function prepareArtifactHtmlPreview(
   if (!htmlEl) return rawHtml
 
   if (htmlEl.getAttribute('data-masc-foundation')?.trim().toLowerCase() === 'off') {
-    return rawHtml
+    if (styleNonce === undefined) return rawHtml
+    applyStyleNonce(parsed, styleNonce)
+    return serializeDocument(parsed, htmlEl)
   }
 
   const activeTheme = theme ?? readArtifactFoundationTheme()
@@ -1537,8 +1578,7 @@ export function prepareArtifactHtmlPreview(
   }
 
   enhanceMascChartFigures(parsed)
+  if (styleNonce !== undefined) applyStyleNonce(parsed, styleNonce)
 
-  const doctypePrefix = serializeDoctype(parsed.doctype)
-
-  return doctypePrefix + htmlEl.outerHTML
+  return serializeDocument(parsed, htmlEl)
 }

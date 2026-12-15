@@ -5,6 +5,7 @@ import {
   parseMascChartTable,
   prepareArtifactHtmlPreview,
   readArtifactFoundationTheme,
+  readDashboardStyleNonce,
 } from './artifact-html-foundation'
 
 afterEach(() => {
@@ -537,5 +538,43 @@ describe('parseMascChartTable & zero-JS SVG chart synthesis', () => {
     for (let i = 1; i < barRects.length; i += 1) {
       expect(barRects[i]!.x).toBeGreaterThanOrEqual(barRects[i - 1]!.right - 0.15)
     }
+  })
+})
+
+describe('style nonce of a preview', () => {
+  const raw = [
+    '<!DOCTYPE html><html><head><style>body { color: red }</style></head><body>',
+    '<style>p { margin: 0 }</style><p>Hi</p>',
+    '<svg viewBox="0 0 10 10"><style>circle { fill: blue }</style><circle r="4"></circle></svg>',
+    '</body></html>',
+  ].join('')
+
+  function styleNonces(html: string): Array<string | null> {
+    const doc = new DOMParser().parseFromString(html, 'text/html')
+    return [...doc.querySelectorAll('style')].map(styleEl => styleEl.getAttribute('nonce'))
+  }
+
+  it('puts the nonce on every sheet a preview holds: the foundation, the author, and SVG', () => {
+    const nonces = styleNonces(prepareArtifactHtmlPreview(raw, undefined, 'n0nce'))
+    expect(nonces).toEqual(['n0nce', 'n0nce', 'n0nce', 'n0nce'])
+  })
+
+  it('puts it on the author sheets of a document that turns the foundation off', () => {
+    const off = raw.replace('<html>', '<html data-masc-foundation="off">')
+    expect(styleNonces(prepareArtifactHtmlPreview(off, undefined, 'n0nce'))).toEqual(['n0nce', 'n0nce', 'n0nce'])
+  })
+
+  it('leaves the sheets without one when no nonce is given, as for a download', () => {
+    expect(styleNonces(prepareArtifactHtmlPreview(raw))).toEqual([null, null, null, null])
+  })
+
+  it('reads the nonce of the page from its csp-nonce meta, and none where the page has no meta', () => {
+    const page = new DOMParser().parseFromString(
+      '<!DOCTYPE html><html><head><meta property="csp-nonce" nonce="abc123"></head><body></body></html>',
+      'text/html',
+    )
+    expect(readDashboardStyleNonce(page)).toBe('abc123')
+    const bare = new DOMParser().parseFromString('<!DOCTYPE html><html><head></head></html>', 'text/html')
+    expect(readDashboardStyleNonce(bare)).toBeUndefined()
   })
 })

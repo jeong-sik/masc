@@ -14,11 +14,42 @@ let dashboard_bundle_assets = "assets/"
 
 (* The dashboard fetches an attachment with the session cookie and draws it
    from a [blob:] URL, so images and media may come from one. *)
-let policy =
-  "default-src 'none'; script-src 'self'; script-src-attr 'none'; style-src 'self'; \
-   style-src-attr 'unsafe-inline'; object-src 'none'; img-src 'self' data: blob:; \
-   media-src 'self' blob:; font-src 'self'; connect-src 'self'; "
+let policy_with_style_src style_src =
+  "default-src 'none'; script-src 'self'; script-src-attr 'none'; style-src "
+  ^ style_src
+  ^ "; style-src-attr 'unsafe-inline'; object-src 'none'; img-src 'self' data: blob:; \
+     media-src 'self' blob:; font-src 'self'; connect-src 'self'; "
   ^ Account_page.formless_limits
+;;
+
+let policy = policy_with_style_src "'self'"
+
+(* The page also names the nonce of its answer in style-src. An artifact
+   preview is an iframe [srcdoc], and a [srcdoc] document runs under the
+   policy of the page that holds it: under ['self'] alone every [<style>] of
+   the artifact, the foundation sheet and the author's own, is refused. The
+   dashboard reads the nonce from [<meta property="csp-nonce">] and puts it on
+   those sheets ([prepareArtifactHtmlPreview]); a [<style>] that reaches the
+   dashboard itself carries none and stays refused. *)
+let page_policy nonce = policy_with_style_src ("'self' " ^ Csp_nonce.source nonce)
+
+let head_end = "</head>"
+
+(* The meta goes in at the end of the head of the page. A page with no
+   [</head>] is answered as it is: its artifact previews then show no sheet,
+   as under [policy], and nothing else changes. *)
+let with_nonce_meta nonce page =
+  match String_util.find_substring page head_end with
+  | None -> page
+  | Some at ->
+    String.concat
+      ""
+      [ String.sub page 0 at
+      ; "<meta property=\"csp-nonce\" "
+      ; Csp_nonce.attribute nonce
+      ; ">"
+      ; String.sub page at (String.length page - at)
+      ]
 ;;
 
 let no_store = "cache-control", "no-store"
@@ -64,13 +95,14 @@ let unavailable ~nonce reqd =
 ;;
 
 let dashboard_page (_ : Httpun.Request.t) reqd =
+  let nonce = Csp_nonce.draw () in
   match Web_dashboard.load_dashboard_asset dashboard_bundle_page with
   | Ok { Web_dashboard.body; version = _ } ->
     Http.Response.html
-      ~headers:[ no_store; referrer_policy; "content-security-policy", policy ]
-      body
+      ~headers:(referrer_policy :: Csp_nonce.html_headers ~policy:(page_policy nonce))
+      (with_nonce_meta nonce body)
       reqd
-  | Error (_ : Web_dashboard.asset_load_error) -> unavailable ~nonce:(Csp_nonce.draw ()) reqd
+  | Error (_ : Web_dashboard.asset_load_error) -> unavailable ~nonce reqd
 ;;
 
 let dashboard_deep_link request reqd =

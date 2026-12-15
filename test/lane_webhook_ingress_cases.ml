@@ -198,7 +198,22 @@ let check_slack ~config ~send ~url ~key ~now ~admin ~await ~queued =
   let selection i key = List.assoc_opt key (actions |> index i |> to_assoc) in
   check bool "explicit null is a deselection" true (selection 1 "selected_option" = Some `Null);
   check bool "empty list is a deselection" true (selection 2 "selected_options" = Some (`List []));
-  check bool "invalid list is not a deselection" true (selection 3 "selected_options" = None)
+  check bool "invalid list is not a deselection" true (selection 3 "selected_options" = None);
+  (* A form without a trigger or action time names no delivery. The same
+     signed bytes under one timestamp arrive twice and are two events, and
+     both reach the Keeper. The activity row is written before the reply. *)
+  let inbound_events () =
+    let status, body = send ~meth:"GET" ~path:"/api/v1/external-activity" ~headers:admin ~body:"" in
+    check int "admin reads inbound activity" 200 status;
+    Yojson.Safe.from_string body |> member "entries" |> to_list
+    |> List.filter (fun row -> member "kind" row = `String "webhook_in") |> List.length in
+  let before = inbound_events () in
+  let untimed = "command=%2Fstatus&text=again&team_id=T1&channel_id=C1&user_id=U1" in
+  receive untimed;
+  receive untimed;
+  check int "each arrival of an unnamed form is its own event" (before + 2) (inbound_events ());
+  await (fun () -> List.length (queued ()) >= 4);
+  check int "each unnamed arrival reaches the Keeper" 4 (List.length (queued ()))
 
 let check_answer_scope ~base_path ~workspace ~mine ~worker ~admin ~pat ~target ~stranger =
   let open Keeper_ask in

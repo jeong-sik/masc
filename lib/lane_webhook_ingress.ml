@@ -90,7 +90,12 @@ let accept_resolved_http ~allow_challenge ~resolve ~after_commit ~config ~now ~h
             binding_id=connection.binding_id;output_id=B.output_id selected;identity=connection.identity;
             protocol=connection.protocol;principal_fingerprint=connection.principal_fingerprint;authority_revision=connection.authority_revision;
             configuration_revision=connection.configuration_revision} in
-          let* row,acceptance = S.admit ~config ~origin ~observed_at:now ~delivery_id:authenticated.delivery_id
+          (* A sender that names no delivery cannot be told apart from its
+             own retry, so every such arrival is a delivery of its own. *)
+          let delivery_id = match authenticated.delivery with
+            | Lane_webhook_wire.Named id -> id
+            | Unnamed -> "arrival:" ^ Random_id.uuid_v7 () in
+          let* row,acceptance = S.admit ~config ~origin ~observed_at:now ~delivery_id
               ~cloud_event:authenticated.cloud_event ~body
             |> Result.map_error (function
               | S.Conflicting_delivery ->

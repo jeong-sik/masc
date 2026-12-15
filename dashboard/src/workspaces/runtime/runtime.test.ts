@@ -60,7 +60,7 @@ import {
   type ProviderUsageScope,
   type RuntimeResolution,
 } from './types'
-import { decodeToolsCatalogPayload, ToolsTab } from './tools-tab'
+import { mapDashboardToolsCatalog, ToolsTab } from './tools-tab'
 import { MCP_CLIENTS_TTL_MS, mcpClientsRead, preloadToolsTabMcpClients } from './mcp-clients-reads'
 import { EfficiencyTab } from './efficiency-tab'
 import { CACHE_STATS_TTL_MS, cacheStatsRead } from './cache-stats-reads'
@@ -147,6 +147,18 @@ function emptyQuotasKeeperCostsGql(): Response {
         generatedAt: 1_700_003_600,
         windowMinutes: 1440,
         keepers: [],
+      },
+    },
+  })
+}
+
+function emptyDashboardToolsGql(): Response {
+  return jsonResponse({
+    data: {
+      dashboardTools: {
+        __typename: 'DashboardToolsReady',
+        tools: [],
+        usageByTool: [],
       },
     },
   })
@@ -1048,7 +1060,7 @@ describe('workspaces/runtime', () => {
   })
 
   it.each([
-    { subroute: 'tools', seriesPrefix: '/api/v1/tool-metrics/series/stream', catalogPrefix: '/api/v1/dashboard/tools', badge: 'tools-stream-badge' },
+    { subroute: 'tools', seriesPrefix: '/api/v1/tool-metrics/series/stream', catalogPrefix: '/graphql?query=', badge: 'tools-stream-badge' },
     { subroute: 'efficiency', seriesPrefix: '/api/v1/models/metrics/stream', catalogPrefix: '/graphql?query=', badge: 'efficiency-stream-badge' },
   ])('grants live series to Worker and denies all fetches to Player for $subroute', async ({ subroute, seriesPrefix, catalogPrefix, badge }) => {
     // 1. Player session makes zero fetches
@@ -1083,7 +1095,7 @@ describe('workspaces/runtime', () => {
         const hdrs = (init?.headers ?? {}) as Record<string, string>
         return pendingSseResponse(hdrs[OBSERVER_INSTANCE_HEADER]!)
       }
-      if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
+      if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
       if (url.startsWith('/graphql') && url.includes('EfficiencyTabCacheStatsQuery')) {
         return jsonResponse({
           data: {
@@ -1588,8 +1600,16 @@ describe('workspaces/runtime', () => {
           },
         })
       }
-      if (url.startsWith('/api/v1/dashboard/tools')) {
-        return jsonResponse({ tools: [{ name: 'masc_board_post', description: 'Post to board', calls: 0, failure_rate: 0, p95_ms: 42 }] })
+      if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) {
+        return jsonResponse({
+          data: {
+            dashboardTools: {
+              __typename: 'DashboardToolsReady',
+              tools: [{ name: 'masc_board_post', description: 'Post to board', domain: null, family: null }],
+              usageByTool: [],
+            },
+          },
+        })
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -4413,67 +4433,83 @@ describe('workspaces/runtime', () => {
       expect(laneRow.textContent).toContain(badgeOf(id))
     }
   })
-  it('decodes OCaml tool_inventory + tool_usage.by_tool, handles is_warming, and formats ISO last_seen', () => {
-    const warming = decodeToolsCatalogPayload({ is_warming: true, tool_inventory: { count: 0, tools: [] }, tool_usage: {} })
-    expect(warming.isWarming).toBe(true)
-    expect(warming.rows).toEqual([])
+  it('maps GraphQL DashboardToolsResult union, joins usageByTool via publicNames, rejects %other, and formats ISO last_seen', () => {
+    const warming = mapDashboardToolsCatalog({
+      __typename: 'DashboardToolsWarming',
+      staleReason: 'warming',
+    })
+    expect(warming.ok).toBe(true)
+    if (warming.ok) {
+      expect(warming.value.isWarming).toBe(true)
+      expect(warming.value.rows).toEqual([])
+    }
 
-    const decoded = decodeToolsCatalogPayload({
-      is_warming: false,
-      tool_inventory: {
-        count: 2,
-        tools: [
-          { name: 'Execute', description: 'Run shell', category: 'sandbox' },
-          { name: 'Read', description: 'Read file', category: 'fs' },
-        ],
-      },
-      tool_usage: {
-        by_tool: [
-          {
-            name: 'tool_execute',
-            public_names: ['Execute'],
-            call_count: 10,
-            failure_count: 2,
-            deferred_count: 2,
-            p95_ms: 420,
-          },
-        ],
-      },
+    const decoded = mapDashboardToolsCatalog({
+      __typename: 'DashboardToolsReady',
+      tools: [
+        { name: 'Execute', description: 'Run shell', domain: null, family: 'sandbox' },
+        { name: 'Read', description: 'Read file', domain: 'fs', family: null },
+        { name: 'DeferredOnly', description: '', domain: null, family: null },
+      ],
+      usageByTool: [
+        {
+          name: 'tool_execute',
+          publicNames: ['Execute'],
+          callCount: 10,
+          failureCount: 2,
+          deferredCount: 2,
+          p95Ms: 420,
+        },
+        {
+          name: 'DeferredOnly',
+          publicNames: [],
+          callCount: 4,
+          failureCount: 0,
+          deferredCount: 4,
+          p95Ms: 50,
+        },
+      ],
     })
-    expect(decoded.isWarming).toBe(false)
-    expect(decoded.rows).toHaveLength(2)
-    expect(decoded.rows[0]).toMatchObject({
-      name: 'Execute',
-      calls: 10,
-      failure_count: 2,
-      deferred_count: 2,
-      failure_rate: 25,
-      p95_ms: 420,
-    })
-    expect(decoded.rows[1]).toMatchObject({
-      name: 'Read',
-      calls: null,
-      failure_rate: null,
-      p95_ms: null,
-    })
+    expect(decoded.ok).toBe(true)
+    if (decoded.ok) {
+      expect(decoded.value.isWarming).toBe(false)
+      expect(decoded.value.rows).toHaveLength(3)
+      expect(decoded.value.rows[0]).toMatchObject({
+        name: 'Execute',
+        description: 'Run shell',
+        family: 'sandbox',
+        calls: 10,
+        failure_count: 2,
+        deferred_count: 2,
+        failure_rate: 25,
+        p95_ms: 420,
+      })
+      expect(decoded.value.rows[1]).toMatchObject({
+        name: 'Read',
+        domain: 'fs',
+        calls: null,
+        failure_rate: null,
+        p95_ms: null,
+      })
+      expect(decoded.value.rows[2]).toMatchObject({
+        name: 'DeferredOnly',
+        description: null,
+        calls: 4,
+        deferred_count: 4,
+        failure_rate: null,
+        p95_ms: 50,
+      })
+    }
+
+    const unknownBranch = mapDashboardToolsCatalog({ __typename: '%other' })
+    expect(unknownBranch.ok).toBe(false)
+    if (!unknownBranch.ok) {
+      expect(unknownBranch.error.kind).toBe('decode')
+      expect(unknownBranch.error.code).toBe('invalid_dashboard_tools')
+    }
 
     expect(formatIsoTime('2026-11-26T12:34:56Z')).toBe('11-26 12:34:56')
     expect(formatIsoTime(null)).toBe('미보고')
-
-    // When deferred_count is omitted, success_count + failure_count computes settled failure rate honestly
-    const withoutDeferred = decodeToolsCatalogPayload({
-      tool_inventory: {
-        tools: [{ name: 'Execute' }, { name: 'DeferredOnly' }],
-      },
-      tool_usage: {
-        top_20: [
-          { name: 'Execute', call_count: 10, success_count: 6, failure_count: 2, p95_ms: 100 },
-          { name: 'DeferredOnly', call_count: 4, success_count: 0, failure_count: 0, p95_ms: 50 },
-        ],
-      },
-    })
-    expect(withoutDeferred.rows[0]?.failure_rate).toBe(25)
-    expect(withoutDeferred.rows[1]?.failure_rate).toBeNull()
   })
 
   it('gates admin-only Runtime fetches and /settings deep-links for non-admin workers and tolerates omitted wire arrays', async () => {
@@ -4998,7 +5034,7 @@ describe('workspaces/runtime', () => {
       if (url.startsWith('/graphql') && url.includes('IntegrationsReadQuery')) {
         return jsonResponse({ data: { personIntegrations: [] } })
       }
-      if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
+      if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
       if (url.startsWith('/graphql') && url.includes('EfficiencyTabCacheStatsQuery')) {
         return jsonResponse({
           data: {
@@ -5269,14 +5305,14 @@ describe('workspaces/runtime', () => {
     const removeBtns = [...container.querySelectorAll<HTMLButtonElement>('button')].filter((b) => b.textContent?.trim() === '제거')
     expect(removeBtns).toHaveLength(1)
 
-    // 2. ToolsTab renders explicit error alert when /api/v1/dashboard/tools fails (500)
+    // 2. ToolsTab renders explicit error alert when Query.dashboardTools fails (500)
     render(null, { container })
     resourceCache.clearAll()
     bumpSessionEpoch()
     authSession.value = makeSignedInSession({ role: 'admin' })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.includes('/api/v1/dashboard/tools')) {
+      if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) {
         return jsonResponse({ error: 'catalog unavailable' }, 500)
       }
       if (url === '/api/v1/lane-addons') return jsonResponse(browserRack())
@@ -5898,7 +5934,7 @@ describe('workspaces/runtime', () => {
       const url = String(input)
       seenUrls.push(url)
       if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
-      if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
+      if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
       if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
         return jsonResponse({
           data: {
@@ -5941,11 +5977,7 @@ describe('workspaces/runtime', () => {
       .toContain('keeper registry timeout')
     expect(seenUrls.some((u) => u.startsWith('/graphql?query=') && u.includes('ToolsTabMcpClientsQuery'))).toBe(true)
     expect(
-      seenUrls.every(
-        (u) =>
-          u.startsWith('/api/v1/dashboard/tools')
-          || u.startsWith('/graphql?query='),
-      ),
+      seenUrls.every((u) => u.startsWith('/graphql?query=')),
     ).toBe(true)
   })
 
@@ -5986,7 +6018,7 @@ describe('workspaces/runtime', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
-      if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
+      if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
       if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
         gqlCalls.push(url)
         return jsonResponse(makeMcpClientsPayload({ name: 'settled-client' }))
@@ -6015,7 +6047,7 @@ describe('workspaces/runtime', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
-      if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
+      if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
       if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
         gqlCalls.push(url)
         return jsonResponse(makeMcpClientsPayload({ name: 'preloaded-client', status: 'ACTIVE' }))
@@ -6068,7 +6100,7 @@ describe('workspaces/runtime', () => {
       globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input)
         if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
-        if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
+        if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
         if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
           gqlCallCount += 1
           return jsonResponse(
@@ -6124,7 +6156,7 @@ describe('workspaces/runtime', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
-      if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
+      if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
       if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
         gqlCallCount += 1
         if (gqlCallCount === 1) {
@@ -6173,7 +6205,7 @@ describe('workspaces/runtime', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
-      if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
+      if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
       if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
         gqlCallCount += 1
         return jsonResponse(makeMcpClientsPayload({ id: clientId, name: 'live-client', status: 'LISTENING' }))
@@ -6213,7 +6245,7 @@ describe('workspaces/runtime', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
-      if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
+      if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
       if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
         gqlCallCount += 1
         if (gqlCallCount === 1) {
@@ -6262,7 +6294,7 @@ describe('workspaces/runtime', () => {
       globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input)
         if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
-        if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
+        if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
         if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
           gqlCallCount += 1
           return jsonResponse(
@@ -6339,7 +6371,7 @@ describe('workspaces/runtime', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
-      if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
+      if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
       if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
         gqlCallCount += 1
         if (gqlCallCount === 1) {
@@ -6425,7 +6457,7 @@ describe('workspaces/runtime', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
-      if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
+      if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
       if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
         gqlCallCount += 1
         return jsonResponse(makeMcpClientsPayload({ name: `client-read-${gqlCallCount}` }))
@@ -6479,7 +6511,7 @@ describe('workspaces/runtime', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
-      if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
+      if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
       if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
         gqlCallCount += 1
         if (gqlCallCount === 1) return jsonResponse({ errors: [{ message: 'mcp backend down' }] })
@@ -6525,7 +6557,7 @@ describe('workspaces/runtime', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
-      if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
+      if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
       if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
         gqlCallCount += 1
         // A newer server can give a client a status this bundle does not know.
@@ -6597,7 +6629,7 @@ describe('workspaces/runtime', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
-      if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
+      if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
       if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
         gqlCallCount += 1
         return jsonResponse(makeMcpClientsPayload({ name: 'pressed-client' }))
@@ -6633,7 +6665,7 @@ describe('workspaces/runtime', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
-      if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
+      if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
       if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
         gqlCallCount += 1
         if (gqlCallCount === 1) {
@@ -6671,7 +6703,7 @@ describe('workspaces/runtime', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
-      if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
+      if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
       if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
         return jsonResponse(makeMcpClientsPayload({ name: 'timed-client' }))
       }
@@ -7317,7 +7349,7 @@ describe('workspaces/runtime', () => {
         seriesVars.push(JSON.parse(rawVars) as { bucket?: string; sinceHours?: number; utcOffsetMin?: number })
         return emptyToolSeriesGql()
       }
-      if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
+      if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
       return jsonResponse({})
     }) as typeof fetch
 

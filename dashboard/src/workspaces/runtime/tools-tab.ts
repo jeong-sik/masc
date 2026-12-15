@@ -4,7 +4,7 @@
  * - Live 24h Tool Call & Failure Rate UPlotChart via acquireViewStream('runtime-tools')
  *   on /api/v1/tool-metrics/series/stream (snapshot on 7d | 30d).
  * - Unified Plug-in sub-sections (keeps DOM < 600):
- *   1. Tools Catalog (/api/v1/dashboard/tools)
+ *   1. Tools Catalog (GraphQL Query.dashboardTools via Relay)
  *   2. Skills (catalog via GraphQL Query.skills; SKILL.md viewer/editor via /api/v1/skills/editor/*)
  *   3. Gate Connectors bind/unbind (/api/v1/gate/connectors*)
  *   4. Keeper OAuth Tools attach/switch/refresh/disconnect (/api/v1/keepers/oauth/*)
@@ -41,6 +41,10 @@ import type {
   ToolsTabSkillsQuery,
   ToolsTabSkillsQuery$data,
 } from '../../__generated__/ToolsTabSkillsQuery.graphql'
+import type {
+  ToolsTabDashboardToolsQuery,
+  ToolsTabDashboardToolsQuery$data,
+} from '../../__generated__/ToolsTabDashboardToolsQuery.graphql'
 import type {
   ToolsTabToolSeriesQuery,
   ToolsTabToolSeriesQuery$data,
@@ -718,159 +722,168 @@ const TOOL_SERIES_SPECS: readonly UPlotSeriesSpec[] = [
   { label: '실패 수', colorToken: '--err-fg', width: 2, fillAlpha: 0.1 },
 ]
 
+const toolsTabDashboardToolsQuery = graphql`
+  query ToolsTabDashboardToolsQuery {
+    dashboardTools {
+      __typename
+      ... on DashboardToolsReady {
+        tools {
+          name
+          description
+          domain
+          family
+        }
+        usageByTool {
+          name
+          publicNames
+          callCount
+          deferredCount
+          failureCount
+          p95Ms
+        }
+      }
+      ... on DashboardToolsWarming {
+        staleReason
+      }
+    }
+  }
+`
+
+export interface DashboardToolsCatalog {
+  readonly rows: readonly DashboardToolRow[]
+  readonly isWarming: boolean
+}
+
+const EMPTY_DASHBOARD_TOOLS_CATALOG: DashboardToolsCatalog = {
+  rows: [],
+  isWarming: false,
+}
+
 interface ToolUsageAggregate {
   calls: number
-  successCount: number
-  hasSuccessCount: boolean
   failureCount: number
   deferredCount: number
-  hasDeferredCount: boolean
   p95Ms: number | null
 }
 
-function addToolUsageEntry(map: Map<string, ToolUsageAggregate>, key: string, entry: Record<string, unknown>): void {
-  const calls = typeof entry.call_count === 'number' && Number.isFinite(entry.call_count)
-    ? entry.call_count
-    : typeof entry.calls === 'number' && Number.isFinite(entry.calls)
-      ? entry.calls
-      : 0
-  const hasSuccessCount = typeof entry.success_count === 'number' && Number.isFinite(entry.success_count)
-  const successCount = hasSuccessCount ? (entry.success_count as number) : 0
-  const failureCount = typeof entry.failure_count === 'number' && Number.isFinite(entry.failure_count)
-    ? entry.failure_count
-    : 0
-  const hasDeferredCount = typeof entry.deferred_count === 'number' && Number.isFinite(entry.deferred_count)
-  const deferredCount = hasDeferredCount ? (entry.deferred_count as number) : 0
-  const p95Ms = typeof entry.p95_ms === 'number' && Number.isFinite(entry.p95_ms) && calls > 0
-    ? entry.p95_ms
-    : null
+function addDashboardToolUsageEntry(
+  map: Map<string, ToolUsageAggregate>,
+  key: string,
+  calls: number,
+  failureCount: number,
+  deferredCount: number,
+  p95Ms: number | null,
+): void {
   const existing = map.get(key)
   if (existing) {
     existing.calls += calls
-    existing.successCount += successCount
-    existing.hasSuccessCount = existing.hasSuccessCount && hasSuccessCount
     existing.failureCount += failureCount
     existing.deferredCount += deferredCount
-    existing.hasDeferredCount = existing.hasDeferredCount && hasDeferredCount
     if (p95Ms !== null) {
       existing.p95Ms = existing.p95Ms === null ? p95Ms : Math.max(existing.p95Ms, p95Ms)
     }
   } else {
-    map.set(key, {
-      calls,
-      successCount,
-      hasSuccessCount,
-      failureCount,
-      deferredCount,
-      hasDeferredCount,
-      p95Ms,
-    })
+    map.set(key, { calls, failureCount, deferredCount, p95Ms })
   }
 }
 
-function buildUsageMap(toolUsage: unknown): Map<string, ToolUsageAggregate> {
-  const map = new Map<string, ToolUsageAggregate>()
-  if (!toolUsage || typeof toolUsage !== 'object' || Array.isArray(toolUsage)) return map
-  const rec = toolUsage as Record<string, unknown>
-  const rows = Array.isArray(rec.by_tool)
-    ? rec.by_tool
-    : Array.isArray(rec.top_20)
-      ? rec.top_20
-      : []
-  for (const raw of rows) {
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue
-    const entry = raw as Record<string, unknown>
-    const internalName = typeof entry.name === 'string' && entry.name.trim() ? entry.name.trim() : null
-    if (internalName) addToolUsageEntry(map, internalName, entry)
-    if (Array.isArray(entry.public_names)) {
-      for (const pub of entry.public_names) {
-        if (typeof pub === 'string' && pub.trim() && pub.trim() !== internalName) {
-          addToolUsageEntry(map, pub.trim(), entry)
+export function mapDashboardToolsCatalog(
+  data: ToolsTabDashboardToolsQuery$data['dashboardTools'] | null | undefined,
+): Result<DashboardToolsCatalog, ApiError> {
+  if (!data) {
+    return err({
+      kind: 'decode',
+      status: 200,
+      code: 'invalid_dashboard_tools',
+      message: 'Query.dashboardTools 응답이 비어 있습니다.',
+      retryable: false,
+    })
+  }
+  switch (data.__typename) {
+    case 'DashboardToolsWarming':
+      return ok({ rows: [], isWarming: true })
+    case 'DashboardToolsReady': {
+      if (!Array.isArray(data.tools) || !Array.isArray(data.usageByTool)) {
+        return err({
+          kind: 'decode',
+          status: 200,
+          code: 'invalid_dashboard_tools',
+          message: 'Query.dashboardTools: tools/usageByTool 는 배열이어야 합니다.',
+          retryable: false,
+        })
+      }
+      const usageMap = new Map<string, ToolUsageAggregate>()
+      for (const entry of data.usageByTool) {
+        if (!entry || typeof entry !== 'object') continue
+        const calls = typeof entry.callCount === 'number' && Number.isFinite(entry.callCount)
+          ? Math.max(0, entry.callCount)
+          : 0
+        const failureCount = typeof entry.failureCount === 'number' && Number.isFinite(entry.failureCount)
+          ? Math.max(0, entry.failureCount)
+          : 0
+        const deferredCount = typeof entry.deferredCount === 'number' && Number.isFinite(entry.deferredCount)
+          ? Math.max(0, entry.deferredCount)
+          : 0
+        const p95Ms = typeof entry.p95Ms === 'number' && Number.isFinite(entry.p95Ms) && calls > 0
+          ? entry.p95Ms
+          : null
+        const keys = new Set<string>()
+        if (typeof entry.name === 'string' && entry.name.trim()) {
+          keys.add(entry.name.trim())
+        }
+        if (Array.isArray(entry.publicNames)) {
+          for (const pub of entry.publicNames) {
+            if (typeof pub === 'string' && pub.trim()) {
+              keys.add(pub.trim())
+            }
+          }
+        }
+        for (const key of keys) {
+          addDashboardToolUsageEntry(usageMap, key, calls, failureCount, deferredCount, p95Ms)
         }
       }
+      const rows: DashboardToolRow[] = []
+      for (const item of data.tools) {
+        if (!item || typeof item !== 'object') continue
+        const name = typeof item.name === 'string' ? item.name : 'unknown'
+        const joined = usageMap.get(name)
+        const calls = joined ? joined.calls : null
+        const failureCount = joined ? joined.failureCount : 0
+        const deferredCount = joined ? joined.deferredCount : 0
+        const settledCalls = joined ? Math.max(0, joined.calls - joined.deferredCount) : 0
+        const failureRate = joined && settledCalls > 0 ? (joined.failureCount / settledCalls) * 100 : null
+        const p95Ms = joined ? joined.p95Ms : null
+        rows.push({
+          name,
+          description: typeof item.description === 'string' && item.description.length > 0 ? item.description : null,
+          calls,
+          failure_count: failureCount,
+          deferred_count: deferredCount,
+          failure_rate: failureRate,
+          p95_ms: p95Ms,
+          domain: typeof item.domain === 'string' && item.domain.length > 0 ? item.domain : undefined,
+          family: typeof item.family === 'string' && item.family.length > 0 ? item.family : undefined,
+        })
+      }
+      return ok({ rows, isWarming: false })
+    }
+    default: {
+      const _: '%other' = data.__typename
+      return err({
+        kind: 'decode',
+        status: 200,
+        code: 'invalid_dashboard_tools',
+        message: `알 수 없는 DashboardToolsResult 분기: ${String(_)}`,
+        retryable: false,
+      })
     }
   }
-  return map
 }
 
-export function decodeToolsCatalogPayload(raw: unknown): {
-  readonly rows: readonly DashboardToolRow[]
-  readonly isWarming: boolean
-} {
-  if (!raw || typeof raw !== 'object') return { rows: [], isWarming: false }
-  const rec = raw as Record<string, unknown>
-  const isWarming = rec.is_warming === true
-  const inventory = rec.tool_inventory && typeof rec.tool_inventory === 'object' && !Array.isArray(rec.tool_inventory)
-    ? (rec.tool_inventory as Record<string, unknown>)
-    : null
-  const list = inventory && Array.isArray(inventory.tools)
-    ? inventory.tools
-    : Array.isArray(rec.tools)
-      ? rec.tools
-      : Array.isArray(rec.entries)
-        ? rec.entries
-        : Array.isArray(raw)
-          ? raw
-          : []
-  const usageMap = buildUsageMap(rec.tool_usage)
-  const rows = list
-    .filter((item): item is Record<string, unknown> => typeof item === 'object' && item !== null)
-    .map((item) => {
-      const name = typeof item.name === 'string' ? item.name : String(item.tool ?? 'unknown')
-      const joined = usageMap.get(name)
-      const inlineCalls = typeof item.calls === 'number'
-        ? item.calls
-        : typeof item.call_count === 'number'
-          ? item.call_count
-          : null
-      const calls = inlineCalls ?? (joined ? joined.calls : null)
-      const failureCount = typeof item.failure_count === 'number'
-        ? item.failure_count
-        : (joined ? joined.failureCount : 0)
-      const hasInlineDeferred = typeof item.deferred_count === 'number' && Number.isFinite(item.deferred_count)
-      const deferredCount = hasInlineDeferred
-        ? (item.deferred_count as number)
-        : (joined ? joined.deferredCount : 0)
-      const hasInlineSuccess = typeof item.success_count === 'number' && Number.isFinite(item.success_count)
-      const successCount = hasInlineSuccess
-        ? (item.success_count as number)
-        : (joined ? joined.successCount : 0)
-      const hasDeferred = hasInlineDeferred || Boolean(joined?.hasDeferredCount)
-      const hasSuccess = hasInlineSuccess || Boolean(joined?.hasSuccessCount)
-      const inlineFailureRate = typeof item.failure_rate === 'number'
-        ? item.failure_rate
-        : typeof item.failure_rate_pct === 'number'
-          ? item.failure_rate_pct
-          : null
-      const settledCalls = hasDeferred && calls !== null
-        ? Math.max(0, calls - deferredCount)
-        : hasSuccess
-          ? successCount + failureCount
-          : calls !== null
-            ? Math.max(0, calls - deferredCount)
-            : 0
-      const failureRate = inlineFailureRate
-        ?? ((joined || inlineCalls !== null) && settledCalls > 0 ? (failureCount / settledCalls) * 100 : null)
-      const p95Ms = typeof item.p95_ms === 'number'
-        ? item.p95_ms
-        : (joined ? joined.p95Ms : null)
-      return {
-        name,
-        description: typeof item.description === 'string' ? item.description : null,
-        calls,
-        failure_count: failureCount,
-        deferred_count: deferredCount,
-        failure_rate: failureRate,
-        p95_ms: p95Ms,
-        domain: typeof item.domain === 'string' ? item.domain : undefined,
-        family: typeof item.family === 'string'
-          ? item.family
-          : typeof item.category === 'string'
-            ? item.category
-            : undefined,
-      }
-    })
-  return { rows, isWarming }
+async function fetchDashboardToolsCatalog(signal: AbortSignal): Promise<Result<DashboardToolsCatalog, ApiError>> {
+  const res = await fetchRelayQuery<ToolsTabDashboardToolsQuery>(toolsTabDashboardToolsQuery, {}, { signal })
+  if (!res.ok) return res
+  return mapDashboardToolsCatalog(res.value.dashboardTools)
 }
 
 export function ToolsTab({ onInspect }: WorkspaceViewProps) {
@@ -1018,7 +1031,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
   const seriesKey = `runtime:tools-series:${win}`
 
   const seriesObs = resourceCache.observe<ToolMetricsSeriesPayload>(seriesKey).value
-  const toolsObs = resourceCache.observe<unknown>('runtime:dashboard-tools').value
+  const toolsObs = resourceCache.observe<DashboardToolsCatalog>('runtime:dashboard-tools').value
   const skillsObs = resourceCache.observe<SkillsApiPayload>('runtime:skills').value
   const connectorsObs = resourceCache.observe<GateConnectorsResponse>('runtime:gate-connectors').value
 
@@ -1049,9 +1062,9 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
     const cur = authSession.peek()
     if (!canAccessMemberWorkspace(cur)) return Promise.resolve(null)
     if (targetSection === 'catalog') {
-      return resourceCache.fetch<unknown>(
+      return resourceCache.fetch<DashboardToolsCatalog>(
         'runtime:dashboard-tools',
-        (signal) => apiGet<unknown>('/api/v1/dashboard/tools', { signal }),
+        fetchDashboardToolsCatalog,
         { ttlMs: 20_000, topics: ['tools', 'tool_metrics', 'skills', 'async_requests'], reason },
       )
     }
@@ -1333,10 +1346,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
     ]
   }, [activeSeries])
 
-  const decodedCatalog = useMemo(
-    () => (toolsObs.kind === 'value' ? decodeToolsCatalogPayload(toolsObs.data) : { rows: [] as readonly DashboardToolRow[], isWarming: false }),
-    [toolsObs],
-  )
+  const decodedCatalog = toolsObs.kind === 'value' ? toolsObs.data : EMPTY_DASHBOARD_TOOLS_CATALOG
   const toolRows = useMemo(() => {
     const all = decodedCatalog.rows
     const q = search.trim().toLowerCase()

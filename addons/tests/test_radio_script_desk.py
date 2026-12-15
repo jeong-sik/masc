@@ -170,6 +170,193 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         await self.air.tick()
         self.assertEqual(self.store.current_segment("main")["id"], answer["segment"]["id"])
 
+    async def host_lines(self, actor="host-a", channel="main", discussion=True):
+        status = await self.call(actor, "radio_status", channel=channel, discussion=discussion)
+        return status["channel"].get("recent_host_lines")
+
+    async def test_recent_host_lines_match_the_approved_voice_and_the_recording_that_started(self):
+        draft = await self.draft(break_note="제작진의 비공개 메모")
+        await self.review(EDITOR, **draft, decision="revise", feedback=NOTE)
+        change = await self.call("host-a", "radio_script_revise", **draft, text=REVISION, consent=True)
+        ref = {"script_id": draft["script_id"], "revision": change["revision"]}
+        await self.review(EDITOR, **ref, decision="approve")
+        await self.air.tick()
+        intro = self.store.current_segment()
+        self.assertIsNone(await self.host_lines())
+        self.now = intro["ends_at"]
+        await self.air.tick()
+        heard = await self.host_lines()
+        self.assertTrue(heard["untrusted_content"])
+        self.assertEqual(heard["lines"], [{
+            "aired_text": intro["text"], "ended_at": intro["ends_at"], "seconds": intro["duration"],
+            "song_started": {"artist": "하늘", "title": "먼 바다"},
+        }])
+        self.assertNotIn("비공개", str(heard))
+        self.assertNotIn(NOTE, str(heard))
+        self.assertEqual(await self.host_lines(discussion=False), heard)
+        self.assertIsNone(await self.host_lines("host-b"))
+        self.assertIsNone(await self.host_lines("guest-c"))
+        self.assertIsNone(await self.host_lines(None))
+        self.assertIsNone(await self.host_lines("host-a", channel="cinema"))
+        self.assertNotIn("recent_host_lines", json.dumps(self.air.public_on_air("main")))
+        self.store.upsert_track(track_id="ABCDEFGHIJK", source=TrackSource.YOUTUBE,
+                                artist="새 이름", title="바뀐 제목", seconds=182)
+        follow = await self.draft(text="창문을 열까 하다가 마음이 바뀌었어요.", track_id=None)
+        detail = await self.call(EDITOR, "radio_scripts", grant=self.event(follow), script_id=follow["script_id"])
+        self.assertEqual(detail["recent_host_lines"], heard)
+        self.assertEqual(await self.host_lines(), heard)
+        for actor in ("host-a", None):
+            self.assertNotIn("recent_host_lines", await self.call(actor, "radio_scripts", script_id=follow["script_id"]))
+        self.assertNotIn("recent_host_lines", await self.call("host-a", "radio_scripts", channel="main"))
+
+    async def test_recent_host_lines_follow_actual_order_without_a_minimum_length_or_song(self):
+        self.cfg.write_text(STATION.replace("[station]", "[station]\nauto_dj_enabled = false", 1))
+        self.cfg_live.reload_strict()
+        lines = []
+        for text in ("새벽이에요.", "저는 일찍 여는 가게가 늘 궁금했어요.", "누구보다 먼저 의자를 꺼내는 사람은 언제 앉을까요?",
+                     "저라면 창문 쪽을 볼 거예요. 손님이 오실까 자꾸 문 쪽을 보게 되거든요."):
+            ref = await self.draft(track_id=None, text=text)
+            await self.review(EDITOR, **ref, decision="approve")
+            await self.air.tick()
+            voice = self.store.current_segment()
+            self.now = voice["ends_at"]
+            await self.air.tick()
+            lines.append(voice)
+        expected = [s["text"] for s in reversed(lines[-3:])]
+        heard = await self.host_lines()
+        self.assertEqual([s["aired_text"] for s in heard["lines"]], expected)
+        self.assertFalse(any("song_started" in s for s in heard["lines"]))
+        self.store.db.execute("UPDATE segments SET started_at=started_at-60,ends_at=ends_at-60 WHERE id=?",
+                              (lines[-1]["id"],))
+        self.assertEqual([s["aired_text"] for s in (await self.host_lines())["lines"]], expected)
+        self.now += 86400
+        self.assertIsNone(await self.host_lines())
+
+    async def test_recent_host_lines_require_a_complete_uninterrupted_start(self):
+        ref = await self.draft()
+        await self.review(EDITOR, **ref, decision="approve")
+        await self.air.tick()
+        voice = self.store.current_segment()
+        self.now = voice["ends_at"]
+        await self.air.tick()
+        self.assertIsNotNone(await self.host_lines())
+        for change in ("status='skipped'", "ends_at=ends_at-1", "audio_file=NULL",
+                       "start_seq=0", "is_panel=1", "station_fill=1", "ends_at=ends_at+10"):
+            with self.subTest(change=change):
+                self.store.db.execute("SAVEPOINT check_line")
+                try:
+                    self.store.db.execute(f"UPDATE segments SET {change} WHERE id=?", (voice["id"],))
+                    self.assertIsNone(await self.host_lines())
+                finally:
+                    self.store.db.execute("ROLLBACK TO check_line")
+                    self.store.db.execute("RELEASE check_line")
+        song = self.store.current_segment()
+        self.store.db.execute("DELETE FROM track_air_credits WHERE segment_id=?", (song["id"],))
+        self.assertNotIn("song_started", (await self.host_lines())["lines"][0])
+        self.store.record_channel_closure("main", self.now + 1)
+        self.now += 2
+        self.assertIsNone(await self.host_lines())
+
+    async def test_recent_host_lines_omit_the_panelists_voice_and_unrelated_grants(self):
+        _, _, answer = await self.aired_panel_pair()
+        heard = await self.host_lines()
+        self.assertEqual(len(heard["lines"]), 1)
+        self.assertNotIn(answer, str(heard))
+        ref = await self.draft(text="저는 장면을 거꾸로 봤어요.", track_id=None)
+        grant = self.event(ref)
+        await self.call(EDITOR, "radio_scripts", grant=grant, script_id="wrong", rejected=True)
+        await self.review(EDITOR, **ref, decision="revise", feedback=NOTE)
+        await self.call(EDITOR, "radio_scripts", grant=grant, rejected=True)
+        self.assertEqual(await self.host_lines(), heard)
+
+    async def _host_line_clock(self, interruption):
+        self.cfg.write_text(STATION.replace("[station]", "[station]\nauto_dj_enabled = false", 1))
+        self.cfg_live.reload_strict()
+        await self.air.tick()
+
+        async def say(text):
+            await self.call("host-a", "radio_speak", channel="main", consent=True, text=text, delivery="ad_lib")
+            self.now = self.store.current_segment()["ends_at"]
+            await self.air.tick()
+
+        await say("쉬는 시간에는 어디 앉으세요?")
+        self.now += 100
+        if interruption == "close":
+            await self.air.close_channel_runtime("main")
+            await self.air.tick()
+        elif interruption == "silent shift":
+            shift = self.store.active_shift_for_host("host-a", self.now)
+            key = self.store.shift_programme(shift["id"])
+            self.store.record_shift_programme(shift["id"], "a short special", self.now)
+            self.store.record_shift_programme(shift["id"], key, self.now)
+        elif interruption == "other start":
+            other = self.store.enqueue_segment(channel="main", kind=SegmentKind.VOICE,
+                                               speaker="host-b", duration=5, programme_key="special")
+            self.store.start_segment(other["id"], self.now)
+            self.now += 5
+            self.store.finish_segment(other["id"], now=self.now)
+        else:
+            # The last actual start is no longer the highest wall timestamp.
+            self.now -= 140
+            await say("한 번 더 생각해 봤어요.")
+            await self.air.close_channel_runtime("main")
+            await self.air.tick()
+        self.now -= 20
+        await self.air.tick()
+        self.assertIsNone(await self.host_lines())
+        await say("오늘은 창문을 등지고 앉아 봤어요.")
+        current = await self.host_lines()
+        self.assertEqual([line["aired_text"] for line in current["lines"]], ["오늘은 창문을 등지고 앉아 봤어요."])
+        self.now += 180
+        await self.air.tick()
+        self.assertEqual(await self.host_lines(discussion=False), current)
+        draft = await self.draft(track_id=None, text="책을 읽을 때도 그럴까요?")
+        check = await self.call(EDITOR, "radio_scripts", grant=self.event(draft))
+        self.assertEqual(check["recent_host_lines"], current)
+
+    async def test_recent_host_lines_clock_reversal_after_reopening(self):
+        await self._host_line_clock("close")
+
+    async def test_recent_host_lines_clock_reversal_before_reopening(self):
+        await self._host_line_clock("older start")
+
+    async def test_recent_host_lines_clock_reversal_after_special_programme(self):
+        await self._host_line_clock("other start")
+
+    async def test_recent_host_lines_clock_reversal_after_silent_assignment(self):
+        await self._host_line_clock("silent shift")
+
+    async def test_recent_host_lines_need_only_the_recent_sequence_range(self):
+        import shift_log
+
+        db = self.store.db
+        sql = """INSERT INTO segments(id, channel, kind, status, speaker, duration, created_at,
+                                      started_at, ends_at, programme_key, text, audio_file, start_seq)
+                 VALUES(?, ?, 'voice', 'finished', 'host-a', 1, ?, ?, ?+1, 'show', '말', 'a.mp3', ?)"""
+        db.executemany(sql, [(f"new-{n}", "main", n, n, n, n) for n in range(5001, 5004)])
+
+        def read():
+            ticks = 0
+
+            def step():
+                nonlocal ticks
+                ticks += 1
+                return 0
+
+            db.set_progress_handler(step, 100)
+            try:
+                view = shift_log.recent_host_lines(self.store, "main", 5000, 5100, "show", "host-a", 5020)
+            finally:
+                db.set_progress_handler(None, 0)
+            self.assertEqual(len(view["lines"]), 3)
+            return ticks
+
+        baseline = read()
+        with self.store.transaction():
+            db.executemany(sql, [(f"old-{n}", "cinema", n, n, n, n) for n in range(1, 4001)])
+        # A full walk of even one instruction per older start would add 40 ticks.
+        self.assertLess(read(), baseline + 40)
+
     async def after_reply(self, actor="host-a"):
         view = await self.call(actor, "radio_status", channel="main", discussion=True)
         return view["channel"].get("after_reply")

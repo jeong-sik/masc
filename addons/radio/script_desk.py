@@ -18,7 +18,7 @@ from models import (
 from news_wire import active_sources, selected_article
 from panel_mix import Backchannel
 from patchbay_signal import event_id
-from shift_log import aired_dialogue, on_air_today
+from shift_log import aired_dialogue, on_air_today, recent_host_lines
 from song_rotation import expand, used_in_rotation
 
 if TYPE_CHECKING:
@@ -405,6 +405,20 @@ class ScriptDesk:
         return bool(delivery and delivery["status"] in (DeliveryState.PENDING, DeliveryState.RETAINED)
                     and self._current(self._get(draft["script_id"]), now))
 
+    def recent_host_lines(self, ch: ChannelConfig, actor: str, now: float) -> dict | None:
+        station = self.air.config.station
+        show, start, end = ch.current_show(now, station.tz())
+        if not show or self.air.config.last_error:
+            return None
+        try:
+            self.air._check_host_authority(station, ch, actor, now)
+        except ValueError:
+            return None
+        host, _, _, _ = self.air.effective_host(ch, now, station.tz())
+        if host == actor and (key := self.air._programme_key(ch, now)):
+            return recent_host_lines(self.store, ch.id, start, end, key, actor, now)
+        return None
+
     def _aired_dialogue(self, row: dict, copy: dict, host: str) -> dict | None:
         if not (copy.get("thread_id") or copy.get("break_note")):
             return None
@@ -574,6 +588,11 @@ class ScriptDesk:
                     if track and _recording(track) == song and copy["track_id"] == song["id"] else []
                 )
             if grant and actor and actor != row["author"] and before_revision is None:
+                if "panel_reply" not in copy and "newsroom" not in copy and row["state"] == State.REVIEW:
+                    now = float(self.air.clock())
+                    ch = station.channel(row["channel"])
+                    if self._current(row, now) and (recent := self.recent_host_lines(ch, host, now)):
+                        detail["recent_host_lines"] = recent
                 if dialogue := self._aired_dialogue(row, copy, host):
                     detail["aired_dialogue"] = dialogue
             return detail

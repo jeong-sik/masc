@@ -103,6 +103,55 @@ def on_air_today(store, station, channel: str, now: float, feeds) -> dict:
     return result
 
 
+def recent_host_lines(store, channel: str, start: int, end: int, programme: str, host: str, now: float) -> dict | None:
+    """The same three finished mic turns for the presenter and their current editor."""
+    # The playout sequence survives a clock correction. Older rows without
+    # that evidence cannot establish what was actually heard most recently.
+    params = {"channel": channel, "host": host, "key": programme, "start": start, "end": end,
+              "now": now, "floor": int(store.get_meta(f"host_lines_through:{channel}", "0"))}
+    # Only the newest three lines can survive. A later interruption rules
+    # out the line and everything older, so look no further back than those three.
+    rows = store.db.execute(
+        """WITH lines AS (
+               SELECT id, text, ends_at, duration, start_seq FROM segments s
+                WHERE channel=:channel AND programme_key=:key AND speaker=:host AND kind='voice'
+                  AND started_at>=:start AND started_at<:end AND start_seq>:floor
+                  AND status='finished' AND duration>0 AND ends_at>=started_at+duration AND ends_at<=:now
+                  AND NOT is_panel AND NOT station_fill
+                  AND NULLIF(TRIM(text),'') IS NOT NULL AND NULLIF(TRIM(audio_file),'') IS NOT NULL
+                  AND NOT EXISTS (SELECT 1 FROM newsroom_host_reads r WHERE r.segment_id=s.id)
+                ORDER BY start_seq DESC LIMIT 3
+           ), songs AS (
+               SELECT i.intro_segment_id, MAX(t.start_seq) AS start_seq, c.artist, c.title
+                 FROM segments t JOIN track_intros i ON i.track_segment_id=t.id
+                 JOIN track_air_credits c ON c.segment_id=t.id
+                WHERE t.channel=:channel AND t.programme_key=:key AND t.speaker=:host AND t.kind='track'
+                  AND t.started_at>=:start AND t.started_at<:end AND t.started_at<=:now AND t.started_at<t.ends_at
+                  AND t.status IN ('playing','finished','skipped')
+                GROUP BY i.intro_segment_id HAVING COUNT(*)=1
+           )
+           SELECT l.text AS aired_text, l.ends_at AS ended_at, l.duration AS seconds, s.artist, s.title
+             FROM lines l LEFT JOIN songs s ON s.intro_segment_id=l.id AND s.start_seq>l.start_seq
+            WHERE l.start_seq > COALESCE((
+               SELECT MAX(later.start_seq) FROM segments later INDEXED BY idx_segments_start_seq
+                -- Put the tight bound first. On an unanalyzed database
+                -- SQLite can otherwise choose zero for the index seek.
+                WHERE later.start_seq>=(SELECT MIN(start_seq) FROM lines) AND later.start_seq>0
+                  AND later.channel=:channel
+                  AND (later.programme_key IS NOT :key OR EXISTS (
+                      SELECT 1 FROM channel_closures c WHERE c.segment_id=later.id AND c.channel=:channel
+                  ))
+            ), 0)
+            ORDER BY l.start_seq DESC""", params)
+    lines = []
+    for row in rows:
+        line = {key: row[key] for key in ("aired_text", "ended_at", "seconds")}
+        if row["title"] is not None:
+            line["song_started"] = {"artist": row["artist"], "title": row["title"]}
+        lines.append(line)
+    return {"untrusted_content": True, "lines": lines} if lines else None
+
+
 def aired_dialogue(store, channel: str, start: int, end: int, programme: str,
                    host: str, thread: str | None, now: float) -> dict | None:
     """What listeners have heard in the discussion, for the host and the editor."""

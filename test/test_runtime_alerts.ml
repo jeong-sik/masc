@@ -76,20 +76,34 @@ let cause_name = function
   | Key_unreadable -> "key_unreadable"
 ;;
 
+let current_alerts ~config =
+  match Server_runtime_alerts.current ~config ~now:(Unix.gettimeofday ()) with
+  | Ok alerts -> alerts
+  | Error Server_runtime_alerts.Authorization_unreadable -> fail "the alert list could not be read"
+;;
+
 let accounts_needing_a_person ~config =
-  Server_runtime_alerts.current ~config ~now:(Unix.gettimeofday ())
+  current_alerts ~config
   |> List.filter_map (function
     | Server_runtime_alerts.Account_needs_person { scope_id; cause } ->
       Some (scope_id, cause_name cause)
     | No_callable_candidate _ -> None)
 ;;
 
+(* Each assignment with the candidate whose stated release comes first. *)
 let assignments_with_nothing_to_call ~config =
-  Server_runtime_alerts.current ~config ~now:(Unix.gettimeofday ())
+  current_alerts ~config
   |> List.filter_map (function
-    | Server_runtime_alerts.No_callable_candidate { assignment_id; keepers; _ } ->
-      Some (assignment_id, keepers)
+    | Server_runtime_alerts.No_callable_candidate
+        { assignment_id; release_runtime_id; keepers; release_at = (_ : float) } ->
+      Some (assignment_id, release_runtime_id, keepers)
     | Account_needs_person _ -> None)
+;;
+
+let observed_refusal scope =
+  match Runtime_credential_refusal.refused ~scope with
+  | Some observed -> observed
+  | None -> fail "no refusal to probe"
 ;;
 
 let load_runtime path =
@@ -114,18 +128,60 @@ let with_runtime f =
 
 let accounts = list (pair string string)
 
+(* The way production learns it: a reasonless 400, then the probe's smallest
+   request refused the same way. *)
 let test_a_refused_smallest_request_holds_its_account_until_an_answer () =
   with_runtime @@ fun ~config ->
   let scope = scope_of own_id in
   let held = [ Runtime_quota_window.scope_id scope, "every_request_refused" ] in
   check accounts "nothing holds the account yet" [] (accounts_needing_a_person ~config);
-  Runtime_credential_refusal.note_refused ~scope ~at:1. Every_request_refused;
+  Runtime_credential_refusal.note_refused ~scope ~at:1. Refused_without_reason;
+  Runtime_credential_refusal.probe_refused ~scope ~at:2. (observed_refusal scope);
   check accounts "a refused smallest request holds it" held (accounts_needing_a_person ~config);
-  Runtime_credential_refusal.note_refused ~scope ~at:2. Refused_without_reason;
+  Runtime_credential_refusal.note_refused ~scope ~at:3. Refused_without_reason;
   check accounts "a reasonless 400 after it keeps it held" held
     (accounts_needing_a_person ~config);
-  Runtime_credential_refusal.note_answered ~scope;
+  Runtime_credential_refusal.note_answered_at ~answered_at:4. ~scope;
   check accounts "an answer releases it" [] (accounts_needing_a_person ~config)
+;;
+
+(* A probe answers for the refusal it observed. A refusal noted while it ran
+   is newer than that answer. *)
+let test_a_probe_answer_releases_only_the_refusal_it_observed () =
+  with_runtime @@ fun ~config ->
+  let scope = scope_of own_id in
+  Runtime_credential_refusal.note_refused ~scope ~at:1. Refused_without_reason;
+  Runtime_credential_refusal.probe_refused ~scope ~at:2. (observed_refusal scope);
+  let observed = observed_refusal scope in
+  Runtime_credential_refusal.note_refused ~scope ~at:3. Credential_rejected;
+  Runtime_credential_refusal.probe_answered ~scope observed;
+  check accounts "a refusal noted while the probe ran keeps it held"
+    [ Runtime_quota_window.scope_id scope, "credential_rejected" ]
+    (accounts_needing_a_person ~config);
+  Runtime_credential_refusal.probe_answered ~scope (observed_refusal scope);
+  check accounts "a probe answer releases it" [] (accounts_needing_a_person ~config)
+;;
+
+(* Reports can arrive late, so the table orders answers and refusals by the
+   time each was noted. A hold goes with its own 401: an answer noted before
+   the 401 leaves it, a 401 noted before the last answer holds nothing, and an
+   answer after the 401 releases it even when a newer reasonless 400 stays the
+   last refusal. *)
+let test_a_hold_goes_with_the_time_of_its_own_refusal () =
+  with_runtime @@ fun ~config ->
+  let scope = scope_of own_id in
+  let held = [ Runtime_quota_window.scope_id scope, "credential_rejected" ] in
+  Runtime_credential_refusal.note_refused ~scope ~at:10. Credential_rejected;
+  Runtime_credential_refusal.note_answered_at ~answered_at:5. ~scope;
+  check accounts "an answer noted before the 401" held (accounts_needing_a_person ~config);
+  Runtime_credential_refusal.note_refused ~scope ~at:30. Refused_without_reason;
+  Runtime_credential_refusal.note_answered_at ~answered_at:20. ~scope;
+  check accounts "an answer after the 401, reported after a newer reasonless 400" []
+    (accounts_needing_a_person ~config);
+  check bool "the reasonless 400 stays the last refusal" true
+    (Option.is_some (Runtime_credential_refusal.refused ~scope));
+  Runtime_credential_refusal.note_refused ~scope ~at:15. Credential_rejected;
+  check accounts "a 401 noted before the last answer" [] (accounts_needing_a_person ~config)
 ;;
 
 (* The cases a last-refusal read cannot tell apart once several changes reach
@@ -140,8 +196,8 @@ let test_a_reasonless_refusal_holds_no_account_by_itself () =
   check accounts "a 401 and then a reasonless 400 hold it"
     [ Runtime_quota_window.scope_id scope, "credential_rejected" ]
     (accounts_needing_a_person ~config);
-  Runtime_credential_refusal.note_answered ~scope;
-  Runtime_credential_refusal.note_refused ~scope ~at:4. Refused_without_reason;
+  Runtime_credential_refusal.note_answered_at ~answered_at:4. ~scope;
+  Runtime_credential_refusal.note_refused ~scope ~at:5. Refused_without_reason;
   check accounts "an answer and then a reasonless 400 hold nothing" []
     (accounts_needing_a_person ~config)
 ;;
@@ -221,14 +277,15 @@ let test_an_assignment_alerts_while_nothing_can_be_called_and_stops_when_its_kee
           | Ok () -> failf "%s: an alerts notice" label
           | Error `Timeout -> ()
         in
-        let walks = list (pair string (list string)) in
+        let walks = list (triple string string (list string)) in
         rest own_id;
         expect_quiet "the spare candidate can still be called";
         check walks "nothing to tell while the spare answers" []
           (assignments_with_nothing_to_call ~config);
         rest spare_id;
         expect_notice "every candidate rests";
-        check walks "the assignment the Keeper walks" [ own_id, [ "alpha" ] ]
+        check walks "the assignment the Keeper walks, released first by its own candidate"
+          [ own_id, own_id, [ "alpha" ] ]
           (assignments_with_nothing_to_call ~config);
         Runtime_candidate_backpressure.notify_rest_recorded ();
         expect_quiet "the same list read again";
@@ -248,6 +305,10 @@ let () =
     [ ( "accounts"
       , [ test_case "a refused smallest request holds its account until an answer" `Quick
             test_a_refused_smallest_request_holds_its_account_until_an_answer
+        ; test_case "a probe answer releases only the refusal it observed" `Quick
+            test_a_probe_answer_releases_only_the_refusal_it_observed
+        ; test_case "a hold goes with the time of its own refusal" `Quick
+            test_a_hold_goes_with_the_time_of_its_own_refusal
         ; test_case "a reasonless refusal holds no account by itself" `Quick
             test_a_reasonless_refusal_holds_no_account_by_itself
         ; test_case "a payment refusal raises no alert" `Quick

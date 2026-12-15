@@ -127,9 +127,14 @@ let install ~sw ~clock ~(config : Workspace.config) =
       Log.Server.warn "provider rest broadcast: recompute failed: %s" (Printexc.to_string exn);
       before, None
   in
+  (* A list that cannot be read keeps the last one: its alerts are not gone,
+     and announcing a change would tell a reader they were. *)
   let read_alerts ~before =
     match Server_runtime_alerts.current ~config ~now:(Eio.Time.now clock) with
-    | alerts -> alerts
+    | Ok alerts -> alerts
+    | Error Server_runtime_alerts.Authorization_unreadable ->
+      Log.Server.warn "provider rest broadcast: runtime alerts unread: authorization zone unreadable";
+      before
     | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
     | exception exn ->
       Log.Server.warn "provider rest broadcast: runtime alerts failed: %s" (Printexc.to_string exn);

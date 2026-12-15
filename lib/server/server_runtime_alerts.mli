@@ -28,9 +28,14 @@ type alert =
           assignment holds, spare candidates included, rests until a time its
           provider stated, so the walk calls nothing. *)
 
-val current : config:Workspace.config -> now:float -> alert list
-(** The alerts that hold at [now]: account alerts in the accounts view's
-    order, then assignment alerts by assignment id.
+(** The list cannot be read: the authorization zone cannot say which running
+    Keepers are the operator's, so which assignments their walks hold is
+    unknown. *)
+type unread = Authorization_unreadable
+
+val current : config:Workspace.config -> now:float -> (alert list, unread) result
+(** The alerts that hold at [now]: account alerts by scope id, then
+    assignment alerts by assignment id.
 
     An account is configured when a runtime uses it. Its key counts as
     unreadable when {!Runtime_credential_state.key_missing} says so; otherwise
@@ -40,7 +45,9 @@ val current : config:Workspace.config -> now:float -> alert list
 
     An assignment is read for the operator Keepers the server is running
     ({!Keeper_registry.is_running}); a stopped Keeper does not dispatch. A
-    Keeper that starts while its walk rests is counted at the next read. *)
+    Keeper's start, stop or restart wakes no reader: the list a reader reads
+    then counts it, and the server's notice of the change waits for the next
+    rest, commit or stated release. *)
 
 val equal : alert -> alert -> bool
 

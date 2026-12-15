@@ -25,12 +25,15 @@ let account_cause (account : Runtime_accounts_view.account) =
       | None -> None)
 ;;
 
+(* By scope id: the accounts view starts with the default runtime's account,
+   and a list that moved with the default would read as changed. *)
 let account_alerts ~now =
   (Runtime_accounts_view.load ~now).accounts
   |> List.filter_map (fun (account : Runtime_accounts_view.account) ->
-    Option.map
-      (fun cause -> Account_needs_person { scope_id = account.scope_id; cause })
-      (account_cause account))
+    Option.map (fun cause -> account.scope_id, cause) (account_cause account))
+  |> List.sort (fun (scope_a, (_ : account_cause)) (scope_b, (_ : account_cause)) ->
+    String.compare scope_a scope_b)
+  |> List.map (fun (scope_id, cause) -> Account_needs_person { scope_id; cause })
 ;;
 
 (* The projections the turn's walk reads a candidate's stated rest through
@@ -71,22 +74,43 @@ let compare_route_keeper (route_a, keeper_a) (route_b, keeper_b) =
   | order -> order
 ;;
 
+type unread = Authorization_unreadable
+
+(* A running Keeper whose walk spills: the admission {!Runtime.spill_of_keeper}
+   reads, with the zone that cannot say kept apart from a Keeper that is not
+   the operator's. *)
+let operator_keeper_route keeper_name =
+  match Runtime_account_access.engine_keeper_admission keeper_name with
+  | Runtime_account_access.Registered_operator_keeper ->
+    Ok
+      (Option.map
+         (fun route -> route, keeper_name)
+         (Keeper_meta_contract.runtime_route_of_keeper_name keeper_name))
+  | Runtime_account_access.Active_person_keeper _
+  | Runtime_account_access.Owner_disabled _
+  | Runtime_account_access.Unregistered_keeper -> Ok None
+  | Runtime_account_access.Authz_uncertain -> Error Authorization_unreadable
+;;
+
 (* The running operator Keepers, grouped by the assignment their turns enter
    on, in assignment order. *)
 let operator_keepers_by_assignment ~(config : Workspace.config) =
+  let open Result.Syntax in
   let base_path = config.base_path in
-  Keeper_registry.all ~base_path ()
-  |> List.filter_map (fun (entry : Keeper_registry.registry_entry) ->
-    let keeper_name = entry.name in
-    if not (Keeper_registry.is_running ~base_path keeper_name)
-    then None
-    else (
-      match Runtime.spill_of_keeper ~keeper_name with
-      | Runtime.Own_assignment_only -> None
-      | Runtime.Operator_keeper_spill ->
-        Option.map
-          (fun route -> route, keeper_name)
-          (Keeper_meta_contract.runtime_route_of_keeper_name keeper_name)))
+  let+ routed =
+    Keeper_registry.all ~base_path ()
+    |> List.fold_left
+         (fun routed (entry : Keeper_registry.registry_entry) ->
+            let* routed = routed in
+            let keeper_name = entry.name in
+            if not (Keeper_registry.is_running ~base_path keeper_name)
+            then Ok routed
+            else
+              let+ route = operator_keeper_route keeper_name in
+              Option.fold ~none:routed ~some:(fun pair -> pair :: routed) route)
+         (Ok [])
+  in
+  routed
   |> List.sort_uniq compare_route_keeper
   |> List.fold_left
        (fun groups (route, keeper_name) ->
@@ -99,7 +123,9 @@ let operator_keepers_by_assignment ~(config : Workspace.config) =
 ;;
 
 let assignment_alerts ~config ~now =
-  operator_keepers_by_assignment ~config
+  let open Result.Syntax in
+  let+ by_assignment = operator_keepers_by_assignment ~config in
+  by_assignment
   |> List.filter_map (fun (assignment_id, keepers) ->
     match Runtime.resolve_assignment assignment_id with
     | `Unavailable _ | `Missing -> None
@@ -114,7 +140,10 @@ let assignment_alerts ~config ~now =
            (every_candidate_resting ~now runtime_ids)))
 ;;
 
-let current ~config ~now = account_alerts ~now @ assignment_alerts ~config ~now
+let current ~config ~now =
+  let open Result.Syntax in
+  let+ assignments = assignment_alerts ~config ~now in
+  account_alerts ~now @ assignments
 
 let equal_account_cause a b =
   match a, b with

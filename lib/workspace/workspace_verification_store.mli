@@ -180,6 +180,15 @@ type artifact_read_result = (artifact_payload, evidence_read_failure) result
     the typed failure instead. An injected reader bounds its own read by
     {!text_artifact_max_bytes} and answers [Too_large] past it. *)
 
+type host_tree = Agent_bundle | Docker_mount
+
+val producer_host_reader :
+  base_path:string -> producer:string -> host_tree ->
+  worker:string -> relative:string -> artifact_read_result
+(** Bind one producer and root for the whole request. A later profile
+    edit cannot redirect the next reference to a bookkeeping bundle.
+    The worker and relative path are checked on every read. *)
+
 type utf8_scan =
   | Utf8_valid
   | Utf8_incomplete_at of int

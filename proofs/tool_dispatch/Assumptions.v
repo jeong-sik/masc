@@ -30,3 +30,5 @@ Print Assumptions Composition.Registered.mcp_projection.
 Print Assumptions Composition.Registered.mcp_transition.
 Print Assumptions Composition.Registered.mcp_authority.
 Print Assumptions Composition.Registered.mcp_refused.
+Print Assumptions Composition.SubmittedArtifact.projection.
+Print Assumptions Composition.SubmittedArtifact.remote_origin.

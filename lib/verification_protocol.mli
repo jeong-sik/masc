@@ -17,9 +17,9 @@ val create_submit_request :
     and handoff it will commit. [claim] contains the current producer evidence;
     the protocol does not merge another handoff into it. Returns
     [Error _] when persistence fails, and when an [artifact:] reference is
-    submitted but the producer's keeper meta cannot be read: the snapshot
-    cannot know where the producer's sandbox keeps the artifact, and the host
-    copy is not it. *)
+    submitted without a trustworthy producer tree. A declared endpoint
+    needs a current snapshot belonging to the assignee. Host reads bind
+    one root before capture. Notes need no artifact reader. *)
 
 val delete_verification_request :
   config:Workspace.config ->

@@ -321,7 +321,9 @@ let evidence_artifact_reader ~config ~(meta : keeper_meta) () =
              | Error reason -> backend_error reason
              | Ok content -> Store.payload_of_complete_bytes ~path:relative content
            in
-           if Store.is_binary_artifact_path relative
+           if not (String.equal worker meta.name) then
+             Error Store.Evidence_outside_worker_playground
+           else if Store.is_binary_artifact_path relative
            then read_complete ()
            else
            match

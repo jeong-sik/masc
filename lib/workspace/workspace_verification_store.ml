@@ -243,6 +243,20 @@ let valid_producer_relative_path path =
            || String.equal segment "."
            || String.equal segment "..")))
 
+type host_tree = Agent_bundle | Docker_mount
+
+let producer_host_reader ~base_path ~producer tree =
+  let relative_root = match tree with
+    | Agent_bundle -> Playground_paths.bundle_root producer
+    | Docker_mount -> Keeper_sandbox_config.host_root_rel_of_profile Docker producer in
+  let ownership_root =
+    Filename.concat (project_root_of_base_path base_path) relative_root
+    |> Env_config_core.strip_trailing_slashes in
+  fun ~worker ~relative ->
+    if String.equal worker producer && valid_producer_relative_path relative then
+      read_host_artifact ~ownership_root (Filename.concat ownership_root relative)
+    else Error Evidence_outside_worker_playground
+
 (* A producer-relative artifact path resolves against the producer's sandbox
    root and nowhere else.
 

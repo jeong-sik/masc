@@ -430,3 +430,156 @@ Theorem leftover_link_control (id : goal) :
 Proof. split; [reflexivity|left; auto]. Qed.
 End Batch.
 End Creation.
+
+(** A verification request belongs to one accepted submission and one
+    producer tree. The request and Task record are separate I/O actions.
+    This model starts after note/handoff validation and covers artifact-
+    bearing submissions. [committed] is the transaction's success bit. *)
+From MascSandboxProfile Require SandboxProfileLaws.
+Module Capture.
+Module S := SandboxProfileLaws.
+Module E := S.Evidence.
+
+Definition endpoint p :=
+  match S.tree_location_of_profile p with
+  | S.Loc_endpoint_owned => true
+  | S.Loc_shared_mount => false
+  end.
+
+Section Submission.
+Context {actor task_id stamp verification text snapshot error : Type}.
+Local Notation state := (T.status actor stamp verification text).
+Variable resolve : actor -> E.origin S.sandbox_profile snapshot error.
+Variable profile : snapshot -> S.sandbox_profile.
+Variable belongs : actor -> snapshot -> bool.
+Variable allocate : unit -> verification.
+Variable authorized : actor -> bool.
+Variable sender : actor.
+Variable id : task_id.
+Variable submitted : stamp.
+
+Definition tree owner :=
+  E.select endpoint profile (belongs owner) (resolve owner).
+
+Definition held (s : state) :=
+  match s with
+  | T.Claimed a t | T.InProgress a t | T.AwaitingVerification a t _ _ => Some (a,t)
+  | T.Todo | T.Done _ _ _ | T.Cancelled _ _ _ => None
+  end.
+
+Definition candidate (s : state) :=
+  match T.decide actor task_id stamp verification text allocate authorized sender id
+                 s T.Submit_for_verification submitted None with
+  | T.Ok_out d =>
+    match T.new_status d with
+    | T.AwaitingVerification a t _ v => Some (a,t,v)
+    | _ => None
+    end
+  | T.Err_out _ => None
+  end.
+
+Theorem candidate_iff s a t v :
+  candidate s = Some (a,t,v) <->
+  held s = Some (a,t) /\ authorized a = true /\ v = allocate tt.
+Proof.
+  unfold candidate. destruct s as [|b b0|b b0|b b0 at0 old|b t0 n|b t0 n]; simpl;
+    try (split; [discriminate|intros [F _]; discriminate]);
+    destruct (authorized b) eqn:Auth; simpl; split;
+    try solve [discriminate | intros [Row [Act Ticket]]; inversion Row; subst; congruence
+              | intro H; inversion H; subst; auto].
+Qed.
+
+Definition permitted (source : E.source snapshot error) :=
+  match source with E.Refused _ => false | _ => true end.
+
+Definition prepare s :=
+  match candidate s with
+  | None => None
+  | Some (a,t,v) =>
+    let reader := tree a in
+    if permitted reader then Some (a,t,v,reader) else None
+  end.
+
+Theorem prepared_iff s a t v reader :
+  prepare s = Some (a,t,v,reader) <->
+  held s = Some (a,t) /\ authorized a = true /\ v = allocate tt /\
+  tree a = reader /\ permitted reader = true.
+Proof.
+  unfold prepare. split.
+  - destruct (candidate s) as [[[b u] w]|] eqn:Row; [|discriminate].
+    destruct (permitted (tree b)) eqn:Allowed; [|discriminate].
+    intro Eq. inversion Eq; subst. apply candidate_iff in Row. tauto.
+  - intros [Held [Auth [Ticket [<- Allowed]]]].
+    rewrite (proj2 (candidate_iff s a t v) (conj Held (conj Auth Ticket))), Allowed.
+    reflexivity.
+Qed.
+
+Theorem endpoint_submission_iff s a t v m :
+  prepare s = Some (a,t,v,E.Endpoint_tree m) <->
+  held s = Some (a,t) /\ authorized a = true /\ v = allocate tt /\
+  resolve a = E.Current m /\ belongs a m = true /\
+  (profile m = S.Prof_micro_vm \/ profile m = S.Prof_remote_ssh).
+Proof.
+  rewrite prepared_iff. unfold tree. rewrite E.endpoint_exact.
+  simpl. unfold endpoint. destruct (profile m); intuition discriminate.
+Qed.
+
+Theorem host_submission_iff s a t v :
+  prepare s = Some (a,t,v,E.Agent_tree) \/
+  prepare s = Some (a,t,v,E.Shared_tree) <->
+  held s = Some (a,t) /\ authorized a = true /\ v = allocate tt /\
+  (resolve a = E.Ordinary \/ resolve a = E.Declared S.Prof_docker \/
+   exists m, resolve a = E.Current m /\ belongs a m = true /\ profile m = S.Prof_docker).
+Proof.
+  assert (Routes : tree a = E.Agent_tree \/ tree a = E.Shared_tree <->
+     resolve a = E.Ordinary \/ resolve a = E.Declared S.Prof_docker \/
+     exists m, resolve a = E.Current m /\ belongs a m = true /\ profile m = S.Prof_docker).
+  { unfold tree. rewrite E.host_exact.
+    assert (Docker : forall p, endpoint p = false <-> p = S.Prof_docker).
+    { intros []; simpl; intuition discriminate. }
+    split.
+    - intros [Plain|[[p [Read Same]]|[m [Read [Own Same]]]]]; auto.
+      + apply Docker in Same. subst. auto.
+      + right; right. exists m. rewrite <- Docker. auto.
+    - intros [Plain|[Declared|[m [Read [Own Same]]]]]; auto.
+      + right; left. exists S.Prof_docker; auto.
+      + right; right. exists m. rewrite Docker. auto. }
+  rewrite !prepared_iff, <- Routes. simpl. tauto.
+Qed.
+
+Definition after (committed : bool) s :=
+  match prepare s with
+  | Some (a,t,v,_) => if committed then T.AwaitingVerification a t submitted v else s
+  | None => s
+  end.
+
+Theorem refused_retains_task s a t reason committed :
+  held s = Some (a,t) -> tree a = E.Refused reason ->
+  prepare s = None /\ after committed s = s.
+Proof.
+  intros Held Block. unfold after, prepare.
+  destruct (candidate s) as [[[b u] w]|] eqn:Row; [|auto].
+  apply candidate_iff in Row. destruct Row as [Row _].
+  rewrite Held in Row. inversion Row; subst. rewrite Block. auto.
+Qed.
+
+Theorem stale_after_capture s a t v reader auth eqb old verdict now notes :
+  prepare s = Some (a,t,v,reader) -> eqb old v = false ->
+  T.decide_verdict actor task_id stamp verification text auth eqb verdict id old
+      (after true s) now notes = T.Err_out (T.Verification_id_mismatch old v).
+Proof.
+  intros Ready Old. unfold after. rewrite Ready.
+  now apply T.stale_verdict_refused.
+Qed.
+
+Theorem approved_producer s a t v reader eqb now notes :
+  prepare s = Some (a,t,v,reader) -> eqb v v = true ->
+  T.decide_verdict actor task_id stamp verification text true eqb T.Verdict_approved
+    id v (after true s) now notes =
+  T.Ok_out (T.Build_verdict_outcome
+    (T.Build_decision (T.Done a now notes) None) a v).
+Proof.
+  intros Ready Same. unfold after. rewrite Ready. simpl. now rewrite Same.
+Qed.
+End Submission.
+End Capture.

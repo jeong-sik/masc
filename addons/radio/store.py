@@ -2959,7 +2959,8 @@ class RadioStore:
                  AND (:before_turn IS NULL OR a.turn_index<:before_turn)
                  AND (a.prompt=:prompt OR q.text=:words OR r.text=:answer)
                  AND (a.id=:ask OR (:ask IS NULL AND q.programme_key=:programme))
-                 AND a.state='answered' AND r.started_at>=q.started_at
+                 AND a.state='answered' AND q.started_at IS NOT NULL AND r.started_at IS NOT NULL
+                 AND (r.start_seq,r.started_at)>=(q.start_seq,q.started_at)
                  AND NOT (q.id IN (SELECT value FROM json_each(:represented))
                       AND r.id IN (SELECT value FROM json_each(:represented)))
                  AND NULLIF(TRIM(q.audio_file),'') IS NOT NULL AND NULLIF(TRIM(r.audio_file),'') IS NOT NULL
@@ -3099,7 +3100,8 @@ class RadioStore:
                 WHERE a.channel=? AND a.thread_id=? AND a.host=? AND a.turn_index=?
                   AND q.programme_key=? AND a.state='answered'
                   AND q.status='finished' AND r.status='finished'
-                  AND r.started_at>=q.started_at AND r.ends_at<=?""",
+                  AND q.started_at IS NOT NULL AND r.started_at IS NOT NULL
+                  AND (r.start_seq,r.started_at)>=(q.start_seq,q.started_at) AND r.ends_at<=?""",
             (ask["channel"], ask["thread_id"], ask["host"], ask["turn_index"] - 1,
              programme, now),
         ).fetchone()

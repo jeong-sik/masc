@@ -8791,8 +8791,46 @@ direction = "Take the side of the sound engineer."
         self.assertEqual((previous["question"], previous["answer"]), (entry["host_text"], reply["text"]))
         self.assertNotIn(entry["question"], json.dumps(previous, ensure_ascii=False))
         self.assertNotIn("previous_exchange", await self._panel_inbox_entry(current, history=False))
+        # The clock was corrected after the question aired. An addressed
+        # fork still needs the original exchange beyond its voice window.
+        self.store.db.execute("UPDATE segments SET started_at=? WHERE id=?",
+                              (previous["asked_at"] - 1, reply["id"]))
+        event = (await self._live_fork(current))["webhook_event_id"]
+        invitation = await self.worker.dispatch("guest-c", "radio_inbox", {"webhook_event_id": event},
+                                                lambda: None, grant=event)
+        self.assertEqual(invitation["question"]["previous_exchange"]["ask_id"], previous["ask_id"])
         await self.air.panel_withdraw(actor="guest-c", ask_id=earlier["panel_ask"]["ask_id"])
         self.assertIsNone((await self._panel_inbox_entry(current))["previous_exchange"])
+
+    async def test_panel_fork_uses_playout_order_across_clock_corrections(self):
+        self.disable_auto_dj()
+        turn = await self.ask_without_track()
+        answer = await self.answer_panel(turn)
+        await self.finish_current()
+        await self.finish_current()
+        first = self.store.get_panel_ask(turn["panel_ask"]["ask_id"])
+        question = self.store.get_segment(first["ask_segment_id"])
+        reply = self.store.get_segment(answer["id"])
+        followup = {**first, "turn_index": first["turn_index"] + 1}
+
+        def end(now):
+            return self.store.preceding_reply_end(followup, question["programme_key"], now)
+
+        self.assertEqual(end(self.now), reply["ends_at"])
+        self.store.db.execute("UPDATE segments SET started_at=? WHERE id=?",
+                              (question["started_at"] - 1, reply["id"]))
+        self.assertEqual(end(self.now), reply["ends_at"])
+        self.assertIsNone(end(reply["ends_at"] - 1))
+        # A later wall time cannot legitimize an earlier playout position.
+        self.store.db.execute("UPDATE segments SET start_seq=0, started_at=? WHERE id=?",
+                              (reply["started_at"], reply["id"]))
+        self.assertIsNone(end(self.now))
+        # Rows from before position tracking retain the timestamp rule.
+        self.store.db.execute("UPDATE segments SET start_seq=0 WHERE id=?", (question["id"],))
+        self.assertEqual(end(self.now), reply["ends_at"])
+        self.store.db.execute("UPDATE segments SET started_at=? WHERE id=?",
+                              (question["started_at"] - 1, reply["id"]))
+        self.assertIsNone(end(self.now))
 
     async def test_on_demand_recall_belongs_to_the_actual_presenter(self):
         self.cfg_path.write_text(MULTI_CHANNEL_TOML.split("  [[channels.shows]]", 1)[0]

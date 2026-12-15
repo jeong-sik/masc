@@ -6,7 +6,7 @@
  * first-load chunk carries only this schedule, the store and the push adapter.
  */
 
-import { activeWorkspaceId, authSession, canAccessMemberWorkspace, sessionEpoch } from '../../core/auth'
+import { activeWorkspaceId, authSession, canAccessAdmin, canAccessMemberWorkspace, sessionEpoch } from '../../core/auth'
 import { extractObserverTopics, subscribeObserverFrames } from '../../core/observer'
 import type { FetchReason } from '../../core/resource-cache'
 import { navigate } from '../../routes/router'
@@ -114,7 +114,11 @@ export function installShellNotifications(): () => void {
       ?.then((engine) => engine.resetNotificationEngine({ preserveCurrentEpochQueue: true }))
       .catch(() => undefined)
     const identity = notificationScopeIdentity()
-    if (identity === previousIdentity) return
+    if (identity === previousIdentity) {
+      // A role change can leave the account and workspace unchanged.
+      if (!canAccessAdmin(authSession.peek())) clearShellNotifications('runtime')
+      return
+    }
     previousIdentity = identity
     clearShellNotifications()
   })

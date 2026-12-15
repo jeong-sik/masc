@@ -3055,6 +3055,13 @@ async def deliver_signal(air: AirEngine, workspace: Path, port: int, installatio
                                             decline_reason="assignment_changed", now=now)
             store.fail_signal(sig["id"], now, terminal="superseded")
         return
+    if sig["kind"] == SignalKind.BREAK_DUE and sig["reserved"] and payload.get("prepare_story"):
+        ch = air.config.station.channel(payload["channel"])
+        if not air.story_due(ch, payload["host"], now):
+            # Keep the ordinary call. Only a never-sent hint can be withdrawn.
+            del payload["prepare_story"]
+            payload["tools"] = air.track_cue_tools(payload)
+            sig = dict(sig, payload_json=json.dumps(payload, ensure_ascii=False))
     context = None if payload.get("kind_only") == 1 else payload
     if sig["kind"] == SignalKind.SHIFT_PREPARE:
         # A slow receipt on the incoming return wire cannot hold the

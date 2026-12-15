@@ -241,6 +241,67 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         note = (await self.call("host-a", "radio_newsroom", action="brief", **slot))["preparation"]
         self.assertEqual(note["story_after_songs"], 1)
 
+    async def pending_story_call(self):
+        slot = await self.solo_brief()
+        self.steer_presenter()
+        song = await self.intro_and_song()
+        cue, = [s for s in self.store.due_signals(self.now)
+                if s["kind"] == SignalKind.BREAK_DUE and json.loads(s["payload_json"]).get("track_segment_id") == song["id"]]
+        return slot, cue["id"]
+
+    async def send_story_call(self, delivery_id, receipt):
+        with patch("worker.deliver", return_value=(receipt, False)) as send:
+            # The start of this programme may also have a call on the return wire.
+            for _ in range(2):
+                await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        attempt, = [call for call in send.call_args_list if call.args[4] == delivery_id]
+        self.assertEqual(attempt.kwargs["context"]["reason"], "prepare_script")
+        return attempt.kwargs
+
+    async def test_story_cue_withdrawn_before_first_send_keeps_the_ordinary_call(self):
+        slot, delivery = await self.pending_story_call()
+        current = await self.call("host-a", "radio_newsroom", action="brief", **slot)
+        await self.call("host-a", "radio_newsroom", action="withdraw_brief", **slot,
+                        brief_revision=current["brief_revision"])
+        self.assertNotIn("prepare_story", await self.story_break())
+        first = await self.send_story_call(delivery, None)
+        self.assertNotIn("prepare_story", first["context"])
+        self.assertEqual(first["context"]["tools"], ["radio_status", "radio_search", "radio_speak"])
+        self.now += 3
+        await self.solo_brief()
+        self.assertTrue((await self.story_break())["prepare_story"])
+        retry = await self.send_story_call(delivery, "received")
+        self.assertTrue(retry["retry"])
+        self.assertEqual(first["context"], retry["context"])
+
+    async def test_story_cue_yields_to_a_request_before_its_first_send(self):
+        _, delivery = await self.pending_story_call()
+        self.store.add_listener_request(channel="main", listener_name="Listener", query_text="바다", note="",
+                                        now=self.now)
+        self.assertNotIn("prepare_story", await self.story_break())
+        sent = await self.send_story_call(delivery, "received")
+        self.assertNotIn("prepare_story", sent["context"])
+
+    async def test_story_cue_claimed_before_a_crash_keeps_its_original_payload_with_zero_attempts(self):
+        _, delivery = await self.pending_story_call()
+        cue, = [s for s in self.store.due_signals(self.now) if s["id"] == delivery]
+        self.assertTrue(self.store.begin_signal_delivery(cue))
+        self.assertEqual(cue["attempts"], 0)
+        await self.solo_brief(0)
+        sent = await self.send_story_call(delivery, "received")
+        self.assertEqual(sent["context"], json.loads(cue["payload_json"]))
+
+    async def test_story_cue_keeps_the_original_attempt_on_retry_after_a_brief_edit(self):
+        _, delivery = await self.pending_story_call()
+        first = await self.send_story_call(delivery, None)
+        self.assertTrue(first["context"]["prepare_story"])
+        self.now += 3
+        await self.solo_brief(0)
+        self.assertNotIn("prepare_story", await self.story_break())
+        retry = await self.send_story_call(delivery, "received")
+        self.assertTrue(retry["retry"])
+        self.assertEqual(first["context"], retry["context"])
+
     async def test_story_cue_obeys_the_private_brief_and_the_actual_introduction_sequence(self):
         slot = await self.solo_brief(2)
         first = await self.intro_and_song()

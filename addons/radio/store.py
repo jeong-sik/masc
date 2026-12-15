@@ -782,8 +782,8 @@ class RadioStore:
         if "live_retry_base" not in signals:
             self.db.execute("ALTER TABLE signals ADD COLUMN live_retry_base INTEGER")
         if "reserved" not in signals:
-            # 1: a private panel invitation that no attempt has handed to the
-            # transport. A row written before this column may have been sent.
+            # 1: a private panel invitation or story cue known to be unsent.
+            # A row written before this column may have reached the transport.
             self.db.execute("ALTER TABLE signals ADD COLUMN reserved INTEGER NOT NULL DEFAULT 0")
 
     def configure_returns(self, station: StationConfig, outputs: set[str]):
@@ -5007,6 +5007,7 @@ class RadioStore:
             # A live private invitation can also lose its output before its
             # first send. Its live retry window has already started.
             private_ask = kind == SignalKind.PANEL_ASK and binding != "cue"
+            story_cue = kind == SignalKind.BREAK_DUE and payload.get("prepare_story") is True
             live_base = 0 if private_ask and not payload.get("prepare") else None
             cur = self.db.execute(
                 f"""
@@ -5021,7 +5022,7 @@ class RadioStore:
                 WHERE delivered_at IS NULL AND terminal_error=?
                 """,
                 (sig_id, binding, kind.value, prio, coalesce_key, json.dumps(payload, ensure_ascii=False),
-                 ts, ts, int(private_ask), live_base, restore_reason),
+                 ts, ts, int(private_ask or story_cue), live_base, restore_reason),
             )
             inserted = cur.rowcount == 1
             # Signal identity always includes the original role. Save the wire
@@ -5172,11 +5173,12 @@ class RadioStore:
                    WHERE id=? AND delivered_at IS NULL AND terminal_error IS NULL""",
                 (signal["id"],),
             ).rowcount == 1
-        # Another job may have claimed or retired it since selection.
+        # Commit the first payload and claim together. A crash after the
+        # claim can leave attempts at zero even if the receiver got the cue.
         return self.db.execute(
-            """UPDATE signals SET reserved=0
+            """UPDATE signals SET reserved=0, payload_json=?
                WHERE id=? AND reserved=1 AND attempts=? AND delivered_at IS NULL AND terminal_error IS NULL""",
-            (signal["id"], signal["attempts"]),
+            (signal["payload_json"], signal["id"], signal["attempts"]),
         ).rowcount == 1
 
     def signal_pending(self, signal_id: str) -> bool:
@@ -5327,8 +5329,8 @@ class RadioStore:
             if row is None:
                 return
             if reserved_attempt == row["attempts"]:
-                # Nothing reached the transport, so the invitation can still
-                # move to the shared cue at airtime.
+                # Nothing reached the transport. The next attempt can still
+                # recheck a story cue or move an invitation to the shared cue.
                 self.db.execute("UPDATE signals SET reserved=1 WHERE id=?", (signal_id,))
             attempts = row["attempts"] + 1
             failures = attempts - (row["live_retry_base"] or 0)

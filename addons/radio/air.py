@@ -1569,6 +1569,15 @@ class AirEngine:
         lines = history["lines"][:count] if history else []
         return len(lines) == count and all("song_started" in entry for entry in lines)
 
+    @staticmethod
+    def track_cue_tools(cue: dict) -> list[str]:
+        tools = ["radio_status"]
+        if cue.get("check_requests"):
+            tools.append("radio_requests")
+        if not cue.get("prepare_story"):
+            tools.append("radio_search")
+        return [*tools, "radio_speak"]
+
     def _panel_cue(self, ch: ChannelConfig, host: str, now: float, cut: float) -> dict:
         """Suggest independent checks. A cue never invites a guest or closes a request."""
         if not self.prepare_panel:
@@ -3040,12 +3049,6 @@ class AirEngine:
                     cue = self._panel_cue(ch, active_host, now, cur["ends_at"]) if not has_queued else {}
                     if not has_queued and self.story_due(ch, active_host, now):
                         cue["prepare_story"] = True
-                    tools = ["radio_status"]
-                    if cue.get("check_requests"):
-                        tools.append("radio_requests")
-                    if not cue.get("prepare_story"):
-                        tools.append("radio_search")
-                    tools.append("radio_speak")
                     self.store.enqueue_signal(
                         binding=self._host_binding(active_host),
                         kind=SignalKind.BREAK_DUE,
@@ -3056,7 +3059,7 @@ class AirEngine:
                             "remaining_seconds": int(remaining),
                             "adaptive_lead_seconds": int(round(lead)),
                             **cue,
-                            "tools": tools,
+                            "tools": self.track_cue_tools(cue),
                         },
                         dedup_key=self.scripts.host_call_key(ch.id, active_host, bkey),
                         coalesce_key=f"break:{ch.id}:{active_host}",

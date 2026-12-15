@@ -2581,7 +2581,7 @@ async function appleWithVideo(overrides = {}, browser = {}) {
   await flush();
   assert.deepEqual(events, ["a".repeat(11)]);
   assert.ok(grant);
-  return { ...state, events, grant, video };
+  return { ...state, events, grant, get video() { return video; } };
 }
 
 test("an existing Apple grant takes over from the same video at live time without a poll", async () => {
@@ -2821,6 +2821,43 @@ test("explicit Apple playback can retry after authorization arrives during a fai
   assert.equal(calls, 2);
   assert.equal(events.at(-1), 2);
   radio.stop();
+});
+
+test("Connect retries a failed declared Apple alternative only while it is still selected", async t => {
+  for (const change of ["none", "withdraw", "switch", "pause", "next"]) await t.test(change, async () => {
+    let authorize, plays = 0;
+    const receiver = await appleWithVideo({
+      async play() { if (++plays === 1) throw Error("unavailable"); },
+      authorize() { return new Promise(resolve => { authorize = resolve; }); },
+    });
+    const { radio, events, grant, listening } = receiver;
+    const original = { source: "youtube", video: "b".repeat(11) };
+    const selected = track("reverse", {
+      ...original, alternatives: [{ source: "apple_music", apple_song: "222" }],
+    });
+    radio.sync(selected);
+    listening.select("apple_music");
+    grant(true);
+    await flush();
+    await flush();
+    assert.equal(plays, 1);
+    assert.equal(events.at(-1), original.video);
+    const pending = radio.connectAppleMusic();
+    await flush();
+    if (change === "withdraw") radio.sync(track("reverse", original));
+    if (change === "switch") listening.select("youtube");
+    if (change === "pause") {
+      for (const data of [1, 3, 2]) receiver.video.onStateChange({ data });
+    }
+    if (change === "next") radio.sync(track("next", original));
+    receiver.advance(3);
+    authorize();
+    assert.equal(await pending, true);
+    await flush();
+    assert.equal(plays, change === "none" ? 2 : 1);
+    if (change === "none") assert.deepEqual(events.slice(-2), ["222", 5]);
+    radio.stop();
+  });
 });
 
 test("an unavailable authorized Apple recording resumes its video once, then allows Connect to retry", async () => {

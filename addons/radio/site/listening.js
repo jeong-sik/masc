@@ -253,11 +253,15 @@
     return { key: providerKey(provider, code, connected), provider, track, primary, connected };
   }
 
+  function alternatives(track) {
+    return Array.isArray(track.alternatives) ? track.alternatives : [];
+  }
+
   function options(seg, ready) {
     const primary = candidate(seg.track, true, ready);
     const originals = primary ? [primary] : [];
     // Only the station can declare a second source for this recording.
-    for (const track of Array.isArray(seg.track.alternatives) ? seg.track.alternatives : []) {
+    for (const track of alternatives(seg.track)) {
       const other = candidate(track, false, ready);
       if (!other || (other.provider === "youtube" && track.source !== "youtube")) continue;
       if (other.provider === "youtube" && ["apple_music", "spotify"].includes(primary?.provider)) {
@@ -362,6 +366,18 @@
     return true;
   }
 
+  function appleRetryTarget(data) {
+    const seg = slot(data);
+    if (!seg?.track || segmentId !== seg.id) return null;
+    const tracks = preferred === "apple_music" ? [seg.track, ...alternatives(seg.track)]
+      : preferred === "auto" ? [seg.track] : [];
+    for (const track of tracks) {
+      const route = candidate(track, track === seg.track, { apple: true });
+      if (route?.provider === "apple_music" && unavailable.has(route.key)) return route.key;
+    }
+    return null;
+  }
+
   function updateHear(retry) {
     const hear = element("hear");
     if (!hear) return;
@@ -431,7 +447,12 @@
     slot, choose, failed, reset, render, configure, select, tuneLabel, bindControls, closePanel,
     cancelPendingSelection() { pendingSelection = false; },
     appleUnavailable(song) { return unavailable.has(providerKey("apple_music", song, true)); },
-    retryApple(song) { unavailable.delete(providerKey("apple_music", song, true)); },
+    appleRetryTarget,
+    retryApple(data, target) {
+      if (!target || target !== appleRetryTarget(data)) return false;
+      pendingSelection = true;
+      return unavailable.delete(target);
+    },
     get prefersStation() { return preferred === "station"; },
     get exhausted() { return !selected && unavailable.size > 0; },
   };

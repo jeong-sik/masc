@@ -1325,12 +1325,12 @@
   // A grant can arrive while the matching video is already playing. Select
   // the original provider using the newest broadcast clock, without treating
   // the video as failed or restarting another source.
-  function resumeAuthorizedApple(mySeq) {
+  function resumeAuthorizedApple(mySeq, retry = false) {
     if (mySeq !== seq || !tuned || outputSilent() || !lastSyncOnAir || pendingAfterVoice
         || !isAppleMusicReady() || mkPlaying || mkOwner === mySeq) return;
     const embed = activeSource === "apple_music";
     const seg = lastSyncOnAir.playing;
-    if (!embed && !(activeSource === "youtube" && activeFallbackMeta?.appleSong
+    if (!embed && !retry && !(activeSource === "youtube" && activeFallbackMeta?.appleSong
         && activeFallbackMeta.segId === seg?.id && seg.track?.apple_song === activeFallbackMeta.appleSong
         && !appleUnavailable(activeFallbackMeta.appleSong))) return;
     if (awaitingFirstSnapshot) {
@@ -2497,18 +2497,17 @@
       const mySeq = seq;
       const fallback = activeFallbackMeta;
       const pause = ytBufferPause;
+      const request = listening?.appleRetryTarget(lastSyncOnAir);
       const inst = await ensureMusicKitConfigured();
       await inst.authorize();
       const target = fallback?.appleSeq ?? mySeq;
-      if (target === seq && inst.isAuthorized) {
-        if (fallback?.appleSong && pause === ytBufferPause) ytBufferPause = null;
-        const song = fallback?.appleSong || lastSyncOnAir?.playing?.track?.apple_song;
-        if (song) {
-          if (listening) listening.retryApple(song);
-          else standaloneFailures.delete("apple:" + song);
-        }
+      let retry = false;
+      if (target === seq && inst.isAuthorized && pause === ytBufferPause) {
+        retry = listening?.retryApple(lastSyncOnAir, request) ?? false;
+        if (fallback?.appleSong || retry) ytBufferPause = null;
+        if (!listening && fallback?.appleSong) standaloneFailures.delete("apple:" + fallback.appleSong);
       }
-      resumeAuthorizedApple(target);
+      resumeAuthorizedApple(target, retry);
       return Boolean(inst.isAuthorized);
     },
     rememberListening,

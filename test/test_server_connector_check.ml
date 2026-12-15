@@ -87,7 +87,7 @@ let slack () =
   expect (answer "shared-bot" {|{"ok":false,"error":"invalid_auth"}|}) shared "unauthorized";
   expect (answer "shared-bot" {|{"ok":false,"error":"ratelimited"}|}) shared "rate_limited";
   expect (answer "shared-bot" {|{"ok":true,"user_id":"U2","team_id":"T1"}|}) shared "invalid_response";
-  let bot : Slack_app.bot_identity = {bot_user_id="U2";team_id="T1";bot_app_id="A2"} in
+  let bot : Slack_app.bot_identity = {bot_user_id="U2";team_id="T1";bot_app_id="A2";bot_name=None;team_name=None} in
   check bool "dedicated app ready" true
     (Result.is_ok (Slack_apps.claim_keeper_hello ~keeper_name ~bot ~app_id:(Some "A2")));
   expect (answer "own-bot" identity) own "verified";

@@ -241,6 +241,43 @@ class RadioRealtimeOpsTests(unittest.IsolatedAsyncioTestCase):
         }
         self.store.configure_returns(self.config.station, self.air.wired_outputs)
 
+    async def test_replaced_break_receipt_mismatch_keeps_a_disconnected_wire_but_not_a_queued_song(self):
+        import patchbay_signal
+
+        self._arm_returns()
+        await self._keeper("host-a", "radio_play", {"channel": "main", "track_id": self.track["id"]})
+        await self.air.tick()
+        await self._try_returns()
+        self.clock.advance(160)
+        await self.air.tick()
+
+        async def pending():
+            status = await self._operator("radio_status", {"channel": "main"})
+            return status["structuredContent"]["result"]["station"]["realtime"]["receipt_mismatches_pending"]
+
+        samples = []
+
+        async def respond(_ws, _port, station, wire, delivery, kind, **kwargs):
+            if kind == SignalKind.BREAK_DUE and wire == "return-host-a":
+                if not kwargs.get("retry"):
+                    raise patchbay_signal.ReceiptMismatch
+                song = self.store.upsert_track(track_id="abcdeFGHIJK", source=TrackSource.YOUTUBE,
+                                              artist="Dawn", title="New", seconds=213, channel="main")
+                await self._keeper("host-a", "radio_play", {"channel": "main", "track_id": song["id"]})
+                samples.append(await pending())
+            return patchbay_signal.event_id(station, wire, delivery), False
+
+        with (patch("worker.deliver", respond), self.assertLogs("radio.store", level="INFO") as logs):
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+            self.air.wired_outputs.discard("return-host-a")
+            self.air.wired_outputs.discard("mic-host-a")
+            self.assertEqual(await pending(), 1)
+            self.air.wired_outputs.update({"mic-host-a", "return-host-a"})
+            self.clock.advance(3)
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        self.assertEqual(samples, [0])
+        self.assertEqual([r.levelname for r in logs.records], ["WARNING"])
+
     async def _try_returns(self):
         with patch("worker.deliver", return_value=("webhook:ok", False)) as send:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)

@@ -29,7 +29,7 @@ if not (HERE / "protocol.py").is_file():
     sys.path.append(str(HERE.parent))
 
 from air import HANDOVER_SECONDS, THREAD_HISTORY_TURNS, AirEngine, LocalPlayback
-from editorial import awaiting_refresh, desk_binding, refresh_calendar
+from editorial import desk_binding, refresh_calendar
 from external_intake import AgentAuthenticator, INTAKE_KINDS, INTAKE_STATUSES, RESOLVE_STATUSES
 from hub import BroadcastHub
 from human_bridge import DECISIONS, REQUEST_KINDS, STATUSES as HUMAN_STATUSES
@@ -2870,7 +2870,7 @@ async def deliver_signal(air: AirEngine, workspace: Path, port: int, installatio
     payload = json.loads(sig["payload_json"])
     wire = sig["kind"] == SignalKind.NEWSROOM_BRIEF and payload.get("source") == "wire"
     editorial = sig["kind"] == SignalKind.NEWSROOM_BRIEF and payload.get("source") == "editorial"
-    if (wire and air.news_config_error) or (editorial and awaiting_refresh(air, sig["binding"], payload, now)):
+    if air.waiting_for_desk(sig, payload, now):
         store.defer_signal(sig["id"], now + 15)
         return
     current = air.signal_current(sig, payload, now)
@@ -2879,11 +2879,6 @@ async def deliver_signal(air: AirEngine, workspace: Path, port: int, installatio
         return
     if not current:
         if wire and store.edition_pending(payload["channel"], payload.get("items"), now):
-            st = air.config.station
-            ch = next((c for c in st.channels if c.enabled and c.id == payload["channel"]), None)
-            if ch and not air.effective_host(ch, now, st.tz())[0]:
-                store.defer_signal(sig["id"], now + 15)
-                return
             with store.transaction():
                 store.fail_signal(sig["id"], now, terminal="superseded")
                 notify_desk(air, payload["channel"], sig["id"], now, payload.get("items"))

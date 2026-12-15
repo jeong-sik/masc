@@ -50,7 +50,7 @@ from models import (
     video_id,
 )
 from search import TrackSearcher
-from song_rotation import used_in_rotation
+from song_rotation import expand, used_in_rotation
 from spotify_bridge import SpotifySync
 from store import RadioStore
 from voice_buffer import MAX_BUFFER_BYTES, VoiceBuffer
@@ -615,10 +615,15 @@ def build_app(
                              st.tz(), store.interval_rotation(channel))
             if st.station_music != "on_failure" or config.last_error or not store.allows_listener_music(slot.id):
                 return slot
-            if issued := store.listener_interval(slot.id):
-                return replace(slot, fallback=ListenerFallback(issued=issued))
             now = float(air.clock())
-            reserved = air.scripts.pending_tracks(channel, now)
+            reserved = air.pending_music(channel, now)
+            if issued := store.listener_interval(slot.id):
+                # The same segment can cross into a new rotation. A booking
+                # made since the first GET takes precedence over a later one.
+                booked = reserved | store.scheduled_tracks(channel)
+                if issued[0] in expand(store, st, booked, set()).originals:
+                    return slot
+                return replace(slot, fallback=ListenerFallback(issued=issued))
             used = used_in_rotation(store, st, air.breaks, channel, now, reserved=reserved, include_today=True)
             return replace(slot, fallback=ListenerFallback(used.originals))
         return MusicSlot(channel, item["id"], item["started"], item["until"], config.station.tz())

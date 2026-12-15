@@ -1051,6 +1051,13 @@ class AirEngine:
                 buffer.at_boundary = True
         return recovered
 
+    def pending_music(self, channel: str, now: float) -> set[str]:
+        tracks = self.scripts.pending_tracks(channel, now)
+        turn = self._host_turns.get(channel)
+        if turn and turn.preparing_track:
+            tracks.add(turn.preparing_track)
+        return tracks
+
     def _standby_reserved(self, channel: str, now: float) -> set[str]:
         reserved = self.scripts.reserved_tracks(channel, now)
         turn = self._host_turns.get(channel)
@@ -3502,11 +3509,7 @@ class AirEngine:
                     if music and st.limits_song_repeats:
                         if played_at is None:
                             played_at = original_history(self.store, st, reel, ch.id, now)
-                        pending = self.scripts.pending_tracks(ch.id, now)
-                        turn = self._host_turns.get(ch.id)
-                        if turn and turn.preparing_track:
-                            pending.add(turn.preparing_track)
-                        held = expand(self.store, st, pending, set()).originals
+                        held = expand(self.store, st, self.pending_music(ch.id, now), set()).originals
                     clip = reel.select(ch.id, music=music, remaining=left, now=now, tz=tz, preferred=preferred,
                                        recent_notices=None if music else self._recent_notices(ch, st, now),
                                        played_at=played_at, held=held, opening=window)

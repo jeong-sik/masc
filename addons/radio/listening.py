@@ -259,6 +259,10 @@ class IntervalChecks:
                 # The current file lost approval. Stop using it even if the
                 # replacement scan needs longer than a receiver tick.
                 self._choices[slot.channel] = folder, slot, None
+            if slot.fallback is not None:
+                # A cold replacement belongs to the next poll, with its own
+                # time budget. Withdraw the previous grant immediately.
+                return None
         # Both channels may need the same cold master. Leave the voice and
         # Range read budget free even when verifying a large catalog.
         async with self._lock:

@@ -1,5 +1,7 @@
 /**
- * The notification engine: reads the four feeds and diffs them.
+ * The notification engine: reads the five feeds and diffs them. The runtime
+ * alert list is read only for an Admin session, the one the server serves it
+ * to.
  *
  * Loaded on first use rather than with the shell, so the Board, Tasks and
  * schedule decoders it needs stay out of the shell's first-load chunk.
@@ -10,11 +12,11 @@
  * first read after the page opens (or after a session change) only primes them.
  */
 
-import { authSession, canAccessMemberWorkspace, sessionEpoch } from '../../core/auth'
+import { authSession, canAccessAdmin, canAccessMemberWorkspace, sessionEpoch } from '../../core/auth'
 import type { FetchReason } from '../../core/resource-cache'
 import { NotificationDiffer, askSeed } from './diff'
 import {
-  readAskResolution, readBoardFeed, readOpenAsksFeed, readSchedulesFeed, readTasksFeed,
+  readAskResolution, readBoardFeed, readOpenAsksFeed, readRuntimeAlertsFeed, readSchedulesFeed, readTasksFeed,
 } from './feed'
 import type { ShellNotificationSeed } from './model'
 import { showPushNotification } from './push'
@@ -23,9 +25,9 @@ import { addShellNotifications } from './store'
 /** Resolutions cost one read each; past this the row says only that the ask left. */
 export const MAX_ASK_RESOLUTION_READS_PER_REFRESH = 5
 
-export type NotificationFeedKey = 'board' | 'tasks' | 'asks' | 'schedules'
+export type NotificationFeedKey = 'board' | 'tasks' | 'asks' | 'schedules' | 'runtime'
 
-const ALL_NOTIFICATION_FEEDS: readonly NotificationFeedKey[] = ['board', 'tasks', 'asks', 'schedules']
+const ALL_NOTIFICATION_FEEDS: readonly NotificationFeedKey[] = ['board', 'tasks', 'asks', 'schedules', 'runtime']
 
 const differ = new NotificationDiffer()
 let inFlight = false
@@ -56,11 +58,13 @@ export async function refreshNotifications(
   const feedSet = new Set<NotificationFeedKey>(requested)
   try {
     const observedAt = Date.now()
-    const [board, tasks, asks, schedules] = await Promise.all([
+    const readsRuntime = feedSet.has('runtime') && canAccessAdmin(authSession.peek())
+    const [board, tasks, asks, schedules, runtime] = await Promise.all([
       feedSet.has('board') ? readBoardFeed(reason) : Promise.resolve(null),
       feedSet.has('tasks') ? readTasksFeed(reason) : Promise.resolve(null),
       feedSet.has('asks') ? readOpenAsksFeed(reason) : Promise.resolve(null),
       feedSet.has('schedules') ? readSchedulesFeed(reason) : Promise.resolve(null),
+      readsRuntime ? readRuntimeAlertsFeed(reason) : Promise.resolve(null),
     ])
     // The session or workspace changed while reading: the snapshots belong to
     // the previous one and would read as a flood of additions and removals.
@@ -79,6 +83,7 @@ export async function refreshNotifications(
       }
     }
     if (schedules !== null) seeds.push(...differ.ingestSchedules(schedules.rows, observedAt, schedules.complete))
+    if (runtime !== null) seeds.push(...differ.ingestRuntimeAlerts(runtime, observedAt))
     const fresh = addShellNotifications(seeds)
     // A push is for what arrived unseen; an event that landed while the panel
     // was on screen was already seen there.

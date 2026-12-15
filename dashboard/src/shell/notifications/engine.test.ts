@@ -197,3 +197,41 @@ it('preserves manual priority and epoch-2 queued refreshes across an overlapping
     expect(asksCalls).toBe(2)
   })
 })
+
+function isRuntimeAlertsRead(url: string): boolean {
+  return url.includes('/api/v1/runtime/alerts')
+}
+
+const accountAlert = { kind: 'account_needs_person', scope_id: 'scope-a', cause: 'credential_rejected' }
+
+it('keeps the runtime alerts it last read through a failed read and tells no recovery', async () => {
+  authSession.value = makeSignedInSession()
+  const answers: Array<() => Response> = [
+    () => Response.json({ instance_id: 'inst-1', alerts: [accountAlert] }),
+    () => Response.json({ error: 'the authorization zone cannot say which Keepers are the operator\'s' }, { status: 503 }),
+    () => Response.json({ instance_id: 'inst-1', alerts: [accountAlert] }),
+  ]
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    if (isRuntimeAlertsRead(String(input))) return (answers.shift() ?? answers[answers.length - 1]!)()
+    return Response.json({})
+  }))
+  const read = async () => {
+    await refreshNotifications('manual', { feeds: ['runtime'] })
+    return shellNotifications.value.map((item) => item.id)
+  }
+  expect(await read()).toEqual(['runtime:open:inst-1:account:scope-a'])
+  expect(await read()).toEqual(['runtime:open:inst-1:account:scope-a'])
+  expect(await read()).toEqual(['runtime:open:inst-1:account:scope-a'])
+})
+
+it('never reads the runtime alerts for a session that is not Admin', async () => {
+  authSession.value = makeSignedInSession({ role: 'worker' })
+  const urls: string[] = []
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    urls.push(String(input))
+    return Response.json({ instance_id: 'inst-1', alerts: [accountAlert] })
+  }))
+  await refreshNotifications('manual')
+  expect(urls.some(isRuntimeAlertsRead)).toBe(false)
+  expect(shellNotifications.value.filter((item) => item.kind === 'runtime')).toEqual([])
+})

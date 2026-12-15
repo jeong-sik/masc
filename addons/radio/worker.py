@@ -142,7 +142,8 @@ TOOL_SPECS = {
     ),
     "radio_script_review": (
         "An independent Patchbay recipient can approve the exact revision and recording or request changes "
-        "with feedback. Approval queues the pair.",
+        "with feedback. If the last answer would also settle this question, identify one missing detail "
+        "or suggest a close. Check the revision against that feedback. Approval queues the reviewed copy.",
         closed({**SCRIPT_REF, "webhook_event_id": STR, "decision": {"type": "string", "enum": list(Verdict)},
                 "feedback": {**STR, "maxLength": 600}, "suggestion": {**STR, "maxLength": 600}},
                ("script_id", "revision", "decision", "webhook_event_id")),
@@ -172,7 +173,8 @@ TOOL_SPECS = {
         "reactions, and pending request counts. Use discussion=true at a panel cue to see the show, "
         "opening, latest replies, private preparations and queue together. Use your own my_speech. "
         "If channel.previous_exchange is present, notice where this conversation has already been. "
-        "Let the actual answer change what you do next, including whether to keep asking.",
+        "If you present this discussion, answer a guest's question yourself. Follow one surprising "
+        "detail in the reply. Ask why it mattered or how it changes a real choice. Close when settled.",
         closed({"channel": STR, "discussion": BOOL, "queue_offset": {
             "type": "integer", "minimum": 0,
             "description": "Continue at channel.next_queue_offset while queue_revision is unchanged.",
@@ -200,7 +202,7 @@ TOOL_SPECS = {
         "Scripted copy goes to Patchbay before air. Use delivery=ad_lib for live improvisation. "
         "Invite a guest with ask_guest and ask the full question in text. Usually omit question "
         "(optional private prompt, never spoken). Continue with thread_id and no track_id for follow-ups. "
-        "After the guest answers, introduce a verified track "
+        "Follow an unexpected detail in the answer. When the conversation ends, introduce a verified track "
         "(track_id + optional listen_for). A guest reply ready when the question ends plays before the track. "
         "Include the reason for this pick in the spoken text. listen_for is shown separately. "
         "If next_break.song_reserved is true, wait for that song to start before selecting another. "
@@ -242,7 +244,8 @@ TOOL_SPECS = {
     "radio_inbox": (
         "Read standby_offers with remaining_seconds and live or advance panel questions addressed to you. "
         "For a repeat offer, previous_relief gives your last aired cover and whether the presenter spoke since. "
-        "Answer host_text, the presenter's spoken line. The private question prompt may differ. "
+        "As an invited guest, answer host_text, the presenter's spoken line. The private question prompt may differ. "
+        "Give a specific sound, action or reason in your own words. Do not invent memories. "
         "Use show, your private my_speech and the conversation in thread_history. With history, "
         "previous_exchange recalls your prior answer to these spoken words, when available. "
         "Use it as context alongside panel_opening. A backchannel window never requires speech. "
@@ -280,6 +283,8 @@ TOOL_SPECS = {
     "radio_standby_reply": (
         "Standby relief tool: accept or decline a 1-break relief failover offer when the primary host is temporarily silent. "
         "For voice alone, accept with explicit consent=true and spoken text. No search is needed. "
+        "For a panel show, read radio_status(discussion=true) on the offered channel. Build on the last "
+        "finished exchange in panel_thread or decline. Never quote private preparations. "
         "When the inbox says speech_only, omit track_id and listen_for. Otherwise you may add a verified track_id. Use {song} "
         "and {previous_song} as in radio_speak. Decline forbids consent=true and text.",
         closed({

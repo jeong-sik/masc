@@ -881,21 +881,25 @@ class AirEngine:
             return False
         if kind in (SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER) and payload.get("reason") == "station_fill":
             return self._fill_call_current(ch, host, row, sig, payload, now)
-        if sig["binding"] != self._host_binding(host):
-            return False
-        if kind not in (SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER):
-            return True
-        if "voice_segment_id" in payload:
+        if kind == SignalKind.BREAK_DUE and "voice_segment_id" in payload:
             cur = self._scheduled_segment(ch, now) if include_paused else self.current_air(ch, now)
-            if not (kind == SignalKind.BREAK_DUE and payload.get("reason") == "prepare_script"
+            if not (sig["binding"] in ("cue", binding_id("mic", host)) and payload.get("reason") == "prepare_script"
                     and cur and cur["id"] == payload["voice_segment_id"] and cur["started_at"] <= sig["created_at"]
                     and payload.get("programme_key") == cur["programme_key"]
                     and self._solo_followup_due(ch, host, row, cur, now, end)):
                 return False
+            # A new mic changes future cues. Keep this line on its original wire.
+            target = sig.get("return_binding") or sig["binding"]
+            if target not in self.wired_outputs:
+                return None
             # An ad lib has no draft while it renders. Recheck the same cue
             # once the booth admits the next line or releases a failed take.
             turn = self._host_turns.get(ch.id)
             return None if turn and turn.ad_lib_programme == cur["programme_key"] else True
+        if sig["binding"] != self._host_binding(host):
+            return False
+        if kind not in (SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER):
+            return True
         if payload.get("reason") in ("prepare_script", "pre_break", "pre_break_reminder", "idle"):
             cur = self._scheduled_segment(ch, now) if include_paused else self.current_air(ch, now)
             if payload.get("track_segment_id") and (not cur or cur["id"] != payload["track_segment_id"]):

@@ -1968,6 +1968,7 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         if continuous:
             self.cfg.write_text(self.cfg.read_text().split("[[channels.shows]]", 1)[0])
             self.cfg_live.reload_strict()
+        self.air.wired_outputs.add("cue")
         if steer:
             self.steer_presenter()
         await self.air.tick()
@@ -2105,6 +2106,61 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.db.execute(
             "SELECT count(*) FROM signals WHERE json_extract(payload_json, '$.voice_segment_id')=? "
             "AND kind=?", (line["id"], SignalKind.BREAK_DUE)).fetchone()[0], 1)
+
+    async def reopen_solo(self, *outputs):
+        self.now += 1
+        await self.air.shutdown()
+        self.store.close()
+        self.open_worker()
+        self.air.wired_outputs.update(outputs)
+        self.store.configure_returns(self.cfg_live.station, self.air.wired_outputs)
+        self.air.reconcile_on_boot()
+        await self.air.tick()
+
+    async def pump_solo(self, receipt="received"):
+        with patch("worker.deliver", return_value=(receipt, False)) as send:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        return [(call.args[3], call.args[4], bool(call.kwargs.get("retry"))) for call in send.call_args_list
+                if (call.kwargs.get("context") or {}).get("voice_segment_id")]
+
+    async def test_solo_followup_waits_for_the_original_cue_after_adding_a_mic(self):
+        await self.solo_opening(steer=False)
+        (event, _), = self.solo_script_wakes()
+        await self.reopen_solo("mic-host-a", "return-host-a")
+        self.assertEqual(await self.pump_solo(), [])
+        self.assertTrue(self.store.signal_pending(event["id"]))
+        self.now += 1
+        self.air.wired_outputs.add("cue")
+        self.assertEqual(await self.pump_solo(), [("cue", event["id"], False)])
+
+    async def test_solo_followup_expires_without_any_presenter_output(self):
+        line = await self.solo_opening(steer=False)
+        (event, _), = self.solo_script_wakes()
+        await self.reopen_solo()
+        self.assertEqual(await self.pump_solo(), [])
+        self.assertTrue(self.store.signal_pending(event["id"]))
+        self.now = line["ends_at"]
+        self.air.wired_outputs.add("cue")
+        self.assertEqual(await self.pump_solo(), [])
+        self.assertFalse(self.store.signal_pending(event["id"]))
+
+    async def test_solo_followup_retries_on_its_return_without_a_mic(self):
+        await self.solo_opening()
+        (event, _), = self.solo_script_wakes()
+        self.assertEqual(await self.pump_solo(None), [("return-host-a", event["id"], False)])
+        await self.reopen_solo("cue", "return-host-a")
+        self.now += 1
+        self.assertEqual(await self.pump_solo(), [("return-host-a", event["id"], True)])
+
+    async def test_solo_followup_cancel_after_reinstall_restores_the_same_cue(self):
+        await self.solo_opening(steer=False)
+        (event, _), = self.solo_script_wakes()
+        ref = await self.draft(text="다음은 처음 출근하는 길이에요.", track_id=None)
+        await self.reopen_solo("cue", "mic-host-a", "return-host-a")
+        self.assertEqual(await self.pump_solo(), [])
+        await self.call("host-a", "radio_script_cancel", **ref)
+        await self.air.tick()
+        self.assertEqual(await self.pump_solo(), [("cue", event["id"], False)])
 
     async def test_solo_followup_never_talks_over_a_guest(self):
         await self.solo_opening(ask_guest="guest-c")

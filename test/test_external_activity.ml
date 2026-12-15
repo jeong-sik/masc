@@ -198,6 +198,81 @@ let interleaved () =
   check (list (float 0.)) "global newest first across scopes"
     (List.init 112 (fun i -> float_of_int (112 - i))) times
 
+let linked_history () =
+  in_workspace @@ fun base_path directory ->
+  let readers = [keeper; other; A.Installation] in
+  let from readers id before = A.from_receipt ~id ~base_path ~readers ~before in
+  let missing = String.make 64 'a' in
+  check bool "absent and unauthorized links both fail" true
+    (from readers missing None = Error Invalid_cursor && from [] missing None = Error Invalid_cursor);
+  check bool "reading a link does not initialize storage" false
+    (Sys.file_exists (Filename.concat directory "external-activity.sqlite3"));
+  let add owner key at event = A.observe ~base_path ~owner ~key ~at event in
+  let team = chat ~team_id:"A" in
+  for i = 1 to A.page_size + 1 do
+    add keeper (string_of_int i) (float_of_int i) (team Message)
+  done;
+  let pick owner = field "id" (List.hd (entries (read ~base_path ~readers:[owner] None))) in
+  add keeper "old issue" 500. (team (Reply Not_sent));
+  let anchor = pick keeper in
+  add keeper "different team" 410. (chat ~team_id:"B" Message);
+  add keeper "unknown team" 420. (chat Message);
+  add keeper "other room" 430. (Chat {channel=Slack {team_id=Some "A"}; room=Some "announcements"; interaction=Message});
+  add keeper "another service" 440. (Chat {channel=Discord {guild_id=Some "A"}; room=Some "team"; interaction=Message});
+  add other "reused name" 450. (team Message);
+  let different = pick other in
+  add keeper "newer reply" 501. (team (Reply Confirmed));
+  let newer = pick keeper in
+  for i = 1 to A.page_size + 1 do
+    add Installation ("burst-" ^ string_of_int i) 502. (webhook Received)
+  done;
+  let ordinary = entries (read ~base_path ~readers None) in
+  check bool "the ordinary page only contains Webhooks" true
+    (List.for_all (fun row -> field "service" row = "webhook") ordinary);
+  let page id before = match from readers id before with
+    | Ok value -> value
+    | Error _ -> fail "authorized receipt history was unavailable" in
+  let first = page anchor None in
+  check string "the linked row leads" anchor (field "id" (List.hd (entries first)));
+  let older = page anchor (next first) in
+  let times = entries first @ entries older |> List.map (fun row -> Yojson.Safe.Util.(member "ts" row |> to_float)) in
+  check (list (float 0.)) "the original room, tenant, owner and service across both pages"
+    (500. :: List.init (A.page_size + 1) (fun n -> float_of_int (A.page_size + 1 - n))) times;
+  List.iter (fun id ->
+    check bool "a continuation cannot leave the anchored history" true
+      (from readers anchor (Some id) = Error Invalid_cursor))
+    [newer; different; field "id" (List.hd ordinary); missing];
+  check bool "the original owner is checked again for older pages" true
+    (from [other] anchor (next first) = Error Invalid_cursor);
+  check bool "an authorized continuation does not grant access to a missing start" true
+    (from readers missing (next first) = Error Invalid_cursor);
+  let tied = page (field "id" (List.nth ordinary 1)) None in
+  check (list string) "equal timestamps start at the selected id in stable order"
+    (List.map (field "id") (List.tl ordinary))
+    (List.map (field "id") (List.take (A.page_size - 1) (entries tied)))
+
+let linked_port () =
+  in_workspace @@ fun base_path _ ->
+  let readers = [keeper; A.Installation] in
+  let add owner key at event = A.observe ~owner ~base_path ~key ~at event in
+  add keeper "first" 1. (webhook (Acknowledged 204));
+  add other "unreadable" 2. (webhook Not_dispatched);
+  add Installation "another port" 3. (Webhook {installation="reports"; binding="beta"; delivery=Received});
+  add Installation "different installation" 4. (Webhook {installation="other"; binding="release"; delivery=Received});
+  add Installation "reject" 5. (webhook (Rejected 401));
+  let recent = entries (read ~base_path ~readers None) in
+  let id = field "id" (List.hd recent) in
+  let from readers before = A.from_receipt ~id ~base_path ~readers ~before in
+  check bool "a personal view cannot use an installation link" true
+    (from [keeper] None = Error Invalid_cursor);
+  check bool "a visible row on a different port is not a cursor" true
+    (from readers (Some (field "id" (List.nth recent 2))) = Error Invalid_cursor);
+  match from readers None with
+  | Error _ -> fail "expected a Webhook history"
+  | Ok page ->
+      check (list string) "port history across allowed owners" ["rejected"; "confirmed"]
+        (List.map (field "state") (entries page))
+
 let tenant_identity () =
   in_workspace @@ fun base_path _ ->
   let put ?team_id ~owner at =
@@ -236,6 +311,13 @@ let webhook_diagnostics_and_v0_migration () =
   check int "legacy v0 row readable" 1 (List.length legacy_rows);
   check bool "legacy row emits null receipt_id" true
     (Yojson.Safe.Util.member "receipt_id" (List.hd legacy_rows) = `Null);
+  let legacy_id = field "id" (List.hd legacy_rows) in
+  let linked () = A.from_receipt ~base_path ~readers:[Installation] ~id:legacy_id ~before:None in
+  let check_link () = match linked () with
+    | Ok page -> check (list string) "the same link starts with the original event" [legacy_id]
+        (List.map (field "id") (entries page))
+    | Error _ -> fail "could not open the original receipt" in
+  check_link ();
   (* The first write updates the schema and preserves the original row. *)
   let event_id = "webhook:" ^ String.make 64 'a' in
   A.observe ~base_path ~owner:Installation ~key:"v1-in" ~at:20. ~receipt_id:event_id (webhook Received);
@@ -251,6 +333,7 @@ let webhook_diagnostics_and_v0_migration () =
     Yojson.Safe.Util.(List.nth rows 1 |> member "detail" |> to_string_option);
   check int "rejected http status" 401
     Yojson.Safe.Util.(List.nth rows 1 |> member "http_status" |> to_int);
+  check_link ();
   check (option string) "received receipt_id retained" (Some event_id)
     Yojson.Safe.Util.(List.nth rows 2 |> member "receipt_id" |> to_string_option)
 
@@ -413,6 +496,8 @@ let () =
                  test_case "private Gate identity" `Quick identity_history;
                  test_case "tool decision history" `Quick decision_history;
                  test_case "scoped receipts" `Quick reception_and_dispatch;
+                 test_case "link to an older chat" `Quick linked_history;
+                 test_case "link to an older Webhook" `Quick linked_port;
                  test_case "Webhook visibility before pagination" `Quick webhook_visibility;
                  test_case "index v2 activity on the first write" `Quick visibility_upgrade;
                  test_case "post and reply tenant evidence" `Quick continuation_tenants;

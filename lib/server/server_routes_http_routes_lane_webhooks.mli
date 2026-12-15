@@ -7,6 +7,11 @@ val add_routes : Http_server_eio.Router.t -> Http_server_eio.Router.t
 
     [/latest] returns the newest recorded outcomes by service and operation
     under the same scope as the timeline, without pagination or message bodies.
+
+    In both scopes, [from_id] starts at an activity id, inclusive, and
+    reads older receipts from that source. Keep it on the next request
+    with [before]. It is mutually exclusive with [webhooks].
+
     In each scope, [/decisions] lists tool settlements without arguments.
     [/answer] returns the canonical response kinds and selected choice IDs
     without free text or responder identity. A missing, open or withdrawn

@@ -141,6 +141,14 @@ let latest_index =
   "CREATE INDEX IF NOT EXISTS by_scope_outcome ON activity(scope,"
   ^ outcome_key ^ ",at DESC,id DESC);"
 
+(* A direct link seeks into the recorded source, even after many newer
+   events have arrived. The index is additive on the same v3 rows. *)
+let source_index =
+  "CREATE INDEX IF NOT EXISTS by_activity_source ON activity(\
+   scope,service,installation,label,tenant_id,at DESC,id DESC);"
+
+let history_indexes = latest_index ^ source_index
+
 let indexes_v3 =
   let index name view =
     Printf.sprintf "CREATE INDEX IF NOT EXISTS %s ON activity(scope, at DESC, id DESC)%s;\n"
@@ -148,7 +156,7 @@ let indexes_v3 =
   index "by_scope" All
   ^ index "by_scope_problems" Problems
   ^ index "by_scope_hidden" Hidden
-  ^ latest_index ^ "PRAGMA user_version=3;"
+  ^ history_indexes ^ "PRAGMA user_version=3;"
 
 let migrate_v0_to_v3 =
   "ALTER TABLE activity RENAME TO activity_v0;\n"
@@ -189,7 +197,7 @@ let ensure_schema db =
   let run () =
     let* version = Sql.scalar ~error:storage_failure ~on_cleanup:cleanup db "PRAGMA user_version" in
     match Sqlite3.Data.to_int64 version with
-    | Some 3L -> exec db ~operation:"index latest outcomes" latest_index
+    | Some 3L -> exec db ~operation:"index receipt views" history_indexes
     | Some 2L -> exec db ~operation:"index activity views" indexes_v3
     | Some 1L ->
         exec db ~operation:"add activity tenant"
@@ -397,12 +405,11 @@ let gate_identities ~base_path requests =
     | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
     | exception _ -> Log.Keeper.warn "Gate service labels unavailable"; []
 
-type view = Receipts of webhook_visibility | Decisions | Latest
+type view = Receipts of webhook_visibility | Linked of string | Decisions | Latest
 
-let table = function Receipts _ | Latest -> "activity" | Decisions -> "tool_decisions"
-let clause = function Receipts mode -> webhook_clause mode | Decisions | Latest -> ""
+let table = function Receipts _ | Linked _ | Latest -> "activity" | Decisions -> "tool_decisions"
 let schema_name = function
-  | Receipts _ -> "masc.external_activity.v1"
+  | Receipts _ | Linked _ -> "masc.external_activity.v1"
   | Decisions -> "masc.tool_decisions.v1"
   | Latest -> "masc.external_activity.latest.v1"
 
@@ -446,18 +453,20 @@ let row_json scopes st =
       "receipt_id", optional_string 9; "detail", optional_string 10;
       "tenant_id", optional_string 11])
 
-let cursor ~view db scopes = function
-  | None -> Ok ("", [])
-  | Some id ->
-      let sql = "SELECT scope,at FROM " ^ table view ^ " WHERE id=?" ^ clause view in
-      statement db ~operation:"resolve cursor" sql (fun st ->
-        let* () = bind db st [text id] in
-        match Sql.step st with
-        | Failed rc -> Error (Sql.failure ~error:storage_failure db ~operation:"cursor" rc)
-        | Done -> Error Invalid_cursor
-        | Row ->
-            if not (Scopes.mem (Sqlite3.column_text st 0) scopes) then Error Invalid_cursor
-            else Ok (" AND (at,id)<(?,?)", [Sqlite3.column st 1; text id]))
+(* Both an inclusive start and an exclusive continuation must be present
+   in this reader's view. Resolve them inside the same read transaction. *)
+let locate db scopes ~table ~columns ~where ~params id extract =
+  let sql = "SELECT scope,at" ^ columns ^ " FROM " ^ table ^ " WHERE id=?" ^ where in
+  statement db ~operation:"resolve cursor" sql (fun st ->
+    let* () = bind db st (text id :: params) in
+    match Sql.step st with
+    | Failed rc -> Error (Sql.failure ~error:storage_failure db ~operation:"cursor" rc)
+    | Done -> Error Invalid_cursor
+    | Row ->
+        let key = Sqlite3.column_text st 0 in
+        match Scopes.find_opt key scopes with
+        | None -> Error Invalid_cursor
+        | Some owner -> Ok (extract st key owner))
 
 (* Read at most one window per authorized principal, in index order. Empty
    scopes only cost an index seek, even for a very active private workspace. *)
@@ -470,6 +479,27 @@ let newest a b =
 (* Reads never rewrite the database or guess past tenants from today's bindings. *)
 type schema = V0 | V1 | V2
 
+let unbounded = "", []
+
+let selection ~schema ~view db scopes =
+  match view with
+  | Decisions | Latest -> Ok (scopes, ("", []), unbounded)
+  | Receipts mode -> Ok (scopes, (webhook_clause mode, []), unbounded)
+  | Linked id ->
+      let tenant = match schema with V2 -> ",tenant_id" | V1 | V0 -> "" in
+      locate db scopes ~table:(table view) ~columns:(",service,installation,label" ^ tenant)
+        ~where:"" ~params:[] id (fun st key owner ->
+          let col = Sqlite3.column st in
+          let installation = col 3 in
+          let scopes = if installation = Sqlite3.Data.NULL then Scopes.singleton key owner else scopes in
+          let test, values = match schema with
+            | V2 -> " AND tenant_id IS ?", [col 5]
+            | V0 | V1 -> "", [] in
+          scopes,
+          (" AND service=? AND installation IS ? AND label IS ?" ^ test,
+           [col 2; installation; col 4] @ values),
+          (" AND (at,id)<=(?,?)", [col 1; text id]))
+
 let details ~view ~schema db scopes page =
   let operation = "load visible page" in
   let extra = match schema with
@@ -477,7 +507,7 @@ let details ~view ~schema db scopes page =
     | V1 -> "receipt_id,detail,NULL"
     | V2 -> "receipt_id,detail,tenant_id" in
   let sql, decode = match view with
-    | Receipts _ | Latest ->
+    | Receipts _ | Linked _ | Latest ->
       ("SELECT id,scope,at,service,kind,state,label,installation,http,"
        ^ extra ^ " FROM activity WHERE id=?"), row_json
     | Decisions ->
@@ -500,9 +530,18 @@ let details ~view ~schema db scopes page =
       read [] page)
 
 let window ~schema ~view db scopes before =
-  let* more, cursor_params = cursor ~view db scopes before in
+  let* scopes, (where, params), start = selection ~schema ~view db scopes in
+  let* more, cursor_params = match before with
+    | None -> Ok start
+    | Some id ->
+        (* Check the original bound on the cursor lookup only. Keeping
+           both bounds on the range scan would re-read earlier pages. *)
+        let bound, values = start in
+        locate db scopes ~table:(table view) ~columns:"" ~where:(where ^ bound)
+          ~params:(params @ values) id
+          (fun st _ _ -> " AND (at,id)<(?,?)", [Sqlite3.column st 1; text id]) in
   let query = "SELECT id,at FROM " ^ table view ^ " WHERE scope=?"
-    ^ clause view ^ more ^ " ORDER BY at DESC,id DESC LIMIT ?" in
+    ^ where ^ more ^ " ORDER BY at DESC,id DESC LIMIT ?" in
   let operation = "page" in
   statement db ~operation query (fun st ->
     let limit = page_size + 1 in
@@ -515,7 +554,7 @@ let window ~schema ~view db scopes before =
           collect (row :: rows) in
     let add key _ previous =
       let* previous = previous in
-      let* () = bind db st (text key :: cursor_params @ [Sqlite3.Data.INT (Int64.of_int limit)]) in
+      let* () = bind db st (text key :: params @ cursor_params @ [Sqlite3.Data.INT (Int64.of_int limit)]) in
       let* rows = collect [] in
       let rc = Sqlite3.reset st in
       if not (Sqlite3.Rc.is_success rc) then Error (Sql.failure ~error:storage_failure db ~operation rc)
@@ -581,10 +620,12 @@ let latest_window ~schema db scopes =
 
 let read_page ~view ~base_path ~readers ~before =
   let readers = match view with
-    | Receipts (All | Problems) | Latest -> readers
+    | Receipts (All | Problems) | Linked _ | Latest -> readers
     | Decisions | Receipts Hidden -> List.filter (function Installation -> false | Keeper _ -> true) readers in
   let scopes = List.fold_left (fun m owner -> Scopes.add (scope owner) owner m) Scopes.empty readers in
-  let empty = match before with None -> Ok (response view [] None) | Some _ -> Error Invalid_cursor in
+  let empty = match view, before with
+    | Linked _, _ | (Decisions | Receipts _ | Latest), Some _ -> Error Invalid_cursor
+    | (Decisions | Receipts _ | Latest), None -> Ok (response view [] None) in
   if Scopes.is_empty scopes then empty
   else
     with_store ~base_path ~write:false ~missing:empty (fun db ->
@@ -593,7 +634,7 @@ let read_page ~view ~base_path ~readers ~before =
         let* version = Sql.scalar ~error:storage_failure ~on_cleanup:cleanup db "PRAGMA user_version" in
         let load schema = match view with
           | Latest -> latest_window ~schema db scopes
-          | Decisions | Receipts _ -> window ~view ~schema db scopes before in
+          | Decisions | Receipts _ | Linked _ -> window ~view ~schema db scopes before in
         match view, Sqlite3.Data.to_int64 version with
         | Decisions, Some (0L | 1L | 2L | 3L) ->
             let* exists = Sql.scalar ~error:storage_failure ~on_cleanup:cleanup db
@@ -602,17 +643,18 @@ let read_page ~view ~base_path ~readers ~before =
              | Some 0L -> empty
              | Some 1L -> load V2
              | Some _ | None -> Error Unavailable)
-        | (Receipts _ | Latest), Some (2L | 3L) -> load V2
-        | (Receipts _ | Latest), Some 1L -> load V1
-        | (Receipts _ | Latest), Some 0L ->
+        | (Receipts _ | Linked _ | Latest), Some (2L | 3L) -> load V2
+        | (Receipts _ | Linked _ | Latest), Some 1L -> load V1
+        | (Receipts _ | Linked _ | Latest), Some 0L ->
             let* exists = table_exists db in
             if not exists then empty else load V0
-        | (Decisions | Receipts _ | Latest), (Some _ | None) -> Error Unavailable
+        | (Decisions | Receipts _ | Linked _ | Latest), (Some _ | None) -> Error Unavailable
       in
       let* () = exec db ~operation:"end page" "COMMIT" in
       read_result)
 
 let page_with_visibility ~webhooks = read_page ~view:(Receipts webhooks)
 let page = page_with_visibility ~webhooks:All
+let from_receipt ~id = read_page ~view:(Linked id)
 let settlements = read_page ~view:Decisions
 let latest ~base_path ~readers = read_page ~view:Latest ~base_path ~readers ~before:None

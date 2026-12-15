@@ -50,14 +50,14 @@ description: "Designs self-contained HTML artifacts for keeper_artifact_publish 
 | 클래스 | 용도 | 주요 속성/조합 |
 |---|---|---|
 | `.masc-doc` | 문서 중앙 컨테이너 (`max-width: 860px`, 바로 붙은 `.masc-section` 사이에 구분선) | `<main class="masc-doc">` |
-| `.masc-hero` | 상단 요약 헤더 카드 | `.masc-eyebrow`, `<h1>`, `.masc-subtitle`, `.masc-meta` |
+| `.masc-hero` | 문서 머리. 상자 없이 제목·부제 아래에 가는 선 | `.masc-eyebrow`, `<h1>`, `.masc-subtitle`, `.masc-meta` |
 | `.masc-section` | 섹션 블록 (수직 간격 일관화) | `<h2>` + 본문/카드/표 |
 | `.masc-grid` | 반응형 카드 그리드 | `data-cols="2\|3\|4"` (좁은 화면 자동 축소) |
 | `.masc-split` | 2열 비교 레이아웃 (720px 이하 1열) | 전후 비교·대안 대조 |
 | `.masc-card` | 표면 카드 (`--bg-1` + `--line-1`) | 일반 섹션/비교 블록 |
 | `.masc-kpi` | 핵심 지표 타일 | `.masc-kpi-label`, `.masc-kpi-value`, `.masc-kpi-delta[data-tone]` |
 | `.masc-badge` | 상태·분류 필 배지 | `data-tone="ok\|warn\|err\|info\|brass\|neutral"` |
-| `.masc-callout` | 좌측 강조 결론/경고 박스 | `data-tone="ok\|warn\|err\|info\|brass"` |
+| `.masc-callout` | 결론·경고 박스. 톤은 옅은 바탕색과 테두리로 | `data-tone="ok\|warn\|err\|info\|brass"` |
 | `.masc-bar` / `.masc-bar-fill` | 순수 CSS 가로 비율·진행 막대 | `style="--fill: 82%"` + `data-tone="ok\|warn\|err\|info\|brass"` |
 | `.masc-timeline` / `.masc-step` | 세로 연결 점·레일 타임라인 | `data-tone="ok\|warn\|err\|info"` |
 | `.masc-kv` | 2열 키-값 명세표 (`<dl>`) | `<dt>` 라벨 + `<dd>` 값 |

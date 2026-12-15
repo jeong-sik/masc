@@ -13,12 +13,17 @@
   border-top: 1px solid var(--line-1);
 }
 
+/* The hero is the head of the page, not a card: no box, no gradient. A hairline
+   below it matches the rule between sections. It still paints the page colour
+   behind its own text, so a document that sets its own page background keeps
+   foundation text on a foundation backdrop; on a themed page it is invisible. */
 .masc-hero {
-  background: linear-gradient(180deg, color-mix(in oklch, var(--brass-1) 8%, var(--bg-1)), var(--bg-1));
-  border: 1px solid var(--line-1);
-  border-top: 2px solid var(--brass-1);
-  border-radius: var(--radius-xl);
-  padding: 28px 30px;
+  background: var(--bg-0);
+  color: var(--fg-1);
+  padding: 4px 0 24px;
+  border: 0;
+  border-radius: 0;
+  border-bottom: 1px solid var(--line-1);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -29,11 +34,10 @@
   letter-spacing: -0.02em;
 }
 
+/* The label keeps the author's own case and spacing. */
 .masc-eyebrow {
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-size: max(12px, 0.87rem);
+  font-weight: 600;
   color: var(--brass-1);
 }
 
@@ -143,21 +147,21 @@
 .masc-badge[data-tone="brass"] { background: var(--brass-soft); border-color: var(--brass-border); color: var(--brass-1); }
 .masc-badge[data-tone="neutral"] { background: var(--bg-2); border-color: var(--line-2); color: var(--fg-3); }
 
+/* A tinted box with an even border; the tone shows in the tint, not in a side stripe. */
 .masc-callout {
   padding: 13px 16px;
   border-radius: var(--radius-lg);
   border: 1px solid var(--line-1);
-  border-left: 3px solid var(--info);
   background: var(--bg-1);
   color: var(--fg-2);
   display: flow-root;
 }
 
-.masc-callout[data-tone="ok"] { border-color: var(--ok-border); border-left-color: var(--ok); background: var(--ok-soft); }
-.masc-callout[data-tone="warn"] { border-color: var(--warn-border); border-left-color: var(--warn); background: var(--warn-soft); }
-.masc-callout[data-tone="err"] { border-color: var(--err-border); border-left-color: var(--err); background: var(--err-soft); }
-.masc-callout[data-tone="info"] { border-color: var(--info-border); border-left-color: var(--info); background: var(--info-soft); }
-.masc-callout[data-tone="brass"] { border-color: var(--brass-border); border-left-color: var(--brass-1); background: var(--brass-soft); }
+.masc-callout[data-tone="ok"] { border-color: var(--ok-border); background: var(--ok-soft); }
+.masc-callout[data-tone="warn"] { border-color: var(--warn-border); background: var(--warn-soft); }
+.masc-callout[data-tone="err"] { border-color: var(--err-border); background: var(--err-soft); }
+.masc-callout[data-tone="info"] { border-color: var(--info-border); background: var(--info-soft); }
+.masc-callout[data-tone="brass"] { border-color: var(--brass-border); background: var(--brass-soft); }
 
 .masc-bar {
   width: 100%;
@@ -363,10 +367,6 @@
 }
 
 @media (max-width: 640px) {
-  .masc-hero {
-    padding: 22px 20px;
-  }
-
   .masc-grid[data-cols="2"],
   .masc-grid[data-cols="4"],
   .masc-kv {

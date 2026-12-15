@@ -304,11 +304,13 @@ let test_account_server_stop_needs_its_announced_port () =
     let stop ?expected_pid port =
       Server_upgrade_preparation.stop_account_server ?expected_pid ~run_dir ~base_path ~port () in
     (match stop port with
-     | Error Owner_unavailable -> ()
-     | _ -> Alcotest.fail "a workspace nobody holds was asked to stop");
+     | Error
+         (Upgrade.Stop_owner_unverified
+            (Server_startup_takeover.Owner_identity_unavailable Owner_process_identity.No_owner)) -> ()
+     | _ -> Alcotest.fail "a workspace nobody holds was asked to stop, or the refusal lost its reason");
     with_owner ~run_dir ~base_path ~announces:None (fun ~still_runs ~reap:_ ->
       (match stop port with
-       | Error Incumbent_changed -> ()
+       | Error Stop_server_changed -> ()
        | _ -> Alcotest.fail "an owner that announces no port was asked to stop");
       Alcotest.(check bool) "it was sent nothing" true (still_runs ()));
     with_owner ~run_dir ~base_path ~announces:(Some port) (fun ~still_runs ~reap ->
@@ -318,11 +320,11 @@ let test_account_server_stop_needs_its_announced_port () =
         | _ -> Alcotest.fail "the server was not seen"
       in
       (match stop ~expected_pid:(Unix.getpid ()) port with
-       | Error Incumbent_changed -> ()
+       | Error Stop_server_changed -> ()
        | _ -> Alcotest.fail "a different owner was asked to stop");
       Alcotest.(check bool) "it was sent nothing" true (still_runs ());
       (match stop (port + 1) with
-       | Error Incumbent_changed -> ()
+       | Error Stop_server_changed -> ()
        | _ -> Alcotest.fail "the owner of another port was asked to stop");
       Alcotest.(check bool) "it was sent nothing" true (still_runs ());
       (match stop ~expected_pid:pid port with
@@ -396,7 +398,7 @@ let test_a_lock_without_the_lease_is_no_account_server () =
          | Ok (Upgrade.Owner_unannounced { pid = (_ : int) }) -> ()
          | other -> Alcotest.failf "the lock of another process named the owner: %s" (owner_label other));
         (match stop port with
-         | Error Incumbent_changed -> ()
+         | Error Stop_server_changed -> ()
          | _ -> Alcotest.fail "the owner was asked to stop for the lock of another process");
         Alcotest.(check bool) "it was sent nothing" true (still_runs ())));
     (* The lock of another process, taken before the server announced, is the
@@ -415,7 +417,7 @@ let test_a_lock_without_the_lease_is_no_account_server () =
            Alcotest.(check int) "the owner is named" pid named
          | other -> Alcotest.failf "another port named a server of its own: %s" (owner_label other));
         (match stop (port - 1) with
-         | Error Incumbent_changed -> ()
+         | Error Stop_server_changed -> ()
          | _ -> Alcotest.fail "the owner was asked to stop on the byte of another process");
         Alcotest.(check bool) "it was sent nothing" true (still_runs ());
         (match stop port with

@@ -72,6 +72,9 @@ no longer read and what to delete in its **Fresh state required** entry in
 `CHANGELOG.md` or `changelog.d/`.
 
 1. Stop every server and other writer for the workspace.
+   `masc stop --base-path /path/to/workspace` asks the workspace's server to
+   stop and returns 0 once no process holds the workspace lease
+   ([stopping the running server](server-startup-ownership.md#stopping-the-running-server)).
 2. Delete what the entry names. Lane Add-on stores also print a `fresh state`
    line with the paths to delete.
 3. Run the candidate's `validate-stores` again. Every store passes.

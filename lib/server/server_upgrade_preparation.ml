@@ -348,24 +348,39 @@ let replacement_readiness ~run_dir ~base_path ~port =
   | Error (Server_startup_takeover.Current_process_owner) -> Error Owner_unavailable
 ;;
 
+type account_stop_refusal =
+  | Stop_owner_unverified of Server_startup_takeover.owner_capture_error
+  | Stop_server_changed
+
+let account_stop_refusal_to_string = function
+  | Stop_server_changed ->
+    "the server that announces this port changed while this command was checking it"
+  | Stop_owner_unverified unread ->
+    Printf.sprintf "the workspace owner could not be verified (%s)"
+      (Server_startup_takeover.owner_capture_error_to_string unread)
+;;
+
 let stop_account_server ?expected_pid ~run_dir ~base_path ~port () =
   match Server_startup_takeover.capture_existing_owner ~run_dir ~base_path with
-  | Error (_ : Server_startup_takeover.owner_capture_error) -> Error Owner_unavailable
+  | Error unread -> Error (Stop_owner_unverified unread)
   | Ok owner ->
     Fun.protect ~finally:(fun () -> Owner_process_identity.close owner) (fun () ->
       let owner_pid = Owner_process_identity.pid owner in
       match expected_pid with
-      | Some pid when pid <> owner_pid -> Error Incumbent_changed
+      | Some pid when pid <> owner_pid -> Error Stop_server_changed
       | Some _ | None ->
         (match Server_startup_takeover.account_server_port_holder ~run_dir ~base_path ~port with
-         | Error (_ : Server_startup_takeover.base_path_lock_rejection) -> Error Owner_unavailable
+         | Error rejection ->
+           Error (Stop_owner_unverified (Server_startup_takeover.Owner_lease_rejected rejection))
          | Ok (Some holder) when holder = owner_pid ->
            (match Owner_process_identity.request_termination owner with
             | Ok () -> Ok ()
-            | Error Owner_process_identity.Owner_changed -> Error Incumbent_changed
-            | Error (Owner_process_identity.No_owner | Unsupported | Unavailable | Closed) ->
-              Error Owner_unavailable)
-         | Ok (Some (_ : int)) | Ok None -> Error Incumbent_changed))
+            | Error Owner_process_identity.Owner_changed -> Error Stop_server_changed
+            | Error ((Owner_process_identity.No_owner | Unsupported | Unavailable | Closed) as unavailable) ->
+              Error
+                (Stop_owner_unverified
+                   (Server_startup_takeover.Owner_identity_unavailable unavailable)))
+         | Ok (Some (_ : int)) | Ok None -> Error Stop_server_changed))
 ;;
 
 type readiness_answer =

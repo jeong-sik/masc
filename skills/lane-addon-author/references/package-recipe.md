@@ -139,14 +139,26 @@ package supplies its own summary.
   text message. The host accepts an omitted `isError` but treats `isError: true`
   or missing `structuredContent` as a failed observation for every source.
 
-The host also rejects, as a failed observation:
+Any of these conditions causes the entire observation to fail.
 
-- any string in a row or a coverage entry that is empty or only whitespace (the
-  values inside `fields` are not checked);
-- two rows with the same `id` in one result;
-- a row whose `fields` object repeats a key;
-- a row with the `fields` key `input_history`, which the host reserves for
-  machine input history; use another key name.
+- A string in a row or coverage entry is empty or contains only whitespace.
+  This check skips values inside `fields`.
+- Two rows in the result share an `id`.
+- A row repeats a key in `fields`.
+
+**Machine input history.** A machine worker can transfer the inputs captured
+with a frame when the host owns an artifact store. Set `fields.input_history`
+to an object such as `{"incarnation":"boot-1","entry_count":12}`. Use exactly
+these two keys, a nonempty incarnation string and a nonnegative integer count.
+Keep the captured prefix available through
+[`lane_machine_inputs`](../../../lib/machine_input_history/machine_input_history.ml).
+The count cannot decrease within an incarnation.
+
+The host fetches missing records in pages, stores them and replaces
+`input_history` with `input_ledger`. It also appends the reference to the
+row's `evidence`. The observation fails if the store is missing, the descriptor
+is invalid, the row supplies both keys, or the transfer or write fails.
+Use another key for ordinary data.
 
 A row whose `lane_id` is not in the `lanes` of a declared `[world.outputs.<name>]`
 does not appear in that output.

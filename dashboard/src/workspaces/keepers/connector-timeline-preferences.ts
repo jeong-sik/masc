@@ -5,6 +5,7 @@ import type { AuthSession } from '../../core/auth'
 import { Schema } from '../../lib/wire-schema'
 import { calendarDay, type TimelineFilters } from './connector-timeline-model'
 import { activityScope, scopeGroups, type ActivityScope } from './connector-timeline-scope'
+import type { ColumnMode, TimeScale } from './connector-timeline-columns'
 import type { WebhookVisibility } from './external-activity'
 
 // Hiding only narrows this list. Cables keep firing and delivering.
@@ -13,6 +14,8 @@ export type PatchVisibility = 'all' | 'hidden'
 export type RawToolVisibility = 'all' | 'hidden'
 
 interface View {
+  readonly columns?: ColumnMode | 'stream'
+  readonly scale?: TimeScale
   readonly compact: boolean
   readonly webhooks: WebhookVisibility
   readonly patches: PatchVisibility
@@ -60,6 +63,8 @@ const day = Schema.optional(Schema.String.pipe(Schema.filter(value =>
 // expanded records and URL targets never become browser preferences.
 const storedView = Schema.decodeUnknownSync(Schema.Struct({
   compact: Schema.Boolean,
+  columns: Schema.optional(Schema.Literal('stream', 'keeper', 'account', 'service', 'runtime')),
+  scale: Schema.optional(Schema.Literal('second', 'minute', 'ten_minutes', 'hour')),
   webhooks: Schema.Literal('all', 'problems', 'hidden'),
   // A view saved before this choice existed keeps its other settings.
   patches: Schema.optionalWith(Schema.Literal('all', 'hidden'), { default: () => 'all' as const }),

@@ -218,7 +218,7 @@ export function newestFirst(a: TimelineRow, b: TimelineRow) {
 
 // Count all the service choices for the selected Keeper, dates and status.
 // The service and operation narrow the results without hiding alternatives.
-export function timelineOptions<T extends TimelineRow>(rows: readonly T[], filters: TimelineFilters) {
+export function timelineOptions<T extends TimelineRow>(rows: readonly T[], filters: TimelineFilters, aliases?: ReadonlyMap<string, string>) {
   const keepers = new Set(filters.keepers)
   const services = new Set(filters.services)
   const singleService = services.size === 1 ? filters.services?.[0] : undefined
@@ -246,7 +246,7 @@ export function timelineOptions<T extends TimelineRow>(rows: readonly T[], filte
     if (filters.outcome && filters.outcome !== row.outcome) continue
     if (filters.from && row.day < filters.from) continue
     if (filters.to && (!row.day || row.day > filters.to)) continue
-    if (query && !row.search.includes(query)) continue
+    if (query && !row.search.includes(query) && !(keeper && normalizeActivity(aliases?.get(keeper) ?? '').includes(query))) continue
     const matchesService = !services.size || services.has(provider)
     const hour = row.instant?.getHours()
     const matchesTool = !filters.tool || filters.tool === operationId

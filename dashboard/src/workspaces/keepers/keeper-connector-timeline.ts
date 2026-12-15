@@ -5,6 +5,8 @@ import { html } from '../../lib/html'
 import { createPreloadableLazy } from '../../lib/lazy-component'
 import { connectorSetupPath, connectorTimelinePath, connectorTimelineTarget, keeperPath } from '../../routes/paths'
 import { currentRoute, KEEPER_TIMELINE, navigate } from '../../routes/router'
+import { loadSetupInventory, readSetupInventory, runtimeAccountEmail } from '../runtime/setup-inventory-read'
+import type { TimelineAccounts } from './connector-timeline-columns'
 import { readPersonalCalls, usePersonalRoster } from './connector-personal'
 import { useTimelineDecisions } from './connector-decision-read'
 import { useConnectorPatchActivity } from './connector-patch-activity'
@@ -34,6 +36,7 @@ export interface KeeperConnectorTimelineProps {
 interface ConnectedProps {
   readonly personal?: boolean
   readonly accountLabel: string
+  readonly accounts: TimelineAccounts
   readonly preferenceKey: string | null
   readonly toolScope: string
   readonly readers: readonly string[]
@@ -88,8 +91,24 @@ export function KeeperConnectorTimeline(props: KeeperConnectorTimelineProps) {
   ])).sort()
   const owners = readers.map(k => JSON.stringify([k.name, keeperOwnershipKey(k.ownership)])).sort()
   const preferenceKey = timelinePreferenceKey(session)
+  const operators = readers.filter(k => isOperatorKeeper(k.ownership)).map(k => k.name)
+  const inventory = readSetupInventory()
+  const runtime = new Map<string, { id: string; label: string }>()
+  if (inventory.kind === 'value' && !inventory.stale) {
+    for (const keeper of readers) {
+      const runtimeId = keeper.runtime_id
+      if (!runtimeId) continue
+      const integration = inventory.data.integrations.find(it => it.configured_runtime_ids?.includes(runtimeId))
+      const email = runtimeAccountEmail(inventory, runtimeId)
+      if (integration && email) runtime.set(keeper.name, { id: integration.id, label: integration.id + ' · ' + email })
+    }
+  }
+  const accounts: TimelineAccounts = {
+    mine: session.displayName, operators: new Set(operators), runtime,
+    personal: new Map(readers.filter(k => k.ownership?.kind === 'person').map(k => [k.name, k.name])),
+  }
   return html`<${ConnectedTimeline} key=${JSON.stringify([sessionEpoch.value, preferenceKey, owners])} preferenceKey=${preferenceKey} toolScope=${JSON.stringify(scope)}
-    accountLabel=${session.displayName} operators=${readers.filter(k => isOperatorKeeper(k.ownership)).map(k => k.name)}
+    accountLabel=${session.displayName} operators=${operators} accounts=${accounts}
     readers=${readers.map(k => k.name)} sourceNotice=${sourceNotice} unavailable=${unavailable} resolving=${resolving}
     sources=${sources} partial=${partial} onKeeper=${props.onKeeper} back=${props.back} retryRoster=${props.retryRoster} />`
 }
@@ -108,6 +127,7 @@ function PersonalTimeline({ session, back }: { session: SignedInAccountSession; 
     <button type="button" onClick=${retry}>연결 다시 확인</button></span>` : null
   return html`<${ConnectedTimeline} key=${JSON.stringify(owners)} personal=${true}
     accountLabel=${session.displayName} preferenceKey=${key && key + '.personal'} toolScope=${JSON.stringify(scope)}
+    accounts=${{ mine: session.displayName, operators: new Set(), personal: read.names, runtime: new Map() }}
     operators=${[]} readers=${[...read.names.keys()]} sourceNotice=${notice} unavailable=${read.connectionFailure}
     resolving=${false} sources=${read.sources} back=${back} retryRoster=${retry}
     onKeeper=${(name: string) => {
@@ -190,7 +210,10 @@ function ConnectedTimeline(props: ConnectedProps) {
     setHistory(null)
     setRead({ ...read, limit })
     if (personal) props.retryRoster()
-    else void loadKeeperIdentityConnections('manual')
+    else {
+      void loadKeeperIdentityConnections('manual')
+      void loadSetupInventory('manual')
+    }
   }
   const adding = currentRoute.value.query.setup === 'add'
   const [coverageOpen, setCoverageOpen] = useState(false)
@@ -265,7 +288,7 @@ function ConnectedTimeline(props: ConnectedProps) {
       ${issues.map(page => html`<div key=${page.name}><bdi>${page.name}</bdi> · ${page.failed ? '조회 실패' : page.warning}</div>`)}
     </details>`}
   `
-  return html`<${ConnectorTimeline} personal=${personal} scopeSwitch=${scopeSwitch} decisions=${decisions} target=${target} preferences=${preferences} directWebhook=${direct}
+  return html`<${ConnectorTimeline} accounts=${props.accounts} personal=${personal} scopeSwitch=${scopeSwitch} decisions=${decisions} target=${target} preferences=${preferences} directWebhook=${direct}
     sources=${props.sources} rows=${rows} busy=${busy || decisions.pending || !!external.pending || props.resolving || patchRead.kind === 'loading'}
     moreReceipts=${!!external.next} sourcesReady=${!props.resolving && !props.unavailable && !external.pending && !external.failed}
     incomplete=${decisions.incomplete || !!props.partial || issues.length > 0 || props.unavailable || !!external.failed || !!patchIssue} notice=${notice}

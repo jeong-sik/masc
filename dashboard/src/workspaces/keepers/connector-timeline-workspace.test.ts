@@ -241,6 +241,35 @@ describe('Keeper workspace connector timeline', () => {
     expect(view.getAllByRole('article')[0]!.textContent).toContain('답변 기록')
   })
 
+  it('aligns simultaneous Keepers, carries the draft across layouts, and stores only the view', async () => {
+    network({ extra: url => url.searchParams.get('operationName') === 'ConnectorQuestionsQuery'
+      ? asksResponse(ask, { ...ask, askId: 'parallel', keeper: 'art' }) : undefined })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    const first = await view.findByRole('article', { name: /unattached · AskUser/ })
+    fireEvent.click(within(first).getByRole('button', { name: '인천' }))
+    const change = (label: string, value: string) => fireEvent.change(view.getByLabelText(label), { target: { value } })
+    change('열 나누기', 'keeper')
+    const selected = () => view.getByRole('article', { name: /unattached · AskUser/ })
+    const other = () => view.getByRole('article', { name: /art · AskUser/ })
+    expect(selected().closest('.ct-tick')).toBeTruthy()
+    expect(selected().closest('.ct-tick')).toBe(other().closest('.ct-tick'))
+    expect(selected().closest('.ct-cell')).not.toBe(other().closest('.ct-cell'))
+    expect(within(selected()).getByRole('button', { name: '인천' }).getAttribute('aria-pressed')).toBe('true')
+    change('시간축 단위', 'hour')
+    change('열 나누기', 'account')
+    expect(selected().closest('.ct-cell')).toBe(other().closest('.ct-cell'))
+    expect(selected().closest('.ct-cell')?.getAttribute('aria-label')).toBe('서버 운영자')
+    change('열 나누기', 'service')
+    expect(selected().closest('.ct-cell')?.getAttribute('aria-label')).toBe('AskUser')
+    expect(within(other()).getByRole('button', { name: '인천' }).getAttribute('aria-pressed')).toBe('false')
+    const key = timelinePreferenceKey(authSession.value)!
+    expect(JSON.parse(window.localStorage.getItem(key)!)).toMatchObject({ columns: 'service', scale: 'hour' })
+    expect(window.localStorage.getItem(key)).not.toContain('ask01')
+    change('열 나누기', 'stream')
+    expect(within(selected()).getByRole('button', { name: '답변 보내기' }).hasAttribute('disabled')).toBe(false)
+  })
+
   it('uses personal engine names for private summaries and decisions, never reading the admin logs', async () => {
     authSession.value = makeSignedInSession({ accountId: 'me', role: 'worker' })
     const paths: string[] = []
@@ -271,6 +300,11 @@ describe('Keeper workspace connector timeline', () => {
     await view.findByText(/내 질문/)
     await view.findByText('PR 조회')
     await view.findByText('#product-reviews')
+    const search = view.getByLabelText('Keeper, 서비스, 작업 검색')
+    fireEvent.change(search, { target: { value: 'mine' } })
+    await waitFor(() => expect(view.getAllByRole('article', { name: /^mine · / })).toHaveLength(3))
+    fireEvent.click(view.getAllByRole('button', { name: 'mine Keeper만 보기' })[0]!)
+    expect(view.getByRole('button', { name: 'mine 필터 해제' })).toBeTruthy()
     expect(view.queryByText('hidden')).toBeNull()
     expect(view.queryByText(/주말 여행/)).toBeNull()
     expect(view.queryByText('github-review')).toBeNull()

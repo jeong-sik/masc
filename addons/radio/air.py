@@ -2687,8 +2687,6 @@ class AirEngine:
                 copy["repeat_of_ask_id"] = previous["ask_id"]
             elif delivery != Delivery.SCRIPTED:
                 return None
-            if track:
-                self._check_music_turn(current, issued, at)
             result = self.scripts.submit(actor, current.id, copy, track, at)
             if mark_effect is not None:
                 mark_effect()

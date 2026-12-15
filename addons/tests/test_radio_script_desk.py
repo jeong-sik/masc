@@ -270,6 +270,23 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         await self.call("host-a", "radio_script_cancel", **ref)
         self.assertIsNone(self.air.scripts.pending_host_script("main", "host-a", self.now))
 
+    async def test_existing_song_callback_can_be_read_again_during_a_new_guest_turn(self):
+        self.enable_repeat_review()
+        speech, _, _ = await self.aired_panel_pair()
+        callback = {**speech, "track_id": self.track["id"]}
+        draft = await self.call("host-a", "radio_speak", **callback)
+        ref = {key: draft[key] for key in ("script_id", "revision")}
+        event = self.event(ref)
+        fresh = {**speech, "text": "다른 장면은요?", "question": "다른 장면은요?"}
+        ask = await self.call("host-a", "radio_speak", **fresh)
+        self.assertIn("panel_ask", ask)
+        self.assertEqual(await self.call("host-a", "radio_speak", **callback), draft)
+        self.assertEqual(self.event(ref), event)
+        await self.call("host-a", "radio_speak", **{**callback, "text": "다시 생각하면요?"}, rejected=True)
+        await self.review(EDITOR, **ref, decision="approve", rejected=True)
+        self.assertFalse(self.store.queued_segments())
+        self.assertEqual(self.event(ref), event)
+
     async def test_first_answer_finishing_does_not_split_an_existing_review(self):
         self.enable_repeat_review()
         speech, _, _ = await self.aired_panel_pair(finish=False)

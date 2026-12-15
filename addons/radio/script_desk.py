@@ -510,9 +510,16 @@ class ScriptDesk:
                     if _submitted_copy(saved) == submission and not self._stale_reason(pending, saved, now):
                         return self._summary(dict(pending))
             station = self.air.config.station
-            if track and (station.one_play_per_day or
-                          (station.one_song_ahead and self.store.mode() == PlaybackMode.LIVE)):
-                self.check_unreserved(channel, track["id"], now)
+            if track:
+                # A retry above returns the existing receipt. Only a new
+                # submission needs the floor and a fresh song reservation.
+                ch = station.channel(channel)
+                key = self.air._programme_key(ch, now)
+                if key is None:
+                    raise ValueError("The channel is outside its programme")
+                self.air._check_music_turn(ch, key, now)
+                if station.one_play_per_day or (station.one_song_ahead and self.store.mode() == PlaybackMode.LIVE):
+                    self.check_unreserved(channel, track["id"], now)
             if (source := copy.get("newsroom")) and "id" in source:
                 if not self._news_item(source, script_id):
                     raise ValueError("This newsroom item is already closed")

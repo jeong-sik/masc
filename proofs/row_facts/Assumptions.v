@@ -1,4 +1,5 @@
 From MascRowFacts Require Import RowFactsLaws.
+From MascRowFacts Require Composition.
 
 Print Assumptions display_refines_epoch.
 Print Assumptions successor_in_range.
@@ -52,3 +53,10 @@ Print Assumptions Faults.losing_to_another_writer.
 Print Assumptions Faults.failed_read_as_empty.
 Print Assumptions Faults.new_cell_missed.
 Print Assumptions Faults.unobserved_writer.
+Print Assumptions Composition.Receipt.reader_agrees.
+Print Assumptions Composition.Receipt.settled_before_notification.
+Print Assumptions Composition.Receipt.earlier_day.
+Print Assumptions Composition.Receipt.warmed.
+Print Assumptions Composition.Receipt.crossover.
+Print Assumptions Composition.Receipt.missed_hook.
+Print Assumptions Composition.Receipt.premature_callback.

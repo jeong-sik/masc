@@ -5509,9 +5509,23 @@ frequency = "FM 98.7"
         self.assertEqual((await self.next_daily_item())["text"], ask["host_text"])
         self.assertEqual((await self.next_daily_item())["text"], "그날은 발걸음이 빨라져요.")
 
-    async def test_review_window_counts_music_and_earlier_voices_against_an_early_followup(self):
+    async def test_review_window_counts_music_and_earlier_voices_against_an_early_followup_after_restart(self):
         ask, _ = await self.early_followup(review=80)
-        self.assertEqual((await self.next_daily_item())["audio_file"], "station-notice.mp3")
+        notice = await self.next_daily_item()
+        self.assertEqual(notice["audio_file"], "station-notice.mp3")
+        self.now += 2
+        await self.air.shutdown()
+        self.open_worker()
+        self.review_window(followup=180, review=80)
+        self.air.reconcile_on_boot()
+        await self.air.tick()
+        current = self.store.current_segment("main")
+        self.assertEqual(current["id"], notice["id"])
+        self.assertEqual(current["ends_at"], notice["ends_at"])
+        pending = self.store.get_panel_ask(ask["ask_id"])
+        self.assertEqual(pending["state"], "open")
+        # The notice still ends 77 seconds after admission. A further 8s notice cannot fit.
+        self.assertEqual(current["ends_at"] - pending["created_at"], 77)
         await self.next_daily_item()
         self.assertEqual(self.store.get_panel_ask(ask["ask_id"])["state"], "withdrawn")
 

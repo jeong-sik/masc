@@ -1,7 +1,7 @@
-(* Leaf renderers of the exact-output error family (#27861). Every
-   constructor is rendered at least once, and every numeric field must
-   appear in the line: the numbers are what separate a local capacity
-   refusal from a provider failure. The flow-level renderer is checked
+(* Leaf renderers of the exact-output error family (#27861). The one case
+   here checks that provider strings never reach a rendered line. The wording
+   of the other renderers is not pinned: callers log it or put it in a detail
+   field and decide on the typed value. The flow-level renderer is checked
    against real terminal flows in test_exact_output_flow. *)
 
 open Alcotest
@@ -57,8 +57,7 @@ let () =
   run
     "exact_output_renderers"
     [ ( "renderers"
-      , [
-        test_case
+      , [ test_case
             "execution errors omit provider strings"
             `Quick
             test_execution_error_does_not_render_provider_strings

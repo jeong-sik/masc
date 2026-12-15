@@ -29953,7 +29953,7 @@ let () =
             `Quick test_nav_fix7_symmetric_viewport_scrolling_all_stores;
           Alcotest.test_case "Left/Right sub-tab cycling & composer/Settings guards"
             `Quick test_nav_left_right_subtab_cycling_and_guards;
-          Alcotest.test_case "P1 #1: Chat_transcript SSOT exact bounds (Markdown/JSON/dedup/pending/composer)"
+          Alcotest.test_case "P1 #1: Chat_transcript SSOT exact bounds (Markdown/JSON/dedup/pending)"
             `Quick test_p1_chat_transcript_ssot_exact_bounds;
           Alcotest.test_case "P1 #2: Work_inbox Ask/Approval focus, choice & copy sync"
             `Quick test_p1_work_inbox_ask_approval_sync;

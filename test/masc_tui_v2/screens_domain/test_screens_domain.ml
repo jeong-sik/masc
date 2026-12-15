@@ -2918,7 +2918,7 @@ let test_wave2_tools_artifacts_board_renders () =
     "Selecting the nested comment preserves its reply parent"
     (Some (c2.id, Some c1.id)) selected_reply
 
-let test_layer3_repos_prs_git_drift_and_board_multiline_visibility () =
+let test_layer3_repos_prs_git_drift () =
   let m_base = make_rich_model ~lang:Say.Lang_en ~cols:140 ~rows:40 in
   let sel_repo = Option.get (Infra_store.selected_repository m_base.infra) in
   let pulls_snap : Wire_infra.repository_pulls_snapshot =
@@ -3014,10 +3014,10 @@ let test_layer3_repos_prs_git_drift_and_board_multiline_visibility () =
   Alcotest.(check int) "an undisplayed pull leaves the final diff line reachable"
     (diff_end compact) (diff_end two_pulls)
 
-let test_pr2_rail_focus_and_runtime_p3_invariants () =
+let test_pr2_runtime_p3_invariants () =
   let now_unix = 1795658400.0 in
   let now_mono = Clock.Mono.of_ns 1_000_000_000L in
-  (* 2. #54848 P3 #2: UTF-8 safe provider_disambiguator *)
+  (* #54848 P3 #2: UTF-8 safe provider_disambiguator *)
   let mk_rt ~id ~provider ~model : Wire_runtime.runtime_option =
     {
       id;
@@ -3430,8 +3430,8 @@ let () =
       , [
           Alcotest.test_case "4 sub-tabs + 4 dives at 140x40 & 90x28 (KO/EN)"
             `Quick test_knowledge_all_tabs_and_dives;
-          Alcotest.test_case "Layer 3: Repos PRs/git drift invariants, undisplayed-pull diff scroll & Board multi-line comment"
-            `Quick test_layer3_repos_prs_git_drift_and_board_multiline_visibility;
+          Alcotest.test_case "Layer 3: Repos PRs/git drift invariants, undisplayed-pull diff scroll"
+            `Quick test_layer3_repos_prs_git_drift;
           Alcotest.test_case
             "Wiki card scroll and > match the drawn card (zoomed, rail, summary)"
             `Quick test_wiki_card_scroll_matches_the_drawn_card;
@@ -3441,8 +3441,8 @@ let () =
           Alcotest.test_case "Fusion detail keeps literal tool output and scrubs secrets"
             `Quick test_fusion_tool_output_preview;
           Alcotest.test_case
-            "PR 2: File Peek rail/focus parity & #54848 P3 UTF-8 disambiguator"
-            `Quick test_pr2_rail_focus_and_runtime_p3_invariants;
+            "PR 2: #54848 P3 UTF-8 disambiguator"
+            `Quick test_pr2_runtime_p3_invariants;
           Alcotest.test_case
             "Runtime Connectors Slack config_state distinguishes off, invalid, and unused shared app"
             `Quick test_runtime_connectors_slack_config_state_verdicts;

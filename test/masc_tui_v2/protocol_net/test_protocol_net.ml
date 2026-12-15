@@ -3828,6 +3828,39 @@ let test_v25_data_pipeline_decoders () =
   in
   Alcotest.(check int) "2 live tool_series buckets" 2
     (List.length live_tool_series.buckets);
+  (* 4. Two accounts that read the same are told apart by where their
+     credential lives, and a key file shows only its file name. *)
+  let mk_acct scope_id pids : Wire_runtime.account_usage =
+    {
+      scope = "provider:" ^ scope_id;
+      scope_id;
+      credential_source = Wire_runtime.Source_provider_row scope_id;
+      runtime_ids = [];
+      credential_state = None;
+      providers =
+        List.map (fun id -> { Wire_runtime.id; display_name = id }) pids;
+      state = Wire_runtime.Account_not_reported_since_start;
+      cost_state = Format_val.Unreported;
+      standing = None;
+    }
+  in
+  let located source scope_id =
+    { (mk_acct scope_id [ "openai" ]) with credential_source = source }
+  in
+  let a_env = located (Wire_runtime.Source_env "OPENAI_KEY_TEAM_A") "team-a" in
+  let a_file = located (Wire_runtime.Source_file "/srv/masc/keys/team-b.key") "team-b" in
+  let lbl_located a =
+    Wire_runtime.human_provider_label ~lang:Say.Lang_en ~runtimes:[]
+      ~all_accounts:[ a_env; a_file ] a
+  in
+  let alone =
+    Wire_runtime.human_provider_label ~lang:Say.Lang_en ~runtimes:[]
+      ~all_accounts:[ a_env ] a_env
+  in
+  Alcotest.(check string) "colliding env account names its variable"
+    (alone ^ " · OPENAI_KEY_TEAM_A") (lbl_located a_env);
+  Alcotest.(check string) "colliding file account names its key file"
+    (alone ^ " · team-b.key") (lbl_located a_file);
   (* 5. GraphQL dashboardShell with null scorecard24h + sparklines + 5 companies *)
   let live_shell =
     expect_ok "GraphQL shell with null scorecard24h and 0 tasksDone24h"

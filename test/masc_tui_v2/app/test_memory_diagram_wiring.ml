@@ -1573,7 +1573,7 @@ let test_pele_cooperative_cancellation () =
         (Error "Pele was cancelled") !res;
   check bool "Pele cooperative cancellation kills sleeping helper promptly" true
     (elapsed < 1.5);
-  (* Keymap Help SSOT documents '.', 'Ctrl+O', and 'v' with zero collisions *)
+  (* The keymap has zero collisions *)
   check int "keymap has zero collisions" 0 (List.length (Keymap.collisions ())))
 
 let test_all_subviews_and_orphan_fact_category_graph () =
@@ -2373,7 +2373,7 @@ let test_pure_multi_node_adapters () =
   in
   check int "rev 12 removed_or_invalidated=1" 1 r12.removed_or_invalidated;
 
-  (* Merge velocity chart build, Dual_mirror_chart eligibility & exact consumed rows *)
+  (* Merge velocity chart build and Dual_mirror_chart eligibility *)
   let built_vel =
     Memory_flow.build_merge_velocity ~now_unix:1_795_000_000.0 vel
   in

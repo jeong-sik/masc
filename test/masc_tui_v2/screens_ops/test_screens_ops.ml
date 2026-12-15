@@ -1095,7 +1095,7 @@ let test_keeper_dive_all_5_tabs () =
         langs)
     viewports
 
-let test_work_all_4_subtabs_and_empty_inbox () =
+let test_work_all_4_subtabs () =
   let viewports = [ (140, 40); (90, 28) ] in
   let langs = [ Say.Lang_ko; Say.Lang_en ] in
   List.iter
@@ -1233,7 +1233,7 @@ let test_p1_scope_mismatch_memory_and_config () =
   Alcotest.(check bool) "Field_secret staged Set_scalar never leaks plaintext" false
     (contains_sub ~needle:"ghp_SHOULD_NOT_LEAK" sec_txt)
 
-let test_p1_chat_dedup_untyped_tool_and_code_bg () =
+let test_p1_chat_dedup_untyped_tool () =
   let m0 = make_populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_en in
   (* Finish stream with text identical to an already persisted assistant message *)
   let done_reply = "Final persisted answer #9001" in
@@ -1719,7 +1719,7 @@ let test_p1_keeper_dive_tool_card_secret_redaction () =
       ("Tools_full", Slash.Tools_full);
     ]
 
-let test_p2_tool_modes_line_caps_and_origin_modes () =
+let test_p2_tool_modes_line_caps () =
   let m0 = make_populated_model ~cols:140 ~rows:64 ~lang:Say.Lang_en in
   let make_lines n =
     List.init n (fun i -> Printf.sprintf "tool_output_line_%02d ok" (i + 1))
@@ -3581,16 +3581,16 @@ let () =
             test_layer2_ops_cadence_outcomes_and_diagnostics;
           Alcotest.test_case "keeper schedules read earliest next wake first" `Quick
             test_keeper_cadence_by_next_due;
-          Alcotest.test_case "all 7 Keeper Dive tabs + SSH sandbox (KO/EN)"
+          Alcotest.test_case "all 7 Keeper Dive tabs (KO/EN)"
             `Quick test_keeper_dive_all_5_tabs;
           Alcotest.test_case "scope-mismatched Memory/Config & Field_secret masking"
             `Quick test_p1_scope_mismatch_memory_and_config;
-          Alcotest.test_case "completed stream dedup, untyped Role_tool & code bg"
-            `Quick test_p1_chat_dedup_untyped_tool_and_code_bg;
+          Alcotest.test_case "completed stream dedup & untyped Role_tool"
+            `Quick test_p1_chat_dedup_untyped_tool;
           Alcotest.test_case "P1 Keeper Dive tool cards scrub JSON, non-JSON & truncated secrets"
             `Quick test_p1_keeper_dive_tool_card_secret_redaction;
-          Alcotest.test_case "P2 Tools_results vs Tools_full line caps & 3 distinct Ctrl+F origins"
-            `Quick test_p2_tool_modes_line_caps_and_origin_modes;
+          Alcotest.test_case "P2 Tools_results vs Tools_full line caps"
+            `Quick test_p2_tool_modes_line_caps;
           Alcotest.test_case "P1 #1: Chat_transcript Home/Down render parity (narrow Markdown + JSON tool + dedup)"
             `Quick test_p1_chat_transcript_render_parity;
           Alcotest.test_case
@@ -3620,8 +3620,8 @@ let () =
         ] );
       ( "work"
       , [
-          Alcotest.test_case "all 4 Work sub-tabs + empty Inbox audit (KO/EN)"
-            `Quick test_work_all_4_subtabs_and_empty_inbox;
+          Alcotest.test_case "all 4 Work sub-tabs (KO/EN)"
+            `Quick test_work_all_4_subtabs;
           Alcotest.test_case "Inbox truncated/non-JSON secret scrubbing" `Quick
             test_p1_inbox_truncated_secrets_scrubbed;
           Alcotest.test_case "Tool approval card shows hidden characters as marks" `Quick

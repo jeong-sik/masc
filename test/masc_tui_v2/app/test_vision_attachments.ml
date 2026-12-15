@@ -1053,7 +1053,7 @@ let test_compose_paste_and_inspector_flow () =
              String.equal url sample_attachment.url
          | _ -> false)
        (Cmd.flatten insp_cmds));
-  (* Deliver PNG bytes -> zoom, pan, copy, export, render half-block, close *)
+  (* Deliver PNG bytes -> zoom, pan, copy, export, close *)
   let m_loaded, _ =
     Update.step ~now:t0 m_insp
       (Msg.Inspector_image_fetched

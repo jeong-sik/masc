@@ -23,7 +23,7 @@ for p in (TESTS_DIR, ADDONS, RADIO_DIR):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from air import AirEngine, LocalPlayback, THREAD_HISTORY_TURNS
+from air import AirEngine, HANDOVER_SECONDS, LocalPlayback, THREAD_HISTORY_TURNS
 from models import (
     AskState,
     ControlCommand,
@@ -1014,6 +1014,31 @@ id = "cinema" """))
         self.assertEqual(self.store.get_shift_by_id(invitation["id"])["status"], "invited")
         self.assertEqual((await self._call_op("radio_shifts", req))["structuredContent"]["status"],
                          "failed_before_effect")
+
+    async def test_disabled_booking_still_conflicts_before_a_new_shift_write(self):
+        self._add_substitute()
+        self.now = _kst_ts(13)
+        request = {"action": "book", "channel": "main", "slot_index": 0, "host": "guest-c",
+                   "date": "2026-06-16"}
+        invitation = await self._call_keeper("host-a", "radio_shifts", request)
+        shift = invitation["structuredContent"]["shift"]
+        self.assertEqual(shift["status"], "invited")
+        booked = await self._call_op("radio_shifts", {**request, "channel": "cinema"})
+        self.assertEqual(booked["structuredContent"]["status"], "confirmed")
+        self.cfg_path.write_text(self.cfg_path.read_text().replace(
+            'id = "cinema"', 'id = "cinema"\nenabled = false',
+        ))
+        self.config.reload_strict()
+
+        # The next tick will retire the booking. Until then the ledger
+        # rejects both writes, and callers should get a known refusal.
+        accepted = await self._call_keeper("guest-c", "radio_shifts", {
+            "action": "accept", "shift_id": shift["id"],
+        })
+        proposed = await self._call_op("radio_shifts", request)
+        self.assertEqual(accepted["structuredContent"].get("code"), "shift_conflict")
+        self.assertEqual(proposed["structuredContent"]["status"], "failed_before_effect")
+        self.assertEqual(self.store.get_shift_by_id(shift["id"])["status"], "invited")
 
     async def test_substitute_owns_one_booth_and_cannot_appear_elsewhere(self):
         self._add_substitute()
@@ -6376,6 +6401,154 @@ models = ["runtime", "eleven_flash_v2_5"]
         ))
         self.config.reload_strict()
         self._add_breaks()
+
+    def _buffer_followups(self, seconds=48):
+        self.air.prepare_panel = True
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML.replace(
+            "[station]", f"[station]\npanel_followup_seconds = {seconds}", 1,
+        ))
+        self.config.reload_strict()
+        self._add_breaks()
+
+    async def _live_followup(self, seconds=48, guest="guest-c"):
+        self._buffer_followups(seconds)
+        turn = await self.ask_without_track()
+        self.assertEqual(self.store.current_segment()["id"], turn["voice_segment"]["id"])
+        reply = await self.answer_panel(turn)
+        self.assertEqual((await self.finish_current())["id"], reply["id"])
+        await self.finish_current()
+        return await self._prepared_followup(turn, guest=guest)
+
+    async def test_buffered_discussion_does_not_wait_for_a_retry_after_handover_protection(self):
+        self._buffer_discussion()
+        self.now = _kst_ts(18, 0) - HANDOVER_SECONDS - 24
+        turn = await self.air.speak(actor="host-b", channel="cinema", text="무슨 소리였죠?",
+                                    ask_guest="guest-c", consent=True)
+        cue, = [s for s in self.store.due_signals(self.now, prepare_panel=True)
+                if s["kind"] == SignalKind.PANEL_ASK]
+        # At the next boundary the notice could fit, but the retry cannot
+        # reach the panel before the question and handover need the floor.
+        self.store.db.execute("UPDATE signals SET next_attempt_at=? WHERE id=?", (self.now + 22, cue["id"]))
+        self.store.db.commit()
+        self.assertEqual((await self.finish_current("cinema"))["id"], turn["voice_segment"]["id"])
+
+    async def test_panel_answer_needs_time_before_the_guest_takes_another_channel(self):
+        self._buffer_followups()
+        self.now = _kst_ts(16, 0) - 10
+        turn = await self.air.speak(actor="host-a", text="어느 대목이었죠?", consent=True, ask_guest="host-b")
+        answer = await self._call_keeper("host-b", "radio_panel_reply", {
+            "ask_id": turn["panel_ask"]["ask_id"], "decision": "accept",
+            "consent": True, "text": "맨 마지막 발소리요."})
+        self.assertTrue(answer["isError"])
+        self.assertEqual(self.store.get_panel_ask(turn["panel_ask"]["ask_id"])["state"], "open")
+        self.assertFalse(self.store.queued_segments())
+
+    async def test_panel_answer_ignores_a_retired_guest_booking_before_the_next_tick(self):
+        self._add_substitute()
+        self.cfg_path.write_text(self.cfg_path.read_text().replace(
+            "[station]", "[station]\npanel_followup_seconds = 48", 1,
+        ))
+        self.config.reload_strict()
+        self.now = _kst_ts(16, 0) - 10
+        booked = await self._call_op("radio_shifts", {
+            "action": "book", "channel": "cinema", "host": "guest-c", "slot_index": 0,
+        })
+        self.assertEqual(booked["structuredContent"]["status"], "confirmed")
+        question = await self.ask_without_track()
+        args = {"ask_id": question["panel_ask"]["ask_id"], "decision": "accept",
+                "consent": True, "text": "I hear the bass."}
+        self.assertTrue((await self._call_keeper("guest-c", "radio_panel_reply", args))["isError"])
+
+        self.cfg_path.write_text(self.cfg_path.read_text().replace(
+            'id = "cinema"', 'id = "cinema"\nenabled = false',
+        ))
+        self.config.reload_strict()
+        answer = await self.answer_panel(question)
+        self.assertEqual((await self.finish_current())["id"], answer["id"])
+        await self.finish_current()
+        self.assertEqual(self.store.get_segment(answer["id"])["status"], "finished")
+
+    async def test_a_late_tick_cannot_start_half_a_reply_before_another_channel(self):
+        shift = _kst_ts(16, 0)
+        self.now = shift - 18
+        turn = await self.air.speak(actor="host-a", text="어느 대목이었죠?", consent=True, ask_guest="host-b")
+        result = await self._call_keeper("host-b", "radio_panel_reply", {
+            "ask_id": turn["panel_ask"]["ask_id"], "decision": "accept",
+            "consent": True, "text": "맨 마지막 발소리요."})
+        self.assertFalse(result["isError"], result)
+        self.now = shift - 3
+        await self.air.tick()
+        reply = self.store.get_segment(result["structuredContent"]["segment"]["id"])
+        self.assertIsNone(reply["started_at"])
+        self.assertEqual(reply["status"], "cancelled")
+
+    async def test_buffered_followup_leaves_room_for_an_answer_before_the_guest_changes_channel(self):
+        shift = _kst_ts(16, 0)
+        self.now = shift - 36
+        turn = await self._live_followup(16, guest="host-b")
+        self.assertEqual(self.store.current_segment()["audio_file"], "station-notice.mp3")
+        next_line = await self.finish_current()
+        self.now += 1
+        answer = await self._call_keeper("host-b", "radio_panel_reply", {
+            "ask_id": turn["panel_ask"]["ask_id"], "decision": "accept",
+            "consent": True, "text": "I heard the same thing."})
+        self.assertFalse(answer["isError"], answer)
+        self.assertEqual(next_line["id"], turn["voice_segment"]["id"])
+        reply = await self.finish_current()
+        self.assertEqual(reply["id"], answer["structuredContent"]["segment"]["id"])
+        self.assertLess(reply["ends_at"], shift)
+        await self.finish_current()
+        self.assertEqual(self.store.get_segment(reply["id"])["status"], "finished")
+
+    async def test_buffered_followup_puts_the_notice_before_the_question_and_releases_the_pair(self):
+        turn = await self._live_followup()
+        self.assertEqual((await self._panel_inbox_entry(turn))["phase"], "preparing")
+        self.assertEqual(self.store.current_segment()["audio_file"], "station-notice.mp3")
+        self.assertEqual((await self.finish_current())["audio_file"], "station-notice.mp3")
+        answer = await self.answer_panel(turn)
+        self.assertEqual((await self.finish_current())["id"], turn["voice_segment"]["id"])
+        self.assertEqual((await self.finish_current())["id"], answer["id"])
+
+    async def test_buffered_followup_does_not_reset_after_a_restart(self):
+        turn = await self._live_followup(seconds=16)
+        created = self.store.get_segment(turn["voice_segment"]["id"])["created_at"]
+        await self.finish_current()
+        self.now += 2
+        await self._restart_for_panel(connected=True)
+        self._add_breaks()
+        self.assertEqual(self.store.current_segment()["audio_file"], "station-notice.mp3")
+        live = await self.finish_current()
+        self.assertEqual(live["id"], turn["voice_segment"]["id"])
+        self.assertLessEqual(live["started_at"], created + 16)
+        self.assertEqual((await self._panel_inbox_entry(turn))["phase"], "live")
+
+    async def test_buffered_followup_releases_if_the_private_wire_disappears(self):
+        turn = await self._live_followup()
+        self.air.wired_outputs.remove("panel-guest-c")
+        self.assertEqual((await self.finish_current())["id"], turn["voice_segment"]["id"])
+
+    async def test_buffered_followup_does_not_renew_the_opening_queue(self):
+        self._buffer_discussion(16)
+        self.cfg_path.write_text(self.cfg_path.read_text().replace(
+            "[station]", "[station]\npanel_followup_seconds = 80", 1,
+        ))
+        self.config.reload_strict()
+        turn = await self.ask_without_track()
+        answer = await self.answer_panel(turn)
+        second = await self._prepared_followup(turn)
+        await self.finish_current()
+        self.assertEqual((await self.finish_current())["id"], turn["voice_segment"]["id"])
+        self.assertEqual((await self.finish_current())["id"], answer["id"])
+        self.assertEqual((await self.finish_current())["id"], second["voice_segment"]["id"])
+
+    async def test_buffered_followup_stays_live_by_default_and_rejects_invalid_waits(self):
+        self.assertEqual(self.config.station.panel_followup_seconds, 0)
+        for value in ("true", "-1", "901", "5.5"):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "panel_followup_seconds"):
+                self._buffer_followups(value)
+        turn = await self._live_followup(seconds=0)
+        self.assertEqual((await self.finish_current())["id"], turn["voice_segment"]["id"])
+        self.assertEqual((await self._panel_inbox_entry(turn))["phase"], "live")
 
     async def test_buffered_discussion_waits_for_real_replies_and_the_presenters_close(self):
         self._buffer_discussion()

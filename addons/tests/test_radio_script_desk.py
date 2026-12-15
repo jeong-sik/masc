@@ -3646,6 +3646,31 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.voice.calls[-1], ("host-a", REVISION))
         self.assertEqual([s["kind"] for s in self.store.queued_segments()], ["voice", "track"])
 
+    async def test_reviewed_followup_waits_for_the_guest_then_airs_both_lines_without_a_notice_between(self):
+        speech, _, _ = await self.aired_panel_pair()
+        self.cfg.write_text(STATION.replace("[station]", "[station]\npanel_followup_seconds = 90", 1))
+        self.cfg_live.reload_strict()
+        self.air.prepare_panel = True
+        self.air.wired_outputs.add("mic-host-a")
+        clip = StationClip("Bumper", "Notice", "station-notice.mp3", 8, None)
+        music = StationClip("Music", "Original", "station-original.mp3", 37, 6, Rotation("original"))
+        for item in (clip, music):
+            (self.store.audio_dir / item.filename).write_bytes(b"ID3EXAMPLE")
+        self.air.breaks = StationBreaks(self.store.audio_dir, [clip, music])
+        follow = await self.draft(track_id=None, ask_guest="guest-c", thread_id=speech["thread_id"],
+                                  text="그 발소리가 위층에서 났어도 무서웠을까요?")
+        self.assertFalse(self.store.open_panel_asks(channel="main"))
+        approved = await self.review(EDITOR, **follow, decision="approve")
+        ask, = (await self.call("guest-c", "radio_inbox"))["questions"]
+        self.assertEqual((ask["thread_id"], ask["phase"]), (speech["thread_id"], "preparing"))
+        self.assertEqual(self.store.current_segment()["audio_file"], clip.filename)
+        answer = await self.call("guest-c", "radio_panel_reply", ask_id=ask["ask_id"],
+                                 text="위층이면 식구가 들어왔나 했을걸요.", consent=True, decision="accept")
+        for sid in (approved["voice_segment_id"], answer["segment"]["id"]):
+            self.now = self.store.current_segment()["ends_at"]
+            await self.air.tick()
+            self.assertEqual(self.store.current_segment()["id"], sid)
+
     async def test_cover_song_waits_for_an_approved_question_without_a_private_panel_route(self):
         self.now = _kst_ts(15, 12)
         self.air.prepare_panel = True

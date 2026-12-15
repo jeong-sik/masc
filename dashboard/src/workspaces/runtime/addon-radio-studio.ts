@@ -15,6 +15,7 @@ interface Props {
 }
 
 const invitation = {
+  operator: '검수 기록을 확인하고 요청을 보낼지 선택하세요.',
   pending: 'Patchbay로 초대를 보내는 중',
   retained: '신호 접수 · 응답 대기 중',
   failed: '전달 실패 · 배선을 확인하고 중단한 뒤 다시 초대하세요.',
@@ -51,6 +52,7 @@ function ReviewLog({ state }: { state: StudioState }) {
     ${!plan && html`<p role="status">검수 방식을 확인할 수 없어 합성과 재초대를 중지했습니다. 기록을 확인한 뒤 기획을 지우고 새로 시작하세요.</p>`}
     <details className="rs-reviews">
       <summary>검수 기록${plan && ' · ' + label(plan.role)}</summary>
+      ${plan && html`<p className="rv-hint">${plan.auto_followup ? '수정과 재질문을 자동으로 보냅니다.' : '수정과 재질문은 운영자가 확인한 뒤 보냅니다.'}</p>`}
       <p className="rv-hint">승인된 응답만 참여 기록에 남습니다. 다른 역할에 답을 요청하면 기획이나 채택된 발언을 지정해 보냅니다. 검수 의견은 읽어 주지 않습니다.</p>
       <ol className="rs-turns" aria-label="검수 기록">
         ${state.reviews.map(row => html`
@@ -96,17 +98,19 @@ export function RadioStudio({ session, catalog, voiceBlocked, suspended }: Props
   const [role, setRole] = useState('')
   const [reviewChoice, setReviewChoice] = useState('')
   const [handoff, setHandoff] = useState(false)
+  const [autoFollowup, setAutoFollowup] = useState(false)
   const [busy, setBusy] = useState(false)
   const [mixing, setMixing] = useState(false)
   const [issue, setIssue] = useState('')
   const [erase, setErase] = useState(false)
   const request = useRef<StudioCommand | null>(null)
+  const [releasing, setReleasing] = useState(false)
   const [stopping, setStopping] = useState(false)
   const pending = state?.pending
   const installed = state?.ports.filter(row => row.installed) ?? []
   const reviewer = installed.find(port => port.role === reviewChoice)
   const review: StudioPlan | null = state?.studio_id ? state.review
-    : reviewer ? { mode: 'independent', role: reviewer.role }
+    : reviewer ? { mode: 'independent', role: reviewer.role, auto_followup: autoFollowup }
       : reviewChoice === direct ? { mode: 'direct' } : null
   const contributors = installed.filter(port => review?.mode !== 'independent' || port.role !== review.role)
   const selected = contributors.find(port => port.role === role)
@@ -118,6 +122,7 @@ export function RadioStudio({ session, catalog, voiceBlocked, suspended }: Props
     request.current = command
     const current = () => command === request.current && session.current()
     setStopping(command.action === 'stop')
+    setReleasing(command.action === 'follow_up')
     setBusy(true)
     setIssue('')
     setErase(false)
@@ -131,14 +136,32 @@ export function RadioStudio({ session, catalog, voiceBlocked, suspended }: Props
         if (command.action !== 'status') setTopic('')
         setRole('')
         setReviewChoice('')
+        setAutoFollowup(false)
         setHandoff(false)
       }
     } catch (error) {
+      if (!current()) return
+      if (command.action === 'follow_up' || (command.action === 'stop' && pending?.state === 'operator')) {
+        // A lost reply or another operator's click can already have replaced the stop handle.
+        // Read the current invitation once. Never resend a write to discover its result.
+        try {
+          const read = { action: 'status' } as const
+          const result = await session.studio(read)
+          if (!current()) return
+          const fresh = updateStudio(state, read, result)
+          setState(fresh)
+          if (fresh.revision !== state?.revision || fresh.pending?.state !== 'operator') return
+        } catch {
+          if (current()) setIssue('요청의 전송 여부를 확인할 수 없습니다.')
+          return
+        }
+      }
       if (current()) setIssue(error instanceof Error ? error.message : '청음실을 다시 읽어 주세요.')
     } finally {
       if (current()) {
         request.current = null
         setStopping(false)
+        setReleasing(false)
         setBusy(false)
       }
     }
@@ -148,7 +171,7 @@ export function RadioStudio({ session, catalog, voiceBlocked, suspended }: Props
     if (!suspended && !state && !busy && !issue) void send({ action: 'status' })
   }, [session, suspended, state, busy, issue])
   useLayoutEffect(() => {
-    if (busy || suspended || issue || !pending || !['pending', 'retained'].includes(pending.state)) return
+    if (busy || suspended || issue || !pending || !['pending', 'retained', 'operator'].includes(pending.state)) return
     const timer = setTimeout(() => void send({ action: 'status' }), 2500)
     return () => clearTimeout(timer)
   }, [busy, suspended, issue, pending])
@@ -188,9 +211,15 @@ export function RadioStudio({ session, catalog, voiceBlocked, suspended }: Props
         ${pending && state.studio_id && html`
           <div className="rs-waiting">
             <div role="status"><strong>${assignment[pending.task]} · ${state.ports.find(row => row.role === pending.role)?.label ?? pending.role}</strong>
-              <p>${invitation[pending.state]}</p>
+              <p>${releasing ? '전송 결과 확인 중' : stopping ? '중단 결과 확인 중'
+                : issue ? '마지막으로 확인한 초대입니다.' : invitation[pending.state]}</p>
             </div>
-            <button type="button" disabled=${stopping} onClick=${() => void send({ action: 'stop', studio_id: state.studio_id! })}>
+            ${pending.state === 'operator' && html`
+              <button type="button" className="rv-save" disabled=${busy || mixing || !!issue}
+                onClick=${() => void send({ action: 'follow_up', revision: state.revision })}>
+                ${pending.task === 'revise' ? '수정 요청 보내기' : '다른 역할에 질문 보내기'}
+              </button>`}
+            <button type="button" disabled=${stopping || releasing} onClick=${() => void send({ action: 'stop', studio_id: state.studio_id! })}>
               <${Square} size=${13} /> 초대 중단
             </button>
             <p className="rv-hint">${state.handoff ? '다음 역할 초대 허용 중 · ' : ''}화면을 닫아도 초대는 유지됩니다.</p>
@@ -217,6 +246,7 @@ export function RadioStudio({ session, catalog, voiceBlocked, suspended }: Props
                   onChange=${(e: ChangeEvent<HTMLSelectElement>) => {
                     const value = e.currentTarget.value
                     setReviewChoice(value)
+                    setAutoFollowup(false)
                     if (value === role) setRole('')
                   }}>
                   <option value="">독립 검수 역할을 선택하세요</option>
@@ -227,6 +257,15 @@ export function RadioStudio({ session, catalog, voiceBlocked, suspended }: Props
               <p className="rv-hint">${review?.mode === 'direct'
                 ? '반복이나 빠진 답을 검토하지 않고 바로 기록합니다.'
                 : '검수 역할을 별도 Keeper에게 연결하세요. 검수자가 승인하거나 수정 요청, 다른 역할에 질문 전달, 보류를 선택합니다. 검수와 재작성에도 모델 비용이 들 수 있습니다.'}</p>
+              ${review?.mode === 'independent' && html`
+                <label className="rv-ack">
+                  <input type="checkbox" checked=${autoFollowup}
+                    onChange=${(e: ChangeEvent<HTMLInputElement>) => setAutoFollowup(e.currentTarget.checked)} />
+                  검수자가 요청한 수정과 재질문 자동 전송
+                </label>
+                <p className="rv-hint">${autoFollowup
+                  ? '다음 역할 초대를 꺼도 수정과 검수는 반복될 수 있습니다. 중단할 때까지 모델 비용이 누적될 수 있습니다.'
+                  : '승인된 대화는 초대 설정대로 이어집니다. 수정이나 재질문은 보낼 때마다 직접 확인합니다.'}</p>`}
             `}
             <label>초대할 역할
               <select aria-label="초대할 역할" value=${selected?.role ?? ''}
@@ -240,6 +279,8 @@ export function RadioStudio({ session, catalog, voiceBlocked, suspended }: Props
               <input type="checkbox" checked=${handoff} onChange=${(e: ChangeEvent<HTMLInputElement>) => setHandoff(e.currentTarget.checked)} />
               Keeper가 다음 역할을 계속 초대할 수 있게 허용
             </label>
+            ${state.studio_id && review?.mode === 'independent' && review.auto_followup && html`
+              <p className="rv-hint">이 기획은 수정과 재질문을 자동으로 보냅니다. 다음 역할 초대를 꺼도 검수가 반복돼 비용이 누적될 수 있습니다.</p>`}
             <div className="rv-actions">
               <p className="rv-hint">${handoff ? '배선하지 않은 역할도 초대할 수 있습니다. 모든 역할의 연결을 확인하세요. 중단하거나 대화가 끝날 때까지 호출 비용이 누적될 수 있습니다.'
                 : '초대받은 Keeper의 모델 호출 비용이 발생할 수 있습니다.'}</p>

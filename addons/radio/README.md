@@ -1293,7 +1293,7 @@ writes to the programme queue.
    instructions can describe the tastes, evidence and experiences that shape their views.
    Keep the group's instructions about the work. Choose a separate editor role under
    **검수 방식**, then the starting role, and press **기획 시작**. The operator tool
-   `radio_studio` supports `status`, `start`, `invite`, `stop` and `clear`. Use the current
+   `radio_studio` supports `status`, `start`, `invite`, `follow_up`, `stop` and `clear`. Use the current
    `revision` for edits and `studio_id` for stop. Each manual invitation has a fresh stop
    handle. To change an outstanding invitation, stop it and invite again after rewiring.
    The operator chooses the next role by default. Enabling `handoff` lets recipients
@@ -1301,10 +1301,16 @@ writes to the programme queue.
    All installed roles except the editor can be invited. Check that each output has a cable and a recipient
    before enabling handoff. Closing the page leaves invitations active and further Keeper
    calls can incur charges.
-   Start requires an explicit `review` object, either `{"mode":"independent","role":"check"}`
+   Start requires an explicit `review` object, either `{"mode":"independent","role":"check","auto_followup":false}`
    (replace `check` with any installed reviewer role) or `{"mode":"direct"}` for unreviewed
    audition. Keep reviewers and contributors on separate Keepers. The choice lasts until clear.
-   A model can repeat itself or misjudge when to stop. Review and revision also incur calls.
+   With `auto_followup=false`, revisions and redirects pause before sending a signal. While
+   `pending.state=operator`, `delivery_id` is null. Use `follow_up` with the current revision
+   to release the requested invitation or `stop` with the current studio ID to cancel it.
+   Approved invitations still follow the handoff setting. With `auto_followup=true`, edits
+   and reviews can repeat and incur charges even when handoff is off. A model can repeat
+   itself or misjudge when to stop. Saving a speaker's direction in **목소리 설정** affects
+   that installation's broadcasts. Use a separate installation to test private profiles.
 5. Check the actual actors and contributions in the transcript. A retained signal is a receipt.
    Check Patchbay passages and Keeper activity if the response is missing.
    The [Radio skill](skills/radio/SKILL.md) explains how to read `radio_studio_cue` and answer

@@ -5,12 +5,12 @@ const text = Schema.NonEmptyString
 const token = Schema.String.pipe(Schema.pattern(/^[0-9a-f]{64}$/))
 const role = Schema.Struct({ role: text, label: text, output: text, installed: Schema.Boolean })
 const plan = Schema.Union(
-  Schema.Struct({ mode: Schema.Literal('independent'), role: text }),
+  Schema.Struct({ mode: Schema.Literal('independent'), role: text, auto_followup: Schema.Boolean }),
   Schema.Struct({ mode: Schema.Literal('direct') }),
 )
 const waiting = Schema.Struct({
   task: Schema.Literal('contribute', 'review', 'revise', 'redirect'),
-  role: text, delivery_id: token, state: Schema.Literal('pending', 'retained', 'failed', 'changed'),
+  role: text, delivery_id: Schema.NullOr(token), state: Schema.Literal('pending', 'retained', 'failed', 'changed', 'operator'),
 })
 const contribution = {
   id: Schema.NonNegativeInt, role: text, actor: text, decision: Schema.Literal('speak', 'note', 'pass'),
@@ -43,7 +43,7 @@ export type StudioCommand =
   | { action: 'start'; topic: string; revision: string; role: string; handoff: boolean; review: StudioPlan }
   | { action: 'invite'; revision: string; role: string; handoff: boolean }
   | { action: 'stop'; studio_id: string }
-  | { action: 'clear'; revision: string }
+  | { action: 'follow_up' | 'clear'; revision: string }
 
 export function parseStudio(value: unknown): StudioState {
   const result = Schema.decodeUnknownResult(snapshot, { onExcessProperty: 'error' })(value)
@@ -52,6 +52,11 @@ export function parseStudio(value: unknown): StudioState {
   if ((state.studio_id === null) !== (state.topic === null)
     || (!state.studio_id && (state.pending || state.turns.length || state.review || state.reviews.length))
     || (state.review?.mode === 'direct' && state.reviews.length > 0)
+    || (state.pending?.state === 'operator' && (state.review?.mode !== 'independent'
+      || state.review.auto_followup || state.pending.delivery_id !== null
+      || (state.pending.task !== 'revise' && state.pending.task !== 'redirect')))
+    || (state.pending && state.pending.state !== 'operator' && state.pending.state !== 'changed'
+      && state.pending.delivery_id === null)
     || (state.pending?.task === 'review' && (state.review?.mode !== 'independent'
       || state.review.role !== state.pending.role))
     || state.reviews.some((r, i, rows) => !Number.isSafeInteger(r.id) || r.id < 1

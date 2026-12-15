@@ -156,7 +156,7 @@ it('mixes at the requested offset, supports local cue removal and never sends an
 it('loads earlier editorial decisions separately from approved audio and rejects stale pages', () => {
   const feedback = { ...first, previous_id: null, redirect_role: null, redirect_turn_id: null, reviewer: 'copy', verdict: 'revise', feedback: '다시', turn_id: null } as const
   const accepted = { ...feedback, id: 2, previous_id: 1, verdict: 'approve', feedback: '답이 나왔어요.', turn_id: 1 } as const
-  const current: StudioState = { ...active, review: { mode: 'independent', role: 'editor' },
+  const current: StudioState = { ...active, review: { mode: 'independent', role: 'editor', auto_followup: false },
     reviews: [accepted], before_review: 2 }
   const page = { ...current, reviews: [feedback], before_review: null }
   const query = { action: 'status', before_review: 2 } as const

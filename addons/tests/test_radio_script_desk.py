@@ -1163,9 +1163,8 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
                         title="주말 극장", body="새 영화가 개봉했습니다.", consent=True, air_now=True,
                         delivery="ad_lib")
 
-    def test_completed_cover_then_another_channel_still_counts_through_handover(self):
-        self.cfg.write_text(STATION.replace('  end_hour = 18', '  end_hour = 17')
-                            .replace('  host = "host-b"', '  host = "guest-c"') + """
+    async def test_completed_cover_then_another_channel_still_counts_through_handover(self):
+        schedule = STATION.replace('  end_hour = 18', '  end_hour = 17').replace('  host = "host-b"', '  host = "guest-c"') + """
 [[channels]]
 id = "evening"
 name = "After work"
@@ -1175,19 +1174,21 @@ frequency = "FM 98.7"
   end_hour = 18
   title = "Evening"
   host = "host-b"
-""")
-        self.cfg_live.reload_strict()
-        st = self.cfg_live.station
+"""
         start, handoff, end = [int(_kst_ts(h, 0)) for h in (16, 17, 18)]
         self.store.upsert_shift(channel="cinema", slot_start=start, slot_end=handoff, host="host-b",
                                 show_title="Afternoon Cinema", status=ShiftStatus.ON_AIR, now=start)
+        with patch(__name__ + ".STATION", schedule):
+            await self.sent_fill_reminder()
+        st = self.cfg_live.station
+        since = self.air._host_silent_since["main"][2]
         self.store.upsert_shift(channel="evening", slot_start=handoff, slot_end=end, host="guest-c",
                                 show_title="Evening", status=ShiftStatus.INVITED, now=start)
-        self.assertEqual(self.air._continuous_presenters("main", self.now, self.now, end, st.tz()), {"host-b"})
+        self.assertEqual(self.air._continuous_presenters("main", since, self.now, end, st.tz()), {"host-b"})
         self.store.complete_expired_shifts("cinema", handoff)
         self.store.upsert_shift(channel="evening", slot_start=handoff, slot_end=end, host="host-b",
-                                show_title="Evening", status=ShiftStatus.ON_AIR, roster_managed=True, now=handoff)
-        self.assertEqual(self.air._continuous_presenters("main", self.now, handoff + 60, end, st.tz()), {"host-b"})
+                                show_title="Evening", status=ShiftStatus.ON_AIR, roster_managed=True, now=handoff + 5)
+        self.assertEqual(self.air._continuous_presenters("main", since, handoff + 60, end, st.tz()), {"host-b"})
 
     async def test_enabling_a_channel_does_not_backdate_its_roster(self):
         with patch(__name__ + ".STATION", STATION.replace('id = "cinema"', 'id = "cinema"\nenabled = false')):
@@ -1210,6 +1211,20 @@ frequency = "FM 98.7"
         row = self.store.transition_shift(shift["id"], ShiftStatus.ON_AIR, now=self.now + 10)
         self.assertFalse(self.store.held_shift_at(row, "guest-c", self.now))
         self.assertTrue(self.store.held_shift_at(row, "guest-c", self.now + 6))
+
+    def test_on_air_invitation_keeps_its_acceptance_time_after_a_miss(self):
+        start = int(_kst_ts(16, 0))
+        shift = self.store.upsert_shift(
+            channel="cinema", slot_start=start, slot_end=int(_kst_ts(18, 0)),
+            show_title="Afternoon Cinema", host="guest-c", status=ShiftStatus.INVITED, now=self.now - 20,
+        )
+        self.store.transition_shift(shift["id"], ShiftStatus.ON_AIR, now=self.now)
+        self.store.record_shift_programme(shift["id"], "programme", self.now)
+        self.store.record_shift_miss("cinema", start, self.now + 50, after_notice=True)
+        row = self.store.get_shift_by_id(shift["id"])
+        self.assertGreater(row["updated_at"], self.now)
+        self.assertTrue(self.store.held_shift_at(row, "guest-c", self.now + 1))
+        self.assertFalse(self.store.held_shift_at(row, "guest-c", self.now - 1))
 
     async def test_private_news_holds_a_return_only_until_the_queue_has_programme_copy(self):
         await self.call("host-a", "radio_play", track_id=self.track["id"])

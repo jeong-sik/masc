@@ -713,6 +713,7 @@ class AirEngine:
     def _continuous_presenters(self, channel: str, since: float, boundary: float, end: int, tz) -> set[str]:
         """Who is committed elsewhere at every handover from the original call to the end of this show?"""
         others = [c for c in self.config.station.channels if c.enabled and c.id != channel]
+        planned = self.store.get_meta(f"fill_roster:{channel}") == f"{float(since)}:{self.config.station.revision}"
         continuous = None
         at = since
         while at < end:
@@ -732,7 +733,7 @@ class AirEngine:
                 if row is None or row["status"] == ShiftStatus.INVITED:
                     if at >= boundary:
                         occupied.add(host)
-                elif self.store.held_shift_at(row, host, at):
+                elif self.store.held_shift_at(row, host, at, planned=planned and row["slot_start"] > since):
                     occupied.add(host)
             continuous = occupied if continuous is None else continuous & occupied
             if not continuous:
@@ -2352,6 +2353,10 @@ class AirEngine:
                     )
                     if not reminder:
                         self._last_idle_call[ch.id] = (ikey, signal_id)
+                        if clip and show and st.standby_failover_seconds and called_at == now:
+                            # A roster slot can be recorded by a late tick or
+                            # after restart. Remember which timetable preceded it.
+                            self.store.set_meta(f"fill_roster:{ch.id}", f"{float(called_at)}:{st.revision}")
                     elif notice_wait:
                         self._reminder_sent_key[ch.id] = reminder_key
                     elif self._standby_result_ready(ch.id, active_host, key, signal_id, called_at, cur["started_at"]):

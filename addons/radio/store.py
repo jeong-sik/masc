@@ -29,7 +29,6 @@ import stat
 import time
 
 from models import (
-    AIR_TICK_SECONDS,
     APPLE_SONG_RE,
     KEY_RE,
     AskState,
@@ -2796,14 +2795,14 @@ class RadioStore:
             {"channel": channel, "now": now},
         )
 
-    def held_shift_at(self, row: dict, host: str, at: float) -> bool:
+    def held_shift_at(self, row: dict, host: str, at: float, *, planned: bool = False) -> bool:
         """The recurring roster can predate its first tick. A cover cannot."""
         if row["status"] not in (ShiftStatus.COMMITTED, ShiftStatus.ON_AIR, ShiftStatus.COMPLETED):
             return False
         if row["host"] != host:
             return False
         if not row["programme_booking_id"]:
-            return row["created_at"] <= at or (at == row["slot_start"] and row["created_at"] <= at + AIR_TICK_SECONDS)
+            return row["created_at"] <= at or (planned and row["roster_managed"])
         if row["created_at"] > at:
             return False
         # A recorded invitation is not a commitment until its acceptance.
@@ -2814,7 +2813,11 @@ class RadioStore:
         ).fetchall()
         return (not any(s["status"] == ShiftStatus.INVITED for s in history)
                 or any(s["status"] in (ShiftStatus.COMMITTED, ShiftStatus.ON_AIR)
-                       and s["updated_at"] <= at for s in (*history, row)))
+                       and s["updated_at"] <= at for s in (*history, row))
+                or self.db.execute(
+                    "SELECT 1 FROM shift_airtime WHERE shift_id=? AND observed_at<=? LIMIT 1",
+                    (row["id"], at),
+                ).fetchone() is not None)
 
     def shift_programme(self, shift_id: str) -> str | None:
         row = self.db.execute(

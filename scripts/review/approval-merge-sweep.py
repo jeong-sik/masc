@@ -519,9 +519,26 @@ def select(rows, in_native_stack):
     return [number for _, number in sorted(picked)]
 
 
-def in_native_stack(repo, number):
-    """GitHub leaves `stack` out of a pull request that is in no stack."""
-    return gh(['api', f'repos/{repo}/pulls/{number}']).get('stack') is not None
+def native_stack_lookup(repo):
+    """Share one lazy REST list across candidates. Detail can omit stack."""
+    membership = None
+
+    def in_native_stack(number):
+        nonlocal membership
+        if membership is None:
+            pages = gh(['api', f'repos/{repo}/pulls?state=open&per_page=100',
+                        '--paginate', '--slurp'])
+            membership = {}
+            for page in pages:
+                for row in page:
+                    n = row['number']
+                    if n in membership:
+                        raise ValueError(f'duplicate #{n} in open pull requests')
+                    membership[n] = row.get('stack') is not None
+        # A PR that disappeared since the GraphQL walk needs no worker.
+        return membership.get(number, True)
+
+    return in_native_stack
 
 
 def quota():
@@ -585,7 +602,7 @@ def main():
     report: dict[str, object] = {'quota_before': quota()}
     try:
         rows = open_pulls(repo)
-        candidates = select(rows, lambda number: in_native_stack(repo, number))
+        candidates = select(rows, native_stack_lookup(repo))
         if target is not None:
             # A quota re-dispatch walks exactly its own pull request, so the
             # payload's quota_retry count can never reach another worker.

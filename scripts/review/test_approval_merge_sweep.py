@@ -200,13 +200,18 @@ class Selection(unittest.TestCase):
         rows = [row(1), row(2, 'b1', approvals=0)]
         self.assertEqual(SWEEP.select(rows, lambda n: False), [1])
 
-    def test_a_pull_request_in_no_stack_has_no_stack_field(self):
-        with patch.object(SWEEP, 'gh', return_value={'number': 1}):
-            self.assertFalse(SWEEP.in_native_stack('owner/repo', 1))
-        with patch.object(SWEEP, 'gh', return_value={'number': 1, 'stack': None}):
-            self.assertFalse(SWEEP.in_native_stack('owner/repo', 1))
-        with patch.object(SWEEP, 'gh', return_value={'number': 1, 'stack': {'number': 9}}):
-            self.assertTrue(SWEEP.in_native_stack('owner/repo', 1))
+    def test_native_membership_uses_one_lazy_open_list_across_pages(self):
+        pages = [[{'number': 1}, {'number': 2, 'stack': None}],
+                 [{'number': 3, 'stack': {'number': 9}}]]
+        with patch.object(SWEEP, 'gh', return_value=pages) as gh:
+            in_stack = SWEEP.native_stack_lookup('owner/repo')
+            gh.assert_not_called()
+            self.assertFalse(in_stack(1))
+            self.assertFalse(in_stack(2))
+            self.assertTrue(in_stack(3))
+            self.assertTrue(in_stack(4))  # Gone since selection. Skip this candidate.
+            gh.assert_called_once_with(['api', 'repos/owner/repo/pulls?state=open&per_page=100',
+                                        '--paginate', '--slurp'])
 
     def test_branches_that_name_each_other_end_the_walk(self):
         rows = [row(1), row(2, 'b1'), row(3, 'b2', headRefName='b1')]

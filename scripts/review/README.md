@@ -67,8 +67,14 @@ pull requests with the reviews already on each current head. A review request is
 not an active or completed review. Preserve existing requests.
 Repository prompt changes do not themselves update a running Keeper's instructions.
 
-Inspect REST `stack` metadata and ordered stack membership before selecting merge
-scope. Every included PR requires its own reviewed current head and resolved
+Inspect the paginated open PR list for REST `stack` metadata. The individual
+`pulls/N` response can omit it even on the bottom and top of the same stack.
+The worker checks the matching PR identity, then compares every open layer
+and its position with `stacks/N` before choosing the top. Missing, duplicate
+or inconsistent rows stop admission. A matching standalone row still permits
+the normal reservation path.
+
+Every included PR requires its own reviewed current head and resolved
 blocking findings. Recheck each head, base, complete diff and current reviews;
 API failures are unknown.
 **Merge a native stack whole, once, through its top PR; never merge it layer by

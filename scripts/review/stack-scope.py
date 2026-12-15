@@ -13,7 +13,123 @@ import subprocess
 import sys
 
 
-def read_scope(repo, selected, expected_head, *, get=None):
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def same_pull(left, right):
+    """Compare the identity fields shared by detail, open list and stack rows."""
+    def identity(row):
+        def ref(side):
+            item = row[side]
+            return item['ref'], item['sha'], (item.get('repo') or {}).get('id')
+        return (row['number'], row['state'], row['draft'], row['user']['id'], row['user']['login'],
+                ref('base'), ref('head'))
+    return identity(left) == identity(right)
+
+
+def require_standalone(repo, row, rows, get):
+    """A child may still name a stack absent from the parent's list row.
+
+    A base branch only identifies a stack to check. It does not establish
+    that the parent belongs to that stack.
+    """
+    checked = set()
+    for child in rows.values():
+        stack = child.get('stack')
+        if (stack is None or child['base']['ref'] != row['head']['ref'] or
+                child['base']['repo']['id'] != row['head']['repo']['id']):
+            continue
+        number = stack['number']
+        require(type(number) is int and number > 0, 'invalid stack number')
+        if number in checked:
+            continue
+        live = get(f'repos/{repo}/stacks/{number}')
+        members = [member['number'] for member in live['pull_requests']]
+        require(live['number'] == number and live['id'] == stack['id'] and
+                child['number'] in members and row['number'] not in members,
+                f'inconsistent membership of stack #{number}')
+        checked.add(number)
+
+
+def membership(repo, row, *, get, opened, armed=None):
+    """Resolve a live PR against the open list, then the ordered native stack.
+
+    GET /pulls/N omitted stack even for both members of #59839. Only an
+    unambiguous matching list row can establish that an open PR is standalone.
+    If requested, record reservations as soon as we can associate them
+    with this scope, including when a later consistency check fails.
+    """
+    selected = row['number']
+    stack = row.get('stack')
+    rows = {}
+
+    def remember(entry):
+        if armed is not None and entry.get('auto_merge') is not None:
+            armed[entry['number']] = entry
+
+    remember(row)
+    if row['state'] == 'open':
+        for entry in opened():
+            number = entry['number']
+            require(number not in rows, f'duplicate #{number} in open pull requests')
+            rows[number] = entry
+            if number == selected:
+                remember(entry)
+        found = rows.get(selected, {}).get('stack')
+        # Preserve an observed lower reservation even if the top moved
+        # between the detail read and this list.
+        if found and armed is not None:
+            for entry in rows.values():
+                peer = entry.get('stack')
+                if peer and peer['id'] == found['id'] and peer['number'] == found['number']:
+                    remember(entry)
+        require(selected in rows and same_pull(row, rows[selected]),
+                f'#{selected} missing or changed in open pull requests')
+        require(stack is None or stack == found, f'#{selected} stack changed')
+        stack = found
+    if stack is None:
+        require_standalone(repo, row, rows, get)
+        return None, None, rows
+    number = stack['number']
+    require(type(number) is int and number > 0, 'invalid stack number')
+    live = get(f'repos/{repo}/stacks/{number}')
+    members = [item['number'] for item in live['pull_requests']]
+    require(all(type(n) is int and n > 0 for n in members), 'invalid stack member')
+    require(len(set(members)) == len(members) and selected in members, 'invalid stack membership')
+    require(live['id'] == stack['id'] and live['number'] == number and
+            live['base']['ref'] == stack['base']['ref'] and
+            len(members) == stack['size'] and members.index(selected) + 1 == stack['position'],
+            'stack membership changed or inconsistent')
+    if rows:
+        for n in members:
+            if n in rows:
+                remember(rows[n])
+        bottom = live['pull_requests'][0]
+        if bottom['state'] == 'open' and 'sha' in stack['base']:
+            require(bottom['base']['sha'] == stack['base']['sha'] and
+                    bottom['base']['ref'] == stack['base']['ref'], 'stack base changed')
+        active = {item['number'] for item in live['pull_requests'] if item['state'] == 'open'}
+        require(active == {n for n, entry in rows.items()
+                           if (entry.get('stack') or {}).get('number') == number},
+                f'open membership of stack #{number} changed')
+        for position, member in enumerate(live['pull_requests'], 1):
+            n = member['number']
+            if n in active:
+                require(rows[n]['stack'] == dict(stack, position=position) and
+                        same_pull(member, rows[n]), f'#{n} changed while reading stack')
+    return stack, live, rows
+
+
+def open_pulls(repo):
+    path = f'repos/{repo}/pulls?state=open&per_page=100'
+    pages = json.loads(subprocess.check_output(
+        [os.environ.get('MASC_REVIEW_GH', 'gh'), 'api', path, '--paginate', '--slurp'], text=True))
+    return [row for page in pages for row in page]
+
+
+def read_scope(repo, selected, expected_head, *, get=None, opened=None, armed=None):
     """The snapshot of the merge scope, and each member's row keyed by number.
 
     A row holds what a reader of the member's reviews needs: number, user and
@@ -29,9 +145,19 @@ def read_scope(repo, selected, expected_head, *, get=None):
             return json.loads(subprocess.check_output(
                 [os.environ.get('MASC_REVIEW_GH', 'gh'), 'api', path, '--jq', '.'], text=True))
 
-    def require(condition, message):
-        if not condition:
-            raise ValueError(message)
+    row = get(f'repos/{repo}/pulls/{selected}')
+    require(row['state'] == 'open' and row['draft'] is False and row['merged'] is False,
+            f'#{selected} is not open and ready')
+    require(row['head']['sha'] == expected_head, f'#{selected} head moved')
+    require(row['number'] == selected, 'wrong pull request')
+    stack, live, _ = membership(repo, row, get=get, armed=armed,
+                                opened=opened or (lambda: open_pulls(repo)))
+    return freeze_scope(row, stack, live)
+
+
+def freeze_scope(row, stack, live):
+    """Freeze a validated selection without re-fetching the same stack."""
+    selected = row['number']
 
     def identity(pr, repository, stack):
         value = {key: pr[key] for key in ('state', 'draft')}
@@ -42,6 +168,7 @@ def read_scope(repo, selected, expected_head, *, get=None):
             require(re.fullmatch('[0-9a-f]{40}', ref['sha']) is not None, 'invalid SHA')
             value[side] = {key: ref[key] for key in ('ref', 'sha')}
             value[side]['repo'] = repository(ref.get('repo'))
+        value['author_id'] = pr['user']['id']
         value['author'] = pr['user']['login']
         require(bool(value['author']), 'missing author')
         value['stack'] = stack
@@ -50,26 +177,13 @@ def read_scope(repo, selected, expected_head, *, get=None):
     def named(repo_object):
         return (repo_object or {}).get('full_name')
 
-    row = get(f'repos/{repo}/pulls/{selected}')
-    require(row['state'] == 'open' and row['draft'] is False and row['merged'] is False,
-            f'#{selected} is not open and ready')
-    require(row['head']['sha'] == expected_head, f'#{selected} head moved')
-    stack = row.get('stack')
     if stack is None:
         return ({'stack': None, 'members': [selected],
                  'scope': [{'number': selected,
                             'identity': dict(identity(row, named, None), merged=False)}]},
                 {selected: row})
     number = stack['number']
-    require(type(number) is int and number > 0, 'invalid stack number')
-    live = get(f'repos/{repo}/stacks/{number}')
     members = [item['number'] for item in live['pull_requests']]
-    require(all(type(n) is int and n > 0 for n in members), 'invalid stack member')
-    require(len(set(members)) == len(members) and selected in members, 'invalid stack membership')
-    require(live['id'] == stack['id'] and live['number'] == number and
-            live['base']['ref'] == stack['base']['ref'] and
-            len(members) == stack['size'] and members.index(selected) + 1 == stack['position'],
-            'stack membership changed or inconsistent')
     # A native stack lands whole through its top open PR. Selecting a lower
     # one lands only the layers up to it, main moves, and every layer left
     # above it has to be restacked again.
@@ -106,15 +220,15 @@ def read_scope(repo, selected, expected_head, *, get=None):
         if member['number'] == selected:
             # The listing and the pull request's own answer must agree on the
             # one layer that is read both ways.
-            require(value == dict(identity(row, named, row.get('stack')), merged=row['merged']),
+            require(value == dict(identity(row, named, stack), merged=row['merged']),
                     f'#{selected} changed while reading stack')
         scope.append({'number': member['number'], 'identity': value})
         rows[member['number']] = {key: member[key] for key in ('number', 'user', 'head')}
     return {'stack': stack, 'members': members, 'scope': scope}, rows
 
 
-def snapshot(repo, selected, expected_head, *, get=None):
-    return read_scope(repo, selected, expected_head, get=get)[0]
+def snapshot(repo, selected, expected_head, *, get=None, opened=None, armed=None):
+    return read_scope(repo, selected, expected_head, get=get, opened=opened, armed=armed)[0]
 
 
 if __name__ == '__main__':

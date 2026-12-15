@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """Publish the TRPG table Lane Add-on into a MASC workspace.
 
-The package is published as it is in the repository (scripts/lib/trpg_table_package.py).
+The package is published as it is in the repository (scripts/lib/trpg_table_package.py)
+and the patch is scripts/lib/trpg_table_patch.py.
 Its worker runs as a host process, so the published package directory is the
-installed worker and its log is a plain file in the state directory the host names.
+installed worker and its log is a plain file in the state directory the host
+names.
 
-Without a mode flag this prints the plan and writes nothing. `--write`
-publishes the package and writes the declaration and the Patchbay patch.
-`--update-existing` moves a declaration this script wrote to the current
-package revision.
+Without a mode flag this prints the plan, with what would be refused, and
+writes nothing. `--write` publishes the package and writes the declaration
+and the Patchbay patch. `--update-existing` moves a declaration this script
+wrote to the current package revision. Only what this script wrote is
+replaced: a declaration or a patch someone edited by hand is refused.
 """
 from __future__ import annotations
 
@@ -24,13 +27,15 @@ import tomllib
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import trpg_table_package as package  # noqa: E402
+import trpg_table_patch as patch_module  # noqa: E402
 
-INSTALLATION, OUTPUT = package.INSTALLATION, "scene"
+INSTALLATION = package.INSTALLATION
 SLUG = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 NARRATE_LANE = """[runtime.addon_exact_lanes.trpg-table.narrate]
 slots = ["<runtime id>.<model id>"]
 max_output_tokens = 8192
 """
+NO_PATCH = "No patch written: pass --player to wake a Keeper when a scene is narrated."
 
 
 def slug(value: str, label: str) -> str:
@@ -67,10 +72,10 @@ def find_declaration(directory: Path) -> tuple[Path, str, dict[str, object]] | N
             if entry == own:
                 raise ValueError(f"Refusing non-regular declaration file: {entry}")
             continue
-        text = entry.read_text(encoding="utf-8")
         try:
+            text = entry.read_bytes().decode("utf-8")
             parsed = tomllib.loads(text)
-        except tomllib.TOMLDecodeError as error:
+        except (UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
             if entry == own:
                 raise ValueError(f"Cannot parse {entry}: {error}") from error
             continue
@@ -92,21 +97,24 @@ def is_managed(workspace: Path, directory: Path, parsed: dict[str, object]) -> b
             and bool(re.fullmatch(r"[0-9a-f]{64}", resolved.parent.name)))
 
 
-def rewrite_manifest_path(source: str, parsed: dict[str, object], manifest: Path) -> str:
+def rewrite_manifest_path(source: str, parsed: dict[str, object], manifest: Path, where: Path) -> str:
     """The same declaration naming the new manifest, and nothing else changed."""
     table = re.search(r"(?m)^[ \t]*\[", source)
     head, tail = (source[: table.start()], source[table.start():]) if table else (source, "")
     replacement = json.dumps(str(manifest), ensure_ascii=False)
     head, count = re.subn(r"(?m)^([ \t]*manifest_path[ \t]*=[ \t]*).*$", lambda match: match.group(1) + replacement, head)
     if count != 1:
-        raise ValueError(f"The {INSTALLATION} declaration lacks a single top-level manifest_path line")
+        raise ValueError(f"Cannot move {where}: it lacks a single top-level manifest_path line")
     updated = head + tail
     if not updated.endswith("\n"):
         updated += "\n"
-    reparsed = tomllib.loads(updated)
+    try:
+        reparsed = tomllib.loads(updated)
+    except tomllib.TOMLDecodeError as error:
+        raise ValueError(f"Cannot move {where}: its manifest_path line is not a plain string ({error})") from error
     without = lambda text: {key: value for key, value in text.items() if key != "manifest_path"}  # noqa: E731
     if reparsed.get("manifest_path") != str(manifest) or without(reparsed) != without(parsed):
-        raise ValueError(f"Updating the {INSTALLATION} declaration altered fields other than manifest_path")
+        raise ValueError(f"Cannot move {where}: that would alter fields other than manifest_path")
     return updated
 
 
@@ -152,73 +160,87 @@ def declaration_text(manifest: Path, run_id: str) -> str:
             f'manifest_path = {json.dumps(str(manifest), ensure_ascii=False)}\n\n[binding]\nsources = []\n')
 
 
-def patch_text(run_id: str, players: list[str]) -> str:
-    """One cable per player, from the scene output to that Keeper's inbox."""
-    source = f"addon:{run_id}/{INSTALLATION}.out.{OUTPUT}"
-    cables = "".join(f'\n[[cables]]\nid = "{OUTPUT}-to-{player}"\nfrom = "{source}"\nto = "keeper:{player}.in.inbox"\n'
-                     'wake = "now"\nwhen = "any"\nexclude_actor = false\n' for player in players)
-    return f'[patch]\nname = "TRPG table"\nenabled = true\n{cables}'
-
-
 def install(args: argparse.Namespace, addons: Path) -> int:
     workspace = (args.base_path.expanduser() / ".masc").resolve()
     if not workspace.is_dir():
         raise ValueError(f"No MASC workspace at {workspace}")
     config = config_dir(args.base_path, workspace, args.config_dir)
     directory, patch_path = config / "lane-addons", config / "patches" / f"{INSTALLATION}.toml"
-    existing = find_declaration(directory)
     packages = workspace / "packages" / INSTALLATION
-    if args.update_existing:
-        if existing is None:
-            return 0
-        path, text, parsed = existing
-        if not is_managed(workspace, directory, parsed):
-            raise ValueError(f"Refusing to auto-update a hand-written declaration at {path}")
-        if write_atomic(path, rewrite_manifest_path(text, parsed, package.publish(packages, package.package_files(addons)))):
-            print(f"Updated {path}", file=sys.stderr)
+    existing = find_declaration(directory)
+    if args.update_existing and existing is None:
         return 0
 
     files = package.package_files(addons)
-    run_id = slug(args.run_id, "--run-id")
-    for player in args.player:
-        slug(player, "--player")
+    manifest = packages / package.digest_of(files) / "lane.toml"
+    players = [slug(player, "--player") for player in args.player]
+    run_id = INSTALLATION if args.run_id is None else slug(args.run_id, "--run-id")
+    refused: list[str] = []
     if existing is None:
         path = directory / f"{INSTALLATION}.toml"
         if path.exists() or path.is_symlink():
-            raise ValueError(f"Refusing to overwrite unrelated file at {path}")
-        declaration = declaration_text(packages / package.digest_of(files) / "lane.toml", run_id)
+            refused.append(f"Refusing to overwrite unrelated file at {path}")
+        declaration = declaration_text(manifest, run_id)
     else:
         path, text, parsed = existing
-        if not is_managed(workspace, directory, parsed):
-            raise ValueError(f"Refusing to overwrite a hand-written declaration at {path}")
-        declaration = rewrite_manifest_path(text, parsed, packages / package.digest_of(files) / "lane.toml")
         declared = parsed.get("run_id")
+        if not is_managed(workspace, directory, parsed):
+            refused.append(f"Refusing to replace a hand-written declaration at {path}")
+        if args.run_id is not None and declared != run_id:
+            refused.append(f"The declaration at {path} has run_id {declared!r}. --run-id {run_id!r} would move its "
+                           "Patchbay addresses: edit the declaration by hand.")
         run_id = declared if isinstance(declared, str) else run_id
-    patch = patch_text(run_id, args.player)
-    missing = [player for player in args.player if not (config / "keepers" / f"{player}.toml").is_file()]
-    if patch_path.exists() and (not patch_path.is_file() or patch_path.read_text(encoding="utf-8") != patch):
-        raise ValueError(f"Refusing to replace a patch that differs from this plan at {patch_path}")
+        declaration = rewrite_manifest_path(text, parsed, manifest, path)
 
-    if not args.write:
-        print(f"# Plan for {workspace}. Nothing is written without --write.")
-        print(f"# {len(files)} files -> {packages / package.digest_of(files)}")
-        if missing:
-            print(f"# No Keeper declaration yet for {', '.join(missing)}; --write needs one under {config / 'keepers'}")
-        print()
-        print(declaration)
-        players = f" for {', '.join(args.player)}" if args.player else " with no cable: pass --player"
-        print(f"# {patch_path}{players}\n{patch}")
-        print(f"# Add to {config / 'runtime.toml'}; this script does not edit it:\n{NARRATE_LANE}")
-        return 0
-
+    old_patch = None
+    if patch_path.is_symlink():
+        refused.append(f"Refusing symlinked patch file: {patch_path}")
+    elif patch_path.exists() and not patch_path.is_file():
+        refused.append(f"Refusing non-regular patch file: {patch_path}")
+    elif patch_path.is_file():
+        old_patch = patch_path.read_text(encoding="utf-8")
+    own = old_patch is not None and patch_module.is_own_patch(old_patch, run_id)
+    if players:
+        patch = patch_module.patch_text(run_id, players,
+                                      patch_module.patch_enabled(old_patch) if old_patch is not None and own
+                                      else True)
+        if old_patch is not None and not own and old_patch != patch:
+            refused.append(f"Refusing to replace a patch that differs from this plan at {patch_path}")
+    else:
+        patch = old_patch if own else None   # what this script wrote stays; nothing else is touched
+    missing = [player for player in players if not (config / "keepers" / f"{player}.toml").is_file()]
     if missing:
-        raise ValueError(f"No Keeper declaration for {', '.join(missing)} under {config / 'keepers'}")
-    manifest = package.publish(packages, files)
-    if patch_path.exists() or args.player:
-        write_atomic(patch_path, patch)
-    write_atomic(path, declaration)
-    print(f"Published {manifest.parent}\nDeclaration {path}\nPatch {patch_path}", file=sys.stderr)
-    print(f"Add to {config / 'runtime.toml'}:\n{NARRATE_LANE}", file=sys.stderr)
+        refused.append(f"No Keeper declaration for {', '.join(missing)} under {config / 'keepers'}")
+
+    if not (args.write or args.update_existing):
+        print(f"# Plan for {workspace}. Nothing is written without --write or --update-existing.")
+        print(f"# {len(files)} files -> {manifest.parent}")
+        for line in refused:
+            print(f"# Would be refused: {line}")
+        print(f"\n{declaration}")
+        if patch is None:
+            print(f"# {NO_PATCH}\n")
+        else:
+            print(f"# {patch_path}{' (changed)' if patch != old_patch else ''}\n{patch}")
+        print(f"# Add to {config / 'runtime.toml'}; this script does not edit it:\n{NARRATE_LANE}")
+        return 1 if refused else 0
+    if refused:
+        raise ValueError("\n".join(refused))
+
+    published = package.publish(packages, files)
+    report = [f"Published {published.parent}"]
+    if args.update_existing:
+        if write_atomic(path, declaration):
+            report.append(f"Updated {path}")
+    else:
+        write_atomic(path, declaration)
+        report.append(f"Declaration {path}")
+    if patch is None:
+        report.append(NO_PATCH)
+    else:
+        report.append(f"Patch {patch_path}" if write_atomic(patch_path, patch) else f"Patch {patch_path} (unchanged)")
+    report.append(f"Add to {config / 'runtime.toml'}:\n{NARRATE_LANE}")
+    print("\n".join(report), file=sys.stderr)
     return 0
 
 
@@ -226,7 +248,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--base-path", type=Path, required=True, help="workspace containing .masc")
     parser.add_argument("--config-dir", type=Path, help="MASC config dir (default <base>/.masc/config)")
-    parser.add_argument("--run-id", default=INSTALLATION, help="run id, for the Patchbay address of the installation")
+    parser.add_argument("--run-id", help="run id, for the Patchbay address of the installation "
+                                         "(default trpg-table, or what an existing declaration says)")
     parser.add_argument("--player", action="append", default=[], metavar="KEEPER",
                         help="a Keeper woken when a scene is narrated; repeat for each player")
     mode = parser.add_mutually_exclusive_group()

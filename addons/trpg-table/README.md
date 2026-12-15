@@ -55,12 +55,29 @@ python3 scripts/install-trpg-table.py --base-path <workspace> --player <keeper> 
 - The worker runs as a host process. The package directory is the worker and
   its log is a plain file in the state directory the host names. The
   declaration carries `operator_authority = true`, which a host process needs.
-- Each `--player` is a Keeper with a declaration under `config/keepers/`. The
-  patch holds one cable per player, from `scene` to that Keeper's inbox.
+- Without `--player` no patch is written. Each `--player` is a Keeper with a
+  declaration under `config/keepers/`. The patch holds one cable per player,
+  from `scene` to that Keeper's inbox. To change the players, run the same
+  command with the new list: the installer replaces the patch it wrote, and
+  leaves a patch on or off as the operator left it.
+- The plan lists what `--write` would refuse. `--write` writes nothing when
+  anything is refused.
 - The plan ends with the `runtime.toml` table to bind. The installer does not
   edit `runtime.toml`.
 - `--update-existing` moves a declaration this installer wrote to the current
-  package revision. A declaration someone edited by hand is refused.
+  package revision, and refreshes the patch when `--player` is given. A
+  declaration someone edited by hand is refused, and so is `--run-id` when the
+  declaration already names another.
+- `config/keepers`, `config/patches` and `config/lane-addons` are read under
+  one config root: `<workspace>/.masc/config`, or what `MASC_CONFIG_DIR` or
+  `--config-dir` names.
+- The worker needs Python 3.11 or later, from the `python3` on the server's
+  `PATH`.
+- The manifest is refused unless it runs as a host process that keeps state:
+  no `image`, one `{state_dir}` argument, and only `max_reply_bytes` under
+  `[resources]`. A workspace that installed the 0.2.0 image form holds state
+  under the same installation id, and the host refuses a change of executor
+  under one id: remove that declaration and its state first.
 
 Bind the model of the narration next to the installation's declaration:
 

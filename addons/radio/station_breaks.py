@@ -19,7 +19,7 @@ import shutil
 
 from models import AIR_TICK_SECONDS, TIMED_REST_SECONDS, TIMED_WINDOW_SECONDS, plain, read_private_file, slug, spoken
 from spot_mix import probe_audio_duration
-from voice import MAX_MP3_BYTES, _atomic_write_mp3, voice_stamp
+from voice import HandoverTone, MAX_MP3_BYTES, _atomic_write_mp3, voice_stamp
 
 
 def _instant(value: str) -> float:
@@ -172,6 +172,7 @@ class StationBreaks:
         self.recent: dict[tuple[str, bool], list[str]] = {}
         # A reel replacement also withdraws all its unplayed hints.
         self.upcoming: dict[str, PreparedBreak] = {}
+        self._handover: dict[str, str] = {}
         self.suspended = False
 
     @property
@@ -201,6 +202,8 @@ class StationBreaks:
             return False
         if self._local_copy(filename):
             return True
+        if filename in self._handover.values():
+            return False
         audio = self._master(filename)
         if audio is None:
             return False
@@ -333,6 +336,40 @@ class StationBreaks:
                     target = opening
                 break
         return target
+
+    def fit_handover(self, clip: StationClip | None, tone: HandoverTone, channel: str, station: str,
+                     now: float, end: int, tz) -> StationClip | None:
+        """Replace only an ID that would be cut. Keep whole notices and deliberate rests."""
+        remaining = end - now
+        if remaining <= 0 or self.suspended:
+            return clip
+        if clip is None:
+            # The repeat limit can hide every ID. Do not fill a deliberate
+            # rest when a complete notice would have fitted here.
+            if not any(c.rotation.evergreen_notice for c in self.short):
+                return None
+            candidate = self.select(channel, music=False, remaining=remaining, now=now, tz=tz)
+        else:
+            candidate = clip
+        if (not candidate or candidate.duration <= remaining or candidate.music_after is not None
+                or not candidate.rotation.evergreen_notice):
+            return clip
+        cue = tone.excerpt(remaining)
+        key = f"handover:{channel}:{end}:{len(cue.audio)}"
+        filename = cue.filename(key)
+        if not self._local_copy(filename):
+            try:
+                cue.publish(self.root, key)
+            except OSError:
+                return clip
+            stamp = voice_stamp(self.root, filename)
+            if not stamp:
+                return clip
+            if old := self._handover.get(channel):
+                self.verified.pop(old, None)
+            self._handover[channel] = filename
+            self.verified[filename] = stamp
+        return StationClip(station, "", filename, cue.duration, None, Rotation("handover", end=end))
 
     def started(self, channel: str, clip: StationClip):
         history = self.recent.setdefault((channel, clip.music_after is not None), [])

@@ -35,7 +35,8 @@ import urllib.request
 from audio_files import AudioStamp, read_voice_safe, stat_voice_safe
 from local_voice import synthesize_local
 from models import DialogueModel, LiveConfig, SpeechProfile, VoiceRoute, identity, read_private_file
-from spot_mix import elevenlabs_spot_profile, infer_spot_kind, mix_spot_sync, normalize_spot_mood, station_chime_expression
+from spot_mix import (elevenlabs_spot_profile, handover_expression, infer_spot_kind, mix_spot_sync,
+                      normalize_spot_mood, station_chime_expression)
 
 LOG = logging.getLogger("radio.voice")
 
@@ -284,6 +285,40 @@ class DialogueChime:
         path = directory / self.filename(question_id)
         _atomic_write_mp3(path, self.audio)
         return path
+
+
+@dataclass(frozen=True)
+class HandoverTone:
+    """A locally mastered station cue. The clock only slices whole MPEG frames."""
+
+    audio: bytes
+
+    @classmethod
+    def prepare(cls, ffmpeg: str | None) -> HandoverTone | None:
+        if not ffmpeg:
+            return None
+        try:
+            result = subprocess.run(
+                [ffmpeg, "-nostdin", "-v", "error", "-f", "lavfi", "-i",
+                 f"aevalsrc='{handover_expression()}':s=44100:d=12", "-filter_threads", "1",
+                 "-af", "afade=t=out:st=11:d=1",
+                 "-c:a", "libmp3lame", "-b:a", "128k", "-id3v2_version", "0", "-write_xing", "0",
+                 "-f", "mp3", "pipe:1"], capture_output=True, check=True, timeout=30,
+            )
+            _mp3_frame_duration(result.stdout)
+            _layer3_frame(result.stdout, 0, fixed=True)
+            return cls(result.stdout)
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            LOG.warning("Handover cue unavailable (%s)", type(exc).__name__)
+            return None
+
+    def excerpt(self, remaining: float) -> DialogueChime:
+        end, duration = 0, 0.0
+        while end < len(self.audio) and duration < remaining:
+            size, seconds = _layer3_frame(self.audio, end, fixed=True)
+            end += size
+            duration += seconds
+        return DialogueChime(self.audio[:end], duration)
 
 
 def _parse_retry_after(headers) -> float:

@@ -3371,6 +3371,128 @@ end_hour = 24"""
         self.clock.now = datetime(2026, 12, 13, 19, 56, 20, tzinfo=self.config.station.tz()).timestamp()
         self._editor_reel()
 
+    def _wordless_cut(self, remaining):
+        from voice import HandoverTone
+        self._closing_reel()
+        next_slot = """
+[[channels.shows]]
+index = 1
+start_hour = 20
+end_hour = 22
+title = "After Eight"
+host = "host-b"
+panelists = ["guest-d"]
+"""
+        self._write_station(STATION_TOML.replace('[[channels]]\nid = "lounge"', next_slot
+                                                + '\n[[channels]]\nid = "lounge"\nenabled = false'))
+        self.config.reload_strict()
+        # A short in-memory fixture with complete 128 kbps MPEG-1 frames.
+        self.air.handover_tone = HandoverTone((b"\xff\xfb\x90\xc0" + bytes(413)) * 500)
+        boundary = datetime(2026, 12, 13, 20, 0, tzinfo=self.config.station.tz()).timestamp()
+        self.clock.now = boundary - remaining
+        return boundary
+
+    async def test_wordless_cut_does_not_open_a_spoken_notice_two_seconds_before_a_show(self):
+        from voice import _mp3_frame_duration
+        boundary = self._wordless_cut(2.047)
+        await self.air.tick()
+        spot = self.store.current_segment("main")
+        self.assertEqual(spot["kind"], "spot")
+        self.assertFalse(spot["text"])
+        self.assertEqual(spot["ends_at"], boundary)
+        self.assertNotIn(spot["audio_file"], self.air.breaks.library)
+        self.assertNotIn(spot["audio_file"], self.air.breaks.recent.get(("main", False), []))
+        data = (self.store.audio_dir / spot["audio_file"]).read_bytes()
+        self.assertAlmostEqual(_mp3_frame_duration(data), 2.047, delta=1152 / 44100)
+        self.clock.now = boundary - 1
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["id"], spot["id"])
+        self.clock.now = boundary
+        await self.air.tick()
+        self.assertEqual(self.store.get_segment(spot["id"])["status"], "finished")
+        next_spot = self.store.current_segment("main")
+        self.assertNotEqual(next_spot["id"], spot["id"])
+        self.assertNotEqual(next_spot["programme_key"], spot["programme_key"])
+        self.assertEqual(next_spot["started_at"], boundary)
+        self.assertEqual(self.air.public_on_air("main")["show"]["title"], "After Eight")
+
+    async def test_wordless_cut_uses_one_buffer_and_keeps_the_previous_notice_whole(self):
+        boundary = self._wordless_cut(18.8)
+        from station_breaks import StationBreaks
+        from dataclasses import replace
+        self.air.breaks = StationBreaks(self.store.audio_dir, [
+            replace(c, duration=180) if c.music_after is not None else c
+            for c in self.air.breaks.by_filename.values()
+        ])
+        await self.air.tick()
+        current = self.store.current_segment("main")
+        self.assertEqual(current["title"], "bumper")
+        self.assertEqual(current["ends_at"] - current["started_at"], 10)
+        self.clock.now = current["ends_at"] - 1
+        await self.air.tick()
+        station = self.config.station
+        hint = self.air.next_station_voice(station.channel("main"), station, self.clock(), current)
+        self.assertIsNotNone(hint)
+        self.assertNotIn(hint[1], self.air.breaks.library)
+        self.clock.now = current["ends_at"]
+        await self.air.tick()
+        tone = self.store.current_segment("main")
+        self.assertEqual((tone["id"], tone["audio_file"]), hint)
+        self.assertFalse(tone["text"])
+        self.assertEqual(tone["ends_at"], boundary)
+
+    async def test_wordless_cut_does_not_replace_a_notice_that_fits(self):
+        self._wordless_cut(10)
+        await self.air.tick()
+        self.assertTrue(self.store.current_segment("main")["text"])
+        self.assertIn(self.store.current_segment("main")["audio_file"], self.air.breaks.library)
+
+    async def test_wordless_cut_does_not_change_an_installation_without_a_chime(self):
+        boundary = self._wordless_cut(2.047)
+        self.air.handover_tone = None
+        await self.air.tick()
+        spot = self.store.current_segment("main")
+        self.assertEqual(spot["title"], "bumper")
+        self.assertEqual(spot["ends_at"], boundary)
+
+    async def test_wordless_cut_when_the_last_evergreen_notice_is_on_rest(self):
+        boundary = self._wordless_cut(12.047)
+        cfg = self.data_dir / "station.toml"
+        self._write_station(cfg.read_text().replace("[station]", "[station]\nnotice_repeat_seconds = 90"))
+        self.config.reload_strict()
+        from dataclasses import replace
+        from station_breaks import StationBreaks
+        self.air.breaks = StationBreaks(self.store.audio_dir, [
+            replace(c, duration=180) if c.music_after is not None else c
+            for c in self.air.breaks.by_filename.values()
+        ])
+        await self.air.tick()
+        last = self.store.current_segment("main")
+        self.clock.now = last["ends_at"]
+        await self.air.tick()
+        spot = self.store.current_segment("main")
+        self.assertEqual(spot["ends_at"], boundary)
+        self.assertFalse(spot["text"])
+        self.assertEqual(self.store.recent_notices("main", boundary - 90), {last["audio_file"]})
+
+    async def test_wordless_cut_rechecks_the_actual_clock_and_rejects_a_replaced_buffer(self):
+        from voice import _mp3_frame_duration
+        boundary = self._wordless_cut(12.047)
+        await self.air.tick()
+        current = self.store.current_segment("main")
+        self.clock.now = current["ends_at"] - 1
+        await self.air.tick()
+        planned = self.air.breaks.upcoming["main"]
+        (self.store.audio_dir / planned.clip.filename).write_bytes(b"ID3" + bytes(1024))
+        self.clock.now = current["ends_at"] + 0.51
+        await self.air.tick()
+        actual = self.store.current_segment("main")
+        self.assertNotEqual(actual["id"], planned.segment_id)
+        self.assertEqual(actual["ends_at"], boundary)
+        self.assertFalse(actual["text"])
+        audio = (self.store.audio_dir / actual["audio_file"]).read_bytes()
+        self.assertAlmostEqual(_mp3_frame_duration(audio), boundary - self.clock.now, delta=1152 / 44100)
+
     async def test_listener_request_during_covered_original_restarts_relief_wait(self):
         from dataclasses import replace
         from models import RequestStatus

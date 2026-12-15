@@ -17,7 +17,7 @@ from pathlib import Path
 import re
 import shutil
 
-from models import https_url, plain, read_private_file, slug
+from models import https_url, plain, read_private_file, slug, spoken
 from spot_mix import probe_audio_duration
 from voice import MAX_MP3_BYTES, _atomic_write_mp3, voice_stamp
 
@@ -29,6 +29,7 @@ READINGS_VERSION = 1
 # The public receiver prefetches a file only up to 2 MiB (voice_buffer.py).
 # At the 128 kbps the recorder requests, that is 131 seconds of audio.
 PIECE_MAX_SECONDS = 120.0
+# RFC 5: every recorded text passes spoken(text, 950), when recorded and when loaded.
 PIECE_TEXT_MAX_CHARS = 950
 DURATION_TOLERANCE_SECONDS = 0.05
 
@@ -200,10 +201,11 @@ def _measured(master_dir: Path, audio_dir: Path, raw: object, *, ffmpeg: str | N
         raise BookRefused(RefusalReason.INVALID_ENTRY, "invalid recording length")
     if seconds > PIECE_MAX_SECONDS:
         raise BookRefused(RefusalReason.PIECE_TOO_LONG, f"{seconds:.1f}s is longer than {PIECE_MAX_SECONDS:.0f}s")
-    text = raw["text"]
-    if not isinstance(text, str) or not text.strip() or len(text) > PIECE_TEXT_MAX_CHARS:
-        raise BookRefused(RefusalReason.INVALID_ENTRY, "a recording needs its spoken text")
-    piece = Piece(digest, float(seconds), text.strip())
+    try:
+        text = spoken(raw["text"], PIECE_TEXT_MAX_CHARS)
+    except ValueError as exc:
+        raise BookRefused(RefusalReason.INVALID_ENTRY, f"recording {digest}: {exc}") from None
+    piece = Piece(digest, float(seconds), text)
     try:
         audio = read_private_file(master_dir / f"{digest}.mp3", max_bytes=MAX_MP3_BYTES)
     except (OSError, ValueError):

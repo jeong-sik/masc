@@ -25,9 +25,9 @@ from zoneinfo import ZoneInfo
 
 HERE = Path(__file__).resolve().parents[1] / "addons" / "radio"
 sys.path.insert(0, str(HERE))
-from models import MAX_CONFIG_BYTES, directory, identity, read_private_file
+from models import MAX_CONFIG_BYTES, directory, identity, read_private_file, spoken
 from readings import (
-    INDEX_NAME, MASTERS_DIR, PIECE_MAX_SECONDS, READINGS_VERSION, STAGED_INDEX_NAME,
+    INDEX_NAME, MASTERS_DIR, PIECE_MAX_SECONDS, PIECE_TEXT_MAX_CHARS, READINGS_VERSION, STAGED_INDEX_NAME,
     BookRefused, check_rights, load_readings_document, split_pieces,
 )
 from spot_mix import probe_audio_duration
@@ -77,7 +77,10 @@ def record(voice: VoiceSynthesizer, text: str, *, takes: Takes, masters: Path, f
     if seconds is None or not math.isfinite(seconds) or seconds <= 0:
         raise SystemExit(f"Cannot measure take {take.name}")
     if seconds > PIECE_MAX_SECONDS:
-        halves = split_pieces(text, low=1, high=math.ceil(len(text) / 2))
+        try:
+            halves = split_pieces(text, low=1, high=math.ceil(len(text) / 2))
+        except ValueError:
+            halves = ()
         if len(halves) < 2:
             raise SystemExit(f"A {seconds:.0f}s take cannot be cut at a sentence or a space")
         print(f"  {seconds:.0f}s is too long to prefetch; recording it in {len(halves)} parts", flush=True)
@@ -148,11 +151,16 @@ def main():
         except BookRefused as exc:
             raise SystemExit(f"{row.get('id')}: {exc}") from None
         text = (args.plan.parent / row["text_file"]).read_text(encoding="utf-8")
-        pieces = split_pieces(text)
-        new = [t for t in (row["intro"], row["resume"], *pieces) if not takes.path(t).is_file()]
+        try:
+            # The loader refuses what spoken() refuses; find it before any character is billed.
+            intro, resume = spoken(row["intro"], PIECE_TEXT_MAX_CHARS), spoken(row["resume"], PIECE_TEXT_MAX_CHARS)
+            pieces = tuple(spoken(p, PIECE_TEXT_MAX_CHARS) for p in split_pieces(text))
+        except ValueError as exc:
+            raise SystemExit(f"{row['id']}: {exc}") from None
+        new = [t for t in (intro, resume, *pieces) if not takes.path(t).is_file()]
         needed += sum(len(t) for t in new)
         print(f"{row['id']}: {len(pieces)} pieces, {sum(len(t) for t in new)} new characters", flush=True)
-        books.append((row, pieces))
+        books.append((row, intro, resume, pieces))
     print(f"Total new characters: {needed} (limit {args.max_characters})", flush=True)
     if needed > args.max_characters:
         raise SystemExit("Raise --max-characters or record fewer books")
@@ -163,10 +171,10 @@ def main():
         raise SystemExit("No ElevenLabs key; readings use no other voice")
     budget = Budget(args.max_characters)
     entries = []
-    for row, pieces in books:
+    for row, intro_text, resume_text, pieces in books:
         def one(text):
             return record(voice, text, takes=takes, masters=masters, ffmpeg=ffmpeg, budget=budget)
-        intro, resume = one(row["intro"]), one(row["resume"])
+        intro, resume = one(intro_text), one(resume_text)
         if len(intro) != 1 or len(resume) != 1:
             raise SystemExit(f"{row['id']}: shorten the intro and resume lines")
         entry = {k: row[k] for k in BOOK_FIELDS}

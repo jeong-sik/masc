@@ -104,9 +104,16 @@ class ReadingsLibraryTest(unittest.TestCase):
         self.assertEqual(result.books[0].translation, Translation.STATION)
 
     def test_the_cutoff_follows_the_year(self):
+        self.assertTrue(copyright_ended(1962, 2026))
         self.assertTrue(copyright_ended(1962, 2013))
         self.assertFalse(copyright_ended(1963, 2033))
         self.assertTrue(copyright_ended(1963, 2034))
+
+    def test_a_text_the_voice_rules_refuse_refuses_the_book(self):
+        for text in ("자세한 내용은 https://example.org 에서", "가" * 951, "**강조**"):
+            with self.subTest(text=text[:20]):
+                row = self.book(pieces=[self.recording(text)])
+                self.assertEqual([r.reason for r in self.load(row).refused], [RefusalReason.INVALID_ENTRY])
 
     def test_a_piece_longer_than_the_prefetch_window_refuses_the_book(self):
         long_piece = self.recording("너무 긴 조각", seconds=121.0)
@@ -259,6 +266,31 @@ class PrepareScriptTest(unittest.TestCase):
         self.assertIn("readings use no other voice", output)
         self.assertEqual(takes, 1)
         self.assertFalse((self.root / "readings.next.json").exists())
+
+    def test_a_re_record_stops_before_the_request_that_would_pass_the_limit(self):
+        row = self.row()
+        piece = ("가나다" + " 가나다" * 174) + "."
+        (self.root / "book.txt").write_text(piece, encoding="utf-8")
+        limit = len(row["intro"]) + len(row["resume"]) + len(piece) + 100
+        # The 700-character take reads 87.5 seconds; its 350-character halves need more than the 100 left.
+        with patch.object(self.script, "PIECE_MAX_SECONDS", 60):
+            output, takes = self.run_plan(row, "--max-characters", str(limit))
+        self.assertIn("would pass --max-characters", output)
+        self.assertEqual(takes, 3)
+        self.assertFalse((self.root / "readings.next.json").exists())
+
+    def test_a_long_take_without_a_space_stops_the_run(self):
+        (self.root / "book.txt").write_text("가" * 699 + ".", encoding="utf-8")
+        with patch.object(self.script, "PIECE_MAX_SECONDS", 60):
+            output, takes = self.run_plan(self.row(), "--max-characters", "100000")
+        self.assertIn("cannot be cut at a sentence or a space", output)
+        self.assertEqual(takes, 3)
+
+    def test_a_text_the_loader_would_refuse_stops_the_run_before_any_recording(self):
+        (self.root / "book.txt").write_text("자세한 내용은 https://example.org 에서 읽는다.", encoding="utf-8")
+        output, takes = self.run_plan(self.row(), "--max-characters", "100000")
+        self.assertIn("book: Use natural spoken words", output)
+        self.assertEqual(takes, 0)
 
     def test_a_rerun_bills_nothing_it_already_recorded(self):
         row = self.row()

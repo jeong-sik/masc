@@ -97,8 +97,9 @@ function Desk({ session, visible }: { session: RadioVoiceSession; visible: boole
   }
   function pick(next: RadioVoices, speaker: string) {
     const chosen = next.speakers.find(row => row.speaker === speaker) ?? next.speakers[0]
-    if (chosen?.speaker !== selected) stopPreview()
-    setSection('models')
+    const switched = chosen?.speaker !== selected
+    if (switched) stopPreview()
+    if (switched || !chosen?.profile.models?.length) setSection('models')
     select(chosen?.speaker ?? '')
     change(chosen?.profile ?? {})
   }

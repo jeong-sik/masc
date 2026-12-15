@@ -291,3 +291,30 @@ it('lets an operator edit the wording of a profile whose existing optional backc
     dialect: '전라', backchannel_models: [{model: 'preset', voice: 'M2'}],
   }}))
 })
+
+it.each(['다시 읽기', '화자 설정 저장'])('keeps the same speaker’s selected backchannel after %s', async action => {
+  const profile = {
+    models: [{ model: 'custom', voice: 'sun' }],
+    backchannel_models: [{ model: 'custom', voice: 'moon' }],
+  }
+  const calls = stub(args => {
+    if (args.action === 'preview') return { state: 'pending', preview_id: previewId }
+    if (args.action === 'preview_result') return { state: 'failed' }
+    return { ...catalog, revision: args.action === 'save' ? 'c'.repeat(64) : revision,
+      speakers: catalog.speakers.map(p => p.speaker === 'collector'
+        ? { ...p, profile: args.action === 'save' ? args.profile : profile } : p) }
+  })
+  const screen = await open()
+  fireEvent.change(screen.getByLabelText('방송 화자'), { target: { value: 'collector' } })
+  fireEvent.click(screen.getByRole('button', { name: /^맞장구/ }))
+  if (action === '화자 설정 저장') {
+    fireEvent.change(screen.getByLabelText('말투 · 사투리'), { target: { value: '부산' } })
+  }
+  fireEvent.click(screen.getByRole('button', { name: action }))
+  await waitFor(() => expect((screen.getByLabelText('방송 화자') as HTMLSelectElement).disabled).toBe(false))
+  fireEvent.click(screen.getByRole('button', { name: '우선 미리 듣기' }))
+  await screen.findByRole('alert')
+  expect(calls.find(c => c.action === 'preview')).toMatchObject({
+    speaker: 'collector', route: { model: 'custom', voice: 'moon' }, backchannel: true,
+  })
+})

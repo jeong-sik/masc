@@ -5293,6 +5293,35 @@ frequency = "FM 98.7"
         await self.air.tick()
         self.assertEqual(self.store.current_segment("main")["audio_file"], "station-theme.mp3")
 
+    async def test_answer_rewrite_must_leave_room_for_the_consented_backchannel(self):
+        self.air.dialogue_voice = self.voice
+        ask = await self.review_invitation()
+        ref = await self.answer_draft(ask, backchannel={"text": "아.", "at_ms": 1200})
+        await self.review(EDITOR, decision="revise", feedback="실제 듣는 소리를 더해 주세요.", **ref)
+        await self.call("guest-c", "radio_script_revise", **ref, text="소" * 479, consent=True, rejected=True)
+        active = await self.call("guest-c", "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual((active["state"], active["revision"]), ("changes_requested", 1))
+        fixed = await self.call("guest-c", "radio_script_revise", **ref, text="소" * 478, consent=True)
+        self.assertEqual((fixed["state"], fixed["revision"]), ("in_review", 2))
+
+    async def test_question_rechecks_required_feedback_after_recording(self):
+        self.air.prepare_panel = True
+        await self.air.play_track(actor="host-a", track_id=self.track["id"])
+        ref = await self.draft(track_id=None, text="북소리를 들으면 왜 걸음이 빨라질까요?", ask_guest="guest-c")
+
+        def enable_review():
+            self.cfg.write_text(STATION.replace("[station]", "[station]\nreview_prepared_replies = true"))
+            self.cfg_live.reload_strict()
+
+        self.voice.on_before_finish = enable_review
+        await self.review(EDITOR, **ref, decision="approve", rejected=True)
+        self.assertFalse(self.store.queued_segments("main"))
+        self.assertFalse(self.store.open_panel_asks(channel="main"))
+        self.voice.on_before_finish = None
+        await self.review(EDITOR, **ref, decision="approve", feedback="듣는 소리와 걸음의 관계를 묻습니다.")
+        ask, = (await self.call("guest-c", "radio_inbox"))["questions"]
+        self.assertTrue(ask["reply_review_required"])
+
     async def test_guest_withdrawal_during_approval_rolls_back_the_recording(self):
         ask = await self.review_invitation()
         ref = await self.answer_draft(ask)

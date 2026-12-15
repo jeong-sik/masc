@@ -15,6 +15,7 @@ from models import (
     binding_id, identity, plain, spoken, token,
 )
 from news_wire import selected_article
+from panel_mix import Backchannel
 from patchbay_signal import event_id
 from shift_log import aired_dialogue
 from song_rotation import expand, used_today
@@ -803,6 +804,8 @@ class ScriptDesk:
                 raise ValueError("Only the author may revise a script")
             copy = json.loads(row["copy_json"])
             words = spoken(text, 480 if "newsroom" in copy or "panel_reply" in copy else 600)
+            if backchannel := copy.get("panel_reply", {}).get("backchannel"):
+                Backchannel.parse(backchannel, words)
             if "{song}" in words or "{previous_song}" in words:
                 raise ValueError("Write out the spoken artist and title in the revision")
             cue = spoken(listen_for, 180) if listen_for is not None else copy["listen_for"]
@@ -1220,6 +1223,10 @@ class ScriptDesk:
             )
         return started
 
+    def _check_panel_feedback(self, copy: dict, note: str | None):
+        if not note and ("panel_reply" in copy or (copy.get("ask_guest") and self.air.config.station.review_prepared_replies)):
+            raise ValueError("Explain what the question opens, what the answer adds, or what needs rewriting.")
+
     async def review(self, actor: str | None, script_id: str, revision: int, verdict: Verdict,
                      feedback: str | None, suggestion: str | None, grant: str | None, mark_effect) -> dict:
         now = float(self.air.clock())
@@ -1234,8 +1241,7 @@ class ScriptDesk:
                     or not grant or grant != row["review_event_id"]):
                 raise ValueError("Only an independent Patchbay recipient for this revision can review it")
             note = plain(feedback, 600) if feedback is not None else None
-            if not note and (reply or (submitted.get("ask_guest") and self.air.config.station.review_prepared_replies)):
-                raise ValueError("Explain what the question opens, what the answer adds, or what needs rewriting.")
+            self._check_panel_feedback(submitted, note)
             if verdict == Verdict.REVISE:
                 if not note:
                     raise ValueError("Give the author a specific reason for the rewrite")
@@ -1305,6 +1311,8 @@ class ScriptDesk:
     def commit(self, approval: Approval, voice: dict, track: dict | None, now: float):
         row = self.check_approval(approval, now, admitted_voice=voice["id"])
         copy = json.loads(row["copy_json"])
+        # The station can enable review while the presenter is recording.
+        self._check_panel_feedback(copy, approval.feedback)
         if (voice["speaker"] != row["author"] or voice["channel"] != row["channel"]
                 or voice["text"] != copy["text"] or _recording(track["track"] if track else None) != copy["recording"]
                 or (track["text"] if track else None) != copy["listen_for"]):

@@ -16,7 +16,7 @@ export interface TimelineSource extends Pick<KeeperRosterItem, 'name' | 'ownersh
 }
 
 // The identity marks already attached to the roster are the source of scope.
-// The raw tool log additionally needs CanAdmin, including on an owned Keeper.
+// The raw tool log is shown to Admin sessions only, including on an owned Keeper.
 export function timelineSources(
   roster: readonly Pick<KeeperRosterItem, 'name' | 'ownership' | 'declaration'>[],
   services: ReadonlyMap<string, readonly IdentityConnection[]>, session: AuthSession,

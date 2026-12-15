@@ -9722,65 +9722,96 @@ let test_patchbay_out_jacks_produced () =
   Alcotest.(check bool) "c-live fromJackProduced" true (cable_produced "c-live");
   Alcotest.(check bool) "c-dead fromJackProduced" false (cable_produced "c-dead")
 
-(* Query.keeperPromptCaptures names the memory facts that went into a prompt,
-   so it is an operator read. The two denial probes use callers that lack
-   CanReadState too, so this pins the declared level itself. *)
-let test_keeper_prompt_captures_is_admin_only () =
-  Alcotest.(check bool)
-    "field_permissions declares Query.keeperPromptCaptures as CanAdmin" true
-    (List.exists
-       (fun (parent, field, perm) ->
-         parent = "Query"
-         && field = "keeperPromptCaptures"
-         && perm = Graphql_api.Holds Masc_domain.CanAdmin)
-       Graphql_api.field_permissions)
-
-(* Query.keeperToolCalls and keeperToolCallsByExecutionIds answer a Keeper's raw
-   tool arguments and results, as GET /api/v1/keepers/:name/tool-calls does, so
-   both are operator reads: a lighter door here would be a second door onto the
-   same bytes. An Admin with no Keeper read judge is refused, not answered with
-   an empty list, and a Player is refused. *)
-let test_keeper_tool_calls_are_admin_only_and_fail_closed () =
+(* Query.keeperCheckpoints, keeperPromptCaptures, keeperToolCalls and
+   keeperToolCallsByExecutionIds answer one Keeper's private records, as the GET
+   reads of the same records do. Those REST reads ask the caller's private-read
+   right for that Keeper and no stronger capability, so these fields declare
+   CanReadState and leave the Keeper to the resolver's read judge. A caller with
+   no judge is refused, not answered with an empty page, and a judge that
+   refuses the Keeper refuses the read for an Admin and a Worker alike. *)
+let test_keeper_private_reads_declare_read_state_and_judge_the_keeper () =
   let open Yojson.Safe.Util in
   with_workspace @@ fun ~base_path:_ ~config ->
+  let queries keeper =
+    [ ( "keeperToolCalls"
+      , Printf.sprintf "{ keeperToolCalls(keeper: \"%s\") { count } }" keeper )
+    ; ( "keeperToolCallsByExecutionIds"
+      , Printf.sprintf
+          "{ keeperToolCallsByExecutionIds(keeper: \"%s\", executionIds: \
+           [\"e1\"]) { tool } }"
+          keeper )
+    ; ( "keeperCheckpoints"
+      , Printf.sprintf "{ keeperCheckpoints(keeper: \"%s\") { keeper } }" keeper )
+    ; ( "keeperPromptCaptures"
+      , Printf.sprintf "{ keeperPromptCaptures(keeper: \"%s\") { keeper } }"
+          keeper )
+    ]
+  in
   List.iter
-    (fun field_name ->
+    (fun (field_name, _) ->
       Alcotest.(check bool)
-        ("field_permissions declares Query." ^ field_name ^ " as CanAdmin")
+        ("field_permissions declares Query." ^ field_name ^ " as CanReadState")
         true
         (List.exists
            (fun (parent, field, perm) ->
              parent = "Query"
              && field = field_name
-             && perm = Graphql_api.Holds Masc_domain.CanAdmin)
+             && perm = Graphql_api.Holds Masc_domain.CanReadState)
            Graphql_api.field_permissions))
-    [ "keeperToolCalls"; "keeperToolCallsByExecutionIds" ];
-  let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
-  let player =
-    { (make_worker_caller ~narrowing:Auth.Unnarrowed ()) with
-      Auth_gate.role = Masc_domain.Player }
+    (queries "alpha");
+  let errors_of ?reads_keeper ~caller query =
+    let response =
+      Graphql_api.handle_query ~config ~caller ?reads_keeper ~query ()
+    in
+    Yojson.Safe.from_string response.body |> member "errors" |> to_list
   in
-  let queries =
-    [ "{ keeperToolCalls(keeper: \"alpha\") { count } }"
-    ; "{ keeperToolCallsByExecutionIds(keeper: \"alpha\", executionIds: \
-       [\"e1\"]) { tool } }"
-    ]
+  let message_of_error err = err |> member "message" |> to_string in
+  let code_of_error err =
+    match err |> member "extensions" with
+    | `Null -> None
+    | ext -> ext |> member "code" |> to_string_option
   in
   List.iter
-    (fun query ->
-      let message_of caller =
-        exec_ok ~config ~caller query
-        |> member "errors" |> to_list
-        |> List.map (fun e -> e |> member "message" |> to_string)
-      in
-      Alcotest.(check (list string))
-        "an Admin with no Keeper read judge is refused"
-        [ "Keeper read judge is not configured" ]
-        (message_of admin);
-      Alcotest.(check bool)
-        "a Player is refused" true
-        (message_of player <> []))
-    queries
+    (fun caller ->
+      List.iter
+        (fun (field_name, query) ->
+          Alcotest.(check (list string))
+            (field_name ^ ": a caller with no Keeper read judge is refused")
+            [ "Keeper read judge is not configured" ]
+            (List.map message_of_error (errors_of ~caller query)))
+        (queries "alpha");
+      List.iter
+        (fun (field_name, query) ->
+          let errors =
+            errors_of ~reads_keeper:(fun _ -> false) ~caller query
+          in
+          Alcotest.(check (list string))
+            (field_name ^ ": a judge that refuses the Keeper refuses the read")
+            [ "caller is not authorized for this Keeper" ]
+            (List.map message_of_error errors);
+          Alcotest.(check (list (option string)))
+            (field_name ^ ": the refusal carries FORBIDDEN")
+            [ Some "FORBIDDEN" ]
+            (List.map code_of_error errors))
+        (queries "unshared-keeper"))
+    [ make_admin_caller ~narrowing:Auth.Unnarrowed ()
+    ; make_worker_caller ~narrowing:Auth.Unnarrowed ()
+    ];
+  (* A Player holds no CanReadState, so the capability gate refuses it even
+     when the Keeper read judge would admit the Keeper. *)
+  let player =
+    { (make_worker_caller ~narrowing:Auth.Unnarrowed ()) with
+      Auth_gate.role = Masc_domain.Player
+    }
+  in
+  List.iter
+    (fun (field_name, query) ->
+      Alcotest.(check (list (option string)))
+        (field_name ^ ": a Player is refused before the Keeper is judged")
+        [ Some "FORBIDDEN" ]
+        (List.map code_of_error
+           (errors_of ~reads_keeper:(fun _ -> true) ~caller:player query)))
+    (queries "alpha")
 
 (* Query.keeperLateApprovalAttempts is an operator read. An Admin gets the
    workspace's attempts, a Player is refused. *)
@@ -11180,13 +11211,9 @@ let () =
       , [ test_case "Admin lists the attempts and a Player is refused"
             `Quick test_keeper_late_approval_attempts_query
         ] )
-    ; ( "keeperPromptCaptures"
-      , [ test_case "the field is declared CanAdmin"
-            `Quick test_keeper_prompt_captures_is_admin_only
-        ] )
-    ; ( "keeperToolCalls"
-      , [ test_case "both fields are CanAdmin and fail closed without a Keeper read judge"
-            `Quick test_keeper_tool_calls_are_admin_only_and_fail_closed
+    ; ( "keeperPrivateReads"
+      , [ test_case "four Keeper record reads declare CanReadState and are judged per Keeper"
+            `Quick test_keeper_private_reads_declare_read_state_and_judge_the_keeper
         ] )
     ; ( "taskLoop"
       , [ test_case "enum variable WEEK/DAY/MONTH, snapshot metrics, and unreadable union"

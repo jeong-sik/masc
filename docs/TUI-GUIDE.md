@@ -455,8 +455,8 @@ or `c` straight into Chat), the top sub-tab bar syncs to all **6 Keeper tabs**
      list, lazy `Enter` part viewer, graceful 401/403 permission notice, and Cache
      Outcome TTL + message-diff diagnosis), **Input Map** (SHA-256/bytes proof
      table), **Response** (turn transcript joined by `execution_ids`), and
-     **Prompt Blocks** (multi-turn Time-Machine & Turn Diff backed by `CanAdmin`
-     `Query.keeperPromptCaptures`, `/prompt-capture`, and `/prompt-diff`; press `Space` to
+     **Prompt Blocks** (multi-turn Time-Machine & Turn Diff, Admin session
+     only, backed by `Query.keeperPromptCaptures`, `/prompt-capture`, and `/prompt-diff`; press `Space` to
      cycle `Block Text` → `Block Diff` → `System Prompt` → `Assembled`, `w` to
      jump to `Block Diff` and cycle the comparison turn, and `<`/`>` to step
      captured turns). Also

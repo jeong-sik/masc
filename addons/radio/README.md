@@ -1594,12 +1594,21 @@ that channel. Use the inbox row's `id` as `offer_id`. Check `show_title`, `topic
 left when you read the inbox. The original `expires_at` still applies during
 speech synthesis. Ignore a notice if the offer has left your inbox.
 
-For a repeat offer in the same slot and assignment, check `previous_relief`.
+When available, `last_host_line` contains the presenter's last completed
+spoken line in this slot and assignment (`text` and `ended_at`). Compare it
+with finished turns in `radio_status(discussion=true).channel.panel_thread`
+on the same channel. A guest may have answered, or the presenter may have
+introduced another song since the conversation.
+After closing and reopening a channel the presenter starts a new thread.
+Old callouts and thread IDs expire even in the same slot. A continuous
+programme can still carry a conversation across an hour boundary.
+
+For a repeat offer in the same slot and assignment, also check `previous_relief`.
 It contains your last completed cover (`text` and `ended_at`) and whether the
 presenter has since finished a spoken turn (`primary_spoke_since`). Add something
-new or decline if you have nothing to add. Only the invited Keeper sees this
-record in the inbox. It is omitted without a completed cover or when
-`include_history=false`.
+new or decline if you have nothing to add. Only the invited Keeper sees
+these records in the inbox. Each requires a completed line by the respective
+speaker. Both are omitted when `include_history=false`.
 
 For a short live remark, call `radio_standby_reply` with `offer_id`,
 `decision="accept"`, `consent=true` and your own `text`. No search is needed.

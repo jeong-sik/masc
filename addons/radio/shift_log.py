@@ -90,34 +90,41 @@ def aired_dialogue(store, channel: str, start: int, end: int, programme: str,
     return result
 
 
-def previous_relief(store, offer: dict, now: float) -> dict | None:
-    """The invitee's last completed cover in this slot and assignment."""
+def standby_history(store, offer: dict, now: float) -> dict:
+    """Latest completed presenter and cover lines in the offered slot and assignment."""
     after = _last_interruption(store.db, offer["channel"], offer["programme_key"], now)
-    # On continuous channels an invitation can precede the hour the cover actually aired.
-    row = store.db.execute(
-        """SELECT s.text, s.ends_at AS ended_at, EXISTS (
-               SELECT 1 FROM segments h
-               WHERE h.channel=s.channel AND h.programme_key=s.programme_key
-                 AND h.speaker=o.primary_host AND h.kind='voice' AND h.is_panel=0
-                 AND h.status='finished' AND h.started_at>=s.ends_at
-                 AND h.ends_at>h.started_at AND h.ends_at<=:now AND NULLIF(h.audio_file,'') IS NOT NULL
-           ) AS spoke
-           FROM segments s JOIN standby_offers o INDEXED BY idx_standby_seg ON o.accepted_segment_id=s.id
-           WHERE s.channel=:channel AND s.programme_key=:programme_key AND s.speaker=:relief_host
-             AND o.channel=s.channel AND o.programme_key=s.programme_key
-             AND o.relief_host=s.speaker AND o.primary_host=:primary_host AND o.state='accepted'
+    params = {**offer, "now": now, "after": after}
+    # Use playout time, since a continuous channel can invite a cover in the preceding hour.
+    latest = """
+             AND s.channel=:channel AND s.programme_key=:programme_key
              AND s.kind='voice' AND s.is_panel=0 AND s.status='finished'
              AND s.started_at>=:slot_start AND s.started_at<:now AND s.ends_at>s.started_at AND s.ends_at<=:now
-             AND NULLIF(s.audio_file,'') IS NOT NULL AND TRIM(COALESCE(s.text,''))!=''
+             AND NULLIF(s.audio_file,'') IS NOT NULL
              AND s.started_at>:after
              AND NOT EXISTS (SELECT 1 FROM channel_closures c WHERE c.channel=s.channel
                              AND c.closed_at=s.started_at AND c.segment_id=s.id)
-           ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1""",
-        {**offer, "now": now, "after": after},
+           ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1"""
+    host = store.db.execute(
+        """SELECT s.text, s.started_at, s.ends_at FROM segments s
+           WHERE s.speaker=:primary_host""" + latest, params,
     ).fetchone()
-    if row is None:
-        return None
-    return {"text": row["text"], "ended_at": row["ended_at"], "primary_spoke_since": bool(row["spoke"])}
+    cover = store.db.execute(
+        """SELECT s.text, s.ends_at
+           FROM segments s JOIN standby_offers o INDEXED BY idx_standby_seg ON o.accepted_segment_id=s.id
+           WHERE s.speaker=:relief_host AND TRIM(COALESCE(s.text,''))!=''
+             AND o.channel=s.channel AND o.programme_key=s.programme_key
+             AND o.relief_host=s.speaker AND o.primary_host=:primary_host AND o.state='accepted'""" + latest,
+        params,
+    ).fetchone()
+    history = {}
+    if host and (host["text"] or "").strip():
+        history["last_host_line"] = {"text": host["text"], "ended_at": host["ends_at"]}
+    if cover:
+        history["previous_relief"] = {
+            "text": cover["text"], "ended_at": cover["ends_at"],
+            "primary_spoke_since": host is not None and host["started_at"] >= cover["ends_at"],
+        }
+    return history
 
 
 def _events(db, channel, start, end, key, after):

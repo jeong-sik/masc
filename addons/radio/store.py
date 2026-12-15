@@ -3347,6 +3347,20 @@ class RadioStore:
             params,
         )
 
+    def panel_thread_since_close(self, channel: str, thread: str, now: float) -> bool:
+        """Use the opening question so a later reply cannot revive a closed thread."""
+        # The first invitation may still be in preparation. Do not require airtime.
+        return self.db.execute(
+            f"""SELECT 1 FROM panel_asks a {self._PANEL_QUESTION_JOIN}
+                WHERE a.channel=? AND a.id=(SELECT id FROM panel_asks WHERE thread_id=? ORDER BY turn_index LIMIT 1)
+                  AND q.rowid>?
+                  AND NOT EXISTS (
+                      SELECT 1 FROM channel_closures c
+                      WHERE c.channel=a.channel AND c.closed_at BETWEEN COALESCE(q.started_at, q.created_at) AND ?
+                        AND (c.closed_at>COALESCE(q.started_at, q.created_at) OR c.segment_id=q.id))""",
+            (channel, thread, int(self.get_meta(f"panel_closed_through:{channel}", "0")), now),
+        ).fetchone() is not None
+
     def panel_recap(self, channel: str, start: int, end: int, *, airtime_key: str | None = None) -> dict | None:
         """Summarize the channel's aired exchanges, even after many intervening spots."""
         rows = self.panel_turns(channel, start, end, airtime_key=airtime_key)

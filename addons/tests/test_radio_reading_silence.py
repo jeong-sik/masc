@@ -1,0 +1,194 @@
+"""A presenter's programme reads after five quiet minutes (RFC #59600 §3.2, PR 3d).
+
+Nobody but the station airs anything for `reading_after_silence_seconds`: the
+station reads from the approved list. The presenter's next item takes over at
+the end of the piece on air, or at once when the block's song is playing.
+"""
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+import hashlib
+from pathlib import Path
+import sys
+import unittest
+
+TESTS_DIR = Path(__file__).resolve().parent
+ADDONS_DIR = TESTS_DIR.parent
+RADIO_DIR = ADDONS_DIR / "radio"
+for p in (str(TESTS_DIR), str(RADIO_DIR), str(ADDONS_DIR)):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+from models import SegmentKind, SegmentStatus, TrackSource  # noqa: E402
+from reading_clock import ReadingEnd  # noqa: E402
+from readings import Readings, load_readings_document  # noqa: E402
+from test_radio_reading_clock import present  # noqa: E402
+from test_radio_reading_slot import FakeVoice, Station, kst  # noqa: E402
+from voice import _atomic_write_mp3  # noqa: E402
+
+YEAR = 2026
+DAY = 15
+QUIET = 300
+BLOCK = 60
+INTRO = 8.0
+OPEN = kst(DAY, 18)
+BACK = "다시 돌아왔습니다."
+
+
+class GatedVoice:
+    """Records every line at eight seconds. The presenter's line waits for `gate`."""
+    ffmpeg = None
+
+    def __init__(self, audio_dir: Path):
+        self.voice = FakeVoice(audio_dir)
+        self.gate = asyncio.Event()
+        self.gate.set()
+
+    async def synthesize(self, speaker: str, text: str, *, key: str, language: str = "ko",
+                         eligible: Callable[[], bool] | None = None) -> tuple[str | None, float]:
+        if text == BACK:
+            await self.gate.wait()
+        if eligible is not None and not eligible():
+            return None, 0.0
+        name, _ = await self.voice.synthesize(speaker, text, key=key, language=language)
+        return name, INTRO
+
+
+class PresenterSilenceReadingTest(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.station = Station(self, None, OPEN)
+        path = self.station.data_dir / "station.toml"
+        path.write_text(path.read_text().replace("[station]\n", f"[station]\nreading_block_seconds = {BLOCK}\n", 1))
+        st = self.station.config.station
+        self.assertEqual((st.reading_after_silence_seconds, st.reading_block_seconds), (QUIET, BLOCK))
+        self.voice = GatedVoice(self.station.store.audio_dir)
+        self.station.air.voice = self.voice
+        self.measurements: dict[str, float] = {}
+        (self.station.data_dir / "readings").mkdir(mode=0o700)
+        self.station.air.readings = self.library("unsu", [("A", 60), ("B", 70)])
+
+    def recording(self, text: str, seconds: float) -> dict:
+        data = b"ID3" + text.encode()
+        digest = hashlib.sha256(data).hexdigest()
+        _atomic_write_mp3(self.station.data_dir / "readings" / f"{digest}.mp3", data)
+        self.measurements[f"reading-{digest}.mp3"] = float(seconds)
+        return {"sha256": digest, "seconds": seconds, "text": text}
+
+    def library(self, book_id: str, pieces: list[tuple[str, float]]) -> Readings:
+        row = {
+            "id": book_id, "title": book_id.title(), "author": "Hyeon Jin-geon", "author_died": 1943,
+            "source_url": "https://ko.wikisource.org/wiki/example", "translation": None,
+            "intro": self.recording(f"{book_id} intro", 5), "resume": self.recording(f"{book_id} resume", 4),
+            "pieces": [self.recording(text, seconds) for text, seconds in pieces],
+        }
+        return load_readings_document({"version": 1, "books": [row]}, self.station.data_dir,
+                                      self.station.store.audio_dir, year=YEAR, measurements=self.measurements)
+
+    def presenter_song(self):
+        """A song host-a played to the end here yesterday: the block's song."""
+        store, at = self.station.store, kst(DAY - 1, 19)
+        store.upsert_track(track_id="songaaaaaa1", source=TrackSource.YOUTUBE, artist="Kim",
+                           title="Night Song", seconds=200, now=at)
+        seg = store.enqueue_segment(channel="main", kind=SegmentKind.TRACK, duration=200.0, speaker="host-a",
+                                    speaker_name="host-a", title="songaaaaaa1", track_id="songaaaaaa1",
+                                    programme_key="earlier", now=at)
+        present(store.start_segment(seg["id"], at))
+        store.finish_segment(seg["id"], SegmentStatus.FINISHED, at + 200)
+
+    async def at(self, ts: float) -> dict | None:
+        self.station.clock.now = ts
+        await self.station.air.tick()
+        # Let off-air recordings and the presenter's turn run, as they do between ticks.
+        for _ in range(10):
+            await asyncio.sleep(0)
+        return self.station.store.current_segment("main")
+
+    async def next(self) -> dict:
+        return present(await self.at(present(self.station.store.current_segment("main"))["ends_at"]))
+
+    async def speak(self) -> dict:
+        spoke = await self.station.keeper("host-a", "radio_speak", {"channel": "main", "text": BACK, "consent": True})
+        self.assertFalse(spoke.get("isError"), spoke)
+        return spoke
+
+    def text(self, seg: dict | None) -> str | None:
+        return seg["text"] if seg else None
+
+    async def test_a_presenter_slot_reads_only_after_five_quiet_minutes(self):
+        self.assertIsNone(await self.at(OPEN))
+        self.assertIsNone(await self.at(OPEN + QUIET - 1))
+        self.assertEqual(self.text(await self.at(OPEN + QUIET)), "unsu intro")
+        self.assertEqual(self.text(await self.next()), "A")
+
+    async def test_the_quiet_minutes_count_from_the_presenters_last_words(self):
+        await self.at(OPEN + 180)
+        await self.speak()
+        voice = present(await self.at(OPEN + 180))
+        self.assertEqual((voice["speaker"], voice["text"]), ("host-a", BACK))
+        self.assertIsNone(await self.at(voice["ends_at"] + QUIET - 1))
+        self.assertEqual(self.text(await self.at(voice["ends_at"] + QUIET)), "unsu intro")
+
+    async def test_a_waiting_listener_request_holds_the_reading(self):
+        self.station.store.add_listener_request(
+            channel="main", listener_name="Min", query_text="Ryuichi Sakamoto", now=OPEN + 60,
+        )
+        self.assertTrue(self.station.air.listener_has_priority(self.station.main(), OPEN + QUIET))
+        self.assertIsNone(await self.at(OPEN + QUIET))
+
+    async def test_the_presenter_takes_over_at_the_end_of_the_piece(self):
+        await self.at(OPEN + QUIET)
+        piece = await self.next()
+        self.assertEqual(piece["text"], "A")
+        await self.at(piece["started_at"] + 10)
+        await self.speak()
+        # The piece is not cut: the presenter follows it.
+        self.assertEqual(present(await self.at(piece["started_at"] + 20))["id"], piece["id"])
+        voice = await self.next()
+        self.assertEqual((voice["speaker"], voice["text"]), ("host-a", BACK))
+        play = present(self.station.store.reading_play(piece["id"]))
+        self.assertIs(play.end, ReadingEnd.FINISHED)
+        # The presenter ended the block: five quiet minutes later a new one opens with the next piece.
+        self.assertEqual(self.station.store.reading_block("main", present(voice["programme_key"]), None), ())
+        self.assertIsNone(await self.at(voice["ends_at"] + QUIET - 1))
+        self.assertEqual([self.text(await self.at(voice["ends_at"] + QUIET)), self.text(await self.next())],
+                         ["unsu resume", "B"])
+
+    async def song(self) -> dict:
+        """After piece A the block's introduction and song. Returns the playing song."""
+        self.presenter_song()
+        await self.at(OPEN + QUIET)
+        self.assertEqual(self.text(await self.next()), "A")
+        intro = await self.next()
+        self.assertTrue(present(intro["text"]).startswith("책을 잠시 덮고"), intro["text"])
+        return intro
+
+    async def test_a_presenter_coming_back_during_the_song_cuts_it(self):
+        intro = await self.song()
+        song = await self.next()
+        self.assertEqual((song["kind"], song["track_id"]), (SegmentKind.TRACK, "songaaaaaa1"))
+        await self.at(song["started_at"] + 30)
+        await self.speak()
+        voice = present(self.station.store.current_segment("main"))
+        self.assertEqual((voice["speaker"], voice["started_at"]), ("host-a", song["started_at"] + 30))
+        self.assertEqual(present(self.station.store.get_segment(song["id"]))["status"], SegmentStatus.SKIPPED)
+        self.assertNotEqual(intro["id"], voice["id"])
+
+    async def test_a_presenter_preparing_when_the_song_starts_still_cuts_it(self):
+        intro = await self.song()
+        self.voice.gate.clear()
+        speaking = asyncio.create_task(self.speak())
+        for _ in range(10):
+            await asyncio.sleep(0)
+        song = present(await self.at(intro["ends_at"]))
+        self.assertEqual(song["kind"], SegmentKind.TRACK)
+        self.station.clock.now = song["started_at"] + 15
+        self.voice.gate.set()
+        await speaking
+        voice = present(self.station.store.current_segment("main"))
+        self.assertEqual((voice["speaker"], voice["started_at"]), ("host-a", song["started_at"] + 15))
+        self.assertEqual(present(self.station.store.get_segment(song["id"]))["status"], SegmentStatus.SKIPPED)
+
+
+if __name__ == "__main__":
+    unittest.main()

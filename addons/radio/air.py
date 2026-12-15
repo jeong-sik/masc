@@ -2931,11 +2931,15 @@ class AirEngine:
         stop_grace = self._stop_grace(stopped, st, now)
         started_fill = False
         notice_wait = False
-        books = self._reading_books(show)
+        books = self._reading_books(ch, st, show, slot_start, now)
         if (books and not has_queued and cur is None and not stop_grace and not has_open_panel
                 and not self._timed_spot_due(ch, st, now, slot_end, key)):
             cur = (self._start_song_break(ch, st, now, key, slot_end, books)
                    or self._start_reading(ch, st, now, key, slot_end, books, ended))
+            turn = self._host_turns.get(ch.id)
+            if cur and cur["kind"] == SegmentKind.TRACK and turn is not None and turn.lock.locked():
+                # A presenter already preparing takes the song's place when ready.
+                turn.fill_id = cur["id"]
             if cur:
                 buffer.clear()
                 self._idle_since.pop(ch.id, None)
@@ -3283,11 +3287,30 @@ class AirEngine:
 
     # ---- Readings (RFC #59600) ----
 
-    def _reading_books(self, show: ShowSlot | None) -> tuple[Book, ...]:
-        """The books a reading programme reads now. None leaves the slot to station clips."""
-        if show is None or show.format is not SlotFormat.READING or self.readings is None:
+    def _reading_books(self, ch: ChannelConfig, st: StationConfig, show: ShowSlot | None, slot_start: int,
+                       now: float) -> tuple[Book, ...]:
+        """The books the station reads now. None leaves the slot to station clips.
+
+        A reading programme reads throughout. A presenter's programme reads once
+        nobody but the station has aired anything for `reading_after_silence_seconds`,
+        counted from the slot's start, and not while a listener's request waits.
+        """
+        if show is None or self.readings is None:
+            return ()
+        if show.format is SlotFormat.READING:
+            return self.readings.books
+        last = self.store.last_presenter_output(ch.id, slot_start)
+        quiet_since = slot_start if last is None else last
+        if now - quiet_since < st.reading_after_silence_seconds or self.listener_has_priority(ch, now):
             return ()
         return self.readings.books
+
+    def _reading_song_on_air(self, channel: str) -> str | None:
+        """The reading block's song while it plays. A presenter coming back to the microphone cuts it."""
+        current = self.store.current_segment(channel)
+        if current is None or current["id"] != self.store.get_meta(f"reading_song_segment:{channel}"):
+            return None
+        return current["id"]
 
     def _reading_still_approved(self, segment: dict) -> bool:
         """A book taken off the approved list, or a list that is gone, stops mid-piece."""
@@ -3525,6 +3548,7 @@ class AirEngine:
                 self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
             else:
                 self.store.attach_intro(started["id"], intro_id)
+                self.store.set_meta(f"reading_song_segment:{ch.id}", started["id"])
         return started
 
     def _prepare_song(self, ch: ChannelConfig, st: StationConfig, current: dict, now: float, key: str,
@@ -4029,6 +4053,8 @@ class AirEngine:
         async with turn.lock:
             self._check_turn(channel, turn)
             turn.preparing_track = track_id
+            # A presenter coming back during a reading song takes its place when ready.
+            turn.fill_id = self._reading_song_on_air(channel)
             try:
                 yield turn
             finally:

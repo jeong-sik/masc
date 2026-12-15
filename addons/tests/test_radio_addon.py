@@ -1818,6 +1818,8 @@ id = "cinema" """))
                 ({"voice_segment_id": "private", "text": "private", "speaker": "private"}, {}),
                 ({"prepare_panel": "private", "check_requests": 1}, {}),
                 ({"prepare_panel": True}, {"prepare_panel": True}),
+                ({"prepare_story": True, "story_after_songs": 2, "body": "private"}, {"prepare_story": True}),
+                ({"prepare_story": 1, "body": "private"}, {}),
                 ({"check_requests": True, "request_id": "private"}, {"check_requests": True}),
                 ({"check_requests": True, "prepare_panel": True, "query_text": "private"},
                  {"prepare_panel": True, "check_requests": True}),

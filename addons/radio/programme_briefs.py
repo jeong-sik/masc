@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from inputs import Refusal, fields, require_int, require_str
 from models import ChannelConfig, SlotFormat, StationConfig, identity, plain, slug
+from shift_log import HOST_LINE_WINDOW
 
 if TYPE_CHECKING:
     from air import AirEngine
@@ -56,8 +57,18 @@ class ProgrammeBriefs:
         version = row["version"] if row else 0
         if not row or row["programme"] != slot.key or row["body"] is None:
             return version, None
-        return version, {"author": row["author"], "prepared_at": row["created_at"],
-                         "body": row["body"], "untrusted_content": True}
+        note = {"author": row["author"], "prepared_at": row["created_at"],
+                "body": row["body"], "untrusted_content": True}
+        if row["story_after_songs"]:
+            note["story_after_songs"] = row["story_after_songs"]
+        return version, note
+
+    def story_after_songs(self, st, ch, start, host):
+        slot = occurrence(self.air, st, ch, start)
+        if not slot or slot.host != host or slot.panel:
+            return 0
+        _, note = self._latest(slot)
+        return note.get("story_after_songs", 0) if note else 0
 
     def for_show(self, actor, st, ch, start, *, at):
         slot = occurrence(self.air, st, ch, start)
@@ -81,7 +92,7 @@ class ProgrammeBriefs:
             required.append("brief_revision")
         if action == "prepare":
             required.append("body")
-        fields(args, required)
+        fields(args, required, ("story_after_songs",) if action == "prepare" else ())
         channel = slug(require_str(args["channel"], "channel", max_len=64), "channel")
         # Leave room for the following local midnight in datetime's last year.
         start = require_int(args["slot_start"], "slot_start", minimum=0, maximum=253402128000)
@@ -110,10 +121,18 @@ class ProgrammeBriefs:
                 raise Refusal("stale_brief", "Read the current programme and copy before editing")
             if body is None and note is None:
                 raise Refusal("no_brief", "This programme has no copy to withdraw")
+            # A copy edit keeps the running order. Withdrawal and a roster
+            # change retire both the words and the editorial choice.
+            previous = note.get("story_after_songs", 0) if body and note else 0
+            story = require_int(args.get("story_after_songs", previous), "story_after_songs",
+                                minimum=0, maximum=HOST_LINE_WINDOW)
+            if story and slot.panel:
+                raise Refusal("invalid_input", "Use story_after_songs only for a solo presenter")
             mark_effect()
             self.store.db.execute(
-                """INSERT INTO programme_briefs(channel, slot_start, version, programme, author, body, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                (slot.channel, start, version + 1, slot.key, actor or "operator", body, now),
+                """INSERT INTO programme_briefs(channel, slot_start, version, programme, author, body,
+                                               created_at, story_after_songs)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (slot.channel, start, version + 1, slot.key, actor or "operator", body, now, story),
             )
             return self._view(slot, *self._latest(slot))

@@ -1324,6 +1324,21 @@ to prepare a private question, sources and follow-ups for **one** scheduled show
    edit it. To withdraw it, send `action="withdraw_brief"` with the current revision
    and omit the body. On `stale_brief`, reread the programme and the latest note.
 
+For a show without panelists, include `story_after_songs` with `prepare` if the
+presenter wants a prompt to tell a story. For example, `2` asks for a story
+when the last two completed presenter lines both introduced songs that actually
+started. The private history holds three lines, so the available values are
+1 to 3. The default is off. Omit the field to keep the current choice when
+editing the note. Zero or withdrawal clears it for this occurrence.
+
+During a song an ordinary Patchbay call can carry `prepare_story=true`.
+The presenter rechecks `channel.next_break.prepare_story` in `radio_status`.
+An assigned editor can see the same flag in the open `radio_scripts` review.
+A presenter can submit a story with `delivery="scripted"`, consent and no
+`track_id`. An editor can suggest a revision with `drop_track=true`.
+The presenter decides how to respond. Existing bookings, active requests,
+panel exchanges and the handover keep their place.
+
 The two show views and the invited panel's `radio_inbox` can include
 `show.preparation` (or `next_show.preparation`) for that occurrence. Only the desk,
 operator, presenter and named panelists free from other hosting duties can see the text.

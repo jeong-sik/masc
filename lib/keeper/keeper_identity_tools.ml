@@ -637,7 +637,39 @@ type call_phase =
   | Session_open
   | Tool_call
 
+(* The declaration snapshot is ordered and versioned. Only its fingerprint
+   is persisted, so neither URLs with private query values nor OAuth parameters
+   are copied into approval records. Credential contents are intentionally not
+   included: their account identity requires a separate provider capability. *)
+let provider_authority_sha256 (provider : Provider.t) =
+  let credential_source =
+    match provider.Provider.credential_source with
+    | Provider.Oauth_exchange -> `Assoc [ "type", `String "oauth_exchange" ]
+    | Provider.Github_cli { hostname } ->
+      `Assoc [ "type", `String "github_cli"; "hostname", `String hostname ]
+  in
+  let authority = `Assoc
+    [ "version", `Int 1
+    ; "id", `String provider.id
+    ; "mcp_url", `String provider.mcp_url
+    ; "client_group", `String provider.client_group
+    ; "credential_source", credential_source
+    ; "access_token_env", `String provider.access_token_env
+    ; "expires_at_env", `String provider.expires_at_env
+    ; "refresh_token_file", `String provider.refresh_token_file
+    ; "renew_before_sec", `Int provider.renew_before_sec
+    ; "authorize_params", `List
+        (provider.authorize_params
+         |> List.sort (fun (kl, vl) (kr, vr) ->
+           let c = String.compare kl kr in
+           if c <> 0 then c else String.compare vl vr)
+         |> List.map (fun (key, value) -> `List [ `String key; `String value ]))
+    ] in
+  Agent_core_sha256.(authority |> Yojson.Safe.to_string |> digest_string |> to_hex)
+;;
+
 type call_error =
+  | Input_stopped of Mcp_client_input.stop
   | Precondition of string
   | Transient_precondition of string
       (* A precondition that failed for a reason a later attempt may clear --
@@ -659,6 +691,7 @@ type call_proof =
   | Outcome_unknown
 
 let call_proof_of_call_error : call_error -> call_proof = function
+  | Input_stopped _ -> Outcome_unknown
   | Precondition _ | Transient_precondition _ -> Effect_never_began
   (* A session that never came up carries proof the call was not sent. *)
   | Mcp { phase = Session_open; _ } -> Effect_never_began
@@ -684,7 +717,20 @@ let effect_disposition_of_call_error call_error =
   | Outcome_unknown -> Tool_result.Effect_outcome_unknown
 ;;
 
+let stopped_message reason =
+  let detail = match reason with
+    | Mcp_client_input.Expired -> "the original deadline expired while waiting for operator input"
+    | Unanswered -> "the operator input request was stopped"
+    | Unsupported -> "the requested input cannot be presented safely by this client"
+    | Superseded -> "the original connection changed during input"
+    | Schema_changed -> "the tool schema or read-only status changed while waiting for input"
+    | Tool_removed -> "the tool disappeared while waiting for input"
+    | Continuation_failed -> "the service did not finish the continuation" in
+  detail ^ ". Do not start the operation again. Check the service's state first because it may have applied effects."
+;;
+
 let call_error_to_string = function
+  | Input_stopped reason -> stopped_message reason
   | Precondition message | Transient_precondition message -> message
   | Mcp { error; _ } -> Mcp_client.error_to_string error
 ;;
@@ -889,6 +935,8 @@ let tool_result_of_call ~base_path ~inline_ceiling_bytes ~accepts_image_input ~r
                      | Some _ -> Keeper_mcp_view.stored ~marker:content projection.shared_view);
                    shared_images := projection.shared_images;
                    Ok { Agent_core.Types.content; content_blocks; _meta = None })))
+  | Error (Input_stopped reason) ->
+    failed ~recoverable:false ~error_class:(Some Agent_core.Types.Unknown) (stopped_message reason)
   | Error (Precondition message) ->
     failed_with ~recoverable:false ~error_class:(Some Agent_core.Types.Deterministic)
       ~compose:Fun.id message
@@ -1258,7 +1306,37 @@ let renew_if_needed ~attachment ~token_post ~discover ~base_path ~keeper_name
     else force_refresh ~attachment ~token_post ~discover ~base_path ~keeper_name ~provider ~now ()
 ;;
 
-let run_call_once ~attachment ~transports ~(config : Workspace.config) ~keeper_name
+(* The operator can answer only for an attachment this host can still
+   identify. Rebind after renewal, never by re-capturing the current
+   account under its old name. An SSH endpoint can switch its own login
+   without this host observing it, so it stays on the single-call path. *)
+let invoke ~observation ~input ~attachment ~presented ~config ~keeper_name ~provider
+    ~post ~catalog_authority client ~name ~arguments =
+  match input, presented with
+  | Some host, Bearer token ->
+    let digest value = Agent_core_sha256.(to_hex (digest_string value)) in
+    let expected = digest token in
+    let current () =
+      Keeper_oauth_pending.attachment_current attachment
+      && (match presented_for ~config ~keeper_name ~provider ~account:(account_of attachment) with
+          | Ok (Bearer token) -> Eqaf.equal expected (digest token)
+          | Ok (Endpoint _) | Error _ -> false)
+      && Keeper_oauth_pending.attachment_current attachment in
+    let handler = Keeper_mcp_pending.bind host ~current in
+    let ask ~deadline prompt =
+      let+ reply = handler.ask ~deadline prompt in
+      (* The next list starts after the input wait. An older refresh while
+         the operator was answering must not block this newer observation. *)
+      observation := Keeper_oauth_pending.observe_catalog attachment;
+      reply in
+    Mcp_client.call_tool_interactive ~post ~catalog_authority ~handler:{handler with ask}
+      client ~name ~arguments
+  | (None, Bearer _) | ((None | Some _), Endpoint _) ->
+    Mcp_client.call_tool ~post ~catalog_authority client ~name ~arguments
+    |> Result.map_error (fun error -> Mcp_client.Initial_failure error)
+;;
+
+let run_call_once ~input ~attachment ~transports ~(config : Workspace.config) ~keeper_name
       ~(provider : Provider.t) ~remote_name ~arguments ~catalog_authority () =
   let base_path = config.Workspace.base_path in
   let { token_post; discover; _ } = transports in
@@ -1296,27 +1374,37 @@ let run_call_once ~attachment ~transports ~(config : Workspace.config) ~keeper_n
       | Ok (client, post) -> (
         (* The call may read tools/list. A later refresh owns any newer result,
            even if this call returns from that read last. *)
-        let observation = Keeper_oauth_pending.observe_catalog attachment in
-        match Mcp_client.call_tool ~post ~catalog_authority client ~name:remote_name ~arguments with
+        let observation = ref (Keeper_oauth_pending.observe_catalog attachment) in
+        let reconcile sign =
+          (match load ~base_path ~keeper_name ~provider_id:provider.Provider.id
+                   ~account:(account_of attachment) with
+           | Ok (Some previous)
+             when rediscovery_due sign ~previous:previous.tools ~remote_name ->
+             rediscover_catalog ~attachment ~observation:!observation ~mcp_post:post ~keeper_name ~provider
+               ~remote_name ~sign ~previous client
+           | Error problem ->
+             Log.Keeper.emit Log.Warn ~keeper_name
+               (Printf.sprintf
+                  "keeper_identity_tools: %s catalog could not be read \
+                   while investigating %s for %s: %s"
+                  provider.Provider.id (stale_catalog_sign_to_string sign)
+                  remote_name problem)
+           | Ok None | Ok (Some _) -> ())
+        in
+        match invoke ~observation ~input ~attachment ~presented ~config ~keeper_name ~provider
+                ~post ~catalog_authority client ~name:remote_name ~arguments with
         | Ok result -> Ok result
-        | Error error ->
-          (match stale_catalog_sign error with
-           | None -> ()
-           | Some sign ->
-             (match load ~base_path ~keeper_name ~provider_id:provider.Provider.id
-                      ~account:(account_of attachment) with
-              | Ok (Some previous)
-                when rediscovery_due sign ~previous:previous.tools ~remote_name ->
-                rediscover_catalog ~attachment ~observation ~mcp_post:post ~keeper_name ~provider
-                  ~remote_name ~sign ~previous client
-              | Error problem ->
-                Log.Keeper.emit Log.Warn ~keeper_name
-                  (Printf.sprintf
-                     "keeper_identity_tools: %s catalog could not be read \
-                      while investigating %s for %s: %s"
-                     provider.Provider.id (stale_catalog_sign_to_string sign)
-                     remote_name problem)
-              | Ok None | Ok (Some _) -> ()));
+        | Error (Mcp_client.Interrupted reason) ->
+          (* A rejected continuation has already read a complete catalog.
+             Reconcile from that snapshot only if this observation is still
+             current. The original invocation's outcome remains unknown. *)
+          (match reason with
+           | Schema_changed -> reconcile Schema_refused_before_send
+           | Tool_removed -> reconcile Tool_absent_before_send
+           | Unanswered | Superseded | Unsupported | Expired | Continuation_failed -> ());
+          Error (Input_stopped reason)
+        | Error (Mcp_client.Initial_failure error) ->
+          Option.iter reconcile (stale_catalog_sign error);
           Error (Mcp { phase = Tool_call; error; credential }))
     in
     result, attachment
@@ -1326,7 +1414,7 @@ let run_call_once ~attachment ~transports ~(config : Workspace.config) ~keeper_n
    request itself has an unknown outcome and cannot authorize a replay. *)
 let run_call ~transports ~(config : Workspace.config) ~keeper_name
       ~(provider : Provider.t) ~account ~remote_name ~arguments
-      ?(catalog_authority = Mcp_client.Unbound) () =
+      ?(catalog_authority = Mcp_client.Unbound) ?input_clock () =
   match Provider.accepts_account provider account with
   (* gh's one login would answer for any name: refused, not sent as it. *)
   | Error reason -> Error (Precondition reason)
@@ -1336,8 +1424,22 @@ let run_call ~transports ~(config : Workspace.config) ~keeper_name
     Keeper_oauth_pending.capture_attachment (Keeper_oauth_pending.for_base_path base_path)
       ~keeper:keeper_name ~provider_id:provider.id ~account
   in
+  let* input =
+    match input_clock, catalog_authority with
+    | Some clock, Mcp_client.Bound (Some _) ->
+      let fingerprint = provider_authority_sha256 provider in
+      let declared () =
+        match Keeper_oauth_declarations.find provider.id with
+        | Some (Declared current) -> String.equal fingerprint (provider_authority_sha256 current)
+        | Some (Unreadable _) | None -> false in
+      (match Keeper_mcp_pending.host ~clock ~base_path ~keeper:keeper_name ~provider ~account
+               ~tool:remote_name ~arguments ~declared with
+       | Some host -> Ok (Some host)
+       | None -> Error (Precondition "the Keeper owner or service origin is no longer available"))
+    | None, _ | Some _, (Unbound | Bound None) -> Ok None
+  in
   let result, attachment =
-    run_call_once ~attachment ~transports ~config ~keeper_name ~provider
+    run_call_once ~input ~attachment ~transports ~config ~keeper_name ~provider
       ~remote_name ~arguments ~catalog_authority ()
   in
   match result with
@@ -1354,9 +1456,9 @@ let run_call ~transports ~(config : Workspace.config) ~keeper_name
       with
       | Error _ -> unauthorized
       | Ok credential ->
-        fst (run_call_once ~attachment:credential.attachment ~transports ~config ~keeper_name ~provider
+        fst (run_call_once ~input ~attachment:credential.attachment ~transports ~config ~keeper_name ~provider
           ~remote_name ~arguments ~catalog_authority ())))
-  | (Ok _ | Error (Precondition _ | Transient_precondition _)
+  | (Ok _ | Error (Precondition _ | Transient_precondition _ | Input_stopped _)
     | Error (Mcp { phase = Tool_call; error = Mcp_client.Unauthorized _; _ })
     | Error (Mcp { phase = (Session_open | Tool_call)
                  ; error = (Mcp_client.Transport _ | Mcp_client.Unsent _ | Mcp_client.Unsendable _

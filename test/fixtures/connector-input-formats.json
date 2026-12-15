@@ -1,0 +1,83 @@
+{
+  "email": {
+    "yes": [
+      "a.b+work@site.example",
+      "name@host",
+      "hello@a2.b3"
+    ],
+    "no": [
+      "a@",
+      "a@b..c",
+      "a..b@c",
+      "@b",
+      "a@-b.co",
+      "x@y.",
+      "a@ex_ample.org",
+      "a@123",
+      "a@b-.co",
+      " a@b.c",
+      "a@b.c\n",
+      "a@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example"
+    ]
+  },
+  "uri": {
+    "yes": [
+      "urn:test:user",
+      "HTTPS://[::1]:8443/path?u=a@b",
+      "mailto:a@b",
+      "file:///tmp/a",
+      "git+ssh://example.org/project",
+      "https://site.example/q?q=%21",
+      "https://dev.example:65535/?a=b#c"
+    ],
+    "no": [
+      "https:///path",
+      "https://site.example:abc",
+      "https://[::1]junk",
+      "git+ssh://site:bad",
+      "1bad:example",
+      "a_b:example",
+      "%61:example",
+      "//missing",
+      "https://a/%ab%zz",
+      "https://a b",
+      "https://user:pass@site.example",
+      "https://example.org:65536/",
+      "http://host:",
+      "http:///",
+      "https://a/b\\c",
+      "https://site/%0z",
+      "https://site/#a#b",
+      "ssh://user@site.example/path",
+      "https://my.test/?\n"
+    ]
+  },
+  "date": {
+    "yes": [
+      "2028-02-29",
+      "2026-12-31"
+    ],
+    "no": [
+      "2026-02-29",
+      "2026-01-00",
+      "2026-04-31",
+      "2025-08-01T01:02:03Z"
+    ]
+  },
+  "date-time": {
+    "yes": [
+      "2028-02-29T00:00:00+09:00",
+      "2026-12-15t09:00:00.138z",
+      "2026-12-15T09:00:00-00:30"
+    ],
+    "no": [
+      "2026-02-29T09:00:00Z",
+      "2026-12-15T09:00:00+09",
+      "2026-12-15T09:00:00+0900",
+      "2026-12-15 09:00:00z",
+      "2026-08-21T12:45Z",
+      "2026-08-21T24:01:00Z",
+      "2026-08-21T10:00:00+24:00"
+    ]
+  }
+}

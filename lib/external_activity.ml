@@ -48,7 +48,7 @@ type event =
 type error = Invalid_cursor | Unavailable
 
 let keeper name =
-  match Lane_webhook_grant.keeper_subject name with
+  match Keeper_connection_subject.keeper_subject name with
   | Ok principal -> Some (Keeper { name; principal })
   | Error _ -> None
 

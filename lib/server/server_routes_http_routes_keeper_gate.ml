@@ -326,7 +326,7 @@ let read_gate view state request reqd =
       in
       let principal = match view with
         | Dashboard -> None
-        | Personal | Operators -> Some (Lane_webhook_grant.subject_in ~state:authz)
+        | Personal | Operators -> Some (Keeper_connection_subject.subject_in ~state:authz)
       in
       Http.Response.json_value_from_cpu ~name:__FUNCTION__ ~request
         ~extra_headers:(("cache-control", "private, no-store") :: admitted_cors_headers request)

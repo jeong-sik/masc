@@ -13,8 +13,19 @@ let id_of = function
 
 let directory = "identity/"
 
-let of_key key =
-  let id = Filename.remove_extension (Filename.basename key) in
+(* [Provider.load] requires the declared id to match this filename.
+   An unreadable declaration also carries that id. Keep the same order
+   for both readers, but never parse all providers to recheck one. *)
+let keys =
+  Embedded_config.file_list
+  |> List.filter_map (fun key ->
+       if String.starts_with ~prefix:directory key && Filename.check_suffix key ".toml"
+       then Some (Filename.remove_extension (Filename.basename key), key)
+       else None)
+  |> List.stable_sort (fun (left, _) (right, _) -> String.compare left right)
+;;
+
+let of_key (id, key) =
   match Embedded_config.read key with
   | None -> Unreadable { id; problem = "the file is not readable" }
   | Some contents ->
@@ -23,12 +34,8 @@ let of_key key =
      | Error err -> Unreadable { id; problem = Provider.error_to_string err })
 ;;
 
-let all () =
-  Embedded_config.file_list
-  |> List.filter (fun key ->
-       String.starts_with ~prefix:directory key && Filename.check_suffix key ".toml")
-  |> List.map of_key
-  |> List.sort (fun left right -> String.compare (id_of left) (id_of right))
-;;
+let all () = List.map of_key keys
 
-let find wanted = List.find_opt (fun row -> String.equal (id_of row) wanted) (all ())
+let find wanted =
+  List.find_opt (fun (id, _) -> String.equal id wanted) keys |> Option.map of_key
+;;

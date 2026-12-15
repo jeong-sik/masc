@@ -953,7 +953,7 @@ let call_tool_interactive ~post ~catalog_authority ~(handler : Mcp_client_input.
       stopped := reason;
       (match reason with
        | Input.Expired -> Error (Unsent "MCP operation deadline expired" : send_error)
-       | Superseded | Unanswered | Unsupported | Continuation_failed ->
+       | Superseded | Unanswered | Unsupported | Schema_changed | Tool_removed | Continuation_failed ->
          Error (Unsendable "the selected connection changed" : send_error))
   in
   let post = { post with send } in
@@ -968,7 +968,16 @@ let call_tool_interactive ~post ~catalog_authority ~(handler : Mcp_client_input.
       let* () = available deadline in
       (match resume ~post ~forms:true ~input_responses pending with
        | Ok step -> advance step
-       | Error (Continuation_consumed | Continuation_failed _) ->
+       | Error (Continuation_failed (Before_tool_call ((Tool_schema_changed | Tool_not_in_catalog) as drift))) ->
+         (* The fresh catalog can be published only for the original owner.
+            There was no final call on which to run the send guard. *)
+         let* () = available deadline in
+         Error (if drift = Tool_schema_changed then Input.Schema_changed else Input.Tool_removed)
+       | Error (Continuation_consumed
+               | Continuation_failed (Transport _ | Unsent _ | Unsendable _ | Unauthorized _
+                 | Http _ | Rpc _ | Input_required _ | Malformed _ | Tool_schema_changed | Tool_not_in_catalog
+                 | Before_tool_call (Transport _ | Unsent _ | Unsendable _ | Unauthorized _
+                   | Http _ | Rpc _ | Input_required _ | Malformed _ | Before_tool_call _))) ->
          Error (if Monotonic_deadline.passed deadline then Input.Expired else !stopped))
   in
   match start ~post ~forms:true ~catalog_authority client ~name ~arguments with

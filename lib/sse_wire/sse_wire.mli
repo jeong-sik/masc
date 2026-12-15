@@ -1,6 +1,15 @@
 type frame = { id : string option; data : string }
 type decoder
 val create_decoder : unit -> decoder
+
+exception Frame_too_large
+val create_bounded_decoder : max_frame_bytes:int -> decoder
+(** As {!create_decoder}, with a positive bound on one frame, including
+    fields, comments and the terminating empty line. CRLF counts as one
+    newline. Both feed functions raise [Frame_too_large] if the frame
+    exceeds the bound, even when no newline has arrived. Discard the
+    decoder on failure. *)
+
 val feed : decoder -> string -> frame list
 (** Complete events from arbitrary byte chunks. Supports LF/CRLF/CR, an initial
     BOM, and joined data fields. Unterminated EOF events are not emitted.

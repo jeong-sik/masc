@@ -149,6 +149,7 @@ type t = {
   era : era;
   tools : tool list option Atomic.t;
   request_ids : request_ids;
+  changes : Mcp_client_listen.capabilities;
 }
 
 let negotiated_protocol_version t = t.protocol_version
@@ -310,13 +311,7 @@ let request ?deadline ~post t ~include_protocol_version ~method_ ~name ~extra_he
 let client_info =
   `Assoc [ "name", `String "masc"; "version", `String Build_version.current ]
 
-let rpc ?deadline ?(capabilities = `Assoc []) ~extra_headers ~post t ~include_protocol_version ~id ~method_ ~params =
-  let name =
-    match method_ with
-    | "tools/call" | "prompts/get" -> (match member "name" params with Some (`String name) -> Some name | _ -> None)
-    | "resources/read" -> (match member "uri" params with Some (`String uri) -> Some uri | _ -> None)
-    | _ -> None
-  in
+let rpc_body t ~capabilities ~id ~method_ ~params =
   let params =
     match t.era, params with
     | Modern, `Assoc fields ->
@@ -328,15 +323,36 @@ let rpc ?deadline ?(capabilities = `Assoc []) ~extra_headers ~post t ~include_pr
           ] ])
     | (Legacy, _) | (Modern, _) -> params
   in
-  let body =
-    Yojson.Safe.to_string
+  Yojson.Safe.to_string
       (`Assoc
         [ "jsonrpc", `String "2.0"
         ; "id", `Int id
         ; "method", `String method_
         ; "params", params
         ])
+
+let listen ~transport ~max_frame_bytes ~resources ~on_event t =
+  let module Feed = Mcp_client_listen in
+  let requested = Feed.select t.changes ~resources in
+  match t.era, t.authorization with
+  | Legacy, _ | Modern, By_transport -> Feed.Unsupported
+  | Modern, Bearer _ ->
+    if requested = Mcp_transport_protocol.empty_subscription_filter then Feed.Unsupported else
+    let id = Atomic.fetch_and_add t.request_ids.next 1 in
+    let method_ = Mcp_transport_protocol.Method.(to_string Subscriptions_listen) in
+    let headers = headers_for t ~include_protocol_version:true ~method_ ~name:None ~extra_headers:[] in
+    let params = `Assoc ["notifications", Mcp_transport_protocol.subscription_filter_to_json requested] in
+    let body = rpc_body t ~capabilities:(`Assoc []) ~id ~method_ ~params in
+    Feed.run ~transport ~max_frame_bytes ~url:t.url ~headers ~body ~id ~requested ~on_event
+
+let rpc ?deadline ?(capabilities = `Assoc []) ~extra_headers ~post t ~include_protocol_version ~id ~method_ ~params =
+  let name =
+    match method_ with
+    | "tools/call" | "prompts/get" -> (match member "name" params with Some (`String name) -> Some name | _ -> None)
+    | "resources/read" -> (match member "uri" params with Some (`String uri) -> Some uri | _ -> None)
+    | _ -> None
   in
+  let body = rpc_body t ~capabilities ~id ~method_ ~params in
   match request ?deadline ~post t ~include_protocol_version ~method_ ~name ~extra_headers ~body with
   | Ok response ->
     let* json =
@@ -384,6 +400,7 @@ let connect_legacy ~post ~url ~authorization () =
     ; era = Legacy
     ; tools = Atomic.make None
     ; request_ids = request_ids ()
+    ; changes = Mcp_client_listen.none
     }
   in
   let* response, result =
@@ -429,7 +446,7 @@ let connect_with ~post ~url ~authorization () =
   | None -> fallback ()
   | Some initial_version ->
     let rec probe version tried =
-    let opening = { url; authorization; session = None; protocol_version = version; era = Modern; tools = Atomic.make None; request_ids = request_ids () } in
+    let opening = { url; authorization; session = None; protocol_version = version; era = Modern; tools = Atomic.make None; request_ids = request_ids (); changes = Mcp_client_listen.none } in
     match rpc ~extra_headers:[] ~post opening ~include_protocol_version:true ~id:1
             ~method_:"server/discover" ~params:(`Assoc []) with
     | Ok (_, result) ->
@@ -445,7 +462,7 @@ let connect_with ~post ~url ~authorization () =
                   (fun v -> Mcp_transport_protocol.is_stateless_protocol_version v
                             && List.mem v versions)
                   Mcp_transport_protocol.supported_protocol_versions with
-          | Some protocol_version -> Ok { opening with protocol_version }
+          | Some protocol_version -> Ok { opening with protocol_version; changes = Mcp_client_listen.offered result }
           | None when List.exists Mcp_transport_protocol.is_supported_protocol_version versions -> fallback ()
           | None -> Error (Malformed "the server offers no supported MCP version"))
        | Some _ | None -> fallback ())

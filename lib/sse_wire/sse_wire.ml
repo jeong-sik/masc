@@ -31,7 +31,11 @@ let data_payload_line line =
 
 
 type frame = { id : string option; data : string }
+exception Frame_too_large
+
 type decoder = {
+  max_frame_bytes : int;
+  mutable frame_bytes : int;
   line : Buffer.t;
   mutable first_line : bool;
   mutable skip_lf : bool;
@@ -40,10 +44,13 @@ type decoder = {
   mutable event_name : string option;
 }
 
-let create_decoder () = {
-  line = Buffer.create 256; first_line = true; skip_lf = false;
-  data_rev = []; frame_id = None; event_name = None;
-}
+let create_bounded_decoder ~max_frame_bytes =
+  if max_frame_bytes <= 0 then invalid_arg "max_frame_bytes must be positive";
+  { max_frame_bytes; frame_bytes = 0;
+    line = Buffer.create 256; first_line = true; skip_lf = false;
+    data_rev = []; frame_id = None; event_name = None }
+
+let create_decoder () = create_bounded_decoder ~max_frame_bytes:max_int
 
 let consume_line ~emit t =
   let line = Buffer.contents t.line in
@@ -54,6 +61,7 @@ let consume_line ~emit t =
     else line in
   t.first_line <- false;
   if String.equal line "" then (
+    t.frame_bytes <- 0;
     let frame = match t.data_rev with
       | [] -> None
       | fields -> Some (emit t.event_name {id = t.frame_id; data = String.concat "\n" (List.rev fields)}) in
@@ -82,6 +90,8 @@ let feed_with ~emit t chunk =
     if t.skip_lf && c = '\n' then t.skip_lf <- false
     else (
       t.skip_lf <- false;
+      if t.frame_bytes >= t.max_frame_bytes then raise Frame_too_large;
+      t.frame_bytes <- t.frame_bytes + 1;
       if c = '\r' || c = '\n' then (
         Option.iter (fun frame -> completed := frame :: !completed) (consume_line ~emit t);
         t.skip_lf <- c = '\r')

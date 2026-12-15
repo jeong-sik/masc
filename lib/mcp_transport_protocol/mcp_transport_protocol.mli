@@ -108,6 +108,9 @@ val subscription_filter_to_json : subscription_filter -> Yojson.Safe.t
     that was not asked for is {b absent} rather than [false], matching "types
     the server does not support are omitted". *)
 
+val subscription_acknowledged : string
+(** Method of the first notification on every accepted listen stream. *)
+
 val subscription_id_meta_key : string
 (** ["io.modelcontextprotocol/subscriptionId"] — the [_meta] key every message
     on a subscription stream carries, whose value is the JSON-RPC id of the

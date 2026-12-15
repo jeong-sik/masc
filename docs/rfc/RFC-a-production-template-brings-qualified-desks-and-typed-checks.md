@@ -206,7 +206,10 @@ steps = ["schema", "render", "text-overlap", "provenance"]   # 이 검사가 낼
 - masc 는 고른 파일들을 상대 경로 그대로 묶음 하나(`deliverable.tar`)로 만들어 블롭 저장소에 넣는다. 하네스 묶음은 `harness.tar` 다. 두 이름은 masc 가 정한다.
 - 검사는 정의의 `runner` 가 이름 붙인 검사 상자에서 돈다. 부른 Keeper 의 샌드박스 프로필과 상관없다. masc 호스트에 Docker 가 없어도 된다.
   - `runner` 는 runtime.toml 의 `[exec.ssh.endpoints.<이름>]` 이름이다. 선언에 없으면 `Runner_unknown` 으로 거절한다.
-  - 어느 Keeper 선언이 그 endpoint 를 `remote_endpoint` 로 적고 있으면 `Runner_shared_with_keeper` 로 거절한다. 그 Keeper 는 상자의 도구를 바꿀 수 있어서, 그 상자의 판정은 증거가 못 된다. 같은 base path 의 선언만 본다(`keeper_sandbox_ssh.mli` `own_endpoint_claim`).
+  - 어느 Keeper 의 `remote_endpoint` 가 같은 계정에 닿으면 `Runner_shared_with_keeper` 로 거절한다. 그 Keeper 는 상자의 도구를 바꿀 수 있어서, 그 상자의 판정은 증거가 못 된다.
+    - 같은 계정은 호스트·포트·사용자가 같다는 뜻이다. runtime.toml 은 한 계정에 이름 둘을 붙일 수 있어서, 이름이 아니라 계정으로 견준다(`lib/runtime/exec_ssh_endpoint.mli` `same_account`).
+    - 읽히지 않는 Keeper 선언이 있으면 그 Keeper 가 어느 상자를 쓰는지 모른다. 그때는 `Runner_claim_unread` 로 거절하고 그 Keeper 이름을 알린다.
+    - 같은 base path 의 선언만 본다. 지금 `own_endpoint_claim` 은 Keeper 하나를 놓고 묻는다(`keeper_sandbox_ssh.mli`). 층 3 이 endpoint 하나를 놓고 묻는 함수를 더한다.
   - microVM 상자는 VM 안에 sshd 를 띄워 같은 표로 선언한다. masc 의 microVM 손님은 Keeper 에 묶여 있어서 검사 상자로 쓰지 않는다(§1.6).
   - masc 는 실행마다 그 endpoint 의 `remote_root` 아래에 새 폴더를 만든다. `harness.tar` 와 `deliverable.tar` 를 옮기고, 그 폴더에서 `argv` 를 돌린다. 끝나면 폴더를 지운다.
   - 전송은 원격 Keeper 가 쓰는 OpenSSH 실행 경로다(§1.4). 그 경로는 Keeper 이름으로 실행 루트를 정한다. 층 3 이 Keeper 이름 없이 도는 검사용 실행 루트를 더한다.
@@ -232,7 +235,7 @@ steps = ["schema", "render", "text-overlap", "provenance"]   # 이 검사가 낼
   - `reason` 이 없는 `stopped`
   - 마지막 줄이 JSON 이 아닌 것
 - 판정이 아니면 그 출력은 「판정 아님」 기록으로 남고 `out.check_invalid` 가 울린다. 판정을 편한 기본값으로 바꾸지 않는다(`strict_parse_no_default`).
-  - `tool:<name>.out.failed` 로는 알릴 수 없다. 검사 도구의 시작 호출은 작업이 뜨면 성공으로 끝난다(`keeper_owned_job_runtime.ml` `finish` 가 `Tool_result.make_ok` 로 감싼다). 「판정 아님」은 나중에 작업이 끝나는 처리 경로에서 드러나고, 그 경로는 도구 dispatch 가 아니다(`patchbay_runtime.ml` `observe_tool_dispatch` 만 `Tool_failed` 를 낸다).
+  - `tool:<name>.out.failed` 로는 알릴 수 없다. 검사 도구의 시작 호출은 작업이 뜨면 성공으로 끝난다. 「판정 아님」은 나중에 작업이 끝나는 처리 경로에서 드러나고, 그 경로는 도구 dispatch 가 아니다(`patchbay_runtime.ml` `observe_tool_dispatch` 만 `Tool_failed` 를 낸다).
   - 그래서 그 처리 경로가 `check_invalid` 를 직접 울린다. 하네스가 늘 판정 아닌 줄을 내면 사슬은 줄지도 멈추지도 않는다. 템플릿은 이 잭을 `check_stopped` 처럼 사람에게 보낸다. 하네스를 고치는 것은 그룹 파일을 바꿀 수 있는 운영자다.
   - 끊긴 검사와 시작이 확인되지 않은 채 끝난 검사도 판정이 아니다. 이 둘은 부른 Keeper 나 운영자가 고른 결과라서 기록만 남고 잭은 울리지 않는다.
 - `failed` 는 고칠 수 있는 실패, `stopped` 는 고쳐서 될 일이 아닌 실패다. 키 유출, 범위 밖 파일 같은 것이다. 어느 쪽인지는 명령이 정한다.
@@ -241,7 +244,7 @@ steps = ["schema", "render", "text-overlap", "provenance"]   # 이 검사가 낼
 **사슬과 진척.** 진척은 사슬 안에서 정한다.
 
 - 사슬의 열쇠는 셋이다. Task, 검사 정의 다이제스트, 낸 파일 경로의 집합이다. 운영자가 정의를 바꾸거나, Keeper 가 내용이 다른 정의를 부르거나 다른 파일 집합을 내면 새 사슬이다. 이름이 달라도 네 칸이 같은 정의는 같은 사슬이다.
-- 한 사슬에서는 검사 하나만 돈다. 돌고 있는 동안 같은 사슬의 검사를 부르면 `Check_running` 으로 거절하고 돌고 있는 작업 id 를 알린다. 그래서 기록 순서가 시작 순서와 같다. 이 거절은 Task claim 처럼 같은 대상의 동시 쓰기를 막는다. 지난 기록이 아니라 지금 돌고 있는 작업을 읽는다. 잠금은 그 작업이 끝나거나 끊기면 풀린다. 취소가 아직 확인되지 않은 동안에는 잠금도 남는다(`config/tools/keeper_job_cancel.toml`). 대시보드는 그 상태를 그대로 보인다.
+- 한 사슬에서는 검사 하나만 돈다. 돌고 있는 동안 같은 사슬의 검사를 부르면 `Check_running` 으로 거절하고 돌고 있는 작업 id 를 알린다. 그래서 기록 순서가 시작 순서와 같다. 이 거절은 Task claim 처럼 같은 대상의 동시 쓰기를 막는다. 지난 기록이 아니라 지금 돌고 있는 작업을 읽는다. 잠금은 그 작업이 끝나거나 끊기면 풀린다. 취소가 아직 확인되지 않은 동안에는 잠금도 남는다. 대시보드는 그 상태를 그대로 보인다.
 - masc 는 판정을 기록하기 전에 같은 사슬의 앞 기록과 견준다.
   - 비교 기준은 마지막 `passed` 뒤에 나온 기록 가운데 가장 최근의 `failed` 다. `stopped` 와 「판정 아님」은 기준이 되지 않는다.
   - 기준이 없으면 `failed` 를 그대로 적는다(첫 실패).
@@ -286,7 +289,8 @@ steps = ["schema", "render", "text-overlap", "provenance"]   # 이 검사가 낼
 
 ### D4. 검사 상자 안내서
 
-- `docs/guides/` 에 검사 상자 안내서를 싣는다. 상자에 둘 것은 sshd, `sh`, `tar`, Node LTS, Chromium 이 도는 데 필요한 시스템 라이브러리다. runtime.toml 선언 예와 키 만드는 법도 적는다.
+- `docs/guides/` 에 검사 상자 안내서를 싣는다. 상자에 둘 것은 sshd, masc 실행 shim(`masc-exec-shim`), `sh`, `tar`, Node LTS, Chromium 이 도는 데 필요한 시스템 라이브러리다. runtime.toml 선언 예와 키 만드는 법도 적는다.
+- 실행마다 상자를 되돌리는 방법도 적는다. 버리는 사용자 계정이나 스냅숏에서 되살리는 VM 이 그 예다(§8).
 - 브라우저는 하네스 묶음에 싣는다. 프로젝트가 쓰는 Playwright 버전과 리비전이 맞아야 하기 때문이다. 상자에 하나를 고정해 두고 프로젝트가 그 버전을 쓰게 해도 된다.
 - 이 방식이 되는지는 단계 6 에서 잰다. 실제 SSH 검사 상자에서, 하네스 묶음의 Playwright 와 브라우저로 페이지 한 장을 렌더해 본다.
 - masc 는 상자의 도구 버전을 고정하지 않는다. 상자를 바꾸면 안내서대로 같은 렌더를 다시 돌려 본다.
@@ -376,7 +380,7 @@ steps = ["schema", "render", "text-overlap", "provenance"]   # 이 검사가 낼
 |---|---|---|
 | 1 | 그룹 `[requires]` 파싱, 그룹 카드 표시, 자리 고르기 화면의 순서, `saveKeeperGroup` 에 `requiredIdentities` 인자(빼면 파일의 목록을 그대로 둔다) | 그룹 파서의 「모르는 칸 거절」과 `saveKeeperGroup` 인자는 같은 PR 에서 바꾼다. `[requires]` 를 쓴 그룹 파일이 읽히고, 저장한 뒤 다시 읽어도 같다. 모르는 서비스 id 를 쓰는 저장은 거절된다. 연결 없는 구성원은 「자격 모자람」, 카탈로그를 못 읽은 구성원은 「읽지 못함」으로 보인다. Keeper 의 그룹 쓰기와 부팅은 그대로 된다 |
 | 2 | 폴더 템플릿 스캔, `Query.patchbay.templates` 에 `groups`, 프리셋 그룹 내용을 대시보드 코드에서 템플릿 폴더로 옮기기, 시트가 템플릿의 그룹 내용으로 만들기 | 실린 템플릿이 모두 읽힌다. 실리지 않은 그룹을 이은 템플릿은 거절된다. 같은 id 그룹이 있으면 그대로 쓰고 「기존 그룹 사용」으로 적는다 |
-| 3 | 그룹 `[check.<이름>]`, `saveKeeperGroup` 에 `checks` 인자(이름 붙은 정의 목록, 빼면 파일의 정의를 그대로 둔다), `Unknown_check` 거절, 검사 상자 실행 경로(정의의 `runner`, 프로필 무관), 검사 도구의 시작·상태·취소, 운영자 취소 mutation, 결과물 묶기, 사슬과 `Check_running`, 끝나는 경로에서 판정 기록, `Check_ref`, 네 잭, `check:` 증거와 `Same_as_checked` | 층 1 처럼 파서와 `saveKeeperGroup` 을 같이 바꾼다. 검사 정의 둘을 쓴 그룹 파일이 읽히고, 저장한 뒤 다시 읽어도 같다. 엔진 시나리오로 확인한다(`test/fixtures/patchbay_scenarios/`). 줄어드는 실패 둘 뒤에 줄지 않는 실패가 오면 `check_stopped` 로 사람 케이블에 닿는다. 정의를 바꾸거나 내용이 다른 정의를 부르면 새 사슬이 되고, 네 칸이 같은 두 정의는 같은 사슬이다. 없는 이름은 `Unknown_check` 로 거절된다. 앞 기록이 깨져 있으면 `Unread` 로 적히고 `check_stopped` 는 울리지 않는다. 목록에 없는 단계는 판정이 아니고, 그때 판정 잭 셋은 조용하고 `check_invalid` 만 울린다. 끊긴 검사는 어느 잭도 울리지 않는다. 원격 프로필 Keeper 도 검사를 부르고, 상태를 읽고, 끊을 수 있다. 끊으면 `Check_running` 이 풀린다. `runner` 가 비었거나, 선언에 없거나, 어느 Keeper 의 endpoint 면 `Runner_unset`·`Runner_unknown`·`Runner_shared_with_keeper` 로 거절된다. Docker 가 없는 호스트에서도 검사가 돈다 |
+| 3 | 그룹 `[check.<이름>]`, `saveKeeperGroup` 에 `checks` 인자(이름 붙은 정의 목록, 빼면 파일의 정의를 그대로 둔다), `Unknown_check` 거절, 검사 상자 실행 경로(정의의 `runner`, 프로필 무관), 검사 도구의 시작·상태·취소, 운영자 취소 mutation, 결과물 묶기, 사슬과 `Check_running`, 끝나는 경로에서 판정 기록, `Check_ref`, 네 잭, `check:` 증거와 `Same_as_checked` | 층 1 처럼 파서와 `saveKeeperGroup` 을 같이 바꾼다. 검사 정의 둘을 쓴 그룹 파일이 읽히고, 저장한 뒤 다시 읽어도 같다. 엔진 시나리오로 확인한다(`test/fixtures/patchbay_scenarios/`). 줄어드는 실패 둘 뒤에 줄지 않는 실패가 오면 `check_stopped` 로 사람 케이블에 닿는다. 정의를 바꾸거나 내용이 다른 정의를 부르면 새 사슬이 되고, 네 칸이 같은 두 정의는 같은 사슬이다. 없는 이름은 `Unknown_check` 로 거절된다. 앞 기록이 깨져 있으면 `Unread` 로 적히고 `check_stopped` 는 울리지 않는다. 목록에 없는 단계는 판정이 아니고, 그때 판정 잭 셋은 조용하고 `check_invalid` 만 울린다. 끊긴 검사는 어느 잭도 울리지 않는다. 원격 프로필 Keeper 도 검사를 부르고, 상태를 읽고, 끊을 수 있다. 끊으면 `Check_running` 이 풀린다. `runner` 가 비었거나, 선언에 없거나, 어느 Keeper 의 계정과 같으면 `Runner_unset`·`Runner_unknown`·`Runner_shared_with_keeper` 로 거절된다. 이름이 달라도 계정이 같으면 거절되고, 읽히지 않는 Keeper 선언이 있으면 `Runner_claim_unread` 로 거절된다. Docker 가 없는 호스트에서도 검사가 돈다 |
 | 4 | 진척 정리를 Rocq 로 증명하고 추출. 정리는 비어 있지 않은 집합의 열에 대해 세운다(「첫」·「줄었다」로 적힌 것의 수 ≤ 첫 집합의 크기). D3 은 첫 집합이 첫 실패의 `steps` 인 경우다. 그 집합이 정의의 `steps` 안에 있으니 `steps` 개수 상한이 따라 나온다. D5 는 첫 집합이 「첫 반려」로 적힌 반려의 결함 목록인 경우다. 층 3 과 층 5 가 같은 추출 코드를 쓴다 | `proofs/` 검사가 통과한다. 층 3 시나리오가 추출 코드로 그대로 통과한다 |
 | 5 | 반려의 `flaws`, `Verdict_rejected` 의 결함 목록, Task 레코드의 결함 반려 목록 칸과 진척 갈래(판정 커밋과 같은 backlog 쓰기, 칸 없는 Task 는 빈 목록), `verdict_stopped` 잭, 확인 검수 지시에 기준 목록과 새로 나온 결함 싣기 | 첫 반려와 줄어든 반려 뒤에 줄지 않는 반려가 오면 `verdict_rejected` 와 `verdict_stopped` 가 같이 울린다. 목록 없는 반려는 지금처럼 `verdict_rejected` 만 울린다. 빈 목록, 빈 id, 겹친 id 의 반려는 받지 않고, Goal 판정의 `flaws` 도 받지 않는다. release 뒤에도 사슬이 이어지고, 검증 실행이 64개 넘게 끝난 뒤에도 기준을 찾는다. 커밋이 어긋난 반려에는 줄이 생기지 않는다. 확인 검수 지시에 기준 목록과 새로 나온 결함이 실린다. 진척 갈래는 층 4 의 추출 코드로 계산한다 |
 | 6 | 검사 상자 안내서 | 안내서대로 준비한 실제 SSH 검사 상자에서 Node 가 뜨고, 하네스 묶음의 Playwright 와 브라우저로 페이지 한 장을 렌더한다 |
@@ -395,6 +399,7 @@ steps = ["schema", "render", "text-overlap", "provenance"]   # 이 검사가 낼
 - **맥락 없이 여는 검수**: 어떤 흐름은 앞 작업의 맥락 없이 검수하라고 한다. 판정 권한이 그 조건을 지키는지는 재지 않았다.
 - **하네스 묶음을 올리는 길**: 운영자가 하네스 묶음을 블롭 저장소에 올리고 다이제스트를 얻는 길은 층 3 에서 정한다.
 - **검사 상자의 네트워크**: masc 는 검사 상자의 네트워크를 막지 않는다. 바깥 서비스를 부르는 단계는 그 서비스 상태에 따라 판정이 달라진다. 막아야 하는 흐름이 생기면 따로 다룬다.
+- **검사 상자는 실행 사이에 남는다**: masc 는 실행 폴더만 지운다. 결과물은 Keeper 가 만든 것이라, 폴더 밖(홈 폴더, 캐시)에 남긴 것이 다음 판정을 바꿀 수 있다. 앞 RFC 판의 Docker 작업은 실행마다 새 컨테이너였다. 안내서는 실행마다 되돌리는 상자를 권한다(D4). 되돌림을 masc 가 맡아야 하면 따로 다룬다.
 - **검사 상자의 도구가 바뀌는 일**: masc 는 상자의 도구 버전을 고정하지 않는다. 사슬 중간에 상자 도구가 바뀌면 줄지 않는 실패로 보여 `check_stopped` 가 울릴 수 있다. 그때는 사람이 본다.
 - **모델 하한을 자격으로 둘지**: 단계마다 모델 등급 하한을 두는 흐름이 있다. masc 는 Provider·Model Free 가 원칙이다. 자리가 모델을 고르는 것이 그 원칙과 맞는지 따로 정한다. 원본에서는 이 하한이 설계가 고른 템플릿에 따라 바뀐다. 그룹 하나에 고정된 자격으로는 담기지 않으니, 정할 때 이 점을 같이 본다.
 - **책상 겸직**: §1.2 대로 Keeper 는 그룹 하나에 속하니, 한 Keeper 가 책상 둘을 맡을 수 없다. 작은 워크스페이스에서 불편하면 따로 다룬다.

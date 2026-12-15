@@ -742,7 +742,17 @@ let prepare_group_file ~config_root (group : t) =
               }
             in
             let path = group_file_path ~config_root ~id:group.id in
-            Ok (path, to_toml_string normalized))))
+            let contents = to_toml_string normalized in
+            (* The reader judges the text before it replaces the file. A value
+               the record holds but TOML cannot carry, such as bytes that are
+               not UTF-8, would otherwise save and leave the group unreadable,
+               and every Keeper in it without its instructions. *)
+            match parse_toml ~id:group.id contents with
+            | Ok _ -> Ok (path, contents)
+            | Error err ->
+                Error
+                  (Printf.sprintf "the group file would not read back: %s"
+                     (read_error_to_string err)))))
 
 let save_atomic ~config_root group =
   match prepare_group_file ~config_root group with

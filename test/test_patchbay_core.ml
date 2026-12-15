@@ -248,7 +248,34 @@ let test_group_toml_check_tables () =
           | Ok None -> Alcotest.fail "saved group is missing"
           | Error err ->
               Alcotest.failf "a date-shaped check name breaks the file: %s"
-                (Keeper_group_config.read_error_to_string err)));
+                (Keeper_group_config.read_error_to_string err));
+      (* A check accepts any word in argv, and TOML carries only UTF-8, so
+         the write has to refuse what the file could not hold. The group's
+         own name goes through the same write. *)
+      let not_utf8 = "\xff" in
+      let raw_word =
+        match
+          Keeper_group_check.make ~name:"page" ~runner:None ~harness_sha256:None
+            ~argv:[ "sh"; not_utf8 ] ~steps:[ "render" ]
+        with
+        | Ok check -> check
+        | Error reason -> Alcotest.failf "a word that is not UTF-8 is still a word: %s" reason
+      in
+      List.iter
+        (fun (label, unwritable) ->
+          with_temp_dir (fun config_root ->
+              match Keeper_group_config.save_atomic ~config_root unwritable with
+              | Ok () -> Alcotest.failf "%s must be refused before it is written" label
+              | Error reason ->
+                  Alcotest.(check bool)
+                    (label ^ " is refused as a file that would not read back")
+                    true
+                    (String.starts_with ~prefix:"the group file would not read back" reason);
+                  Alcotest.(check bool)
+                    (label ^ " leaves no file") false
+                    (Sys.file_exists (Keeper_group_config.group_file_path ~config_root ~id))))
+        [ ("an argv word that is not UTF-8", { group with checks = [ raw_word ] });
+          ("a group name that is not UTF-8", { group with name = "Page " ^ not_utf8 }) ]);
   let expect_schema_toml label toml =
     match Keeper_group_config.parse_toml ~id toml with
     | Error (Keeper_group_config.Invalid_schema _) -> ()

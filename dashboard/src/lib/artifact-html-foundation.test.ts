@@ -5,6 +5,7 @@ import {
   parseMascChartTable,
   prepareArtifactHtmlPreview,
   readArtifactFoundationTheme,
+  readDashboardStyleNonce,
 } from './artifact-html-foundation'
 
 afterEach(() => {
@@ -537,5 +538,81 @@ describe('parseMascChartTable & zero-JS SVG chart synthesis', () => {
     for (let i = 1; i < barRects.length; i += 1) {
       expect(barRects[i]!.x).toBeGreaterThanOrEqual(barRects[i - 1]!.right - 0.15)
     }
+  })
+})
+
+describe('style nonce of a preview', () => {
+  const raw = [
+    '<!DOCTYPE html><html><head><style>body { color: red }</style></head><body>',
+    '<style>p { margin: 0 }</style><p>Hi</p>',
+    '<svg viewBox="0 0 10 10"><style>circle { fill: blue }</style><circle r="4"></circle></svg>',
+    '</body></html>',
+  ].join('')
+
+  function styleNonces(html: string): Array<string | null> {
+    const doc = new DOMParser().parseFromString(html, 'text/html')
+    return [...doc.querySelectorAll('style')].map(styleEl => styleEl.getAttribute('nonce'))
+  }
+
+  it('puts the nonce on every sheet a preview holds: the foundation, the author, and SVG', () => {
+    const nonces = styleNonces(prepareArtifactHtmlPreview(raw, undefined, 'n0nce'))
+    expect(nonces).toEqual(['n0nce', 'n0nce', 'n0nce', 'n0nce'])
+  })
+
+  it('puts it on the author sheets of a document that turns the foundation off', () => {
+    const off = raw.replace('<html>', '<html data-masc-foundation="off">')
+    expect(styleNonces(prepareArtifactHtmlPreview(off, undefined, 'n0nce'))).toEqual(['n0nce', 'n0nce', 'n0nce'])
+  })
+
+  it('puts it on the sheets of a declarative shadow root, inside template content', () => {
+    const shadow = '<div><template shadowrootmode="open"><style>p { color: red }</style><p>Card</p></template></div>'
+    const out = prepareArtifactHtmlPreview(shadow, undefined, 'n0nce')
+    const doc = new DOMParser().parseFromString(out, 'text/html')
+    const template = doc.querySelector('template') as HTMLTemplateElement
+    expect(template.content.querySelector('style')?.getAttribute('nonce')).toBe('n0nce')
+  })
+
+  it('keeps a leading blank line of <pre> and <textarea> across the parse the frame does again', () => {
+    for (const foundation of ['on', 'off']) {
+      const source = `<!DOCTYPE html><html data-masc-foundation="${foundation}"><body><pre>\n\nA</pre><textarea>\n\nB</textarea></body></html>`
+      const once = prepareArtifactHtmlPreview(source, undefined, 'n0nce')
+      const framed = new DOMParser().parseFromString(once, 'text/html')
+      const authored = new DOMParser().parseFromString(source, 'text/html')
+      expect(framed.querySelector('pre')?.textContent).toBe(authored.querySelector('pre')?.textContent)
+      expect(framed.querySelector('textarea')?.textContent).toBe(authored.querySelector('textarea')?.textContent)
+      expect(prepareArtifactHtmlPreview(once, undefined, 'n0nce')).toBe(once)
+    }
+  })
+
+  it('keeps the blank line inside a template, and leaves SVG elements of those names alone', () => {
+    const source = [
+      '<div><template shadowrootmode="open"><pre>\n\nA</pre></template></div>',
+      '<svg><textarea>\nB</textarea><template></template></svg>',
+    ].join('')
+    const once = prepareArtifactHtmlPreview(source, undefined, 'n0nce')
+    expect(prepareArtifactHtmlPreview(once, undefined, 'n0nce')).toBe(once)
+    const framed = new DOMParser().parseFromString(once, 'text/html')
+    const template = framed.querySelector('div > template') as HTMLTemplateElement
+    expect(template.content.querySelector('pre')?.textContent).toBe('\nA')
+    expect(framed.querySelector('svg textarea')?.textContent).toBe('\nB')
+  })
+
+  it('leaves the sheets without one when no nonce is given, as for a download', () => {
+    expect(styleNonces(prepareArtifactHtmlPreview(raw))).toEqual([null, null, null, null])
+  })
+
+  it('reads the nonce of the page from its csp-nonce meta, and none where the page has no meta', () => {
+    const page = new DOMParser().parseFromString(
+      '<!DOCTYPE html><html><head><meta property="csp-nonce" nonce="abc123"></head><body></body></html>',
+      'text/html',
+    )
+    expect(readDashboardStyleNonce(page)).toBe('abc123')
+    // A browser hides the attribute of a page under a policy and keeps the property.
+    const meta = page.querySelector('meta[property="csp-nonce"]') as HTMLMetaElement
+    meta.setAttribute('nonce', '')
+    Object.defineProperty(meta, 'nonce', { configurable: true, value: 'hidden-attr' })
+    expect(readDashboardStyleNonce(page)).toBe('hidden-attr')
+    const bare = new DOMParser().parseFromString('<!DOCTYPE html><html><head></head></html>', 'text/html')
+    expect(readDashboardStyleNonce(bare)).toBeUndefined()
   })
 })

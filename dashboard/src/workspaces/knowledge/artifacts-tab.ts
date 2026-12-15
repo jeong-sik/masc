@@ -58,6 +58,7 @@ import { markViewSnapshot } from '../../core/observer'
 import {
   prepareArtifactHtmlPreview,
   readArtifactFoundationTheme,
+  readDashboardStyleNonce,
 } from '../../lib/artifact-html-foundation'
 import { formatRelativeTime } from '../../lib/format-time'
 import { containsWorkspaceMediaRef } from '../../lib/keeper-media'
@@ -558,15 +559,18 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     && !(needsHtmlMediaHydration && activeHtmlHydration === null)
     ? (activeHtmlHydration?.kind === 'ready' ? activeHtmlHydration.result.html : doc.content)
     : null
+  // The nonce of this answer of the page: it does not change while the page lives.
+  const styleNonce = useMemo(() => readDashboardStyleNonce(), [])
   const preparedHtmlSrcDoc = useMemo(
     () => (rawHtmlPreviewSource !== null
-      ? prepareArtifactHtmlPreview(rawHtmlPreviewSource, foundationTheme)
+      ? prepareArtifactHtmlPreview(rawHtmlPreviewSource, foundationTheme, styleNonce)
       : null),
-    [rawHtmlPreviewSource, foundationTheme],
+    [rawHtmlPreviewSource, foundationTheme, styleNonce],
   )
 
   // An HTML download is the page the preview shows: foundation styles, synthesized
-  // charts and inlined images, so it reads the same when opened from disk. Copy keeps
+  // charts and inlined images, so it reads the same when opened from disk. It carries
+  // no style nonce: that value belongs to one answer of the dashboard page. Copy keeps
   // the stored bytes for reuse.
   const downloadArtifact = (current: ArtifactDocumentData) => {
     if (typeof document === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return
@@ -574,7 +578,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     const ext = isHtml ? 'html' : 'md'
     const mime = isHtml ? 'text/html;charset=utf-8' : 'text/markdown;charset=utf-8'
     const body = isHtml
-      ? (preparedHtmlSrcDoc ?? prepareArtifactHtmlPreview(current.content, foundationTheme))
+      ? prepareArtifactHtmlPreview(rawHtmlPreviewSource ?? current.content, foundationTheme)
       : current.content
     const blob = new Blob([body], { type: mime })
     const url = URL.createObjectURL(blob)
@@ -593,7 +597,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
         </div>
       `
     }
-    const srcDoc = preparedHtmlSrcDoc ?? prepareArtifactHtmlPreview(current.content, foundationTheme)
+    const srcDoc = preparedHtmlSrcDoc ?? prepareArtifactHtmlPreview(current.content, foundationTheme, styleNonce)
     const warningParts: string[] = []
     if (activeHtmlHydration?.kind === 'ready') {
       if (activeHtmlHydration.result.failedCount > 0) {

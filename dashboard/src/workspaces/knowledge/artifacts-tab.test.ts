@@ -1492,6 +1492,11 @@ describe('ArtifactsTab HTML foundation preview and raw content preservation', ()
     })
     URL.revokeObjectURL = vi.fn()
     const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
+    // The nonce the server put on this answer of the dashboard page.
+    const nonceMeta = document.createElement('meta')
+    nonceMeta.setAttribute('property', 'csp-nonce')
+    nonceMeta.setAttribute('nonce', 'page-nonce')
+    document.head.append(nonceMeta)
 
     try {
       const view = render(html`
@@ -1505,7 +1510,7 @@ describe('ArtifactsTab HTML foundation preview and raw content preservation', ()
         expect(iframe?.getAttribute('sandbox')).toBe('')
         srcDoc = iframe?.getAttribute('srcdoc') ?? iframe?.srcdoc ?? ''
         expect(srcDoc.startsWith('<!DOCTYPE html>\n')).toBe(true)
-        expect(srcDoc).toContain('data-masc-artifact-foundation="v1"')
+        expect(srcDoc).toContain('data-masc-artifact-foundation="v1" nonce="page-nonce"')
         expect(srcDoc).toContain('data-masc-chart-preview="column"')
       })
 
@@ -1524,11 +1529,12 @@ describe('ArtifactsTab HTML foundation preview and raw content preservation', ()
       fireEvent.click(view.getByRole('button', { name: '본문 복사' }))
       await waitFor(() => expect(writeText).toHaveBeenCalledWith(rawHtml))
 
-      // Download button saves the page the preview shows
+      // Download button saves the page the preview shows, without the page's nonce
       fireEvent.click(view.getByRole('button', { name: '다운로드' }))
       expect(capturedBlobs.length).toBe(1)
-      expect(await capturedBlobs[0]!.text()).toBe(srcDoc)
+      expect(await capturedBlobs[0]!.text()).toBe(srcDoc.replaceAll(' nonce="page-nonce"', ''))
     } finally {
+      nonceMeta.remove()
       URL.createObjectURL = origCreateObjectURL
       URL.revokeObjectURL = origRevokeObjectURL
       clickSpy.mockRestore()

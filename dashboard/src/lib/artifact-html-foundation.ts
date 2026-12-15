@@ -1494,9 +1494,80 @@ function serializeDoctype(doctype: DocumentType | null): string {
   return `<!DOCTYPE ${doctype.name}>\n`
 }
 
+const DASHBOARD_STYLE_NONCE_META = 'meta[property="csp-nonce"]'
+
+/**
+ * The style nonce of this answer of the dashboard page, from the
+ * `<meta property="csp-nonce">` the server puts in its head (the name Vite's
+ * own loader reads). Undefined where the page has none: the dev server and
+ * tests send no content security policy, so no sheet needs one.
+ */
+export function readDashboardStyleNonce(
+  doc: Document | undefined = typeof document !== 'undefined' ? document : undefined,
+): string | undefined {
+  const meta = doc?.querySelector<HTMLMetaElement>(DASHBOARD_STYLE_NONCE_META)
+  if (!meta) return undefined
+  // A browser hides the attribute once the page has a policy; the property keeps it.
+  const nonce = meta.nonce || meta.getAttribute('nonce') || ''
+  return nonce === '' ? undefined : nonce
+}
+
+// A preview is an iframe srcdoc, and a srcdoc document runs under the policy
+// of the dashboard page. That policy lets in a <style> only when it carries the
+// nonce of the page's answer, so every sheet of the document gets it: the
+// foundation's and the author's own, in HTML, in SVG, and in the content of a
+// <template> (a declarative shadow root), which querySelectorAll does not enter.
+function applyStyleNonce(root: Document | DocumentFragment, nonce: string): void {
+  for (const styleEl of root.querySelectorAll('style')) {
+    styleEl.setAttribute('nonce', nonce)
+  }
+  for (const content of htmlTemplateContents(root)) {
+    applyStyleNonce(content, nonce)
+  }
+}
+
+// The content of each HTML <template> directly under `root`. An SVG or MathML
+// element named template has no content.
+function htmlTemplateContents(root: Document | DocumentFragment): DocumentFragment[] {
+  return [...root.querySelectorAll('template')].flatMap(template =>
+    template instanceof HTMLTemplateElement ? [template.content] : [])
+}
+
+const XHTML_NAMESPACE = 'http://www.w3.org/1999/xhtml'
+
+// The HTML parser drops a newline that comes right after a <pre>, <textarea>
+// or <listing> start tag, and outerHTML does not write one back. A text that
+// starts with a newline gets one more here, so the frame, which parses the
+// document again, reads the text the author wrote. Elements of the same name
+// in SVG or MathML lose nothing and are left alone.
+function keepLeadingNewlines(root: Document | DocumentFragment): void {
+  for (const el of root.querySelectorAll('pre, textarea, listing')) {
+    if (el.namespaceURI !== XHTML_NAMESPACE) continue
+    const first = el.firstChild
+    if (first !== null && first.nodeType === Node.TEXT_NODE && first.textContent?.startsWith('\n')) {
+      first.textContent = `\n${first.textContent}`
+    }
+  }
+  for (const content of htmlTemplateContents(root)) {
+    keepLeadingNewlines(content)
+  }
+}
+
+function serializeDocument(doc: Document, htmlEl: HTMLElement): string {
+  keepLeadingNewlines(doc)
+  return serializeDoctype(doc.doctype) + htmlEl.outerHTML
+}
+
+/**
+ * The document an HTML artifact preview shows: the foundation sheet and
+ * synthesized charts added to `rawHtml`. With `styleNonce`, every `<style>`
+ * carries it, as the dashboard page's policy requires of a preview; a
+ * download is prepared without one.
+ */
 export function prepareArtifactHtmlPreview(
   rawHtml: string,
   theme?: ArtifactFoundationTheme,
+  styleNonce?: string,
 ): string {
   if (typeof DOMParser === 'undefined') {
     return rawHtml
@@ -1507,7 +1578,9 @@ export function prepareArtifactHtmlPreview(
   if (!htmlEl) return rawHtml
 
   if (htmlEl.getAttribute('data-masc-foundation')?.trim().toLowerCase() === 'off') {
-    return rawHtml
+    if (styleNonce === undefined) return rawHtml
+    applyStyleNonce(parsed, styleNonce)
+    return serializeDocument(parsed, htmlEl)
   }
 
   const activeTheme = theme ?? readArtifactFoundationTheme()
@@ -1537,8 +1610,7 @@ export function prepareArtifactHtmlPreview(
   }
 
   enhanceMascChartFigures(parsed)
+  if (styleNonce !== undefined) applyStyleNonce(parsed, styleNonce)
 
-  const doctypePrefix = serializeDoctype(parsed.doctype)
-
-  return doctypePrefix + htmlEl.outerHTML
+  return serializeDocument(parsed, htmlEl)
 }

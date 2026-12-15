@@ -547,7 +547,7 @@ let poke_inbound_webhook state _actor request reqd =
                 (`Assoc ["error", `String detail])
           | Error Declaration_changed ->
               respond_no_store ~status:`Conflict request reqd
-                (`Assoc ["error", `String "webhook declaration changed"])
+                (`Assoc ["code", `String "declaration_changed"; "error", `String "webhook declaration changed"])
           | Error Delivery_conflict ->
               respond_no_store ~status:`Conflict request reqd
                 (`Assoc ["error", `String "delivery conflict"])

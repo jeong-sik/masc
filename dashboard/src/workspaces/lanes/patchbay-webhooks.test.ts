@@ -119,6 +119,22 @@ const snapshotWithWebhook: PatchbaySnapshot = {
   unresolvedKeepers: [],
 }
 
+// A successful declaration save is followed by a real inventory refresh.
+// Returning the default 404 here tells the rack the installation is gone.
+function savedUdpInventory(revision: string) {
+  return jsonResponse({ complete: true, declarations: [{
+    installation_id: 'webhook', run_id: 'ops', package_id: 'webhook', file_name: 'webhook.toml',
+    source_path: multiPortWebhookDecl.sourcePath, source_revision: revision, enabled: true,
+    operator_authority: true, forbids_binding_sources: true, forbids_binding_records: true,
+    available_outputs: ['udp'], available_actions: [], bindings: [{
+      id: 'udp-in', direction: 'inbound', port: 'udp', identity: { kind: 'installation' },
+      protocol: 'masc_v1', destination: null, endpoint_path: '/api/v1/lane-webhooks/webhook/udp-in',
+      patchbay_jack: 'addon:ops/webhook.out.udp', secret_name: 'udp-in_key',
+      timestamp_tolerance_seconds: null, credential_status: 'ready', can_provision: true,
+    }],
+  }] })
+}
+
 function makeStubTransport(): PatchbayTransport {
   return {
     loadSnapshot: vi.fn(async () => ok(snapshotWithWebhook)),
@@ -603,6 +619,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
+      if (url === '/api/v1/lane-addons/webhooks') return savedUdpInventory(freshRevision)
       if (url.startsWith('/api/v1/lane-addons/declaration?source_path=')) {
         return jsonResponse({
           file_name: 'webhook.toml',
@@ -776,7 +793,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     expect(view.getByTestId('pb-wiz-command').textContent).not.toContain(generatedKey)
   })
 
-  it('auto-creates a signal-hub installation from package-catalog when declarations are empty, and handles outbound Discord + key retry honestly', async () => {
+  it.each([200, 409])('auto-creates an outbound Discord connection and checks the revision on key retry (%s)', async retryStatus => {
     const calls: string[] = []
     let keyAttempts = 0
 
@@ -819,6 +836,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
         if (keyAttempts === 1) {
           return jsonResponse({ error: 'temporary keystore lock' }, 503)
         }
+        if (retryStatus === 409) return jsonResponse({ error: 'declaration changed' }, retryStatus)
         return jsonResponse({ state: 'provisioned', installation_id: 'webhook-hub', binding_id: 'alert-discord' })
       }
       return jsonResponse({}, 404)
@@ -882,6 +900,12 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
       fireEvent.click(retryBtn!)
     })
     expect(keyAttempts).toBe(2)
+    if (retryStatus === 409) {
+      expect(view.queryByTestId('pb-trigger-wizard-done')).toBeNull()
+      expect(view.container.textContent).toContain('연결 설정이나 권한이 바뀌었습니다')
+      expect(wiredCalls).toHaveLength(1)
+      return
+    }
     expect(view.queryByText('서명 키 다시 저장')).toBeNull()
     expect(view.queryByTestId('pb-wiz-test-poke')).toBeNull()
     expect(view.getByTestId('pb-wiz-wire-status').getAttribute('data-tone')).toBe('warn')
@@ -1778,6 +1802,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
+      if (url === '/api/v1/lane-addons/webhooks') return savedUdpInventory(freshRevision)
       if (url.startsWith('/api/v1/lane-addons/declaration?source_path=')) {
         return jsonResponse({
           file_name: 'webhook.toml',
@@ -2561,6 +2586,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     // Initially picked multiPortWebhookDecl ("webhook").
     expect(view.getByTestId('pb-wiz-route-preview').textContent).toContain('addon:ops/webhook.out.github_event')
 
+    fireEvent.input(view.getByTestId('pb-wiz-secret'), { target: { value: 'private-removed-secret' } })
     // Remove "webhook" while "webhook-secondary" remains -> must stay on fresh module creation with notice, never silently jump to webhook-secondary.
     view.rerender(html`
       <${PatchbayTriggerWizard}
@@ -2577,6 +2603,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     })
     expect(view.getByTestId('pb-wiz-route-preview').textContent).toContain('addon:default/webhook-hub.out.github_event')
     expect(view.getByTestId('pb-wiz-route-preview').textContent).not.toContain('webhook-secondary')
+    expect((view.getByTestId('pb-wiz-secret') as HTMLInputElement).value).not.toBe('private-removed-secret')
   })
 
   it.each([
@@ -2699,7 +2726,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     const drawer = (ids: string[]) => html`
       <${PatchbayWebhooksDrawer}
         open=${true} initialTab="wizard" keepers=${['review.in.ops']} loading=${false} error=${null}
-        declarations=${[{ ...multiPortWebhookDecl, bindings: ids.map(git) }]}
+        declarations=${[{ ...multiPortWebhookDecl, sourceRevision: (ids.length > 1 ? 'b' : 'a').repeat(64), bindings: ids.map(git) }]}
         selectedInstallationId="webhook" onSelectInstallation=${vi.fn()} onClose=${vi.fn()} onRefreshAll=${vi.fn()}
         onWireCable=${async (fromJack: string, toJack: string) => ({ state: 'draft_added', patchName: 'demo', fromJack, toJack })}
       />
@@ -3012,7 +3039,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     expect(view.getByTestId('pb-wiz-quick-wh-github').textContent).toContain('@bob')
   })
 
-  it('supports 1-click quick connect on Step 1 with preferredKeeper, inline secret replace, and inline patch activation', async () => {
+  it.each(['success', 'first', 'activate', 'replace', 'signal'])('checks the selected declaration through the wizard (%s)', async conflict => {
     const provisionedKeys: string[] = []
     const submittedPorts: string[] = []
     const baseDoc = {
@@ -3031,7 +3058,8 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
       const method = (init?.method ?? 'GET').toUpperCase()
       if (method === 'GET' && url.includes('/api/v1/lane-addons/declaration?')) {
-        return jsonResponse(baseDoc)
+        return jsonResponse(submittedPorts.length
+          ? { ...baseDoc, source_revision: conflict === 'activate' ? 'rev-3' : 'rev-2' } : baseDoc)
       }
       if (method === 'POST' && url.includes('/api/v1/lane-addons/declaration/edit')) {
         const { change } = JSON.parse(String(init?.body))
@@ -3052,6 +3080,9 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
           binding_id: string
         }
         provisionedKeys.push(`${body.expected_source_revision}:${body.key}`)
+        if (conflict === 'first' || conflict === 'signal' || (conflict === 'replace' && provisionedKeys.length > 1)) {
+          return jsonResponse({ error: 'webhook declaration changed' }, 409)
+        }
         return jsonResponse({
           state: 'provisioned',
           installation_id: body.installation_id,
@@ -3062,6 +3093,8 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     }) as typeof fetch
 
     const wired: Array<{ fromJack: string; toJack: string }> = []
+    const onRefresh = vi.fn()
+    const onSignalConfigured = vi.fn()
     const onActivatePatch = vi.fn(async () => ({ ok: true as const, patchName: 'ops-flow', patchEnabled: true }))
     const view = render(html`
       <${PatchbayTriggerWizard}
@@ -3073,7 +3106,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
         groups=${[]}
         activePatchName="ops-flow"
         onSelectInstallation=${vi.fn()}
-        onRefreshAll=${vi.fn()}
+        onRefreshAll=${onRefresh} onSignalConfigured=${onSignalConfigured}
         onWireCable=${async (fromJack: string, toJack: string) => {
           wired.push({ fromJack, toJack })
           return { state: 'saved', patchName: 'ops-flow', patchEnabled: false, fromJack, toJack }
@@ -3092,7 +3125,19 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     expect(quickBtn.textContent).toContain('@bob')
 
     // Click 1 inside wizard -> skips Step 2 and finishes in Step 3 wired directly to @bob.
-    await act(async () => { fireEvent.click(quickBtn) })
+    if (conflict === 'signal') {
+      fireEvent.click(view.getByTestId('pb-wiz-choice-sig-udp'))
+      await act(async () => { fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2')) })
+    } else await act(async () => { fireEvent.click(quickBtn) })
+    if (conflict === 'first' || conflict === 'signal') {
+      expect(provisionedKeys).toHaveLength(1)
+      expect(onRefresh).toHaveBeenCalledTimes(1)
+      expect(wired).toHaveLength(0)
+      expect(onSignalConfigured).not.toHaveBeenCalled()
+      expect(view.queryByTestId('pb-trigger-wizard-done')).toBeNull()
+      expect(view.container.textContent).toContain('연결 설정이나 권한이 바뀌었습니다')
+      return
+    }
     expect(view.getByTestId('pb-trigger-wizard-done')).not.toBeNull()
     // The existing GitHub output belongs to another binding. Both the
     // edited declaration and the new cable must use the same free port.
@@ -3105,6 +3150,11 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     // Wire banner offers 1-click patch activation because patchEnabled was false.
     expect(view.getByTestId('pb-wiz-wire-status').getAttribute('data-tone')).toBe('warn')
     await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-activate-patch')) })
+    if (conflict === 'activate') {
+      expect(onActivatePatch).not.toHaveBeenCalled()
+      expect(view.queryByTestId('pb-trigger-wizard-done')).toBeNull()
+      return
+    }
     expect(onActivatePatch).toHaveBeenCalledTimes(1)
     expect(view.getByTestId('pb-wiz-wire-status').getAttribute('data-tone')).toBe('ok')
 
@@ -3116,6 +3166,10 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     await act(async () => { fireEvent.submit(view.getByTestId('pb-wiz-replace-secret-form')) })
     expect(provisionedKeys).toHaveLength(2)
     expect(provisionedKeys[1]).toBe('rev-2:gh_vendor_secret_123456')
+    if (conflict === 'replace') {
+      expect(view.queryByTestId('pb-trigger-wizard-done')).toBeNull()
+      expect(view.container.textContent).not.toContain('gh_vendor_secret_123456')
+    }
   })
 
   it('ends a quick Apps Script connection with code to paste, holding the new token only when asked', async () => {

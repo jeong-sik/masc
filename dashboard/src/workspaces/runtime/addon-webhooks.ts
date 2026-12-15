@@ -150,7 +150,7 @@ export interface WebhookDeclarationInventory {
 }
 
 export type WebhookEditorChange = WebhookChange | Extract<RootFieldChange, { kind: 'set_operator_authority' }>
-type WebhookSource = Pick<WebhookDeclarationInventory, 'installationId' | 'sourcePath' | 'sourceRevision'>
+export type WebhookSource = Pick<WebhookDeclarationInventory, 'installationId' | 'fileName' | 'sourcePath' | 'sourceRevision'>
 
 export function webhookSelectionKey(source: WebhookSource) {
   return JSON.stringify([source.installationId, source.sourcePath, source.sourceRevision])
@@ -158,7 +158,7 @@ export function webhookSelectionKey(source: WebhookSource) {
 
 // Match the freshly read file against the selection that supplied this
 // action, even when a different file now has the same installation ID.
-export function matchesWebhookSource(file: DeclarationDocument, selection: WebhookDeclarationInventory) {
+export function matchesWebhookSource(file: DeclarationDocument, selection: WebhookSource) {
   return file.sourcePath === selection.sourcePath && file.fileName === selection.fileName
     && (file.installationId === undefined || file.installationId === selection.installationId)
     && file.sourceRevision === selection.sourceRevision

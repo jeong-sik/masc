@@ -42,6 +42,7 @@ import {
   type SignalTriggerTransportInfo,
   type WebhookBindingInventory,
   type WebhookDeclarationInventory,
+  type WebhookSource,
 } from '../runtime/addon-webhooks'
 import { AddonWebhooksPanel } from '../runtime/addon-webhooks-panel'
 import { PatchbayTriggerLogsPanel } from './patchbay-trigger-logs'
@@ -136,8 +137,8 @@ async function copyText(label: string, text: string): Promise<void> {
   pushShellToast('클립보드에 복사하지 못했습니다. 직접 선택해 복사해 주세요.', 'info')
 }
 
-function settingKey(installationId: string, bindingId: string, port: string): string {
-  return JSON.stringify([installationId, bindingId, port])
+function settingKey(installation: WebhookSource, bindingId: string, port: string): string {
+  return JSON.stringify([webhookSelectionKey(installation), bindingId, port])
 }
 
 // Classify each binding once. Multiple routes can share the same output jack.
@@ -154,7 +155,7 @@ function signalCards(decl: WebhookDeclarationInventory, settings: Readonly<Recor
     const matches = byKind.get(tr.id)
     const slots: readonly (WebhookBindingInventory | null)[] = matches ?? [null]
     return slots.map((bound) => {
-      const argKey = bound === null ? tr.id : settingKey(decl.installationId, bound.id, bound.port)
+      const argKey = bound === null ? tr.id : settingKey(decl, bound.id, bound.port)
       const argVal = settings[argKey] ?? tr.defaultArgValue
       const error = signalArgumentError(tr.id, argVal)
       const route: SignalHubBundleRoute | null = bound?.endpointPath ? {
@@ -213,8 +214,8 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
 
   const [signalCategory, setSignalCategory] = useState<'all' | SignalTriggerCategory>('all')
   const [signalArgs, setSignalArgs] = useState<Readonly<Record<string, string>>>({})
-  const rememberSignal = (installationId: string, bindingId: string, port: string, value: string) => {
-    const key = settingKey(installationId, bindingId, port)
+  const rememberSignal = (installation: WebhookSource, bindingId: string, port: string, value: string) => {
+    const key = settingKey(installation, bindingId, port)
     setSignalArgs((current) => ({ ...current, [key]: value }))
   }
   useEffect(() => {
@@ -995,7 +996,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
                             placeholder=${tr.defaultArgValue || '비워 두면 전체 감지'}
                             onInput=${(e: SyntheticEvent) => {
                               const next = (e.currentTarget as HTMLInputElement).value
-                              rememberSignal(picked.installationId, bound.id, bound.port, next)
+                              rememberSignal(picked, bound.id, bound.port, next)
                             }}
                           />
                         </label>

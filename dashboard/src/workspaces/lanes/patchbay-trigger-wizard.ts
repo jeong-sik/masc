@@ -36,7 +36,7 @@ import {
   Trash2,
   Zap,
 } from 'lucide-react'
-import { apiGet, apiMutate } from '../../core'
+import { apiGet, apiMutate, type ApiError } from '../../core'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { isImeComposing } from '../../lib/keyboard'
 import { splitJackMarker } from './patchbay-model'
@@ -96,6 +96,7 @@ import {
   type SignalTriggerCategory,
   type SignalTriggerKind,
   type WebhookDeclarationInventory,
+  type WebhookSource,
   type WebhookTunnelProviderId,
   type WebhookTunnelStatus,
 } from '../runtime/addon-webhooks'
@@ -424,7 +425,7 @@ export interface PatchbayTriggerWizardProps {
   readonly onWireCable?: (fromJack: string, toJack: string) => Promise<WizardWireOutcome>
   readonly onSaveDraftPatch?: (target: WizardPatchActionTarget) => Promise<WizardPatchActionOutcome>
   readonly onActivatePatch?: (target: WizardPatchActionTarget) => Promise<WizardPatchActionOutcome>
-  readonly onSignalConfigured?: (installation: string, binding: string, port: string, value: string) => void
+  readonly onSignalConfigured?: (installation: WebhookSource, binding: string, port: string, value: string) => void
   readonly onOpenAdvancedTab?: (tab: 'webhooks' | 'signals' | 'logs') => void
 }
 
@@ -440,12 +441,26 @@ function groupLabel(group: WizardGroupOption): string {
 type GroupInPort = 'dispatch_one' | 'broadcast'
 type OutboundSourceEvent = 'turn_closed' | 'task_submitted' | 'all'
 
-interface WizardCompletion {
+function credentialRefused(error: ApiError) {
+  return error.status === 403 || error.status === 409 || error.kind === 'conflict_cas'
+}
+
+// A combined declaration save and key write can finish before the
+// inventory read returns. The previous snapshot is tolerated only until
+// the saved one has been seen. Any third revision invalidates the recipe.
+function replacedBinding(props: PatchbayTriggerWizardProps, source: WebhookSource, previousKey: string | null) {
+  const current = props.declarations.find(d => d.installationId === source.installationId)
+  if (!current) return !props.loading && previousKey !== null
+  const key = webhookSelectionKey(current)
+  return key !== webhookSelectionKey(source) && key !== previousKey
+}
+
+interface WizardCompletion extends WebhookSource {
+  readonly previousKey: string | null
   readonly createdEpoch: number
   readonly choice: WizardTriggerChoice
   readonly direction: 'inbound' | 'outbound'
   readonly protocol: WebhookProtocol
-  readonly installationId: string
   readonly runId: string
   readonly bindingId: string
   readonly port: string
@@ -455,7 +470,6 @@ interface WizardCompletion {
   readonly toleranceSeconds: number | null
   readonly signalArg: string
   readonly identity: WebhookIdentity
-  readonly sourceRevision: string
   readonly keyProvisioned: boolean
   readonly providerKeyPending: boolean
   readonly keyCanRetry: boolean
@@ -736,8 +750,8 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     setReplaceSecretError(null)
   }, [])
 
-  const resetForEpochChangeRef = useRef<() => void>(() => {})
-  resetForEpochChangeRef.current = () => {
+  const resetWizardRef = useRef<() => void>(() => {})
+  resetWizardRef.current = () => {
     pokeEvidenceAbortRef.current?.abort()
     tunnelAbortRef.current?.abort()
     remoteAbortRef.current?.abort()
@@ -851,11 +865,32 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     const handleEpochAdvance = (nextEpoch: number) => {
       if (lastEpochRef.current === nextEpoch) return
       lastEpochRef.current = nextEpoch
-      resetForEpochChangeRef.current()
+      resetWizardRef.current()
     }
     handleEpochAdvance(epoch)
     return sessionEpoch.subscribe(handleEpochAdvance)
   }, [epoch])
+
+  const invalidateBinding = () => {
+    resetWizardRef.current()
+    setInstallReconcileNotice('연결 설정이나 권한이 바뀌었습니다. 저장된 모듈을 확인하고 다시 선택해 주세요.')
+    onRefreshAllRef.current()
+  }
+  const checkCompletedBinding = useEffectEvent(() => {
+    if (!completion) return
+    if (replacedBinding(props, completion, completion.previousKey)) {
+      invalidateBinding()
+      return
+    }
+    const current = declarations.find(d => d.installationId === completion.installationId)
+    if (current && webhookSelectionKey(current) === webhookSelectionKey(completion)
+      && completion.previousKey !== webhookSelectionKey(current)) {
+      setCompletion({ ...completion, previousKey: webhookSelectionKey(current) })
+    }
+  })
+  useEffect(() => {
+    if (step === 3) checkCompletedBinding()
+  }, [step, declarations, props.loading])
 
   const refreshTunnelStatus = useCallback(async (preserveError = false) => {
     tunnelAbortRef.current?.abort()
@@ -1152,6 +1187,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
       if (!mountedRef.current || !isEpochCurrent(startEpoch) || remoteSubmitGenRef.current !== gen) return
       if (!res.ok) {
         if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return
+        if (res.error.code === 'declaration_changed') return invalidateBinding()
         setRemoteError(res.error.message)
         if (res.error.status === 409 || res.error.kind === 'conflict_cas') {
           onRefreshAllRef.current()
@@ -1182,6 +1218,18 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     }
   }
 
+  const newInstallationSecrets = (choice: WizardTriggerChoice, proto: WebhookProtocol) => {
+    clearTransientFields()
+    generateSecret(proto)
+    setSignalArg(choice.argDefault ?? '')
+    if (choice.signalKind === 'websocket' || choice.signalKind === 'call_poke') {
+      setEphemeralBridgeToken(generateBridgeToken())
+    }
+  }
+  const clearRemovedInstallation = useEffectEvent(() => {
+    if (selectedChoice) newInstallationSecrets(selectedChoice, protocol)
+  })
+
   // Reconcile if the selected installation disappears while the user is on Step 2,
   // or if declarations finish loading after a cold deep-link started on CREATE_NEW_INSTALLATION.
   useEffect(() => {
@@ -1206,6 +1254,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
       return
     }
     if (!dynamicDecls.some((d) => d.installationId === targetInstallId)) {
+      clearRemovedInstallation()
       setPendingInstallation(null)
       setTargetInstallId(CREATE_NEW_INSTALLATION)
       setIdentityKind('installation')
@@ -1252,6 +1301,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     change: 'trigger' | 'installation' | 'direction',
   ) => {
     const defaults = computeDefaultsForChoiceAndDirection(choice, dir, installId)
+    if (change === 'installation' && installId !== targetInstallId) newInstallationSecrets(choice, defaults.proto)
     if (change === 'direction' && dir !== direction) {
       // A key pasted for one sender must not follow a different destination.
       generateSecret(defaults.proto)
@@ -1684,6 +1734,16 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
         savedDoc = savedRes.value.document
       }
 
+      const savedSource = { installationId: installId, fileName: savedDoc.fileName, sourcePath: savedDoc.sourcePath, sourceRevision: savedDoc.sourceRevision }
+      const previousKey = targetDecl ? webhookSelectionKey(targetDecl) : null
+      const invalidated = () => replacedBinding(wireRef.current, savedSource, previousKey)
+      const stop = () => {
+        refreshed = true
+        invalidateBinding()
+      }
+      if ((savedDoc.installationId !== undefined && savedDoc.installationId !== installId)
+        || (targetDecl && savedDoc.sourcePath !== targetDecl.sourcePath) || invalidated()) return stop()
+
       // Step 3: Provision signing key immediately against the fresh saved sourceRevision.
       setBusyStage('3/4 서명 키 등록 중...')
       const provReq = {
@@ -1696,6 +1756,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
         ? await provisionKeeperWebhookKey(effectiveIdentity.keeper, provReq)
         : await provisionInstallationWebhookKey(provReq)
       if (!stillActive()) return
+      if (invalidated() || (!provRes.ok && credentialRefused(provRes.error))) return stop()
       let keyProvisioned = false
       let keyCanRetry = false
       let keyError: string | null = null
@@ -1703,9 +1764,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
         keyProvisioned = true
       } else if (provRes.error.kind !== 'aborted' && provRes.error.kind !== 'epoch_stale') {
         keyError = provRes.error.message
-        keyCanRetry = provRes.error.status !== 403
-          && provRes.error.status !== 409
-          && provRes.error.kind !== 'conflict_cas'
+        keyCanRetry = true
       } else {
         return
       }
@@ -1737,6 +1796,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
         setBusyStage('4/4 Patchbay 케이블 자동 연결 중...')
         wireOutcome = await wireFn(resolvedJacks.fromJack, resolvedJacks.toJack)
         if (!stillActive()) return
+        if (invalidated()) return stop()
       }
 
       const patchbayJack = params.direction === 'inbound'
@@ -1747,7 +1807,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
         : null
 
       if (params.choice.signalKind !== undefined) {
-        props.onSignalConfigured?.(installId, draftCheck.value.webhookId, finalPort, params.signalArg)
+        wireRef.current.onSignalConfigured?.(savedSource, draftCheck.value.webhookId, finalPort, params.signalArg)
       }
       onSelectInstallationRef.current(installId)
       refreshed = true
@@ -1778,7 +1838,10 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
           : null,
         signalArg: params.signalArg,
         identity: effectiveIdentity,
+        fileName: savedDoc.fileName,
+        sourcePath: savedDoc.sourcePath,
         sourceRevision: savedDoc.sourceRevision,
+        previousKey,
         keyProvisioned,
         providerKeyPending,
         keyCanRetry,
@@ -1949,10 +2012,8 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
       if (!stillActive()) return
       if (!res.ok) {
         if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return
+        if (credentialRefused(res.error)) return invalidateBinding()
         setReplaceSecretError(res.error.message)
-        if (res.error.status === 409 || res.error.kind === 'conflict_cas') {
-          onRefreshAllRef.current()
-        }
         return
       }
       setEphemeralSecret(trimmed)
@@ -1996,6 +2057,16 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     setPatchActionBusy(true)
     setPatchActionError(null)
     try {
+      const read = await apiGet<DeclarationDocument>(
+        `${DECLARATION_PATH}?source_path=${encodeURIComponent(completion.sourcePath)}`,
+        { decode: raw => decodeDeclarationDocument(raw, `GET ${DECLARATION_PATH}`) },
+      )
+      if (!stillActive()) return
+      if (!read.ok) {
+        setPatchActionError('현재 연결 설정을 확인하지 못했습니다. 다시 시도해 주세요.')
+        return
+      }
+      if (!matchesWebhookSource(read.value, completion)) return invalidateBinding()
       const res = await fn(actionTarget)
       if (!stillActive()) return
       if (!res.ok) {
@@ -2068,21 +2139,8 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
         }
         onRefreshAllRef.current()
       } else if (res.error.kind !== 'aborted' && res.error.kind !== 'epoch_stale') {
-        const fatal = res.error.status === 403 || res.error.status === 409 || res.error.kind === 'conflict_cas'
-        if (res.error.status === 409 || res.error.kind === 'conflict_cas') {
-          onRefreshAllRef.current()
-        }
-        setCompletion((cur) =>
-          cur === null
-            ? null
-            : {
-                ...cur,
-                keyCanRetry: !fatal,
-                keyError: res.error.status === 409 || res.error.kind === 'conflict_cas'
-                  ? `선언 파일이 그사이 변경되었습니다 (${res.error.message}). 상세 관리 탭에서 최신 상태로 키를 저장해 주세요.`
-                  : res.error.message,
-              },
-        )
+        if (credentialRefused(res.error)) return invalidateBinding()
+        setCompletion(cur => cur && { ...cur, keyError: res.error.message })
       }
     } finally {
       if (credentialWriteGenRef.current === gen) {
@@ -2125,6 +2183,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
       if (!mountedRef.current || pokeGenRef.current !== gen || !isEpochCurrent(startEpoch)) return
       if (!res.ok) {
         if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return
+        if (res.error.code === 'declaration_changed') return invalidateBinding()
         setPokeError(res.error.message)
         return
       }

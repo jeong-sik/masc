@@ -18,14 +18,19 @@ OpenCode는 응답마다 얼마를 썼는지 알려 준다. masc는 이 값을 �
 
 ```json
 "usage": {
-  "prompt_tokens": 1200,
-  "completion_tokens": 300,
+  "prompt_tokens": 37,
+  "completion_tokens": 16,
   "cost": 0,
-  "opencode": { "billing_source": "go-plus", "list_cost": 0.00412, "allowance": 0.00412 }
+  "opencode": {
+    "billing_source": "go-plus",
+    "list_cost": 3.03e-05,
+    "allowance": 3.636e-05,
+    "tokens": { "input": 37, "output": 16, "reasoning": 13, "cache_read": 0, "cache_write_5m": 0, "cache_write_1h": 0 }
+  }
 }
 ```
 
-위 값은 모양을 보이는 예시다. 뜻은 [Inference API 문서](https://opencode.ai/docs/console/api/inference/)를 따른다(2026-12-15 확인).
+위 값은 2026-12-15에 `https://opencode.ai/zen/go/v1/chat/completions`로 스트리밍 요청 한 번을 보내 받은 마지막 `usage`다(토큰 필드 일부는 줄였다). 필드의 뜻은 [Inference API 문서](https://opencode.ai/docs/console/api/inference/)를 따른다.
 
 | 필드 | 뜻 |
 |---|---|
@@ -45,13 +50,17 @@ OpenCode는 응답마다 얼마를 썼는지 알려 준다. masc는 이 값을 �
 - Keeper 턴이 아닌 호출은 다루지 않는다. 장부에 행을 쓰는 호출은 Keeper 턴뿐이다.
 - Anthropic 형식 경로는 다루지 않는다. `config/runtime.toml`의 OpenCode Go는 `openai-compatible-http`다.
 
-## 구현 전에 확인할 것
+## 확인한 것
 
-masc는 `https://opencode.ai/zen/go/v1`을 호출한다. 문서는 `/inference` 경로를 설명한다.
+masc는 `https://opencode.ai/zen/go/v1`을 호출한다. 문서는 `/inference` 경로를 설명한다. masc가 쓰는 경로가 문서의 값을 주는지 실제 요청으로 확인했다.
 
-`config/runtime.toml` 주석에는 이 경로에서 `billing_source`가 `go-plus`로 온 것을 2026-11-04에 봤다고 적혀 있다. `list_cost`와 `allowance`가 이 경로에서도 오는지는 확인하지 못했다.
+- 모델 `deepseek-v4.1-flash`, `stream: true`, `stream_options.include_usage: true`, `reasoning_effort: low`, `max_tokens: 32`. Go 한도를 쓰는 요청이었다.
+- 마지막 `usage`에 `opencode.billing_source`(`go-plus`), `list_cost`, `allowance`, `tokens`가 모두 왔다. `cost`는 `0`이었다.
+- `usage`가 `finish_reason: "stop"` 청크에 같이 실려 왔다. `choices`가 비지 않았다. 스트림 파서(`openai_stream.ml`)는 stop과 같은 청크의 usage도 내보내므로 이 모양을 받는다. 새 필드도 같은 길로 실어야 한다.
+- `allowance`(3.636e-05)가 `list_cost`(3.03e-05)보다 컸다. 비율이 1.2다. 요청 한 번의 값이라 늘 1.2인지는 모른다. `list_cost`를 `allowance` 대신 쓸 수 없으므로 둘 다 남긴다.
+- 응답 헤더에는 한도 정보가 없었다. 사용량 헤더에 기댈 수 없다.
 
-구현하기 전에 실제 요청을 한 번 보내 스트림의 마지막 `usage`를 저장한다. 이 요청은 Go 한도를 쓴다. `allowance`가 오지 않으면 이 RFC는 진행하지 않는다.
+모델이 하나, 요청이 한 번이다. 비스트리밍 응답과 캐시 토큰이 있는 요청의 모양은 확인하지 못했다. 구현할 때 비스트리밍 파서 시험으로 따로 고정한다.
 
 ## 설계
 

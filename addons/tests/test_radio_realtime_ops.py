@@ -1319,6 +1319,27 @@ id = "lounge"''',
         await self.air.tick()
         self.assertAlmostEqual(self.store.current_segment("main")["ends_at"], cutoff - remaining)
 
+    async def _retire_notice_without_timing(self, *, missing_start):
+        self._editor_reel()
+        await self.air.tick()
+        spot = self.store.current_segment("main")
+        self.assertEqual(spot["kind"], "spot")
+        if missing_start:
+            self.store.db.execute("UPDATE segments SET started_at=NULL WHERE id=?", (spot["id"],))
+            self.clock.advance(1)
+        else:
+            self.store.db.execute("UPDATE segments SET ends_at=NULL WHERE id=?", (spot["id"],))
+            self.clock.advance(95)
+        await self.air.tick()
+        self.assertEqual(self.store.get_segment(spot["id"])["status"], "failed")
+        self.assertNotEqual(self.store.current_segment("main")["id"], spot["id"])
+
+    async def test_live_clock_retires_a_notice_with_no_start_before_checking_its_duration(self):
+        await self._retire_notice_without_timing(missing_start=True)
+
+    async def test_live_clock_retires_a_notice_with_no_end_before_offering_relief(self):
+        await self._retire_notice_without_timing(missing_start=False)
+
     async def test_relief_is_not_offered_over_the_last_station_break(self):
         await self._closing_relief(0)
         self.assertFalse(self.store.open_standby_offers(channel="main"))

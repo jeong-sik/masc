@@ -733,20 +733,36 @@ class ScriptDesk:
         if row and row["state"] == State.QUEUED:
             self._cancel_pair(row, reason, now)
 
+    def _late_live_song(self, seg: dict, start: float, until: float) -> str | None:
+        # An immediate closing line can itself reach the handover.
+        if seg["created_at"] < start and seg["created_at"] + seg["duration"] < until:
+            song = self.store.requested_song_after(seg["channel"], seg["id"])
+            if song and start + seg["duration"] + song[1] > until:
+                return song[0]
+        return None
+
+    def late_request_after(self, seg: dict, start: float, until: float) -> str | None:
+        """Project only the request deadline, without starting or withdrawing the pair."""
+        row = self._queued(seg["id"])
+        if row is None:
+            return self._late_live_song(seg, start, until)
+        # Older approved requests can have no listener-to-segment link yet.
+        if row["track_segment_id"]:
+            copy = json.loads(row["copy_json"])
+            if copy["request_id"] and not self._fits_intro(row, row, start, requested_seconds=copy["recording"]["seconds"]):
+                return row["track_segment_id"]
+        return None
+
     def start_item(self, seg: dict, now: float, *, until: float | None) -> dict | None:
         """Check the exact queue item inside the station's playout transaction."""
         channel = seg["channel"]
         row = self._queued(seg["id"])
         if row is None:
-            # A live introduction can wait behind a station break. Keep a
-            # closing line that already reached handover when recorded.
             if (until is not None and seg["kind"] == SegmentKind.VOICE
-                    and seg["created_at"] < now and seg["created_at"] + seg["duration"] < until):
-                song = self.store.requested_song_after(channel, seg["id"])
-                if song and now + seg["duration"] + song[1] > until:
-                    self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
-                    self.store.finish_segment(song[0], SegmentStatus.CANCELLED, now)
-                    return None
+                    and (song := self._late_live_song(seg, now, until))):
+                self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
+                self.store.finish_segment(song, SegmentStatus.CANCELLED, now)
+                return None
             return self.store.start_segment(seg["id"], now, until=until)
         if reason := self._queue_reason(row, now, start_at=now, starting=True):
             self._cancel_pair(row, reason, now)

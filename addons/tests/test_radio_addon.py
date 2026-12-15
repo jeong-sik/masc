@@ -3895,6 +3895,50 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertEqual(self.store.get_listener_request(next_request["id"])["status"], "played")
         self.assertEqual(self.store.current_segment("cinema")["track_id"], short["id"])
 
+    async def _shorter_request_after_delayed_turn(self, *, intro):
+        self.now = _kst_ts(18, 0) - self.track["seconds"] - (18 if intro else 12)
+        for words in ("First line.", "Next line."):
+            await self.air.speak(actor="host-b", channel="cinema", text=words, consent=True)
+
+        def request(track):
+            return self.store.add_listener_request(
+                channel="cinema", listener_name="L", query_text="OST", track_id=track["id"], now=self.now,
+            )["id"]
+
+        first = request(self.track)
+        await self.air.play_track(actor="host-b", channel="cinema", track_id=self.track["id"],
+                                  request_id=first, intro="The original pick." if intro else None, consent=intro)
+        self.now = self.store.current_segment("cinema")["ends_at"] + 0.5
+        await self.air.tick()
+        old = self.store.queued_segments("cinema")
+        self.assertEqual(len(old), 2 if intro else 1)
+        short = self.store.upsert_track(track_id="ZYXWVUTSRQP", source=TrackSource.YOUTUBE,
+                                        artist="DJ", title="Shorter", seconds=self.track["seconds"] - 1)
+        second = request(short)
+        result = await self._call_keeper("host-b", "radio_play", {
+            "channel": "cinema", "track_id": short["id"], "request_id": second,
+            **({"intro": "A shorter pick.", "consent": True} if intro else {}),
+        })
+        self.assertFalse(result["isError"], result)
+        # Admission must not cancel an earlier booking. A skip can still move it forward.
+        for row in old:
+            self.assertEqual(self.store.get_segment(row["id"])["status"], "queued")
+        for _ in range(2 if intro else 1):
+            self.assertEqual(self.store.get_listener_request(second)["status"], "pending")
+            self.now = self.store.current_segment("cinema")["ends_at"]
+            await self.air.tick()
+        for row in old:
+            self.assertEqual(self.store.get_segment(row["id"])["status"], "cancelled")
+        self.assertEqual(self.store.get_listener_request(first)["status"], "pending")
+        self.assertEqual(self.store.get_listener_request(second)["status"], "played")
+        self.assertEqual(self.store.current_segment("cinema")["track_id"], short["id"])
+
+    async def test_earlier_request_is_checked_at_its_projected_start(self):
+        await self._shorter_request_after_delayed_turn(intro=False)
+
+    async def test_projected_late_request_releases_the_time_for_its_intro_too(self):
+        await self._shorter_request_after_delayed_turn(intro=True)
+
     async def test_listener_song_that_cannot_follow_the_last_track_stays_pending(self):
         self.now = _kst_ts(18, 0) - 5
         await self.air.play_track(actor="host-b", channel="cinema", track_id=self.track["id"])
@@ -3977,6 +4021,71 @@ models = ["runtime", "eleven_flash_v2_5"]
         for clip in clips:
             (self.store.audio_dir / clip.filename).write_bytes(b"ID3EXAMPLE")
         self.air.breaks = StationBreaks(self.store.audio_dir, clips)
+
+    async def test_notice_ignores_retired_reservations_that_end_exactly_at_handover(self):
+        self.now = _kst_ts(18, 0) - 8 - self.track["seconds"]
+        self._add_breaks()
+        await self.air.tick()
+        self.store.enqueue_segment(
+            channel="cinema", speaker="host-b", duration=self.track["seconds"], track_id=self.track["id"],
+            kind=SegmentKind.TRACK, title="Prior programme", programme_key="retired", now=self.now,
+        )
+        await self.air.speak(actor="host-b", channel="cinema", text="A final word.", consent=True)
+        self.now = self.store.current_segment("cinema")["ends_at"]
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("cinema")["kind"], "voice")
+
+    async def test_missing_introduction_leaves_room_for_another_listener(self):
+        self.now = _kst_ts(18, 0) - 8 - 6 - self.track["seconds"]
+        self._add_breaks()
+        await self.air.tick()
+
+        async def request(track):
+            row = self.store.add_listener_request(
+                channel="cinema", listener_name="L", query_text=track["title"], track_id=track["id"], now=self.now,
+            )
+            await self.air.play_track(actor="host-b", channel="cinema", track_id=track["id"],
+                                      request_id=row["id"], intro="Our listener's choice.", consent=True)
+            return row["id"]
+
+        old = await request(self.track)
+        intro, song = self.store.queued_segments("cinema")
+        (self.store.audio_dir / intro["audio_file"]).unlink()
+        new = await request(self.store.upsert_track(
+            track_id="ZYXWVUTSRQP", source=TrackSource.YOUTUBE, artist="DJ", title="Short", seconds=184,
+        ))
+        self.assertEqual(self.store.get_segment(song["id"])["status"], "queued")
+        self.now = self.store.current_segment("cinema")["ends_at"]
+        await self.air.tick()
+        self.assertEqual(self.store.get_segment(song["id"])["status"], "cancelled")
+        self.now = self.store.current_segment("cinema")["ends_at"]
+        await self.air.tick()
+        self.assertEqual(self.store.get_listener_request(old)["status"], "pending")
+        self.assertEqual(self.store.get_listener_request(new)["status"], "played")
+
+    async def test_request_can_start_before_tick_retires_a_broken_station_notice(self):
+        cutoff = _kst_ts(18, 0)
+        self.now = cutoff - self.track["seconds"] - 6
+        self._add_breaks()
+        await self.air.tick()
+        notice = self.store.current_segment("cinema")
+        self.assertEqual(notice["kind"], "spot")
+        request = self.store.add_listener_request(
+            channel="cinema", listener_name="L", query_text="OST", track_id=self.track["id"], now=self.now,
+        )
+        args = {"channel": "cinema", "request_id": request["id"], "track_id": self.track["id"],
+                "intro": "A listener's choice", "consent": True}
+        blocked = await self._call_keeper("host-b", "radio_play", args)
+        self.assertEqual(blocked["structuredContent"].get("code"), "no_airtime", blocked)
+        self.store.db.execute("UPDATE segments SET ends_at=NULL WHERE id=?", (notice["id"],))
+        accepted = await self._call_keeper("host-b", "radio_play", args)
+        self.assertFalse(accepted["isError"], accepted)
+        self.assertEqual(self.store.get_segment(notice["id"])["status"], "failed")
+        self.assertEqual(self.store.get_listener_request(request["id"])["status"], "pending")
+        self.now = self.store.current_segment("cinema")["ends_at"]
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("cinema")["ends_at"], cutoff)
+        self.assertEqual(self.store.get_listener_request(request["id"])["status"], "played")
 
     async def test_empty_opening_survives_automatic_recordings_until_one_dj_submission(self):
         self._add_breaks()

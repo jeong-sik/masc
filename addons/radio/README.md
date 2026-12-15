@@ -1067,6 +1067,11 @@ connection fails. In this case the station waits for the original output.
 Reconnect it before the reply deadline to retry the same delivery. An assigned
 `return-<keeper>` output can still reach the guest at airtime if it remains
 connected. The guest can also check `radio_inbox` for the live question.
+Every invitation belongs to the host's recorded question. If that recording
+is missing or belongs to another conversation, Radio withholds the invitation
+and any queued reply. If the station is paused when synthesis finishes, the
+worker discards the audio. The guest can reply again after playback resumes
+within the original deadline.
 A prepared answer can be retracted, and it cannot play after a failed,
 cancelled or skipped question. If a question is skipped or a guest retracts
 an unplayed answer, the station drops queued follow-ups that depended on

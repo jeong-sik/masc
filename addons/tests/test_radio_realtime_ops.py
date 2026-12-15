@@ -729,10 +729,10 @@ id = "lounge"''',
 
     def _issue_question(self, thread=None):
         question = self.store.enqueue_segment(
-            kind=SegmentKind.VOICE, speaker="host-a", duration=1, now=self.clock())
+            kind=SegmentKind.VOICE, speaker="host-a", duration=1,
+            thread_id=thread or os.urandom(8).hex(), now=self.clock())
         return self.store.create_panel_ask(
-            host="host-a", guest="guest-c", prompt="Your take?", thread_id=thread,
-            ask_segment_id=question["id"], now=self.clock())
+            guest="guest-c", prompt="Your take?", ask_segment_id=question["id"], now=self.clock())
 
     def _answer_with_callout(self, ask):
         reply = self.store.enqueue_segment(
@@ -860,6 +860,8 @@ id = "lounge"''',
         self.assertIn("guest-c", self.store.open_standby_relief_hosts(now=self.clock()))
 
     async def test_stopping_the_channel_withdraws_queued_questions_and_releases_the_guest(self):
+        self.air.wired_outputs.add("panel-guest-c")
+        self.air.prepare_panel = True
         self._write_station(STATION_TOML.replace(
             'standby_hosts = ["relief-e"]', 'standby_hosts = ["guest-c"]',
         ))
@@ -882,19 +884,14 @@ id = "lounge"''',
             return {item["id"] for item in self.store.due_signals(self.clock())
                     if item["kind"] == SignalKind.PANEL_ASK}
 
-        # An unplayed question cannot wake a guest. Also cover an older
-        # worker's already queued signal for this channel during upgrade.
-        self.assertEqual(queued_asks(), {other})
-        legacy = self.store.enqueue_signal(
-            binding="panel-guest-c", kind=SignalKind.PANEL_ASK, now=self.clock(),
-            dedup_key="previous-worker", payload={"channel": "main", "ask_id": ask_id},
-        )
-        self.assertTrue(self.store.signal_pending(legacy))
+        pending, = [s["id"] for s in self.store.due_signals(self.clock(), prepare_panel=True)
+                    if s["kind"] == SignalKind.PANEL_ASK and json.loads(s["payload_json"])["ask_id"] == ask_id]
+        self.assertTrue(self.store.signal_pending(pending))
         self.assertEqual(queued_asks(), {other})
         self.clock.advance(1)
         stopped = await self._keeper("host-a", "radio_control", {"channel": "main", "command": "stop"})
         self.assertFalse(stopped.get("isError"), stopped)
-        self.assertFalse(self.store.signal_pending(legacy))
+        self.assertFalse(self.store.signal_pending(pending))
         self.assertEqual(queued_asks(), {other})
         self.assertEqual(self.store.get_panel_ask(ask_id)["state"], AskState.WITHDRAWN)
         self.clock.advance(93)
@@ -911,8 +908,10 @@ id = "lounge"''',
             'standby_hosts = ["relief-e"]', 'standby_hosts = ["guest-c", "relief-e"]',
         ).replace('id = "lounge"', 'id = "lounge"\nenabled = false'))
         for channel in ("lounge", "retired"):
+            line = self.store.enqueue_segment(channel=channel, kind=SegmentKind.VOICE, speaker="host-b",
+                                              thread_id=channel, duration=6, now=self.clock())
             self.store.create_panel_ask(
-                channel=channel, host="host-b", guest="guest-c", prompt="Left open", now=self.clock(),
+                ask_segment_id=line["id"], guest="guest-c", prompt="Left open", now=self.clock(),
             )
         await self.air.tick()
         self.clock.advance(95)
@@ -3018,7 +3017,9 @@ end_hour = 24"""
         old = RadioStore(folder)
         try:
             old.db.execute("ALTER TABLE panel_asks DROP COLUMN callout_guest")
-            ask = old.create_panel_ask(host="host-a", guest="guest-c", prompt="오늘의 곡은?", now=self.clock())
+            line = old.enqueue_segment(kind=SegmentKind.VOICE, speaker="host-a", duration=5,
+                                       thread_id="today", now=self.clock())
+            ask = old.create_panel_ask(ask_segment_id=line["id"], guest="guest-c", prompt="오늘의 곡은?", now=self.clock())
         finally:
             old.close()
         upgraded = RadioStore(folder)
@@ -3193,8 +3194,8 @@ end_hour = 24"""
         self.assertEqual(offer["relief_host"], "guest-c")
         sig = next(s for s in self.store.due_signals(self.clock()) if s["kind"] == SignalKind.STANDBY_OFFER
                    and json.loads(s["payload_json"])["offer_id"] == offer["id"])
-        invite = self.store.create_panel_ask(channel="main", host="host-a", guest="guest-c",
-                                             prompt="Can we come back to you?", now=self.clock())
+        turn = await self.air.speak(actor="host-a", channel="main", text="Can we come back to you?",
+                                    consent=True, ask_guest="guest-c")
         self.assertEqual(self.store.get_standby_offer(offer["id"])["state"], "cancelled")
         with patch("worker.deliver") as send:
             await deliver_signal(self.air, self.root, 8935, "radio", sig)
@@ -3204,7 +3205,7 @@ end_hour = 24"""
         other, = self.store.open_standby_offers(channel="lounge")
         self.assertNotEqual(other["relief_host"], "guest-c")
         self.assertIn("guest-c", self.air._unavailable_for_relief(self.config.station, self.clock(), "lounge"))
-        self.store.resolve_panel_ask(invite["id"], AskState.DECLINED, now=self.clock())
+        self.store.resolve_panel_ask(turn["panel_ask"]["ask_id"], AskState.DECLINED, now=self.clock())
         self.assertNotIn("guest-c", self.air._unavailable_for_relief(self.config.station, self.clock(), "lounge"))
 
     async def test_late_standby_page_releases_the_offer_when_relief_host_is_booked_elsewhere(self):

@@ -1675,18 +1675,21 @@ class RadioStore:
     def create_panel_ask(
         self,
         *,
-        channel: str = "main",
-        host: str,
+        ask_segment_id: str,
         guest: str,
         prompt: str,
-        ask_segment_id: str | None = None,
-        thread_id: str | None = None,
         now: float | None = None,
     ) -> dict:
-        cid = slug(channel, "channel")
         ts = time.time() if now is None else now
-        tid = thread_id or identity("radio-thread-v2", cid, host, guest, ts, os.urandom(8).hex())
         with self.transaction():
+            question = self.db.execute(
+                """SELECT channel, speaker, thread_id FROM segments
+                   WHERE id=? AND kind=? AND is_panel=0 AND speaker IS NOT NULL AND thread_id IS NOT NULL""",
+                (ask_segment_id, SegmentKind.VOICE),
+            ).fetchone()
+            if question is None:
+                raise ValueError("Panel invitations require a host voice segment in a conversation")
+            cid, host, tid = question
             row = self.db.execute(
                 "SELECT COALESCE(MAX(turn_index), 0) AS m FROM panel_asks WHERE thread_id = ?",
                 (tid,),
@@ -1747,18 +1750,21 @@ class RadioStore:
             {"id": segment_id, "cutoff": self.queue_cutoff(now)},
         ).fetchone() is not None
 
+    _PANEL_QUESTION_JOIN = """
+        JOIN segments q ON q.id=a.ask_segment_id AND q.channel=a.channel
+          AND q.thread_id=a.thread_id AND q.speaker=a.host AND q.kind='voice' AND q.is_panel=0
+    """
+
     def reply_origin_current(self, reply_id: str, now: float, *, starting: bool = False) -> bool:
         """A prepared answer can wait behind its question but cannot air alone."""
         row = self.db.execute(
-            """SELECT a.state, a.ask_segment_id, q.status, q.started_at, q.created_at
-               FROM panel_asks a LEFT JOIN segments q ON q.id=a.ask_segment_id
-                 AND q.channel=a.channel AND q.thread_id=a.thread_id AND q.speaker=a.host
+            f"""SELECT a.state, q.status, q.started_at, q.created_at
+               FROM panel_asks a {self._PANEL_QUESTION_JOIN}
+               JOIN segments r ON r.id=a.reply_segment_id AND r.channel=a.channel
+                 AND r.thread_id=a.thread_id AND r.speaker=a.guest AND r.is_panel=1
                WHERE a.reply_segment_id=?""", (reply_id,),
         ).fetchone()
-        if not row or not row["ask_segment_id"]:
-            # Legacy recordings with no linked question keep their existing policy.
-            return True
-        if row["state"] != AskState.ANSWERED:
+        if not row or row["state"] != AskState.ANSWERED:
             return False
         if row["status"] == SegmentStatus.QUEUED:
             return not starting and row["created_at"] >= self.queue_cutoff(now)
@@ -1783,11 +1789,13 @@ class RadioStore:
 
     # A queued question has no deadline yet. Reads and writes can arrive
     # between ticks, before the clock records expiry and notifies the host.
-    _OPEN_PANEL_SQL = """
-        FROM panel_asks AS a
-        LEFT JOIN segments AS s ON s.id = a.ask_segment_id AND s.channel = a.channel
+    # Unfiltered maintenance reads must still see broken links so the clock
+    # can withdraw them. Guest reads and decisions require a usable question.
+    _OPEN_PANEL_SQL = f"""
+        FROM panel_asks AS a LEFT {_PANEL_QUESTION_JOIN}
         WHERE a.state = 'open'
-          AND (:cutoff IS NULL OR s.status = 'queued' OR COALESCE(s.started_at, a.created_at) > :cutoff)
+          AND (:cutoff IS NULL OR q.status = 'queued'
+               OR (q.status IN ('playing','finished') AND q.started_at > :cutoff))
     """
 
     def open_panel_asks(
@@ -1813,10 +1821,10 @@ class RadioStore:
         rows = self.db.execute(query + " ORDER BY a.created_at ASC LIMIT :limit", params)
         return [dict(r) for r in rows]
 
-    def panel_reply_allowed(self, ask_id: str, cutoff_ts: float) -> bool:
+    def panel_reply_allowed(self, ask_id: str, question_id: str, cutoff_ts: float) -> bool:
         return self.db.execute(
-            "SELECT 1 " + self._OPEN_PANEL_SQL + " AND a.id = :id",
-            {"cutoff": cutoff_ts, "id": ask_id},
+            "SELECT 1 " + self._OPEN_PANEL_SQL + " AND a.id = :id AND q.id = :question",
+            {"cutoff": cutoff_ts, "id": ask_id, "question": question_id},
         ).fetchone() is not None
 
     def open_panel_guests(
@@ -1902,15 +1910,13 @@ class RadioStore:
         ts = time.time() if now is None else now
         with self.transaction():
             rows = self.db.execute(
-                """
-                SELECT a.* FROM panel_asks AS a
-                LEFT JOIN segments AS s ON s.id = a.ask_segment_id AND s.channel = a.channel
+                f"""
+                SELECT a.* FROM panel_asks AS a {self._PANEL_QUESTION_JOIN}
                 WHERE a.channel = ? AND a.state = ?
-                  AND (s.id IS NULL OR s.status NOT IN (?, ?))
-                  AND COALESCE(s.started_at, a.created_at) <= ?
+                  AND q.status IN (?, ?) AND q.started_at <= ?
                 ORDER BY a.created_at ASC
                 """,
-                (cid, AskState.OPEN.value, SegmentStatus.QUEUED.value, SegmentStatus.FAILED.value, float(cutoff_ts)),
+                (cid, AskState.OPEN.value, SegmentStatus.PLAYING.value, SegmentStatus.FINISHED.value, float(cutoff_ts)),
             ).fetchall()
             if not rows:
                 return []
@@ -1937,9 +1943,12 @@ class RadioStore:
         return expired
 
     def thread_meta(self, thread_id: str) -> dict | None:
+        # Keep the latest turn visible even if it lost its question. Falling
+        # back to an earlier turn would authorize a different conversation.
         row = self.db.execute(
-            "SELECT channel, host, guest, ask_segment_id, reply_segment_id, state "
-            "FROM panel_asks WHERE thread_id = ? ORDER BY turn_index DESC LIMIT 1",
+            f"""SELECT a.channel, a.host, a.guest, q.id AS ask_segment_id, a.reply_segment_id, a.state
+                FROM panel_asks a LEFT {self._PANEL_QUESTION_JOIN}
+                WHERE a.thread_id = ? ORDER BY a.turn_index DESC LIMIT 1""",
             (thread_id,),
         ).fetchone()
         return dict(row) if row else None
@@ -3715,8 +3724,7 @@ class RadioStore:
     def due_signals(self, now: float, limit: int = 20, *, exclude: frozenset[SignalKind] = frozenset(),
                     busy: frozenset[str] = frozenset(), prepare_panel: bool = False) -> list[dict]:
         # Filter before LIMIT so paused cues cannot hide human requests.
-        # Older installations issued panel signals at script submission. Hold
-        # those rows until playout without discarding their delivery identity.
+        # Turning off preparation leaves queued invitations pending until playout.
         if self.mode() != PlaybackMode.LIVE:
             exclude = exclude.union(LIVE_ONLY_SIGNALS)
         rows = self.db.execute(

@@ -126,8 +126,14 @@
 }
 .ct-cell .ct-row + .ct-row { border-block-start: 1px solid var(--ct-rule); }
 .ct-cell .ct-row:focus { outline: 2px solid var(--focus); outline-offset: 2px; }
-.ct-cell .ct-line { gap: 1px 10px; font-size: var(--fs-13); padding-block: 3px; }
-.ct-cell .ct-line .ct-event-sub { display: flex; flex: 1 0 100%; gap: 2px 12px; flex-wrap: wrap; align-items: center; }
+.ct-cell .ct-line { gap: 3px 8px; font-size: var(--fs-13); padding-block: 3px; }
+.ct-cell .ct-line .ct-status { flex: none; gap: 4px; }
+.ct-cell .ct-line .ct-settings { width: 28px; min-height: 28px; }
+.ct-cell .ct-line button.ct-service { gap: 5px; }
+.ct-cell .ct-service .identity-mark { --identity-mark-size: 17px; }
+.ct-cell .ct-line :is(.ct-operation, .ct-ref, .ct-service) { word-break: keep-all; overflow-wrap: anywhere; }
+.ct-cell .ct-line :is(.ct-go, .ct-runtime, .ct-webhook-link) { white-space: nowrap; }
+.ct-cell .ct-line .ct-event-sub { display: flex; flex: 1 0 100%; gap: 4px 12px; flex-wrap: wrap; align-items: center; }
 .ct-cell .ct-row:not(:has(.ct-content > .connector-frame:first-child)) .ct-event-sub:empty { display: none; }
 .ct-cell .ct-event-sub > * { min-width: 0; max-width: 100%; }
 .ct-cell .ct-event-sub .ct-go:last-child { margin-inline-start: auto; }
@@ -140,6 +146,8 @@
 .ct-cell .ct-line > *, .ct-cell .ct-content > * { max-width: 100%; min-width: 0; }
 .ct-column-scroll > .ct-next { position: sticky; left: 12px; }
 @container connector-feed (max-width: 46rem) {
+  .ct-cell .ct-row .ct-line { column-gap: 6px; }
+  .ct-cell .ct-row .ct-line .ct-service { font-size: var(--fs-13); }
   .ct-column-info > span:nth-child(2) { display: none; }
   .ct-column-info { padding-bottom: 5px; }
   .ct-comparison { --ct-axis: 4rem; --ct-column: clamp(14rem, calc(100cqw - 4.25rem), 21rem); }

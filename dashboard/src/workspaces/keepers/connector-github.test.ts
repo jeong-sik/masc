@@ -69,6 +69,81 @@ describe('Recorded GitHub results', () => {
     expect(view.getByText('team/guide')).toBeTruthy()
   })
 
+  it('opens the recorded HTML relation and keeps zero counts and branches available in details', () => {
+    const view = show('get_pr_info', {
+      ...pr, url: api + '/pulls/7', _links: { html: { href: pull } },
+      merged: true, state: 'closed', additions: 0, deletions: 3, changed_files: 1,
+      head: { ref: 'fix/labels' }, base: { ref: 'main' }, requested_reviewers: [{ login: 'Mina' }],
+    }, { owner: 'team', repo: 'guide', pull_number: 7 })
+    const link = view.getByRole('link', { name: '#7 · Update' })
+    expect(link.getAttribute('href')).toBe(pull)
+    expect(link.getAttribute('target')).toBe('_blank')
+    fireEvent.click(view.getByRole('button', { name: '#7 · Update 세부 정보' }))
+    for (const field of ['merged', '+0', '−3', 'fix/labels', 'main', 'Mina']) expect(view.getByText(field)).toBeTruthy()
+  })
+
+  it.each(['search_issues', 'search_prs'])('follows a nested PR link from %s only when the identities agree', tool => {
+    const issueRow = { ...pr, url: api + '/issues/7', html_url: issue, pull_request: { html_url: pull, url: api + '/pulls/7' } }
+    const view = show(tool, { items: [issueRow] })
+    expect(view.getByRole('link', { name: '#7 · Update' }).getAttribute('href')).toBe(pull)
+    view.unmount()
+    const conflict = show(tool, { items: [{ ...issueRow, repository_url: 'https://github.com/team/other' }] })
+    expect(conflict.queryByRole('link')).toBeNull()
+  })
+
+  it.each([
+    { number: 8 },
+    { base: { repo: { full_name: 'team/other' } } },
+    { url: api + '/pulls/8' },
+    { html_url: issue },
+    { _links: { html: { href: 'https://github.com/team/other/pull/7' } } },
+  ])('keeps the title without a link for a conflicting nested PR %j', fields => {
+    const view = show('search_issues', { items: [{
+      ...pr, url: api + '/issues/7', pull_request: { html_url: pull, ...fields },
+    }] })
+    expect(view.getByText('#7 · Update')).toBeTruthy()
+    expect(view.queryByRole('link')).toBeNull()
+  })
+
+  it('checks pull_number and discussion kind before linking a comment', () => {
+    const href = pull + '#issuecomment-23'
+    const view = show('fetch_pr_comments', { comments: [
+      { body: 'Here', html_url: href },
+      { body: 'Other PR', html_url: 'https://github.com/team/guide/pull/8#issuecomment-24' },
+      { body: 'Other kind', html_url: issue + '#issuecomment-25' },
+    ] }, JSON.stringify({ pull_number: '7' }))
+    expect(view.getByText('Other PR')).toBeTruthy()
+    expect(view.getAllByRole('link').map(link => link.getAttribute('href'))).toEqual([href])
+  })
+
+  it('keeps a recorded comment relation but never builds a browser URL from API coordinates', () => {
+    const href = pull + '#discussion_r42'
+    const comment = { url: api + '/pulls/comments/42', _links: { html: { href } } }
+    const view = show('fetch_pr_comments', { comments: [
+      { body: 'Recorded', ...comment },
+      { body: 'Conflict', ...comment, html_url: 'https://github.com/team/other/pull/7#discussion_r42' },
+      { body: 'Wrong thread', ...comment, url: api + '/pulls/8' },
+      { body: 'Wrong project', ...comment, url: 'https://api.github.com/repos/team/other/pulls/comments/42' },
+      { body: 'API only', url: api + '/pulls/7/comments' },
+    ] }, { pull_number: 7 })
+    expect(view.getAllByRole('link').map(link => link.getAttribute('href'))).toEqual([href])
+  })
+
+  it('does not substitute a commit or comparison for the requested PR changes', () => {
+    const changes = (display_url: string, input?: unknown) => connectorResult('github_fetch_pr_patch',
+      { display_url, patches: [{ filename: 'guide.md' }] }, input)
+    expect(changes(pull, { pull_number: 7 })).toMatchObject({ kind: 'changes', href: pull })
+    expect(changes(pull, { pull_number: 8 })).toMatchObject({ kind: 'changes', href: undefined })
+    for (const [tool, href] of [
+      ['github_compare_commits', 'https://github.com/team/guide/compare/main...next'],
+      ['github_get_commit', 'https://github.com/team/guide/commit/abc1234'],
+    ] as const) {
+      expect(changes(href, { pull_number: 7 })).toMatchObject({ kind: 'changes', href: undefined })
+      expect(connectorResult(tool, { display_url: href, files: [{ filename: 'guide.md' }] }))
+        .toMatchObject({ kind: 'changes', href })
+    }
+  })
+
   it('groups the same reviewer set even if the API reverses the order', () => {
     const a = { login: 'ji-a', name: 'Ji Park' }
     const b = { login: 'ji-b', name: 'Ji Park' }
@@ -97,6 +172,8 @@ describe('Recorded GitHub results', () => {
   it.each([
     [pull + '0', {}, {}],
     [pull, {}, { pr_number: 8 }],
+    [pull, {}, { pull_number: 8 }],
+    [pull, { _links: { html: { href: pull + '0' } } }, {}],
     [pull, {}, { repo_full_name: 'team/other' }],
     [pull, { url: api + '/pulls/8' }, {}],
     [pull, { url: 'https://api.github.com/repos/team/other/pulls/7' }, {}],

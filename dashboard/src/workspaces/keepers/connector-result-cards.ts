@@ -248,18 +248,28 @@ function ResultRow({ item, service, index }: {
   const ops = item.kind === 'deployment' || item.kind === 'test' || item.kind === 'alert'
   const more = (item.bodyFormat || ops) && !item.excerpt ? '세부 정보' : '여기서 보기'
   const destination = serviceName[service]
+  const repository = item.kind === 'pull_request' ? item.metadata.project : undefined
   const metadata = (Object.keys(item.metadata) as Dimension[]).filter(field =>
     !((field === 'host' || field === 'service') && item.metadata[field] === item.title))
   const detail = ops ? metadata.some(field => !['status', 'step', 'elapsed', 'attempt', 'runNumber'].includes(field)) : metadata.length > 0
+  // In a lane a PR disclosure also reveals the description and diff. Put
+  // its button before their links so Tab reaches the newly visible controls.
+  const toggle = (item.excerpt || (!item.bodyFormat && item.bodyText) || detail || item.timestamp || (item.files?.length ?? 0) > PREVIEW_ROWS)
+    && item.kind !== 'video' && html`
+    <button type="button" className="connector-local" aria-expanded=${open}
+      aria-label=${item.title + ' ' + (open ? '접기' : more)} aria-description=${repository} onClick=${() => setOpen(!open)}>
+      <${open ? ChevronUp : BookOpen} size=${14} aria-hidden="true" />
+      ${open ? '접기' : more}
+    </button>`
   return html`
     <li className="connector-row" data-kind=${item.kind} data-open=${open}>
       ${itemMark(item, index)}
       <div className="connector-entry">
         ${item.preview?.kind === 'video' ? visual(item) : item.href ? html`
           <a href=${item.href} target="_blank" rel="noopener noreferrer" title=${item.href}
-            aria-label=${item.title} aria-description=${destination + '에서 열기 · 새 탭'}>
+            aria-label=${item.title} aria-description=${(repository ? repository + ' · ' : '') + destination + '에서 열기 · 새 탭'}>
             <bdi>${item.title}</bdi>
-            <span className="connector-source">${destination}에서 열기 <${ExternalLink} size=${14} aria-hidden="true" /></span>
+            <span className="connector-source"><span>${destination}에서 열기</span><${ExternalLink} size=${14} aria-hidden="true" /></span>
           </a>
         ` : html`<strong><bdi>${item.title}</bdi></strong>`}
         ${!open && (metadata.length > 0 || item.timestamp) && html`
@@ -279,6 +289,7 @@ function ResultRow({ item, service, index }: {
       </blockquote>`}
       ${item.message && html`<${ConnectorSlackBody} blocks=${item.message} />`}
       ${!item.message && item.excerpt && !open && html`<p dir="auto">${item.excerpt}</p>`}
+      ${item.kind === 'pull_request' && toggle}
       ${item.bodyFormat && item.bodyText && !item.excerpt && html`<div className="cp-row">
         <${ConnectorProse} source=${item.bodyText} format=${item.bodyFormat} base=${item.href} />
       </div>`}
@@ -299,31 +310,24 @@ function ResultRow({ item, service, index }: {
           첨부 ${item.files.length}개 중 ${PREVIEW_ROWS}개 표시 · 여기서 보기로 모두 열기
         </small>`}
       `}
-      ${(item.excerpt || (!item.bodyFormat && item.bodyText) || detail || item.timestamp || (item.files?.length ?? 0) > PREVIEW_ROWS)
-        && item.kind !== 'video' && html`
-        <button type="button" className="connector-local" aria-expanded=${open}
-          aria-label=${item.title + ' ' + (open ? '접기' : more)} onClick=${() => setOpen(!open)}>
-          <${open ? ChevronUp : BookOpen} size=${14} aria-hidden="true" />
-          ${open ? '접기' : more}
-        </button>
-        ${open && html`
-          <div className="connector-detail">
-            ${!item.message && (item.excerpt || (!item.bodyFormat && item.bodyText)) && html`
-              ${item.textLabel && html`<small>${item.textLabel}</small>`}
-              ${item.bodyFormat && item.bodyText
-                ? html`<${ConnectorProse} source=${item.bodyText} format=${item.bodyFormat} base=${item.href}
-                    fallback=${item.excerpt} />`
-                : html`<p dir="auto">${item.bodyText ?? item.excerpt}</p>`}
-            `}
-            <dl>
-              ${item.timestamp && html`<div><dt>시각 (UTC)</dt><dd>${item.timestamp}</dd></div>`}
-              ${metadata.map(field => {
-                return html`<div key=${field}><dt>${columnNames[field]}</dt>
-                  <dd>${bylines(item, field) ?? html`<bdi>${item.metadata[field]}</bdi>`}</dd></div>`
-              })}
-            </dl>
-          </div>
-        `}
+      ${item.kind !== 'pull_request' && toggle}
+      ${toggle && open && html`
+        <div className="connector-detail">
+          ${!item.message && (item.excerpt || (!item.bodyFormat && item.bodyText)) && html`
+            ${item.textLabel && html`<small>${item.textLabel}</small>`}
+            ${item.bodyFormat && item.bodyText
+              ? html`<${ConnectorProse} source=${item.bodyText} format=${item.bodyFormat} base=${item.href}
+                  fallback=${item.excerpt} />`
+              : html`<p dir="auto">${item.bodyText ?? item.excerpt}</p>`}
+          `}
+          <dl>
+            ${item.timestamp && html`<div><dt>시각 (UTC)</dt><dd>${item.timestamp}</dd></div>`}
+            ${metadata.map(field => {
+              return html`<div key=${field}><dt>${columnNames[field]}</dt>
+                <dd>${bylines(item, field) ?? html`<bdi>${item.metadata[field]}</bdi>`}</dd></div>`
+            })}
+          </dl>
+        </div>
       `}
     </li>
   `

@@ -91,32 +91,66 @@ function sameNumber(value: unknown, number: string) {
   return value == null || value === number || (Number.isSafeInteger(value) && String(value) === number)
 }
 
+function pullNumbers(row: Row | null) {
+  return [row?.pr_number, row?.pullNumber, row?.pull_number]
+}
+
+function matchesThread(row: Row | null, kind: ThreadKind, number: string) {
+  const pulls = pullNumbers(row)
+  return (kind === 'pull_request' || pulls.every(value => value == null))
+    && [row?.number, row?.issue_number, ...pulls].every(value => sameNumber(value, number))
+}
+
+function htmlRelation(row: Row) {
+  return asRecord(asRecord(row._links)?.html)?.href
+}
+
+function browserLinks(row: Row) {
+  return [row.html_url, row.display_url, htmlRelation(row)]
+}
+
+function discussionLinks(row: Row) {
+  return [...browserLinks(row), row.url]
+}
+
 export function githubDiscussion(row: Row, wrapper: Row, args: Row | null, kind: ThreadKind, number: number,
   collection?: Row | null) {
   const repos: string[] = []
   let href: string | null = null
-  if ([args?.pr_number, args?.pullNumber, args?.issue_number, row.number, row.issue_number, row.pr_number,
-    wrapper.number, wrapper.issue_number, wrapper.pr_number].some(n => !sameNumber(n, String(number)))) return null
-  for (const link of [row.html_url, row.display_url, wrapper.display_url, wrapper.html_url, row.url, wrapper.url]) {
-    const target = discussion(link)
-    if (!target) continue
-    if (target.number !== String(number)) return null
-    repos.push(target.repo)
-    if (kind === target.kind || (target.kind === 'pull_request' && asRecord(row.pull_request))) href ??= target.href
+  // An issue search can return a PR under pull_request. Its outer issue
+  // URLs corroborate the coordinates, but only a recorded PR URL opens it.
+  const pull = asRecord(row.pull_request)
+  if (row.pull_request != null && !pull) return null
+  const expected = pull ? 'pull_request' : kind
+  const sources = pull ? [row, wrapper, pull] : [row, wrapper]
+  if (![args, ...sources].every(source => matchesThread(source, expected, String(number)))) return null
+  for (const source of sources) {
+    for (const link of discussionLinks(source)) {
+      if (!asString(link)) continue
+      const target = discussion(link)
+      if (!target || target.number !== String(number)) return null
+      repos.push(target.repo)
+      if (target.kind === expected) href ??= target.href
+      else if (!pull || source !== row) return null
+    }
   }
-  const project = githubRepository(args, collection ? [row, wrapper, collection] : [row, wrapper], repos)
+  const project = githubRepository(args, collection ? [...sources, collection] : sources, repos)
   return project ? { project, href } : null
 }
 
 export function githubCommentLink(row: Row, parents: readonly Row[], args: Row | null) {
-  const target = discussion(asString(row.html_url) ?? asString(row.display_url) ?? row.url)
-  if (!target?.href || !githubRepository(args, [row, ...parents], [target.repo])) return null
-  if ([args?.pr_number, args?.pullNumber, args?.issue_number,
-    ...parents.flatMap(p => [p.number, p.pr_number, p.issue_number])].some(n => !sameNumber(n, target.number))) return null
-  if ((args?.pr_number != null || args?.pullNumber != null) && target.kind !== 'pull_request') return null
-  for (const raw of parents.flatMap(p => [p.html_url, p.display_url, p.url])) {
-    if (!asString(raw)) continue
-    const parent = discussion(raw)
+  // A comment's own API URL can name the comment ID instead of its parent.
+  const links = browserLinks(row).filter(value => asString(value)).map(discussion)
+  const resource = discussion(row.url)
+  if (resource) links.push(resource)
+  const target = links[0]
+  const repo = urlSlug(row.url)
+  if (!target?.href || !githubRepository(args, [row, ...parents], repo ? [target.repo, repo] : [target.repo])) return null
+  if (![args, row, ...parents].every(source => matchesThread(source, target.kind, target.number))) return null
+  for (const raw of parents.flatMap(discussionLinks)) {
+    if (asString(raw)) links.push(discussion(raw))
+  }
+  for (const parent of links) {
     if (!parent || parent.repo.toLowerCase() !== target.repo.toLowerCase()
       || parent.number !== target.number || parent.kind !== target.kind) return null
   }
@@ -124,7 +158,7 @@ export function githubCommentLink(row: Row, parents: readonly Row[], args: Row |
 }
 
 export function githubChangeLink(row: Row, input: unknown) {
-  const href = serviceLink(asString(row.display_url) ?? asString(row.html_url) ?? row.url, 'github.com')
+  const href = serviceLink(asString(row.display_url) ?? asString(row.html_url) ?? asString(htmlRelation(row)) ?? row.url, 'github.com')
   if (!href) return
   const args = recordedArgs(input)
   const target = discussion(href)
@@ -132,7 +166,7 @@ export function githubChangeLink(row: Row, input: unknown) {
     return githubDiscussion(row, {}, args, target.kind, Number(target.number))?.href ?? undefined
   }
   const match = /^\/([\w.-]+\/[\w.-]+)\/(?:commit\/[a-f\d]{7,64}|compare\/[^/]+(?:\/[^/]+)*)\/?$/i.exec(new URL(href).pathname)
-  if (match && args?.pr_number == null && args?.pullNumber == null
+  if (match && [...pullNumbers(args), ...pullNumbers(row)].every(value => value == null)
     && githubRepository(args, [row], [match[1]!])) return href
   return undefined
 }

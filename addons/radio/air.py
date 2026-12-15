@@ -727,7 +727,6 @@ class AirEngine:
         key = self._programme_key(ch, now)
         cur = self.store.current_segment(ch.id)
         if (not key or key != payload.get("programme_key")
-                or (not cur and not self._waiting_for_notice(ch, now))
                 or (cur and (not self._audio_ready(cur) or not self._matches_programme(cur, ch, key, now)))
                 or self.store.next_queued(ch.id) or self._covered_handover(ch, shift, cur, now)
                 or (self.stage_active_fn and self.stage_active_fn(ch.id, now))
@@ -739,6 +738,9 @@ class AirEngine:
         notice = self.store.uncovered_fill_call(call[1], ch.id, host, key)
         if not notice or notice["binding"] != sig["binding"]:
             return False
+        waiting = self._waiting_for_notice(ch, now) if not cur else False
+        if not cur and waiting is False:
+            return False
         if payload.get("standby_unfilled"):
             boundary = cur["started_at"] if cur else sig["created_at"]
             ready = self._standby_result_ready(ch.id, host, key, payload["reminder_id"], call[2], boundary)
@@ -747,6 +749,8 @@ class AirEngine:
             if sig.get("return_binding") and sig["return_binding"] not in self.wired_outputs:
                 return None
         if not cur:
+            if waiting is None:
+                return None if reminder or sig["attempts"] else False
             return True if sig["binding"] == self._host_binding(host) else None
         # Only station material can intervene in the same call above. A
         # scheduled spot or an automatic song has its own clock and cues.
@@ -2386,7 +2390,8 @@ class AirEngine:
             ch.id, music=False, remaining=end - now if ch.shows else None, now=now, tz=st.tz(),
         ))
 
-    def _waiting_for_notice(self, ch: ChannelConfig, now: float) -> bool:
+    def _waiting_for_notice(self, ch: ChannelConfig, now: float) -> bool | None:
+        """True during a notice rest, None once a clip is ready but the clock hasn't advanced."""
         st = self.config.station
         if not st.notice_repeat_seconds or ch.id not in self._idle_since or not self.breaks:
             return False
@@ -2394,9 +2399,12 @@ class AirEngine:
         if stopped is not None and now < stopped + st.idle_spot_delay_seconds:
             return False
         _, _, end = ch.current_show(now, st.tz())
-        return (self._notice_on_hold(ch, st, now, end)
-                and not self.breaks.select(ch.id, music=False, remaining=end - now if ch.shows else None,
-                                           now=now, tz=st.tz(), recent_notices=self._recent_notices(ch, st, now)))
+        if not self._notice_on_hold(ch, st, now, end):
+            return False
+        if self.breaks.select(ch.id, music=False, remaining=end - now if ch.shows else None,
+                              now=now, tz=st.tz(), recent_notices=self._recent_notices(ch, st, now)):
+            return None
+        return True
 
     def _select_station_break(self, reel: StationBreaks, ch: ChannelConfig, st: StationConfig,
                               now: float, slot_end: int, queued: dict | None, *,

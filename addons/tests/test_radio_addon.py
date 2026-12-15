@@ -4803,6 +4803,28 @@ models = ["runtime", "eleven_flash_v2_5"]
                           if s["kind"] in (SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER)
                           and json.loads(s["payload_json"])["channel"] == "main"])
 
+    async def test_notice_rest_keeps_the_pending_reminder_if_the_outbox_runs_before_the_clock(self):
+        import worker
+        original = await self._waiting_for_host_after_notice(60)
+        self.now += 20
+        await self.air.tick()
+        reminder, = [s for s in self.store.due_signals(self.now, limit=50)
+                     if s["kind"] == SignalKind.BREAK_REMINDER
+                     and json.loads(s["payload_json"])["channel"] == "main"]
+        self.now = original["created_at"] + self.config.station.notice_repeat_seconds
+        self.assertIsNone(self.store.current_segment("main"))
+        with patch("worker.deliver", return_value=("webhook:received", False)) as send:
+            await worker.deliver_signal(self.air, self.root, 8935, "radio", reminder)
+            send.assert_not_called()
+            self.assertTrue(self.store.signal_pending(reminder["id"]))
+            await self.air.tick()
+            self.assertTrue(self.store.current_segment("main")["is_fill"])
+            self.now += 1
+            retry, = [s for s in self.store.due_signals(self.now) if s["id"] == reminder["id"]]
+            self.assertEqual(retry["attempts"], reminder["attempts"])
+            await worker.deliver_signal(self.air, self.root, 8935, "radio", retry)
+        self.assertEqual([c.args[4] for c in send.call_args_list], [reminder["id"]])
+
     async def test_notice_rest_is_optional_and_validated(self):
         self.assertEqual(self.config.station.notice_repeat_seconds, 0)
         for invalid in ("true", "0.1", "-1", "3601"):

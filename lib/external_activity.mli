@@ -68,6 +68,12 @@ val page :
     from a different workspace or a revoked scope cannot select a page.
     Reading a workspace with no traffic does not create the database. *)
 
+val latest : base_path:string -> readers:owner list -> (Yojson.Safe.t, error) result
+(** Last receipt for each (service, kind, state) across the authorized
+    principals, newest first. Includes separate message, passive observation,
+    reply and post records. Independent of the visible timeline page.
+    This is historical evidence, never a test of today's configuration. *)
+
 val observe_settlement :
   base_path:string -> owner:owner -> approval_id:string -> tool:string ->
   asked_at:float -> at:float -> Keeper_chat_events.approval_settlement -> unit

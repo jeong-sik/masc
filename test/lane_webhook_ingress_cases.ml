@@ -693,6 +693,33 @@ sources=[]
     let pat = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
     if protocol = Config.Masc_v1 then
       check_answer_scope ~base_path ~workspace ~mine ~worker ~admin ~pat ~target ~stranger;
+    let latest ?(path="/latest") get headers =
+      let status, body = get path headers in
+      check int "latest visible traffic" 200 status;
+      Yojson.Safe.Util.(Yojson.Safe.from_string body |> member "entries" |> to_list) in
+    if protocol = Config.Masc_v1 then (
+      let encode = Uri.pct_encode ~component:`Query_value in
+      let expected = "/latest?expected_base_path=" ^ encode (Unix.realpath base_path) in
+      let bound = expected ^ "&expected_masc_root=" ^ encode (Unix.realpath (Workspace.masc_dir config)) in
+      List.iter (fun (get, headers) ->
+        check bool "matching workspace preserves scope" true (latest ~path:bound get headers = latest get headers);
+        check int "stale latest workspace" 409 (fst (get (bound ^ "-other") headers));
+        List.iter (fun path -> check int "invalid bound query" 400 (fst (get path headers)))
+          [expected; bound ^ "&expected_base_path=/"; bound ^ "&before=cursor"; bound ^ "&webhooks=all"])
+        [workspace, admin; mine, worker]);
+    let private_latest = latest mine worker in
+    check (list string) "only owned receipts appear in a personal summary" [target]
+      (List.map (fun row -> Yojson.Safe.Util.(member "keeper" row |> to_string)) private_latest);
+    check int "private summary does not include installation" 0 (List.length (latest mine admin));
+    let shared = latest workspace admin in
+    check bool "installation receipt is visible" true
+      (List.exists (fun row -> Yojson.Safe.Util.member "id" row = Yojson.Safe.Util.member "id" receipt) shared);
+    check bool "workspace summary does not attach a member's private chat" true
+      (List.for_all (fun row -> Yojson.Safe.Util.member "keeper" row <> `String target) shared);
+    check int "worker cannot ask for operator outcomes" 403 (fst (workspace "/latest" worker));
+    check int "PAT cannot read a personal summary" 403 (fst (mine "/latest" pat));
+    List.iter (fun path -> check int "latest has no timeline range" 400 (fst (workspace path admin)))
+      ["/latest?webhooks=hidden";"/latest?before=cursor"];
     let settled name =
       External_activity.observe_settlement ~base_path ~owner:(activity_owner name)
         ~approval_id:"timeline-wait" ~tool:"github_get_pr_info" ~asked_at:110. ~at:120.

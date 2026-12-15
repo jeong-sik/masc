@@ -70,6 +70,13 @@ let read state _caller request reqd =
   | [event_id] when event_id<>"" -> read_event event_id false
   | _ -> failure request reqd `Not_found "unknown receipt route"
 
+(* The common GET wrapper has already checked the workspace binding. *)
+let read_query request =
+  Uri.query (Uri.of_string request.Httpun.Request.target)
+  |> List.filter (function
+    | ("expected_base_path" | "expected_masc_root"), _ -> false
+    | _ -> true)
+
 type activity_scope = Workspace | Personal
 
 let with_activity_scope scope request reqd use =
@@ -86,7 +93,7 @@ let with_activity_scope scope request reqd use =
       | (Personal | Workspace), (Session _ | Pat _ | Service_credential _ | Player_credential _) ->
           denied ()
 
-type activity_kind = Traffic | Tool_decisions
+type activity_kind = Traffic | Latest_traffic | Tool_decisions
 
 let activity scope kind state _actor request reqd =
   let module A = External_activity in
@@ -109,6 +116,7 @@ let activity scope kind state _actor request reqd =
               let operator = Server_auth.request_credential_standing () = Server_auth.Operator_credential in
               A.page_with_visibility ~webhooks ~base_path ~readers ~before
               |> Result.map (Lane_webhook_activity.enrich_page ~config ~operator ~readers)
+          | Latest_traffic -> A.latest ~base_path ~readers
           | Tool_decisions -> A.settlements ~base_path ~readers ~before in
         match page with
         | Ok json -> reply request reqd `OK json
@@ -116,7 +124,7 @@ let activity scope kind state _actor request reqd =
         | Error Unavailable -> failure request reqd `Service_unavailable "external activity unavailable" in
       let rec parse before webhooks = function
         | [] -> read (Option.value webhooks ~default:A.All) before
-        | ("before", [id]) :: rest when id <> "" && Option.is_none before ->
+        | ("before", [id]) :: rest when kind <> Latest_traffic && id <> "" && Option.is_none before ->
             parse (Some id) webhooks rest
         | ("webhooks", [mode]) :: rest when kind = Traffic && Option.is_none webhooks ->
             (match mode with
@@ -125,7 +133,7 @@ let activity scope kind state _actor request reqd =
              | "hidden" -> parse before (Some A.Hidden) rest
              | _ -> failure request reqd `Bad_request "invalid Webhook visibility")
         | _ -> bad_cursor () in
-      parse None None (Uri.query (Uri.of_string request.Httpun.Request.target)))
+      parse None None (read_query request))
 
 (* Fetch only on explicit expansion. The canonical fold resolves competing
    answers. Never echo free text, a responder's identity or a session id. *)
@@ -140,7 +148,7 @@ let answer_selection (answer : Keeper_ask.answer) =
 let answer scope state _actor request reqd =
   with_activity_scope scope request reqd (fun authz caller names ->
     let unavailable () = failure request reqd `Not_found "recorded answer unavailable" in
-    match Uri.query (Uri.of_string request.Httpun.Request.target) with
+    match read_query request with
     | [ "keeper", [keeper_name]; "ask", [id] ]
     | [ "ask", [id]; "keeper", [keeper_name] ]
       when Keeper_config.validate_name keeper_name && String.trim id <> "" ->
@@ -230,7 +238,7 @@ let personal_calls state _actor request reqd =
                 | Ok json -> reply request reqd `OK json
                 | Error _ -> failure request reqd `Service_unavailable "tool activity unavailable"
     in
-    parse None None (Uri.query (Uri.of_string request.Httpun.Request.target)))
+    parse None None (read_query request))
 
 let respond_no_store ?(status = `OK) request reqd json =
   Server_auth.respond_no_store_json_value
@@ -353,12 +361,7 @@ let can_mutate_keeper keeper =
   | None -> Server_auth.request_credential_standing () = Server_auth.Operator_credential
 
 let list_webhooks state _actor request reqd =
-  let query =
-    Uri.query (Uri.of_string request.Httpun.Request.target)
-    |> List.filter (fun (name, _) ->
-         not (String.equal name "expected_base_path")
-         && not (String.equal name "expected_masc_root"))
-  in
+  let query = read_query request in
   let filter_result =
     match query with
     | [] -> Ok None
@@ -648,12 +651,7 @@ let caller_mutable_keepers config =
   List.filter can_mutate_keeper candidates
 
 let remote_webhook_targets state _actor request reqd =
-  let query =
-    Uri.query (Uri.of_string request.Httpun.Request.target)
-    |> List.filter (fun (name, _) ->
-         not (String.equal name "expected_base_path")
-         && not (String.equal name "expected_masc_root"))
-  in
+  let query = read_query request in
   let parse_query =
     let rec loop proto keeper = function
       | [] ->
@@ -857,6 +855,10 @@ let add_routes router =
        "/api/v1/external-activity" (activity Workspace Traffic)
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanReadState)
        "/api/v1/external-activity/mine" (activity Personal Traffic)
+  |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin)
+       "/api/v1/external-activity/latest" (activity Workspace Latest_traffic)
+  |> Server_route.get (Server_route.Token_permission Masc_domain.CanReadState)
+       "/api/v1/external-activity/mine/latest" (activity Personal Latest_traffic)
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin)
        "/api/v1/external-activity/decisions" (activity Workspace Tool_decisions)
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanReadState)

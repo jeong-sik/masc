@@ -4925,6 +4925,47 @@ function announcedSong(remaining, extra = {}) {
     announced_interval: { ...original, manual_only: false, music_after: 6 }, ...extra } };
 }
 
+test("an offline Apple reconnect waits for the selected song on the fresh station poll", async t => {
+  for (const choice of ["apple_music", "auto", "station", "different song"]) {
+    const plays = [];
+    let song;
+    const { radio, audio, listening, advance } = receiver({
+      fetch: async () => ({ ok: true, json: async () => ({ token: "fixture" }) }),
+      MusicKit: { configure: async () => ({
+        isAuthorized: true, authorize() {}, stop() {}, seekToTime() {},
+        setQueue(item) { song = item.song; },
+        async play() {
+          plays.push(song);
+          if (plays.length === 1) throw Error("unavailable");
+        },
+      }) },
+    });
+    t.after(() => radio.stop());
+    audio.readyState = 4;
+    radio.setCapabilities({ apple_music: true });
+    await radio.connectAppleMusic();
+    listening.select(choice === "auto" ? "auto" : "apple_music");
+    radio.sync(announcedSong(118));
+    await flush();
+    await flush();
+    assert.deepEqual(audio.plays, [0]);
+    advance(9);
+    audio.currentTime = 9;
+    assert.ok(radio.keepStationAudio());
+    assert.ok(radio.keepStationAudio());
+    assert.equal(await radio.connectAppleMusic(), true);
+    assert.deepEqual(plays, ["111"]);
+    if (choice === "station") listening.select("station");
+    const fresh = choice === "different song" ? apple("222") : announcedSong(109);
+    radio.sync(fresh, 0, { force: true });
+    await flush();
+    await flush();
+    assert.deepEqual(plays, choice === "apple_music" ? ["111", "111"]
+      : choice === "different song" ? ["111", "222"] : ["111"], choice);
+    assert.deepEqual(audio.plays, [0]);
+  }
+});
+
 test("a disconnected receiver can finish only the announced interval already playing", async t => {
   const r = timedReceiver();
   t.after(() => r.radio.stop());

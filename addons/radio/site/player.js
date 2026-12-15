@@ -2514,13 +2514,17 @@
       const mySeq = seq;
       const fallback = activeFallbackMeta;
       const pause = ytBufferPause;
-      const request = listening?.appleRetryTarget(lastSyncOnAir);
+      const request = lastSyncOnAir ? listening?.appleRetryTarget(lastSyncOnAir) : directAnnounced?.appleTarget;
       const inst = await ensureMusicKitConfigured();
       await inst.authorize();
       const target = fallback?.appleSeq ?? mySeq;
       let retry = false;
       if (target === seq && inst.isAuthorized && pause === ytBufferPause) {
-        retry = listening?.retryApple(lastSyncOnAir, request) ?? false;
+        if (!lastSyncOnAir && request && request === directAnnounced?.appleTarget) {
+          directAnnounced.retryOnReturn = request;
+        } else {
+          retry = listening?.retryApple(lastSyncOnAir, request) ?? false;
+        }
         if (fallback?.appleSong || retry) ytBufferPause = null;
         if (!listening && fallback?.appleSong) standaloneFailures.delete("apple:" + fallback.appleSong);
       }
@@ -2589,6 +2593,8 @@
       // Forget the poll so a gesture cannot launch another source from it.
       if (!tuned || !directAnnounced?.withinSlot() || intervalTimer === null ||
           !directAudioPlaying || directAudio.paused || directAudio.ended || directAudio.error) return false;
+      // Keep only the song key for an explicit Connect, never the stale poll.
+      if (lastSyncOnAir) directAnnounced.appleTarget = listening?.appleRetryTarget(lastSyncOnAir);
       lastSyncOnAir = null;
       observation = null;
       discardNextVoice();
@@ -2782,6 +2788,10 @@
       );
       const position = pausedInterval || intervalPosition();
       const announced = position && position.id === seg?.id && position.channel === activeChannelId ? position : null;
+      if (announced?.retryOnReturn) {
+        listening?.retryApple(onAir, announced.retryOnReturn);
+        announced.retryOnReturn = null;
+      }
       const sameSong = seg?.id === activeSegId && activeChannelId === previousChannel;
       if (!listening && !sameSong) standaloneFailures.clear();
       const paused = sameSong && ytBufferPause?.seq === seq;

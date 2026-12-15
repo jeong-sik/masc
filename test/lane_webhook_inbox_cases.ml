@@ -1,0 +1,176 @@
+(* The webhook inbox keeps a sender's delivery ID and nothing masc makes up.
+   Who named an arrival decides whether it can be a retry, what its receipt
+   says, and whether a stored row still reads as what was retained. *)
+open Alcotest
+open Masc
+module S = Lane_webhook_ingress_store
+module C = Lane_webhook_config
+module D = Keeper_durable_store
+
+let ok = function Ok value -> value | Error detail -> fail detail
+let stored = function Ok value -> value | Error error -> fail (S.error_to_string error)
+let fields json = Yojson.Safe.Util.to_assoc json
+
+let with_inbox f =
+  let base_path = Filename.temp_dir "webhook-inbox-" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
+    Fs_compat.mkdir_p (Filename.concat base_path ".masc");
+    f ~base_path (Workspace.default_config base_path))
+
+let origin ?(protocol = C.Hmac_sha256_v1) () : S.origin =
+  { run_id = "run"; installation_id = "installation"; binding_id = "receive";
+    output_id = "received"; identity = C.Installation; protocol;
+    principal_fingerprint = "principal"; authority_revision = "authority";
+    configuration_revision = "configuration" }
+
+let admit ?protocol ?cloud_event ?(body = {|{"status":"ready"}|}) config source =
+  S.admit ~config ~origin:(origin ?protocol ()) ~observed_at:1_700_000_000. ~source ~cloud_event ~body
+
+let read config event_id =
+  match S.owned_body ~config ~access:Lane_addon_sources.Operator_configuration ~event_id with
+  | Ok (Some found) -> found
+  | Ok None -> fail ("no retained arrival " ^ event_id)
+  | Error detail -> fail detail
+
+let receipt config event_id =
+  let row, body = read config event_id in
+  row, fields (S.evidence_json ~decode:Lane_webhook_wire.payload row body |> ok)
+
+let preflight ~base_path =
+  match D.reader D.Id.Webhook_inbox with
+  | D.Preflight_only scan -> D.run scan ~base_path
+  | D.Refuse_boot _ | D.Degrade_typed _ -> fail "the webhook inbox is read by the preflight only"
+
+let sql path statement =
+  let db = Sqlite3.db_open path in
+  Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close db : bool)) (fun () ->
+    if not (Sqlite3.Rc.is_success (Sqlite3.exec db statement)) then fail (Sqlite3.errmsg db))
+
+let unnamed_arrivals_are_new_events () = with_inbox (fun ~base_path:_ config ->
+  let first, a = stored (admit config (S.Sender Unnamed)) in
+  let second, b = stored (admit config (S.Sender Unnamed)) in
+  check bool "both are retained" true (a = S.Retained && b = S.Retained);
+  check bool "each is its own event" true (first.event_id <> second.event_id);
+  let row, json = receipt config first.event_id in
+  check bool "the row keeps no delivery" true (row.S.source = S.Sender Unnamed);
+  check bool "the receipt names no delivery ID" true (List.assoc_opt "delivery_id" json = Some `Null);
+  check bool "the receipt is not a test signal" true (List.assoc_opt "test_signal" json = Some (`Bool false)))
+
+let named_deliveries_are_retried_once () = with_inbox (fun ~base_path:_ config ->
+  let named = S.Sender (Named "sender-42") in
+  let first, a = stored (admit config named) in
+  let again, b = stored (admit config named) in
+  check bool "a retry names the first event" true
+    (a = S.Retained && b = S.Already_retained && String.equal first.event_id again.event_id);
+  check int "the retry is an attempt of that event" 2
+    (List.length (S.recent_attempts ~config ~row:first ~limit:10 |> ok));
+  check bool "different content under the same ID conflicts" true
+    (match admit ~body:{|{"status":"changed"}|} config named with
+     | Error S.Conflicting_delivery -> true
+     | Ok _ | Error (S.Other_format _ | Storage_error _) -> false);
+  let _, json = receipt config first.event_id in
+  check bool "the receipt names the sender's ID" true
+    (List.assoc_opt "delivery_id" json = Some (`String "sender-42"));
+  (* #59800 review: a sender may choose an ID that looks like one masc once
+     made up for an unnamed arrival. Sender IDs are compared only with
+     sender IDs, so neither arrival can be taken for the other. *)
+  let _, c = stored (admit config (S.Sender (Named ("arrival:" ^ Random_id.uuid_v7 ())))) in
+  let _, d = stored (admit config (S.Sender Unnamed)) in
+  check bool "a look-alike sender ID and an unnamed arrival are both new" true
+    (c = S.Retained && d = S.Retained))
+
+let test_signals_keep_no_delivery () = with_inbox (fun ~base_path:_ config ->
+  let first, _ = stored (admit config S.Test_signal) in
+  let second, _ = stored (admit config S.Test_signal) in
+  check bool "each test signal is its own event" true (first.event_id <> second.event_id);
+  let row, json = receipt config first.event_id in
+  check bool "the row is a test signal" true (row.S.source = S.Test_signal);
+  check bool "the receipt marks the test signal" true (List.assoc_opt "test_signal" json = Some (`Bool true));
+  check bool "and names no delivery ID" true (List.assoc_opt "delivery_id" json = Some `Null))
+
+let cloud_events_name_their_delivery () = with_inbox (fun ~base_path:_ config ->
+  let body = {|{"specversion":"1.0","id":"01","source":"/show","type":"door.opened","data":{"tickets":0}}|} in
+  let context, _ =
+    Lane_webhook_cloudevent.decode ~allow_binary:false
+      ~headers:["Content-Type","application/cloudevents+json"] ~body |> ok in
+  let admit_event source = admit ~protocol:C.Cloudevents_v1 ~cloud_event:context ~body config source in
+  let refused source = match admit_event source with
+    | Error (S.Storage_error _) -> true
+    | Ok _ | Error (S.Conflicting_delivery | Other_format _) -> false in
+  check bool "a CloudEvent arrival is never unnamed" true (refused (S.Sender Unnamed));
+  check bool "nor named by another ID" true (refused (S.Sender (Named "other")));
+  let named, _ = stored (admit_event (S.Sender (Named (Lane_webhook_cloudevent.delivery_id context)))) in
+  let signal, _ = stored (admit_event S.Test_signal) in
+  check bool "a test signal is another event" true (named.event_id <> signal.event_id);
+  let row, json = receipt config signal.event_id in
+  check bool "a CloudEvent test signal reads back" true (row.S.source = S.Test_signal);
+  check bool "with its data" true
+    (match List.assoc_opt "payload" json with
+     | Some payload -> Yojson.Safe.equal (Yojson.Safe.Util.member "data" payload) (`Assoc ["tickets", `Int 0])
+     | None -> false))
+
+let stored_source_is_bound () = with_inbox (fun ~base_path config ->
+  let unnamed, _ = stored (admit config (S.Sender Unnamed)) in
+  let named, _ = stored (admit config (S.Sender (Named "sender-7"))) in
+  let path = S.database_path config in
+  sql path (Printf.sprintf "UPDATE observations SET test_signal=1 WHERE event='%s'" unnamed.event_id);
+  sql path (Printf.sprintf "UPDATE observations SET delivery=NULL WHERE event='%s'" named.event_id);
+  List.iter (fun (what, event_id) ->
+    match S.owned_body ~config ~access:Lane_addon_sources.Operator_configuration ~event_id with
+    | Error detail ->
+        check string what "stored webhook receipt does not match its original bytes and origin" detail
+    | Ok _ -> fail (what ^ " was read"))
+    ["an arrival changed into a test signal", unnamed.event_id;
+     "a named arrival that lost its delivery", named.event_id];
+  match preflight ~base_path with
+  | Ok { D.rows = 2; refused = 2; _ } -> ()
+  | Ok report -> failf "rows %d refused %d" report.D.rows report.D.refused
+  | Error detail -> fail detail)
+
+(* A build reads only the inbox format it writes. An inbox an earlier build
+   wrote is refused as a whole, never read in part or converted. *)
+let other_formats_are_refused () =
+  List.iter (fun version -> with_inbox (fun ~base_path config ->
+    let path = S.database_path config in
+    sql path (Printf.sprintf
+      "CREATE TABLE observations(sequence INTEGER PRIMARY KEY); PRAGMA user_version=%Ld;" version);
+    Unix.chmod path 0o600;
+    let bytes () = In_channel.with_open_bin path In_channel.input_all in
+    let before = bytes () in
+    check bool "an arrival is not retained in it" true
+      (match admit config (S.Sender Unnamed) with
+       | Error (S.Other_format found) -> Int64.equal found version
+       | Ok _ | Error (S.Conflicting_delivery | Storage_error _) -> false);
+    check bool "its receipts are not read" true
+      (Result.is_error (S.owned_body ~config ~access:Lane_addon_sources.Operator_configuration
+         ~event_id:("webhook:" ^ String.make 64 'a')));
+    check bool "nothing in it is handed on" true (Result.is_error (S.drain ~config ~accept:(fun _ -> Ok ())));
+    check string "the file is left as it was" before (bytes ());
+    match preflight ~base_path with
+    | Ok { D.rows = 1; refused = 1; first_refusal = Some detail } ->
+        check bool "the refusal names the file and its format" true
+          (String.starts_with
+             ~prefix:(Printf.sprintf "%s: the webhook inbox is in stored format %Ld" path version) detail)
+    | Ok report -> failf "rows %d refused %d" report.D.rows report.D.refused
+    | Error detail -> fail detail))
+    [1L; 2L]
+
+let preflight_reads_every_arrival () = with_inbox (fun ~base_path config ->
+  let counts () = match preflight ~base_path with
+    | Ok report -> report.D.rows, report.D.refused
+    | Error detail -> fail detail in
+  check (pair int int) "no inbox has no rows" (0, 0) (counts ());
+  check bool "reading creates no inbox" false (Sys.file_exists (S.database_path config));
+  List.iter (fun source -> ignore (stored (admit config source)))
+    [S.Sender (Named "sender-1"); S.Sender Unnamed; S.Test_signal];
+  check (pair int int) "every arrival is read" (3, 0) (counts ()))
+
+let cases = [
+  test_case "an unnamed arrival is a new event with no delivery ID" `Quick unnamed_arrivals_are_new_events;
+  test_case "a sender's delivery ID is retained once" `Quick named_deliveries_are_retried_once;
+  test_case "a test signal keeps no delivery ID" `Quick test_signals_keep_no_delivery;
+  test_case "a CloudEvent names its delivery unless it is a test signal" `Quick cloud_events_name_their_delivery;
+  test_case "a stored row cannot change who named it" `Quick stored_source_is_bound;
+  test_case "an inbox in another stored format is refused" `Quick other_formats_are_refused;
+  test_case "the preflight reads every arrival" `Quick preflight_reads_every_arrival;
+]

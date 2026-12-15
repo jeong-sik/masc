@@ -629,6 +629,8 @@ let test_installation_http_provision_and_inventory () =
                   let poke_event_id = Yojson.Safe.Util.(poke_json |> member "event_id" |> to_string) in
                   check bool "poke event_id has webhook prefix" true
                     (String.starts_with ~prefix:"webhook:" poke_event_id);
+                  check bool "the poke reply names no delivery ID" false
+                    (List.mem_assoc "delivery_id" (Yojson.Safe.Util.to_assoc poke_json));
                   let evidence =
                     Lane_webhook_ingress.read_evidence
                       ~config:(Workspace.default_config base_path)
@@ -640,6 +642,11 @@ let test_installation_http_provision_and_inventory () =
                     Yojson.Safe.Util.(evidence |> member "payload" |> member "note" |> to_string);
                   check string "masc_v1 poke evidence protocol" "masc_v1"
                     Yojson.Safe.Util.(evidence |> member "protocol" |> to_string);
+                  let receipt_fields = Yojson.Safe.Util.to_assoc evidence in
+                  check bool "the poke is retained as a test signal" true
+                    (List.assoc_opt "test_signal" receipt_fields = Some (`Bool true));
+                  check bool "a test signal names no delivery ID" true
+                    (List.assoc_opt "delivery_id" receipt_fields = Some `Null);
                   (* Verify personal Keeper binding refuses unauthorized poke BEFORE touching disk credentials,
                      and non-masc_v1 (github_v1) installation poke round-trips cleanly via read_evidence. *)
                   let keeper_source = source ~identity:{|{kind="keeper",keeper="private_maker"}|} ()
@@ -682,7 +689,7 @@ let test_installation_http_provision_and_inventory () =
                       ~expected_source_revision:gh_decl.source_revision ~key:"gh-secret"
                     |> Result.map_error Lane_webhook_grant.error_to_string |> ok
                   in
-                  let gh_receipt, _ =
+                  let gh_receipt =
                     Lane_webhook_ingress.poke ~expected_source_revision:None
                       ~config:(Workspace.default_config base_path)
                       ~installation_id:"gh-inst"
@@ -924,6 +931,7 @@ let test_all_webhook_protocols_and_dynamic_ports () =
 
 let () = run "lane webhook binding" [
   "CloudEvents", Lane_webhook_cloudevent_cases.cases;
+  "inbox", Lane_webhook_inbox_cases.cases;
   "authority",[
   test_case "owner before exact secret" `Quick test_authority_and_key_selection;
   test_case "signed body and identity" `Quick test_exact_signed_bytes;

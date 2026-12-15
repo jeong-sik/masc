@@ -2,6 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import {
+  isKeepersRosterGqlUrl,
+  makeKeepersRosterGqlEnvelope,
+  parseKeepersGqlVariables,
+} from '../../test-support/keepers-graphql'
 import { timelineSources } from './connector-timeline-model'
 import { loadKeeperIdentityConnections } from './keeper-identity-connections'
 import { loadKeeperRosterSource, readKeeperRosterSources } from './keepers-api'
@@ -14,14 +19,20 @@ function page(offset: number, names: string[], patch: Record<string, unknown> = 
   }
 }
 
-function serve(reply: (url: URL) => Response | Promise<Response>) {
-  const requests: URL[] = []
-  vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
-    const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost')
-    requests.push(url)
-    return Promise.resolve(reply(url))
+function serve(reply: (vars: Record<string, unknown>, url: URL) => Response | Promise<Response>) {
+  const requests: { readonly url: URL; readonly vars: Record<string, unknown> }[] = []
+  vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const rawUrl = input instanceof Request ? input.url : String(input)
+    const url = new URL(rawUrl, 'http://localhost')
+    const vars = parseKeepersGqlVariables(rawUrl, init)
+    requests.push({ url, vars })
+    return Promise.resolve(reply(vars, url))
   }))
   return requests
+}
+
+function gqlPage(offset: number, names: string[], patch: Record<string, unknown> = {}) {
+  return Response.json(makeKeepersRosterGqlEnvelope(page(offset, names, patch)))
 }
 
 describe('Detailed Keeper roster for workspace connectors', () => {
@@ -42,15 +53,17 @@ describe('Detailed Keeper roster for workspace connectors', () => {
     const attached = { providerId: 'github', providerLabel: 'GitHub', state: 'ON', detail: null }
     let asked: string[] = []
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost')
-      if (url.pathname.endsWith('/gate/keepers')) {
-        const offset = Number(url.searchParams.get('offset') ?? 0)
+      const rawUrl = input instanceof Request ? input.url : String(input)
+      const url = new URL(rawUrl, 'http://localhost')
+      if (isKeepersRosterGqlUrl(rawUrl, init)) {
+        const vars = parseKeepersGqlVariables(rawUrl, init)
+        const offset = typeof vars.offset === 'number' ? vars.offset : 0
         const keepers = names.slice(offset, offset + 200).map(name => ({
           name, ownership: name === first[0] ? { kind: 'person', owner_account_id: 'someone-else' } : { kind: 'operator' },
         }))
-        return Response.json(page(offset, [], {
+        return gqlPage(offset, [], {
           keepers, total: names.length, limit: 200, truncated: offset === 0, next_offset: offset ? undefined : 200,
-        }))
+        })
       }
       const query = url.searchParams.get('variables')
       const variables = query ? JSON.parse(query)
@@ -72,12 +85,12 @@ describe('Detailed Keeper roster for workspace connectors', () => {
   })
 
   it('follows the name offsets even when a metadata row was unreadable and keeps named refreshes narrow', async () => {
-    const requests = serve(({ searchParams }) => {
-      if (searchParams.has('name')) return Response.json(page(0, ['last'], { total: 1, truncated: false }))
-      switch (searchParams.get('offset')) {
-        case '2': return Response.json(page(2, ['middle', 'other']))
-        case '4': return Response.json(page(4, ['last']))
-        default: return Response.json(page(0, ['first']))
+    const requests = serve((vars) => {
+      if (typeof vars.name === 'string') return gqlPage(0, ['last'], { total: 1, truncated: false })
+      switch (vars.offset) {
+        case 2: return gqlPage(2, ['middle', 'other'])
+        case 4: return gqlPage(4, ['last'])
+        default: return gqlPage(0, ['first'])
       }
     })
     await loadKeeperRosterSource('listing', 'manual')
@@ -86,10 +99,10 @@ describe('Detailed Keeper roster for workspace connectors', () => {
     if (roster.kind !== 'value') return
     expect(roster.data.rows.map(row => row.name)).toEqual(['first', 'middle', 'other', 'last'])
     expect(roster.data.total).toBe(5)
-    expect(requests.map(u => u.searchParams.get('offset'))).toEqual([null, '2', '4'])
-    expect(requests.every(u => u.searchParams.get('fresh') === 'true')).toBe(true)
+    expect(requests.map(r => r.vars.offset ?? null)).toEqual([null, 2, 4])
+    expect(requests.every(r => r.vars.fresh === true)).toBe(true)
     await loadKeeperRosterSource('listing', 'manual', 'last')
-    expect(requests.at(-1)?.searchParams.get('name')).toBe('last')
+    expect(requests.at(-1)?.vars.name).toBe('last')
     expect(readKeeperRosterSources().roster).toMatchObject({ kind: 'value', data: { total: 5 } })
   })
 
@@ -104,15 +117,15 @@ describe('Detailed Keeper roster for workspace connectors', () => {
     ['premature end', { truncated: false }],
     ['repeated name', { keepers: [{ name: 'first' }] }],
   ])('refuses to join pages after a change in %s', async (_, patch) => {
-    const requests = serve(({ searchParams }) => Response.json(searchParams.has('offset')
-      ? page(2, ['middle'], patch) : page(0, ['first', 'front'])))
+    const requests = serve((vars) => typeof vars.offset === 'number'
+      ? gqlPage(2, ['middle'], patch) : gqlPage(0, ['first', 'front']))
     await loadKeeperRosterSource('listing', 'manual')
     expect(requests).toHaveLength(2)
     expect(readKeeperRosterSources().roster.kind).toBe('failed')
   })
 
   it('keeps a legacy partial result visibly partial without guessing another page', async () => {
-    const requests = serve(() => Response.json(page(0, ['first'], { next_offset: undefined, roster_revision: undefined })))
+    const requests = serve(() => gqlPage(0, ['first'], { next_offset: undefined, roster_revision: undefined }))
     await loadKeeperRosterSource('listing', 'manual')
     expect(requests).toHaveLength(1)
     expect(readKeeperRosterSources().roster).toMatchObject({ kind: 'value', data: { total: 5, truncated: true } })
@@ -121,11 +134,11 @@ describe('Detailed Keeper roster for workspace connectors', () => {
   it('keeps a confirmed roster after a transient failure only for an identical census', async () => {
     let outage = false
     let revision = 'r1'
-    serve(({ searchParams }) => {
-      if (outage && searchParams.has('offset')) return new Response(null, { status: 503 })
-      const offset = Number(searchParams.get('offset'))
-      return Response.json(page(offset, offset ? offset === 2 ? ['middle', 'other'] : ['last'] : ['first', 'front'],
-        { roster_revision: revision }))
+    serve((vars) => {
+      if (outage && typeof vars.offset === 'number') return new Response(null, { status: 503 })
+      const offset = typeof vars.offset === 'number' ? vars.offset : 0
+      return gqlPage(offset, offset ? offset === 2 ? ['middle', 'other'] : ['last'] : ['first', 'front'],
+        { roster_revision: revision })
     })
     await loadKeeperRosterSource('listing', 'manual')
     const { roster } = readKeeperRosterSources()
@@ -142,16 +155,16 @@ describe('Detailed Keeper roster for workspace connectors', () => {
 
   it.each(['different owner', 'refused continuation'])('discards the prior rows on %s', async reason => {
     let refreshed = false
-    serve(({ searchParams }) => {
-      if (!searchParams.has('offset')) {
+    serve((vars) => {
+      if (typeof vars.offset !== 'number') {
         const first = page(0, ['first', 'front'])
-        if (!refreshed || reason !== 'different owner') return Response.json(first)
-        return Response.json({ ...first, keepers: [
+        if (!refreshed || reason !== 'different owner') return Response.json(makeKeepersRosterGqlEnvelope(first))
+        return Response.json(makeKeepersRosterGqlEnvelope({ ...first, keepers: [
           { name: 'first', ownership: { kind: 'person', owner_account_id: 'other' } }, first.keepers[1],
-        ] })
+        ] }))
       }
       if (refreshed) return new Response(null, { status: reason === 'different owner' ? 503 : 403 })
-      return Response.json(searchParams.get('offset') === '2' ? page(2, ['middle', 'other']) : page(4, ['last']))
+      return vars.offset === 2 ? gqlPage(2, ['middle', 'other']) : gqlPage(4, ['last'])
     })
     await loadKeeperRosterSource('listing', 'manual')
     expect(readKeeperRosterSources().roster.kind).toBe('value')
@@ -164,9 +177,9 @@ describe('Detailed Keeper roster for workspace connectors', () => {
     let resume!: () => void
     const pending = new Promise<void>(resolve => { resume = resolve })
     let moved = false
-    const requests = serve(async ({ searchParams }) => {
-      if (!moved) return Response.json({ observer_instance_id: 'previous', keepers: [{ name: 'old' }] })
-      if (!searchParams.has('offset')) return Response.json(page(0, ['first']))
+    const requests = serve(async (vars) => {
+      if (!moved) return Response.json(makeKeepersRosterGqlEnvelope({ observer_instance_id: 'previous', keepers: [{ name: 'old' }] }))
+      if (typeof vars.offset !== 'number') return gqlPage(0, ['first'])
       await pending
       return new Response(null, { status: 503 })
     })
@@ -175,7 +188,7 @@ describe('Detailed Keeper roster for workspace connectors', () => {
     moved = true
     const loading = loadKeeperRosterSource('listing', 'manual')
     try {
-      await vi.waitFor(() => expect(requests.some(u => u.searchParams.has('offset'))).toBe(true))
+      await vi.waitFor(() => expect(requests.some(r => typeof r.vars.offset === 'number')).toBe(true))
       expect(readKeeperRosterSources().roster.kind).not.toBe('value')
     } finally {
       resume()
@@ -186,17 +199,17 @@ describe('Detailed Keeper roster for workspace connectors', () => {
 
   it('preserves the single-page read outside the admin workspace', async () => {
     authSession.value = makeSignedInSession({ role: 'worker' })
-    const requests = serve(() => Response.json(page(0, ['first'])))
+    const requests = serve(() => gqlPage(0, ['first']))
     await loadKeeperRosterSource('listing', 'manual')
     expect(requests).toHaveLength(1)
     expect(readKeeperRosterSources().roster).toMatchObject({ kind: 'value', data: { truncated: true } })
   })
 
   it('stops before the next page on an account change and never publishes the old roster', async () => {
-    const requests = serve(({ searchParams }) => {
-      if (!searchParams.has('offset')) return Response.json(page(0, ['first']))
+    const requests = serve((vars) => {
+      if (typeof vars.offset !== 'number') return gqlPage(0, ['first'])
       bumpSessionEpoch()
-      return Response.json(page(2, ['middle']))
+      return gqlPage(2, ['middle'])
     })
     await loadKeeperRosterSource('listing', 'manual')
     expect(requests).toHaveLength(2)

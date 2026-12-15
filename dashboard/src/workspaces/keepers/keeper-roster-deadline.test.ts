@@ -4,12 +4,18 @@ import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { keeperRosterSources } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import {
+  isKeepersRosterGqlUrl,
+  makeKeepersRosterGqlEnvelope,
+  makeKeepersTurnsGqlEnvelope,
+  parseKeepersGqlVariables,
+} from '../../test-support/keepers-graphql'
 import { keeperToolApprovalsData } from '../../test-support/keeper-tool-approvals'
 import { loadPulseBundle, readPulseBundle } from '../pulse/pulse-data'
 import { fetchKeeperChatControl, loadKeeperRoster, loadKeeperRosterSource, readKeeperRosterSources } from './keepers-api'
 
-const listing = { observer_instance_id: 'room', keepers: [{ name: 'studio', ownership: { kind: 'operator' } }] }
-const turns = { observer_instance_id: 'room', keepers: [{ keeper_name: 'studio', status: 'ok', turn: null }] }
+const listing = makeKeepersRosterGqlEnvelope({ observer_instance_id: 'room', keepers: [{ name: 'studio', ownership: { kind: 'operator' } }] })
+const turns = makeKeepersTurnsGqlEnvelope({ observer_instance_id: 'room', keepers: [{ keeper_name: 'studio', status: 'ok', turn: null }] })
 
 // Headers arrived, but the server has not sent the JSON body yet.
 function pendingBody(signal: AbortSignal) {
@@ -37,7 +43,7 @@ describe('Keeper roster read deadlines', () => {
     vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
       signals.push(init.signal!)
       if (signals.length <= 2) return pendingBody(init.signal!)
-      return Response.json(path.includes('/gate/keepers') ? listing : turns)
+      return Response.json(isKeepersRosterGqlUrl(String(path), init) ? listing : turns)
     })
     const initial = loadKeeperRoster()
     await vi.advanceTimersByTimeAsync(DEFAULT_GET_TIMEOUT_MS)
@@ -52,28 +58,32 @@ describe('Keeper roster read deadlines', () => {
     })
   })
 
-  it('releases a shared Pulse and Keepers request when the last reader times out', async () => {
+  it('releases Pulse and Keepers roster requests independently at each reader deadline', async () => {
     const signals: AbortSignal[] = []
     vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
-      if (String(path).includes('/graphql')) return Response.json({ data: {
+      const url = String(path)
+      if (isKeepersRosterGqlUrl(url, init)) {
+        signals.push(init.signal!)
+        return signals.length <= 2 ? pendingBody(init.signal!) : Response.json(listing)
+      }
+      if (url.includes('/graphql')) return Response.json({ data: {
         ...keeperToolApprovalsData(), goals: { __typename: 'GoalsSnapshot', pendingApprovalsTotal: 0, goals: [] },
       } })
-      if (!String(path).includes('/gate/keepers')) return Response.json({ data: {}, keepers: [], posts: [] })
-      signals.push(init.signal!)
-      return signals.length === 1 ? pendingBody(init.signal!) : Response.json(listing)
+      return Response.json({ data: {}, keepers: [], posts: [] })
     })
     const pulse = loadPulseBundle()
     await vi.advanceTimersByTimeAsync(100)
     const roster = loadKeeperRosterSource('listing', 'mount')
     await vi.advanceTimersByTimeAsync(DEFAULT_GET_TIMEOUT_MS - 100)
-    expect(signals).toHaveLength(1)
-    expect(signals[0]?.aborted).toBe(false)
+    expect(signals).toHaveLength(2)
+    expect(signals[0]?.aborted).toBe(true)
+    expect(signals[1]?.aborted).toBe(false)
     expect(readPulseBundle().keepers).toMatchObject({ kind: 'failed', error: { kind: 'timeout' } })
     await vi.advanceTimersByTimeAsync(100)
-    expect(signals[0]?.aborted).toBe(true)
+    expect(signals[1]?.aborted).toBe(true)
     await Promise.all([pulse, roster])
     await loadKeeperRosterSource('listing', 'mount')
-    expect(signals).toHaveLength(2)
+    expect(signals).toHaveLength(3)
     expect(readKeeperRosterSources().roster).toMatchObject({ kind: 'value', stale: false })
   })
 
@@ -81,9 +91,10 @@ describe('Keeper roster read deadlines', () => {
     const paths: string[] = []
     let slow = false
     vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
-      paths.push(path)
+      const url = String(path)
+      paths.push(url)
       if (slow) return pendingBody(init.signal!)
-      return Response.json(path.includes('/gate/keepers') ? listing : turns)
+      return Response.json(isKeepersRosterGqlUrl(url, init) ? listing : turns)
     })
     await loadKeeperRoster()
     slow = true
@@ -91,7 +102,7 @@ describe('Keeper roster read deadlines', () => {
     const named = loadKeeperRosterSource('listing', 'sse', 'studio')
     const control = fetchKeeperChatControl('studio')
     await vi.advanceTimersByTimeAsync(DEFAULT_GET_TIMEOUT_MS)
-    expect(paths.some(path => path.includes('&name=studio'))).toBe(true)
+    expect(paths.some(path => parseKeepersGqlVariables(path).name === 'studio')).toBe(true)
     expect(readKeeperRosterSources().roster).toMatchObject({
       kind: 'value', stale: true, data: { rows: [{ name: 'studio' }] }, refreshError: { kind: 'timeout' },
     })
@@ -99,7 +110,7 @@ describe('Keeper roster read deadlines', () => {
     expect(await control).toEqual({ ok: false, error: 'turns_unread' })
     slow = false
     await loadKeeperRosterSource('listing', 'sse', 'studio')
-    expect(paths.at(-1)).toContain('?detailed=true&fresh=true')
+    expect(parseKeepersGqlVariables(paths.at(-1) ?? '')).toMatchObject({ fresh: true })
     expect(readKeeperRosterSources().roster).toMatchObject({ kind: 'value', stale: false })
   })
 })

@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowDownLeft, ArrowUpRight, Cable, FileCode2, FormInput, MessageCircleQuestion, Settings2, ShieldCheck, Timer, Webhook } from 'lucide-react'
+import { ArrowDownLeft, ArrowUpRight, Cable, CircleCheck, CircleDashed, CircleMinus, CircleX, Clock3, FileCode2, FormInput, MessageCircleQuestion, Settings2, ShieldCheck, Timer, Webhook } from 'lucide-react'
 import { html } from '../../lib/html'
 import { addonSettingsPath, entityPath, keeperToolsPath, patchbayPath, ROUTE, settingsConnectorsPath } from '../../routes/paths'
 import { KeeperBadge } from '../../components/keeper-badge'
@@ -19,6 +19,13 @@ export const outcomes = {
   succeeded: '완료', failed: '실패', deferred: '보류', unsettled: '미확정', malformed: '상태 확인 불가',
   signal: '마지막 신호', pending: 'Keeper 큐에 남음', attention: '전하지 않음',
 } satisfies Record<TimelineOutcome, string>
+
+const outcomeIcon = {
+  waiting: Clock3, judging: CircleDashed, queued: Clock3, answered: CircleCheck, approved: CircleCheck,
+  succeeded: CircleCheck, failed: CircleX, malformed: CircleX, rejected: CircleX, expired: Clock3,
+  withdrawn: CircleMinus, interrupted: CircleMinus, deferred: Clock3, unsettled: CircleDashed,
+  pending: Clock3, attention: CircleMinus,
+} satisfies Record<Exclude<TimelineOutcome, 'signal'>, typeof Clock3>
 
 export function ServiceMark({ id, label }: { id: string; label: string }) {
   if (id === 'masc-ask') return html`<${MessageCircleQuestion} size=${18} aria-hidden="true" />`
@@ -87,10 +94,17 @@ export function TimelineEvent({ row, services, names, state, personal, compact, 
   const settingsTitle = row.flow === 'tool' ? '도구 설정' : receipt?.service === 'webhook' ? 'Webhook 설정' : '메신저 설정'
   const status = receipt ? receiptStatus[receipt.state] : row.flow === 'patch' ? row.status
     : row.flow === 'decision' ? outcomes[outcome] : '호출 ' + outcomes[outcome]
-  const request = row.flow === 'decision' ? row.request : undefined
+  const request = row.flow === 'decision' && row.request?.connection.providerId !== connection.providerId
+    ? row.request : undefined
+  const Outcome = outcome !== 'signal' && outcomeIcon[outcome]
   const operation = row.operation
+  const labelOverride = row.flow === 'decision' ? row.operationLabel : undefined
+  const actor = row.flow === 'patch' ? row.patchId : keeperLabel ?? '공용'
+  const eventLabel = [actor, label, request?.connection.providerLabel, operation, labelOverride]
+    .filter(Boolean).join(' · ')
   return html`
-    <article className="ct-row" tabIndex=${outcome === 'waiting' ? -1 : undefined} data-flow=${row.flow} data-outcome=${outcome} aria-label=${(row.flow === 'patch' ? row.patchId : keeperLabel ?? '공용') + ' · ' + label + (request ? ' · ' + request.connection.providerLabel : '') + ' · ' + operation}>
+    <article className="ct-row" tabIndex=${outcome === 'waiting' ? -1 : undefined}
+      data-flow=${row.flow} data-outcome=${outcome} aria-label=${eventLabel}>
       <div className="ct-line">
         <time dateTime=${instant?.toISOString()} title=${instant?.toISOString()}>${instant ? clock.format(instant) : '—'}</time>
         <button type="button" className="ct-service" data-provider=${connection.providerId} aria-label=${label + '만 보기'}
@@ -100,31 +114,14 @@ export function TimelineEvent({ row, services, names, state, personal, compact, 
         ${request && html`<span className="ct-review-origin">
           <${request.source === 'inputs' ? FormInput : ShieldCheck} size=${14} aria-hidden="true" />${request.connection.providerLabel}
         </span>`}
-        <span className="ct-operation" title=${row.flow === 'tool' ? row.entry.tool : undefined}>
+        <span className="ct-operation" title=${row.flow === 'tool' ? row.entry.tool : labelOverride ? operation : undefined}>
           ${receipt && html`<${row.flow === 'in' ? ArrowDownLeft : ArrowUpRight} size=${15} aria-hidden="true" />`}
-          ${operation}
+          ${labelOverride ?? operation}
         </span>
-        ${row.flow === 'patch' ? html`
-          ${row.patchName !== row.patchId && html`<strong className="ct-patch-name"><bdi>${row.patchName}</bdi></strong>`}
-        ` : keeper === null ? html`<span className="ct-scope">공용</span>` : !inKeeperColumn && html`
-          <button type="button" className="ct-keeper" aria-label=${keeperLabel + ' Keeper만 보기'}
-            onClick=${() => patch({ keepers: [keeper] })}>
-            <${KeeperBadge} id=${keeper} name=${keeperLabel ?? undefined} portrait size="sm" variant="sigil" />
-            <bdi>${keeperLabel}</bdi>
-          </button>`}
-        ${row.flow === 'tool' && state?.kind !== 'on' && html`<small>${state?.kind === 'off' ? '현재 꺼짐' : '연결 상태 미확인'}</small>`}
-        ${row.scopes.map(scope => html`
-          <button className="ct-ref" type="button" key=${scope.key} aria-label=${scopeName(scope, services) + ' 범위만 보기'}
-            title=${scopeName(scope, services) + ' 범위만 보기'}
-            onClick=${() => patch({ scopes: [scope.key] })}>
-            ${scope.group !== 'binding' && html`<${scopeIcons[scope.group]} size=${14} aria-hidden="true" />`}
-            <bdi>${scope.rowLabel ?? scope.label}</bdi>
-          </button>`)}
-        ${receipt?.label && receipt.service !== 'webhook' && html`
-          <span className="ct-destination"><bdi>#${receipt.label}</bdi></span>`}
-        ${row.flow === 'patch' && html`<bdi className="ct-destination">${row.cableId}</bdi>`}
-        ${outcome !== 'signal' && html`<div className="ct-status">
-          <span className="ct-outcome" data-state=${outcome}>${status}</span>
+        ${Outcome && html`<div className="ct-status">
+          <span className="ct-outcome" data-state=${outcome}>
+            <${Outcome} size=${14} aria-hidden="true" />${status}
+          </span>
           ${settings && html`<a className="ct-settings" href=${'#' + settings}
             aria-label=${receipt?.service === 'webhook'
               ? 'Webhook 설정 · ' + receipt.installation + ' / ' + receipt.label
@@ -133,38 +130,59 @@ export function TimelineEvent({ row, services, names, state, personal, compact, 
             <${Settings2} size=${15} aria-hidden="true" />
           </a>`}
         </div>`}
-        ${row.flow === 'patch' && html`<a className="ct-webhook-link ct-patch-open" href=${'#' + patchbayPath(row.patchId)}
-          aria-label=${row.patchId + ' 패치 열기'}>패치 열기</a>`}
-        ${receipt?.service === 'webhook' && receipt.detail && html`
-          <span className="ct-detail" data-state=${outcome}>${ACTIVITY_DETAIL_LABELS[receipt.detail]}</span>
-        `}
-        ${receipt && receipt.http !== null && html`<code className="ct-http">HTTP ${receipt.http}</code>`}
-        ${receipt?.service === 'webhook' && receipt.receiptId && html`
-          <button
-            type="button"
-            className="ct-go ct-receipt-toggle"
-            aria-expanded=${open}
-            onClick=${() => toggle(row.id)}
-          >
-            <${FileCode2} size=${14} aria-hidden="true" />
-            ${open ? '내용 닫기' : '내용 보기'}
-          </button>
-        `}
-        ${row.flow === 'tool' && !row.summary && row.scopes.some(s => s.group === 'task') && row.entry.task_id && html`
-          <a className="ct-webhook-link" href=${'#' + entityPath(ROUTE.workTasks, row.entry.task_id)}>Task 열기</a>`}
-        ${row.flow === 'tool' && row.summary && html`<small>요약</small>`}
-        ${row.flow === 'tool' && row.entry.duration_ms !== null && row.entry.duration_ms >= 0 && html`
-          <small className="ct-runtime"><${Timer} size=${12} aria-hidden="true" />
-            ${row.entry.duration_ms >= 1000 ? seconds.format(row.entry.duration_ms / 1000) : millis.format(row.entry.duration_ms)}
-          </small>`}
-        ${compact && row.flow === 'decision' && row.outcome !== 'waiting' && html`
-          <button type="button" className="ct-go" aria-expanded=${open}
-            onClick=${() => toggle(row.id)}>${open ? '결정 닫기' : '결정 보기'}</button>`}
-        ${compact && row.flow === 'tool' && !row.summary && html`
-          <button type="button" className="ct-go" aria-expanded=${open}
-            onClick=${() => toggle(row.id)}>${open ? '결과 닫기' : '결과 보기'}</button>`}
-        ${onKeeper && keeper !== null && html`<button type="button" className="ct-go" onClick=${() => onKeeper(keeper)}>대화 열기</button>`}
-        ${onService && row.flow === 'tool' && !row.summary && html`<button type="button" className="ct-go" onClick=${() => onService(row)}>서비스별 보기</button>`}
+        <div className="ct-event-sub">
+          ${row.flow === 'patch' ? html`
+            ${row.patchName !== row.patchId && html`<strong className="ct-patch-name"><bdi>${row.patchName}</bdi></strong>`}
+          ` : keeper === null ? html`<span className="ct-scope">공용</span>` : !inKeeperColumn && html`
+            <button type="button" className="ct-keeper" aria-label=${keeperLabel + ' Keeper만 보기'}
+              onClick=${() => patch({ keepers: [keeper] })}>
+              <${KeeperBadge} id=${keeper} name=${keeperLabel ?? undefined} portrait size="sm" variant="sigil" />
+              <bdi>${keeperLabel}</bdi>
+            </button>`}
+          ${row.flow === 'tool' && state?.kind !== 'on' && html`<small>${state?.kind === 'off' ? '현재 꺼짐' : '연결 상태 미확인'}</small>`}
+          ${row.scopes.map(scope => html`
+            <button className="ct-ref" type="button" key=${scope.key} aria-label=${scopeName(scope, services) + ' 범위만 보기'}
+              title=${scopeName(scope, services) + ' 범위만 보기'}
+              onClick=${() => patch({ scopes: [scope.key] })}>
+              ${scope.group !== 'binding' && html`<${scopeIcons[scope.group]} size=${14} aria-hidden="true" />`}
+              <bdi>${scope.rowLabel ?? scope.label}</bdi>
+            </button>`)}
+          ${receipt?.label && receipt.service !== 'webhook' && html`
+            <span className="ct-destination"><bdi>#${receipt.label}</bdi></span>`}
+          ${row.flow === 'patch' && html`<bdi className="ct-destination">${row.cableId}</bdi>`}
+          ${row.flow === 'patch' && html`<a className="ct-webhook-link ct-patch-open" href=${'#' + patchbayPath(row.patchId)}
+            aria-label=${row.patchId + ' 패치 열기'}>패치 열기</a>`}
+          ${receipt?.service === 'webhook' && receipt.detail && html`
+            <span className="ct-detail" data-state=${outcome}>${ACTIVITY_DETAIL_LABELS[receipt.detail]}</span>
+          `}
+          ${receipt && receipt.http !== null && html`<code className="ct-http">HTTP ${receipt.http}</code>`}
+          ${receipt?.service === 'webhook' && receipt.receiptId && html`
+            <button
+              type="button"
+              className="ct-go ct-receipt-toggle"
+              aria-expanded=${open}
+              onClick=${() => toggle(row.id)}
+            >
+              <${FileCode2} size=${14} aria-hidden="true" />
+              ${open ? '내용 닫기' : '내용 보기'}
+            </button>
+          `}
+          ${row.flow === 'tool' && !row.summary && row.scopes.some(s => s.group === 'task') && row.entry.task_id && html`
+            <a className="ct-webhook-link" href=${'#' + entityPath(ROUTE.workTasks, row.entry.task_id)}>Task 열기</a>`}
+          ${row.flow === 'tool' && row.summary && html`<small>요약</small>`}
+          ${row.flow === 'tool' && row.entry.duration_ms !== null && row.entry.duration_ms >= 0 && html`
+            <small className="ct-runtime"><${Timer} size=${12} aria-hidden="true" />
+              ${row.entry.duration_ms >= 1000 ? seconds.format(row.entry.duration_ms / 1000) : millis.format(row.entry.duration_ms)}
+            </small>`}
+          ${compact && row.flow === 'decision' && row.outcome !== 'waiting' && html`
+            <button type="button" className="ct-go" aria-expanded=${open}
+              onClick=${() => toggle(row.id)}>${open ? '결정 닫기' : '결정 보기'}</button>`}
+          ${compact && row.flow === 'tool' && !row.summary && html`
+            <button type="button" className="ct-go" aria-expanded=${open}
+              onClick=${() => toggle(row.id)}>${open ? '결과 닫기' : '결과 보기'}</button>`}
+          ${onKeeper && keeper !== null && html`<button type="button" className="ct-go" onClick=${() => onKeeper(keeper)}>대화 열기</button>`}
+          ${onService && row.flow === 'tool' && !row.summary && html`<button type="button" className="ct-go" onClick=${() => onService(row)}>서비스별 보기</button>`}
+        </div>
       </div>
       ${row.flow === 'decision' && decisions && (!compact || row.outcome === 'waiting' || open)
         && html`<${DecisionPanel} row=${row.request ?? row} controls=${decisions} />`}

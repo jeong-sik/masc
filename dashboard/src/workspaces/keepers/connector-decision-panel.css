@@ -1,73 +1,85 @@
 .ct-decision {
-  --accent: var(--ct-muted);
-  padding: 12px 16px;
-  border: 1px solid var(--line-1);
-  border-left: 3px solid var(--accent);
-  border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--accent) 4%, var(--bg-1));
   color: var(--ct-ink);
+  padding-block: 10px 4px;
   container: ct-decision / inline-size;
 }
-.ct-decision:is([data-state="waiting"], [data-state="expired"]) { --accent: var(--warn-fg); }
-.ct-decision:is([data-state="answered"], [data-state="approved"]) { --accent: var(--ok-fg); }
-.ct-decision[data-state="rejected"] { --accent: var(--err-fg); }
+.ct-decision > div:first-child > strong { font-size: var(--fs-15, 15px); font-weight: 650; }
 .ct-decision fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 .ct-decision :is(button, input, textarea) {
   font: inherit;
   color: inherit;
   background: var(--bg-1);
   border: 1px solid var(--line-2);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   padding: 7px 10px;
   min-width: 0;
   box-sizing: border-box;
 }
 .ct-decision :is(button, summary, a) { cursor: pointer; }
 .ct-decision button:disabled { cursor: default; }
+.ct-decision button.btn-compact { padding: 3px 6px; font-size: var(--fs-12); min-height: 26px; }
 .ct-decision button:enabled:hover { border-color: var(--info-fg); }
 .ct-decision :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .ct-decision small, .ct-decision-meta, .ct-decision label { color: var(--ct-muted); font-size: var(--fs-12); }
 .ct-decision .wk-code-preview, .ct-decision pre {
   max-height: 16rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
-  background: var(--bg-2); border-radius: var(--radius-md); padding: 9px; font-size: var(--fs-13);
+  background: var(--bg-2); border-radius: var(--radius-sm); padding: 9px; font-size: var(--fs-13);
 }
 .ct-decision :is(p, ul, ol) { margin-block: 4px; }
 .ct-decision :is(.ct-prose, .ct-context) { line-height: 1.65; }
 .ct-decision .ct-context { margin-bottom: 10px; color: var(--ct-muted); font-size: var(--fs-13); }
-.ct-decision legend { padding: 0; font-size: var(--fs-14); font-weight: 650; max-width: 100%; }
-.ct-decision legend small { white-space: nowrap; margin-inline-start: 6px; font-weight: 500; }
+.ct-decision legend { padding: 0; font-size: var(--fs-16); font-weight: 650; max-width: 100%; }
+.ct-decision legend small { white-space: nowrap; margin-inline-start: 8px; font-weight: 500; }
 .ct-decision .ct-question + .ct-question { margin-top: 16px; }
-.ct-answers { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); margin: 10px 0; }
+.ct-answers { margin: 12px 0; border-block: 1px solid var(--ct-rule); }
+.ct-answers:empty { display: none; }
 .ct-answer {
-  background: var(--bg-1);
-  border: 1px solid var(--line-2);
-  border-radius: var(--radius-md);
   overflow-wrap: anywhere;
   min-width: 0;
   position: relative;
+  transition: background-color .12s;
 }
-.ct-answer:has(button:enabled:hover), .ct-answer[data-active="true"], .ct-write button[aria-pressed="true"] {
-  background: var(--ct-active); border-color: var(--info-fg); color: var(--info-fg);
+.ct-answer + .ct-answer { border-block-start: 1px solid var(--ct-rule); }
+.ct-answer:has(> button:enabled:hover) { background: var(--ct-wash); }
+.ct-answer[data-active="true"], .ct-write button[aria-pressed="true"] {
+  background: var(--ct-active); color: var(--info-fg);
 }
-.ct-answer button {
-  display: flex; width: 100%; text-align: start; padding: 10px; align-items: center;
-  gap: 8px; border: none; font-weight: 620; background: transparent;
+.ct-answer > button {
+  display: flex; width: 100%; text-align: start; padding: 10px 8px; align-items: center;
+  gap: 10px; border: 0; border-radius: 0; font-weight: 620; background: transparent;
 }
-.ct-answer button:enabled::after { content: ''; position: absolute; inset: 0; }
+/* Only stretch a choice across plain prose. A Markdown disclosure, link or
+   copy button must receive its own pointer and keyboard actions. */
+.ct-answer:not(:has(.ct-choice-description :is(a, details, summary, button, input, select, textarea,
+  [tabindex], [contenteditable], [role="button"], audio[controls], video[controls]))) > button:enabled::after {
+  content: ''; position: absolute; inset: 0;
+}
+.ct-answer:has(> button:focus-visible) { outline: 2px solid var(--focus); outline-offset: -2px; }
+.ct-answer > button:focus-visible { outline: 0; }
+.ct-answer:has(.ct-choice-description) { padding-bottom: 9px; }
 .ct-check {
   display: grid; place-items: center; width: 16px; height: 16px; flex: none;
   border-radius: 50%; border: 1px solid var(--ct-muted);
 }
-.ct-check[data-multiple="true"] { border-radius: 4px; }
+.ct-check[data-multiple="true"] { border-radius: 3px; }
 .ct-answer[data-active="true"] .ct-check { color: var(--bg-1); background: var(--info-fg); border-color: var(--info-fg); }
-.ct-choice-description { margin: -4px 10px 10px 34px; color: var(--ct-muted); font-size: var(--fs-13); }
+.ct-choice-description { margin: -6px 8px 0 34px; color: var(--ct-muted); font-size: var(--fs-13); }
+.ct-choice-description > :is(p,ul,ol):only-child { margin: 0; }
+@container ct-decision (min-width: 22rem) {
+  .ct-answer:has(.ct-choice-description) {
+    display: grid; grid-template-columns: minmax(0, 42%) minmax(0, 1fr);
+    align-items: center; gap: 12px; padding-block: 2px;
+  }
+  .ct-choice-description { margin: 6px 8px 6px 0; }
+}
+@media (prefers-reduced-motion: reduce) { .ct-answer { transition: none; } }
 .ct-write, .ct-decision .ct-submit, .ct-decision-meta, .ct-submit button, .ct-decision-meta a {
   display: flex; gap: 8px; align-items: center; flex-wrap: wrap; min-width: 0;
 }
 .ct-write, .ct-decision .ct-submit { align-items: flex-end; }
 .ct-decision .ct-submit { margin-top: 12px; justify-content: flex-end; }
 .ct-decision .ct-submit > span { margin-right: auto; color: var(--ct-muted); font-size: var(--fs-13); align-self: center; }
-.ct-submit label, .ct-write label { flex: 1 0 min(15rem, 100%); min-width: 0; }
+.ct-submit label, .ct-write label { flex: 1 1 min(11rem, 100%); min-width: 0; }
 .ct-decision :is(textarea, input) {
   display: block; width: 100%; margin-top: 4px; color: var(--ct-ink); font-size: var(--fs-14); resize: vertical;
 }
@@ -77,7 +89,11 @@
 }
 .ct-submit [data-action="deny"] { color: var(--err-fg); }
 .ct-submit button:disabled { opacity: .5; }
-.ct-decision-meta { margin-top: 10px; }
+.ct-decision-meta { margin-top: 15px; gap: 12px; }
+.ct-decision-meta code { margin-left: auto; font-size: var(--fs-12); }
+.ct-decision .ct-skip { border-color: transparent; color: var(--ct-muted); background: transparent; }
+.ct-decision .ct-skip[aria-pressed="true"] { color: var(--info-fg); background: var(--ct-active); }
+.ct-decision .ct-progress { height: 4px; width: 4rem; accent-color: var(--info-fg); margin-inline-end: 8px; vertical-align: middle; }
 .ct-decision-meta a { color: var(--info-fg); gap: 2px; }
 .ct-decision-meta code { overflow-wrap: anywhere; }
 .ct-feedback { display: flex; gap: 8px; align-items: center; color: var(--ok-fg); font-size: var(--fs-13); }
@@ -94,10 +110,7 @@
   align-items: center;
   gap: 6px;
   margin: 4px 6px 0 0;
-  padding: 4px 8px;
-  border-radius: var(--radius-md);
   color: var(--ok-fg);
-  background: color-mix(in srgb, currentColor 8%, var(--bg-1));
   font-size: var(--fs-13);
   font-weight: 580;
 }
@@ -112,25 +125,37 @@
 
 .ct-decision section:has(.ct-gate-args) { margin-top: 6px; }
 .ct-gate-args {
-  border: 1px solid var(--line-1); border-radius: var(--radius-md);
-  margin-block: 6px; background: var(--bg-1); font-size: var(--fs-13);
+  margin-block: 8px; font-size: var(--fs-13);
   overflow-wrap: anywhere;
 }
 .ct-gate-args-target {
   display: flex; flex-wrap: wrap; gap: 4px 12px; justify-content: space-between;
-  background: var(--bg-2); border-radius: inherit; padding: 7px 10px;
+  padding-block: 6px; font-size: var(--fs-12); color: var(--ct-muted);
 }
-.ct-gate-args-target bdi { font-weight: 600; }
-.ct-gate-args dl { margin: 0; }
+.ct-gate-args-target bdi { font-weight: 580; }
+.ct-gate-args dl { margin: 0; border-block-end: 1px solid var(--ct-rule); }
 .ct-gate-args dl > div {
-  display: grid; grid-template-columns: minmax(0, 28%) minmax(0, 1fr);
-  gap: 10px; align-items: baseline; border-top: 1px solid var(--line-1); padding: 8px 10px;
+  display: grid; grid-template-columns: minmax(0, 30%) minmax(0, 1fr);
+  gap: 10px; align-items: baseline; border-block-start: 1px solid var(--ct-rule); padding: 8px 0;
 }
-.ct-gate-args dt { color: var(--ct-muted); }
-.ct-gate-args dt code { display: block; font-size: var(--fs-12); }
-.ct-gate-args dd { margin: 0; white-space: pre-wrap; line-height: 1.55; }
+.ct-gate-args dt { color: var(--ct-muted); display: flex; gap: 1px 6px; flex-wrap: wrap; align-items: baseline; }
+.ct-gate-args dt code { font-size: var(--fs-12); }
+.ct-gate-args dd { margin: 0; white-space: pre-wrap; line-height: 1.55; min-width: 0; }
 .ct-gate-args + details summary { color: var(--ct-muted); font-size: var(--fs-13); }
-@container ct-decision (max-width: 240px) {
+@container ct-decision (max-width: 19rem) {
   .ct-gate-args dl > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
-  .ct-gate-args dt { display: flex; flex-wrap: wrap; gap: 5px; }
 }
+
+.ct-gate-args[data-preview="slack"] .ct-gate-args-target strong { color: var(--ct-ink); }
+.ct-gate-args[data-preview="slack"] dl > :is([data-field="channel"], [data-field="channel_id"], [data-field="text"]) {
+  background: var(--ct-wash); border: none; display: block; padding: 9px 13px;
+}
+.ct-gate-args[data-preview="slack"] :is([data-field="channel"], [data-field="channel_id"]) dd {
+  color: var(--info-fg); font-size: var(--fs-15,15px); font-weight: 650;
+}
+.ct-gate-args[data-preview="slack"] [data-field="text"] dd { font-size: var(--fs-14); }
+.ct-gate-args[data-preview="slack"] :is([data-field="channel"], [data-field="channel_id"], [data-field="text"]) dt {
+  font-size: var(--fs-12); margin-bottom: 3px;
+}
+.ct-gate-args[data-preview="slack"] :is([data-field="channel"], [data-field="channel_id"], [data-field="text"]) dt code { display: none; }
+.ct-gate-method { display: block; margin-top: 6px; font-family: var(--font-mono); }

@@ -5,6 +5,7 @@ import { resourceCache } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import { entityPath, patchbayPath, ROUTE, type ConnectorTimelineTarget } from '../../routes/paths'
 import { executionKey, loadTaskSources, planningKey, useWorkTaskSources, type ExecutionTasks, type PlanningTasks } from '../work/task-sources'
+import { ServiceMark } from './connector-timeline-event'
 import { normalizeActivity, type TimelineRow } from './connector-timeline-model'
 import { indexWork, workKey, workKinds, workTarget, type WorkGroup, type WorkKind, type WorkRef } from './connector-work-model'
 import './connector-work-view.css'
@@ -52,7 +53,8 @@ export function useConnectorWork(active: boolean, rows: readonly TimelineRow[], 
   const current = kind ?? index.ordered.find(item => item.kind !== 'other')?.kind ?? 'other'
   const needle = normalizeActivity(query)
   const choices = index.ordered.filter(item => item.kind === current && (!needle ||
-    normalizeActivity([item.id, item.title, item.assignee, item.latest.operation].join(' ')).includes(needle)))
+    normalizeActivity([item.id, item.title, item.assignee, item.latest.operation,
+      item.latest.flow === 'decision' ? item.latest.operationLabel : undefined].join(' ')).includes(needle)))
   const choice = selected ? index.groups.get(workKey(selected.kind, selected.id)) : choices[0]
   useLayoutEffect(() => {
     if (!active || busy || loading || selected || !choice) return
@@ -89,6 +91,18 @@ function detailLink(item: WorkGroup) {
     case 'patch': return patchbayPath(item.id)
     case 'other': return null
   }
+}
+
+// Keep counts local to the same filtered rows as the selected work item.
+const visibleServices = 5
+function workServices(rows: readonly TimelineRow[]) {
+  const services = new Map<string, { id: string; label: string; count: number }>()
+  for (const { connection: { providerId: id, providerLabel: label } } of rows) {
+    const service = services.get(id)
+    if (service) service.count++
+    else services.set(id, { id, label, count: 1 })
+  }
+  return [...services.values()]
 }
 
 function WorkRail({ work, personal }: { work: WorkSelection; personal?: boolean }) {
@@ -140,17 +154,27 @@ function WorkRail({ work, personal }: { work: WorkSelection; personal?: boolean 
       <div className="ct-work-list" ref=${list}>
         ${choices.slice(0, visible).map(item => {
           const time = item.latest.instant
+          const operation = item.latest.flow === 'decision' && item.latest.operationLabel
+            ? item.latest.operationLabel : item.latest.operation
+          const services = workServices(item.rows)
+          const breakdown = services.map(s => s.label + ' ' + s.count + '건').join(' · ')
           return html`<button key=${item.key} type="button" className="ct-work-item" aria-current=${item === choice ? 'true' : undefined}
-            title=${item.title + ' · ' + item.id} onClick=${() => work.choose(item)}>
+            title=${item.title + ' · ' + item.id} aria-description=${breakdown} onClick=${() => work.choose(item)}>
             <${item.waiting ? CircleDot : item.attention ? CircleAlert : CircleDashed} size=${16}
               data-attention=${!!(item.waiting || item.attention)} aria-hidden="true" />
             <bdi>${item.title}</bdi><small>${item.rows.length}건</small>
             <span>
               ${item.waiting > 0 ? html`<strong>응답 대기 ${item.waiting}</strong>`
                 : item.attention > 0 ? html`<strong>확인 필요 ${item.attention}</strong>`
-                  : item.state ?? item.latest.connection.providerLabel} · ${item.latest.operation}
+                  : item.state ?? item.latest.connection.providerLabel} · ${operation}
             </span>
             ${time && html`<time dateTime=${time.toISOString()}>${clock.format(time)}</time>`}
+            <span className="ct-work-services" aria-hidden="true" title=${breakdown}>
+              ${services.slice(0, visibleServices).map(s => html`<span key=${s.id} data-provider=${s.id}>
+                <${ServiceMark} id=${s.id} label=${s.label} />${s.count > 1 ? s.count : null}
+              </span>`)}
+              ${services.length > visibleServices && html`<span>+${services.length - visibleServices}</span>`}
+            </span>
           </button>`
         })}
         ${choices.length > visible && html`<button type="button" className="ct-next"

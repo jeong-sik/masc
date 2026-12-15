@@ -363,6 +363,32 @@ describe('Keeper workspace connector timeline', () => {
     expect(result.current.canWrite(stale)).toBe(false)
   })
 
+  it('finds the first pending decision in a lane even when newer events fill the visible page', async () => {
+    const recent = Array.from({ length: 18 }, (_, i) => ({
+      ...incoming, keeper: 'studio', ts: 700 - i, id: i.toString(16).padStart(64, '0'),
+    }))
+    network({
+      activity: () => activityPage(recent),
+      extra: url => url.searchParams.get('operationName') === 'ConnectorQuestionsQuery'
+        ? asksResponse(ask, { ...ask, askId: 'older', askedAt: 350, questions: [{ ...question, header: '이전 일정' }] }) : undefined,
+    })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    await view.findByRole('button', { name: /응답 대기 2/ })
+    fireEvent.change(view.getByLabelText('열 나누기'), { target: { value: 'keeper' } })
+    await view.findByRole('button', { name: /더 보기 · .*건 남음/ })
+    expect(view.queryByRole('article', { name: /unattached · AskUser/ })).toBeNull()
+    const jump = view.getByRole('button', { name: 'unattached 응답 대기 2건 중 첫 번째로 이동' })
+    fireEvent.click(jump)
+    const target = await view.findByRole('article', { name: /unattached · AskUser · 여행 경로/ })
+    expect(document.activeElement).toBe(target)
+    expect(within(target).getByRole('button', { name: '인천' }).getAttribute('aria-pressed')).toBe('false')
+    fireEvent.click(within(target).getByRole('button', { name: '인천' }))
+    fireEvent.click(jump)
+    expect(document.activeElement).toBe(target)
+    expect(within(target).getByRole('button', { name: '인천' }).getAttribute('aria-pressed')).toBe('true')
+  })
+
   it('aligns simultaneous Keepers, carries the draft across layouts, and stores only the view', async () => {
     network({ extra: url => url.searchParams.get('operationName') === 'ConnectorQuestionsQuery'
       ? asksResponse(ask, { ...ask, askId: 'parallel', keeper: 'art' }) : undefined })
@@ -427,8 +453,11 @@ describe('Keeper workspace connector timeline', () => {
     fireEvent.click(view.getByRole('button', { name: '전체 활동' }))
     expect(currentRoute.value.query.task).toBe('team:42')
     await waitFor(() => expect(view.getAllByText('PR 조회')).toHaveLength(2))
+    const currentWork = () => view.getByRole('button', { name: /온보딩 개편 .*건/ })
+    expect(currentWork().getAttribute('aria-description')).toContain('GitHub 2건')
     fireEvent.click(view.getByRole('button', { name: '인천' }))
     fireEvent.click(view.getByRole('button', { name: '결정' }))
+    expect(currentWork().getAttribute('aria-description')).toBe('AskUser 1건')
     fireEvent.click(view.getByRole('button', { name: /Goal · 이전 목표/ }))
     await view.findByRole('heading', { name: '이전 목표' })
     expect(view.queryByRole('article', { name: /GitHub/ })).toBeNull()
@@ -607,13 +636,21 @@ describe('Keeper workspace connector timeline', () => {
     network({ extra: url => url.pathname === '/api/v1/external-activity/gate' ? Response.json({
       ...gateSnapshot([gate, { ...gate, id: 'mismatch', input_preview: '{}',
         input: { provider_id: 'notion', remote_name: 'get_pr_info', arguments: { provider_id: 'github' } } },
-        { ...gate, id: 'other' }, { ...gate, id: 'multiple' }, { ...gate, id: 'legacy' }], [history]),
-      identity_operations: [label, { ...label, approval_id: 'done' }, { ...label, approval_id: 'mismatch' },
+        { ...gate, id: 'other' }, { ...gate, id: 'multiple' }, { ...gate, id: 'legacy' }],
+        [history, { ...history, keeper_name: 'unattached', id: 'disconnected' },
+          { ...history, keeper_name: 'unattached', id: 'other-post' }]),
+      identity_operations: [
+        { keeper: 'unattached', approval_id: 'disconnected', provider_id: 'slack', remote_name: 'post_message' },
+        { keeper: 'unattached', approval_id: 'other-post', provider_id: 'slack', remote_name: 'send_message' },
+        label, { ...label, approval_id: 'done' }, { ...label, approval_id: 'mismatch' },
         { ...label, approval_id: 'other', keeper: 'art' }, { ...label, approval_id: 'multiple' },
         { ...label, approval_id: 'multiple', remote_name: 'another_tool' }],
     }) : undefined })
     resetRouterForTests('/keepers?view=connectors')
     const view = render(html`<${route} />`)
+    const detached = await view.findByRole('article', { name: /unattached · Gate · slack_post_message/ })
+    expect(within(detached).getByText('Slack · 메시지 보내기')).toBeTruthy()
+    expect(within(detached).queryByRole('button', { name: '이번만 승인' })).toBeNull()
     const identity = { name: /studio · GitHub · Gate · github_get_pr_info/ }
     await waitFor(() => expect(view.getAllByRole('article', identity)).toHaveLength(2))
     expect(view.getAllByRole('article', { name: /studio · Gate · identity_call/ })).toHaveLength(4)
@@ -623,6 +660,16 @@ describe('Keeper workspace connector timeline', () => {
     fireEvent.change(view.getByLabelText('Keeper, 서비스, 작업 검색'), { target: { value: 'github_get_pr_info' } })
     await waitFor(() => expect(view.queryByRole('article', { name: /studio · Gate · identity_call/ })).toBeNull())
     expect(view.getAllByRole('article', identity)).toHaveLength(2)
+    fireEvent.change(view.getByLabelText('Keeper, 서비스, 작업 검색'), { target: { value: '슬랙' } })
+    const found = await view.findByRole('article', { name: /unattached · Gate · slack_post_message/ })
+    expect(view.queryAllByRole('article', identity)).toHaveLength(0)
+    fireEvent.click(within(found).getByRole('button', { name: 'Gate만 보기' }))
+    const operations = await view.findByRole('combobox', { name: '작업' })
+    const option = within(operations).getByRole('option', { name: /slack_post_message/ }) as HTMLOptionElement
+    expect(within(operations).getByRole('option', { name: /slack_send_message/ })).toBeTruthy()
+    fireEvent.change(operations, { target: { value: option.value } })
+    await waitFor(() => expect(view.queryByRole('article', { name: /slack_send_message/ })).toBeNull())
+    expect(view.getByRole('article', { name: /slack_post_message/ })).toBeTruthy()
   })
 
   it('keeps related approvals in the connected service column and writes only the canonical request', async () => {

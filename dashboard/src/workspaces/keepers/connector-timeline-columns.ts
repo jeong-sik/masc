@@ -68,13 +68,20 @@ export function timelineColumns(rows: readonly TimelineRow[], mode: ColumnMode, 
   // place while it has matches, even when none are in the current slice.
   const all = page?.all ?? rows
   const order = new Set(page?.previous)
-  const byId = new Map<string, Column & { position: number; count: number; total: number; waiting: number }>()
-  for (const row of all) {
+  const byId = new Map<string, Column & { position: number; count: number; total: number; waiting: number; firstWaiting?: number }>()
+  for (const [index, row] of all.entries()) {
     const owner = columnFor(row, mode, accounts)
     order.add(owner.id)
-    const existing = byId.get(owner.id)
-    if (existing) existing.total++
-    else byId.set(owner.id, { ...owner, position: 0, count: 0, total: 1, waiting: 0 })
+    let column = byId.get(owner.id)
+    if (!column) {
+      column = { ...owner, position: 0, count: 0, total: 0, waiting: 0 }
+      byId.set(owner.id, column)
+    }
+    column.total++
+    if (row.outcome === 'waiting') {
+      column.waiting++
+      column.firstWaiting ??= index
+    }
   }
   const columns = []
   for (const id of order) {
@@ -88,7 +95,6 @@ export function timelineColumns(rows: readonly TimelineRow[], mode: ColumnMode, 
   for (const row of rows) {
     const column = byId.get(columnFor(row, mode, accounts).id)!
     column.count++
-    if (row.outcome === 'waiting') column.waiting++
     const point = coordinate(row.instant, scale)
     let tick = ticks.at(-1)
     if (!tick || tick.wall !== point.wall || tick.offset !== point.offset) {
@@ -115,7 +121,7 @@ function elapsedLabel(seconds: number) {
   return [days && days + '일', hours && hours + '시간', minutes && minutes + '분', rest && rest + '초'].filter(Boolean).join(' ')
 }
 
-export function TimelineColumns({ rows, all, mode, scale, accounts, render, mark, more, selection, onKeeper, onProvider }: {
+export function TimelineColumns({ rows, all, mode, scale, accounts, render, mark, more, selection, revealThrough, onKeeper, onProvider }: {
   rows: readonly TimelineRow[]
   all: readonly TimelineRow[]
   mode: ColumnMode
@@ -125,6 +131,7 @@ export function TimelineColumns({ rows, all, mode, scale, accounts, render, mark
   mark: (id: string, label: string) => ReactNode
   more: ReactNode
   selection: object
+  revealThrough: (index: number) => void
   onKeeper: (name: string) => void
   onProvider: (id: string) => void
 }) {
@@ -160,13 +167,32 @@ export function TimelineColumns({ rows, all, mode, scale, accounts, render, mark
       pane.removeEventListener('scroll', measure)
     }
   }, [columns.length])
-  const goToPending = (position: number) => {
+  const reveal = useRef<{ lane: string; row: string } | null>(null)
+  const focusPending = (position: number) => {
     const pending = scroll.current?.querySelector<HTMLElement>(
       `[data-lane="${position}"] > article[data-outcome="waiting"]`)
     if (!pending) return
     pending.scrollIntoView?.({ block: 'start', inline: 'nearest' })
     pending.focus({ preventScroll: true })
   }
+  // A matching lane may have no entries on the visible page. Only focus
+  // the requested decision after that page has actually reached the DOM.
+  const goToPending = (column: typeof columns[number]) => {
+    const index = column.firstWaiting
+    if (index === undefined) return
+    if (index < rows.length) return focusPending(column.position)
+    reveal.current = { lane: column.id, row: all[index]!.id }
+    revealThrough(index)
+  }
+  useLayoutEffect(() => {
+    const target = reveal.current
+    if (!target) return
+    reveal.current = null
+    const column = columns.find(c => c.id === target.lane)
+    if (column?.firstWaiting !== undefined && rows[column.firstWaiting]?.id === target.row) {
+      focusPending(column.position)
+    }
+  }, [columns, rows])
   const step = (delta: number) => {
     const pane = scroll.current
     const column = pane?.querySelector('.ct-column-head')
@@ -204,9 +230,9 @@ export function TimelineColumns({ rows, all, mode, scale, accounts, render, mark
               ${col.waiting > 0 && html`<button type="button" className="ct-lane-wait"
                 aria-label=${col.label + ' 응답 대기 ' + col.waiting + '건 중 첫 번째로 이동'}
                 title="이 열의 첫 응답 대기 건으로 이동"
-                onClick=${() => goToPending(col.position)}>대기 ${col.waiting}</button>`}
+                onClick=${() => goToPending(col)}>대기 ${col.waiting}</button>`}
               <small title=${col.count < col.total ? '표시한 기록 / 필터에 맞는 기록' : undefined}>
-                ${col.count.toLocaleString()}${col.count < col.total ? '/' + col.total.toLocaleString() : ''}
+                ${col.count.toLocaleString()}${col.count < col.total ? '/' + col.total.toLocaleString() : '건'}
               </small>
             </div>`)}
           </div>

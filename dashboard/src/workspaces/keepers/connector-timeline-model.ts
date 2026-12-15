@@ -4,6 +4,8 @@ import { recordedToolOutcome, type RecordedToolOutcome } from '../../lib/recorde
 import { canAccessKeeperPrivateContent } from './keeper-access'
 import type { IdentityConnection } from './keeper-identity-connections'
 import { argumentScopes, callScopes, receiptScopes, type ActivityScope } from './connector-timeline-scope'
+import { serviceName } from './connector-model'
+import { isSlackPost } from './connector-slack-text'
 import { connectorOperation, connectorTemplate } from './connector-results'
 import { ACTIVITY_DETAIL_LABELS, providerAliases, providers, type Receipt } from './external-activity'
 import type { KeeperRosterItem, KeeperToolCallEntry } from './types'
@@ -98,6 +100,7 @@ export interface TimelinePatch {
 // The original object is the write guard for the current decision snapshot.
 type DisplayDecision = TimelineDecision & {
   readonly request?: TimelineDecision
+  readonly operationLabel?: string
   readonly operationKey?: string
   readonly toolName?: string
 }
@@ -182,6 +185,10 @@ export function matchedService(source: TimelineSource, tool: string) {
       && (!best || current.providerId.length > best.providerId.length) ? current : best, undefined)
 }
 
+function operationTitle(provider: string, remote: string) {
+  return isSlackPost(provider, remote) ? '메시지 보내기' : undefined
+}
+
 // Pending prompts and recorded calls must use the same operation and
 // argument projection. Do not parse preview strings into project selectors.
 function toolProjection(provider: string, name: string, remote: string, input: unknown) {
@@ -189,7 +196,7 @@ function toolProjection(provider: string, name: string, remote: string, input: u
   const known = selected?.template.service === provider ? selected : undefined
   const unregistered = !connectorTemplate(name)
   const args = known ? known.input : unregistered ? input : null
-  return { known, unregistered, args, operation: known?.template.operation ?? remote }
+  return { known, unregistered, args, operation: known?.template.operation ?? operationTitle(provider, remote) ?? remote }
 }
 
 export function groupDecisions(rows: readonly TimelineDecision[], sources: readonly TimelineSource[]): DisplayDecision[] {
@@ -209,21 +216,27 @@ export function groupDecisions(rows: readonly TimelineDecision[], sources: reado
           ...scopes.map(scope => scope.label)].join(' ')) }
     }
     const source = byKeeper.get(row.keeper)
-    if (!source) return row
     // Gate operations are opaque. Only an explicit, server-projected
     // identity may connect them. Tool approvals already name the model tool.
     const gate = row.decision.kind === 'gate' || row.decision.kind === 'resolved' ? row.decision : null
     const identity = gate?.identity
     const operation = identity ? identity.provider + '_' + identity.name : row.operation
+    // A verified Gate record remains readable after disconnection. Its
+    // label is display data, never a source of connected tools or access.
     const service = gate
-      ? source.connections.find(connection => connection.providerId === identity?.provider)
-      : matchedService(source, operation)
-    if (!service || !operation.slice(service.providerId.length + 1).trim()) return row
-    const { providerId, providerLabel } = service
+      ? source?.connections.find(connection => connection.providerId === identity?.provider)
+      : source && matchedService(source, operation)
+    const providerId = identity?.provider ?? service?.providerId
+    if (!providerId || !operation.slice(providerId.length + 1).trim()) return row
+    const providerLabel = service?.providerLabel
+      ?? (Object.hasOwn(serviceName, providerId) ? serviceName[providerId as keyof typeof serviceName] : providerId)
     const alias = Object.hasOwn(providerAliases, providerId)
       ? providerAliases[providerId as keyof typeof providerAliases] : ''
-    return { ...row, request: row, operation, connection: { providerId, providerLabel },
-      search: row.search + normalizeActivity([providerId, providerLabel, alias, operation].join(' ')) }
+    const action = identity && operationTitle(providerId, identity.name)
+    const operationLabel = !service && identity ? providerLabel + ' · ' + (action ?? identity.name) : action
+    return { ...row, request: row, operation, operationLabel,
+      connection: service ? { providerId, providerLabel } : row.connection,
+      search: row.search + normalizeActivity([providerId, providerLabel, alias, operation, operationLabel].join(' ')) }
   })
 }
 
@@ -300,7 +313,9 @@ export function timelineOptions<T extends TimelineRow>(rows: readonly T[], filte
     const operationId = operationKey(row)
     const matchesFlow = !filters.flow || row.flow === filters.flow
     if (operationId !== null && singleService === provider && matchesFlow
-      && (row.flow !== 'decision' || !tools.has(operationId))) tools.set(operationId, row.operation)
+      && (row.flow !== 'decision' || row.operationLabel || !tools.has(operationId))) {
+      tools.set(operationId, row.flow === 'decision' ? row.operationLabel ?? row.operation : row.operation)
+    }
     const excludedByKeeper = keepers.size > 0 && (keeper === null || !keepers.has(keeper))
     if (excludedByKeeper && row.flow !== 'patch') continue
     if (selectedScopes.size && !row.scopes.some(scope => selectedScopes.has(scope.key))) continue
@@ -334,7 +349,11 @@ export function timelineOptions<T extends TimelineRow>(rows: readonly T[], filte
   const names = new Map<string, number>()
   for (const label of tools.values()) names.set(label, (names.get(label) ?? 0) + 1)
   for (const [id, label] of tools) {
-    if (singleService && (names.get(label) ?? 0) > 1) tools.set(id, label + ' · ' + id.slice(singleService.length + 1))
+    if (!singleService || (names.get(label) ?? 0) < 2) continue
+    // A disconnected operation in the Gate column still has its original
+    // service prefix. Drop a prefix only when it matches this column.
+    const prefix = singleService + '_'
+    tools.set(id, label + ' · ' + (id.startsWith(prefix) ? id.slice(prefix.length) : id))
   }
   if (filters.tool && !tools.has(filters.tool)) {
     const receipt = Object.entries(actions).find(([kind]) => 'receipt:' + kind === filters.tool)

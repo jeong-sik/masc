@@ -1063,6 +1063,21 @@ let test_projected_disposition_ledger_replays_older_operation () =
        (State.revision replayed)
    | _, State.Transition_applied _ ->
      Alcotest.fail "older cancellation was applied twice");
+  (* The wire format permits a compact ledger with an empty full
+     slot. Lookup must still reserve its operation ids across reload. *)
+  let no_last =
+    match Yojson.Safe.from_string projected_json with
+    | `Assoc fields ->
+      State.of_yojson (`Assoc (("last_transition", `Null) :: List.remove_assoc "last_transition" fields))
+      |> require_ok "reload compact history without a full slot"
+    | _ -> Alcotest.fail "queue state must be an object"
+  in
+  (match State.cancel_pending_accepted ~applied_at:5.0 ~cancellation no_last
+         |> require_ok "retry from compact history only" with
+   | replayed, State.Transition_already_applied receipt ->
+     Alcotest.(check string) "same transition" cancel_receipt.transition_id receipt.transition_id;
+     Alcotest.(check int64) "retry did not revise" (State.revision no_last) (State.revision replayed)
+   | _, State.Transition_applied _ -> Alcotest.fail "compact entry disappeared with the full slot");
   let conflicting = { cancellation with reason = "changed replay reason" } in
   (match
      State.cancel_pending_accepted

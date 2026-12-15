@@ -1188,6 +1188,7 @@ models = [{ model = "qwen", voice = "sohee" }, { model = "supertonic", voice = "
 backchannel_models = [{ model = "supertonic", voice = "F2" }]
 ```
 
+See [Local Radio voices](VOICE-MODELS.md) for model setup, supported drivers and preset examples.
 Each local model requires a running companion on the same machine and
 FFmpeg for mastering. The worker sends the approved line, language and
 selected voice over an owner-only Unix socket. Choose a distinct lowercase

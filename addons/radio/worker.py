@@ -2849,7 +2849,7 @@ async def deliver_signal(air: AirEngine, workspace: Path, port: int, installatio
     if not store.signal_pending(sig["id"]):
         return
     if sig["kind"] == SignalKind.STUDIO_CUE:
-        if not air.studio.current(sig["id"]):
+        if not air.studio.prepare_dispatch(sig["id"], sig["binding"]):
             store.fail_signal(sig["id"], air.clock(), terminal="superseded")
             return
         return await _deliver_one_signal(store, workspace, port, installation, sig, clock=air.clock)

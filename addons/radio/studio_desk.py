@@ -104,6 +104,23 @@ class StudioDesk:
         row = self._row()
         return bool(delivery and row["delivery_id"] == delivery and self._same_wiring(row))
 
+    def prepare_dispatch(self, delivery: str, binding: str) -> bool:
+        # A pending invitation can outlive the receiver's event ID format.
+        # Predict this delivery before its recipient can wake, without
+        # opening another invitation or changing a recorded receipt.
+        with self.store.transaction():
+            if not self.current(delivery) or not self.store.signal_pending(delivery):
+                return False
+            row = self._row()
+            port = self._ports().get(row["role"])
+            if not port or port.binding != binding or binding not in self.air.wired_outputs:
+                return False
+            expected = event_id(self.installation, binding, delivery)
+            if expected != row["event_id"]:
+                self.db.execute("UPDATE radio_studio SET event_id=? WHERE desk=1 AND delivery_id=?",
+                                (expected, delivery))
+            return True
+
     def _pending(self, row):
         delivery = row["delivery_id"]
         if not row["role"]:

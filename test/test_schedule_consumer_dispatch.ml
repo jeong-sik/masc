@@ -3357,6 +3357,22 @@ let with_retry_source f =
       ~expected_owner:keeper_name ~stimulus_id ~now:202. ~wake {source with arrived_at = 202.} in
   f ~base_path ~keeper_name ~source ~wake ~enqueue ~accept
 
+let test_invalid_replacement ?(now=202.) ~declared ~enqueued ~arrival () =
+  with_retry_source @@ fun ~base_path ~keeper_name ~source ~wake ~enqueue ~accept:_ ->
+  let earlier = {wake with occurrence_id="previous"} in
+  let pending = {source with post_id=earlier.occurrence_id; payload=Schedule_due earlier} in
+  enqueue pending;
+  let before = pending_selection_exn ~base_path ~keeper_name in
+  let request = {wake with due_at=declared} in
+  let replacement = {source with arrived_at=arrival; payload=Schedule_due {wake with due_at=enqueued}} in
+  let result = Server_schedule_consumers.accept_keeper_wake_occurrence ~base_path ~keeper_name
+      ~expected_owner:keeper_name ~stimulus_id:source.post_id ~now ~wake:request replacement in
+  let rows = match Keeper_event_queue_persistence.pending_selections_result ~base_path ~keeper_name with
+    | Ok selections -> selections
+    | Error msg -> fail msg in
+  check bool "invalid replacement preserves the pending occurrence" true (rows = [before]);
+  check bool "invalid replacement received no acceptance" true (Result.is_error result)
+
 let test_conflicting_wake ~terminal change () =
   with_retry_source @@ fun ~base_path ~keeper_name ~source ~wake ~enqueue ~accept ->
   enqueue {source with payload = Schedule_due (change wake)};
@@ -5922,7 +5938,15 @@ let test_dashboard_schedule_page_can_hold_only_active_schedules () =
 let () =
   run "Schedule_consumer_dispatch"
     [ ( "occurrence_source",
-        [ test_case "pending message conflict" `Quick
+        [ test_case "nonfinite due time cannot supersede" `Quick
+            (test_invalid_replacement ~declared:infinity ~enqueued:infinity ~arrival:202.)
+        ; test_case "nonfinite arrival cannot supersede" `Quick
+            (test_invalid_replacement ~declared:201. ~enqueued:201. ~arrival:infinity)
+        ; test_case "nonfinite cancellation time cannot supersede" `Quick
+            (test_invalid_replacement ~now:infinity ~declared:201. ~enqueued:201. ~arrival:202.)
+        ; test_case "different due time representations cannot supersede" `Quick
+            (test_invalid_replacement ~declared:0. ~enqueued:(-0.) ~arrival:202.)
+        ; test_case "pending message conflict" `Quick
             (test_conflicting_wake ~terminal:false (fun w -> {w with message = "other"}))
         ; test_case "completed message conflict" `Quick
             (test_conflicting_wake ~terminal:true (fun w -> {w with message = "other"}))

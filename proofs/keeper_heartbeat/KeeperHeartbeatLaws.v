@@ -1,7 +1,5 @@
 (** Formally verified laws for MASC Keeper wake timing, adaptive idle backoff,
-    and the heartbeat/event-queue/single-flight protocols (replacing the former
-    [KeeperHeartbeat.tla], [KeeperEventQueue.tla], and
-    [KeeperTurnSingleFlight.tla]).
+    event delivery, and single-flight turn ownership.
 
     Scope of extracted OCaml code ([lib/keeper_heartbeat_laws/keeper_heartbeat_laws.{ml,mli}]):
     - [sender_kind] (5), [input_kind] (11), [stimulus_wake_policy] (3),
@@ -13,14 +11,14 @@
 
     Proof-only mechanizations (not extracted):
     - Unbounded-[nat] [KeeperHeartbeat] protocol ([hb_turn_state], [hb_state],
-      [tla_hb_step], [tla_hb_reachable]): exact signal accounting,
+      [hb_step], [hb_reachable]): exact signal accounting,
       [NoMissedSignals], [QuiescentImpliesServed], exact 4-state reachability,
       bounded 1..2-step serviceability, and [MissedWakeup] refutation.
-    - Unbounded-[nat] [KeeperEventQueue] protocol ([keq_state], [tla_keq_step]):
+    - Unbounded-[nat] [KeeperEventQueue] protocol ([keq_state], [keq_step]):
       [Conservation], [QueueDepthMatchesLedger], [QueuedWorkRoutable], and
       [MissedDirectedWake] refutation.
     - Unbounded-fleet ([nat -> ktsf_lane]), unbounded-[nat]
-      [KeeperTurnSingleFlight] protocol ([tla_ktsf_step]): [SingleFlight],
+      [KeeperTurnSingleFlight] protocol ([ktsf_step]): [SingleFlight],
       arrival conservation, cross-Keeper concurrency reachability, and
       [BypassLane] refutation. *)
 
@@ -225,7 +223,7 @@ Definition next_self_wake_stage
     end
   end.
 
-(** * 3. Proof-only unbounded-[nat] model of [KeeperHeartbeat.tla] *)
+(** * 3. Proof-only unbounded-[nat] heartbeat model *)
 
 Inductive hb_turn_state : Type :=
 | Hb_idle
@@ -240,34 +238,33 @@ Record hb_state : Type := mk_hb_state {
 Definition init_hb_state : hb_state :=
   mk_hb_state false Hb_idle 0.
 
-(** Unbounded-[nat] transition relation matching [KeeperHeartbeat.tla] [Next]
-    without TLC's finite [MaxSignals] truncation. *)
-Inductive tla_hb_step : hb_state -> hb_state -> Prop :=
+(** Signal counts range over all natural numbers. *)
+Inductive hb_step : hb_state -> hb_state -> Prop :=
 | Hb_wakeup_signal : forall w t u,
-    tla_hb_step
+    hb_step
       (mk_hb_state w t u)
       (mk_hb_state true t (if w then u else S u))
 | Hb_heartbeat_tick : forall u,
-    tla_hb_step
+    hb_step
       (mk_hb_state true Hb_idle u)
       (mk_hb_state false Hb_running (Nat.pred u))
 | Hb_turn_complete : forall w u,
-    tla_hb_step
+    hb_step
       (mk_hb_state w Hb_running u)
       (mk_hb_state w Hb_idle u)
 | Hb_done : forall u,
-    tla_hb_step
+    hb_step
       (mk_hb_state false Hb_idle u)
       (mk_hb_state false Hb_idle u).
 
-Inductive tla_hb_reachable : hb_state -> hb_state -> Prop :=
-| Hb_reach_refl : forall s, tla_hb_reachable s s
+Inductive hb_reachable : hb_state -> hb_state -> Prop :=
+| Hb_reach_refl : forall s, hb_reachable s s
 | Hb_reach_step : forall s1 s2 s3,
-    tla_hb_reachable s1 s2 ->
-    tla_hb_step s2 s3 ->
-    tla_hb_reachable s1 s3.
+    hb_reachable s1 s2 ->
+    hb_step s2 s3 ->
+    hb_reachable s1 s3.
 
-(** Bug action [MissedWakeup] from [KeeperHeartbeat.tla]: clears [wakeup] while
+(** The [MissedWakeup] counterexample clears [wakeup] while
     idle without starting a turn or decrementing [unserved]. *)
 Definition bug_missed_wakeup_step (s s' : hb_state) : Prop :=
   hb_wakeup s = true /\
@@ -414,10 +411,10 @@ Proof.
     try reflexivity; discriminate.
 Qed.
 
-Lemma tla_hb_step_preserves_exact_accounting :
+Lemma hb_step_preserves_exact_accounting :
   forall s s',
     hb_exact_accounting s ->
-    tla_hb_step s s' ->
+    hb_step s s' ->
     hb_exact_accounting s'.
 Proof.
   intros s s' Hacc Hstep.
@@ -428,47 +425,47 @@ Proof.
   - exact Hacc.
 Qed.
 
-Theorem tla_hb_exact_signal_accounting_invariant :
+Theorem hb_exact_signal_accounting_invariant :
   forall s,
-    tla_hb_reachable init_hb_state s ->
+    hb_reachable init_hb_state s ->
     hb_exact_accounting s.
 Proof.
   intros s Hreach.
   remember init_hb_state as s0 eqn:Hs0.
   induction Hreach as [ s0' | s1 s2 s3 _ IH Hstep ]; subst.
   - unfold hb_exact_accounting; reflexivity.
-  - exact (tla_hb_step_preserves_exact_accounting s2 s3 (IH eq_refl) Hstep).
+  - exact (hb_step_preserves_exact_accounting s2 s3 (IH eq_refl) Hstep).
 Qed.
 
-Theorem tla_hb_safety_invariants_unbounded :
+Theorem hb_safety_invariants_unbounded :
   forall s,
-    tla_hb_reachable init_hb_state s ->
+    hb_reachable init_hb_state s ->
     inv_no_missed_signals s /\ inv_quiescent_implies_served s.
 Proof.
   intros s Hreach.
-  pose proof (tla_hb_exact_signal_accounting_invariant s Hreach) as Hacc.
+  pose proof (hb_exact_signal_accounting_invariant s Hreach) as Hacc.
   unfold hb_exact_accounting, inv_no_missed_signals, inv_quiescent_implies_served in *.
   split.
   - rewrite Hacc. destruct (hb_wakeup s); [ exact (le_n 1) | exact (le_S 0 0 (le_n 0)) ].
   - intros [Hw _]. rewrite Hw in Hacc. exact Hacc.
 Qed.
 
-Theorem tla_hb_reachable_exact_4_states_iff :
+Theorem hb_reachable_exact_4_states_iff :
   forall s,
-    tla_hb_reachable init_hb_state s <-> In s hb_reachable_states.
+    hb_reachable init_hb_state s <-> In s hb_reachable_states.
 Proof.
   intro s; split.
   - intro Hreach.
-    pose proof (tla_hb_exact_signal_accounting_invariant s Hreach) as Hacc.
+    pose proof (hb_exact_signal_accounting_invariant s Hreach) as Hacc.
     destruct s as [w t u]; unfold hb_exact_accounting in Hacc; simpl in Hacc.
     subst u. destruct w, t; simpl; auto 10.
-  - assert (Hs1 : tla_hb_reachable init_hb_state (mk_hb_state true Hb_idle 1)).
+  - assert (Hs1 : hb_reachable init_hb_state (mk_hb_state true Hb_idle 1)).
     { apply Hb_reach_step with (s2 := init_hb_state); [ apply Hb_reach_refl | ].
       exact (Hb_wakeup_signal false Hb_idle 0). }
-    assert (Hs2 : tla_hb_reachable init_hb_state (mk_hb_state false Hb_running 0)).
+    assert (Hs2 : hb_reachable init_hb_state (mk_hb_state false Hb_running 0)).
     { apply Hb_reach_step with (s2 := mk_hb_state true Hb_idle 1); [ exact Hs1 | ].
       exact (Hb_heartbeat_tick 1). }
-    assert (Hs3 : tla_hb_reachable init_hb_state (mk_hb_state true Hb_running 1)).
+    assert (Hs3 : hb_reachable init_hb_state (mk_hb_state true Hb_running 1)).
     { apply Hb_reach_step with (s2 := mk_hb_state false Hb_running 0); [ exact Hs2 | ].
       exact (Hb_wakeup_signal false Hb_running 0). }
     intro Hin; simpl in Hin.
@@ -476,19 +473,19 @@ Proof.
       [ apply Hb_reach_refl | exact Hs1 | exact Hs2 | exact Hs3 ].
 Qed.
 
-Theorem tla_hb_wakeup_service_liveness :
+Theorem hb_wakeup_service_liveness :
   forall s,
-    tla_hb_reachable init_hb_state s ->
+    hb_reachable init_hb_state s ->
     hb_wakeup s = true ->
-    (exists s1, tla_hb_step s s1 /\ hb_wakeup s1 = false /\ hb_unserved s1 = 0) \/
+    (exists s1, hb_step s s1 /\ hb_wakeup s1 = false /\ hb_unserved s1 = 0) \/
     (exists s1 s2,
-       tla_hb_step s s1 /\
-       tla_hb_step s1 s2 /\
+       hb_step s s1 /\
+       hb_step s1 s2 /\
        hb_wakeup s2 = false /\
        hb_unserved s2 = 0).
 Proof.
   intros s Hreach Hw.
-  apply tla_hb_reachable_exact_4_states_iff in Hreach.
+  apply hb_reachable_exact_4_states_iff in Hreach.
   simpl in Hreach.
   destruct Hreach as [H | [H | [H | [H | []]]]]; subst s; simpl in Hw; try discriminate.
   - left.
@@ -502,17 +499,17 @@ Qed.
 
 Theorem bug_missed_wakeup_violates_both_invariants :
   exists s_ok s_bad s_overflow,
-    tla_hb_reachable init_hb_state s_ok /\
+    hb_reachable init_hb_state s_ok /\
     bug_missed_wakeup_step s_ok s_bad /\
     ~ inv_quiescent_implies_served s_bad /\
-    tla_hb_step s_bad s_overflow /\
+    hb_step s_bad s_overflow /\
     ~ inv_no_missed_signals s_overflow.
 Proof.
   exists (mk_hb_state true Hb_idle 1),
          (mk_hb_state false Hb_idle 1),
          (mk_hb_state true Hb_idle 2).
   split.
-  - apply tla_hb_reachable_exact_4_states_iff. simpl; auto.
+  - apply hb_reachable_exact_4_states_iff. simpl; auto.
   - split.
     + unfold bug_missed_wakeup_step; simpl; repeat split.
     + split.
@@ -524,7 +521,7 @@ Proof.
            inversion H as [| m Hle Heq]. inversion Hle.
 Qed.
 
-(** * 4. Proof-only unbounded-[nat] model of [KeeperEventQueue.tla] *)
+(** * 4. Proof-only unbounded-[nat] queue model *)
 
 Record keq_state : Type := mk_keq_state {
   keq_queue : nat;
@@ -537,38 +534,38 @@ Record keq_state : Type := mk_keq_state {
 Definition init_keq_state : keq_state :=
   mk_keq_state 0 0 0 false false.
 
-Inductive tla_keq_step : keq_state -> keq_state -> Prop :=
+Inductive keq_step : keq_state -> keq_state -> Prop :=
 | Keq_enqueue : forall q e d w r,
-    tla_keq_step
+    keq_step
       (mk_keq_state q e d w r)
       (mk_keq_state (S q) (S e) d true r)
 | Keq_directed_wake : forall q e d,
-    tla_keq_step
+    keq_step
       (mk_keq_state q e d true false)
       (mk_keq_state q e d false true)
 | Keq_cadence_cycle : forall q e d,
-    tla_keq_step
+    keq_step
       (mk_keq_state q e d false false)
       (mk_keq_state q e d false true)
 | Keq_turn_dequeue : forall q' e d w,
-    tla_keq_step
+    keq_step
       (mk_keq_state (S q') e d w true)
       (mk_keq_state q' e (S d) (orb w (Nat.ltb 0 q')) false)
 | Keq_turn_without_stimulus : forall e d w,
-    tla_keq_step
+    keq_step
       (mk_keq_state 0 e d w true)
       (mk_keq_state 0 e d w false)
 | Keq_done : forall e d,
-    tla_keq_step
+    keq_step
       (mk_keq_state 0 e d false false)
       (mk_keq_state 0 e d false false).
 
-Inductive tla_keq_reachable : keq_state -> keq_state -> Prop :=
-| Keq_reach_refl : forall s, tla_keq_reachable s s
+Inductive keq_reachable : keq_state -> keq_state -> Prop :=
+| Keq_reach_refl : forall s, keq_reachable s s
 | Keq_reach_step : forall s1 s2 s3,
-    tla_keq_reachable s1 s2 ->
-    tla_keq_step s2 s3 ->
-    tla_keq_reachable s1 s3.
+    keq_reachable s1 s2 ->
+    keq_step s2 s3 ->
+    keq_reachable s1 s3.
 
 Definition keq_safety_invariant (s : keq_state) : Prop :=
   keq_enqueued s >= keq_dequeued s /\
@@ -585,7 +582,7 @@ Lemma keq_strong_step :
   forall s1 s2,
     keq_enqueued s1 = keq_dequeued s1 + keq_queue s1 /\
     (keq_queue s1 > 0 -> keq_wakeup s1 = true \/ keq_running s1 = true) ->
-    tla_keq_step s1 s2 ->
+    keq_step s1 s2 ->
     keq_enqueued s2 = keq_dequeued s2 + keq_queue s2 /\
     (keq_queue s2 > 0 -> keq_wakeup s2 = true \/ keq_running s2 = true).
 Proof.
@@ -602,9 +599,9 @@ Proof.
   - split; [ lia | intro Hq; lia ].
 Qed.
 
-Theorem tla_keq_safety_invariants_unbounded :
+Theorem keq_safety_invariants_unbounded :
   forall s,
-    tla_keq_reachable init_keq_state s ->
+    keq_reachable init_keq_state s ->
     keq_safety_invariant s.
 Proof.
   intros s Hreach.
@@ -621,7 +618,7 @@ Qed.
 
 Theorem bug_missed_directed_wake_violates_routable :
   exists s_ok s_bad,
-    tla_keq_reachable init_keq_state s_ok /\
+    keq_reachable init_keq_state s_ok /\
     bug_missed_directed_wake_step s_ok s_bad /\
     ~ keq_safety_invariant s_bad.
 Proof.
@@ -636,7 +633,7 @@ Proof.
       destruct (Hrout (Nat.lt_0_1)) as [Hw | Hr]; discriminate.
 Qed.
 
-(** * 5. Proof-only unbounded-fleet / unbounded-[nat] model of [KeeperTurnSingleFlight.tla] *)
+(** * 5. Proof-only unbounded-fleet / unbounded-[nat] single-flight model *)
 
 Record ktsf_lane : Type := mk_ktsf_lane {
   kl_running : nat;
@@ -652,9 +649,9 @@ Definition init_ktsf_fleet : ktsf_fleet :=
 Definition ktsf_update (f : ktsf_fleet) (k : nat) (ln : ktsf_lane) : ktsf_fleet :=
   fun k2 => if Nat.eqb k k2 then ln else f k2.
 
-Inductive tla_ktsf_step : ktsf_fleet -> ktsf_fleet -> Prop :=
+Inductive ktsf_step : ktsf_fleet -> ktsf_fleet -> Prop :=
 | Ktsf_enqueue : forall f k,
-    tla_ktsf_step f
+    ktsf_step f
       (ktsf_update f k
          (mk_ktsf_lane
             (kl_running (f k))
@@ -663,32 +660,32 @@ Inductive tla_ktsf_step : ktsf_fleet -> ktsf_fleet -> Prop :=
 | Ktsf_admit_head : forall f k w',
     kl_running (f k) = 0 ->
     kl_waiting (f k) = S w' ->
-    tla_ktsf_step f
+    ktsf_step f
       (ktsf_update f k (mk_ktsf_lane 1 w' (kl_arrivals (f k))))
 | Ktsf_turn_complete : forall f k,
     kl_running (f k) = 1 ->
-    tla_ktsf_step f
+    ktsf_step f
       (ktsf_update f k (mk_ktsf_lane 0 (kl_waiting (f k)) (kl_arrivals (f k)))).
 
-Inductive tla_ktsf_reachable : ktsf_fleet -> ktsf_fleet -> Prop :=
-| Ktsf_reach_refl : forall f, tla_ktsf_reachable f f
+Inductive ktsf_reachable : ktsf_fleet -> ktsf_fleet -> Prop :=
+| Ktsf_reach_refl : forall f, ktsf_reachable f f
 | Ktsf_reach_step : forall f1 f2 f3,
-    tla_ktsf_reachable f1 f2 ->
-    tla_ktsf_step f2 f3 ->
-    tla_ktsf_reachable f1 f3.
+    ktsf_reachable f1 f2 ->
+    ktsf_step f2 f3 ->
+    ktsf_reachable f1 f3.
 
 Definition bug_bypass_lane_step (f f_next : ktsf_fleet) (k : nat) : Prop :=
   kl_running (f k) = 1 /\
   f_next = ktsf_update f k (mk_ktsf_lane 2 (kl_waiting (f k)) (kl_arrivals (f k))).
 
-Theorem tla_ktsf_single_flight_and_conservation_unbounded :
+Theorem ktsf_single_flight_and_conservation_unbounded :
   (forall f,
-     tla_ktsf_reachable init_ktsf_fleet f ->
+     ktsf_reachable init_ktsf_fleet f ->
      forall k,
        kl_running (f k) <= 1 /\
        kl_running (f k) + kl_waiting (f k) <= kl_arrivals (f k)) /\
   (exists f_both,
-     tla_ktsf_reachable init_ktsf_fleet f_both /\
+     ktsf_reachable init_ktsf_fleet f_both /\
      kl_running (f_both 0) = 1 /\
      kl_running (f_both 1) = 1).
 Proof.
@@ -720,7 +717,7 @@ Qed.
 
 Theorem bug_bypass_lane_violates_single_flight :
   exists f_ok f_bad,
-    tla_ktsf_reachable init_ktsf_fleet f_ok /\
+    ktsf_reachable init_ktsf_fleet f_ok /\
     bug_bypass_lane_step f_ok f_bad 0 /\
     ~ (kl_running (f_bad 0) <= 1).
 Proof.

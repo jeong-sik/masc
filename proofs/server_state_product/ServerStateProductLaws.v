@@ -1,6 +1,6 @@
 (** Formally verified laws for MASC [Server_state_product] orthogonal
     composition (Lifecycle x LazyTaskQueue x Readiness) and the
-    [specs/server-state/ServerState.tla] safety/liveness contract.
+    startup, shutdown, and readiness contracts.
 
     Scope of extracted OCaml code ([lib/server_state_product_laws/]):
     - Dimension 1 ([lifecycle_phase], [lifecycle_event], [lifecycle_transition],
@@ -18,21 +18,21 @@
       [all_invariant_violations], [all_startup_phases])
 
     Proof-only model (not extracted):
-    - Exact [ServerState.tla] transition system ([ss_state], [init_ss_state],
-      [tla_ss_step], [tla_ss_reachable], [bug_ready_while_booting_step])
+    - Server transition system ([ss_state], [init_ss_state],
+      [ss_step], [ss_reachable], [bug_ready_while_booting_step])
       proving [SafetyInvariant] (I1 ReadyImpliesNotBooting,
       I2 StoppedImpliesNotReady, I3 PendingBlocksStop), [StoppedIsForever],
       constructive bounded [DrainingResolves] (1..3 steps to [Lp_stopped]),
       and the [BugAction] counterexample violating I1.
-    - Unbounded [AuditLog.tla] concurrent cache-install model proving
+    - Unbounded concurrent audit cache installation model proving
       [CacheConsistency] ([ac_install_count s <= 1]) and refuting non-atomic
       [ProbeBug]/[InstallBug].
-    - Unbounded [AuditLogAppendOrder.tla] concurrent append mutex model proving
+    - Unbounded concurrent audit append mutex model proving
       [MutexExclusion] ([length (ao_inside s) <= 1 /\ NoDup (ao_inside s)]) and
       refuting [AppendBypass].
-    - Unbounded [AuditLogDurableBeforeAck.tla] fsync-before-ack model proving
+    - Unbounded fsync-before-ack model proving
       [Durability] ([acked \subseteq on_disk]) and refuting [AckBeforeFlush].
-    - Unbounded [AuthIdentityFSM.tla] door-principal FSM proving shared-token
+    - Unbounded request identity model proving shared-token
       fail-closed refusal plus I1 [IdentityBindsToken], I2 [NoSilentRewrite],
       I3 [FailClosedDefault], and I4 [OneIdentityPerRequest], and refuting both
       [SilentRewrite] and mid-flight credential rotation + [LayerRereadsToken]. *)
@@ -269,7 +269,7 @@ Definition derive_startup_phase (s : product_core) : startup_phase :=
   | Lp_stopped => Sp_blocking
   end.
 
-(** * 4. Proof-only rank helper & [ServerState.tla] model *)
+(** * 4. Proof-only rank and server transitions *)
 
 Definition lifecycle_rank (p : lifecycle_phase) : nat :=
   match p with
@@ -305,48 +305,48 @@ Definition ss_safety_invariant (s : ss_state) : Prop :=
   ss_stopped_implies_not_ready s /\
   ss_pending_blocks_stop s.
 
-(** Exact 7 actions of [ServerState.tla] [Next]. *)
-Inductive tla_ss_step : ss_state -> ss_state -> Prop :=
+(** Seven server lifecycle actions. *)
+Inductive ss_step : ss_state -> ss_state -> Prop :=
 | Ss_boot_complete : forall p r,
-    tla_ss_step
+    ss_step
       (mk_ss_state Lp_booting p r)
       (mk_ss_state Lp_serving p r)
 | Ss_start_draining : forall p r,
-    tla_ss_step
+    ss_step
       (mk_ss_state Lp_serving p r)
       (mk_ss_state Lp_draining p r)
 | Ss_stop :
-    tla_ss_step
+    ss_step
       (mk_ss_state Lp_draining false Rp_not_ready)
       (mk_ss_state Lp_stopped false Rp_not_ready)
 | Ss_lazy_appear : forall lc r,
     lc <> Lp_stopped ->
-    tla_ss_step
+    ss_step
       (mk_ss_state lc false r)
       (mk_ss_state lc true r)
 | Ss_lazy_complete : forall lc r,
-    tla_ss_step
+    ss_step
       (mk_ss_state lc true r)
       (mk_ss_state lc false r)
 | Ss_readiness_ready : forall lc p,
     (lc = Lp_serving \/ lc = Lp_draining) ->
-    tla_ss_step
+    ss_step
       (mk_ss_state lc p Rp_not_ready)
       (mk_ss_state lc p Rp_ready)
 | Ss_readiness_not_ready : forall lc p,
     (lc = Lp_serving \/ lc = Lp_draining) ->
-    tla_ss_step
+    ss_step
       (mk_ss_state lc p Rp_ready)
       (mk_ss_state lc p Rp_not_ready).
 
-Inductive tla_ss_reachable : ss_state -> ss_state -> Prop :=
-| Ss_reach_refl : forall s, tla_ss_reachable s s
+Inductive ss_reachable : ss_state -> ss_state -> Prop :=
+| Ss_reach_refl : forall s, ss_reachable s s
 | Ss_reach_step : forall s1 s2 s3,
-    tla_ss_reachable s1 s2 ->
-    tla_ss_step s2 s3 ->
-    tla_ss_reachable s1 s3.
+    ss_reachable s1 s2 ->
+    ss_step s2 s3 ->
+    ss_reachable s1 s3.
 
-(** [BugAction] from [ServerState.tla]: sets readiness to [Rp_ready] while
+(** The counterexample sets readiness to [Rp_ready] while
     still in [Lp_booting], violating [ReadyImpliesNotBooting] (I1). *)
 Definition bug_ready_while_booting_step (s s' : ss_state) : Prop :=
   ss_lifecycle s = Lp_booting /\
@@ -512,10 +512,10 @@ Proof.
   intros [lc pend rd err]; destruct lc, pend, rd, err; simpl; intuition discriminate.
 Qed.
 
-Lemma tla_ss_safety_step :
+Lemma ss_safety_step :
   forall s1 s2,
     ss_safety_invariant s1 ->
-    tla_ss_step s1 s2 ->
+    ss_step s1 s2 ->
     ss_safety_invariant s2.
 Proof.
   intros s1 s2 Hinv Hstep.
@@ -525,9 +525,9 @@ Proof.
     simpl in *; intuition (subst; discriminate).
 Qed.
 
-Theorem tla_ss_safety_invariant :
+Theorem ss_reachable_safety :
   forall s,
-    tla_ss_reachable init_ss_state s ->
+    ss_reachable init_ss_state s ->
     ss_safety_invariant s.
 Proof.
   intros s Hreach.
@@ -536,22 +536,22 @@ Proof.
   - unfold ss_safety_invariant, ss_ready_implies_not_booting,
            ss_stopped_implies_not_ready, ss_pending_blocks_stop, init_ss_state.
     simpl; repeat split; intro H; discriminate.
-  - exact (tla_ss_safety_step s2 s3 (IH eq_refl) Hstep).
+  - exact (ss_safety_step s2 s3 (IH eq_refl) Hstep).
 Qed.
 
-Theorem tla_ss_stopped_forever_and_draining_resolves :
+Theorem ss_stopped_forever_and_draining_resolves :
   (forall s s',
      ss_lifecycle s = Lp_stopped ->
-     tla_ss_step s s' ->
+     ss_step s s' ->
      ss_lifecycle s' = Lp_stopped) /\
   (forall s,
-     tla_ss_reachable init_ss_state s ->
+     ss_reachable init_ss_state s ->
      ss_lifecycle s = Lp_draining ->
-     (exists s1, tla_ss_step s s1 /\ ss_lifecycle s1 = Lp_stopped) \/
+     (exists s1, ss_step s s1 /\ ss_lifecycle s1 = Lp_stopped) \/
      (exists s1 s2,
-        tla_ss_step s s1 /\ tla_ss_step s1 s2 /\ ss_lifecycle s2 = Lp_stopped) \/
+        ss_step s s1 /\ ss_step s1 s2 /\ ss_lifecycle s2 = Lp_stopped) \/
      (exists s1 s2 s3,
-        tla_ss_step s s1 /\ tla_ss_step s1 s2 /\ tla_ss_step s2 s3 /\
+        ss_step s s1 /\ ss_step s1 s2 /\ ss_step s2 s3 /\
         ss_lifecycle s3 = Lp_stopped)).
 Proof.
   split.
@@ -601,7 +601,7 @@ Proof.
     destruct (H eq_refl) as [Heq | Heq]; discriminate.
 Qed.
 
-(** * 5. Proof-only unbounded [AuditLog.tla] concurrent cache-install model *)
+(** * 5. Proof-only unbounded concurrent audit cache installation model *)
 
 Inductive audit_cache_pc : Type :=
 | Acp_idle
@@ -675,7 +675,7 @@ Definition ac_coupled_inv (s : audit_cache_state) : Prop :=
   (ac_install_count s = 0 -> ac_cache s = 0) /\
   (ac_install_count s = 1 -> ac_cache s >= 1).
 
-Theorem tla_audit_cache_consistency :
+Theorem audit_cache_consistency :
   forall s,
     audit_cache_reachable init_audit_cache_state s ->
     ac_install_count s <= 1.
@@ -728,7 +728,7 @@ Proof.
   - simpl; lia.
 Qed.
 
-(** * 6. Proof-only unbounded [AuditLogAppendOrder.tla] concurrent append mutex model *)
+(** * 6. Proof-only unbounded concurrent audit append mutex model *)
 
 Inductive audit_append_pc : Type :=
 | Aap_idle
@@ -786,7 +786,7 @@ Definition ao_coupled_inv (s : audit_append_state) : Prop :=
      ao_pc s holder = Aap_holding /\
      forall g, g <> holder -> ao_pc s g <> Aap_holding).
 
-Theorem tla_audit_append_mutex_exclusion :
+Theorem audit_append_mutex_exclusion :
   forall s,
     audit_append_reachable init_audit_append_state s ->
     length (ao_inside s) <= 1 /\ NoDup (ao_inside s).
@@ -847,7 +847,7 @@ Proof.
     + simpl; lia.
 Qed.
 
-(** * 7. Proof-only unbounded [AuditLogDurableBeforeAck.tla] fsync-before-ack model *)
+(** * 7. Proof-only unbounded fsync-before-ack model *)
 
 Inductive audit_durable_pc : Type :=
 | Adp_idle
@@ -908,7 +908,7 @@ Inductive audit_durable_buggy_step : audit_durable_state -> audit_durable_state 
          (ad_fiber_entry s)
          (update_nat_fn (ad_pc s) f Adp_acked)).
 
-Theorem tla_audit_durable_before_ack :
+Theorem audit_durable_before_ack :
   forall s,
     audit_durable_reachable init_audit_durable_state s ->
     forall e, In e (ad_acked s) -> In e (ad_on_disk s).
@@ -965,7 +965,7 @@ Proof.
     + exists 1; simpl; split; [left; reflexivity | tauto].
 Qed.
 
-(** * 8. Proof-only unbounded [AuthIdentityFSM.tla] door-principal FSM model *)
+(** * 8. Proof-only unbounded request identity model model *)
 
 Definition auth_dashboard_agent : nat := 0.
 
@@ -1198,7 +1198,7 @@ Proof.
   - reflexivity.
 Qed.
 
-Theorem tla_auth_identity_fsm_safety :
+Theorem auth_identity_fsm_safety :
   (forall creds t a1 a2,
      a1 <> a2 -> In (a1, t) creds -> In (a2, t) creds ->
      identify_in creds (Some t) = None) /\

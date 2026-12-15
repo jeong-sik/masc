@@ -1,7 +1,7 @@
 (** Event Layer queue for the keeper heartbeat loop.
 
     Models the contract verified in
-    [proofs/keeper_heartbeat/KeeperHeartbeatLaws.v] ([tla_keq_step]): enqueue is a
+    [proofs/keeper_heartbeat/KeeperHeartbeatLaws.v] ([keq_step]): enqueue is a
     side-effect-free Event Layer operation, the Policy Layer drains
     pending stimuli once it gets a turn, and dedup/urgency are
     bookkeeping concerns that never delay an [enqueue].

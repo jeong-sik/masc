@@ -113,7 +113,7 @@ Print Assumptions Composition.JointInvariants.unmarked_read_is_checked_joint.
 Print Assumptions Composition.JointInvariants.passed_accounted_joint.
 Print Assumptions Composition.JointInvariants.table_new_writer_commits.
 Print Assumptions Composition.JointInvariants.ImmediateChain.no_ask_loop_combined.
-Print Assumptions Composition.JointInvariants.ImmediateChain.no_ask_loop_tla_bound.
+Print Assumptions Composition.JointInvariants.ImmediateChain.no_ask_loop_initial_bound.
 Print Assumptions Composition.Controls.adopt_at_end_control.
 Print Assumptions Composition.Controls.apply_stale_answer_control.
 Print Assumptions Composition.Controls.e4_reads_any_one_item_end_control.

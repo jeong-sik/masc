@@ -1,13 +1,8 @@
 # Keeper memory writer state machine and composition
 
-The retired `LibrarianWriter` TLA+ model had seven clean configurations
-(six safety and one liveness), eighteen negative controls (`*-buggy.cfg`),
-and six reachability checks (`*-reachable-buggy.cfg`). This page maps all
-31 configurations to verified Rocq proofs and their wired OCaml callers.
-The historical TLC state counts in
-[RFC §21.3](../../docs/rfc/RFC-librarian-call-only-proposes-and-one-writer-per-keeper-commits-in-one-line.md#213-librarianwriter)
-are retained only as historical records and are separate from the proof
-obligations.
+This guide links writer decisions to their Rocq proofs and OCaml callers.
+It separates the safety and progress properties from counterexamples and
+reachable states. Each counterexample identifies the rule it would break.
 
 ## How to verify
 
@@ -32,12 +27,12 @@ Rocq.
 | Read-window marking, archive coverage and non-blocking turns | [WriterObservationLaws](../writer_observation/WriterObservationLaws.v) | [observation](../../lib/keeper/keeper_memory_observation.ml), [archive](../../lib/librarian/librarian_archive.ml), [inventory](../../lib/workspace_memory/workspace_memory_inventory.ml), [covered point](../../lib/keeper/keeper_covered_point.ml), [request start](../../lib/keeper/keeper_request_start.ml), [turn driver](../../lib/keeper/keeper_turn_driver_try_provider.ml) |
 | Alarms (E1–E5, W1–W3), pulse, completion, lane redirects, head history and composition | [WriterProgressLaws](WriterProgressLaws.v) + [Composition](Composition.v) | [level](../../lib/librarian/librarian_level.ml), [machine](../../lib/librarian/librarian_machine.ml), [writer](../../lib/librarian/librarian_writer.ml), [pending molt lattice](../../lib/librarian/pending_molt_lattice.ml) |
 
-## Clean configurations (7)
+## Safety and progress
 
-| Former suffix | Checked claims |
+| Decision area | Checked claims |
 | --- | --- |
-| Default (`LibrarianWriter.cfg`) | Registry and retirement (`WriterRegistryLaws.Table.one_live_writer`, `Table.release_safe`, `Table.no_reopening_after_release`, `Mailbox.registered_rejects_retire`, `Mailbox.refused_retired_only_after_unregister`, `Mailbox.stable_member`), read-window and non-blocking turns (`WriterObservationLaws.Window.unmarked_read_is_checked`, `Window.booting_read_flagged`, `Window.missing_writer_marked`, `Window.same_bytes_new_writer`, `Turn.keeper_never_waits`, `Turn.all_requests_run`, `Turn.no_writer_event_required`), journal chain and snapshot lag (`WriterRecoveryLaws.Ledger.chain_all`, `Ledger.snapshot_lag`, `Ledger.running_has_line`), alarms (`WriterProgressLaws.no_silent_park`, `parked_level`, `stop_and_bottom`, `fault_visible`, `e4_only_on_current`, `e5_only_on_current`, `Head.e3_on_head_line`, `Head.e4_on_head_line`), and joint invariants (`Composition.JointInvariants.booting_read_flagged_joint`, `unmarked_read_is_checked_joint`, `table_new_writer_commits`) |
-| `asks` | Single-active ticket and fiber coupling (`WriterQuestionLaws.Session.answer_at_most_once`, `Session.answer_only_when_current`, `Session.late_dropped`, `follows_owner`, `unchanged_fiber`, `Withdrawal.no_undo_retract`, `Settlement.written_ids_are_clear`, `Refusal.chunks_now`, `Refusal.no_second_split`), width/bottom narrowing (`LibrarianWidthLaws.strictly_shorter`, `reference_trace`, `LibrarianBottomLaws.descends_only`, `bottom_only_when_all_sized`, `fresh_and_capable`, `e4_exact`), completion and head history (`WriterProgressLaws.Completion.every_ask_ends`, `Advance.no_empty_loop`, `Advance.strictly_fewer`, `LaneChange.foreign_lane_once_per_change`, `Head.no_stale_head`, `Head.explicit_reset`, `alone_after_input`, `pulse_keeps_e4`), operator acts (`Composition.OperatorAct.refused_act_keeps_ticket`, `accepted_act_rotates_and_advances`), and combined `NoAskLoop` bound (`Composition.JointInvariants.ImmediateChain.no_ask_loop_combined`, `no_ask_loop_tla_bound`) |
+| Lifecycle | Registry and retirement (`WriterRegistryLaws.Table.one_live_writer`, `Table.release_safe`, `Table.no_reopening_after_release`, `Mailbox.registered_rejects_retire`, `Mailbox.refused_retired_only_after_unregister`, `Mailbox.stable_member`), read-window and non-blocking turns (`WriterObservationLaws.Window.unmarked_read_is_checked`, `Window.booting_read_flagged`, `Window.missing_writer_marked`, `Window.same_bytes_new_writer`, `Turn.keeper_never_waits`, `Turn.all_requests_run`, `Turn.no_writer_event_required`), journal chain and snapshot lag (`WriterRecoveryLaws.Ledger.chain_all`, `Ledger.snapshot_lag`, `Ledger.running_has_line`), alarms (`WriterProgressLaws.no_silent_park`, `parked_level`, `stop_and_bottom`, `fault_visible`, `e4_only_on_current`, `e5_only_on_current`, `Head.e3_on_head_line`, `Head.e4_on_head_line`), and joint invariants (`Composition.JointInvariants.booting_read_flagged_joint`, `unmarked_read_is_checked_joint`, `table_new_writer_commits`) |
+| `asks` | Single-active ticket and fiber coupling (`WriterQuestionLaws.Session.answer_at_most_once`, `Session.answer_only_when_current`, `Session.late_dropped`, `follows_owner`, `unchanged_fiber`, `Withdrawal.no_undo_retract`, `Settlement.written_ids_are_clear`, `Refusal.chunks_now`, `Refusal.no_second_split`), width/bottom narrowing (`LibrarianWidthLaws.strictly_shorter`, `reference_trace`, `LibrarianBottomLaws.descends_only`, `bottom_only_when_all_sized`, `fresh_and_capable`, `e4_exact`), completion and head history (`WriterProgressLaws.Completion.every_ask_ends`, `Advance.no_empty_loop`, `Advance.strictly_fewer`, `LaneChange.foreign_lane_once_per_change`, `Head.no_stale_head`, `Head.explicit_reset`, `alone_after_input`, `pulse_keeps_e4`), operator acts (`Composition.OperatorAct.refused_act_keeps_ticket`, `accepted_act_rotates_and_advances`), and combined `NoAskLoop` bound (`Composition.JointInvariants.ImmediateChain.no_ask_loop_combined`, `no_ask_loop_initial_bound`) |
 | `declaration` | Declaration changes across verdicts, round-trips and foreign-lane redirects (`LibrarianBottomLaws.e4_exact`, `e4_ends_on_change`, `descends_only`, `history_of_head`, `request_suppression_is_grounded`, `WriterProgressLaws.LaneChange.no_rest_on_foreign`, `LaneChange.preserved`, `LaneChange.foreign_lane_once_per_change`, `LaneChange.repeat_declaration`, `e4_only_on_current`, `pulse_keeps_e4`, `Schedule.issued_on_current`, `Schedule.no_lapsed_growth`, `Composition.JointInvariants.ImmediateChain.no_ask_loop_combined`) |
 | `boot` | Boot, unreadable tails, crash recovery and adoption (`WriterRecoveryLaws.Opening.first_boot`, `Opening.restore_tail`, `Opening.lost_tail`, `Opening.adopt_only_in_two_stops`, `Ledger.only_started_while_booting`, `Ledger.only_adopt_while_stopped`, `Ledger.adopt_after_loss`, `Ledger.chain_all`, `Ledger.snapshot_lag`, `Ledger.running_has_line`, `WriterProgressLaws.before_start`, `Head.adoption_head`, `Head.discarded_no_adoption`, `Composition.JointInvariants.booting_read_flagged_joint`, `passed_accounted_joint`) |
 | `turnlog` | Turn-log defects, unknown gaps, rejected rows and skips (`TurnDeliveryLaws.Coverage.passed_accounted`, `Coverage.items_recorded`, `Coverage.unknown_recorded`, `Coverage.damage_recorded`, `Coverage.confirmed_skip`, `Coverage.no_bad_skip`, `Coverage.no_truncated_skip`, `no_backwards`, `whole_progress`, `disjoint_skips`, `Composition.OperatorAct.accepted_act_rotates_and_advances`, `Composition.JointInvariants.passed_accounted_joint`) |
@@ -46,7 +41,7 @@ Rocq.
 
 ## Negative controls (18)
 
-| Former `*-buggy.cfg` | Counterexample with the buggy rule |
+| Faulty rule | Counterexample with the buggy rule |
 | --- | --- |
 | `adopt-at-end` | `Composition.Controls.adopt_at_end_control` (with `WriterRecoveryLaws.Opening.lost_tail`, `Ledger.adopt_after_loss`) violates `Coverage.accounted` when adoption starts at the end of the turn log |
 | `apply-stale-answer` | `Composition.Controls.apply_stale_answer_control` (with `WriterQuestionLaws.Session.answer_only_when_current`, `Session.late_dropped`) commits ticket 1 while ticket 2 is active |
@@ -69,7 +64,7 @@ Rocq.
 
 ## Reachable executions (6)
 
-| Former `*-reachable-buggy.cfg` | Constructive witness |
+| State | Constructive witness |
 | --- | --- |
 | `restart` | `TurnDeliveryLaws.Coverage.replaced_file`, `Coverage.recovered_file` and `Composition.OperatorAct.accepted_act_rotates_and_advances` witness a `Restart_reading` commit |
 | `retire-waits-for-boot` | `WriterRegistryLaws.Mailbox.boot_witnesses` (with `Mailbox.retire_waits`, `Mailbox.boot_blocks_service`) witnesses a `Retire` queued in the mailbox during boot |
@@ -85,10 +80,10 @@ numbers, arbitrary finite schedules, and abstract identities. The following
 boundaries lie outside the Rocq kernel and remain the responsibility of the
 OCaml adapters and runtime test suites:
 
-- **Turn-log line-writer stop (`Turn_log_stopped_on_line`)**: just as in the
-  retired TLA+ model (RFC §21.5), refusal of `Skip_line` when the turn-log
-  writer itself is blocked on that unreadable row is verified in the
-  OCaml machine and turn-delivery tests rather than the writer-level trace.
+- **Turn-log line-writer stop (`Turn_log_stopped_on_line`)**. When the
+  turn-log writer blocks on an unreadable row, the OCaml machine and
+  turn-delivery tests check that `Skip_line` is refused. The writer trace
+  assumes the line writer can proceed.
 - **Unextracted guard lines and adapter wiring**: one-line guards around
   extracted functions (such as `Librarian_machine.ml` calling
   `Librarian_question_laws`, `Librarian_progress_laws`, `Librarian_bottom_laws`,
@@ -120,7 +115,7 @@ OCaml adapters and runtime test suites:
   [the registry](../../test/test_librarian_writers.ml).
 - **Liveness assumptions**: `Composition.Drain.reads_all_once_running`
   assumes the writer stays `Running` from some time onward with a declared
-  lane (matching `Lanes = {11}` in the retired live config) and no permanent
+  lane and no permanent
   `Refused_at_bottom` or unrecoverable turn-log fault, finite turn arrivals,
   finite `Hold` events, finite width refusals and transient rests, and weak
   fairness of `Unhold`, `Pulse_resting`, `Pulse_idle`, `Worker_complete`, and

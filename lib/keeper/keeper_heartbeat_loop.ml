@@ -1900,7 +1900,7 @@ let run_keepalive_unified_turn
 let refresh_work_as_heartbeat = Keeper_heartbeat_loop_refresh_work.refresh_work_as_heartbeat
 
 
-(* KeeperHeartbeatLaws.tla_hb_step models signal accounting. A successful
+(* KeeperHeartbeatLaws.hb_step models signal accounting. A successful
    wakeup compare-and-set in [interruptible_sleep] returns [Woken] to the
    loop. A wake offers an opportunity to run. Admission, stop and the
    provider can still prevent a turn. KeeperCycleLaws decides the channel

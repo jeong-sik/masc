@@ -16,7 +16,7 @@
     - Cross-axis configuration validity over all 27 [(profile, network_mode,
       option observation_run)] combinations (proving exact 14 valid configs).
     - Exact mechanization of the sandbox dispatch routing model ([sd_state],
-      [tla_sd_step], [tla_sd_reachable]) whose backend-vs-SSH lane partition is
+      [sd_step], [sd_reachable]) whose backend-vs-SSH lane partition is
       driven directly by the extracted [runs_in_disposable_guest], proving
       [BackendImpliesBackendVia], [RemoteSshImpliesSshVia], universal
       host-fallback exclusion, mid-flight [EffectiveResolve] blocking, exact
@@ -204,13 +204,13 @@ Definition sd_init (p : sandbox_profile) : sd_state :=
 
 (** Clean transition relation for sandbox dispatch routing, driven
     directly by the extracted [runs_in_disposable_guest] classification. *)
-Inductive tla_sd_step : sd_state -> sd_state -> Prop :=
+Inductive sd_step : sd_state -> sd_state -> Prop :=
 | Sd_effective_resolve : forall s p',
     sd_pending s = false ->
-    tla_sd_step s (mk_sd_state p' false Via_none)
+    sd_step s (mk_sd_state p' false Via_none)
 | Sd_submit_execute : forall s,
     sd_pending s = false ->
-    tla_sd_step s (mk_sd_state (sd_profile s) true Via_none)
+    sd_step s (mk_sd_state (sd_profile s) true Via_none)
 | Sd_dispatch_clean : forall s via,
     sd_pending s = true ->
     sd_dispatched_via s = Via_none ->
@@ -218,14 +218,14 @@ Inductive tla_sd_step : sd_state -> sd_state -> Prop :=
       (via = Via_docker_reuse \/ via = Via_docker_coldstart)) \/
      (runs_in_disposable_guest (sd_profile s) = false /\
       via = Via_ssh)) ->
-    tla_sd_step s (mk_sd_state (sd_profile s) false via).
+    sd_step s (mk_sd_state (sd_profile s) false via).
 
-Inductive tla_sd_reachable : sd_state -> sd_state -> Prop :=
-| Sd_reach_refl : forall s, tla_sd_reachable s s
+Inductive sd_reachable : sd_state -> sd_state -> Prop :=
+| Sd_reach_refl : forall s, sd_reachable s s
 | Sd_reach_step : forall s1 s2 s3,
-    tla_sd_step s1 s2 ->
-    tla_sd_reachable s2 s3 ->
-    tla_sd_reachable s1 s3.
+    sd_step s1 s2 ->
+    sd_reachable s2 s3 ->
+    sd_reachable s1 s3.
 
 (** Safety invariants for the sandbox dispatch model. *)
 Definition sd_backend_implies_backend_via (s : sd_state) : Prop :=
@@ -279,22 +279,22 @@ Definition all_sd_states : list sd_state :=
     all_sandbox_profiles.
 
 (** Bug model 1: [ExecuteHostFallback] (host fallback while pending). *)
-Inductive tla_sd_step_host_fallback : sd_state -> sd_state -> Prop :=
+Inductive sd_step_host_fallback : sd_state -> sd_state -> Prop :=
 | Sd_execute_host_fallback : forall s,
     sd_pending s = true ->
     sd_dispatched_via s = Via_none ->
-    tla_sd_step_host_fallback s (mk_sd_state (sd_profile s) false Via_host).
+    sd_step_host_fallback s (mk_sd_state (sd_profile s) false Via_host).
 
 (** Bug model 2: Cross-lane dispatch swap (disposable guest -> SSH, or
     Remote_ssh -> Docker). *)
-Inductive tla_sd_step_cross_lane : sd_state -> sd_state -> Prop :=
+Inductive sd_step_cross_lane : sd_state -> sd_state -> Prop :=
 | Sd_cross_lane_swap : forall s via,
     sd_pending s = true ->
     sd_dispatched_via s = Via_none ->
     ((runs_in_disposable_guest (sd_profile s) = true /\ via = Via_ssh) \/
      (runs_in_disposable_guest (sd_profile s) = false /\
       (via = Via_docker_reuse \/ via = Via_docker_coldstart))) ->
-    tla_sd_step_cross_lane s (mk_sd_state (sd_profile s) false via).
+    sd_step_cross_lane s (mk_sd_state (sd_profile s) false via).
 
 Ltac prove_nodup :=
   repeat (constructor; [ simpl; intuition discriminate | ]); constructor.
@@ -478,7 +478,7 @@ Qed.
 
 Lemma sd_valid_state_step : forall s1 s2,
   sd_valid_state s1 ->
-  tla_sd_step s1 s2 ->
+  sd_step s1 s2 ->
   sd_valid_state s2.
 Proof.
   intros s1 s2 _ Hstep.
@@ -493,7 +493,7 @@ Qed.
 
 Lemma sd_valid_state_reachable : forall s1 s2,
   sd_valid_state s1 ->
-  tla_sd_reachable s1 s2 ->
+  sd_reachable s1 s2 ->
   sd_valid_state s2.
 Proof.
   intros s1 s2 Hv Hr.
@@ -502,9 +502,9 @@ Proof.
   - exact (IH (sd_valid_state_step _ _ Hv Hstep)).
 Qed.
 
-Theorem tla_sandbox_dispatch_safety_invariants :
+Theorem sandbox_dispatch_safety_invariants :
   forall p0 s,
-    tla_sd_reachable (sd_init p0) s ->
+    sd_reachable (sd_init p0) s ->
     sd_backend_implies_backend_via s /\
     sd_remote_ssh_implies_ssh_via s /\
     sd_host_never_dispatched s /\
@@ -524,10 +524,10 @@ Proof.
     try (right; right; reflexivity); right; reflexivity.
 Qed.
 
-Theorem tla_effective_resolve_blocked_while_pending :
+Theorem effective_resolve_blocked_while_pending :
   forall s s',
     sd_pending s = true ->
-    tla_sd_step s s' ->
+    sd_step s s' ->
     sd_profile s' = sd_profile s /\
     sd_pending s' = false /\
     sd_dispatched_via s' <> Via_none /\
@@ -544,13 +544,13 @@ Qed.
 Theorem bug_execute_host_fallback_refuted_for_all_profiles :
   (forall p,
      exists s_pre s_bad,
-       tla_sd_reachable (sd_init p) s_pre /\
-       tla_sd_step_host_fallback s_pre s_bad /\
+       sd_reachable (sd_init p) s_pre /\
+       sd_step_host_fallback s_pre s_bad /\
        ~ (sd_backend_implies_backend_via s_bad /\
           sd_remote_ssh_implies_ssh_via s_bad) /\
        ~ sd_host_never_dispatched s_bad) /\
   (forall p0 s,
-     tla_sd_reachable (sd_init p0) s ->
+     sd_reachable (sd_init p0) s ->
      sd_backend_implies_backend_via s /\
      sd_remote_ssh_implies_ssh_via s /\
      sd_host_never_dispatched s).
@@ -572,21 +572,21 @@ Proof.
       * destruct (Hssh eq_refl eq_refl) as [H | H]; simpl in H; discriminate.
     + intros Hnh; apply Hnh; reflexivity.
   - intros p0 s Hr.
-    destruct (tla_sandbox_dispatch_safety_invariants p0 s Hr) as [H1 [H2 [H3 _]]].
+    destruct (sandbox_dispatch_safety_invariants p0 s Hr) as [H1 [H2 [H3 _]]].
     exact (conj H1 (conj H2 H3)).
 Qed.
 
 Theorem bug_cross_lane_swap_refuted :
   (exists s_pre s_bad,
-     tla_sd_reachable (sd_init Prof_remote_ssh) s_pre /\
-     tla_sd_step_cross_lane s_pre s_bad /\
+     sd_reachable (sd_init Prof_remote_ssh) s_pre /\
+     sd_step_cross_lane s_pre s_bad /\
      ~ sd_remote_ssh_implies_ssh_via s_bad) /\
   (exists s_pre s_bad,
-     tla_sd_reachable (sd_init Prof_docker) s_pre /\
-     tla_sd_step_cross_lane s_pre s_bad /\
+     sd_reachable (sd_init Prof_docker) s_pre /\
+     sd_step_cross_lane s_pre s_bad /\
      ~ sd_backend_implies_backend_via s_bad) /\
   (forall p0 s,
-     tla_sd_reachable (sd_init p0) s ->
+     sd_reachable (sd_init p0) s ->
      sd_backend_implies_backend_via s /\ sd_remote_ssh_implies_ssh_via s).
 Proof.
   split; [| split].
@@ -609,12 +609,12 @@ Proof.
     + intros Hbe.
       destruct (Hbe eq_refl eq_refl) as [H | [H | H]]; simpl in H; discriminate.
   - intros p0 s Hr.
-    destruct (tla_sandbox_dispatch_safety_invariants p0 s Hr) as [H1 [H2 _]].
+    destruct (sandbox_dispatch_safety_invariants p0 s Hr) as [H1 [H2 _]].
     exact (conj H1 H2).
 Qed.
 
-Theorem tla_sd_reachable_exact_characterization_iff :
-  (forall p0 s, tla_sd_reachable (sd_init p0) s <-> sd_valid_state s) /\
+Theorem sd_reachable_exact_characterization_iff :
+  (forall p0 s, sd_reachable (sd_init p0) s <-> sd_valid_state s) /\
   (forall s, sd_valid_state_b s = true <-> sd_valid_state s) /\
   length (filter sd_valid_state_b all_sd_states) = 11.
 Proof.
@@ -659,11 +659,11 @@ Proof.
       destruct H as [[Hp Hv] | [Hp [Hv | [[Hd [Hv | Hv]] | [Hd Hv]]]]]; discriminate.
 Qed.
 
-Theorem tla_sd_universal_liveness_and_reconfiguration :
+Theorem sd_universal_liveness_and_reconfiguration :
   forall p0 s p_target,
-    tla_sd_reachable (sd_init p0) s ->
+    sd_reachable (sd_init p0) s ->
     exists via,
-      tla_sd_reachable s (mk_sd_state p_target false via) /\
+      sd_reachable s (mk_sd_state p_target false via) /\
       via <> Via_none /\
       via <> Via_host /\
       ((runs_in_disposable_guest p_target = true /\
@@ -673,9 +673,9 @@ Theorem tla_sd_universal_liveness_and_reconfiguration :
 Proof.
   intros p0 s p_target Hreach.
   assert (Hpend_none : sd_pending s = true -> sd_dispatched_via s = Via_none).
-  { destruct (tla_sandbox_dispatch_safety_invariants p0 s Hreach) as [_ [_ [_ Hpn]]].
+  { destruct (sandbox_dispatch_safety_invariants p0 s Hreach) as [_ [_ [_ Hpn]]].
     exact Hpn. }
-  assert (Hdrain : exists s_idle, tla_sd_reachable s s_idle /\ sd_pending s_idle = false).
+  assert (Hdrain : exists s_idle, sd_reachable s s_idle /\ sd_pending s_idle = false).
   { destruct (sd_pending s) eqn:Hp.
     - destruct (sd_profile s) eqn:Hprof.
       + exists (mk_sd_state (sd_profile s) false Via_docker_reuse).
@@ -701,7 +701,7 @@ Proof.
           | apply Sd_reach_refl ].
     - exists s; split; [apply Sd_reach_refl | exact Hp]. }
   assert (Htrans : forall a b c,
-            tla_sd_reachable a b -> tla_sd_reachable b c -> tla_sd_reachable a c).
+            sd_reachable a b -> sd_reachable b c -> sd_reachable a c).
   { intros a b c Hab Hbc; induction Hab; [exact Hbc | eapply Sd_reach_step; eauto]. }
   destruct Hdrain as [s_idle [Hto_idle Hidle]].
   destruct p_target.
@@ -756,22 +756,22 @@ Record sir_state : Type := mk_sir_state {
 Definition sir_init : sir_state :=
   mk_sir_state (fun _ => Sir_raw) (fun _ => false) (fun _ => false).
 
-Inductive tla_sir_step : sir_state -> sir_state -> Prop :=
+Inductive sir_step : sir_state -> sir_state -> Prop :=
 | Sir_parse : forall s c,
     sir_cmd s c = Sir_raw ->
-    tla_sir_step s
+    sir_step s
       (mk_sir_state (sir_update (sir_cmd s) c Sir_parsed)
                     (sir_structure_valid s) (sir_sandbox_bound s))
 | Sir_validate_structure : forall s c,
     sir_cmd s c = Sir_parsed ->
-    tla_sir_step s
+    sir_step s
       (mk_sir_state (sir_update (sir_cmd s) c Sir_structure_validated)
                     (sir_update (sir_structure_valid s) c true)
                     (sir_sandbox_bound s))
 | Sir_bind_sandbox : forall s c,
     sir_cmd s c = Sir_structure_validated ->
     sir_structure_valid s c = true ->
-    tla_sir_step s
+    sir_step s
       (mk_sir_state (sir_update (sir_cmd s) c Sir_sandbox_bound)
                     (sir_structure_valid s)
                     (sir_update (sir_sandbox_bound s) c true))
@@ -779,25 +779,25 @@ Inductive tla_sir_step : sir_state -> sir_state -> Prop :=
     sir_cmd s c = Sir_sandbox_bound ->
     sir_structure_valid s c = true ->
     sir_sandbox_bound s c = true ->
-    tla_sir_step s
+    sir_step s
       (mk_sir_state (sir_update (sir_cmd s) c Sir_dispatched)
                     (sir_structure_valid s) (sir_sandbox_bound s))
 | Sir_done : forall s,
-    tla_sir_step s s.
+    sir_step s s.
 
-Inductive tla_sir_reachable : sir_state -> sir_state -> Prop :=
-| Sir_reach_refl : forall s, tla_sir_reachable s s
+Inductive sir_reachable : sir_state -> sir_state -> Prop :=
+| Sir_reach_refl : forall s, sir_reachable s s
 | Sir_reach_step : forall s1 s2 s3,
-    tla_sir_step s1 s2 ->
-    tla_sir_reachable s2 s3 ->
-    tla_sir_reachable s1 s3.
+    sir_step s1 s2 ->
+    sir_reachable s2 s3 ->
+    sir_reachable s1 s3.
 
-Inductive tla_sir_buggy_step : sir_state -> sir_state -> Prop :=
+Inductive sir_buggy_step : sir_state -> sir_state -> Prop :=
 | Sir_dispatch_without_sandbox : forall s c,
     sir_cmd s c = Sir_structure_validated ->
     sir_structure_valid s c = true ->
     sir_sandbox_bound s c = false ->
-    tla_sir_buggy_step s
+    sir_buggy_step s
       (mk_sir_state (sir_update (sir_cmd s) c Sir_dispatched)
                     (sir_structure_valid s) (sir_sandbox_bound s)).
 
@@ -812,7 +812,7 @@ Definition sir_inv (s : sir_state) : Prop :=
 
 Lemma sir_inv_step : forall s1 s2,
   sir_inv s1 ->
-  tla_sir_step s1 s2 ->
+  sir_step s1 s2 ->
   sir_inv s2.
 Proof.
   intros s1 s2 Hinv Hstep c0.
@@ -834,9 +834,9 @@ Proof.
   - exact (conj Hsv (conj Hsb (conj Hdisp Himp))).
 Qed.
 
-Theorem tla_shell_ir_safety_invariant_unbounded :
+Theorem shell_ir_safety_invariant_unbounded :
   forall s c,
-    tla_sir_reachable sir_init s ->
+    sir_reachable sir_init s ->
     (sir_cmd s c = Sir_dispatched ->
      sir_structure_valid s c = true /\ sir_sandbox_bound s c = true) /\
     (sir_sandbox_bound s c = true -> sir_structure_valid s c = true).
@@ -855,8 +855,8 @@ Qed.
 
 Theorem bug_shell_ir_dispatch_without_sandbox_refuted :
   exists s_pre s_bad,
-    tla_sir_reachable sir_init s_pre /\
-    tla_sir_buggy_step s_pre s_bad /\
+    sir_reachable sir_init s_pre /\
+    sir_buggy_step s_pre s_bad /\
     sir_cmd s_bad 0 = Sir_dispatched /\
     sir_sandbox_bound s_bad 0 = false.
 Proof.
@@ -886,23 +886,23 @@ Record wt_entry : Type := mk_wt_entry {
   wt_loc_owner : option nat
 }.
 
-Inductive tla_wt_step : list wt_entry -> list wt_entry -> Prop :=
+Inductive wt_step : list wt_entry -> list wt_entry -> Prop :=
 | Wt_create_in_own_playground : forall wts k,
-    tla_wt_step wts (mk_wt_entry k Wt_playground (Some k) :: wts).
+    wt_step wts (mk_wt_entry k Wt_playground (Some k) :: wts).
 
-Inductive tla_wt_reachable : list wt_entry -> list wt_entry -> Prop :=
-| Wt_reach_refl : forall wts, tla_wt_reachable wts wts
+Inductive wt_reachable : list wt_entry -> list wt_entry -> Prop :=
+| Wt_reach_refl : forall wts, wt_reachable wts wts
 | Wt_reach_step : forall w1 w2 w3,
-    tla_wt_step w1 w2 ->
-    tla_wt_reachable w2 w3 ->
-    tla_wt_reachable w1 w3.
+    wt_step w1 w2 ->
+    wt_reachable w2 w3 ->
+    wt_reachable w1 w3.
 
-Inductive tla_wt_buggy_step : list wt_entry -> list wt_entry -> Prop :=
+Inductive wt_buggy_step : list wt_entry -> list wt_entry -> Prop :=
 | Wt_create_at_server_root : forall wts k,
-    tla_wt_buggy_step wts (mk_wt_entry k Wt_server None :: wts)
+    wt_buggy_step wts (mk_wt_entry k Wt_server None :: wts)
 | Wt_create_in_other_playground : forall wts k victim,
     k <> victim ->
-    tla_wt_buggy_step wts (mk_wt_entry k Wt_playground (Some victim) :: wts).
+    wt_buggy_step wts (mk_wt_entry k Wt_playground (Some victim) :: wts).
 
 Definition wt_kind_inv (wts : list wt_entry) : Prop :=
   forall wt, In wt wts -> wt_loc_kind wt = Wt_playground.
@@ -913,13 +913,13 @@ Definition wt_owner_inv (wts : list wt_entry) : Prop :=
 Definition wt_containment_inv (wts : list wt_entry) : Prop :=
   wt_kind_inv wts /\ wt_owner_inv wts.
 
-Theorem tla_worktree_containment_invariants_unbounded :
+Theorem worktree_containment_invariants_unbounded :
   forall wts,
-    tla_wt_reachable [] wts ->
+    wt_reachable [] wts ->
     wt_containment_inv wts.
 Proof.
   intros wts Hreach.
-  assert (Hstep_pres : forall w1 w2, wt_containment_inv w1 -> tla_wt_step w1 w2 -> wt_containment_inv w2).
+  assert (Hstep_pres : forall w1 w2, wt_containment_inv w1 -> wt_step w1 w2 -> wt_containment_inv w2).
   { intros w1 w2 [Hk Ho] Hst.
     destruct Hst as [w k]; split; intros wt [Heq | Hin]; subst.
     - reflexivity.
@@ -936,13 +936,13 @@ Qed.
 Theorem bug_worktree_server_root_and_other_playground_refuted :
   (forall (k : nat),
      exists w_bad,
-       tla_wt_buggy_step [] w_bad /\
+       wt_buggy_step [] w_bad /\
        ~ wt_kind_inv w_bad /\
        ~ wt_containment_inv w_bad) /\
   (forall (k victim : nat),
      k <> victim ->
      exists w_other,
-       tla_wt_buggy_step [] w_other /\
+       wt_buggy_step [] w_other /\
        wt_kind_inv w_other /\
        ~ wt_owner_inv w_other /\
        ~ wt_containment_inv w_other).

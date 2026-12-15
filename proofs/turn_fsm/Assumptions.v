@@ -15,6 +15,6 @@ Print Assumptions honor_stop_and_timeout_cancel_iff.
 Print Assumptions structured_failure_actions_iff.
 Print Assumptions every_action_realizable_and_sound.
 Print Assumptions omitted_vs_explicit_ctx_relationship.
-Print Assumptions composite_tla_safety_inductive_and_bug_models_refuted.
+Print Assumptions composite_receipt_safety_and_counterexamples.
 Print Assumptions universal_bounded_termination_reachability.
 Print Assumptions forward_actions_characterization_iff.

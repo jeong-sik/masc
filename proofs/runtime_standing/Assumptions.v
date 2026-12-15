@@ -81,3 +81,8 @@ Print Assumptions Composition.Visit.answered_then_interrupted.
 Print Assumptions Composition.QuotaRead.settled_probe.
 Print Assumptions Composition.QuotaRead.usage_after_observer.
 Print Assumptions Composition.QuotaRead.observer_retimestamp_mutant.
+Print Assumptions Composition.Protocol.refused_before_later_start.
+Print Assumptions Composition.Protocol.cleanup_order.
+Print Assumptions Composition.Protocol.answer_before_teardown.
+Print Assumptions Composition.Protocol.post_cleanup_stamp.
+Print Assumptions Composition.Protocol.prune_then_clear.

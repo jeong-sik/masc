@@ -3230,7 +3230,7 @@ let with_spawned_client ?(on_context_submission = fun _ -> ()) ~mgr ~clock ~cwd 
            }))
 ;;
 
-let run_spawned ~mgr ~clock ~cwd ~account ~protocol_cwd config ~on_undelivered_tool_result ~on_tool_response_confirmed ~dynamic_tools ~on_context_submission
+let run_spawned ~on_protocol_result ~mgr ~clock ~cwd ~account ~protocol_cwd config ~on_undelivered_tool_result ~on_tool_response_confirmed ~dynamic_tools ~on_context_submission
     ~reasoning_effort ~thread ~history ~developer_context ~prompt ~images ~on_thread_ready
     ~on_turn_starting ~on_turn_dispatched ~on_prompt_sent ~on_terminal_http_failure
     ~on_turn_started ~on_stream_event
@@ -3268,7 +3268,10 @@ let run_spawned ~mgr ~clock ~cwd ~account ~protocol_cwd config ~on_undelivered_t
       ~on_terminal_http_failure
       ~on_turn_started:(fun ~thread_id ~turn_id ->
         with_admission_timeout (fun () -> on_turn_started ~thread_id ~turn_id))
-      ~on_stream_event)
+      ~on_stream_event
+    |> fun result ->
+      on_protocol_result result;
+      result)
 ;;
 
 let native_cwd cwd =
@@ -3398,7 +3401,7 @@ let read_rate_limits ~mgr ~clock ~cwd ~account config =
   probe_metadata ~label:subscription_probe_label ~mgr ~clock ~cwd ~account config rate_limits_read_protocol
 ;;
 
-let run_turn ?(dynamic_tools = []) ?(on_undelivered_tool_result = fun _ -> Error "No durable owner is configured for the undelivered tool result") ?(on_tool_response_confirmed = fun ~call_id:_ -> ()) ?reasoning_effort ~thread ~mgr ~clock ~cwd
+let run_turn ?(on_protocol_result = ignore) ?(dynamic_tools = []) ?(on_undelivered_tool_result = fun _ -> Error "No durable owner is configured for the undelivered tool result") ?(on_tool_response_confirmed = fun ~call_id:_ -> ()) ?reasoning_effort ~thread ~mgr ~clock ~cwd
     ?(history = [])
     ?(developer_context = [])
     ?(on_context_submission = fun _ -> ())
@@ -3450,6 +3453,7 @@ let run_turn ?(dynamic_tools = []) ?(on_undelivered_tool_result = fun _ -> Error
       (match
          (try
             run_spawned
+              ~on_protocol_result
               ~mgr
               ~clock
               ~cwd

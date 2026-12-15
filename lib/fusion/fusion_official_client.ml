@@ -379,29 +379,34 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~call
   let answered () =
     observe (Runtime_candidate_standing.Answered { started_at = Some started_at })
   in
-  let succeeded (text : response) =
-    on_usage text.usage;
-    Ok text
+  (* Publish the provider result while its process is still owned.
+     Cleanup can wait or be interrupted. A later timeout carries no
+     new standing evidence. *)
+  let claude_result = function
+    | Ok (turn : Runtime_claude_code.turn_result) ->
+      answered ();
+      on_usage (optional_usage claude_usage turn.usage.turn_total)
+    | Error error ->
+      (match error with
+       | Runtime_claude_code.Quota_blocked { block; _ } ->
+         observe (claude_quota_standing block)
+       | Runtime_claude_code.Invalid_config _ | Runtime_claude_code.Spawn_refused _
+       | Runtime_claude_code.Protocol_error _ | Runtime_claude_code.Subscription_required _
+       | Runtime_claude_code.Unsupported_control_request _
+       | Runtime_claude_code.Turn_transport_interrupted _
+       | Runtime_claude_code.Context_window_exceeded _ | Runtime_claude_code.Turn_failed _
+       | Runtime_claude_code.Turn_failed_with_observation _
+       | Runtime_claude_code.Startup_refused _ | Runtime_claude_code.Stopped_by_host _
+       | Runtime_claude_code.Process_exited _ | Runtime_claude_code.Unhandled_exception _
+       | Runtime_claude_code.Timeout _ -> ())
   in
   let claude_failed ~admission error =
-    (match error with
-     | Runtime_claude_code.Quota_blocked { block; _ } ->
-       observe (claude_quota_standing block)
-     | Runtime_claude_code.Invalid_config _ | Runtime_claude_code.Spawn_refused _
-     | Runtime_claude_code.Protocol_error _ | Runtime_claude_code.Subscription_required _
-     | Runtime_claude_code.Unsupported_control_request _
-     | Runtime_claude_code.Turn_transport_interrupted _
-     | Runtime_claude_code.Context_window_exceeded _ | Runtime_claude_code.Turn_failed _
-     | Runtime_claude_code.Turn_failed_with_observation _
-     | Runtime_claude_code.Startup_refused _ | Runtime_claude_code.Stopped_by_host _
-     | Runtime_claude_code.Process_exited _ | Runtime_claude_code.Unhandled_exception _
-     | Runtime_claude_code.Timeout _ -> ());
     Error (if admission then Claude_admission_failure error else Claude_failure error)
   in
   (* Spent usage belongs to the account scope. A typed rate refusal belongs
      only to the dispatched candidate; overload and transport failures do not
      create or replace a Fleet-owned failed-attempt observation. *)
-  let codex_failed error =
+  let observe_codex_failure error =
     if Runtime_codex_app_server.refused_for_spent_usage error
     then observe (Runtime_candidate_standing.Hard_quota
       {source=Runtime_quota_window.Provider_quota_refused; resets_at=None})
@@ -425,8 +430,7 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~call
       | Turn_input_write_failed _
       | Protocol_error _ | Rpc_error _ | Subscription_required _
       | Unsupported_server_request _ | Context_window_exceeded _ | Stopped_by_host _
-      | Turn_interrupted | Runtime_shutting_down | Process_exited _ | Timeout _ -> ());
-    Error (Codex_failure error)
+      | Turn_interrupted | Runtime_shutting_down | Process_exited _ | Timeout _ -> ())
   in
   let* env, clock = eio_context ()
     |> Result.map_error (fun detail -> Setup_failure detail) in
@@ -495,6 +499,7 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~call
        subscription_admitted := true;
        (match
           Runtime_claude_code.run_turn
+            ~on_protocol_result:claude_result
             ?reasoning_effort:(Option.map Runtime_claude_code.cli_admitted_reasoning_effort
               runtime.model.reasoning_effort)
             ~on_stream_event:(function
@@ -521,8 +526,7 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~call
             ~images
         with
         | Ok (result : Runtime_claude_code.turn_result) ->
-          answered ();
-          succeeded { text = result.text; model = result.model; usage = optional_usage claude_usage result.usage.turn_total; media_outputs = [] }
+          Ok { text = result.text; model = result.model; usage = optional_usage claude_usage result.usage.turn_total; media_outputs = [] }
         | Error error -> claude_failed ~admission:false error)))
   | Runtime_execution.Codex_app_server execution ->
     (* A panelist is a call of the operator, so its
@@ -541,17 +545,30 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~call
        counter, so retain the last observed spend and ignore later reset totals. *)
     let observed_usage = ref Fusion_types.zero_usage in
     let counter_replaced = ref false in
+    let final_usage (turn : Runtime_codex_app_server.turn_result) =
+      match turn.usage with
+      | Some Runtime_codex_app_server.Thread_count_replaced -> !observed_usage
+      | (Some (Runtime_codex_app_server.Thread_count _) | None) as usage ->
+        optional_usage codex_usage usage
+    in
+    let codex_result = function
+      | Ok turn ->
+        answered ();
+        on_usage (final_usage turn)
+      | Error error -> observe_codex_failure error
+    in
     (* Whether the complete [turn/start] write happened before a declared
        deadline cancelled the call: the dispatch fence the client's own
        [Timeout] carries, set by the same submission notice. *)
     let turn_written = ref false in
     within_declared_deadline
       ~expired:(fun seconds ->
-        codex_failed
+        Error (Codex_failure
           (Runtime_codex_app_server.Timeout
-             (Runtime_timeout_payload.of_codex ~seconds ~turn_accepted:!turn_written)))
+             (Runtime_timeout_payload.of_codex ~seconds ~turn_accepted:!turn_written))))
     @@ fun () ->
     (match Runtime_codex_app_server.run_turn
+       ~on_protocol_result:codex_result
        ~thread:Runtime_codex_app_server.Ephemeral
        ~on_context_submission:(function
          | Runtime_codex_app_server.Turn_start -> turn_written := true
@@ -581,17 +598,14 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~call
          | Runtime_codex_app_server.Turn_finished _ | Usage_reported {frame=Counted _; _ } -> ())
        ~mgr ~clock ~cwd ~account config ~prompt ~images with
      | Ok (result : Runtime_codex_app_server.turn_result) ->
-       answered ();
        let media_outputs =
          List.map
            (fun (m : Runtime_codex_app_server.media_output) ->
               { mime_type = m.mime_type; data_bytes = m.data_bytes })
            result.media_outputs
        in
-       succeeded { text = result.text; model = result.model; usage = (match result.usage with
-         | Some Runtime_codex_app_server.Thread_count_replaced -> !observed_usage
-         | (Some (Runtime_codex_app_server.Thread_count _) | None) as usage -> optional_usage codex_usage usage); media_outputs }
-     | Error error -> codex_failed error))
+       Ok { text = result.text; model = result.model; usage = final_usage result; media_outputs }
+     | Error error -> Error (Codex_failure error)))
   | Runtime_execution.Acp execution ->
     let acp_failed err =
       let now = Time_compat.now () in

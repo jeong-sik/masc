@@ -776,3 +776,105 @@ Theorem erased_stamp_mutant :
   current (step Nat.ltb Clear delayed) = Some (Observed 10 910 false).
 Proof. split; reflexivity. Qed.
 End QuotaRead.
+
+(** The panel and exact lane share an official client. A typed transport
+    result updates the frozen candidate before the host observes final
+    usage or tears down the process. Model one callback per invocation.
+    Other clients may run while the host is cleaning up. *)
+Module Protocol.
+Module R := Return.
+Section Cleanup.
+Context {time recorder : Type} (lt : time -> time -> bool).
+Hypothesis trans : forall a b c, lt a b = true -> lt b c = true -> lt a c = true.
+Hypothesis cotrans : forall a b c, lt a c = true -> lt a b = true \/ lt b c = true.
+
+Definition dated (x : @R.state time recorder) :=
+  R.ordered lt x /\
+  Forall (fun w => lt (R.deadline w) (R.stamp w) = false) (R.waits x).
+
+(** Publishing even an undated refusal can prune a fully expired
+    frontier. Every wait removed that way also predates a later start.
+    A zero-length interval is allowed for rounded host arithmetic. *)
+Lemma prune_then_clear (x : @R.state time recorder) n s :
+  dated x -> lt n s = true ->
+  H.clear lt R.stamp s (H.active lt R.deadline n (R.waits x)) =
+  H.clear lt R.stamp s (R.waits x).
+Proof.
+  intros [Order Forward] Before.
+  destruct (H.active lt R.deadline n (R.waits x)) as [|w ws] eqn:Read.
+  - assert (Old : Forall (fun p => lt (R.stamp p) s = true) (R.waits x)).
+    { rewrite Forall_forall in *. intros p I.
+      destruct (cotrans n (R.deadline p) s Before) as [Live|Expired].
+      - exfalso. apply (proj2 (H.active_iff lt R.stamp R.deadline trans _ n Order)); [|exact Read].
+        apply Exists_exists. eauto.
+      - specialize (Forward p I). destruct (cotrans _ (R.stamp p) _ Expired); congruence. }
+    clear -Old. induction Old; [reflexivity|]. simpl. now rewrite H.
+  - unfold H.active in Read. destruct (R.waits x) as [|first more]; [discriminate|].
+    destruct (lt n (R.deadline first)); congruence.
+Qed.
+
+(** Undated Codex/Claude throttles set no explicit provider wait. *)
+Lemma refused_before_later_start (x : @R.state time recorder) n s t :
+  dated x -> lt n s = true ->
+  R.step lt (R.step lt x (R.Limit n None)) (R.Result D.Answer s t) =
+  R.step lt x (R.Result D.Answer s t).
+Proof.
+  intros Valid Earlier. pose proof (prune_then_clear x n s Valid Earlier) as Clear.
+  cbn [R.step D.needs_input]. unfold R.publish.
+  destruct (W.eligible lt (R.boundary x) n); [|reflexivity].
+  cbn [R.waits R.insert]. rewrite Clear.
+  destruct x as [bound [rate failed success] waits].
+  unfold L.note_answered, L.note_rate_limit, L.clear_before_answered_attempt.
+  cbn [R.insert R.boundary R.facts R.waits L.c_rate L.c_failed L.c_success].
+  destruct rate as [held|].
+  - destruct (lt n (L.rl_noted_at _ held)) eqn:Newer; [reflexivity|].
+    destruct (cotrans n (L.rl_noted_at _ held) s Earlier) as [Wrong|Old]; [congruence|].
+    simpl. rewrite Old, Earlier. reflexivity.
+  - simpl. rewrite Earlier. reflexivity.
+Qed.
+
+(** A client whose start follows a refusal answers during cleanup.
+    Both callback orders converge for the original stamp, even with a
+    common arbitrary suffix of other results, marks and reads. *)
+Theorem cleanup_order (x : @R.state time recorder) n s t during after :
+  dated x -> lt n s = true ->
+  let answer := R.Result D.Answer s t in
+  let refusal := R.Limit n None in
+  let answered := R.run lt (answer :: during) x in
+  R.run lt (refusal :: answer :: during ++ after) x =
+    R.run lt (refusal :: after) answered /\
+  R.run lt (refusal :: after) answered = R.run lt after answered.
+Proof.
+  intros Valid Earlier answer refusal answered.
+  assert (Stale : R.step lt answered refusal = answered).
+  { exact (R.late_rate_limit lt trans cotrans x [] during D.Answer s t n None
+             eq_refl Earlier). }
+  unfold R.run. cbn [fold_left]. rewrite Stale. split; [|reflexivity].
+  unfold answer, refusal, answered, R.run. cbn [fold_left].
+  rewrite refused_before_later_start, fold_left_app; auto.
+Qed.
+
+Theorem answer_before_teardown (x : @R.state time recorder) intervals start at_time :
+  let visible := R.step lt x (R.Result D.Answer start at_time) in
+  T.G.follows T.F.init_composite
+    (D.audit (T.K.Phase_executable T.K.Running) intervals D.Answer) (D.outcome D.Answer) /\
+  R.boundary visible = W.extend lt (R.boundary x) (Some start) /\
+  L.c_success time recorder (R.facts visible) =
+    W.latest lt (L.an_at time) (L.Build_answered time (Some start) at_time)
+      (L.c_success time recorder (R.facts x)).
+Proof.
+  pose proof (R.provider_result lt x intervals D.Answer start at_time) as [Trace [_ [_ Answer]]].
+  exact (conj Trace (Answer eq_refl)).
+Qed.
+End Cleanup.
+
+(** The cleanup at 12 is later than a sibling's start at 8. Retiming a
+    refusal received at 5 to 12 would reopen a cleared candidate. *)
+Theorem post_cleanup_stamp :
+  let answered := @R.step nat unit Nat.ltb R.initial (R.Result D.Answer 8 10) in
+  let record n := R.step Nat.ltb answered (R.Limit n None) in
+  record 5 = answered /\
+  L.c_rate _ _ (R.facts (record 12)) = Some (L.Build_rate_limit nat 12 None) /\
+  record 12 <> answered.
+Proof. repeat split; discriminate. Qed.
+End Protocol.

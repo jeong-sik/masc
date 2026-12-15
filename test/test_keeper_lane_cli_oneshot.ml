@@ -982,6 +982,57 @@ let test_success_observation_precedes_json () =
       (Option.is_none (candidate_state original)))
 ;;
 
+(* A terminal frame leaves the process waiting for EOF on stdin.
+   Mark cleanup only after EOF. The Claude admission probe exits before
+   the final command. Ignore TERM so the marker runs on a normal reap. *)
+let mark_at_eof ~finished script =
+  "#!/bin/sh\ntrap '' TERM\n" ^ script ^ "\nprintf 'closed\\n' > " ^ shell_quote finished ^ "\n"
+;;
+
+let test_codex_refusal_before_reap () =
+  with_quota_fixture (fun ~dir ~path ~marker ~claude_cli:_ ~load_config:_ ~env:_ ->
+    let finished = path "codex-closed" in
+    let observed = ref [] in
+    write_file ~path:(path "codex") ~perm:0o700
+      (codex_script ~marker ~terminal:(codex_error_terminal "rateLimitExceeded")
+       |> mark_at_eof ~finished);
+    let module Pressure = Runtime_candidate_backpressure in
+    Fun.protect ~finally:(fun () -> Pressure.install_rest_observer ignore) (fun () ->
+      Pressure.install_rest_observer (fun () ->
+        observed := Sys.file_exists finished :: !observed);
+      (match walk_real ~dir [c] with
+       | Error [Cli_oneshot.Execution_failed _] -> ()
+       | _ -> fail "the only candidate refused"));
+    check bool "Codex reached EOF" true (Sys.file_exists finished);
+    check (list bool) "one rate observation before EOF" [false] (List.rev !observed))
+;;
+
+let test_claude_answer_before_reap ~interrupt () =
+  with_quota_fixture (fun ~dir ~path ~marker ~claude_cli ~load_config:_ ~env:_ ->
+    let finished = path "claude-closed" in
+    let runtime = runtime_exn a1 in
+    seed_candidate runtime;
+    let observed = ref [] in
+    write_file ~path:claude_cli ~perm:0o700
+      (claude_script ~marker ~body:(claude_answer "done") |> mark_at_eof ~finished);
+    let on_usage _ =
+      observed := (Sys.file_exists finished, Option.is_none (candidate_state runtime))
+                  :: !observed;
+      if interrupt then raise Masc.Keeper_registry_types.Operator_interrupt in
+    (match Masc.Fusion_official_client.run_with_images ~on_usage
+       ~caller:Masc.Fusion_official_client.Operator ~images:[]
+       ~base_dir:dir ~runtime ~system_prompt:"" ~prompt:"Judge this." () with
+     | Ok _ -> check bool "interruption must propagate" false interrupt
+     | exception Masc.Keeper_registry_types.Operator_interrupt ->
+       check bool "interruption came from final usage" true interrupt
+     | Error error -> failf "Claude adapter failed: %s"
+         (Masc.Fusion_official_client.failure_detail ~runtime_id:a1 error));
+    check bool "success survives cleanup" true (Option.is_none (candidate_state runtime));
+    check bool "Claude reached EOF" true (Sys.file_exists finished);
+    check (list (pair bool bool)) "one answer before final usage and EOF"
+      [false, true] (List.rev !observed))
+;;
+
 let test_success_observation_precedes_usage_rebind () =
   with_quota_fixture (fun ~dir ~path ~marker ~claude_cli ~load_config ~env:_ ->
     let original = runtime_exn a1 in
@@ -1265,6 +1316,11 @@ let () =
         ; test_case "typed rate crosses walks without account quota" `Quick test_real_rate_is_candidate_only_across_walks
         ; test_case "dispatch observer retains original runtime" `Quick test_dispatch_observer_keeps_actual_runtime
         ; test_case "rate observation keeps dispatch snapshot" `Quick test_rate_observation_stays_on_dispatch_snapshot
+        ; test_case "Codex rate observation before reap" `Quick test_codex_refusal_before_reap
+        ; test_case "Claude success and usage before reap" `Quick
+            (test_claude_answer_before_reap ~interrupt:false)
+        ; test_case "Claude result survives a final-usage interrupt" `Quick
+            (test_claude_answer_before_reap ~interrupt:true)
         ; test_case "success clears before usage rebind" `Quick test_success_observation_precedes_usage_rebind
         ; test_case "success clears before JSON rejection" `Quick test_success_observation_precedes_json
         ; test_case "catalog reload keeps in-flight scope" `Quick test_catalog_reload_does_not_move_inflight_quota ])

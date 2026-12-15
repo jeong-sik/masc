@@ -222,9 +222,10 @@ val run_with_images
 (** Stateless official-client turn using the same admission, quota accounting,
     deadlines and output-schema channels as [run_panelist]. Candidate and quota
     observations belong to the supplied runtime object, including across
-    catalog reloads. An answer clears
-    candidate evidence and undated quota before final
-    usage callbacks and caller validation; dated provider resets survive. Typed
+    catalog reloads. Codex and Claude publish the typed protocol result
+    before subprocess cleanup. An answer clears candidate evidence and
+    undated quota before final usage callbacks and caller validation.
+    Dated provider resets survive. Typed
     Codex rate refusals mark only this candidate, never sibling quota or a new
     Fleet failure recorder. Codex and Claude
     execute the admitted runtime snapshot and carry the supplied image bytes

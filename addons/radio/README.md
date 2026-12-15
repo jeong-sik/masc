@@ -1955,6 +1955,12 @@ authorize a review. No editor name or group membership belongs in station data.
    text and consent even if only the invitation changed. The new version
    keeps the conversation and clears the proposed guest and private question.
    It still needs approval. This action cannot retract a previous invitation.
+   A listening cue is optional. Include one only for a specific sound verified
+   in the selected recording. On revision, omitting `listen_for` keeps the
+   existing cue. Supply new wording to replace it. To remove an existing cue,
+   send `drop_listen_for=true` and omit `listen_for`. Even a cue-only edit
+   requires the full spoken text, fresh consent and approval of the new
+   revision. The recording stays the same and history retains the old cue.
 5. Approval commits the exact wording, track and playout references in one
    transaction. The air engine rechecks programme, recording and request at
    the front of the queue, including after a restart. The panel invitation

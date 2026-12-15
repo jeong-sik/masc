@@ -86,7 +86,7 @@ from shift_log import on_air_today, report as shift_report, standby_history
 from search import AutomaticFiles, TrackSearcher, _probe_duration_sync
 from spotify_bridge import Soloist, SpotifySync
 from stage import CUE_MODES
-from readings import INDEX_NAME as READINGS_INDEX, load_readings
+from readings import INDEX_NAME as READINGS_INDEX, RefusalReason, load_readings
 from reserve_music import reserve_loop
 from station_breaks import load_breaks
 from traffic import traffic_loop
@@ -3044,8 +3044,9 @@ def _reading_revision(air: AirEngine, data_dir: Path | None):
 async def reload_readings(air: AirEngine, data_dir: Path | None, previous):
     """Swap in a validated reading list. Without one the reading programme airs station clips.
 
-    An unchanged file is checked again only after a failed load or when the air
-    engine finds a listed recording without its playback copy.
+    An unchanged file is checked again after a failed load or a recording that
+    could not be measured, and when the air engine finds a listed recording
+    without its playback copy.
     """
     revision = None
     try:
@@ -3056,18 +3057,26 @@ async def reload_readings(air: AirEngine, data_dir: Path | None, previous):
         if revision is None or data_dir is None:
             air.readings, air.readings_error = None, False
             return None
-        measurements = air.store.reading_measurements()
+        try:
+            measurements = air.store.reading_measurements()
+        except sqlite3.Error as exc:
+            # The file is not at fault. Without the cached lengths every recording
+            # is measured again, as the station clips are.
+            LOG.warning("Reading lengths unavailable (%s). Measuring every recording.", type(exc).__name__)
+            measurements = {}
         replacement = await asyncio.to_thread(load_readings, data_dir, air.store.audio_dir,
                                               year=revision[-1], measurements=measurements, ffmpeg=air.voice.ffmpeg)
         changed = revision != _reading_revision(air, data_dir)
-    except (OSError, ValueError, OverflowError, TypeError, KeyError, RecursionError, sqlite3.Error) as exc:
+    except (OSError, ValueError, OverflowError, TypeError, KeyError, RecursionError) as exc:
         LOG.error("Reading list unavailable (%s). The reading programme airs station clips.", type(exc).__name__)
         air.readings, air.readings_error = None, True
         return revision
     if changed:
         return previous
-    air.readings_error = False
-    for refusal in replacement.refused if replacement else ():
+    refused = replacement.refused if replacement else ()
+    # A recording ffprobe could not measure is measured again on the next retry.
+    air.readings_error = any(r.reason is RefusalReason.UNMEASURED for r in refused)
+    for refusal in refused:
         LOG.warning("Reading list entry %s refused: %s", refusal.book_id or refusal.position, refusal.reason.value)
     if replacement:
         lengths = {r.filename: r.seconds for b in replacement.books for r in b.recordings()}

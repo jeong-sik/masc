@@ -10,11 +10,14 @@ Turns dry TTS spot utterances into broadcast-ready radio commercials:
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+import math
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+from typing import assert_never
 
 SPOT_KINDS = ("ad", "promo", "bumper")
 VALID_MOODS = ("funk", "jazz", "soul", "folk", "ambient")
@@ -93,10 +96,28 @@ def _resolve_ffprobe(ffmpeg: str | Path, ffprobe: str | Path | None = None) -> s
     return shutil.which("ffprobe")
 
 
-def probe_audio_duration(ffmpeg: str | Path, audio_path: Path, *, ffprobe: str | Path | None = None) -> float | None:
+@dataclass(frozen=True, slots=True)
+class Measured:
+    seconds: float
+
+
+@dataclass(frozen=True, slots=True)
+class Unreadable:
+    """ffprobe ran and gave no positive length. The same file gives the same answer."""
+
+
+@dataclass(frozen=True, slots=True)
+class ProbeUnavailable:
+    """ffprobe is missing, could not start, or timed out. Asking again may succeed."""
+
+
+type AudioProbe = Measured | Unreadable | ProbeUnavailable
+
+
+def probe_audio(ffmpeg: str | Path, audio_path: Path, *, ffprobe: str | Path | None = None) -> AudioProbe:
     probe_bin = _resolve_ffprobe(ffmpeg, ffprobe)
     if not probe_bin:
-        return None
+        return ProbeUnavailable()
     try:
         proc = subprocess.run(
             [
@@ -105,13 +126,29 @@ def probe_audio_duration(ffmpeg: str | Path, audio_path: Path, *, ffprobe: str |
             ],
             capture_output=True, text=True, timeout=6, check=False,
         )
-        if proc.returncode == 0 and proc.stdout.strip():
-            dur = float(proc.stdout.strip())
-            if 0.2 <= dur <= 600.0:
-                return dur
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return None
-    return None
+    except (OSError, subprocess.SubprocessError):
+        return ProbeUnavailable()
+    except ValueError:
+        # Output that is not text, or a path ffprobe cannot be given: the same file gives the same answer.
+        return Unreadable()
+    if proc.returncode < 0:
+        # Killed by a signal (memory, shutdown): the file may be fine.
+        return ProbeUnavailable()
+    try:
+        seconds = float(proc.stdout.strip()) if proc.returncode == 0 else math.nan
+    except ValueError:
+        return Unreadable()
+    return Measured(seconds) if math.isfinite(seconds) and seconds > 0 else Unreadable()
+
+
+def probe_audio_duration(ffmpeg: str | Path, audio_path: Path, *, ffprobe: str | Path | None = None) -> float | None:
+    match probe_audio(ffmpeg, audio_path, ffprobe=ffprobe):
+        case Measured(seconds) if 0.2 <= seconds <= 600.0:
+            return seconds
+        case Measured() | Unreadable() | ProbeUnavailable():
+            return None
+        case _ as unreachable:
+            assert_never(unreachable)
 
 
 def _chime_note(t0: float, freq: float, amp: float = 0.22, decay: float = 7.0) -> str:

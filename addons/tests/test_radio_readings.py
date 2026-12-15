@@ -30,6 +30,7 @@ from readings import (  # noqa: E402
     load_readings_document,
     split_pieces,
 )
+from spot_mix import Measured  # noqa: E402
 from voice import _atomic_write_mp3  # noqa: E402
 
 YEAR = 2026
@@ -140,7 +141,7 @@ class ReadingsLibraryTest(unittest.TestCase):
     def test_actual_length_cannot_exceed_the_piece_limit_within_rounding_tolerance(self):
         book = self.book("over", pieces=[self.recording("A short line.", seconds=120.0)])
         name = f"reading-{book['pieces'][0]['sha256']}.mp3"
-        with patch("readings.probe_audio_duration", return_value=120.021):
+        with patch("readings.probe_audio", return_value=Measured(120.021)):
             for cached in (True, False):
                 if cached:
                     self.measurements[name] = 120.021
@@ -186,7 +187,7 @@ class ReadingsLibraryTest(unittest.TestCase):
     def test_a_measured_length_that_differs_from_the_approval_refuses_the_book(self):
         row = self.book()
         self.measurements.clear()
-        with patch("readings.probe_audio_duration", return_value=95.0):
+        with patch("readings.probe_audio", return_value=Measured(95.0)):
             self.assertEqual(self.reasons(row), [RefusalReason.AUDIO_MISMATCH])
 
     def test_a_repeated_book_id_is_refused_once(self):
@@ -279,7 +280,7 @@ class PrepareScriptTest(unittest.TestCase):
                 patch.object(synth, "_synth_elevenlabs_sync", autospec=True, side_effect=take) as voice, \
                 patch.object(synth, "_elevenlabs_key", return_value="***"), \
                 patch.object(self.script, "probe_audio_duration", side_effect=_fake_length), \
-                patch("readings.probe_audio_duration", side_effect=loader_length), \
+                patch("readings.probe_audio", side_effect=lambda *a, **k: Measured(loader_length(*a, **k))), \
                 contextlib.redirect_stdout(out):
             try:
                 self.script.main()
@@ -367,7 +368,7 @@ class PrepareScriptTest(unittest.TestCase):
         self.assertNotIn("exit:", output)
         self.assertEqual(takes, 3)
         self.assertFalse((self.root / "readings.json").exists())
-        with patch("readings.probe_audio_duration", side_effect=_fake_length):
+        with patch("readings.probe_audio", side_effect=lambda *a, **k: Measured(_fake_length(*a, **k))):
             result = load_readings_document(self.staged(), self.root, self.root / "audio", year=YEAR)
         self.assertEqual(result.refused, ())
         self.assertEqual([p.text for p in result.books[0].pieces], ["첫 문장이다. 둘째 문장이다."])

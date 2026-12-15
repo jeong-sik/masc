@@ -23,26 +23,15 @@ let stimulus (row : Store.row) ~receipt =
   | (Some _ | None), _ -> Error "fork result has no matching settlement"
 ;;
 
-let read ~base_path ~keeper ~trace ~post_id (c : Queue.fork_completion) =
-  let* runner =
-    Keeper_fork_workspace.find ~base_path |> Option.to_result ~none:"fork supervisor unavailable"
-  in
-  let store = Keeper_fork_runner.store runner in
-  let* found =
-    Eio_guard.run_in_systhread ~label:"fork-pocket" (fun () ->
-      Store.get store ~keeper ~id:c.fk_id)
-    |> Result.map_error Store.describe
-  in
-  let* row = Option.to_result ~none:"fork not found for this Keeper" found in
+let pocket (row : Store.row) ~keeper ~trace ~post_id ~basis (c : Queue.fork_completion) =
   let* expected = stimulus row ~receipt:c.fk_receipt in
-  if not (String.equal trace row.input.trace)
+  if not (String.equal keeper row.input.keeper && String.equal trace row.input.trace)
   then Error "fork belongs to another Keeper trace"
   else if not (String.equal post_id expected.post_id && expected.payload = Fork_completed c)
   then Error "fork receipt or destination changed"
   else
     match row.settled, Keeper_fork_laws.settled row.phase with
     | Some (sequence, _), Some result ->
-      let basis = Keeper_execution_basis.capture ~base_path ~keeper_name:keeper in
       Ok (Keeper_fork.pocket row.input ~sequence ~basis result)
     | None, _ | Some _, None -> Error "unsettled fork"
 ;;

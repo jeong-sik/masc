@@ -423,7 +423,7 @@ let test_task_history_page_and_inspection () =
      Alcotest.(check string) "audit source" "AUDIT" (event |> member "source" |> to_string);
      Alcotest.(check int) "newest row first" 2
        (event |> member "eventJson" |> to_string |> Yojson.Safe.from_string |> member "seq" |> to_int)
-   | _ -> Alcotest.fail "expected exactly one audit event");
+   | [] | _ :: _ :: _ -> Alcotest.fail "expected exactly one audit event");
   Alcotest.(check bool) "a second audit row is available" true
     (page |> member "nextCursor" |> to_string <> "");
   (* Task inspection: blank -> InvalidRequest, missing -> NotObserved *)

@@ -938,7 +938,9 @@ let runtime_schema ~base_path =
          ~redact_value:(function
            | Val_string s when not (String.equal (String.trim s) "") ->
              Val_string (Imessage_chat_db.redact_chat_guid s)
-           | other -> other)
+           | ( Val_string _ | Val_null | Val_bool _ | Val_int _ | Val_float _
+             | Val_string_list _ | Val_structured _ | Val_secret _ ) as other ->
+             other)
          ~cat:Cat_economy_connectors ~table:"imessage" ~key:"self_chat_guid"
          ~kind:Config_field_kind.Line ~default_value:(Val_string "") ~reload:Hot_reload
          ~description:

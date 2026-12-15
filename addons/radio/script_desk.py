@@ -445,6 +445,12 @@ class ScriptDesk:
         programme, context = self._programme(channel, author, now, "newsroom" in copy)
         script_id = secrets.token_hex(32)
         with self.store.transaction():
+            if track:
+                st = self.air.config.station
+                ch = st.channel(channel)
+                show = ch.current_show(now, st.tz())[0]
+                if show and show.review_music_breaks:
+                    self._check_planned_music(channel, programme, author, now)
             if (source := copy.get("newsroom")) and "id" in source:
                 if not self._news_item(source, script_id):
                     raise ValueError("This newsroom item is already closed")
@@ -470,6 +476,20 @@ class ScriptDesk:
             self.air.host_copy_submitted(channel, author, now)
         return result
 
+    def _check_planned_music(self, channel: str, programme: str, author: str, now: float) -> None:
+        """A receipt for the next music break isn't an invitation to book another."""
+        for row in self._host_copies(channel, programme=programme, host=author):
+            copy = json.loads(row["copy_json"])
+            if copy.get("track_id") and not self._stale_reason(row, copy, now):
+                raise ValueError("A music break is already in review. Check the current revision in radio_scripts.")
+        rows = self.db.execute(
+            """SELECT seg.id FROM radio_scripts s JOIN segments seg ON seg.id=s.track_segment_id
+               WHERE s.channel=? AND s.programme=? AND s.author=? AND s.state=? AND seg.status=?""",
+            (channel, programme, author, State.QUEUED, SegmentStatus.QUEUED),
+        )
+        if any(self.can_queue(row["id"], now) for row in rows):
+            raise ValueError("A music break is already queued. Check radio_status and prepare the next discussion.")
+
     def _version(self, script_id: str, revision: int, copy: dict, now: float):
         self.db.execute(
             """INSERT INTO radio_script_versions(script_id, revision, copy_json, submitted_at)
@@ -477,7 +497,7 @@ class ScriptDesk:
         )
 
     def revise(self, actor: str | None, script_id: str, revision: int, text: str, consent: bool,
-               listen_for: str | None) -> dict:
+               listen_for: str | None, *, break_note: str | None = None) -> dict:
         if consent is not True:
             raise ValueError("Consent is required for the revised wording")
         now = float(self.air.clock())
@@ -492,8 +512,13 @@ class ScriptDesk:
             cue = spoken(listen_for, 180) if listen_for is not None else copy["listen_for"]
             if cue is not None and not copy["track_id"]:
                 raise ValueError("listen_for requires a track")
-            if (words, cue) == (copy["text"], copy["listen_for"]):
+            if break_note is not None and not copy["track_id"]:
+                raise ValueError("A private break_note requires a song introduction")
+            note = plain(break_note, 600) if break_note is not None else copy.get("break_note")
+            if (words, cue, note) == (copy["text"], copy["listen_for"], copy.get("break_note")):
                 raise ValueError("Submit changed wording for the revision")
+            if note is not None:
+                copy["break_note"] = note
             self._version(script_id, revision + 1, {**copy, "text": words, "listen_for": cue}, now)
             self.db.execute("UPDATE radio_scripts SET state=?, revision=? WHERE script_id=?",
                             (State.REVIEW, revision + 1, script_id))
@@ -838,6 +863,7 @@ class ScriptDesk:
         # inside the playout transaction, including any concurrent cancellation.
         copy = json.loads(row["copy_json"])
         recording = copy.pop("recording")
+        copy.pop("break_note", None)  # Private to the author and the reviewing desk.
         copy.pop("previous_segment_id", None)
         if self.store.mode() != PlaybackMode.LIVE or self._track(copy) != recording:
             raise ValueError("Cannot queue this recording or programme. Check radio_scripts.")

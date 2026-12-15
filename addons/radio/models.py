@@ -567,6 +567,7 @@ class ShowSlot:
     sound: str = ""
     lens: str = ""
     panelists: tuple[str, ...] = ()
+    review_music_breaks: bool = False
 
     def to_public(self, start_ts: int, end_ts: int, credits: dict[str, str]) -> dict:
         credit = self.credit or (credits.get(self.host, self.host) if self.host else None)
@@ -593,6 +594,7 @@ class ShowSlot:
             "direction": self.direction,
             "lens": self.lens,
             "panelists": list(self.panelists),
+            **({"review_music_breaks": True} if self.review_music_breaks else {}),
         }
 
 
@@ -967,7 +969,7 @@ class StationConfig:
             raise ValueError("shows must be an array of tables")
         allowed_show_keys = {
             "index", "start_hour", "end_hour", "title", "host", "credit",
-            "concept", "topic", "audience", "aim", "direction", "sound", "lens", "panelists",
+            "concept", "topic", "audience", "aim", "direction", "sound", "lens", "panelists", "review_music_breaks",
         }
         shows: list[ShowSlot] = []
         occupied: set[int] = set()
@@ -997,6 +999,9 @@ class StationConfig:
             if not isinstance(raw_panels, list):
                 raise ValueError(f"Show {idx}: panelists must be a list")
             show_panels = tuple(handle(p) for p in raw_panels)
+            review_breaks = entry.get("review_music_breaks", False)
+            if type(review_breaks) is not bool:
+                raise ValueError(f"Show {idx}: review_music_breaks must be a boolean")
             shows.append(ShowSlot(
                 index=slot_idx,
                 start_hour=sh,
@@ -1012,6 +1017,7 @@ class StationConfig:
                 sound=plain(entry["sound"], 120) if entry.get("sound") else "",
                 lens=plain(entry["lens"], 160) if entry.get("lens") else "",
                 panelists=show_panels,
+                review_music_breaks=review_breaks,
             ))
         shows.sort(key=lambda s: s.start_hour)
         return tuple(shows)

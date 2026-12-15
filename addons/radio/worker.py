@@ -103,6 +103,11 @@ QUEUE_REVISION = {
 OPERATOR_ONLY_TOOLS = {"radio_configure", "radio_human_reply", "radio_agent_submit"}
 
 DELIVERY = {"type": "string", "enum": list(Delivery)}
+BREAK_NOTE = {
+    **STR, "maxLength": 600,
+    "description": "Private note to the script reviewer. What changed in the conversation, "
+                   "what remains open, and why switch to music now? Explain if the panel is unavailable.",
+}
 SCRIPT_REF = {"script_id": STR, "revision": {"type": "integer", "minimum": 1}}
 RECIPIENT_TOOLS = {"radio_scripts", "radio_script_review"}
 
@@ -134,9 +139,11 @@ TOOL_SPECS = {
         closed({**SCRIPT_REF, "delivery_id": STR}, ("script_id", "revision", "delivery_id")),
     ),
     "radio_script_revise": (
-        "Original author only. Respond to changes_requested with fresh consent and spoken wording for the same song.",
+        "Original author only. Respond to changes_requested with fresh consent and the full spoken wording. "
+        "You can also revise the private break_note for the same song.",
         closed({**SCRIPT_REF, "text": {**STR, "maxLength": 600}, "consent": BOOL,
-                "listen_for": {**STR, "maxLength": 180}}, ("script_id", "revision", "text", "consent")),
+                "listen_for": {**STR, "maxLength": 180}, "break_note": BREAK_NOTE},
+               ("script_id", "revision", "text", "consent")),
     ),
     "radio_script_cancel": (
         "Withdraw one outstanding script by ID and revision as its author or the operator.",
@@ -176,6 +183,8 @@ TOOL_SPECS = {
         "After the guest answers, introduce a verified track "
         "(track_id + optional listen_for). A guest reply ready when the question ends plays before the track. "
         "For scripted introductions track_id binds the recording independently of the spoken text. "
+        "On shows with review_music_breaks, finish the exchange before submitting a separate "
+        "scripted song introduction with a private break_note. "
         "{song} expands the catalog label. {previous_song} references a current track with an empty queue. "
         "Requires consent=true.",
         closed({
@@ -186,6 +195,7 @@ TOOL_SPECS = {
             "channel": STR,
             "track_id": STR,
             "listen_for": {**STR, "maxLength": 180},
+            "break_note": BREAK_NOTE,
             "ask_guest": STR,
             "question": {**STR, "maxLength": 240},
             "thread_id": STR,
@@ -200,6 +210,7 @@ TOOL_SPECS = {
             "channel": STR,
             "queue_revision": QUEUE_REVISION,
             "intro": {**STR, "maxLength": 600},
+            "break_note": BREAK_NOTE,
             "delivery": DELIVERY,
             "consent": BOOL,
             "request_id": STR,
@@ -1782,6 +1793,7 @@ class RadioWorker:
             raise Refusal("operator_only", f"{tool} is restricted to operator authority")
         schema = TOOL_SPECS[tool][1]
         fields(args, schema.get("required", ()), schema.get("properties", {}).keys())
+        break_note = require_str(args["break_note"], "break_note", max_len=600) if "break_note" in args else None
         revision = require_str(args["queue_revision"], "queue_revision") if "queue_revision" in args else None
 
         st = self.config.station
@@ -1823,6 +1835,7 @@ class RadioWorker:
                     actor, sid, revision, require_str(args["text"], "text", max_len=600),
                     require_bool(args["consent"], "consent"),
                     require_str(args["listen_for"], "listen_for", max_len=180) if "listen_for" in args else None,
+                    break_note=break_note,
                 )
             else:
                 result = self.air.scripts.cancel(actor, sid, revision)
@@ -1878,6 +1891,7 @@ class RadioWorker:
                     delivery=Delivery(require_enum(args["delivery"], "delivery", set(Delivery))) if "delivery" in args else None,
                     track_id=track_id, listen_for=listen_for, ask_guest=ask_guest,
                     question=question, thread_id=thread_id, request_id=request_id,
+                    break_note=break_note,
                     queue_revision=revision,
                     mark_effect=mark_effect,
                 )
@@ -1890,6 +1904,7 @@ class RadioWorker:
                 request_id = token(require_str(args["request_id"], "request_id", max_len=64)) if "request_id" in args else None
                 return await self.air.play_track(
                     actor=actor, track_id=track_id, channel=ch_id, intro=intro, queue_revision=revision,
+                    break_note=break_note,
                     delivery=Delivery(require_enum(args["delivery"], "delivery", set(Delivery))) if "delivery" in args else None,
                     consent=consent, request_id=request_id, mark_effect=mark_effect,
                 )

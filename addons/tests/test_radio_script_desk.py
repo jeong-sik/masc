@@ -1040,6 +1040,74 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         current = self.store.current_segment("main")
         self.assertEqual((current["track_id"], current["text"]), (song["id"], cue))
 
+    def music_review_show(self):
+        self.cfg.write_text(STATION.replace('title = "All-Day Main"',
+                                            'title = "All-Day Main"\n  review_music_breaks = true'))
+        self.cfg_live.reload_strict()
+
+    async def test_panel_break_requires_review_of_a_separate_introduction_in_this_show_only(self):
+        self.music_review_show()
+        current = await self.call("host-a", "radio_status", channel="main")
+        self.assertTrue(current["channel"]["show"]["review_music_breaks"])
+        self.assertNotIn("review_music_breaks", self.air.public_on_air("main")["show"])
+        await self.call("host-a", "radio_speak", **self.speech, rejected=True)
+        await self.call("host-a", "radio_play", track_id=self.track["id"], rejected=True)
+        for options in ({"delivery": "ad_lib"}, {"ask_guest": "guest-c"}):
+            await self.call("host-a", "radio_speak", **self.speech, **options, break_note="마무리", rejected=True)
+        await self.call("host-a", "radio_speak", text="글쎄요.", consent=True, break_note="메모", rejected=True)
+        self.assertFalse(self.voice.calls)
+        self.assertFalse(self.store.queued_segments())
+        self.assertFalse(self.store.pending_signals_count())
+        live = await self.call("host-a", "radio_speak", text="혼자 오면 어디 앉으세요?", consent=True,
+                               delivery="ad_lib", ask_guest="guest-c")
+        self.assertTrue(live["panel_ask"]["ask_id"])
+        await self.call("host-b", "radio_play", track_id=self.track["id"], channel="cinema")
+
+    async def test_panel_break_note_can_be_revised_without_broadcasting_it(self):
+        self.music_review_show()
+        first = "기준이 달라졌습니다."
+        last = "가게가 먼저 자리를 권한 경우엔 둘 다 옮긴대요. 손님이 거절한 경우는 노래 뒤에 물어볼게요."
+        ref = await self.draft(text=REVISION, break_note=first)
+        review = await self.call(EDITOR, "radio_scripts", grant=self.event(ref))
+        self.assertEqual(review["history"][0]["copy"]["break_note"], first)
+        await self.call("host-b", "radio_scripts", script_id=ref["script_id"], rejected=True)
+        await self.review(EDITOR, **ref, decision="revise", feedback="어떤 조건에서 생각이 바뀌었나요?")
+        for note in (first, "   "):
+            await self.call("host-a", "radio_script_revise", **ref, consent=True, text=REVISION,
+                            break_note=note, rejected=True)
+        await self.call("host-a", "radio_script_revise", **ref, consent=True, text=REVISION, break_note=last)
+        ref["revision"] += 1
+        history = (await self.call(EDITOR, "radio_scripts", grant=self.event(ref)))["history"]
+        self.assertEqual([item["copy"]["break_note"] for item in history], [last, first])
+        await self.review(EDITOR, **ref, decision="approve")
+        self.assertEqual(self.voice.calls, [("host-a", REVISION)])
+        for snapshot in [self.air.public_on_air("main"), self.store.queued_segments(),
+                         self.store.due_signals(self.now), await self.call("guest-c", "radio_status")]:
+            for note in (first, last):
+                self.assertNotIn(note, json.dumps(snapshot, ensure_ascii=False))
+
+    async def test_panel_break_approval_receipt_does_not_stack_music_or_prevent_a_followup(self):
+        self.music_review_show()
+        ref = await self.draft(text=REVISION, break_note="패널의 대답을 정리하고 신청곡을 듣습니다.")
+        other = self.store.upsert_track(
+            track_id="KJIHGFEDCBA", source=TrackSource.YOUTUBE, artist="새벽", title="모래", seconds=162,
+        )
+        proposed = dict(track_id=other["id"], consent=True, intro="새벽의 모래입니다.",
+                        break_note="돌아온 뒤 다른 쪽 얘기도 듣겠습니다.")
+        await self.call("host-a", "radio_play", **proposed, rejected=True)
+        await self.review(EDITOR, **ref, decision="approve")
+        await self.call("host-a", "radio_play", **proposed, rejected=True)
+        self.assertEqual([s["track_id"] for s in self.store.queued_segments()], [self.track["id"]])
+        self.now = self.store.current_segment()["ends_at"]
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["track_id"], self.track["id"])
+        self.air.prepare_panel = True
+        ask = await self.call("host-a", "radio_speak", text="가게에서 권하면요?", consent=True,
+                              ask_guest="guest-c", delivery="ad_lib")
+        await self.call("host-a", "radio_play", **proposed, rejected=True)
+        await self.call("guest-c", "radio_panel_reply", ask_id=ask["panel_ask"]["ask_id"], decision="decline")
+        self.assertEqual((await self.call("host-a", "radio_play", **proposed))["state"], "in_review")
+
     async def test_edit_loop_persists_revisions_consent_original_song_and_queue_receipt(self):
         ref = await self.draft(listen_for="후렴에서 피아노가 잠시 쉬어요.")
         self.assertEqual(self.voice.calls, [])

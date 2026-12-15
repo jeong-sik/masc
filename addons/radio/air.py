@@ -2485,6 +2485,7 @@ class AirEngine:
         channel: str | None = None,
         track_id: str | None = None,
         listen_for: str | None = None,
+        break_note: str | None = None,
         ask_guest: str | None = None,
         question: str | None = None,
         thread_id: str | None = None,
@@ -2499,6 +2500,7 @@ class AirEngine:
             return await self._speak_in_turn(
                 turn=turn, actor=actor, text=text, consent=consent, channel=cid,
                 delivery=delivery, approval=approval,
+                break_note=break_note,
                 track_id=track_id, listen_for=listen_for, ask_guest=ask_guest,
                 question=question, thread_id=thread_id, request_id=request_id,
                 queue_revision=queue_revision, now=now, mark_effect=mark_effect,
@@ -2558,6 +2560,7 @@ class AirEngine:
         channel: str,
         track_id: str | None = None,
         listen_for: str | None = None,
+        break_note: str | None = None,
         ask_guest: str | None = None,
         question: str | None = None,
         thread_id: str | None = None,
@@ -2634,6 +2637,17 @@ class AirEngine:
         if approval is None:
             if delivery is None:
                 delivery = st.script_delivery if actor else Delivery.AD_LIB
+            show = ch.current_show(ts, st.tz())[0]
+            if track and actor and show and show.review_music_breaks:
+                if clean_guest:
+                    raise ValueError("Ask the guest without track_id. Hear the answer before choosing a music break.")
+                if delivery != Delivery.SCRIPTED or break_note is None:
+                    raise ValueError(
+                        "This show reviews music breaks. Follow up with radio_speak and ask_guest without track_id, "
+                        "or submit delivery=scripted with a private break_note explaining why music belongs here."
+                    )
+            if break_note is not None and (not track or delivery != Delivery.SCRIPTED):
+                raise ValueError("A private break_note belongs to a scripted song introduction")
             if delivery == Delivery.SCRIPTED:
                 if track:
                     self._check_music_turn(ch, issued, ts)
@@ -2641,6 +2655,7 @@ class AirEngine:
                     "text": words, "track_id": track_id, "listen_for": clean_listen_for,
                     "ask_guest": clean_guest, "question": clean_prompt if question is not None else None,
                     "thread_id": thread_id, "request_id": request_id,
+                    **({"break_note": plain(break_note, 600)} if break_note is not None else {}),
                     **({"previous_segment_id": previous_id} if previous_id is not None else {}),
                 }, track, ts)
                 if mark_effect is not None:
@@ -2862,6 +2877,7 @@ class AirEngine:
         track_id: str,
         channel: str | None = None,
         intro: str | None = None,
+        break_note: str | None = None,
         delivery: Delivery | None = None,
         consent: bool = False,
         request_id: str | None = None,
@@ -2872,8 +2888,11 @@ class AirEngine:
         if intro is not None:
             return await self.speak(
                 actor=actor, text=intro, consent=consent, channel=channel, track_id=track_id, delivery=delivery,
+                break_note=break_note,
                 request_id=request_id, now=now, mark_effect=mark_effect, queue_revision=queue_revision,
             )
+        if break_note is not None:
+            raise ValueError("A private break_note requires an introduction")
         if delivery is not None:
             raise ValueError("delivery requires an introduction")
         ts = float(self.clock()) if now is None else now
@@ -2893,6 +2912,9 @@ class AirEngine:
         st = self.config.station
         ch = self._resolve_channel(channel, actor, ts)
         self._check_host_authority(st, ch, actor, ts)
+        show = ch.current_show(ts, st.tz())[0]
+        if actor is not None and show and show.review_music_breaks:
+            raise ValueError("Use a scripted introduction with a private break_note on this show")
         if self.uses_station_breaks and actor is not None:
             raise ValueError("This station requires a live introduction. Use radio_speak with track_id.")
 

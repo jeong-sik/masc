@@ -1409,6 +1409,66 @@ let project_resolved_rows rows =
   loop [] rows
 ;;
 
+let resolved_history_bounds ~limit ~window_minutes =
+  let limit = clamp_int limit ~low:0 ~high:recent_resolved_max_limit in
+  let window_minutes =
+    clamp_int
+      window_minutes
+      ~low:recent_resolved_min_window_minutes
+      ~high:recent_resolved_max_window_minutes
+  in
+  limit, window_minutes
+;;
+
+let newest_resolution (left, _) (right, _) = Float.compare right left
+
+let list_recent_resolved_for_keepers ~base_path ~now_ts ~keepers ~limit ~window_minutes =
+  let limit, window_minutes = resolved_history_bounds ~limit ~window_minutes in
+  let empty = resolved_history_empty ~limit ~window_minutes in
+  if limit = 0 || List.is_empty keepers
+  then Ok empty
+  else (
+    (* A busy neighbor must neither displace our decisions nor change the
+       counts. Capture one consistent index and merge only authorized tails. *)
+    let captured = capture_recent_index ~base_path in
+    let window_start = now_ts -. (float_of_int window_minutes *. Masc_time_constants.minute) in
+    let rec collect history newest = function
+      | [] ->
+        project_resolved_rows (List.map snd newest)
+        |> Result.map (fun resolved_rows -> { history with resolved_rows })
+      | name :: rest ->
+        (match select_recent captured ~keeper_name:(Some name) ~n:read_recent_max_rows with
+         | Error error -> Error { error with stage = List_recent_resolved }
+         | Ok rows ->
+           let exhausted =
+             List.length rows = read_recent_max_rows
+             &&
+             match List.rev rows with
+             | [] -> false
+             | oldest :: _ ->
+               (match Safe_ops.json_float_opt "ts" oldest with
+                | Some ts -> ts >= window_start
+                | None -> true)
+           in
+           let matches =
+             rows
+             |> List.filter_map (fun json ->
+               match Safe_ops.json_float_opt "ts" json with
+               | Some ts when ts >= window_start && resolved_history_event json -> Some (ts, json)
+               | Some _ | None -> None)
+             |> List.stable_sort newest_resolution
+           in
+           collect
+             { history with
+               resolved_matched = history.resolved_matched + List.length matches
+             ; resolved_scan_exhausted = history.resolved_scan_exhausted || exhausted
+             }
+             (List.take limit (List.merge newest_resolution newest matches))
+             rest)
+    in
+    collect empty [] (List.sort_uniq String.compare keepers))
+;;
+
 let list_recent_resolved
       ~base_path
       ~now_ts
@@ -1417,13 +1477,7 @@ let list_recent_resolved
       ()
   : (resolved_history, read_error) result
   =
-  let limit = clamp_int limit ~low:0 ~high:recent_resolved_max_limit in
-  let window_minutes =
-    clamp_int
-      window_minutes
-      ~low:recent_resolved_min_window_minutes
-      ~high:recent_resolved_max_window_minutes
-  in
+  let limit, window_minutes = resolved_history_bounds ~limit ~window_minutes in
   let empty = resolved_history_empty ~limit ~window_minutes in
   if limit <= 0
   then Ok empty
@@ -1488,7 +1542,7 @@ let list_recent_resolved
                      resolutions can land in the file in the opposite order from the
                      one they were decided in. [stable_sort] keeps file order as the
                      tie-break for identical stamps. *)
-                  |> List.stable_sort (fun (left, _) (right, _) -> Float.compare right left)
+                  |> List.stable_sort newest_resolution
                 in
                 (match before_stamp, capture_audit_dir_stamp ~now:(Unix.gettimeofday ()) ~base_dir with
                  | Some s1, Some s2 when equal_audit_dir_stamp s1 s2 ->

@@ -40,13 +40,40 @@ let judge_lane_json () =
          ])
 ;;
 
-let hitl_status_json ~base_path =
+type scope =
+  | Workspace
+  | Selected of { keepers : string list; include_input : bool }
+
+let hitl_status_json ~base_path ~scope =
+  let mode json =
+    match scope with
+    | Workspace -> json
+    | Selected _ ->
+      let fields = Yojson.Safe.Util.to_assoc json in
+      `Assoc
+        (List.filter_map
+           (function
+             | (("mode" | "configured" | "state"), _) as field -> Some field
+             | "read_error", _ -> Some ("read_error", `String "Gate mode unavailable")
+             | _ -> None)
+           fields)
+  in
+  let judge_lane =
+    match scope with
+    | Workspace -> judge_lane_json ()
+    | Selected _ ->
+      `Assoc
+        [ "status", `String "unavailable"
+        ; "lane_id", `String Hitl_summary_worker.lane_id
+        ; "reason", `String "Judge configuration is not part of this timeline."
+        ]
+  in
   `Assoc
-    [ "gate_mode", Keeper_gate_mode.status_json ~base_path
+    [ "gate_mode", mode (Keeper_gate_mode.status_json ~base_path)
     ; (* Calls that leave for an attached outside service ride their own
          lane; opening the workspace lane does not open this one. *)
-      "external_gate_mode", Keeper_gate_mode.status_json_external ~base_path
-    ; "judge_lane", judge_lane_json ()
+      "external_gate_mode", mode (Keeper_gate_mode.status_json_external ~base_path)
+    ; "judge_lane", judge_lane
     ]
 ;;
 
@@ -64,12 +91,46 @@ let recent_resolved_page_json (history : Keeper_approval.Audit.resolved_history)
     ]
 ;;
 
-let dashboard_json ~base_path ~limit ~window_minutes =
+module Names = Set.Make (String)
+
+let queue_items ~base_path ~scope =
+  match scope with
+  | Workspace -> Keeper_approval_queue.list_pending_dashboard_json_for_workspace ~base_path
+  | Selected { keepers = []; include_input = _ } -> Ok []
+  | Selected { keepers; include_input } ->
+    let names = Names.of_list keepers in
+    let unavailable : Keeper_approval_queue_result.storage_error =
+      { path = "approval queue"; reason = "unavailable" }
+    in
+    (match Keeper_approval_queue.pending_entries_snapshot_for_workspace ~base_path with
+     | Error _ | Ok { read_errors = _ :: _; _ } -> Error unavailable
+     | Ok { entries; read_errors = []; _ } ->
+       Ok
+         (List.filter_map
+            (fun (entry : Keeper_approval_queue_rules_types.pending_approval) ->
+              if Names.mem entry.keeper_name names
+              then Some (`Assoc (Keeper_approval_queue_projection.pending_entry_json_fields
+                                   ~include_input entry))
+              else None)
+            entries))
+;;
+
+let rules_json ~base_path ~scope =
+  let unavailable error =
+    `List [], `Assoc [ "state", `String "unavailable"; "error", `String error ]
+  in
+  match scope with
+  | Selected _ -> unavailable "Workspace rules are not part of this timeline."
+  | Workspace ->
+    (match Keeper_approval_queue_rules.list_rules_dashboard_json ~base_path () with
+     | Ok json -> json, `Assoc [ "state", `String "ready" ]
+     | Error error ->
+       unavailable (Keeper_approval_queue_rules_types.rule_store_error_to_string error))
+;;
+
+let gate_json ~scope ~base_path ~limit ~window_minutes =
   let approval_queue, approval_queue_state =
-    match
-      Keeper_approval_queue.list_pending_dashboard_json_for_workspace
-        ~base_path
-    with
+    match queue_items ~base_path ~scope with
     | Ok items ->
       `List items, Keeper_approval_queue_result.approval_queue_ready_state_json
     | Error error ->
@@ -78,38 +139,35 @@ let dashboard_json ~base_path ~limit ~window_minutes =
   (* NDT-OK: HTTP observation boundary; captured once for the pure projection,
      matching [Keeper_gate_tool_events.read]. *)
   let now_ts = Unix.gettimeofday () in
+  let recent =
+    match scope with
+    | Workspace ->
+      Keeper_approval.Audit.list_recent_resolved ~base_path ~now_ts ~limit ~window_minutes ()
+    | Selected { keepers; include_input = _ } ->
+      Keeper_approval.Audit.list_recent_resolved_for_keepers
+        ~base_path ~now_ts ~keepers ~limit ~window_minutes
+  in
   let recent_resolved, recent_resolved_page, recent_resolved_state =
-    match
-      Keeper_approval.Audit.list_recent_resolved
-        ~base_path
-        ~now_ts
-        ~limit
-        ~window_minutes
-        ()
-    with
+    match recent with
     | Ok history ->
       ( `List history.resolved_rows
       , recent_resolved_page_json history
       , `Assoc [ "state", `String "ready" ] )
     | Error error ->
+      let detail =
+        match scope with
+        | Workspace -> error.detail
+        | Selected _ -> "Gate history unavailable"
+      in
       ( `Null
       , `Null
       , `Assoc
           [ "state", `String "unavailable"
           ; "stage", `String (Keeper_approval.Audit.read_stage_to_string error.stage)
-          ; "error", `String error.detail
+          ; "error", `String detail
           ] )
   in
-  let approval_rules, approval_rules_state =
-    match Keeper_approval_queue_rules.list_rules_dashboard_json ~base_path () with
-    | Ok json -> json, `Assoc [ "state", `String "ready" ]
-    | Error error ->
-      ( `List []
-      , `Assoc
-          [ "state", `String "unavailable"
-          ; "error", `String (Keeper_approval_queue_rules_types.rule_store_error_to_string error)
-          ] )
-  in
+  let approval_rules, approval_rules_state = rules_json ~base_path ~scope in
   `Assoc
     [ "generated_at", `String (Masc_domain.now_iso ())
     ; ( "note"
@@ -122,6 +180,12 @@ let dashboard_json ~base_path ~limit ~window_minutes =
     ; "recent_resolved_state", recent_resolved_state
     ; "approval_rules", approval_rules
     ; "approval_rules_state", approval_rules_state
-    ; "hitl", hitl_status_json ~base_path
+    ; "hitl", hitl_status_json ~base_path ~scope
     ]
+;;
+
+let dashboard_json = gate_json ~scope:Workspace
+
+let scoped_json ~base_path ~keepers ~include_input ~limit ~window_minutes =
+  gate_json ~scope:(Selected { keepers; include_input }) ~base_path ~limit ~window_minutes
 ;;

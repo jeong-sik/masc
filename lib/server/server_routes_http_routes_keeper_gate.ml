@@ -302,13 +302,58 @@ let handle_gate_rule_delete_body state operator_name request reqd body_str =
       (operator_error_json (Printf.sprintf "invalid json: %s" message))
 ;;
 
+type gate_view = Dashboard | Operators | Personal
+
+let read_gate view state request reqd =
+  let module Access = Server_auth_context in
+  let refuse status message =
+    respond_no_store_json_value ~cors:(admitted_cors_headers request)
+      ~status request reqd (Server_refusal.json message)
+  in
+  let denied () = refuse `Forbidden "Gate scope unavailable" in
+  match Access.current () with
+  | None -> denied ()
+  | Some { caller; state = authz } ->
+    let base_path = (Mcp_server.workspace_config state).base_path in
+    let can_resolve =
+      Access.is_admin_session caller && Result.is_ok (Auth_gate.holds caller Masc_domain.CanAdmin)
+    in
+    let scoped names =
+      (* Resolve the reader before crossing into the executor. The workspace
+         cache and its validators are not authority for a personal response. *)
+      let keepers =
+        List.filter (fun keeper -> Access.can_read_keeper_private ~state:authz caller ~keeper) names
+      in
+      Http.Response.json_value_from_cpu ~name:__FUNCTION__ ~request
+        ~extra_headers:(("cache-control", "private, no-store") :: admitted_cors_headers request)
+        (fun () -> `OK, scoped_gate_http_json request ~base_path ~keepers ~include_input:can_resolve)
+        reqd
+    in
+    let owned () = scoped (Access.owned_keeper_names ~state:authz caller) in
+    let timeline read =
+      match Uri.query (Uri.of_string request.Httpun.Request.target) with
+      | [] | [ "force", [ "1" ] ] -> read ()
+      | _ -> refuse `Bad_request "Unsupported Gate timeline query"
+    in
+    (match view, caller.binding with
+     | Dashboard, _ when can_resolve ->
+       Server_cached_read_http.respond ~request reqd (dashboard_gate_http_payload request ~base_path)
+     | Dashboard, _ when Auth_gate.is_human_member caller -> owned ()
+     | Personal, Auth_gate.Session _ when Auth_gate.is_human_member caller -> timeline owned
+     | Operators, Session _ when can_resolve ->
+       timeline (fun () -> scoped (Access.visible_keeper_names ~state:authz caller))
+     | (Dashboard | Personal | Operators), (Session _ | Pat _ | Service_credential _ | Player_credential _) ->
+       denied ())
+;;
+
 let add_routes router =
   router
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/gate" (fun state req reqd ->
-         let base_path = (Mcp_server.workspace_config state).base_path in
-         Server_cached_read_http.respond ~request:req reqd
-           (dashboard_gate_http_payload req ~base_path)
-       )
+  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/gate"
+       (read_gate Dashboard)
+  |> Server_route.get (Server_route.Token_permission Masc_domain.CanReadState)
+       "/api/v1/external-activity/mine/gate" (fun state _actor -> read_gate Personal state)
+  |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin)
+       "/api/v1/external-activity/gate" (fun state _actor -> read_gate Operators state)
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/dashboard/gate/mode" (fun state operator_name request reqd ->
            Http.Request.read_body_async reqd
              (handle_gate_mode_body state operator_name request reqd))

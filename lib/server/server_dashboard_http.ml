@@ -225,7 +225,7 @@ let invalidate_gate_snapshots ~base_path =
   Dashboard_cache.invalidate_prefix (gate_cache_prefix ~base_path)
 ;;
 
-let dashboard_gate_http_payload request ~base_path : Dashboard_cache.cached_payload =
+let gate_page_bounds request =
   let limit =
     int_query_param
       request
@@ -242,6 +242,16 @@ let dashboard_gate_http_payload request ~base_path : Dashboard_cache.cached_payl
          ~min_v:Keeper_approval.Audit.recent_resolved_min_window_minutes
          ~max_v:Keeper_approval.Audit.recent_resolved_max_window_minutes
   in
+  limit, window_minutes
+;;
+
+let scoped_gate_http_json request ~base_path ~keepers ~include_input =
+  let limit, window_minutes = gate_page_bounds request in
+  Dashboard_gate.scoped_json ~base_path ~keepers ~include_input ~limit ~window_minutes
+;;
+
+let dashboard_gate_http_payload request ~base_path : Dashboard_cache.cached_payload =
+  let limit, window_minutes = gate_page_bounds request in
   let force = bool_query_param request "force" ~default:false in
   let approval_queue_revision =
     Keeper_approval_queue.store_revision_for_workspace ~base_path

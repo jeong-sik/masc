@@ -218,6 +218,17 @@ val list_recent_resolved :
   unit ->
   (resolved_history, read_error) result
 
+val list_recent_resolved_for_keepers :
+  base_path:string ->
+  now_ts:float ->
+  keepers:string list ->
+  limit:int ->
+  window_minutes:int ->
+  (resolved_history, read_error) result
+(** Merge the selected Keepers' newest audit windows before paginating.
+    Counts and scan exhaustion refer only to the selected Keepers. An empty
+    selection returns an empty page without opening the workspace store. *)
+
 module For_testing : sig
   val reset_store : unit -> unit
   val set_store_create_probe : (base_path:string -> unit) -> unit

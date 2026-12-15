@@ -2866,13 +2866,16 @@
     listening?.render(listening.slot(lastSyncOnAir));
   }
 
-  function refreshVideoView() {
-    if (!tuned || activeSource !== "youtube" || !lastSyncOnAir
-        || ytBufferPause?.seq === seq || gestureSeq === seq) return;
+  function videoViewChanged() {
+    if (activeSource !== "youtube" || ytBufferPause?.seq === seq || gestureSeq === seq) return false;
     const offscreen = !videoVisible();
-    if (offscreen === ytWaitingForView) return;
+    return offscreen !== ytWaitingForView;
+  }
+
+  function refreshVideoView() {
+    if (!tuned || !lastSyncOnAir || !videoViewChanged()) return;
     if (awaitingFirstSnapshot) {
-      if (offscreen) waitForVideoView();
+      if (!ytWaitingForView) waitForVideoView();
       return;
     }
     const drift = (performance.now() - lastSyncAt) / 1000 + lastSyncExtraDrift;
@@ -2887,6 +2890,7 @@
     if (window.IntersectionObserver) {
       new window.IntersectionObserver(refreshVideoView, { threshold: [0, 0.5, 0.501, 1] }).observe(ytStage);
     }
+    if (window.ResizeObserver) new window.ResizeObserver(refreshVideoView).observe(ytStage);
   }
 
   async function playYouTube(videoId, clock, mySeq) {
@@ -3634,7 +3638,7 @@
       }
       const keepDevice = spSoloist?.uncertain && activeChannelId === spSoloist.channel && spSoloist.current();
       const force = !keepDevice && (restartDirect || restartProvider || Boolean(opts && opts.force)
-        || (ytWaitingForView && videoVisible()));
+        || videoViewChanged());
       // A single missed poll can coincide with a failed media request.
       // Retry that element alone, without disturbing a healthy overlay or song.
       const retryNetwork = fresh && opts?.retryNetwork;

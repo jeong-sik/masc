@@ -2302,9 +2302,10 @@ function videoReceiver(options = {}) {
 
 function viewReceiver(t, opts = {}) {
   let top = 0;
+  let width = 360;
   const handlers = new Set();
   const stage = { ...mount(), getBoundingClientRect: () => ({
-    width: 360, height: 200, left: 10, right: 370, top, bottom: top + 200,
+    width, height: 200, left: 10, right: 10 + width, top, bottom: top + 200,
   }) };
   const r = videoReceiver({
     display: { "yt-stage": stage, "listening-status": {}, "np-title": {}, "np-kind": {}, "np-text": {} },
@@ -2312,11 +2313,11 @@ function viewReceiver(t, opts = {}) {
       addEventListener(name, fn) { if (name === "visibilitychange") handlers.add(fn); },
       removeEventListener(name, fn) { if (name === "visibilitychange") handlers.delete(fn); },
     },
-    timers: { innerWidth: 390, innerHeight: 700 },
     visibility: "visible", ...opts,
+    timers: { innerWidth: 390, innerHeight: 700, ...opts.timers },
   });
   t.after(() => r.radio.stop());
-  return { ...r, move(y) { top = y; }, hide() {
+  return { ...r, move(y) { top = y; }, resize(w) { width = w; }, hide() {
     r.browser.document.visibilityState = "hidden";
     for (const fn of [...handlers]) fn();
   }, show() {
@@ -2468,6 +2469,57 @@ test("video visibility stops even if the page hides again during a foreground re
   r.radio.sync({ ...song }, 11);
   await flush();
   assert.deepEqual(r.loads, [2, 13]);
+});
+
+test("video visibility restores a prior Apple grant before a hidden video masks it", async t => {
+  for (const mode of ["hidden", "pending", "offscreen", "denied", "equivalent"]) {
+    const calls = [];
+    const r = viewReceiver(t, { timers: {
+      fetch: async () => ({ ok: true, json: async () => ({ token: "fixture" }) }),
+      MusicKit: { configure: async () => ({
+        isAuthorized: mode !== "denied", authorize() { calls.push("unexpected prompt"); },
+        setQueue({ song }) { calls.push(song); }, async play() {},
+        async seekToTime(at) { calls.push(at); }, stop() {},
+      }) },
+    } });
+    r.radio.setCapabilities({ apple_music: true });
+    if (mode === "offscreen") r.move(640);
+    else r.hide();
+    const state = ordinary(78);
+    if (mode === "pending") {
+      delete state.playing.station_fallback;
+      state.playing.station_fallback_pending = true;
+    }
+    const apple = { source: "apple_music", apple_song: "111" };
+    state.playing.track = mode === "equivalent" ? { ...onScreenSong(), alternatives: [apple] }
+      : { ...apple, alternatives: [onScreenSong()] };
+    r.radio.sync(state);
+    await flush();
+    await flush();
+    assert.deepEqual(calls, mode === "denied" ? [] : ["111", 42], mode);
+    assert.deepEqual(r.audio.plays, mode === "denied" ? [0] : [], mode);
+    assert.deepEqual(r.loads, [], mode);
+  }
+});
+
+test("video visibility rechecks minimum size even without an intersection change", async t => {
+  for (const chosen of [true, false]) {
+    const r = viewReceiver(t);
+    if (chosen) r.listening.select("youtube");
+    const state = track("request", onScreenSong());
+    r.radio.sync(state);
+    await flush();
+    r.playing(2);
+    r.resize(199);
+    r.radio.sync({ ...state }, 7);
+    await flush();
+    assert.equal(r.radio.youtubePlayback(), "offscreen");
+    assert.ok(r.stops.length);
+    r.resize(200);
+    r.radio.sync({ ...state }, 10);
+    await flush();
+    assert.deepEqual(r.loads, [2, 12]);
+  }
 });
 
 async function initialVideoLoad() {

@@ -300,6 +300,10 @@
     return choices.concat(short);
   }
 
+  function skipVideo(ready) {
+    return preferred === "auto" && !ready.pausedRoute && ready.videoVisible?.() === false;
+  }
+
   function options(seg, ready) {
     const primary = candidate(seg.track, true, ready);
     const originals = primary ? [primary] : [];
@@ -340,7 +344,11 @@
     // A provider-specific preference also allows its own official embed.
     // Automatic selection avoids sending an unconnected listener to a sign-in screen.
     const favorites = originals.filter(item => item.provider === preferred);
-    const checkApple = once && ready.checkApple && originals.some(item => item.provider === "apple_music");
+    const canCheckApple = once && ready.checkApple && originals.some(item => item.provider === "apple_music");
+    // A hidden video cannot take over from an existing MusicKit grant.
+    // Probe before offering a substitute, including during verification.
+    const checkApple = available => canCheckApple && (!available.length ||
+      (available.every(item => item.provider === "youtube") && skipVideo(ready)));
     const probe = { key: "station:apple", provider: "station", checking: true, checkApple: true, track: {} };
     const fallback = [];
     const appleHandoff = preferred === "apple_music" && ready.apple && Boolean(ready.announced);
@@ -355,7 +363,7 @@
         : [...favorites, ...pool.filter(item => item.provider !== preferred)];
       const choices = active ? [active, ...usable.filter(item => item !== active)] : usable;
       const available = choices.filter(item => !unavailable.has(item.key));
-      if (!available.length && checkApple && !ready.announced) return [probe];
+      if (!ready.announced && checkApple(available)) return [probe];
       const checking = { key: "station:checking", provider: "station", checking: true,
         pendingFallback: pending, track: {} };
       return retry ? [...available, retry, checking] : [...available, checking];
@@ -401,7 +409,7 @@
       const tail = retry ? [retry, ...features, wait] : [...features, wait];
       if (airing) return [airing, ...available, ...permitted, ...tail.filter(item => item !== airing)];
       if (keep) return [...permitted, ...available, ...tail];
-      if (!available.length && checkApple) return [probe];
+      if (checkApple(available)) return [probe];
       return [...available, ...permitted, ...tail];
     }
     const ordered = keep ? [...fallback, ...favorites, ...pool, ...originals]
@@ -443,8 +451,7 @@
     let choices = options(seg, ready);
     // Visibility is temporary. Do not spend a provider retry or authorize
     // an interval the station did not offer for this particular song.
-    if (preferred === "auto" && !ready.pausedRoute && choices[0]?.provider === "youtube"
-        && ready.videoVisible?.() === false) {
+    if (choices[0]?.provider === "youtube" && skipVideo(ready)) {
       const audio = choices.filter(c => c.provider !== "youtube" &&
         (c.connected || c.substitute || c.signal || c.checking || c.waiting));
       if (audio.some(c => !c.waiting)) choices = audio;

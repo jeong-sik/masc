@@ -30,7 +30,7 @@ Keeper's GitHub requests from there, so the endpoint needs `gh` and `curl`.
 
 ## The ones that just work
 
-On the dashboard, open `업무 서비스 연결` on the Keeper page and press `연결`.
+On the dashboard, open `업무 서비스 연결` on the Keeper page and press `Keeper 연결`.
 A new browser tab opens on the service's consent page. If it does not, the
 panel shows the link.
 
@@ -43,10 +43,12 @@ and copy its configuration. For other remote services use **다른 앱에서 MCP
 - For Claude Code or Codex, run the copied command in the terminal where you
   use that client. Authenticate from `/mcp` in a new Claude Code session or
   follow the Codex prompt when adding the server.
-- For Cursor or VS Code, add the generated entry to `mcpServers` or `servers`
-  respectively in your existing `mcp.json`. Keep any other entries.
+- For a new Cursor or VS Code `mcp.json`, paste the whole document. In an
+  existing file, copy only the `figma` property into Cursor's `mcpServers`
+  or VS Code's `servers` object. Keep any other entries.
 - For another supported client, select **서버 URL** and paste it in the remote
-  HTTP server settings.
+  HTTP server settings. Some services require a separate OAuth client and
+  the callback URL of the app that will sign in.
 
 Review the account and permissions in the selected client. After consent, check
 the Figma identity with `whoami`. The grant stays with that client. Connecting a

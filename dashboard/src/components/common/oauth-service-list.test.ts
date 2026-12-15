@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
-import { fireEvent, render, within } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { act, fireEvent, render, within } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
 import { heldUnderAnyAccount, OAuthServiceList } from './oauth-service-list'
 import { remoteMcpClients } from './remote-mcp-setup'
@@ -15,6 +15,40 @@ describe('remote MCP configuration', () => {
     expect(JSON.parse(setting('cursor'))).toEqual({ mcpServers: { figma: { url } } })
     expect(JSON.parse(setting('vscode'))).toEqual({ servers: { figma: { type: 'http', url } } })
     expect(setting('url')).toBe(url)
+  })
+
+  it('keeps a delayed copy result with the client that requested it', async () => {
+    let finishCopy!: () => void
+    const pending = new Promise<void>(resolve => { finishCopy = resolve })
+    const writeText = vi.fn().mockReturnValueOnce(pending).mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    try {
+      const url = 'https://mcp.figma.com/mcp'
+      const service = { provider: 'figma', provider_label: 'Figma', mcp_url: url }
+      const view = render(html`<${OAuthServiceList} providers=${[service]} preferredProvider="figma"
+        renderActions=${() => html`<button>연결</button>`} />`)
+      const ui = within(view.container)
+      const details = view.container.querySelector('details')!
+      act(() => {
+        details.open = true
+        fireEvent(details, new Event('toggle'))
+      })
+      fireEvent.click(ui.getByRole('button', { name: 'Figma Claude Code 설정 복사' }))
+      expect(writeText).toHaveBeenCalledWith(`claude mcp add --transport http figma ${url}`)
+      fireEvent.change(ui.getByRole('combobox'), { target: { value: 'codex' } })
+      await act(async () => {
+        finishCopy()
+        await pending
+      })
+      expect(ui.getByRole('status').textContent).toBe('')
+      await act(async () => {
+        fireEvent.click(ui.getByRole('button', { name: 'Figma Codex 설정 복사' }))
+      })
+      expect(writeText).toHaveBeenLastCalledWith(`codex mcp add figma --url ${url}`)
+      expect(ui.getByRole('status').textContent).toBe('복사했습니다.')
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('does not render credentials, shell expressions, invalid origins or flags', () => {

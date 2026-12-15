@@ -30,7 +30,7 @@ Keeper 의 GitHub 요청을 그 기기에서 보냅니다. 그래서 그 기기�
 
 ## 바로 되는 것
 
-대시보드 Keeper 화면의 `업무 서비스 연결` 에서 `연결` 을 누릅니다. 새 브라우저
+대시보드 Keeper 화면의 `업무 서비스 연결` 에서 `Keeper 연결` 을 누릅니다. 새 브라우저
 탭에 서비스의 동의 화면이 열립니다. 안 열리면 패널에 링크가 나옵니다.
 
 ## Figma와 원격 MCP 클라이언트
@@ -41,9 +41,11 @@ Keeper 설정 또는 도구 → Keeper OAuth에서 **Figma → 지원 클라이�
 
 - Claude Code와 Codex는 해당 클라이언트를 실행하는 터미널에서 복사한 명령을 사용합니다.
   Claude Code는 새 세션의 `/mcp`에서, Codex는 추가할 때 표시되는 안내에서 인증합니다.
-- Cursor와 VS Code는 기존 `mcp.json`에 생성된 서버 항목을 추가합니다. 각각
-  `mcpServers`, `servers`에 넣고 기존 항목은 유지하세요.
+- Cursor와 VS Code에서 `mcp.json`을 새로 만들 때는 전체 내용을 붙여 넣습니다.
+  기존 파일에서는 Cursor의 `mcpServers` 또는 VS Code의 `servers` 안에
+  `figma` 속성만 추가하고 기존 항목은 유지하세요.
 - 다른 지원 앱에서는 **서버 URL**을 선택해 원격 HTTP 설정에 붙여 넣으세요.
+  서비스에 따라 해당 앱의 OAuth 클라이언트와 콜백 주소를 별도로 등록해야 합니다.
 
 사용할 앱에서 계정과 권한을 확인하고 승인한 후 Figma의 `whoami`로 확인하세요.
 이 연결과 인증 정보는 해당 클라이언트에 남습니다. Keeper에 직접 연결하려면

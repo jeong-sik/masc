@@ -2009,9 +2009,11 @@ let gateway_response opencode =
 
 let test_parse_gateway_reported_spend () =
   let spend opencode =
-    match (parse_ok (gateway_response opencode)).telemetry with
-    | Some (tel : inference_telemetry) -> tel.reported_gateway_spend
-    | None -> None
+    (* Standard JSON cannot encode the non-finite amount tested below. *)
+    match Parse.parse_openai_response_result_json (gateway_response opencode) with
+    | Ok { telemetry = Some tel; _ } -> tel.reported_gateway_spend
+    | Ok { telemetry = None; _ } -> None
+    | Error error -> Alcotest.fail (Parse.parse_error_to_string error)
   in
   let expect label expected opencode =
     Alcotest.(check (option gateway_spend_testable)) label expected (spend opencode)

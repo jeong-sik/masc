@@ -107,8 +107,9 @@ def aired_dialogue(store, channel: str, start: int, end: int, programme: str,
                    host: str, thread: str | None, now: float) -> dict | None:
     """What listeners have heard in the discussion, for the host and the editor."""
     def completed(turn):
-        return (turn["host"] == host and turn["state"] == AskState.ANSWERED
+        return (turn["asked_at"] <= now and turn["host"] == host and turn["state"] == AskState.ANSWERED
                 and turn["question_status"] == turn["reply_status"] == SegmentStatus.FINISHED
+                and turn["ends_at"] is not None and turn["ends_at"] <= now
                 and turn["reply_ended_at"] is not None and turn["reply_ended_at"] <= now)
 
     def spoken(turn):
@@ -117,21 +118,24 @@ def aired_dialogue(store, channel: str, start: int, end: int, programme: str,
     after = _last_interruption(store.db, channel, programme, now)
     closed = int(store.get_meta(f"panel_closed_through:{channel}", "0"))
     rows = store.panel_turns(channel, start, end, airtime_key=programme, after_programme=after)
-    turns = [t for t in rows if start <= t["asked_at"] <= now and t["question_order"] > closed
+    turns = [t for t in rows if start <= t["asked_at"] and t["question_order"] > closed
              and (not thread or t["thread_id"] == thread)]
     # A song introduction need not have a thread. Select the latest question
     # before checking completion, so a refusal cannot resurrect an old topic.
-    latest = max(turns, key=lambda t: (t["asked_at"], t["question_order"]), default=None)
+    latest = max(turns, key=lambda t: (t["question_seq"], t["asked_at"], t["question_order"]), default=None)
     if not latest or not completed(latest):
         return None
+    # Compare playout order before wall times. Legacy rows have no start
+    # sequence. Still exclude notes that have not sounded on this clock.
     music = store.db.execute(
         """SELECT 1 FROM segments
            WHERE channel=?1 AND kind='track' AND started_at BETWEEN ?2 AND ?3 AND started_at<ends_at
+             AND (start_seq,started_at)>=(?4,?5)
            UNION ALL
            SELECT 1 FROM interludes i JOIN segments s ON s.id=i.segment_id
            WHERE i.music_at BETWEEN ?2 AND ?3 AND s.channel=?1 AND s.started_at IS NOT NULL
-             AND i.music_at<s.ends_at LIMIT 1""",
-        (channel, latest["reply_ended_at"], now),
+             AND (s.start_seq,i.music_at)>=(?4,?5) AND i.music_at<s.ends_at LIMIT 1""",
+        (channel, start, now, latest["reply_seq"], latest["reply_ended_at"]),
     ).fetchone()
     result = {
         "thread_id": latest["thread_id"],
@@ -144,11 +148,11 @@ def aired_dialogue(store, channel: str, start: int, end: int, programme: str,
         """SELECT s.text, s.ends_at AS ended_at FROM segments s INDEXED BY idx_segments_thread
            WHERE s.thread_id=? AND s.channel=? AND s.programme_key=? AND s.speaker=?
              AND s.kind='voice' AND s.is_panel=0 AND s.status='finished'
-             AND s.started_at>=? AND s.started_at<s.ends_at AND s.ends_at<=?
+             AND (s.start_seq,s.started_at)>=(?,?) AND s.started_at<s.ends_at AND s.ends_at<=?
              AND NULLIF(TRIM(s.audio_file),'') IS NOT NULL AND NULLIF(TRIM(s.text),'') IS NOT NULL
              AND NOT EXISTS (SELECT 1 FROM panel_asks a WHERE a.ask_segment_id=s.id)
-           ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1""",
-        (latest["thread_id"], channel, programme, host, latest["reply_ended_at"], now),
+           ORDER BY s.start_seq DESC, s.started_at DESC, s.rowid DESC LIMIT 1""",
+        (latest["thread_id"], channel, programme, host, latest["reply_seq"], latest["reply_ended_at"], now),
     ).fetchone()
     if comment:
         result["host_comment"] = dict(comment)

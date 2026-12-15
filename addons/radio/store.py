@@ -673,6 +673,27 @@ class RadioStore:
             if "original_sha256" not in {r["name"] for r in self.db.execute("PRAGMA table_info(station_plays)")}:
                 self.db.execute("ALTER TABLE station_plays ADD COLUMN original_sha256 TEXT")
             segment_columns = {c["name"] for c in self.db.execute("PRAGMA table_info(segments)")}
+            # Order actual starts. A reply can overtake a queued host line,
+            # and the wall clock can go backwards. Zero keeps legacy clock order.
+            if "start_seq" not in segment_columns:
+                self.db.execute("ALTER TABLE segments ADD COLUMN start_seq INTEGER NOT NULL DEFAULT 0")
+                # The prior release kept the last three starts, newest first.
+                # Preserve only that evidence. Earlier rows keep clock order.
+                tails = self.db.execute(
+                    """SELECT m.key, j.value FROM meta m,
+                           json_each(CASE WHEN json_valid(m.value) THEN m.value ELSE '[]' END) j
+                       WHERE m.key GLOB 'playout_tail:*' AND j.type='text' AND j.key BETWEEN 0 AND 2
+                       ORDER BY m.key, j.key DESC"""
+                )
+                self.db.executemany(
+                    """UPDATE segments SET start_seq=? WHERE id=? AND ?='playout_tail:'||channel
+                       AND started_at IS NOT NULL""",
+                    ((seq, row["value"], row["key"]) for seq, row in enumerate(tails, 1)),
+                )
+            self.db.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_segments_start_seq ON segments(start_seq) "
+                "WHERE start_seq>0"
+            )
             if "standby_fill" not in segment_columns:
                 # No evidence identifies Auto DJ on older rows. A station
                 # credit alone can also belong to a deliberate insertion.
@@ -1487,6 +1508,7 @@ class RadioStore:
         if row is None:
             return None
         seg = dict(row)
+        seg.pop("start_seq", None)
         # Only untimed station IDs and reel clips are transparent to queue
         # revisions. Standby music also covers silence but remains a decision.
         seg["is_fill"] = any((seg.pop("station_fill", 0), seg.pop("standby_fill", 0)))
@@ -1658,7 +1680,8 @@ class RadioStore:
             heard = self._theme_played(row["channel"], row["programme_key"], previous)
             try:
                 cur = self.db.execute(
-                    "UPDATE segments SET status = ?, started_at = ?, ends_at = ?, station_fill = ?, standby_fill = ? "
+                    "UPDATE segments SET status = ?, started_at = ?, ends_at = ?, station_fill = ?, standby_fill = ?, "
+                    "start_seq = (SELECT COALESCE(MAX(start_seq), 0) + 1 FROM segments WHERE start_seq>0) "
                     "WHERE id = ? AND status = ?",
                     (SegmentStatus.PLAYING.value, now, ends_at,
                      int(fill == FillSource.STATION), int(fill == FillSource.STANDBY), seg_id, SegmentStatus.QUEUED.value),
@@ -2612,7 +2635,19 @@ class RadioStore:
         reply = self.get_meta(f"panel_pickup:{channel}")
         if not reply or reply != ask["reply_segment_id"]:
             return False
+        question = self.get_segment(ask["ask_segment_id"])
+        if not question or question["ends_at"] is None or question["ends_at"] > now:
+            return False
         segment = self.get_segment(reply)
+        # Playout order can identify a new discussion while an earlier
+        # answer is still ahead of the corrected wall clock. As before,
+        # do not propose a song in that ambiguous interval.
+        if segment and self.db.execute(
+            """SELECT 1 FROM segments WHERE channel=? AND started_at>? AND programme_key=?
+               AND kind='voice' AND is_panel=1 AND status='finished' LIMIT 1""",
+            (channel, now, segment["programme_key"]),
+        ).fetchone():
+            return False
         return bool(segment and segment["status"] == SegmentStatus.FINISHED
                     and segment["ends_at"] is not None and segment["ends_at"] <= now)
 
@@ -3062,7 +3097,8 @@ class RadioStore:
                 WHERE a.state='answered'
                   AND a.id=(SELECT id FROM panel_asks WHERE channel=? AND thread_id=?
                             ORDER BY turn_index LIMIT 1)
-                  AND q.status='finished' AND r.status='finished' AND r.started_at>=q.started_at
+                  AND q.status='finished' AND r.status='finished'
+                  AND (r.start_seq,r.started_at)>=(q.start_seq,q.started_at)
                   AND q.text IS NOT NULL AND r.text IS NOT NULL
                   AND NULLIF(TRIM(q.audio_file),'') IS NOT NULL AND NULLIF(TRIM(r.audio_file),'') IS NOT NULL""",
             (channel, thread_id),
@@ -3080,7 +3116,7 @@ class RadioStore:
             SELECT * FROM segments INDEXED BY idx_segments_thread
             WHERE thread_id = ? AND channel = ? AND started_at IS NOT NULL
               AND status IN (?, ?)
-            ORDER BY started_at DESC, rowid DESC LIMIT ?
+            ORDER BY start_seq DESC, started_at DESC, rowid DESC LIMIT ?
             """,
             (thread_id, channel, SegmentStatus.PLAYING.value, SegmentStatus.FINISHED.value, limit),
         ).fetchall()
@@ -3738,7 +3774,7 @@ class RadioStore:
             """
             SELECT a.id, a.ask_segment_id, a.thread_id, a.turn_index, a.host, a.guest, a.state, a.updated_at AS decision_at,
                    q.text AS question, q.status AS question_status, q.started_at AS asked_at, q.ends_at,
-                   q.rowid AS question_order,
+                   q.rowid AS question_order, q.start_seq AS question_seq, r.start_seq AS reply_seq,
                    r.text AS answer, r.status AS reply_status, r.started_at AS replied_at, r.ends_at AS reply_ended_at
             FROM panel_asks a
             JOIN segments q ON q.id = a.ask_segment_id AND q.channel = a.channel
@@ -3753,7 +3789,7 @@ class RadioStore:
                     (r.status = 'queued' AND r.started_at IS NULL
                         AND r.created_at >= :start AND r.created_at < :end)
                     OR (r.status IN ('playing', 'finished', 'skipped')
-                        AND r.started_at >= q.started_at AND r.started_at < :end)
+                        AND (r.start_seq,r.started_at) >= (q.start_seq,q.started_at) AND r.started_at < :end)
                 )
             WHERE q.channel = :channel AND q.status IN ('playing', 'finished', 'skipped')
                 AND (:key IS NULL OR q.programme_key = :key)
@@ -3765,7 +3801,7 @@ class RadioStore:
                     r.started_at >= :start OR (a.state IN ('declined','expired') AND a.updated_at < :end
                       AND (a.updated_at >= :start OR a.updated_at > :after
                            OR (a.updated_at = :after AND a.ask_segment_id = :previous_id))))))
-            ORDER BY r.started_at DESC, a.turn_index DESC
+            ORDER BY r.start_seq DESC, r.started_at DESC, a.turn_index DESC
             """,
             params,
         )

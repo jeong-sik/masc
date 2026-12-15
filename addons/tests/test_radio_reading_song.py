@@ -172,6 +172,67 @@ class ReadingSongAirTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.next())["text"], "D")
         self.assertEqual(self.voice.calls, [])
 
+    async def test_a_presenter_track_cut_short_by_a_shift_is_not_a_finished_song(self):
+        started = kst(DAY - 1, 19)
+        store = self.station.store
+        store.upsert_track(track_id="songaaaaaa1", source=TrackSource.YOUTUBE, artist="Kim",
+                           title="Cut short", seconds=225, now=started)
+        segment = store.enqueue_segment(channel="main", kind=SegmentKind.TRACK, duration=225,
+                                        speaker="host-a", speaker_name="Host A", track_id="songaaaaaa1",
+                                        programme_key="earlier", now=started)
+        # The ordinary end-of-slot tick finishes a segment clamped to the cut.
+        store.start_segment(segment["id"], started, until=started + 15)
+        store.finish_segment(segment["id"], SegmentStatus.FINISHED, started + 15)
+        self.aired("songaaaaaa2", kst(DAY - 1, 20))
+        await self.read_block(kst(DAY, 0))
+        self.assertEqual(await self.song_break(), "songaaaaaa2")
+
+    async def test_a_song_expiring_while_the_closing_piece_airs_yields_to_a_current_song(self):
+        # C airs from +135 through +185. The old performance is already
+        # outside the week when its proposed introduction would air.
+        self.aired("songaaaaaa1", kst(DAY - 7, 0) + 136, seconds=20)
+        self.aired("songaaaaaa2", kst(DAY - 1, 19))
+        await self.read_block(kst(DAY, 0))
+        self.assertEqual(await self.song_break(), "songaaaaaa2")
+
+    async def test_a_late_tick_does_not_admit_an_intro_whose_song_has_aged_out(self):
+        self.aired("songaaaaaa1", kst(DAY - 7, 0) + 186, seconds=20)
+        await self.read_block(kst(DAY, 0))
+        self.assertEqual(len(self.voice.calls), 1)
+        self.assertEqual(present(await self.at(kst(DAY, 0) + 210))["text"], "D")
+
+    async def test_a_catalog_change_before_the_introduction_does_not_air_stale_credits(self):
+        self.aired("songaaaaaa1", kst(DAY - 1, 19), title="Old title")
+        await self.read_block(kst(DAY, 0))
+        self.station.store.upsert_track(track_id="songaaaaaa1", source=TrackSource.YOUTUBE,
+                                        artist="Park", title="New title", seconds=200, now=kst(DAY, 0) + 140)
+        self.assertEqual((await self.next())["text"], "D")
+
+    async def test_a_long_stall_after_the_intro_does_not_reduce_a_song_to_seven_seconds(self):
+        cut = kst(DAY, 2)
+        self.aired("songaaaaaa1", kst(DAY - 1, 19), seconds=177)
+        await self.read_block(cut - 370)
+        intro = await self.next()
+        self.assertEqual(intro["ends_at"] + 177, cut)
+        following = await self.at(cut - 7)
+        self.assertTrue(following is None or following["kind"] != SegmentKind.TRACK)
+
+    async def test_a_song_delayed_after_its_intro_cannot_overrun_an_hourly_spot(self):
+        clips = [StationClip("Station ID", "Station ID", "station-id.mp3", 9, None),
+                 StationClip("Our music", "Station original", "station-music.mp3", 34, 5, Rotation("original")),
+                 StationClip("Sponsor", "Sponsor message", "station-ad.mp3", 12, None,
+                             Rotation("ad", start=kst(DAY, 0), end=kst(DAY, 23), minute=6))]
+        for clip in clips:
+            (self.station.store.audio_dir / clip.filename).write_bytes(b"ID3" + clip.filename.encode())
+        self.station.air.breaks = StationBreaks(self.station.store.audio_dir, clips)
+        self.aired("songaaaaaa1", kst(DAY - 1, 19), seconds=167)
+        await self.read_block(kst(DAY, 0))
+        intro = await self.next()
+        self.assertEqual(intro["ends_at"] + 167, kst(DAY, 0, 6))
+        following = present(await self.at(intro["ends_at"] + 7))
+        self.assertNotEqual(following["kind"], SegmentKind.TRACK)
+        self.assertLessEqual(following["ends_at"], kst(DAY, 0, 6))
+
     async def test_the_song_aired_least_recently_comes_first(self):
         self.aired("songaaaaaa1", kst(DAY - 3, 19))
         self.aired("songaaaaaa2", kst(DAY - 2, 19))
@@ -225,6 +286,14 @@ class ReadingSongAirTest(unittest.IsolatedAsyncioTestCase):
         _, song = await self.near_the_end(177, late=0.5)
         self.assertEqual((song["kind"], song["ends_at"]), (SegmentKind.TRACK, kst(DAY, 2)))
 
+    async def test_a_whole_second_short_of_the_song_returns_to_the_book(self):
+        _, following = await self.near_the_end(177, late=1)
+        self.assertEqual(following["text"], "unsu resume")
+
+    async def test_a_late_tick_after_the_introduction_still_plays_a_song_that_fits(self):
+        _, song = await self.near_the_end(176, late=0.5)
+        self.assertEqual((song["kind"], song["ends_at"]), (SegmentKind.TRACK, kst(DAY, 2) - 0.5))
+
     async def test_a_song_that_leaves_no_room_for_its_introduction_is_passed(self):
         following, _ = await self.near_the_end(183)
         self.assertEqual(following["text"], "D")
@@ -256,6 +325,31 @@ class ReadingSongAirTest(unittest.IsolatedAsyncioTestCase):
         with patch.object(self.station.air.scripts, "reserved_tracks", return_value={"songaaaaaa1"}):
             self.assertEqual((await self.next())["text"], "D")
 
+    async def test_regrouped_credits_with_the_same_display_label_withdraw_the_introduction(self):
+        self.aired("songaaaaaa1", kst(DAY - 1, 19), title="Cho - Summer")
+        await self.read_block(kst(DAY, 0))
+        self.station.store.upsert_track(track_id="songaaaaaa1", source=TrackSource.YOUTUBE,
+                                        artist="Kim - Cho", title="Summer", seconds=200, now=kst(DAY, 0) + 140)
+        self.assertEqual((await self.next())["text"], "D")
+
+    async def test_a_restart_checks_the_spoken_credit_when_the_display_label_is_unchanged(self):
+        self.aired("songaaaaaa1", kst(DAY - 1, 19), title="Cho - Summer")
+        await self.read_block(kst(DAY, 0))
+        intro = await self.next()
+        self.assertIn("Kim의 Cho - Summer", intro["text"])
+        self.station.store.upsert_track(track_id="songaaaaaa1", source=TrackSource.YOUTUBE, artist="Kim - Cho",
+                                        title="Summer", seconds=200, now=intro["started_at"] + 1)
+        await self.reboot(intro["started_at"] + 2)
+        self.assertEqual((await self.next())["text"], "unsu resume")
+
+    async def test_an_edit_while_the_intro_airs_does_not_play_a_different_credit(self):
+        self.aired("songaaaaaa1", kst(DAY - 1, 19), title="Night Song")
+        await self.read_block(kst(DAY, 0))
+        intro = await self.next()
+        self.station.store.upsert_track(track_id="songaaaaaa1", source=TrackSource.YOUTUBE, artist="New",
+                                        title="Another song", seconds=180, now=intro["started_at"] + 1)
+        self.assertEqual((await self.next())["text"], "unsu resume")
+
     async def test_a_reservation_made_during_the_introduction_does_not_take_its_song_back(self):
         self.aired("songaaaaaa1", kst(DAY - 1, 19))
         await self.read_block(kst(DAY, 0))
@@ -276,6 +370,58 @@ class ReadingSongAirTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((again["text"], again["id"] != c["id"]), ("C", True))
         self.assertEqual(await self.song_break(), "songaaaaaa1")
 
+    async def test_a_recording_completed_after_the_boundary_cannot_overtake_a_late_tick(self):
+        self.aired("songaaaaaa1", kst(DAY - 1, 19))
+        release = asyncio.Event()
+        record = self.voice.synthesize
+
+        async def delayed(*args, **kwargs):
+            result = await record(*args, **kwargs)
+            await release.wait()
+            return result
+
+        with patch.object(self.voice, "synthesize", delayed):
+            await self.read_block(kst(DAY, 0))
+            closing = present(self.station.store.current_segment("main"))
+            late = closing["ends_at"] + 0.1
+            self.station.clock.now = late
+            release.set()
+            await asyncio.sleep(0)
+            following = present(await self.at(late))
+        self.assertEqual(following["text"], "D")
+
+    async def test_a_new_hourly_ad_between_the_introduction_and_song_withdraws_the_hint(self):
+        self.aired("songaaaaaa1", kst(DAY - 1, 19))
+        await self.read_block(kst(DAY, 0))
+        air, st = self.station.air, self.station.config.station
+        closing = present(await self.at(kst(DAY, 0) + 180))
+        prior = present(air.next_station_voice(st.channel("main"), st, self.station.clock.now, closing))
+        # C ends at +185. The new stop at +300 admits D, but not the 8+200 second pair.
+        clips = [StationClip("Station ID", "Station ID", "station-id.mp3", 9, None),
+                 StationClip("Our music", "Station original", "station-music.mp3", 34, 5, Rotation("original")),
+                 StationClip("Sponsor", "Sponsor message", "station-ad.mp3", 12, None,
+                             Rotation("ad", start=kst(DAY, 0), end=kst(DAY, 23), minute=5))]
+        for clip in clips:
+            (self.station.store.audio_dir / clip.filename).write_bytes(b"ID3" + clip.filename.encode())
+        air.breaks = StationBreaks(self.station.store.audio_dir, clips)
+        closing = present(await self.at(kst(DAY, 0) + 181))
+        hint = air.next_station_voice(st.channel("main"), st, self.station.clock.now, closing)
+        following = await self.next()
+        self.assertEqual(following["text"], "D")
+        self.assertNotEqual(hint, prior)
+        self.assertEqual(hint, (following["id"], following["audio_file"]))
+
+    async def test_a_new_reservation_withdraws_the_song_hint_in_favour_of_the_next_reading(self):
+        self.aired("songaaaaaa1", kst(DAY - 1, 19))
+        await self.read_block(kst(DAY, 0))
+        air, st = self.station.air, self.station.config.station
+        with patch.object(air.scripts, "reserved_tracks", return_value={"songaaaaaa1"}):
+            closing = present(await self.at(kst(DAY, 0) + 180))
+            hint = air.next_station_voice(st.channel("main"), st, self.station.clock.now, closing)
+            following = await self.next()
+        self.assertEqual(following["text"], "D")
+        self.assertEqual(hint, (following["id"], following["audio_file"]))
+
     async def test_receivers_buffer_the_introduction_under_the_id_it_airs_with(self):
         self.aired("songaaaaaa1", kst(DAY - 1, 19))
         await self.read_block(kst(DAY, 0))
@@ -288,6 +434,45 @@ class ReadingSongAirTest(unittest.IsolatedAsyncioTestCase):
         hint = present(air.next_station_voice(st.channel("main"), st, self.station.clock.now, closing))
         intro = await self.next()
         self.assertEqual(hint, (intro["id"], intro["audio_file"]))
+
+    def exclude_reading_video(self, video: str):
+        settings = self.station.data_dir / "station.toml"
+        settings.write_text(settings.read_text().replace(
+            "[station]", f'[station]\nunavailable_youtube_embeds = ["{video}"]', 1,
+        ))
+        self.station.config.reload_strict()
+
+    async def test_reading_skips_a_rejected_embed_and_introduces_another_recording(self):
+        self.aired("songaaaaaa1", kst(DAY - 3, 19))
+        self.aired("songaaaaaa2", kst(DAY - 1, 19))
+        self.exclude_reading_video("songaaaaaa1")
+        await self.read_block(kst(DAY, 0))
+        self.assertEqual(await self.song_break(), "songaaaaaa2")
+        self.assertEqual(len(self.voice.calls), 1)
+
+    async def test_reading_withdraws_a_rejected_embed_before_introduction_and_buffers_the_next_body(self):
+        self.aired("songaaaaaa1", kst(DAY - 1, 19))
+        await self.read_block(kst(DAY, 0))
+        air, st = self.station.air, self.station.config.station
+        closing = present(await self.at(kst(DAY, 0) + 180))
+        self.assertIsNotNone(air.next_station_voice(st.channel("main"), st, self.station.clock.now, closing))
+        self.exclude_reading_video("songaaaaaa1")
+        st = self.station.config.station
+        self.assertIsNone(air.next_station_voice(st.channel("main"), st, self.station.clock.now, closing))
+        closing = present(await self.at(kst(DAY, 0) + 181))
+        hint = air.next_station_voice(st.channel("main"), st, self.station.clock.now, closing)
+        following = await self.next()
+        self.assertEqual(following["text"], "D")
+        self.assertEqual(hint, (following["id"], following["audio_file"]))
+
+    async def test_reading_does_not_swap_or_start_an_embed_rejected_during_the_intro(self):
+        self.aired("songaaaaaa1", kst(DAY - 3, 19))
+        self.aired("songaaaaaa2", kst(DAY - 1, 19))
+        await self.read_block(kst(DAY, 0))
+        intro = await self.next()
+        self.assertIn("Song 1", intro["text"])
+        self.exclude_reading_video("songaaaaaa1")
+        self.assertEqual([(await self.next())["text"] for _ in range(2)], ["unsu resume", "D"])
 
     async def test_an_hourly_ad_due_at_the_boundary_airs_first_and_takes_the_hint(self):
         clips = [StationClip("Station ID", "Station ID", "station-id.mp3", 9, None),
@@ -306,6 +491,50 @@ class ReadingSongAirTest(unittest.IsolatedAsyncioTestCase):
         spot = await self.next()
         self.assertEqual((spot["title"], hint), ("Sponsor", (spot["id"], spot["audio_file"])))
         self.assertEqual(await self.song_break(), "songaaaaaa1")
+
+    async def reboot(self, when: float):
+        from air import AirEngine
+        from models import LiveConfig
+        from store import RadioStore
+
+        station = self.station
+        await station.air.shutdown()
+        station.store.close()
+        station.store = RadioStore(station.state_dir)
+        self.addCleanup(station.store.close)
+        station.config = LiveConfig(station.data_dir)
+        station.clock.now = when
+        air = AirEngine(station.store, station.config, self.voice, clock=station.clock)
+        air.readings = station.air.readings
+        station.air = air
+        air.reconcile_on_boot()
+        return await self.at(when)
+
+    async def test_restarting_during_the_intro_keeps_only_the_announced_recording(self):
+        # Two recordings share the same credits. The older one was reserved.
+        self.aired("songaaaaaa1", kst(DAY - 2, 19), title="Same")
+        self.aired("songaaaaaa2", kst(DAY - 1, 19), title="Same")
+        with patch.object(self.station.air.scripts, "reserved_tracks", return_value={"songaaaaaa1"}):
+            await self.read_block(kst(DAY, 0))
+            intro = await self.next()
+        self.assertEqual(intro["text"], "책을 잠시 덮고 노래 한 곡 듣겠습니다. Kim의 Same.")
+        live = present(await self.reboot(intro["started_at"] + 1))
+        self.assertEqual(live["id"], intro["id"])
+        self.assertIsNone(live["track"])
+        with patch.object(self.station.air.scripts, "reserved_tracks", return_value={"songaaaaaa2"}):
+            song = await self.next()
+        self.assertEqual(song["track_id"], "songaaaaaa2")
+        self.assertEqual(self.fills(song), (0, 1))
+        self.assertEqual(present(await self.reboot(song["started_at"] + 1))["id"], song["id"])
+        self.assertEqual([(await self.next())["text"] for _ in range(2)], ["unsu resume", "D"])
+        self.assertEqual(len(self.voice.calls), 1)
+
+    async def test_restarting_after_the_intro_deadline_does_not_guess_that_it_was_heard(self):
+        self.aired("songaaaaaa1", kst(DAY - 1, 19))
+        await self.read_block(kst(DAY, 0))
+        intro = await self.next()
+        after = present(await self.reboot(intro["ends_at"] + 1))
+        self.assertNotEqual(after["kind"], SegmentKind.TRACK)
 
     async def test_a_paused_introduction_does_not_lead_into_its_song(self):
         self.aired("songaaaaaa1", kst(DAY - 1, 19))

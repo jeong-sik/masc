@@ -522,10 +522,14 @@ While the block's last piece airs, the station records one line, "책을 잠시 
 both end before the programme and before the next hourly ad; a song the
 recorded line leaves no room for gives way to the next one that fits. Without
 a song that fits, or if the recording fails, the next block starts at once.
-Once the line has aired in full, its song follows; a line cut by a pause
-leads back to the book. After the song the book continues with its resume
-line. The choice is kept in memory, so after a restart the block counts from
-the programme's last song.
+When the line finishes, the station rechecks the recording's credits and
+the time left. A song that would delay an hourly ad or overrun the programme
+by at least a second is skipped. A fractional overrun at a programme change
+is cut at the scheduled time. If the service restarts during the introduction,
+the same recording can follow it. If the introduction was interrupted,
+its deadline passed during the restart, or the recording can no longer be
+confirmed, the station returns to the book. After a song it plays the resume
+line. On restart the block counts from the programme's last song.
 
 In `radio_status`, the presenter's own `my_active_shift.pending_script` is
 the first outstanding host draft for the current programme, or null. It

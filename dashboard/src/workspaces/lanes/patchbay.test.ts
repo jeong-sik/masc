@@ -2974,6 +2974,10 @@ describe('PatchbayRack DOM integration', () => {
     expect(item.textContent).toContain('1선')
     expect(item.textContent).toContain('조정자 Keeper 자리')
     expect(item.disabled).toBe(false)
+    // A template row draws a cover like a preset row: the template names none, so its text picks one.
+    expect(item.querySelector('.lh-tile')?.getAttribute('data-has-cover')).toBe('true')
+    expect(item.querySelector('img.lh-cover-img')).not.toBeNull()
+    expect(item.querySelector('.pb-pop-badge[data-archetype="pipeline"]')).not.toBeNull()
 
     const toastMark = Math.max(0, ...shellToasts.peek().map((t) => t.id))
     await act(async () => {
@@ -6249,8 +6253,8 @@ describe('patchbay-presets cartridge invariants', () => {
     const seenCovers = new Set<string>()
 
     for (const preset of PATCHBAY_PRESETS) {
-      seenArchetypes.add(preset.archetype)
-      seenCovers.add(preset.cover)
+      seenArchetypes.add(preset.patch.archetype ?? '')
+      seenCovers.add(preset.patch.cover ?? '')
       expect(preset.summary.trim().length).toBeGreaterThan(0)
       expect(findPatchbayPreset(preset.id)?.id).toBe(preset.id)
       expect(validatePatchSlug(preset.patch.id)).toBe(true)
@@ -6990,7 +6994,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
     expect(omitted).not.toContain('archetype =')
     expect(omitted).not.toContain('cover =')
 
-    expect(PATCHBAY_PRESETS.map((p) => [p.id, p.archetype, p.cover])).toEqual([
+    expect(PATCHBAY_PRESETS.map((p) => [p.id, p.patch.archetype, p.patch.cover])).toEqual([
       ['preset-starter-handoff', 'pipeline', 'design-atelier'],
       ['preset-solo-workbench', 'solo', 'solo-workbench'],
       ['preset-tool-tapout-rescue', 'watch', 'incident-rescue'],
@@ -7005,8 +7009,8 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
     ])
     for (const preset of PATCHBAY_PRESETS) {
       expect(preset.patch.toml).toContain('operator_authority = false')
-      expect(preset.patch.toml).toContain(`archetype = "${preset.archetype}"`)
-      expect(preset.patch.toml).toContain(`cover = "${preset.cover}"`)
+      expect(preset.patch.toml).toContain(`archetype = "${preset.patch.archetype}"`)
+      expect(preset.patch.toml).toContain(`cover = "${preset.patch.cover}"`)
     }
   })
 

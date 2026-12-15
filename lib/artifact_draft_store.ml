@@ -1137,6 +1137,7 @@ let image_ext_of_supported_mime = function
   | Attachment_store.Image_webp -> Some ".webp"
   | Attachment_store.Image_gif -> Some ".gif"
   | Attachment_store.Document _
+  | Attachment_store.Text _
   | Attachment_store.Audio_mpeg
   | Attachment_store.Audio_wav
   | Attachment_store.Audio_ogg
@@ -1153,6 +1154,7 @@ let hwpx_image_ext_of_supported_mime = function
   | Attachment_store.Image_webp
   | Attachment_store.Image_gif
   | Attachment_store.Document _
+  | Attachment_store.Text _
   | Attachment_store.Audio_mpeg
   | Attachment_store.Audio_wav
   | Attachment_store.Audio_ogg

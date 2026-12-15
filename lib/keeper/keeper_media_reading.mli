@@ -13,6 +13,12 @@ val reader_identity :
     blank. This identifies the host's declaration, not authenticated remote
     code, account identity or executable bytes. *)
 
+type text_refusal =
+  | Output_too_large of { bytes : int; maximum : int }
+      (** The text is longer than {!max_inline_text_bytes}. It is not cut;
+          the original stays in the attachment store. *)
+  | Not_text of Text_format.body_fault
+
 type reader_failure =
   | Temporary_file_failed
   | Temporary_write_failed
@@ -21,8 +27,12 @@ type reader_failure =
   | Pdf_failed of Verification_pdf_inspection.error
   | Document_refused of Document_renderer.refusal
   | Document_unavailable of Document_renderer.unavailable
+  | Text_refused of text_refusal
   | Empty_extraction
   | Empty_reading
+
+val max_inline_text_bytes : int
+(** 256 KiB: the longest text attachment [builtin.text] puts into a turn. *)
 
 type reader
 val reader :
@@ -44,8 +54,9 @@ val production_readers
   :  base_path:string
   -> account_request:Runtime_account_access.request
   -> resolver
-(** Resolves the current built-in STT, PDF ([builtin.pdf_text]), or 8-format
-    Office/HWP document ([builtin.document_text]) reader. STT and
+(** Resolves the current built-in STT, PDF ([builtin.pdf_text]), 8-format
+    Office/HWP document ([builtin.document_text]), or text attachment
+    ([builtin.text], up to {!max_inline_text_bytes}) reader. STT and
     [builtin.document_text] capture their declaration/renderer identity before
     cache lookup and execute that same snapshot. STT sends a key of the host
     only when [account_request] is shared the accounts of the host

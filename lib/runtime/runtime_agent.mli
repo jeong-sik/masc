@@ -297,9 +297,9 @@ val input_capabilities_of_runtime :
     Used by reroute, candidate projection, and image delegation. *)
 
 val document_read_as_text : media_type:string -> bool
-(** [true] for the eight {!Document_format} formats other than PDF. A
-    provider document block carries PDF only, so the Keeper reads these into
-    text for every runtime: they add no input modality to a turn, and the
+(** [true] for the eight {!Document_format} formats other than PDF and for
+    the {!Text_format} MIME types. A provider document block carries PDF
+    only, so the Keeper reads these into text for every runtime: they add no input modality to a turn, and the
     capability gate before a provider call refuses one that is still a
     document block. *)
 

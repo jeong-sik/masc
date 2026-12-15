@@ -109,6 +109,7 @@ type supported_mime =
   | Image_webp
   | Image_gif
   | Document of Document_format.t
+  | Text of Text_format.t
   | Audio_mpeg
   | Audio_wav
   | Audio_ogg
@@ -125,6 +126,7 @@ let mime_to_string = function
   | Image_webp -> "image/webp"
   | Image_gif -> "image/gif"
   | Document format -> Document_format.wire_mime format
+  | Text format -> Text_format.wire_mime format
   | Audio_mpeg -> "audio/mpeg"
   | Audio_wav -> "audio/wav"
   | Audio_ogg -> "audio/ogg"
@@ -140,7 +142,7 @@ let media_kind_of_mime = function
   | Image_png | Image_jpeg | Image_webp | Image_gif -> Image
   | Audio_mpeg | Audio_wav | Audio_ogg | Audio_midi | Audio_mp4 | Audio_webm -> Audio
   | Video_mp4 | Video_webm | Video_quicktime -> Video
-  | Document _ -> Document
+  | Document _ | Text _ -> Document
 ;;
 
 let extension_of_mime = function
@@ -149,6 +151,7 @@ let extension_of_mime = function
   | Image_webp -> ".webp"
   | Image_gif -> ".gif"
   | Document format -> Document_format.extension format
+  | Text format -> Text_format.extension format
   | Audio_mpeg -> ".mp3"
   | Audio_wav -> ".wav"
   | Audio_ogg -> ".ogg"
@@ -181,7 +184,10 @@ let supported_mime_of_normalized = function
   | "application/vnd.haansoft-hwp" | "application/x-hwp-v5" -> Some (Document Document_format.Hwp)
   | "application/x-hwpx" | "application/vnd.hancom.hwpx" | "application/x-hwp+zip" ->
     Some (Document Document_format.Hwpx)
-  | other -> Option.map (fun format -> Document format) (Document_format.of_wire_mime other)
+  | other ->
+    (match Document_format.of_wire_mime other with
+     | Some format -> Some (Document format)
+     | None -> Option.map (fun format -> Text format) (Text_format.of_mime other))
 ;;
 
 let normalize_mime_header raw =
@@ -207,10 +213,13 @@ let is_forbidden_declared_mime normalized =
 ;;
 
 let looks_like_forbidden_active_content bytes =
-  let len = String.length bytes in
+  (* A text body may open with a UTF-8 byte order mark; markup behind it is
+     still markup. *)
+  let body = Text_format.strip_utf8_bom bytes in
+  let len = String.length body in
   let prefix_len = min len 512 in
   let slice =
-    String.sub bytes 0 prefix_len |> String.trim |> String.lowercase_ascii
+    String.sub body 0 prefix_len |> String.trim |> String.lowercase_ascii
   in
   if String.starts_with ~prefix:"<svg" slice
   then Some "image/svg+xml"
@@ -552,6 +561,7 @@ let image_dimensions_of_mime mime bytes =
   | Image_gif -> gif_dimensions bytes
   | Image_webp -> webp_dimensions bytes
   | Document _
+  | Text _
   | Audio_mpeg
   | Audio_wav
   | Audio_ogg
@@ -1640,6 +1650,27 @@ let prune_ephemeral_keeper_unlocked
       sorted)
 ;;
 
+let opaque_binary_mime = "application/octet-stream"
+
+(* Bytes no signature names are text only when the body is UTF-8 without
+   binary control bytes and the declaration is absent, opaque, or one of the
+   closed text types. Any other declaration is refused (RFC
+   a-keeper-answers-slack-with-rich-blocks-and-files §3.5). *)
+let text_of_unrecognized ~declared bytes =
+  let refused = Error (Unsupported_or_unknown_format { declared_mime = declared }) in
+  match Text_format.body_fault bytes with
+  | Some (Text_format.Not_utf8 | Text_format.Control_byte _) -> refused
+  | None ->
+    (match declared with
+     | None -> Ok (Text Text_format.Plain)
+     | Some declared when String.equal declared opaque_binary_mime ->
+       Ok (Text Text_format.Plain)
+     | Some declared ->
+       (match Text_format.of_mime declared with
+        | Some format -> Ok (Text format)
+        | None -> refused))
+;;
+
 let validate_mime ~declared_mime ~bytes ~sniffed =
   let normalized_declared =
     Option.bind declared_mime (fun raw ->
@@ -1654,8 +1685,7 @@ let validate_mime ~declared_mime ~bytes ~sniffed =
      | Unrecognized ->
        (match looks_like_forbidden_active_content bytes with
         | Some forbidden -> Error (Forbidden_mime forbidden)
-        | None ->
-          Error (Unsupported_or_unknown_format { declared_mime = normalized_declared }))
+        | None -> text_of_unrecognized ~declared:normalized_declared bytes)
      | Supported sniffed ->
        (match normalized_declared with
         | None | Some "application/octet-stream" -> Ok sniffed
@@ -1666,10 +1696,23 @@ let validate_mime ~declared_mime ~bytes ~sniffed =
              Error (Mime_mismatch { declared; sniffed = mime_to_string sniffed }))))
 ;;
 
-let opaque_binary_mime = "application/octet-stream"
-
 let is_opaque_binary (meta : meta) =
   String.equal meta.mime_type opaque_binary_mime
+;;
+
+let text_content_type = "text/plain; charset=utf-8"
+
+let served_content_type (meta : meta) =
+  if is_opaque_binary meta
+  then opaque_binary_mime
+  else (
+    match mime_of_string meta.mime_type with
+    | Some (Text _) -> text_content_type
+    | Some
+        ( Image_png | Image_jpeg | Image_webp | Image_gif | Document _ | Audio_mpeg
+        | Audio_wav | Audio_ogg | Audio_midi | Audio_mp4 | Audio_webm | Video_mp4
+        | Video_webm | Video_quicktime )
+    | None -> meta.mime_type)
 ;;
 
 let persist_verified
@@ -1833,8 +1876,7 @@ let put
            (match media_kind_of_mime mime with
             | Video -> max_video_bytes ()
             | Image | Audio | Document -> max_bytes ())
-         | Password_protected _ -> max_bytes ()
-         | Unrecognized -> max (max_bytes ()) (max_video_bytes ()))
+         | Password_protected _ | Unrecognized -> max_bytes ())
     in
     if actual > pre_limit
     then Error (Payload_too_large { actual; maximum = pre_limit })
@@ -2665,6 +2707,7 @@ let resize_png_to_cache_path
                    | Image_webp
                    | Image_gif
                    | Document _
+                   | Text _
                    | Audio_mpeg
                    | Audio_wav
                    | Audio_ogg
@@ -2721,6 +2764,7 @@ let resize_png_to_cache_path
         | Image_webp
         | Image_gif
         | Document _
+        | Text _
         | Audio_mpeg
         | Audio_wav
         | Audio_ogg

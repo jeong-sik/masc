@@ -5766,6 +5766,7 @@
 
 (include stanzas/test_keeper_media_reading_reply.inc)
 (include stanzas/test_keeper_media_reading_outcome.inc)
+(include stanzas/test_keeper_media_reading_text.inc)
 (include stanzas/test_keeper_media_reading_producer.inc)
 
 (test

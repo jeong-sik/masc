@@ -2,7 +2,7 @@
  * Shared Upload-First `<AttachmentComposer>` used by both Keeper Chat and Board.
  *
  * - File picker (`ATTACHMENT_INPUT_ACCEPT`: images, 9-format PDF/HWP/Office documents,
- *   audio/MIDI, and video), clipboard paste (`onPaste`), and drag-and-drop (`onDrop`
+ *   text files, audio/MIDI, and video), clipboard paste (`onPaste`), and drag-and-drop (`onDrop`
  *   with visual drag-over highlight).
  * - Immediate upload to `POST /api/v1/attachments` with upload progress, retry on error,
  *   and thumbnail preview chip tray (`<img>` or format badge + dimensions + filename + size + remove `×`).

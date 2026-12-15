@@ -708,9 +708,7 @@ let serve_loaded_meta
         && query.target_format = Attachment_store.Native_format
         && Option.is_none query.max_px
       in
-      let content_type =
-        if opaque then "application/octet-stream" else meta.mime_type
-      in
+      let content_type = Attachment_store.served_content_type meta in
       match is_raw_native, parse_byte_range ~total:meta.bytes request with
       | true, Satisfiable { start_pos; end_pos } ->
         let slice_len = end_pos - start_pos + 1 in
@@ -945,7 +943,8 @@ let document_format_of_meta (meta : Attachment_store.meta) : Document_format.t o
     match Attachment_store.mime_of_string meta.mime_type with
     | Some (Attachment_store.Document fmt) -> Some fmt
     | Some
-        ( Attachment_store.Image_png
+        ( Attachment_store.Text _
+        | Attachment_store.Image_png
         | Attachment_store.Image_jpeg
         | Attachment_store.Image_webp
         | Attachment_store.Image_gif

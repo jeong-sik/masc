@@ -65,6 +65,12 @@ let admit_stream ~state (request : Httpun.Request.t) =
       then Ok owner else Error Instance_changed
 ;;
 
+let capture_or_admit_stream ~state (request : Httpun.Request.t) =
+  match Httpun.Headers.get_multi request.headers Sse_wire.instance_header with
+  | [] -> Ok (capture_stream ~state)
+  | _ :: _ -> admit_stream ~state request
+;;
+
 let refuse_stream error reqd =
   let status, code, detail = match error with
     | Instance_required ->

@@ -156,8 +156,12 @@ let test_connector_scope () = with_workspace (fun ~state ~clock:_ ~router ~fx ->
     let status, _, _ = request ~body:"{}" router path (auth @ headers) in status in
   check int "the selected instance is required" 400 (post []);
   let pinned = [Sse_wire.instance_header, original] in
+  let status, _, _ = request router query (auth @ pinned @ pinned) in
+  check int "ambiguous picker scope refused" 400 status;
   check int "valid scope still needs a selection" 400 (post pinned);
   replace state;
+  let status, _, _ = request router query (auth @ pinned) in
+  check int "replacement retires the roster before listing accounts" 409 status;
   check int "replace at the same path retires selection before parsing" 409 (post pinned))
 ;;
 

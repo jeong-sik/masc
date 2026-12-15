@@ -19,6 +19,12 @@ val admit_stream :
 (** Require exactly one instance header identifying the caller's original
     observation. Never infer it from the workspace current at request time. *)
 
+val capture_or_admit_stream :
+  state:Mcp_server.server_state -> Httpun.Request.t ->
+  (stream_owner, stream_admission_error) result
+(** A bootstrap request can discover its instance. Once an observer header
+    is present it must pass the same checks as {!admit_stream}. *)
+
 val stream_config : stream_owner -> Workspace.config
 val stream_instance : stream_owner -> string
 val response_headers : instance:string -> Httpun.Headers.t

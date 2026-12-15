@@ -33,10 +33,10 @@ let with_operator ~owner ~admission ~keeper ~provider_id request reqd handle =
    deliberate operator selection reads the host login. No discovery or
    renewal takes place here. *)
 let accounts state _actor (request : Httpun.Request.t) reqd =
-  match Reader.current () with
-  | None -> Server_auth_gate_wrappers.respond_request_authority_missing reqd
-  | Some admission ->
-    let owner = Scope.capture_stream ~state in
+  match Reader.current (), Scope.capture_or_admit_stream ~state request with
+  | None, _ -> Server_auth_gate_wrappers.respond_request_authority_missing reqd
+  | Some _, Error error -> Scope.refuse_stream error reqd
+  | Some admission, Ok owner ->
     match Uri.query (Uri.of_string request.target) with
     | [ "keeper", [keeper]; "provider", [provider_id] ]
     | [ "provider", [provider_id]; "keeper", [keeper] ] ->

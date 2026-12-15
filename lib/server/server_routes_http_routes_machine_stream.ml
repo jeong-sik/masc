@@ -53,12 +53,7 @@ let serve ~sw ~clock ~state ~owner ~machine ~may_read reqd =
       multi_account_caller_active caller && current ()
     | None -> false
   in
-  let headers = Httpun.Headers.of_list
-      (Http_server_eio.Response.scoped_headers ()
-       @ Server_sse_headers.stream Private_no_store
-       @ [ Sse_wire.instance_header, Scope.stream_instance owner
-         ; Server_mcp_transport_http_headers.observer_idle_timeout_header,
-           string_of_int Server_mcp_transport_http_headers.observer_idle_timeout_ms ]) in
+  let headers = Scope.private_response_headers ~instance:(Scope.stream_instance owner) in
   let response = Response.respond ~sw ~clock ~flush_headers_immediately:true
       ~stalled_after_s:Server_mcp_transport_http_headers.sse_stalled_after_s
       reqd (Httpun.Response.create ~headers `OK) in
@@ -126,11 +121,7 @@ let serve ~sw ~clock ~state ~owner ~machine ~may_read reqd =
 let add_routes ~sw ~clock router =
   router |> Server_route.get (Server_route.Token_permission permission) path
     (fun state _actor (request : Httpun.Request.t) reqd ->
-      let owner =
-        match Httpun.Headers.get_multi request.headers Sse_wire.instance_header with
-        | [] -> Ok (Scope.capture_stream ~state)
-        | _ :: _ -> Scope.admit_stream ~state request in
-      match owner with
+      match Scope.capture_or_admit_stream ~state request with
       | Error error -> Scope.refuse_stream error reqd
       | Ok owner ->
           let config = Scope.stream_config owner in

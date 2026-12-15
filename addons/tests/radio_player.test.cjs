@@ -1768,27 +1768,35 @@ function videoReceiver(options = {}) {
   };
 }
 
+async function initialVideoLoad() {
+  const timers = new Map();
+  const r = videoReceiver({ timers: {
+    setTimeout(fn, ms) { timers.set(fn, ms); return fn; },
+    clearTimeout(fn) { timers.delete(fn); },
+  } });
+  const song = track("live", { video: "A".repeat(11) });
+  r.radio.sync(song);
+  await flush();
+  async function expire() {
+    for (const [fn, ms] of [...timers]) {
+      timers.delete(fn);
+      r.advance(ms / 1000);
+      fn();
+    }
+    await flush();
+  }
+  return { r, song, expire };
+}
+
 test("a YouTube HTML5 error while the first load buffers retries on a fresh frame only once", async () => {
   for (const expired of [false, true]) {
-    const timers = new Map();
-    const r = videoReceiver({ timers: {
-      setTimeout(fn, ms) { timers.set(fn, ms); return fn; },
-      clearTimeout(fn) { timers.delete(fn); },
-    } });
-    const song = track("live", { video: "A".repeat(11) });
-    r.radio.sync(song);
-    await flush();
+    const { r, song, expire } = await initialVideoLoad();
     const first = r.events;
     r.unstarted();
     r.buffer();
     r.unstarted();
     if (expired) {
-      for (const [fn, ms] of [...timers]) {
-        timers.delete(fn);
-        r.advance(ms / 1000);
-        fn();
-      }
-      await flush();
+      await expire();
       assert.equal(r.radio.youtubePlayback(), "retry");
     }
     r.failed(5);
@@ -1810,18 +1818,54 @@ test("a YouTube HTML5 error while the first load buffers retries on a fresh fram
 });
 
 test("a pause during the first YouTube load survives a later HTML5 error", async () => {
-  const r = videoReceiver();
-  const song = track("live", { video: "A".repeat(11) });
-  r.radio.sync(song);
-  await flush();
-  r.buffer();
-  r.pause();
-  r.failed(5);
-  r.radio.sync(song, 6);
-  await flush();
-  assert.deepEqual(r.loads, [2]);
-  assert.deepEqual(r.destroyed, []);
-  r.radio.stop();
+  for (const phase of ["loading", "expired", "blocked"]) {
+    const { r, song, expire } = await initialVideoLoad();
+    r.buffer();
+    if (phase === "blocked") r.blocked();
+    if (phase === "expired") await expire();
+    r.pause();
+    r.failed(5);
+    r.radio.sync(song, 16);
+    await flush();
+    r.radio.onVisible();
+    r.radio.sync({ ...song, playing: { ...song.playing, elapsed: 25 } });
+    await flush();
+    assert.deepEqual(r.loads, [2], phase);
+    assert.deepEqual(r.destroyed, [], phase);
+    assert.equal(r.radio.youtubePlayback(), "retry", phase);
+    r.radio.unmuteNow();
+    await flush();
+    assert.deepEqual(r.loads, [2, 25], phase);
+    r.radio.stop();
+  }
+});
+
+test("a stage replacement that fails to initialize waits for the listener", async () => {
+  for (const withLine of [false, true]) {
+    const r = videoReceiver({ delayReady: true });
+    const stage = { id: "intro", show_video: true, video: "A".repeat(11), elapsed: 2, duration: 120 };
+    const air = { state: "live", stage, playing: withLine
+      ? { id: "silent", kind: "spot", elapsed: 2, duration: 120 } : null };
+    r.radio.sync(air);
+    await flush();
+    r.ready();
+    await flush();
+    r.buffer();
+    r.failed(5);
+    r.radio.sync(air, 4);
+    await flush();
+    const replacement = r.events;
+    r.failed(5);
+    await flush();
+    r.radio.sync(air, 7);
+    await flush();
+    assert.equal(r.events, replacement);
+    assert.equal(r.radio.youtubePlayback(), "retry");
+    r.radio.sync({ state: "live", playing: voice(12, 1) });
+    await flush();
+    assert.equal(r.decodes.length, 1);
+    r.radio.stop();
+  }
 });
 
 test("a mid-song YouTube HTML5 error gets one fresh player at the station position", async () => {

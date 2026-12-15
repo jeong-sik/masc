@@ -1156,13 +1156,17 @@
               } catch (_) {}
               return;
             }
+            // A block or timeout can retire the watch before a user pauses.
+            const initialBuffer = ytBufferedSeq === seq && ytPlayedSeq !== seq;
             // A pause during a source handoff wins over a later authorization.
             if (isPlaying) ytBufferPause = null;
             else if (ev.data === YT.PlayerState.PAUSED
-                && (ytBufferPause?.seq === seq || ytLastSeek?.pending || ytBufferWatch || (ytPlaying && activeRoute &&
-                    (activeFallbackMeta?.appleSong || listening?.holdOnPause(lastSyncOnAir))))) {
+                && (initialBuffer || ytBufferPause?.seq === seq || ytLastSeek?.pending || ytBufferWatch ||
+                    (ytPlaying && activeRoute &&
+                     (activeFallbackMeta?.appleSong || listening?.holdOnPause(lastSyncOnAir))))) {
               const prior = ytBufferPause?.seq === seq ? ytBufferPause : null;
-              ytBufferPause = { seq: ytLoadSeq, phase: ytBufferWatch?.phase ?? prior?.phase };
+              const phase = ytBufferWatch?.phase ?? prior?.phase ?? (initialBuffer ? "loading" : undefined);
+              ytBufferPause = { seq: ytLoadSeq, phase };
               if (prior?.retryOnReturn) requestGesture();
               // Supersede a choice waiting for the first poll after focus.
               // The saved preference still applies to the next song.
@@ -3192,13 +3196,7 @@
           activeKind = "track";
           activeSource = "youtube";
           startMeterLoop();
-          playYouTube(stageStandaloneYt, playbackClock(stage), mySeq).catch(() => {
-            if (mySeq === seq) {
-              activeSegId = null;
-              activeKind = null;
-              activeSource = null;
-            }
-          });
+          playYouTube(stageStandaloneYt, playbackClock(stage), mySeq).catch(() => youtubeFailed(mySeq));
           return;
         }
         // A visual-only stage is still live. Retire pending audio callbacks
@@ -3323,7 +3321,7 @@
       } else if (stageYtKey && stage && stage.video) {
         activeKind = "track";
         activeSource = "youtube";
-        playYouTube(stage.video, playbackClock(stage), mySeq).catch(clearOnError);
+        playYouTube(stage.video, playbackClock(stage), mySeq).catch(() => youtubeFailed(mySeq));
       } else {
         activeSource = null;
         stopVoice();

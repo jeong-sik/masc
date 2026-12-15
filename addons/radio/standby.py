@@ -146,6 +146,11 @@ class Standby:
         return None
 
     def _plan_track(self, current: dict | None, now: float):
+        # The catalog can change while a host prepares an introduction.
+        # At the cut, replan in time to play a different eligible track.
+        reserved = self._reserved_tracks(self.channel, now) if current is None else None
+        if reserved is not None and reserved != self._reserved:
+            self._reset_track()
         if self.track_task and self.track_task.done():
             task, self.track_task = self.track_task, None
             if not task.cancelled() and not task.cancelling():
@@ -161,7 +166,7 @@ class Standby:
             return
         self._planned_for = segment_id
         self.track = self.alternate = None
-        self._reserved = self._reserved_tracks(self.channel, now)
+        self._reserved = reserved if reserved is not None else self._reserved_tracks(self.channel, now)
         files = []
         for track in self._candidates(current.get("track_id") if current else None, now):
             if track["source"] in (TrackSource.LOCAL, TrackSource.VAULT):

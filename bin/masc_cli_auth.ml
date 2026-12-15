@@ -539,6 +539,7 @@ let serve_preview ~base_path ~store ~port github =
           ~slack:None
           ~env
           ~base_path
+          ~observer_cursor:(fun _ ~now_ms:_ ~request_authority:_ _ -> None)
           (Masc.Http_server_eio.Router.create ())
       in
       let address = `Tcp (Eio.Net.Ipaddr.V4.loopback, port) in

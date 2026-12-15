@@ -14,6 +14,7 @@ import {
   canAccessMemberWorkspace,
   canManageWorkspaceContent,
   canWriteWorkspaceContent,
+  consumeBootstrapObserverCursor,
   currentSessionEpoch,
   getActiveCsrfToken,
   installAuthLifecycleGuards,
@@ -841,5 +842,29 @@ describe('core/auth', () => {
     expect(session).toEqual({ kind: 'unavailable', reason: 'GET /health failed (503)' })
     expect(signals.get('/auth/session')?.aborted).toBe(true)
     expect(signals.get('/api/v1/auth/whoami')?.aborted).toBe(true)
+  })
+
+  it('hands the observer position beside the committed /whoami answer to the epoch it starts, once', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === '/health') return jsonResponse({ account_mode: 'Multi_account' })
+      if (url === '/auth/session') return jsonResponse({ user_id: 'usr-cursor', csrf_token: 'csrf-cursor' })
+      if (url === '/api/v1/auth/whoami') {
+        return new Response(JSON.stringify({ principal: { kind: 'human', id: 'usr-cursor' }, role: 'admin' }), {
+          headers: { 'Content-Type': 'application/json', 'x-masc-sse-instance-id': 'run-1.7', 'last-event-id': '41' },
+        })
+      }
+      throw new Error(`unexpected url: ${url}`)
+    })
+    const fetchImpl = fetchMock as unknown as typeof fetch
+
+    // A first visit sends /whoami after /auth/session; the bootstrap keeps that answer too.
+    expect(await bootstrapAuthSession({ fetchImpl })).toMatchObject({ kind: 'signed_in' })
+    expect(consumeBootstrapObserverCursor(currentSessionEpoch())).toEqual({ instance: 'run-1.7', id: '41' })
+    expect(consumeBootstrapObserverCursor(currentSessionEpoch())).toBeNull()
+
+    // Signing in again keeps the epoch, whose views read before this answer.
+    expect(await bootstrapAuthSession({ fetchImpl })).toMatchObject({ kind: 'signed_in' })
+    expect(consumeBootstrapObserverCursor(currentSessionEpoch())).toBeNull()
   })
 })

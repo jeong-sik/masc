@@ -126,6 +126,17 @@ val project_observer_event
     {!Auth_gate}-authorized request to shared projections. *)
 val strip_single_user_auth_headers : Httpun.Request.t -> Httpun.Request.t
 
+(** The position the dashboard resumes its first observer stream
+    ({!observer_events_path}) from: the instance that stream binds and the
+    newest event id. Only a request that may open that stream gets it, judged
+    by {!authorize} at {!Browser_observer_sse} as the stream judges it.
+    [None] otherwise, and while [engine_state ()] is [None]. A signed-in
+    [GET /api/v1/auth/whoami] answer carries it
+    ({!Server_login_http.add_person_routes}). *)
+val observer_cursor
+  :  engine_state:(unit -> Mcp_server.server_state option)
+  -> Server_login_http.observer_position
+
 (** Registers the observer and direct request peer routes on the account
     server router. The peer route requires {!Member_read} and only inspects
     the authorization snapshot. The observer route checks {!authorize} before inspecting

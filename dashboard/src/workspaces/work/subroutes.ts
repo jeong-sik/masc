@@ -30,8 +30,8 @@ export function preloadWorkSubroute(subroute: string): Promise<void> {
   // other. Whether the session may read is judged here, at the event, and not
   // when the read module has arrived. A page load calls this while the
   // session is still being probed, so it starts no read and the tab reads
-  // when it mounts. Starting earlier there would read before the Observer
-  // stream's first handshake, which invalidates every read that preceded it.
+  // when it mounts. A read before the sign-in answer would come before the
+  // position the first Observer stream resumes from, and could miss a change.
   if (!canAccessMemberWorkspace(authSession.peek())) return code
   const epoch = currentSessionEpoch()
   // The module that starts the reads holds the query's compiled document. The

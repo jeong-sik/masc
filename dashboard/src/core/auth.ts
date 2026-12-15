@@ -17,6 +17,7 @@
  */
 
 import { batch, computed, signal } from '@preact/signals-react'
+import { readObserverCursor, type ObserverCursor } from '../lib/observer-protocol'
 
 export type UserRole = 'admin' | 'worker' | 'player'
 
@@ -127,7 +128,7 @@ export function isEpochCurrent(epoch: number): boolean {
 }
 
 export function bumpSessionEpoch(): number {
-  clearBootstrapHealthHandoff()
+  clearBootstrapHandoffs()
   const next = sessionEpoch.peek() + 1
   sessionEpoch.value = next
   return next
@@ -142,8 +143,16 @@ interface BootstrapHealthHandoff {
 const BOOTSTRAP_HANDOFF_TTL_MS = 5_000
 let bootstrapHealthHandoff: BootstrapHealthHandoff | null = null
 
-function clearBootstrapHealthHandoff(): void {
+interface BootstrapObserverCursorHandoff {
+  readonly epoch: number
+  readonly cursor: ObserverCursor
+}
+
+let bootstrapObserverCursorHandoff: BootstrapObserverCursorHandoff | null = null
+
+function clearBootstrapHandoffs(): void {
   bootstrapHealthHandoff = null
+  bootstrapObserverCursorHandoff = null
 }
 
 /** One-shot handoff of the `/health` JSON parsed during `bootstrapAuthSession`. */
@@ -154,6 +163,18 @@ export function consumeBootstrapHealthPayload(epoch: number): Record<string, unk
   }
   bootstrapHealthHandoff = null
   return entry.payload
+}
+
+/**
+ * One-shot handoff of the observer stream position that `/api/v1/auth/whoami`
+ * sent when `bootstrapAuthSession` committed `epoch`. The views of that epoch
+ * read after the commit, so a stream resumed from this position replays every
+ * change their reads could miss.
+ */
+export function consumeBootstrapObserverCursor(epoch: number): ObserverCursor | null {
+  const entry = bootstrapObserverCursorHandoff
+  bootstrapObserverCursorHandoff = null
+  return entry !== null && entry.epoch === epoch ? entry.cursor : null
 }
 
 export function getActiveCsrfToken(): string | null {
@@ -351,6 +372,7 @@ async function readBrowserSession(
   prefetched?: {
     readonly sessionPromise: Promise<Response>
     readonly whoamiPromise?: Promise<Response>
+    readonly startWhoami?: () => Promise<Response>
     readonly cancelWhoami?: () => void
   },
 ): Promise<AuthSession> {
@@ -361,6 +383,8 @@ async function readBrowserSession(
   // Reuse prefetched probes started by bootstrapAuthSession; direct callers
   // (e.g. CSRF refresh after a 403) keep strict /auth/session -> /whoami order
   // so an expired or switched session never sends an extra /whoami probe.
+  // A bootstrap that did not prefetch /whoami sends it through `startWhoami`
+  // after /auth/session, so it keeps the answer it commits.
   const sessionPromise =
     prefetched?.sessionPromise
     ?? fetchWithBootstrapTimeout(
@@ -425,6 +449,9 @@ async function readBrowserSession(
       }
     }
 
+    if (whoamiPromise === null && prefetched?.startWhoami) {
+      whoamiPromise = prefetched.startWhoami()
+    }
     if (whoamiPromise === null) {
       whoamiPromise = fetchWithBootstrapTimeout(
         fetchImpl,
@@ -644,19 +671,20 @@ async function bootstrapAuthSessionInternal(
       timeoutMs,
       sessionCancel?.signal,
     )
-    const whoamiPromise = prefetchWhoami
-      ? fetchWithBootstrapTimeout(
-        fetchImpl,
-        '/api/v1/auth/whoami',
-        {
-          method: 'GET',
-          credentials: 'same-origin',
-          headers: { Accept: 'application/json' },
-        },
-        timeoutMs,
-        whoamiCancel?.signal,
-      )
-      : undefined
+    const requestWhoami = () => fetchWithBootstrapTimeout(
+      fetchImpl,
+      '/api/v1/auth/whoami',
+      {
+        method: 'GET',
+        credentials: 'same-origin',
+        headers: { Accept: 'application/json' },
+      },
+      timeoutMs,
+      whoamiCancel?.signal,
+    )
+    // The /whoami answer this bootstrap commits, prefetched or sent after
+    // /auth/session, so the observer position beside it can be read.
+    let whoamiPromise: Promise<Response> | undefined = prefetchWhoami ? requestWhoami() : undefined
     void sessionPromise.catch(() => undefined)
     if (whoamiPromise) void whoamiPromise.catch(() => undefined)
 
@@ -695,10 +723,16 @@ async function bootstrapAuthSessionInternal(
       {
         sessionPromise,
         whoamiPromise,
+        startWhoami: () => {
+          whoamiPromise = requestWhoami()
+          return whoamiPromise
+        },
         cancelWhoami: () => whoamiCancel?.abort(),
       },
     )
     const workspaceBumpedBySelf = activeWorkspaceId.peek() !== prevWs
+    const whoamiAnswer = next.kind === 'signed_in' ? await whoamiPromise : undefined
+    const observerCursor = whoamiAnswer ? readObserverCursor(whoamiAnswer.headers) : null
     if (!isCurrent() && !workspaceBumpedBySelf) return authSession.peek()
 
     const shouldBumpEpoch = !workspaceBumpedBySelf && (
@@ -723,6 +757,14 @@ async function bootstrapAuthSessionInternal(
       if (fetchImpl === globalThis.fetch) {
         bootstrapHealthHandoff = { epoch: currentSessionEpoch(), payload: health, capturedAt: Date.now() }
       }
+      // Views read for a session only after it is committed. A commit that
+      // starts the reads of an epoch read this position before any of them.
+      // A signed-in session that keeps its epoch keeps views that read before
+      // this answer, so it hands nothing over.
+      bootstrapObserverCursorHandoff =
+        observerCursor !== null && (prev.kind !== 'signed_in' || shouldBumpEpoch || workspaceBumpedBySelf)
+          ? { epoch: currentSessionEpoch(), cursor: observerCursor }
+          : null
       authSession.value = next
     })
     return next
@@ -1003,7 +1045,7 @@ export function installAuthLifecycleGuards(
 }
 
 export function resetAuthStateForTests(): void {
-  clearBootstrapHealthHandoff()
+  clearBootstrapHandoffs()
   wipeTransientSecrets()
   lastForbiddenRecheckAt = 0
   forbiddenRecheckInFlight = null

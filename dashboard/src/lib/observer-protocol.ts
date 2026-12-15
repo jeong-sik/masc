@@ -1,5 +1,6 @@
 export const OBSERVER_INSTANCE_HEADER = 'x-masc-sse-instance-id'
 export const OBSERVER_IDLE_TIMEOUT_HEADER = 'x-masc-sse-idle-timeout-ms'
+export const OBSERVER_LAST_EVENT_ID_HEADER = 'last-event-id'
 
 export function readObserverIdleTimeout(headers: Headers): number | undefined {
   const value = headers.get(OBSERVER_IDLE_TIMEOUT_HEADER)
@@ -16,6 +17,18 @@ export function isObserverInstance(value: string | null): value is string {
 }
 
 export interface ObserverCursor { instance: string; id: string }
+
+/**
+ * The stream position the server sends beside a signed-in answer, as the
+ * header pair a stream request sends back. `null` when either header is
+ * missing, repeated or malformed.
+ */
+export function readObserverCursor(headers: Headers): ObserverCursor | null {
+  const instance = headers.get(OBSERVER_INSTANCE_HEADER)
+  const id = headers.get(OBSERVER_LAST_EVENT_ID_HEADER)
+  if (!isObserverInstance(instance) || id === null || !/^\d+$/.test(id)) return null
+  return { instance, id }
+}
 
 export function readObserverHandshake(headers: Headers, cursor: ObserverCursor | null) {
   const instance = headers.get(OBSERVER_INSTANCE_HEADER)

@@ -572,12 +572,36 @@ let on_trusted (t : R.t) reqd f =
   | Ok trusted -> f trusted
 ;;
 
-let whoami (t : R.t) request reqd =
+type observer_position =
+  Authz_zone.trusted
+  -> now_ms:int
+  -> request_authority:Server_request_authority.authority
+  -> Httpun.Request.t
+  -> Sse_wire.observer_cursor option
+
+(* The dashboard resumes its first observer stream from the position a
+   signed-in answer carries, in the header pair a stream request sends back.
+   The browser sends the reads of a new session only after this answer, so the
+   replay holds every change those reads could miss and no view reads again. *)
+let with_observer_cursor ~cursor (answer : R.answer) =
+  match answer.R.status with
+  | R.Ok_200 ->
+    { answer with R.headers = answer.R.headers @ Sse_wire.observer_cursor_headers (cursor ()) }
+  | R.No_content_204 | R.See_other_303 | R.Bad_request_400 | R.Unauthorized_401
+  | R.Forbidden_403 | R.Not_found_404 | R.Conflict_409 | R.Too_many_requests_429
+  | R.Internal_error_500 | R.Bad_gateway_502 | R.Service_unavailable_503
+  | R.Gateway_timeout_504 -> answer
+;;
+
+let whoami (t : R.t) ~(observer_cursor : observer_position) request reqd =
   with_authority reqd (fun request_authority ->
     on_trusted t reqd (fun trusted ->
+      let now_ms = now_ms t in
       respond
         reqd
-        (Auth_preview.whoami trusted ~now_ms:(now_ms t) (gate_request ~request_authority request))))
+        (with_observer_cursor
+           ~cursor:(fun () -> observer_cursor trusted ~now_ms ~request_authority request)
+           (Auth_preview.whoami trusted ~now_ms (gate_request ~request_authority request)))))
 ;;
 
 (* The one a route of a person acts for, judged by [gate]. [f] gets the state
@@ -845,7 +869,7 @@ let local_link_page (_ : R.t) (_ : Httpun.Request.t) reqd =
        ())
 ;;
 
-let add_person_routes t ~env ~base_path router =
+let add_person_routes t ~env ~base_path ~observer_cursor router =
   (* The codes of [masc dashboard] live as long as this router: one server. *)
   let links = Local_login_link.create () in
   router
@@ -854,7 +878,7 @@ let add_person_routes t ~env ~base_path router =
   |> Server_route.get Server_route.Always_public Login_routes.local_link_page_path (local_link_page t)
   |> Server_route.post access local_login_path (local_login t ~links ~base_path)
   |> Server_route.post access local_login_links_path (local_login_link t ~links ~base_path)
-  |> Server_route.get access whoami_path (whoami t)
+  |> Server_route.get access whoami_path (whoami t ~observer_cursor)
   |> Server_route.get access Auth_preview.provider_accounts_path (provider_accounts t ~base_path)
   |> Server_route.get access Server_person_integrations.path (integrations t ~base_path)
   |> Server_route.post access Auth_preview.connect_path (connect t ~base_path)

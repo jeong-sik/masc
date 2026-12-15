@@ -72,6 +72,7 @@ from song_rotation import expand, used_today
 from panel_mix import Backchannel, PanelMix
 from reading_clock import PreparedReading, ReadingCue, ReadingEnd, next_cue
 from readings import Book, Readings
+from reserve_music import MusicReserve
 from standby import Standby
 from station_breaks import PreparedBreak, StationBreaks, StationClip, TimedOpening
 from news_wire import PublisherPreviews, retire_news, selected_article
@@ -324,6 +325,7 @@ class AirEngine:
         self._reading_upcoming: dict[str, PreparedReading] = {}
         self.weather = WeatherDesk()
         self.traffic = TrafficDesk()
+        self.reserve = MusicReserve()
         self._updated_reports: set[str] = set()
         self._spot_streak: dict[str, int] = {}
         # Remember an opted-in reel across restarts. A missing file is not
@@ -1970,7 +1972,9 @@ class AirEngine:
                     self.store.finish_segment(seg["id"], SegmentStatus.FAILED, now)
                     self.scripts.cancel_unplayed(seg["id"], "recording_unavailable", now)
                     continue
-                if seg["kind"] == SegmentKind.TRACK and self.store.missing_intro(seg["id"]):
+                if seg["kind"] == SegmentKind.TRACK and (
+                        self.store.missing_intro(seg["id"])
+                        or (seg["speaker"] == "station" and self.reserve.expired(self, ch, seg, now))):
                     self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
                     continue
                 started = self.scripts.start_item(seg, now, until=end if ch.shows else None)
@@ -2561,6 +2565,8 @@ class AirEngine:
         # must not request more reporting or synthesize another edition.
         if plan.clip.rotation.kind == "weather":
             return self.weather.fill(self.store, channel, plan.boundary, None) == plan.clip
+        if plan.clip.rotation.kind == "reserve":
+            return self.reserve.hint(self, channel, plan.boundary) == plan.clip
         return self.traffic.fill(self.store, channel, plan.boundary, None, request=False) == plan.clip
 
     # ---- Readings (RFC #59600) ----
@@ -2694,7 +2700,7 @@ class AirEngine:
                 and plan.pending_request == pending and plan.timezone == st.timezone
                 and plan.repeat_break_music == st.repeat_break_music
                 and plan.notice_repeat_seconds == st.notice_repeat_seconds
-                and (self._report_current(ch.id, plan) if plan.clip.rotation.kind in {"weather", "traffic"}
+                and (self._report_current(ch.id, plan) if plan.clip.rotation.kind in {"weather", "traffic", "reserve"}
                      else reel.available(plan.clip.filename))):
             return
         clip = self._select_station_break(
@@ -2812,6 +2818,10 @@ class AirEngine:
                     )
                     if opening is None:
                         return report
+                else:
+                    reserve = self.reserve.hint(self, ch.id, now)
+                    if reserve:
+                        return reserve
         if reading:
             # Between readings the station airs only short notices: no music and no reports.
             if timed_only:
@@ -2896,6 +2906,18 @@ class AirEngine:
             clip = self._select_station_break(reel, ch, st, now, slot_end, queued, programme=key, timed_only=timed_only,
                                               pending_request=self.listener_has_priority(ch, now),
                                               preferred=plan.clip if plan else None, reading=reading)
+            if clip and clip.rotation.kind == "reserve":
+                sid = plan.segment_id if plan and plan.clip == clip else None
+                try:
+                    started = self.reserve.take(self, ch, key, now, clip, sid)
+                except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
+                    LOG.warning("Cannot take reserve music on %s (%s)", ch.id, type(exc).__name__)
+                    self.reserve.prepared.pop(ch.id, None)
+                    started = None
+                if started:
+                    return started
+                clip = self._select_station_break(reel, ch, st, now, slot_end, queued, programme=key,
+                                                  pending_request=self.listener_has_priority(ch, now))
         if clip is None:
             return None
         with self.store.transaction():
@@ -4400,10 +4422,10 @@ class AirEngine:
                     or (self.stage_active_fn and self.stage_active_fn(ch.id, now))):
                 return None
             rotation = plan.clip.rotation
-            if ((rotation.minute is not None or rotation.kind in {"weather", "traffic"})
+            if ((rotation.minute is not None or rotation.kind in {"weather", "traffic", "reserve"})
                     and self.listener_has_priority(ch, now)):
                 return None
-            if rotation.kind in {"weather", "traffic"} and not self._report_current(ch.id, plan):
+            if rotation.kind in {"weather", "traffic", "reserve"} and not self._report_current(ch.id, plan):
                 return None
             return plan.segment_id, plan.clip.filename
         buffer = self._standby.get(ch.id)

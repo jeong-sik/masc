@@ -902,6 +902,48 @@ feed can send `news_unavailable` once per channel and local date. Check the
 the delivery. Omitting an editor keeps the existing presenter workflow. No editor
 alert starts playback or adds a repeating Keeper job.
 
+### Music during extended presenter delays
+
+The reserve is off by default. It runs on the station clock with the approved
+station reel and `auto_dj_enabled`. Put an owner-controlled `music-reserve.json`
+in the station data directory to opt individual channels in.
+
+```json
+{
+  "version": 1,
+  "channels": ["main"],
+  "after_seconds": 90,
+  "min_seconds": 180,
+  "introductions": ["From our playlist on {month}/{day}, {title} by {artist}."]
+}
+```
+
+After the configured number of seconds of consecutive bumpers and promos,
+the desk looks for one song at least `min_seconds` long. Both settings are
+positive integers. The station keeps playing while the new introduction
+renders. Hosts, listener requests, conversations, readings, stage work,
+timed spots and ready reports keep priority. The introduction and song must
+fit before programme change or local midnight. Removing the file withdraws
+unplayed introductions. An announced song survives removal and restart unless
+it would now overrun the shift or a spot, or its required source is unavailable.
+With `one_song_ahead`, a different song in review also holds the only slot.
+
+Selection uses this channel's past broadcast days. A reviewer must have
+approved the exact external recording and its introduction, and both must
+have played to completion. Today's music, reserved selections and station
+originals are excluded. With `prefer_auto_sources`, require an external
+source the public player can try without a connected service. Provider
+availability on any listener device still varies. With no suitable recording
+or new voice, the ordinary station rotation continues.
+
+Include `{artist}` and `{title}` in every template. Optional `{month}` and
+`{day}` refer to the past airing. The optional `credits` object maps a
+catalog track ID to `{"match":"Artist - Title","artist":"Spoken artist","title":"Spoken title","note":"Listen for the bass."}`.
+Only a matching catalog label uses these pronunciations and the optional
+listening note. Credits grant no selection rights. The fresh voice is
+credited to the station. The original presenter receives the usual cues
+to prepare the next live response while the track plays.
+
 ### Seoul road conditions
 
 To opt in, write a private `traffic.json` in the station data directory. Without it,

@@ -309,7 +309,8 @@ let test_dashboard_gate_roundtrip () =
        Alcotest.(check bool) "gate_mode = Auto_judge" true
          (h.gate_mode.mode = Wire_work.Gate_auto_judge);
        Alcotest.(check bool) "gate_mode configured" true h.gate_mode.configured;
-       Alcotest.(check string) "gate_mode state" "ready" h.gate_mode.state
+       Alcotest.(check string) "auto judge without a lane is unavailable"
+         "unavailable" h.gate_mode.state
    | None -> Alcotest.fail "expected hitl status in GraphQL dashboardGate");
   (* Player caller without CanReadState fails closed. *)
   let denied_json =

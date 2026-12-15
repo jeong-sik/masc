@@ -62,6 +62,22 @@ class KmaTests(unittest.TestCase):
         self.assertEqual(temperature(0), "영 도")
         self.assertIsNone(bulletin.readings[251].public()["lat"])
 
+    def test_single_digit_link_hour_refers_to_the_same_observation(self):
+        for hour in (0, 1, 9):
+            with self.subTest(hour=hour):
+                at = AT + (hour - 14) * 3600
+                raw = table(hour, time_in_rows=f"2026.12.15.{hour}:00")
+                edition = parse_observations(raw, at)
+                self.assertEqual(edition.observed, at)
+                self.assertEqual(set(edition.readings), set(parse_observations(table(hour), at).readings))
+
+    def test_midnight_links_still_have_one_exact_date_and_hour(self):
+        at = AT - 14 * 3600
+        for wrong in ("2026.12.14.0:00", "2026.12.15.1:00", "2026.12.15.0:01",
+                      "2026.12.15.000:00", "2026.12.15.0:00&amp;tm=2026.12.15.00:00"):
+            with self.subTest(link=wrong), self.assertRaises(ValueError):
+                parse_observations(table(0, time_in_rows=wrong), at)
+
     def test_incomplete_stale_future_wrong_site_and_mixed_hours_are_not_news(self):
         for raw, now in [
             (table(), AT - 1), (table(), AT + VALID_FOR),

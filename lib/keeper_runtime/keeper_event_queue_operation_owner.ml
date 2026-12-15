@@ -59,3 +59,15 @@ let keep ~keeper_name (row : State.transition_receipt) =
     | Ack_source_terminal a -> a.operator_operation_id
   in
   Law.keep (Id.issuer ~keeper_name id)
+
+let same_witness (left : State.projected_disposition_witness) right =
+  left = right
+  && Keeper_event_queue_time.same_clock left.source_arrived_at right.source_arrived_at
+  && Keeper_event_queue_time.same_clock left.applied_at right.applied_at
+
+let matches_witness witness receipt =
+  match State.durable_of_projected_receipt receipt with
+  | Projected_witness derived ->
+    Keeper_event_queue_time.finite (State.transition_source receipt.transition)
+    && same_witness witness derived
+  | Current_receipt _ -> false

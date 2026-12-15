@@ -166,7 +166,7 @@ let return_matches ~owner ~directory state (entry : State.pending_selection) =
   let+ marker = read ~owner (return_path ~owner ~directory entry.source.post_id) in
   match marker with
   | Some bytes -> List.exists (fun (t : State.accepted_transfer) ->
-      { t.source with urgency = entry.source.urgency } = entry.source &&
+      Keeper_event_queue_time.exact { t.source with urgency = entry.source.urgency } entry.source &&
       String.equal bytes (return_signature ~owner ~arrival:entry.arrival t))
       (State.accepted_transfer_projections state)
   | None -> false

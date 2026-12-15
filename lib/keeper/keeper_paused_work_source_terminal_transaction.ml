@@ -166,7 +166,7 @@ let receipt_matches_request ~keeper_name request receipt =
   | Ok operation ->
     String.equal receipt.keeper_name keeper_name
     && String.equal receipt.operator_operation_id request.operator_operation_id
-    && operation.source = request.source
+    && Keeper_event_queue_time.exact operation.source request.source
     && Int64.equal operation.source_incarnation request.source_incarnation
     && operation.source_receipt = request.source_receipt
 ;;
@@ -218,7 +218,7 @@ let project_receipt config receipt =
   let module Ack = Keeper_queue_operation_laws.PausedAck in
   let keeper_name = receipt.keeper_name in
   let same_time (row : Keeper_event_queue_state.transition_receipt) =
-    Float.equal row.applied_at receipt.requested_at
+    Keeper_event_queue_time.same_clock row.applied_at receipt.requested_at
   in
   let waiting (row : Keeper_event_queue_state.transition_receipt) =
     List.exists

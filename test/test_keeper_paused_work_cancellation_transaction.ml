@@ -27,7 +27,7 @@ let rec remove_tree path =
     else Sys.remove path
 ;;
 
-let with_seeded_owner ?(registered = true) ?latched_reason ~paused f =
+let with_seeded_owner ?(registered = true) ?latched_reason ?(arrived_at = 1.) ~paused f =
   let base_path = Filename.temp_dir "keeper-paused-cancel-transaction" "" in
   Fun.protect
     ~finally:(fun () ->
@@ -69,7 +69,7 @@ let with_seeded_owner ?(registered = true) ?latched_reason ~paused f =
        let source : Queue.stimulus =
          { post_id = "accepted-source"
          ; urgency = Queue.Normal
-         ; arrived_at = 1.0
+         ; arrived_at
          ; payload = Queue.Bootstrap
          }
        in
@@ -104,8 +104,9 @@ let select_ready ~now ~ready state =
       (Keeper_event_queue_state.pending_selections state))
 ;;
 
-let with_pending_lane ?registered ?latched_reason ~paused f =
+let with_pending_lane ?registered ?latched_reason ?arrived_at ~paused f =
   with_seeded_owner
+    ?arrived_at
     ?registered
     ?latched_reason
     ~paused
@@ -150,6 +151,22 @@ let check_resume_released = function
     Alcotest.failf
       "Resume_owner lifecycle reservation owner changed: %s"
       (Keeper_lifecycle_reservation.snapshot_to_string owner)
+;;
+
+let test_cancellation_preserves_source_clock () =
+  with_pending_lane ~registered:false ~paused:true ~arrived_at:0. @@ fun config keeper_name request ->
+  let cancel = Transaction.cancel_pending config ~keeper_name in
+  let original = cancel request |> Result.map_error Transaction.error_to_string
+      |> require_ok "commit positive zero" in
+  check_released original.reservation_release;
+  Persistence.For_testing.reset_snapshot_cache_for_testing ();
+  let changed = {request with source={request.source with arrived_at = -0.}} in
+  (match cancel changed with
+   | Error (Failed {cause=Queue_replay_failed _; _}) -> ()
+   | Error e -> Alcotest.fail (Transaction.error_to_string e)
+   | Ok _ -> Alcotest.fail "another source address replayed a full cancellation");
+  ignore (cancel request |> Result.map_error Transaction.error_to_string
+          |> require_ok "the exact request remains replayable")
 ;;
 
 let test_pending_cancellation_commits_exact_remove () =
@@ -764,6 +781,7 @@ let () =
             "pending cancellation commits exact remove"
             `Quick
             test_pending_cancellation_commits_exact_remove
+        ; Alcotest.test_case "full cancellation keeps signed zero" `Quick test_cancellation_preserves_source_clock
         ; Alcotest.test_case "paused cancellation cannot take a resume id"
             `Quick test_resume_intent_blocks_cancel
         ; Alcotest.test_case "canonical automatic id cannot claim paused work"

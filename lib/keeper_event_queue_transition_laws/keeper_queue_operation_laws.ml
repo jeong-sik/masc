@@ -91,3 +91,37 @@ module PausedAck =
     else Incomplete mismatch
   | None -> start ()
  end
+
+module Snapshot =
+ struct
+  (** val same_clocks :
+      ('a1 -> 'a1 -> bool) -> 'a1 list -> 'a1 list -> bool **)
+
+  let same_clocks same =
+    let rec same_clocks0 left right =
+      match left with
+      | [] -> (match right with
+               | [] -> true
+               | _ :: _ -> false)
+      | x :: xs ->
+        (match right with
+         | [] -> false
+         | y :: ys -> (&&) (same x y) (same_clocks0 xs ys))
+    in same_clocks0
+
+  (** val retained :
+      ('a1 -> 'a1 -> bool) -> ('a1 -> 'a2 list) -> ('a2 -> 'a2 -> bool) ->
+      'a1 -> 'a1 -> bool **)
+
+  let retained equal_fields clocks same left right =
+    (&&) (equal_fields left right)
+      (same_clocks same (clocks left) (clocks right))
+
+  (** val exact :
+      ('a1 -> 'a1 -> bool) -> ('a1 -> 'a2 list) -> ('a2 -> 'a2 -> bool) ->
+      ('a1 -> bool) -> 'a1 -> 'a1 -> bool **)
+
+  let exact equal_fields clocks same finite left right =
+    (&&) ((&&) (finite left) (finite right))
+      (retained equal_fields clocks same left right)
+ end

@@ -217,7 +217,7 @@ let receipt_matches_request ~from_keeper ~to_keeper request receipt =
       && String.equal receipt.operator_operation_id request.operator_operation_id
     && String.equal transfer.from_keeper from_keeper
     && String.equal transfer.to_keeper to_keeper
-      && transfer.source = request.source
+      && Keeper_event_queue_time.exact transfer.source request.source
     && Int64.equal transfer.source_incarnation request.source_incarnation
     && transfer.continuation_binding = request.continuation_binding
 ;;
@@ -302,7 +302,7 @@ let ack_source ?intake_token config
       Committed_projection_failed { stage = Source_ack; detail })
   in
   let check_time (committed : Keeper_event_queue_state.transition_receipt) =
-    if Float.equal receipt.requested_at committed.applied_at then Ok committed
+    if Keeper_event_queue_time.same_clock receipt.requested_at committed.applied_at then Ok committed
     else Error (Receipt_conflict receipt)
   in
   match prior with
@@ -410,7 +410,7 @@ let receipt_matches_accepted_transfer
   && String.equal receipt_transfer.from_keeper accepted.from_keeper
   && String.equal receipt_transfer.to_keeper accepted.to_keeper
   && Keeper_id.Trace_id.equal receipt_transfer.target_trace_id accepted.target_trace_id
-  && receipt_transfer.source = accepted.source
+  && Keeper_event_queue_time.exact receipt_transfer.source accepted.source
   && Int64.equal receipt_transfer.source_incarnation accepted.source_incarnation
 ;;
 
@@ -448,7 +448,7 @@ let project_committed_target_if_receipted
   match intent with
   | None -> Ok None
   | Some (receipt, receipt_transfer) ->
-    if Float.equal receipt.requested_at applied_at
+    if Keeper_event_queue_time.same_clock receipt.requested_at applied_at
        && receipt_matches_accepted_transfer receipt receipt_transfer transfer
     then
       target_enqueue ?intake_token config receipt receipt_transfer

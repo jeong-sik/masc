@@ -257,3 +257,91 @@ Theorem failure_then_repair e :
 Proof. split; reflexivity. Qed.
 End Recovery.
 End PausedAck.
+
+(** The event adapter supplies structural equality and the ordered
+    representation of each event clock. Its numeric equality alone can
+    identify two different encodings of zero. Preservation may compare
+    damaged siblings, but those cannot authorize a new action. *)
+Module Snapshot.
+
+Section Compare.
+Context {event stamp : Type}.
+Variable equal_fields : event -> event -> bool.
+Variable clocks : event -> list stamp.
+Variable same : stamp -> stamp -> bool.
+Variable finite : event -> bool.
+
+Fixpoint same_clocks (left right : list stamp) : bool :=
+  match left, right with
+  | [], [] => true
+  | x :: xs, y :: ys => same x y && same_clocks xs ys
+  | [], _ :: _ | _ :: _, [] => false
+  end.
+
+Definition retained (left right : event) :=
+  equal_fields left right && same_clocks (clocks left) (clocks right).
+
+Definition exact (left right : event) :=
+  finite left && finite right && retained left right.
+
+Hypothesis stamp_eq : forall x y, same x y = true <-> x = y.
+
+Theorem same_clocks_iff xs ys : same_clocks xs ys = true <-> xs = ys.
+Proof.
+  revert ys. induction xs as [|x xs IH]; intros [|y ys]; simpl;
+    try (split; congruence).
+  rewrite andb_true_iff, stamp_eq, IH. intuition congruence.
+Qed.
+
+Theorem retained_iff left right :
+  retained left right = true <->
+  equal_fields left right = true /\ clocks left = clocks right.
+Proof. unfold retained. now rewrite andb_true_iff, same_clocks_iff. Qed.
+
+Theorem exact_iff left right :
+  exact left right = true <->
+  finite left = true /\ finite right = true /\
+  equal_fields left right = true /\ clocks left = clocks right.
+Proof. unfold exact. rewrite !andb_true_iff, retained_iff. tauto. Qed.
+
+Theorem changed_clock_refused left right :
+  clocks left <> clocks right -> retained left right = false /\ exact left right = false.
+Proof.
+  intro Diff. split; apply Bool.not_true_is_false.
+  - rewrite retained_iff. tauto.
+  - rewrite exact_iff. tauto.
+Qed.
+
+Theorem invalid_never_authorizes left right :
+  finite left = false \/ finite right = false -> exact left right = false.
+Proof. unfold exact. destruct (finite left), (finite right); simpl; intuition congruence. Qed.
+
+Theorem damaged_sibling_preserved row :
+  equal_fields row row = true -> finite row = false ->
+  retained row row = true /\ exact row row = false.
+Proof.
+  intros Eq Bad. split.
+  - apply retained_iff. auto.
+  - apply invalid_never_authorizes. auto.
+Qed.
+
+(** The caller is responsible for the serializer and the digest.
+    Agreement of the fields and clock representations must suffice for
+    equal addresses. The converse needs injectivity on this pair. *)
+Theorem exact_address {address : Type} (encode : event -> address) left right :
+  finite left = true -> finite right = true ->
+  (encode left = encode right <->
+   equal_fields left right = true /\ clocks left = clocks right) ->
+  (exact left right = true <-> encode left = encode right).
+Proof. intros L R Key. rewrite exact_iff, Key. tauto. Qed.
+End Compare.
+
+Theorem signed_zero_control :
+  let numeric := fun _ _ : bool => true in
+  let marks := fun negative : bool => [negative] in
+  numeric false true = true /\
+  exact numeric marks Bool.eqb (fun _ => true) false true = false /\
+  exact numeric marks Bool.eqb (fun _ => true) true true = true.
+Proof. simpl. auto. Qed.
+
+End Snapshot.

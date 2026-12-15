@@ -201,7 +201,8 @@ let prior_transfer_for_request
   | Some (Keeper_event_queue_state.Current_receipt receipt) ->
     (match receipt.transition with
      | Keeper_event_queue_state.Transfer_accepted transfer
-       when Int64.equal transfer.source_incarnation source_incarnation
+       when Keeper_event_queue_time.finite transfer.source
+            && Int64.equal transfer.source_incarnation source_incarnation
             && String.equal
                  (Keeper_event_queue_state.source_snapshot_ref
                     transfer.source)
@@ -433,7 +434,10 @@ let execute_transfer ~config ~base_path ~keeper_name prepared =
         let* () = match intent with
           | None -> Ok ()
           | Some (accepted, applied_at)
-            when accepted = transfer && Float.equal applied_at (transition_receipt source_result).applied_at ->
+            when accepted = transfer
+                 && Keeper_event_queue_time.exact accepted.source transfer.source
+                 && Keeper_event_queue_time.same_clock applied_at
+                      (transition_receipt source_result).applied_at ->
             Ok ()
           | Some _ -> Error "paused-work receipt conflicts with the source transfer" in
         place_transfer ~base_path ~target_intake_token transfer
@@ -468,10 +472,11 @@ let replay_projected_transfer ~config ~base_path ~keeper_name ~target_keeper
   let restore ~source_intake_token:_ ~target_intake_token =
     let* source = P.validate_existing_state_read_only_result ~base_path ~keeper_name in
     let* () =
-      if S.prior_disposition_by_operation_id operator_operation_id source
-         = Some (S.Projected_witness witness)
-      then Ok ()
-      else Error "source transfer evidence changed before confirmation"
+      match S.prior_disposition_by_operation_id operator_operation_id source with
+      | Some (Projected_witness current)
+        when Keeper_event_queue_operation_owner.same_witness current witness -> Ok ()
+      | Some (Projected_witness _ | Current_receipt _) | None ->
+        Error "source transfer evidence changed before confirmation"
     in
     let* intent =
       Keeper_paused_work_transfer_transaction.confirmed_transfer_result
@@ -499,7 +504,7 @@ let replay_projected_transfer ~config ~base_path ~keeper_name ~target_keeper
         ; transition = Transfer_accepted transfer
         }
       in
-      S.durable_of_projected_receipt receipt = S.Projected_witness witness
+      Keeper_event_queue_operation_owner.matches_witness witness receipt
     in
     match Keeper_event_queue_transition_laws.Restoration.decide matches intent bindings with
     | Install (transfer, _) -> place_transfer ~base_path ~target_intake_token transfer

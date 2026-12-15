@@ -12,7 +12,8 @@ let current candidate (recorded : State.accepted_cancellation) =
       ~source_ref:(State.source_snapshot_ref recorded.source)
       ~source_incarnation:recorded.source_incarnation ~reason:recorded.reason
   in
-  Law.current String.equal Int64.equal original candidate
+  Keeper_event_queue_time.finite recorded.source
+  && Law.current String.equal Int64.equal original candidate
 
 let transition_digest (r : t) =
   Keeper_event_queue_transition_reference.cancellation

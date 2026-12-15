@@ -72,6 +72,8 @@ let load ~base_path =
     Error (operation ^ ": " ^ Unix.error_message error)
 ;;
 
+let enrolled policy ~keeper = List.mem_assoc keeper policy
+
 let slots policy ~keeper =
   match List.assoc_opt keeper policy with None -> 0 | Some row -> row.slots
 ;;

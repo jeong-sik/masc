@@ -6,6 +6,7 @@
  (modules
   tool_schemas_agent
   tool_schemas_agent_timeline
+  tool_schemas_fork
   tool_schemas_owned_job
   tool_schemas_misc
   tool_schemas_workspace_core

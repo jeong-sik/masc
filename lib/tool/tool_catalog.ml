@@ -487,6 +487,10 @@ let catalog_rows : (string * Keeper_access_scope.column * metadata) list =
        permission authority here; descriptor policy remains the SSOT for
        execution axes such as readonly/idempotent. *)
     ("keeper_lane_status", Own_keepers, keeper_shard_read);
+    (* Fork status only reads the durable journal. *)
+    ("keeper_fork", Own_keepers, keeper_shard_write);
+    ("keeper_fork_status", Own_keepers, keeper_shard_read);
+    ("keeper_fork_cancel", Own_keepers, keeper_shard_write);
     (* Owned isolated jobs. [keeper_job_result] only reads stored records;
        start and cancel create or change a job, and status persists reconciled
        evidence, so those three are writes. *)

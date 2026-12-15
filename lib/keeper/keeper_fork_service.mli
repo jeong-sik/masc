@@ -1,0 +1,22 @@
+(** Runtime adapter installed by the workspace engine. The only model
+    request available to an effect-bearing branch is the same isolated
+    request used for private work. *)
+type panel =
+  { prepare :
+      Keeper_fork_store.row ->
+      compute:(unit -> (Keeper_fork.draft, string) result) -> Keeper_fork_runner.plan
+  ; observe : Keeper_fork_store.row -> string option
+  }
+
+val start :
+  sw:Eio.Switch.t -> base_path:string -> panel:panel ->
+  (Keeper_fork_runner.t, string) result
+(** Call on the server's root switch under its exclusive BasePath lease,
+    before allowing admissions. The engine periodically pulses this
+    supervisor to retry unconfirmed deliveries and read back destinations. *)
+
+val deliver :
+  base_path:string -> Keeper_fork_store.row -> receipt:string -> (string, string) result
+(** Strict queue admission under the original owner's shutdown fence.
+    A successful return names the exact receipt durably accepted by the
+    parent queue. It does not imply a completed parent turn. *)

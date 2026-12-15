@@ -121,6 +121,7 @@ type runtime_handler =
   | Tool_browser_interact
   | Tool_masc_agent_timeline_dispatch
   | Tool_masc_schedule_dispatch
+  | Tool_keeper_fork_dispatch
   | Tool_keeper_job_dispatch
   | Tool_keeper_code_query_dispatch
   | Tool_receipt_wait
@@ -259,6 +260,7 @@ let runtime_handler_to_string = function
   | Tool_browser_interact -> "tool_browser_interact"
   | Tool_masc_agent_timeline_dispatch -> "tool_masc_agent_timeline_dispatch"
   | Tool_masc_schedule_dispatch -> "tool_masc_schedule_dispatch"
+  | Tool_keeper_fork_dispatch -> "tool_keeper_fork_dispatch"
   | Tool_keeper_job_dispatch -> "tool_keeper_job_dispatch"
   | Tool_keeper_code_query_dispatch -> "tool_keeper_code_query_dispatch"
   | Tool_receipt_wait -> "tool_receipt_wait"
@@ -328,6 +330,7 @@ let lane_addon_export = function
   | Tool_browser_interact
   | Tool_masc_agent_timeline_dispatch
   | Tool_masc_schedule_dispatch
+  | Tool_keeper_fork_dispatch
   | Tool_keeper_job_dispatch
   | Tool_keeper_code_query_dispatch
   | Tool_receipt_wait
@@ -409,7 +412,7 @@ let reach_of_handler : runtime_handler -> Keeper_tool_reach.t option = function
      garbage-collects host volumes, lane act runs in an add-on, the rest stays
      in MASC; local runtime verify and probe check a runtime that may be on
      this host, while decide runs a model on it. *)
-  | Tool_voice_dispatch | Tool_keeper_job_dispatch | Tool_masc_keeper_dispatch
+  | Tool_voice_dispatch | Tool_keeper_fork_dispatch | Tool_keeper_job_dispatch | Tool_masc_keeper_dispatch
   | Tool_masc_misc_dispatch | Tool_masc_local_runtime_dispatch ->
       None
 ;;
@@ -671,6 +674,7 @@ let descriptor
       | Tool_browser_interact
       | Tool_masc_agent_timeline_dispatch
       | Tool_masc_schedule_dispatch
+      | Tool_keeper_fork_dispatch
       | Tool_keeper_job_dispatch
       | Tool_masc_keeper_dispatch
       | Tool_masc_fusion_dispatch
@@ -1633,6 +1637,23 @@ let masc_schedule_descriptor (definition : Tool_schemas_schedule.definition) =
     ()
 ;;
 
+let keeper_fork_descriptor (definition : Tool_schemas_fork.definition) =
+  let schema = definition.schema in
+  let readonly, ordinary_execution_mode = match definition.action with
+    | Status -> true, Concurrent
+    | Start | Cancel -> false, Serial in
+  cluster_descriptor_with_schema_source
+    ~capability_identity:Internal_name_identity
+    ~keeper_model_projection:Internal_name
+    ~input_schema_source:Canonical_registry
+    ~input_schema:schema.input_schema
+    ~id:("masc.fork." ^ definition.id)
+    ~name:schema.name
+    ~description:schema.description
+    ~handler:Tool_keeper_fork_dispatch
+    ~ordinary_execution_mode ~readonly ()
+;;
+
 let keeper_owned_job_descriptor (definition : Tool_schemas_owned_job.definition) =
   let schema : Masc_domain.tool_schema = definition.schema in
   cluster_descriptor_with_schema_source
@@ -2557,6 +2578,7 @@ let internal_descriptors : t list =
   (* ── Scheduled internal automation ─────── *)
   ]
   @ List.map masc_schedule_descriptor Tool_schemas_schedule.definitions
+  @ List.map keeper_fork_descriptor Tool_schemas_fork.definitions
   @ List.map keeper_owned_job_descriptor Tool_schemas_owned_job.definitions
   (* ── keeper_code_query (1 entry) ───────────────────── *)
   @ [ keeper_code_query_descriptor () ]

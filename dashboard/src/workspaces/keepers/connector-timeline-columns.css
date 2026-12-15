@@ -131,16 +131,12 @@
 .ct-cell .ct-row:not(:has(.ct-content > .connector-frame:first-child)) .ct-event-sub:empty { display: none; }
 .ct-cell .ct-event-sub > * { min-width: 0; max-width: 100%; }
 .ct-cell .ct-event-sub .ct-go:last-child { margin-inline-start: auto; }
-/* The expand control lives below the metadata in narrow columns. */
-.ct-cell .ct-row:has(.connector-frame) .ct-line { padding-inline-end: 0; }
 .ct-view[data-layout="service"] .ct-cell .ct-service { display: none; }
 .ct-view[data-layout="service"] .ct-cell .ct-operation { font-weight: 650; }
 .ct-grid-events:is(:hover,:focus-within) { background: color-mix(in srgb, var(--info-fg) 2%, transparent); }
 .ct-cell .ct-line time { width: auto; font-size: var(--fs-12); }
 .ct-cell .ct-line .ct-service { font-size: var(--fs-14); }
 .ct-cell .ct-content { margin-bottom: var(--sp-2); }
-.ct-cell .ct-content .connector-frame { container-type: inline-size; }
-.ct-cell .ct-content .connector-frame > .connector-enlarge { position: static; }
 .ct-cell .ct-line > *, .ct-cell .ct-content > * { max-width: 100%; min-width: 0; }
 .ct-column-scroll > .ct-next { position: sticky; left: 12px; }
 @container connector-feed (max-width: 46rem) {

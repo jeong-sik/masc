@@ -3863,6 +3863,24 @@ class BroadcastStationHttpTests(unittest.IsolatedAsyncioTestCase):
             SpotifySync.stop(self.spotify)
             self.assertNotIn("soloist_ended", await poll(self.loc_client, local))
 
+    async def test_soloist_failed_restart_preserves_the_last_confirmed_exit(self):
+        from inputs import Refusal
+        driver = self.spotify.soloist
+        native = Mock(pid=314)
+        native.poll.return_value = None
+        uri = "spotify:track:4cOdK2wGLETKBW3PvgPWqT"
+        failure = Refusal("spotify_failed", "start failed")
+        with patch.object(driver, "mode", "native"), patch.object(driver, "start_native_track",
+                side_effect=[native, failure]):
+            attempt = SpotifySync.sync(self.spotify, "seg:1", uri)["attempt_id"]
+            with self.assertRaises(Refusal):
+                SpotifySync.sync(self.spotify, "seg:1", uri, force=True)
+            self.assertIsNone(self.spotify.ended_native_attempt())
+            native.poll.return_value = -15
+            self.assertEqual(self.spotify.ended_native_attempt(), attempt)
+            SpotifySync.stop(self.spotify)
+            self.assertIsNone(self.spotify.ended_native_attempt())
+
     async def test_apple_token_and_loopback_only_spotify_security(self):
         pub_hdrs = {"Host": "radio.example.org"}
         # /station advertises apple_music=True and spotify_soloist=False on public origin

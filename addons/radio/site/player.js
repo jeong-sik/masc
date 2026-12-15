@@ -103,6 +103,9 @@
   let spotifyRequest = null;
   let spSoloist = null;
   let endedSoloistId = null;
+  // The card can be unmounted on mute or cache entry. Keep the last
+  // confirmed exit across those changes for this document's lifetime.
+  let endedSoloist = null;
   let spCommands = Promise.resolve();
 
   let mkApiPromise = null;
@@ -640,9 +643,12 @@
       return true;
     }).then(result => {
       if (owner === spSoloist && current()) {
-        spPlaying = result?.synced === true && result.uri === uri;
-        owner.attempt = spPlaying && result.mode === "native" && typeof result.attempt_id === "string"
-          ? result.attempt_id : null;
+        const synced = result?.synced === true && result.uri === uri;
+        if (synced || !owner.attempt) {
+          spPlaying = synced;
+          owner.attempt = synced && result.mode === "native" && typeof result.attempt_id === "string"
+            ? result.attempt_id : null;
+        }
         owner.checkStart = Boolean(owner.attempt);
       }
       return result;
@@ -657,6 +663,7 @@
     if (key !== owner.key) return;
     // The managed child has already exited. Release the existing iframe.
     // Do not send a late stop or start the recording over on refocus.
+    endedSoloist = { channel: owner.channel, key, uri: owner.uri };
     spPlaying = false;
     setDesktopOwner(null);
     if (musicSilent()) stopSpotify();
@@ -1230,12 +1237,24 @@
       return;
     }
     const uri = `spotify:track:${spotifyId}`;
+    const key = syncKey || uri;
+    if (desktop && endedSoloist?.channel === activeChannelId
+        && endedSoloist.key === key && endedSoloist.uri === uri) {
+      if (musicSilent()) return stopSpotify();
+      if (endedSoloistId === activeSegId) return;
+      stopSpotify();
+      if (spotifyStage) spotifyStage.hidden = false;
+      mountSpotifyFallbackIframe(spotifyId);
+      endedSoloistId = activeSegId;
+      listening?.render(listening.slot(lastSyncOnAir));
+      return;
+    }
     if (spSoloist && !desktop) stopSpotify();
     else clearSpotifyFrame();
     if (spotifyStage) spotifyStage.hidden = false;
 
     if (desktop) {
-      const owner = { channel: activeChannelId, uri, key: syncKey || uri, clock, current, sent: Boolean(spSoloist?.sent) };
+      const owner = { channel: activeChannelId, uri, key, clock, current, sent: Boolean(spSoloist?.sent) };
       setDesktopOwner(owner);
       mountSpotifyFallbackIframe(spotifyId);
       const result = await syncDesktop(owner, false);
@@ -2520,10 +2539,13 @@
       if (!spSoloist || (channel && channel !== spSoloist.channel)) return Promise.resolve(false);
       return syncDesktop(spSoloist, true);
     },
-    reselect() {
+    reselect({ retrySoloist = false } = {}) {
       if (!tuned || !listening?.slot(lastSyncOnAir)?.track || activeKind !== "track") return;
+      const force = retrySoloist && endedSoloist?.channel === activeChannelId
+        && endedSoloist.key === `seg:${activeSegId}` && canUseDesktop();
+      if (force) endedSoloist = null;
       const drift = (performance.now() - lastSyncAt) / 1000 + lastSyncExtraDrift;
-      window.RadioPlayer.sync(lastSyncOnAir, drift);
+      window.RadioPlayer.sync(lastSyncOnAir, drift, { force });
     },
     setOnHandoff(fn) {
       onHandoffCb = typeof fn === "function" ? fn : null;
@@ -2618,6 +2640,7 @@
       rememberListening();
       if (tuned) {
         // An absent or expired card delays the first sync until a fresh poll.
+        endedSoloist = null;
         awaitingTuneAt = performance.now();
         spApiUnavailable = false;
         ensureAudioContext();

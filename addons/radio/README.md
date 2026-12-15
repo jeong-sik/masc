@@ -56,8 +56,9 @@ participating Keepers through Patchbay cables.
   reports Soloist sync for the selected URI. A native launch confirms a
   request. The local receiver checks for an early exit on the next poll.
   If that same process has stopped, it unlocks the official card for the
-  current recording and clears the signal. Changing tabs keeps the card
-  in place. The public site cannot control the host's player.
+  current recording and clears the signal. Switching tabs or unmuting
+  does not restart that recording. Select Spotify again or stop and tune
+  back in to retry. The public site cannot control the host's player.
 
   To check continuous playback, use the receiver's configured origin. For a
   standalone local test this can be `http://localhost:<port>`. Select **Tune In**

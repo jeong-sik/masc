@@ -218,7 +218,7 @@
     unavailable.clear();
     updateChoice();
     try { window.localStorage.setItem(key, preferred); } catch (_) {}
-    window.RadioPlayer?.reselect?.();
+    window.RadioPlayer?.reselect?.({ retrySoloist: value === "spotify" });
   }
 
   function providerKey(provider, code, connected) {

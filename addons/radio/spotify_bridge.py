@@ -138,8 +138,6 @@ class SpotifySync:
 
     def _terminate_proc_locked(self) -> None:
         proc = self._proc
-        self._proc = None
-        self._attempt = None
         if proc is None:
             return
         if proc.poll() is None:
@@ -165,6 +163,8 @@ class SpotifySync:
                     return {"synced": True, "uri": uri, "mode": "native", "unchanged": True,
                             "attempt_id": self._attempt}
             if self.soloist.mode == "native":
+                # Retain the old child and its identity for poll() if the
+                # replacement cannot start. Only a successful start supersedes it.
                 self._terminate_proc_locked()
                 self._proc = self.soloist.start_native_track(uri)
                 self._attempt = secrets.token_hex(16)
@@ -182,6 +182,8 @@ class SpotifySync:
             self._current_key = None
             if self.soloist.mode == "native":
                 self._terminate_proc_locked()
+                self._proc = None
+                self._attempt = None
                 return {"stopped": True, "mode": "native"}
             try:
                 self.soloist.run("pause")

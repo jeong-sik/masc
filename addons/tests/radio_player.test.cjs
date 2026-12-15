@@ -2459,6 +2459,27 @@ test("unstarted video gets a fresh quiet period when an empty initial buffer ret
   assert.deepEqual(r.audio.plays, [0]);
 });
 
+test("unstarted video can retry the short check after a muted destination and a fresh empty buffer", async t => {
+  for (const mode of ["empty", "received", "no-buffer"]) {
+    const r = timedVideoView(t);
+    r.radio.sync(withPromos(30, { track: onScreenSong(), station_fallback: null }));
+    await flush();
+    r.unstarted();
+    r.mixer.toggleMute("station");
+    if (mode === "received") r.loaded(0.02);
+    await r.until(3000)();
+    assert.deepEqual(r.audio.plays, []);
+    r.loaded(0);
+    r.mixer.toggleMute("station");
+    if (mode !== "no-buffer") r.buffer();
+    r.advance(0.125);
+    r.unstarted();
+    await r.until(3000)();
+    assert.deepEqual(r.audio.plays, mode === "empty" ? [0] : [], mode);
+    if (mode === "empty") assert.match(r.audio.src, /c{64}/);
+  }
+});
+
 test("unstarted video cannot cut short a buffer that received data", async t => {
   for (const phase of ["buffer", "poll", "return"]) {
     const r = timedVideoView(t);

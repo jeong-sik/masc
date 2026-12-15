@@ -1197,7 +1197,14 @@
     watch.idle = idle;
     idle.timer = window.setTimeout(() => {
       if (watch !== ytBufferWatch || watch.idle !== idle || !watch.idlePossible || watch.timer === null) return;
-      watch.idlePossible = false;
+      // Keep any evidence of media progress, even when the backup is
+      // muted. Otherwise only another empty buffer can renew this timer.
+      let loaded;
+      try { loaded = player.getVideoLoadedFraction(); } catch (_) { return; }
+      if (loaded !== 0) {
+        watch.idlePossible = false;
+        return;
+      }
       if (watch.mySeq !== seq || player !== ytPlayer
           || !tuned || activeSource !== "youtube" || !ytClock || awaitingFirstSnapshot || ytBufferPause?.seq === seq
           || ytPlayedSeq === seq || gestureSeq === seq || musicSilent() || !videoVisible()
@@ -1206,7 +1213,7 @@
       if (!backup || mixer?.gain(backup.bus) === 0) return;
       try {
         if (player.getPlayerState() !== window.YT.PlayerState.UNSTARTED
-            || player.getVideoLoadedFraction() !== 0 || player.isMuted() || player.getVolume?.() === 0) return;
+            || player.isMuted() || player.getVolume?.() === 0) return;
       } catch (_) { return; }
       const retry = { channel: activeChannelId, id: activeSegId, replace: true, deferred: activeRoute, idleBackup: backup.key };
       ytRetry = retry;

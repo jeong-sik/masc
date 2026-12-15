@@ -3680,6 +3680,52 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         own = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
         self.assertEqual(own["history"][0]["feedback"], NOTE)
 
+    async def test_author_receipt_expires_during_a_pause_without_writing_a_decision(self):
+        self.now = _kst_ts(23, 59) + 59
+        ref = await self.draft(text="마지막 편지는 내일 만나요.", track_id=None)
+        await self.review(EDITOR, **ref, decision="revise", feedback=NOTE)
+        signal, receipt = self.author_signal(ref, SignalKind.SCRIPT_CHANGES)
+        self.store.mark_signal_delivered(signal, receipt, self.now)
+        await self.call("host-a", "radio_scripts", grant=receipt)
+        await self.call(None, "radio_control", command="pause")
+        self.now += 300
+        await self.air.tick()
+        before = self.store.db.total_changes
+        await self.call("host-a", "radio_scripts", grant=receipt, rejected=True)
+        self.assertEqual(self.store.db.total_changes, before)
+        by_id = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual(by_id["history"][0]["feedback"], NOTE)
+
+    async def test_author_receipt_cannot_announce_a_pair_after_a_schedule_change(self):
+        await self.call("host-a", "radio_speak", delivery="ad_lib", channel="main",
+                        text="지금 듣고 계신 건 오후 방송입니다.", consent=True)
+        ref = await self.draft()
+        await self.review(EDITOR, **ref, decision="approve")
+        signal, receipt = self.author_signal(ref, SignalKind.SCRIPT_QUEUED)
+        self.store.mark_signal_delivered(signal, receipt, self.now)
+        scheduled = await self.call("host-a", "radio_scripts", grant=receipt)
+        self.assertEqual(scheduled["voice_status"], "queued")
+        self.cfg.write_text(STATION.replace("All-Day Main", "Replacement show"))
+        self.cfg_live.reload_strict()
+        before = self.store.db.total_changes
+        await self.call("host-a", "radio_scripts", grant=receipt, rejected=True)
+        self.assertEqual(self.store.db.total_changes, before)
+        await self.air.tick()
+        archived = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual(archived["state"], "cancelled")
+
+    async def test_author_receipt_keeps_proof_of_a_real_start_after_handover(self):
+        ref = await self.draft()
+        await self.review(EDITOR, **ref, decision="approve")
+        signal, receipt = self.author_signal(ref, SignalKind.SCRIPT_QUEUED)
+        self.store.mark_signal_delivered(signal, receipt, self.now)
+        await self.air.tick()
+        self.now += 24 * 3600
+        await self.air.tick()
+        self.open_worker()
+        item = await self.call("host-a", "radio_scripts", grant=receipt)
+        self.assertEqual(item["voice_status"], "finished")
+
     async def test_authority_cancellation_and_incomplete_decisions(self):
         ref = await self.draft()
         for who in ("guest-c", "host-a", None):

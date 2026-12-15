@@ -1574,7 +1574,8 @@ relief and automatic playout keep their own rules.
 Authors can pass the `webhook_event_id` from their own `radio_script_changes`
 or `radio_script_queued` notification to `radio_scripts`. Read the editor's
 `history[0].feedback` and optional `history[0].suggestion` before revising.
-The notification permits reading that copy in its current state. It grants
+The notification opens the history while that revision is current and
+valid. A real start remains visible after handover. The notification grants
 no review authority. After cancellation or revision, use the script ID.
 
 Use `radio_scripts(script_id=...)` to see the submission, feedback, reviewer,

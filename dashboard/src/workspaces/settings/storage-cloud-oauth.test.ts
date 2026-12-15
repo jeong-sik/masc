@@ -711,6 +711,87 @@ describe('Cloud Drive OAuth inside Settings -> Storage', () => {
     expect(errView.queryByTestId('google-drive-quota-meter')).toBeNull()
   })
 
+  it('shows the ready quota while another Drive account is still loading', async () => {
+    const host = setupCloudOAuthHost()
+    host.googleDriveAttached = true
+    host.googleDriveOtherAccounts = ['work']
+    host.googleDriveQuotaPayload = { status: 'ok', usage_bytes: '1', limit_bytes: '100', unlimited: false }
+    let finish!: () => void
+    const delayed = new Promise<void>(resolve => { finish = resolve })
+    host.beforeQuota = async url => {
+      if (url.searchParams.get('account') === 'work') await delayed
+    }
+    const view = render(html`<${SharedStoragePanel} />`)
+    try {
+      await waitFor(() => expect(host.googleDriveQuotaRequests).toHaveLength(2))
+      await view.findByTestId('google-drive-quota-meter')
+      expect(view.queryByTestId('google-drive-quota-meter-work')).toBeNull()
+    } finally {
+      await act(async () => { finish(); await delayed })
+    }
+    await view.findByTestId('google-drive-quota-meter-work')
+  })
+
+  it('finishes both Drive quota refreshes when the second account answers first', async () => {
+    const host = setupCloudOAuthHost()
+    host.googleDriveAttached = true
+    host.googleDriveOtherAccounts = ['work']
+    host.googleDriveQuotaPayload = { status: 'ok', usage_bytes: '1', limit_bytes: '100', unlimited: false }
+    const view = render(html`<${SharedStoragePanel} />`)
+    const first = within(await view.findByTestId('google-drive-quota-meter'))
+    const other = within(await view.findByTestId('google-drive-quota-meter-work'))
+    let finish!: () => void
+    const delayed = new Promise<void>(resolve => { finish = resolve })
+    host.beforeQuota = async url => {
+      if (!url.searchParams.has('account')) await delayed
+    }
+    for (const account of ['default', 'work']) {
+      host.googleDriveQuotaByAccount[account] = {
+        status: 'ok', usage_bytes: '2', limit_bytes: '100', unlimited: false, email: account + '@example.com',
+      }
+    }
+    const button = first.getByRole('button', { name: /용량 새로고침/ })
+    try {
+      fireEvent.click(button)
+      await waitFor(() => expect(button.hasAttribute('disabled')).toBe(true))
+      fireEvent.click(other.getByRole('button', { name: /용량 새로고침/ }))
+      await other.findByText(/work@example.com/)
+      expect(button.hasAttribute('disabled')).toBe(true)
+    } finally {
+      await act(async () => { finish(); await delayed })
+    }
+    await first.findByText(/default@example.com/)
+    expect(button.hasAttribute('disabled')).toBe(false)
+  })
+
+  it('cancels the old Keeper’s in-flight Drive reads when selecting another Keeper', async () => {
+    const host = setupCloudOAuthHost()
+    host.googleDriveAttached = true
+    host.googleDriveOtherAccounts = ['work']
+    host.googleDriveQuotaPayload = { status: 'ok', usage_bytes: '1', limit_bytes: '100', unlimited: false }
+    const signals: AbortSignal[] = []
+    let finish!: () => void
+    const delayed = new Promise<void>(resolve => { finish = resolve })
+    host.beforeQuota = async (url, signal) => {
+      if (url.searchParams.get('keeper') === 'sangsu') {
+        if (signal) signals.push(signal)
+        await delayed
+      }
+    }
+    const view = render(html`<${SharedStoragePanel} />`)
+    try {
+      await waitFor(() => expect(signals).toHaveLength(2))
+      fireEvent.change(view.getByRole('combobox', { name: 'OAuth 대상 Keeper' }), { target: { value: 'composer' } })
+      await view.findByTestId('google-drive-quota-meter-work')
+      expect(signals.every(signal => signal.aborted)).toBe(true)
+      host.googleDriveQuotaPayload = { status: 'error', reason: 'expired response' }
+    } finally {
+      await act(async () => { finish(); await delayed })
+    }
+    expect(view.queryByText(/expired response/)).toBeNull()
+    expect(view.getByTestId('google-drive-quota-meter')).toBeTruthy()
+  })
+
   it('previews connected Google Drive quota when first Keeper is unattached and supports multi-account quota, app filing, and suite tabs', async () => {
     const server = setupCloudOAuthHost()
     server.googleAppOnFile = true

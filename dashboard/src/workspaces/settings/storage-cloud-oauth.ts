@@ -261,7 +261,7 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
   const [rows, setRows] = useState<readonly CloudOAuthRow[] | null>(null)
   const [googleSuite, setGoogleSuite] = useState<readonly GoogleWorkspaceServiceRow[]>([])
   const [driveQuotas, setDriveQuotas] = useState<Readonly<Record<string, GoogleDriveQuotaState>>>({})
-  const [quotaRefreshingAccount, setQuotaRefreshingAccount] = useState<string | null>(null)
+  const [quotaRefreshing, setQuotaRefreshing] = useState<ReadonlySet<string>>(() => new Set())
   const [activeGoogleAccount, setActiveGoogleAccount] = useState<string>(DEFAULT_ACCOUNT)
   const [snapshotSeq, setSnapshotSeq] = useState(0)
   const [loading, setLoading] = useState(false)
@@ -283,8 +283,7 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
 
   const flowHandleRef = useRef<KeeperOAuthFlowHandle | null>(null)
   const readAbortRef = useRef<AbortController | null>(null)
-  const quotaAbortRef = useRef<AbortController | null>(null)
-  const quotaRefreshAbortRef = useRef<AbortController | null>(null)
+  const quotaReads = useRef(new Map<string, AbortController>())
   const pendingRef = useRef(false)
   const pendingGoogleAccountRef = useRef<string | null>(null)
   const selectedKeeperRef = useRef(selectedKeeper)
@@ -394,54 +393,31 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
     return { kind: 'loaded', quota: { kind: 'error', reason: res.error.message } }
   }, [])
 
-  const loadDriveQuotas = useCallback(async (keeperName: string, accounts: readonly string[]) => {
-    if (!canManageWorkspaceContent(authSession.peek()) || !keeperName || accounts.length === 0) return
-    quotaAbortRef.current?.abort()
-    quotaAbortRef.current = null
-    if (quotaRefreshAbortRef.current) {
-      quotaRefreshAbortRef.current.abort()
-      quotaRefreshAbortRef.current = null
-      setQuotaRefreshingAccount(null)
-    }
-    const ctrl = new AbortController()
-    quotaAbortRef.current = ctrl
-    const startEpoch = currentSessionEpoch()
-    const initial: Record<string, GoogleDriveQuotaState> = {}
-    for (const acct of accounts) initial[acct] = { kind: 'loading' }
-    setDriveQuotas(initial)
-    try {
-      const settled = await Promise.all(
-        accounts.map(async acct => [acct, await fetchOneDriveQuota(keeperName, acct, ctrl.signal, false)] as const),
-      )
-      if (ctrl.signal.aborted || !isEpochCurrent(startEpoch)) return
-      const next: Record<string, GoogleDriveQuotaState> = {}
-      for (const [acct, result] of settled) {
-        if (result !== null) next[acct] = result
-      }
-      setDriveQuotas(next)
-    } finally {
-      if (quotaAbortRef.current === ctrl) {
-        quotaAbortRef.current = null
-      }
-    }
-  }, [fetchOneDriveQuota])
+  const cancelQuotaReads = useCallback(() => {
+    for (const ctrl of quotaReads.current.values()) ctrl.abort()
+    quotaReads.current.clear()
+  }, [])
 
-  const refreshOneDriveQuota = useCallback(async (keeperName: string, account: string) => {
+  // A slow account must not delay the other meters or cancel their refreshes.
+  const readDriveQuota = useCallback(async (keeperName: string, account: string, refresh: boolean) => {
     if (!canManageWorkspaceContent(authSession.peek()) || !keeperName) return
-    quotaRefreshAbortRef.current?.abort()
-    quotaRefreshAbortRef.current = null
+    const reads = quotaReads.current
+    reads.get(account)?.abort()
     const ctrl = new AbortController()
-    quotaRefreshAbortRef.current = ctrl
-    const startEpoch = currentSessionEpoch()
-    setQuotaRefreshingAccount(account)
+    reads.set(account, ctrl)
+    if (refresh) setQuotaRefreshing(prev => new Set(prev).add(account))
     try {
-      const result = await fetchOneDriveQuota(keeperName, account, ctrl.signal, true)
-      if (ctrl.signal.aborted || !isEpochCurrent(startEpoch) || result === null) return
+      const result = await fetchOneDriveQuota(keeperName, account, ctrl.signal, refresh)
+      if (reads.get(account) !== ctrl || result === null) return
       setDriveQuotas(prev => ({ ...prev, [account]: result }))
     } finally {
-      if (quotaRefreshAbortRef.current === ctrl) {
-        quotaRefreshAbortRef.current = null
-        setQuotaRefreshingAccount(null)
+      if (reads.get(account) === ctrl) {
+        reads.delete(account)
+        if (refresh) setQuotaRefreshing(prev => {
+          const next = new Set(prev)
+          next.delete(account)
+          return next
+        })
       }
     }
   }, [fetchOneDriveQuota])
@@ -467,14 +443,11 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
     stopActiveFlow()
     readAbortRef.current?.abort()
     readAbortRef.current = null
-    quotaAbortRef.current?.abort()
-    quotaAbortRef.current = null
-    quotaRefreshAbortRef.current?.abort()
-    quotaRefreshAbortRef.current = null
+    cancelQuotaReads()
     setRows(null)
     setGoogleSuite([])
     setDriveQuotas({})
-    setQuotaRefreshingAccount(null)
+    setQuotaRefreshing(new Set())
     setActiveGoogleAccount(DEFAULT_ACCOUNT)
     setKeepers([])
     setSelectedKeeper('')
@@ -498,7 +471,7 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
       readAbortRef.current?.abort()
       readAbortRef.current = null
     }
-  }, [allowed, epoch, loadSnapshot, stopActiveFlow, clearPrimaryAppDraft, clearSecondaryAppDraft])
+  }, [allowed, epoch, loadSnapshot, stopActiveFlow, cancelQuotaReads, clearPrimaryAppDraft, clearSecondaryAppDraft])
 
   // Refresh in place when another tab or action changes Keeper identities.
   useEffect(() => {
@@ -511,11 +484,8 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
     stopActiveFlow()
     readAbortRef.current?.abort()
     readAbortRef.current = null
-    quotaAbortRef.current?.abort()
-    quotaAbortRef.current = null
-    quotaRefreshAbortRef.current?.abort()
-    quotaRefreshAbortRef.current = null
-  }, [stopActiveFlow])
+    cancelQuotaReads()
+  }, [stopActiveFlow, cancelQuotaReads])
 
   const keeperValidForQuota = selectedKeeper !== '' && keepers.includes(selectedKeeper)
   const driveRowForQuota = rows?.find(r => r.id === 'googledrive') ?? null
@@ -546,27 +516,18 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
     : (quotaTargetKeeper ? DEFAULT_ACCOUNT : '')
 
   useEffect(() => {
+    setQuotaRefreshing(new Set())
     if (!allowed || !quotaTargetKeeper || !quotaTargetAccountsKey) {
-      quotaAbortRef.current?.abort()
-      quotaAbortRef.current = null
-      quotaRefreshAbortRef.current?.abort()
-      quotaRefreshAbortRef.current = null
       setDriveQuotas({})
-      setQuotaRefreshingAccount(null)
       return
     }
     const accounts = quotaTargetAccountsKey.split('\0').filter(Boolean)
-    void loadDriveQuotas(quotaTargetKeeper, accounts)
-    return () => {
-      quotaAbortRef.current?.abort()
-      quotaAbortRef.current = null
-      if (quotaRefreshAbortRef.current) {
-        quotaRefreshAbortRef.current.abort()
-        quotaRefreshAbortRef.current = null
-        setQuotaRefreshingAccount(null)
-      }
-    }
-  }, [allowed, epoch, snapshotSeq, quotaTargetKeeper, quotaTargetAccountsKey, loadDriveQuotas])
+    const initial: Record<string, GoogleDriveQuotaState> = {}
+    for (const account of accounts) initial[account] = { kind: 'loading' }
+    setDriveQuotas(initial)
+    for (const account of accounts) void readDriveQuota(quotaTargetKeeper, account, false)
+    return cancelQuotaReads
+  }, [allowed, epoch, snapshotSeq, quotaTargetKeeper, quotaTargetAccountsKey, readDriveQuota, cancelQuotaReads])
 
   const availableGoogleAccounts = useMemo(() => {
     const seen = new Set<string>()
@@ -620,10 +581,7 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
   const handleKeeperChange = (next: string) => {
     if (changing || pendingRef.current) return
     stopActiveFlow()
-    quotaAbortRef.current?.abort()
-    quotaAbortRef.current = null
-    quotaRefreshAbortRef.current?.abort()
-    quotaRefreshAbortRef.current = null
+    cancelQuotaReads()
     pendingGoogleAccountRef.current = null
     setActiveFlow(null)
     setConfirmDisconnectId(null)
@@ -634,7 +592,7 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
     setRows(null)
     setGoogleSuite([])
     setDriveQuotas({})
-    setQuotaRefreshingAccount(null)
+    setQuotaRefreshing(new Set())
     setActiveGoogleAccount(DEFAULT_ACCOUNT)
     setSelectedKeeper(next)
     selectedKeeperRef.current = next
@@ -1007,8 +965,8 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
                         account=${acct}
                         showAccountBadge=${driveListedAccounts.length > 1 || acct !== DEFAULT_ACCOUNT}
                         state=${driveQuotas[acct] ?? { kind: 'idle' }}
-                        refreshing=${quotaRefreshingAccount === acct}
-                        onRefresh=${() => void refreshOneDriveQuota(selectedKeeper, acct)}
+                        refreshing=${quotaRefreshing.has(acct)}
+                        onRefresh=${() => void readDriveQuota(selectedKeeper, acct, true)}
                         onDisconnectAccount=${acct !== DEFAULT_ACCOUNT
                           ? (target: string) => {
                             setNotice(null)
@@ -1030,8 +988,8 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
                   account=${DEFAULT_ACCOUNT}
                   previewKeeper=${previewDriveKeeper}
                   state=${driveQuotas[DEFAULT_ACCOUNT] ?? { kind: 'idle' }}
-                  refreshing=${quotaRefreshingAccount === DEFAULT_ACCOUNT}
-                  onRefresh=${() => void refreshOneDriveQuota(previewDriveKeeper, DEFAULT_ACCOUNT)}
+                  refreshing=${quotaRefreshing.has(DEFAULT_ACCOUNT)}
+                  onRefresh=${() => void readDriveQuota(previewDriveKeeper, DEFAULT_ACCOUNT, true)}
                   onSelectKeeper=${handleKeeperChange}
                   selectKeeperDisabled=${busy}
                 />

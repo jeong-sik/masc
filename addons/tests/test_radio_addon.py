@@ -7293,6 +7293,16 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertEqual((await self.finish_current())["title"], "Campaign")
         self.assertEqual(self.store.next_queued()["id"], again["voice_segment"]["id"])
 
+    async def test_panel_return_keeps_a_due_campaign_with_auto_dj_off(self):
+        again = await self._return_during_song(idle=60)
+        await self.answer_panel(again)
+        self.disable_auto_dj()
+        self.config.reload_strict()
+        self.assertEqual((await self.finish_current())["audio_file"], "station-notice.mp3")
+        self._book_return_campaign()
+        self.assertEqual((await self.finish_current())["title"], "Campaign")
+        self.assertEqual(self.store.next_queued()["id"], again["voice_segment"]["id"])
+
     async def _song_between_discussions(self, *, threaded):
         self._buffer_discussion(80, idle=32)
         self.cfg_path.write_text(self.cfg_path.read_text().replace(

@@ -1315,6 +1315,23 @@ test("a lost Soloist restart response retains stop responsibility through refocu
   }
 });
 
+test("an earlier Soloist exit cannot settle a manual replacement with a lost response", async () => {
+  const r = nativeReceiver({ lostRetry: true });
+  const idle = r.signal();
+  r.radio.sync({ ...spotify("A"), channel: { id: "main" } });
+  await flush();
+  assert.notEqual(r.signal(), idle);
+  assert.equal(await r.radio.syncSoloist("main"), false);
+  assert.deepEqual(r.calls, ["/spotify/sync", "/spotify/sync"]);
+  assert.equal(r.signal(), idle);
+  assert.equal(r.radio.takeSoloistCheck(), false);
+  r.radio.sync({ ...spotify("A"), soloist_ended: "attempt-1" });
+  assert.equal(r.elements["spotify-stage"].inert, true);
+  r.radio.sync({ state: "live", playing: voice(12, 1) });
+  await flush();
+  assert.equal(r.calls.filter(x => x === "/spotify/stop").length, 1);
+});
+
 test("an earlier Soloist exit cannot release a later manual sync or a different recording", async () => {
   const r = nativeReceiver();
   const stage = r.elements["spotify-stage"];

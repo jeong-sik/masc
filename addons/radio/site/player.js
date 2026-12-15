@@ -666,7 +666,14 @@
         }
         // Keep responsibility for stopping this device at the next handoff.
         // A later refusal does not settle a previous ambiguous launch.
-        if (owner.uncertain) return false;
+        if (owner.uncertain) {
+          // An old poll can still report the previous child's exit after a
+          // replacement was requested. It says nothing about this launch.
+          spPlaying = false;
+          owner.attempt = null;
+          owner.checkStart = false;
+          return false;
+        }
         if (sameSoloistExit(key, uri)) {
           if (synced) endedSoloist = null;
           else if (owner.pending === 1) {

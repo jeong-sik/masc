@@ -66,3 +66,17 @@ let start ?offer ~sw ~base_path ~prepare hooks =
       remove ();
       Printexc.raise_with_backtrace exn bt)
 ;;
+
+let read_pocket ~base_path ~keeper ~trace ~post_id (completion : Keeper_event_queue.fork_completion) =
+  let ( let* ) = Result.bind in
+  let* runner =
+    find ~base_path |> Option.to_result ~none:"fork supervisor unavailable" in
+  let store = Keeper_fork_runner.store runner in
+  let* found =
+    Eio_guard.run_in_systhread ~label:"fork-pocket" (fun () ->
+      Keeper_fork_store.get store ~keeper ~id:completion.fk_id)
+    |> Result.map_error Keeper_fork_store.describe in
+  let* row = Option.to_result ~none:"fork not found for this Keeper" found in
+  let basis = Keeper_execution_basis.capture ~base_path ~keeper_name:keeper in
+  Keeper_fork_join.pocket row ~keeper ~trace ~post_id ~basis completion
+;;

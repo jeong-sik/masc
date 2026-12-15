@@ -26,3 +26,9 @@ val owner_changed : base_path:string -> unit
 val find : base_path:string -> Keeper_fork_runner.t option
 (** Tools and queue readers borrow the installed scheduler. They cannot
     create another SQLite writer or initiate crash recovery. *)
+
+val read_pocket :
+  base_path:string -> keeper:string -> trace:string -> post_id:string ->
+  Keeper_event_queue.fork_completion -> (Yojson.Safe.t, string) result
+(** Look up an immutable result in this workspace and project it against
+    the current execution basis. Read failure leaves the stimulus pending. *)

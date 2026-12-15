@@ -1,9 +1,14 @@
 (** Compare one Keeper running the same private requests with different
     capacities. Wall time covers intake, SQLite, simulated model latency
-    and durable receipt acknowledgement. No model, network or TTS. *)
+    and a committed parent queue entry per result. Reopen both stores
+    afterwards to verify their identities in settlement order.
+    No model, actor wake, parent turn, network or TTS. *)
 module F = Keeper_fork
 module S = Keeper_fork_store
 module R = Keeper_fork_runner
+module Join = Masc.Keeper_fork_join
+module Queue = Keeper_event_queue_persistence
+module State = Keeper_event_queue_state
 
 type dependencies = Independent | Paired | Serial
 
@@ -24,12 +29,37 @@ let input dependencies n : F.input =
 
 let ok = function Ok value -> value | Error why -> failwith (S.describe why)
 
+let require = function Ok value -> value | Error why -> failwith why
+
+let persist ~base_path row receipt =
+  let stimulus = require (Join.stimulus row ~receipt) in
+  let already_delivered () = failwith "fork delivery must use an exact receipt" in
+  let claim () = Ok (None : unit option) in
+  match require (Queue.enqueue_or_claim_once_result ~base_path ~keeper_name:keeper
+           ~already_delivered ~claim ~after_commit:ignore stimulus) with
+  | Either.Left Enqueued -> ()
+  | Either.Left Already_present | Either.Right () -> failwith "unexpected existing admission"
+;;
+
+let verify_queue ~base_path db expected =
+  let state = require (Queue.load_state_result ~base_path ~keeper_name:keeper) in
+  let sorted = State.pending_selections state
+    |> List.sort (fun (a:State.pending_selection) b -> Int64.compare a.arrival b.arrival) in
+  let observed = List.map (fun (e:State.pending_selection) ->
+    let c = Option.get (Keeper_event_queue.fork_completion e.source) in
+    let row = Option.get (ok (S.get db ~keeper ~id:c.fk_id)) in
+    ignore (require (Join.pocket row ~keeper ~trace:"lifetime" ~post_id:e.source.post_id
+        ~basis:None c));
+    fst (Option.get row.settled)) sorted in
+  if observed <> expected then failwith "parent admissions differ from settlement order"
+;;
+
 let run env ~jobs ~delay ~slots dependencies =
   let dir = Filename.temp_dir "bench-forks-" ".workspace" in
-  Fun.protect ~finally:(fun () ->
-    Sys.readdir dir |> Array.iter (fun f -> Unix.unlink (Filename.concat dir f));
-    Unix.rmdir dir) (fun () ->
-    let db = ok (S.open_store ~directory:dir) in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () ->
+    let directory = Filename.concat dir ".masc" in
+    Unix.mkdir directory 0o700;
+    let db = ok (S.open_store ~directory) in
     let clock = Eio.Stdenv.clock env in
     let now () = Eio.Time.now clock in
     let active = ref [] and peak = ref 0 and reads = ref 0 and steps = ref [] in
@@ -49,6 +79,7 @@ let run env ~jobs ~delay ~slots dependencies =
     in
     let deliver (row : S.row) ~receipt =
       if Hashtbl.mem delivered row.id then report "repeated delivery";
+      persist ~base_path:dir row receipt;
       Hashtbl.replace delivered row.id ();
       (match row.phase, row.settled with
        | Ready (Proposed answer),Some (seq,_) when String.equal answer.text row.id ->
@@ -77,6 +108,8 @@ let run env ~jobs ~delay ~slots dependencies =
     if List.sort_uniq (fun a b -> Int64.compare b a) !steps <> !steps
        || List.length !steps <> jobs then failwith ("order or receipt mismatch, settlement sequence: " ^
         String.concat "," (List.rev_map Int64.to_string !steps));
+    let db = ok (S.open_store ~directory) in
+    verify_queue ~base_path:dir db (List.rev !steps);
     let rows = ok (S.history db ~keeper ~before:None ~limit:jobs) in
     let waits = List.map (fun (row:S.row) ->
       match row.joined,row.claims with

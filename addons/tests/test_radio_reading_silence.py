@@ -163,6 +163,18 @@ class PresenterSilenceReadingTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(present(intro["text"]).startswith("책을 잠시 덮고"), intro["text"])
         return intro
 
+    async def test_the_song_calls_the_absent_presenter_like_a_station_clip(self):
+        await self.song()
+        song = await self.next()
+        for t in range(int(song["started_at"]), int(present(song["ends_at"])), 3):
+            await self.at(t)
+        # A song of the presenter's own would cue a script and the next break; this one does not.
+        reasons = {row[0] for row in self.station.store.db.execute(
+            "SELECT json_extract(payload_json, '$.reason') FROM signals WHERE binding = 'mic-host-a' AND created_at >= ?",
+            (song["started_at"],),
+        )}
+        self.assertLessEqual(reasons, {"station_fill"})
+
     async def test_a_presenter_coming_back_during_the_song_cuts_it(self):
         intro = await self.song()
         song = await self.next()

@@ -2937,7 +2937,8 @@ class AirEngine:
             cur = (self._start_song_break(ch, st, now, key, slot_end, books)
                    or self._start_reading(ch, st, now, key, slot_end, books, ended))
             turn = self._host_turns.get(ch.id)
-            if cur and cur["kind"] == SegmentKind.TRACK and turn is not None and turn.lock.locked():
+            if (cur and cur["kind"] == SegmentKind.TRACK and turn is not None and turn.lock.locked()
+                    and show is not None and show.format is not SlotFormat.READING):
                 # A presenter already preparing takes the song's place when ready.
                 turn.fill_id = cur["id"]
             if cur:
@@ -3053,9 +3054,11 @@ class AirEngine:
         # same cue and delivery ID as one already playing on the next tick.
         lead = self.adaptive_pre_break_seconds(active_host, st)
 
+        # The reading song covers the presenter's absence like a station clip: no song cue.
         if (cur is not None and cur["kind"] == SegmentKind.TRACK and cur["ends_at"] is not None
                 and (not ch.shows or cur["ends_at"] < slot_end)
-                and not has_open_panel and not panel_just_closed and active_host and shift_row):
+                and not has_open_panel and not panel_just_closed and active_host and shift_row
+                and not self._is_reading_song(cur)):
             remaining = cur["ends_at"] - now
             if remaining > 0 and (not has_queued or not self.next_break(ch, now)["script_ready"]):
                 # Start writing while the song plays. The existing pre-break
@@ -3127,7 +3130,7 @@ class AirEngine:
         # including across a worker restart. Keep its on-air identity.
         # An ongoing Auto DJ track with a shift uses its normal track cue above.
         in_fill = (cur is not None and cur["is_fill"]
-                   and (cur["kind"] == SegmentKind.SPOT or not shift_row))
+                   and (cur["kind"] == SegmentKind.SPOT or not shift_row or self._is_reading_song(cur)))
         previous_call = self._last_idle_call.get(ch.id)
         restored = False
         can_resume = ch.id not in self._host_silent_since or ch.id in self._saved_mic_waits
@@ -3305,10 +3308,19 @@ class AirEngine:
             return ()
         return self.readings.books
 
+    def _is_reading_song(self, segment: dict) -> bool:
+        """A reading block's song: station music standing in for the programme."""
+        return (segment["kind"] == SegmentKind.TRACK
+                and segment["id"] == self.store.get_meta(f"reading_song_segment:{segment['channel']}"))
+
     def _reading_song_on_air(self, channel: str) -> str | None:
-        """The reading block's song while it plays. A presenter coming back to the microphone cuts it."""
+        """A reading song playing in a presenter's slot. The presenter coming back cuts it."""
         current = self.store.current_segment(channel)
-        if current is None or current["id"] != self.store.get_meta(f"reading_song_segment:{channel}"):
+        if current is None or not self._is_reading_song(current):
+            return None
+        st = self.config.station
+        show, _, _ = st.channel(channel).current_show(float(self.clock()), st.tz())
+        if show is None or show.format is SlotFormat.READING:
             return None
         return current["id"]
 
@@ -4053,9 +4065,9 @@ class AirEngine:
         async with turn.lock:
             self._check_turn(channel, turn)
             turn.preparing_track = track_id
-            # A presenter coming back during a reading song takes its place when ready.
-            turn.fill_id = self._reading_song_on_air(channel)
             try:
+                # A presenter coming back during a reading song takes its place when ready.
+                turn.fill_id = self._reading_song_on_air(channel)
                 yield turn
             finally:
                 turn.preparing_track = None

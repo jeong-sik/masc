@@ -272,6 +272,8 @@ let test_shared_view () =
   let module V = Masc.Keeper_mcp_view in
   let encoded = V.to_json view.shared_view in
   let read = V.of_json encoded |> Option.get in
+  let displayed, _ = V.redact ~recorded:view.content (Some read) in
+  check string "assistant-only bytes do not reach viewer" ("[REDACTED]\n🗓️ 한글\nstructuredContent: 0") displayed;
   let spans value = Yojson.Safe.Util.member "parts" (V.to_json value) in
   let length = String.length "🗓️ 한글" in
   check bool "shared byte ranges after an assistant-only prefix" true
@@ -288,6 +290,48 @@ let test_shared_view () =
     (spans single.shared_view = `List [`List [`String "structured"; `Int 0; `Int 5]]);
   let secret = project (result [assistant]) in
   check bool "an assistant-only block has no shared span" true (spans secret.shared_view = `List [])
+
+let test_mixed_redaction () =
+  let module V = Masc.Keeper_mcp_view in
+  let failure, layout = V.redact ~recorded:"summary\nstructuredContent: {\"password\":\"private\"}\nwarning" None in
+  check string "mixed result preceding a failure warning"
+    "summary\nstructuredContent: {\"password\":\"[REDACTED]\"}\nwarning" failure;
+  check bool "untyped failures stay untyped" true (Option.is_none layout);
+  let body, metadata = V.compose ~schema_check:V.Undeclared ~contract:Mcp_output_contract.empty
+      (List.init 4096 (fun _ -> V.Text, "private")) in
+  check string "if the index cannot fit, do not expose unclassified content"
+    "[REDACTED]" (fst (V.redact ~recorded:body (Some metadata)));
+  let data = `Assoc ["password",`String "private-secret"; "rows", `Int 3] in
+  let check_mixed copied =
+    let content = [text "summary"] @ if copied then [text (Yojson.Safe.pretty_to_string data)] else [] in
+    let projected = project (result ~structured:data content) in
+    let redacted, layout = V.redact ~recorded:projected.content (Some projected.shared_view) in
+    let prefix = if copied then "" else V.structured_prefix in
+    check string "redact embedded JSON without losing ordinary data"
+      ("summary\n" ^ prefix ^ {|{"password":"[REDACTED]","rows":3}|}) redacted;
+    check bool "only redacted offsets survive" true
+      (Option.bind layout (V.for_result ~recorded:redacted ~redacted) = layout && Option.is_some layout)
+  in
+  List.iter check_mixed [true;false];
+  let app = Mcp_output_contract.of_tool (`Assoc ["_meta", `Assoc ["ui", `Assoc
+    ["resourceUri",`String "ui://example/sk-demo123/view"]]]) |> Option.get in
+  check bool "secret-shaped UI path omitted" true (app.app_resource = None);
+  let resource roles = `Assoc ["type",`String "resource";"resource",`Assoc
+    ["uri",`String "repo://a/b";"mimeType",`String "text/plain";"text",`String "hidden";
+     "annotations",audience roles]] in
+  let hidden = project (result [resource ["assistant"]]) in
+  let image = `Assoc ["type",`String "resource"; "resource",`Assoc [
+    "uri",`String "repo://a/b"; "mimeType",`String "image/png"; "blob", `String (Base64.encode_string "data");
+    "annotations",audience ["assistant"]]] in
+  check bool "nested audience also gates the gallery" true ((project (result [image])).shared_images = []);
+  check string "disjoint roles have no model text" ""
+    (project (result [annotated (audience ["assistant"]) (resource ["user"])])).content;
+  check bool "invalid nested audience" true
+    (Result.is_error (Keeper_mcp_content.project (result [resource ["unknown"]])));
+  check bool "nested audience restricts shared display" true
+    (Yojson.Safe.Util.member "parts" (V.to_json hidden.shared_view) = `List []);
+  check string "user only resource is withheld from assistant" ""
+    (project (result [resource ["user"]])).content
 
 let test_output_schema () =
   let declared schema structured =
@@ -334,6 +378,7 @@ let () = run "Keeper MCP content"
     ; test_case "audience filtering" `Quick test_audience_filters_every_payload_kind
     ; test_case "strict annotations and duplicate fields" `Quick test_malformed_annotations_and_duplicate_keys_fail_closed
     ; test_case "shared byte spans and redaction" `Quick test_shared_view
+    ; test_case "mixed values, URI, nested audiences" `Quick test_mixed_redaction
     ; test_case "declared output validation" `Quick test_output_schema
     ; test_case "shared image audiences" `Quick test_shared_images_keep_original_audience
     ; test_case "resources and links" `Quick test_resources_keep_declared_content_and_links

@@ -216,11 +216,6 @@ type body = {
   mcp_images : Tool_output.artifact_ref list;
 }
 
-let full_redaction result =
-  match Yojson.Safe.from_string result with
-  | json -> Yojson.Safe.to_string (Observability_redact.redact_json_value json)
-  | exception Yojson.Json_error _ -> Observability_redact.redact_text result
-
 let finish scan =
   if not scan.saw_start || not scan.saw_end
   then Error (Invalid_run "raw stream does not cover both recorded run boundaries")
@@ -228,10 +223,9 @@ let finish scan =
     | Not_started | Started _ -> Error Result_missing
     | Finished occurrence ->
       let invocation = scan.target.invocation in
-      let content = full_redaction occurrence.result in
-      let mcp_view = if occurrence.is_error then None else
-        Option.bind invocation.mcp_view (Keeper_mcp_view.for_result
-          ~recorded:occurrence.result ~redacted:content) in
+      let content,mcp_view =
+        Keeper_mcp_view.redact ~recorded:occurrence.result
+          (if occurrence.is_error then None else invocation.mcp_view) in
       Ok {execution_id=invocation.execution_id;turn_ref=invocation.turn_ref;
         start_seq=occurrence.start_seq;finish_seq=occurrence.finish_seq;
         recorded_bytes=String.length occurrence.result;

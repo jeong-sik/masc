@@ -33,7 +33,8 @@ let resource = function
       && String.length uri > 5 && uri.[5] <> '/'
       && String.for_all (function
         | 'a'..'z' | 'A'..'Z' | '0'..'9' | '.' | '-' | '_' | '~' | '/' | ':' -> true
-        | _ -> false) uri ->
+        | _ -> false) uri
+      && String.equal (Secret_patterns.redact_text uri) uri ->
       Some uri
   | None | Some _ -> None
 

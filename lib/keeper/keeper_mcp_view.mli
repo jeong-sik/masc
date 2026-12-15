@@ -18,6 +18,13 @@ val for_result : recorded:string -> redacted:string -> t -> t option
     marker. A redacted single-block result retains its kind. When redaction
     shifts internal boundaries, discard the spans. *)
 
+val redact :
+  recorded:string -> t option -> string * t option
+(** Apply the same redaction to each typed JSON value and to the combined
+    result. Recompute byte ranges only from the resulting shared text. *)
+
+val structured_prefix : string
+val reference_prefix : string
 val has_declaration : t -> bool
 val mime : string
 (** The retention-only copy for an approved replay that has no execution row. *)

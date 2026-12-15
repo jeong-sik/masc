@@ -72,6 +72,7 @@ let validate_shape raw =
   | None -> Ok ()
   | Some resource ->
     let* fields = object_fields resource in
+    let* () = validate_annotations fields in
     let* () = List.fold_left (fun result key ->
       let* () = result in optional_string fields key) (Ok ())
       [ "uri"; "text"; "blob"; "mimeType"; "mime_type" ] in
@@ -138,7 +139,7 @@ let media ~kind ~media_type ~data make =
 
 let resource_reference ~uri ~name ~description ~mime_type =
   let optional key = function None -> [] | Some value -> [ key, `String value ] in
-  "MCP resource reference: " ^ Yojson.Safe.to_string
+  Keeper_mcp_view.reference_prefix ^ Yojson.Safe.to_string
     (`Assoc ([ "uri", `String uri ] @ optional "name" name
              @ optional "description" description @ optional "mimeType" mime_type))
 
@@ -294,6 +295,18 @@ let check_output (result : Mcp_client.tool_result) =
            | Ok _ -> Ok Validated
            | Error _ -> invalid)
 
+let nested_annotations = function
+  | `Assoc fields ->
+      (match List.assoc_opt "resource" fields with
+       | Some (`Assoc resource) ->
+           (match List.assoc_opt "annotations" resource with
+            | None -> Ok None
+            | Some raw ->
+                Mcp.content_annotations_of_yojson raw |> Result.map Option.some
+                |> Result.map_error (fun _ -> "invalid resource annotations"))
+       | Some _ | None -> Ok None)
+  | _ -> Ok None
+
 let shared_kind = function
   | Mcp.TextContent _ -> Keeper_mcp_view.Text
   | Mcp.ResourceLinkContent _ -> Resource_link
@@ -315,9 +328,10 @@ let project (result : Mcp_client.tool_result) =
           | Ok item -> Ok item
           | Error _ -> Error "unsupported or malformed content item" in
         let audience = annotations item in
-        if assistant_visible audience then
+        let* nested = nested_annotations raw in
+        if assistant_visible audience && assistant_visible nested then
           let* text, projected = project_item item in
-          let shared = not result.is_error && user_visible audience in
+          let shared = not result.is_error && user_visible audience && user_visible nested in
           let images = if shared then List.fold_left collect_image images projected else images in
           let kind = if shared then shared_kind item else Keeper_mcp_view.Omitted in
           Ok (Some ((kind,text), projected, images))
@@ -341,7 +355,7 @@ let project (result : Mcp_client.tool_result) =
         | pair -> pair in
       List.map classify texts, blocks
     | Some structured ->
-      let text = (if blocks = [] then "" else "structuredContent: ")
+      let text = (if blocks = [] then "" else Keeper_mcp_view.structured_prefix)
                  ^ Yojson.Safe.to_string structured in
       texts @ [ Keeper_mcp_view.Structured, text ], blocks @ [ Native_block (P.Text text) ] in
   let content, shared_view = Keeper_mcp_view.compose ~schema_check ~contract:result.contract texts in

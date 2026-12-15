@@ -1350,8 +1350,11 @@ let log_call
       in
       let safe_input = bound_input_json input_fields in
       let safe_output =
+        let display = match mcp_view with
+          | None -> output_text
+          | Some _ -> fst (Keeper_mcp_view.redact ~recorded:output_text mcp_view) in
         Observability_redact.truncate_json_document
-          ~max_len:max_output_len output_text
+          ~max_len:max_output_len display
       in
       let output_json = blob_aware_output_json safe_output in
       let runtime_contract =

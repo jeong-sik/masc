@@ -2,9 +2,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effect } from '@preact/signals-react'
 import { observerHeaders } from '../../fixtures/observer/headers'
 import { ok } from '../lib/result'
-import { authSession, bootstrapAuthSession, bumpSessionEpoch, resetAuthStateForTests } from './auth'
+import {
+  authSession,
+  bootstrapAuthSession,
+  bumpSessionEpoch,
+  canAccessMemberWorkspace,
+  resetAuthStateForTests,
+  sessionEpoch,
+} from './auth'
 import {
   extractObserverTopics,
+  observerConnected,
   observerLastEventId,
   resetObserverStateForTests,
   startObserverStream,
@@ -386,8 +394,12 @@ describe('core/observer sub-frame multi-chunk SSE coalescing', () => {
       await flushMicrotasks(4)
 
       const capturedCb2 = Array.from(raf.callbacks.values())[0]!
+      expect(observerConnected.value).toBe(true)
       bumpSessionEpoch()
       await p2
+      // Nothing started a stream for the new session, so the top bar must not
+      // keep showing the ended one as connected.
+      expect(observerConnected.value).toBe(false)
 
       capturedCb2(32)
       expect(received2).toHaveLength(0)
@@ -665,6 +677,79 @@ describe('core/observer first stream after sign-in', () => {
     } finally {
       stopObserverStream()
       await running
+    }
+  })
+})
+
+describe('core/observer session change while a stream is live', () => {
+  beforeEach(() => {
+    resetAuthStateForTests()
+    resetObserverStateForTests()
+    resourceCache.clearAll()
+    setVisibility('visible')
+  })
+
+  afterEach(() => {
+    resetObserverStateForTests()
+    resetAuthStateForTests()
+    resourceCache.clearAll()
+    vi.restoreAllMocks()
+  })
+
+  it('keeps the stream the app starts for the changed session open, from that sign-in position', async () => {
+    const json = (body: unknown, headers: Record<string, string> = {}) =>
+      new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json', ...headers } })
+    const signInAs = (role: 'admin' | 'worker', eventId: string) => (async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === '/health') return json({ account_mode: 'Multi_account' })
+      if (url === '/auth/session') return json({ user_id: 'usr-switch', csrf_token: 'csrf-switch' })
+      if (url === '/api/v1/auth/whoami') {
+        return json(
+          { principal: { kind: 'human', id: 'usr-switch' }, role },
+          { 'x-masc-sse-instance-id': 'switch-observer', 'last-event-id': eventId },
+        )
+      }
+      throw new Error(`unexpected url: ${url}`)
+    }) as unknown as typeof fetch
+    const opened: { readonly headers: Record<string, string>; readonly signal: AbortSignal }[] = []
+    const streamFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      opened.push({ headers: { ...(init?.headers as Record<string, string>) }, signal: init?.signal as AbortSignal })
+      return new Response(new ReadableStream<Uint8Array>({ start() {} }), {
+        headers: { ...observerHeaders, 'x-masc-sse-instance-id': 'switch-observer', 'x-masc-sse-replay': 'resumed' },
+      })
+    }) as unknown as typeof fetch
+    const running: Promise<void>[] = []
+    // As the app does (app.ts): it subscribes before any stream starts, and
+    // starts the stream again when the epoch moves.
+    let lastEpoch = sessionEpoch.peek()
+    const unsubscribe = sessionEpoch.subscribe((epoch) => {
+      if (epoch === lastEpoch) return
+      lastEpoch = epoch
+      if (canAccessMemberWorkspace(authSession.peek())) {
+        running.push(startObserverStream({ fetchImpl: streamFetch, autoReconnect: false }))
+      }
+    })
+    try {
+      expect(await bootstrapAuthSession({ fetchImpl: signInAs('admin', '41') })).toMatchObject({ kind: 'signed_in' })
+      lastEpoch = sessionEpoch.peek()
+      running.push(startObserverStream({ fetchImpl: streamFetch, autoReconnect: false }))
+      await flushMicrotasks()
+      expect(observerConnected.value).toBe(true)
+
+      // A changed role starts a new epoch, whose views read again.
+      expect(await bootstrapAuthSession({ fetchImpl: signInAs('worker', '57') }))
+        .toMatchObject({ kind: 'signed_in', role: 'worker' })
+      await flushMicrotasks()
+
+      expect(opened).toHaveLength(2)
+      expect(opened[0]!.signal.aborted).toBe(true)
+      expect(opened[1]!.signal.aborted).toBe(false)
+      expect(opened[1]!.headers).toMatchObject({ 'x-masc-sse-instance-id': 'switch-observer', 'last-event-id': '57' })
+      expect(observerConnected.value).toBe(true)
+    } finally {
+      unsubscribe()
+      stopObserverStream()
+      await Promise.all(running)
     }
   })
 })

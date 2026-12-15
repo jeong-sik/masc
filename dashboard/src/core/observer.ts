@@ -441,16 +441,16 @@ export async function startObserverStream(
   const controller = new AbortController()
   activeController = controller
 
+  // A session change ends this stream. Subscribers run oldest first: the
+  // module's own drops the cursor, then the app's may start the stream of the
+  // new session before this one runs. That stream is not this one's to stop.
   const unsubEpoch = sessionEpoch.subscribe((epoch) => {
-    if (epoch !== startEpoch) {
-      reconnectAttempt = 0
-      retryDelayMs = null
-      batch(() => {
-        lastEventIdSignal.value = null
-        stopObserverStream()
-        provenanceSignal.value = 'SNAPSHOT'
-      })
-    }
+    if (epoch === startEpoch) return
+    controller.abort('observer_stopped')
+    batch(() => {
+      if (activeController === controller) stopObserverStream()
+      provenanceSignal.value = 'SNAPSHOT'
+    })
   })
 
   const headers: Record<string, string> = { ...endpoint.headers }

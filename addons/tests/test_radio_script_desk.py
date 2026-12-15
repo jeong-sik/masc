@@ -1153,6 +1153,32 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
             for note in (first, last):
                 self.assertNotIn(note, json.dumps(snapshot, ensure_ascii=False))
 
+    async def test_panel_break_reload_respects_an_already_queued_live_pick(self):
+        await self.call("host-a", "radio_speak", **self.speech, delivery="ad_lib")
+        self.music_review_show()
+        other = self._second_cinema_song()
+        proposal = dict(track_id=other, text=REVISION, consent=True, break_note="대담을 정리합니다.")
+        await self.call("host-a", "radio_speak", **proposal, rejected=True)
+        self.assertEqual([s["track_id"] for s in self.store.queued_segments()], [self.track["id"]])
+        self.now = self.store.current_segment()["ends_at"]
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["track_id"], self.track["id"])
+        self.assertEqual((await self.call("host-a", "radio_speak", **proposal))["state"], "in_review")
+
+    async def test_panel_break_waits_for_a_stale_draft_to_be_withdrawn(self):
+        self.music_review_show()
+        first = await self.draft(break_note="대담을 정리합니다.")
+        other = self._second_cinema_song()
+        proposal = dict(track_id=other, text=REVISION, consent=True, break_note="신청곡을 듣겠습니다.")
+        # A catalogue refresh can be reversed before the next air tick.
+        self.store.upsert_track(track_id=self.track["id"], source=TrackSource.YOUTUBE,
+                                artist="하늘", title="먼 바다", seconds=161)
+        await self.call("host-a", "radio_speak", **proposal, rejected=True)
+        await self.air.tick()
+        script = await self.call("host-a", "radio_scripts", script_id=first["script_id"])
+        self.assertEqual(script["cancellation_reason"], "recording_changed")
+        self.assertEqual((await self.call("host-a", "radio_speak", **proposal))["state"], "in_review")
+
     async def test_panel_break_approval_receipt_does_not_stack_music_or_prevent_a_followup(self):
         self.music_review_show()
         ref = await self.draft(text=REVISION, break_note="패널의 대답을 정리하고 신청곡을 듣습니다.")

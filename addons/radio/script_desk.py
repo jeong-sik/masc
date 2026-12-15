@@ -477,16 +477,16 @@ class ScriptDesk:
 
     def _check_planned_music(self, channel: str, programme: str, author: str, now: float) -> None:
         """A receipt for the next music break isn't an invitation to book another."""
+        # A stale draft can become valid again before the clock withdraws it.
         for row in self._host_copies(channel, programme=programme, host=author):
-            copy = json.loads(row["copy_json"])
-            if copy.get("track_id") and not self._stale_reason(row, copy, now):
+            if json.loads(row["copy_json"]).get("track_id"):
                 raise ValueError("A music break is already in review. Check the current revision in radio_scripts.")
-        rows = self.db.execute(
-            """SELECT seg.id FROM radio_scripts s JOIN segments seg ON seg.id=s.track_segment_id
-               WHERE s.channel=? AND s.programme=? AND s.author=? AND s.state=? AND seg.status=?""",
-            (channel, programme, author, State.QUEUED, SegmentStatus.QUEUED),
-        )
-        if any(self.can_queue(row["id"], now) for row in rows):
+        # A live pick queued before the setting changed has no script receipt.
+        ch = self.air.config.station.channel(channel)
+        key = self.air._programme_key(ch, now)
+        if any(seg["kind"] == SegmentKind.TRACK and seg["speaker"] == author
+               and self.air._matches_programme(seg, ch, key, now)
+               for seg in self.store.queued_ownership(channel)):
             raise ValueError("A music break is already queued. Check radio_status and prepare the next discussion.")
 
     def _version(self, script_id: str, revision: int, copy: dict, now: float):

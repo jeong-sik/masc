@@ -18,6 +18,7 @@
   let segmentId = null;
   const completedFallback = new Map();
   const completedPromos = new Map();
+  const MAX_JOIN_SECONDS = 10;
   let awaitingBackup = null;
   let selected = null;
   let unavailable = new Set();
@@ -272,21 +273,25 @@
     const remaining = Number.isFinite(seg.remaining) ? seg.remaining : seg.duration - seg.elapsed;
     const left = remaining - (ready.drift || 0);
     const choices = [];
+    const short = [];
+    let offered = false;
     for (const track of seg.station_promos) {
-      if (!/^\/interval\/[a-f0-9]{64}\.mp3$/.test(track?.audio_url) || !Number.isFinite(track.seconds)
-          || track.seconds <= 0 || typeof track.title !== "string") continue;
+      if (typeof track?.audio_url !== "string" || !/^\/interval\/[a-f0-9]{64}\.mp3$/.test(track.audio_url)
+          || !Number.isFinite(track.seconds) || track.seconds <= 0 || typeof track.title !== "string") continue;
+      offered = true;
       const key = "promo:" + track.audio_url;
       if (completed?.id === seg.id && completed.keys.has(key)) continue;
       const resume = ready.announced?.key === key ? ready.announced : null;
       if (left > noticeRemaining(track.seconds, resume)) {
-        choices.push({ key, track, resume, provider: "station", substitute: true, promo: true, once: true });
+        const pool = track.seconds <= MAX_JOIN_SECONDS ? short : choices;
+        pool.push({ key, track, resume, provider: "station", substitute: true, promo: true, once: true });
       }
     }
-    // Keep the last few seconds musical if a complete spoken feature won't fit.
-    if (seg.station_promos.length && left > 0 && left <= 10) {
-      choices.push({ key: "station:join", provider: "station", signal: true, track: {} });
+    // Save shorter features for the tail. A final ident needs no additional recording.
+    if (offered && left > 0 && left <= MAX_JOIN_SECONDS) {
+      short.push({ key: "station:join", provider: "station", signal: true, track: {} });
     }
-    return choices;
+    return choices.concat(short);
   }
 
   function options(seg, ready) {

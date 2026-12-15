@@ -78,7 +78,7 @@ function receiver(overrides = {}, options = {}) {
         };
       }
       createAnalyser() { return { connect() {}, getFloatTimeDomainData(data) { data.fill(sample); } }; }
-      createMediaElementSource() { return { connect(node) { audio.to = node; } }; }
+      createMediaElementSource() { return { connect(node) { audio.to = node; }, disconnect() { audio.to = null; } }; }
       decodeAudioData(buf, resolve) { decodes.push(resolve); onDecode(buf); }
       createOscillator() {
         return {
@@ -7679,6 +7679,7 @@ test("listener promos fill a short master once, preserve the live clock and give
   r.radio.sync(slot);
   await flush();
   assert.equal(r.audio.src, original.audio_url);
+  assert.equal(r.audio.to, r.mixer.input("music"));
   for (const clip of clips.slice(0, 3)) {
     r.advance(r.audio.duration);
     r.audio.currentTime = r.audio.duration;
@@ -7687,6 +7688,7 @@ test("listener promos fill a short master once, preserve the live clock and give
     ended();
     await flush();
     assert.equal(r.audio.src, clip.audio_url);
+    assert.equal(r.audio.to, r.mixer.input("station"));
     assert.equal(r.audio.loop, false);
   }
   r.advance(24);
@@ -7756,6 +7758,110 @@ test("listener promos never outlive a withdrawal or reopen a completed clip afte
   stop();
   await flush();
   assert.equal(r.audio.plays.length, count);
+});
+
+test("listener promos do not displace a successful original or its one deferred startup retry", async t => {
+  const video = { source: "youtube", video: "X".repeat(11) };
+  for (const fail of [false, true]) {
+    const r = videoReceiver();
+    t.after(() => r.radio.stop());
+    const state = withPromos(118, { track: video, station_fallback: null });
+    r.radio.sync(state);
+    await flush();
+    if (!fail) {
+      r.playing(2);
+      r.advance(1);
+      r.radio.sync(withPromos(117, { track: video, station_fallback: null }));
+      await flush();
+      assert.deepEqual(r.audio.plays, []);
+      assert.equal(r.loads.length, 1);
+      continue;
+    }
+    r.failed(5);
+    await flush();
+    assert.deepEqual(r.audio.plays, []);
+    assert.equal(r.loads.length, 2);
+    r.failed(5);
+    await flush();
+    assert.equal(r.audio.src, state.playing.station_promos[0].audio_url);
+    assert.equal(r.loads.length, 2);
+  }
+});
+
+test("listener promos require a final offer, a full fit and a station URL", async t => {
+  const r = receiver();
+  t.after(() => r.radio.stop());
+  const pending = withPromos(60);
+  delete pending.playing.station_fallback;
+  pending.playing.station_fallback_pending = true;
+  r.radio.sync(pending);
+  await flush();
+  assert.deepEqual(r.audio.plays, []);
+  const denied = withPromos(48, { station_fallback: null });
+  delete denied.playing.station_fallback;
+  r.radio.sync(denied);
+  await flush();
+  assert.deepEqual(r.audio.plays, []);
+  const choice = withPromos(23.5, { station_fallback: null });
+  choice.playing.station_promos[1].audio_url = "/voice/unapproved.mp3";
+  r.radio.sync(choice);
+  await flush();
+  assert.equal(r.audio.src, choice.playing.station_promos[3].audio_url);
+  assert.deepEqual(r.audio.plays, [0]);
+});
+
+test("listener promos skip a late download instead of starting half a line", async t => {
+  const r = receiver();
+  t.after(() => r.radio.stop());
+  const state = withPromos(27, { station_fallback: null });
+  r.audio.readyState = 0;
+  r.radio.sync(state);
+  await flush();
+  assert.deepEqual(r.audio.plays, []);
+  r.advance(8);
+  r.audio.readyState = 1;
+  r.audio.duration = 24;
+  r.audio.loadedmetadata();
+  await flush();
+  assert.deepEqual(r.audio.plays, []);
+  r.radio.sync(conversation(false));
+  await flush();
+  assert.equal(r.decodes.length, 1);
+});
+
+test("listener promos save short pieces for the end and restore the music fader on the next track", async t => {
+  const r = receiver();
+  t.after(() => r.radio.stop());
+  const data = withPromos(43, { station_fallback: null });
+  const short = { title: "Closing", seconds: 9, audio_url: "/interval/" + "f".repeat(64) + ".mp3" };
+  data.playing.station_promos.unshift(short);
+  r.audio.duration = 24;
+  r.radio.sync(data);
+  await flush();
+  assert.equal(r.audio.src, data.playing.station_promos[1].audio_url);
+  r.advance(24);
+  r.audio.currentTime = 24;
+  r.audio.duration = short.seconds;
+  r.audio.onended();
+  await flush();
+  assert.equal(r.audio.src, short.audio_url);
+  assert.equal(r.audio.to, r.mixer.input("station"));
+  const local = { audio_url: "/track/local:nextsong" };
+  r.audio.duration = 120;
+  r.audio.currentTime = 0;
+  r.radio.sync(withPromos(90, { id: "next", track: local }));
+  await flush();
+  assert.equal(r.audio.src, local.audio_url);
+  assert.equal(r.audio.to, r.mixer.input("music"));
+});
+
+test("listener promos do not turn an invalid offer into a tone", async t => {
+  const r = receiver();
+  t.after(() => r.radio.stop());
+  r.radio.sync(withPromos(6, { station_fallback: null, station_promos: [null, { title: "Off air" }] }));
+  await flush();
+  assert.deepEqual(r.audio.plays, []);
+  assert.equal(r.signals.length, 0);
 });
 
 test("ordinary fallback exhausts connected original routes before the announced master", async t => {

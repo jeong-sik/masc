@@ -439,6 +439,28 @@ choice even after a restart. The reservation records the first file response.
 It cannot confirm that a device played the music. Neither the scheduled recording nor its end
 time changes. A removed approval stops further reads for that master.
 
+#### Finish a short listener alternative with station features
+
+When `station_music = "on_failure"`, set `listener_promos` in `[station]`
+to an array of approved `sha256` strings from `station-breaks.json`. Choose
+spoken `promo` entries. Include some short pieces for the last few seconds.
+An empty list or an omitted setting leaves this feature off.
+
+The same permission for the current song applies. An uninterrupted original
+continues normally. If the permitted substitute finishes early or no master
+is available, the player can use the offered features after trying the
+connected recordings. Each completed feature plays once in that song in
+this player. The station fader controls these features. If a full feature
+will not fit, a short signal can cover the final ten seconds. The player
+can still wait if the supply runs out or the connection fails.
+
+The station selects entries valid for the channel and the whole song
+window and excludes recently aired notices. The optional `station_promos`
+list on the current song gives each entry's title, duration in seconds
+and a URL valid for this slot. Removing approval prevents further reads.
+Listener choices leave the station playlist, request status, next live
+cut and other listeners' playback unchanged.
+
 #### Listener mixer
 
 Open **My mixer** below the master volume. Host, guests, music and station

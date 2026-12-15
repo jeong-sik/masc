@@ -47,7 +47,8 @@
   let vaultLoadedHandler = null;
   let vaultPlaying = false;
   let directLoadedHandler = null;
-  let directAudioConnected = false;
+  let directInput = null;
+  let directBus = "music";
   let directAudioPlaying = false;
   let directAudioActive = false;
   let directAnnounced = null;
@@ -570,13 +571,13 @@
     if (audioCtx.state !== "running") {
       audioCtx.resume().catch(() => {});
     }
-    if (directAudio && !directAudioConnected && typeof audioCtx.createMediaElementSource === "function") {
+    if (directAudio && !directInput && typeof audioCtx.createMediaElementSource === "function") {
       try {
         const mediaNode = audioCtx.createMediaElementSource(directAudio);
-        mediaNode.connect(inputFor("music"));
+        mediaNode.connect(inputFor(directBus));
+        directInput = mediaNode;
         directAudio.muted = false;
         directAudio.volume = 1;
-        directAudioConnected = true;
       } catch (_) {}
     }
     return audioCtx;
@@ -1855,12 +1856,12 @@
     }
     if (directAudio) {
       try {
-        if (directAudioConnected) {
+        if (directInput) {
           directAudio.volume = 1;
           directAudio.muted = false;
         } else {
-          directAudio.volume = musicLevel();
-          directAudio.muted = music === 0;
+          directAudio.volume = volume * (mixer?.gain(directBus) ?? 1);
+          directAudio.muted = muted || directAudio.volume === 0;
         }
       } catch (_) {}
     }
@@ -1904,7 +1905,7 @@
 
   function directStalled() {
     return directAudioActive && (mediaStalled(directAudio, directAudioPlaying)
-      || (directAudioConnected && audioCtx && audioCtx.state !== "running"));
+      || (directInput && audioCtx && audioCtx.state !== "running"));
   }
 
   function providerStalled() {
@@ -2489,6 +2490,14 @@
     stopAppleMusic();
     stopEmbed();
     stopDirectAudio();
+    const bus = route?.promo ? "station" : "music";
+    if (directBus !== bus) {
+      directBus = bus;
+      if (directInput) {
+        directInput.disconnect();
+        directInput.connect(inputFor(bus));
+      }
+    }
     const ctx = ensureAudioContext();
     applyVolume();
     directAudioActive = true;
@@ -2544,7 +2553,7 @@
     const startPlay = async () => {
       if (directLoadedHandler === startPlay) directLoadedHandler = null;
       if (mySeq !== seq || !tuned || !directAudioActive) return;
-      if (directAudioConnected && ctx && ctx.state !== "running" && typeof ctx.resume === "function") {
+      if (directInput && ctx && ctx.state !== "running" && typeof ctx.resume === "function") {
         await Promise.race([
           ctx.resume().catch(() => {}),
           new Promise((resolve) => window.setTimeout(resolve, 1200)),
@@ -2762,7 +2771,7 @@
     let rms = null;
     const direct = meterActive(directAudio, directAudioPlaying);
     const measured = tuned && audioCtx && audioCtx.state === "running"
-      && (voiceSource || signalTones.length || (direct && directAudioConnected)) && analyser && voiceData;
+      && (voiceSource || signalTones.length || (direct && directInput)) && analyser && voiceData;
     if (measured) {
       analyser.getFloatTimeDomainData(voiceData);
       let sumSq = 0;
@@ -2775,7 +2784,7 @@
     const source = ({
       youtube: ytPlaying && "YouTube", spotify: spPlaying && "Spotify",
       apple_music: mkPlaying && "Apple Music", soundcloud: scPlaying && "SoundCloud",
-    })[activeSource] || (direct && !directAudioConnected ? "Audio" : null)
+    })[activeSource] || (direct && !directInput ? "Audio" : null)
       || (meterActive(vaultVideo, vaultPlaying) && !vaultVideo.muted && !outputSilent() ? "Video" : null);
     const modeText = !tuned ? "VU OFF" : measured ? "VU LIVE"
       : source || (voiceSource || direct ? "Audio" : "VU IDLE");
@@ -3066,7 +3075,7 @@
       if (!suspended) return;
       if (audioCtx.state === "closed") {
         audioCtx = null;
-        directAudioConnected = false;
+        directInput = null;
       }
       ensureAudioContext();
     },

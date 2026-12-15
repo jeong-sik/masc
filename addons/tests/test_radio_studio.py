@@ -187,6 +187,28 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(json.loads(sig["payload_json"]), {})
         return event_id("evening", sig["binding"], sig["id"])
 
+    async def test_verbatim_direction_is_not_a_turn_or_a_handoff(self):
+        await self.start(handoff=True)
+        event = self.event("window")
+        cue = await self.run_tool("guest", tool="radio_studio_cue", grant=event)
+        for text in (cue["direction"], cue["my_speech"]["direction"]):
+            for decision, attrs in (("speak", {"consent": True}), ("note", {})):
+                rejected = await self.run_tool("guest", tool="radio_studio_turn", grant=event,
+                                               decision=decision, text=text, next_role="fact-check",
+                                               reject=True, **attrs)
+                self.assertNotIn(text, str(rejected))
+        self.assertEqual(self.event("window"), event)
+        self.assertEqual((await self.status())["turns"], [])
+        await self.run_tool("guest", tool="radio_studio_turn", grant=event, decision="speak",
+                            text="기타 소리, 뒤쪽에서도 또렷했어요?", consent=True, next_role="window")
+        following = self.event("window")
+        await self.run_tool("scribe", tool="radio_studio_turn", grant=following, decision="speak",
+                            text="첫 음은 잘 들렸어요.", consent=True, reject=True,
+                            backchannel={"text": cue["direction"], "at_ms": 20})
+        self.assertEqual(self.event("window"), following)
+        await self.run_tool("scribe", tool="radio_studio_turn", grant=following, decision="pass")
+        self.assertEqual([t["decision"] for t in (await self.status())["turns"]], ["speak", "pass"])
+
     async def test_private_handoffs_follow_recipient_choices_across_restart(self):
         await self.start(handoff=True)
         first = self.event("window")

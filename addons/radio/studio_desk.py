@@ -262,6 +262,18 @@ class StudioDesk:
                     cue = {"text": spoken(raw["text"], 80), "at_ms": require_int(
                         raw["at_ms"], "at_ms", minimum=0, maximum=MAX_WIRE_INT)}
 
+            # Keep the invitation open for the recipient. Production directions
+            # may describe a voice, but they are not dialogue or a shared note.
+            if text is not None:
+                speech = self.air.config.station.speech.get(actor)
+                directions = (self._port(row["role"]).direction, speech.direction if speech else None)
+                if text in directions or (cue and cue["text"] in directions):
+                    raise Refusal(
+                        "studio_direction",
+                        "Private direction copied verbatim. This invitation is still open. "
+                        "Respond to the topic in your own words or pass using the same webhook_event_id.",
+                    )
+
             self._retire(row)
             self.db.execute(
                 """INSERT INTO radio_studio_turns(role,actor,decision,text,backchannel,next_role)

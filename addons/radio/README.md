@@ -1218,7 +1218,9 @@ writes to the programme queue.
    The [Radio skill](skills/radio/SKILL.md) explains how to read `radio_studio_cue` and answer
    once with `radio_studio_turn`. Both use the current, host-verified `webhook_event_id`.
    Only the recipient can read the brief for that invitation. They can consent to a line,
-   share a silent production note or pass. With handoff enabled they can choose a `next_role`
+   share a silent production note or pass. A verbatim copy of the current role or speaker
+   direction in a line, reaction or note is refused. The recipient can retry or pass on the
+   same invitation. With handoff enabled they can choose a `next_role`
    from the offered roles, including their own. Omitting it ends the exchange.
 6. After invitations settle, load earlier entries and assign any missing voice profiles for
    this audition. **대화 합성** renders the consented lines. It uses the first available route

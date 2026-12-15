@@ -27,6 +27,8 @@ Patchbay에서 `radio_studio_cue`를 받으면 그 신호의 `webhook_event_id` 
 
 다른 역할에게 답을 부탁하려면 `handoff`가 열려 있는지 확인하세요. 말로 질문만 하면 초대 없이 끝납니다.
 인계할 때는 `radio_studio_turn`의 `next_role`에 `next_roles`에서 고른 항목의 `role` 값을 함께 보내세요.
+지시문을 그대로 복사해 `studio_direction`으로 거절되면 초대는 그대로 열려 있습니다.
+같은 이벤트로 자기 말로 다시 답하거나 패스하세요.
 누가 받을지는 Patchbay가 정합니다. 다음에 맡길 구체적인 일이 없다면 `next_role`을 생략하고 여기서 마칩니다. 패스도 마무리가 될 수 있습니다. 이미 닫힌 초대를 다른 경로로 다시 보내지 마세요.
 
 ## 방송

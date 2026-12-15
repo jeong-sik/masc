@@ -156,7 +156,14 @@ TOOL_SPECS = {
         "can_backchannel is true and you have a genuine reaction during the "
         "previous speaker's line, at_ms from its start. This never queues a broadcast or calls TTS.",
         closed({"webhook_event_id": STR, "decision": {"type": "string", "enum": list(StudioDecision)},
-                "consent": BOOL, "text": {**STR, "maxLength": 600}, "next_role": STR, "backchannel": closed({
+                "consent": BOOL,
+                "text": {**STR, "maxLength": 600, "description": (
+                    "Your own response to the topic or previous turn. Never read private directions aloud. "
+                    "Finish a spoken thought within 80 characters. Omit on pass.")},
+                "next_role": {**STR, "description": (
+                    "To invite a reply when handoff is enabled, send the exact role from next_roles. "
+                    "A question without next_role ends the exchange.")},
+                "backchannel": closed({
                     "text": STUDIO_WORDS, "at_ms": {"type": "integer", "minimum": 0, "maximum": MAX_WIRE_INT},
                 }, ("text", "at_ms"))}, ("webhook_event_id", "decision")),
     ),

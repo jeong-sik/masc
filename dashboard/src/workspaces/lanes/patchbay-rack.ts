@@ -62,12 +62,13 @@ import {
   LaneHeadPopover,
   LaneHeadTile,
   tripAiCoverQuotaCircuitBreaker,
+  type LaneHeadSize,
 } from './lane-head-tile'
 import {
-  detectPatchTopic,
   isPosterCoverSlug,
   LANE_ARCHETYPE_META,
   LANE_TOPIC_LABELS,
+  parseLaneArchetype,
   resolvePatchIdentity,
   type LaneArchetype,
 } from './lane-identity'
@@ -117,6 +118,7 @@ import {
   nextFreePatchId,
   nextUniqueSlug,
   patchFromTemplate,
+  templateDraftId,
   parseFilterExpr,
   parseGateExpr,
   cableDelivery,
@@ -314,6 +316,31 @@ type PortTone = 'orange' | 'blue' | 'ochre' | 'green'
 const memberCardKey = (groupId: string, name: string) => `${groupId}:${name}`
 /** The key of the status card of a Keeper on the 개인 Keeper card. A group id is a slug, so no member key starts with `@`. */
 const directCardKey = (name: string) => `@${name}`
+
+/** A template's tile, drawn with the inputs the rack head uses once the template opens as a patch: the
+ *  cover the template names, or else the one its text points to. */
+function templateTile(patch: PatchbayPatch, groups: readonly PatchbayGroup[], size: LaneHeadSize) {
+  const identity = resolvePatchIdentity(patch, groups)
+  return html`
+    <${LaneHeadTile}
+      archetype=${identity.archetype}
+      topic=${identity.topic}
+      theme=${identity.autoTheme}
+      seed=${`${patch.id}::${patch.name}`}
+      cover=${identity.cover ?? identity.autoTheme}
+      size=${size}
+      alt=""
+    />
+  `
+}
+
+/** The kind the template names; nothing when it names none. */
+function archetypeBadge(patch: PatchbayPatch) {
+  const archetype = parseLaneArchetype(patch.archetype ?? null)
+  return archetype === null
+    ? null
+    : html`<span className="pb-pop-badge" data-archetype=${archetype}>${LANE_ARCHETYPE_META[archetype].label}</span>`
+}
 
 /** The Keepers the cables send from or deliver to by name, in cable order, with repeats. */
 function keepersWiredBy(cables: readonly PatchbayCable[]): readonly string[] {
@@ -5484,10 +5511,14 @@ export function PatchbayRack(input: PatchbayRackProps) {
                           title=${props.canWrite ? undefined : '템플릿을 열려면 쓰기 권한이 필요합니다'}
                           onClick=${() => { close(); handleOpenTemplate(template) }}
                         >
+                          ${templateTile(
+                            { ...template.patch, id: templateDraftId(template, takenPatchIds) }, liveGroups, 'thumb',
+                          )}
                           <span className="pb-pop-preset-copy">
                             <span className="pb-pop-title-row">
                               <span className="pb-pop-title">${template.patch.name || template.templateId}</span>
                               <span className="pb-pop-badge pb-pop-badge--count">${template.patch.cables.length}선</span>
+                              ${archetypeBadge(template.patch)}
                             </span>
                             <span className="pb-pop-desc" title=${template.patch.description}>${template.patch.description.split(/(?<=[.!?。])\s+/, 1)[0]}</span>
                           </span>
@@ -5502,7 +5533,6 @@ export function PatchbayRack(input: PatchbayRackProps) {
                       <div key=${cat.id} className="pb-preset-cat" data-testid=${`pb-preset-cat-${cat.id}`}>
                         <div className="pb-preset-cat-head">${cat.label}</div>
                         ${items.map((preset) => {
-                          const pTopic = detectPatchTopic(preset.patch, [])
                           return html`
                             <button
                               key=${preset.id}
@@ -5514,21 +5544,12 @@ export function PatchbayRack(input: PatchbayRackProps) {
                               data-selected=${activePresetId === preset.id ? 'true' : 'false'}
                               onClick=${() => { close(); handleTogglePreset(preset) }}
                             >
-                              <${LaneHeadTile}
-                                archetype=${preset.archetype}
-                                topic=${pTopic}
-                                seed=${preset.id}
-                                cover=${preset.cover}
-                                size="thumb"
-                                alt=""
-                              />
+                              ${templateTile(preset.patch, buildPresetPreviewGroups(preset, liveGroups).groups, 'thumb')}
                               <span className="pb-pop-preset-copy">
                                 <span className="pb-pop-title-row">
                                   <span className="pb-pop-title">${preset.shortLabel}</span>
                                   <span className="pb-pop-badge pb-pop-badge--count">${preset.patch.cables.length}선</span>
-                                  <span className="pb-pop-badge" data-archetype=${preset.archetype}>
-                                    ${LANE_ARCHETYPE_META[preset.archetype].label}
-                                  </span>
+                                  ${archetypeBadge(preset.patch)}
                                 </span>
                                 <span className="pb-pop-desc">${preset.summary}</span>
                               </span>
@@ -6025,22 +6046,19 @@ export function PatchbayRack(input: PatchbayRackProps) {
           >
             <header className="pb-sheet-head">
               <div className="pb-sheet-head-lead">
-                <${LaneHeadTile}
-                  archetype=${activePreset.archetype}
-                  topic=${detectPatchTopic(activePreset.patch, [])}
-                  seed=${activePreset.id}
-                  cover=${activePreset.cover}
-                  size="flagship"
-                  alt=""
-                />
+                ${templateTile(activePreset.patch, groups, 'flagship')}
                 <div>
                   <div className="pb-sheet-title-row">
                     <h2 className="pb-sheet-title">${activePreset.shortLabel} 적용</h2>
-                    <span className="pb-pop-badge" data-archetype=${activePreset.archetype}>
-                      ${groupReadBlocked ? '그룹 확인 필요' : roster && roster.groups.length
-                        ? roster.creating.length ? `그룹 ${roster.creating.length}개 생성` : '기존 그룹 사용'
-                        : LANE_ARCHETYPE_META[activePreset.archetype].label}
-                    </span>
+                    ${groupReadBlocked || (roster && roster.groups.length)
+                      ? html`
+                          <span className="pb-pop-badge">
+                            ${groupReadBlocked
+                              ? '그룹 확인 필요'
+                              : roster && roster.creating.length ? `그룹 ${roster.creating.length}개 생성` : '기존 그룹 사용'}
+                          </span>
+                        `
+                      : archetypeBadge(activePreset.patch)}
                   </div>
                   ${!props.isAdmin && html`<p className="pb-sheet-sub">${activePreset.outputBinding
                     ? '설치와 역할을 연결하려면 관리자 권한이 필요합니다.'

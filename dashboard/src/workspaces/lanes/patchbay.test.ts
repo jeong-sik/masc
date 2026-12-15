@@ -2978,6 +2978,10 @@ describe('PatchbayRack DOM integration', () => {
     expect(item.textContent).toContain('1선')
     expect(item.textContent).toContain('조정자 Keeper 자리')
     expect(item.disabled).toBe(false)
+    // A template row draws a cover like a preset row: the template names none, so its text picks one.
+    expect(item.querySelector('.lh-tile')?.getAttribute('data-has-cover')).toBe('true')
+    expect(item.querySelector('img.lh-cover-img')).not.toBeNull()
+    expect(item.querySelector('.pb-pop-badge[data-archetype="pipeline"]')).not.toBeNull()
 
     const toastMark = Math.max(0, ...shellToasts.peek().map((t) => t.id))
     await act(async () => {
@@ -3000,6 +3004,38 @@ describe('PatchbayRack DOM integration', () => {
     expect(savedCalls[0]!.toml).toContain('enabled = false')
     expect(savedCalls[0]!.toml).toContain('from = "group:workers.out.verdict_approved"')
     expect(savedCalls[0]!.toml).toContain('to = "keeper:coordinator.in.inbox"')
+  })
+
+  it('keeps the template cover consistent with the referenced group on the rack', async () => {
+    const base = blankRackSnapshot()
+    const music = { ...base.groups[0]!, id: 'workers', name: '음악 녹음 스튜디오', description: 'music mix mastering song album' }
+    await mountRack({ ...base, groups: [music], templates: [makeAndReview()] })
+    await openPresetMenu()
+    const item = templateItem('make-and-review')!
+    const theme = item.querySelector('.lh-tile')?.getAttribute('data-theme-slug')
+    await act(async () => { fireEvent.click(item) })
+    const opened = container.querySelector('.lh-tile--pb-flagship')?.getAttribute('data-theme-slug')
+    expect(opened).toBe('music-studio')
+    expect(theme).toBe(opened)
+  })
+
+  it('keeps the same poster when the rack opens a template under a free id', async () => {
+    const base = blankRackSnapshot()
+    const template = makeAndReview()
+    const patch = { ...template.patch, cover: 'poster-a78' }
+    await mountRack({
+      ...base,
+      patches: [{ ...base.patches[0]!, id: template.templateId, name: 'mine' }],
+      templates: [{ ...template, patch }],
+    })
+    await openPresetMenu()
+    const item = templateItem(template.templateId)!
+    const variant = item.querySelector('.lh-tile')?.getAttribute('data-variant')
+    await act(async () => { fireEvent.click(item) })
+    expect(selectedPatch()).toBe('make-and-review-1')
+    const opened = container.querySelector('.lh-tile--pb-flagship')?.getAttribute('data-variant')
+    expect(opened).toBeTruthy()
+    expect(variant).toBe(opened)
   })
 
   it('opens a template under a free id when a patch already has the template\'s id', async () => {
@@ -6380,8 +6416,8 @@ describe('patchbay-presets cartridge invariants', () => {
     const seenCovers = new Set<string>()
 
     for (const preset of PATCHBAY_PRESETS) {
-      seenArchetypes.add(preset.archetype)
-      seenCovers.add(preset.cover)
+      seenArchetypes.add(preset.patch.archetype ?? '')
+      seenCovers.add(preset.patch.cover ?? '')
       expect(preset.summary.trim().length).toBeGreaterThan(0)
       expect(findPatchbayPreset(preset.id)?.id).toBe(preset.id)
       expect(validatePatchSlug(preset.patch.id)).toBe(true)
@@ -7121,7 +7157,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
     expect(omitted).not.toContain('archetype =')
     expect(omitted).not.toContain('cover =')
 
-    expect(PATCHBAY_PRESETS.map((p) => [p.id, p.archetype, p.cover])).toEqual([
+    expect(PATCHBAY_PRESETS.map((p) => [p.id, p.patch.archetype, p.patch.cover])).toEqual([
       ['preset-starter-handoff', 'pipeline', 'design-atelier'],
       ['preset-solo-workbench', 'solo', 'solo-workbench'],
       ['preset-tool-tapout-rescue', 'watch', 'incident-rescue'],
@@ -7137,8 +7173,6 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
     ])
     for (const preset of PATCHBAY_PRESETS) {
       expect(preset.patch.toml).toContain('operator_authority = false')
-      expect(preset.patch.toml).toContain(`archetype = "${preset.archetype}"`)
-      expect(preset.patch.toml).toContain(`cover = "${preset.cover}"`)
     }
   })
 

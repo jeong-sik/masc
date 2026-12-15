@@ -125,6 +125,12 @@ describe('fetchKeeperPersonalMemoryApi', () => {
   })
 
   it.each([
+    ...[null, [null], [{ account: null }], [{ account: {}, conversation: null }]].map<[string, unknown]>((facts) => [
+      `malformed facts ${JSON.stringify(facts)}`,
+      { data: { keeperPersonalMemory: {
+        __typename: 'KeeperPersonalMemoryPresent', keeper: KEEPER, present: true, revision: 1, facts,
+      } } },
+    ]),
     ['no answer object', { data: {} }],
     ['a null answer', { data: { keeperPersonalMemory: null } }],
     ['an answer without a variant', { data: { keeperPersonalMemory: {} } }],

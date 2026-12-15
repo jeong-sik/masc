@@ -487,7 +487,7 @@ PY
       if [ -n "$base_path" ]; then
         echo "install-local-build: runtime.toml not checked: $preflight_helper could not resolve --base-path $base_path to a workspace; nothing installed." >&2
       else
-        echo "install-local-build: runtime.toml not checked: no workspace found; nothing installed. Pass --base-path DIR or set MASC_BASE_PATH." >&2
+        echo "install-local-build: runtime.toml not checked: no workspace found; nothing installed. Pass --base-path DIR." >&2
       fi
       exit 2
       ;;
@@ -971,12 +971,10 @@ step_done Pele
 # hides Studio while it names another. So the declaration of the workspace
 # this install resolved follows whatever bundle the link names afterwards,
 # even when the bundle install stopped after it moved the link. A workspace
-# without a declaration is given none. The bundle install runs without
-# MASC_BASE_PATH: it would refresh that workspace's declaration, and when the
-# resolved workspace does not exist yet, that variable may name another one.
+# without a declaration is given none.
 if [ -L "$prefix/masc-alphatex" ] || [ -e "$prefix/masc-alphatex" ]; then
   alphatex_status=0
-  env -u MASC_BASE_PATH sh "$repo/scripts/install-alphatex.sh" --prefix "$prefix" || alphatex_status=$?
+  sh "$repo/scripts/install-alphatex.sh" --prefix "$prefix" || alphatex_status=$?
   if [ "$alphatex_status" -eq 0 ]; then
     echo "install-local-build: refreshed masc-alphatex in $prefix from $repo/tools/alphatex"
   else

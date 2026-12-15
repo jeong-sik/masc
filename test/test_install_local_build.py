@@ -751,7 +751,7 @@ class LocalBuildInstall(unittest.TestCase):
                                      "--prefix", str(prefix)],
                                     env=unnamed_env(root), cwd=root, capture_output=True, text=True)
             self.assertEqual(result.returncode, 2, result.stderr)
-            self.assertIn("--base-path DIR or set MASC_BASE_PATH", result.stderr)
+            self.assertIn("Pass --base-path DIR.", result.stderr)
             self.assertIn("nothing installed", result.stderr)
             self.assertFalse(any(call.startswith("validate-runtime-config") for call in helper_calls(build)))
             self.assertFalse(any(call.startswith("validate-stores") for call in helper_calls(build)))

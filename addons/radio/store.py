@@ -2224,6 +2224,36 @@ class RadioStore:
             expired.append(item)
         return expired
 
+    def previous_panel_answer(self, *, channel: str, thread_id: str, host: str, guest: str,
+                              prompt: str, words: str, programme: str | None = None,
+                              ask_id: str | None = None) -> dict | None:
+        """Look up an exact addressed question beyond the recent conversation window.
+
+        Match new copy within its programme. Reopen an existing reference by
+        ID only, never substituting a different answer after a withdrawal.
+        """
+        row = self.db.execute(
+            """SELECT a.id AS ask_id, a.turn_index, q.text AS question, r.text AS answer,
+                      q.started_at AS asked_at, r.started_at AS answered_at
+               FROM panel_asks a
+               JOIN segments q ON q.id=a.ask_segment_id AND q.channel=a.channel
+                 AND q.thread_id=a.thread_id AND q.speaker=a.host AND q.is_panel=0
+                 AND q.kind='voice' AND q.status='finished'
+               JOIN segments r ON r.id=a.reply_segment_id AND r.channel=a.channel
+                 AND r.thread_id=a.thread_id AND r.speaker=a.guest AND r.is_panel=1
+                 AND r.kind='voice' AND r.status='finished' AND r.programme_key=q.programme_key
+               WHERE a.channel=:channel AND a.thread_id=:thread AND a.host=:host AND a.guest=:guest
+                 AND (a.prompt=:prompt OR q.text=:words)
+                 AND (a.id=:ask OR (:ask IS NULL AND q.programme_key=:programme))
+                 AND a.state='answered' AND r.started_at>=q.started_at
+                 AND NULLIF(TRIM(q.audio_file),'') IS NOT NULL AND NULLIF(TRIM(r.audio_file),'') IS NOT NULL
+                 AND q.text IS NOT NULL AND r.text IS NOT NULL
+               ORDER BY a.turn_index DESC LIMIT 1""",
+            dict(channel=channel, thread=thread_id, host=host, guest=guest, prompt=prompt,
+                 words=words, programme=programme, ask=ask_id),
+        ).fetchone()
+        return dict(row) if row else None
+
     def thread_meta(self, thread_id: str) -> dict | None:
         # Keep the latest turn visible even if it lost its question. Falling
         # back to an earlier turn would authorize a different conversation.

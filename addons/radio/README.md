@@ -1360,6 +1360,19 @@ authorize a review. No editor name or group membership belongs in station data.
    Without that setting the default is `ad_lib`. Live improvisation
    can explicitly use `delivery="ad_lib"`. A music-only play and a live
    panel reply remain separate operations.
+   To send repeated questions through the same desk, set
+   `review_repeated_questions = true` under `[station]` after wiring review
+   and return. The default is false. Even for an improvised follow-up,
+   a Keeper gets `state="in_review"` and `repeat_of_ask_id` when the addressed
+   question or the entire spoken line matches a completed exchange with
+   the same guest, host, thread and programme. Both voices must have finished.
+   The desk reads the latest matching pair in
+   `history[0].copy.previous_exchange` and decides whether a callback adds
+   something new. The draft stores only the earlier ask ID. Withdrawing
+   an answer removes it from review history. Resending identical pending
+   copy returns the same draft. A changed guest question needs a new submission. An
+   approved callback gets its own invitation and requires a fresh answer.
+
    For a scripted song introduction, put the verified performer, title and
    distinguishing version in spoken form in the first draft. Keep the original
    `track_id` in that call. Use `radio_speak(text=..., track_id=..., listen_for=...)`

@@ -43,6 +43,10 @@ Read the actual exchange before a follow-up. A host reads `channel.panel_thread`
 
 준비한 원고는 `delivery="scripted"`로 검수에 보냅니다. 기본값은 `channel.script_delivery`에 있습니다. 즉흥 대화에는 `delivery="ad_lib"`을 쓸 수 있습니다. 반려된 원고는 수정한 뒤 다시 검수받습니다.
 
+`channel.review_repeated_questions`가 켜져 있으면 이미 답이 나간 즉흥 질문도 검수에 들어갈 수 있습니다.
+`repeat_of_ask_id`가 있는 원고는 `history[0].copy.previous_exchange`의 실제 문답을 읽고,
+다시 물어서 드러날 것이 있는지 판단합니다. 패널에게 건넬 질문 자체를 바꿀 때는 철회 후 새로 제출합니다.
+
 - 공개 방송에서 선곡할 때는 `radio_search` 각 곡의 `auto_sources`를 검토합니다. 청취자가 음악 서비스를 연결하지 않아도 자동 선택이 먼저 시도할 원곡 후보입니다. 버전이 맞으면 공개 재생 경로가 있는 곡을 우선 고려합니다. 빈 목록이면 청취자가 대체곡을 들을 수 있습니다. 신청곡의 녹음을 바꾸거나 재생을 보장하지 않습니다.
 - 검수자는 `radio_scripts` 상세의 `auto_sources`와 실제 선곡을 함께 확인합니다. 원곡을 모두 들을 수 있다고 잘못 안내했다면 진행자에게 알립니다. 방송국 전환곡은 별도 곡으로 소개합니다.
 - 진행자는 확인한 녹음의 `track_id`와 소개를 함께 제출합니다. 초안부터 가수·곡명과 녹음을 구별하는 버전을 방송 언어로 자연스럽게 씁니다. 카탈로그 표기를 그대로 읽을 때는 `{song}`을 사용합니다. 감상 포인트 `listen_for`는 `radio_speak`에서 받습니다. `radio_play`는 소개를 `intro`로 받습니다.

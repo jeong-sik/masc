@@ -201,7 +201,8 @@ TOOL_SPECS = {
         closed({**SCRIPT_REF, "delivery_id": STR}, ("script_id", "revision", "delivery_id")),
     ),
     "radio_script_revise": (
-        "Original author only. Respond to changes_requested with fresh consent and the full spoken wording. "
+        "Original author only. For changes_requested, renew consent and write the full spoken wording "
+        "without {song} or {previous_song}. "
         "Set drop_invitation=true to remove this draft's guest and private question while keeping the thread. "
         "You can also revise the private break_note for the same song.",
         closed({**SCRIPT_REF, "text": {**STR, "maxLength": 600}, "consent": BOOL,
@@ -258,7 +259,8 @@ TOOL_SPECS = {
         "Include the reason for this pick in the spoken text. listen_for is shown separately. "
         "If next_break.song_reserved is true, wait for that song to start before selecting another. "
         "With review_repeated_questions, an already answered question can return in_review even for ad_lib. "
-        "For scripted introductions track_id binds the recording independently of the spoken text. "
+        "For scripted intros track_id selects the recording. Write artist, title and distinguishing version "
+        "as spoken on this show. Skip upload labels. "
         "When leaving a discussion for music, use next_break.panel_song_intro if available. "
         "Put your response and the introduction in ONE text with track_id. Do not promise immediate "
         "playback in a separate ad lib. With review_music_breaks, use delivery=scripted and a private break_note. "
@@ -281,8 +283,9 @@ TOOL_SPECS = {
         }, ("text", "consent")),
     ),
     "radio_play": (
-        "Queue a verified track directly from the shared catalog. An intro accepts {song} and "
-        "{previous_song} as in radio_speak and requires consent=true.",
+        "Submit a verified catalog track. On review_music_breaks shows, hosts submit intro with "
+        "delivery=scripted and a private break_note explaining why music fits now. Keep version details, omit upload labels. "
+        "An intro accepts {song} and {previous_song} as in radio_speak and requires consent=true.",
         closed({
             "track_id": STR,
             "channel": STR,

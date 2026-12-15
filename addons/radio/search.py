@@ -72,13 +72,16 @@ def _matches_label(query: str, item: dict) -> bool:
 def _suggestion_rank(query: str, item: dict) -> int:
     # Matching labels help a host choose. They never authorize a playout swap.
     if not _matches_label(query, item):
-        return 3
+        return 4
     if item.get("source") in (TrackSource.LOCAL, TrackSource.VAULT):
         return 0
-    if (item.get("source", TrackSource.YOUTUBE) == TrackSource.YOUTUBE
-            and (item.get("channel") or "").casefold() == f"{item['artist']} - Topic".casefold()):
-        return 1
-    return 2
+    if item.get("source", TrackSource.YOUTUBE) == TrackSource.YOUTUBE:
+        channel, artist = _query_label(item.get("channel") or ""), _query_label(item["artist"])
+        if channel == f"{artist} - topic":
+            return 1
+        if channel and channel == artist:
+            return 2
+    return 3
 
 
 def _split_artist_title(raw_title: str, uploader: str) -> tuple[str, str]:

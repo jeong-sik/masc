@@ -1505,6 +1505,61 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             self.cfg_live.reload_strict()
 
+    async def test_search_and_review_report_original_auto_sources_without_switching_a_request(self):
+        self.worker.search = TrackSearcher(self.store, allow_youtube=False, allow_live_network=False)
+        song = self.store.upsert_track(track_id="spotify:track:" + "A" * 22, source=TrackSource.SPOTIFY,
+                                       artist="하늘", title="먼 바다", seconds=181)
+        apple = self.store.upsert_track(track_id="apple:112244", source=TrackSource.APPLE_MUSIC,
+                                        artist="하늘", title="먼 바다", seconds=181)
+        rid = self.store.add_listener_request(listener_name="listener", query_text="바다",
+                                              track_id=song["id"], now=self.now)["id"]
+
+        async def pick():
+            results = await self.call("host-a", "radio_search", source="catalog", channel="main", query="바다")
+            return {t["id"]: t["auto_sources"] for t in results["tracks"]}
+
+        # A title, an exact duration and a separate station interval grant nothing.
+        self.assertEqual(await pick(), {song["id"]: [], apple["id"]: [], self.track["id"]: ["youtube"]})
+        ref = await self.draft(track_id=song["id"], request_id=rid)
+        grant = self.event(ref)
+        submitted = await self.call(EDITOR, "radio_scripts", grant=grant)
+        self.assertEqual(submitted["auto_sources"], [])
+        self.assertNotIn("auto_sources", submitted["history"][0]["copy"]["recording"])
+        self.cfg.write_text(STATION + f'\n[[recordings]]\ntracks = ["{song["id"]}", "ABCDEFGHIJK"]\n')
+        self.assertEqual((await pick())[song["id"]], ["youtube"])
+        requests = await self.call("host-a", "radio_requests", channel="main")
+        request, = requests["requests"]
+        self.assertEqual((request["track"]["id"], request["track"]["auto_sources"]), (song["id"], ["youtube"]))
+        status = await self.call("host-a", "radio_status", channel="main")
+        suggestions = {e["id"]: e["auto_sources"] for e in status["channel"]["suggested_tracks"]}
+        self.assertEqual(suggestions, await pick())
+        live = await self.call(EDITOR, "radio_scripts", grant=grant)
+        self.assertEqual(live["auto_sources"], ["youtube"])
+        self.assertEqual(live["history"], submitted["history"])
+        self.assertEqual(live["track_id"], song["id"])
+        self.assertFalse(self.store.queued_segments())
+        await self.review(EDITOR, decision="approve", **ref)
+        approved = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual(self.store.get_segment(approved["track_segment_id"])["track_id"], song["id"])
+
+    async def test_unavailable_alternate_and_config_revocation_withdraw_the_auto_candidate(self):
+        song = self.store.upsert_track(track_id="apple:123456", source=TrackSource.APPLE_MUSIC,
+                                       artist="하늘", title="먼 바다", seconds=180)
+        ref = await self.draft(track_id=song["id"])
+        grant = self.event(ref)
+        async def review_sources():
+            return (await self.call(EDITOR, "radio_scripts", grant=grant))["auto_sources"]
+
+        # One absent catalog entry and one take a second longer than the single.
+        self.cfg.write_text(STATION + '\n[[recordings]]\ntracks = ["apple:123456", "ABCDEFGHIJK", "otherTake01"]\n')
+        self.assertEqual(await review_sources(), [])
+        self.store.upsert_track(track_id="otherTake01", source=TrackSource.YOUTUBE,
+                                artist="하늘", title="먼 바다", seconds=180)
+        self.assertEqual(await review_sources(), ["youtube"])
+        self.cfg.write_text(STATION)
+        self.assertEqual(await review_sources(), [])
+        self.assertEqual(self.store.get_track(song["id"])["seconds"], 180)
+
     async def test_approved_intro_cannot_announce_a_listener_song_that_will_not_fit(self):
         self.now = _kst_ts(23, 59)
         rid = self.request()

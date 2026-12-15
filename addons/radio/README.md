@@ -39,11 +39,21 @@ participating Keepers through Patchbay cables.
   - **Generated / Uploaded Vault Audio (`vault:<sha256>`)**: Auto-generated FFmpeg/external music and registered vault audio are mirrored into the track catalog, playable via `radio_play` / `radio_speak`, streamed via `GET /media/{asset_id}`, and metered on the live VU display.
   Calling `radio_search(query=..., source="all")` interleaves live results round-robin across available sources while keeping queues, requests, reactions, and `recently_played` deduplication per-channel.
   For an artist and full title, mixed searches surface matching station audio
-  and artist Topic uploads before other services within each recent-play group.
+  and artist Topic uploads, followed by uploads whose channel name matches the artist,
+  before other services within each recent-play group.
   Local and vault audio must pass file checks before they can displace another
   result. Confirm the uploader and recording version before selection.
   Explicit provider searches and supported direct lookups keep their selected
   source. Search does not change requests or scheduled recordings.
+
+  Keeper search results, suggested songs and requested tracks include `auto_sources`.
+  For a script with music, the detail view in `radio_scripts` shows the current list beside
+  `track_id`, outside the saved revision. It lists distinct catalog sources Automatic
+  can try for that recording before a substitute or a provider sign-in. The primary and
+  any declared equivalents of equal catalog length can contribute `youtube`, `local`
+  or `vault`. A different station instrumental never counts. An empty list can still
+  work for a listener with a connected player. Embeds may fail and files still require
+  authorization and validation when played.
   After **Tune In**, the receiver waits for the selected Spotify or SoundCloud
   player to become ready, then seeks to the current broadcast position. MusicKit
   reuses a listener's existing grant when the station has configured Apple Music.

@@ -1514,6 +1514,12 @@ class LiveConfig:
         return self._apply_dynamic(self._station)
 
     @property
+    def approved_recordings(self) -> tuple[Recording, ...]:
+        # Reading station refreshes the configuration and its error state.
+        station = self.station
+        return () if self.last_error else station.recordings
+
+    @property
     def spots(self) -> list[Spot]:
         stamp = self._stamp(self.spots_path)
         if stamp != self._spots_mtime:

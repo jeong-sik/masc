@@ -598,19 +598,7 @@ def build_app(
         return store.get_track(tid) or {"id": tid, "source": source, "title": cue["title"]}
 
     def other_recordings(track: dict):
-        # Compare the declared recordings at their catalog durations. A
-        # handover may shorten the slot without changing either recording.
-        track_id, seconds = track["id"], track.get("seconds")
-        station = config.station
-        if config.last_error or seconds is None:
-            return
-        for group in station.recordings:
-            if track_id in group.tracks:
-                for tid in group.tracks:
-                    if tid != track_id and (other := store.get_track(tid)):
-                        if other["seconds"] == seconds:
-                            yield other, group.local_sha256.get(tid)
-                return
+        return store.other_recordings(track, config.approved_recordings)
 
     def music_slot(channel: str, item: dict) -> MusicSlot:
         if "started_at" in item:

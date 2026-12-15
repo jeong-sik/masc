@@ -776,6 +776,25 @@ class BroadcastStationCoreTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(self.store, "recently_played_track_ids", return_value={direct, topic}):
             self.assertEqual((await offline.search(query, limit=1, vault=self.hub.vault))[0]["id"], spotify)
 
+    async def test_mixed_search_surfaces_an_exact_artist_upload_without_claiming_an_equivalent(self):
+        offline = TrackSearcher(self.store, allow_youtube=False, allow_live_network=False)
+        query = "North Quartet - Last Train"
+        def register(vid, uploader, title="Last Train"):
+            return self.store.upsert_track(track_id=vid, source=TrackSource.YOUTUBE,
+                                           artist="North Quartet", title=title, seconds=184, channel=uploader)
+        paid = self.store.upsert_track(track_id="spotify:track:" + "A" * 22, source=TrackSource.SPOTIFY,
+                                       artist="North Quartet", title="Last Train", seconds=183)
+        register("ytCovers001", "North Quartet Covers")
+        register("ytLive00001", "North Quartet", "Last Train (Live)")
+        self.assertEqual((await offline.search(query, limit=1))[0]["id"], paid["id"])
+        upload = register("ytArtist001", "NORTH QUARTET")
+        self.assertEqual((await offline.search(query, limit=1))[0]["id"], upload["id"])
+        self.assertEqual((await offline.search(query, source="spotify", limit=1))[0]["id"], paid["id"])
+        with patch.object(self.store, "recently_played_track_ids", return_value={upload["id"]}):
+            self.assertEqual((await offline.search(query, limit=1))[0]["id"], paid["id"])
+        topic = register("ytRecord001", "North Quartet - Topic")
+        self.assertEqual((await offline.search(query, limit=1))[0]["id"], topic["id"])
+
     async def test_mixed_search_keeps_artist_boundaries_and_discards_stale_local_suggestions(self):
         search = TrackSearcher(self.store, allow_youtube=False)
         for source, track_id, artist, title in (

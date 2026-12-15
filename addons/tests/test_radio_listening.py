@@ -186,6 +186,47 @@ class ListeningTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(resp.status, 200)
         return (await resp.json())["playing"]
 
+    @unittest.skipUnless(shutil.which("node"), "requires the browser player")
+    async def test_host_candidates_match_automatic_before_a_station_substitute(self):
+        from worker import RadioWorker
+
+        search = TrackSearcher(self.store, music_dir=self.music, allow_youtube=False, allow_live_network=False)
+        worker = RadioWorker(self.store, self.live, search, self.air, hub=self.hub)
+        await self.air.tick()
+        # Use the app's selection and its actual on-air payload. No Apple or Spotify session.
+        choose = """
+global.window = {};
+global.document = {getElementById: () => null};
+require(process.argv[1]);
+const player = window.RadioListening, song = JSON.parse(process.argv[2]), sources = new Set();
+let next;
+do {
+  next = player.choose(song, {apple: false, soloist: false});
+  if (next.substitute || !next.connected) break;
+  sources.add(next.track.source);
+} while (player.failed());
+console.log(JSON.stringify({sources: [...sources], fallback: next.substitute ? "interval" : next.provider}));
+"""
+        player = Path(__file__).resolve().parents[1] / "radio/site/listening.js"
+        for config, expected, fallback in [
+            (RECORDINGS, ["local", "youtube"], "interval"), ("", [], "interval"),
+            # Invalid station data also closes the interval, leaving the provider's own embed.
+            ("[[recordings", [], "apple_music"),
+        ]:
+            self.config_file.write_text(MULTI_CHANNEL_TOML + config)
+            response = await worker.call("lane_operator", {
+                "tool": "radio_search", "arguments": {"query": "첫차", "source": "catalog", "channel": "main"},
+            })
+            hits = response["structuredContent"]["result"]["tracks"]
+            hit = next(row for row in hits if row["id"] == SONG)
+            self.assertEqual(hit["auto_sources"], expected)
+            self.assertNotIn(str(self.root), json.dumps(hits))
+            current = await self.on_air()
+            self.assertNotIn("auto_sources", current["track"])
+            result = await asyncio.to_thread(subprocess.check_output,
+                                             ["node", "-e", choose, player, json.dumps(current)], timeout=10)
+            self.assertEqual(json.loads(result), {"sources": expected, "fallback": fallback})
+
     async def test_only_the_live_song_opens_declared_renditions_and_one_original(self):
         local_url = "/track/" + LOCAL
         self.assertEqual((await self.client.get(self.url)).status, 404)

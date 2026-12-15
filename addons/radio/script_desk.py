@@ -321,8 +321,17 @@ class ScriptDesk:
                 item = dict(version)
                 item["copy"] = json.loads(item.pop("copy_json"))
                 history.append(item)
-            return {**self._summary(row), "programme": json.loads(row["context_json"]),
-                    "history": history, "untrusted_content": True}
+            detail = {**self._summary(row), "programme": json.loads(row["context_json"]),
+                      "history": history, "untrusted_content": True}
+            # Show the current options beside the submitted recording. A
+            # change to station permissions must never rewrite the review.
+            copy = json.loads(row["copy_json"])
+            if song := copy.get("recording"):
+                detail["auto_sources"] = (
+                    self.store.auto_sources(song, self.air.config.approved_recordings)
+                    if self._track(copy) == song else []
+                )
+            return detail
         if before_revision is not None:
             raise ValueError("before_revision requires script_id")
         if before is not None and not include_closed:

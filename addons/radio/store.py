@@ -17,7 +17,7 @@ Patchbay outbox:
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 import json
 import logging
@@ -37,6 +37,7 @@ from models import (
     NewsroomStatus,
     PlaybackMode,
     ReactionKind,
+    Recording,
     RequestStatus,
     SegmentKind,
     SegmentStatus,
@@ -1015,6 +1016,27 @@ class RadioStore:
             return None
         row = self.db.execute("SELECT * FROM tracks WHERE id = ?", (track_id,)).fetchone()
         return self._row_to_track(row)
+
+    def other_recordings(
+        self, track: dict, groups: tuple[Recording, ...],
+    ) -> Iterator[tuple[dict, str | None]]:
+        """Resolve station-declared equivalents at catalog length, even for a clipped slot."""
+        track_id, seconds = track["id"], track.get("seconds")
+        if seconds is None:
+            return
+        for group in groups:
+            if track_id in group.tracks:
+                for tid in group.tracks:
+                    if tid != track_id and (other := self.get_track(tid)) and other["seconds"] == seconds:
+                        yield other, group.local_sha256.get(tid)
+                return
+
+    def auto_sources(self, track: dict, groups: tuple[Recording, ...]) -> list[str]:
+        """Originals Automatic can try without a connected service. Playback still needs a working source."""
+        sources = [track["source"]]
+        sources.extend(other["source"] for other, _ in self.other_recordings(track, groups))
+        return [src for src in dict.fromkeys(sources)
+                if src in (TrackSource.YOUTUBE, TrackSource.LOCAL, TrackSource.VAULT)]
 
     def list_tracks(self, *, query: str = "", source: str | None = None, limit: int = 40,
                     exclude: set[str] | None = None) -> list[dict]:

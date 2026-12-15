@@ -8,6 +8,7 @@ test doubles. No running MASC installation or network service is needed.
 import argparse
 import asyncio
 import json
+import os
 from pathlib import Path
 import sys
 import unittest
@@ -32,6 +33,7 @@ class Station(CopyTests):
             "SELECT binding,return_binding,kind,payload_json FROM signals WHERE id=?", (signal,)
         ).fetchone()
         output = source["return_binding"] or source["binding"]
+        self.assertEqual(output, "return-guest-c" if review or decline else "panel-guest-c")
         private = json.loads(source["payload_json"])
         context = None if private.get("kind_only") == 1 else {"channel": private["channel"]}
         body = delivery_body(signal, source["kind"], context=context, script_ref=None)
@@ -40,6 +42,8 @@ class Station(CopyTests):
         self.assertLessEqual(set(json.loads(body)["payload"]), {"kind", "channel"})
         choice = ({"decision": "decline", "reason": "자료를 더 확인하겠습니다."} if decline else
                   {"decision": "accept", "text": "북소리가 잠깐 비는 순간이 달라요.", "consent": consent})
+        if consent is None:
+            del choice["consent"]
         message = {
             "event": event, "output": output,
             "body": body,
@@ -50,7 +54,8 @@ class Station(CopyTests):
         calls = 0
         before = len(self.voice.calls)
         process = await asyncio.create_subprocess_exec(
-            str(self.timeline), "--station", stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE
+            str(self.timeline), "--station", stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+            env={**os.environ, "TMPDIR": str(self.root)},
         )
         try:
             async with asyncio.timeout(30):
@@ -74,6 +79,11 @@ class Station(CopyTests):
                     calls += 1
                     self.assertIn(frame["tool"], ("radio_inbox", "radio_panel_reply"))
                     self.assertEqual(frame["arguments"]["webhook_event_id"], event)
+                    if withdraw and calls == 2:
+                        # The second inbox read is only possible once the runner
+                        # has committed the first question to its journal.
+                        self.assertEqual(frame["tool"], "radio_inbox")
+                        await self.call("host-a", "radio_panel_withdraw", ask_id=ask["ask_id"])
                     request = {
                         "jsonrpc": "2.0", "method": "tools/call", "id": calls,
                         "params": {"name": "lane_call", "arguments": {
@@ -91,8 +101,6 @@ class Station(CopyTests):
                         self.assertEqual(message["structuredContent"]["ask_id"], ask["ask_id"])
                         self.store.mark_signal_delivered(signal, event, self.now)
                         captured = True
-                        if withdraw:
-                            await self.call("host-a", "radio_panel_withdraw", ask_id=ask["ask_id"])
                     if frame["tool"] == "radio_panel_reply":
                         replies.append(message["structuredContent"])
                 process.stdin.close()
@@ -115,9 +123,11 @@ class Station(CopyTests):
         self.assertNotIn("private raw notes", json.dumps(pocket))
         result = pocket["result"]
         self.assertEqual(result["state"], "failed" if rejected else "uncertain" if lose_ack else "applied")
+        receipt = None
         if result["state"] == "applied":
             receipt = json.loads(result["receipt"])
             self.assertEqual(receipt["state"], "declined" if decline else "in_review" if review else "recorded")
+            self.assertEqual((receipt["ask_id"], receipt["webhook_event_id"]), (ask["ask_id"], event))
         else:
             self.assertNotIn("receipt", result)
         current = await self.call(guest, "radio_inbox", grant=event)
@@ -128,20 +138,32 @@ class Station(CopyTests):
         if review:
             self.assertEqual(current["state"], "open")
             self.assertEqual(len(self.voice.calls), before)
-            ref = {key: replies[0][key] for key in ("script_id", "revision")}
+            ref = {key: receipt[key] for key in ("script_id", "revision")}
+            self.assertEqual(ref, {key: replies[0][key] for key in ref})
+            self.assertEqual(current["reply_script"], {**ref, "state": "in_review"})
             await self.review(EDITOR, decision="approve", feedback="어떤 순간이 다른지 구체적입니다.", **ref)
             current = await self.call(guest, "radio_inbox", grant=event)
         self.assertEqual(current["state"], "answered")
-        self.assertEqual(len(self.voice.calls), before + 1)
+        if not review:
+            self.assertEqual(current["reply_segment_id"], replies[0]["segment"]["id"])
+            if not lose_ack:
+                self.assertEqual(current["reply_segment_id"], receipt["segment_id"])
+        self.assertEqual(self.voice.calls[before:], [(guest, choice["text"])])
         self.assertIsNone(current["started_at"])
         self.assertEqual(self.store.get_segment(current["reply_segment_id"])["text"], choice["text"])
         # Recorded speech waits behind the song and the original question.
-        for speaker in ("host-a", guest):
-            self.now = self.store.current_segment("main")["ends_at"]
+        playing = self.store.current_segment("main")
+        self.assertEqual((playing["kind"], playing["track_id"]), ("track", self.track["id"]))
+        original = self.store.get_panel_ask(ask["ask_id"])
+        for speaker, segment_id, text in (
+            ("host-a", original["ask_segment_id"], ask["host_text"]),
+            (guest, current["reply_segment_id"], choice["text"]),
+        ):
+            self.now = playing["ends_at"]
             await self.air.tick()
             playing = self.store.current_segment("main")
-            self.assertEqual(playing["speaker"], speaker)
-        self.assertEqual(playing["id"], current["reply_segment_id"])
+            self.assertEqual((playing["kind"], playing["id"]), ("voice", segment_id))
+            self.assertEqual((playing["speaker"], playing["text"]), (speaker, text))
         self.assertEqual((await self.call(guest, "radio_inbox", grant=event))["started_at"], self.now)
 
     async def test_recorded(self):
@@ -156,7 +178,10 @@ class Station(CopyTests):
     async def test_withdrawn_after_capture(self):
         await self.exercise(withdraw=True)
 
-    async def test_no_consent(self):
+    async def test_missing_consent(self):
+        await self.exercise(consent=None)
+
+    async def test_explicitly_denied_consent(self):
         await self.exercise(consent=False)
 
     async def test_station_ack_lost(self):

@@ -248,7 +248,7 @@ python3 -B addons/tests/keeper_fork_station.py _build/default/test/test_keeper_f
 The same Keeper has two slots. The test holds its first private proposal
 until a panel result is readable in the parent queue. It checks the
 invitation body, model input, MCP calls, recording, review, refusal,
-withdrawal, missing consent and a lost station acknowledgement. It then
+withdrawal, missing or denied consent and a lost station acknowledgement. It then
 reopens both stores and verifies the two results in reverse ticket order.
 For accepted answers it advances the test station from music through the
 host's question to the guest's actual segment. A lost acknowledgement

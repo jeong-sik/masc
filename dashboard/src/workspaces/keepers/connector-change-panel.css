@@ -42,7 +42,7 @@
   font-weight: 500;
   min-height: 38px;
 }
-.cc-panel .cc-body select { flex: 1; min-width: 0; max-width: 100%; }
+.cc-panel .cc-body select { appearance: auto; flex: 1; min-width: 0; max-width: 100%; }
 .cc-panel .cc-body button { justify-content: center; white-space: nowrap; }
 .cc-panel .cc-body button:enabled:hover { background: var(--bg-2); }
 .cc-panel .cc-body textarea {

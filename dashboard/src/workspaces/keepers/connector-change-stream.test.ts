@@ -6,7 +6,6 @@ import { OBSERVER_IDLE_TIMEOUT_HEADER, OBSERVER_INSTANCE_HEADER } from '../../li
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { changeAccounts, observeChanges, type Observation } from './connector-change-stream'
 import { changeWindow, useConnectorChanges } from './connector-change-feed'
-import { ChangeManager } from './connector-change-panel'
 import { ConnectorTimeline } from './connector-timeline'
 import { timelineOptions, type TimelineSource } from './connector-timeline-model'
 import { useTimelinePreferences } from './connector-timeline-preferences'
@@ -152,6 +151,7 @@ describe('timeline subscriptions', () => {
     const key = scoped.rows[0]!.scopes[0]!.key
     const filtered = timelineOptions(changes.rows, { flow: 'change', scopes: [key] })
     expect(filtered.results).toEqual(scoped.rows)
+    expect(filtered.directions).toMatchObject({ in: 0, tool: 0, change: changeWindow })
     expect(scoped.rows[0]!.seq).toBe(changeWindow + 2)
     expect(scoped.rows.at(-1)!.seq).toBe(3)
     expect(new Set(changes.rows.map(r => r.id)).size).toBe(changes.rows.length)
@@ -210,7 +210,7 @@ describe('timeline subscriptions', () => {
       const changes = useConnectorChanges(sources, false)
       const preferences = useTimelinePreferences('demo')
       return html`<${ConnectorTimeline} preferences=${preferences} sources=${sources} rows=${changes.rows} sourcesReady
-        renderResult=${() => null} actions=${html`<${ChangeManager} changes=${changes} />`} />`
+        renderResult=${() => null} changes=${changes} />`
     }
     const view = render(html`<${Harness} />`)
     expect(fetcher).not.toHaveBeenCalled()
@@ -245,5 +245,9 @@ describe('timeline subscriptions', () => {
       ['/api/v1/connector-changes?keeper=studio&provider=github', 'GET'],
       ['/api/v1/connector-changes', 'POST'],
     ])
+    fireEvent.click(restored.getByRole('button', { name: '구독 설정 열기' }))
+    const recalled = await restored.findByRole('combobox', { name: '연결 계정' }) as HTMLSelectElement
+    expect(recalled.value).toBe('work')
+    expect(fetcher.mock.calls.filter(([, init]) => init.method === 'POST')).toHaveLength(1)
   })
 })

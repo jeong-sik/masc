@@ -11,7 +11,6 @@ import { readPersonalCalls, usePersonalRoster } from './connector-personal'
 import { useTimelineDecisions } from './connector-decision-read'
 import { useConnectorPatchActivity } from './connector-patch-activity'
 import { timelinePreferenceKey, useTimelinePreferences } from './connector-timeline-preferences'
-import { ChangeManager } from './connector-change-panel'
 import { useConnectorChanges } from './connector-change-feed'
 import { ConnectorTimeline } from './connector-timeline'
 import { groupDecisions, receiptRow, timelineSources, type TimelineCall, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
@@ -223,7 +222,6 @@ function ConnectedTimeline(props: ConnectedProps) {
   const adding = currentRoute.value.query.setup === 'add'
   const [coverageOpen, setCoverageOpen] = useState(false)
   const actions = html`
-    ${changes.choices.size > 0 && html`<${ChangeManager} changes=${changes} />`}
     ${!personal && canManageWorkspaceContent(authSession.value) && html`
       <button type="button" className="ct-add" aria-label="연결 추가" aria-haspopup="dialog"
         onClick=${() => navigate(connectorSetupPath(target), { replace: true })}>
@@ -260,8 +258,8 @@ function ConnectedTimeline(props: ConnectedProps) {
     </span>`}
     ${props.sourceNotice}
     ${changes.feeds.length > 0 && html`<span className="ct-change-summary">
-      MCP 알림 · 수신 중 ${changes.feeds.filter(feed => feed.agreed && !feed.ending).length}개
-      ${changes.feeds.filter(feed => !feed.ending && !feed.agreed).length > 0 && ' · 승인 확인 중'}
+      MCP 알림 · 수신 중 ${changes.live}개
+      ${changes.opening && ' · 승인 확인 중'}
       ${changes.feeds.some(feed => feed.ending) && ' · 종료된 구독 있음'}
       · 이 화면에 ${changes.rows.length.toLocaleString()}건
     </span>`}
@@ -304,7 +302,7 @@ function ConnectedTimeline(props: ConnectedProps) {
       ${issues.map(page => html`<div key=${page.name}><bdi>${page.name}</bdi> · ${page.failed ? '조회 실패' : page.warning}</div>`)}
     </details>`}
   `
-  return html`<${ConnectorTimeline} accounts=${props.accounts} personal=${personal} summaries=${summaries} scopeSwitch=${scopeSwitch} decisions=${decisions} target=${target} preferences=${preferences} directWebhook=${direct}
+  return html`<${ConnectorTimeline} accounts=${props.accounts} personal=${personal} summaries=${summaries} scopeSwitch=${scopeSwitch} changes=${changes} decisions=${decisions} target=${target} preferences=${preferences} directWebhook=${direct}
     sources=${props.sources} rows=${rows} busy=${busy || decisions.pending || !!external.pending || props.resolving || patchRead.kind === 'loading'}
     moreReceipts=${!!external.next} sourcesReady=${!props.resolving && !props.unavailable && !external.pending && !external.failed}
     incomplete=${decisions.incomplete || !!props.partial || issues.length > 0 || props.unavailable || !!external.failed || !!patchIssue} notice=${notice}

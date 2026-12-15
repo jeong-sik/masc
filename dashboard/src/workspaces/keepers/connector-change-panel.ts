@@ -8,6 +8,7 @@ import { html } from '../../lib/html'
 import { keeperToolsPath } from '../../routes/paths'
 import { changeAccounts, changeLabels, endingLabels, type AccountList, type Agreement } from './connector-change-stream'
 import { changeWindow, serviceKey, type ChangeFeed, type ConnectorChanges } from './connector-change-feed'
+import type { AccountCoordinate } from './connector-timeline-scope'
 import { validMcpUri } from './connector-mcp-uri'
 import './connector-setup.css'
 import './connector-change-panel.css'
@@ -59,7 +60,7 @@ function resourceError(values: readonly string[], limits: AccountList['limits'])
   return null
 }
 
-function Accounts({ changes, target }: { changes: ConnectorChanges; target: string }) {
+function Accounts({ changes, target, preferred }: { changes: ConnectorChanges; target: string; preferred?: string }) {
   const { keeper, provider } = changes.choices.get(target)!
   const [read, setRead] = useState<AccountList | null>()
   const [version, setVersion] = useState(0)
@@ -84,7 +85,8 @@ function Accounts({ changes, target }: { changes: ConnectorChanges; target: stri
     <span role="status">${read ? '연결된 계정이 없습니다.' : '계정 목록을 읽지 못했습니다.'}</span>
     <button type="button" onClick=${retry}>다시 확인</button>
   </div>`
-  const selection = chosen || (read.accounts.length === 1 ? read.accounts[0]!.account : '')
+  const retired = !!preferred && !read.accounts.some(entry => entry.account === preferred)
+  const selection = chosen || (retired ? '' : preferred || (read.accounts.length === 1 ? read.accounts[0]!.account : ''))
   const selected = read.accounts.find(row => row.account === selection)
   const item = selected && 'revision' in selected ? selected : null
   const previous = changes.feeds.find(feed => serviceKey(feed) === target && feed.account === selection)
@@ -107,13 +109,14 @@ function Accounts({ changes, target }: { changes: ConnectorChanges; target: stri
         setChosen(e.currentTarget.value)
         setDraft('')
       }}>
-        ${read.accounts.length > 1 && html`<option value="" disabled>계정을 선택하세요</option>`}
+        ${(retired || read.accounts.length > 1) && html`<option value="" disabled>계정을 선택하세요</option>`}
         ${read.accounts.map(row => html`<option key=${row.account} value=${row.account}>
           ${row.account} · ${'tools' in row ? '도구 ' + row.tools + '개' : '확인 필요'}
         </option>`)}
       </select>
       <button type="button" onClick=${retry}>다시 확인</button>
     </div>
+    ${retired && !chosen && html`<small role="status">필터에 저장한 계정이 없습니다. 다른 계정을 선택하세요.</small>`}
     ${missing && html`<small role="alert">${unavailable}</small>`}
     ${current ? html`<p>이미 구독 중인 계정입니다.</p>` : item && html`
       <details key=${item.account}>
@@ -133,10 +136,12 @@ function Accounts({ changes, target }: { changes: ConnectorChanges; target: stri
   </div>`
 }
 
-function Picker({ changes, close }: { changes: ConnectorChanges; close: () => void }) {
+function Picker({ changes, close, preferred }: {
+  changes: ConnectorChanges; close: () => void; preferred?: AccountCoordinate
+}) {
   const title = useId()
   const select = useRef<HTMLSelectElement>(null)
-  const [selected, selectService] = useState('')
+  const [selected, selectService] = useState(() => preferred ? serviceKey(preferred) : '')
   const target = selected || (changes.choices.size === 1 ? [...changes.choices.keys()][0]! : '')
   const service = changes.choices.get(target)
   return createPortal(html`<${DialogOverlay} labelledBy=${title} initialFocusRef=${select} onClose=${close}
@@ -159,7 +164,8 @@ function Picker({ changes, close }: { changes: ConnectorChanges; close: () => vo
             </select>
           </span>
         </label>
-        ${service && html`<${Accounts} key=${target} target=${target} changes=${changes} />`}
+        ${service && html`<${Accounts} key=${target} target=${target} changes=${changes}
+          preferred=${preferred && serviceKey(preferred) === target ? preferred.account : undefined} />`}
       </div>
       ${!!changes.feeds.length && html`<ul className="cc-feeds" aria-label="구독 상태">
         ${changes.feeds.map(feed => html`<${Subscription} key=${feed.key} feed=${feed} changes=${changes} />`)}
@@ -169,17 +175,16 @@ function Picker({ changes, close }: { changes: ConnectorChanges; close: () => vo
   <//>`, document.body)
 }
 
-export function ChangeManager({ changes }: { changes: ConnectorChanges }) {
-  const [open, setOpen] = useState(false)
-  const live = changes.feeds.filter(feed => !feed.ending && feed.agreed).length
-  const opening = changes.feeds.filter(feed => !feed.ending && !feed.agreed).length
-  const alert = changes.feeds.some(feed => feed.ending && !['stopped', 'completed'].includes(feed.ending))
+export function ChangeManager({ changes, preferred, open, setOpen }: {
+  changes: ConnectorChanges; preferred?: AccountCoordinate; open: boolean; setOpen: (open: boolean) => void
+}) {
+  const { live, opening, alert } = changes
   return html`
     <button type="button" className="cc-open" aria-label="변경 구독" aria-haspopup="dialog" title="변경 알림 구독"
       data-live=${!!live} data-warning=${alert} onClick=${() => setOpen(true)}>
       <${BellRing} size=${15} aria-hidden="true" /><span>변경 구독</span>
       ${(live || opening || alert) ? html`<b>${alert ? '!' : live || '…'}</b>` : null}
     </button>
-    ${open && html`<${Picker} changes=${changes} close=${() => setOpen(false)} />`}
+    ${open && html`<${Picker} changes=${changes} preferred=${preferred} close=${() => setOpen(false)} />`}
   `
 }

@@ -365,8 +365,11 @@
 .ct-receipt-error { color: var(--err-fg, #b91c1c); }
 .ct-receipt-json { margin: 0; padding: var(--sp-2); max-height: 20rem; overflow: auto; border-radius: var(--radius-sm); background: var(--bg-1); border: 1px solid var(--line-1); font-family: var(--font-mono, monospace); font-size: var(--fs-12); line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
 .ct-service svg { flex: none; }
+.ct-flow-short { display: none; }
 @container connector-feed (max-width: 32rem) {
-  .ct-flows { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.45fr) repeat(2, minmax(0, 1fr)); }
+  .ct-flows { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 2px; }
+  .ct-flow-short { display: inline; }
+  .ct-flow-full { display: none; }
   .ct-controls .ct-flows button { flex-direction: column; padding: 4px 1px; gap: 1px; }
   .ct-flows button svg { display: none; }
 }

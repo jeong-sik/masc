@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { isOperatorKeeper } from './keeper-access'
-import { activityScope } from './connector-timeline-scope'
+import { connectionAccountScope } from './connector-timeline-scope'
 import { calendarDay, normalizeActivity, type TimelineChange, type TimelineSource } from './connector-timeline-model'
 import { changeLabels, observeChanges, type Agreement, type Change, type EndReason, type Observation } from './connector-change-stream'
 
@@ -28,7 +28,7 @@ function changeRow(feed: ChangeFeed, item: Change): TimelineChange {
     flow: 'change', id: 'mcp-change:' + feed.run + ':' + item.seq,
     connection: { providerId: provider, providerLabel: label },
     keeper, operation, ts: item.at, instant, day: calendarDay(instant), outcome: 'observed', seq: item.seq,
-    scopes: [{ ...activityScope('account', keeper + ' / ' + account, provider), rowLabel: account }],
+    scopes: [connectionAccountScope(keeper, provider, account)],
     search: normalizeActivity([provider, label, keeper, account, operation, item.kind, 'MCP 변경 알림'].join(' ')),
   }
 }
@@ -102,5 +102,8 @@ export function useConnectorChanges(sources: readonly TimelineSource[], personal
       if (active.get(key) === controller) active.delete(key)
     })
   }
-  return { choices, feeds, rows, start, stop, remove }
+  const live = feeds.filter(feed => feed.agreed && !feed.ending).length
+  const opening = feeds.some(feed => !feed.ending && !feed.agreed)
+  const alert = feeds.some(feed => feed.ending && !['stopped', 'completed'].includes(feed.ending))
+  return { choices, feeds, rows, start, stop, remove, live, opening, alert }
 }

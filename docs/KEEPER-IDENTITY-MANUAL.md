@@ -267,6 +267,32 @@ of filters or columns in memory on this screen. The original deadline remains
 in force. A restart, changed connection or answer from another tab can close
 a request.
 
+#### Subscribe to changes at a connected service
+
+1. As an administrator, open **서버 전체** and choose **변경 구독**. Select an
+   enabled operator Keeper, service and connected account. Each Keeper and
+   service has its own account aliases.
+2. To follow individual resources, expand **개별 리소스도 받기** and enter the
+   URIs supplied by the service, one per line. Keep credentials out of these
+   identifiers. Press **구독 시작** to send the selection to that service.
+3. Check **수신 중** for the tool, prompt and resource lists the service
+   accepted. Resource numbers refer to your nonblank lines in order. You can
+   follow multiple accounts at the same time.
+4. Close the dialog and select **변경 알림** to see changes by receipt time.
+   Click an account to filter by Keeper, service and account. **중지** stops
+   delivery. Use **지우기** on a stopped subscription to clear its history.
+   Starting it again also clears that account’s previous observations.
+
+Each subscription lasts only while this timeline is open. It keeps the latest
+50 changes per account in memory. Reloading keeps the filters and drops the
+subscriptions and observations. Use **구독 설정 열기** to confirm the account
+and start again. The server must support notifications and the host must be
+able to verify the login. A disconnected interval has no replay.
+
+A notification reports that a list or resource changed. It never calls a tool
+or reads the resource body. Open the service settings to refresh a tool list.
+To trigger a Keeper for a new message or issue, set up a webhook from **연결 추가**.
+
 #### Admin connections and coverage
 
 Open **연결 추가** and search for a service or a device. From any screen,

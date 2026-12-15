@@ -1,9 +1,10 @@
+import { accountNameProblem } from '../../lib/oauth-account'
 import type { TimelineDecision } from './connector-decision-model'
 import { canAccessAdmin, type AuthSession } from '../../core/auth'
 import { recordedToolOutcome, type RecordedToolOutcome } from '../../lib/recorded-tool-outcome'
 import { canAccessKeeperPrivateContent } from './keeper-access'
 import type { IdentityConnection } from './keeper-identity-connections'
-import { argumentScopes, callScopes, receiptScopes, type ActivityScope } from './connector-timeline-scope'
+import { argumentScopes, callScopes, connectionAccountScope, receiptScopes, type ActivityScope } from './connector-timeline-scope'
 import { serviceName } from './connector-model'
 import { isSlackPost } from './connector-slack-text'
 import { connectorOperation, connectorTemplate } from './connector-results'
@@ -224,10 +225,11 @@ export function groupDecisions(rows: readonly TimelineDecision[], sources: reado
     if (row.decision.kind === 'input') {
       // A live prompt has an explicit owner and provider even for a member
       // who cannot read the admin tool catalog. Never infer it by prefix.
-      const { provider, label, tool, arguments: args } = row.decision.item
+      const { provider, label, keeper, account, tool, arguments: args } = row.decision.item
       const name = provider + '_' + tool
       const projected = toolProjection(provider, name, tool, args)
       const scopes = argumentScopes(provider, projected.args)
+      if (!accountNameProblem(account)) scopes.push(connectionAccountScope(keeper, provider, account))
       return { ...row, request: row, connection: { providerId: provider, providerLabel: label },
         operation: projected.operation, operationKey: projected.known?.key ?? name, toolName: name, scopes,
         search: row.search + normalizeActivity([name, projected.operation, projected.known?.method,

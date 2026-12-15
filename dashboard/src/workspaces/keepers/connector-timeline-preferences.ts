@@ -3,9 +3,10 @@ import { githubSlug } from './connector-github-identity'
 import { useState } from 'react'
 import { isSecretJsonValue } from '../../components/primitives/structured-payload'
 import type { AuthSession } from '../../core/auth'
+import { accountNameProblem } from '../../lib/oauth-account'
 import { Schema } from '../../lib/wire-schema'
 import { calendarDay, type TimelineFilters } from './connector-timeline-model'
-import { activityScope, scopeGroups, type ActivityScope } from './connector-timeline-scope'
+import { activityScope, connectionAccountScope, scopeGroups, type ActivityScope } from './connector-timeline-scope'
 import type { ColumnMode, TimeScale } from './connector-timeline-columns'
 import type { WebhookVisibility } from './external-activity'
 
@@ -41,19 +42,24 @@ export function recentRange(days: NonNullable<TimelineFilters['recentDays']>, to
 
 // A scope can be on a later page. Recover its category and provider,
 // while still taking display labels only from the current page.
-export function rememberedScope(key: string): Pick<ActivityScope, 'group' | 'service' | 'key'> | undefined {
+export function rememberedScope(key: string): Pick<ActivityScope, 'group' | 'service' | 'key' | 'account'> | undefined {
   try {
     const parts = JSON.parse(key)
     if (Array.isArray(parts) && parts.length === 3 && typeof parts[0] === 'string'
       && Object.hasOwn(scopeGroups, parts[0]) && (parts[1] === null || typeof parts[1] === 'string')
       && typeof parts[2] === 'string') {
       const group = parts[0] as ActivityScope['group']
+      if (group === 'account') {
+        const [keeper, account, extra] = parts[2].split(' / ')
+        if (!parts[1] || !keeper || !account || extra !== undefined || accountNameProblem(account)) return undefined
+        return connectionAccountScope(keeper, parts[1], account)
+      }
       if (group === 'eventSource') {
         if (parts[1] !== 'webhook' || !/^[0-9a-f]{64}$/.test(parts[2])) return undefined
         return { group, service: 'webhook', key }
       }
       // Binding keys store an installation ID in the same slot.
-      const service = group === 'tenant' || group === 'account' || group === 'project' ? parts[1] ?? undefined : undefined
+      const service = group === 'tenant' || group === 'project' ? parts[1] ?? undefined : undefined
       const slug = group === 'project' && service === 'github' ? githubSlug(parts[2]) : null
       return { group, service, key: slug ? activityScope('project', slug, service).key : key }
     }

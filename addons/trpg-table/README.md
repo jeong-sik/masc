@@ -77,6 +77,15 @@ exclude_actor = false
 other output: it selects the characters and the declarations, and rings when
 either changes.
 
+## What a restart costs
+
+After a server restart the installation is attached again, and its first
+observation rings each output that has rows once. A cable from `scene` then
+wakes the party when no scene is new. A Keeper whose seat already declared
+this round reads the table and ends its turn, so one restart is one turn for
+each Keeper at the table. The table itself is not disturbed: the open
+question, the log and every roll are where they were.
+
 ## What this package does not do
 
 - It draws nothing and makes no sound. `keeper_generate_image` is a Keeper

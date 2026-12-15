@@ -33,6 +33,10 @@ Rules of the table:
 - One declaration a round, for your own seat only. A receipt that says
   `failed_before_effect` names the rule that refused it: read it, and do not
   send the same action under another request id.
+- A wake does not always bring a new round. After a server restart the scene
+  output rings once for the last scene. When `trpg/declarations` already
+  holds your seat's declaration for the latest `trpg/scene` row, your turn of
+  that round is over: end the turn.
 - A character at zero hit points cannot act.
 - The operator's seat declares by answering its own question. Do not declare
   for it.

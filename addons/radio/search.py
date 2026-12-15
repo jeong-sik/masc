@@ -995,6 +995,10 @@ class TrackSearcher:
         pending_uploads: dict[str, dict] = {}
         if fetch_plan:
             fetched = await asyncio.gather(*(coro for _, coro in fetch_plan))
+            if mixed and check_files:
+                # A newly approved file may be attached to a provider result
+                # that was outside the first shortlist.
+                await check_files(matches, False)
             for (kind, _), cands in zip(fetch_plan, fetched):
                 if not cands:
                     continue
@@ -1027,14 +1031,13 @@ class TrackSearcher:
         by_id = {tr["id"]: tr for tr in catalog}
         by_id.update(discovered)
 
-        # Even a catalog-only sort can yield while a file is being replaced.
-        # Drop stale direct files before interleaving. Keep their provider rows.
+        # Group by source and round-robin interleave unplayed first, then recently_played,
+        # so source="all" always delivers genuine multi-source variety instead of one provider monopolizing!
+        # Even an offline sort can yield while a file is being replaced. Drop
+        # stale direct files but retain the provider's original catalog entry.
         if mixed and check_files:
             for tid in await check_files(list(by_id.values()), True):
                 by_id.pop(tid, None)
-
-        # Group by source and round-robin interleave unplayed first, then recently_played,
-        # so source="all" always delivers genuine multi-source variety instead of one provider monopolizing!
         annotated = annotate(by_id.values())
         if source == "all":
             preferred_order = ("spotify", "apple_music", "youtube", "soundcloud", "vault", "local")

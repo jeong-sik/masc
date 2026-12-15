@@ -47,6 +47,7 @@
   let sseReconnectDelay = 1500;
   let sseRefreshTimer = null;
   let ssePlaylistPending = false;
+  let sseAirPending = false;
   let pageSuspended = false;
   let reactionPushSeq = 0;
 
@@ -89,11 +90,16 @@
 
   function scheduleSseRefresh(mySeq, reason) {
     if (reason === "segment_start" || reason === "segment_end") ssePlaylistPending = true;
+    // Queue and buffer updates leave the current audio valid. An actual
+    // handoff or control change still invalidates every earlier snapshot.
+    if (!["station_buffer", "interval_ready", "panel_backchannel", "panel_reply", "speak", "play_track"].includes(reason)) {
+      cancelAirReads();
+    }
     if (sseRefreshTimer) return;
     sseRefreshTimer = window.setTimeout(() => {
       sseRefreshTimer = null;
       if (mySeq !== channelSeq) return;
-      refreshOnAir({ segmentCue: ssePlaylistPending });
+      refreshOnAir({ scheduled: true, cue: true, segmentCue: ssePlaylistPending });
       if (ssePlaylistPending) {
         ssePlaylistPending = false;
         refreshPlaylist(null);
@@ -1019,6 +1025,7 @@
   }
 
   function cancelAirReads(before = Infinity) {
+    if (before === Infinity) sseAirPending = false;
     for (const read of onAirReads) {
       if (read.seq >= before) continue;
       onAirReads.delete(read);
@@ -1038,13 +1045,16 @@
     return Promise.race([fetchJson(`/on-air${qs ? "?" + qs : ""}`, read.ctrl.signal), deadline]);
   }
 
-  async function readOnAir({ scheduled = false } = {}) {
+  async function readOnAir({ scheduled = false, cue = false } = {}) {
     if (pageSuspended) return;
     // A poll can overtake a stalled read. Starting another timer tick
     // cannot cancel both answers on a link slower than the poll interval.
     // A real handoff, return or channel change needs a fresh observation.
     if (!scheduled) cancelAirReads();
-    else if (onAirReads.size >= 2 || [...onAirReads].some(r => r.checkingChannel)) return;
+    else if (onAirReads.size >= 2 || [...onAirReads].some(r => r.checkingChannel)) {
+      if (cue) sseAirPending = true;
+      return;
+    }
     const mySeq = channelSeq;
     const pushSeqAtRequest = reactionPushSeq;
     const read = { seq: ++onAirSeq, ctrl: new AbortController(), snapshot: latestSnapshot };
@@ -1101,7 +1111,10 @@
       }
     } finally {
       window.clearTimeout(read.timer);
-      onAirReads.delete(read);
+      if (onAirReads.delete(read) && sseAirPending) {
+        sseAirPending = false;
+        refreshOnAir({ scheduled: true, cue: true });
+      }
     }
   }
 

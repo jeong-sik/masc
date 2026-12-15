@@ -632,6 +632,17 @@
     if (spotifyStage) spotifyStage.inert = Boolean(owner);
   }
 
+  function sameSoloistExit(key, uri) {
+    return endedSoloist?.channel === activeChannelId && endedSoloist.key === key && endedSoloist.uri === uri;
+  }
+
+  function releaseSoloistCard() {
+    spPlaying = false;
+    setDesktopOwner(null);
+    if (musicSilent()) stopSpotify();
+    else endedSoloistId = activeSegId;
+  }
+
   function syncDesktop(owner, force) {
     const { channel, uri, key, clock, current } = owner;
     owner.pending = (owner.pending || 0) + 1;
@@ -644,6 +655,15 @@
     }).then(result => {
       if (owner === spSoloist && current()) {
         const synced = result?.synced === true && result.uri === uri;
+        if (sameSoloistExit(key, uri)) {
+          if (synced) endedSoloist = null;
+          else if (owner.pending === 1) {
+            // A rejected user retry must leave the previous controls usable.
+            releaseSoloistCard();
+            listening?.render(listening.slot(lastSyncOnAir));
+            return result;
+          }
+        }
         if (synced || !owner.attempt) {
           spPlaying = synced;
           owner.attempt = synced && result.mode === "native" && typeof result.attempt_id === "string"
@@ -664,10 +684,7 @@
     // The managed child has already exited. Release the existing iframe.
     // Do not send a late stop or start the recording over on refocus.
     endedSoloist = { channel: owner.channel, key, uri: owner.uri };
-    spPlaying = false;
-    setDesktopOwner(null);
-    if (musicSilent()) stopSpotify();
-    else endedSoloistId = activeSegId;
+    releaseSoloistCard();
   }
 
   function discardSpotifyController(ctrl) {
@@ -1222,7 +1239,7 @@
     }));
   }
 
-  async function playSpotify(spotifyId, clock, mySeq, syncKey, allowDesktop = true) {
+  async function playSpotify(spotifyId, clock, mySeq, syncKey, allowDesktop = true, retrySoloist = false) {
     if (!SPOTIFY_ID_RE.test(spotifyId)) return;
     stopVoice();
     stopDirectAudio();
@@ -1238,8 +1255,7 @@
     }
     const uri = `spotify:track:${spotifyId}`;
     const key = syncKey || uri;
-    if (desktop && endedSoloist?.channel === activeChannelId
-        && endedSoloist.key === key && endedSoloist.uri === uri) {
+    if (desktop && !retrySoloist && sameSoloistExit(key, uri)) {
       if (musicSilent()) return stopSpotify();
       if (endedSoloistId === activeSegId) return;
       stopSpotify();
@@ -2539,13 +2555,10 @@
       if (!spSoloist || (channel && channel !== spSoloist.channel)) return Promise.resolve(false);
       return syncDesktop(spSoloist, true);
     },
-    reselect({ retrySoloist = false } = {}) {
+    reselect() {
       if (!tuned || !listening?.slot(lastSyncOnAir)?.track || activeKind !== "track") return;
-      const force = retrySoloist && endedSoloist?.channel === activeChannelId
-        && endedSoloist.key === `seg:${activeSegId}` && canUseDesktop();
-      if (force) endedSoloist = null;
       const drift = (performance.now() - lastSyncAt) / 1000 + lastSyncExtraDrift;
-      window.RadioPlayer.sync(lastSyncOnAir, drift, { force });
+      window.RadioPlayer.sync(lastSyncOnAir, drift);
     },
     setOnHandoff(fn) {
       onHandoffCb = typeof fn === "function" ? fn : null;
@@ -3034,7 +3047,9 @@
       // The next poll then has a connected route for the song already playing.
       const sameApplePlayer = route?.provider === "apple_music" && route.connected && mkOwner === seq;
       const retryDirect = retryNetwork && directAudioActive && Boolean(directAudio?.error);
-      if (!retryDirect && (!force || continuing || paused || keepStation) && (!directAnnounced || directAnnounced.channel === activeChannelId)
+      const retrySoloist = route?.retrySoloist && sameSoloistExit(`seg:${seg.id}`, `spotify:track:${spId}`);
+      if (!retrySoloist && !retryDirect && (!force || continuing || paused || keepStation)
+          && (!directAnnounced || directAnnounced.channel === activeChannelId)
           && seg.id === activeSegId && stageYtKey === activeStageYtId
           && desiredDeckKey === activeDeckKey && (activeRoute === (route?.key || null) || sameApplePlayer)) {
         activeRoute = route?.key || null;
@@ -3106,7 +3121,7 @@
         }
       } else if (spId) {
         activeSource = "spotify";
-        playSpotify(spId, clock, mySeq, `seg:${seg.id}`, route?.primary !== false);
+        playSpotify(spId, clock, mySeq, `seg:${seg.id}`, route?.primary !== false, retrySoloist);
       } else if (apId) {
         activeSource = "apple_music";
         playAppleMusic(apId, clock, mySeq);

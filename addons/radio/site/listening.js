@@ -214,11 +214,11 @@
     if (!valid(value)) return;
     preferred = value;
     // A player choice can precede the first fresh poll after tab return.
-    pendingSelection = { retry: null };
+    pendingSelection = { retry: null, retrySoloist: value === "spotify" };
     unavailable.clear();
     updateChoice();
     try { window.localStorage.setItem(key, preferred); } catch (_) {}
-    window.RadioPlayer?.reselect?.({ retrySoloist: value === "spotify" });
+    window.RadioPlayer?.reselect?.();
   }
 
   function providerKey(provider, code, connected) {
@@ -366,6 +366,9 @@
     // player while still available, unless the listener chose another one.
     const paused = !pendingSelection && ready.pausedRoute && choices.find(c => c.key === ready.pausedRoute);
     selected = paused || choices[0] || null;
+    if (pendingSelection?.retrySoloist && selected?.provider === "spotify" && selected.connected) {
+      selected.retrySoloist = true;
+    }
     pendingSelection = null;
     if (selected) {
       const backups = choices.filter(c => c.key !== selected.key);

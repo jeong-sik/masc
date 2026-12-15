@@ -1237,6 +1237,50 @@ test("a rejected Soloist retry keeps the last confirmed attempt until an exit is
   assert.equal(r.radio.soloistEnded("A"), true);
 });
 
+test("retrying an ended Soloist waits for a fresh snapshot and only retries that slot once", async () => {
+  for (const next of ["A", "B"]) {
+    const r = nativeReceiver();
+    r.radio.sync(spotify("A"));
+    await flush();
+    r.radio.sync({ ...spotify("A"), soloist_ended: "attempt-1" });
+    r.radio.onVisible();
+    r.listening.select("spotify");
+    await flush();
+    assert.deepEqual(r.calls, ["/spotify/sync"]);
+    r.radio.sync(spotify(next));
+    await flush();
+    assert.deepEqual(r.calls, ["/spotify/sync", "/spotify/sync"]);
+    assert.ok(r.elements["spotify-stage"].inert);
+    assert.ok(r.spotifyFrame.children[0].src.includes(next.repeat(22)));
+    r.radio.sync({ ...spotify(next), soloist_ended: "attempt-2" });
+    r.radio.sync(spotify(next), 0, { force: true });
+    await flush();
+    assert.ok(r.radio.soloistEnded(next));
+    assert.equal(r.calls.length, 2);
+  }
+});
+
+test("a denied restart of an ended Soloist leaves the official card usable until an explicit retry", async () => {
+  const r = nativeReceiver({ rejectRetry: true });
+  r.radio.sync(spotify("A"));
+  await flush();
+  r.radio.sync({ ...spotify("A"), soloist_ended: "attempt-1" });
+  const note = r.elements["listening-status"].textContent;
+  r.listening.select("spotify");
+  await flush();
+  assert.equal(r.elements["spotify-stage"].inert, false);
+  assert.equal(r.elements["listening-status"].textContent, note);
+  r.radio.sync(spotify("A"), 0, { force: true });
+  await flush();
+  assert.ok(r.radio.soloistEnded("A") && r.spotifyFrame.children.length === 1);
+  assert.equal(r.calls.length, 2);
+  r.listening.select("spotify");
+  await flush();
+  assert.deepEqual(r.calls, Array(3).fill("/spotify/sync"));
+  assert.equal(r.elements["spotify-stage"].inert, true);
+  assert.equal(r.radio.soloistEnded("A"), false);
+});
+
 test("an earlier Soloist exit cannot release a later manual sync or a different recording", async () => {
   const r = nativeReceiver();
   const stage = r.elements["spotify-stage"];

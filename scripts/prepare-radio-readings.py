@@ -27,6 +27,7 @@ import math
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -54,6 +55,14 @@ SPEAKER = "station"
 # at about 300. A piece holds at most PIECE_TEXT_MAX_CHARS (950), about 850 s
 # at the slower rate, so a recording run waits twice that.
 SUPERTONIC_TAKE_TIMEOUT_SECONDS = 1800.0
+# A 130 s WAV took 11-12 s to encode at a load average of about 520 on
+# 2026-12-15. A live line allows 20 s; a take that took minutes to read keeps
+# its audio unless the encode is far slower than that.
+SUPERTONIC_TAKE_ENCODE_TIMEOUT_SECONDS = 300.0
+# Reading the model's character rules loads no model weights.
+SUPERTONIC_CHECK_TIMEOUT_SECONDS = 300.0
+# Enough of a failed text to find it in the source file.
+FAILED_TEXT_PREVIEW_CHARS = 40
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,19 +86,21 @@ def speak(voice: VoiceSynthesizer, reader: Reader, text: str, take: Path, langua
             return voice._synth_elevenlabs_sync(SPEAKER, text, take, language)
         case LocalPreset():
             return voice._synth_supertonic_sync(SPEAKER, text, take, language,
-                                                timeout_seconds=SUPERTONIC_TAKE_TIMEOUT_SECONDS)
+                                                timeout_seconds=SUPERTONIC_TAKE_TIMEOUT_SECONDS,
+                                                encode_timeout_seconds=SUPERTONIC_TAKE_ENCODE_TIMEOUT_SECONDS)
         case _:
             assert_never(reader)
 
 
-def failure(reader: Reader) -> str:
+def failure(reader: Reader, text: str) -> str:
+    piece = f"the piece starting {text[:FAILED_TEXT_PREVIEW_CHARS]!r}"
     match reader:
         case StationVoice():
-            return ("ElevenLabs did not record a piece; readings use no other voice. The failed request "
+            return (f"ElevenLabs did not record {piece}; readings use no other voice. The failed request "
                     "may already be billed. Run again later: finished takes are kept.")
         case LocalPreset(preset):
-            return (f"Supertonic {preset} did not record a piece; readings use no other voice. "
-                    "Run again: finished takes are kept.")
+            return (f"Supertonic {preset} did not record {piece}; readings use no other voice. "
+                    "The warning above gives Supertonic's reason. Run again: finished takes are kept.")
         case _:
             assert_never(reader)
 
@@ -146,6 +157,37 @@ def measured_take(take: Path, text: str, ffmpeg: str) -> tuple[float, tuple[str,
     return seconds, ()
 
 
+def supertonic_fingerprint(model_dir: Path, preset: str, say_live: Path) -> str:
+    """What decides how a preset sounds: the model files, the preset and the settings in say_live.py.
+
+    A take is reused only while all three are unchanged, so an upgraded model never
+    leaves a book with pieces in two voices.
+    """
+    files = [(f"model/{f.relative_to(model_dir)}", f)
+             for f in sorted((model_dir / "onnx").rglob("*")) if f.is_file()]
+    files += [(f"preset/{preset}", model_dir / "voice_styles" / f"{preset}.json"), ("say_live", say_live)]
+    digest = hashlib.sha256()
+    for name, path in files:
+        digest.update(name.encode() + b"\0" + hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def unreadable(voice: VoiceSynthesizer, texts: list[str]) -> list[str]:
+    """Characters Supertonic refuses to read, found before the first take."""
+    try:
+        proc = subprocess.run(
+            [str(voice.voice_python), str(voice.say_live_script), "--model", str(voice.voice_model_dir),
+             "--unsupported"],
+            input="\n".join(texts).encode("utf-8"), capture_output=True,
+            timeout=SUPERTONIC_CHECK_TIMEOUT_SECONDS, check=False)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise SystemExit(f"Supertonic could not check the texts: {exc}") from None
+    if proc.returncode != 0:
+        reason = proc.stderr.decode("utf-8", "replace").strip()[-500:]
+        raise SystemExit(f"Supertonic could not check the texts: {reason}")
+    return json.loads(proc.stdout)
+
+
 def record(voice: VoiceSynthesizer, reader: Reader, text: str, *, takes: Takes, masters: Path, ffmpeg: str,
            budget: Budget) -> list[dict]:
     """Record one text. A take too long to prefetch is cut in two and both halves are recorded."""
@@ -154,7 +196,7 @@ def record(voice: VoiceSynthesizer, reader: Reader, text: str, *, takes: Takes, 
         budget.spend(text)
         started = time.monotonic()
         if not speak(voice, reader, text, take, takes.language):
-            raise SystemExit(failure(reader))
+            raise SystemExit(failure(reader, text))
         print(f"  recorded {len(text)} characters in {time.monotonic() - started:.1f}s", flush=True)
     seconds, halves = measured_take(take, text, ffmpeg)
     if halves:
@@ -255,6 +297,8 @@ def main():
         reader: Reader = StationVoice()
     elif not all(local):
         parser.error("--supertonic-voice needs --voice-python and --voice-model-dir")
+    elif args.elevenlabs_key_file is not None:
+        parser.error("--elevenlabs-key-file does not apply with --supertonic-voice")
     else:
         reader = LocalPreset(args.supertonic_voice)
     root = args.data_dir
@@ -304,7 +348,12 @@ def main():
                 raise SystemExit(f"{args.voice_model_dir} has no Supertonic preset {preset}")
             voice = VoiceSynthesizer(takes_dir, dialogue_model=route, voice_python=args.voice_python,
                                      voice_model_dir=args.voice_model_dir, ffmpeg=ffmpeg)
-            takes = Takes(takes_dir, preset, DialogueModel.SUPERTONIC.value, station.language)
+            refused = unreadable(voice, [t for b in books for t in b.texts()])
+            if refused:
+                found = [b.row["id"] for b in books if any(c in t for t in b.texts() for c in refused)]
+                raise SystemExit(f"Supertonic cannot read {' '.join(refused)} in {found}. Edit the texts first.")
+            fingerprint = supertonic_fingerprint(args.voice_model_dir, preset, voice.say_live_script)
+            takes = Takes(takes_dir, preset, f"{DialogueModel.SUPERTONIC.value}-{fingerprint}", station.language)
         case _:
             assert_never(reader)
     counted: set[Path] = set()

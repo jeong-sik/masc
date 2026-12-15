@@ -273,7 +273,8 @@ class PrepareScriptTest(unittest.TestCase):
         (self.root / name).write_text(text, encoding=encoding)
 
     def run_plan(self, rows: dict | list[dict], *extra: str, take=_fake_take, local_take=_fake_local_take,
-                 loader_length=_fake_length) -> tuple[str, int]:
+                 loader_length=_fake_length, refused: tuple[str, ...] = (), key: str | None = "***",
+                 ) -> tuple[str, int]:
         plan = self.root / "plan.json"
         plan.write_text(json.dumps(rows if isinstance(rows, list) else [rows], ensure_ascii=False))
         plan.chmod(0o600)
@@ -283,7 +284,8 @@ class PrepareScriptTest(unittest.TestCase):
         with patch.object(sys, "argv", argv), patch.object(self.script.shutil, "which", return_value="/bin/true"), \
                 patch.object(synth, "_synth_elevenlabs_sync", autospec=True, side_effect=take) as voice, \
                 patch.object(synth, "_synth_supertonic_sync", autospec=True, side_effect=local_take) as local, \
-                patch.object(synth, "_elevenlabs_key", return_value="***"), \
+                patch.object(synth, "_elevenlabs_key", return_value=key), \
+                patch.object(self.script, "unreadable", return_value=list(refused)) as check, \
                 patch.object(self.script, "probe_audio_duration", side_effect=_fake_length), \
                 patch("readings.probe_audio", side_effect=lambda *a, **k: Measured(loader_length(*a, **k))), \
                 contextlib.redirect_stdout(out):
@@ -291,7 +293,7 @@ class PrepareScriptTest(unittest.TestCase):
                 self.script.main()
             except SystemExit as exc:
                 out.write(f"\nexit: {exc}")
-        self.local = local
+        self.local, self.check = local, check
         return out.getvalue(), voice.call_count
 
     def local_voice(self, preset: str = "M1") -> tuple[str, ...]:
@@ -423,8 +425,11 @@ class PrepareScriptTest(unittest.TestCase):
         output, billed = self.run_plan(row, "--max-characters", str(self.characters(row)), *self.local_voice())
         self.assertNotIn("exit:", output)
         self.assertEqual((billed, self.local.call_count), (0, 3))
-        self.assertEqual({c.kwargs["timeout_seconds"] for c in self.local.call_args_list},
-                         {self.script.SUPERTONIC_TAKE_TIMEOUT_SECONDS})
+        self.assertEqual({(c.kwargs["timeout_seconds"], c.kwargs["encode_timeout_seconds"])
+                          for c in self.local.call_args_list},
+                         {(self.script.SUPERTONIC_TAKE_TIMEOUT_SECONDS,
+                           self.script.SUPERTONIC_TAKE_ENCODE_TIMEOUT_SECONDS)})
+        self.assertEqual(self.check.call_count, 1)
         with patch("readings.probe_audio_duration", side_effect=_fake_length):
             result = load_readings_document(self.staged(), self.root, self.root / "audio", year=YEAR)
         self.assertEqual(result.refused, ())
@@ -439,8 +444,34 @@ class PrepareScriptTest(unittest.TestCase):
         output, billed = self.run_plan(self.row(), "--max-characters", "100000", *self.local_voice(),
                                        local_take=lambda *_, **__: False)
         self.assertIn("readings use no other voice", output)
+        self.assertIn("the piece starting '오늘의 책입니다.'", output)
         self.assertEqual((billed, self.local.call_count), (0, 1))
         self.assertFalse((self.root / "readings.next.json").exists())
+
+    def test_text_the_model_cannot_read_stops_before_any_recording(self):
+        self.write_text("book.txt", "첫 문장이다. □ 둘째 문장이다.")
+        for mode in ((), ("--dry-run",)):
+            with self.subTest(mode=mode):
+                output, billed = self.run_plan(self.row(), "--max-characters", "100000", *mode,
+                                               *self.local_voice(), refused=("□",))
+                self.assertIn("Supertonic cannot read □ in ['book']", output)
+                self.assertEqual((billed, self.local.call_count), (0, 0))
+
+    def test_a_changed_model_never_reuses_an_older_take(self):
+        row = self.row()
+        self.run_plan(row, "--max-characters", "100000", *self.local_voice())
+        output, _ = self.run_plan(row, "--max-characters", "100000", "--dry-run", *self.local_voice())
+        self.assertIn("Total new characters: 0 ", output)
+        onnx = self.root / "model" / "onnx"
+        onnx.mkdir()
+        (onnx / "tts.json").write_text('{"version": 2}')
+        output, _ = self.run_plan(row, "--max-characters", "100000", "--dry-run", *self.local_voice())
+        self.assertIn(f"Total new characters: {self.characters(row)} ", output)
+
+    def test_a_local_run_needs_no_elevenlabs_key(self):
+        output, billed = self.run_plan(self.row(), "--max-characters", "100000", *self.local_voice(), key=None)
+        self.assertNotIn("exit:", output)
+        self.assertEqual((billed, self.local.call_count), (0, 3))
 
     def test_a_preset_the_model_lacks_stops_before_any_recording(self):
         output, billed = self.run_plan(self.row(), "--max-characters", "100000", *self.local_voice("M9"))
@@ -449,7 +480,8 @@ class PrepareScriptTest(unittest.TestCase):
 
     def test_local_voice_options_come_together(self):
         local = self.local_voice()
-        for extra in (local[2:], local[:4]):
+        key = self.root / "elevenlabs.key"
+        for extra in (local[2:], local[:4], (*local, "--elevenlabs-key-file", str(key))):
             with contextlib.redirect_stderr(io.StringIO()):
                 output, billed = self.run_plan(self.row(), "--max-characters", "100000", *extra)
             self.assertIn("exit: 2", output)

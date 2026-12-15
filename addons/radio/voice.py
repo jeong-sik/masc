@@ -49,7 +49,14 @@ DEFAULT_ELEVENLABS_MODEL = "eleven_multilingual_v2"
 DIALOGUE_FIRST_AUDIO_TIMEOUT = 5.0
 # A live line must be ready while the segment before it still plays.
 SUPERTONIC_LIVE_TIMEOUT_SECONDS = 45.0
+SUPERTONIC_LIVE_ENCODE_TIMEOUT_SECONDS = 20.0
 SUPERTONIC_STYLES = ("F1", "M1", "F2", "M2")
+STDERR_TAIL_CHARS = 500
+
+
+def _stderr_tail(stderr: bytes | None) -> str:
+    """The end of what a failed subprocess wrote, enough to name the cause."""
+    return (stderr or b"").decode("utf-8", "replace").strip()[-STDERR_TAIL_CHARS:] or "(no output)"
 
 
 def voice_stamp(audio_dir: Path, name: str) -> AudioStamp | None:
@@ -756,6 +763,7 @@ class VoiceSynthesizer:
         spot_kind: str | None = None,
         spot_mood: str | None = None,
         timeout_seconds: float = SUPERTONIC_LIVE_TIMEOUT_SECONDS,
+        encode_timeout_seconds: float = SUPERTONIC_LIVE_ENCODE_TIMEOUT_SECONDS,
     ) -> bool:
         if not (self.voice_python and self.voice_model_dir and self.voice_model_dir.exists() and self.ffmpeg):
             return False
@@ -782,6 +790,7 @@ class VoiceSynthesizer:
                 cmd, input=words.encode("utf-8"), capture_output=True, timeout=timeout_seconds, check=False
             )
             if proc.returncode != 0 or not proc.stdout:
+                LOG.warning("Supertonic %s exited %d: %s", style, proc.returncode, _stderr_tail(proc.stderr))
                 return False
             if spot_kind:
                 try:
@@ -812,9 +821,10 @@ class VoiceSynthesizer:
                         "-af", timing.value,
                         "-ar", "44100", "-codec:a", "libmp3lame", "-b:a", "128k", str(mp3_tmp),
                     ],
-                    capture_output=True, timeout=20, check=False,
+                    capture_output=True, timeout=encode_timeout_seconds, check=False,
                 )
                 if enc.returncode != 0 or not mp3_tmp.is_file():
+                    LOG.warning("Supertonic encode exited %d: %s", enc.returncode, _stderr_tail(enc.stderr))
                     return False
                 _atomic_write_mp3(dest, mp3_tmp.read_bytes())
                 return True

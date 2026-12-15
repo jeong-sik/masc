@@ -3,24 +3,35 @@
 
 import argparse
 from io import BytesIO
+import json
 from pathlib import Path
 import sys
 import wave
 
 import numpy as np
 from supertonic import TTS
+from supertonic.loader import load_text_processor
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", type=Path, required=True)
-    parser.add_argument("--style", required=True)
+    parser.add_argument("--style")
     parser.add_argument("--lang", default="ko")
     parser.add_argument("--threads", type=int)
+    parser.add_argument("--unsupported", action="store_true",
+                        help="Print the characters the model cannot read, as a JSON list, instead of speaking")
     args = parser.parse_args()
     words = sys.stdin.buffer.read().decode("utf-8").strip()
     if not words:
         raise SystemExit(2)
+    if args.unsupported:
+        # The same check synthesize() runs before it refuses a text.
+        _, chars = load_text_processor(args.model).validate_text(words)
+        print(json.dumps(chars, ensure_ascii=False))
+        return
+    if not args.style:
+        parser.error("--style is required to speak")
     options = {"intra_op_num_threads": args.threads, "inter_op_num_threads": 1} if args.threads else {}
     tts = TTS(model_dir=str(args.model), auto_download=False, **options)
     style = tts.get_voice_style(args.style)

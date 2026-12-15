@@ -274,7 +274,9 @@ Create an owner-only directory (`chmod 700 /path/to/radio-data`) containing:
   records with the ElevenLabs station voice, or with a local Supertonic preset
   when given `--supertonic-voice <preset>`, `--voice-python` and
   `--voice-model-dir`. One run uses one engine and stops on a failed take
-  instead of switching. The worker checks for a replacement every three seconds. A book that breaks the
+  instead of switching. A Supertonic run checks every text first and stops on
+  a character the model cannot read. Its takes are reused only while the model
+  files, the preset and `say_live.py` stay the same. The worker checks for a replacement every three seconds. A book that breaks the
   rights, source or length rules is refused and the others still load. A
   recording ffprobe could not measure (missing, killed or timed out) is
   measured again every 30 seconds without an edit. A database error while

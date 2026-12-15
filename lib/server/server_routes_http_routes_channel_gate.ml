@@ -2083,6 +2083,8 @@ let add_routes_with ~slack_app_token_check ~sw ~clock router =
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanReadState) "/api/v1/gate/keeper-shims" (fun state _agent_name request reqd ->
            handle_gate_keeper_shims state request reqd)
 
+  |> Server_connector_check.add_routes ~clock
+
   (* Generic connector routes — dispatch by ?name=<connector> *)
   |> Server_route.post (Server_route.Permission Masc_domain.CanAdmin) "/api/v1/gate/connector/bind" (fun state request reqd ->
          handle_gate_connector_bind ~sw ~clock state request reqd

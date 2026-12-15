@@ -175,6 +175,10 @@ val snapshot : unit -> apps_snapshot
 val any_keeper_app_connected : unit -> bool
 (** Whether at least one [Open] Keeper app currently has a connected socket. *)
 
+val open_keeper_bot : keeper_name:string -> (Slack_app.bot_identity * string) option
+(** Verified identity and bot token of exactly this [Open] Keeper app, read
+    atomically. No fallback to the shared app. Never expose to status readers. *)
+
 val bot_token_for : keeper_name:string -> (string, Slack_app.token_error) result
 (** The bot token a Keeper writes with (RFC a-keeper-has-its-own-slack-app
     §3.8): its own app's once [hello] opened it, the shared [SLACK_BOT_TOKEN]

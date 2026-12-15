@@ -1649,7 +1649,8 @@ let test_all_connector_admin_routes_rbac_credentials_toggle_and_imessage_config 
                                     req ~meth ~headers:worker_pat ~body path
                                   in
                                   check int (meth ^ " " ^ path ^ " worker 403") 403 worker_code)
-                               [ "POST", "/api/v1/gate/connector/discord/enabled", {|{"enabled":true}|}
+                               [ "POST", "/api/v1/gate/connector/check", {|{"name":"discord"}|}
+                               ; "POST", "/api/v1/gate/connector/discord/enabled", {|{"enabled":true}|}
                                ; "POST", "/api/v1/gate/connector/telegram/enabled", {|{"enabled":true}|}
                                ; "POST", "/api/v1/gate/connector/imessage/enabled", {|{"enabled":true}|}
                                ; "POST", "/api/v1/gate/connector/discord/credentials", {|{"bot_token":"t"}|}
@@ -1660,6 +1661,14 @@ let test_all_connector_admin_routes_rbac_credentials_toggle_and_imessage_config 
                                ; "DELETE", "/api/v1/gate/connector/slack/shared-credentials", "{}"
                                ; "POST", "/api/v1/gate/connector/imessage/config", {|{"reply_mode":"self-chat"}|}
                                ];
+                             let probe body = req ~meth:"POST" ~body "/api/v1/gate/connector/check" in
+                             let code, result, raw = probe {|{"name":"discord"}|} in
+                             check int "operator can diagnose a disabled bot" 200 code;
+                             check string "never contacts a disabled connector" "disabled"
+                               U.(member "status" result |> to_string);
+                             check bool "check is not cached" true (contains ~needle:"no-store" raw);
+                             let code, _, _ = probe {|{"name":"discord","message":"test"}|} in
+                             check int "no message input" 400 code;
                              (* 2. Discord / Telegram / iMessage enabled toggles persist & flip live *)
                              let code, json, _ =
                                req ~meth:"POST" ~body:{|{"enabled":true}|}

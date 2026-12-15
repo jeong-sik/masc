@@ -1214,6 +1214,11 @@
 
 
 (test
+ (name test_server_connector_check)
+ (modules test_server_connector_check)
+ (libraries masc_test_deps))
+
+(test
  (name test_channel_gate_connector_routes)
  (modules test_channel_gate_connector_routes)
  (libraries

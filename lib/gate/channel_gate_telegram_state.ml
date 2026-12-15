@@ -31,6 +31,11 @@ let record_not_configured () = publish Not_configured
 let record_starting () = publish Starting
 let record_error detail = publish (Degraded detail)
 let record_poll_ok ~bot_user_id ~next_offset = publish (Polling {bot_user_id;next_offset})
+let current_bot_user_id () =
+  match Atomic.get state with
+  | Polling {bot_user_id; _} -> Some bot_user_id
+  | Not_configured | Starting | Degraded _ -> None
+
 let connected () =
   Env_config_telegram.is_enabled ()
   && match Atomic.get state with Polling _ -> true | Not_configured | Starting | Degraded _ -> false

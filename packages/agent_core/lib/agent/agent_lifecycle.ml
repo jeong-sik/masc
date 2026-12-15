@@ -4,7 +4,9 @@
     backward compatibility via type re-export in agent.ml.
     No dependency on Agent.t — all functions take explicit parameters. *)
 
-type lifecycle_status =
+module Law = Agent_lifecycle_laws
+
+type lifecycle_status = Law.status =
   | Accepted
   | Ready
   | Running
@@ -21,27 +23,14 @@ type transition_error =
       }
   | AlreadyTerminal of { status : lifecycle_status }
 
-let is_terminal = function
-  | Completed | Failed -> true
-  | Accepted | Ready | Running -> false
-;;
-
-let valid_transitions = function
-  | Accepted -> [ Ready; Failed ]
-  | Ready -> [ Running; Failed ]
-  | Running -> [ Ready; Completed; Failed ]
-  | Completed -> []
-  | Failed -> []
-;;
+let is_terminal = Law.terminal
+let valid_transitions = Law.successors
 
 let transition ~from ~to_ =
-  if from = to_ && not (is_terminal from)
-  then Ok to_
-  else if is_terminal from
-  then Error (AlreadyTerminal { status = from })
-  else if List.mem to_ (valid_transitions from)
-  then Ok to_
-  else Error (InvalidTransition { from_status = from; to_status = to_ })
+  match Law.decide from to_ with
+  | Move | Refresh -> Ok to_
+  | Closed -> Error (AlreadyTerminal { status = from })
+  | Invalid -> Error (InvalidTransition { from_status = from; to_status = to_ })
 ;;
 
 let transition_error_to_string = function
@@ -107,18 +96,14 @@ let build_snapshot
       ?finished_at
       status
   =
-  let pick fallback next = Util.first_some next fallback in
-  let default_actor = Some agent_name in
+  let pick fallback next = Law.Snapshot.prefer next fallback in
+  let owner field = Law.Snapshot.owner agent_name (Option.bind previous field) in
   let requested_provider = typed_provider_runtime_name provider_config in
   { current_run_id =
       pick (Option.bind previous (fun s -> s.current_run_id)) current_run_id
   ; agent_name
-  ; worker_id =
-      pick (Option.bind previous (fun s -> s.worker_id)) (pick default_actor worker_id)
-  ; runtime_actor =
-      pick
-        (Option.bind previous (fun s -> s.runtime_actor))
-        (pick default_actor runtime_actor)
+  ; worker_id = owner (fun s -> s.worker_id) worker_id
+  ; runtime_actor = owner (fun s -> s.runtime_actor) runtime_actor
   ; status
   ; requested_provider
   ; requested_model = Some (Types.model_to_string model)
@@ -129,7 +114,7 @@ let build_snapshot
   ; accepted_at = pick (Option.bind previous (fun s -> s.accepted_at)) accepted_at
   ; ready_at = pick (Option.bind previous (fun s -> s.ready_at)) ready_at
   ; first_progress_at =
-      Util.first_some
+      Law.Snapshot.prefer
         (Option.bind previous (fun s -> s.first_progress_at))
         first_progress_at
   ; started_at = pick (Option.bind previous (fun s -> s.started_at)) started_at

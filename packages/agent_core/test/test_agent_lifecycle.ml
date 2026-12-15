@@ -47,6 +47,25 @@ let test_build_snapshot_merge_previous () =
   Alcotest.(check (option (float 0.001))) "finished_at set" (Some 200.0) snap.finished_at
 ;;
 
+let test_owner_observation () =
+  let snapshot ?previous ?worker_id ?runtime_actor status =
+    Agent_lifecycle.build_snapshot ~agent_name:"service" ~model:"test"
+      ?previous ?worker_id ?runtime_actor status in
+  let assigned = snapshot ~worker_id:"worker" ~runtime_actor:"operator" Accepted in
+  let ready = snapshot ~previous:assigned Ready in
+  let running = snapshot ~previous:ready ~worker_id:"replacement" Running in
+  let done_ = snapshot ~previous:running Completed in
+  let owners (s : Agent_lifecycle.lifecycle_snapshot) = s.worker_id, s.runtime_actor in
+  let check label worker actor snap =
+    Alcotest.(check (pair (option string) (option string))) label
+      (Some worker, Some actor) (owners snap) in
+  check "ordinary update keeps assignment" "worker" "operator" ready;
+  check "only the new assignment changes" "replacement" "operator" running;
+  check "terminal snapshot identifies the worker" "replacement" "operator" done_;
+  check "a fresh invocation starts with its own default" "service" "service"
+    (snapshot Accepted)
+;;
+
 let test_build_snapshot_preserves_first_progress_at () =
   let first =
     Agent_lifecycle.build_snapshot
@@ -349,6 +368,7 @@ let () =
     [ ( "build_snapshot"
       , [ Alcotest.test_case "fresh snapshot" `Quick test_build_snapshot_fresh
         ; Alcotest.test_case "merge previous" `Quick test_build_snapshot_merge_previous
+        ; Alcotest.test_case "owner observation" `Quick test_owner_observation
         ; Alcotest.test_case
             "preserves first_progress_at"
             `Quick

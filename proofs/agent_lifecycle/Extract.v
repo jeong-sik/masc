@@ -1,0 +1,9 @@
+From Coq Require Import ExtrOcamlBasic.
+From MascAgentLifecycle Require Import AgentLifecycleLaws.
+
+Unset Extraction Optimize.
+Set Extraction Output Directory ".".
+Extraction Language OCaml.
+Extraction "agent_lifecycle_laws.ml"
+  decide terminal successors
+  Snapshot.prefer Snapshot.owner.

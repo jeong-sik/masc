@@ -83,8 +83,10 @@ type lifecycle_snapshot =
 (** String representation of a hook decision for tracing. *)
 val hook_decision_to_string : Hooks.hook_decision -> string
 
-(** Build a new lifecycle snapshot, optionally merging with [previous].
-    Pure function — the caller handles mutation on [Agent.t]. *)
+(** Build a snapshot within one invocation. An explicit worker or actor
+    replaces the previous assignment. Omission preserves it, defaulting
+    to the agent name when there is no assignment. The first progress
+    timestamp is preserved. Start a new invocation without [previous]. *)
 val build_snapshot
   :  agent_name:string
   -> model:Types.model

@@ -545,8 +545,13 @@ application time leaves the committed request incomplete. A matching
 outbox entry requires a successful ledger projection. A published entry
 needs no further write. `still_pending_iff` covers a sequence of attempts
 on the same pending entry. The obligation remains until a publication
-succeeds. Storage checks, the initial commit, clock equality and the
-publication result are supplied by the OCaml callbacks. No progress
+succeeds. Before `Handoff.deliver` can append a Fusion or HITL ACK,
+[automatic recovery](../lib/keeper/keeper_event_queue_recovery.ml) must
+confirm the paused request, source, admission, terminal evidence and
+application time. A busy writer keeps the pending entry for another pass.
+A normal completed turn has its own address and needs no paused request.
+Storage checks, the initial commit, clock equality and the publication
+result are supplied by the OCaml callbacks. No progress
 claim assumes that a failing filesystem will recover.
 
 ### Cancellation after compaction

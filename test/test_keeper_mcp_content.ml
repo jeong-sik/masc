@@ -429,7 +429,8 @@ let test_output_schema () =
   check bool "tool error preserved" true (Result.is_ok (project failed))
 
 let () = run "Keeper MCP content"
-  [ "projection",
+  [ Keeper_mcp_form_cases.cases;
+    "projection",
     [ test_case "mixed content and structured output" `Quick test_mixed_content_keeps_order_and_structured_output
     ; test_case "audience filtering" `Quick test_audience_filters_every_payload_kind
     ; test_case "strict annotations and duplicate fields" `Quick test_malformed_annotations_and_duplicate_keys_fail_closed

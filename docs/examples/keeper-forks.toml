@@ -1,11 +1,14 @@
 # Merge the desired entries into the workspace's keeper-forks.toml.
 # Match the exact installation and output IDs in the installed Patchbay.
-# A positive slot count permits model use. Set slots to 0 to pause starts.
+# Set slots to 0 to pause new forks. Ordinary invitations can still arrive.
+# Use radio_panel_withdraw with the original ask_id to withdraw at the station.
 
 [keepers.music-sensei]
 slots = 2
 
 [keepers.music-sensei.panels]
+# Omit return-music-sensei if the station was installed without --steer.
+# Only single authenticated events with a now or steer wake can fork.
 radio = ["panel-music-sensei", "return-music-sensei"]
 
 # Independent proposals only. No automatic panel responses.

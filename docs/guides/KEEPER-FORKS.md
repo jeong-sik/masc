@@ -37,8 +37,11 @@ create a data dependency.** If B needs A's conclusion, submit B after
 reading A and include that conclusion explicitly. Share the source and
 date of factual claims in the snapshot. A fork cannot fetch new evidence.
 
-Use `keeper_fork_status` with no fields for visible outstanding work or
-supply one `fork_id`. Cancellation takes that same ID. These tools belong
+Use `keeper_fork_status` with no fields for overall slot usage and the
+private proposals visible in this conversation. For a single such proposal
+supply its `fork_id`. Its `started_at` is the last claim time.
+`keeper_fork_cancel` takes the same ID. These tools cannot look up or
+cancel an individual invitation. These tools belong
 to an authorized Keeper turn. A new tool call creates new work. Replaying
 the original tool invocation retains the original basis. A different input
 under the same identity is a conflict. The parent continues working after
@@ -65,13 +68,16 @@ radio = ["panel-music-sensei", "return-music-sensei"]
 - Each slot is additional to the parent's turn. The count is per Keeper
   and includes stopping and dispatching work. Reducing capacity does not
   kill existing requests. Zero pauses new starts and retains status and
-  cancellation for the enrolled Keeper. Revalidation can refuse pending
+  cancellation for private proposals. Revalidation can refuse pending
   actions after a configuration change. Drain confirmed work and inspect
   holds before changing versions or removing an entry.
 - Omit `panels` for private proposals only. Within `panels`, each key names
   one installation. Values are the exact installed guest output IDs.
   Check the installer output because some names are shortened and hashed.
-  A shared cue or the presence of a tool name never grants an invitation.
+  The installer creates `return-*` only with `--steer`. Omit that output
+  if absent. Only an authenticated, single-event webhook with a `now` or
+  `steer` wake can fork. Batched events, `at_tick` and `carry` stay on the
+  ordinary path. A shared cue never grants an invitation.
 - Only active registered operator Keepers are eligible. Mixed destinations
   and unroutable reply addresses cannot start a private branch. The current
   lifetime and original conversation control who may read and cancel it.
@@ -83,6 +89,14 @@ radio = ["panel-music-sensei", "return-music-sensei"]
   including eligible fallback candidates. Enrollment does not guarantee an
   available account, model capacity, or that a given model will follow the
   decision format.
+
+**Pausing forks leaves the station running.** New invitations may reach
+the ordinary queue while paused. A previously claimed invitation stays
+claimed and may run on resume if still valid. To withdraw an open question,
+the host or invited guest can call `radio_panel_withdraw` with its original
+`ask_id`. Only the guest can retract an accepted answer through that tool.
+Check the station response and playout log. Already aired words remain part
+of the broadcast.
 
 ## What crosses the boundary
 
@@ -96,7 +110,8 @@ radio = ["panel-music-sensei", "return-music-sensei"]
 | Station decision | The worker verifies the original guest, event, question and revision. The host validates a closed decision shape. After recording intent it checks authority again inside the worker dispatch boundary. Only the original station can confirm the outcome. |
 | Join | The parent receives a reference with a fork ID, receipt and destination. The original owner and trace must match. The result includes the subject, original task reference when known, settlement sequence, provenance and outcome. |
 
-The station uses its ordinary approval and voice pipeline. A model can
+The station uses its ordinary approval and voice pipeline. A recorded
+question can reach its guest before it airs. A model can
 accept with its own words and explicit consent, or decline with a reason.
 The host supplies the address and required review flag. The model cannot
 choose a different addressee, permit further sharing, add a second speaker
@@ -124,7 +139,7 @@ the old answer to that new lifetime.
 | Durable phase | Recovery or progress |
 | --- | --- |
 | `awaiting_snapshot` | Only an opaque event address has been captured. Reading the question uses no model slot. |
-| `waiting` | Wait for an active lifetime, free key and slot. A fresh check of a panel question must succeed before claiming a slot. |
+| `waiting` | Wait for an active lifetime, free key and slot. A station read can defer admission. A reserved slot can also settle a rejected check without a model call. |
 | `running` | Only pure computation has been authorized. Once the old writer has exited, its reservation can return to waiting. Provider work may be repeated and billed. |
 | `stopping` | Hold capacity and the key until writer exit. A late model result cannot undo the stop. |
 | `dispatching` | Intent is durable. A lost writer produces an uncertain outcome. Recovery cannot send the action again. |
@@ -150,8 +165,11 @@ A paused or replaced Owner invalidates an old check. After a successfully
 checked question loses the last slot, one later read can reserve a chance
 to revalidate while other slots remain usable. Its allowance covers the
 previous elapsed check in whole 100 ms intervals and never decreases for
-that waiting revision. Expiry releases only the preference. A failed read
-waits for a station or maintenance signal. A transient journal read failure
+that waiting revision. Expiry releases only the preference. An unavailable
+station can defer the read until a new signal. A refused or indeterminate
+preflight and a changed question can instead settle as failures without
+calling a model. A claimed event is never retried as an ordinary wake.
+A transient journal read failure
 can reopen the ticket once after a committed pre-effect recovery between
 maintenance pulses. These rules neither cancel work on a timer nor guarantee
 a broadcast deadline.

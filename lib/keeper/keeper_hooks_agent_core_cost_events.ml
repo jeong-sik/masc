@@ -46,6 +46,16 @@ let cache_creation_tokens_field = "cache_creation_tokens"
 let cache_read_tokens_field = "cache_read_tokens"
 let cache_write_lifetime_field = "cache_write_lifetime"
 
+(* What the gateway said one request spent, as the three ledger keys carry it.
+   The label is the gateway's own, written as it arrived. *)
+let gateway_spend_fields_value (spend : Agent_core.Types.reported_gateway_spend)
+  : Gateway_spend_fields.t =
+  { Gateway_spend_fields.billing_source = spend.Agent_core.Types.billing_source
+  ; list_cost_usd = spend.Agent_core.Types.list_cost_usd
+  ; allowance_usd = spend.Agent_core.Types.allowance_usd
+  }
+;;
+
 (** Append a cost event to the dated cost ledger for per-task cost attribution.
     Schema matches bin/masc_cost.ml with an additional "source" field to
     distinguish automatic entries from manual CLI entries.  #10318 adds
@@ -275,6 +285,28 @@ let assemble_cost_event_payload
       (Some { upstream_provider = None; _ } | None)
     | Cost_ledger.Resolved_delta, _ -> []
   in
+  (* The spend belongs to one request, so only the row that observes one
+     request carries it. A turn total or a resolved delta that repeated it
+     would be summed twice by a reader that adds the per-request rows. *)
+  let gateway_spend_fields =
+    let spend =
+      if usage_missing then None
+      else
+        match usage_projection, telemetry with
+        | Cost_ledger.Raw_observation Runtime_usage_scope.Per_request,
+          Some { reported_gateway_spend; _ } ->
+          Option.map gateway_spend_fields_value reported_gateway_spend
+        | Cost_ledger.Raw_observation Runtime_usage_scope.Per_request, None
+        | Cost_ledger.Raw_observation
+            ( Runtime_usage_scope.Turn_total
+            | Runtime_usage_scope.Conversation_cumulative
+            | Runtime_usage_scope.Usage_scope_unavailable ),
+          (Some _ | None)
+        | (Cost_ledger.Resolved_delta | Cost_ledger.Resolved_attempt_delta _),
+          (Some _ | None) -> None
+    in
+    Gateway_spend_fields.to_fields spend
+  in
   let telemetry_fields = match telemetry with
     | Some t ->
       int_field "reasoning_tokens" t.reasoning_tokens
@@ -350,6 +382,7 @@ let assemble_cost_event_payload
          @ cache_token_fields
          @ wall_tok_s_fields
          @ upstream_provider_fields
+         @ gateway_spend_fields
          @ telemetry_fields)
       row
   in

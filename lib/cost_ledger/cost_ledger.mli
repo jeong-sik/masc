@@ -23,7 +23,11 @@ type source =
     [scope] says what that count covers: one provider request, one
     official-client turn, or the conversation so far. Raw rows of different
     scopes do not add up to a spend; a conversation-cumulative row repeats
-    every earlier turn. A raw row without a scope does not decode.
+    every earlier turn. A raw row without a scope does not decode. The one
+    figure a raw row carries that does add up is the gateway-reported spend
+    of a [Per_request] row ({!Gateway_spend_fields}): that row is the only
+    one that holds it, so the sum counts each request once. It is kept apart
+    from [Resolved_*] spend and from [cost_usd].
 
     [Resolved_delta] is one Keeper turn's spend, resolved from those
     observations: the spend its decision record describes.

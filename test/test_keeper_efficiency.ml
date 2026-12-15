@@ -45,7 +45,7 @@ let tool_store root =
     Dated_jsonl.Store.(at (root_of_masc_dir root) Root.Tool_calls)
 ;;
 
-type projection = Resolved | Resolved_attempt | Raw_turn_total
+type projection = Resolved | Resolved_attempt | Raw_turn_total | Raw_per_request
 
 let cost_row ~agent ~turn ~input_tokens ~output_tokens ~cost_usd projection : CL.t =
   let identity : CL.inference_identity =
@@ -62,6 +62,7 @@ let cost_row ~agent ~turn ~input_tokens ~output_tokens ~cost_usd projection : CL
         ; reading_index = 0
         }
     | Raw_turn_total -> CL.Raw_observation Runtime_usage_scope.Turn_total
+    | Raw_per_request -> CL.Raw_observation Runtime_usage_scope.Per_request
   in
   { CL.agent = agent
   ; task_id = None
@@ -743,10 +744,219 @@ let cache_and_window_tests =
           check int "corrupted cache file triggers rebuild" 2 view4.KE.fleet.KE.turns_total) )
   ]
 
+(* A per-request row of a gateway that reports its own spend. *)
+let append_gateway_row costs ~agent ~turn ?(cost_usd = 0.0) ?billing_source ?list_cost_usd
+    ?allowance_usd projection =
+  Dated_jsonl.append costs
+    (CL.to_json
+       ~extra_fields:
+         (Gateway_spend_fields.to_fields
+            (Some { Gateway_spend_fields.billing_source; list_cost_usd; allowance_usd }))
+       (cost_row ~agent ~turn ~input_tokens:10 ~output_tokens:5 ~cost_usd projection))
+;;
+
+let gateway_row (window : KE.Gateway_spend.window) ~keeper ~billing_source =
+  List.find_opt
+    (fun (row : KE.Gateway_spend.row) ->
+       String.equal row.KE.Gateway_spend.keeper keeper
+       && Option.equal String.equal row.KE.Gateway_spend.billing_source billing_source)
+    window.KE.Gateway_spend.rows
+;;
+
+let utc_day time =
+  let tm = Unix.gmtime time in
+  Printf.sprintf "%04d-%02d-%02d" (tm.Unix.tm_year + 1900) (tm.Unix.tm_mon + 1) tm.Unix.tm_mday
+;;
+
+let gateway_spend_tests =
+  [ ( "sums per-request gateway spend per Keeper and label and keeps month spend apart"
+    , `Quick
+    , fun () ->
+      with_masc_root (fun root ->
+          let costs = costs_store root in
+          append_gateway_row costs ~agent:"keeper-a" ~turn:1 ~billing_source:"go-plus"
+            ~list_cost_usd:0.20 ~allowance_usd:0.25 Raw_per_request;
+          append_gateway_row costs ~agent:"keeper-a" ~turn:1 ~billing_source:"go-plus"
+            ~allowance_usd:0.50 Raw_per_request;
+          (* Reported a label and a list price but no allowance. *)
+          append_gateway_row costs ~agent:"keeper-a" ~turn:2 ~billing_source:"go-plus"
+            ~list_cost_usd:0.10 Raw_per_request;
+          (* A label this code has never seen is grouped as written. *)
+          append_gateway_row costs ~agent:"keeper-a" ~turn:3 ~billing_source:"future-plan"
+            ~allowance_usd:1.0 Raw_per_request;
+          append_gateway_row costs ~agent:"keeper-b" ~turn:1 ~billing_source:"go" Raw_per_request;
+          (* Rows that are not one request's own spend never add to the window. *)
+          append_gateway_row costs ~agent:"keeper-a" ~turn:4 ~billing_source:"go-plus"
+            ~allowance_usd:0.99 Raw_turn_total;
+          append_gateway_row costs ~agent:"keeper-a" ~turn:4 ~cost_usd:0.4
+            ~billing_source:"go-plus" ~allowance_usd:7.0 Resolved;
+          (* A request of a provider that reports no gateway spend. *)
+          Dated_jsonl.append costs
+            (CL.to_json
+               (cost_row ~agent:"keeper-a" ~turn:5 ~input_tokens:10 ~output_tokens:5
+                  ~cost_usd:0.0 Raw_per_request));
+          (* A damaged value skips its row. *)
+          Dated_jsonl.append costs
+            (CL.to_json
+               ~extra_fields:[ Gateway_spend_fields.allowance_usd_key, `Float (-1.0) ]
+               (cost_row ~agent:"keeper-a" ~turn:6 ~input_tokens:10 ~output_tokens:5
+                  ~cost_usd:0.0 Raw_per_request));
+          let window =
+            KE.read_gateway_spend_window ~masc_root:root ~now:(Unix.time ()) ~days:1
+            |> Result.get_ok
+          in
+          check int "one day carries spend" 1 window.KE.Gateway_spend.days_with_rows;
+          check
+            (list (pair string (option string)))
+            "one row per Keeper and label, sorted"
+            [ "keeper-a", Some "future-plan"; "keeper-a", Some "go-plus"; "keeper-b", Some "go" ]
+            (List.map
+               (fun (row : KE.Gateway_spend.row) ->
+                  row.KE.Gateway_spend.keeper, row.KE.Gateway_spend.billing_source)
+               window.KE.Gateway_spend.rows);
+          let go_plus =
+            gateway_row window ~keeper:"keeper-a" ~billing_source:(Some "go-plus") |> Option.get
+          in
+          check int "go-plus requests" 3 go_plus.KE.Gateway_spend.requests;
+          check int "go-plus requests with an allowance" 2
+            go_plus.KE.Gateway_spend.requests_with_allowance;
+          near "go-plus allowance" 0.75 go_plus.KE.Gateway_spend.allowance_usd;
+          let future =
+            gateway_row window ~keeper:"keeper-a" ~billing_source:(Some "future-plan")
+            |> Option.get
+          in
+          check int "unknown label requests" 1 future.KE.Gateway_spend.requests;
+          near "unknown label allowance" 1.0 future.KE.Gateway_spend.allowance_usd;
+          let go = gateway_row window ~keeper:"keeper-b" ~billing_source:(Some "go") |> Option.get in
+          check int "label without allowance: requests" 1 go.KE.Gateway_spend.requests;
+          check int "label without allowance: with allowance" 0
+            go.KE.Gateway_spend.requests_with_allowance;
+          near "label without allowance: sum" 0.0 go.KE.Gateway_spend.allowance_usd;
+          (* The month view still adds only resolved spend. *)
+          let view = KE.read_month ~masc_root:root ~month:(today_month ()) |> Result.get_ok in
+          near "month cost is the resolved row alone" 0.4
+            (keeper_row view "keeper-a" |> Option.get).KE.cost_usd) )
+  ; ( "a window that ends after the rows' day leaves them out"
+    , `Quick
+    , fun () ->
+      with_masc_root (fun root ->
+          let costs = costs_store root in
+          append_gateway_row costs ~agent:"keeper-a" ~turn:1 ~billing_source:"go-plus"
+            ~allowance_usd:0.25 Raw_per_request;
+          let now = Unix.time () +. (3.0 *. 86_400.0) in
+          let read days =
+            KE.read_gateway_spend_window ~masc_root:root ~now ~days |> Result.get_ok
+          in
+          check int "two days ending three days on: today is outside" 0
+            (List.length (read 2).KE.Gateway_spend.rows);
+          let four = read 4 in
+          check int "four days ending three days on: today is the oldest day" 1
+            (List.length four.KE.Gateway_spend.rows);
+          check string "window starts today" (utc_day (Unix.time ()))
+            four.KE.Gateway_spend.first_day;
+          check string "window ends at now's day" (utc_day now) four.KE.Gateway_spend.last_day) )
+  ; ( "rows appended after a read show up on the next read"
+    , `Quick
+    , fun () ->
+      with_masc_root (fun root ->
+          let costs = costs_store root in
+          let requests () =
+            let window =
+              KE.read_gateway_spend_window ~masc_root:root ~now:(Unix.time ()) ~days:1
+              |> Result.get_ok
+            in
+            match gateway_row window ~keeper:"keeper-a" ~billing_source:(Some "go-plus") with
+            | Some row -> row.KE.Gateway_spend.requests
+            | None -> 0
+          in
+          append_gateway_row costs ~agent:"keeper-a" ~turn:1 ~billing_source:"go-plus"
+            ~allowance_usd:0.25 Raw_per_request;
+          check int "first read" 1 (requests ());
+          append_gateway_row costs ~agent:"keeper-a" ~turn:2 ~billing_source:"go-plus"
+            ~allowance_usd:0.25 Raw_per_request;
+          check int "after an append" 2 (requests ())) )
+  ; ( "a cache that repeats a Keeper and label is recomputed from the ledger"
+    , `Quick
+    , fun () ->
+      with_masc_root (fun root ->
+          let costs = costs_store root in
+          append_gateway_row costs ~agent:"keeper-a" ~turn:1 ~billing_source:"go-plus"
+            ~allowance_usd:0.25 Raw_per_request;
+          let requests () =
+            let window =
+              KE.read_gateway_spend_window ~masc_root:root ~now:(Unix.time ()) ~days:1
+              |> Result.get_ok
+            in
+            match gateway_row window ~keeper:"keeper-a" ~billing_source:(Some "go-plus") with
+            | Some row -> row.KE.Gateway_spend.requests
+            | None -> 0
+          in
+          check int "ledger read" 1 (requests ());
+          (* Write the day's gateway row twice into the cache file. A section
+             that names one (Keeper, label) twice cannot be trusted, so the
+             day is rebuilt from the ledger instead of read as two rows. *)
+          let cache_file =
+            KE.cache_path ~masc_root:root ~month:(today_month ()) |> Result.get_ok
+          in
+          let doubled =
+            match Yojson.Safe.from_file cache_file with
+            | `Assoc fields ->
+              let day_entry = function
+                | `Assoc entry ->
+                  let section = function
+                    | `Assoc section_fields ->
+                      `Assoc
+                        (List.map
+                           (fun (key, value) ->
+                              match key, value with
+                              | "gateway", `List rows -> key, `List (rows @ rows)
+                              | _ -> key, value)
+                           section_fields)
+                    | other -> other
+                  in
+                  `Assoc
+                    (List.map
+                       (fun (key, value) ->
+                          if String.equal key "section" then key, section value else key, value)
+                       entry)
+                | other -> other
+              in
+              `Assoc
+                (List.map
+                   (fun (key, value) ->
+                      match key, value with
+                      | "days", `List days -> key, `List (List.map day_entry days)
+                      | _ -> key, value)
+                   fields)
+            | other -> other
+          in
+          Yojson.Safe.to_file cache_file doubled;
+          check int "a repeated row does not double the count" 1 (requests ())) )
+  ; ( "a window needs at least one day and a real time"
+    , `Quick
+    , fun () ->
+      with_masc_root (fun root ->
+          check bool "zero days is an error" true
+            (Result.is_error
+               (KE.read_gateway_spend_window ~masc_root:root ~now:(Unix.time ()) ~days:0));
+          check bool "a time that is not finite is an error" true
+            (Result.is_error
+               (KE.read_gateway_spend_window ~masc_root:root ~now:Float.nan ~days:1));
+          check bool "a time outside the calendar is an error" true
+            (Result.is_error
+               (KE.read_gateway_spend_window ~masc_root:root ~now:1e300 ~days:1));
+          check int "an empty ledger is an empty window" 0
+            (List.length
+               (KE.read_gateway_spend_window ~masc_root:root ~now:(Unix.time ()) ~days:1
+                |> Result.get_ok)
+                 .KE.Gateway_spend.rows)) )
+  ]
+
 let () =
   run "Keeper_efficiency"
     [ ("month", month_tests)
     ; ("cache_and_window", cache_and_window_tests)
     ; ("overlap", overlap_tests)
     ; ("os_mutex", os_mutex_tests)
+    ; ("gateway_spend", gateway_spend_tests)
     ]

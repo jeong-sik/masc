@@ -37,7 +37,7 @@ type month_view = {
   fleet : fleet;
 }
 
-let cache_schema = "masc.keeper-efficiency-cache/v5"
+let cache_schema = "masc.keeper-efficiency-cache/v6"
 let view_schema = "masc.keeper-efficiency/v1"
 let cache_dirname = "keeper-efficiency"
 
@@ -95,14 +95,44 @@ module Tool_row_kind = struct
 end
 
 (* ------------------------------------------------------------------ *)
+(* Gateway-reported spend *)
+
+(* What a gateway said its requests spent, per Keeper and billing label. The
+   label is the gateway's own text, so this module groups by it and never
+   decides which labels ought to report an allowance: [requests] counts the
+   per-request rows that carry any gateway spend, and
+   [requests_with_allowance] the ones among them that carry an allowance. *)
+module Gateway_spend = struct
+  type row =
+    { keeper : string
+    ; billing_source : string option
+    ; requests : int
+    ; requests_with_allowance : int
+    ; allowance_usd : float
+    }
+
+  type window =
+    { first_day : string
+    ; last_day : string
+    ; days_with_rows : int
+    ; rows : row list
+    }
+end
+
+(* ------------------------------------------------------------------ *)
 (* Day accumulation *)
 
 type day_acc = {
   keepers : (string, keeper_month) Hashtbl.t;
   turn_ids : (string * int, unit) Hashtbl.t;
+  gateway : (string * string option, Gateway_spend.row) Hashtbl.t;
 }
 
-let empty_day_acc () = { keepers = Hashtbl.create 16; turn_ids = Hashtbl.create 16 }
+let empty_day_acc () =
+  { keepers = Hashtbl.create 16
+  ; turn_ids = Hashtbl.create 16
+  ; gateway = Hashtbl.create 4
+  }
 
 let zero_keeper name =
   { keeper = name
@@ -206,6 +236,43 @@ let cost_reporting_of_json json =
         | Some _ | None -> Cost_incomplete))
 ;;
 
+(* A per-request row's gateway spend joins the day's total for its Keeper and
+   billing label. A damaged value skips the row, as a malformed row is skipped
+   everywhere in this fold. *)
+let fold_gateway_spend acc agent json =
+  match Gateway_spend_fields.of_json json with
+  | Error _ -> acc
+  | Ok None -> acc
+  | Ok (Some reported) ->
+    let open Gateway_spend in
+    let billing_source = reported.Gateway_spend_fields.billing_source in
+    let key = (agent, billing_source) in
+    let current =
+      match Hashtbl.find_opt acc.gateway key with
+      | Some row -> row
+      | None ->
+        { keeper = agent
+        ; billing_source
+        ; requests = 0
+        ; requests_with_allowance = 0
+        ; allowance_usd = 0.0
+        }
+    in
+    let with_allowance, allowance =
+      match reported.Gateway_spend_fields.allowance_usd with
+      | Some amount -> 1, amount
+      | None -> 0, 0.0
+    in
+    Hashtbl.replace acc.gateway key
+      { current with
+        requests = saturating_add_int current.requests 1
+      ; requests_with_allowance =
+          saturating_add_int current.requests_with_allowance with_allowance
+      ; allowance_usd = saturating_add_float current.allowance_usd allowance
+      };
+    acc
+;;
+
 let fold_cost_row acc json =
   match Cost_ledger.of_json json with
   | Error _ -> acc  (* malformed rows are skipped, as ledger reads skip them *)
@@ -228,7 +295,12 @@ let fold_cost_row acc json =
       | None -> acc
     in
     match row.Cost_ledger.usage_projection with
-    | Cost_ledger.Raw_observation _ -> acc
+    | Cost_ledger.Raw_observation Runtime_usage_scope.Per_request ->
+      fold_gateway_spend acc agent json
+    | Cost_ledger.Raw_observation
+        ( Runtime_usage_scope.Turn_total
+        | Runtime_usage_scope.Conversation_cumulative
+        | Runtime_usage_scope.Usage_scope_unavailable ) -> acc
     | Cost_ledger.Resolved_delta
     | Cost_ledger.Resolved_attempt_delta _ ->
       (match row.Cost_ledger.usage with
@@ -418,9 +490,11 @@ type day_section = {
   mutable tool_cursors : (string * int) list;
   mutable turn_ids : (string * int) list;
   mutable keepers : keeper_month list;
+  mutable gateway : Gateway_spend.row list;
 }
 
-let empty_section day = { day; costs_cursors = []; tool_cursors = []; turn_ids = []; keepers = [] }
+let empty_section day =
+  { day; costs_cursors = []; tool_cursors = []; turn_ids = []; keepers = []; gateway = [] }
 
 let rec all_some acc = function
   | [] -> Some (List.rev acc)
@@ -600,6 +674,58 @@ let turn_ids_consistent_with_keepers ~turn_ids ~(keepers : keeper_month list) =
          keepers
 ;;
 
+let gateway_row_of_json = function
+  | `Assoc fields ->
+    (match
+       ( string_member fields "keeper"
+       , (match List.assoc_opt "billing_source" fields with
+          | Some `Null -> Some None
+          | Some (`String label) when label <> "" -> Some (Some label)
+          | Some _ | None -> None)
+       , non_neg_int_member fields "requests"
+       , non_neg_int_member fields "requests_with_allowance"
+       , non_neg_finite_float_member fields "allowance_usd" )
+     with
+     | ( Some keeper
+       , Some billing_source
+       , Some requests
+       , Some requests_with_allowance
+       , Some allowance_usd )
+       when keeper <> "" && requests_with_allowance <= requests ->
+       Some
+         { Gateway_spend.keeper
+         ; billing_source
+         ; requests
+         ; requests_with_allowance
+         ; allowance_usd
+         }
+     | _ -> None)
+  | _ -> None
+;;
+
+(* A section names each (Keeper, billing label) once; a repeat is a damaged
+   cache, which is recomputed from the ledger. *)
+let gateway_rows_of_json fields =
+  match List.assoc_opt "gateway" fields with
+  | Some (`List rows) ->
+    (match all_some [] (List.map gateway_row_of_json rows) with
+     | Some parsed ->
+       let seen = Hashtbl.create 8 in
+       let unique =
+         List.for_all
+           (fun (row : Gateway_spend.row) ->
+              let key = (row.keeper, row.billing_source) in
+              if Hashtbl.mem seen key then false
+              else (
+                Hashtbl.add seen key ();
+                true))
+           parsed
+       in
+       if unique then Some parsed else None
+     | None -> None)
+  | Some _ | None -> None
+;;
+
 let section_of_json day json =
   match json with
   | `Assoc fields ->
@@ -614,13 +740,18 @@ let section_of_json day json =
          ( cursors_of_json fields "costs_cursors"
          , cursors_of_json fields "tool_cursors"
          , turn_ids_of_json fields
-         , List.assoc_opt "keepers" fields )
+         , List.assoc_opt "keepers" fields
+         , gateway_rows_of_json fields )
        with
-       | Some costs_cursors, Some tool_cursors, Some turn_ids, Some (`List rows) ->
+       | ( Some costs_cursors
+         , Some tool_cursors
+         , Some turn_ids
+         , Some (`List rows)
+         , Some gateway ) ->
          (match all_some [] (List.map keeper_of_json rows) with
           | Some keepers ->
             let has_cost_state =
-              turn_ids <> [] || List.exists keeper_has_cost_state keepers
+              turn_ids <> [] || List.exists keeper_has_cost_state keepers || gateway <> []
             in
             let has_tool_state = List.exists keeper_has_tool_state keepers in
             if not (turn_ids_consistent_with_keepers ~turn_ids ~keepers)
@@ -634,6 +765,7 @@ let section_of_json day json =
                 ; tool_cursors
                 ; turn_ids
                 ; keepers
+                ; gateway
                 }
           | None -> None)
        | _ -> None)
@@ -656,6 +788,20 @@ let int_opt_to_json = function
 let float_opt_to_json = function
   | Some v -> `Float v
   | None -> `Null
+;;
+
+let gateway_row_to_json (row : Gateway_spend.row) =
+  let open Gateway_spend in
+  `Assoc
+    [ ("keeper", `String row.keeper)
+    ; ( "billing_source"
+      , (match row.billing_source with
+         | Some label -> `String label
+         | None -> `Null) )
+    ; ("requests", `Int row.requests)
+    ; ("requests_with_allowance", `Int row.requests_with_allowance)
+    ; ("allowance_usd", `Float row.allowance_usd)
+    ]
 ;;
 
 let section_to_json section =
@@ -689,6 +835,7 @@ let section_to_json section =
                   ; ("tool_ms", `Float k.tool_ms)
                   ])
              section.keepers) )
+    ; ("gateway", `List (List.map gateway_row_to_json section.gateway))
     ]
 ;;
 
@@ -854,6 +1001,12 @@ let fold_day_store ?tracked_files ~label ~store ~day ~cursors ~fold_row acc =
     loop acc [] paths
 ;;
 
+let compare_gateway_row (a : Gateway_spend.row) (b : Gateway_spend.row) =
+  match String.compare a.keeper b.keeper with
+  | 0 -> Option.compare String.compare a.billing_source b.billing_source
+  | order -> order
+;;
+
 let compute_month ?tracked_files ~costs_store ~tool_store ~month ~cache () =
   let open Result.Syntax in
   let sections = List.init (days_in_month month) (fun i -> empty_section (i + 1)) in
@@ -875,7 +1028,8 @@ let compute_month ?tracked_files ~costs_store ~tool_store ~month ~cache () =
       let has_cached_cost_state =
         match cached with
         | None -> false
-        | Some s -> s.turn_ids <> [] || List.exists keeper_has_cost_state s.keepers
+        | Some s ->
+          s.turn_ids <> [] || List.exists keeper_has_cost_state s.keepers || s.gateway <> []
       in
       let has_cached_tool_state =
         match cached with
@@ -891,6 +1045,11 @@ let compute_month ?tracked_files ~costs_store ~tool_store ~month ~cache () =
         List.iter
           (fun k -> Hashtbl.replace acc.keepers k.keeper k)
           (Option.map (fun (s : day_section) -> s.keepers) cached
+           |> Option.value ~default:[]);
+        List.iter
+          (fun (row : Gateway_spend.row) ->
+             Hashtbl.replace acc.gateway (row.keeper, row.billing_source) row)
+          (Option.map (fun (s : day_section) -> s.gateway) cached
            |> Option.value ~default:[]);
         acc
       in
@@ -932,6 +1091,9 @@ let compute_month ?tracked_files ~costs_store ~tool_store ~month ~cache () =
       section.keepers <-
         Hashtbl.fold (fun _ k list -> k :: list) acc.keepers []
         |> List.sort (fun a b -> String.compare a.keeper b.keeper);
+      section.gateway <-
+        Hashtbl.fold (fun _ row list -> row :: list) acc.gateway []
+        |> List.sort compare_gateway_row;
       let changed =
         changed || Option.is_none cached || costs_shrank || tools_shrank
         || not (List.equal equal_cursor costs_cursors returned_costs)
@@ -1026,6 +1188,16 @@ let month_view_of_cache ~month ~generated_at (cache : month_cache) =
   in
   let keepers = Keeper_map.bindings merged |> List.map snd in
   { month; generated_at; days_covered; keepers; fleet = fleet_of keepers }
+;;
+
+(* The days of a month that carry gateway spend, as ["YYYY-MM-DD"]. *)
+let gateway_days_of_cache ~month (cache : month_cache) =
+  List.filter_map
+    (fun (section : day_section) ->
+       match section.gateway with
+       | [] -> None
+       | rows -> Some (day_string month section.day, rows))
+    cache.sections
 ;;
 
 let iso8601_of_unix_utc time =
@@ -1165,6 +1337,7 @@ type cached_month = {
   days_covered : int;
   keepers : keeper_month list;
   fleet : fleet;
+  gateway_days : (string * Gateway_spend.row list) list;
 }
 
 let memory_cache_max_entries = 8
@@ -1242,7 +1415,7 @@ let cached_month_valid (entry : cached_month) =
   && tracked_files_match entry.tracked_files
 ;;
 
-let read_month ~masc_root ~month =
+let read_month_with_gateway ~masc_root ~month =
   if not (valid_month month) then Error ("invalid month: " ^ month)
   else begin
     Cross_context_mutex.with_lock compute_mutex
@@ -1251,12 +1424,13 @@ let read_month ~masc_root ~month =
          match Hashtbl.find_opt memory_cache key with
          | Some entry when cached_month_valid entry ->
            Ok
-             { month
-             ; generated_at = Unix.time ()
-             ; days_covered = entry.days_covered
-             ; keepers = entry.keepers
-             ; fleet = entry.fleet
-             }
+             ( { month
+               ; generated_at = Unix.time ()
+               ; days_covered = entry.days_covered
+               ; keepers = entry.keepers
+               ; fleet = entry.fleet
+               }
+             , entry.gateway_days )
          | Some _ | None ->
            Hashtbl.remove memory_cache key;
            let dirs_before = inspect_month_dirs ~masc_root ~month in
@@ -1287,6 +1461,7 @@ let read_month ~masc_root ~month =
              in
              if changed then save_cache ~masc_root ~month computed;
              let view = month_view_of_cache ~month ~generated_at:(Unix.time ()) computed in
+             let gateway_days = gateway_days_of_cache ~month computed in
              let tracked_files =
                Hashtbl.fold (fun path v acc -> (path, v) :: acc) tracked_files_tbl []
              in
@@ -1315,8 +1490,101 @@ let read_month ~masc_root ~month =
                   ; days_covered = view.days_covered
                   ; keepers = view.keepers
                   ; fleet = view.fleet
+                  ; gateway_days
                   }
               | Some _, (Some _ | None) | None, (Some _ | None) -> ());
-             Ok view)
+             Ok (view, gateway_days))
+  end
+;;
+
+let read_month ~masc_root ~month =
+  Result.map fst (read_month_with_gateway ~masc_root ~month)
+;;
+
+(* ------------------------------------------------------------------ *)
+(* Gateway spend over the last [days] UTC days *)
+
+let seconds_per_day = 86_400.0
+
+let utc_day_of_unix_time time =
+  let tm = Unix.gmtime time in
+  Printf.sprintf "%04d-%02d-%02d"
+    (tm.Unix.tm_year + 1900)
+    (tm.Unix.tm_mon + 1)
+    tm.Unix.tm_mday
+;;
+
+(* Adds up the day entries that fall inside the window. The days are summed
+   oldest first so the float total does not depend on the order the months
+   were read in. *)
+let gateway_window_of_days ~first_day ~last_day ~days gateway_days =
+  let in_window = Hashtbl.create (List.length days) in
+  List.iter (fun day -> Hashtbl.replace in_window day ()) days;
+  let selected =
+    List.filter (fun (day, _rows) -> Hashtbl.mem in_window day) gateway_days
+    |> List.sort (fun (a, _) (b, _) -> String.compare a b)
+  in
+  let totals : (string * string option, Gateway_spend.row) Hashtbl.t = Hashtbl.create 8 in
+  List.iter
+    (fun (_day, rows) ->
+       List.iter
+         (fun (row : Gateway_spend.row) ->
+            let key = (row.keeper, row.billing_source) in
+            let merged =
+              match Hashtbl.find_opt totals key with
+              | None -> row
+              | Some total ->
+                { total with
+                  Gateway_spend.requests = saturating_add_int total.requests row.requests
+                ; requests_with_allowance =
+                    saturating_add_int
+                      total.requests_with_allowance
+                      row.requests_with_allowance
+                ; allowance_usd = saturating_add_float total.allowance_usd row.allowance_usd
+                }
+            in
+            Hashtbl.replace totals key merged)
+         rows)
+    selected;
+  { Gateway_spend.first_day
+  ; last_day
+  ; days_with_rows = List.length selected
+  ; rows =
+      Hashtbl.fold (fun _ row list -> row :: list) totals []
+      |> List.sort compare_gateway_row
+  }
+;;
+
+let read_gateway_spend_window ~masc_root ~now ~days =
+  if days < 1 then Error (Printf.sprintf "invalid days: %d" days)
+  else if not (Float.is_finite now) then Error "invalid now: not a finite time"
+  else begin
+    let day_at ~back =
+      utc_day_of_unix_time (now -. (float_of_int back *. seconds_per_day))
+    in
+    (* A time far outside the calendar makes [Unix.gmtime] raise. *)
+    match List.init days (fun back -> day_at ~back) with
+    | exception Unix.Unix_error (err, _, _) ->
+      Error ("invalid now: " ^ Unix.error_message err)
+    | window_days ->
+      let months =
+        List.sort_uniq String.compare (List.map (fun day -> String.sub day 0 7) window_days)
+      in
+      let rec read_months collected = function
+        | [] -> Ok collected
+        | month :: rest ->
+          (match read_month_with_gateway ~masc_root ~month with
+           | Ok (_view, gateway_days) -> read_months (gateway_days @ collected) rest
+           | Error detail -> Error detail)
+      in
+      (match read_months [] months with
+       | Ok gateway_days ->
+         Ok
+           (gateway_window_of_days
+              ~first_day:(day_at ~back:(days - 1))
+              ~last_day:(day_at ~back:0)
+              ~days:window_days
+              gateway_days)
+       | Error detail -> Error detail)
   end
 ;;

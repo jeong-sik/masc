@@ -119,7 +119,7 @@ Agent Core 응답 하나는 usage 토큰이 있으면 `Raw_observation Per_reque
 
 구현에서 조건은 `Raw_observation Per_request`로 쓴다. `Raw_observation _`로 쓰면 `Usage_scope_unavailable` 행에도 값이 들어간다.
 
-장부에는 지금 요청별 사실(`response_id`, 캐시 토큰, `cache_write_lifetime`)을 `emit_cost_event`가 `Cost_ledger.to_json ~extra_fields`로 쓰고, 읽는 쪽은 `request_cache_fields_of_json`이다. 같은 방식을 쓴다. `Cost_ledger.t`에 타입 있는 필드를 더하지 않는다. 읽는 함수는 `request_cache_fields_of_json` 옆, `keeper_hooks_agent_core_cost_events.ml`에 둔다.
+장부에는 지금 요청별 사실(`response_id`, 캐시 토큰, `cache_write_lifetime`)을 `emit_cost_event`가 `Cost_ledger.to_json ~extra_fields`로 쓰고, 읽는 쪽은 `request_cache_fields_of_json`이다. 같은 방식을 쓴다. `Cost_ledger.t`에 타입 있는 필드를 더하지 않는다. 세 키의 이름과 읽는 규칙은 `lib/cost_ledger`의 `Gateway_spend_fields`에 한 번만 둔다. 쓰는 쪽(`keeper_hooks_agent_core_cost_events.ml`)과 읽는 쪽(`Keeper_efficiency`)이 같은 모듈을 쓴다. `Keeper_efficiency`는 `masc` 라이브러리에 의존하지 않아서 `request_cache_fields_of_json` 옆에 읽는 함수를 두면 키 이름이 두 곳에 생긴다.
 
 필드 정의는 "이 요청에서 게이트웨이가 알려 준 값, 알려 주지 않았으면 `null`"이다. 키가 없는 행도 같은 뜻으로 읽는다. 이 읽기 규칙은 아래 「정한 것」의 첫 항목이다.
 
@@ -129,9 +129,10 @@ Agent Core 응답 하나는 usage 토큰이 있으면 `Raw_observation Per_reque
 
 - 합산 대상은 `Per_request` 행의 `gateway_allowance_usd`다.
 - `cost_usd` 합계(`Resolved_*` 행)와 섞지 않는다.
-- `billing_source` 분포를 같이 보여 준다.
-- "allowance가 없는 요청 수"는 `gateway_billing_source`가 `go` 또는 `go-plus`인 행 가운데 `gateway_allowance_usd`가 `null`인 것만 센다. 다른 provider의 행(`billing_source`가 `null`)과 `free`·`balance`·`byok` 행은 allowance가 원래 없으므로 세지 않는다.
-- 합계는 보존 기간 안의 행만 더한다.
+- Keeper와 `billing_source` 글자(게이트웨이가 보낸 그대로)마다 세 수를 남긴다. `requests`는 게이트웨이 사용액이 하나라도 있는 요청 수, `requests_with_allowance`는 그중 allowance가 있는 요청 수, `allowance_usd`는 그 합계다.
+- 어느 `billing_source`가 allowance를 보내야 하는지는 정하지 않는다. 측정하지 않은 가정이기 때문이다. "allowance 없음"은 읽는 쪽이 `requests - requests_with_allowance`로 읽는다. 처음 안 `go`·`go-plus` 목록으로 세던 규칙은 지웠다.
+- 합계는 보존 기간 안의 행만 더한다. 창 길이는 읽는 함수의 인자(`~days`)이고 모듈 안에 상수로 두지 않는다. 대시보드가 정한 7일을 넘긴다.
+- `Keeper_efficiency`의 하루 단위 경계 캐시에 `gateway` 구역을 더하고 캐시 스키마를 `v6`으로 올린다. 옛 캐시는 장부에서 다시 계산한다. `keeper_month`와 월 뷰 JSON은 바꾸지 않는다.
 
 이 합산은 문서화된 계약의 예외다. `keeper_efficiency.mli`는 "Raw observation은 스펜드를 반복하므로 합산하지 않는다"고 쓰고, `cost_ledger.mli`는 합산하는 행을 `Resolved_*`로 정의한다. 이 필드는 `Raw_observation Per_request` 행에만 있으므로 이중 계산이 없다. 구현 PR은 두 `.mli`에 이 예외를 적는다.
 
@@ -155,7 +156,9 @@ Agent Core 응답 하나는 usage 토큰이 있으면 `Raw_observation Per_reque
 - 파서: `usage.opencode`가 있음, 없음, 필드가 모두 무효, 모르는 `billing_source`, 음수 값. 스트림(stop 청크에 실린 usage와 `choices`가 빈 청크)과 비스트림 각각.
 - `overlay_delta_usage`: gateway 값만 담은 delta가 버려지지 않는다.
 - 장부: `Per_request` 행에는 값이 있고 `Resolved_*`·`Usage_scope_unavailable` 행은 `null`. AfterTurn에서 행까지 한 번 통과하는 시험을 하나 둔다.
-- 합계: 같은 턴의 `Resolved_delta`·`Resolved_attempt_delta` 행이 있어도 `allowance`가 두 번 더해지지 않는다. `billing_source`가 `null`인 행은 "allowance 없음"에 세지 않는다.
+- 같은 턴에 `Resolved_delta`·`Resolved_attempt_delta` 행이 있어도 `allowance`는 한 번만 더해진다.
+- `Per_request` 행에 `gateway_list_cost_usd`만 있으면 `billing_source`가 `null`인 묶음에서 `requests`만 1 늘어난다. 이 요청 한 건은 "allowance 없음"에 포함된다.
+- `gateway_allowance_usd`가 0이면 `requests`와 `requests_with_allowance`가 각각 1 늘어난다. 세 필드가 모두 없거나 `null`인 행은 집계에서 빠진다.
 
 ## 정한 것
 

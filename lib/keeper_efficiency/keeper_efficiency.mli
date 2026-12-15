@@ -18,6 +18,10 @@
       [Resolved_attempt_delta] — the rows the ledger contract says add up.
       Raw observations ([per_request], [turn_total],
       [conversation_cumulative]) repeat spend and are not summed.
+      The one exception is the gateway-reported spend a [per_request] row
+      carries ({!Gateway_spend_fields}): it exists on that row and no other,
+      so adding it repeats nothing. It is summed apart, by
+      {!read_gateway_spend_window}, and never enters a [keeper_month].
     - [calls]/[failed]/[deferred]/[tool_ms]: [record_kind = tool_call] rows,
       by their typed disposition when one is recorded.
 
@@ -126,6 +130,41 @@ val month_view_to_json :
     [registered : bool] (whether it is in the active roster vs historical/retired);
     when [active_only] is [true] alongside [registered_keepers], unregistered
     rows are filtered out and [fleet] is recomputed over active rows. *)
+
+module Gateway_spend : sig
+  type row =
+    { keeper : string
+    ; billing_source : string option
+      (** The gateway's own label, as the ledger row wrote it. [None] when a
+          row carried spend but no label. *)
+    ; requests : int
+      (** [per_request] rows that carried any gateway spend. *)
+    ; requests_with_allowance : int
+      (** The rows among [requests] that carried an allowance. What a label
+          is expected to report is the reader's call; this module counts. *)
+    ; allowance_usd : float
+      (** Sum of the allowance those rows reported. *)
+    }
+
+  type window =
+    { first_day : string  (** ["YYYY-MM-DD"], the oldest UTC day asked for. *)
+    ; last_day : string  (** The newest UTC day asked for. *)
+    ; days_with_rows : int
+      (** Days of the window that carried gateway spend. *)
+    ; rows : row list  (** Sorted by Keeper, then label. *)
+    }
+end
+
+val read_gateway_spend_window :
+  masc_root:string -> now:float -> days:int -> (Gateway_spend.window, string) result
+(** The gateway-reported spend per Keeper and billing label over the [days]
+    UTC calendar days that end with the day [now] falls in. [days] below 1 or
+    a non-finite [now] is an [Error]. A missing ledger is an empty window.
+
+    It reads the months the window touches through the same per-day boundary
+    cache as {!read_month}, so a closed day is not read again. The caller
+    chooses [days]; nothing here fixes a window length or bounds it, so a
+    caller that takes [days] from outside bounds it first. *)
 
 val cache_path : masc_root:string -> month:string -> (string, string) result
 (** Where the month's boundary cache lives. Exposed for tooling that wants

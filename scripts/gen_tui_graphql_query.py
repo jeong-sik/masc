@@ -330,7 +330,9 @@ def unwrap_base_type(raw_type: str) -> str:
     return tokens[0]
 
 
-def parse_record_body(name: str, body: str) -> RecordDef:
+def parse_record_body(
+    name: str, body: str, scalar_wraps: dict[str, str]
+) -> RecordDef:
     fields: list[Field] = []
     for raw_entry in body.split(";"):
         entry = raw_entry.strip()
@@ -354,7 +356,7 @@ def parse_record_body(name: str, body: str) -> RecordDef:
             Field(
                 ocaml_name=ocaml_name,
                 wire_name=wire_name,
-                base_type=base_type,
+                base_type=scalar_wraps.get(base_type, base_type),
                 optional=optional,
                 is_list=is_list,
             )
@@ -388,6 +390,15 @@ def parse_sum_body(name: str, body: str) -> SumDef:
 
 def parse_atd(source: str) -> dict[str, RecordDef | SumDef]:
     text = strip_atd_comments(source)
+    # JSON wraps can expose an OCaml scalar while validating the wire value.
+    scalar_wraps = {
+        name: scalar
+        for name, scalar in re.findall(
+            r'\btype\s+(\w+)\s*=\s*json\s+wrap\s*<ocaml\s+t="(\w+)"',
+            text,
+        )
+        if scalar in SCALARS
+    }
     defs: dict[str, RecordDef | SumDef] = {}
     pos = 0
     n = len(text)
@@ -424,7 +435,7 @@ def parse_atd(source: str) -> dict[str, RecordDef | SumDef]:
         if name in defs:
             raise ValueError(f"Duplicate ATD type '{name}'")
         defs[name] = (
-            parse_record_body(name, body)
+            parse_record_body(name, body, scalar_wraps)
             if opener == "{"
             else parse_sum_body(name, body)
         )

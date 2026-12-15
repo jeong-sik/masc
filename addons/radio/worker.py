@@ -53,6 +53,7 @@ from models import (
     StationConfig,
     TrackSource,
     apple_song_id,
+    binding_id,
     directory,
     handle,
     identity,
@@ -659,7 +660,8 @@ class RadioWorker:
             if mic != "cue":
                 return mic
         if participant in panelists:
-            panel = self.air._panel_binding(participant)
+            # A human reply follows the ticket owner, even without a broadcast.
+            panel = self._binding_if_wired(binding_id("panel", participant))
             if panel != "cue":
                 return panel
         if participant in st.newsroom:

@@ -122,26 +122,13 @@ type 'a exact_order =
 (* The time the provider stated for [candidate] while it is still ahead at
    [now]: its quota scope's stated reset, or the end of its own usable
    Retry-After, whichever is later. A rest MASC chose states no time. *)
+let apply_exact decide ~now ~quota_scope_of ~candidate_backpressure_of candidate =
+  let scope = scope_rest_of_window ~now ~quota_scope_of candidate in
+  let cell = cell_of_backpressure (observed ~now ~candidate_backpressure_of candidate) in
+  decide now scope cell
+
 let stated_until ~now ~quota_scope_of ~candidate_backpressure_of candidate =
-  let scope_reset =
-    Option.bind (quota_scope_of candidate) (fun scope ->
-      match Runtime_quota_window.rest ~scope ~now with
-      | Some (Runtime_quota_window.Reset_stated resets_at) -> Some resets_at
-      | Some (Runtime_quota_window.Observed_until _) | None -> None) in
-  let retry_after_ends =
-    match observed ~now ~candidate_backpressure_of candidate with
-    | Some { Backpressure.rate_limit =
-               Some (Backpressure.Unknown_scope_rate_limit {noted_at; retry_after})
-           ; failed_attempt = _ } ->
-      Option.bind (Keeper_runtime_failure_route.usable_retry_after retry_after)
-        (fun hint ->
-           let ends = noted_at +. hint in
-           if Float.compare now ends < 0 then Some ends else None)
-    | Some {Backpressure.rate_limit = None; failed_attempt = _} | None -> None in
-  match scope_reset, retry_after_ends with
-  | Some reset, Some ends -> Some (Float.max reset ends)
-  | (Some _ as until), None | None, (Some _ as until) -> until
-  | None, None -> None
+  apply_exact (L.Exact.stated lt) ~now ~quota_scope_of ~candidate_backpressure_of candidate
 
 type 'a exact_split =
   { ready : 'a list
@@ -149,24 +136,22 @@ type 'a exact_split =
   ; held : ('a * float) list
   }
 
-(* A rest MASC chose: an undated quota observation, or a rate limit inside
-   the floor. Failed-attempt marks belong to Keeper walks; an exact walk does
-   not read them. *)
-let rests_exact ~now ~quota_scope_of ~candidate_backpressure_of candidate =
-  let scope_rest = scope_rest_of_window ~now ~quota_scope_of candidate in
-  let cell = cell_of_backpressure (observed ~now ~candidate_backpressure_of candidate) in
-  Option.is_some
-    (L.deferral lt (rate_rest_end ~rest_sec:exact_rate_rest_sec) now scope_rest cell)
-
+(* Use each store once for this slot. The provider hold and soft
+   demotion must classify the same evidence. Keep declaration order
+   within each group, including repeated visits. *)
 let split_exact ~now ~quota_scope_of ~candidate_backpressure_of candidates =
-  let held, callable = List.partition_map (fun candidate ->
-    match stated_until ~now ~quota_scope_of ~candidate_backpressure_of candidate with
-    | Some until -> Either.Left (candidate, until)
-    | None -> Either.Right candidate) candidates in
-  let resting, ready =
-    List.partition (rests_exact ~now ~quota_scope_of ~candidate_backpressure_of) callable
+  let place = L.Exact.place lt (rate_rest_end ~rest_sec:exact_rate_rest_sec) in
+  let classify candidate =
+    apply_exact place ~now ~quota_scope_of ~candidate_backpressure_of candidate in
+  let rec split ready resting held = function
+    | [] -> { ready = List.rev ready; resting = List.rev resting; held = List.rev held }
+    | c :: tail ->
+      match classify c with
+      | L.Exact.Ready -> split (c :: ready) resting held tail
+      | L.Exact.Resting -> split ready (c :: resting) held tail
+      | L.Exact.Held until -> split ready resting ((c, until) :: held) tail
   in
-  { ready; resting; held }
+  split [] [] [] candidates
 
 let order_exact ~now ~quota_scope_of ~candidate_backpressure_of candidates =
   let { ready; resting; held } =

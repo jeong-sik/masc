@@ -72,4 +72,6 @@ val observe :
     and undated quota for the frozen runtime observation captured in [resolved].
     A payment refusal or dispatched typed hard-quota failure records quota on
     that frozen scope. A failure before generation dispatch contributes no
-    provider observation. No live ID lookup occurs at completion. *)
+    provider observation. Each accepted, rejected or failed visit uses
+    the completion time in its own execution receipt. An absent completion
+    time supplies no observation. No live ID lookup occurs at completion. *)

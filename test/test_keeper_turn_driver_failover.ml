@@ -7257,31 +7257,48 @@ let test_retry_floor_distinguishes_expiry_from_recovery () =
     Fun.protect ~finally:reset_quota_lane_rests (fun () ->
       let candidate = quota_lane_candidate assignment_id in
       let dispatch_snapshot = Runtime.keeper_dispatch_snapshot ~keeper_name in
-      let route = Route.Retry_after_observed
-          { retry_class = Rate_limited; retry_after = Some 0.25 } in
+      let err = rate_limit_error_from_a_429
+          ~body:{|{"error":{"message":"slow down"},"retry_after":0.25}|} () in
+      let terminal = ref None and mark = ref None in
+      let result = Driver.For_testing.attempt_runtime_candidates
+          ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+          ~runtime_id:assignment_id ~runtime_id_of:Fun.id
+          ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
+          ~on_attempt_error:(fun ~runtime_id:_ ~attempt:_ ~dispatch:_ _ ->
+            mark := (fst (B.standing_evidence ~candidate ~now:0.)).rate_limit)
+          ~on_lane_terminal_error:(fun t -> terminal := Some t)
+          ~run_attempt:(fun ~idx:_ ~runtime_id:_ _ -> attempt_without_effect (Error err) None)
+          [assignment_id] in
+      Alcotest.(check bool) "an actual refusal reached the caller" true (Result.is_error result);
+      let noted_at, failure_release_at, route = match !mark, !terminal with
+        | Some (B.Unknown_scope_rate_limit {noted_at; retry_after = Some hint}),
+          Some {Driver.failure_release_at = Some floor; lane_error; _} ->
+          Alcotest.(check (float 0.)) "the wire hint" 0.25 hint;
+          noted_at, floor, Route.route_of_error ~boundary:Route.Agent_core_execution lane_error
+        | _ -> Alcotest.fail "a 429 should supply both the hint and its retry floor" in
+      let at seconds = noted_at +. seconds in
       let interrupt_at now =
-        match Driver.next_dispatch_after_failure ~now ~failure_release_at:101.
+        match Driver.next_dispatch_after_failure ~now ~failure_release_at
                 ~route ~assignment_id None with
         | Some (Driver.Wait_until { basis; release_at; _ }) ->
-          Alcotest.(check (float 0.)) "the retry minimum" 101. release_at;
+          Alcotest.(check (float 0.)) "the retry minimum" (at 1.) release_at;
           Loop.For_testing.provider_wait_interrupt ~keeper_name ~dispatch_snapshot
             ~assignment_id ~deferred_runtime_lane:None ~basis
         | None | Some (Driver.Dispatch_now _) -> Alcotest.fail "no retry floor" in
-      B.note_rate_limit_at ~candidate ~noted_at:100. ~retry_after:(Some 0.25);
       Alcotest.(check (option (float 0.))) "path release is the provider's own deadline"
-        (Some 100.25) (Driver.assignment_next_dated_release ~now:100.1 assignment_id);
-      let before = interrupt_at 100.1 in
-      Alcotest.(check bool) "a clock tick does not prove recovery" false (before ~now:100.3);
-      let after = interrupt_at 100.3 in
-      Alcotest.(check bool) "late reporting sees the same floor" false (after ~now:100.4);
-      B.note_candidate_success_at ~candidate ~started_at:100. ~answered_at:100.5;
-      Alcotest.(check bool) "a simultaneous start is insufficient" false (before ~now:100.5);
-      B.note_candidate_success_at ~candidate ~started_at:100.3 ~answered_at:100.6;
-      B.note_unstarted_answer_at ~candidate ~answered_at:100.7;
+        (Some (at 0.25)) (Driver.assignment_next_dated_release ~now:(at 0.1) assignment_id);
+      let before = interrupt_at (at 0.1) in
+      Alcotest.(check bool) "a clock tick does not prove recovery" false (before ~now:(at 0.3));
+      let after = interrupt_at (at 0.3) in
+      Alcotest.(check bool) "late reporting sees the same floor" false (after ~now:(at 0.4));
+      B.note_candidate_success_at ~candidate ~started_at:noted_at ~answered_at:(at 0.5);
+      Alcotest.(check bool) "a simultaneous start is insufficient" false (before ~now:(at 0.5));
+      B.note_candidate_success_at ~candidate ~started_at:(at 0.3) ~answered_at:(at 0.6);
+      B.note_unstarted_answer_at ~candidate ~answered_at:(at 0.7);
       Alcotest.(check bool) "a later successful attempt releases both decisions" true
-        (before ~now:100.7 && after ~now:100.7);
-      B.note_rate_limit_at ~candidate ~noted_at:100.8 ~retry_after:(Some 30.);
-      Alcotest.(check bool) "a newer wait remains authoritative" false (before ~now:100.9)))
+        (before ~now:(at 0.7) && after ~now:(at 0.7));
+      B.note_rate_limit_at ~candidate ~noted_at:(at 0.8) ~retry_after:(Some 30.);
+      Alcotest.(check bool) "a newer wait remains authoritative" false (before ~now:(at 0.9))))
 ;;
 
 let test_provider_wait_follows_dispatch_changes_and_path_recovery () =

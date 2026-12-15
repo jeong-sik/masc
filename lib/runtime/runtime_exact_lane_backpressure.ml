@@ -9,10 +9,10 @@ let observation_of_slot (resolved : Registry.resolved_lane) slot_id =
     (fun slot -> slot.Registry.runtime_observation)
 ;;
 
-let observe_slot ~resolved ~slot_id observation =
+let observe_slot ~now ~resolved ~slot_id observation =
   Option.iter
     (fun (runtime : Registry.runtime_observation) ->
-      Standing.observe ~candidate:(Some runtime.candidate)
+      Standing.observe_at ~now ~candidate:(Some runtime.candidate)
         ~quota_scope:(Some runtime.quota_scope) observation)
     (observation_of_slot resolved slot_id)
 ;;
@@ -61,31 +61,36 @@ let order resolved =
   order_at ~now:(Unix.gettimeofday ()) resolved
 ;;
 
-let note_cause ~resolved ~slot_id (cause : Exact.execution_error_cause) =
+(* Advances carry immutable snapshots. Terminal visits carry the
+   corresponding attempt receipt. Neither flow finalization nor validation
+   can supply a missing provider finish time. *)
+let with_return receipt publish =
+  match Exact.generation_receipt_snapshot_execution_finished_at receipt with
+  | Some now when Float.is_finite now -> publish ~now
+  | Some _ | None -> ()
+;;
+
+let note_cause ~now ~resolved ~slot_id (cause : Exact.execution_error_cause) =
   match cause with
   | Exact.Provider_response_refused { refusal = Exact.Rate_limited; retry_after_s; _ } ->
-    observe_slot ~resolved ~slot_id (Standing.Rate_limited {retry_after=retry_after_s})
+    observe_slot ~now ~resolved ~slot_id (Standing.Rate_limited {retry_after=retry_after_s})
   | Exact.Provider_response_refused {refusal=Exact.Payment_required; retry_after_s; http_status} ->
-    (* NDT-OK: convert the provider's relative reset at observation ingress. *)
-    let resets_at = Option.map (fun seconds -> Unix.gettimeofday () +. seconds)
+    let resets_at = Option.map (fun seconds -> now +. seconds)
       (Keeper_runtime_failure_route.usable_retry_after retry_after_s) in
     let source = Keeper_runtime_failure_route.http_quota_source ~status:http_status in
-    observe_slot ~resolved ~slot_id (Standing.Hard_quota {source; resets_at})
+    observe_slot ~now ~resolved ~slot_id (Standing.Hard_quota {source; resets_at})
   | Exact.Completion_failed {error; dispatch=Exact.Generation_dispatch_started}
   | Exact.Provider_context_overflow
       {error; http_status=None; dispatch=Exact.Generation_dispatch_started} ->
     Option.iter
       (fun (runtime : Registry.runtime_observation) ->
-        (* NDT-OK: only the actual dispatched attempt's frozen identity owns
-           this provider observation, including a relative quota reset. *)
-        Standing.observe_http_error ~now:(Unix.gettimeofday ())
+        Standing.observe_http_error ~now
           ~candidate:runtime.candidate ~quota_scope:runtime.quota_scope error)
       (observation_of_slot resolved slot_id)
   | Exact.Provider_response_refused
       { refusal = Exact.Auth_failed | Exact.Authorization_refused; _ } ->
-    (* NDT-OK: operator diagnostic stamp for a refused credential. *)
-    observe_slot ~resolved ~slot_id
-      (Standing.Credential_refused { noted_at = Unix.gettimeofday () })
+    observe_slot ~now ~resolved ~slot_id
+      (Standing.Credential_refused { noted_at = now })
   | Exact.Provider_response_refused
       { refusal =
           ( Exact.Request_body_refused | Exact.Refusal_body_not_received | Exact.Overloaded
@@ -110,12 +115,16 @@ let note_cause ~resolved ~slot_id (cause : Exact.execution_error_cause) =
 
 let note_answered ~resolved (success : Exact.flow_success) =
   let answered = Exact.flow_success_candidate success in
-  let started_at =
-    Exact.receipt_snapshot answered.receipt
-    |> Exact.generation_receipt_snapshot_execution_started_at
-  in
-  observe_slot ~resolved ~slot_id:answered.visit.identity.candidate_id
-    (Standing.Answered { started_at })
+  let receipt = Exact.receipt_snapshot answered.receipt in
+  let started_at = Exact.generation_receipt_snapshot_execution_started_at receipt in
+  with_return receipt (fun ~now ->
+    observe_slot ~now ~resolved ~slot_id:answered.visit.identity.candidate_id
+      (Standing.Answered { started_at }))
+;;
+
+let note_failure ~resolved (candidate : Exact.flow_attempt_receipt) cause =
+  with_return (Exact.receipt_snapshot candidate.receipt) (fun ~now ->
+    note_cause ~now ~resolved ~slot_id:candidate.visit.identity.candidate_id cause)
 ;;
 
 (* A refusal that advanced the flow is kept in its evidence; the one that
@@ -125,14 +134,15 @@ let note_advances ~resolved (evidence : Exact.flow_evidence) =
     (fun (advance : Exact.flow_advance_receipt) ->
        match advance.failed with
        | Exact.Flow_advance_execution_failed { candidate; cause; _ } ->
-         note_cause ~resolved ~slot_id:candidate.visit.identity.candidate_id cause
+         with_return candidate.receipt (fun ~now ->
+           note_cause ~now ~resolved ~slot_id:candidate.visit.identity.candidate_id cause)
        | Exact.Flow_advance_candidate_rejected _ -> ())
     evidence.advances
 ;;
 
 let note_candidate_failure ~resolved = function
   | Exact.Flow_candidate_execution_failed { candidate; cause } ->
-    note_cause ~resolved ~slot_id:candidate.visit.identity.candidate_id cause.cause
+    note_failure ~resolved candidate cause.cause
   | Exact.Flow_candidate_rejected _ -> ()
 ;;
 
@@ -147,7 +157,7 @@ let note_terminal ~resolved (cause : _ Exact.flow_execution_error) =
   match cause with
   | Exact.Flow_exact_execution_failed { candidate; cause; evidence } ->
     note_advances ~resolved evidence;
-    note_cause ~resolved ~slot_id:candidate.visit.identity.candidate_id cause.cause
+    note_failure ~resolved candidate cause.cause
   | Exact.Flow_before_advance_callback_failed { failed; evidence; _ } ->
     note_advances ~resolved evidence;
     note_candidate_failure ~resolved failed

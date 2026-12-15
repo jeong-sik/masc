@@ -229,6 +229,24 @@ let test_undated_and_provider_wait () =
   check_case 61. 60. 12. (Some (71., "provider"));
   check_case 62. 60. 12. (Some (72., "provider"))
 
+let test_split_reads_once () =
+  let c = B.create_candidate ~binding:(B.Http_binding_unavailable "snapshot") in
+  let observed = ref 0 and scoped = ref 0 in
+  let read () =
+    Standing.split_exact ~now:12.
+      ~quota_scope_of:(fun _ -> incr scoped; None)
+      ~candidate_backpressure_of:(fun _ -> incr observed; Some c)
+      ["candidate"] in
+  B.note_rate_limit_at ~candidate:c ~noted_at:11. ~retry_after:None;
+  let split = read () in
+  check (list string) "a local floor remains callable" ["candidate"] split.resting;
+  check int "one account observation for both decisions" 1 !scoped;
+  check int "one candidate observation for both decisions" 1 !observed;
+  B.note_rate_limit_at ~candidate:c ~noted_at:11. ~retry_after:(Some 20.);
+  let split = read () in
+  check (list (pair string (float 0.))) "new provider evidence holds the next walk"
+    ["candidate", 31.] split.held
+
 let test_bad_stamp_cannot_block () =
   let candidate = B.create_candidate ~binding:(B.Http_binding_unavailable "invalid") in
   let recorded_by = S.keeper_recorder ~keeper_name:"recorder" in
@@ -385,6 +403,7 @@ let () =
         ; test_case "provider waits match all retained observations" `Quick
             test_wait_projection_after_publication
         ; test_case "mixed provider wait and local floor" `Quick test_undated_and_provider_wait
+        ; test_case "one read per exact candidate" `Quick test_split_reads_once
         ; test_case "ignore unusable observation times" `Quick test_bad_stamp_cannot_block
         ; test_case "a delayed failure cannot undo the clearing boundary"
             `Quick test_publish_after_answer

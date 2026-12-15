@@ -472,5 +472,39 @@ Proof.
   rewrite Bool.andb_false_r. reflexivity.
 Qed.
 
+
+(** A failed visit can be published only after another slot runs.
+    Even with arbitrary intervening observations and reads, the
+    slot cannot be reclassified by a cleared visit. *)
+Theorem exact_after_advance {R : Type} (x : @Return.state time R)
+    before after r s t n retry now rest scope :
+  D.needs_input r = false -> lt n s = true ->
+  let current := Return.run lt (before ++ Return.Result r s t :: after) x in
+  let late := Return.step lt current (Return.Limit n retry) in
+  let place y := L.Exact.place lt rest now scope (Return.effective lt now y) in
+  let view y := Return.screen lt rest now L.no_account_facts scope y in
+  place late = place current /\ view late = view current.
+Proof.
+  intros Answer Earlier current late place view. unfold late, current.
+  rewrite (Return.late_rate_limit lt trans cotrans _ _ _ _ _ _ _ _ Answer Earlier).
+  split; reflexivity.
+Qed.
+
+Theorem exact_between_deadlines (n provider_end retry_end now fallback : time) :
+  lt now provider_end = false -> lt now retry_end = true ->
+  let limited := @Return.step time unit lt Return.initial (Return.Limit n (Some provider_end)) in
+  L.Exact.place lt (fun _ => retry_end) now None (Return.effective lt now limited)
+    = L.Exact.Ready /\
+  W.release lt now fallback (Some retry_end) None = retry_end /\
+  W.floor_released lt now retry_end n (Return.boundary limited) = false.
+Proof.
+  intros Past Pending limited.
+  destruct (between_deadlines n provider_end retry_end now fallback Past Pending)
+    as [Absent [_ Release]].
+  split; [|split; [exact Release|apply W.floor_pending; [exact Pending|reflexivity]]].
+  unfold L.Exact.place, L.Exact.stated, L.Exact.rate_hold, L.observe.
+  unfold L.deferral, L.rate_rest_at.
+  fold limited in Absent. rewrite Absent. reflexivity.
+Qed.
 End Replay.
 End Finalize.

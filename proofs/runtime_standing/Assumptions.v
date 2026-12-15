@@ -63,3 +63,9 @@ Print Assumptions Publication.floor_pending.
 Print Assumptions Publication.floor_ended.
 Print Assumptions Composition.Finalize.retry_pending_iff.
 Print Assumptions Composition.Finalize.answer_releases_floor.
+Print Assumptions Exact.hold_iff.
+Print Assumptions Exact.later_hold.
+Print Assumptions Exact.callable_iff.
+Print Assumptions Exact.only_soft_rest.
+Print Assumptions Composition.Finalize.exact_after_advance.
+Print Assumptions Composition.Finalize.exact_between_deadlines.

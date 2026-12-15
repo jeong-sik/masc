@@ -42,3 +42,5 @@ Print Assumptions Composition.Cancellation.changed_clock.
 Print Assumptions Composition.Cancellation.digest_collision_control.
 Print Assumptions Composition.Operator.lookup_absent.
 Print Assumptions Composition.Operator.projection_has_no_gap.
+Print Assumptions Composition.Operator.pending_is_current.
+Print Assumptions Composition.Operator.pending_no_claim.

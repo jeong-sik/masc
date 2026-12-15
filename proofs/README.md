@@ -85,7 +85,7 @@ module paths are excluded from the run.
 | `verification_report` | `proofs/verification_report/VerificationReportLaws.v` | `lib/dashboard_rocq/verification_report_laws.{ml,mli}` | `lib/dashboard_rocq/dashboard_rocq.ml`, `lib/dashboard_rocq/rocq_registry.ml`, `lib/server/server_rocq_source_events.ml`, `lib/masc_tui/protocol/wire_rocq.ml` and `lib/masc_tui/store/update_http_work.ml` | 34 |
 | `keeper_working_context` | `proofs/keeper_working_context/WorkingContextLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_working_context_laws.{ml,mli}` | `lib/keeper/keeper_librarian_context_readership.ml` and `lib/keeper/keeper_working_context_pass.ml` | 11 |
 | `compact_cancellation` | `proofs/compact_cancellation/CompactCancellationLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_compact_cancellation_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_cancellation_replay.ml` via `lib/server/server_dashboard_http_keeper_event_queue_operator_execute.ml` | 9 |
-| `queue_operation` | `proofs/queue_operation/QueueOperationLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_queue_operation_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_time.ml`, `lib/keeper_runtime/keeper_event_queue_operation_id.ml`, `lib/keeper_runtime/keeper_event_queue_operation_owner.ml`, `lib/keeper_runtime/keeper_queue_receipt_store.ml`, `lib/keeper_runtime/keeper_event_queue_persistence.ml`, `lib/keeper/keeper_paused_work_source_terminal_transaction.ml`, `lib/keeper/keeper_paused_work_disposition_receipt.ml` and `lib/keeper/keeper_reaction_ledger.ml` | 41 |
+| `queue_operation` | `proofs/queue_operation/QueueOperationLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_queue_operation_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_time.ml`, `lib/keeper_runtime/keeper_event_queue_operation_id.ml`, `lib/keeper_runtime/keeper_event_queue_operation_owner.ml`, `lib/keeper_runtime/keeper_queue_receipt_store.ml`, `lib/keeper_runtime/keeper_event_queue_persistence.ml`, `lib/keeper/keeper_paused_work_source_terminal_transaction.ml`, `lib/keeper/keeper_paused_work_disposition_receipt.ml` and `lib/keeper/keeper_reaction_ledger.ml` | 43 |
 
 ### Verification reports
 
@@ -629,12 +629,12 @@ automatic requests from external replay as well as initial admission.
 [Queue operation composition](queue_operation/Composition.v) relates
 `accepted_pending_replay`, `with_queue_operation` and the projected
 history for one Keeper. A fresh claim needs both an available operator
-ID and a successful lookup showing no paused-work owner. Given a
-matching outbox entry, projection to the newest receipt and later
-compaction leave no gap in lookup for the same operator ID. No later
-suffix permits a fresh claim, even for another transition kind. The model assumes
-that the locked probes observe the authoritative rows and that the
-recorded operator entry is actually projected.
+ID and a successful lookup showing no paused-work owner. A matching
+outbox entry rules out another claim, including before the first
+projection. On success the newest receipt and later compaction leave
+no gap in lookup, even for another transition kind. The model assumes
+that the locked probes observe authoritative rows and that a failed
+projection keeps the operation in the outbox.
 
 For a cancellation retry whose source address names a finite event,
 `projected_retry` relates the compact check to exact clock and field

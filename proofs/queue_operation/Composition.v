@@ -89,34 +89,62 @@ Proof.
   now rewrite Owner.
 Qed.
 (** The outbox is searched before the newest projected receipt. A
-    matching outbox operation is full. Projection moves it to the last
-    slot before later entries can displace it into compact history. *)
-Definition lookup (outbox : list id) history key (full_ok compact_ok : bool) :=
+    first-ever operation can be retried while there is no projected
+    history. The row stays in the outbox until projection succeeds. *)
+Definition lookup (outbox : list id) (history : option (@O.history id))
+    key (full_ok compact_ok : bool) :=
   if existsb (eqb key) outbox then
     if full_ok then Q.PD_Current_exact else Q.PD_Current_other
-  else prior_of history key full_ok compact_ok.
+  else match history with
+  | None => Q.PD_None
+  | Some h => prior_of h key full_ok compact_ok
+  end.
 
 Theorem lookup_absent rows h key full_ok compact_ok :
   lookup rows h key full_ok compact_ok = Q.PD_None <->
-  ~ In key rows /\ ~ O.present key h.
+  ~ In key rows /\ (forall prior, h = Some prior -> ~ O.present key prior).
 Proof.
   unfold lookup. rewrite <- (O.retired_iff eqb exact).
   unfold O.retired at 1. destruct (existsb (eqb key) rows) eqn:E.
   - destruct full_ok; intuition discriminate.
-  - rewrite absent_iff. intuition discriminate.
+  - split.
+    + intro Absent. split; [discriminate|].
+      intros prior ->. now apply (proj1 (absent_iff prior key full_ok compact_ok)).
+    + intros [_ Missing]. destruct h as [prior|]; [|reflexivity].
+      now apply (proj2 (absent_iff prior key full_ok compact_ok)), Missing.
 Qed.
+
+Theorem pending_is_current rows h key full_ok compact_ok :
+  In key rows -> lookup rows h key full_ok compact_ok =
+    if full_ok then Q.PD_Current_exact else Q.PD_Current_other.
+Proof.
+  intros Hit. apply (proj2 (O.retired_iff eqb exact _ _)) in Hit.
+  unfold lookup, O.retired in *. now rewrite Hit.
+Qed.
+
+Definition project_entry (history : option (@O.history id)) entry :=
+  match history with
+  | Some h => O.advance h entry
+  | None => {| O.last := entry; O.compact := [] |}
+  end.
 
 Theorem projection_has_no_gap (entry : @O.entry id) rows h later suffix full_ok compact_ok :
   In (O.operation entry) rows -> O.owner entry = O.Operator ->
   lookup rows h (O.operation entry) full_ok compact_ok <> Q.PD_None /\
-  lookup later (fold_left O.advance suffix (O.advance h entry))
+  lookup later (Some (fold_left O.advance suffix (project_entry h entry)))
     (O.operation entry) full_ok compact_ok <> Q.PD_None.
 Proof.
   intros Seen Owner. rewrite !lookup_absent.
   split; intros [No Missing]; [contradiction|].
-  apply Missing. unfold O.advance at 1.
-  apply O.new_claim_visible with (evicted := false).
-  now rewrite Owner.
+  apply (Missing _ eq_refl). destruct h; cbn [project_entry O.advance].
+  all: apply O.new_claim_visible with (evicted := false); now rewrite Owner.
+Qed.
+
+Theorem pending_no_claim kind rows h op full_ok compact_ok who drops probe save out :
+  In op rows ->
+  ~ inserts kind (lookup rows h op full_ok compact_ok) who op drops probe save out.
+Proof.
+  intro Member. rewrite inserts_iff, lookup_absent. intuition.
 Qed.
 End Admission.
 End Operator.

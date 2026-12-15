@@ -909,6 +909,31 @@ class ContinuityClockTests(unittest.TestCase):
                                 "ends_at": 195, "track": {"source": "youtube"}}}
         self.clock.observe_station(self.info, 1)
 
+    def start_theme(self):
+        from station_breaks import Rotation, StationClip
+
+        self.clock.replace(Reserve(Path(), b"", (
+            StationClip("Theme", "Intro", "station-song.mp3", 50, 6, Rotation("original")),
+            StationClip("Spoken", "Notice", "station-id.mp3", 10, None),
+        )))
+        theme = self.clock.air_view("main", 10)["playing"]
+        self.assertEqual(theme["music_after"], 6)
+        return theme
+
+    def test_cooldown_arriving_before_the_first_note_retires_a_pending_theme(self):
+        theme = self.start_theme()
+        station = {**self.info["station"], "song_cooldown_hours": 48}
+        self.assertTrue(self.clock.observe_station({**self.info, "station": station}, 2, requested_at=11))
+        self.assertIsNone(self.clock.audio_for(theme["audio_url"], 12))
+        self.assertIsNone(self.clock.air_view("main", 17)["playing"]["music_after"])
+
+    def test_cooldown_received_after_the_first_note_does_not_cut_the_music(self):
+        theme = self.start_theme()
+        station = {**self.info["station"], "song_cooldown_hours": 48}
+        self.clock.observe_station({**self.info, "station": station}, 2, requested_at=15, received_at=17)
+        self.assertEqual(self.clock.air_view("main", 18)["playing"]["id"], theme["id"])
+        self.assertIsNone(self.clock.air_view("main", 61)["playing"]["music_after"])
+
     def test_station_cancels_an_old_song_even_when_another_channel_is_selected(self):
         for update in ({"state": "waiting"}, {"playing_kind": "voice"}, {"playing_title": "B"},
                        {"playing_id": "another-recording-of-A"}):

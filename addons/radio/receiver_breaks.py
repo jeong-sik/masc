@@ -312,7 +312,11 @@ class Continuity:
                     and start <= sampled < end
                     and cls._track_in_active_window(song, windows, sampled))
 
-    def observe_station(self, data, seq, *, requested_at=None):
+    def _spoken_only(self):
+        # The detached receiver cannot verify the station's live play log.
+        return bool(self.station.get("one_play_per_day") or self.station.get("song_cooldown_hours"))
+
+    def observe_station(self, data, seq, *, requested_at=None, received_at=None):
         # Never retain a queued script, a credential or a request as backup content.
         station = data["station"]
         raw_channels = data["channels"]
@@ -352,6 +356,14 @@ class Continuity:
             self.roster_at = seq
             self.tz = tz
             self.station = {**station, "mode": self.station["mode"]}
+            if self._spoken_only():
+                # A schedule poll can return while /on-air is still down. Drop
+                # a pending theme without interrupting music already heard.
+                at = received_at if received_at is not None else requested_at
+                for key, bridge in tuple(self.playing.items()):
+                    offset = bridge.clip.music_after
+                    if offset is not None and (at is None or at < bridge.start + offset):
+                        self.playing.pop(key)
             self.label = "방송 연결 중" if station.get("language", "ko") == "ko" else "Station break"
             for key in set(self.channels) - set(channels):
                 self._retire(key, seq)
@@ -556,10 +568,7 @@ class Continuity:
         self.playing.pop(cid, None)
         candidates = [
             c for c in self.reserve.clips if c.filename not in unavailable
-            # The detached receiver cannot verify the station's live play log.
-            and (c.music_after is None or not (
-                self.station.get("one_play_per_day") or self.station.get("song_cooldown_hours")
-            ))
+            and (c.music_after is None or not self._spoken_only())
             and c.rotation.eligible(cid, now, self.tz, c.duration)
             and (now + c.duration <= end or c.rotation.evergreen_notice)
         ]

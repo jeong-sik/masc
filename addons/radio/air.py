@@ -2956,9 +2956,11 @@ class AirEngine:
         last = self.store.last_aired(ch.id, now)
         if isinstance(plan, SongAnnounced):
             self._drop_song(ch.id)
-            # The introduction has promised this song: a reservation made since does not take it back.
+            # Later reservations cannot take back an announced song. A changed
+            # repeat rule can still exclude a recording that actually aired.
             track = self.store.get_track(plan.pick.track_id)
             if track is not None and (track["seconds"] <= 0
+                                      or self.scripts.played_recently(ch.id, plan.pick.track_id, now)
                                       or _reading_song_credits(track) != (plan.pick.title, plan.pick.words)):
                 track = None
             # Catalogue times are whole seconds. Keep the promised song through a

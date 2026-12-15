@@ -1664,8 +1664,15 @@ authorize a review. No editor name or group membership belongs in station data.
 For a conversation-led show, wire the reviewer and presenter returns first,
 then set `review_music_breaks = true` on that `[[channels.shows]]` entry
 or the corresponding slot in `radio_configure` with `set_schedule`.
-Presenters ask questions without a song. Submit a separate scripted introduction
-with a private `break_note` explaining what changed, what remains open or why
+Presenters ask questions without a song. After the guest finishes, decide
+whether to ask again, close in words, or introduce music. When the mic is
+free, the host can use `channel.next_break.panel_song_intro` in
+`radio_status`. Its `suggested_call` identifies the conversation and queue
+revision. It reserves nothing. Verify the recording with `radio_search`,
+then supply consent, the track ID, and a single text that answers the guest
+and introduces the music. Include `request_id` for a listener pick. Until
+approval there is no paired introduction to air. Put any promise of immediate
+playback in that introduction. Use a private `break_note` explaining what changed, what remains open or why
 the guest is unavailable. The reviewer reads `history[0].copy.break_note`.
 For a threaded draft or a break note, the assigned editor's current
 `radio_scripts` detail can include `aired_dialogue`. Compare the spoken

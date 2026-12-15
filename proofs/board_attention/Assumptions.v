@@ -24,3 +24,9 @@ Print Assumptions progress_bound_never_rebinds_bound.
 Print Assumptions progress_bound_or_advancing_never_forgets.
 Print Assumptions progress_advancing_to_bound_is_slot_equality.
 Print Assumptions partition_enumerations_complete_and_nodup.
+Print Assumptions Snapshot.hold_iff.
+Print Assumptions Snapshot.finished_iff.
+Print Assumptions Snapshot.held_exact.
+Print Assumptions Snapshot.later_settlement.
+Print Assumptions Snapshot.continuation_iff.
+Print Assumptions Snapshot.held_only_quiet.

@@ -82,11 +82,11 @@ let legacy_decisions () =
   let calls = ref 0 in
   let submit result =
     P.enqueue_board_result ~base_path ~keeper_name ~event_id:"a" ~after_commit:ignore ~refresh:ignore
-      ~retained_board:(fun _ -> incr calls; Ok result) (event "a") |> ok in
-  check "partial history" Board_conflict (submit Incomplete);
-  check "different judgment" Board_conflict (submit Disagrees);
-  check "exact transition" Board_retired (submit Import);
-  check "import survives retention" Board_retired (submit Missing);
+      ~retained_board:(fun _ -> incr calls; Ok result) (event "a") in
+  Alcotest.(check bool) "incomplete shared history" true (Result.is_error (submit Incomplete));
+  check "different judgment" Board_conflict (ok (submit Disagrees));
+  check "exact transition" Board_retired (ok (submit Import));
+  check "import survives retention" Board_retired (ok (submit Missing));
   Alcotest.(check int) "import avoids a new history read" 3 !calls
 
 let after_cancellation () =

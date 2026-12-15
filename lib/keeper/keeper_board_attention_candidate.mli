@@ -423,6 +423,10 @@ val candidate_parent_visibility_filter :
 
 type judgment_delivery_outcome =
   | Delivered of candidate
+  | Delivery_held of delivery_failure
+      (** The candidate's private receipt is unavailable or conflicts.
+          The judgment keeps its failure evidence. Other candidates can
+          still be delivered. *)
   | Candidate_absent
       (** The named candidate is not in the live ledger — a retire moves the
           whole store aside as one directory and never leaves a tombstone, so
@@ -468,9 +472,8 @@ val apply_judgment_and_deliver :
     caller decides what one refused judgment does to the work behind it; a
     retry of the identical request returns it again. The comparison also runs
     under the ledger lock, so a judgment another writer commits between this
-    function's read and its write is reported the same way. A non-terminal
-    delivery result against a candidate that does exist remains an
-    [Error]. *)
+    function's read and its write is reported the same way. A shared queue
+    or candidate store failure remains an [Error]. *)
 
 type failure_consumption =
   | Failure_consumed of

@@ -1747,6 +1747,7 @@ let enqueue_board_result ~retained_board ~after_commit ~refresh ~base_path ~keep
       match Keeper_event_queue_transition_laws.BoardDelivery.recover prior with
       | Fresh -> fresh ()
       | Refuse -> Ok Board_conflict
+      | Unavailable -> Error "Board admission history is incomplete"
       | Restore ->
         let* () = Board.record ~owner ~directory stimulus in
         commit current Board_retired)

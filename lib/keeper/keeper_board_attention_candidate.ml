@@ -763,16 +763,6 @@ let record ~base_path candidate =
      | Error detail -> Record_error detail)
 ;;
 
-let update_candidate ~base_path candidate_id keeper_name transition =
-  update_ledger ~base_path ~keeper_name (fun candidates ->
-    match find_candidate candidates candidate_id with
-    | None -> Error (Printf.sprintf "Board attention candidate not found: %s" candidate_id)
-    | Some current ->
-      (match transition current with
-       | None -> Ok (None, current)
-       | Some updated -> Ok (Some updated, updated)))
-;;
-
 let same_delivery_failure left right =
   left.kind = right.kind && String.equal left.detail right.detail
 ;;
@@ -834,16 +824,6 @@ let candidate_with_delivery_failure current failure =
          status = Judgment_failed { failed with last_delivery_failure = Some failure }
        })
   | Consumed _ -> current
-;;
-
-let record_delivery_failure ~base_path candidate failure =
-  update_candidate
-    ~base_path
-    candidate.candidate_id
-    candidate.keeper_name
-    (fun current ->
-       let updated = candidate_with_delivery_failure current failure in
-       if updated = current then None else Some updated)
 ;;
 
 (* What recording one judgment on a candidate found. A candidate keeps the
@@ -1030,6 +1010,31 @@ let same_judgment_failure (left : judgment_failure) (right : judgment_failure) =
   && String.equal left.partition_id right.partition_id
   && Partition_generation.equal left.partition_generation right.partition_generation
   && Float.equal left.failed_at right.failed_at
+;;
+
+(* A refusal belongs to the exact result just offered to the queue.
+   Re-read under the candidate lock. A concurrent completion wins and
+   a different generation cannot inherit this attempt's failure. *)
+let record_delivery_failure ~base_path candidate failure =
+  let same_result current =
+    match candidate.status, current.status with
+    | Judged offered, (Judged { judgment; _ }
+        | Consumed { resolution = Judged_and_delivered { judgment; _ }; _ }) ->
+      same_judgment offered.judgment judgment
+    | Judgment_failed offered, (Judgment_failed { failure; _ }
+        | Consumed { resolution = Failed_and_delivered { failure; _ }; _ }) ->
+      same_judgment_failure offered.failure failure
+    | (Pending _ | Consumed _), _
+    | Judged _, (Pending _ | Judgment_failed _
+        | Consumed { resolution = Failed_and_delivered _; _ })
+    | Judgment_failed _, (Pending _ | Judged _
+        | Consumed { resolution = Judged_and_delivered _; _ }) -> false in
+  update_ledger ~base_path ~keeper_name:candidate.keeper_name (fun candidates ->
+    match find_candidate candidates candidate.candidate_id with
+    | Some current when same_result current ->
+      let updated = candidate_with_delivery_failure current failure in
+      Ok ((if updated = current then None else Some updated), updated)
+    | Some _ | None -> Error ("Board delivery result changed: " ^ candidate.candidate_id))
 ;;
 
 (* A Pending candidate takes the failure of the walk that judged it. The same
@@ -1289,14 +1294,42 @@ let candidate_parent_visibility_filter (candidate : candidate) =
          Error (Board.show_board_error error))
 ;;
 
+type judgment_delivery_outcome =
+  | Delivered of candidate
+  | Delivery_held of delivery_failure
+  | Candidate_absent
+  | Candidate_unreadable of { rejected_rows : int }
+  | Judgment_conflict of { recorded : judgment; offered : judgment }
+
 let consume_judged ~base_path candidate (judged : judged_state) =
+  let module Snapshot = Keeper_board_attention_laws.Snapshot in
+  let consume ~wake delivery =
+    let* current = mark_consumed ~base_path candidate judged.judgment delivery in
+    match current.status with
+    | Consumed _ ->
+      if wake then
+        ignore (request_owner_wake ~site:"durable_delivery" ~base_path current
+                : Keeper_registry.wakeup_outcome);
+      Ok (Delivered current)
+    | Pending _ | Judged _ | Judgment_failed _ ->
+      Error ("Board attention delivery did not reach Consumed: " ^ candidate.candidate_id) in
+  let failed scope detail =
+    let failure = delivery_failure ~kind:Durable_delivery_unavailable detail in
+    let* current = record_delivery_failure ~base_path candidate failure in
+    let recorded = match current.status with
+      | Judged { last_delivery_failure = Some saved; _ } -> same_delivery_failure saved failure
+      | Judged { last_delivery_failure = None; _ } | Pending _ | Consumed _ | Judgment_failed _ -> false in
+    match Snapshot.failed scope (candidate_kind_of_status current.status) recorded with
+    | Finished -> Ok (Delivered current)
+    | Hold -> Ok (Delivery_held failure)
+    | Stop -> Error detail in
   match
     judged.judgment.verdict.decision,
     candidate_parent_visibility_filter candidate
   with
   | Keeper_board_attention_judgment.Not_relevant, _
   | Keeper_board_attention_judgment.Relevant, Ok Skip_non_discoverable_comment ->
-    mark_consumed ~base_path candidate judged.judgment Not_relevant
+    consume ~wake:false Not_relevant
   | Keeper_board_attention_judgment.Relevant, Error detail ->
     Error ("Board parent unavailable: " ^ detail)
   | Keeper_board_attention_judgment.Relevant, Ok Keep_discoverable_comment ->
@@ -1313,28 +1346,12 @@ let consume_judged ~base_path candidate (judged : judged_state) =
          candidate.keeper_name
          stimulus
      with
-     | Keeper_registry_event_queue.Already_retired ->
-       mark_consumed ~base_path candidate judged.judgment Enqueued_to_keeper_lane
+     | Keeper_registry_event_queue.Already_retired -> consume ~wake:false Enqueued_to_keeper_lane
      | Keeper_registry_event_queue.Enqueued
-     | Keeper_registry_event_queue.Already_present ->
-       let* consumed =
-         mark_consumed
-           ~base_path
-           candidate
-           judged.judgment
-           Enqueued_to_keeper_lane
-       in
-       let (_ : Keeper_registry.wakeup_outcome) =
-         request_owner_wake ~site:"durable_delivery" ~base_path consumed
-       in
-       Ok consumed
+     | Keeper_registry_event_queue.Already_present -> consume ~wake:true Enqueued_to_keeper_lane
      | Keeper_registry_event_queue.Receipt_unavailable detail
-     | Keeper_registry_event_queue.Identity_conflict detail
-     | Keeper_registry_event_queue.Storage_error detail ->
-       record_delivery_failure
-         ~base_path
-         candidate
-         (delivery_failure ~kind:Durable_delivery_unavailable detail))
+     | Keeper_registry_event_queue.Identity_conflict detail -> failed LocalReceipt detail
+     | Keeper_registry_event_queue.Storage_error detail -> failed SharedQueue detail)
 ;;
 
 type failure_consumption =
@@ -1390,8 +1407,10 @@ let consume_failed ~base_path candidate (failed : failed_state) =
         | Keeper_registry_event_queue.Identity_conflict detail
         | Keeper_registry_event_queue.Storage_error detail ->
           let failure = delivery_failure ~kind:Durable_delivery_unavailable detail in
-          let* (_ : candidate) = record_delivery_failure ~base_path candidate failure in
-          Ok (Failure_delivery_failed failure)))
+          let* current = record_delivery_failure ~base_path candidate failure in
+          match current.status with
+          | Consumed _ -> Ok (Failure_consumed { candidate = current; wake = None })
+          | Pending _ | Judged _ | Judgment_failed _ -> Ok (Failure_delivery_failed failure)))
 ;;
 
 let author_of_signal ~base_path (signal : Board_dispatch.board_signal) =
@@ -1432,32 +1451,6 @@ let record_and_wake ~base_path candidate =
       }
 ;;
 
-type judgment_delivery_outcome =
-  | Delivered of candidate
-  | Candidate_absent
-      (** The candidate this partition's [Completed] item names is not in the
-          live ledger. A retire moves the whole candidate store aside as one
-          directory (scripts/check-runtime-deployment-preflight.sh); it never
-          leaves a tombstone the live ledger can read back, so this cannot
-          distinguish "retired" from any other cause a candidate is gone —
-          both mean the same thing for this delivery: it cannot succeed on a
-          retry of the identical request, because the row it would update no
-          longer exists. Only a fully decoded ledger gives this answer. *)
-  | Candidate_unreadable of { rejected_rows : int }
-      (** The candidate is not among the readable rows, and the ledger holds
-          [rejected_rows] rows the decoder refused. One of them may be this
-          candidate, so absence is not known and nothing was written. A
-          repaired ledger answers the identical request again. *)
-  | Judgment_conflict of
-      { recorded : judgment
-      ; offered : judgment
-      }
-      (** The candidate already records [recorded], and [offered] is another
-          judgment. Nothing was written. Two writers judged one candidate;
-          [apply_judgment_and_deliver] does not pick which judgment stands.
-          Its other failures stay an [Error]: each is a live candidate in an
-          unexpected state. *)
-
 let judgment_conflict_detail ~candidate_id =
   "Board attention candidate judgment conflicts with worker result: " ^ candidate_id
 ;;
@@ -1474,15 +1467,7 @@ let deliver_recorded_judgment ~base_path ~candidate_id judged_candidate =
   | Consumed _ -> Ok (Delivered judged_candidate)
   | Pending _ ->
     Error ("Board attention candidate remained Pending after judgment commit: " ^ candidate_id)
-  | Judged judged ->
-    let* delivered = consume_judged ~base_path judged_candidate judged in
-    (match delivered.status with
-     | Consumed _ -> Ok (Delivered delivered)
-     | Pending _ | Judged _ ->
-       Error
-         ("Board attention candidate delivery did not reach Consumed: "
-          ^ candidate_id)
-     | Judgment_failed _ -> Error (judgment_failed_detail candidate_id))
+  | Judged judged -> consume_judged ~base_path judged_candidate judged
   | Judgment_failed _ -> Error (judgment_failed_detail candidate_id)
 ;;
 

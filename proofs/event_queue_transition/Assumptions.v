@@ -172,3 +172,8 @@ Print Assumptions Composition.Board.opposite_family_cannot_consume.
 Print Assumptions Composition.Board.producer_retry_after_ack.
 Print Assumptions BoardDelivery.fresh_iff.
 Print Assumptions BoardDelivery.restore_iff.
+Print Assumptions Composition.BoardWalk.collision_is_local.
+Print Assumptions Composition.BoardWalk.no_progress_without_evidence.
+Print Assumptions Composition.BoardWalk.continuation_after_capture.
+Print Assumptions Composition.BoardWalk.concurrent_finish_requires_consumption.
+Print Assumptions BoardDelivery.unavailable_iff.

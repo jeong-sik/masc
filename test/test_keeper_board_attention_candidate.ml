@@ -46,6 +46,7 @@ let comment_id raw =
    coverage of an actually-missing candidate. *)
 let delivered label = function
   | Ok (A.Delivered candidate) -> candidate
+  | Ok (A.Delivery_held failure) -> Alcotest.failf "%s: %s" label failure.detail
   | Ok A.Candidate_absent ->
     Alcotest.failf "%s: candidate absent (fixture did not persist it)" label
   | Ok (A.Candidate_unreadable { rejected_rows }) ->
@@ -1339,6 +1340,7 @@ let test_delivery_behind_an_unreadable_row_is_not_absence () =
    | Ok A.Candidate_absent ->
      Alcotest.fail "a candidate behind a refused row was reported absent"
    | Ok (A.Delivered _) -> Alcotest.fail "an unreadable candidate was delivered"
+   | Ok (A.Delivery_held failure) -> Alcotest.fail failure.detail
    | Ok (A.Judgment_conflict _) ->
      Alcotest.fail "an unreadable candidate reported a judgment conflict"
    | Error detail ->
@@ -1441,6 +1443,7 @@ let test_not_relevant_delivery_is_idempotent () =
        ~candidate_id:persisted.candidate_id
        ~judgment:conflicting
    with
+   | Ok (A.Delivery_held failure) -> Alcotest.fail failure.detail
    | Ok (A.Judgment_conflict { recorded; offered }) ->
      Alcotest.(check bool)
        "the conflict carries the judgment on record"

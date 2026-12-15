@@ -16,4 +16,5 @@ Extraction "keeper_board_attention_laws.ml"
   all_partition_kinds
   all_progress_kinds
   progress_legal
-  partition_legal.
+  partition_legal
+  Snapshot.failed Snapshot.advance Snapshot.continuation.

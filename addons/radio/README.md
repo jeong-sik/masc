@@ -1058,6 +1058,15 @@ connections. Keeper decisions and operations that need MASC, including
 workspace TTS, may be unavailable until MASC returns. Prepare eligible
 station recordings and check the next host break before a maintenance window.
 
+When a controller connects, the station rechecks pending Patchbay calls that
+failed to reach a presenter, guest or relief host. This covers shift openings
+and closings, microphone calls, reminders, panel questions and replies, and
+standby offers. A current call can retry without waiting for the previous
+connection's delay. The event ID, route and attempt count stay the same.
+An outstanding delivery waits for its receipt. Acknowledged, rejected or
+expired calls do not play again. Further failures use the usual retry delay.
+The station does not replay controller commands or change the on-air item.
+
 1. Identify the existing installation's persistent `state` directory under
    `<workspace>/lane-addons/native-state/<id>/`. The adjacent `owner` record
    must identify this configured installation and package. For a new station,

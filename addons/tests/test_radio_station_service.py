@@ -17,7 +17,7 @@ RADIO = Path(__file__).resolve().parents[1] / "radio"
 sys.path[:0] = [str(RADIO), str(RADIO.parent)]
 
 from air import AirEngine
-from models import LiveConfig, TrackSource
+from models import LiveConfig, SignalKind, TrackSource
 from search import TrackSearcher
 import station_service
 from station_service import bind_socket, bridge, identity, relay, run_published
@@ -129,6 +129,52 @@ default_host = "host-a"
                     return rx, tx
                 tx.close()
                 await asyncio.sleep(0.02)
+
+    async def test_controller_recovery_only_follows_an_accepted_replacement(self):
+        db = RadioStore(self.state)
+        self.addCleanup(db.close)
+        config = LiveConfig(self.root)
+        now = 1_800_000_000.0
+        air = AirEngine(db, config, VoiceSynthesizer(db.audio_dir), clock=lambda: now)
+        self.addAsyncCleanup(air.shutdown)
+        worker = RadioWorker(db, config, TrackSearcher(db, allow_youtube=False), air)
+
+        async def ping(link):
+            rx, tx = link
+            tx.write(b'{"jsonrpc":"2.0","id":8,"method":"ping"}\n')
+            self.assertEqual(json.loads(await asyncio.wait_for(rx.readline(), 5))["result"], {})
+
+        async def pump():
+            return await radio_worker.pump_signals_once(db, self.root, 8935, "radio", air=air)
+
+        sock = self.enterContext(bind_socket(self.link))
+        async with station_service.station_link(sock, self.service_args()) as ready:
+            ready.set_result((worker, "test"))
+            old = await self.connect()
+            await ping(old)
+            await pump()
+            delivery = db.enqueue_signal(
+                binding=air._host_binding("host-a"), kind=SignalKind.BREAK_DUE, now=now,
+                payload={"host": "host-a", "channel": "main", "reason": "idle"}, dedup_key="idle")
+            for _ in range(8):
+                db.fail_signal(delivery, now)
+            now += 60
+            # An overlapping controller does not cause a second delivery.
+            rx, tx = await asyncio.open_unix_connection(self.link)
+            self.addCleanup(tx.close)
+            tx.write(identity(self.service_args()))
+            self.assertEqual(await asyncio.wait_for(rx.readline(), 5), b"")
+            with patch("worker.deliver", return_value=("webhook:received", False)) as send:
+                self.assertEqual(await pump(), 0)
+                old[1].close()
+                await old[1].wait_closed()
+                await ping(await self.connect())
+                self.assertEqual(await pump(), 1)
+                self.assertEqual(await pump(), 0)
+                send.assert_awaited_once()
+                self.assertEqual(send.call_args.args[4], delivery)
+                self.assertTrue(send.call_args.kwargs["retry"])
+                self.assertFalse(db.signal_pending(delivery))
 
     async def test_replacement_observes_during_synthesis_and_does_not_overlap_the_original(self):
         db = RadioStore(self.state)

@@ -44,7 +44,7 @@ from models import (
     TrackSource,
 )
 from search import TrackSearcher
-from store import RadioStore
+from store import MAX_SIGNAL_ATTEMPTS, RadioStore
 from worker import SIGNAL_POLL_SECONDS, RadioWorker, pump_signals_once, signal_loop
 
 try:
@@ -276,6 +276,180 @@ class RadioRealtimeOpsTests(unittest.IsolatedAsyncioTestCase):
         await self.air.tick()
         self.clock.advance(86400)
         self.assertFalse(await self._try_returns())
+
+    async def test_controller_recovery_retries_the_same_live_call_once_and_preserves_backoff(self):
+        self._arm_returns()
+        await self._keeper("host-a", "radio_play", {"channel": "main", "track_id": self.track["id"]})
+        await self.air.tick()
+        await self._try_returns()
+        self.clock.advance(160)
+        await self.air.tick()
+        call, = [row["id"] for row in self.store.due_signals(self.clock())
+                 if row["kind"] == SignalKind.BREAK_DUE and row["binding"] == "mic-host-a"]
+        now = self.clock()
+        other = self.store.enqueue_signal(binding="mic-host-a", kind=SignalKind.HUMAN_REPLY,
+                                          dedup_key="other", now=now, payload={"channel": "main"})
+        for _ in range(8):
+            for sid in (call, other):
+                self.store.fail_signal(sid, now)
+        self.clock.advance(60)
+        self.assertFalse(await self._try_returns())
+        self.air.controller_attached()
+        with patch("worker.deliver", return_value=(None, False)) as send:
+            for _ in range(2):
+                await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        send.assert_awaited_once()
+        self.assertEqual(send.call_args.args[3:5], ("return-host-a", call))
+        self.assertTrue(send.call_args.kwargs["retry"])
+        self.assertEqual(self.store.db.execute("SELECT attempts FROM signals WHERE id=?", (call,)).fetchone()[0], 9)
+        self.air.controller_attached()
+        self.assertEqual(await self._try_returns(), [("return-host-a", SignalKind.BREAK_DUE)])
+        self.air.controller_attached()
+        self.assertFalse(await self._try_returns())
+        self.assertTrue(self.store.signal_pending(other))
+        self.assertFalse(self.store.signal_pending(call))
+
+    async def test_controller_recovery_rechecks_guest_airtime_before_delivery(self):
+        self._arm_returns()
+        await self._keeper("host-a", "radio_speak", {
+            "channel": "main", "text": "Tell me more.", "ask_guest": "guest-c", "consent": True,
+        })
+        row = self.store.db.execute("SELECT id FROM signals WHERE kind=?", (SignalKind.PANEL_ASK,)).fetchone()
+        for _ in range(8):
+            self.store.fail_signal(row["id"], self.clock())
+        self.clock.advance(self.config.station.panel_ask_timeout_seconds)
+        self.air.controller_attached()
+        self.assertNotIn(("return-guest-c", SignalKind.PANEL_ASK), await self._try_returns())
+        self.assertFalse(self.store.signal_pending(row["id"]))
+        self.air.controller_attached()
+        self.assertNotIn(("return-guest-c", SignalKind.PANEL_ASK), await self._try_returns())
+
+    async def test_controller_recovery_respects_rehearsal_missing_outputs_and_rejection(self):
+        self._arm_returns()
+        await self.air.tick()
+        call, = [r for r in self.store.due_signals(self.clock())
+                 if r["kind"] == SignalKind.SHIFT_START and r["binding"] == "mic-host-a"]
+        self.store.fail_signal(call["id"], self.clock())
+        self.store.set_mode(PlaybackMode.REHEARSAL, now=self.clock())
+        self.air.controller_attached()
+        self.assertFalse(await self._try_returns())
+        self.store.set_mode(PlaybackMode.LIVE, now=self.clock())
+        self.air.wired_outputs.discard("return-host-a")
+        self.assertNotIn(("return-host-a", SignalKind.SHIFT_START), await self._try_returns())
+        self.assertTrue(self.store.signal_pending(call["id"]))
+        self.air.wired_outputs.add("return-host-a")
+        self.clock.advance(2)
+        with patch("worker.deliver", return_value=(None, True)) as send:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+            self.assertIn(call["id"], [item.args[4] for item in send.call_args_list])
+        self.air.controller_attached()
+        self.assertNotIn(("return-host-a", SignalKind.SHIFT_START), await self._try_returns())
+        self.assertFalse(self.store.signal_pending(call["id"]))
+
+    async def test_controller_recovery_does_not_duplicate_an_outstanding_panel_receipt(self):
+        self._arm_returns()
+        await self._keeper("host-a", "radio_speak", {
+            "channel": "main", "text": "Your opinion?", "ask_guest": "guest-c", "consent": True,
+        })
+        entered, release, retried = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        calls = []
+
+        async def send(_ws, _port, _inst, binding, signal_id, kind, **kw):
+            if kind == SignalKind.PANEL_ASK:
+                calls.append((binding, signal_id, kw.get("retry", False)))
+                if len(calls) == 1:
+                    entered.set()
+                    await release.wait()
+                    return None, False
+                retried.set()
+            return "receipt-" + signal_id, False
+
+        with patch("worker.deliver", send):
+            task = asyncio.create_task(signal_loop(self.air, self.root, 8935, "radio"))
+            try:
+                await asyncio.wait_for(entered.wait(), 3)
+                self.air.controller_attached()
+                await asyncio.sleep(0)
+                self.assertEqual(len(calls), 1)
+                release.set()
+                await asyncio.wait_for(retried.wait(), 3)
+                self.assertEqual(calls, [("return-guest-c", calls[0][1], retry) for retry in (False, True)])
+                self.assertFalse(self.store.signal_pending(calls[0][1]))
+            finally:
+                release.set()
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+    async def test_controller_recovery_keeps_a_late_receipt_and_the_failure_limit(self):
+        self._arm_returns()
+        await self.air.tick()
+        cue = SignalKind.SHIFT_START
+        call, = [r for r in self.store.due_signals(self.clock())
+                 if r["kind"] == cue and r["binding"] == "mic-host-a"]
+        for _ in range(MAX_SIGNAL_ATTEMPTS - 1):
+            self.store.fail_signal(call["id"], self.clock())
+        self.air.controller_attached()
+
+        async def reconnect(_ws, _port, _inst, _binding, signal_id, _kind, **kw):
+            self.air.controller_attached()
+            if signal_id == call["id"]:
+                return None, False
+            return "late-" + signal_id, False
+
+        with patch("worker.deliver", reconnect):
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        self.air.controller_attached()
+        self.assertFalse(await self._try_returns())
+        row = self.store.db.execute(
+            "SELECT attempts, terminal_error FROM signals WHERE id=?", (call["id"],),
+        ).fetchone()
+        self.assertEqual(tuple(row), (MAX_SIGNAL_ATTEMPTS, "max_attempts"))
+        self.assertTrue(self.store.db.execute(
+            "SELECT 1 FROM signals WHERE kind=? AND delivered_at IS NOT NULL AND receipt_id='late-'||id",
+            (cue,),
+        ).fetchone())
+
+    async def test_controller_recovery_rotates_a_timed_out_offer_before_the_next_tick(self):
+        await self.air.tick()
+        self.clock.advance(95)
+        await self.air.tick()
+        first, = self.store.open_standby_offers(channel="main")
+        call, = [r for r in self.store.due_signals(self.clock())
+                 if r["kind"] == SignalKind.STANDBY_OFFER
+                 and json.loads(r["payload_json"])["offer_id"] == first["id"]]
+        for _ in range(8):
+            self.store.fail_signal(call["id"], self.clock())
+        self.clock.advance(first["expires_at"] - self.clock())
+        self.air.controller_attached()
+        with patch("worker.deliver", return_value=("webhook:ok", False)) as send:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+            self.assertNotIn(call["id"], [c.args[4] for c in send.call_args_list])
+        await self.air.tick()
+        previous = self.store.get_standby_offer(first["id"])
+        self.assertEqual((previous["state"], previous["decline_reason"]), ("expired", "timeout"))
+        following, = self.store.open_standby_offers(channel="main")
+        self.assertNotEqual(following["relief_host"], first["relief_host"])
+
+    async def test_controller_recovery_between_selection_and_send_keeps_the_new_failure_delay(self):
+        from worker import NotSent, _SignalDeliveries
+        self._arm_returns()
+        await self.air.tick()
+        call, = [r for r in self.store.due_signals(self.clock())
+                 if r["kind"] == SignalKind.SHIFT_START and r["binding"] == "mic-host-a"]
+        for _ in range(MAX_SIGNAL_ATTEMPTS - 2):
+            self.store.fail_signal(call["id"], self.clock())
+        self.clock.advance(256)
+        deliveries = _SignalDeliveries(asyncio.Event())
+        self.addAsyncCleanup(deliveries.close)
+        with patch("worker.deliver", side_effect=NotSent()) as send:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air, deliveries=deliveries)
+            self.air.controller_attached()
+            await asyncio.gather(*deliveries.jobs.values())
+            deliveries.collect()
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        self.assertEqual([c.args[4] for c in send.call_args_list].count(call["id"]), 1)
+        self.assertTrue(self.store.signal_pending(call["id"]))
+        self.assertNotIn(call["id"], [r["id"] for r in self.store.due_signals(self.clock())])
 
     async def test_withdrawn_return_wire_holds_the_original_retry(self):
         self._arm_returns()

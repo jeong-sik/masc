@@ -159,6 +159,7 @@ type group_view = {
   group_instructions : string;
   group_goals : string list;
   group_required_identities : string list;
+  group_checks : Keeper_group_check.t list;
   members : group_member_view list;
   group_out_jacks : out_jack_view list;
 }
@@ -770,6 +771,7 @@ let project_group ~base_path ~member_names (group : Keeper_group_config.t) :
     group_instructions = group.instructions;
     group_goals = group.goals;
     group_required_identities = group.required_identities;
+    group_checks = group.checks;
     members;
     group_out_jacks =
       (* A group's ports name no add-on, so no installation decides them. *)
@@ -2958,8 +2960,68 @@ let required_identities_to_store ~config_root ~create_only ~id
                "the group file does not read, so its [requires] cannot be kept; pass requiredIdentities to replace it (%s)"
                (Keeper_group_config.read_error_to_string err)))
 
+(* One definition as saveKeeperGroup takes it, before
+   {!Keeper_group_check.make} reads it. *)
+type check_input = {
+  check_name : string;
+  check_image : string;
+  check_harness_sha256 : string option;
+  check_argv : string list;
+  check_steps : string list;
+}
+
+let check_input_arg =
+  Arg.obj "PatchbayGroupCheckInput"
+    ~doc:"One [check.<name>] table of a group file, as saveKeeperGroup stores it."
+    ~fields:
+      Arg.
+        [ arg "name" ~doc:"The check's name, with the group id's grammar."
+            ~typ:(non_null string)
+        ; arg "image" ~doc:"A name from the sandbox image catalog, such as base."
+            ~typ:(non_null string)
+        ; arg "harnessSha256"
+            ~doc:"The harness bundle's SHA-256 in the blob store. Omit it while there is none; the check cannot run until there is."
+            ~typ:string
+        ; arg "argv" ~doc:"The command. Its first word names the program."
+            ~typ:(non_null (list (non_null string)))
+        ; arg "steps" ~doc:"The failure steps the check may report, each named once."
+            ~typ:(non_null (list (non_null string)))
+        ]
+    ~coerce:(fun check_name check_image check_harness_sha256 check_argv check_steps ->
+      { check_name; check_image; check_harness_sha256; check_argv; check_steps })
+
+(* What a save stores as [[check.<name>]] tables, kept or passed the way
+   {!required_identities_to_store} keeps [[requires]]: a client that edits a
+   group without knowing the tables does not erase them, and [] clears them.
+   A passed list is read by the rule a group file is read by. *)
+let checks_to_store ~config_root ~create_only ~id checks =
+  match checks with
+  | Some inputs ->
+      let rec make acc = function
+        | [] -> Keeper_group_check.validate_list (List.rev acc)
+        | input :: rest -> (
+            match
+              Keeper_group_check.make ~name:input.check_name ~image:input.check_image
+                ~harness_sha256:input.check_harness_sha256 ~argv:input.check_argv
+                ~steps:input.check_steps
+            with
+            | Ok check -> make (check :: acc) rest
+            | Error _ as err -> err)
+      in
+      make [] inputs
+  | None when create_only -> Ok []
+  | None -> (
+      match Keeper_group_config.load_one ~config_root ~id with
+      | Ok None -> Ok []
+      | Ok (Some (existing : Keeper_group_config.t)) -> Ok existing.checks
+      | Error err ->
+          Error
+            (Printf.sprintf
+               "the group file does not read, so its [check] tables cannot be kept; pass checks to replace them (%s)"
+               (Keeper_group_config.read_error_to_string err)))
+
 let save_keeper_group ~(config : Workspace_utils.config) ~create_only ~id ~name ~description
-    ~instructions ~goals ~required_identities : save_group_outcome =
+    ~instructions ~goals ~required_identities ~checks : save_group_outcome =
   let base_path = config.base_path in
   let config_root = config_root_of config in
   match Patchbay_first_class.validate_slug id with
@@ -2981,6 +3043,9 @@ let save_keeper_group ~(config : Workspace_utils.config) ~create_only ~id ~name 
           with
           | Error reason -> Save_group_validation_failure reason
           | Ok required_identities -> (
+              match checks_to_store ~config_root ~create_only ~id:valid_id checks with
+              | Error reason -> Save_group_validation_failure reason
+              | Ok checks ->
               let group =
                 {
                   Keeper_group_config.id = valid_id;
@@ -2989,6 +3054,7 @@ let save_keeper_group ~(config : Workspace_utils.config) ~create_only ~id ~name 
                   instructions;
                   goals;
                   required_identities;
+                  checks;
                 }
               in
               let saved =
@@ -3271,6 +3337,37 @@ let make_fields (type ctx)
   let out_jack_list_typ =
     Schema.non_null (Schema.list (Schema.non_null out_jack_typ))
   in
+  let group_check_list_typ =
+    let texts name ~doc get =
+      Schema.field name ~doc
+        ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+        ~args:Arg.[]
+        ~resolve:(fun _ (c : Keeper_group_check.t) -> get c)
+    in
+    let check_typ =
+      Schema.obj "PatchbayGroupCheck"
+        ~doc:"One named check a group defines, from its group file's [check.<name>] table."
+        ~fields:
+          [ Schema.field "name"
+              ~typ:(Schema.non_null Schema.string)
+              ~args:Arg.[]
+              ~resolve:(fun _ (c : Keeper_group_check.t) ->
+                Patchbay_first_class.slug_to_string c.name)
+          ; Schema.field "image" ~doc:"A name from the sandbox image catalog."
+              ~typ:(Schema.non_null Schema.string)
+              ~args:Arg.[]
+              ~resolve:(fun _ (c : Keeper_group_check.t) -> c.image)
+          ; Schema.field "harnessSha256"
+              ~doc:"The harness bundle's SHA-256 in the blob store. Null when the file names none, and then the check cannot run."
+              ~typ:Schema.string
+              ~args:Arg.[]
+              ~resolve:(fun _ (c : Keeper_group_check.t) -> c.harness_sha256)
+          ; texts "argv" ~doc:"The command." (fun c -> c.argv)
+          ; texts "steps" ~doc:"The failure steps the check may report." (fun c -> c.steps)
+          ]
+    in
+    Schema.non_null (Schema.list (Schema.non_null check_typ))
+  in
   let group_typ =
     Schema.obj "PatchbayGroup"
       ~fields:
@@ -3300,6 +3397,11 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]
             ~resolve:(fun _ (g : group_view) -> g.group_required_identities)
+        ; Schema.field "checks"
+            ~doc:"The checks this group defines, from the group file's [check.<name>] tables, in file order."
+            ~typ:group_check_list_typ
+            ~args:Arg.[]
+            ~resolve:(fun _ (g : group_view) -> g.group_checks)
         ; Schema.field "members"
             ~typ:
               (Schema.non_null (Schema.list (Schema.non_null group_member_typ)))
@@ -3744,6 +3846,10 @@ let make_fields (type ctx)
         ; text "instructions" (fun g -> g.instructions)
         ; texts "goals" (fun g -> g.goals)
         ; texts "requiredIdentities" (fun g -> g.required_identities)
+        ; Schema.field "checks"
+            ~typ:group_check_list_typ
+            ~args:Arg.[]
+            ~resolve:(fun _ (g : Keeper_group_config.t) -> g.checks)
         ]
   in
   let template_typ =
@@ -4635,9 +4741,12 @@ let make_fields (type ctx)
             ; arg "requiredIdentities" ~typ:(list (non_null string))
                 ~doc:
                   "Identity service ids a member should be connected to, stored as [requires].identity. Omit to keep what the group file holds; pass [] to clear it."
+            ; arg "checks" ~typ:(list (non_null check_input_arg))
+                ~doc:
+                  "The group's named checks, stored as [check.<name>] tables. Omit to keep what the group file holds; pass [] to clear them."
             ]
         ~resolve:(fun info () id name description instructions goals create_only
-                      required_identities ->
+                      required_identities checks ->
           match authorize_group_write info.ctx with
           | Error msg -> Error msg
           | Ok config ->
@@ -4646,7 +4755,7 @@ let make_fields (type ctx)
                   (fun () ->
                     save_keeper_group ~config ~create_only:(Option.value create_only ~default:false)
                       ~id ~name ~description
-                      ~instructions ~goals ~required_identities)
+                      ~instructions ~goals ~required_identities ~checks)
               in
               (match outcome with
               | Save_group_ok group ->

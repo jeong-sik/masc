@@ -16,6 +16,10 @@ type t = {
           nothing refuses a member for it (RFC
           a-production-template-brings-qualified-desks-and-typed-checks D2).
           [[]] when the file has no [[requires]] table. *)
+  checks : Keeper_group_check.t list;
+      (** [[check.<name>]] tables in file order, each name once (RFC
+          a-production-template-brings-qualified-desks-and-typed-checks D3).
+          [[]] when the file has none. *)
 }
 
 type read_error =
@@ -54,12 +58,18 @@ val parse_toml : id:Patchbay_first_class.slug -> string -> (t, read_error) resul
     (unique non-blank string array). Any other top-level key is refused.
     Whether each identity id is a declared service is not checked here: the
     write paths check it, so a stored file still reads when a later release
-    stops shipping a service. *)
+    stops shipping a service.
+
+    Optional [[check.<name>]] tables each hold [image] (string), [argv]
+    (string array), [steps] (string array) and an optional [harness_sha256]
+    (string), and nothing else; {!Keeper_group_check.make} decides what the
+    values may be. *)
 
 val to_toml_string : t -> string
 (** Render a canonical TOML 1.0 document that round-trips through
     {!parse_toml}. [[requires]] is rendered only when
-    [required_identities] is not empty. *)
+    [required_identities] is not empty, and one [[check.<name>]] table per
+    definition, in order. *)
 
 val groups_dir : config_root:string -> string
 val group_file_path : config_root:string -> id:Patchbay_first_class.slug -> string
@@ -106,8 +116,8 @@ val scan_dir : config_root:string -> directory_scan
     [dir_error = None]. *)
 
 val save_atomic : config_root:string -> t -> (unit, string) result
-(** Validate non-blank [name], and unique non-blank [goals] and
-    [required_identities], ensure
+(** Validate non-blank [name], unique non-blank [goals] and
+    [required_identities], and check names given once, ensure
     [<config_root>/groups] exists, and write via [Fs_compat.save_file_atomic]. *)
 
 type create_error =

@@ -1,0 +1,42 @@
+(** One named check a Keeper group defines, [[check.<name>]] in its group file
+    (RFC a-production-template-brings-qualified-desks-and-typed-checks D3).
+
+    The four fields are the whole definition: which sandbox image runs it,
+    which harness bundle from the blob store it unpacks, the command, and the
+    failure steps it may report. A member picks a definition by name; it does
+    not pick the command or the harness.
+
+    The type is private so a value always holds what {!make} checked: a
+    reader of a group file and a write of one apply the same rule. *)
+
+type t = private {
+  name : Patchbay_first_class.slug;
+      (** The table key, with the group id's grammar. *)
+  image : string;
+      (** A name from [config/sandbox-images.toml], with the catalog's name
+          grammar. Whether this host has promoted a build of it is a question
+          for the run, not for the file. *)
+  harness_sha256 : string option;
+      (** The harness bundle's 64 lowercase hex SHA-256. [None] when the file
+          names none, as a template ships it: the definition then cannot run,
+          and the run says so instead of filling the place with a blank. *)
+  argv : string list;
+      (** The command, as given. Not empty, and its first word is not blank.
+          The other words are kept exactly, blank ones included. *)
+  steps : string list;
+      (** The failure steps this check may report: not empty, each trimmed,
+          not blank and named once. *)
+}
+
+val make :
+  name:string ->
+  image:string ->
+  harness_sha256:string option ->
+  argv:string list ->
+  steps:string list ->
+  (t, string) result
+(** The one rule for a definition. The error names the table, such as
+    [[check.page].steps]. *)
+
+val validate_list : t list -> (t list, string) result
+(** A group's definitions: each name once. The order is kept. *)

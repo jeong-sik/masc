@@ -4865,7 +4865,7 @@ type ModelsMetricsModel {
 type Mutation {
   savePatch(createOnly: Boolean, id: String!, toml: String!): SavePatchResult!
   deletePatch(id: String!): DeletePatchResult!
-  saveKeeperGroup(createOnly: Boolean, description: String!, goals: [String!]!, id: String!, instructions: String!, name: String!, requiredIdentities: [String!]): SaveKeeperGroupResult!
+  saveKeeperGroup(checks: [PatchbayGroupCheckInput!], createOnly: Boolean, description: String!, goals: [String!]!, id: String!, instructions: String!, name: String!, requiredIdentities: [String!]): SaveKeeperGroupResult!
   deleteKeeperGroup(id: String!): DeleteKeeperGroupResult!
   setKeeperGroup(groupId: String, keeperName: String!): SetKeeperGroupResult!
   generateLaneCover(archetype: PatchbayLaneArchetype, title: String!, topic: String): GenerateLaneCoverResult!
@@ -5151,8 +5151,25 @@ type PatchbayGroup {
   instructions: String!
   goals: [String!]!
   requiredIdentities: [String!]!
+  checks: [PatchbayGroupCheck!]!
   members: [PatchbayGroupMember!]!
   outJacks: [PatchbayOutJack!]!
+}
+
+type PatchbayGroupCheck {
+  name: String!
+  image: String!
+  harnessSha256: String
+  argv: [String!]!
+  steps: [String!]!
+}
+
+input PatchbayGroupCheckInput {
+  name: String!
+  image: String!
+  harnessSha256: String
+  argv: [String!]!
+  steps: [String!]!
 }
 
 type PatchbayGroupMember {
@@ -5385,6 +5402,7 @@ type PatchbayTemplateGroup {
   instructions: String!
   goals: [String!]!
   requiredIdentities: [String!]!
+  checks: [PatchbayGroupCheck!]!
 }
 
 enum PatchbayToolCategory {

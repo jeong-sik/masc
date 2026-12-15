@@ -72,6 +72,7 @@ let test_group_toml_round_trip () =
       instructions = "줄 1\n줄 2\t탭 포함";
       goals = [ "goal-0193"; "goal-0194" ];
       required_identities = [ "cloudflare"; "github" ];
+      checks = [];
     }
   in
   let rendered = Keeper_group_config.to_toml_string sample in
@@ -149,6 +150,114 @@ let test_group_toml_requires_table () =
   expect_schema "[requires] not a table"
     "requires = 1\n[group]\nname = \"A\"\n"
 
+(* RFC a-production-template-brings-qualified-desks-and-typed-checks D3: a
+   group file carries named check definitions, and a write keeps them as
+   they read. *)
+let test_group_toml_check_tables () =
+  let id = must_id "page-desk" in
+  let harness = String.make 64 'a' in
+  let toml =
+    Printf.sprintf
+      "[group]\nname = \"Page desk\"\n\n[check.page]\nimage = \"web\"\nharness_sha256 = \"%s\"\nargv = [\"sh\", \"-c\", \"\", \"tar -xf harness.tar\"]\nsteps = [\"schema\", \" render \"]\n\n[check.links]\nimage = \"base\"\nargv = [\"sh\", \"harness/links.sh\"]\nsteps = [\"links\"]\n"
+      harness
+  in
+  let view (c : Keeper_group_check.t) =
+    ( Patchbay_first_class.slug_to_string c.name,
+      (c.image, c.harness_sha256, c.argv, c.steps) )
+  in
+  let checks_of toml =
+    match Keeper_group_config.parse_toml ~id toml with
+    | Ok group -> List.map view group.Keeper_group_config.checks
+    | Error err ->
+        Alcotest.failf "expected Ok, got %s\nTOML:\n%s"
+          (Keeper_group_config.read_error_to_string err) toml
+  in
+  let definition =
+    Alcotest.(
+      list
+        (pair string
+           (pair string
+              (pair (option string) (pair (list string) (list string))))))
+  in
+  let unpair (name, (image, harness, argv, steps)) =
+    (name, (image, (harness, (argv, steps))))
+  in
+  let expected =
+    [
+      ( "page",
+        ( "web",
+          Some harness,
+          [ "sh"; "-c"; ""; "tar -xf harness.tar" ],
+          [ "schema"; "render" ] ) );
+      ("links", ("base", None, [ "sh"; "harness/links.sh" ], [ "links" ]));
+    ]
+  in
+  Alcotest.check definition
+    "two definitions read in file order, steps trimmed and argv kept as written"
+    (List.map unpair expected)
+    (List.map unpair (checks_of toml));
+  (match Keeper_group_config.parse_toml ~id toml with
+  | Error _ -> Alcotest.fail "expected the sample to read"
+  | Ok group ->
+      with_temp_dir (fun config_root ->
+          (match Keeper_group_config.save_atomic ~config_root group with
+          | Ok () -> ()
+          | Error reason -> Alcotest.failf "save failed: %s" reason);
+          match Keeper_group_config.load_one ~config_root ~id with
+          | Ok (Some saved) ->
+              Alcotest.check definition "saved and read again, the same"
+                (List.map unpair expected)
+                (List.map unpair (List.map view saved.checks))
+          | Ok None -> Alcotest.fail "saved group is missing"
+          | Error err ->
+              Alcotest.failf "saved group does not read: %s"
+                (Keeper_group_config.read_error_to_string err));
+      let twice = { group with checks = group.checks @ group.checks } in
+      with_temp_dir (fun config_root ->
+          match Keeper_group_config.save_atomic ~config_root twice with
+          | Error _ -> ()
+          | Ok () -> Alcotest.fail "a write that names one check twice must be refused"));
+  let expect_schema_toml label toml =
+    match Keeper_group_config.parse_toml ~id toml with
+    | Error (Keeper_group_config.Invalid_schema _) -> ()
+    | Error other ->
+        Alcotest.failf "%s: expected Invalid_schema, got %s" label
+          (Keeper_group_config.read_error_to_string other)
+    | Ok _ -> Alcotest.failf "%s: expected failure, got Ok" label
+  in
+  let expect_schema label check_toml =
+    expect_schema_toml label ("[group]\nname = \"A\"\n" ^ check_toml)
+  in
+  let table body = "[check.page]\n" ^ body in
+  let image = "image = \"web\"\n" and argv = "argv = [\"sh\"]\n"
+  and steps = "steps = [\"render\"]\n" in
+  expect_schema "empty steps" (table (image ^ argv ^ "steps = []\n"));
+  expect_schema "a step named twice"
+    (table (image ^ argv ^ "steps = [\"render\", \" render\"]\n"));
+  expect_schema "a blank step" (table (image ^ argv ^ "steps = [\" \"]\n"));
+  expect_schema "no image" (table (argv ^ steps));
+  expect_schema "no argv" (table (image ^ steps));
+  expect_schema "no steps" (table (image ^ argv));
+  expect_schema "empty argv" (table (image ^ "argv = []\n" ^ steps));
+  expect_schema "a blank program" (table (image ^ "argv = [\" \", \"x\"]\n" ^ steps));
+  expect_schema "an unknown key" (table (image ^ argv ^ steps ^ "timeout = 30\n"));
+  expect_schema "a name that is not a group id"
+    ("[check.Page]\n" ^ image ^ argv ^ steps);
+  expect_schema "an image tag in place of a catalog name"
+    (table ("image = \"web:latest\"\n" ^ argv ^ steps));
+  expect_schema "a short harness digest"
+    (table (image ^ "harness_sha256 = \"abc\"\n" ^ argv ^ steps));
+  expect_schema "an uppercase harness digest"
+    (table
+       (image
+       ^ Printf.sprintf "harness_sha256 = \"%s\"\n" (String.make 64 'A')
+       ^ argv ^ steps));
+  expect_schema "a harness that is not a string"
+    (table (image ^ "harness_sha256 = 1\n" ^ argv ^ steps));
+  expect_schema "a definition that is not a table" "[check]\npage = 1\n";
+  expect_schema_toml "[check] that is not a table"
+    "check = 1\n[group]\nname = \"A\"\n"
+
 let test_group_toml_strict_rejections () =
   let id = must_id "builders" in
   let expect_schema label toml =
@@ -187,6 +296,7 @@ let test_group_membership_resolution () =
       instructions = "";
       goals = [];
       required_identities = [];
+      checks = [];
     }
   in
   let groups = Hashtbl.create 4 in
@@ -238,6 +348,7 @@ let test_group_membership_loaded_for_one_keeper () =
           instructions = "Take the task the signal names.";
           goals = [];
           required_identities = [];
+          checks = [];
         }
       in
       (match Keeper_group_config.save_atomic ~config_root group with
@@ -292,6 +403,7 @@ let test_stored_group_resolves_only_to_a_group_file () =
           instructions = "";
           goals = [];
           required_identities = [];
+          checks = [];
         }
       in
       (match Keeper_group_config.save_atomic ~config_root group with
@@ -335,6 +447,7 @@ let test_group_create_preserves_existing_file () =
           instructions = "Keep this.";
           goals = [ "goal-1" ];
           required_identities = [];
+          checks = [];
         }
       in
       let path = Keeper_group_config.group_file_path ~config_root ~id in
@@ -375,6 +488,7 @@ let test_group_store_and_delete_guard () =
           instructions = "Cite exact lines.";
           goals = [ "goal-1" ];
           required_identities = [];
+          checks = [];
         }
       in
       (match Keeper_group_config.save_atomic ~config_root group with
@@ -3736,6 +3850,8 @@ let () =
           Alcotest.test_case "toml round-trip" `Quick test_group_toml_round_trip;
           Alcotest.test_case "toml [requires] table" `Quick
             test_group_toml_requires_table;
+          Alcotest.test_case "toml [check.<name>] tables" `Quick
+            test_group_toml_check_tables;
           Alcotest.test_case "toml strict rejections" `Quick
             test_group_toml_strict_rejections;
           Alcotest.test_case "membership resolution 5 cases" `Quick

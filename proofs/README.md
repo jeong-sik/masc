@@ -53,7 +53,7 @@ module paths are excluded from the run.
 | `turn_fsm` | `proofs/turn_fsm/TurnFsmLaws.v` | `lib/turn_fsm/turn_fsm_laws.{ml,mli}` | `lib/turn_fsm/turn_fsm.ml` | 15 |
 | `agent_lifecycle` | `proofs/agent_lifecycle/AgentLifecycleLaws.v` | `lib/agent_lifecycle_laws/agent_lifecycle_laws.{ml,mli}` | [Agent Core lifecycle](#agent-core-lifecycle) through `Agent_lifecycle`, `Agent_invocation`, `Agent_input_checkpoint`, `Agent_checkpoint_sink` and the turn pipeline, durable replay in `Execution_prompt` | 86 |
 | `receipt_wait_state` | `proofs/receipt_wait_state/ReceiptWaitStateLaws.v` | `lib/keeper_chat_operations/keeper_receipt_wait_state_laws.{ml,mli}` | `lib/keeper_chat_operations/keeper_receipt_wait_state.ml` | 42 |
-| `keeper_state_machine` | `proofs/keeper_state_machine/KeeperStateMachineLaws.v` | `lib/keeper_registry/keeper_state_machine_laws.{ml,mli}` | `lib/keeper_registry/keeper_state_machine.ml` | 13 |
+| `keeper_state_machine` | `proofs/keeper_state_machine/KeeperStateMachineLaws.v` | `lib/keeper_registry/keeper_state_machine_laws.{ml,mli}` | `lib/keeper_registry/keeper_state_machine.ml`, `lib/keeper/keeper_unified_turn_phase_plan.ml` | 25 |
 | `turn_log` | `proofs/turn_log/TurnLogLaws.v` | `lib/keeper/keeper_turn_log_laws.{ml,mli}` | `lib/keeper/keeper_turn_log_writer.ml` | 105 |
 | `turn_phase` | `proofs/turn_phase/TurnPhaseLaws.v` | `lib/keeper_registry/keeper_turn_phase_laws.{ml,mli}` | `lib/keeper_registry/keeper_registry_types_turn_phase.ml`, `keeper_registry_types_decision.ml` | 15 |
 | `chat_operation_reducer` | `proofs/chat_operation_reducer/ChatOperationReducerLaws.v` | `lib/keeper_chat_operations/keeper_chat_operation_reducer_laws.{ml,mli}` | `lib/keeper_chat_operations/keeper_chat_operation_reducer.ml`, `keeper_chat_operation.ml` | 17 |
@@ -121,6 +121,28 @@ inputs. The client supplies ticket equality and the pending read from
 `Observed` and must avoid reusing tickets while a reply can still arrive.
 Workspace changes are separate session incidents.
 See [the operator guide](../docs/guides/ROCQ-VERIFICATION.md).
+
+### Keeper turn admission
+
+[The phase gate](keeper_state_machine/Composition.v) uses the stop cell
+and phase of the same registry entry. `Keeper_unified_turn_phase_gate`
+calls `Keeper_unified_turn_phase_plan.observe` with one lookup. The
+extracted `plan_turn` chooses the manifest decision and the branch.
+A missing entry fails, a stop cancels and a non-running phase skips.
+The Turn FSM ends the skip in `Done`. The execution receipt records a
+skip, with no claim of a provider reply.
+
+`Gate.observed_route` checks each audit edge both without a stop context
+and with one consistent stop history. Only a live Running observation
+with no stop continues to routing. `Gate.same_fiber` and
+`Gate.stopped_trace_cannot_route` connect that decision to lifecycle
+events. A pause survives a fresh fiber. Recovery or closure is a possible
+path. It requires a scheduler and a supervisor to actually take it.
+
+The proof is about the snapshot at the gate. It assumes faithful phase
+conversion and recorded action results. A subsequent stop, registration
+change or failed write needs its own handling. The manifest and audit
+are separate writes.
 
 ### Agent Core lifecycle
 

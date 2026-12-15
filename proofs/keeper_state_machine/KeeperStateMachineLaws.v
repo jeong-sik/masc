@@ -894,3 +894,46 @@ Proof.
     [ left; apply phase_eqb_eq; exact Hrun
     | right; apply phase_eqb_eq; exact Hstop ].
 Qed.
+
+(** A registry lookup returns one entry. The projections of its stop
+    cell and phase must refer to that entry. A stopped entry does not
+    require the phase projection. No equality on entries is needed. *)
+Inductive turn_plan (P : Type) :=
+| Supervisor_stopped
+| Registry_phase_missing
+| Phase_not_executable (observed : P)
+| Phase_executable (observed : P).
+Arguments Supervisor_stopped {P}.
+Arguments Registry_phase_missing {P}.
+Arguments Phase_not_executable {P} _.
+Arguments Phase_executable {P} _.
+
+Definition plan_turn {E P : Type} (executable : P -> bool)
+    (stopped : E -> bool) (read_phase : E -> P) (lookup : unit -> option E) :=
+  match lookup tt with
+  | None => Registry_phase_missing
+  | Some entry =>
+      if stopped entry then Supervisor_stopped
+      else let p := read_phase entry in
+           if executable p then Phase_executable p else Phase_not_executable p
+  end.
+
+Theorem plan_from_one_entry {E : Type} stopped read_phase
+    (lookup : unit -> option E) p :
+  plan_turn can_execute_turn stopped read_phase lookup = Phase_executable p <->
+  p = Running /\ exists e, lookup tt = Some e /\ stopped e = false /\ read_phase e = p.
+Proof.
+  unfold plan_turn. destruct (lookup tt) as [entry|] eqn:Source.
+  - rewrite <- work_capable_iff_running.
+    destruct (stopped entry) eqn:Stop, (can_execute_turn (read_phase entry)) eqn:Allowed.
+    all: split; [intro Selected; inversion Selected; subst; eauto 6|].
+    all: intros [Ok [e [Same [Live Read]]]]; inversion Same; subst; congruence.
+  - split; [discriminate|intros [_ [e [Impossible _]]]; discriminate].
+Qed.
+
+Theorem stopped_does_not_need_phase {E P : Type} (allowed : P -> bool)
+    (stop : E -> bool) read other lookup entry :
+  lookup tt = Some entry -> stop entry = true ->
+  plan_turn allowed stop read lookup = Supervisor_stopped /\
+  plan_turn allowed stop other lookup = Supervisor_stopped.
+Proof. intros Seen StoppedNow. unfold plan_turn. rewrite Seen, StoppedNow. auto. Qed.

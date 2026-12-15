@@ -2,6 +2,7 @@
     line per theorem below: none of them may depend on any axiom. *)
 
 From MascKeeperStateMachine Require Import KeeperStateMachineLaws.
+From MascKeeperStateMachine Require Composition.
 
 Print Assumptions stopped_is_terminal_and_forever.
 Print Assumptions work_capable_iff_running.
@@ -16,3 +17,15 @@ Print Assumptions draining_exit_dichotomy.
 Print Assumptions paused_resume_exposes_latent_blockers.
 Print Assumptions set_clear_completeness.
 Print Assumptions universal_recovery_or_close_reachability.
+Print Assumptions plan_from_one_entry.
+Print Assumptions stopped_does_not_need_phase.
+Print Assumptions Composition.Gate.audit.
+Print Assumptions Composition.Gate.trace_safe.
+Print Assumptions Composition.Gate.gate_receipt.
+Print Assumptions Composition.Gate.routed_iff.
+Print Assumptions Composition.Gate.same_fiber.
+Print Assumptions Composition.Gate.stopped_trace_cannot_route.
+Print Assumptions Composition.Gate.restart_preserves_pause.
+Print Assumptions Composition.Gate.recovery_or_skip.
+Print Assumptions Composition.Gate.mixed_entries_control.
+Print Assumptions Composition.Gate.observed_route.

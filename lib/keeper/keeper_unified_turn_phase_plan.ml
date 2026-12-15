@@ -1,18 +1,15 @@
 (** Phase-gate turn plan helpers for [Keeper_unified_turn]. *)
 
-type turn_plan =
+type 'phase plan = 'phase Keeper_state_machine_laws.turn_plan =
   | Supervisor_stopped
   | Registry_phase_missing
-  | Phase_not_executable of Keeper_state_machine.phase
-  | Phase_executable of Keeper_state_machine.phase
+  | Phase_not_executable of 'phase
+  | Phase_executable of 'phase
 
-let supervisor_stopped = Supervisor_stopped
+type turn_plan = Keeper_state_machine.phase plan
 
-let turn_plan_of_registry_phase = function
-  | None -> Registry_phase_missing
-  | Some phase when Keeper_state_machine.can_execute_turn phase ->
-    Phase_executable phase
-  | Some phase -> Phase_not_executable phase
+let observe ~stopped ~phase lookup =
+  Keeper_state_machine_laws.plan_turn Keeper_state_machine.can_execute_turn stopped phase lookup
 ;;
 
 let turn_plan_manifest_status = function

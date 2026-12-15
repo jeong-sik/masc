@@ -404,3 +404,22 @@ let apply_event current_p c ev =
                 updated_conditions = c'; entry_actions =
                 (entry_actions_for Restarting new_p ev) }
          else Err_tr (Invalid_transition_err (Restarting, new_p))
+
+type 'p turn_plan =
+| Supervisor_stopped
+| Registry_phase_missing
+| Phase_not_executable of 'p
+| Phase_executable of 'p
+
+(** val plan_turn :
+    ('a2 -> bool) -> ('a1 -> bool) -> ('a1 -> 'a2) -> (unit -> 'a1 option) ->
+    'a2 turn_plan **)
+
+let plan_turn executable stopped read_phase lookup =
+  match lookup () with
+  | Some entry ->
+    if stopped entry
+    then Supervisor_stopped
+    else let p = read_phase entry in
+         if executable p then Phase_executable p else Phase_not_executable p
+  | None -> Registry_phase_missing

@@ -72,3 +72,13 @@ type transition_outcome =
 | Err_tr of transition_error
 
 val apply_event : phase -> conditions -> event -> transition_outcome
+
+type 'p turn_plan =
+| Supervisor_stopped
+| Registry_phase_missing
+| Phase_not_executable of 'p
+| Phase_executable of 'p
+
+val plan_turn :
+  ('a2 -> bool) -> ('a1 -> bool) -> ('a1 -> 'a2) -> (unit -> 'a1 option) ->
+  'a2 turn_plan

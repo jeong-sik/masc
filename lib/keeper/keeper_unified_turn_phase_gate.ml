@@ -23,17 +23,11 @@ let decide_and_record
       ~(turn_state : Keeper_unified_turn_types.turn_state)
       ~(registry_base_path : string)
   =
-  let supervisor_stop_at_entry =
-    match Keeper_registry.get ~base_path:registry_base_path meta.name with
-    | Some entry -> Atomic.get entry.fiber_stop
-    | None -> false
-  in
   let turn_plan =
-    if supervisor_stop_at_entry
-    then Plan.supervisor_stopped
-    else
-      Plan.turn_plan_of_registry_phase
-        (Keeper_registry.get_phase ~base_path:registry_base_path meta.name)
+    Plan.observe
+      ~stopped:(fun (entry : Keeper_registry.registry_entry) -> Atomic.get entry.fiber_stop)
+      ~phase:(fun entry -> entry.phase)
+      (fun () -> Keeper_registry.get ~base_path:registry_base_path meta.name)
   in
   let turn_state = append_phase_gate_decision turn_plan turn_state in
   match turn_plan with

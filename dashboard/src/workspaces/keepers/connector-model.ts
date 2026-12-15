@@ -10,6 +10,7 @@ import { parseUrl } from '../../lib/parse-url'
 
 // A service here names a result schema, never an account or a grant.
 export const serviceName = {
+  cloudevents: 'CloudEvents',
   atlassian: 'Atlassian', github: 'GitHub', googledrive: 'Google Drive', googlesheets: 'Google Sheets',
   slack: 'Slack', asana: 'Asana', notion: 'Notion', gmail: 'Gmail', resend: 'Resend',
   railway: 'Railway', runpod: 'RunPod', cloudflare: 'Cloudflare', aws: 'AWS', sentry: 'Sentry',
@@ -29,6 +30,7 @@ export type ResultKind = 'page' | 'issue' | 'pull_request' | 'file' | 'reference
   | 'task' | 'message' | 'mail' | 'event' | 'folder'
 
 export const columnNames = {
+  mediaType: '콘텐츠 유형',
   status: '상태', project: '프로젝트', space: '공간', type: '유형', assignee: '담당자',
   author: '작성자', reviewer: '리뷰 요청', owner: '소유자', updated: '날짜', due: '기한', channel: '채널',
   service: '서비스', environment: '환경', region: '리전', instance: '사양', rate: '시간당 비용',

@@ -32,6 +32,17 @@ export interface WebhookProtocolInfo {
   readonly suggestedOutboundPort: string
 }
 
+const cloudEvent = {
+  providers: ['CloudEvents 1.0'], defaultDirection: 'inbound', keyMode: 'shared', popular: false,
+  inboundSupported: true, outboundSupported: false, urlToken: false, toleranceMode: 'forbidden',
+  destinationPlaceholder: '', suggestedOutboundPort: '',
+} as const
+
+const cloudSteps = [
+  '수신 주소에 이벤트 하나를 POST하세요. JSON 본문에는 specversion, source, id, type을 넣고 Content-Type을 application/cloudevents+json으로 지정하세요.',
+  '발생 시각을 보려면 time을 넣으세요. 같은 source와 id로 다시 보낼 때는 원래 요청을 유지하세요.',
+] as const
+
 const catalog = {
   github_v1: {
     id: 'wh-github',
@@ -196,6 +207,35 @@ const catalog = {
       '표시된 Signing secret 을 이 연결의 서명 키로 저장하세요.',
     ],
   },
+  cloudevents_v1: {
+    ...cloudEvent,
+    id: 'wh-cloudevents', inboundId: 'cloud-events', suggestedInboundPort: 'cloud_event',
+    label: 'CloudEvents · Bearer', shortLabel: 'CloudEvents · Bearer',
+    summary: 'JSON 또는 ce-* 헤더로 이벤트를 받고 발생 시각과 재수신을 확인합니다.',
+    keywords: ['cloudevents', 'cloud events', '클라우드', 'ce-source', 'binary', 'structured', 'bearer'],
+    headerSpec: 'Authorization: Bearer <token> · application/cloudevents+json 또는 ce-*',
+    keyPlaceholder: '공유 토큰 입력 또는 랜덤 생성',
+    keyHint: '발신기가 Authorization 헤더에 넣을 토큰입니다. HTTPS 주소를 사용하세요.',
+    setupSteps: [
+      '발신기에 수신 주소와 Authorization: Bearer <저장한 토큰>을 설정합니다.',
+      ...cloudSteps,
+      '바이너리 모드에서는 ce-specversion, ce-source, ce-id, ce-type 헤더와 데이터 본문을 보내세요.',
+    ],
+  },
+  cloudevents_hmac_v1: {
+    ...cloudEvent,
+    id: 'wh-cloudevents-hmac', inboundId: 'cloud-events-signed', suggestedInboundPort: 'cloud_event_signed',
+    label: 'CloudEvents · HMAC', shortLabel: 'CloudEvents · HMAC',
+    summary: '공유 키로 서명한 CloudEvents JSON 본문을 받습니다.',
+    keywords: ['cloudevents', 'cloud events', '클라우드', 'hmac', 'sha256', 'structured', '서명'],
+    headerSpec: 'X-Signature-256: sha256=<hex> · application/cloudevents+json',
+    keyPlaceholder: 'HMAC 공유 키 입력 또는 랜덤 생성',
+    keyHint: '발신기가 전체 JSON 본문을 서명할 때 사용하는 키입니다.',
+    setupSteps: [
+      '발신기와 같은 키를 저장합니다. 전송할 본문 전체를 HMAC-SHA256으로 서명하고 X-Signature-256: sha256=<hex> 헤더에 넣으세요.',
+      ...cloudSteps,
+    ],
+  },
   vercel_v1: {
     id: 'wh-vercel',
     label: 'Vercel 배포 알림',
@@ -308,6 +348,10 @@ export type WebhookProtocol = keyof typeof catalog
 export const WEBHOOK_PROTOCOL_INFO: Readonly<Record<WebhookProtocol, WebhookProtocolInfo>> = catalog
 export const WEBHOOK_PROTOCOLS = Object.keys(catalog) as readonly WebhookProtocol[]
 
+export function isCloudEventProtocol(protocol: string) {
+  return protocol === 'cloudevents_v1' || protocol === 'cloudevents_hmac_v1'
+}
+
 export function webhookSupports(protocol: WebhookProtocol, direction: 'inbound' | 'outbound') {
   const info = WEBHOOK_PROTOCOL_INFO[protocol]
   return direction === 'inbound' ? info.inboundSupported : info.outboundSupported
@@ -412,6 +456,8 @@ export const WEBHOOK_QUICK_PRESETS: readonly WebhookPresetTemplate[] = [
   preset('stripe_v1', 'stripe-in', 'inbound', 'Stripe 수신'),
   preset('slack_v1', 'slack-in', 'inbound', 'Slack 이벤트 수신'),
   preset('linear_v1', 'linear-in', 'inbound', 'Linear 수신'),
+  preset('cloudevents_v1', 'cloud-in', 'inbound', 'CloudEvents · Bearer 수신'),
+  preset('cloudevents_hmac_v1', 'cloud-hmac-in', 'inbound', 'CloudEvents · HMAC 수신'),
   preset('vercel_v1', 'vercel-in', 'inbound', 'Vercel 수신'),
   preset('standard_v1', 'standard-in', 'inbound', 'Svix · Resend 수신'),
   preset('bearer_v1', 'gitlab-in', 'inbound', 'GitLab · 공유 토큰 수신'),

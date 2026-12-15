@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import argparse
 import base64
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import errno
 import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -112,6 +112,8 @@ INBOUND_BRIDGE_PROTOCOLS = (
     "slack_v1",
     "linear_v1",
     "vercel_v1",
+    "cloudevents_v1",
+    "cloudevents_hmac_v1",
     "hmac_sha256_v1",
     "bearer_v1",
 )
@@ -147,6 +149,28 @@ class MascWebhookSender:
             ).encode("utf-8")
             sig = hmac.new(self.secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
             headers["X-MASC-Signature"] = f"sha256={sig}"
+            return body, headers
+        if self.protocol in ("cloudevents_v1", "cloudevents_hmac_v1"):
+            # Retry the same observation with identical bytes. A new wall time
+            # here would turn a retry into a source+id conflict.
+            event_type = "masc.signal"
+            kind = payload.get("trigger_kind")
+            if isinstance(kind, str) and 0 < len(kind) <= 64 and kind.isascii() and kind.replace("_", "").isalnum():
+                event_type += "." + kind
+            event = {
+                "specversion": "1.0", "source": "urn:masc:signal-triggers",
+                "id": deliv, "type": event_type, "data": payload,
+            }
+            observed = payload.get("observed_at")
+            if type(observed) in (int, float):
+                event["time"] = datetime.fromtimestamp(observed, timezone.utc).isoformat()
+            headers["Content-Type"] = "application/cloudevents+json"
+            body = json.dumps(event, separators=(",", ":"), allow_nan=False).encode("utf-8")
+            if self.protocol == "cloudevents_v1":
+                headers["Authorization"] = f"Bearer {self.secret}"
+            else:
+                sig = hmac.new(self.secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
+                headers["X-Signature-256"] = f"sha256={sig}"
             return body, headers
         body = json.dumps(payload, separators=(",", ":"), allow_nan=False).encode("utf-8")
         if self.protocol == "standard_v1":

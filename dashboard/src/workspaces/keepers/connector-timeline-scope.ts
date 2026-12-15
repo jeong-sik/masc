@@ -10,6 +10,7 @@ export const scopeGroups = {
   project: '프로젝트',
   installation: 'Webhook 설치',
   binding: 'Webhook 연결',
+  eventSource: 'CloudEvents 발생원',
   task: 'Task',
   goal: 'Goal',
   patch: '패치',
@@ -26,7 +27,7 @@ export interface ActivityScope {
 
 // A human-readable name isn't an identity. In particular T1, T10 and a
 // server on another provider called T1 must stay independent of fuzzy search.
-export function activityScope(group: Exclude<ActivityScope['group'], 'binding'>, label: string, service?: string): ActivityScope {
+export function activityScope(group: Exclude<ActivityScope['group'], 'binding' | 'eventSource'>, label: string, service?: string): ActivityScope {
   return { group, label, service, key: JSON.stringify([group, service, label]) }
 }
 
@@ -40,6 +41,14 @@ export function receiptScopes(receipt: Receipt): ActivityScope[] {
   if (receipt.service === 'webhook') {
     const scopes = [webhookScope(receipt.installation)]
     if (receipt.label) scopes.push(webhookScope(receipt.installation, receipt.label))
+    const event = receipt.kind === 'webhook_in' && receipt.delivery?.cloudEvent
+    if (event) {
+      const rowLabel = event.source ?? '발생원 ' + event.sourceKey.slice(0, 8)
+      scopes.push({
+        group: 'eventSource', service: 'webhook', key: JSON.stringify(['eventSource', 'webhook', event.sourceKey]),
+        label: [receipt.installation, receipt.label, rowLabel].join(' / '), rowLabel,
+      })
+    }
     return scopes
   }
   return receipt.tenantId ? [activityScope('tenant', receipt.tenantId, receipt.service)] : []

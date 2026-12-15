@@ -18,13 +18,14 @@ interface View {
   readonly columns?: ColumnMode | 'stream'
   readonly scale?: TimeScale
   readonly compact: boolean
+  readonly clock: 'received' | 'occurred'
   readonly webhooks: WebhookVisibility
   readonly patches: PatchVisibility
   readonly rawTools: RawToolVisibility
   readonly filters: TimelineFilters
 }
 
-const defaults: View = { compact: false, webhooks: 'all', patches: 'all', rawTools: 'all', filters: {} }
+const defaults: View = { compact: false, clock: 'received', webhooks: 'all', patches: 'all', rawTools: 'all', filters: {} }
 
 export function timelinePreferenceKey(session: AuthSession) {
   if (session.kind !== 'signed_in' || !session.accountId || !session.workspaceId) return null
@@ -46,6 +47,10 @@ export function rememberedScope(key: string): Pick<ActivityScope, 'group' | 'ser
       && Object.hasOwn(scopeGroups, parts[0]) && (parts[1] === null || typeof parts[1] === 'string')
       && typeof parts[2] === 'string') {
       const group = parts[0] as ActivityScope['group']
+      if (group === 'eventSource') {
+        if (parts[1] !== 'webhook' || !/^[0-9a-f]{64}$/.test(parts[2])) return undefined
+        return { group, service: 'webhook', key }
+      }
       // Binding keys store an installation ID in the same slot.
       const service = group === 'tenant' || group === 'project' ? parts[1] ?? undefined : undefined
       const slug = group === 'project' && service === 'github' ? githubSlug(parts[2]) : null
@@ -67,6 +72,7 @@ const storedView = Schema.decodeUnknownSync(Schema.Struct({
   work: Schema.optional(Schema.Boolean),
   columns: Schema.optional(Schema.Literal('stream', 'keeper', 'account', 'service', 'runtime')),
   scale: Schema.optional(Schema.Literal('second', 'minute', 'ten_minutes', 'hour')),
+  clock: Schema.optionalWith(Schema.Literal('received', 'occurred'), { default: () => 'received' as const }),
   webhooks: Schema.Literal('all', 'problems', 'hidden'),
   // A view saved before this choice existed keeps its other settings.
   patches: Schema.optionalWith(Schema.Literal('all', 'hidden'), { default: () => 'all' as const }),

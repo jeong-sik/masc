@@ -196,7 +196,7 @@ gets one row in its queue, however many times the sender retries.
 That row names the event ID. The Keeper passes it as `webhook_event_id` to
 `masc_lane_evidence`. Authenticated HTTP readers can use
 `GET /api/v1/lane-webhook-receipts/<event_id>` for the origin, body digest and
-decoded payload. Append `/body` for the original signed JSON bytes. Slack
+decoded payload. Append `/body` for the original request bytes. Slack
 form receipts withhold their raw bytes, as described below. Access follows
 the installation or personal owner and the concrete wired recipients.
 
@@ -310,6 +310,66 @@ free of secrets.
 Acknowledgement does not send a channel message or open a modal. Send a
 reply through a separate connection if needed. The public route must be
 fast enough for Slack's three-second acknowledgement window.
+
+## CloudEvents and delivery history
+
+In **연결 추가**, search for **CloudEvents**. Both choices receive one
+[CloudEvents 1.0 HTTP event](https://github.com/cloudevents/spec/blob/v1.0.2/cloudevents/bindings/http-protocol-binding.md)
+per request. Pick the authentication method your sender can supply. These
+are MASC connection settings. CloudEvents describes the event format.
+
+| Connection | Authentication | Event format |
+| --- | --- | --- |
+| `cloudevents_v1` | `Authorization: Bearer <token>` | Structured JSON or binary HTTP |
+| `cloudevents_hmac_v1` | `X-Signature-256: sha256=<hex>` over the exact POST body using HMAC-SHA256 | Structured JSON only, so the signature covers the event attributes |
+
+Copy the generated secret to the sender before closing the setup dialog.
+Use HTTPS. Neither connection accepts batches, outbound cables or a timestamp
+tolerance. Event time describes when something happened and may be absent.
+
+For a Bearer connection, set `WEBHOOK_URL` to its inbound URL and
+`WEBHOOK_TOKEN` to the shared token. A structured request carries the
+context and data in one JSON object.
+
+```sh
+curl -sS "$WEBHOOK_URL" \
+  -H "Authorization: Bearer $WEBHOOK_TOKEN" \
+  -H 'Content-Type: application/cloudevents+json' \
+  --data-binary '{"specversion":"1.0","source":"/studio/orders","type":"studio.order.ready","id":"order-42-ready","time":"2026-12-15T09:00:00+09:00","data":{"count":2}}'
+```
+
+A binary HTTP request moves the context into headers. This example sends
+a separate event and declares its data as Markdown.
+
+```sh
+curl -sS "$WEBHOOK_URL" \
+  -H "Authorization: Bearer $WEBHOOK_TOKEN" \
+  -H 'ce-specversion: 1.0' -H 'ce-id: order-42-notes' \
+  -H 'ce-source: /studio/orders' -H 'ce-type: studio.order.notes' \
+  -H 'Content-Type: text/markdown' \
+  --data-binary '**Packed** for dispatch'
+```
+
+The authorized receipt contains the full event as JSON in both modes.
+Opaque data uses `data_base64`. The binary HTTP body is available as a
+download from `/body`. Source and schema references are data. MASC does
+not fetch a schema or grant access based on these values.
+
+A [source and ID pair](https://github.com/cloudevents/spec/blob/v1.0.2/cloudevents/spec.md#context-attributes)
+identifies an occurrence within the installation and binding. Retry the
+same bytes with the same context and connection. A changed payload or
+transfer mode under the same identity returns 409. A new occurrence needs a
+fresh ID. Accepted retries keep the original event and add a receipt time.
+The **수신 이력** section under **내용 보기** shows the latest 100 accepted
+deliveries for that event, newest attempt first. Earlier requests already
+deduplicated before history recording began cannot be reconstructed.
+
+**커넥터 타임라인** initially groups records by first receipt. Choose
+**발생 시각** to sort and filter the loaded events by their reported time,
+falling back to first receipt where needed. Older pages still load by first
+receipt. Choose a source chip to isolate one installation and binding.
+The saved filter keeps a scoped digest of the source. Hiding successful
+webhooks changes only this view.
 
 ## Connecting a service
 

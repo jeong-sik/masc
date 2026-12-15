@@ -62,6 +62,7 @@ export interface TimelineReceipt {
   readonly flow: 'in' | 'out'
   readonly id: string
   readonly receipt: Receipt
+  readonly ts: number
   readonly connection: { providerId: string; providerLabel: string }
   readonly operation: string
   readonly outcome: RecordedToolOutcome
@@ -126,7 +127,7 @@ function timestamp(row: TimelineRow) {
     case 'decision': return row.ts ?? Number.NaN
     case 'tool': return row.entry.ts
     case 'in':
-    case 'out': return row.receipt.ts
+    case 'out':
     case 'patch': return row.ts
   }
 }
@@ -139,16 +140,27 @@ export function receiptRow(receipt: Receipt): TimelineReceipt {
   const instant = new Date(ts * 1000)
   const operation = actions[kind]
   const direction = state === 'received' || state === 'rejected' ? 'in' : 'out'
+  const event = receipt.kind === 'webhook_in' ? receipt.delivery?.cloudEvent : undefined
   const detailLabel = service === 'webhook' && receipt.detail ? ACTIVITY_DETAIL_LABELS[receipt.detail] : ''
-  const search = [providerLabel, providerAliases[service], keeper ?? '공용 워크스페이스', label, operation,
+  const search = [providerLabel, providerAliases[service], event && 'CloudEvents', event?.type, event?.source, keeper ?? '공용 워크스페이스', label, operation,
     receiptStatus[state], detailLabel, direction === 'in' ? '수신 inbound' : '발신 outbound',
     service === 'webhook' ? receipt.installation : receipt.tenantId, http === null ? '' : 'HTTP ' + http]
   return {
-    id: 'receipt:' + receipt.id, receipt, flow: direction, instant, day: calendarDay(instant),
+    id: 'receipt:' + receipt.id, receipt, ts, flow: direction, instant, day: calendarDay(instant),
     scopes: receiptScopes(receipt),
     connection: { providerId: service, providerLabel }, operation, search: normalizeActivity(search.join(' ')),
     outcome: state === 'unconfirmed' ? 'unsettled' : (state === 'not_sent' || state === 'rejected') ? 'failed' : 'succeeded',
   }
+}
+
+// Re-index only the loaded rows. Paging, ownership checks and receipt
+// identity always use the server's original first-received order.
+export function onEventClock(row: TimelineRow): TimelineRow {
+  if (row.flow !== 'in' || row.receipt.kind !== 'webhook_in') return row
+  const ts = row.receipt.delivery?.cloudEvent?.occurredAt
+  if (ts == null) return row
+  const instant = new Date(ts * 1000)
+  return { ...row, ts, instant, day: calendarDay(instant) }
 }
 
 export function calendarDay(date: Date) {

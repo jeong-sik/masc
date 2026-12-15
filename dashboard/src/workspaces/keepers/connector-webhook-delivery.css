@@ -1,0 +1,60 @@
+.wh-delivery {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  padding-block-end: 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-12);
+  color: var(--fg-3);
+}
+.wh-delivery time, .wh-receipts time { font-variant-numeric: tabular-nums; }
+.wh-delivery strong { color: var(--fg-1); font-size: var(--fs-14); }
+.wh-delivery .wh-repeated { color: var(--info-fg); font-weight: 600; }
+.wh-receipts { padding-block: 4px; margin-bottom: 8px; font-size: var(--fs-13); }
+.wh-receipts summary { cursor: pointer; color: var(--info-fg); }
+.wh-receipts ol {
+  max-height: 14rem;
+  overflow: auto;
+  padding-inline-start: 3rem;
+  list-style: decimal;
+  line-height: 1.9;
+  font-variant-numeric: tabular-nums;
+}
+.wh-receipts small { color: var(--fg-3); }
+.pb-log-row .wh-delivery { padding-block: 6px 0; }
+.ct-row > .wh-delivery { grid-column: 2 / -1; }
+.wh-receipt-head {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+  font-size: var(--fs-12);
+}
+.wh-receipt-head details { flex: 1 1 11rem; min-width: 0; }
+.wh-receipt-head summary { cursor: pointer; color: var(--fg-2); overflow-wrap: anywhere; padding-block: 6px; }
+.wh-receipt-head dl { margin: 4px 0; }
+.wh-receipt-head dl > div { display: flex; flex-wrap: wrap; padding-block: 4px; gap: 2px 12px; }
+.wh-receipt-head dt { color: var(--fg-3); min-width: 5rem; }
+.wh-receipt-head dd {
+  margin: 0;
+  font-family: var(--font-mono, monospace);
+  color: var(--fg-1);
+  overflow-wrap: anywhere;
+}
+.wh-receipt-head button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-height: 30px;
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-2);
+  background: var(--bg-1);
+  color: var(--fg-1);
+  font-size: inherit;
+  cursor: pointer;
+}
+.wh-receipt-head button:hover { background: var(--bg-3); }

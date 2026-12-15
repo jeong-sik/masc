@@ -1,3 +1,11 @@
+import { redactJsonValue } from '../../components/primitives/structured-payload'
+import { useMemo, useState } from 'react'
+import { Copy } from 'lucide-react'
+import { copyToClipboard } from '../../components/common/copyable-code'
+import { isCloudEventProtocol, WEBHOOK_PROTOCOL_INFO, type WebhookProtocol } from '../runtime/webhook-protocols'
+import { cloudEventResult } from './connector-cloudevents'
+import { DeliveryHistory } from './connector-webhook-delivery'
+import { formatDisplayJson } from '../../lib/display-json'
 import { html } from '../../lib/html'
 import { asRecord, asString } from '../../lib/json-coerce'
 import { meta, type ConnectorItem, type ConnectorResult, type Row } from './connector-model'
@@ -7,20 +15,50 @@ import type { WebhookReceiptEvidence } from './external-activity'
 
 const MAX_PREVIEW_CHARS = 32_768
 
-export function formatPayloadPreview(payload: unknown): { readonly preview: string; readonly full: string } {
+// Cards, JSON and the clipboard must all use the same masked values.
+// A callback address or a signed CloudEvents source can itself grant access.
+function maskCallbacks(value: unknown) {
+  if (Array.isArray(value)) {
+    value.forEach(maskCallbacks)
+    return
+  }
+  const obj = asRecord(value)
+  if (!obj) return
+  if (obj.specversion === '1.0') {
+    for (const key of ['source', 'dataschema', 'subject', 'id', 'type']) {
+      const attr = obj[key]
+      if (typeof attr === 'string' && /[?#]|\/\/[^/]*@/.test(attr)) obj[key] = '[REDACTED]'
+    }
+  }
+  for (const [key, child] of Object.entries(obj)) {
+    if (/^(?:response_?urls?|trigger_?id)$/i.test(key)) obj[key] = '[REDACTED]'
+    else maskCallbacks(child)
+  }
+}
+
+function maskedPayload(payload: unknown): unknown {
+  try {
+    const safe = redactJsonValue(payload)
+    maskCallbacks(safe)
+    return safe
+  } catch { return '[REDACTED]' }
+}
+
+export function formatPayloadPreview(payload: unknown) {
+  const value = maskedPayload(payload)
   let full: string
   try {
-    full = JSON.stringify(payload, null, 2) ?? String(payload)
+    full = formatDisplayJson(value) ?? String(value)
   } catch {
-    full = String(payload)
+    full = '[REDACTED]'
   }
   const preview = full.length > MAX_PREVIEW_CHARS
     ? `${full.slice(0, MAX_PREVIEW_CHARS)}\n… (표시 길이 제한으로 생략됨 — 전체 내용은 복사 버튼을 이용하세요)`
     : full
-  return { preview, full }
+  return { preview, full, value }
 }
 
-type Delivery = Pick<WebhookReceiptEvidence, 'protocol' | 'payload'>
+type Delivery = Pick<WebhookReceiptEvidence, 'protocol' | 'payload' | 'delivery' | 'attempts'>
 
 function identity(name: unknown, id: unknown) {
   const label = asString(name)
@@ -103,17 +141,50 @@ function slackReceipt(data: Row): ConnectorResult | null {
 
 // The resolved binding is authoritative. A body that looks like Slack
 // received on another protocol cannot nominate a service or workspace.
-export function webhookResult({ protocol, payload }: Delivery): ConnectorResult | null {
-  const data = asRecord(payload)
+export function webhookResult(evidence: Delivery): ConnectorResult | null {
+  return presentation(evidence, maskedPayload(evidence.payload))
+}
+
+function presentation({ protocol, delivery }: Delivery, value: unknown) {
+  const data = asRecord(value)
+  if (data && isCloudEventProtocol(protocol)) return cloudEventResult(data, delivery)
   return protocol === 'slack_v1' && data ? slackReceipt(data) : null
 }
 
-export function WebhookOutput({ evidence, preview, className }: {
-  readonly evidence: Delivery
-  readonly preview: string
+function ReceiptHeader({ evidence, full }: { readonly evidence: WebhookReceiptEvidence; readonly full: string }) {
+  const [message, setMessage] = useState('')
+  const { protocol, outputId, deliveryId, bodySha256 } = evidence
+  const name = Object.hasOwn(WEBHOOK_PROTOCOL_INFO, protocol)
+    ? WEBHOOK_PROTOCOL_INFO[protocol as WebhookProtocol].shortLabel : protocol
+  return html`<div className="wh-receipt-head">
+    <details>
+      <summary>${name} · 수신 정보</summary>
+      <dl>
+        <div><dt>프로토콜</dt><dd>${protocol}</dd></div>
+        <div><dt>출력 포트</dt><dd>out.${outputId}</dd></div>
+        <div><dt>전달 ID</dt><dd>${redactJsonValue(deliveryId)}</dd></div>
+        <div><dt>본문 SHA-256</dt><dd>${bodySha256}</dd></div>
+      </dl>
+    </details>
+    <button type="button" onClick=${async (e: { currentTarget: HTMLButtonElement }) => {
+      const ok = await copyToClipboard(full, e.currentTarget.closest('dialog') ?? undefined)
+      setMessage(ok ? '복사됨' : '복사 실패 · 직접 선택해 주세요')
+    }}>
+      <${Copy} size=${13} aria-hidden="true" /> <span aria-live="polite">${message || 'JSON 복사'}</span>
+    </button>
+  </div>`
+}
+
+export function WebhookOutput({ evidence, className }: {
+  readonly evidence: WebhookReceiptEvidence
   readonly className: string
 }) {
-  const result = webhookResult(evidence)
+  const { preview, full, value } = useMemo(() => formatPayloadPreview(evidence.payload), [evidence.payload])
+  const result = useMemo(() => presentation(evidence, value), [evidence, value])
   const original = html`<pre className=${className}><code>${preview}</code></pre>`
-  return result ? html`<${ConnectorOutput} result=${result} originalLabel="수신 JSON">${original}<//>` : original
+  return html`
+    <${ReceiptHeader} key=${evidence.eventId} evidence=${evidence} full=${full} />
+    <${DeliveryHistory} evidence=${evidence} />
+    ${result ? html`<${ConnectorOutput} result=${result} originalLabel="수신 JSON">${original}<//>` : original}
+  `
 }

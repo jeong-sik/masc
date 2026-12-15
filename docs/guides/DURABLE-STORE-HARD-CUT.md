@@ -429,3 +429,18 @@ build refuses, such as a `cross_keeper_synthesized` provenance or a
 is not migrated: with the server stopped, delete `world_memory.db` with its
 `-wal` and `-shm` files. Each Keeper's own memory and the shared ledger stay,
 and World facts fill again as Librarians promote.
+
+### Lane webhook inbox
+
+The signed webhook arrivals every inbound binding retained are in
+`.masc/lane-webhook-inbound.sqlite3`. `validate-stores` refuses a file in
+another stored format as a whole, names the file, and decodes every arrival of
+a file in the current format. An absent file passes. While a file in another
+format stays, every webhook arrival is answered 503 and is not retained.
+
+The store is not migrated. Before stopping the server, let Patchbay take the
+arrivals that are still waiting. With the server stopped, delete
+`lane-webhook-inbound.sqlite3` with its `-journal` file. Deleting it removes the
+past receipts and bodies the Dashboard activity view and Keepers read, and the
+record of which sender delivery IDs already arrived, so a sender that retries a
+delivery from before the upgrade is a new event once.

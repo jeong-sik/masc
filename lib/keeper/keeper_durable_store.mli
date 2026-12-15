@@ -59,6 +59,7 @@ module Id : sig
     | Keeper_reaction_ledger
     | Artifact_drafts
     | World_memory
+    | Webhook_inbox
   val all : t list
   (** Every constructor in declaration order, derived by
       [\[@@deriving enumerate\]]. *)

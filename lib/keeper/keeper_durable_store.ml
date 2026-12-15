@@ -980,6 +980,27 @@ let world_memory_store =
   }
 ;;
 
+let webhook_inbox_store =
+  { store = "lane webhook inbox"
+  ; on_refusal =
+      "a file in another stored format answers every webhook arrival with 503 \
+       and fails the Dashboard receipts, Keeper webhook evidence and the \
+       Patchbay handoff; a row this build cannot read stops the handoff at \
+       that row and fails its evidence; with the server stopped, delete \
+       <base-path>/.masc/lane-webhook-inbound.sqlite3 with its -journal file \
+       (docs/guides/DURABLE-STORE-HARD-CUT.md)"
+  ; scan =
+      (fun ~base_path ->
+         let* rows = Lane_webhook_ingress_store.inspect ~base_path in
+         Ok
+           (List.fold_left
+              (fun report (label, verdict) ->
+                 count_row report (Result.map_error (fun detail -> label ^ ": " ^ detail) verdict))
+              empty_report
+              rows))
+  }
+;;
+
 module Id = struct
   type t =
     | Keeper_meta
@@ -1004,6 +1025,7 @@ module Id = struct
     | Keeper_reaction_ledger
     | Artifact_drafts
     | World_memory
+    | Webhook_inbox
   [@@deriving enumerate]
 end
 
@@ -1052,6 +1074,7 @@ let reader : Id.t -> reader = function
   | Id.Keeper_reaction_ledger -> Preflight_only keeper_reaction_ledger_store
   | Id.Artifact_drafts -> Preflight_only artifact_drafts_store
   | Id.World_memory -> Preflight_only world_memory_store
+  | Id.Webhook_inbox -> Preflight_only webhook_inbox_store
 ;;
 
 let name id =

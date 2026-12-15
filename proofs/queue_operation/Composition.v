@@ -88,30 +88,41 @@ Proof.
   apply Gone. apply O.new_claim_visible with (evicted := false).
   now rewrite Owner.
 Qed.
-(** The outbox is searched before the newest projected receipt. A
-    first-ever operation can be retried while there is no projected
-    history. The row stays in the outbox until projection succeeds. *)
-Definition lookup (outbox : list id) (history : option (@O.history id))
-    key (full_ok compact_ok : bool) :=
+(** The wire format keeps the last full receipt independently of the
+    projected ledger. A first-ever operation has [Ledger []]. Restoring
+    with an empty full slot can still expose earlier operation ids. *)
+Inductive projection :=
+| Ledger (older : list id)
+| Full (h : @O.history id).
+
+Definition recorded key projection :=
+  match projection with
+  | Ledger older => In key older
+  | Full h => O.present key h
+  end.
+
+Definition lookup (outbox : list id) history key (full_ok compact_ok : bool) :=
   if existsb (eqb key) outbox then
     if full_ok then Q.PD_Current_exact else Q.PD_Current_other
   else match history with
-  | None => Q.PD_None
-  | Some h => prior_of h key full_ok compact_ok
+  | Ledger older =>
+    if O.retired eqb key older then
+      if compact_ok then Q.PD_Projected_exact else Q.PD_Projected_other
+    else Q.PD_None
+  | Full h => prior_of h key full_ok compact_ok
   end.
 
 Theorem lookup_absent rows h key full_ok compact_ok :
   lookup rows h key full_ok compact_ok = Q.PD_None <->
-  ~ In key rows /\ (forall prior, h = Some prior -> ~ O.present key prior).
+  ~ In key rows /\ ~ recorded key h.
 Proof.
   unfold lookup. rewrite <- (O.retired_iff eqb exact).
-  unfold O.retired at 1. destruct (existsb (eqb key) rows) eqn:E.
+  unfold O.retired. destruct (existsb (eqb key) rows) eqn:E.
   - destruct full_ok; intuition discriminate.
-  - split.
-    + intro Absent. split; [discriminate|].
-      intros prior ->. now apply (proj1 (absent_iff prior key full_ok compact_ok)).
-    + intros [_ Missing]. destruct h as [prior|]; [|reflexivity].
-      now apply (proj2 (absent_iff prior key full_ok compact_ok)), Missing.
+  - destruct h as [older|prior]; unfold recorded.
+    + rewrite <- (O.retired_iff eqb exact).
+      unfold O.retired. destruct (existsb (eqb key) older), compact_ok; intuition discriminate.
+    + rewrite absent_iff. intuition discriminate.
 Qed.
 
 Theorem pending_is_current rows h key full_ok compact_ok :
@@ -122,22 +133,33 @@ Proof.
   unfold lookup, O.retired in *. now rewrite Hit.
 Qed.
 
-Definition project_entry (history : option (@O.history id)) entry :=
+Definition project_entry history entry :=
   match history with
-  | Some h => O.advance h entry
-  | None => {| O.last := entry; O.compact := [] |}
+  | Full h => O.advance h entry
+  | Ledger older => {| O.last := entry; O.compact := older |}
   end.
 
 Theorem projection_has_no_gap (entry : @O.entry id) rows h later suffix full_ok compact_ok :
   In (O.operation entry) rows -> O.owner entry = O.Operator ->
   lookup rows h (O.operation entry) full_ok compact_ok <> Q.PD_None /\
-  lookup later (Some (fold_left O.advance suffix (project_entry h entry)))
+  lookup later (Full (fold_left O.advance suffix (project_entry h entry)))
     (O.operation entry) full_ok compact_ok <> Q.PD_None.
 Proof.
   intros Seen Owner. rewrite !lookup_absent.
   split; intros [No Missing]; [contradiction|].
-  apply (Missing _ eq_refl). destruct h; cbn [project_entry O.advance].
+  apply Missing. destruct h; cbn [recorded project_entry O.advance].
   all: apply O.new_claim_visible with (evicted := false); now rewrite Owner.
+Qed.
+
+Theorem compact_without_full rows older op next suffix later full_ok compact_ok :
+  In op older ->
+  lookup rows (Ledger older) op full_ok compact_ok <> Q.PD_None /\
+  lookup later (Full (fold_left O.advance suffix (project_entry (Ledger older) next)))
+    op full_ok compact_ok <> Q.PD_None.
+Proof.
+  intro Old. rewrite !lookup_absent. split; intros [_ Absent]; apply Absent.
+  - exact Old.
+  - right. apply O.compact_monotone. exact Old.
 Qed.
 
 Theorem pending_no_claim kind rows h op full_ok compact_ok who drops probe save out :

@@ -44,3 +44,4 @@ Print Assumptions Composition.Operator.lookup_absent.
 Print Assumptions Composition.Operator.projection_has_no_gap.
 Print Assumptions Composition.Operator.pending_is_current.
 Print Assumptions Composition.Operator.pending_no_claim.
+Print Assumptions Composition.Operator.compact_without_full.

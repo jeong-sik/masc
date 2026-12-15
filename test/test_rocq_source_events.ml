@@ -196,6 +196,38 @@ let aliases () =
   stale Inputs_changed (update (fun () -> write original "different"))
 ;;
 
+let overlapping () =
+  with_checkout @@ fun root ->
+  prepare root;
+  publish root;
+  Eio_main.run @@ fun env ->
+  let mono_clock = Eio.Stdenv.mono_clock env in
+  let bind sw =
+    let live, mark = Eio.Promise.create () in
+    Source.start ~sw ~mono_clock ~report:(function
+      | Source.Available when not (Eio.Promise.is_resolved live) ->
+        Eio.Promise.resolve mark ()
+      | Available | Starting | Stopped | Unavailable _ -> ());
+    Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5. (fun () -> Eio.Promise.await live)
+  in
+  Eio.Switch.run (fun newest ->
+    Eio.Switch.run (fun oldest ->
+      bind oldest;
+      bind newest);
+    check bool "retiring the old owner preserves the new one" true (ready ());
+    let changed, deliver = Eio.Promise.create () in
+    let remove = Dashboard_observation_commit.subscribe (function
+      | Process `Verification_rocq when ready () && not (Eio.Promise.is_resolved changed) ->
+        Eio.Promise.resolve deliver ()
+      | _ -> ()) in
+    Fun.protect ~finally:remove @@ fun () ->
+    write (R.report_path ~root) "{";
+    Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5. (fun () ->
+      Eio.Promise.await changed);
+    stale Invalid_report (R.snapshot ()));
+  check bool "last owner stopped" false (ready ())
+;;
+
 let recovery () =
   with_checkout @@ fun parent ->
   Unix.symlink parent parent;
@@ -239,5 +271,6 @@ let () =
       ; test_case "guard scope, unrelated writes and symlink barriers" `Quick guards
       ; test_case "the fixed verifier path follows filesystem name resolution" `Quick control_spelling
       ; test_case "one native binding per inode retains path coverage" `Quick aliases
+      ; test_case "old switch exit cannot stop newer coverage" `Quick overlapping
       ; test_case "coverage failure reaches health and recovery reissues" `Quick recovery ] ]
 ;;

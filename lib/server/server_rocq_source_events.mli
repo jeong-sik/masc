@@ -12,4 +12,6 @@ val start :
     While both files exist, observe the same two source trees and verifier
     inputs as the reader. Invalidate [Verification_rocq] only. Never run a
     proof, follow a link within the checkout or read a proof's contents.
-    The switch owns this process worker and all native resources. *)
+    Only the newest worker may publish coverage. A new start retires its
+    predecessor, which closes its own native handles after its wait ends.
+    Closing an older switch leaves the newest coverage untouched. *)

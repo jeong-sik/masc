@@ -530,7 +530,7 @@ let emit_operator_broadcast config (receipt : t) ~disposition ~reason =
   emit_operator_broadcast_event config receipt ~disposition ~reason
 ;;
 
-let append (config : Workspace.config) (receipt : t) =
+let append_notifying_commit ?ts (config : Workspace.config) (receipt : t) ~on_committed =
   let store =
     Keeper_types_support.keeper_execution_receipt_store config receipt.keeper_name
   in
@@ -541,13 +541,32 @@ let append (config : Workspace.config) (receipt : t) =
       ~disposition
       ~disposition_reason:reason
   in
-  Fun.protect ~finally:(fun () ->
-    Dashboard_observation_commit.written ~base_path:config.base_path ~scope:`Workspace `Telemetry)
-    (fun () -> Dated_jsonl.append store receipt_json);
-  (* A roster row reads the newest receipt (its lane observation and the
-     blocker summary), so its readers reread that Keeper. An
-     append the fd guard skipped also sends it; the reread finds the same row. *)
-  Keeper_row_broadcast.changed ~keeper_name:receipt.keeper_name;
+  (* NDT-OK: capture a single write time for both the UTC partition
+     and its link, even if the guard pauses across midnight. *)
+  let ts = match ts with Some t -> t | None -> Unix.gettimeofday () in
+  let location = Keeper_types_support.keeper_store_location config
+      receipt.keeper_name Dated_jsonl.Store.Keeper.Execution_receipts in
+  let path = (Dated_jsonl.Store.dated_path location ~ts).path in
+  let committed = ref false in
+  let protect_post_commit where f =
+    match f () with
+    | () -> ()
+    | exception (Eio.Cancel.Cancelled _ as e) -> raise e
+    | exception exn when Keeper_owner_signals.is_owner_cancel_reason exn -> raise exn
+    | exception exn when !committed ->
+      Log.Keeper.warn ~keeper_name:receipt.keeper_name
+        "receipt committed to %s before %s failed: %s" path where (Printexc.to_string exn)
+  in
+  protect_post_commit "append cleanup" (fun () ->
+    Fun.protect ~finally:(fun () ->
+      Dashboard_observation_commit.written ~base_path:config.base_path ~scope:`Workspace `Telemetry)
+      (fun () ->
+        Dated_jsonl.append_notifying_commit ~ts store receipt_json ~on_committed:(fun () ->
+          on_committed path;
+          committed := true)));
+  (* The store lock is released before notifications or manifest I/O. *)
+  protect_post_commit "roster notification" (fun () ->
+    Keeper_row_broadcast.changed ~keeper_name:receipt.keeper_name);
   if needs_operator_broadcast disposition
   then (
     let disposition_label = operator_disposition_kind_to_string disposition in
@@ -556,6 +575,7 @@ let append (config : Workspace.config) (receipt : t) =
        emit_operator_broadcast config receipt ~disposition ~reason
      with
       | Eio.Cancel.Cancelled _ as e -> raise e
+      | e when Keeper_owner_signals.is_owner_cancel_reason e -> raise e
       | exn ->
         (* fail-closed: log loud, do not silently swallow. The append itself
            has already persisted the receipt; the broadcast failure is its
@@ -572,6 +592,8 @@ let append (config : Workspace.config) (receipt : t) =
           reason_label
           (Printexc.to_string exn)))
 ;;
+
+let append config receipt = append_notifying_commit config receipt ~on_committed:ignore
 
 (* The Keeper's newest receipt row that is JSON: the store's kept fact, which
    reads no file once it is held. Both readers below take it, so they answer

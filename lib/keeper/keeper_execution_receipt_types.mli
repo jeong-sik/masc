@@ -57,7 +57,7 @@ type t = {
           A separate count because [runtime_attempt_count] cannot carry it:
           that one belongs to the runtime that won, and on a failover the
           receipt showed 1 beside [runtime_fallback_applied = true] while the
-          manifest recorded two routings. 1 when nothing failed over. *)
+          manifest recorded two routings. Zero before the first routing. *)
   runtime_lane_evidence : Keeper_runtime_walk_evidence.t option;
       (** Ordered candidate failures and actual terminal origin observed by
           AgentRun. [None] means not captured, never an observed empty walk. *)

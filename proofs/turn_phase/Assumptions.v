@@ -42,3 +42,6 @@ Print Assumptions Composition.Settlement.success_or_prefix.
 Print Assumptions Composition.Settlement.interrupted_once.
 Print Assumptions Composition.Settlement.receipt_then_interrupt.
 Print Assumptions Composition.Settlement.gap_at_zero.
+Print Assumptions Composition.Settlement.gate_exit.
+Print Assumptions Composition.Settlement.build_failed.
+Print Assumptions Composition.Settlement.stop_cut_control.

@@ -256,6 +256,7 @@ let decision_public_allowlist =
     ; "matched_started_status"; "error"; "exception_kind"; "latency_ms"
     ; "dropped_event_count"; "unmatched_tool_completion"
     ; "checkpoint_after_present"; "is_last"
+    ; "pending_tool_count"; "interrupted_stage"; "candidate_runtime_id"; "receipt_append_ok"
     ; "liveness_mode"; "liveness_budget_source"
     ; "routing_action"; "routing_reason"; "degraded_runtime_id"
     ; "runtime_execution_built"
@@ -383,6 +384,25 @@ let to_json manifest =
       ("links", links_to_json manifest.links);
     ]
 
+(* A turn can stop before its receipt exists. Expose only the typed
+   interruption codes here, never an arbitrary diagnostic from a stored row. *)
+let interruption_codes =
+  List.map Keeper_terminal_reason.to_wire Keeper_terminal_reason.[External_cancel; Supervisor_stop]
+  |> StringSet.of_list
+
+let public_decision (manifest : t) =
+  let projected = public_projection_of_decision manifest.decision in
+  match manifest.decision, projected with
+  | `Assoc raw, `Assoc visible
+    when manifest.event = Turn_finished && List.mem_assoc "interrupted_stage" raw ->
+    let key = "terminal_reason_code" in
+    (match List.assoc_opt key raw with
+     | Some (`String code) when StringSet.mem code interruption_codes ->
+       `Assoc ((key, `String code) :: visible)
+     | Some `Null -> `Assoc ((key, `Null) :: visible)
+     | Some _ | None -> projected)
+  | _ -> projected
+
 let public_to_json manifest =
   `Assoc
     [
@@ -396,7 +416,7 @@ let public_to_json manifest =
       ("event", `String (event_kind_to_string manifest.event));
       ("runtime_id", json_of_string_opt manifest.runtime_id);
       ("status", `String manifest.status);
-      ("decision", public_projection_of_decision manifest.decision);
+      ("decision", public_decision manifest);
       ("links", links_to_json manifest.links);
     ]
 
@@ -577,6 +597,7 @@ let append_to_path path manifest =
     Ok ()
   with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | exn when Keeper_owner_signals.is_owner_cancel_reason exn -> raise exn
   | exn ->
     Keeper_fd_pressure.note_exception
       ~site:"keeper_runtime_manifest.append_to_path"
@@ -619,6 +640,7 @@ let append_best_effort ?(site = "runtime_manifest") config manifest =
            ()
        with
        | Eio.Cancel.Cancelled _ as e -> raise e
+       | e when Keeper_owner_signals.is_owner_cancel_reason e -> raise e
        | exn ->
          Log.Keeper.warn ~keeper_name:manifest.keeper_name
            "runtime_manifest coverage-gap append failed site=%s \

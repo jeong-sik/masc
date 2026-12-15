@@ -450,4 +450,45 @@ Theorem receipt_then_interrupt {A R : Type} (a late : A) (r : R) :
   @S.follow A R (Some S.Preparing) [S.Enter; S.Attempt a; S.Close] <>
     (None, [S.Recorded r]).
 Proof. split; [reflexivity|discriminate]. Qed.
+(** Any pre-dispatch exit has already closed the turn audit before
+    appending its receipt. A confirmed append can still be interrupted
+    before the normal notification. No candidate has been observed. *)
+Definition before_dispatch {R : Type} (path : option R) : list (S.notice nat R) :=
+  match path with
+  | None => [S.Close; S.Close]
+  | Some r => [S.Publish r; S.Close; S.Close]
+  end.
+
+Definition early {R : Type} rows last (path : option R) :=
+  G.follows F.init_composite rows last /\
+  F.is_terminal (F.cs_turn last) = true /\
+  F.Lane.facts false (F.Lane.scan []) = (0, false) /\
+  S.follow (Some S.Preparing) (before_dispatch path) =
+    (None, [match path with None => S.Preparing | Some r => S.Recorded r end]).
+
+Theorem gate_exit {R : Type} p (path : option R) :
+  (forall phase, p <> K.Phase_executable phase) ->
+  early (G.transitions p) (G.finish p) path.
+Proof.
+  intro Stop. split; [apply G.audit|].
+  split.
+  - destruct (F.is_terminal (F.cs_turn (G.finish p))) eqn:E; [reflexivity|].
+    destruct (proj1 (proj2 (G.gate_receipt p)) E) as [phase H].
+    exact (False_rect _ (Stop phase H)).
+  - destruct path; split; reflexivity.
+Qed.
+
+Theorem build_failed {R : Type} (exhausted : bool) (path : option R) :
+  let why := if exhausted then F.Fk_runtime_unavailable else F.Fk_provider_error in
+  let action := if exhausted then F.Act_runtime_unavailable else F.Act_provider_error in
+  let failed := F.mk_composite_state (F.Ts_failed why) F.Ro_failed false in
+  early (G.transitions (K.Phase_executable K.Running) ++ [(action, failed)]) failed path.
+Proof. destruct exhausted, path; unfold early; simpl; intuition. Qed.
+
+Theorem stop_cut_control :
+  ~ G.follows F.init_composite
+      [(F.Act_start_turn, G.check); (F.Act_supervisor_requests_stop, G.noted)]
+      (G.finish K.Supervisor_stopped) /\
+  F.Lane.facts false None <> F.Lane.facts false (Some 0).
+Proof. simpl. intuition discriminate. Qed.
 End Settlement.

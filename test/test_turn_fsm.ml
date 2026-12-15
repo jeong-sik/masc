@@ -674,10 +674,25 @@ let test_state_predicates_partition_and_symbol_sets () =
     expected_classes
 ;;
 
+let test_lane_observations () =
+  let module Lane = Turn_fsm_laws.Lane in
+  List.iter (fun (indices, success, expected) ->
+    let last = List.fold_left Lane.observe None indices in
+    Alcotest.(check (pair int bool)) "routed candidates and successful failover"
+      expected (Lane.facts success last))
+    [ [], false, (0, false)
+    ; [0], false, (1, false)
+    ; [0; 0], true, (1, false)
+    ; [0; 1; 1; 0], false, (2, false)
+    ; [0; 1; 1], true, (2, true)
+    ; [0; 1; 2], false, (3, false) ]
+;;
+
 let () =
   Alcotest.run "turn_fsm"
     [ "turn transitions",
-      [ Alcotest.test_case "turn_state covers every variant" `Quick test_turn_state_labels_cover_every_variant
+      [ Alcotest.test_case "candidate and failure observations" `Quick test_lane_observations
+      ; Alcotest.test_case "turn_state covers every variant" `Quick test_turn_state_labels_cover_every_variant
       ; Alcotest.test_case "actions emitted by turn transitions" `Quick test_transition_actions
       ; Alcotest.test_case "invalid transition rejected" `Quick test_invalid_transition_rejected
       ; Alcotest.test_case "stop_signaled blocks forward transitions" `Quick test_stop_signaled_blocks_forward_transitions

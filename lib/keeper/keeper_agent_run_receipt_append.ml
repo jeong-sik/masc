@@ -3,15 +3,23 @@ let append_with_coverage_gap
       ~receipt
       ~keeper_name
       ~trace_id
+      ~on_committed
       ~on_appended
   : (unit, string) result
   =
   try
-    Keeper_execution_receipt.append config receipt;
-    on_appended ();
+    Keeper_execution_receipt.append_notifying_commit config receipt ~on_committed;
+    (match on_appended () with
+     | () -> ()
+     | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+     | exception exn when Keeper_owner_signals.is_owner_cancel_reason exn -> raise exn
+     | exception exn ->
+       Log.Keeper.warn ~keeper_name "receipt committed but manifest callback failed: %s"
+         (Printexc.to_string exn));
     Ok ()
   with
   | Eio.Cancel.Cancelled _ as e -> raise e
+  | e when Keeper_owner_signals.is_owner_cancel_reason e -> raise e
   | exn ->
     let err_msg = Printexc.to_string exn in
     Otel_metric_store.inc_counter
@@ -47,6 +55,7 @@ let append_with_coverage_gap
          ()
      with
      | Eio.Cancel.Cancelled _ as e -> raise e
+     | exn when Keeper_owner_signals.is_owner_cancel_reason exn -> raise exn
      | gap_exn ->
        Otel_metric_store.inc_counter
          Keeper_metrics.(to_string DispatchEventFailures)

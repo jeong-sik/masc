@@ -9,9 +9,7 @@ open Keeper_meta_contract
 open Keeper_agent_result
 
 let lane_attempt_facts ~turn_succeeded ~last_attempt_index =
-  let lane_attempt_count = max 1 (last_attempt_index + 1) in
-  let lane_failover_applied = turn_succeeded && last_attempt_index > 0 in
-  lane_attempt_count, lane_failover_applied
+  Turn_fsm_laws.Lane.facts turn_succeeded last_attempt_index
 ;;
 
 (** Whether the runtime walk got as far as a provider on this turn.
@@ -116,8 +114,10 @@ let finalize
   let runtime_observation : Runtime_observation.runtime_observation option =
     !receipt_runtime_observation_ref
   in
-  (* The ref follows every dispatched candidate, so even a lane with no winner
-     retains its last attempted index. Successful fallback remains stricter:
+  (* Both attempt and error callbacks observe the candidate, including a
+     missing catalog entry. A terminal error alone leaves the index absent.
+     Even a lane with no winner retains its last attempted index.
+     Successful fallback remains stricter:
      only a turn that settled successfully on a later candidate sets
      [runtime_fallback_applied]. *)
   let lane_attempt_index = !receipt_lane_attempt_index_ref in
@@ -214,10 +214,7 @@ let finalize
     | Ok result -> Ok { result with operator_disposition }
     | Error _ -> turn_result
   in
-  let receipt_path =
-    Keeper_runtime_manifest.execution_receipt_path_for_today config
-      ~keeper_name:meta.name
-  in
+  let receipt_path = ref None in
   let receipt_manifest_decision ?receipt_append_ok () =
     `Assoc
       [
@@ -270,7 +267,7 @@ let finalize
       ~keeper_turn_id:manifest_keeper_turn_id ~event
       ?agent_core_turn_count
       ~runtime_id:(receipt.runtime_id)
-      ~status ~decision ~receipt_path ?tool_call_log_path ()
+      ~status ~decision ?receipt_path:!receipt_path ?tool_call_log_path ()
     |> Keeper_runtime_manifest.append_best_effort ~site config
   in
   let receipt_append_outcome : (unit, string) result =
@@ -279,8 +276,10 @@ let finalize
       ~receipt
       ~keeper_name:meta.name
       ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
+      ~on_committed:(fun path ->
+        receipt_path := Some path;
+        Keeper_turn_finish.published finish ~runtime_id:receipt.runtime_id ~receipt_path:path)
       ~on_appended:(fun () ->
-        Keeper_turn_finish.published finish ~runtime_id:receipt.runtime_id ~receipt_path;
         append_receipt_manifest
           ~site:"receipt_appended"
           Keeper_runtime_manifest.Receipt_appended)

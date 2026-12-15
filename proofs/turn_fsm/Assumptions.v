@@ -26,3 +26,6 @@ Print Assumptions Finish.no_close.
 Print Assumptions Finish.once.
 Print Assumptions Finish.confirmed.
 Print Assumptions ToolBus.complete_iff.
+Print Assumptions Lane.no_attempt.
+Print Assumptions Lane.counted_once.
+Print Assumptions Lane.fallback_iff.

@@ -7,6 +7,10 @@ let negb = function
 
 
 
+module Nat =
+ struct
+ end
+
 type cancel_reason =
 | Cr_supervisor_stop
 | Cr_external
@@ -555,4 +559,24 @@ module Finish =
           | Publish _ -> (s, None)
           | Close -> (None, (Some e))))
     | None -> (None, None)
+ end
+
+module Lane =
+ struct
+  (** val observe : int option -> int -> int option **)
+
+  let observe prior i =
+    match prior with
+    | Some n -> Some (Stdlib.Int.max n i)
+    | None -> Some i
+
+  (** val facts : bool -> int option -> int * bool **)
+
+  let facts success = function
+  | Some n0 ->
+    ((fun z s n -> if n = 0 then z () else s (n - 1))
+       (fun _ -> ((Stdlib.Int.succ 0), false))
+       (fun n -> ((Stdlib.Int.succ (Stdlib.Int.succ n)), success))
+       n0)
+  | None -> (0, false)
  end

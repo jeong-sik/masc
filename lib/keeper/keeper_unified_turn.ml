@@ -378,11 +378,11 @@ let run_keeper_cycle
                    on_deferred_runtime_consumed)
               deferred_runtime_lane;
             (* The receipt carries the error itself.
-               [record_pre_dispatch_terminal_observation] records in three
+               [record_pre_dispatch_terminal_observation] records in four
                typed fields that the turn never dispatched:
                [completion_contract_result = Completion_not_dispatched],
-               [runtime_outcome = Runtime_not_dispatched] and
-               [runtime_attempt_count = 0]. *)
+               [runtime_outcome = Runtime_not_dispatched],
+               [runtime_attempt_count = 0] and [runtime_lane_attempt_count = 0]. *)
             let terminal_reason = Keeper_terminal_reason.Failed err in
             let error_message = Agent_core.Error.to_string err in
             Log.Keeper.error
@@ -390,20 +390,6 @@ let run_keeper_cycle
               "%s: pre_dispatch failed: %s"
               meta.name
               error_message;
-            record_pre_dispatch_terminal_observation
-              ~config
-              ~meta
-              ~runtime_id:effective_runtime_runtime_name
-              ~outcome:`Error
-              ~terminal_reason
-              ~trajectory_outcome:
-                (Trajectory.Failed (Keeper_terminal_reason.to_wire terminal_reason))
-              ~error_kind:
-                (Keeper_execution_receipt.error_kind_of_string
-                   Agent_core.Error.(category err |> category_label))
-              ~error_message
-              ~keeper_turn_id
-              ();
             (* The same discarded classification as the Streaming path below:
                both arms were wildcards and the branch was decided by the
                [when] guard, which never looks at the scrutinee. Written as
@@ -425,6 +411,20 @@ let run_keeper_cycle
               ~turn_id:keeper_turn_id
               ~prev:Keeper_turn_fsm.Runtime_routing
               (Keeper_turn_fsm.Failed failure_reason);
+            record_pre_dispatch_terminal_observation
+              ~config
+              ~meta
+              ~runtime_id:effective_runtime_runtime_name
+              ~outcome:`Error
+              ~terminal_reason
+              ~trajectory_outcome:
+                (Trajectory.Failed (Keeper_terminal_reason.to_wire terminal_reason))
+              ~error_kind:
+                (Keeper_execution_receipt.error_kind_of_string
+                   Agent_core.Error.(category err |> category_label))
+              ~error_message
+              ~keeper_turn_id
+              ();
             Error err, turn_state
           | Ok (profile_defaults, initial_execution) ->
             let turn_state =

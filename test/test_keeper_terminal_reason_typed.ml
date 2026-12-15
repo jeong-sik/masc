@@ -2571,10 +2571,16 @@ let () =
    said 1. The two counts answer different questions and both have to survive
    the projection. *)
 let () =
+  check "preparation failed before the first routing"
+    (Agent_run_receipt.lane_attempt_facts ~turn_succeeded:false
+       ~last_attempt_index:None = (0, false));
+  check "one attempted candidate can fail without a provider observation"
+    (Agent_run_receipt.lane_attempt_facts ~turn_succeeded:false
+       ~last_attempt_index:(Some 0) = (1, false));
   let failed_count, failed_fallback =
     Agent_run_receipt.lane_attempt_facts
       ~turn_succeeded:false
-      ~last_attempt_index:1
+      ~last_attempt_index:(Some 1)
   in
   check
     "a failed two-candidate lane retains both attempts"
@@ -2585,7 +2591,7 @@ let () =
   let failed_third_count, failed_third_fallback =
     Agent_run_receipt.lane_attempt_facts
       ~turn_succeeded:false
-      ~last_attempt_index:2
+      ~last_attempt_index:(Some 2)
   in
   check
     "a failed three-candidate lane retains all routed attempts"
@@ -2596,7 +2602,7 @@ let () =
   let successful_count, successful_fallback =
     Agent_run_receipt.lane_attempt_facts
       ~turn_succeeded:true
-      ~last_attempt_index:1
+      ~last_attempt_index:(Some 1)
   in
   check
     "a successful two-candidate lane retains both attempts"

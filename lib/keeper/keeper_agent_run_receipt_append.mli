@@ -12,17 +12,19 @@
     error to the caller's [match turn_result with Ok _ | Error _].
 
     Side effects:
-    - on success: append receipt + invoke [on_appended] for
+    - [on_committed] captures the actual path inside the store lock.
+      [on_appended] runs after leaving the lock and writes the
       [Keeper_runtime_manifest.Receipt_appended] manifest log
-    - on exn: increment failure counter, log warn, record
+    - an ordinary manifest failure is logged after publication
+    - on write failure: increment failure counter, log warn, record
       coverage-gap, return [Error err_msg]
 
-    [Eio.Cancel.Cancelled] re-raised on both the append and the
-    coverage-gap try-with blocks. *)
+    [Eio.Cancel.Cancelled] and owner interrupts propagate at every stage. *)
 val append_with_coverage_gap
   :  config:Workspace.config
   -> receipt:Keeper_execution_receipt.t
   -> keeper_name:string
   -> trace_id:string
+  -> on_committed:(string -> unit)
   -> on_appended:(unit -> unit)
   -> (unit, string) result

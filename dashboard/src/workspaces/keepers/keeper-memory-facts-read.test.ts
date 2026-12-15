@@ -179,6 +179,14 @@ describe('readKeeperMemoryFacts', () => {
     expect(await status({ source: 'another_log', scope: 'current_decision_log', status: 'available' })).toBeNull()
   })
 
+  it.each(['ordinary', 'sourceBound', 'searchHistory'])('returns a decode error for a null %s object', async (field) => {
+    const answer = keeperMemoryFactsFromLegacy({}, 'atlas')
+    answer.data.keeperMemoryFacts[field] = null
+    const { fetchImpl } = graphqlAnswer(answer)
+    const res = await readKeeperMemoryFacts('atlas', { fetchImpl })
+    expect(res).toMatchObject({ ok: false, error: { kind: 'decode', code: 'decode_failed' } })
+  })
+
   it('fails the read when the answer holds no facts object', async () => {
     const { fetchImpl } = graphqlAnswer({ data: {} })
     const res = await readKeeperMemoryFacts('atlas', { fetchImpl })

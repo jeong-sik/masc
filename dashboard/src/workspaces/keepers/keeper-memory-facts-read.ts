@@ -405,6 +405,9 @@ export async function readKeeperMemoryFacts(
   // An answer without the object is a broken contract, not an empty Memory. The
   // check reads an `unknown` alias so the decoder keeps the generated type.
   const answered: unknown = res.value.keeperMemoryFacts
-  if (!isRecord(answered)) return err(decodeFailure(UNREADABLE))
+  if (!isRecord(answered) || !isRecord(answered.ordinary)
+    || !isRecord(answered.sourceBound) || !isRecord(answered.searchHistory)) {
+    return err(decodeFailure(UNREADABLE))
+  }
   return decodeKeeperMemoryFacts(res.value.keeperMemoryFacts, keeper)
 }

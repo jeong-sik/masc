@@ -151,6 +151,14 @@ describe('readKeeperMemoryJournal', () => {
     })
   })
 
+  it.each([{ entries: null }, { entries: [null] }])('returns a decode error for malformed journal entries %j', async ({ entries }) => {
+    const answer = keeperMemoryJournalFromLegacy({}, 'atlas')
+    answer.data.keeperMemoryJournal.entries = entries
+    const { fetchImpl } = graphqlAnswer(answer)
+    const res = await readKeeperMemoryJournal('atlas', 150, { fetchImpl })
+    expect(res).toMatchObject({ ok: false, error: { kind: 'decode', code: 'decode_failed' } })
+  })
+
   it('fails the read when the answer holds no journal', async () => {
     const { fetchImpl } = graphqlAnswer({ data: {} })
     const res = await readKeeperMemoryJournal('atlas', 150, { fetchImpl })

@@ -126,6 +126,14 @@ describe('readKeeperMemoryInternals', () => {
     expect(res).toMatchObject({ ok: false, error: { kind: 'decode', code: 'decode_failed' } })
   })
 
+  it.each(['compaction', 'canonicalTurns', 'memoryDigest', 'librarianMolt'])('returns a decode error for a null %s object', async (field) => {
+    const answer = keeperMemoryInternalsFromLegacy({}, 'atlas')
+    answer.data.keeperMemoryOsInternals[field] = null
+    const { fetchImpl } = graphqlAnswer(answer)
+    const res = await readKeeperMemoryInternals('atlas', { fetchImpl })
+    expect(res).toMatchObject({ ok: false, error: { kind: 'decode', code: 'decode_failed' } })
+  })
+
   it('fails the read when the answer holds no internals object', async () => {
     const { fetchImpl } = graphqlAnswer({ data: {} })
     const res = await readKeeperMemoryInternals('atlas', { fetchImpl })

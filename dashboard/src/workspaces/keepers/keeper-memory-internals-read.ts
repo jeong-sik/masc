@@ -132,6 +132,9 @@ export async function readKeeperMemoryInternals(
   // An answer without the object is a broken contract, not an empty Memory. The
   // check reads an `unknown` alias so the decoder keeps the generated type.
   const answered: unknown = res.value.keeperMemoryOsInternals
-  if (!isRecord(answered)) return err(decodeFailure('Memory OS 응답을 확인할 수 없습니다.'))
+  if (!isRecord(answered) || !isRecord(answered.compaction) || !isRecord(answered.canonicalTurns)
+    || !isRecord(answered.memoryDigest) || !isRecord(answered.librarianMolt)) {
+    return err(decodeFailure('Memory OS 응답을 확인할 수 없습니다.'))
+  }
   return decodeKeeperMemoryInternals(res.value.keeperMemoryOsInternals)
 }

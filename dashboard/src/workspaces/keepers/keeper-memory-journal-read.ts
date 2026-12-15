@@ -259,6 +259,7 @@ function decodeKeeperMemoryJournal(
       const factCategories = new Map<string, string>()
       const entries: KeeperMemoryJournalEntrySummary[] = []
       for (const entry of answer.entries) {
+        if (!isRecord(entry)) return err(decodeFailure(UNREADABLE))
         const decoded = entryOf(entry, factCategories)
         if (!decoded.ok) return decoded
         entries.push(decoded.value)
@@ -296,7 +297,8 @@ export async function readKeeperMemoryJournal(
   // An answer with no variant at all is a broken contract, not an empty journal.
   // The check reads an `unknown` alias so the decoder keeps the generated union.
   const answered: unknown = res.value.keeperMemoryJournal
-  if (!isRecord(answered) || typeof answered.__typename !== 'string') {
+  if (!isRecord(answered) || typeof answered.__typename !== 'string'
+    || (answered.__typename === 'KeeperMemoryJournalSnapshot' && !Array.isArray(answered.entries))) {
     return err(decodeFailure(UNREADABLE))
   }
   return decodeKeeperMemoryJournal(res.value.keeperMemoryJournal, keeper)

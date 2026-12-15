@@ -72,7 +72,7 @@ the product.
 | `tool_dispatch` | `proofs/tool_dispatch/ToolDispatchLaws.v` | `lib/tool_dispatch_laws/tool_dispatch_laws.{ml,mli}` | `lib/tool/dispatch_outcome.ml`, `lib/tool/tool_dispatch.ml` | 28 |
 | `runtime_concurrency` | `proofs/runtime_concurrency/RuntimeConcurrencyLaws.v` | `lib/runtime_concurrency_laws/runtime_concurrency_laws.{ml,mli}` | `lib/eio_context/eio_context.ml`, `lib/dashboard/dashboard_cache.ml` | 48 |
 | `keeper_scheduling` | `proofs/keeper_scheduling/KeeperSchedulingLaws.v` | `lib/keeper_scheduling_laws/keeper_scheduling_laws.{ml,mli}` | `lib/keeper/keeper_owner.ml`, `keeper_official_client_retained_results.ml`, `keeper_client_tool_outbox.ml` | 35 |
-| `keeper_fork` | `proofs/keeper_fork/KeeperForkLaws.v` | `lib/keeper_scheduling_laws/keeper_fork_laws.{ml,mli}` | [Fork admission, effect and join](#keeper-fork) | 66 |
+| `keeper_fork` | `proofs/keeper_fork/KeeperForkLaws.v` | `lib/keeper_scheduling_laws/keeper_fork_laws.{ml,mli}` | [Fork admission, effect and join](#keeper-fork) | 70 |
 | `writer_recovery` | `proofs/writer_recovery/WriterRecoveryLaws.v` | `lib/librarian/librarian_recovery_laws.{ml,mli}` | `librarian_store.ml`, `librarian_log_store.ml`, `librarian_machine.ml` and `keeper_memory_snapshot_file.ml` | 126 |
 | `writer_questions` | `proofs/writer_questions/WriterQuestionLaws.v` | `lib/librarian/librarian_question_laws.{ml,mli}` | `lib/librarian/librarian_machine.ml` and `librarian_plan.ml` | 58 |
 | `writer_registry` | `proofs/writer_registry/WriterRegistryLaws.v` | `lib/librarian/librarian_registry_laws.{ml,mli}` | `lib/librarian/librarian_writers.ml`, `librarian_writer.ml`, `librarian_store.ml`, `librarian_machine.ml`, `lib/keeper/keeper_tool_memory_validation.ml` | 49 |
@@ -122,6 +122,13 @@ After an asynchronous reservation check, `model_admission` requires the
 same active owner and station. A revoked reservation stays untouched.
 A different owner or station requires fresh validation. The adapter must
 compare lifecycle epochs as well as the current trace.
+
+`before_request` retains the first refusal across the entire walk. After
+waiting for a client or provider, a fresh observation must still allow the
+request. `all_checks_required` and `request_after_wait` show that a later
+candidate cannot clear an earlier refusal. The proofs assume the adapter
+calls the check at the admission point with faithful observations. They
+do not revoke bytes that have already been released.
 
 `next_grace` only increases a displaced ticket's opportunity after a
 completed check. In whole ticks, it keeps the larger of its previous

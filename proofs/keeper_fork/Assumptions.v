@@ -48,6 +48,10 @@ Print Assumptions pass_complete.
 Print Assumptions admit_only_current.
 Print Assumptions stale_reservation.
 Print Assumptions released_untouched.
+Print Assumptions before_request_iff.
+Print Assumptions refusal_persists.
+Print Assumptions all_checks_required.
+Print Assumptions request_after_wait.
 Print Assumptions observed_covered.
 Print Assumptions allowance_bounds.
 Print Assumptions bounded_expirations.

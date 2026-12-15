@@ -119,6 +119,8 @@ type admission =
 
 val model_admission : bool -> bool -> bool -> admission
 
+val before_request : 'a1 option -> (unit -> 'a1 option) -> 'a1 option
+
 val next_grace : int -> int -> int
 
 type journal_gate =

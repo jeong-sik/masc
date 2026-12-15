@@ -343,6 +343,13 @@ let model_admission reserved same_owner same_station =
   then if (&&) same_owner same_station then Run else Revalidate
   else Released
 
+(** val before_request : 'a1 option -> (unit -> 'a1 option) -> 'a1 option **)
+
+let before_request previous check =
+  match previous with
+  | Some why -> Some why
+  | None -> check ()
+
 (** val next_grace : int -> int -> int **)
 
 let next_grace prior elapsed =

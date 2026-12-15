@@ -340,7 +340,8 @@ type slice_view =
 type request =
   { config : Workspace.config
   ; inspect_all_cache :
-      (Lane_addon_sources.access * (snapshot_view, Gql_field_error.t) result)
+      (Lane_addon_sources.access
+      * ((snapshot_view, string) result, Gql_field_error.t) result)
       option
       Atomic.t
   }
@@ -1873,21 +1874,11 @@ let run_inspect (auth : authorized) ~instance_id =
   | Some _ -> run ()
   | None -> (
       match Atomic.get auth.request.inspect_all_cache with
-      | Some (cached_access, cached) when cached_access = auth.access -> (
-          match cached with
-          | Ok snap -> Ok (Ok snap)
-          | Error err -> Error err)
-      | Some _ | None -> (
-          match run () with
-          | Ok (Ok snap) ->
-              Atomic.set auth.request.inspect_all_cache
-                (Some (auth.access, Ok snap));
-              Ok (Ok snap)
-          | Ok (Error msg) -> Ok (Error msg)
-          | Error err ->
-              Atomic.set auth.request.inspect_all_cache
-                (Some (auth.access, Error err));
-              Error err))
+      | Some (cached_access, cached) when cached_access = auth.access -> cached
+      | Some _ | None ->
+          let response = run () in
+          Atomic.set auth.request.inspect_all_cache (Some (auth.access, response));
+          response)
 
 let validate_workspace_precondition ~config ~expected_base_path
     ~expected_masc_root =

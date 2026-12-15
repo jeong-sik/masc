@@ -146,6 +146,49 @@ let test_lane_addons_empty_and_missing_instance () =
     "blank instanceId rejected" "LaneAddonsUnavailable"
     (data |> member "blank" |> member "__typename" |> to_string)
 
+let test_inspect_unavailable_is_request_scoped () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let module Schema = Gql_field_error.Schema in
+  let bindings =
+    Filename.concat (Lane_addon_store.root (Lane_addon_store.of_config config))
+      Lane_addon_store.bindings_directory
+  in
+  (* Make the directory unreadable on the first lookup, then restore it
+     before the second alias resolves. A new request should see the repair. *)
+  write_file bindings "not a directory";
+  let calls = ref 0 in
+  let authorize request ~parent:_ ~field:_ =
+    incr calls;
+    if !calls = 2 then Unix.unlink bindings;
+    Ok { Graphql_lane_addons.request
+       ; caller = Masc_test_deps.operator_caller ()
+       ; access = Lane_addon_sources.Operator_configuration
+       }
+  in
+  let schema = Schema.schema (Graphql_lane_addons.make_fields ~authorize) in
+  let doc =
+    match Graphql_parser.parse
+      "{ a: laneAddons { __typename } b: laneAddons { __typename } }"
+    with
+    | Ok doc -> doc
+    | Error detail -> Alcotest.fail detail
+  in
+  let check_request expected =
+    let request = Graphql_lane_addons.create_request config in
+    match Schema.execute schema request doc with
+    | Ok (`Response json) ->
+        let open Yojson.Basic.Util in
+        let data = member "data" json in
+        List.iter (fun alias ->
+          Alcotest.(check string) alias expected
+            (data |> member alias |> member "__typename" |> to_string))
+          [ "a"; "b" ]
+    | Ok (`Stream _) -> Alcotest.fail "unexpected stream"
+    | Error json -> Alcotest.fail (Yojson.Basic.to_string json)
+  in
+  check_request "LaneAddonsUnavailable";
+  check_request "LaneAddonsSnapshot"
+
 let test_lane_addon_asks_lifecycle_and_workspace_precondition () =
   with_workspace @@ fun ~base_path ~config ->
   let open Yojson.Safe.Util in
@@ -469,6 +512,8 @@ let () =
     [ ( "queries"
       , [ Alcotest.test_case "laneAddons empty and missing instance" `Quick
             test_lane_addons_empty_and_missing_instance
+        ; Alcotest.test_case "unavailable inspection is request-scoped" `Quick
+            test_inspect_unavailable_is_request_scoped
         ; Alcotest.test_case "laneAddonAsks lifecycle and workspace precondition"
             `Quick test_lane_addon_asks_lifecycle_and_workspace_precondition
         ; Alcotest.test_case "package catalog and preview with image inspector"

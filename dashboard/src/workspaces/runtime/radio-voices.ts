@@ -99,28 +99,34 @@ function waitForPoll(signal: AbortSignal, ms: number) {
   })
 }
 
-export function bindRadioVoices(instance: LaneAddonInstanceRow, epoch: number, signal: AbortSignal, denied: () => void) {
+export class RadioVoiceRetryable extends Error {}
+
+export function bindRadioVoices(instance: LaneAddonInstanceRow, epoch: number, signal: AbortSignal,
+                               denied: () => void, available: () => boolean) {
   const current = () => !signal.aborted && isEpochCurrent(epoch) && sameOrigin()
     && canManageWorkspaceContent(authSession.peek())
   if (!radioVoiceCandidate(instance) || !current()) return null
   const target = { instance_id: instance.instance_id, expected_incarnation: instance.incarnation }
   const invoke = async (args: Record<string, unknown>) => {
     if (!current()) throw new Error('작업공간이 바뀌었습니다.')
+    if (!available()) throw new RadioVoiceRetryable('방송국 연결을 확인한 후 다시 시도해 주세요.')
     const response = await apiMutate<unknown>('POST', endpoint, {
       ...target, mode: 'invoke', arguments: { tool: 'radio_voices', arguments: args },
     }, { signal, cache: 'no-store', timeoutMs: DEFAULT_POST_TIMEOUT_MS })
     if (!current()) throw new Error('작업공간이 바뀌었습니다.')
     if (!response.ok) {
       if (response.error.status === 401 || response.error.status === 403) denied()
-      throw new Error('응답을 확인하지 못했습니다. 다시 요청하기 전에 현재 상태를 확인해 주세요.')
+      const Failure = response.error.retryable ? RadioVoiceRetryable : Error
+      throw new Failure('응답을 확인하지 못했습니다. 다시 요청하기 전에 현재 상태를 확인해 주세요.')
     }
     const reply = response.value
     if (!isRecord(reply) || !isRecord(reply.result)) throw new Error('Radio 애드온의 응답을 확인해 주세요.')
     if (reply.status === 'failed_before_effect') {
+      if (reply.result.code === 'controller_busy') throw new RadioVoiceRetryable('앞선 요청이 처리 중입니다.')
       if (reply.result.code === 'unknown_tool') throw new Error('목소리 설정을 지원하는 Radio 애드온을 설치해 주세요.')
       throw new Error(typeof reply.result.message === 'string' ? reply.result.message : '설정을 확인해 주세요.')
     }
-    if (reply.status !== 'confirmed') throw new Error('처리 결과가 불확실합니다. 다시 시도하기 전에 설정을 다시 읽어 주세요.')
+    if (reply.status !== 'confirmed') throw new RadioVoiceRetryable('처리 결과가 불확실합니다. 다시 시도하기 전에 설정을 다시 읽어 주세요.')
     return reply.result
   }
   return {
@@ -136,6 +142,10 @@ export function bindRadioVoices(instance: LaneAddonInstanceRow, epoch: number, s
     },
     async listen(id: string, keep: () => boolean) {
       for (let count = 0; current() && keep(); count++) {
+        if (!available()) {
+          await waitForPoll(signal, 1000)
+          continue
+        }
         const result = await invoke({ action: 'preview_result', preview_id: id })
         if (result.state !== 'pending') return previewAudio(result)
         await waitForPoll(signal, Math.min(2500, 450 + 150 * count))

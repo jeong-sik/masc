@@ -1433,9 +1433,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
       ${settingsFirst && (isAdmin ? declarationCard
         : html`<div role="status" className="wka-card">Add-on 설정은 관리자만 열 수 있습니다.</div>`)}
 
-      ${canAdminAddons && detailVisible && playerTarget && selectedInstance && radioVoiceCandidate(selectedInstance) && html`
+      ${isAdmin && detailVisible && playerTarget && selectedInstance && radioVoiceCandidate(selectedInstance) && html`
         <${AddonRadioVoices} key=${JSON.stringify([epoch, selectedInstance.instance_id, selectedInstance.incarnation])}
-          instance=${selectedInstance} epoch=${epoch} />
+          instance=${selectedInstance} epoch=${epoch} unavailable=${!!rackError} />
       `}
 
       ${canAdminAddons && detailVisible && playerTarget && selectedInstance && mediaCandidate(selectedInstance) && html`

@@ -11,7 +11,7 @@ import type { RadioVoices } from './radio-voices'
 import type { LaneAddonInstanceRow } from './types'
 
 const instance: LaneAddonInstanceRow = {
-  instance_id: 'radio-lab', incarnation: 'fresh-version', addon_id: 'studio-fm', title: 'Radio',
+  instance_id: 'radio-lab', incarnation: 'radio-lab', addon_id: 'studio-fm', title: 'Radio',
   revision: 'installed', run_id: 'station', phase: { kind: 'attached' }, runtime_presence: 'live',
   action_schema: null, observation_seq: 1, rows_count: 0,
   package: { id: 'studio-fm', ui_category: 'voice_media', exported_tools: ['radio_speak', 'radio_status'] },
@@ -161,6 +161,7 @@ it('requires a real mapping and distinct confirmations for a paid preview and a 
   expect(calls).toHaveLength(1)
   fireEvent.click(screen.getByRole('button', { name: '확인하고 미리 듣기' }))
   await screen.findByRole('alert')
+  expect(screen.queryByRole('button', { name: '결과만 다시 받기' })).toBeNull()
   expect(calls[1]).toMatchObject({ action: 'preview', allow_paid: true, route: { model: 'cloud', voice: 'radio.dj' } })
   expect(save.disabled).toBe(true)
   fireEvent.click(screen.getByRole('checkbox'))
@@ -190,7 +191,7 @@ it('blocks unknown future settings instead of silently dropping them on save', a
 })
 
 it('opens only the addressed Radio in the actual Add-ons detail and uses its current incarnation', async () => {
-  const first = { ...instance, instance_id: 'other-radio', incarnation: 'first-version', title: 'First radio' }
+  const first = { ...instance, instance_id: 'other-radio', incarnation: 'other-radio', title: 'First radio' }
   const rack = {
     instances: [first, instance], rows: [], coverage: [],
     configuration: {
@@ -222,4 +223,71 @@ it('opens only the addressed Radio in the actual Add-ons detail and uses its cur
     instance_id: instance.instance_id, expected_incarnation: instance.incarnation, mode: 'invoke',
     arguments: { tool: 'radio_voices', arguments: { action: 'status' } },
   }])
+})
+
+it('keeps a paid preview through same-speaker edits and save, retrying the original result after a transport error', async () => {
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:private')
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined)
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => undefined)
+  let release!: (value: Response) => void
+  const first = new Promise<Response>(resolve => { release = resolve })
+  let count = 0
+  const calls = stub(args => {
+    if (args.action === 'preview') return { state: 'pending', preview_id: previewId }
+    if (args.action === 'preview_result') return count++ ? ready : first
+    if (args.action === 'save') return { ...catalog, revision: 'd'.repeat(64),
+      speakers: catalog.speakers.map(p => p.speaker === args.speaker ? { ...p, profile: args.profile } : p) }
+    return catalog
+  })
+  const screen = await open()
+  fireEvent.change(screen.getByLabelText('우선 모델 선택'), { target: { value: 'cloud' } })
+  fireEvent.change(screen.getByLabelText('미리듣기 대사'), { target: { value: '원래 대사' } })
+  fireEvent.click(screen.getByRole('button', { name: '우선 미리 듣기' }))
+  fireEvent.click(screen.getByRole('button', { name: '확인하고 미리 듣기' }))
+  await waitFor(() => expect(count).toBe(1))
+  fireEvent.click(screen.getByRole('checkbox'))
+  fireEvent.click(screen.getByRole('button', { name: '화자 설정 저장' }))
+  await screen.findByText(/저장했습니다/)
+  await act(async () => release(Response.json({}, { status: 503 })))
+  const retry = await screen.findByRole('button', { name: '결과만 다시 받기' })
+  fireEvent.change(screen.getByLabelText('미리듣기 대사'), { target: { value: '새 대사' } })
+  fireEvent.change(screen.getByLabelText('말투 · 사투리'), { target: { value: '충청' } })
+  fireEvent.click(retry)
+  await screen.findByLabelText('미리듣기 재생')
+  expect(screen.getByText('원래 대사')).toBeTruthy()
+  expect(calls.filter(c => c.action === 'preview')).toHaveLength(1)
+  expect(calls.filter(c => c.action === 'preview_result').map(c => c.preview_id)).toEqual([previewId, previewId])
+})
+
+it('preserves a dirty draft through collapse and transient rack failure without accepting writes while suspended', async () => {
+  const calls = stub()
+  const screen = await open()
+  fireEvent.change(screen.getByLabelText('말투 · 사투리'), { target: { value: '경상' } })
+  const toggle = screen.getByRole('button', { name: /목소리 설정/ })
+  fireEvent.click(toggle)
+  fireEvent.click(toggle)
+  expect((screen.getByLabelText('말투 · 사투리') as HTMLInputElement).value).toBe('경상')
+  const save = screen.getByRole('button', { name: '화자 설정 저장' })
+  const renderAgain = (unavailable: boolean) => screen.rerender(html`
+    <${AddonRadioVoices} instance=${instance} epoch=${currentSessionEpoch()} unavailable=${unavailable} />
+  `)
+  renderAgain(true)
+  expect(screen.queryByRole('button', { name: '화자 설정 저장' })).toBeNull()
+  await act(async () => { fireEvent.click(save) })
+  renderAgain(false)
+  expect((screen.getByLabelText('말투 · 사투리') as HTMLInputElement).value).toBe('경상')
+  expect(calls).toEqual([{ action: 'status' }])
+})
+
+it('lets an operator edit the wording of a profile whose existing optional backchannel voice is offline', async () => {
+  const data = { ...catalog, speakers: [{ ...catalog.speakers[0], profile: { ...catalog.speakers[0]?.profile,
+    backchannel_models: [{ model: 'preset', voice: 'M2' }] } }],
+    models: [...catalog.models, { ...model, model: 'preset', label: '오프라인', available: false, voice_required: false, voices: [] }] }
+  const calls = stub(() => data)
+  const screen = await open()
+  fireEvent.change(screen.getByLabelText('말투 · 사투리'), { target: { value: '전라' } })
+  fireEvent.click(screen.getByRole('button', { name: '화자 설정 저장' }))
+  await waitFor(() => expect(calls[1]).toMatchObject({ revision, action: 'save', profile: {
+    dialect: '전라', backchannel_models: [{model: 'preset', voice: 'M2'}],
+  }}))
 })

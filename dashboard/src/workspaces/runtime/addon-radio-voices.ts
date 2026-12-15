@@ -4,13 +4,13 @@ import { authSession, canManageWorkspaceContent, sessionEpoch } from '../../core
 import { html } from '../../lib/html'
 import { RadioVoicePlan } from './radio-voice-plan'
 import {
-  bindRadioVoices, canUse, radioVoiceCandidate, type RadioVoiceModel, type RadioVoiceProfile,
+  bindRadioVoices, canUse, radioVoiceCandidate, RadioVoiceRetryable, type RadioVoiceModel, type RadioVoiceProfile,
   type RadioVoiceRoute, type RadioVoices, type RadioVoiceSession, type VoiceSection,
 } from './radio-voices'
 import type { LaneAddonInstanceRow } from './types'
 import './addon-radio-voices.css'
 
-interface Props { instance: LaneAddonInstanceRow; epoch: number }
+interface Props { instance: LaneAddonInstanceRow; epoch: number; unavailable?: boolean }
 interface Audition { route: RadioVoiceRoute; label: string; text: string; back: boolean; paid: boolean }
 type Clip = { sample: Audition; id?: string; audio?: Blob; error?: string }
 
@@ -52,7 +52,7 @@ function Player({ audio }: { audio: Blob }) {
   return html`<audio controls preload="metadata" aria-label="미리듣기 재생" ref=${ref} />`
 }
 
-function Desk({ session }: { session: RadioVoiceSession }) {
+function Desk({ session, visible }: { session: RadioVoiceSession; visible: boolean }) {
   const [catalog, setCatalog] = useState<RadioVoices | null>(null)
   const [selected, select] = useState('')
   const [section, setSection] = useState<VoiceSection>('models')
@@ -72,10 +72,14 @@ function Desk({ session }: { session: RadioVoiceSession }) {
   const dirty = JSON.stringify(profileOf(draft)) !== JSON.stringify(profileOf(person?.profile ?? {}))
   const routes = [...draft.models ?? [], ...draft.backchannel_models ?? []]
   const hasCost = !draft.models?.length || routes.some(route => catalog?.models.find(m => m.model === route.model)?.may_charge)
-  const invalid = routes.some(route => {
+  const invalid = (['models', 'backchannel_models'] as const).find(key => draft[key]?.some(route => {
     const model = catalog?.models.find(m => m.model === route.model)
-    return !model || !canUse(route, model, selected)
-  })
+    if (!model) return true
+    if (canUse(route, model, selected)) return false
+    // An offline optional preset may be saved unchanged, even if it cannot be auditioned now.
+    return model.voice_required || model.speaker_mapping || !person?.profile[key]?.some(previous =>
+      previous.model === route.model && previous.voice === route.voice)
+  }))
 
   function stopPreview() {
     ++generation.current
@@ -90,11 +94,10 @@ function Desk({ session }: { session: RadioVoiceSession }) {
     setNotice('')
     setAck(false)
     setConfirm(null)
-    if (!listening) setClip(null)
   }
   function pick(next: RadioVoices, speaker: string) {
     const chosen = next.speakers.find(row => row.speaker === speaker) ?? next.speakers[0]
-    stopPreview()
+    if (chosen?.speaker !== selected) stopPreview()
     setSection('models')
     select(chosen?.speaker ?? '')
     change(chosen?.profile ?? {})
@@ -140,7 +143,7 @@ function Desk({ session }: { session: RadioVoiceSession }) {
       const audio = await session.listen(id, current)
       if (audio && current()) setClip({ sample, id, audio })
     } catch (error) {
-      if (current()) setClip({ sample, id, error: message(error) })
+      if (current()) setClip({ sample, id: error instanceof RadioVoiceRetryable ? id : undefined, error: message(error) })
     } finally {
       if (current()) { working.current = false; setListening(false) }
     }
@@ -221,10 +224,11 @@ function Desk({ session }: { session: RadioVoiceSession }) {
                 ${listening && html`<p role="status">합성 중입니다. 창을 닫아도 이미 보낸 요청은 계속됩니다.</p>`}
                 ${clip.error && html`<p role="alert">${clip.error}</p>`}
                 ${clip.error && clip.id && html`<button type="button" onClick=${() => void listen(clip.sample, clip.id)}>결과만 다시 받기</button>`}
-                ${clip.audio && html`<${Player} audio=${clip.audio} />`}
+                ${visible && clip.audio && html`<${Player} audio=${clip.audio} />`}
               </div>
             `}
           </div>
+          ${invalid && html`<p role="alert">${invalid === 'models' ? '본 대사' : '맞장구'}에서 등록된 목소리를 선택해 주세요.</p>`}
           ${dirty && hasCost && html`
             <label className="rv-ack">
               <input type="checkbox" checked=${ack}
@@ -248,7 +252,9 @@ function Desk({ session }: { session: RadioVoiceSession }) {
   `
 }
 
-function RadioConnection({ instance, epoch }: Props) {
+function RadioConnection({ instance, epoch, unavailable, visible }: Props & { visible: boolean }) {
+  const usable = useRef(!unavailable)
+  useLayoutEffect(() => { usable.current = !unavailable }, [unavailable])
   const [connection, setConnection] = useState<RadioVoiceSession | null>(null)
   const [denied, setDenied] = useState(false)
   useLayoutEffect(() => {
@@ -257,25 +263,30 @@ function RadioConnection({ instance, epoch }: Props) {
       lifetime.abort()
       setConnection(null)
       setDenied(true)
-    }))
+    }, () => usable.current))
     return () => lifetime.abort()
   }, [epoch, instance.instance_id, instance.incarnation])
   if (denied) return html`<p role="alert">운영자 권한을 확인해 주세요.</p>`
   if (!connection) return html`<p role="status">같은 작업공간의 관리자 화면에서 열어 주세요.</p>`
-  return html`<${Desk} session=${connection} />`
+  return html`<${Desk} session=${connection} visible=${visible} />`
 }
 
-export function AddonRadioVoices({ instance, epoch }: Props) {
-  const [open, setOpen] = useState(false)
+export function AddonRadioVoices({ instance, epoch, unavailable }: Props) {
+  const [expanded, setExpanded] = useState<boolean | null>(null)
+  const open = !!expanded && !unavailable
   if (!radioVoiceCandidate(instance) || !canManageWorkspaceContent(authSession.value) || sessionEpoch.value !== epoch) return null
   return html`
     <section className="radio-voices" aria-label="Radio 목소리">
-      <button type="button" className="rv-toggle" aria-expanded=${open} onClick=${() => setOpen(!open)}>
+      <button type="button" className="rv-toggle" aria-expanded=${open} disabled=${unavailable} onClick=${() => setExpanded(!expanded)}>
         <${AudioLines} size=${19} /><strong>목소리 설정</strong><span>화자별 모델 · 맞장구 · 미리듣기</span>
         <${ChevronDown} size=${17} />
       </button>
-      ${open && html`<${RadioConnection} key=${JSON.stringify([epoch, instance.instance_id, instance.incarnation])}
-        instance=${instance} epoch=${epoch} />`}
+      ${expanded !== null && html`
+        <div hidden=${!open}>
+          <${RadioConnection} key=${JSON.stringify([epoch, instance.instance_id, instance.incarnation])}
+            instance=${instance} epoch=${epoch} unavailable=${unavailable} visible=${open} />
+        </div>
+      `}
     </section>
   `
 }

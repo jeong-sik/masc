@@ -80,9 +80,9 @@ function discussion(raw: unknown) {
   const { hostname, pathname } = new URL(url)
   const api = hostname === 'api.github.com'
   const match = api
-    ? /^\/repos\/([\w.-]+\/[\w.-]+)\/(pulls|issues)\/([1-9]\d*)(?:\/(?:comments|reviews))?\/?$/.exec(pathname)
-    : /^\/([\w.-]+\/[\w.-]+)\/(pull|issues)\/([1-9]\d*)(\/files)?\/?$/.exec(pathname)
-  if (!match || (match[4] && match[2] !== 'pull')) return null
+    ? /^\/repos\/([\w.-]+\/[\w.-]+)\/(pulls|issues)\/([1-9]\d*)(?:\/(comments|reviews|files))?\/?$/.exec(pathname)
+    : /^\/([\w.-]+\/[\w.-]+)\/(pull|issues)\/([1-9]\d*)(?:\/(files))?\/?$/.exec(pathname)
+  if (!match || (match[4] === 'files' && match[2] === 'issues')) return null
   const kind: ThreadKind = match[2] === 'issues' ? 'issue' : 'pull_request'
   return { href: api ? null : url, repo: match[1]!, kind, number: match[3]! }
 }
@@ -131,7 +131,7 @@ export function githubDiscussion(row: Row, wrapper: Row, args: Row | null, kind:
       if (!target || target.number !== String(number)) return null
       repos.push(target.repo)
       if (target.kind === expected) href ??= target.href
-      else if (!pull || source !== row) return null
+      else if (!pull || source === pull) return null
     }
   }
   const project = githubRepository(args, collection ? [...sources, collection] : sources, repos)
@@ -147,6 +147,17 @@ export function githubCommentLink(row: Row, parents: readonly Row[], args: Row |
   const repo = urlSlug(row.url)
   if (!target?.href || !githubRepository(args, [row, ...parents], repo ? [target.repo, repo] : [target.repo])) return null
   if (![args, row, ...parents].every(source => matchesThread(source, target.kind, target.number))) return null
+  const api = serviceLink(row.url, 'api.github.com')
+  const comment = api && /^\/repos\/[\w.-]+\/[\w.-]+\/(?:(issues|pulls)\/comments|pulls\/([1-9]\d*)\/reviews)\/([1-9]\d*)\/?$/.exec(new URL(api).pathname)
+  if (comment) {
+    const [, kind, pull, id] = comment
+    if (kind !== 'issues' && (target.kind !== 'pull_request' || !sameNumber(pull, target.number))) return null
+    const prefix = kind === 'issues' ? '#issuecomment-' : kind === 'pulls' ? '#discussion_r' : '#pullrequestreview-'
+    for (const link of links) {
+      const hash = link?.href && new URL(link.href).hash
+      if (hash && hash !== prefix + id) return null
+    }
+  }
   for (const raw of parents.flatMap(discussionLinks)) {
     if (asString(raw)) links.push(discussion(raw))
   }

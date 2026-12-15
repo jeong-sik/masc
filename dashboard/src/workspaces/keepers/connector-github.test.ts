@@ -91,6 +91,30 @@ describe('Recorded GitHub results', () => {
     expect(conflict.queryByRole('link')).toBeNull()
   })
 
+  it('checks issue coordinates on both the wrapper and row without treating the nested PR as an issue', () => {
+    const url = api + '/issues/7'
+    const result = (outer: string, nested: string) => connectorResult('github_fetch_issue', {
+      url: outer, issue: { ...pr, url, html_url: pull, pull_request: { html_url: pull, url: nested } },
+    })
+    const nested = api + '/pulls/7'
+    expect(result(url, nested)).toMatchObject({ items: [{ href: pull }] })
+    expect(result(url, url)).toMatchObject({ items: [{ href: null }] })
+    expect(result(api + '/issues/8', nested)).toMatchObject({ items: [{ href: null }] })
+    expect(result(url + '/files', nested)).toMatchObject({ items: [{ href: null }] })
+  })
+
+  it('uses a recorded PR files link only when its REST coordinates agree', () => {
+    const result = (url: string, display_url?: string) => connectorResult('github_pull_request_read',
+      { display_url, url, files: [{ filename: 'guide.md' }] }, { method: 'get_files', pull_number: 7 })
+    const browser = pull + '/files'
+    const files = api + '/pulls/7/files'
+    expect(result(files, browser)).toMatchObject({ kind: 'changes', href: browser })
+    expect(result(files)).toMatchObject({ kind: 'changes', href: undefined })
+    for (const url of [api + '/pulls/8/files', api + '/issues/7/files', files.replace('/guide/', '/other/')]) {
+      expect(result(url, browser)).toMatchObject({ kind: 'changes', href: undefined })
+    }
+  })
+
   it.each([
     { number: 8 },
     { base: { repo: { full_name: 'team/other' } } },
@@ -127,6 +151,23 @@ describe('Recorded GitHub results', () => {
       { body: 'API only', url: api + '/pulls/7/comments' },
     ] }, { pull_number: 7 })
     expect(view.getAllByRole('link').map(link => link.getAttribute('href'))).toEqual([href])
+  })
+
+  it('keeps browser anchors on the recorded comment or review of the same PR', () => {
+    const entry = (path: string, anchor: string) => ({
+      body: 'Review', url: api + path, _links: { html: { href: pull + anchor } },
+    })
+    const comments = [
+      entry('/pulls/comments/42', '#discussion_r43'),
+      entry('/pulls/8/reviews/42', '#pullrequestreview-42'),
+      entry('/pulls/7/reviews/42', '#pullrequestreview-43'),
+      entry('/pulls/7/reviews/42', '#pullrequestreview-42'),
+      entry('/issues/comments/42', '#issuecomment-42'),
+    ]
+    expect(connectorResult('github_fetch_pr_comments', { comments })).toMatchObject({ items: [
+      { href: null }, { href: null }, { href: null },
+      { href: pull + '#pullrequestreview-42' }, { href: pull + '#issuecomment-42' },
+    ] })
   })
 
   it('does not substitute a commit or comparison for the requested PR changes', () => {

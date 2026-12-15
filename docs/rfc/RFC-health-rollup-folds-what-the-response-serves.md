@@ -270,7 +270,7 @@ Native stack 두 층이다.
 처음 추정은 4파일, 80~150줄이었다. 두 까닭으로 더 크다.
 
 - snapshot 레코드가 typed 구역을 들어야 한다. 지금은 JSON 만 든다(`lib/server/server_full_health_observation.mli:4-14`).
-- `operator_summary` 를 직접 부르는 시험이 넷 더 있다. `test_tla_source_events.ml:101`, `test_runtime_config_validity.ml:4916`, `test_server_auxiliary_startup.ml:270`, `test_server_skill_catalog_health.ml:74` 다.
+- `test_rocq_source_events.ml`, `test_runtime_config_validity.ml`, `test_server_auxiliary_startup.ml`, `test_server_skill_catalog_health.ml`에서도 `operator_summary`를 직접 호출한다.
 
 `make_health_json` 은 시험이 쓰는 한 번에 다 하는 계산이다(`server_routes_http_runtime.mli:118-124`).
 L2 뒤로는 probe 구역, snapshot 구역, `fold` 결과를 함께 낸다.

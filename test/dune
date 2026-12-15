@@ -2842,7 +2842,6 @@
 (include stanzas/test_dashboard_keeper_create_owner.inc)
 
 (include stanzas/test_dashboard_rocq.inc)
-(include stanzas/test_dashboard_tla_specs.inc)
 (include stanzas/test_native_file_change.inc)
 (include stanzas/test_rocq_source_events.inc)
 

@@ -60,7 +60,37 @@ let invalid () =
       ("ce-data","not-the-body")::binary];
   check bool "corrupt retained context" true (Result.is_error (E.restore {|["binary",{}]|}))
 
+let strict_attributes () =
+  let extra = body {|,"priority":1,"active":false,"datacontenttype":"text/plain","data":"x"|} in
+  let repeated = ("ce-priority","1")::("ce-active","false")::headers in
+  let _, event = ok (structured ~headers:repeated extra) in
+  check bool "header repeats preserve original types" true
+    (member "active" event = `Bool false && member "priority" event = `Int 1);
+  check bool "noncanonical repeated integer" true
+    (Result.is_error (structured ~headers:(("ce-priority","01")::headers) extra));
+  let read mime bytes = ok (decode ~body:bytes (("content-type",mime)::binary)) |> snd in
+  check bool "UTF-16 stays opaque even for coincidentally UTF-8 bytes" true
+    (member "data_base64" (read "text/plain; charset=utf-16le" "A\000") = `String "QQA=");
+  check bool "JSON subtype" true (member "data" (read "text/json" "0") = `Int 0);
+  check bool "quoted parameter" true
+    (member "data" (read {|text/plain; charset="utf-8"; profile="a;b"|} "한글") = `String "한글");
+  let uri source = Printf.sprintf {|{"id":"x","type":"x","specversion":"1.0","source":%S}|} source in
+  List.iter (fun source -> ignore (ok (structured (uri source))))
+    ["https://[::1]:8080/topic"; "urn:studio:signal"; "../project:read"; "scope"; "/a%20b"; "#origin"];
+  List.iter (fun source -> check bool source true (Result.is_error (structured (uri source))))
+    ["1:bad";"/bad[path";"//[broken";"https://host:abc/path";"/foo%2";":empty"];
+  ignore (ok (structured (body {|,"time":"2026-01-01t12:00:00z","data":"https://example.org//"|})));
+  List.iter (fun extra -> check bool "invalid metadata or data" true
+    (Result.is_error (structured (body extra))))
+    [{|,"dataschema":"1:bad"|};{|,"time":"2026-01-01T12:00:00+0900"|};
+     {|,"datacontenttype":"text/plain","data":false|};{|,"datacontenttype":"text/plain","data":{}|};
+     {|,"datacontenttype":"text/plain; charset"|};{|,"datacontenttype":"text/plain; charset=\"oops" |};
+     {|/*comment*/|}];
+  check bool "invalid binary JSON" true
+    (Result.is_error (decode ~body:"true /*comment*/" (("content-type","application/json")::binary)))
+
 let cases = [
+  test_case "explicit content types, URI references and canonical headers" `Quick strict_attributes;
   test_case "occurrence, source identity and context round trip" `Quick same_event;
   test_case "typed JSON, opaque bytes and missing values" `Quick payloads;
   test_case "malformed events and ambiguous transport" `Quick invalid;

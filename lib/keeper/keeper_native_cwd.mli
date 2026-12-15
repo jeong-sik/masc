@@ -62,3 +62,16 @@ val existing_private_workspaces :
 (** Read the already existing official-client workspaces without creating a
     directory, changing permissions or following a symlink. Missing client
     folders are absent; unreadable or non-owned folders remain errors. *)
+
+val base_folder
+  :  config_dir:string option
+  -> canonical_base:string
+  -> (string option, string) result
+(** [<config_dir>/official-clients/<sha256 of canonical_base>]: the folder
+    that holds every private workspace and HOME {!resolve}, {!codex_home} and
+    {!muse_home} make for that base path, whatever the Keeper. It does not
+    hold the host tree {!resolve} makes under the base path for a Keeper
+    whose sandbox mounts one. [canonical_base] is the [Unix.realpath] of an
+    existing base path. [Ok None] when those folders are never made in
+    [config_dir]: it is [None] or lies inside the base path. [Error] names a
+    relative [config_dir]. Creates, checks and removes nothing. *)

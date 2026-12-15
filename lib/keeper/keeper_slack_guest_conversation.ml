@@ -81,15 +81,18 @@ let guests_dirname = "slack-guests"
 let conversations_dirname = "conversations"
 let conversation_extension = ".jsonl"
 
-let path ~base_path key =
+let guests_dir ~base_path ~engine_name =
   List.fold_left
     Filename.concat
     (Common.keepers_runtime_dir_of_base ~base_path)
-    [ key.engine_name
-    ; guests_dirname
-    ; conversations_dirname
-    ; file_stem key ^ conversation_extension
-    ]
+    [ engine_name; guests_dirname ]
+;;
+
+let path ~base_path key =
+  List.fold_left
+    Filename.concat
+    (guests_dir ~base_path ~engine_name:key.engine_name)
+    [ conversations_dirname; file_stem key ^ conversation_extension ]
 ;;
 
 type turn =

@@ -714,6 +714,20 @@ let pending_identity_is_duplicated (entries : pending_selection list) =
   loop Keeper_event_queue.Stimulus_identity_set.empty entries
 ;;
 
+let duplicate_fork state =
+  let seen = lazy (Hashtbl.create 16) in
+  let duplicate source =
+    match Keeper_event_queue.fork_completion source with
+    | None -> false
+    | Some c ->
+      let seen = Lazy.force seen in
+      if Hashtbl.mem seen c.fk_id then true
+      else (Hashtbl.add seen c.fk_id (); false) in
+  List.exists (fun (entry : pending_selection) -> duplicate entry.source) state.pending_entries
+  || List.exists (fun (entry : outbox_entry) -> List.exists duplicate entry.stimuli)
+       state.transition_outbox
+;;
+
 let validate_state state =
   if Int64.compare state.revision 0L < 0
   then Error "event queue revision must not be negative"
@@ -735,6 +749,8 @@ let validate_state state =
     let arrivals = List.map (fun entry -> entry.arrival) state.pending_entries in
     List.length (List.sort_uniq Int64.compare arrivals) <> List.length arrivals
   then Error "event queue pending arrival number is duplicated"
+  else if duplicate_fork state
+  then Error "fork already has a pending or unprojected result"
   else if pending_identity_is_duplicated state.pending_entries
   then Error "event queue pending source identity is duplicated"
   else if

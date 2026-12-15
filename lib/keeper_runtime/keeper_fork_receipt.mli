@@ -4,6 +4,8 @@ module Owner = Keeper_event_queue_owner_lock
 module Q = Keeper_event_queue
 module State = Keeper_event_queue_state
 
+val path : owner:Owner.t -> directory:string -> id:string -> string
+
 val consumed :
   owner:Owner.t -> directory:string -> state:State.t -> source:Q.stimulus ->
   otherwise:(unit -> (bool, string) result) -> (bool, string) result

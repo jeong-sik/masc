@@ -2352,9 +2352,9 @@ let project_selected_outbox_entry_unlocked
         let* () = Keeper_verdict_receipt.record ~owner ~directory previous in
         Keeper_board_attention_receipt.record ~owner ~directory
           (State.transition_source previous.transition) in
-    let* () = append_before_retire state entry in
     let* fork = Keeper_fork_receipt.record_projected ~owner ~state
         ~directory:(keeper_runtime_dir_of_owner owner) entry in
+    let* () = append_before_retire state entry in
     let* () =
       if fork || Keeper_verdict_receipt.is_verdict entry.receipt
          || Option.is_some (board_identity (State.transition_source entry.receipt.transition)) then
@@ -2535,6 +2535,10 @@ module For_testing = struct
   let recover_retained_verdict_with ~save_receipt ~sync_receipt ~base_path ~keeper_name stimulus =
     enqueue_verdict_with ~save_receipt ~sync_receipt ~retained_verdict:(fun _ -> Ok Delivered)
       ~after_commit:ignore ~base_path ~keeper_name stimulus
+  ;;
+
+  let fork_receipt_path owner ~id =
+    Keeper_fork_receipt.path ~owner ~directory:(keeper_runtime_dir_of_owner owner) ~id
   ;;
 
   let board_receipt_path owner ~candidate_id =

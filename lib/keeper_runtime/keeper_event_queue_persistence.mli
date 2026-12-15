@@ -363,6 +363,7 @@ module For_testing : sig
   (** Inject failure on the initial retained-receipt write or its
       confirmation without changing the queue checkpoint callbacks. *)
 
+  val fork_receipt_path : owner_identity -> id:string -> string
   val board_receipt_path : owner_identity -> candidate_id:string -> string
   val verdict_receipt_path : owner_identity -> post_id:string -> string
 

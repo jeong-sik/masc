@@ -10,11 +10,19 @@ let digest fields =
   Agent_core_sha256.(to_hex (digest_string bytes))
 ;;
 
+let key ~owner ~id =
+  let keeper = Keeper_id.Keeper_name.to_string (Owner.keeper_name owner) in
+  digest ["masc.keeper.fork-admission.v1";keeper;id]
+;;
+
+let path ~owner ~directory ~id =
+  Filename.concat directory ("fork-admission-" ^ key ~owner ~id ^ ".sha256")
+;;
+
 let inspect ~owner ~directory (source : Q.stimulus) (event : Q.fork_completion) =
   let* () = Q.validate_fork_completion source in
-  let keeper = Keeper_id.Keeper_name.to_string (Owner.keeper_name owner) in
-  let key = digest ["masc.keeper.fork-admission.v1";keeper;event.fk_id] in
-  let path = Filename.concat directory ("fork-admission-" ^ key ^ ".sha256") in
+  let key = key ~owner ~id:event.fk_id in
+  let path = path ~owner ~directory ~id:event.fk_id in
   (* The source digest covers the receipt and destination. Neither a
      priority change nor a clock correction changes that destination. *)
   let immutable = State.source_snapshot_ref {source with urgency=Normal;arrived_at=0.} in
@@ -49,12 +57,16 @@ let consumed ~owner ~directory ~state ~source ~otherwise =
 ;;
 
 let validate_replacement ~current ~next =
+  let previous = lazy (
+    let by_arrival = Hashtbl.create 16 in
+    List.iter (fun (prior:State.pending_selection) ->
+      if Option.is_some (Q.fork_completion prior.source) then
+        Hashtbl.replace by_arrival prior.arrival prior.source) (State.pending_selections current);
+    by_arrival) in
   let preserves (entry:State.pending_selection) =
     Option.is_none (Q.fork_completion entry.source)
-    || List.exists (fun (prior:State.pending_selection) ->
-         Int64.equal entry.arrival prior.arrival
-         && Q.admission_identity_equal entry.source prior.source)
-         (State.pending_selections current) in
+    || Option.exists (Q.admission_identity_equal entry.source)
+         (Hashtbl.find_opt (Lazy.force previous) entry.arrival) in
   if List.for_all preserves (State.pending_selections next) then Ok ()
   else Error "a fork must enter through exact, one-shot queue admission"
 ;;

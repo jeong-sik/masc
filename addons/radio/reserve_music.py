@@ -207,10 +207,14 @@ class MusicReserve:
 
     @staticmethod
     def _playable(air, ids):
-        if not ids or not air.config.station.prefer_auto_sources:
-            return set(ids)
-        tracks = air.store.tracks_by_id(list(ids))
-        sources = air.store.auto_sources(list(tracks.values()), air.config.recording_access,
+        # A request can still name this video. The unattended desk must
+        # never announce an upload the station found cannot be embedded.
+        access = air.config.recording_access
+        available = set(ids) - access.unavailable_youtube_embeds
+        if not available or not air.config.station.prefer_auto_sources:
+            return available
+        tracks = air.store.tracks_by_id(list(available))
+        sources = air.store.auto_sources(list(tracks.values()), access,
                                          file_ready=lambda *_: False)
         return {k for k, options in sources.items() if TrackSource.YOUTUBE in options}
 
@@ -233,6 +237,10 @@ class MusicReserve:
         st = air.config.station
         for ch in st.channels:
             now = air.clock()
+            # The retry delay only limits preparation. Withdraw a superseded
+            # intro immediately, even while synthesis is still throttled.
+            if (prior := self.prepared.get(ch.id)) and prior.station_revision != st.revision:
+                self.prepared.pop(ch.id)
             if ch.id not in plan.channels or now < self.retry.get(ch.id, 0):
                 continue
             opening = self._opening(air, ch, now)
@@ -241,8 +249,7 @@ class MusicReserve:
                 continue
             key, day, deadline = opening
             pick = self.prepared.get(ch.id)
-            if (pick and (pick.programme, pick.day, pick.station_revision) == (key, day, st.revision)
-                    and self.hint(air, ch.id, now)):
+            if pick and (pick.programme, pick.day) == (key, day) and self.hint(air, ch.id, now):
                 continue
             self.prepared.pop(ch.id, None)
             self.retry[ch.id] = now + min(plan.after_seconds, 60)
@@ -281,7 +288,8 @@ class MusicReserve:
 
     def hint(self, air, channel, now):
         pick = self.prepared.get(channel)
-        if (pick and now + pick.clip.duration + pick.recording.seconds + AIR_TICK_SECONDS <= pick.clip.rotation.end
+        if (pick and pick.station_revision == air.config.station.revision
+                and now + pick.clip.duration + pick.recording.seconds + AIR_TICK_SECONDS <= pick.clip.rotation.end
                 and voice_stamp(air.store.audio_dir, pick.clip.filename) == pick.stamp):
             return pick.clip
         return None

@@ -729,6 +729,7 @@ class Recording:
 class RecordingAccess:
     alternatives: tuple[Recording, ...]
     local_pins: dict[str, str]
+    unavailable_youtube_embeds: frozenset[str]
 
 
 def _recordings(groups: list) -> tuple[Recording, ...]:
@@ -923,6 +924,7 @@ class StationConfig:
     review_prepared_replies: bool = False
     station_music: bool = True
     prefer_auto_sources: bool = False
+    unavailable_youtube_embeds: tuple[str, ...] = ()
     one_play_per_day: bool = False
     repeat_break_music: bool = True
     recordings: tuple[Recording, ...] = ()
@@ -1323,7 +1325,7 @@ class StationConfig:
             "explicit_panel_turns", "review_prepared_replies",
             "max_consecutive_spots", "auto_dj_enabled", "one_song_ahead", "trust_cf_headers",
             "allow_open_hosting", "default_host", "script_delivery", "station_music", "one_play_per_day",
-            "repeat_break_music", "prefer_auto_sources",
+            "repeat_break_music", "prefer_auto_sources", "unavailable_youtube_embeds",
         }, "[station]")
 
         name = plain(st.get("name", "MASC Radio"), 80)
@@ -1409,6 +1411,11 @@ class StationConfig:
         repeat_break_music = st.get("repeat_break_music", True)
         if type(repeat_break_music) is not bool:
             raise ValueError("repeat_break_music must be a boolean")
+        unavailable = st.get("unavailable_youtube_embeds", [])
+        if not isinstance(unavailable, list) or not all(
+            isinstance(video, str) and VIDEO_RE.fullmatch(video) for video in unavailable
+        ):
+            raise ValueError("unavailable_youtube_embeds must be a list of YouTube video IDs")
         recordings = _recordings(raw.get("recordings", []))
         default_host = handle(st["default_host"]) if st.get("default_host") else None
 
@@ -1497,6 +1504,7 @@ class StationConfig:
             explicit_panel_turns=explicit_panel_turns, review_prepared_replies=review_replies,
             station_music=station_music, prefer_auto_sources=prefer_auto_sources, one_play_per_day=one_play_per_day,
             repeat_break_music=repeat_break_music, recordings=recordings,
+            unavailable_youtube_embeds=tuple(sorted(set(unavailable))),
             pre_break_seconds=pre_break, max_pre_break_seconds=max_pre_break,
             break_reminder_seconds=break_reminder, standby_failover_seconds=standby_failover,
             standby_offer_timeout_seconds=standby_timeout, idle_spot_delay_seconds=idle_delay,
@@ -1513,6 +1521,8 @@ class StationConfig:
         snapshot = asdict(cfg)
         if not cfg.studio:
             snapshot.pop("studio")
+        if not unavailable:
+            snapshot.pop("unavailable_youtube_embeds")
         if not local_voices:
             snapshot.pop("local_voices")
         if not speech:
@@ -1712,15 +1722,12 @@ class LiveConfig:
         return self._apply_dynamic(self._station)
 
     @property
-    def approved_recordings(self) -> tuple[Recording, ...]:
-        return self.recording_access.alternatives
-
-    @property
     def recording_access(self) -> RecordingAccess:
-        """A failed reload withdraws alternatives but keeps the last valid file pins."""
-        groups = self.station.recordings
-        pins = {tid: pin for group in groups for tid, pin in group.local_sha256.items()}
-        return RecordingAccess(() if self.last_error else groups, pins)
+        """A failed reload keeps file pins and exclusions while withdrawing alternatives."""
+        station = self.station
+        pins = {tid: pin for group in station.recordings for tid, pin in group.local_sha256.items()}
+        return RecordingAccess(() if self.last_error else station.recordings, pins,
+                               frozenset(station.unavailable_youtube_embeds))
 
     @property
     def spots(self) -> list[Spot]:

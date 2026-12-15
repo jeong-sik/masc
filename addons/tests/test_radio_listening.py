@@ -31,6 +31,11 @@ RECORDINGS += f'[recordings.local_sha256]\n"{LOCAL}" = "{hashlib.sha256(b"local-
 
 
 class RecordingTests(unittest.TestCase):
+    def test_unavailable_embeds_must_be_video_ids(self):
+        for values in ("ABCDEFGHIJK", ["/watch?v=ABCDEFGHIJK"], [None], ["abc"], ["apple:112244"]):
+            with self.subTest(values=values), self.assertRaises(ValueError):
+                StationConfig._parse_station_doc({"station": {"unavailable_youtube_embeds": values}})
+
     def test_require_unambiguous_canonical_ids(self):
         for entries in ([SONG], [SONG, SONG], [SONG, "/tmp/private.mp3"], [SONG, "https://example.org"]):
             with self.subTest(entries=entries), self.assertRaises(ValueError):
@@ -721,6 +726,23 @@ console.log(JSON.stringify({sources: [...sources], fallback: next.substitute ? "
                                 local_path=str(self.local), seconds=90)
         self.assertNotIn("alternatives", (await self.on_air())["track"])
         self.assertEqual((await self.client.get(url)).status, 404)
+
+    async def test_withdrawn_embed_leaves_other_approved_sources_and_primary_intact(self):
+        await self.air.tick()
+        first = await self.on_air()
+        self.assertEqual([t["id"] for t in first["track"]["alternatives"]], [LOCAL, "ABCDEFGHIJK"])
+        original = self.config_file.read_text()
+        self.config_file.write_text(original.replace(
+            "[station]", '[station]\nunavailable_youtube_embeds = ["ABCDEFGHIJK"]', 1,
+        ))
+        self.live.reload_strict()
+        current = await self.on_air()
+        self.assertEqual(current["id"], first["id"])
+        self.assertEqual(current["track"]["id"], SONG)
+        self.assertEqual([t["id"] for t in current["track"]["alternatives"]], [LOCAL])
+        self.config_file.write_text(original)
+        self.live.reload_strict()
+        self.assertEqual([t["id"] for t in (await self.on_air())["track"]["alternatives"]], [LOCAL, "ABCDEFGHIJK"])
 
     async def test_equal_metadata_and_a_legacy_video_cannot_choose_the_recording(self):
         self.config_file.write_text(MULTI_CHANNEL_TOML)

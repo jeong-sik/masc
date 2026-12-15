@@ -601,7 +601,7 @@ def build_app(
         return store.get_track(tid) or {"id": tid, "source": source, "title": cue["title"]}
 
     def other_recordings(track: dict):
-        return store.other_recordings(track, config.approved_recordings)
+        return store.other_recordings(track, config.recording_access)
 
     def music_slot(channel: str, item: dict) -> MusicSlot:
         if "started_at" in item:

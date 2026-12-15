@@ -1220,17 +1220,19 @@ class RadioStore:
                     yield ids, takes
 
     def other_recordings(
-        self, track: dict, groups: tuple[Recording, ...],
+        self, track: dict, access: RecordingAccess,
     ) -> Iterator[tuple[dict, str | None]]:
-        for _, takes in self._recording_sets([track], groups):
-            yield from (pair for pair in takes if pair[0]["id"] != track["id"])
+        for _, takes in self._recording_sets([track], access.alternatives):
+            for other, pin in takes:
+                if other["id"] != track["id"] and other["id"] not in access.unavailable_youtube_embeds:
+                    yield other, pin
 
     def auto_sources(self, tracks: list[dict], access: RecordingAccess, *,
                      file_ready: Callable[[dict, str | None], bool], ranking: bool = False) -> dict[str, list[str]]:
         """Original sources Automatic can try on a receiver with no connected service."""
         def eligible(t: dict, pin: str | None, *, direct: bool = False) -> bool:
             if t["source"] == TrackSource.YOUTUBE:
-                return True
+                return t["id"] not in access.unavailable_youtube_embeds
             if t["source"] not in (TrackSource.LOCAL, TrackSource.VAULT):
                 return False
             # Mixed search probes direct files while filling the shortlist. Only

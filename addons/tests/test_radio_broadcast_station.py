@@ -30,7 +30,7 @@ import tempfile
 import threading
 import tomllib
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from zoneinfo import ZoneInfo
 
 TESTS_DIR = Path(__file__).resolve().parent
@@ -3828,6 +3828,40 @@ class BroadcastStationHttpTests(unittest.IsolatedAsyncioTestCase):
         self.store.set_mode(PlaybackMode.OFF)
         self.assertEqual((await self.pub_client.get(f"/media/{aid}", headers=hdrs)).status, 404)
         self.assertIsNone((await (await self.pub_client.get("/on-air?ch=main", headers=hdrs)).json())["stage"])
+
+    async def test_soloist_exit_is_scoped_to_the_local_listener_and_the_native_attempt(self):
+        uri = "spotify:track:4cOdK2wGLETKBW3PvgPWqT"
+        public = {"Host": "radio.example.org"}
+        local = {"Host": "127.0.0.1:18999"}
+
+        async def poll(client, headers, channel="main"):
+            response = await client.get("/on-air?ch=" + channel, headers=headers)
+            self.assertEqual(response.status, 200)
+            return await response.json()
+
+        native = Mock(pid=314)
+        native.poll.return_value = None
+        driver = self.spotify.soloist
+        with patch.object(driver, "mode", "native"), patch.object(driver, "start_native_track", return_value=native):
+            result = SpotifySync.sync(self.spotify, "seg:1", uri)
+            attempt = result["attempt_id"]
+            self.assertTrue(attempt)
+            self.assertEqual(SpotifySync.sync(self.spotify, "seg:1", uri)["attempt_id"], attempt)
+            self.assertNotIn("soloist_ended", await poll(self.loc_client, local))
+            native.poll.return_value = 7
+            self.assertNotIn("soloist_ended", await poll(self.pub_client, public))
+            self.assertNotIn("soloist_ended", await poll(self.loc_client, local, "cinema"))
+            self.assertEqual((await poll(self.loc_client, local))["soloist_ended"], attempt)
+            with self.spotify._lock:
+                self.assertIsNone(self.spotify.ended_native_attempt())
+            native.poll.return_value = None
+            retry = SpotifySync.sync(self.spotify, "seg:1", uri, force=True)
+            self.assertNotEqual(retry["attempt_id"], attempt)
+            self.assertNotIn("soloist_ended", await poll(self.loc_client, local))
+            native.poll.return_value = 0
+            self.assertEqual((await poll(self.loc_client, local))["soloist_ended"], retry["attempt_id"])
+            SpotifySync.stop(self.spotify)
+            self.assertNotIn("soloist_ended", await poll(self.loc_client, local))
 
     async def test_apple_token_and_loopback_only_spotify_security(self):
         pub_hdrs = {"Host": "radio.example.org"}

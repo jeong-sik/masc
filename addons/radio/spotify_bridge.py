@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import secrets
 import stat
 import subprocess
 import threading
@@ -122,10 +123,23 @@ class SpotifySync:
         self._lock = threading.Lock()
         self._current_key: tuple[str, str] | None = None
         self._proc: subprocess.Popen | None = None
+        self._attempt: str | None = None
+
+    def ended_native_attempt(self) -> str | None:
+        """Never wait for a start or stop while answering a live station poll."""
+        if self.soloist.mode != "native" or not self._lock.acquire(blocking=False):
+            return None
+        try:
+            if self._proc is not None and self._proc.poll() is not None:
+                return self._attempt
+            return None
+        finally:
+            self._lock.release()
 
     def _terminate_proc_locked(self) -> None:
         proc = self._proc
         self._proc = None
+        self._attempt = None
         if proc is None:
             return
         if proc.poll() is None:
@@ -145,13 +159,18 @@ class SpotifySync:
         pair = (key, uri)
         with self._lock:
             if not force and self._current_key == pair:
-                if self.soloist.mode != "native" or (self._proc is not None and self._proc.poll() is None):
+                if self.soloist.mode != "native":
                     return {"synced": True, "uri": uri, "unchanged": True}
+                if self._proc is not None and self._proc.poll() is None:
+                    return {"synced": True, "uri": uri, "mode": "native", "unchanged": True,
+                            "attempt_id": self._attempt}
             if self.soloist.mode == "native":
                 self._terminate_proc_locked()
                 self._proc = self.soloist.start_native_track(uri)
+                self._attempt = secrets.token_hex(16)
                 self._current_key = pair
-                return {"synced": True, "uri": uri, "mode": "native", "pid": self._proc.pid}
+                return {"synced": True, "uri": uri, "mode": "native", "pid": self._proc.pid,
+                        "attempt_id": self._attempt}
             result = self.soloist.run("play", uri)
             self._current_key = pair
             return {"synced": True, "uri": uri, "result": result}

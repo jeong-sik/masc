@@ -102,6 +102,7 @@
   let spPlaying = false;
   let spotifyRequest = null;
   let spSoloist = null;
+  let endedSoloistId = null;
   let spCommands = Promise.resolve();
 
   let mkApiPromise = null;
@@ -638,9 +639,28 @@
       owner.sent = true;
       return true;
     }).then(result => {
-      if (owner === spSoloist && current()) spPlaying = result?.synced === true && result.uri === uri;
+      if (owner === spSoloist && current()) {
+        spPlaying = result?.synced === true && result.uri === uri;
+        owner.attempt = spPlaying && result.mode === "native" && typeof result.attempt_id === "string"
+          ? result.attempt_id : null;
+        owner.checkStart = Boolean(owner.attempt);
+      }
       return result;
     }).finally(() => { owner.pending -= 1; });
+  }
+
+  function observeSoloistExit(onAir, seg) {
+    const owner = spSoloist;
+    if (!owner?.attempt || owner.pending || owner.attempt !== onAir.soloist_ended
+        || activeChannelId !== owner.channel || !owner.current()) return;
+    const key = seg ? `seg:${seg.id}` : `stage-sp:${onAir.stage?.id}`;
+    if (key !== owner.key) return;
+    // The managed child has already exited. Release the existing iframe.
+    // Do not send a late stop or start the recording over on refocus.
+    spPlaying = false;
+    setDesktopOwner(null);
+    if (musicSilent()) stopSpotify();
+    else endedSoloistId = activeSegId;
   }
 
   function discardSpotifyController(ctrl) {
@@ -656,6 +676,10 @@
     discardSpotifyController(request?.ctrl);
     const mount = document.getElementById("spotify-player");
     if (mount) mount.textContent = "";
+    if (endedSoloistId !== null) {
+      endedSoloistId = null;
+      listening?.render(listening.slot(lastSyncOnAir));
+    }
   }
 
   function stopSpotify() {
@@ -2484,6 +2508,14 @@
       if (activeSource !== "youtube" || !tuned || musicSilent()) return null;
       return ytPlaying ? "playing" : gestureSeq === seq ? "retry" : "waiting";
     },
+    soloistEnded(id) {
+      return tuned && activeSource === "spotify" && endedSoloistId !== null && endedSoloistId === id;
+    },
+    takeSoloistCheck() {
+      if (!spSoloist?.checkStart || spSoloist.pending || !spSoloist.current()) return false;
+      spSoloist.checkStart = false;
+      return true;
+    },
     syncSoloist(channel) {
       if (!spSoloist || (channel && channel !== spSoloist.channel)) return Promise.resolve(false);
       return syncDesktop(spSoloist, true);
@@ -2753,6 +2785,7 @@
         return;
       }
       const seg = listening?.slot(onAir) || onAir.playing || null;
+      observeSoloistExit(onAir, seg);
       const buffered = updateVoiceBuffer(onAir, seg);
       const witnessed = Boolean(opts?.download || (previous && stamp && previous.channel === stamp.channel
         && (previous.id === seg?.id ? previous.witnessed : previous.now <= seg?.started_at)));

@@ -170,6 +170,120 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         await self.air.tick()
         self.assertEqual(self.store.current_segment("main")["id"], answer["segment"]["id"])
 
+    async def after_reply(self, actor="host-a"):
+        view = await self.call(actor, "radio_status", channel="main", discussion=True)
+        return view["channel"].get("after_reply")
+
+    async def test_after_reply_distinguishes_a_finished_answer_from_the_host_return(self):
+        self.cfg.write_text(STATION.replace("[station]", "[station]\nauto_dj_enabled = false\nexplicit_panel_turns = true", 1))
+        self.cfg_live.reload_strict()
+        speech, _, answer = await self.aired_panel_pair(implicit=True, finish=False)
+        self.assertIsNone(await self.after_reply())
+        self.now += 7
+        await self.air.tick()
+        thread = speech["thread_id"]
+        heard = await self.after_reply()
+        self.assertEqual((heard["thread_id"], heard["turn_index"]), (thread, 1))
+        self.assertFalse(heard["music_since_reply"])
+        self.assertNotIn("host_comment", heard)
+        self.assertNotIn(answer, json.dumps(heard, ensure_ascii=False))
+        words = "저는 반대로, 발소리가 멎는 순간부터 더 무서웠어요."
+        draft = await self.draft(track_id=None, thread_id=thread, no_reply=True, text=words)
+        self.assertEqual(await self.after_reply(), heard)
+        item = await self.review(EDITOR, **draft, decision="approve")
+        self.assertEqual(self.store.current_segment()["id"], item["voice_segment_id"])
+        self.assertEqual(await self.after_reply(), heard)
+        self.now += 7
+        await self.air.tick()
+        returned = await self.after_reply()
+        line = self.store.get_segment(item["voice_segment_id"])
+        self.assertEqual(returned["host_comment"], {"text": words, "ended_at": line["ends_at"]})
+        self.assertFalse(returned["music_since_reply"])
+        self.assertIsNone(await self.after_reply("guest-c"))
+        self.assertIsNone(await self.after_reply(None))
+        self.assertNotIn("after_reply", json.dumps(self.air.public_on_air("main")))
+        await self.call("host-a", "radio_play", track_id=self.track["id"])
+        self.now += 1
+        self.assertEqual(await self.after_reply(), {**returned, "music_since_reply": True})
+        await self.air.shutdown()
+        self.store.close()
+        self.open_worker()
+        self.assertEqual(await self.after_reply(), {**returned, "music_since_reply": True})
+
+    async def test_after_reply_drops_an_earlier_comment_when_the_guest_answers_a_rebuttal(self):
+        self.cfg.write_text(STATION.replace("[station]", "[station]\nauto_dj_enabled = false", 1))
+        self.cfg_live.reload_strict()
+        speech, _, _ = await self.aired_panel_pair(implicit=True)
+        await self.call("host-a", "radio_speak", channel="main", thread_id=speech["thread_id"],
+                        consent=True, no_reply=True, delivery="ad_lib", text="제 생각은 조금 달라요.")
+        self.now += 7
+        await self.air.tick()
+        self.assertIn("host_comment", await self.after_reply())
+        ask = await self.call("host-a", "radio_speak", **{**speech, "text": "발소리가 멎은 뒤는요?"})
+        self.assertIsNone(await self.after_reply())
+        await self.call("guest-c", "radio_panel_reply", ask_id=ask["panel_ask"]["ask_id"],
+                        decision="accept", consent=True, text="누가 멈췄는지 몰라서 오히려 더 긴장했어요.")
+        for _ in range(2):
+            self.now += 7
+            await self.air.tick()
+        latest = await self.after_reply()
+        self.assertEqual(latest["turn_index"], 2)
+        self.assertNotIn("host_comment", latest)
+
+    async def test_after_reply_keeps_skipped_and_unrelated_speech_out(self):
+        speech, _, _ = await self.aired_panel_pair(implicit=True)
+        await self.call("host-a", "radio_speak", channel="main", thread_id=speech["thread_id"],
+                        consent=True, no_reply=True, delivery="ad_lib", text="아직 끝나지 않은 말이에요.")
+        self.now += 1
+        await self.call(None, "radio_control", command="skip", channel="main")
+        await self.call("host-a", "radio_speak", channel="main", consent=True,
+                        delivery="ad_lib", text="이제 다음 소식을 전합니다.")
+        self.now += 7
+        await self.air.tick()
+        self.assertNotIn("host_comment", await self.after_reply())
+
+    async def test_after_reply_shares_only_the_latest_finished_comment_with_the_assigned_editor(self):
+        self.music_review_show()
+        self.cfg.write_text(self.cfg.read_text().replace("[station]", "[station]\nauto_dj_enabled = false", 1))
+        self.cfg_live.reload_strict()
+        speech, ask, answer = await self.aired_panel_pair(implicit=True)
+        thread = speech["thread_id"]
+        last = "누군지 궁금한 마음이 남아서 저는 그 침묵이 더 무서웠어요."
+        for words in ("저는 발소리가 멈추기를 기다렸어요.", last):
+            await self.call("host-a", "radio_speak", channel="main", thread_id=thread, no_reply=True,
+                            delivery="ad_lib", consent=True, text=words)
+            line = self.store.current_segment("main")
+            self.now += 7
+            await self.air.tick()
+        ref = await self.draft(track_id=None, thread_id=thread, ask_guest="guest-c", text="어느 순간이 더 무서웠나요?")
+        event = self.event(ref)
+        seen = await self.after_reply()
+        expected = {"text": last, "ended_at": line["ends_at"]}
+        self.assertEqual(seen["host_comment"], expected)
+        detail = await self.call(EDITOR, "radio_scripts", grant=event)
+        self.assertEqual(detail["aired_dialogue"]["host_comment"], expected)
+        self.assertNotIn(last, str(detail["history"]))
+        self.assertNotIn(last, str(self.store.due_signals(self.now)))
+        await self.call("guest-c", "radio_panel_withdraw", ask_id=ask)
+        self.assertIsNone(await self.after_reply())
+        self.assertNotIn(answer, str(await self.call("host-a", "radio_status", channel="main", discussion=True)))
+
+    async def test_after_reply_ignores_a_line_whose_end_is_ahead_of_the_corrected_clock(self):
+        self.cfg.write_text(STATION.replace("[station]", "[station]\nauto_dj_enabled = false", 1))
+        self.cfg_live.reload_strict()
+        speech, _, _ = await self.aired_panel_pair(implicit=True)
+        await self.call("host-a", "radio_speak", consent=True, channel="main", thread_id=speech["thread_id"],
+                        no_reply=True, delivery="ad_lib", text="고맙습니다. 다음 곡에서 만나요.")
+        line = self.store.current_segment("main")
+        self.now += 7
+        await self.air.tick()
+        self.now = line["ends_at"] - 0.001
+        self.assertNotIn("host_comment", await self.after_reply())
+        self.now = line["ends_at"]
+        self.assertEqual((await self.after_reply())["host_comment"]["text"], line["text"])
+        self.store.db.execute("UPDATE segments SET programme_key='earlier' WHERE id=?", (line["id"],))
+        self.assertIsNone(await self.after_reply())
+
     async def test_explicit_solo_lines_can_be_reviewed_without_an_invitation(self):
         self.require_panel_choice()
         speech, _, _ = await self.aired_panel_pair(implicit=True)

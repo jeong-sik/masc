@@ -151,6 +151,12 @@ participating Keepers through Patchbay cables.
   pairs and flags an in-progress reply with `answer_playing`.
   Its `gap_seconds` measures the interval from
   the end of the question to the start of the answer, including interludes.
+  In `radio_status(discussion=true)` the presenter can read
+  `channel.after_reply` for the latest completed exchange in this slot.
+  It identifies the thread and turn, records whether music has started
+  since the reply and includes the most recent completed solo
+  `host_comment` in that thread when available. A newer on-air question
+  supersedes this cue. The presenter decides whether to continue.
   `radio_status.channel.panel_thread` lists the latest ten turns of that
   exchange's conversation that played to the end or are on air, oldest
   first. A guest reads the turns of its own conversation the same way as
@@ -2257,6 +2263,8 @@ For a threaded draft or a break note, the assigned editor's current
 thread uses the latest on-air question in this programme. An unfinished or
 withdrawn reply supplies no quotation. `music_since_reply` counts music
 started on that channel, including the first note of a station original.
+Read `host_comment.text` and its `ended_at` when present to check whether
+the presenter has already responded or signed off.
 The projection is refreshed on read and kept out of the revision history.
 Revising the note alone requires the full spoken text and fresh consent. Keep
 the note out of the spoken text. An existing track under review or queued for

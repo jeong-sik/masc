@@ -84,7 +84,7 @@ from studio_editor import MAX_WIRE_INT, ReviewMode, Verdict as StudioVerdict
 from studio_desk import (
     Continuation as StudioContinuation, Decision as StudioDecision, Operation as StudioOperation,
 )
-from shift_log import on_air_today, report as shift_report, standby_history
+from shift_log import aired_dialogue, on_air_today, report as shift_report, standby_history
 from search import AutomaticFiles, TrackSearcher, _probe_duration_sync
 from spotify_bridge import Soloist, SpotifySync
 from stage import CUE_MODES
@@ -287,6 +287,9 @@ TOOL_SPECS = {
         "During channel.panel_preparation wait for the guest's actual reply in queued. "
         "hold_limit_at caps the wait (Unix seconds). If no audio fits, the exchange can air at the next cut. "
         "If channel.previous_exchange is present, notice where this conversation has already been. "
+        "Check channel.after_reply for your last finished comment and music since the answer. "
+        "If you already signed off, invite a fresh question without thread_id. "
+        "To challenge the answer or add a new angle, keep the thread and name the guest. "
         "As presenter, take a guest's question seriously. Respond to the detail that changed your "
         "thinking or made you disagree. Choose whether to follow up or close. Never write their reply.",
         closed({"channel": STR, "discussion": BOOL,
@@ -1287,11 +1290,22 @@ class RadioWorker:
             except ValueError:
                 pass
             else:
+                programme = self.air._programme_key(ch, now)
                 focus["previous_exchange"] = self.store.previous_panel_answer(
-                    channel=ch.id, programme=self.air._programme_key(ch, now), thread_id=exchange["thread_id"],
+                    channel=ch.id, programme=programme, thread_id=exchange["thread_id"],
                     host=actor, guest=exchange["guest"], before_turn=exchange["turn_index"],
                     prompt=None, words=exchange["question"], answer=exchange["answer"],
                 )
+                # A recap can outlive an unanswered question. Check the latest
+                # aired question across threads before attaching a return.
+                if programme and not exchange["answer_playing"]:
+                    seen = aired_dialogue(self.store, ch.id, slot_start, slot_end, programme, actor, None, now)
+                    if (seen and seen["thread_id"] == exchange["thread_id"]
+                            and seen["latest"]["turn_index"] == exchange["turn_index"]):
+                        focus["after_reply"] = {
+                            "turn_index": exchange["turn_index"],
+                            **{k: seen[k] for k in ("thread_id", "music_since_reply", "host_comment") if k in seen},
+                        }
         return {"queue_revision": revision, "now": int(now), "my_active_shift": my_active_shift,
                 "my_speech": status["my_speech"],
                 "station": {"mode": status["station"]["mode"], "revision": st.revision}, "channel": focus}

@@ -105,7 +105,7 @@ def on_air_today(store, station, channel: str, now: float, feeds) -> dict:
 
 def aired_dialogue(store, channel: str, start: int, end: int, programme: str,
                    host: str, thread: str | None, now: float) -> dict | None:
-    """The first and latest completed exchange, read afresh for a live review."""
+    """What listeners have heard in the discussion, for the host and the editor."""
     def completed(turn):
         return (turn["host"] == host and turn["state"] == AskState.ANSWERED
                 and turn["question_status"] == turn["reply_status"] == SegmentStatus.FINISHED
@@ -138,6 +138,20 @@ def aired_dialogue(store, channel: str, start: int, end: int, programme: str,
         "latest": spoken(latest),
         "music_since_reply": music is not None,
     }
+    # A solo turn may be a rebuttal, a song introduction or a sign-off.
+    # Report the words that aired without deciding that a topic is closed.
+    comment = store.db.execute(
+        """SELECT s.text, s.ends_at AS ended_at FROM segments s INDEXED BY idx_segments_thread
+           WHERE s.thread_id=? AND s.channel=? AND s.programme_key=? AND s.speaker=?
+             AND s.kind='voice' AND s.is_panel=0 AND s.status='finished'
+             AND s.started_at>=? AND s.started_at<s.ends_at AND s.ends_at<=?
+             AND NULLIF(TRIM(s.audio_file),'') IS NOT NULL AND NULLIF(TRIM(s.text),'') IS NOT NULL
+             AND NOT EXISTS (SELECT 1 FROM panel_asks a WHERE a.ask_segment_id=s.id)
+           ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1""",
+        (latest["thread_id"], channel, programme, host, latest["reply_ended_at"], now),
+    ).fetchone()
+    if comment:
+        result["host_comment"] = dict(comment)
     if latest["turn_index"] > 1:
         opening = next((t for t in turns if t["thread_id"] == latest["thread_id"] and t["turn_index"] == 1), None)
         if opening and completed(opening):

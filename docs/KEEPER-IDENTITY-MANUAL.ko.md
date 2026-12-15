@@ -82,12 +82,10 @@ API에서는 `POST /api/v1/keepers/<keeper>/oauth-login`에 `provider`와 선택
 이 값은 Keeper 하나가 아니라 **이 masc 전체**가 씁니다. 한 번 넣으면 끝입니다.
 응답은 비밀키가 저장됐는지만 알려주고 값은 돌려주지 않습니다.
 
-**Google 은 여덟 개가 앱 하나를 같이 씁니다.** Cloud 프로젝트에서 OAuth 클라이언트를
-하나 만들고 어느 한 곳에 넣으면 Gmail·Drive·Docs·Sheets·Slides·Calendar·Chat·
-Contacts 가 다 그걸 읽습니다. 클라이언트는 원래 서비스가 아니라 인증 서버에 속하는
-것이고, 여덟 개가 같은 `accounts.google.com` 을 쓰기 때문입니다.
-`앱 설정` 창과 설정 → 공유 폴더의 Google Drive 카드에 Google 개인용(Personal) 페이지
-바로가기가 나옵니다. 그 페이지에서 할 일은 단계마다 그 페이지의 칸 모양으로 그려 보여 줍니다.
+**Google Workspace 서비스 9개는 계정별로 앱 하나를 공유합니다.** Gmail, Drive,
+Docs, Sheets, Slides, Calendar, Chat, Contacts(People API), Tasks 중 어느 서비스에서
+앱을 등록해도 같은 계정의 나머지 서비스가 그 앱을 사용합니다. 각 서비스에
+처음 연결할 때는 해당 서비스가 요청하는 권한을 확인하세요.
 
 **Google 계정이 여러 개면** 계정마다 앱을 하나씩 넣습니다. 개인용 페이지로 만든 앱은
 그 앱을 만든 Google 계정 하나만 로그인할 수 있고, 다른 계정은 `client_user_mismatch` 로
@@ -144,16 +142,23 @@ Slack 문서가 "Redirect URL must also use HTTPS" 라고 못박고, Calendly �
    저장합니다.
 6. Slack 을 눌러 연결합니다.
 
-**2. Google — 여덟 개가 앱 하나**
+**2. Google Workspace 개인용 빠른 설정**
 
-1. Google Cloud Console 에서 프로젝트를 고르고 APIs & Services → Credentials 로
-   갑니다.
-2. OAuth client ID 를 만듭니다(Web application).
-3. Authorized redirect URIs 에 콜백 주소를 넣습니다.
-4. Client ID 와 Secret 을 `앱 설정` 에 **한 번만** 넣습니다. Gmail 에 넣든
-   Sheets 에 넣든 여덟 개가 다 읽습니다.
-5. 쓰고 싶은 제품을 하나씩 눌러 연결합니다. 앱은 하나지만 **동의는 제품마다 한 번**
-   입니다 — 각 제품이 자기 권한을 따로 요구합니다.
+1. 원하는 Google 서비스의 **앱 설정** 또는 설정 → 공유 폴더의 **Google Drive OAuth 앱 설정**을
+   엽니다. 새 계정이면 먼저 별칭을 정하세요. 계정을 바꾸면 이전에 입력한 앱 정보가 지워집니다.
+2. **앱 만들기 페이지 열기**에서 [Google 개인용 설정](https://developers.google.com/workspace/guides/configure-mcp-servers)을 시작합니다.
+   **Web application**을 확인하고, **Authorized redirect URIs**에 화면의 Callback URL을
+   그대로 붙여 넣습니다. **Use this client for an AI-powered agent**가 선택되어 있는지
+   확인하세요. **앱 만들기 전체 단계**를 누르면 상세 안내가 열립니다.
+3. 생성한 웹 앱의 클라이언트 JSON을 내려받아 **Google OAuth JSON 불러오기**로 선택하세요.
+   브라우저가 콜백 주소를 확인하고 ID와 Secret을 입력합니다. 원본 파일은 전송하지 않습니다.
+   데스크톱 앱이나 서비스 계정 파일은 사용할 수 없습니다. JSON이 없으면 두 값을 직접 넣으세요.
+4. 권한(Scopes)은 같은 계정의 모든 Google 서비스에 적용됩니다. 비워 두면 각 서비스가 공개한
+   권한을 요청합니다. 파일에서 새 앱을 불러오면 이 칸도 초기화됩니다. **공용 앱 저장** 또는
+   **앱 저장**을 누른 뒤 각 서비스에 연결하고 동의 화면에서 계정과 권한을 확인하세요.
+5. 기존 프로젝트에서 [Google Tasks](https://developers.google.com/workspace/tasks/guides/configure-mcp-server)를
+   추가할 때는 `tasksmcp.googleapis.com`을 활성화하세요. 연결 후 `list_task_lists`로
+   목록을 읽어 확인할 수 있습니다. Chat으로 메시지를 보내려면 Chat 앱 설정도 필요합니다.
 
 **3. Asana**
 
@@ -406,6 +411,7 @@ Keeper와 대화하려면 **메신저**, Keeper가 메시지를 검색하려면 
 | Jira·GitHub·Asana 작업, Slack 대화, Gmail·Resend 메일, Notion 페이지 | 여러 건이면 **표**로 정렬합니다. 상태·담당자·채널 같은 필드가 있으면 **차트**에서 집계 기준을 고릅니다. 막대를 누르면 그 항목만 표에 남습니다. **필터 해제**로 전체를 봅니다. |
 | Notion과 Asana | Notion은 날짜와 사람을 포함한 속성을 원래 필드 이름과 함께 보여줍니다. 일부 블록이 빠진 마크다운 문서에는 안내가 붙습니다. Asana는 프로젝트와 섹션, 하위 작업 수, 사용자 지정 필드를 표시하고 설명의 서식을 유지합니다. |
 | Gmail, Outlook, Resend | **여기서 보기**에서 받은 본문이나 미리보기, 받는 사람과 첨부 용량을 확인합니다. 일반 텍스트와 HTML이 함께 있으면 **서식 보기**로 전환할 수 있습니다. 외부 이미지나 메일함에 요청을 보내지 않으며 읽음 상태도 그대로입니다. |
+| Google Tasks | 작업 목록과 할 일에서 완료 여부, 마감일, 설명과 다음 페이지 유무를 확인합니다. 기본 목록 ID는 `~default`입니다. |
 | Google Calendar | 시간대와 반복 여부, 주최자와 참석 응답을 확인합니다. 종일 일정은 마지막 날까지 표시합니다. **일정 상세**에서 원래 종료일(미포함)과 참석자별 응답, 설명을 펼칩니다. 첨부 문서와 취소되지 않은 일정의 Meet 링크도 열 수 있습니다. |
 | Keeper 파일 입출력 | 채팅 도구 카드에서 Markdown의 **서식 보기**와 **소스 보기**를 선택하세요. **편집 입력**은 Edit이 전달한 두 문자열을 비교합니다. 실제 적용 여부는 실행 결과에서 확인하세요. |
 | GitHub 문서·설명·댓글 | README의 **소스 보기**와 **서식 보기**를 오갈 수 있습니다. 표, 인용문, 할 일 목록과 코드 블록을 읽고 `diff` 블록은 두 열로 비교하세요. 외부 문서의 이미지와 작업 공간 임베드는 자동으로 열리지 않습니다. |
@@ -619,6 +625,7 @@ admin 토큰으로 `POST /api/v1/keepers/oauth/disconnect` 를 보냅니다. 본
 | `oauth.token_endpoint_auth_method` | 기본값은 `none`입니다. `client_secret_post`로 설정하면 등록 서버가 발급한 Secret을 토큰 교환과 갱신에 씁니다. TOML에는 비밀값을 적지 마세요. |
 | `callback` | RFC 8252 redirect(`http://127.0.0.1:<port>/api/v1/keepers/oauth/callback`)만 받는 서비스면 `"loopback"`, 평문 `http://` loopback 을 거절하고 `https://` 콜백(`MASC_HTTP_BASE_URL` 또는 `https://` 요청 주소)이 필요한 서비스면 `"https"`(예: Slack·Calendly). 없으면 요청이 들어온 주소(없으면 `MASC_HTTP_BASE_URL` 또는 바인딩 loopback)를 씁니다. 적기 전에 직접 재 보세요. |
 | `[authorize_params]` | 그 서비스가 추가로 요구하는 항목 |
+| `client_setup = "group"` | 같은 `client_group`의 공용 안내를 `config/identity-client-setup/<client_group>.toml`에서 불러옵니다. 파일 최상위에 `url`, `limits`, `[[steps]]`를 적으세요. |
 | `[client_setup]` | 앱을 직접 만들어야 하는 서비스의 안내. `url` 은 앱을 만드는 https 페이지, `limits` 는 그렇게 만든 앱이 못 하는 일입니다. 그 페이지에서 할 일은 `[[client_setup.steps]]` 에 순서대로 적습니다. `look` 은 `type_in`(입력칸, `value` 나 `value_from = "callback_url"` 중 하나, 선택 `button`)·`tick`(체크박스)·`press`(버튼)·`copy_back`(`fields` 를 masc 로 가져옴) 중 하나이고, `field` 는 그 페이지에 적힌 이름, `say` 는 할 일입니다. 대시보드 `앱 설정` 창이 단계마다 그 칸 모양을 그려 보여 줍니다 |
 
 최상위 항목을 먼저 쓴 다음 아래와 같이 표를 적습니다.

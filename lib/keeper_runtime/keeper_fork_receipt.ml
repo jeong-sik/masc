@@ -30,10 +30,33 @@ let inspect ~owner ~directory (source : Q.stimulus) (event : Q.fork_completion) 
   | Pending | Conflict -> Error "conflicting fork handoff receipt"
 ;;
 
-let consumed ~owner ~directory ~source ~otherwise =
+let previous state =
+  Option.map (fun (r:State.transition_receipt) -> State.transition_source r.transition)
+    (State.last_transition state)
+;;
+
+let consumed ~owner ~directory ~state ~source ~otherwise =
   match Q.fork_completion source with
   | None -> otherwise ()
-  | Some event -> let+ _,_,seen = inspect ~owner ~directory source event in seen
+  | Some event ->
+    let* _,_,seen = inspect ~owner ~directory source event in
+    match previous state with
+    | Some prior when Option.exists (fun (c:Q.fork_completion) -> String.equal c.fk_id event.fk_id)
+                         (Q.fork_completion prior) ->
+      if Q.admission_identity_equal source prior then Ok true
+      else Error "the retained fork receipt names another result"
+    | None | Some _ -> Ok seen
+;;
+
+let validate_replacement ~current ~next =
+  let preserves (entry:State.pending_selection) =
+    Option.is_none (Q.fork_completion entry.source)
+    || List.exists (fun (prior:State.pending_selection) ->
+         Int64.equal entry.arrival prior.arrival
+         && Q.admission_identity_equal entry.source prior.source)
+         (State.pending_selections current) in
+  if List.for_all preserves (State.pending_selections next) then Ok ()
+  else Error "a fork must enter through exact, one-shot queue admission"
 ;;
 
 let record ~owner ~directory source event =
@@ -69,6 +92,7 @@ let record_removed ~owner ~directory ~current ~next =
     |> record_all ~owner ~directory
 ;;
 
-let record_projected ~owner ~directory (entry : State.outbox_entry) =
-  record_all ~owner ~directory entry.stimuli
+let record_projected ~owner ~directory ~state (entry : State.outbox_entry) =
+  (* Also preserve an older queue's last full witness before replacing it. *)
+  record_all ~owner ~directory (List.rev_append (Option.to_list (previous state)) entry.stimuli)
 ;;

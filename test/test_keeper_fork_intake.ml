@@ -142,6 +142,9 @@ let retired mode ~base_path ~keeper_name =
   let source = {(stimulus completion) with urgency=Low;arrived_at=172801.} in
   check "fresh" (ok (add source) = Enqueued);
   let selection = only () in
+  let before = State.pending (ok (Queue.load_state_result ~base_path ~keeper_name)) in
+  let conflicting () = add (stimulus {completion with fk_receipt=String.make 64 'c'}) in
+  check "pending identity cannot split" (Result.is_error (conflicting ()));
   let ack () = ok (Queue.ack_pending_result ~base_path ~keeper_name ~selection ()) in
   let project () =
     let append_before_retire _ _ = Ok () in
@@ -151,6 +154,8 @@ let retired mode ~base_path ~keeper_name =
   let terminal selection =
     ignore (ok (Queue.terminalize_pending_turn_completed_result ~base_path ~keeper_name
         ~applied_at:17. ~selection ()));
+    if selection.source.post_id = source.post_id then
+      check "outbox identity cannot split" (Result.is_error (conflicting ()));
     project () in
   (match mode with
    | `Direct -> ack ()
@@ -174,6 +179,8 @@ let retired mode ~base_path ~keeper_name =
   check "after consumption" (pending () = []);
   check "priority and clock rollback cannot duplicate a delivery"
     (ok (add (stimulus completion)) = Already_present);
+  check "whole queue replacement cannot restore a retired source"
+    (Result.is_error (Queue.update_result ~base_path ~keeper_name (fun _ -> before)));
   check "a replay keeps the queue empty" (pending () = []);
   let changed = {completion with fk_channel=Keeper_continuation_channel.unrouted "changed"} in
   check "cannot redirect consumed result" (Result.is_error (add (stimulus changed)));

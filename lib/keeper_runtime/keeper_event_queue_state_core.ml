@@ -519,6 +519,16 @@ let plan_admission identity (source : Keeper_event_queue.stimulus) state =
   in
   let open Result.Syntax in
   let* () = Keeper_event_queue.validate_fork_completion source in
+  let* () = match Keeper_event_queue.fork_completion source with
+    | None -> Ok ()
+    | Some incoming ->
+      let conflicts candidate =
+        match Keeper_event_queue.fork_completion candidate with
+        | Some entry when String.equal entry.fk_id incoming.fk_id ->
+          not (Keeper_event_queue.admission_identity_equal candidate source)
+        | Some _ | None -> false in
+      if exists conflicts then Error "fork identity already has a different result"
+      else Ok () in
   match identity with
   | By_event ->
     present_or_admit

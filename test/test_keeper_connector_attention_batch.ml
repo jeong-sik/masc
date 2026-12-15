@@ -497,14 +497,21 @@ let test_fork_delivery_protects_one_source () =
       let a = route "first" and b = route "second" in
       let a1 = fork "a1" (Some a) and b1 = fork "b1" (Some b) in
       let a2 = fork "a2" (Some a) and private_result = fork "personal" None in
-      let board = { (board_attention_stimulus ~label:"interleaved" ~arrived_at:2.) with urgency=Q.Immediate } in
+      let board = { (board_attention_stimulus ~label:"interleaved" ~arrived_at:2.) with urgency=Q.Normal } in
       let unavailable =
         let c = Option.get (Q.fork_completion a1) in
-        let other = {c with fk_receipt = String.make 64 'b'} in
+        let other = {c with fk_id = String.make 64 'b'} in
         {a1 with post_id = Q.fork_completion_post_id other; payload = Fork_completed other} in
       let sources = if board_first then [board; a1; b1; a2; private_result]
         else [a1; board; b1; a2; private_result] in
-      List.iter (enqueue_exn ~base_path keeper_name) (unavailable :: sources);
+      List.iter (fun source ->
+        match Q.fork_completion source with
+        | None -> enqueue_exn ~base_path keeper_name source
+        | Some _ ->
+          match Keeper_registry_event_queue.enqueue_stimulus_once_durable_result
+                  ~base_path keeper_name source with
+          | Stimulus_enqueued -> ()
+          | _ -> fail "expected fresh fork completion") (unavailable :: sources);
       List.iter (fun (expected : Q.stimulus) ->
         let intake = Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
             ~ctx ~meta_after_triage:meta ~pending_board_events:[] in

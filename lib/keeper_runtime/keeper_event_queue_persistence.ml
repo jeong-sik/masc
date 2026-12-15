@@ -1541,8 +1541,10 @@ let update_checked_for_owner owner ~after_commit f =
        match f (State.pending state) with
        | Error _ as error -> error
        | Ok pending ->
-         State.with_pending_at ~admitted_at:(Unix.gettimeofday ()) pending state
-         |> Result.map (fun state -> state, ()))
+         let open Result.Syntax in
+         let* next = State.with_pending_at ~admitted_at:(Unix.gettimeofday ()) pending state in
+         let+ () = Keeper_fork_receipt.validate_replacement ~current:state ~next in
+         next, ())
 ;;
 
 let update_checked_result ?(after_commit = fun () -> ()) ~base_path ~keeper_name f =
@@ -1613,8 +1615,8 @@ type enqueue_stimulus_result =
   | Enqueued
   | Already_present
 
-let recorded ~owner source otherwise =
-  Keeper_fork_receipt.consumed ~owner ~directory:(keeper_runtime_dir_of_owner owner)
+let recorded ~owner state source otherwise =
+  Keeper_fork_receipt.consumed ~owner ~state ~directory:(keeper_runtime_dir_of_owner owner)
     ~source ~otherwise
 ;;
 
@@ -1633,7 +1635,7 @@ let enqueue_stimulus_if_absent_result
     match plan with
     | Accounted_for -> Ok (state, Already_present)
     | Admit insert ->
-      let* seen = recorded ~owner stimulus (fun () -> Ok false) in
+      let* seen = recorded ~owner state stimulus (fun () -> Ok false) in
       if seen then Ok (state,Already_present)
       else
         let+ next = insert ~admitted_at:(Unix.gettimeofday ()) in
@@ -1647,7 +1649,7 @@ let unique_transform ~owner ~already_delivered ~queued ~absent stimulus state =
   match plan with
   | Accounted_for -> Ok present
   | Admit insert ->
-    let* delivered = recorded ~owner stimulus already_delivered in
+    let* delivered = recorded ~owner state stimulus already_delivered in
     if delivered then Ok present
     else
       absent state (fun () ->
@@ -2351,7 +2353,7 @@ let project_selected_outbox_entry_unlocked
         Keeper_board_attention_receipt.record ~owner ~directory
           (State.transition_source previous.transition) in
     let* () = append_before_retire state entry in
-    let* fork = Keeper_fork_receipt.record_projected ~owner
+    let* fork = Keeper_fork_receipt.record_projected ~owner ~state
         ~directory:(keeper_runtime_dir_of_owner owner) entry in
     let* () =
       if fork || Keeper_verdict_receipt.is_verdict entry.receipt

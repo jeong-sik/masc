@@ -160,6 +160,22 @@ sha256 = "{self.signal}"
         self.assertEqual(self.store.get_segment(previous["id"])["status"], SegmentStatus.CANCELLED)
         self.assertEqual(self.store.count_open_panel_asks("cinema"), 0)
 
+    async def test_aired_question_from_previous_slot_cannot_displace_a_booking(self):
+        await self.boot(campaign=True)
+        previous = self.store.enqueue_segment(
+            kind=SegmentKind.VOICE, channel="cinema", duration=2, speaker="host-b",
+            programme_key="previous", thread_id="old", now=self.now - 4,
+        )
+        self.store.create_panel_ask(ask_segment_id=previous["id"], guest="guest-c",
+                                    prompt="앞선 회차의 질문", now=self.now - 4)
+        self.store.start_segment(previous["id"], self.now - 4)
+        self.store.finish_segment(previous["id"], SegmentStatus.FINISHED, self.now - 2)
+        self.assertEqual(self.store.count_open_panel_asks("cinema"), 1)
+        booking = await self.at(self.now)
+        self.assertEqual(booking["title"], "Booked")
+        self.assertEqual(self.store.count_open_panel_asks("cinema"), 0)
+        self.assertEqual((await self.at(booking["ends_at"]))["title"], "Cinema doors")
+
     async def test_signal_preserves_rotation_of_originals_in_memory_and_on_restart(self):
         for restart in (False, True):
             if restart:

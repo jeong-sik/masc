@@ -2266,16 +2266,25 @@ class AirEngine:
                 or self._stop_grace(self.store.stopped_at(ch.id), st, now)):
             return None
         cue = self.music.opening(self.store, ch, show, start, end, now, self._programme_tick_at.get(ch.id))
-        if not cue or self._has_live_question(ch.id, now) or self.listener_has_priority(ch, now):
+        if not cue:
             return None
         # Retire the previous occurrence before weighing the new host's
         # queue. Do not start any of the new programme's lines early.
         with self.store.transaction():
+            # Booking selection also consults the channel's open invitations.
+            # An aired question from a previous slot can still be open at :00.
+            for ask in self.store.open_panel_asks(channel=ch.id, limit=100):
+                if ask["created_at"] < start:
+                    self.store.resolve_panel_ask(
+                        ask["id"], AskState.WITHDRAWN, decline_reason="programme_changed", now=now,
+                    )
             while (head := self.store.next_queued(ch.id)) is not None:
                 if self._belongs_to_programme(head, ch, key, now):
                     break
                 self.store.finish_segment(head["id"], SegmentStatus.CANCELLED, now)
                 self.scripts.cancel_unplayed(head["id"], "programme_changed", now)
+        if self.store.count_open_panel_asks(ch.id) or self.listener_has_priority(ch, now):
+            return None
         if head and (head["speaker"] != host or head["is_panel"] or not self._voice_ready(head)
                      or self.scripts.needs_previous_song(head["id"])
                      or not self._matches_programme(head, ch, key, now)):

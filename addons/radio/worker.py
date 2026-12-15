@@ -187,6 +187,7 @@ TOOL_SPECS = {
         "(track_id + optional listen_for). A guest reply ready when the question ends plays before the track. "
         "Include the reason for this pick in the spoken text. listen_for is shown separately. "
         "If next_break.song_reserved is true, wait for that song to start before selecting another. "
+        "With review_repeated_questions, an already answered question can return in_review even for ad_lib. "
         "For scripted introductions track_id binds the recording independently of the spoken text. "
         "On shows with review_music_breaks, finish the exchange before submitting a separate "
         "scripted song introduction with a private break_note. "
@@ -925,6 +926,7 @@ class RadioWorker:
                 "adaptive_pre_break_seconds": ch_rt.get("adaptive_pre_break_seconds", float(st.pre_break_seconds)),
                 "script_delivery": st.script_delivery.value,
                 "one_play_per_day": st.one_play_per_day,
+                "review_repeated_questions": st.review_repeated_questions,
                 "active_shift": active_shift,
                 "next_break": channel_break,
                 "station_breaks_ready": calendar["ready"],
@@ -1698,6 +1700,7 @@ class RadioWorker:
                 "mode": self.store.mode().value,
                 "config_error": self.config.last_error,
                 "script_delivery": st.script_delivery.value,
+                "review_repeated_questions": st.review_repeated_questions,
                 "channels": [
                     {
                         "id": ch.id, "name": ch.name, "frequency": ch.frequency,

@@ -94,6 +94,119 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
             await self.air.tick()
             self.now += 5
 
+    async def aired_panel_pair(self, *, implicit=False, finish=True):
+        words = "영화에서 어떤 소리가 더 오래 남았나요?"
+        speech = dict(channel="main", consent=True, delivery="ad_lib", ask_guest="guest-c",
+                      text=words if implicit else "먼저 한 장면만 떠올려 보세요. " + words)
+        if not implicit:
+            speech["question"] = words
+        first = await self.call("host-a", "radio_speak", **speech)
+        ask = first["panel_ask"]
+        answer = "계단 밑에서 들리는 발소리가 오래 남았어요."
+        reply = await self.call("guest-c", "radio_panel_reply", ask_id=ask["ask_id"],
+                                decision="accept", consent=True, text=answer)
+        self.now += 7
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["id"], reply["segment"]["id"])
+        if finish:
+            self.now += 7
+            await self.air.tick()
+            self.assertEqual(self.store.get_segment(reply["segment"]["id"])["status"], "finished")
+        return {**speech, "thread_id": ask["thread_id"]}, ask["ask_id"], answer
+
+    def enable_repeat_review(self):
+        self.cfg.write_text(STATION.replace("[station]", "[station]\nreview_repeated_questions = true"))
+        self.cfg_live.reload_strict()
+
+    async def test_answered_panel_question_reaches_desk_before_another_invitation(self):
+        self.enable_repeat_review()
+        speech, prior, answer = await self.aired_panel_pair()
+        status = await self.call("host-a", "radio_status", channel="main")
+        self.assertTrue(status["channel"]["review_repeated_questions"])
+        rendered = len(self.voice.calls)
+        new = {**speech, "text": "다른 장면을 본 지금은요? " + speech["question"]}
+        pending = await self.call("host-a", "radio_speak", **new)
+        self.assertEqual((pending["state"], pending["repeat_of_ask_id"]), ("in_review", prior))
+        self.assertEqual(len(self.voice.calls), rendered)
+        self.assertFalse(self.store.open_panel_asks(channel="main"))
+        ref = {k: pending[k] for k in ("script_id", "revision")}
+        event = self.event(ref)
+        self.assertIsNotNone(event)
+        await self.call("host-b", "radio_scripts", script_id=ref["script_id"], rejected=True)
+        desk = await self.call(EDITOR, "radio_scripts", script_id=ref["script_id"], grant=event)
+        earlier = desk["history"][0]["copy"]["previous_exchange"]
+        self.assertEqual((earlier["ask_id"], earlier["question"], earlier["answer"]),
+                         (prior, speech["text"], answer))
+        self.assertTrue(desk["untrusted_content"])
+        await self.review("host-a", **ref, decision="approve", rejected=True)
+        approved = await self.review(EDITOR, **ref, decision="approve")
+        self.assertEqual(approved["state"], "queued")
+        self.assertFalse(self.store.open_panel_asks(channel="main"))
+        self.now = self.store.current_segment()["ends_at"] + 1
+        await self.air.tick()
+        current, = self.store.open_panel_asks(channel="main")
+        self.assertNotEqual(current["id"], prior)
+        self.assertEqual(current["prompt"], speech["question"])
+        self.assertEqual(current["thread_id"], speech["thread_id"])
+        self.assertEqual(self.store.get_segment(current["ask_segment_id"])["text"], new["text"])
+
+    async def test_rewording_an_implicit_question_does_not_keep_a_stale_answer(self):
+        self.enable_repeat_review()
+        speech, prior, _ = await self.aired_panel_pair(implicit=True)
+        pending = await self.call("host-a", "radio_speak", **speech)
+        ref = {k: pending[k] for k in ("script_id", "revision")}
+        await self.review(EDITOR, **ref, decision="revise", feedback="앞선 답에서 발소리를 짚어 보세요.")
+        revised = await self.call("host-a", "radio_script_revise", **ref, consent=True,
+                                  text="그 발소리는 가까워졌나요, 멀어졌나요?")
+        self.assertNotIn("repeat_of_ask_id", revised)
+        history = (await self.call("host-a", "radio_scripts", script_id=ref["script_id"]))["history"]
+        self.assertNotIn("previous_exchange", history[0]["copy"])
+        self.assertEqual(history[1]["copy"]["previous_exchange"]["ask_id"], prior)
+
+    async def test_new_question_and_default_ad_lib_stay_live(self):
+        speech, _, _ = await self.aired_panel_pair()
+        direct = await self.call("host-a", "radio_speak", **speech)
+        self.assertIn("panel_ask", direct)
+        self.enable_repeat_review()
+        words = "그 발소리는 누구의 것 같았나요?"
+        new = {**speech, "question": words, "text": words}
+        fresh = await self.call("host-a", "radio_speak", **new)
+        self.assertIn("panel_ask", fresh)
+
+    async def test_same_aired_words_with_a_different_private_prompt_still_reach_the_desk(self):
+        self.enable_repeat_review()
+        speech, prior, _ = await self.aired_panel_pair()
+        speech["question"] = "첫 장면의 소리는요?"
+        draft = await self.call("host-a", "radio_speak", **speech)
+        self.assertEqual(draft["repeat_of_ask_id"], prior)
+
+    async def test_identical_question_in_a_different_conversation_stays_live(self):
+        self.enable_repeat_review()
+        speech, _, _ = await self.aired_panel_pair()
+        original = speech.pop("thread_id")
+        other = await self.call("host-a", "radio_speak", **speech)
+        self.assertNotEqual(other["panel_ask"]["thread_id"], original)
+
+    async def test_reply_still_playing_is_not_a_completed_answer(self):
+        self.enable_repeat_review()
+        speech, _, _ = await self.aired_panel_pair(finish=False)
+        direct = await self.call("host-a", "radio_speak", **speech)
+        self.assertIn("panel_ask", direct)
+
+    async def test_reply_finishing_during_render_goes_to_review_without_storing_the_render(self):
+        self.enable_repeat_review()
+        speech, prior, _ = await self.aired_panel_pair(finish=False)
+        files = set(self.store.audio_dir.iterdir())
+        def finish_reply():
+            self.now += 7
+            self.store.finish_segment(self.store.current_segment()["id"], now=self.now)
+        self.voice.on_before_finish = finish_reply
+        draft = await self.call("host-a", "radio_speak", **speech)
+        self.assertEqual(draft["repeat_of_ask_id"], prior)
+        self.assertEqual(set(self.store.audio_dir.iterdir()), files)
+        self.assertFalse(self.store.open_panel_asks(channel="main"))
+        self.assertFalse(self.store.queued_segments())
+
     def main_wakes(self):
         kinds = {SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER, SignalKind.STANDBY_OFFER}
         return [row["kind"] for row in self.store.due_signals(self.now, limit=50)

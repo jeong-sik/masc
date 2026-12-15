@@ -268,6 +268,8 @@ class ScriptDesk:
         out["delivery"] = self._delivery(row)
         copy = json.loads(row["copy_json"])
         out["track_id"] = copy["track_id"]
+        if "previous_exchange" in copy:
+            out["repeat_of_ask_id"] = copy["previous_exchange"]["ask_id"]
         if "newsroom" in copy:
             out["newsroom_item_id"] = copy["newsroom"].get("id")
             if not out["newsroom_item_id"] and row["voice_segment_id"]:
@@ -468,6 +470,20 @@ class ScriptDesk:
             copy["newsroom"]["created_at"] = now
         return self.submit(author, item["channel"], copy, None, now)
 
+    def previous_exchange(self, author: str | None, channel: str, copy: dict, now: float) -> dict | None:
+        if not (author and copy.get("thread_id") and copy["ask_guest"]):
+            return None
+        station = self.air.config.station
+        if not station.review_repeated_questions:
+            return None
+        programme = self.air._programme_key(station.channel(channel), now)
+        if programme is None:
+            return None
+        return self.store.previous_panel_answer(
+            channel=channel, programme=programme, thread_id=copy["thread_id"],
+            host=author, guest=copy["ask_guest"], prompt=copy["question"] or copy["text"], words=copy["text"],
+        )
+
     def submit(self, author: str | None, channel: str, copy: dict, track: dict | None, now: float) -> dict:
         if author is None:
             raise ValueError("Scripted speech requires a Keeper author")
@@ -551,7 +567,11 @@ class ScriptDesk:
                 raise ValueError("Submit changed wording for the revision")
             if note is not None:
                 copy["break_note"] = note
-            self._version(script_id, revision + 1, {**copy, "text": words, "listen_for": cue}, now)
+            updated_copy = {**copy, "text": words, "listen_for": cue}
+            updated_copy.pop("previous_exchange", None)
+            if previous := self.previous_exchange(actor, row["channel"], updated_copy, now):
+                updated_copy["previous_exchange"] = previous
+            self._version(script_id, revision + 1, updated_copy, now)
             self.db.execute("UPDATE radio_scripts SET state=?, revision=? WHERE script_id=?",
                             (State.REVIEW, revision + 1, script_id))
             updated = self._get(script_id)
@@ -936,6 +956,7 @@ class ScriptDesk:
         recording = copy.pop("recording")
         copy.pop("break_note", None)  # Private to the author and the reviewing desk.
         copy.pop("previous_segment_id", None)
+        copy.pop("previous_exchange", None)
         if self.store.mode() != PlaybackMode.LIVE or self._track(copy) != recording:
             raise ValueError("Cannot queue this recording or programme. Check radio_scripts.")
         if copy["request_id"]:

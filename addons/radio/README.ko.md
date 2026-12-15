@@ -552,6 +552,14 @@ python3 scripts/prepare-radio-breaks.py --data-dir "$RADIO_HOME" \
 외부 `station.toml`의 기존 `[station]` 아래에 `script_delivery = "scripted"`를 넣으세요.
 기본값은 `ad_lib`이며 즉흥 멘트에는 `delivery="ad_lib"`을 지정할 수 있습니다.
 
+이미 답이 나간 질문을 다시 검수하려면 같은 `[station]`에 `review_repeated_questions = true`를
+넣으세요. 기본값은 `false`입니다. 같은 회차와 대담에서 같은 진행자가 같은 패널에게 보낸 질문이나
+실제로 읽은 멘트 전문이 일치하고 둘의 발화가 모두 끝났다면, 즉흥 질문도 `in_review`로 접수됩니다.
+`repeat_of_ask_id`는 직전 일치 기록을 가리킵니다. 검수자는 `radio_scripts`의
+`history[0].copy.previous_exchange`에서 당시 실제 문답을 읽고 다시 물을 이유가 있는지 판단합니다.
+패널에게 따로 보내는 `question`을 바꾸려면 기존 원고를 철회하고 새로 제출하세요.
+다시 물을 때도 승인된 질문이 나가면 패널이 새롭게 응답합니다.
+
 검수 요청이 멈췄다면 `radio_scripts(script_id=...)`의 `delivery`와 패치베이에서 검수 케이블의 **통과 기록**을 확인하세요.
 케이블이 전하지 않은 요청은 그 까닭이 통과 기록에 남습니다.
 패치 폴더나 패치 파일을 열지 못하거나(`dir_error`, `io_error`) 서버가 멈춰 라우팅하지 못한 요청은 서버에 남아 있다가 다시 라우팅됩니다.

@@ -2210,6 +2210,32 @@ class RadioStore:
             expired.append(item)
         return expired
 
+    def previous_panel_answer(self, *, channel: str, programme: str, thread_id: str,
+                              host: str, guest: str, prompt: str, words: str) -> dict | None:
+        """Look up an exact addressed question beyond the recent conversation window.
+
+        The prompt is private. Evidence for the desk is the pair that actually aired.
+        """
+        row = self.db.execute(
+            """SELECT a.id AS ask_id, a.turn_index, q.text AS question, r.text AS answer,
+                      q.started_at AS asked_at, r.started_at AS answered_at
+               FROM panel_asks a
+               JOIN segments q ON q.id=a.ask_segment_id AND q.channel=a.channel
+                 AND q.thread_id=a.thread_id AND q.speaker=a.host AND q.is_panel=0
+                 AND q.kind='voice' AND q.status='finished' AND q.programme_key=?
+               JOIN segments r ON r.id=a.reply_segment_id AND r.channel=a.channel
+                 AND r.thread_id=a.thread_id AND r.speaker=a.guest AND r.is_panel=1
+                 AND r.kind='voice' AND r.status='finished' AND r.programme_key=q.programme_key
+               WHERE a.channel=? AND a.thread_id=? AND a.host=? AND a.guest=?
+                 AND (a.prompt=? OR q.text=?)
+                 AND a.state='answered' AND r.started_at>=q.started_at
+                 AND NULLIF(TRIM(q.audio_file),'') IS NOT NULL AND NULLIF(TRIM(r.audio_file),'') IS NOT NULL
+                 AND q.text IS NOT NULL AND r.text IS NOT NULL
+               ORDER BY a.turn_index DESC LIMIT 1""",
+            (programme, channel, thread_id, host, guest, prompt, words),
+        ).fetchone()
+        return dict(row) if row else None
+
     def thread_meta(self, thread_id: str) -> dict | None:
         # Keep the latest turn visible even if it lost its question. Falling
         # back to an earlier turn would authorize a different conversation.

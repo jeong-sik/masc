@@ -2659,10 +2659,13 @@ class AirEngine:
                 "ask_guest": clean_guest,
             }
 
-        if approval is None:
-            if delivery is None:
-                delivery = st.script_delivery if actor else Delivery.AD_LIB
-            show = ch.current_show(ts, st.tz())[0]
+        if delivery is None:
+            delivery = st.script_delivery if actor else Delivery.AD_LIB
+
+        def submit_if_needed(at: float) -> dict | None:
+            if approval is not None:
+                return None
+            show = ch.current_show(at, st.tz())[0]
             if track and actor and show and show.review_music_breaks:
                 if clean_guest:
                     raise ValueError("Ask the guest without track_id. Hear the answer before choosing a music break.")
@@ -2673,19 +2676,26 @@ class AirEngine:
                     )
             if break_note is not None and (not track or delivery != Delivery.SCRIPTED):
                 raise ValueError("A private break_note belongs to a scripted song introduction")
-            if delivery == Delivery.SCRIPTED:
-                if track:
-                    self._check_music_turn(ch, issued, ts)
-                result = self.scripts.submit(actor, ch.id, {
-                    "text": words, "track_id": track_id, "listen_for": clean_listen_for,
-                    "ask_guest": clean_guest, "question": clean_prompt if question is not None else None,
-                    "thread_id": thread_id, "request_id": request_id,
-                    **({"break_note": plain(break_note, 600)} if break_note is not None else {}),
-                    **({"previous_segment_id": previous_id} if previous_id is not None else {}),
-                }, track, ts)
-                if mark_effect is not None:
-                    mark_effect()
-                return result
+            copy = {
+                "text": words, "track_id": track_id, "listen_for": clean_listen_for,
+                "ask_guest": clean_guest, "question": clean_prompt if question is not None else None,
+                "thread_id": thread_id, "request_id": request_id,
+                **({"break_note": plain(break_note, 600)} if break_note is not None else {}),
+                **({"previous_segment_id": previous_id} if previous_id is not None else {}),
+            }
+            if previous := self.scripts.previous_exchange(actor, ch.id, copy, at):
+                copy["previous_exchange"] = previous
+            elif delivery != Delivery.SCRIPTED:
+                return None
+            if track:
+                self._check_music_turn(ch, issued, at)
+            result = self.scripts.submit(actor, ch.id, copy, track, at)
+            if mark_effect is not None:
+                mark_effect()
+            return result
+
+        if draft := submit_if_needed(ts):
+            return draft
 
         def check_inputs(current: ChannelConfig, at: float, *, duration: float | None = None):
             self.check_queue(actor, ch.id, at, queue_revision)
@@ -2762,6 +2772,13 @@ class AirEngine:
                     "ask_guest": clean_guest,
                 }
 
+            # The earlier reply can finish while this follow-up is rendering.
+            if clean_guest and thread_id and approval is None and st_post.review_repeated_questions:
+                self.check_queue(actor, ch.id, post_ts, queue_revision)
+                self._check_intro(ch.id, track, previous_id, now=post_ts)
+                if draft := submit_if_needed(post_ts):
+                    _safe_unlink(self.store.audio_dir / audio_file)
+                    return draft
             with self.store.transaction():
                 check_inputs(ch_post, post_ts, duration=max(1.0, dur))
                 voice_seg = self.store.enqueue_segment(

@@ -703,7 +703,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
               <span
                 key=${proto}
                 className="pb-wh-proto-chip"
-                title=${`${info.optionLabel} · ${info.headerSpec}`}
+                title=${`${info.label} · ${info.headerSpec}`}
               >
                 ${info.shortLabel}
               </span>

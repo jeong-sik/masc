@@ -744,6 +744,7 @@ let test_all_webhook_protocols_and_dynamic_ports () =
     check_roundtrip ~tolerance:300 C.Stripe_v1 "stripe-deliv-1";
     check_roundtrip ~tolerance:300 C.Slack_v1 "slack-deliv-1";
     check_roundtrip C.Linear_v1 "lin-deliv-1";
+    check_roundtrip ~tolerance:300 C.Linear_v1 "lin-with-default-tolerance";
     check_roundtrip C.Hmac_sha256_v1 "hmac-deliv-1";
     check_roundtrip C.Bearer_v1 "bearer-deliv-1";
     check bool "bearer_v1 rejects CRLF header injection key" true

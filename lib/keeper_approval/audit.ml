@@ -1437,19 +1437,18 @@ let list_recent_resolved_for_keepers ~base_path ~now_ts ~keepers ~limit ~window_
         project_resolved_rows (List.map snd newest)
         |> Result.map (fun resolved_rows -> { history with resolved_rows })
       | name :: rest ->
-        (match select_recent captured ~keeper_name:(Some name) ~n:read_recent_max_rows with
-         | Error error -> Error { error with stage = List_recent_resolved }
-         | Ok rows ->
-           let exhausted =
-             List.length rows = read_recent_max_rows
-             &&
-             match List.rev rows with
-             | [] -> false
-             | oldest :: _ ->
-               (match Safe_ops.json_float_opt "ts" oldest with
-                | Some ts -> ts >= window_start
-                | None -> true)
-           in
+        let page =
+          Result.bind captured (fun (index, refused) ->
+            Audit_recent_index.select_with_omission
+              index
+              ~refused
+              ~keeper_name:(Some name)
+              ~n:read_recent_max_rows)
+        in
+        (match page with
+         | Error detail -> Error { stage = List_recent_resolved; detail }
+         | Ok (rows, omitted) ->
+           let exhausted = Option.exists (fun ts -> ts >= window_start) omitted in
            let matches =
              rows
              |> List.filter_map (fun json ->

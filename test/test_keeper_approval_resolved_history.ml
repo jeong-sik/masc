@@ -154,6 +154,43 @@ let minutes n = float_of_int n *. 60.0
    than relative to whenever the suite happens to run. *)
 let now = 1785207600.0
 
+let test_scoped_window_accounts_for_out_of_order_appends base_path =
+  let start = now -. minutes 60 in
+  (* A writer stamps the summary first but appends it after the decision. *)
+  seed_resolved ~base_path ~ts:(start +. 0.01) ~id:"edge" ();
+  seed_noise ~base_path ~ts:(start -. 0.01) ~count:1;
+  seed_noise ~base_path ~ts:(now -. 1.) ~count:(Audit.read_recent_max_rows - 1);
+  let page minutes =
+    match Audit.list_recent_resolved_for_keepers ~base_path ~now_ts:now
+            ~keepers:[ "beta" ] ~limit:20 ~window_minutes:minutes with
+    | Ok history -> history
+    | Error error -> fail (Audit.read_error_to_string error)
+  in
+  check bool "the missing in-window decision is signalled" true
+    (page 60).resolved_scan_exhausted;
+  check bool "the shorter window was fully covered" false
+    (page 30).resolved_scan_exhausted
+;;
+
+let test_scoped_window_follows_retention base_path =
+  let previous_day = now -. minutes 1440 in
+  (* The newest displaced timestamp belongs to the file removed first. *)
+  append_row ~base_path ~ts:previous_day
+    (`Assoc [ "event", `String "summary_updated"; "keeper", `String "beta"; "ts", `Float now ]);
+  seed_resolved ~base_path ~ts:(now -. minutes 60) ~id:"edge" ();
+  seed_noise ~base_path ~ts:now ~count:Audit.read_recent_max_rows;
+  let exhausted window_minutes =
+    match Audit.list_recent_resolved_for_keepers ~base_path ~now_ts:now
+            ~keepers:[ "beta" ] ~limit:20 ~window_minutes with
+    | Ok history -> history.resolved_scan_exhausted
+    | Error error -> fail (Audit.read_error_to_string error)
+  in
+  check bool "newest omitted timestamp is in the old file" true (exhausted 30);
+  Sys.remove (audit_day_file ~base_path previous_day);
+  check bool "the removed maximum no longer counts" false (exhausted 30);
+  check bool "the retained file still misses its boundary decision" true (exhausted 60)
+;;
+
 let test_scoped_history_precedes_pagination base_path =
   let seed keeper age id =
     seed_resolved ~base_path ~ts:(now -. minutes age) ~id ~keeper ()
@@ -548,7 +585,11 @@ let () =
             (with_store test_row_cap_reports_itself)
         ] )
     ; ( "bounds"
-      , [ test_case "scope before pagination and counts" `Quick
+      , [ test_case "out-of-order writes at the scoped window boundary" `Quick
+            (with_store test_scoped_window_accounts_for_out_of_order_appends)
+        ; test_case "retention keeps the remaining omission" `Quick
+            (with_store test_scoped_window_follows_retention)
+        ; test_case "scope before pagination and counts" `Quick
             (with_store test_scoped_history_precedes_pagination)
         ; test_case "limit caps rows and matched reports the rest" `Quick
             (with_store test_limit_caps_rows_and_matched_reports_the_rest)

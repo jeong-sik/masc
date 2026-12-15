@@ -68,23 +68,51 @@ let newer_refusal left right =
   | Some l, Some r -> if compare_position l.at r.at >= 0 then left else right
 ;;
 
+(* All dropped rows of a day share one key. Retention can then discard
+   exactly that day's maximum even when timestamps cross a file boundary. *)
+module By_file = Map.Make (struct
+    type t = position
+
+    let compare = compare_position
+  end)
+
 (* Newest first, at most [max_rows]. *)
 type recent_window =
   { rows : (position * Yojson.Safe.t) list
   ; length : int
+  ; omitted : float By_file.t
   }
 
-let empty_window = { rows = []; length = 0 }
+let empty_window = { rows = []; length = 0; omitted = By_file.empty }
 
 (* One pass: walk past the newer rows, place [entry], keep what still fits. *)
 let insert window ((at, _) as entry) =
+  (* Timestamps precede the append lock. The oldest retained row can be
+     older in wall time than a row it displaced. Keep the latter's stamp,
+     never the extra row, so a scoped scan can tell when it was cut short. *)
+  let omitted = ref window.omitted in
+  let omit (position, row) =
+    match Safe_ops.json_float_opt "ts" row with
+    | Some ts when not (Float.is_nan ts) ->
+      let file = { position with row = beyond_every_row } in
+      (match By_file.find_opt file !omitted with
+       | Some previous when ts <= previous -> ()
+       | Some _ | None -> omitted := By_file.add file ts !omitted)
+    | Some _ | None -> ()
+  in
+  let rec keep room = function
+    | [] -> []
+    | last :: _ when room = 0 -> omit last; []
+    | row :: tail -> row :: keep (room - 1) tail
+  in
   let rec place room = function
-    | _ when room = 0 -> []
+    | _ when room = 0 -> omit entry; []
     | ((other, _) as newer) :: rest when compare_position other at > 0 ->
       newer :: place (room - 1) rest
-    | older -> entry :: List.take (room - 1) older
+    | older -> entry :: (if window.length < max_rows then older else keep (room - 1) older)
   in
-  { rows = place max_rows window.rows; length = min max_rows (window.length + 1) }
+  let rows = place max_rows window.rows in
+  { rows; length = min max_rows (window.length + 1); omitted = !omitted }
 ;;
 
 (* What [Unix.lstat] says about a day file now, or [Unix.fstat] said when it
@@ -458,7 +486,8 @@ let without_oldest_files index ~removed =
     in
     let window window =
       let rows = List.filter (fun (at, _) -> kept at) window.rows in
-      { rows; length = List.length rows }
+      let omitted = By_file.filter (fun at _ -> kept at) window.omitted in
+      { rows; length = List.length rows; omitted }
     in
     let refusal = function
       | Some refusal when kept refusal.at -> Some refusal
@@ -507,7 +536,7 @@ let rebuild store =
     Error "approval audit day file shrank while it was read from its first byte"
 ;;
 
-let select index ~refused ~keeper_name ~n =
+let select_page index ~refused ~keeper_name ~n =
   let index =
     SMap.fold
       (fun _ (file : file) index ->
@@ -525,11 +554,31 @@ let select index ~refused ~keeper_name ~n =
     | None -> index.all_rows, None
   in
   let selected = List.take n window.rows in
+  let result () = Ok (List.map snd selected, window.omitted) in
   match newer_refusal refused (newer_refusal index.malformed unowned) with
-  | None -> Ok (List.map snd selected)
+  | None -> result ()
   | Some { at; detail } ->
     (match List.rev selected with
      | (oldest, _) :: _ when List.length selected = n && compare_position at oldest < 0 ->
-       Ok (List.map snd selected)
+       result ()
      | [] | _ :: _ -> Error detail)
+;;
+
+let select index ~refused ~keeper_name ~n =
+  select_page index ~refused ~keeper_name ~n |> Result.map fst
+;;
+
+let select_with_omission index ~refused ~keeper_name ~n =
+  select_page index ~refused ~keeper_name ~n
+  |> Result.map (fun (rows, omitted) ->
+    let newest =
+      By_file.fold
+        (fun _ ts prior ->
+           match prior with
+           | Some previous when ts <= previous -> prior
+           | Some _ | None -> Some ts)
+        omitted
+        None
+    in
+    rows, newest)
 ;;

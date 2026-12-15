@@ -388,7 +388,7 @@ let handle_keeper_fusion_post state req reqd body_str =
                         ; "status", `String "fusion_started"
                         ; "run_id", `String run_id
                         ; "owner_keeper", `String name
-                        ; "fusion_route", `String ("/#fusion?run_id=" ^ run_id)
+                        ; "fusion_route", `String "/#/lanes?view=patchbay"
                         ])
                      reqd
                  | _ -> respond_error reqd "fusion accepted without canonical run_id")

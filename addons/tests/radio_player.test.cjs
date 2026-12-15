@@ -8065,6 +8065,62 @@ test("the immediate YouTube retry cannot replay a slot whose cut passed in trans
   }
 });
 
+test("a retired YouTube slot keeps its cut through Tune In and a second late poll", async t => {
+  const r = videoReceiver();
+  t.after(() => r.radio.stop());
+  const track = { source: "youtube", video: "X".repeat(11) };
+  const card = (remaining, ends_at = 220) => ordinary(remaining, {
+    track, started_at: 100, elapsed: ends_at - 100 - remaining, ends_at, duration: ends_at - 100,
+  });
+  r.radio.sync(card(12));
+  await flush();
+  r.playing(108);
+  r.advance(10);
+  r.failed(5);
+  r.advance(2.25);
+  const late = card(1);
+  r.radio.sync(late);
+  await flush();
+  assert.deepEqual(r.loads, [108]);
+  r.radio.toggleTune();
+  r.advance(.15);
+  r.radio.toggleTune();
+  r.radio.sync(late, .15);
+  await flush();
+  assert.deepEqual(r.loads, [108]);
+  r.radio.sync(card(.8));
+  await flush();
+  assert.deepEqual(r.loads, [108]);
+  // Only an actual extension permits playback from the current position.
+  r.radio.sync(card(5.7, 225));
+  await flush();
+  assert.deepEqual(r.loads, [108, 120]);
+  assert.deepEqual(r.audio.plays, []);
+});
+
+test("the first Tune In after focus cannot use an expired card in place of a fresh response", async t => {
+  const r = videoReceiver();
+  t.after(() => r.radio.stop());
+  const track = { source: "youtube", video: "X".repeat(11) };
+  const slot = remaining => ordinary(remaining, { track, started_at: 100, ends_at: 220 });
+  r.radio.sync(slot(12));
+  await flush();
+  r.advance(12.25);
+  const late = slot(1);
+  r.radio.sync(late);
+  await flush();
+  r.radio.onVisible();
+  r.radio.toggleTune();
+  r.advance(.1);
+  r.radio.toggleTune();
+  r.radio.sync(late, .1);
+  await flush();
+  assert.deepEqual(r.loads, [108]);
+  r.radio.sync(slot(30));
+  await flush();
+  assert.deepEqual(r.loads, [108, 90]);
+});
+
 test("a changed recording can recover in the same YouTube slot after an old error", async t => {
   const r = videoReceiver();
   t.after(() => r.radio.stop());

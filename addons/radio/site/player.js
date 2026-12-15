@@ -84,6 +84,8 @@
   let lastSyncOnAir = null;
   let lastSyncAt = 0;
   let lastSyncExtraDrift = 0;
+  let videoCut = null;
+  const expiredVideoCards = new WeakSet();
 
   let ytApiPromise = null;
   let ytInitPromise = null;
@@ -464,6 +466,23 @@
     }
     return { end, cut, drift: initial - elapsed, deadline: at + (end - initial) * 1000,
       position: () => initial + (performance.now() - at) / 1000 };
+  }
+
+  // The app can offer the same card again after the deck has retired.
+  // Keep just the station cut, never the discarded playback snapshot.
+  function videoDrift(onAir, at, drift) {
+    const part = onAir?.playing;
+    const video = part?.track?.video;
+    if (!video || part.kind !== "track" || !part.id || !Number.isFinite(part.ends_at)) {
+      videoCut = null;
+      return drift;
+    }
+    const channel = onAir.channel?.id ?? activeChannelId;
+    const same = !awaitingFirstSnapshot && videoCut && videoCut.channel === channel
+      && videoCut.id === part.id && videoCut.video === video;
+    const clock = playbackClock(part, at, drift, same ? videoCut : null);
+    videoCut = { channel, id: part.id, video, cut: clock.cut, end: clock.end, deadline: clock.deadline };
+    return clock.drift;
   }
 
   function gestureSilent() {
@@ -892,6 +911,9 @@
   }
 
   function retireExpiredTrack(onAir) {
+    // A tab return can reset the clock after the deck has been retired.
+    // The app may still offer this exact card before the first fresh poll.
+    if (onAir?.playing?.track?.video) expiredVideoCards.add(onAir);
     // A user gesture can wake the tab before the interval's timer fires.
     const pendingCut = intervalTimer !== null;
     retireAudio(awaitingHandoff(onAir, true));
@@ -3000,6 +3022,7 @@
     },
     rememberListening,
     onVisible() {
+      videoCut = null;
       if (!tuned) return;
       expireOfflineInterval();
       mixer?.stopCue();
@@ -3064,6 +3087,7 @@
       return tuned;
     },
     stop(options) {
+      videoCut = null;
       // Repeated failed polls can retire all media without losing the
       // cursor. A refusal, explicit stop or channel change still clears it.
       let resume = null;
@@ -3188,7 +3212,7 @@
       if (part?.id === id && id === activeSegId) programmeDeck?.update(programmeSlot(part));
     },
     sync(onAir, extraDriftSec, opts) {
-      if (awaitingFirstSnapshot && onAir && snapshotBeforeReturn === onAir) return;
+      if (expiredVideoCards.has(onAir) || (awaitingFirstSnapshot && onAir && snapshotBeforeReturn === onAir)) return;
       observeProgramme(onAir);
       const extraDrift = Math.max(0, Number(extraDriftSec) || 0);
       // Finishing the previous voice ages the playback clock, but the listener
@@ -3236,15 +3260,7 @@
           && !directAudio.error && directAudio.currentTime > directAnnounced.at;
         checkDirect = !directAnnounced.checkBuffer;
       }
-      // A failed frame can be gone before the next poll. Carry its cut
-      // across copies of this recording, even after one starts playing.
-      const priorTrack = lastSyncOnAir?.playing;
-      const nextTrack = onAir?.playing;
-      const sameVideo = !awaitingFirstSnapshot && (onAir?.channel?.id ?? activeChannelId) === activeChannelId
-        && priorTrack?.track?.video && priorTrack.track.video === nextTrack?.track?.video && priorTrack.id === nextTrack.id
-        && Number.isFinite(priorTrack.ends_at) && Number.isFinite(nextTrack.ends_at);
-      lastSyncExtraDrift = sameVideo
-        ? playbackClock(nextTrack, receivedAt, extraDrift, playbackClock(priorTrack)).drift : extraDrift;
+      lastSyncExtraDrift = videoDrift(onAir, receivedAt, extraDrift);
       lastSyncOnAir = onAir || null;
       lastSyncAt = receivedAt;
       const previousChannel = activeChannelId;

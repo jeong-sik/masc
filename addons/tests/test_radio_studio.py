@@ -175,9 +175,10 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
     async def status(self, **args):
         return await self.run_tool(action="status", **args)
 
-    async def start(self, handoff=False, *, reviewer=None):
+    async def start(self, handoff=False, *, reviewer=None, auto_followup=True):
         state = await self.status()
-        review = {"mode": "independent", "role": reviewer} if reviewer else {"mode": "direct"}
+        review = ({"mode": "independent", "role": reviewer, "auto_followup": auto_followup}
+                  if reviewer else {"mode": "direct"})
         return await self.run_tool(action="start", revision=state["revision"], role="window", review=review,
                                    topic="무대와 객석에서 다르게 들리는 소리", handoff=handoff)
 
@@ -296,6 +297,98 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         clear = await self.run_tool(action="clear", revision=settled["revision"])
         self.assertIsNone(clear["review"])
         self.assertEqual(clear["reviews"], [])
+
+    async def test_manual_followup_reserves_a_request_without_an_event_until_operator_sends_it(self):
+        take = await self.start(handoff=True, reviewer="fact-check", auto_followup=False)
+        await self.run_tool(action="follow_up", revision=take["revision"], reject=True)
+        draft = await self.run_tool("host", tool="radio_studio_turn", grant=self.event("window"),
+                                    decision="speak", consent=True, text="어떻게 들으셨어요?",
+                                    continuation="invite", next_role="old-records")
+        event = self.event("fact-check")
+        reason = "관객의 경험을 물어 주세요."
+        await self.run_tool("editor", tool="radio_studio_review", grant=event,
+                            proposal_id=draft["awaiting_review"], feedback=reason, verdict="revise")
+        waiting = await self.status()
+        self.assertFalse(waiting["review"]["auto_followup"])
+        self.assertEqual(waiting["pending"], {"role": "window", "state": "operator", "task": "revise",
+                                               "delivery_id": None})
+        self.assertEqual(waiting["turns"], [])
+        self.assertFalse(self.store.due_signals(self.air.clock()))
+        await self.shutdown()
+        self.boot()
+        self.assertEqual(await self.status(), waiting)
+        await self.run_tool("editor", tool="radio_studio_cue", grant=event, reject=True)
+        await self.run_tool(action="invite", role="old-records", revision=waiting["revision"], reject=True)
+        await self.run_tool(action="clear", revision=waiting["revision"], reject=True)
+        send = {"action": "follow_up", "revision": waiting["revision"]}
+        denied = await self.run_tool("host", tool="radio_studio", reject=True, **send)
+        self.assertEqual(denied["code"], "operator_only")
+        self.assertFalse(self.store.due_signals(self.air.clock()))
+        await self.run_tool(**send, role="old-records", reject=True)
+        released = await self.run_tool(**send)
+        self.assertNotEqual(released["studio_id"], take["studio_id"])
+        await self.run_tool(**send, reject=True)
+        await self.run_tool(action="stop", studio_id=take["studio_id"], reject=True)
+        grant = self.event("window")
+        request = await self.run_tool("host", tool="radio_studio_cue", grant=grant)
+        self.assertEqual((request["task"], request["proposal"]["feedback"]), ("revise", reason))
+        updated = await self.run_tool("host", tool="radio_studio_turn", grant=grant, decision="pass",
+                                      continuation="finish")
+        await self.run_tool("editor", tool="radio_studio_review", grant=self.event("fact-check"),
+                            proposal_id=updated["awaiting_review"], feedback="패널의 답이 필요해요.",
+                            verdict="redirect", redirect_role="old-records")
+        waiting = await self.status()
+        self.assertEqual(waiting["pending"]["task"], "redirect")
+        self.assertFalse(self.store.due_signals(self.air.clock()))
+        await self.run_tool(**send, reject=True)
+        await self.run_tool(action="follow_up", revision=waiting["revision"])
+        panel = await self.run_tool("guest", tool="radio_studio_cue", grant=self.event("old-records"))
+        self.assertEqual(panel["task"], "redirect")
+        self.assertIsNone(panel["proposal"])
+        self.assertNotIn(reason, str(panel))
+
+    async def test_approved_handoff_is_independent_of_manual_rework(self):
+        await self.start(handoff=True, reviewer="fact-check", auto_followup=False)
+        item = await self.run_tool("host", tool="radio_studio_turn", grant=self.event("window"), decision="speak",
+                                   text="저는 객석에 있었는데 무대에서는 어땠어요?", consent=True,
+                                   continuation="invite", next_role="old-records")
+        await self.run_tool("editor", tool="radio_studio_review", grant=self.event("fact-check"),
+                            proposal_id=item["awaiting_review"], feedback="상대에게 차례를 넘깁니다.", verdict="approve")
+        accepted = await self.status()
+        self.assertEqual(accepted["pending"]["task"], "contribute")
+        grant = self.event("old-records")
+        answer = await self.run_tool("guest", tool="radio_studio_turn", grant=grant, decision="speak",
+                                     text="제 이야기부터 할게요.", consent=True, continuation="finish")
+        await self.run_tool("editor", tool="radio_studio_review", grant=self.event("fact-check"),
+                            proposal_id=answer["awaiting_review"], feedback="무대에서의 경험이 궁금합니다.",
+                            verdict="revise")
+        paused = await self.status()
+        self.assertIsNone(paused["pending"]["delivery_id"])
+        with self.assertRaises(ValueError) as caught:
+            self.air.studio.preview_text({"revision": paused["revision"], "turn_id": accepted["turns"][0]["id"]},
+                                         backchannel=False)
+        self.assertEqual(caught.exception.code, "studio_changed")
+        settled = await self.run_tool(action="stop", studio_id=paused["studio_id"])
+        self.assertEqual(settled["turns"], accepted["turns"])
+
+    async def test_waiting_review_can_be_cancelled_and_never_sends_after_changed_wiring(self):
+        take = await self.start(reviewer="fact-check", auto_followup=False)
+        item = await self.run_tool("host", tool="radio_studio_turn", grant=self.event("window"), decision="note",
+                                   text="확인 중", continuation="finish")
+        await self.run_tool("editor", tool="radio_studio_review", grant=self.event("fact-check"),
+                            proposal_id=item["awaiting_review"], feedback="출처를 확인해 주세요.", verdict="revise")
+        waiting = await self.status()
+        self.air.wired_outputs = {"studio-window", "studio-fact-check"}
+        changed = await self.status()
+        self.assertEqual(changed["pending"]["state"], "changed")
+        for snapshot in (waiting, changed):
+            await self.run_tool(action="follow_up", revision=snapshot["revision"], reject=True)
+        stopped = await self.run_tool(action="stop", studio_id=take["studio_id"])
+        self.assertIsNone(stopped["pending"])
+        await self.run_tool(action="follow_up", revision=stopped["revision"], reject=True)
+        self.assertFalse(self.store.due_signals(self.air.clock()))
+        new = await self.run_tool(action="invite", role="window", revision=stopped["revision"])
+        self.assertEqual(new["pending"]["task"], "contribute")
 
     async def test_a_decline_is_final_for_the_author_and_editor_can_redirect_or_hold(self):
         await self.start(handoff=True, reviewer="fact-check")
@@ -455,8 +548,11 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
     async def test_review_plan_is_explicit_and_cannot_be_bypassed_by_stopping(self):
         state = await self.status()
         for choice in ({}, {"review": {"mode": "independent"}},
-                       {"review": {"mode": "independent", "role": "window"}},
-                       {"review": {"mode": "independent", "role": "missing"}},
+                       {"review": {"mode": "independent", "role": "fact-check"}},
+                       {"review": {"mode": "independent", "role": "fact-check", "auto_followup": "true"}},
+                       {"review": {"mode": "direct", "auto_followup": False}},
+                       {"review": {"mode": "independent", "role": "window", "auto_followup": False}},
+                       {"review": {"mode": "independent", "role": "missing", "auto_followup": False}},
                        {"review": {"mode": "direct", "role": "fact-check"}}):
             await self.run_tool(action="start", role="window", topic="음악", revision=state["revision"],
                                 reject=True, **choice)

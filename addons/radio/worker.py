@@ -143,10 +143,15 @@ STUDIO_WORDS = {**STR, "maxLength": 80}  # private radio_voices preview limit
 TOOL_SPECS = {
     "radio_studio": (
         "Operator only. Start, direct, stop or clear the private Patchbay rehearsal desk. "
-        "Start requires review with mode independent and a reserved role, or explicit mode direct.",
+        "Start requires review with mode independent, a reserved role and auto_followup, or explicit mode direct. "
+        "When pending.state is operator, send follow_up with the current revision or stop the invitation.",
         closed({"action": {"type": "string", "enum": list(StudioOperation)}, "studio_id": STR,
                 "revision": STR, "topic": {**STR, "maxLength": 600}, "role": STR, "handoff": BOOL,
-                "review": closed({"mode": {**STR, "enum": list(ReviewMode)}, "role": STR}, ("mode",)),
+                "review": closed({"mode": {**STR, "enum": list(ReviewMode)}, "role": STR,
+                                  "auto_followup": {**BOOL, "description": (
+                                      "Required for independent review. Send revision and redirect requests "
+                                      "automatically. False waits for the operator after each such decision.")}},
+                                 ("mode",)),
                 "before": STUDIO_CURSOR, "after_role": STR, "before_review": STUDIO_CURSOR}, ("action",)),
     ),
     "radio_studio_cue": (

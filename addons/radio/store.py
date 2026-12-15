@@ -558,7 +558,9 @@ CREATE TABLE IF NOT EXISTS radio_studio_plan (
     desk INTEGER PRIMARY KEY CHECK(desk=1),
     mode TEXT NOT NULL CHECK(mode IN ('independent','direct')),
     review_role TEXT,
+    auto_followup INTEGER NOT NULL CHECK(auto_followup IN (0,1)),
     active_id INTEGER REFERENCES radio_studio_proposals(id),
+    CHECK (mode='independent' OR auto_followup=0),
     CHECK ((review_role IS NOT NULL) = (mode='independent')),
     CHECK (active_id IS NULL OR mode='independent')
 );

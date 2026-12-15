@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 import json
 
-from inputs import Refusal, fields, require_enum, require_int
+from inputs import Refusal, fields, require_bool, require_enum, require_int
 from models import plain, slug
 
 
@@ -63,22 +63,26 @@ class StudioEditor:
         self.db = db
 
     def begin(self, plan):
-        fields(plan, ("mode",), ("role",))
+        fields(plan, ("mode",), ("role", "auto_followup"))
         mode = ReviewMode(require_enum(plan["mode"], "mode", set(ReviewMode)))
         if mode == ReviewMode.INDEPENDENT:
-            fields(plan, ("mode", "role"))
+            fields(plan, ("mode", "role", "auto_followup"))
             role = slug(plan["role"], "review role")
+            auto = require_bool(plan["auto_followup"], "auto_followup")
         else:
             fields(plan, ("mode",))
             role = None
-        self.db.execute("INSERT INTO radio_studio_plan(desk,mode,review_role) VALUES(1,?,?)", (mode, role))
+            auto = False
+        self.db.execute("INSERT INTO radio_studio_plan(desk,mode,review_role,auto_followup) VALUES(1,?,?,?)",
+                        (mode, role, auto))
 
     def plan(self):
-        row = self.db.execute("SELECT mode,review_role FROM radio_studio_plan WHERE desk=1").fetchone()
+        row = self.db.execute("SELECT mode,review_role,auto_followup FROM radio_studio_plan WHERE desk=1").fetchone()
         if not row:
             return None
         if ReviewMode(row["mode"]) == ReviewMode.INDEPENDENT:
-            return {"mode": ReviewMode.INDEPENDENT, "role": row["review_role"]}
+            return {"mode": ReviewMode.INDEPENDENT, "role": row["review_role"],
+                    "auto_followup": bool(row["auto_followup"])}
         return {"mode": ReviewMode.DIRECT}
 
     def role(self):

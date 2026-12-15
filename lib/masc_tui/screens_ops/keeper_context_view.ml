@@ -49,8 +49,8 @@ let draw_auth_denied_notice grid ~(rect : Rect.t) ~(theme : Theme.t)
            ~style:(Typography.status ~bg ~bold:true theme Theme.Status_attention)
            (Printf.sprintf "%s %s (%s)"
               (Glyph.to_utf8 Glyph.Action_required)
-              (Ops_common.say model ~ko:"관리자 권한(CanAdmin) 필요"
-                 ~en:"Admin permission (CanAdmin) required")
+              (Ops_common.say model ~ko:"기록을 읽을 수 없습니다"
+                 ~en:"Cannot read this record")
               endpoint));
       if c.h >= 2 then
         ignore
@@ -58,8 +58,8 @@ let draw_auth_denied_notice grid ~(rect : Rect.t) ~(theme : Theme.t)
              ~max_w:(Int.max 0 (c.w - 2))
              ~style:(Typography.whisper ~bg theme)
              (Ops_common.say model
-                ~ko:"서버가 401/403을 반환했습니다 — 다른 컨텍스트 탭은 정상 동작합니다."
-                ~en:"Server returned 401/403 — other inspector tabs remain live."))
+                ~ko:"로그인 상태와 이 Keeper에 대한 읽기 권한을 확인하세요."
+                ~en:"Check your sign-in status and read access to this Keeper."))
     end
 
 let component_buckets (r : Turn_record.t) =
@@ -900,8 +900,8 @@ let draw_flow_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
     (if st.checkpoints_auth_denied then
        push (Typography.status ~bg theme Theme.Status_attention)
          (Ops_common.say model
-            ~ko:"  체크포인트: CanAdmin 인증 필요"
-            ~en:"  Checkpoints: requires CanAdmin auth")
+            ~ko:"  체크포인트 조회가 거부됐습니다"
+            ~en:"  Checkpoint access denied")
      else
        match st.checkpoints with
        | Observed.Value { data = inv; _ } ->
@@ -1484,8 +1484,8 @@ let draw_response_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
             push
               (Typography.status ~bg theme Theme.Status_attention)
               (Ops_common.say model
-                 ~ko:"  CanAdmin 권한 필요 (keeperToolCalls)"
-                 ~en:"  CanAdmin permission required for keeperToolCalls")
+                 ~ko:"  이 턴의 도구 호출 조회가 거부됐습니다"
+                 ~en:"  Access to this turn's tool calls was denied")
           else
             let ev_tbl : (string, Wire_keeper_context.tool_call_entry) Hashtbl.t
                 =

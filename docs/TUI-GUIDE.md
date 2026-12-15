@@ -445,23 +445,25 @@ or `c` straight into Chat), the top sub-tab bar syncs to all **6 Keeper tabs**
    - **Context** (`Trace_context`): per-turn context window & execution-flow inspector backed
      by live `/turn-records`, `/turn-flow`, `/provider-input`, `/cache-outcome`,
      `/next-request`, `Query.keeperPromptCaptures`, `/prompt-capture`, `/prompt-diff`,
-     `/turn-transcript`, `Query.keeperToolCalls`, `Query.keeperCheckpoints`, and
+     `/turn-transcript`, `Query.keeperToolCallsByExecutionIds`, `Query.keeperCheckpoints`, and
      `/operator-note`, with SSE auto-refresh and live retry/checkpoint/native-tool
      progress tracking. Press `<`/`>` to step turns and `v` to cycle all **6 views**:
      **Composition** (context occupancy bar, carried history reach, stacked
      prompt/tool/message composition, and Next-Request Forecast band), **Turn Flow**
      (per-turn Intake · Failover attempts · parallel tool batches · block diff
      details · `memory_os` recall waterfall), **Exact Input** (wire-captured parts
-     list, lazy `Enter` part viewer, graceful 401/403 permission notice, and Cache
+     list, lazy `Enter` part viewer, access notice for denied reads, and Cache
      Outcome TTL + message-diff diagnosis), **Input Map** (SHA-256/bytes proof
      table), **Response** (turn transcript joined by `execution_ids`), and
-     **Prompt Blocks** (multi-turn Time-Machine & Turn Diff, Admin session
-     only, backed by `Query.keeperPromptCaptures`, `/prompt-capture`, and `/prompt-diff`; press `Space` to
-     cycle `Block Text` → `Block Diff` → `System Prompt` → `Assembled`, `w` to
-     jump to `Block Diff` and cycle the comparison turn, and `<`/`>` to step
-     captured turns). Also
-     summarized in `Ctrl+T` → **Context** drawer (`Enter` dives straight into full
-     view). Keeper lifecycle & context actions are available via `/ctl`.
+     **Prompt Blocks** (multi-turn Time-Machine & Turn Diff). The selected turn
+     supplies the block list. `Query.keeperPromptCaptures` lists captured turns.
+     The TUI requires an Admin session to display capture text (`/prompt-capture`)
+     and turn comparisons (`/prompt-diff`). Press `Space` to cycle `Block Text` →
+     `Block Diff` → `System Prompt` → `Assembled`, `w` to jump to `Block Diff`
+     and cycle the comparison turn, and `<`/`>` to step through
+     captured turns. `Ctrl+T` → **Context** opens a summary drawer. Press
+     `Enter` there to open the full view. Keeper lifecycle and context actions
+     are available via `/ctl`.
    - **Tools** (`Trace_tool_calls`): per-Keeper tool statistics summary (`Query.keeperToolStats`), `Query.keeperToolCalls` table,
      unfolded `Json_tree` payload viewer, and lazy `Enter` `/tool-result` fetch.
    - **Logs** (`Trace_metrics_logs`): remote-safe HTTP telemetry & sandbox stdout/stderr viewer (`v`

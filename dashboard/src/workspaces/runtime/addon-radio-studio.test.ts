@@ -240,7 +240,7 @@ it('keeps the last edited WAV until a replacement succeeds, even on cancellation
   const download = () => view.getByText('WAV 저장').getAttribute('href')
   renderAgain(true)
   await view.findByLabelText('청음실 녹음 재생')
-  fireEvent.click(view.getByText(/청음 믹서/))
+  fireEvent.click(view.getByText(/청음 믹서/, { selector: 'summary' }))
   fireEvent.change(view.getByLabelText('resident 음량'), { target: { value: '42' } })
   fireEvent.click(view.getByRole('button', { name: '녹음에 적용' }))
   const edited = download()

@@ -151,6 +151,7 @@ import {
   SILENT_JACK_REASON,
   SILENT_JACK_WORD,
 } from './patchbay-model'
+import { usePresetOutputs } from './patchbay-preset-outputs'
 import { PatchbayPracticeBar } from './patchbay-practice'
 import {
   buildPresetPreviewGroups,
@@ -2142,8 +2143,13 @@ export function PatchbayRack(input: PatchbayRackProps) {
     setPresetSheetOpen(true)
   }
 
+  const outputs = usePresetOutputs(
+    showPresetSheet && props.isAdmin ? activePreset : null, snapshot?.availableAddons ?? [],
+    epoch, saving, () => setPresetChoices(new Map()),
+  )
+  const outputBlocked = !!activePreset?.outputBinding && !outputs?.patch
   const roster = showPresetSheet && props.isAdmin && snapshot !== null
-    ? presetRoster(liveGroups, snapshot.refusedGroups, activePreset.groups, workspaceKeeperNames, canJoinGroup, presetChoices)
+    ? presetRoster(liveGroups, snapshot.refusedGroups, outputs?.groups ?? activePreset.groups, workspaceKeeperNames, canJoinGroup, presetChoices)
     : null
   const groupReadBlocked = props.isAdmin && (roster === null || roster.unread.length > 0)
 
@@ -2158,7 +2164,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   }
 
   const executeApplyPreset = async (assignKeepers: boolean) => {
-    if (activePreset === null || !props.canWrite || saving || groupReadBlocked) return
+    if (activePreset === null || !props.canWrite || saving || groupReadBlocked || outputBlocked) return
     if (assignKeepers && roster?.invalid.length) return
     // All the sheet's controls become disabled during a write.
     presetPanel.current?.focus({ preventScroll: true })
@@ -2254,8 +2260,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
     }
 
     setPresetProgress('패치 저장 중…')
-    const rawPatch =
-      draft !== null && draft.id === activePreset.patch.id ? draft : activePreset.patch
+    const rawPatch = outputs?.patch ??
+      (draft !== null && draft.id === activePreset.patch.id ? draft : activePreset.patch)
     const hasExistingSameId = patches.some((p) => p.id === activePreset.patch.id)
     const isDisabledCopy = protectsDraftId || (hasExistingSameId && presetConflictMode === 'new')
     const targetPatchId = isDisabledCopy ? suggestedPresetId : activePreset.patch.id
@@ -6015,7 +6021,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
                         : LANE_ARCHETYPE_META[activePreset.archetype].label}
                     </span>
                   </div>
-                  ${!props.isAdmin && html`<p className="pb-sheet-sub">운영자만 그룹과 배정을 바꿀 수 있어 패치만 저장합니다.</p>`}
+                  ${!props.isAdmin && html`<p className="pb-sheet-sub">${activePreset.outputBinding
+                    ? '설치와 역할을 연결하려면 관리자 권한이 필요합니다.'
+                    : '운영자만 그룹과 배정을 바꿀 수 있어 패치만 저장합니다.'}</p>`}
                 </div>
               </div>
               <button
@@ -6085,7 +6093,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
               </div>
             `}
 
-            ${roster !== null && activePreset.groups.length > 0 && html`
+            ${outputs?.controls}
+            ${roster !== null && roster.groups.length > 0 && html`
               <${PresetRoles}
                 roster=${roster}
                 saving=${saving}
@@ -6116,7 +6125,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                     type="button"
                     className="pb-btn"
                     data-testid="pb-preset-sheet-skip"
-                    disabled=${saving || groupReadBlocked}
+                    disabled=${saving || groupReadBlocked || outputBlocked}
                     onClick=${() => void executeApplyPreset(false)}
                   >
                     배정 없이 적용
@@ -6126,7 +6135,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                   type="button"
                   className="pb-btn pb-btn--primary"
                   data-testid="pb-preset-sheet-submit"
-                  disabled=${saving || groupReadBlocked || (roster !== null && roster.invalid.length > 0)}
+                  disabled=${saving || groupReadBlocked || outputBlocked || (roster !== null && roster.invalid.length > 0)}
                   onClick=${() => void executeApplyPreset(props.isAdmin)}
                 >
                   ${saving ? '적용 중…' : (roster !== null && roster.moves.length > 0 ? `${roster.moves.length}명 배정 후 적용` : '패치 적용')}

@@ -60,6 +60,31 @@ class PortInstallation(unittest.TestCase):
         with patch.object(installer, "_release_source", return_value="test-main"):
             return installer.install_radio(options)
 
+    def test_private_preset_matches_installed_role_outputs_without_live_wiring(self):
+        template = Path(__file__).resolve().parents[2] / "config/patch-templates/preset-radio-studio"
+        graph = tomllib.loads((template / "patch.toml").read_text())
+        self.assertFalse(graph["patch"]["enabled"])
+        self.assertFalse(graph["patch"]["operator_authority"])
+        self.data.write_text(STATION.split("[studio.", 1)[0] + """
+[studio.floor]
+label = "현장"
+[studio.discuss]
+label = "평론"
+[studio.check]
+label = "검토"
+""")
+        result = self.install("--dry-run")
+        self.assertFalse(Path(result["patch_path"]).exists())
+        self.assertEqual(
+            {c["from"].replace("addon:radio/radio.", "addon:evening/evening.") for c in graph["cables"]},
+            set(result["studio_outputs"].values()),
+        )
+        groups = {p.stem: tomllib.loads(p.read_text())["group"] for p in (template / "groups").glob("*.toml")}
+        self.assertEqual({c["to"] for c in graph["cables"]}, {f"group:{g}.in.dispatch_one" for g in groups})
+        for group in groups.values():
+            self.assertIn("radio_studio_cue", group["instructions"])
+            self.assertIn("radio_studio_turn", group["instructions"])
+
     def test_roles_are_ports_and_the_patch_owns_the_recipient(self):
         result = self.install()
         manifest = tomllib.loads(Path(result["manifest_path"]).read_text())

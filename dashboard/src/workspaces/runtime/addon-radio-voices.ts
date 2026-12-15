@@ -297,7 +297,7 @@ export function AddonRadioVoices({ instance, epoch, unavailable }: Props) {
       ${studio && html`
         <button type="button" className="rv-toggle" aria-expanded=${visible && room === 'studio'} disabled=${unavailable}
           onClick=${() => setExpanded(room === 'studio' ? false : 'studio')}>
-          <${Headphones} size=${19} /><strong>비공개 청음실</strong><span>Patchbay · 기획과 대화 · 녹음</span>
+          <${Headphones} size=${19} /><strong>비공개 청음실</strong><span>Patchbay · 대화 합성 · 청음 믹서</span>
           <${ChevronDown} size=${17} />
         </button>
       `}

@@ -1,0 +1,32 @@
+# Example role outputs. Bind to the installation's actual studio jacks when applying.
+[patch]
+name = "방송국 · 비공개 청음실"
+description = "기획에 초대된 역할의 Keeper 한 명이 대화와 지시를 읽고 참여 여부와 다음 초대를 정합니다. 청음실에서만 합성해 듣습니다."
+enabled = false
+operator_authority = false
+archetype = "pipeline"
+cover = "music-studio"
+
+[[cables]]
+id = "cue-floor"
+from = "addon:radio/radio.out.studio-floor"
+to = "group:studio-hosts.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "cue-discuss"
+from = "addon:radio/radio.out.studio-discuss"
+to = "group:studio-panel.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "cue-check"
+from = "addon:radio/radio.out.studio-check"
+to = "group:studio-editors.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false

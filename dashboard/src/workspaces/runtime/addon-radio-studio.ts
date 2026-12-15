@@ -26,8 +26,8 @@ function Ports({ ports }: Pick<StudioState, 'ports'>) {
   return html`
     <details className="rs-ports">
       <summary><${Cable} size=${14} /> 역할별 출력 · ${ports.length}</summary>
-      <p className="rv-hint">아래 주소를 <a href=${'#' + patchbayPath()}>Patchbay</a>에서 Keeper나 그룹에 연결하세요.
-        설치 상태는 케이블 연결 여부를 보장하지 않습니다.</p>
+      <p className="rv-hint"><a href=${'#' + patchbayPath()}>Patchbay</a> → 프리셋 → 비공개 청음실에서 그룹을 연결하거나
+        아래 출력을 Keeper에게 직접 연결하세요. 초대 전에 패치를 켜세요.</p>
       ${ports.map(port => html`
         <div key=${port.role}>
           <strong>${port.label} · ${port.role}</strong>
@@ -126,7 +126,7 @@ export function RadioStudio({ session, catalog, voiceBlocked, suspended }: Props
           <${RotateCw} size=${14} /> 새로고침
         </button>
       </div>
-      <p className="rv-hint">초대받은 Keeper가 기획과 대화를 읽고 참여를 결정합니다. 청음실에서는 방송에 내보내지 않습니다.</p>
+      <p className="rv-hint">초대받은 Keeper가 기획과 대화를 읽고 참여를 결정합니다. 발언이 모이면 대화 합성으로 청음 믹서를 엽니다. 공개 송출되지 않습니다.</p>
       ${issue && html`<p role="alert">${issue} 새로고침으로 결과를 확인하세요.</p>`}
       ${!state && busy && html`<p role="status">역할과 기록을 읽는 중</p>`}
       ${state && html`

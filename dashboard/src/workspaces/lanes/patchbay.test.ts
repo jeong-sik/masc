@@ -271,6 +271,16 @@ async function startEditing(root: ParentNode): Promise<void> {
   expect(toggle?.dataset.mode).toBe('edit')
 }
 
+/** In the preset sheet, opens the step of a group and checks or clears one Keeper there. */
+async function toggleSeat(root: ParentNode, groupId: string, name: string): Promise<void> {
+  await act(async () => {
+    fireEvent.click(root.querySelector<HTMLButtonElement>(`[data-testid="pb-preset-step-${groupId}"]`)!)
+  })
+  await act(async () => {
+    fireEvent.click(root.querySelector<HTMLInputElement>(`[data-testid="pb-preset-seat-${groupId}-${name}"]`)!)
+  })
+}
+
 describe('server jack grammar in the rack', () => {
   it('accepts each Goal phase on the Goal and workspace stream and refuses other facts and inputs', () => {
     for (const owner of ['goal:release', 'goal:release.out.1 beta', 'domain:goals']) {
@@ -1636,8 +1646,7 @@ describe('PatchbayRack DOM integration', () => {
     expect(container.querySelector('[data-testid="pb-preset-sheet"]')).not.toBeNull()
 
     // The destination is an existing, renamed group, not the preset's default name.
-    const target = container.querySelector<HTMLSelectElement>('[data-testid="pb-preset-keeper-k-jiwon"]')!
-    const existing = target.querySelector('option[value="app-builders"]')!
+    const existing = container.querySelector('[data-testid="pb-preset-step-app-builders"]')!
     expect(existing.textContent).toContain('App Builders Live')
     expect(existing.textContent).toContain('app-builders')
     expect(container.querySelector('.pb-sheet-groups')!.textContent).toContain('App Builders Live')
@@ -1648,14 +1657,15 @@ describe('PatchbayRack DOM integration', () => {
     const duties = [...container.querySelectorAll('.pb-sheet-groups .pb-sheet-role-desc')].map((duty) => duty.textContent)
     const carried = findPatchbayPreset('preset-it-studio')!.groups
     expect(duties).toEqual(['BUILD', carried[1]!.description, carried[2]!.description])
-    const member = container.querySelector<HTMLSelectElement>('[data-testid="pb-preset-keeper-real-dev-1"]')!
-    expect(member.selectedOptions[0]?.textContent).toContain('App Builders Live')
+    // The first step is the stored group: its member stays, so the box is checked and fixed.
+    const member = container.querySelector<HTMLInputElement>('[data-testid="pb-preset-seat-app-builders-real-dev-1"]')!
+    expect(member.checked).toBe(true)
+    expect(member.disabled).toBe(true)
+    expect(member.closest('label')!.textContent).toContain('지금 멤버')
 
     // Assign `k-jiwon` to `code-review` and `k-taeho` to `sre-release`.
-    await act(async () => {
-      fireEvent.change(container.querySelector('[data-testid="pb-preset-keeper-k-jiwon"]')!, { target: { value: 'code-review' } })
-      fireEvent.change(container.querySelector('[data-testid="pb-preset-keeper-k-taeho"]')!, { target: { value: 'sre-release' } })
-    })
+    await toggleSeat(container, 'code-review', 'k-jiwon')
+    await toggleSeat(container, 'sre-release', 'k-taeho')
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="pb-preset-sheet-submit"]') as HTMLButtonElement)
     })
@@ -2380,6 +2390,76 @@ describe('PatchbayRack DOM integration', () => {
     }
   })
 
+  it('lists the Keepers a preset step can seat by the services its group asks for, without picking any', async () => {
+    const on = (providerId: string): IdentityConnection => ({ providerId, providerLabel: providerId, state: { kind: 'on' } })
+    const off = (providerId: string): IdentityConnection => ({ providerId, providerLabel: providerId, state: { kind: 'off' } })
+    // `acct` is not in the read, so whether it holds the service is not known.
+    const read: Observed<KeeperIdentityConnections> = {
+      kind: 'value',
+      stale: false,
+      updatedAt: 0,
+      data: {
+        byKeeper: new Map([
+          ['b-1', [on('cloudflare')]],
+          ['b-2', [off('cloudflare')]],
+          ['r-1', []],
+          ['r-2', [on('cloudflare')]],
+          ['spare', [on('cloudflare')]],
+        ]),
+      },
+    }
+    const reading = vi.mocked(readKeeperIdentityConnections)
+    const realRead = reading.getMockImplementation()
+    reading.mockImplementation(() => read)
+    try {
+      // The stored `app-builders` is used as it is, so its step asks for what the stored group names.
+      await mountWithSpareKeepers(makeMockTransport([]), {
+        moreGroups: [{
+          id: 'app-builders',
+          name: 'App Builders Live',
+          description: '',
+          instructions: '',
+          goals: [],
+          members: [],
+          requiredIdentities: ['cloudflare'],
+          outJacks: [],
+        }],
+      })
+      for (const id of ['pb-preset-menu-btn', 'pb-preset-preset-it-studio', 'pb-preset-apply']) {
+        await act(async () => {
+          fireEvent.click(container.querySelector<HTMLElement>(`[data-testid="${id}"]`)!)
+        })
+      }
+      const seats = () => [...container.querySelectorAll<HTMLInputElement>('.pb-sheet-seats input[type="checkbox"]')]
+      const prefix = 'pb-preset-seat-app-builders-'
+      // Holders first and, among them, the Keeper in no group; then the short ones. `acct` has no profile, so
+      // it cannot be seated and comes last.
+      expect(seats().map((seat) => seat.dataset.testid!.slice(prefix.length)))
+        .toEqual(['spare', 'b-1', 'r-2', 'b-2', 'r-1', 'acct'])
+      expect(seats().every((seat) => !seat.checked)).toBe(true)
+      const label = (name: string) =>
+        container.querySelector(`[data-testid="${prefix}${name}"]`)!.closest('label')!.textContent
+      expect(label('b-2')).toContain('자격 모자람 · cloudflare(꺼짐)')
+      expect(label('b-2')).toContain('지금 · builders')
+      expect(label('acct')).toContain('자격 읽지 못함')
+      // A group that names nothing orders by who is free and writes no qualification note.
+      await act(async () => {
+        fireEvent.click(container.querySelector<HTMLElement>('[data-testid="pb-preset-step-code-review"]')!)
+      })
+      expect(seats().map((seat) => seat.dataset.testid!.slice('pb-preset-seat-code-review-'.length)))
+        .toEqual(['spare', 'b-1', 'b-2', 'r-1', 'r-2', 'acct'])
+      // Checking a Keeper leaves the rows where they are.
+      await act(async () => {
+        fireEvent.click(container.querySelector<HTMLElement>('[data-testid="pb-preset-seat-code-review-r-1"]')!)
+      })
+      expect(seats().map((seat) => seat.dataset.testid!.slice('pb-preset-seat-code-review-'.length)))
+        .toEqual(['spare', 'b-1', 'b-2', 'r-1', 'r-2', 'acct'])
+      expect(container.querySelector('.pb-sheet-seats')!.textContent).not.toContain('자격')
+    } finally {
+      if (realRead !== undefined) reading.mockImplementation(realRead)
+    }
+  })
+
   it('puts a Keeper in a group, moves one from another group, and takes one out', async () => {
     const assigned: Array<{ keeperName: string; groupId: string | null }> = []
     await mountWithSpareKeepers(makeMockTransport([], assigned))
@@ -2461,8 +2541,8 @@ describe('PatchbayRack DOM integration', () => {
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="pb-preset-apply"]') as HTMLButtonElement)
     })
-    const blockedPick = container.querySelector<HTMLSelectElement>('[data-testid="pb-preset-keeper-acct"]')
-    const openPick = container.querySelector<HTMLSelectElement>('[data-testid="pb-preset-keeper-spare"]')
+    const blockedPick = container.querySelector<HTMLInputElement>('[data-testid="pb-preset-seat-app-builders-acct"]')
+    const openPick = container.querySelector<HTMLInputElement>('[data-testid="pb-preset-seat-app-builders-spare"]')
     expect(blockedPick?.disabled).toBe(true)
     expect(blockedPick?.closest('label')?.textContent).toContain('설정 파일이 없어')
     expect(openPick?.disabled).toBe(false)
@@ -4625,7 +4705,7 @@ describe('PatchbayRack DOM integration', () => {
     for (const id of ['pb-preset-menu-btn', 'pb-preset-preset-it-studio', 'pb-preset-apply']) {
       await act(async () => { fireEvent.click(q(id)!) })
     }
-    await act(async () => { fireEvent.change(q('pb-preset-keeper-b-1')!, { target: { value: 'code-review' } }) })
+    await toggleSeat(container, 'code-review', 'b-1')
     const apply = async () => {
       await act(async () => { fireEvent.click(q('pb-preset-sheet-submit')!) })
     }
@@ -4653,7 +4733,7 @@ describe('PatchbayRack DOM integration', () => {
     for (const id of ['pb-preset-menu-btn', 'pb-preset-preset-it-studio', 'pb-preset-apply']) {
       await act(async () => { fireEvent.click(q(id)!) })
     }
-    await act(async () => { fireEvent.change(q('pb-preset-keeper-b-1')!, { target: { value: 'code-review' } }) })
+    await toggleSeat(container, 'code-review', 'b-1')
     await act(async () => { fireEvent.click(q(action)!) })
     expect(transport.saveGroup).not.toHaveBeenCalled()
     expect(transport.setKeeperGroup).not.toHaveBeenCalled()
@@ -4703,8 +4783,9 @@ describe('PatchbayRack DOM integration', () => {
     for (const id of ['pb-preset-menu-btn', 'pb-preset-preset-it-studio', 'pb-preset-apply']) {
       await act(async () => { fireEvent.click(q(id)!) })
     }
-    const field = q('pb-preset-keeper-b-1') as HTMLSelectElement
-    await act(async () => { fireEvent.change(field, { target: { value: 'code-review' } }) })
+    await toggleSeat(container, 'code-review', 'b-1')
+    const field = q('pb-preset-seat-code-review-b-1') as HTMLInputElement
+    expect(field.checked).toBe(true)
     await send(patchbayChanged())
     const submit = q('pb-preset-sheet-submit') as HTMLButtonElement
     expect(submit.disabled).toBe(true)
@@ -4732,7 +4813,7 @@ describe('PatchbayRack DOM integration', () => {
     expect(transport.savePatch).toHaveBeenCalledTimes(1)
   })
 
-  it('offers one choice per Keeper and separates applying a patch from moving people', async () => {
+  it('seats Keepers group by group and separates applying a patch from moving people', async () => {
     const saved: Array<{ id: string; toml: string }> = []
     const transport = makeMockTransport(saved)
     await mountRack(makeFixtureSnapshot(), { transport })
@@ -4741,27 +4822,59 @@ describe('PatchbayRack DOM integration', () => {
     }
     const sheet = q('pb-preset-sheet')!
     expect(q('pb-preset-sheet-skip')).toBeNull()
-    const rows = sheet.querySelector('details')!
-    expect(rows.open).toBe(false)
-    rows.open = true
-    const form = within(sheet)
-    const field = form.getByRole('combobox', { name: 'b-1 그룹' }) as HTMLSelectElement
-    const search = form.getByRole('searchbox')
-    await act(async () => { fireEvent.change(field, { target: { value: 'code-review' } }) })
+    // The steps are the template's groups in its order, and the first one is open.
+    expect([...sheet.querySelectorAll('.pb-sheet-step')].map((step) => step.getAttribute('data-testid')))
+      .toEqual(['pb-preset-step-app-builders', 'pb-preset-step-code-review', 'pb-preset-step-sre-release'])
+    expect(q('pb-preset-step-app-builders')!.getAttribute('aria-current')).toBe('step')
+    expect(q('pb-preset-step-prev')!.getAttribute('aria-disabled')).toBe('true')
+    await act(async () => { fireEvent.click(q('pb-preset-step-next')!) })
+    expect(q('pb-preset-step-code-review')!.getAttribute('aria-current')).toBe('step')
+    const seat = q('pb-preset-seat-code-review-b-1') as HTMLInputElement
+    expect(seat.closest('label')!.textContent).toContain('지금 · builders')
+    await act(async () => { fireEvent.click(seat) })
+    expect(seat.checked).toBe(true)
+    expect(q('pb-preset-step-code-review')!.textContent).toContain('1명')
+    // A Keeper sits in one group: the next step shows where b-1 was chosen instead of a second box.
+    await act(async () => { fireEvent.click(q('pb-preset-step-next')!) })
+    const elsewhere = q('pb-preset-seat-sre-release-b-1') as HTMLInputElement
+    expect(elsewhere.checked).toBe(false)
+    const codeReview = findPatchbayPreset('preset-it-studio')!.groups.find((group) => group.id === 'code-review')!
+    expect(elsewhere.closest('label')!.textContent).toContain(`${codeReview.name}에 고름`)
+    // The last step's 다음 button keeps the focus and does nothing.
+    const last = q('pb-preset-step-next')!
+    expect(last.getAttribute('aria-disabled')).toBe('true')
+    await act(async () => { fireEvent.click(last) })
+    expect(q('pb-preset-step-sre-release')!.getAttribute('aria-current')).toBe('step')
+    const search = within(sheet).getByRole('searchbox') as HTMLInputElement
     await act(async () => { fireEvent.input(search, { target: { value: 'R-1' } }) })
-    expect(form.queryByRole('combobox', { name: 'b-1 그룹' })).toBeNull()
-    expect(form.getByRole('combobox', { name: 'r-1 그룹' })).not.toBeNull()
+    expect(q('pb-preset-seat-sre-release-b-1')).toBeNull()
+    expect(q('pb-preset-seat-sre-release-r-1')).not.toBeNull()
     await act(async () => { fireEvent.keyDown(search, { key: 'Escape' }) })
-    expect((form.getByRole('combobox', { name: 'b-1 그룹' }) as HTMLSelectElement).value).toBe('code-review')
-    await act(async () => { fireEvent.change(q('pb-preset-keeper-b-1')!, { target: { value: '' } }) })
+    expect(search.value).toBe('')
+    expect(sheet.isConnected).toBe(true)
+    await toggleSeat(container, 'code-review', 'b-1')
+    expect((q('pb-preset-seat-code-review-b-1') as HTMLInputElement).checked).toBe(false)
     expect(q('pb-preset-sheet-skip')).toBeNull()
-    await act(async () => { fireEvent.change(q('pb-preset-keeper-r-1')!, { target: { value: 'app-builders' } }) })
-    await act(async () => { fireEvent.keyDown(search, { key: 'Escape' }) })
-    expect(rows.open).toBe(false)
-    expect(document.activeElement).toBe(rows.querySelector('summary'))
+    await toggleSeat(container, 'app-builders', 'r-1')
     await act(async () => { fireEvent.click(q('pb-preset-sheet-skip')!) })
     expect(transport.setKeeperGroup).not.toHaveBeenCalled()
     expect(saved.map(p => p.id)).toEqual(['preset-it-studio'])
+  })
+
+  it('reads which services Keepers hold once the open preset has a group that asks for one', async () => {
+    const templates = shippedPresetTemplates.map((template) => template.templateId !== 'preset-it-studio'
+      ? template
+      : {
+          ...template,
+          groups: template.groups.map((group) =>
+            group.id === 'code-review' ? { ...group, requiredIdentities: ['github'] } : group),
+        })
+    await mountRack({ ...makeFixtureSnapshot(), templates }, { transport: makeMockTransport([]) })
+    expect(vi.mocked(useKeeperIdentityConnections)).toHaveBeenLastCalledWith(false)
+    for (const id of ['pb-preset-menu-btn', 'pb-preset-preset-it-studio', 'pb-preset-apply']) {
+      await act(async () => { fireEvent.click(q(id)!) })
+    }
+    expect(vi.mocked(useKeeperIdentityConnections)).toHaveBeenLastCalledWith(true)
   })
 
   it('does not write a preset preview through the save button', async () => {
@@ -7929,9 +8042,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="pb-preset-apply"]') as HTMLButtonElement)
     })
-    await act(async () => {
-      fireEvent.change(container.querySelector('[data-testid="pb-preset-keeper-b-1"]')!, { target: { value: 'app-builders' } })
-    })
+    await toggleSeat(container, 'app-builders', 'b-1')
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="pb-preset-sheet-submit"]') as HTMLButtonElement)
     })

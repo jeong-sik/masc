@@ -176,7 +176,10 @@ let with_db ~config ~mode ~missing run =
     | Sys_error detail | Sqlite3.Error detail | Sqlite3.SqliteError detail
     | Sqlite3.DataTypeError detail | Sqlite3.InternalError detail -> Error (Storage_error detail))
 
-let columns = "run,installation,binding,output,keeper,authority,configuration,delivery,event,body_digest,revision,previous,receipt,at,body,protocol,principal"
+let select_columns body =
+  "run,installation,binding,output,keeper,authority,configuration,delivery,event,body_digest,revision,previous,receipt,at,"
+  ^ body ^ ",protocol,principal"
+let columns = select_columns "body"
 let nullable_column st n =
   match Sqlite3.column st n with
   | Sqlite3.Data.NULL -> Ok None
@@ -191,7 +194,7 @@ let read_context st column =
       Result.map Option.some (Cloud.restore bytes)
       |> Result.map_error (fun _ -> Storage_error "invalid stored CloudEvents context")
 
-let read_row st =
+let read_metadata ~body_digest st =
   let col = Sqlite3.column_text st in
   let* keeper = nullable_column st 4 in
   let* previous = nullable_column st 11 in
@@ -199,14 +202,18 @@ let read_row st =
   let* protocol = decode_protocol (col 15) in
   let origin = {protocol;run_id=col 0;installation_id=col 1;binding_id=col 2;output_id=col 3;
     identity;principal_fingerprint=col 16;authority_revision=col 5;configuration_revision=col 6} in
-  let body = Sqlite3.column_blob st 14 in
   let delivery_id = col 7 in
   let* cloud_event = read_context st 17 in
-  let row = make_row origin ~delivery_id ~cloud_event ~body_digest:(digest body) ~previous ~observed_at:(Sqlite3.column_double st 13) in
+  let row = make_row origin ~delivery_id ~cloud_event ~body_digest ~previous ~observed_at:(Sqlite3.column_double st 13) in
   if not (valid_context origin delivery_id cloud_event && String.equal (col 8) row.event_id
     && String.equal (col 9) row.body_digest && String.equal (col 10) row.revision && String.equal (col 12) row.receipt)
   then Error (Storage_error "stored webhook receipt does not match its original bytes and origin")
-  else Ok (row,body)
+  else Ok row
+
+let read_row st =
+  let body = Sqlite3.column_blob st 14 in
+  let+ row = read_metadata ~body_digest:(digest body) st in
+  row, body
 
 let lookup ~v2 db predicate bindings =
   let context = if v2 then ",cloud_event" else ",NULL" in
@@ -317,6 +324,64 @@ let owned_body ~config ~access ~event_id =
   | Lane_addon_sources.Unauthenticated -> Ok None
   | Operator_configuration -> authorized_body ~config ~operator:true ~can_read_keeper:(fun _ -> false) ~event_id
   | Keeper keeper -> authorized_body ~config ~operator:false ~can_read_keeper:(String.equal keeper) ~event_id
+
+type attempt = { number : int; at : float }
+
+let read_attempt st offset =
+  let number = Sqlite3.column_int st offset and at = Sqlite3.column_double st (offset+1) in
+  if number < 1 || not (Float.is_finite at) then Error (Storage_error "invalid webhook attempt")
+  else Ok {number;at}
+
+let collect db ~operation sql bindings decode =
+  Sql.statement ~error:sql_error ~on_cleanup:cleanup db ~operation sql (fun st ->
+    let* () = Sql.bind ~error:sql_error db st bindings in
+    let rec loop acc = match Sql.step st with
+      | Sql.Done -> Ok (List.rev acc)
+      | Failed rc -> Error (Sql.failure ~error:sql_error db ~operation rc)
+      | Row -> let* item = decode st in loop (item::acc) in
+    loop [])
+
+(* The activity page already selected a bounded set of visible receipt
+   IDs. Recheck the stored principal before returning any event labels.
+   This path never selects a body column or reads delivery payloads. *)
+let visible_receipts ~config ~operator ~can_read_keeper ~event_ids =
+  let ids = List.filter is_event_id event_ids in
+  if ids = [] then Ok [] else
+  with_db ~config ~mode:Read ~missing:[] (fun ~v2 db ->
+    if not v2 then Ok [] else
+    let places = String.concat "," (List.map (fun _ -> "?") ids) in
+    let query = "SELECT " ^ select_columns "NULL" ^ {|,cloud_event,
+      COALESCE((SELECT MAX(attempt) FROM redeliveries WHERE event=observations.event),1),
+      COALESCE((SELECT at FROM redeliveries WHERE event=observations.event ORDER BY attempt DESC LIMIT 1),at)
+      FROM observations WHERE event IN (|} ^ places ^ ")" in
+    let+ receipts = collect db ~operation:"describe visible webhook receipts" query (List.map text ids)
+      (fun st ->
+        let* row = read_metadata ~body_digest:(Sqlite3.column_text st 9) st in
+        let+ last = read_attempt st 18 in
+        row,last) in
+    List.filter (fun (row,_) -> match row.origin.identity with
+      | Installation -> operator
+      | Keeper name -> can_read_keeper ~name ~principal:row.origin.principal_fingerprint) receipts)
+  |> Result.map_error error_to_string
+
+let recent_attempts ~config ~(row:row) ~limit =
+  if limit <= 0 then Ok [] else
+  with_db ~config ~mode:Read ~missing:[] (fun ~v2 db ->
+    let first = {number=1;at=row.observed_at} in
+    if not v2 then Ok [first] else
+    let* retries = collect db ~operation:"read authorized webhook attempts"
+      {|SELECT r.attempt,r.at FROM redeliveries r
+        JOIN observations o ON o.event=r.event
+        WHERE r.event=? AND o.receipt=? ORDER BY r.attempt DESC LIMIT ?|}
+      [text row.event_id;text row.receipt;Sqlite3.Data.INT (Int64.of_int limit)]
+      (fun st -> read_attempt st 0) in
+    let page = if List.length retries < limit then retries @ [first] else retries in
+    let rec consecutive = function
+      | head::(next::_ as tail) -> head.number - 1 = next.number && consecutive tail
+      | [_] | [] -> true in
+    if consecutive page && List.for_all (fun a -> Float.is_finite a.at) page then Ok page
+    else Error (Storage_error "invalid webhook delivery history"))
+  |> Result.map_error error_to_string
 
 let recipient_admission ~config ~principal ~input_schema ~arguments =
   let module C = Lane_addon_call_context in

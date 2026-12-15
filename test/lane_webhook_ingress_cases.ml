@@ -125,7 +125,9 @@ let body_for protocol id payload =
 let with_inbox_db config f =
   let module Db = Masc_sqlite3.Sqlite3 in
   let db = Db.db_open ~mode:`NO_CREATE (Store.database_path config) in
-  Fun.protect ~finally:(fun () -> ignore (Db.db_close db : bool)) (fun () -> f db)
+  Fun.protect ~finally:(fun () -> ignore (Db.db_close db : bool)) (fun () ->
+    Sqlite_file.configure_lock_wait db |> ok Fun.id;
+    f db)
 
 let inbox_sql config sql =
   let module Db = Masc_sqlite3.Sqlite3 in
@@ -360,17 +362,39 @@ let check_cloud ~config ~send ~url ~key ~admin ~await ~queued =
   check string "headers do not change retained bytes" body original;
   let status,evidence = get url in
   check int "authorized projection" 200 status;
-  let event = Yojson.Safe.from_string evidence |> member "payload" in
+  let evidence = Yojson.Safe.from_string evidence in
+  check int "history names actual attempts" 2 (evidence |> member "attempts" |> to_list |> List.length);
+  check int "accepted attempts only" 2 (evidence |> member "delivery" |> member "count" |> to_int);
+  let event = member "payload" evidence in
   check string "source" "/show" (event |> member "source" |> to_string);
   check bool "JSON data" true (Yojson.Safe.equal (member "data" event) (Yojson.Safe.from_string body));
   await (fun () -> queued () <> []);
   check (list string) "one trigger despite repeated delivery" [event_id] (List.map (fun (id,_,_) -> id) (queued ()));
+  let recent () =
+    let _,activity = get "/api/v1/external-activity" in
+    Yojson.Safe.from_string activity |> member "entries" |> to_list
+    |> List.filter (fun e -> member "receipt_id" e = `String event_id) in
+  await (fun () -> recent () <> []);
+  let rows = recent () in
+  check int "activity keeps one business event" 1 (List.length rows);
+  let info = List.hd rows |> member "delivery" in
+  check int "activity reports the latest attempt" 2 (member "count" info |> to_int);
+  check string "routing label" "door.opened" (info |> member "cloud_event" |> member "type" |> to_string);
+  check bool "no payload fields in the activity summary" false
+    (try ignore (Str.search_forward (Str.regexp_string "tickets") (Yojson.Safe.to_string info) 0); true
+     with Not_found -> false);
   let status,next = post ~source:"/other" body in
   check int "same ID in another source" 202 status;
   check bool "different event" true (id next <> event_id);
+  await (fun () -> Store.drain ~config ~accept:(fun _ -> Error "handoff still pending") = Ok ());
+  check (list string) "two sources delivered exactly once" (List.sort String.compare [event_id;id next])
+    (List.map (fun (id,_,_) -> id) (queued ()) |> List.sort String.compare);
   inbox_sql config ("UPDATE observations SET cloud_event=replace(cloud_event,'door.opened','forged') WHERE event='"^event_id^"'");
-  check bool "context belongs to the retained revision" true
-    (Result.is_error (Store.owned_body ~config ~event_id ~access:Lane_addon_sources.Operator_configuration))
+  (match Store.owned_body ~config ~event_id ~access:Lane_addon_sources.Operator_configuration with
+   | Error detail ->
+       check string "context belongs to the retained revision"
+         "stored webhook receipt does not match its original bytes and origin" detail
+   | Ok _ -> fail "changed context was accepted")
 
 let check_installed ~protocol ~await ~one_live ~reconcile clock config directory base_path =
   let installation,port,protocol_id = match protocol with

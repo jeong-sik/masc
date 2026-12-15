@@ -41,6 +41,18 @@ val grant_keeper : config:Workspace.config -> keeper:string -> principal_at_sele
     its owner is active again. Other source kinds have no webhook grant. *)
 val authorized_body : config:Workspace.config -> operator:bool -> can_read_keeper:(string -> bool) ->
   event_id:string -> ((row * string) option,string) result
+type attempt = { number : int; at : float }
+val visible_receipts :
+  config:Workspace.config -> operator:bool ->
+  can_read_keeper:(name:string -> principal:string -> bool) -> event_ids:string list ->
+  ((row * attempt) list, string) result
+(** Read metadata for one authorized activity page in a single transaction.
+    Match the frozen principal. Never resolve the receipt body. *)
+
+val recent_attempts : config:Workspace.config -> row:row -> limit:int -> (attempt list,string) result
+(** Latest deliveries first, for an already authorized receipt. The
+    immutable observation is attempt 1. *)
+
 val recipient_admission :
   config:Workspace.config -> principal:Lane_addon_call_context.principal ->
   input_schema:Yojson.Safe.t -> arguments:Yojson.Safe.t ->

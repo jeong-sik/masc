@@ -3478,17 +3478,31 @@ class RadioStore:
         """Include a slot that ended before the first tick after restart."""
         return {row[0] for row in self.db.execute("SELECT DISTINCT channel FROM shifts WHERE status='on_air'")}
 
+    def _close_host_lines(self, channel: str, *, entering: str | None = None) -> None:
+        # A closure can follow a clock reset. Remember the actual latest
+        # start even if its wall timestamp is in the future. A first tick
+        # observing a programme already on air keeps that programme's words.
+        self.db.execute(
+            """INSERT INTO meta(key, value)
+               SELECT 'host_lines_through:' || channel, start_seq FROM segments
+                WHERE channel=?1 AND start_seq>0 AND (?2 IS NULL OR programme_key IS NOT ?2)
+                  AND id=(SELECT json_extract(value, '$[0]') FROM meta WHERE key='playout_tail:' || ?1)
+               ON CONFLICT(key) DO UPDATE SET value=excluded.value""", (channel, entering),
+        )
+
     def record_channel_closure(self, channel: str, now: float) -> None:
         """Keep the last starts, including ties with a same-clock restart."""
-        self.db.execute(
-            """INSERT INTO channel_closures(channel, closed_at, segment_id)
-               SELECT channel, :now, id FROM segments
-                WHERE channel=:channel AND started_at=(
-                    SELECT MAX(started_at) FROM segments WHERE channel=:channel AND started_at<=:now
-                )
-                ON CONFLICT DO NOTHING""",
-            {"channel": channel, "now": now},
-        )
+        with self.transaction():
+            self._close_host_lines(channel)
+            self.db.execute(
+                """INSERT INTO channel_closures(channel, closed_at, segment_id)
+                   SELECT channel, :now, id FROM segments
+                    WHERE channel=:channel AND started_at=(
+                        SELECT MAX(started_at) FROM segments WHERE channel=:channel AND started_at<=:now
+                    )
+                    ON CONFLICT DO NOTHING""",
+                {"channel": channel, "now": now},
+            )
 
     def held_shift_at(self, row: dict, host: str, at: float, *, planned: bool = False) -> bool:
         """The recurring roster can predate its first tick. A cover cannot."""
@@ -3525,12 +3539,14 @@ class RadioStore:
         with self.transaction():
             if self.shift_programme(shift_id) == key:
                 return
-            self.db.execute(
+            observation = self.db.execute(
                 """INSERT INTO shift_airtime(shift_id,channel,observed_at,programme_key)
                    SELECT id,channel,?,? FROM shifts WHERE id=? AND status='on_air'
                      AND slot_start<=? AND slot_end>?""",
                 (now, key, shift_id, now, now),
             )
+            if observation.rowcount:
+                self._close_host_lines(self.get_shift_by_id(shift_id)["channel"], entering=key)
 
     def get_shift(self, channel: str, slot_start: int) -> dict | None:
         cid = slug(channel, "channel")

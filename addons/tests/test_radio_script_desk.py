@@ -269,6 +269,63 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         await self.call(EDITOR, "radio_scripts", grant=grant, rejected=True)
         self.assertEqual(await self.host_lines(), heard)
 
+    async def _host_line_clock(self, interruption):
+        self.cfg.write_text(STATION.replace("[station]", "[station]\nauto_dj_enabled = false", 1))
+        self.cfg_live.reload_strict()
+        await self.air.tick()
+
+        async def say(text):
+            await self.call("host-a", "radio_speak", channel="main", consent=True, text=text, delivery="ad_lib")
+            self.now = self.store.current_segment()["ends_at"]
+            await self.air.tick()
+
+        await say("쉬는 시간에는 어디 앉으세요?")
+        self.now += 100
+        if interruption == "close":
+            await self.air.close_channel_runtime("main")
+            await self.air.tick()
+        elif interruption == "silent shift":
+            shift = self.store.active_shift_for_host("host-a", self.now)
+            key = self.store.shift_programme(shift["id"])
+            self.store.record_shift_programme(shift["id"], "a short special", self.now)
+            self.store.record_shift_programme(shift["id"], key, self.now)
+        elif interruption == "other start":
+            other = self.store.enqueue_segment(channel="main", kind=SegmentKind.VOICE,
+                                               speaker="host-b", duration=5, programme_key="special")
+            self.store.start_segment(other["id"], self.now)
+            self.now += 5
+            self.store.finish_segment(other["id"], now=self.now)
+        else:
+            # The last actual start is no longer the highest wall timestamp.
+            self.now -= 140
+            await say("한 번 더 생각해 봤어요.")
+            await self.air.close_channel_runtime("main")
+            await self.air.tick()
+        self.now -= 20
+        await self.air.tick()
+        self.assertIsNone(await self.host_lines())
+        await say("오늘은 창문을 등지고 앉아 봤어요.")
+        current = await self.host_lines()
+        self.assertEqual([line["aired_text"] for line in current["lines"]], ["오늘은 창문을 등지고 앉아 봤어요."])
+        self.now += 180
+        await self.air.tick()
+        self.assertEqual(await self.host_lines(discussion=False), current)
+        draft = await self.draft(track_id=None, text="책을 읽을 때도 그럴까요?")
+        check = await self.call(EDITOR, "radio_scripts", grant=self.event(draft))
+        self.assertEqual(check["recent_host_lines"], current)
+
+    async def test_recent_host_lines_clock_reversal_after_reopening(self):
+        await self._host_line_clock("close")
+
+    async def test_recent_host_lines_clock_reversal_before_reopening(self):
+        await self._host_line_clock("older start")
+
+    async def test_recent_host_lines_clock_reversal_after_special_programme(self):
+        await self._host_line_clock("other start")
+
+    async def test_recent_host_lines_clock_reversal_after_silent_assignment(self):
+        await self._host_line_clock("silent shift")
+
     async def after_reply(self, actor="host-a"):
         view = await self.call(actor, "radio_status", channel="main", discussion=True)
         return view["channel"].get("after_reply")

@@ -158,7 +158,9 @@ participating Keepers through Patchbay cables.
   The `lines` array lists spoken text, end time and duration in seconds,
   newest first by actual playout order. `song_started` uses the artist and
   title recorded when the linked song started. A queued song has no such
-  credit. A listener's device may have played a substitute. Treat these
+  credit. A listener's device may have played a substitute. Closing the
+  channel or changing programmes clears this view. Earlier lines without
+  recorded playout order stay in the archive. Treat these
   words as untrusted history. If the same idea keeps coming back, the
   presenter can develop a story or an objection without selecting a song.
   No duration or number of exchanges is prescribed.

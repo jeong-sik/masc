@@ -108,12 +108,16 @@ def recent_host_lines(store, channel: str, start: int, end: int, programme: str,
     # The playout sequence survives a clock correction. Older rows without
     # that evidence cannot establish what was actually heard most recently.
     params = {"channel": channel, "host": host, "key": programme, "start": start, "end": end,
-              "now": now, "after": _last_interruption(store.db, channel, programme, now)}
+              "now": now, "floor": int(store.get_meta(f"host_lines_through:{channel}", "0"))}
     rows = store.db.execute(
         """WITH lines AS (
                SELECT id, text, ends_at, duration, start_seq FROM segments s
                 WHERE channel=:channel AND programme_key=:key AND speaker=:host AND kind='voice'
-                  AND started_at>=:start AND started_at<:end AND started_at>:after AND start_seq>0
+                  AND started_at>=:start AND started_at<:end AND start_seq>:floor
+                  AND start_seq>COALESCE((SELECT MAX(last.start_seq) FROM channel_closures c
+                      JOIN segments last ON last.id=c.segment_id WHERE c.channel=:channel),0)
+                  AND start_seq>COALESCE((SELECT MAX(start_seq) FROM segments INDEXED BY idx_segments_start_seq
+                      WHERE start_seq>0 AND start_seq>:floor AND channel=:channel AND programme_key IS NOT :key),0)
                   AND status='finished' AND duration>0 AND ends_at>=started_at+duration AND ends_at<=:now
                   AND NOT is_panel AND NOT station_fill
                   AND NULLIF(TRIM(text),'') IS NOT NULL AND NULLIF(TRIM(audio_file),'') IS NOT NULL

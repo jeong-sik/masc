@@ -886,10 +886,17 @@ let keeper_reaction_ledger_store =
       (fun ~base_path ->
          let module Ledger = Keeper_reaction_ledger in
          let* directories = store_directories (runtime_keepers_dir ~base_path) in
+         (* A file at an owner's directory path blocks a runtime lookup.
+            Metadata names distinguish these owners from arbitrary files
+            beside the Keeper directories, including rotated logs. *)
+         let* registered =
+           Keeper_meta_store.persisted_keeper_names_in_base_path_read_only_result ~base_path
+         in
+         let owners = List.sort_uniq String.compare
+             (List.rev_append registered (List.map Filename.basename directories)) in
          List.fold_left
-           (fun report keeper_dir ->
+           (fun report keeper_name ->
               let* report = report in
-              let keeper_name = Filename.basename keeper_dir in
               let* report = audit_schedule_occurrences ~base_path ~keeper_name report in
               (* [0.] reads every day partition, as connector attention and
                  owned job completions do. *)
@@ -921,7 +928,7 @@ let keeper_reaction_ledger_store =
                                 (Ledger.Evidence_incomplete incomplete)))
                   })
            (Ok empty_report)
-           directories)
+           owners)
   }
 ;;
 

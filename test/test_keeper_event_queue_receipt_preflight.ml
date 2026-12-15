@@ -116,13 +116,35 @@ let linked_file path bytes store base_path =
   counted base_path store 1 1;
   check string "link left in place" file (Unix.readlink link)
 
+let registered_keeper base_path =
+  let store = D.Id.Keeper_reaction_ledger in
+  let root = Common.keepers_runtime_dir_of_base ~base_path in
+  let meta = ok (Masc_test_deps.meta_of_json_fixture
+      (`Assoc ["name", `String keeper_name; "trace_id", `String "audit-trace"])) in
+  write (Filename.concat root (keeper_name ^ ".json"))
+    (Masc.Keeper_meta_json.meta_to_json meta |> Yojson.Safe.to_string);
+  let siblings = ["audit.decisions.jsonl"; "audit.decisions.jsonl.1"; "notes"; "audit.lock"] in
+  List.iter (fun name -> write (Filename.concat root name) "sibling") siblings;
+  let dir = Filename.concat root keeper_name in
+  counted base_path store 0 0;
+  check bool "no directory created" false (Sys.file_exists dir);
+  write dir "not a directory";
+  check bool "runtime cannot read this Keeper" true
+    (Result.is_error (L.schedule_occurrence_receipt_result ~base_path ~keeper_name ~occurrence_id));
+  check bool "audit cannot pass a registered Keeper blocked by a file" true
+    (Result.is_error (audit base_path store));
+  List.iter (fun name ->
+    check string "unrelated file preserved" "sibling"
+      (In_channel.with_open_bin (Filename.concat root name) In_channel.input_all)) siblings
+
 let () =
   run "Queue receipt preflight"
     [ "readers",
       [ test_case "retired schedule receipts" `Quick (workspace schedule)
       ; test_case "paused operation and Keeper identity" `Quick (workspace paused) ]
     ; "discovery",
-      [ test_case "scheduled occurrence directory" `Quick
+      [ test_case "known owner beside ordinary files" `Quick (workspace registered_keeper)
+      ; test_case "scheduled occurrence directory" `Quick
           (workspace (unsafe_directory (fun base -> schedule_path base occurrence_id)
                         D.Id.Keeper_reaction_ledger))
       ; test_case "paused Keeper directory" `Quick

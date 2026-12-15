@@ -752,9 +752,9 @@ default 300), counted from the start of the slot. It does not start a piece
 while a listener's request waits or a panel question is open. Calls to the
 presenter and standby offers go out as for station clips; the block's song
 sends no script or break cue. When the presenter's next item is queued, the
-piece on air finishes first. A presenter's line or approved script cuts the
-block's song as soon as it is ready, whether the presenter started preparing
-before or after the song began; a track queued with `radio_play` waits for the
+piece on air finishes first. A line or approved script in the presenter's
+slot, including a newsroom colleague's, cuts the block's song as soon as it is
+ready, whether preparing started before or after the song began; a track queued with `radio_play` waits for the
 song like any queued item. Anything a presenter, standby host, panel guest or
 newsroom colleague airs ends the block, and the next quiet stretch opens a new
 one.

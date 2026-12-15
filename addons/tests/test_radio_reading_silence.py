@@ -163,7 +163,7 @@ class PresenterSilenceReadingTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(present(intro["text"]).startswith("책을 잠시 덮고"), intro["text"])
         return intro
 
-    async def test_the_song_calls_the_absent_presenter_like_a_station_clip(self):
+    async def test_the_song_sends_the_absent_presenter_no_script_or_break_cue(self):
         await self.song()
         song = await self.next()
         for t in range(int(song["started_at"]), int(present(song["ends_at"])), 3):

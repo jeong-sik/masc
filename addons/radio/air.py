@@ -1022,8 +1022,9 @@ class AirEngine:
                 return None if reminder or sig["attempts"] else False
             return True if sig["binding"] == self._host_binding(host) else None
         # Only station material can intervene in the same call above. A
-        # scheduled spot or an automatic song has its own clock and cues.
-        if not cur["is_fill"] or (shift and cur["kind"] == SegmentKind.TRACK):
+        # scheduled spot or an automatic song has its own clock and cues. A
+        # reading song has none and carries the station call like a clip.
+        if not cur["is_fill"] or (shift and cur["kind"] == SegmentKind.TRACK and not self._is_reading_song(cur)):
             return None
         # The outbox may run after the end but before the clock advances.
         # Preserve an outstanding receipt or reminder until the next tick.

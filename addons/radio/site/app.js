@@ -92,14 +92,7 @@
     sseRefreshTimer = window.setTimeout(() => {
       sseRefreshTimer = null;
       if (mySeq !== channelSeq) return;
-      const boundary = ssePlaylistPending && handoverTimer;
-      const read = refreshOnAir();
-      if (boundary) {
-        boundary.read = read;
-        read.finally(() => {
-          if (boundary.read === read) boundary.read = null;
-        });
-      }
+      refreshOnAir({ segmentCue: ssePlaylistPending });
       if (ssePlaylistPending) {
         ssePlaylistPending = false;
         refreshPlaylist(null);
@@ -1010,7 +1003,21 @@
     }
   }
 
-  async function refreshOnAir() {
+  function refreshOnAir({ segmentCue = false } = {}) {
+    // Once a cue owns this cut, follow any read that replaces it. A queue
+    // update or a regular poll can also supersede the in-flight request.
+    const plan = handoverTimer;
+    const read = readOnAir();
+    if (plan && (segmentCue || plan.read)) {
+      plan.read = read;
+      read.finally(() => {
+        if (plan.read === read) plan.read = null;
+      });
+    }
+    return read;
+  }
+
+  async function readOnAir() {
     const mySeq = channelSeq;
     const pushSeqAtRequest = reactionPushSeq;
     onAirSeq += 1;

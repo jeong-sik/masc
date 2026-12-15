@@ -1415,7 +1415,7 @@ async function run(tuned, scenario = null) {
         return new Promise(resolve => {
           release = () => {
             ctx.fetch = fetch;
-            if (scenario === "push-failure" || scenario === "push-again") resolve({ ok: false, status: 503 });
+            if (["push-failure", "push-again", "push-queue"].includes(scenario)) resolve({ ok: false, status: 503 });
             else if (scenario === "push-late") resolve({ ok: true, json: async () => onAirResponses[2] });
             else resolve(fetch(url, opts));
           };
@@ -1426,9 +1426,10 @@ async function run(tuned, scenario = null) {
       next[0].fn();
       assert.strictEqual(reads.length, 1);
       assert.ok(!reads[0].aborted, "the predicted handover must leave the actual cue read alive");
-      if (scenario === "push-again") {
+      if (scenario === "push-again" || scenario === "push-queue") {
         const previous = release;
-        stream.cue({data: JSON.stringify({reason: "segment_start"})});
+        const reason = scenario === "push-queue" ? "station_buffer" : "segment_start";
+        stream.cue({data: JSON.stringify({reason})});
         scheduledTimeouts.at(-1).fn();
         assert.strictEqual(reads.length, 2);
         previous();
@@ -1473,6 +1474,7 @@ async function run(tuned, scenario = null) {
 
 run(true).then(() => run(false)).then(() => run(true, "missed"))
   .then(() => run(true, "extended")).then(() => run(true, "push"))
+  .then(() => run(true, "push-queue"))
   .then(() => run(true, "push-late")).then(() => run(true, "push-failure")).then(() => run(true, "push-again"))
   .then(() => console.log("OFF_SCHEDULE_APP_OK")).catch((e) => { console.error(e); process.exit(1); });
 """

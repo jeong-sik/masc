@@ -991,6 +991,12 @@ let get_keeper_json ?sw ?clock ?(now = Time_compat.now ()) ~base_path ~keeper ()
 let sandbox_keeper_prefix = "/api/v1/infra/sandboxes/"
 
 let add_routes ~sw ~clock router =
+  Graphql_sandboxes.install_server_fleet_reader (fun ~base_path ->
+    match fleet_observation ~sw ~clock ~now:(Time_compat.now ()) ~base_path () with
+    | None -> Graphql_sandboxes.Server_probe_pending
+    | Some (Error detail) -> Graphql_sandboxes.Server_unavailable detail
+    | Some (Ok snapshot) ->
+      Graphql_sandboxes.Server_snapshot (with_host_storage ~base_path snapshot));
   router
   |> Server_route.get
        (Server_route.Permission Masc_domain.CanAdmin)

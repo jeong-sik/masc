@@ -2696,6 +2696,35 @@ type KeeperRosterUnreadable {
   candleAccountRevision: String
 }
 
+union KeeperSandboxDetail = SandboxDockerKeeper | SandboxMicrovmGuest | SandboxSshBoundKeeper | SandboxSshUnboundKeeper
+
+type KeeperSandboxFound {
+  keeper: String!
+  probeState: SandboxProbeState
+  sandbox: KeeperSandboxDetail!
+}
+
+type KeeperSandboxInvalidName {
+  keeper: String!
+  message: String!
+}
+
+type KeeperSandboxNotFound {
+  keeper: String!
+  message: String!
+}
+
+type KeeperSandboxPending {
+  keeper: String!
+  message: String!
+}
+
+union KeeperSandboxResult = KeeperSandboxFound | KeeperSandboxInvalidName | KeeperSandboxNotFound | KeeperSandboxPending | KeeperSandboxUnavailable
+
+type KeeperSandboxUnavailable {
+  message: String!
+}
+
 type KeeperToolApproval implements Node {
   id: ID!
   approvalId: String!
@@ -4526,6 +4555,8 @@ type Query {
   publishedArtifacts: PublishedArtifactsResult!
   publishedArtifact(artifactId: String!, expectedBasePath: String, expectedMascRoot: String, revision: Int): PublishedArtifactResult!
   dashboardGate(force: Boolean, limit: Int, windowMinutes: Int): DashboardGate!
+  sandboxes: SandboxFleetResult!
+  keeperSandbox(keeper: String!): KeeperSandboxResult!
   keepers(fresh: Boolean, limit: Int, name: String, offset: Int): KeeperRosterPage!
   keeperTurns(preparationDetailsFor: String): KeeperTurnsSnapshot!
   candleLedger(keeper: String, limit: Int): CandleLedgerResult!
@@ -5106,6 +5137,288 @@ type RuntimeTransitionAuditMetrics {
 enum RuntimeTransport {
   HTTP
   CLI
+}
+
+union SandboxAgentSocket = SandboxSocketAbsent | SandboxSocketNonSocket | SandboxSocketPresent | SandboxSocketUnreadable
+
+enum SandboxBootChange {
+  UNREPORTED
+  FIRST
+  UNCHANGED
+  CHANGED
+}
+
+type SandboxDispatchFailed {
+  atUnix: Float!
+  failure: SandboxDispatchFailure!
+  detail: String!
+}
+
+enum SandboxDispatchFailure {
+  LOCAL_TIMEOUT
+  REMOTE_TIMEOUT
+  TRANSPORT_FAILED
+  SHIM_REFUSED
+  TRAILER_DISAGREEMENT
+}
+
+union SandboxDispatchRecord = SandboxDispatchFailed | SandboxPayloadFinished
+
+type SandboxDockerKeeper {
+  keeper: String!
+  backend: String!
+  networkMode: SandboxNetworkMode!
+  toolMetrics24h: SandboxToolMetrics24h!
+}
+
+type SandboxFleetPending {
+  pending: Boolean!
+}
+
+union SandboxFleetResult = SandboxFleetPending | SandboxFleetSnapshot | SandboxFleetUnavailable
+
+type SandboxFleetSnapshot {
+  probeState: SandboxProbeState!
+  summary: SandboxFleetSummary!
+  shimParity: SandboxShimParity!
+  microvmGuests: [SandboxMicrovmGuest!]!
+  sshPools: [SandboxSshPool!]!
+  sshUnboundKeepers: [SandboxSshUnboundKeeper!]!
+  dockerKeepers: [SandboxDockerKeeper!]!
+  volumeGcReportJson: String
+  hostStorageJson: String
+  toolMetrics24h: SandboxToolMetrics24h!
+  unobservedReasons: [SandboxUnobservedReason!]!
+}
+
+type SandboxFleetSummary {
+  microvmDeclared: Int!
+  microvmRunning: Int!
+  microvmSocketsPresent: Int!
+  microvmShimMismatch: Int!
+  sshPools: Int!
+  sshKeepers: Int!
+  sshUnboundKeepers: Int!
+  sshActiveSessions: Int
+  sshMaxSessions: Int!
+  dockerKeepers: Int!
+}
+
+type SandboxFleetUnavailable {
+  message: String!
+}
+
+enum SandboxGuestPresence {
+  PROBE_PENDING
+  RUNNING
+  STOPPED
+  PRESENT
+  ABSENT
+  UNAVAILABLE
+}
+
+type SandboxGuestSize {
+  cpus: Int
+  memoryMib: Int
+}
+
+type SandboxMicrovmGuest {
+  keeper: String!
+  backend: String!
+  guestName: String!
+  presence: SandboxGuestPresence!
+  agentSocket: SandboxAgentSocket!
+  shimParity: SandboxShimParity!
+  networkMode: SandboxNetworkMode!
+  guestSize: SandboxGuestSize!
+  volume: SandboxWorkVolume!
+  toolMetrics24h: SandboxToolMetrics24h!
+}
+
+enum SandboxNetworkMode {
+  INHERIT
+  NONE
+  POLICY
+}
+
+type SandboxPayloadFinished {
+  atUnix: Float!
+  processStatus: SandboxProcessStatus!
+  code: Int
+}
+
+enum SandboxProbeKind {
+  FRESH
+  WARMING
+  STALE
+  ERROR
+}
+
+type SandboxProbeState {
+  kind: SandboxProbeKind!
+  measuredAtUnix: Float
+  error: String
+}
+
+enum SandboxProcessStatus {
+  EXITED
+  SIGNALED
+  STOPPED
+}
+
+type SandboxShimMatched {
+  buildIdentity: String!
+}
+
+type SandboxShimMismatch {
+  shimIdentity: String!
+  serverIdentity: String
+}
+
+union SandboxShimParity = SandboxShimMatched | SandboxShimMismatch | SandboxShimUnavailable | SandboxShimUndeclared
+
+type SandboxShimProbeAnswered {
+  protocolMajor: Int!
+  release: String
+  capabilities: [String!]!
+  observedAtUnix: Float!
+  bootChange: SandboxBootChange!
+}
+
+type SandboxShimProbeFailed {
+  atUnix: Float!
+  detail: String!
+}
+
+type SandboxShimProbeNotAsked {
+  notAsked: Boolean!
+}
+
+union SandboxShimProbeReport = SandboxShimProbeAnswered | SandboxShimProbeFailed | SandboxShimProbeNotAsked
+
+type SandboxShimUnavailable {
+  detail: String!
+}
+
+type SandboxShimUndeclared {
+  undeclared: Boolean!
+}
+
+type SandboxSocketAbsent {
+  pathBasename: String!
+}
+
+type SandboxSocketNonSocket {
+  fileKind: String!
+}
+
+type SandboxSocketPresent {
+  pathBasename: String!
+}
+
+type SandboxSocketUnreadable {
+  unreadable: Boolean!
+}
+
+type SandboxSshAccount {
+  unixUser: String!
+  activeSessions: Int
+  maxSessions: Int!
+  keepers: [String!]!
+}
+
+enum SandboxSshBindingState {
+  UNBOUND
+  ENDPOINT_UNKNOWN
+}
+
+type SandboxSshBoundKeeper {
+  keeper: String!
+  backend: String!
+  pool: SandboxSshPool!
+  session: SandboxSshKeeperSession!
+}
+
+type SandboxSshKeeperSession {
+  keeper: String!
+  lastDispatch: SandboxDispatchRecord
+  toolMetrics24h: SandboxToolMetrics24h!
+}
+
+type SandboxSshPool {
+  poolName: String!
+  host: String!
+  port: Int!
+  unixUser: String!
+  remoteRoot: String!
+  note: String
+  privateHome: Boolean!
+  maxSessions: Int!
+  activeSessions: Int
+  reachability: SandboxSshReachability!
+  shimProbe: SandboxShimProbeReport!
+  lastDispatch: SandboxDispatchRecord
+  accounts: [SandboxSshAccount!]!
+  keeperSessions: [SandboxSshKeeperSession!]!
+  toolMetrics24h: SandboxToolMetrics24h!
+}
+
+type SandboxSshProbePending {
+  pending: Boolean!
+}
+
+union SandboxSshReachability = SandboxSshProbePending | SandboxSshReachable | SandboxSshUnreachable
+
+type SandboxSshReachable {
+  rttMs: Float!
+  measuredAtUnix: Float!
+}
+
+type SandboxSshUnboundKeeper {
+  keeper: String!
+  backend: String!
+  bindingState: SandboxSshBindingState!
+  remoteEndpoint: String
+  toolMetrics24h: SandboxToolMetrics24h!
+}
+
+type SandboxSshUnreachable {
+  detail: String!
+  measuredAtUnix: Float!
+}
+
+type SandboxToolFailureClasses {
+  dependencyUnavailable: Int!
+  runtimeFailure: Int!
+  policyRejection: Int!
+  workflowRejection: Int!
+  operatorCancelled: Int!
+}
+
+type SandboxToolMetrics24h {
+  calls: Int!
+  deferred: Int!
+  failures: Int!
+  failureUnclassified: Int!
+  p50Ms: Float
+  p95Ms: Float
+  maxMs: Float
+  failureClasses: SandboxToolFailureClasses!
+}
+
+type SandboxUnobservedReason {
+  scope: String!
+  reason: String!
+}
+
+union SandboxWorkVolume = SandboxWorkVolumeDeclared | SandboxWorkVolumeInvalid
+
+type SandboxWorkVolumeDeclared {
+  name: String!
+}
+
+type SandboxWorkVolumeInvalid {
+  detail: String!
 }
 
 union SaveKeeperGroupResult = KeeperGroupValidationFailure | SaveKeeperGroupSuccess

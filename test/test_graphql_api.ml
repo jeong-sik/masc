@@ -839,6 +839,8 @@ let test_permission_set_narrowing_denies_reads () =
     ; ("wikiSearch", "{ wikiSearch(query: \"ops\") { query } }")
     ; ("worldMemory", "{ worldMemory { state } }")
     ; ("dashboardGate", "{ dashboardGate { generatedAt } }")
+    ; ("sandboxes", "{ sandboxes { __typename } }")
+    ; ("keeperSandbox", "{ keeperSandbox(keeper: \"alpha\") { __typename } }")
     ; ("workspaceMemoryLedger", "{ workspaceMemoryLedger { status } }")
     ; ("workspaceMemoryContext", "{ workspaceMemoryContext { generatedAt } }")
     ; ("runtimeDefaults", "{ runtimeDefaults { generatedAt } }")
@@ -968,10 +970,20 @@ let test_permission_set_narrowing_denies_reads () =
     ; "publishedArtifacts"
     ; "publishedArtifact"
     ; "keeperTurns"
+    ; "keeperSandbox"
     ; "candleLedger"
     ; "tuiPreferences"
     ; "node"
     ];
+  Alcotest.(check bool)
+    "field_permissions declares Query.sandboxes with CanAdmin"
+    true
+    (List.exists
+       (fun (parent, field, perm) ->
+         parent = "Query"
+         && field = "sandboxes"
+         && perm = Graphql_api.Holds Masc_domain.CanAdmin)
+       Graphql_api.field_permissions);
   Alcotest.(check bool)
     "field_permissions declares Query.goalCandle with CanAdmin"
     true
@@ -4220,6 +4232,8 @@ let test_runtime_defaults_query () =
     ; ("wikiSearch", "{ wikiSearch(query: \"ops\") { query } }")
     ; ("worldMemory", "{ worldMemory { state } }")
     ; ("dashboardGate", "{ dashboardGate { generatedAt } }")
+    ; ("sandboxes", "{ sandboxes { __typename } }")
+    ; ("keeperSandbox", "{ keeperSandbox(keeper: \"alpha\") { __typename } }")
     ; ("runtimeDefaults", "{ runtimeDefaults { generatedAt } }")
     ; ("runtimeResolved", "{ runtimeResolved { generatedAt } }")
     ; ("presets", "{ presets { presets { name } } }")

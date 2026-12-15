@@ -180,6 +180,8 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "scheduledAutomation", Holds Masc_domain.CanReadState)
   ; ("Query", "publishedArtifacts", Holds Masc_domain.CanReadState)
   ; ("Query", "publishedArtifact", Holds Masc_domain.CanReadState)
+  ; ("Query", "sandboxes", Holds Masc_domain.CanAdmin)
+  ; ("Query", "keeperSandbox", Holds Masc_domain.CanReadState)
   ; ("Query", "keepers", Holds Masc_domain.CanBroadcast)
   ; ("Query", "keeperTurns", Holds Masc_domain.CanReadState)
   ; ("Node", "Goal", Holds Masc_domain.CanReadState)
@@ -15171,6 +15173,17 @@ let keepers_query_fields =
           ; observer_instance_id = live.observer_instance_id
           })
 
+let sandboxes_query_fields =
+  Graphql_sandboxes.make_fields ~authorize:(fun ctx ~parent ~field ->
+    match authorize_entry ctx ~parent ~field with
+    | Error msg -> Error msg
+    | Ok live ->
+        Ok
+          { Graphql_sandboxes.config = live.workspace_config
+          ; caller = live.caller
+          ; authz_state = live.authz_state
+          })
+
 let candle_query_fields =
   Graphql_candle.make_fields ~authorize:(fun ctx ~parent ~field ->
     match authorize_entry ctx ~parent ~field with
@@ -18707,6 +18720,7 @@ let schema : ctx Schema.schema =
     @ gate_query_fields
     @ published_artifacts_query_fields
     @ dashboard_gate_fields
+    @ sandboxes_query_fields
     @ keepers_query_fields
     @ candle_query_fields)
 

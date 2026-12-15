@@ -7,7 +7,7 @@ let result ?structured content : Mcp_client.tool_result =
   { is_error = false
   ; text = "preflattened text must not enter the projection"
   ; content = `List content
-  ; structured_content = structured
+  ; contract = Mcp_output_contract.empty; structured_content = structured
   }
 
 let text value = `Assoc [ "type", `String "text"; "text", `String value ]
@@ -265,11 +265,51 @@ let test_a_copy_hidden_from_the_assistant_does_not_stand_in () =
   check (list string) "the assistant still reads the value" [ "{\"answer\":42}" ]
     (text_blocks (blocks projected))
 
+let test_output_schema () =
+  let declared schema structured =
+    let contract = Mcp_output_contract.of_tool (`Assoc ["outputSchema", schema]) |> Option.get in
+    { (result ?structured []) with contract } in
+  let schema = Yojson.Safe.from_string
+      {|{"type":"object","properties":{"rows":{"type":"array","items":{"type":"integer"}}},"required":["rows"]}|} in
+  let open Keeper_mcp_content in
+  let checked schema value = match project (declared schema (Some value)) with
+    | Ok projected -> projected.schema_check
+    | Error reason -> Alcotest.fail reason in
+  check bool "nested array and extra output fields" true
+    (checked schema (`Assoc ["rows", `List [`Int 0]; "more", `Bool false]) = Validated);
+  check bool "null can be explicitly present" true
+    (checked (`Assoc ["type", `String "null"]) `Null = Validated);
+  let wide = `Intlit "9223372036854775807" in
+  let integer k v = `Assoc ["type", `String "integer"; k,v] in
+  check bool "large value cannot be compared exactly" true
+    (checked (integer "minimum" (`Int 0)) wide = Unchecked);
+  check bool "large declared bound cannot reject a valid small value" true
+    (checked (integer "maximum" wide) (`Int 1) = Unchecked);
+  check bool "integral floats canonicalize to a wide integer" true
+    (checked (integer "minimum" (`Int 0)) (`Float 1e20) = Unchecked);
+  check bool "unbounded large integers remain integers" true
+    (checked (`Assoc ["type", `String "integer"]) wide = Validated);
+  check bool "ordinary bound still enforced" true
+    (Result.is_error (project (declared (integer "minimum" (`Int 0)) (Some (`Int (-1))))));
+  check bool "extra fields do not bypass validation" true
+    (Result.is_error (project (declared schema (Some (`Assoc ["extra",wide;"rows",`Bool true])))));
+  check bool "external reference remains unchecked" true
+    (checked (`Assoc ["$ref", `String "https://example.invalid/schema"]) `Null = Unchecked);
+  List.iter (fun value ->
+    match project (declared schema value) with
+    | Ok _ -> fail "expected schema mismatch"
+    | Error message ->
+        check bool "no rejected data in diagnostics" false (String.contains message '!'))
+    [None; Some `Null; Some (`Assoc []); Some (`Assoc ["rows", `List [`String "private!"]])];
+  let failed = { (declared schema None) with is_error = true } in
+  check bool "tool error preserved" true (Result.is_ok (project failed))
+
 let () = run "Keeper MCP content"
   [ "projection",
     [ test_case "mixed content and structured output" `Quick test_mixed_content_keeps_order_and_structured_output
     ; test_case "audience filtering" `Quick test_audience_filters_every_payload_kind
     ; test_case "strict annotations and duplicate fields" `Quick test_malformed_annotations_and_duplicate_keys_fail_closed
+    ; test_case "declared output validation" `Quick test_output_schema
     ; test_case "shared image audiences" `Quick test_shared_images_keep_original_audience
     ; test_case "resources and links" `Quick test_resources_keep_declared_content_and_links
     ; test_case "generic binary resources" `Quick test_generic_binary_resources_preserve_bytes_without_native_guessing

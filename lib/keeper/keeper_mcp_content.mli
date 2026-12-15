@@ -34,6 +34,8 @@ type shared_image = private
     [encoded] is the existing canonical base64 payload. The binary type and
     size still need checking at the attachment storage boundary. *)
 
+type schema_check = Undeclared | Validated | Unchecked
+
 type projection = private
   { content : string
     (** Text fallback, including descriptions of visible media and resource
@@ -44,6 +46,8 @@ type projection = private
         unless a visible text item already is that value
         ({!restates_structured}), so it is read once. [None] means no visible
         blocks. *)
+  ; schema_check : schema_check
+    (** [Unchecked] means this host could not validate every constraint. *)
   ; shared_images : shared_image list
     (** In item order. Empty for failed calls. Neither structured data nor
         text, attachment identifiers or resource links can add images. *)

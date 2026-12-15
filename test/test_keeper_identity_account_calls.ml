@@ -61,7 +61,7 @@ let query_schema =
 ;;
 
 let tool ?(input_schema = query_schema) name =
-  { Mcp_client.name; description = "does " ^ name; input_schema; read_only = Some true }
+  { Mcp_client.name; output = Mcp_output_contract.empty; description = "does " ^ name; input_schema; read_only = Some true }
 ;;
 
 let save_catalog ?(discovered_at = 0.) ~base_path ~account tools =

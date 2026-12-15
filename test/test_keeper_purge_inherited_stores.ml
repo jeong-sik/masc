@@ -403,6 +403,7 @@ let test_purge_removes_secrets_and_identity_and_retires_pending_oauth () =
    | Error detail -> failf "save shared app: %s" detail);
   let sample_tool =
     { Mcp_client.name = "getJiraIssue"
+    ; output = Mcp_output_contract.empty
     ; description = "Read a Jira issue"
     ; input_schema =
         `Assoc

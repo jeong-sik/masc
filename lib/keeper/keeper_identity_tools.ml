@@ -174,6 +174,7 @@ let tool_to_json (tool : Mcp_client.tool) =
      ; "description", `String tool.Mcp_client.description
      ; "input_schema", tool.Mcp_client.input_schema
      ]
+     @ Mcp_output_contract.fields tool.output
      @
      (* Written only when the server said something. An absent key and a
         [false] are different facts and the approval policy treats them the
@@ -197,7 +198,8 @@ let tool_of_json json =
       | Some (`Bool value) -> Some value
       | Some _ | None -> None
     in
-    Some { Mcp_client.name; description; input_schema; read_only }
+    Option.map (fun output -> { Mcp_client.name; description; input_schema; output; read_only })
+      (Mcp_output_contract.of_tool json)
   | _ -> None
 ;;
 
@@ -230,7 +232,12 @@ let catalog_of_json json =
     let tools = List.map tool_of_json rows in
     if List.exists Option.is_none tools
     then Error "the written catalog carries a tool this build cannot read"
-    else Ok { provider_id; provider_label; discovered_at; tools = List.filter_map Fun.id tools }
+    else
+      let tools = List.filter_map Fun.id tools in
+      let names = List.map (fun (tool : Mcp_client.tool) -> tool.name) tools in
+      if List.length names <> List.length (List.sort_uniq String.compare names)
+      then Error "the written catalog contains ambiguous tool names"
+      else Ok { provider_id; provider_label; discovered_at; tools }
   | _ -> Error "the written catalog is missing provider_id, provider_label or tools"
 ;;
 

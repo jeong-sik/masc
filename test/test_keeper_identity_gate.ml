@@ -1330,7 +1330,7 @@ let test_manifest_storage_failure_preserves_received_effect_uncertainty () =
   let blocked = ref false in
   let result : Mcp_client.tool_result =
     { content = mcp_media_content ~text:"visible answer"; text="visible answer";
-      is_error=false; structured_content=None } in
+      is_error=false; contract = Mcp_output_contract.empty; structured_content =None } in
   let projection = Fun.protect ~finally:(fun () ->
       if !blocked then (Unix.unlink root; Unix.rename saved_root root)) (fun () ->
     Identity_tools.tool_result_of_call ~base_path ~accepts_image_input:false

@@ -27,6 +27,11 @@ type bound_keyword =
   | Numeric_bound of numeric_keyword
   | Count_bound of count_keyword
 
+val bounds_comparable : schema:Yojson.Safe.t -> Yojson.Safe.t -> bool
+(** Can this host compare the bounds in a foreign schema to the supplied
+    canonical JSON value? This says nothing about whether the bounds hold.
+    Local argument acceptance remains the responsibility of [check_arguments]. *)
+
 val bound_keyword_json_name : bound_keyword -> string
 (** The JSON Schema keyword for the declared bound. *)
 

@@ -82,7 +82,7 @@
 }
 
 .pc-transform {
-  transform-origin: 0 0;
+  transform-origin: 50% 0;
   will-change: transform;
 }
 

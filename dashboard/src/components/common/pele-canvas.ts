@@ -94,12 +94,13 @@ export function PeleCanvas({ source, filename, label }: {
     const contentW = baseW * curZoom
     const contentH = baseH * curZoom
     const pad = 28
-    const minX = contentW > stageW - pad ? stageW - contentW - pad : 0
-    const maxX = contentW > stageW - pad ? pad : 0
+    // The image is centered inside a full-width transform. Pan around its
+    // midpoint so the scaled side margins cannot push a narrow SVG offscreen.
+    const maxX = contentW > stageW - pad ? (contentW - stageW) / 2 + pad : 0
     const minY = contentH > stageH - pad ? stageH - contentH - pad : 0
     const maxY = contentH > stageH - pad ? pad : 0
     return {
-      x: clamp(rawPan.x, minX, maxX),
+      x: clamp(rawPan.x, -maxX, maxX),
       y: clamp(rawPan.y, minY, maxY),
     }
   }
@@ -188,7 +189,7 @@ export function PeleCanvas({ source, filename, label }: {
       if (e.ctrlKey || e.metaKey) {
         e.preventDefault()
         const rect = el.getBoundingClientRect()
-        const anchorX = rect.width > 0 ? e.clientX - rect.left : 0
+        const anchorX = rect.width > 0 ? e.clientX - rect.left - rect.width / 2 : 0
         const anchorY = rect.height > 0 ? e.clientY - rect.top : 0
         const factor = clamp(Math.exp(-dy * 0.008), 0.75, 1.35)
         const next = computeCursorCenteredTransform({

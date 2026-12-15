@@ -316,7 +316,7 @@ class MergedDays(Ledger):
 
 class Command(unittest.TestCase):
     def run_script(self, *args, env=None):
-        merged = {key: value for key, value in os.environ.items() if key != "MASC_BASE_PATH"}
+        merged = dict(os.environ)
         merged.update(env or {})
         return subprocess.run(
             [sys.executable, "-I", str(SCRIPTS / "measure-tool-efficiency.py"), *args],
@@ -326,7 +326,7 @@ class Command(unittest.TestCase):
     def test_stops_when_no_base_is_named(self):
         done = self.run_script("--from-date", "2026-11-05", "--to-date", "2026-11-05")
         self.assertEqual(done.returncode, 2)
-        self.assertIn("MASC_BASE_PATH", done.stderr)
+        self.assertIn("--base-path is required", done.stderr)
 
     def test_stops_on_a_reversed_range(self):
         done = self.run_script("--base-path", "/nowhere", "--from-date", "2026-11-05", "--to-date", "2026-11-01")
@@ -340,8 +340,8 @@ class Command(unittest.TestCase):
             (directory / "05.jsonl").write_text(json.dumps(call("Read")) + "\n", encoding="utf-8")
             out = base / "out" / "summary.json"
             done = self.run_script(
+                "--base-path", str(base),
                 "--from-date", "2026-11-05", "--to-date", "2026-11-05", "--json-out", str(out),
-                env={"MASC_BASE_PATH": str(base)},
             )
             self.assertEqual(done.returncode, 0, done.stderr)
             self.assertIn("tool calls: 1", done.stdout)

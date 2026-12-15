@@ -136,3 +136,52 @@ Use only reference recordings you have permission to use. Check the
 terms for each intended use, including the [Raon model card](https://huggingface.co/KRAFTON/A.X-K2-Raon-Speech-21B-A3B)
 and [VoXtream3 model card](https://huggingface.co/herimor/voxtream3).
 Audition pronunciation and the whole line before choosing an on-air voice.
+
+## Operator commands
+
+Use the same `--base-path`, `--masc-port` and optional `--installation`
+arguments as other `scripts/radio-ctl.py` commands. The authenticated
+operator can inspect and edit the station's speech profiles. None of these
+operations is a Keeper tool or a public receiver endpoint.
+
+```sh
+radio_voice_control() {
+  python3 -B scripts/radio-ctl.py --base-path "$MASC_BASE" --masc-port "$MASC_PORT" "$@"
+}
+
+radio_voice_control voices
+# Set REV to the revision returned by voices.
+printf '%s\n' '밤 열한 시, 오늘은 무슨 곡이 듣고 싶으세요?' |
+  radio_voice_control voice-preview --revision "$REV" --speaker radio-dj \
+    --model qwen --voice night --output night.mp3
+
+radio_voice_control voice-save --speaker radio-dj --revision "$REV" <<'TOML'
+dialect = "표준어"
+direction = "자연스럽게 한 가지씩 물어보세요."
+models = [{ model = "qwen", voice = "night" }]
+backchannel_models = [{ model = "supertonic", voice = "F2" }]
+TOML
+```
+
+Use a short line of up to 80 characters. Preview renders only the selected
+route. Pass `--backchannel` to hear its mix level. ElevenLabs and workspace
+runtime previews require `--allow-paid`. The provider can charge even if
+you leave early. Each worker accepts one preview at a time. Its result
+expires after five minutes or upon the next preview. Clips exceeding the
+operator response limit require a shorter line. No preview is queued for
+air. The CLI writes only to a new output file. To recover the same clip
+after a disconnect, use `voice-result --preview-id ID --output FILE` with
+the ID printed by the first command. Each operator request requires the
+current installation and incarnation. With a separate persistent station,
+unexpired previews can survive a controller reconnect.
+
+Save replaces a single speaker's speech table. Use the latest revision
+and `voice-save --reset` to restore the installed defaults for that speaker.
+Use a dedicated `[participants.speech."name"]` table for editable existing
+profiles. Inline `speech = { ... }` layouts are read-only. The editor
+reformats the selected table, retaining standalone comments. Keep inline
+notes on their own lines. Changes to other tables are rejected. Coordinate
+external editors with dashboard writes. An external tool can bypass the
+advisory writer lock. A saved choice affects future synthesis, including
+any billable fallbacks you explicitly list. Already queued speech keeps
+its recording.

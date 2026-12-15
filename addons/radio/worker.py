@@ -83,6 +83,7 @@ from stage import CUE_MODES
 from station_breaks import load_breaks
 from store import LIVE_ONLY_SIGNALS, MAX_SEED_BYTES, RadioStore
 from voice import DialogueChime, DialogueModel, DialogueVoices, VoiceSynthesizer
+from voice_desk import VoiceDesk
 
 LOG = logging.getLogger("radio.worker")
 
@@ -100,8 +101,14 @@ QUEUE_REVISION = {
     "type": "string",
     "description": "After worker replacement, review radio_status and pass its queue_revision for this channel.",
 }
-OPERATOR_ONLY_TOOLS = {"radio_configure", "radio_human_reply", "radio_agent_submit"}
+OPERATOR_ONLY_TOOLS = {"radio_configure", "radio_voices", "radio_human_reply", "radio_agent_submit"}
 
+VOICE_ROUTE = closed({"model": STR, "voice": STR}, ("model",))
+VOICE_PLAN = {"type": "array", "items": VOICE_ROUTE, "minItems": 1}
+SPEECH_PROFILE = closed({
+    "dialect": {**STR, "maxLength": 80}, "direction": {**STR, "maxLength": 480},
+    "models": VOICE_PLAN, "backchannel_models": VOICE_PLAN, "supertonic_voice": STR,
+})
 DELIVERY = {"type": "string", "enum": list(Delivery)}
 BREAK_NOTE = {
     **STR, "maxLength": 600,
@@ -476,6 +483,15 @@ TOOL_SPECS = {
             "note": {**STR, "maxLength": 200},
         }, ("action",)),
     ),
+    "radio_voices": (
+        "Operator-only speech profiles and private single-voice auditions.",
+        closed({
+            "action": {"type": "string", "enum": ["status", "save", "preview", "preview_result"]},
+            "speaker": STR, "profile": SPEECH_PROFILE, "revision": STR, "route": VOICE_ROUTE,
+            "text": {**STR, "maxLength": 80},
+            "allow_paid": BOOL, "backchannel": BOOL, "preview_id": STR,
+        }, ("action",)),
+    ),
     "radio_configure": (
         "Operator-only tool: inspect status, reload external station.toml/spots.json/spotify.toml, "
         "open/close pop-up channels, or set/clear per-channel multi-slot timetables.",
@@ -559,12 +575,15 @@ class RadioWorker:
         air: AirEngine,
         *,
         hub: BroadcastHub | None = None,
+        max_reply_bytes: int = 524288,
     ):
         self.store = store
         self.config = config
         self.search = search
         self.air = air
         self._hub: BroadcastHub | None = hub
+        self._voice_desk: VoiceDesk | None = None
+        self.max_reply_bytes = max_reply_bytes
 
     @property
     def hub(self) -> BroadcastHub:
@@ -2284,6 +2303,15 @@ class RadioWorker:
             case "radio_shifts":
                 return self._handle_shifts(actor, args, mark_effect)
 
+            case "radio_voices":
+                if self._voice_desk is None:
+                    self._voice_desk = VoiceDesk(self.config, self.air.dialogue_voice, self.max_reply_bytes)
+                    self.store.register_close(self._voice_desk.close)
+                result = await self._voice_desk.invoke(args, mark_effect)
+                if args["action"] == "save":
+                    self.air.notify_change(None, "channel_config", category="config")
+                return result
+
             case "radio_configure":
                 return await self._handle_configure(args, mark_effect)
 
@@ -2322,8 +2350,11 @@ class RadioWorker:
                                          grant=args.get("webhook_event_id"))
             if operator:
                 result = {"status": "confirmed", "result": result}
-                if args["tool"] in READ_TOOLS:
+                if args["tool"] in READ_TOOLS or (args["tool"] == "radio_voices"
+                                                  and args["arguments"]["action"] in ("status", "preview_result")):
                     result["io.github.jeong-sik/masc.observation-effect"] = "reads_only"
+                if args["tool"] == "radio_voices":
+                    return tool_result(result, summary="Radio voice settings")
             return tool_result(result)
         except (Refusal, ValueError, InvalidInput, OSError, sqlite3.Error, TypeError, KeyError, OverflowError) as exc:
             is_rejection = isinstance(exc, (Refusal, ValueError, InvalidInput))
@@ -2798,7 +2829,7 @@ async def run_station(args, sock):
         sync_feeds(air, args.data_dir)
         revision = await reload_station_breaks(air, args.data_dir, None)
         air.reconcile_on_boot()
-        worker = RadioWorker(store, config, search, air, hub=hub)
+        worker = RadioWorker(store, config, search, air, hub=hub, max_reply_bytes=args.max_reply_bytes)
 
         if args.web_port:
             try:

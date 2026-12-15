@@ -8,6 +8,7 @@ token against the local MASC server and invokes `lane_operator` tools cleanly.
 from __future__ import annotations
 
 import argparse
+import base64
 from contextlib import ExitStack, closing
 from http.client import HTTPConnection, HTTPException
 import json
@@ -17,6 +18,8 @@ import re
 import stat
 import subprocess
 import sys
+import time
+import tomllib
 
 SLUG_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 HANDLE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,62}")
@@ -177,6 +180,8 @@ class RadioOperatorClient:
             "mode": "invoke",
             "arguments": {"tool": tool, "arguments": arguments},
         })
+        if resp.get("status") == "outcome_unknown":
+            raise RadioCtlError(f"Outcome unknown for {tool}. Check status before trying again.")
         if resp.get("status") != "confirmed":
             detail = (resp.get("result") or {}).get("message", "operation refused")
             raise RadioCtlError(f"Worker refused {tool}: {detail}")
@@ -193,6 +198,21 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("status", help="Show station, channels, tracks, and revision")
+    sub.add_parser("voices", help="Show registered speakers, preset choices and edit revision")
+    save = sub.add_parser("voice-save", help="Replace one speaker's speech table from TOML on stdin")
+    save.add_argument("--reset", action="store_true", help="Clear this speaker's overrides without stdin")
+    preview = sub.add_parser("voice-preview", help="Read a line from stdin and audition one preset privately")
+    for cmd in (save, preview):
+        cmd.add_argument("--speaker", required=True)
+        cmd.add_argument("--revision", required=True, help="Current revision from voices")
+    result = sub.add_parser("voice-result", help="Retrieve a previous audition without running synthesis")
+    result.add_argument("--preview-id", required=True)
+    result.add_argument("--output", type=Path, required=True, help="New MP3 file")
+    preview.add_argument("--model", required=True)
+    preview.add_argument("--voice")
+    preview.add_argument("--output", type=Path, required=True, help="New MP3 file")
+    preview.add_argument("--backchannel", action="store_true")
+    preview.add_argument("--allow-paid", action="store_true", help="Permit a potentially billable audition")
     sub.add_parser("reload", help="Reload station.toml, spots.json, spotify.toml, and seed library")
 
     editorial = sub.add_parser("editorial", help="Read a channel's rotation forecast and current news leads")
@@ -331,6 +351,48 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _audition(client, args):
+    if args.output.exists() or args.output.is_symlink():
+        raise RadioCtlError("Choose a new output file for this audition")
+    if args.cmd == "voice-result":
+        return _preview_result(client, args.preview_id, args.output)
+    text = sys.stdin.read(82).removesuffix("\n")
+    if not text.strip() or len(text) > 80 or "\n" in text:
+        raise RadioCtlError("Use one line of at most 80 characters")
+    route = {"model": args.model}
+    if args.voice:
+        route["voice"] = args.voice
+    started = client.invoke("radio_voices", {
+        "action": "preview", "speaker": args.speaker, "revision": args.revision,
+        "text": text, "route": route,
+        "backchannel": args.backchannel, "allow_paid": args.allow_paid,
+    })
+    print(f"Retrieve the same preview with voice-result --preview-id {started['preview_id']} --output FILE",
+          file=sys.stderr)
+    return _preview_result(client, started["preview_id"], args.output)
+
+
+def _preview_result(client, preview_id, output):
+    pending = {"action": "preview_result", "preview_id": preview_id}
+    until = time.monotonic() + 960
+    while True:
+        if time.monotonic() > until:
+            raise RadioCtlError("Audition timed out. A submitted provider call may still complete.")
+        reply = client.invoke("radio_voices", pending)
+        if reply["state"] != "pending":
+            break
+        time.sleep(1)
+    if reply["state"] != "ready":
+        raise RadioCtlError(reply.get("message", "Preview failed"))
+    try:
+        audio = base64.b64decode(reply["audio_base64"], validate=True)
+        with output.open("xb") as stream:
+            stream.write(audio)
+    except (ValueError, OSError) as exc:
+        raise RadioCtlError("Could not save the audition MP3") from exc
+    return {"output": str(output), "seconds": reply["seconds"]}
+
+
 def main():
     os.umask(0o077)
     args = build_parser().parse_args()
@@ -339,6 +401,23 @@ def main():
         client = RadioOperatorClient(args.base_path, args.masc_port, args.installation, timeout=effective_timeout)
         if args.cmd == "status":
             out = client.invoke("radio_configure", {"action": "status"})
+        elif args.cmd == "voices":
+            out = client.invoke("radio_voices", {"action": "status"})
+        elif args.cmd in ("voice-preview", "voice-result"):
+            out = _audition(client, args)
+        elif args.cmd == "voice-save":
+            try:
+                profile = {} if args.reset else tomllib.loads(sys.stdin.read())
+            except (ValueError, OSError) as exc:
+                raise RadioCtlError("Provide one speech profile in TOML on stdin") from exc
+            if not profile and not args.reset:
+                raise RadioCtlError("Use --reset to remove the speaker's overrides")
+            for field in ("models", "backchannel_models"):
+                if isinstance(profile.get(field), list):
+                    profile[field] = [{"model": item} if isinstance(item, str) else item for item in profile[field]]
+            out = client.invoke("radio_voices", {
+                "action": "save", "speaker": args.speaker, "revision": args.revision, "profile": profile,
+            })
         elif args.cmd == "editorial":
             channel = _slug(args.channel, "channel")
             snapshot = client.invoke("radio_status", {"channel": channel})

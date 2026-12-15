@@ -42,11 +42,57 @@ def _last_other_start(db, channel, start, end, key):
     return other if other is not None else float("-inf")
 
 
+def _last_interruption(db, channel: str, programme: str, now: float) -> float:
+    # Include interruptions at this exact read time in the half-open window.
+    end = math.nextafter(now, math.inf)
+    return _last_other_start(db, channel, end, end, programme)
+
+
+def aired_dialogue(store, channel: str, start: int, end: int, programme: str,
+                   host: str, thread: str | None, now: float) -> dict | None:
+    """The first and latest completed exchange, read afresh for a live review."""
+    def completed(turn):
+        return (turn["host"] == host and turn["state"] == AskState.ANSWERED
+                and turn["question_status"] == turn["reply_status"] == SegmentStatus.FINISHED
+                and turn["reply_ended_at"] is not None and turn["reply_ended_at"] <= now)
+
+    def spoken(turn):
+        return {k: turn[k] for k in ("turn_index", "host", "guest", "question", "answer")}
+
+    after = _last_interruption(store.db, channel, programme, now)
+    closed = int(store.get_meta(f"panel_closed_through:{channel}", "0"))
+    rows = store.panel_turns(channel, start, end, airtime_key=programme, after_programme=after)
+    turns = [t for t in rows if start <= t["asked_at"] <= now and t["question_order"] > closed
+             and (not thread or t["thread_id"] == thread)]
+    # A song introduction need not have a thread. Select the latest question
+    # before checking completion, so a refusal cannot resurrect an old topic.
+    latest = max(turns, key=lambda t: (t["asked_at"], t["question_order"]), default=None)
+    if not latest or not completed(latest):
+        return None
+    music = store.db.execute(
+        """SELECT 1 FROM segments
+           WHERE channel=?1 AND kind='track' AND started_at BETWEEN ?2 AND ?3 AND started_at<ends_at
+           UNION ALL
+           SELECT 1 FROM interludes i JOIN segments s ON s.id=i.segment_id
+           WHERE i.music_at BETWEEN ?2 AND ?3 AND s.channel=?1 AND s.started_at IS NOT NULL
+             AND i.music_at<s.ends_at LIMIT 1""",
+        (channel, latest["reply_ended_at"], now),
+    ).fetchone()
+    result = {
+        "thread_id": latest["thread_id"],
+        "latest": spoken(latest),
+        "music_since_reply": music is not None,
+    }
+    if latest["turn_index"] > 1:
+        opening = next((t for t in turns if t["thread_id"] == latest["thread_id"] and t["turn_index"] == 1), None)
+        if opening and completed(opening):
+            result["opening"] = spoken(opening)
+    return result
+
+
 def previous_relief(store, offer: dict, now: float) -> dict | None:
     """The invitee's last completed cover in this slot and assignment."""
-    # The report window is half-open. Include interruptions at the exact inbox read time.
-    end = math.nextafter(now, math.inf)
-    after = _last_other_start(store.db, offer["channel"], end, end, offer["programme_key"])
+    after = _last_interruption(store.db, offer["channel"], offer["programme_key"], now)
     # On continuous channels an invitation can precede the hour the cover actually aired.
     row = store.db.execute(
         """SELECT s.text, s.ends_at AS ended_at, EXISTS (

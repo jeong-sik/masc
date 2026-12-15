@@ -15,6 +15,7 @@ from models import (
 )
 from news_wire import selected_article
 from patchbay_signal import event_id
+from shift_log import aired_dialogue
 from song_rotation import expand, used_today
 
 if TYPE_CHECKING:
@@ -294,6 +295,17 @@ class ScriptDesk:
                 out[f"{name}_status"] = seg["status"]
         return out
 
+    def _aired_dialogue(self, row: dict, copy: dict) -> dict | None:
+        if not (copy.get("thread_id") or copy.get("break_note")):
+            return None
+        station = self.air.config.station
+        ch = station.channel(row["channel"])
+        now = float(self.air.clock())
+        show, start, end = ch.current_show(now, station.tz())
+        if show and show.review_music_breaks and (key := self.air._programme_key(ch, now)):
+            return aired_dialogue(self.store, ch.id, start, end, key, row["author"], copy.get("thread_id"), now)
+        return None
+
     def _author_result(self, actor: str | None, grant: str) -> str | None:
         """Locate the author's own copy. A result notification never grants review access."""
         if actor is None or not self.air.config.station.is_participant(actor):
@@ -394,6 +406,9 @@ class ScriptDesk:
                                             file_ready=file_ready)[song["id"]]
                     if track and _recording(track) == song and copy["track_id"] == song["id"] else []
                 )
+            if grant and actor and actor != row["author"] and before_revision is None:
+                if dialogue := self._aired_dialogue(row, copy):
+                    detail["aired_dialogue"] = dialogue
             return detail
         if before_revision is not None:
             raise ValueError("before_revision requires script_id")

@@ -3113,10 +3113,11 @@ class RadioStore:
             """
             SELECT a.id, a.ask_segment_id, a.thread_id, a.turn_index, a.host, a.guest, a.state, a.updated_at AS decision_at,
                    q.text AS question, q.status AS question_status, q.started_at AS asked_at, q.ends_at,
-                   r.text AS answer, r.status AS reply_status, r.started_at AS replied_at
+                   q.rowid AS question_order,
+                   r.text AS answer, r.status AS reply_status, r.started_at AS replied_at, r.ends_at AS reply_ended_at
             FROM panel_asks a
             JOIN segments q ON q.id = a.ask_segment_id AND q.channel = a.channel
-                AND q.kind = 'voice' AND q.speaker = a.host AND q.thread_id = a.thread_id
+                AND q.kind = 'voice' AND q.is_panel = 0 AND q.speaker = a.host AND q.thread_id = a.thread_id
                 AND NULLIF(TRIM(q.audio_file), '') IS NOT NULL AND q.text IS NOT NULL
             LEFT JOIN segments r ON r.id = a.reply_segment_id AND a.state = 'answered'
                 AND r.channel = a.channel AND r.thread_id = a.thread_id

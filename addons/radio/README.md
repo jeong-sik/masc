@@ -1599,6 +1599,13 @@ or the corresponding slot in `radio_configure` with `set_schedule`.
 Presenters ask questions without a song. Submit a separate scripted introduction
 with a private `break_note` explaining what changed, what remains open or why
 the guest is unavailable. The reviewer reads `history[0].copy.break_note`.
+For a threaded draft or a break note, the assigned editor's current
+`radio_scripts` detail can include `aired_dialogue`. Compare the spoken
+`latest` exchange to `opening` when present. A song introduction without a
+thread uses the latest on-air question in this programme. An unfinished or
+withdrawn reply supplies no quotation. `music_since_reply` counts music
+started on that channel, including the first note of a station original.
+The projection is refreshed on read and kept out of the revision history.
 Revising the note alone requires the full spoken text and fresh consent. Keep
 the note out of the spoken text. An existing track under review or queued for
 this presenter and occurrence holds the next music break until it starts or is

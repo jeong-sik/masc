@@ -35,6 +35,11 @@ class Controls(BaseHTTPRequestHandler):
     def allowed(self, *, write=False):
         host = f"127.0.0.1:{self.server.server_port}"
         origins = self.headers.get_all("Origin", [])
+        # A clicked link can open the controls, never perform an action.
+        if (not write and self.path == "/" and self.headers.get("Sec-Fetch-Mode") == "navigate"
+                and self.headers.get("Sec-Fetch-Dest") == "document"
+                and self.headers.get("Sec-Fetch-User") == "?1"):
+            return self.headers.get_all("Host") == [host]
         return (self.headers.get_all("Host") == [host]
                 and ((not origins and not write) or origins == [f"http://{host}"])
                 and self.headers.get("Sec-Fetch-Site", "none") in ("none", "same-origin"))

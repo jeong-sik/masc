@@ -1,5 +1,7 @@
 """One local preview. A remote request can ask for consent, never grant it."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass, field
 import secrets
 import threading
@@ -22,11 +24,19 @@ class Preview:
     owner: str | None = field(default=None, repr=False)
     deadline: float = 0
     lock: object = field(default_factory=threading.RLock, repr=False)
+    changed_event: object = field(default_factory=threading.Event, repr=False)
+    closed: bool = False
+
+    def close(self):
+        with self.lock:
+            self.closed = True
+            self.changed_event.set()
 
     def _move(self, state):
         self.revision += 1
         self.changed = time.time()
         self.state = state
+        self.changed_event.set()
 
     def _expire(self):
         if self.deadline and self.clock() >= self.deadline:
@@ -56,9 +66,12 @@ class Preview:
                 "clock": None, "evidence": [], "related_ids": [],
             }], "coverage": []}
 
-    def ask(self, action):
+    def ask(self, action, *, revision=None):
         with self.lock:
             self._expire()
+            if revision is not None and revision != self.revision:
+                return {"status": "failed_before_effect", "result": {"reason": "stale_row"},
+                        "output": self.observe()}
             if action == "request_preview":
                 if not self.owner and self.state != "requested":
                     self._move("requested")

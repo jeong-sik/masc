@@ -100,16 +100,38 @@ def verify(camera, browser, output):
     expect(other.locator("#start")).to_be_disabled()
     assert other.evaluate("calls.length") == 0
     other.close()
+    # Lose the replacement before its play() promise resolves. The original
+    # camera must keep playing, even when the late promise eventually settles.
+    page.evaluate("""() => {
+        const play = view.play.bind(view);
+        view.play = () => {
+          view.play = play;
+          const track = view.srcObject.getVideoTracks()[0];
+          return new Promise(resolve => {
+            window.finishFailedSwitch = resolve;
+            track.stop();
+            track.dispatchEvent(new Event('ended'));
+          });
+        };
+    }""")
+    page.select_option("#devices", index=1)
+    expect(page.locator("#hint")).to_contain_text("계속 사용", timeout=7000)
+    page.evaluate("window.finishFailedSwitch()")
+    shows("live")
+    assert page.evaluate("tracks.map(t=>t.readyState)") == ["live", "ended"]
+    assert page.evaluate("view.srcObject.getVideoTracks()[0] === tracks[0] && !view.paused")
+    assert page.locator("#devices").input_value() == original
+    print("PASS removed candidate leaves current camera playing after its delayed play settles", flush=True)
     page.select_option("#devices", index=1)
     expect(page.locator("#devices")).to_be_enabled()
-    assert page.evaluate("tracks.map(t=>t.readyState)") == ["ended", "live"]
+    assert page.evaluate("tracks.map(t=>t.readyState)") == ["ended", "ended", "live"]
     current = page.locator("#devices").input_value()
-    assert original != current and page.evaluate("tracks[1].getSettings().deviceId") == current
+    assert original != current and page.evaluate("tracks.at(-1).getSettings().deviceId") == current
     page.evaluate("window.rejectNext = true")
     page.select_option("#devices", index=0)
     expect(page.locator("#hint")).to_contain_text("계속 사용")
     assert page.locator("#devices").input_value() == current
-    assert page.evaluate("tracks.map(t=>t.readyState)") == ["ended", "live"]
+    assert page.evaluate("tracks.map(t=>t.readyState)") == ["ended", "ended", "live"]
     print("PASS competing tab, switch and failed switch", flush=True)
     assert camera.call("disconnect")["state"] == "stopping"
     shows("stopped")

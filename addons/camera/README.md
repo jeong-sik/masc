@@ -25,7 +25,7 @@ Python 3.10 이상과 표준 라이브러리만 사용합니다. 패키지와 �
 BASE=/absolute/path/to/workspace
 PACKAGE="$BASE/.masc/packages/camera-0.1.0"
 install -d -m 700 "$PACKAGE"
-install -m 600 addons/protocol.py addons/camera/{lane.toml,server.py,local.py,preview.py,index.html,camera.css,camera.js} "$PACKAGE/"
+install -m 600 addons/protocol.py addons/camera/{lane.toml,server.py,changes.py,local.py,preview.py,index.html,camera.css,camera.js} "$PACKAGE/"
 ```
 
 [설치 선언 예시](../../docs/examples/lane-addons/camera.toml)를 복사해
@@ -51,13 +51,14 @@ Lane Add-ons의 선언 편집기에서 `camera.toml`로 새로 등록합니다.
 | --- | --- |
 | `addon:studio/camera.in.act:request_preview` | 이 컴퓨터에 2분간 요청을 표시합니다. 대기 중인 요청은 연장하지 않습니다. |
 | `addon:studio/camera.out.action_completed:request_preview` | 요청 처리 확인입니다. 화면이 켜졌는지는 다음 상태를 확인하세요. |
-| `addon:studio/camera.out.connection` | 관측으로 확인한 상태가 바뀌면 전달합니다. 하트비트는 같은 행을 유지합니다. |
+| `addon:studio/camera.out.connection` | 기본 설치에서는 관측한 상태가 바뀌면 전달합니다. 아래 서명 연결을 설정하면 로컬 상태 변경으로 직접 전달합니다. |
 | `addon:studio/camera.in.refresh` | 다음 확인을 앞당겨 상태를 다시 읽습니다. |
 | `addon:studio/camera.in.act:disconnect` | 요청을 취소하거나 현재 미리보기에 해제를 요청합니다. 케이블 TOML에서 지정하거나 Lane 결과 행에서 실행합니다. |
 
 Lane 결과 행이나 `masc_lane_act`로 직접 요청할 때는
-`{"action_id":"request_preview"}` 또는 `{"action_id":"disconnect"}`를
-`action`으로 전달합니다. Patchbay 케이블은 호스트의 여섯 필드 액션을 그대로 받습니다.
+`{"action_id":"request_preview","revision":0}` 또는 `{"action_id":"disconnect","revision":2}`처럼
+현재 상태 행의 `revision`을 함께 전달합니다. 값이 바뀌었다면 행을 다시 확인하세요.
+Patchbay 케이블은 호스트의 여섯 필드 액션을 그대로 받습니다.
 참조 원문은 조회하지 않습니다. 표준 영수증은 호스트가 보관합니다.
 
 `camera/status`의 `fields`에는 `state`, `revision`, `preview_url`만 있습니다.
@@ -68,6 +69,44 @@ Lane 결과 행이나 `masc_lane_act`로 직접 요청할 때는
 15초 동안 사용 중인 탭의 응답이 없으면 `unconfirmed`입니다. 창과 표시등을 확인하세요.
 워커가 다시 시작하면 `idle`에서 시작합니다. 상태는 관측 시점의 값이며 짧은 중간 상태는
 관측 사이에 지나갈 수 있습니다.
+
+## 연결 상태를 바뀔 때마다 전달하기
+
+기본 설치에는 입력 소스가 없어 장치의 변화가 저절로 재관측되지는 않습니다.
+필요할 때 `masc_lane_observe`를 쓰거나 다른 장비의 신호를 `in.refresh`에 연결합니다.
+권한 허용, 거절, 해제와 응답 만료를 별도 조회 없이 Patchbay로 받으려면
+이 설치의 `connection` 출력에 [로컬 서명 Webhook](../../docs/guides/lane-webhooks.md)을 연결하세요.
+
+1. 호스트의 해당 설치와 입력 바인딩만 사용하는 전용 키를 만듭니다. 기존 키를 덮어쓰지 마세요.
+
+   ```sh
+   KEY_DIR="$BASE/.masc/secrets/lane-webhooks/camera/changes"
+   install -d -m 700 "$KEY_DIR"
+   (umask 077; set -C; python3 -c 'import secrets,sys;sys.stdout.write(secrets.token_hex(32))' > "$KEY_DIR/signing")
+   ```
+
+2. 설치한 패키지 사본의 `lane.toml`에서 `command`에
+   `"--masc-port", "8935", "--webhook-key", "/absolute/path/to/workspace/.masc/secrets/lane-webhooks/camera/changes/signing"`
+   을 추가하세요. 실제 MASC HTTP 포트와 절대 경로를 사용합니다. 설치 ID와 바인딩 ID는
+   키 경로의 마지막 두 디렉터리 이름입니다. 키 자체는 명령이나 선언에 적지 마세요.
+3. **설치 선언**에 다음 표를 추가합니다. 패키지 명령과 함께 적용합니다.
+
+   ```toml
+   [[webhooks]]
+   id = "changes"
+   direction = "inbound"
+   protocol = "masc_v1"
+   identity = { kind = "installation" }
+   output_id = "connection"
+   secret_name = "signing"
+   ```
+
+이 모드의 출력은 호스트가 받은 서명 사건으로 채워집니다. 사건의 `payload`에는
+`state`와 `revision` 두 값만 있습니다. 하트비트로 같은 사건을 반복하지 않습니다.
+응답이 늦으면 같은 식별자로 재시도하고, 상태가 더 바뀌었다면 최신 상태로 따라잡습니다.
+이전 워커의 미전달 사건은 재시작 후 재송신하지 않습니다. 마지막으로 전달한 상태는
+Webhook 수신 기록에서 확인합니다. 대시보드의 Lane 결과 행은 마지막 관측 시점 값이므로
+행 버튼을 쓰기 전에 `masc_lane_observe`로 갱신하세요.
 
 ## 검증
 

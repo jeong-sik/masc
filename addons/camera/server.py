@@ -9,6 +9,7 @@ sys.path.append(str(HERE.parent))
 from protocol import (OUTPUT_SCHEMA, InvalidInput, decode_json, encode_output,
                       object_value, reply_id, string, validate_json)
 from local import listen
+import changes
 
 TEXT = {"type": "string", "minLength": 1}
 
@@ -23,7 +24,8 @@ OP = {"type": "string", "enum": ["request_preview", "disconnect"]}
 REF = closed(kind=TEXT, id=TEXT, revision_digest=TEXT)
 CABLE = closed(action_id=OP, refs={"type": "array", "items": REF},
                subject_key=TEXT, source_event_id=TEXT, patch_id=TEXT, cable_id=TEXT)
-ACTION = {"type": "object", "oneOf": [closed(action_id=OP), CABLE]}
+ROW = closed(action_id=OP, revision={"type": "integer", "minimum": 0})
+ACTION = {"type": "object", "oneOf": [ROW, CABLE]}
 TOOLS = [
     {"name": "lane_observe", "description": "Read local camera connection status only.",
      "inputSchema": closed(context=CONTEXT, binding={"type": "object"},
@@ -39,8 +41,10 @@ def exact(value, keys):
         raise InvalidInput("unexpected fields")
 
 
-def check_cable(action):
-    if set(action) == {"action_id"}:
+def check_action(action):
+    if set(action) == set(ROW["required"]):
+        if type(action["revision"]) is not int or action["revision"] < 0:
+            raise InvalidInput("invalid revision")
         return
     exact(action, CABLE["required"])
     if not isinstance(action["refs"], list):
@@ -77,14 +81,14 @@ class Worker:
                 if not string(args["request_id"], "request_id").strip():
                     raise InvalidInput("empty request")
                 action = object_value(args["action"], "action")
-                check_cable(action)
+                check_action(action)
                 if action["action_id"] not in OP["enum"]:
                     raise InvalidInput("unknown action")
             except InvalidInput:
                 return {"status": "failed_before_effect", "result": {"reason": "invalid_request"},
                         "output": self.preview.observe()}
             self.context = context
-            return self.preview.ask(action["action_id"])
+            return self.preview.ask(action["action_id"], revision=action.get("revision"))
         raise InvalidInput("unknown tool")
 
     def dispatch(self, method, params):
@@ -120,9 +124,18 @@ def serve(worker):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=19473)
-    http = listen(parser.parse_args().port)
+    parser.add_argument("--webhook-key", type=Path)
+    parser.add_argument("--masc-port", type=int)
+    options = parser.parse_args()
+    if (options.webhook_key is None) != (options.masc_port is None):
+        parser.error("--webhook-key and --masc-port must be passed together")
+    target = changes.ConnectionPort(options.webhook_key, options.masc_port) if options.webhook_key else None
+    http = listen(options.port)
     try:
+        if target:
+            changes.start(http.preview, target)
         serve(Worker(http.preview))
     finally:
+        http.preview.close()
         http.shutdown()
         http.server_close()

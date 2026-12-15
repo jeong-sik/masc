@@ -128,12 +128,16 @@
       run.pending = stream;
       const track = stream.getVideoTracks()[0];
       if (!track || track.readyState !== "live") throw new Error("No video");
-      track.addEventListener("ended", () => {
-        if (run.stream === stream || run.pending === stream) finish(run, "lost");
-      }, { once: true });
+      const removed = new Promise((_, reject) => {
+        track.addEventListener("ended", () => {
+          if (run.stream === stream) finish(run, "lost");
+          else if (run.pending === stream) reject(new Error("Camera disconnected during startup"));
+        }, { once: true });
+      });
       view.srcObject = stream;
-      await view.play();
-      if (!active(run) || track.readyState !== "live") return dispose(stream);
+      await Promise.race([view.play(), removed]);
+      if (!active(run)) return dispose(stream);
+      if (track.readyState !== "live") throw new Error("Video ended during startup");
       const old = run.stream;
       run.stream = stream;
       run.pending = null;

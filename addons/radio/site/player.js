@@ -632,7 +632,7 @@
     // A missed poll or a channel switch can retire the deck before its
     // queued ended event runs. The old segment still owns this completion.
     if (directAnnounced?.once && directAudioPlaying && directAudio.ended) {
-      listening?.completeFallback(directAnnounced.channel, directAnnounced.id);
+      listening?.completeFallback(directAnnounced.channel, directAnnounced.id, directAnnounced.promoKey);
     }
     const wasActive = directAudioActive || signalTones.length > 0;
     stopSignal();
@@ -2480,7 +2480,7 @@
   }
 
   function playDirectAudio(url, clock, mySeq, route) {
-    const musicAfter = route?.substitute ? route.track.music_after : null;
+    const musicAfter = route?.promo ? route.track.seconds : route?.substitute ? route.track.music_after : null;
     const repeat = INTERVAL_PATH_RE.test(url);
     if (!directAudio || (!TRACK_PATH_RE.test(url) && !MEDIA_PATH_RE.test(url) && !repeat)) return;
     stopVoice();
@@ -2495,6 +2495,7 @@
     if (repeat && Number.isFinite(musicAfter) && musicAfter > 0) {
       directAnnounced = route.resume ?? { id: activeSegId, channel: activeChannelId, key: activeRoute, at: 0 };
       directAnnounced.once = route.once;
+      if (route.promo) directAnnounced.promoKey = route.key;
       directAnnounced.clock = () => clock;
       directAnnounced.withinSlot = () => Number.isFinite(clock.end) && clock.position() < clock.end;
     }
@@ -2515,7 +2516,7 @@
     }
     function missedNotice() {
       // Metadata or play() can arrive after the last complete notice would fit.
-      if (listening?.prefersStation) return window.RadioPlayer.reselect();
+      if (listening?.prefersStation && !route.promo) return window.RadioPlayer.reselect();
       // A gesture cannot make the notice fit. Try another source or refresh
       // the schedule so an extension can start this recording anew.
       if (!retryPlayer(mySeq)) finishInterval();
@@ -2556,13 +2557,13 @@
       // the disclosure, even if a failed provider used up part of the song.
       if (directAnnounced) {
         if (route.once && directAnnounced.at >= directAudio.duration) {
-          listening?.completeFallback(activeChannelId, activeSegId);
+          listening?.completeFallback(activeChannelId, activeSegId, directAnnounced.promoKey);
           if (!retryPlayer(mySeq)) finishInterval();
           return;
         }
         const start = directAnnounced.at >= directAudio.duration ? musicAfter : directAnnounced.at;
         if (clock.end - clock.position() <= Math.max(0, musicAfter - start)) return missedNotice();
-        if (directAudio.duration <= musicAfter) return failed();
+        if (!route.promo && directAudio.duration <= musicAfter) return failed();
         try { directAudio.currentTime = start; } catch (error) { failed(error); return; }
       } else if (!seekLive(directAudio, clock, repeat)) {
         if (clock.position() < clock.end) failed();
@@ -2597,7 +2598,7 @@
       directAudioPlaying = false;
       clearStartup();
       if (directAnnounced && route.once) {
-        listening?.completeFallback(activeChannelId, activeSegId);
+        listening?.completeFallback(activeChannelId, activeSegId, directAnnounced.promoKey);
         if (!lastSyncOnAir || !retryPlayer(mySeq)) finishInterval();
         return;
       }

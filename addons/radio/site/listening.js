@@ -17,6 +17,7 @@
   let pendingSelection = null;
   let segmentId = null;
   const completedFallback = new Map();
+  const completedPromos = new Map();
   let awaitingBackup = null;
   let selected = null;
   let unavailable = new Set();
@@ -264,6 +265,30 @@
     return Math.max(0, (musicAfter ?? 0) - (resume?.at ?? 0));
   }
 
+  function listenerPromos(seg, ready) {
+    if (!Object.hasOwn(seg, "station_fallback") || !Array.isArray(seg.station_promos)
+        || ready.announced === undefined) return [];
+    const completed = completedPromos.get(ready.channel);
+    const remaining = Number.isFinite(seg.remaining) ? seg.remaining : seg.duration - seg.elapsed;
+    const left = remaining - (ready.drift || 0);
+    const choices = [];
+    for (const track of seg.station_promos) {
+      if (!/^\/interval\/[a-f0-9]{64}\.mp3$/.test(track?.audio_url) || !Number.isFinite(track.seconds)
+          || track.seconds <= 0 || typeof track.title !== "string") continue;
+      const key = "promo:" + track.audio_url;
+      if (completed?.id === seg.id && completed.keys.has(key)) continue;
+      const resume = ready.announced?.key === key ? ready.announced : null;
+      if (left > noticeRemaining(track.seconds, resume)) {
+        choices.push({ key, track, resume, provider: "station", substitute: true, promo: true, once: true });
+      }
+    }
+    // Keep the last few seconds musical if a complete spoken feature won't fit.
+    if (seg.station_promos.length && left > 0 && left <= 10) {
+      choices.push({ key: "station:join", provider: "station", signal: true, track: {} });
+    }
+    return choices;
+  }
+
   function options(seg, ready) {
     const primary = candidate(seg.track, true, ready);
     const originals = primary ? [primary] : [];
@@ -354,8 +379,11 @@
       const available = [...favorites, ...pool.filter(item => item.provider !== preferred)]
         .filter(item => !unavailable.has(item.key));
       const permitted = fallback.filter(item => !unavailable.has(item.key));
+      const features = listenerPromos(seg, ready).filter(item => !unavailable.has(item.key));
+      const airing = !pendingSelection && features.find(item => item.promo && item.resume);
       const wait = { key: "station:waiting", provider: "station", waiting: true, track: {} };
-      const tail = retry ? [retry, wait] : [wait];
+      const tail = retry ? [retry, ...features, wait] : [...features, wait];
+      if (airing) return [airing, ...available, ...permitted, ...tail.filter(item => item !== airing)];
       if (keep) return [...permitted, ...available, ...tail];
       if (!available.length && checkApple) return [probe];
       return [...available, ...permitted, ...tail];
@@ -426,7 +454,8 @@
       const attemptingApple = selected.provider === "apple_music" && selected.connected;
       selected.required = preferred === "station" ? 0 : backups.reduce((seconds, c) => {
         if (!c.substitute) return 0;
-        return Math.min(seconds, noticeRemaining(c.track.music_after, attemptingApple ? c.resume : null));
+        const required = c.promo ? c.track.seconds : c.track.music_after;
+        return Math.min(seconds, noticeRemaining(required, attemptingApple ? c.resume : null));
       }, Infinity);
     }
     return selected;
@@ -514,6 +543,12 @@
       title.textContent = language ? "잠시 후 다음 순서가 이어집니다" : "Joining the next segment";
       cue.hidden = true;
       note = language ? `지금 선곡은 ‘${planned}’입니다.` : `Scheduled song: ${planned}`;
+    } else if (route.promo) {
+      badge.textContent = language ? "방송국 코너" : "STATION FEATURE";
+      title.textContent = route.track.title;
+      cue.hidden = true;
+      note = language ? `‘${planned}’ 시간에 듣는 짧은 코너입니다. 다음 순서로 자동 연결됩니다.`
+        : `A short feature during “${planned}”. The next segment starts automatically.`;
     } else if (route.substitute) {
       badge.textContent = language ? "방송국 연주곡" : "STATION ORIGINAL";
       title.textContent = route.track.title;
@@ -552,9 +587,14 @@
     canSwitchAutomatically(remaining) {
       return preferred === "auto" && !pendingSelection && hasBackup(remaining);
     },
-    completeFallback(channel, id) {
+    completeFallback(channel, id, promoKey) {
       // Losing the live feed clears the selector, not a completed recording.
       // A new scheduled segment has a distinct ID.
+      if (promoKey) {
+        if (completedPromos.get(channel)?.id !== id) completedPromos.set(channel, { id, keys: new Set() });
+        completedPromos.get(channel).keys.add(promoKey);
+        return;
+      }
       completedFallback.set(channel, id);
     },
     cancelPendingSelection() { pendingSelection = null; },

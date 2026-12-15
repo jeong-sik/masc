@@ -7660,6 +7660,104 @@ function ordinary(remaining = 90, extra = {}) {
   return item;
 }
 
+function withPromos(remaining = 78, extra = {}) {
+  const station_promos = [["b", 24], ["c", 23], ["d", 24], ["e", 23]].map(([tag, seconds]) => ({
+    title: "Listening " + tag, seconds, audio_url: "/interval/" + tag.repeat(64) + ".mp3",
+  }));
+  const data = ordinary(remaining);
+  data.channel = { id: "main" };
+  Object.assign(data.playing, { station_promos, ...extra });
+  return data;
+}
+
+test("listener promos fill a short master once, preserve the live clock and give the mic back", async t => {
+  const r = receiver();
+  t.after(() => r.radio.stop());
+  const slot = withPromos(218.748, { duration: 231, elapsed: 12.252 });
+  const clips = slot.playing.station_promos;
+  r.audio.duration = slot.playing.station_fallback.seconds = 140.748;
+  r.radio.sync(slot);
+  await flush();
+  assert.equal(r.audio.src, original.audio_url);
+  for (const clip of clips.slice(0, 3)) {
+    r.advance(r.audio.duration);
+    r.audio.currentTime = r.audio.duration;
+    const ended = r.audio.onended;
+    r.audio.duration = clip.seconds;
+    ended();
+    await flush();
+    assert.equal(r.audio.src, clip.audio_url);
+    assert.equal(r.audio.loop, false);
+  }
+  r.advance(24);
+  r.audio.currentTime = 24;
+  r.audio.onended();
+  await flush();
+  assert.deepEqual(r.audio.plays, [0, 0, 0, 0]);
+  assert.equal(r.signals.length, 3);
+  r.radio.sync(withPromos(7));
+  await flush();
+  assert.equal(r.signals.length, 3);
+  r.radio.sync(conversation(false));
+  await flush();
+  assert.equal(r.decodes.length, 1);
+  assert.ok(r.signals.every(osc => osc.disconnected));
+});
+
+test("listener promos wait for connected recordings and continue at their playhead on focus", async t => {
+  const r = receiver();
+  t.after(() => r.radio.stop());
+  const local = { audio_url: "/track/local:alternate" };
+  const data = left => withPromos(left, { station_fallback: null, track: { alternatives: [local] } });
+  const clip = data(70).playing.station_promos[0];
+  r.radio.sync(data(70));
+  await flush();
+  assert.equal(r.audio.src, local.audio_url);
+  r.audio.duration = clip.seconds;
+  r.audio.onerror();
+  await flush();
+  assert.equal(r.audio.src, clip.audio_url);
+  r.advance(9);
+  r.audio.currentTime = 9;
+  r.radio.sync(data(61), 0, { force: true });
+  await flush();
+  assert.equal(r.audio.currentTime, 9);
+  assert.equal(r.audio.src, clip.audio_url);
+  assert.equal(r.audio.plays.filter(t => t === 0).length, 1);
+});
+
+test("listener promos never outlive a withdrawal or reopen a completed clip after a channel change", async t => {
+  const r = receiver();
+  t.after(() => r.radio.stop());
+  const data = left => withPromos(left, { station_fallback: null });
+  const [first, second] = data(90).playing.station_promos;
+  r.audio.duration = first.seconds;
+  r.radio.sync(data(90));
+  await flush();
+  assert.equal(r.audio.src, first.audio_url);
+  r.advance(first.seconds);
+  r.audio.currentTime = first.seconds;
+  r.audio.onended();
+  await flush();
+  assert.equal(r.audio.src, second.audio_url);
+  const other = ordinary(90, { id: "other" });
+  other.playing.station_fallback = null;
+  other.channel = { id: "cinema" };
+  r.radio.sync(other);
+  await flush();
+  r.radio.sync(data(60));
+  await flush();
+  assert.equal(r.audio.src, second.audio_url);
+  const stop = r.audio.onended;
+  r.radio.sync(withPromos(58, { station_promos: [], station_fallback: null }));
+  await flush();
+  assert.equal(r.audio.onended, null);
+  const count = r.audio.plays.length;
+  stop();
+  await flush();
+  assert.equal(r.audio.plays.length, count);
+});
+
 test("ordinary fallback exhausts connected original routes before the announced master", async t => {
   const r = receiver();
   t.after(() => r.radio.stop());

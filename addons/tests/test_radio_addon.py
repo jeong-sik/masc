@@ -1770,7 +1770,7 @@ id = "cinema" """))
             ).fetchone()
             self.assertEqual(tuple(row), ("superseded", None, None))
 
-    async def test_signed_wake_only_contains_public_clock_and_kind(self):
+    async def test_signed_wake_exposes_only_clock_and_preparation_intent(self):
         import patchbay_signal
         class FakeCurl:
             returncode = 0
@@ -1779,15 +1779,18 @@ id = "cinema" """))
                 sent = json.loads(json.loads(line.split(" = ", 1)[1]))
                 self.assertEqual(sent["payload"], {
                     "kind": "radio_break_due", "channel": "cinema", "slot_start": 42,
-                    "slot_end": 99, "reason": "prepare_script",
+                    "slot_end": 99, "reason": "prepare_script", **expected,
                 })
                 return b"body\\n403", b""
         with patch.object(patchbay_signal, "signing_key", return_value=b"k" * 32), \
              patch.object(patchbay_signal.shutil, "which", return_value="/usr/bin/curl"), \
              patch.object(patchbay_signal.asyncio, "create_subprocess_exec", return_value=FakeCurl()):
-            await patchbay_signal.deliver(self.root, 8080, "radio", "mic-host-b", "d3", "radio_break_due",
-                context={"channel":"cinema", "slot_start":42, "slot_end":99, "reason":"prepare_script",
-                         "previous_show_handover":{"text":"private"}, "host":"host-b", "note":"private"})
+            for context, expected in [({}, {}), ({"prepare_panel": "private"}, {}),
+                                      ({"prepare_panel": True}, {"prepare_panel": True})]:
+                await patchbay_signal.deliver(self.root, 8080, "radio", "mic-host-b", "d3", "radio_break_due",
+                    context={"channel":"cinema", "slot_start":42, "slot_end":99, "reason":"prepare_script",
+                             "previous_show_handover":{"text":"private"}, "host":"host-b", "guest":"guest-c",
+                             "note":"private", **context})
 
     async def test_a_continuous_show_has_no_synthetic_handover_or_duplicate_music_cue(self):
         self.now = _kst_ts(14, 59) + 55
@@ -1920,6 +1923,101 @@ id = "cinema" """))
         await self.air.play_track(actor="host-a", track_id=self.track["id"])
         return await self.air.speak(actor="host-a", text="어느 악기부터 들리세요?", consent=True,
                                     ask_guest="guest-c", question="어느 악기부터 들리세요?")
+
+    async def test_music_wake_offers_preparation_only_with_an_available_private_guest(self):
+        self.air.prepare_panel = True
+        await self.air.play_track(actor="host-a", track_id=self.track["id"])
+        await self.air.tick(self.now)
+
+        def wake():
+            payloads = [json.loads(s["payload_json"]) for s in self.store.due_signals(self.now)
+                        if s["kind"] == SignalKind.BREAK_DUE]
+            return next(p for p in payloads if p["channel"] == "main" and p.get("track_segment_id"))
+
+        self.assertTrue(wake()["prepare_panel"])
+        # The other panelist hosts the cinema channel and cannot take this call.
+        self.air.wired_outputs.remove("panel-guest-c")
+        self.now = self.store.current_segment("main")["ends_at"] - 1
+        await self.air.tick(self.now)
+        self.assertEqual(wake()["reason"], "pre_break")
+        self.assertNotIn("prepare_panel", wake())
+        self.assertEqual(self.store.open_panel_asks(), [])
+
+    async def test_discussion_read_rechecks_the_private_guest_route_without_losing_the_invitation(self):
+        async def read(actor):
+            reply = await self._call_keeper(actor, "radio_status", {"channel": "main", "discussion": True})
+            return reply["structuredContent"]["channel"]
+
+        self.now = _kst_ts(15, 15)
+        self.air.prepare_panel = True
+        self.air.wired_outputs.remove("panel-host-b")
+        await self.air.play_track(actor="host-a", track_id=self.track["id"])
+        ch = await read("host-a")
+        self.assertEqual({p["handle"] for p in ch["available_panelists"]}, {"host-b", "guest-c"})
+        self.assertEqual([p["handle"] for p in ch["preparable_panelists"]], ["guest-c"])
+        self.assertFalse((await read("host-b"))["preparable_panelists"])
+        turn = await self.air.speak(actor="host-a", text="어디서 들으셨어요?", consent=True, ask_guest="guest-c")
+        invitation, = (await read("host-a"))["preparing_panel_asks"]
+        self.assertTrue(invitation["can_prepare"])
+        self.air.wired_outputs.remove("panel-guest-c")
+        ch = await read("host-a")
+        self.assertFalse(ch["preparable_panelists"])
+        self.assertEqual(ch["preparing_panel_asks"], [{**invitation, "can_prepare": False}])
+        self.assertFalse(self.worker._inbox_payload("guest-c", "main", True)["questions"])
+        reply = await self._call_keeper("guest-c", "radio_panel_reply", {
+            "ask_id": invitation["ask_id"], "consent": True, "decision": "accept", "text": "학교에서요."})
+        self.assertTrue(reply["isError"])
+        await self.finish_current()
+        self.assertEqual((await self._panel_inbox_entry(turn))["ask_id"], invitation["ask_id"])
+
+    async def test_discussion_read_keeps_preparation_private_and_plays_followups_in_order(self):
+        async def status(actor="host-a"):
+            response = await self._call_keeper(actor, "radio_status", {"channel": "main", "discussion": True})
+            self.assertFalse(response["isError"], response)
+            return response["structuredContent"]
+
+        turn = await self._question_during_music()
+        thread = turn["panel_ask"]["thread_id"]
+        expected = []
+        cases = [
+            ("베이스가 먼저 들렸어요.", "첫 음부터요? 전 피아노부터 들었는데요."),
+            ("첫 음은 피아노죠. 몸이 먼저 움직인 건 베이스예요.", "그럼 베이스를 빼면 박자를 놓칠까요?"),
+            ("손뼉을 쳐도 박자는 남죠. 무릎이 먼저 멈추겠네요.", "손이랑 무릎이 따로 놀면 어느 쪽을 믿으세요?"),
+            ("옆자리 사람이 쳐다보면 둘 다 멈추려고요.", None),
+        ]
+        for words, followup in cases:
+            expected.append(turn["voice_segment"]["id"])
+            before = await status()
+            ask, = before["channel"]["preparing_panel_asks"]
+            self.assertEqual((ask["thread_id"], ask["ask_id"]), (thread, turn["panel_ask"]["ask_id"]))
+            self.assertFalse(before["channel"]["open_panel_asks"])
+            self.assertFalse((await status("host-b"))["channel"]["preparing_panel_asks"])
+            reply = await self._call_keeper(ask["guest"], "radio_panel_reply", {
+                "ask_id": ask["ask_id"], "decision": "accept", "consent": True, "text": words,
+            })
+            self.assertFalse(reply["isError"], reply)
+            expected.append(reply["structuredContent"]["segment"]["id"])
+            data = await status()
+            self.assertEqual(data["queue_revision"], (await self._call_keeper(
+                "host-a", "radio_status", {"channel": "main"}))["structuredContent"]["queue_revision"])
+            ch = data["channel"]
+            self.assertFalse(ch["preparing_panel_asks"])
+            self.assertEqual(ch["queued"][-1]["text"], words)
+            self.assertIsNone(ch["panel_opening"])
+            self.assertFalse(ch["panel_thread"])
+            self.assertNotIn(words, json.dumps(await status("host-b"), ensure_ascii=False))
+            if followup:
+                turn = await self._prepared_followup(turn, question=followup)
+        close = await self.air.speak(actor="host-a", text="제 무릎은 벌써 멈췄습니다.", consent=True,
+                                     thread_id=thread)
+        expected.append(close["voice_segment"]["id"])
+        self.assertEqual(self.store.current_segment("main")["kind"], "track")
+        for segment_id in expected:
+            self.assertEqual((await self.finish_current())["id"], segment_id)
+        aired = (await status())["channel"]
+        self.assertEqual(aired["panel_opening"]["answer"], cases[0][0])
+        self.assertEqual(aired["panel_recap"]["last_exchange"]["answer"], cases[-1][0])
+        self.assertFalse(aired["prepared_panel_decisions"])
 
     async def test_prepared_guest_has_one_private_cue_and_the_question_still_airs_first(self):
         turn = await self._question_during_music()

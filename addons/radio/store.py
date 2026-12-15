@@ -3598,6 +3598,38 @@ class RadioStore:
             "last_track": track_row["title"] if track_row else None,
         }
 
+    def reading_handover(self, channel: str, since: float, before: float) -> dict | None:
+        """The book and song a reading slot ended with, shaped like `previous_show_handover`.
+
+        No presenter speaks in a reading slot, so the handover names none.
+        """
+        cid = slug(channel, "channel")
+        # Reading plays are numbered in airing order; the latest in the slot is the book it ended on.
+        book = self.db.execute(
+            """
+            SELECT s.title FROM reading_plays r JOIN segments s ON s.id = r.segment_id
+            WHERE r.channel = ? AND r.role = ? AND r.started_at >= ? AND r.started_at < ?
+            ORDER BY r.rowid DESC LIMIT 1
+            """,
+            (cid, ReadingRole.BODY.value, since, before),
+        ).fetchone()
+        track = self.db.execute(
+            """
+            SELECT title FROM segments
+            WHERE channel = ? AND kind = ? AND status IN (?, ?) AND started_at >= ? AND started_at < ?
+            ORDER BY started_at DESC, status, created_at, id LIMIT 1
+            """,
+            (cid, SegmentKind.TRACK.value, SegmentStatus.FINISHED.value, SegmentStatus.PLAYING.value,
+             since, before),
+        ).fetchone()
+        if book is None and track is None:
+            return None
+        return {
+            "previous_host": None, "previous_host_name": None, "closing_words": None,
+            "last_reading": book["title"] if book else None,
+            "last_track": track["title"] if track else None,
+        }
+
     # ---- Standby 1-Song Relief Failover ----
 
     def create_standby_offer(

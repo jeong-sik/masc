@@ -3357,12 +3357,17 @@ models = ["runtime", "eleven_flash_v2_5"]
             '"eleven_flash_v2_5"', '{model="eleven_flash_v2_5", voice="studio"}'))
         self.air.dialogue_voice = DialogueVoices(self.config, None, audio_dir=self.store.audio_dir,
                                                  voices_path=self.config.voices_path)
-        for alias in ("studio", "unrelated"):
-            with self.subTest(alias=alias):
+        voice_map = VoiceSynthesizer(self.store.audio_dir, voices_path=self.config.voices_path)
+        for revised in (
+            {"studio": "anotherVoice2"},
+            {},
+            {"studio": "originalVoice1", "unrelated": "anotherVoice2"},
+        ):
+            with self.subTest(voices=revised):
                 self.config.voices_path.write_text('{"studio":"originalVoice1"}')
 
                 def delayed(*args, **options):
-                    self.config.voices_path.write_text(json.dumps({"studio": "originalVoice1", alias: "newVoice2"}))
+                    self.config.voices_path.write_text(json.dumps(revised))
                     return False
 
                 with (
@@ -3372,7 +3377,8 @@ models = ["runtime", "eleven_flash_v2_5"]
                     with self.assertRaises(ValueError):
                         await self.air.panel_reply(actor="guest-c", ask_id=aid, decision=ReplyDecision.ACCEPT,
                                                    consent=True, text="베이스죠.")
-                    if alias == "studio":
+                    self.assertEqual(voice_map._load_voices(), revised)
+                    if revised.get("studio") != "originalVoice1":
                         paid.assert_not_called()
                     else:
                         paid.assert_called_once()

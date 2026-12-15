@@ -515,6 +515,9 @@ Resolution (`lib/runtime/runtime_adapter.ml` and `lib/runtime/runtime_toml.ml`):
   `[providers.<id>.usage-read.credit]` table adds `url` for the account Credit
   endpoint. It uses the same credential and refresh period; its URL follows
   the same HTTPS and provider-host checks as the primary `url`.
+  `opencode-go-usage` is shown only: a spent meter does not rest the
+  provider, because whether it blocks calls depends on the account's
+  "Use balance" setting, which the answer does not state.
 - `capabilities`: `supports-inline-tools`,
   `argv-prompt-preflight`, `uses-messages-caching`.
 

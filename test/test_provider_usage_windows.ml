@@ -1151,9 +1151,9 @@ let opencode_go_usage_response =
 
 let test_opencode_go_usage () =
   check (list string) "the three meters are the 5-hour, weekly and monthly windows"
-    [ "limit=- five_hour percent 30 resets=1795273200 role=other"
-    ; "limit=- seven_day percent 100 resets=1795392000 role=other"
-    ; "limit=- label \"monthly\" percent 50 resets=1796083200 role=other"
+    [ "limit=- five_hour percent 30 resets=1795273200 role=unclassified"
+    ; "limit=- seven_day percent 100 resets=1795392000 role=unclassified"
+    ; "limit=- label \"monthly\" percent 50 resets=1796083200 role=unclassified"
     ]
     (decoded_windows Usage.decode_opencode_go_usage ~source:"opencode_go.usage"
        opencode_go_usage_response);

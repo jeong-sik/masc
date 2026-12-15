@@ -340,6 +340,10 @@ export type AccountWindowChip =
        *  not what they can. */
       readonly exhausted: boolean
       readonly observedAt: number
+      /** Room left in a window the provider meters without saying whether
+       *  spending it blocks calls (`role = unclassified_limit`). It is drawn,
+       *  and takes no part in the row's gauge, bottleneck or status. */
+      readonly meter?: { readonly remainingPct: number; readonly resetsAt: number | null }
     }
 
 /** When the value a row's summary or gauge reads was observed. A window
@@ -454,15 +458,23 @@ function noteChip(
   const u = window.utilization
   switch (u.unit) {
     case 'fraction':
-    case 'percent':
+    case 'percent': {
+      const used = utilizationToPct(u)
       return {
         kind: 'credit_or_note',
         label,
-        text: `${pctLabel(utilizationToPct(u) ?? 0)} 사용${roleNoteSuffix(window.role)}`,
+        text: `${pctLabel(used ?? 0)} 사용${roleNoteSuffix(window.role)}`,
         isCredit: false,
         exhausted: false,
         observedAt,
+        meter: window.role === 'unclassified_limit' && used !== null
+          ? {
+              remainingPct: Math.max(0, Math.min(100, 100 - used)),
+              resetsAt: windowResetForDisplay(window, nowUnix),
+            }
+          : undefined,
       }
+    }
     case 'usd':
       return {
         kind: 'credit_or_note',
@@ -672,8 +684,10 @@ function buildAccountRow(
     status = 'note_only'
     statusLabel = '가용'
     effectiveRemainingPct = null
+    // A metered window is drawn under its own name below the row; its
+    // text is not repeated here without one.
     summaryText = windows
-      .map((chip) => (chip.kind === 'credit_or_note' || chip.kind === 'reset_elapsed' ? chip.text : ''))
+      .map((chip) => ((chip.kind === 'credit_or_note' && !chip.meter) || chip.kind === 'reset_elapsed' ? chip.text : ''))
       .filter((t) => t.length > 0)
       .join(' · ') || '가용'
     summaryObserved = oldestObservation(windows.filter((chip) => chip.kind === 'credit_or_note'))

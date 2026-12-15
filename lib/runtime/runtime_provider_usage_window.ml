@@ -1309,7 +1309,8 @@ let decode_deepseek_balance json =
    is used up); [status] is not read, because [percent] is the utilization and
    says the same. With "Use balance" on, Go pays past its limits from the
    workspace balance instead of blocking requests, and this response does not
-   state that setting, so a meter counts use and gates no model call. *)
+   state that setting, so whether a spent meter blocks calls is not known
+   ([Unclassified_limit]) and no meter rests a path. *)
 let opencode_go_meter ~path ~kind name fields =
   let meter_path = member_path path name in
   let* meter = required_as fields_at ~path name fields in
@@ -1325,7 +1326,7 @@ let opencode_go_meter ~path ~kind name fields =
     { limit_id = None
     ; model_group = None
     ; kind
-    ; role = Counts_other_use
+    ; role = Unclassified_limit
     ; utilization = Percent percent
     ; resets_at = Some resets_at
     }

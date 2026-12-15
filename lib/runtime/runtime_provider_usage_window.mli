@@ -97,12 +97,13 @@ type window_role = Runtime_provider_usage_types.window_role =
   | Counts_other_use
       (** It counts something that does not independently refuse every model
           call: Z.AI's TIME_LIMIT, OpenRouter's free-model daily requests,
-          uncapped usage totals, observation-only Credit balances,
-          Ollama's included allowance while purchased Credit pays past it,
-          and OpenCode Go's three meters, which stop at a limit only when
-          the account's "Use balance" is off. *)
+          uncapped usage totals, observation-only Credit balances, and
+          Ollama's included allowance while purchased Credit pays past it. *)
   | Unclassified_limit
-      (** A Z.AI limit type this decoder does not know. *)
+      (** Whether spending it refuses model calls is not known: a Z.AI limit
+          type this decoder does not know, and OpenCode Go's three meters,
+          which stop at a limit only when the account's "Use balance" is off,
+          a setting the answer does not state. *)
 [@@deriving enumerate]
 
 module Model_group : sig
@@ -279,7 +280,7 @@ val decode_opencode_go_usage : Yojson.Safe.t -> (report, decode_error) result
     window: [rolling] is {!Five_hour}, [weekly] is {!Seven_day}, and
     [monthly] is {!Provider_label} ["monthly"]. {!Percent} [percent], a whole
     number within [0..100], and [resetsAt] read as RFC 3339 are required;
-    [status] is not read. Every window is {!Counts_other_use}: with
+    [status] is not read. Every window is {!Unclassified_limit}: with
     "Use balance" on, Go pays past its limits from the workspace balance
     instead of blocking requests, and the answer does not state that setting. *)
 
@@ -385,7 +386,8 @@ type gate_coverage =
 val gate_coverage : source -> gate_coverage option
 (** [None] for a sparse source (Claude Code events, Codex), whose unstated
     windows and model attribution are unknown, and for OpenRouter's auxiliary
-    account Credit report, which is observation-only. Sparse-source refusals
+    account Credit report and OpenCode Go's meters, which are
+    observation-only. Sparse-source refusals
     reach the quota table through the typed paths of
     {!Runtime_provider_usage_read} and the Keeper runtimes. *)
 

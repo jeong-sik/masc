@@ -14,7 +14,7 @@
   let language = 0;
   let stationReady = false;
   let preferred = "auto";
-  let pendingSelection = false;
+  let pendingSelection = null;
   let segmentId = null;
   let selected = null;
   let unavailable = new Set();
@@ -214,7 +214,7 @@
     if (!valid(value)) return;
     preferred = value;
     // A player choice can precede the first fresh poll after tab return.
-    pendingSelection = true;
+    pendingSelection = { retry: null };
     unavailable.clear();
     updateChoice();
     try { window.localStorage.setItem(key, preferred); } catch (_) {}
@@ -253,11 +253,15 @@
     return { key: providerKey(provider, code, connected), provider, track, primary, connected };
   }
 
+  function alternatives(track) {
+    return Array.isArray(track.alternatives) ? track.alternatives : [];
+  }
+
   function options(seg, ready) {
     const primary = candidate(seg.track, true, ready);
     const originals = primary ? [primary] : [];
     // Only the station can declare a second source for this recording.
-    for (const track of Array.isArray(seg.track.alternatives) ? seg.track.alternatives : []) {
+    for (const track of alternatives(seg.track)) {
       const other = candidate(track, false, ready);
       if (!other || (other.provider === "youtube" && track.source !== "youtube")) continue;
       if (other.provider === "youtube" && ["apple_music", "spotify"].includes(primary?.provider)) {
@@ -333,15 +337,25 @@
       return null;
     }
     if (segmentId !== seg.id) {
+      if (pendingSelection?.retry) pendingSelection = null;
       segmentId = seg.id;
       unavailable.clear();
+    }
+    // Authorization may finish during a mute or before the first fresh poll.
+    // Keep the failure until we can actually choose this recording again.
+    const retry = pendingSelection?.retry;
+    if (retry) {
+      const current = retry === appleKey(seg);
+      if (current) unavailable.delete(retry);
+      // Automatic playback still honors a station announcement in progress.
+      if (!current || preferred === "auto") pendingSelection = null;
     }
     const choices = options(seg, ready);
     // A delayed provider grant can reorder the same song. Keep the paused
     // player while still available, unless the listener chose another one.
     const paused = !pendingSelection && ready.pausedRoute && choices.find(c => c.key === ready.pausedRoute);
     selected = paused || choices[0] || null;
-    pendingSelection = false;
+    pendingSelection = null;
     if (selected) {
       const backups = choices.filter(c => c.key !== selected.key);
       selected.hasNext = backups.length > 0;
@@ -362,6 +376,19 @@
     return true;
   }
 
+  function appleKey(seg) {
+    if (!seg?.track || segmentId !== seg.id) return null;
+    const tracks = preferred === "apple_music" ? [seg.track, ...alternatives(seg.track)]
+      : preferred === "auto" ? [seg.track] : [];
+    for (const track of tracks) {
+      const route = candidate(track, track === seg.track, { apple: true });
+      // In automatic mode only retry a route that actually failed.
+      if (route?.provider === "apple_music" &&
+          (preferred === "apple_music" || unavailable.has(route.key))) return route.key;
+    }
+    return null;
+  }
+
   function updateHear(retry) {
     const hear = element("hear");
     if (!hear) return;
@@ -374,6 +401,7 @@
     updateHear(false);
     segmentId = null;
     selected = null;
+    pendingSelection = null;
     unavailable.clear();
     if (status) status.hidden = true;
   }
@@ -429,9 +457,17 @@
   configure(window.navigator?.language || document.documentElement?.lang, false);
   window.RadioListening = {
     slot, choose, failed, reset, render, configure, select, tuneLabel, bindControls, closePanel,
-    cancelPendingSelection() { pendingSelection = false; },
+    cancelPendingSelection() { pendingSelection = null; },
+    holdOnPause(data) {
+      return Boolean(pendingSelection || preferred === "station" || appleKey(slot(data)));
+    },
     appleUnavailable(song) { return unavailable.has(providerKey("apple_music", song, true)); },
-    retryApple(song) { unavailable.delete(providerKey("apple_music", song, true)); },
+    appleRetryTarget(data) { return appleKey(slot(data)); },
+    retryApple(data, target) {
+      if (!target || target !== appleKey(slot(data))) return false;
+      pendingSelection = { retry: target };
+      return true;
+    },
     get prefersStation() { return preferred === "station"; },
     get exhausted() { return !selected && unavailable.size > 0; },
   };

@@ -1,4 +1,5 @@
 From MascWriterBudget Require Import WriterBudgetLaws.
+From MascWriterBudget Require Composition.
 
 Print Assumptions no_overflow.
 Print Assumptions doubled.
@@ -72,3 +73,14 @@ Print Assumptions Replacement.installed_forever.
 Print Assumptions Replacement.only_rename.
 Print Assumptions Replacement.exactly_confirmed.
 Print Assumptions Replacement.no_redelivery.
+Print Assumptions Composition.Growth.ordinary_iff.
+Print Assumptions Composition.Growth.source_iff.
+Print Assumptions Composition.Growth.join_stable.
+Print Assumptions Composition.Growth.releases_iff.
+Print Assumptions Composition.Growth.dispatch.
+Print Assumptions Composition.Growth.accepted_to_dispatch.
+Print Assumptions Composition.Growth.committed_source.
+Print Assumptions Composition.Growth.interrupted_ordinary.
+Print Assumptions Composition.Growth.joined_recheck.
+Print Assumptions Composition.Growth.missed_confirmation_mutant.
+Print Assumptions Composition.Growth.unstable_threshold.

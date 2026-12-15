@@ -477,6 +477,68 @@ console.log(JSON.stringify({sources: [...sources], fallback: next.substitute ? "
         self.assertIsNone(self.store.listener_interval(self.seg["id"]))
         self.assertEqual((await self.on_air())["station_fallback"]["title"], fresh["title"])
 
+    async def test_a_slow_second_choice_get_does_not_hold_the_scheduled_song_snapshot(self):
+        import threading
+        fresh, file = self.two_fallbacks()
+        source = file.read_bytes()
+        file.write_bytes(b"unavailable")
+        alt = (await self.on_air())["station_fallback"]
+        loop = asyncio.get_running_loop()
+        entered, release = asyncio.Event(), threading.Event()
+
+        def rescan(*args):
+            loop.call_soon_threadsafe(entered.set)
+            if not release.wait(5):
+                raise TimeoutError("Catalog did not resume")
+            return station_interval(*args)
+
+        with patch("listening.station_interval", rescan):
+            task = asyncio.create_task(self.client.get(alt["audio_url"]))
+            try:
+                await asyncio.wait_for(entered.wait(), timeout=5)
+                snap = await asyncio.wait_for(self.on_air(), timeout=2)
+                self.assertEqual(snap["track"]["id"], SONG)
+                self.assertEqual(snap["station_fallback"], alt)
+                file.write_bytes(source)
+            finally:
+                release.set()
+                result = await task
+        self.assertEqual(result.status, 404)
+        self.assertIsNone(self.store.listener_interval(self.seg["id"]))
+        self.assertEqual((await self.on_air())["station_fallback"]["title"], fresh["title"])
+
+    async def test_a_slow_snapshot_cannot_authorize_an_old_choice_or_restore_its_url(self):
+        import threading
+        from listening import Interval
+        fresh, file = self.two_fallbacks()
+        source = file.read_bytes()
+        file.write_bytes(b"unavailable")
+        alt = (await self.on_air())["station_fallback"]
+        read = Interval.read_slice
+        loop = asyncio.get_running_loop()
+        entered, release = asyncio.Event(), threading.Event()
+
+        def delayed(item, start, end):
+            if item.original == self.source and end == 0:
+                loop.call_soon_threadsafe(entered.set)
+                if not release.wait(5):
+                    raise TimeoutError("Snapshot did not resume")
+            return read(item, start, end)
+
+        with patch.object(Interval, "read_slice", delayed):
+            pending = asyncio.create_task(self.on_air())
+            try:
+                await asyncio.wait_for(entered.wait(), timeout=5)
+                file.write_bytes(source)
+                response = await asyncio.wait_for(self.client.get(alt["audio_url"]), timeout=2)
+                self.assertEqual(response.status, 404)
+            finally:
+                release.set()
+                pending_result = await pending
+        self.assertIsNone(self.store.listener_interval(self.seg["id"]))
+        self.assertEqual(pending_result["station_fallback"]["title"], fresh["title"])
+        self.assertEqual((await self.on_air())["station_fallback"]["title"], fresh["title"])
+
     async def test_releasing_a_fresh_master_during_the_first_read_resets_the_second_choice(self):
         fresh, _ = self.two_fallbacks()
         tid = "vault:" + fresh["key"]

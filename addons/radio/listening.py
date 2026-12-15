@@ -290,17 +290,15 @@ class IntervalChecks:
         """Only the first, undecided scan can defer a provider."""
         key = folder, slot
         existing = self._choices.get(slot.channel)
-        return key in self._pending and (
+        return (folder, slot, False) in self._pending and (
             existing is None or existing[:2] != key or (slot.fallback is not None and existing[2] is not None)
         )
 
-    async def _scan(self, folder: Path, slot: MusicSlot):
+    async def _scan(self, folder: Path, slot: MusicSlot, verify_priority: bool):
         # Repeating an expensive full scan on the ready cue could miss
         # every subsequent snapshot too. Validate just this choice first.
-        choice = self._choice(folder, slot)
-        # Before the first GET an older excerpt is provisional. A previously
-        # missing preferred file may have returned under the same approval.
-        if choice is not None and not (slot.fallback and choice.original in slot.fallback.after_excerpt):
+        choice = None if verify_priority else self._choice(folder, slot)
+        if choice is not None:
             if await asyncio.to_thread(choice.read_slice, 0, 0) is not None:
                 self._revalidated.add(asyncio.current_task())
                 return choice
@@ -326,10 +324,10 @@ class IntervalChecks:
         self._revalidated.discard(task)
         if task.cancelled() or task.exception() is not None:
             return
-        folder, slot = key
+        folder, slot, _ = key
         item = task.result()
         existing = self._choices.get(slot.channel)
-        if existing is not None and existing[:2] == key and existing[2] == item:
+        if existing is not None and existing == (folder, slot, item):
             return
         # Never let a finished revalidation or stale slot evict a newer active pin.
         if revalidated or (is_current is not None and not is_current()):
@@ -346,10 +344,16 @@ class IntervalChecks:
             notify()
 
     async def select(self, folder: Path, slot: MusicSlot, *, refresh=None, is_current=None) -> Interval | None:
-        key = folder, slot
+        # A previously missing first choice can return under the same approval.
+        # Keep the media request's full rescan separate from /on-air polls:
+        # neither may borrow the other's work or block it on the catalog lock.
+        choice = self._choice(folder, slot)
+        verify_priority = bool(refresh is None and choice and slot.fallback
+                               and choice.original in slot.fallback.after_excerpt)
+        key = folder, slot, verify_priority
         task = self._pending.get(key)
         if task is None or task.done():
-            task = self._pending[key] = asyncio.create_task(self._scan(folder, slot))
+            task = self._pending[key] = asyncio.create_task(self._scan(*key))
             if is_current is not None:
                 self._is_current[task] = is_current
             task.add_done_callback(lambda done: self._finished(key, done))
@@ -358,13 +362,18 @@ class IntervalChecks:
         # Defer a cold scan to a ready cue. Once a fallback has been verified,
         # let its single-file recheck finish: restarting the same short timeout
         # on every poll would starve a new listener on a slower disk.
-        pinned = slot.fallback is not None and self._choice(folder, slot) is not None
+        pinned = slot.fallback is not None and choice is not None
         if refresh is not None and not pinned:
             await asyncio.wait({task}, timeout=AIR_TICK_SECONDS)
             if not task.done():
                 self._refresh.setdefault(task, refresh)
                 return None
-        return await asyncio.shield(task)
+        result = await asyncio.shield(task)
+        if pinned and refresh is not None and result is choice:
+            # A media request can have replaced this provisional URL while
+            # the snapshot was still reading the first byte of the old file.
+            return self._choice(folder, slot)
+        return result
 
     async def close(self):
         self._refresh.clear()

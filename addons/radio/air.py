@@ -80,7 +80,7 @@ from reserve_music import MusicReserve
 from standby import Standby
 from station_breaks import PreparedBreak, StationBreaks, StationClip, TimedOpening
 from news_wire import PublisherPreviews, retire_news, selected_article
-from store import LIVE_ONLY_SIGNALS, RadioStore
+from store import RadioStore
 from voice import DialogueChime, DialogueVoices, HandoverTone, SpeechTiming, VoiceSynthesizer, voice_stamp
 from traffic import TrafficDesk
 from weather_desk import WeatherDesk
@@ -593,7 +593,7 @@ class AirEngine:
 
     def _incoming_shift(self, ch: ChannelConfig, now: float) -> dict | None:
         """Look ahead without creating a shift, claiming a microphone or selecting a song."""
-        if not ch.enabled or not ch.shows or self.config.last_error or self.store.mode() != PlaybackMode.LIVE:
+        if not ch.enabled or not ch.shows or self.config.last_error:
             return None
         tz = self.config.station.tz()
         current, _, cut = ch.current_show(now, tz)
@@ -609,6 +609,8 @@ class AirEngine:
         return {"channel": ch.id, "host": host, "slot_start": start, "slot_end": end}
 
     def _prepare_incoming(self, ch: ChannelConfig, now: float) -> None:
+        if self.store.mode() != PlaybackMode.LIVE:
+            return
         payload = self._incoming_shift(ch, now)
         if payload is None:
             return
@@ -648,6 +650,10 @@ class AirEngine:
         """True for the current recipient, False for stale work, None while waiting."""
         if self.store.mode() != PlaybackMode.LIVE:
             return None
+        return self._return_current(sig, payload, now)
+
+    def _return_current(self, sig: dict, payload: dict, now: float) -> bool | None:
+        """The recipient and deadline continue to change while delivery is paused."""
         if sig["kind"] == SignalKind.SHIFT_PREPARE:
             return self._incoming_ready(sig, payload, now)
         st = self.config.station
@@ -676,7 +682,7 @@ class AirEngine:
                 if source["status"] == SegmentStatus.QUEUED:
                     if not payload.get("prepare") or not self._preparation_wired(guest):
                         return None
-                    if not self.question_preparing(ask, now):
+                    if not self._queued_panel_current(ask, now):
                         return False
                 elif (source["status"] not in (SegmentStatus.PLAYING, SegmentStatus.FINISHED)
                         or source["started_at"] is None or now >= source["started_at"] + st.panel_ask_timeout_seconds):
@@ -728,15 +734,8 @@ class AirEngine:
                 return self.studio.current(sig["id"])
             now = self.clock()
             payload = json.loads(sig["payload_json"])
-            if sig["kind"] in LIVE_ONLY_SIGNALS and self.store.mode() != PlaybackMode.LIVE:
-                # Pausing holds the wire. It cannot reopen a handled request
-                # or bulletin or extend a preparation past the handover.
-                if sig["kind"] == SignalKind.SHIFT_PREPARE:
-                    return now < payload["slot_start"]
-                if sig["kind"] not in (SignalKind.LISTENER_REQUEST, SignalKind.NEWSROOM_BRIEF):
-                    return True
             if sig.get("return_binding"):
-                ready = self.return_ready(sig, payload, now)
+                ready = self._return_current(sig, payload, now)
                 if ready is not True:
                     # The pump holds a missing output and retires a superseded assignment.
                     return ready is None
@@ -751,11 +750,12 @@ class AirEngine:
     def signal_current(self, sig: dict, payload: dict, now: float, *, include_paused: bool = False) -> bool | None:
         """False retires a stale wake. None waits for its original output."""
         kind = sig["kind"]
+        if (not include_paused and kind in (SignalKind.SHIFT_PREPARE, SignalKind.NEWSROOM_BRIEF, SignalKind.PANEL_ASK)
+                and self.store.mode() != PlaybackMode.LIVE):
+            return False
         if kind == SignalKind.SHIFT_PREPARE:
             return self._incoming_ready(sig, payload, now)
         if kind == SignalKind.NEWSROOM_BRIEF:
-            if not include_paused and self.store.mode() != PlaybackMode.LIVE:
-                return False
             st = self.config.station
             ch = next((c for c in st.channels if c.id == payload.get("channel") and c.enabled), None)
             if not ch:
@@ -821,8 +821,7 @@ class AirEngine:
                 return False
             if kind == SignalKind.PANEL_ASK:
                 guest = ask["guest"]
-                if (ask["state"] != AskState.OPEN or self.store.mode() != PlaybackMode.LIVE
-                        or payload.get("guest") != guest):
+                if ask["state"] != AskState.OPEN or payload.get("guest") != guest:
                     return False
                 if sig["binding"] == "cue":
                     # Keep a live cue on its assigned output even if a private
@@ -875,7 +874,7 @@ class AirEngine:
         if kind not in (SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER):
             return True
         if payload.get("reason") in ("prepare_script", "pre_break", "pre_break_reminder", "idle"):
-            cur = self.current_air(ch, now)
+            cur = self._scheduled_segment(ch, now) if include_paused else self.current_air(ch, now)
             if payload.get("track_segment_id") and (not cur or cur["id"] != payload["track_segment_id"]):
                 return False
             if ch.shows and cur and cur["kind"] == SegmentKind.TRACK and cur["ends_at"] >= end:
@@ -884,7 +883,7 @@ class AirEngine:
                 return False
             if payload.get("reason") == "idle" and cur and cur["kind"] != SegmentKind.SPOT:
                 return False
-            return not self.next_break(ch, now)["script_ready"]
+            return not self.next_break(ch, now, include_paused=include_paused)["script_ready"]
         return True
 
     def _fill_roster(self, channel: str, since: float) -> str:
@@ -1497,7 +1496,10 @@ class AirEngine:
         return self._preparation_wired(ask["guest"]) and self.queued_panel_ask(ask, now)
 
     def queued_panel_ask(self, ask: dict, now: float) -> bool:
-        if ask["state"] != AskState.OPEN or self.store.mode() != PlaybackMode.LIVE:
+        return self.store.mode() == PlaybackMode.LIVE and self._queued_panel_current(ask, now)
+
+    def _queued_panel_current(self, ask: dict, now: float) -> bool:
+        if ask["state"] != AskState.OPEN:
             return False
         st = self.config.station
         try:
@@ -1843,6 +1845,9 @@ class AirEngine:
     def current_air(self, ch: ChannelConfig, now: float) -> dict | None:
         if self.store.mode() != PlaybackMode.LIVE:
             return None
+        return self._scheduled_segment(ch, now)
+
+    def _scheduled_segment(self, ch: ChannelConfig, now: float) -> dict | None:
         cur = self.store.current_segment(ch.id)
         if (playing_at(cur, now) and self._audio_ready(cur)
                 and self._matches_programme(cur, ch, self._programme_key(ch, now), now)):
@@ -1914,7 +1919,7 @@ class AirEngine:
     def uses_station_breaks(self) -> bool:
         return self.breaks is not None or self.breaks_error
 
-    def next_break(self, ch: ChannelConfig, now: float) -> dict:
+    def next_break(self, ch: ChannelConfig, now: float, *, include_paused: bool = False) -> dict:
         """The next host line belongs to this occurrence and must already be playable.
 
         No future playlist is required. Speech in progress, panel answers,
@@ -1922,11 +1927,11 @@ class AirEngine:
         """
         st = self.config.station
         host, row, _, end = self.effective_host(ch, now, st.tz())
-        active = bool(host and self.store.mode() == PlaybackMode.LIVE and (
+        active = bool(host and (include_paused or self.store.mode() == PlaybackMode.LIVE) and (
             (row and row["status"] == ShiftStatus.ON_AIR and row["host"] == host)
             or (not ch.shows and row is None)
         ))
-        cur = self.current_air(ch, now) if active else None
+        cur = self._scheduled_segment(ch, now) if active else None
         earliest = cur["ends_at"] if cur else now
         first = None
         for segment in self.queued_air(ch, now, limit=100) if active else ():

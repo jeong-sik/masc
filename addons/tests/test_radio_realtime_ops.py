@@ -265,6 +265,8 @@ class RadioRealtimeOpsTests(unittest.IsolatedAsyncioTestCase):
                                               artist="Dawn", title="New", seconds=213, channel="main")
                 await self._keeper("host-a", "radio_play", {"channel": "main", "track_id": song["id"]})
                 samples.append(await pending())
+                await self._operator("radio_control", {"channel": "main", "command": "pause"})
+                samples.append(await pending())
             return patchbay_signal.event_id(station, wire, delivery), False
 
         with (patch("worker.deliver", respond), self.assertLogs("radio.store", level="INFO") as logs):
@@ -275,8 +277,51 @@ class RadioRealtimeOpsTests(unittest.IsolatedAsyncioTestCase):
             self.air.wired_outputs.update({"mic-host-a", "return-host-a"})
             self.clock.advance(3)
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
-        self.assertEqual(samples, [0])
+        self.assertEqual(samples, [0, 0])
         self.assertEqual([r.levelname for r in logs.records], ["WARNING"])
+
+    async def test_paused_receipt_mismatch_keeps_a_valid_track_until_its_end(self):
+        self._arm_returns()
+        await self._keeper("host-a", "radio_play", {"channel": "main", "track_id": self.track["id"]})
+        await self.air.tick()
+        await self._try_returns()
+        self.clock.advance(160)
+        await self.air.tick()
+        await self._paused_receipt_lifetime(SignalKind.BREAK_DUE, self.store.current_segment("main")["ends_at"])
+
+    async def test_paused_receipt_mismatch_respects_an_aired_question_deadline(self):
+        self._arm_returns()
+        await self._keeper("host-a", "radio_speak", {
+            "channel": "main", "text": "Your opinion?", "ask_guest": "guest-c", "consent": True,
+        })
+        end = self.clock() + self.config.station.panel_ask_timeout_seconds
+        self.clock.advance(10)
+        await self.air.tick()
+        await self._paused_receipt_lifetime(SignalKind.PANEL_ASK, end)
+
+    async def test_paused_receipt_mismatch_retires_the_finished_shift(self):
+        cut = self._handover_to()
+        await self.air.tick()
+        await self._paused_receipt_lifetime(SignalKind.SHIFT_CLOSING, cut)
+
+    async def _paused_receipt_lifetime(self, kind, expires):
+        import patchbay_signal
+        from worker import deliver_signal
+
+        signal, = [s for s in self.store.due_signals(self.clock(), limit=30) if s["kind"] == kind
+                   and (kind != SignalKind.BREAK_DUE or json.loads(s["payload_json"]).get("reason") == "pre_break")]
+        with patch("worker.deliver", side_effect=patchbay_signal.ReceiptMismatch):
+            await deliver_signal(self.air, self.root, 8935, "radio", signal)
+
+        def count():
+            return self.store.receipt_mismatches_pending(self.air.receipt_current)
+
+        self.assertEqual(count(), 1)
+        await self._operator("radio_control", {"channel": "main", "command": "pause"})
+        self.assertEqual(count(), 1)
+        self.clock.now = expires
+        self.assertEqual(count(), 0)
+        self.assertTrue(self.store.signal_pending(signal["id"]))
 
     async def _try_returns(self):
         with patch("worker.deliver", return_value=("webhook:ok", False)) as send:
@@ -610,6 +655,56 @@ enabled = {str(lounge).lower()}''')
         self.assertEqual(self.store.receipt_mismatches_pending(self.air.receipt_current), 1)
         self.clock.now = cut
         self.assertEqual(self.store.receipt_mismatches_pending(self.air.receipt_current), 0)
+
+    async def test_paused_receipt_mismatch_respects_a_new_successor_before_handover(self):
+        import patchbay_signal
+        from worker import deliver_signal
+
+        self._handover_to()
+        await self.air.tick()
+        first, = self._preparations()
+        with patch("worker.deliver", side_effect=patchbay_signal.ReceiptMismatch):
+            await deliver_signal(self.air, self.root, 8935, "radio", first)
+        await self._operator("radio_control", {"channel": "main", "command": "pause"})
+        self.assertEqual(self.store.receipt_mismatches_pending(self.air.receipt_current), 1)
+        await self._book_successor("relief-e")
+        self.assertEqual(self.store.receipt_mismatches_pending(self.air.receipt_current), 0)
+        self.assertTrue(self.store.signal_pending(first["id"]))
+
+    async def test_paused_late_mismatch_follows_a_reinstated_successor_on_the_same_wire(self):
+        import patchbay_signal
+        from worker import deliver_signal
+
+        self._handover_to()
+        await self.air.tick()
+        original, = self._preparations()
+        cover = None
+
+        async def delay(*_args, **_kwargs):
+            nonlocal cover
+            await self._operator("radio_control", {"channel": "main", "command": "pause"})
+            cover = await self._book_successor("relief-e")
+            raise patchbay_signal.ReceiptMismatch
+
+        def pending():
+            return self.store.receipt_mismatches_pending(self.air.receipt_current)
+
+        with patch("worker.deliver", delay), self.assertNoLogs("radio.store", level="WARNING"):
+            await deliver_signal(self.air, self.root, 8935, "radio", original)
+            self.assertEqual(pending(), 0)
+        await self._operator("radio_shifts", {"action": "release", "shift_id": cover})
+        with self.assertLogs("radio.store", level="INFO") as logs:
+            self.assertEqual(pending(), 1)
+            self.clock.advance(3)
+            self.assertEqual(await self._try_returns(), [])
+            await self._operator("radio_control", {"channel": "main", "command": "resume"})
+            self.assertEqual(pending(), 1)
+            self.assertIn(("return-host-b", SignalKind.SHIFT_PREPARE), await self._try_returns())
+            self.assertEqual(pending(), 0)
+        sent, = self._preparations()
+        self.assertEqual(sent["id"], original["id"])
+        self.assertIsNotNone(sent["delivered_at"])
+        self.assertEqual([r.levelname for r in logs.records], ["WARNING", "INFO"])
 
     async def test_incoming_shift_late_receipt_is_final_for_a_reinstated_successor(self):
         await self._incoming_superseded_receipt(accepted=True)

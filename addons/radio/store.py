@@ -705,7 +705,9 @@ class RadioStore:
 
         self._close_callbacks: list = []
         self._signal_listeners: list = []
-        self._receipt_mismatches: set[str] = set()
+        # Keep the observation across temporary reassignment. The value records
+        # whether this worker has already warned about the original delivery.
+        self._receipt_mismatches: dict[str, bool] = {}
         self.controller_generation = 0
         self._checked_controller = 0
         self._return_outputs: dict[str, str] = {}
@@ -4712,18 +4714,27 @@ class RadioStore:
         return {row["id"]: row["terminal_error"] is None and (current is None or current(dict(row)))
                 for row in rows}
 
+    def _report_mismatches(self, ids: set[str], current) -> int:
+        watch = self._receipt_watch(ids, current)
+        for signal_id, pending in watch.items():
+            # A cover can be released before the handover. A conflicting
+            # receipt received during the cover still belongs to this ID.
+            if not self._receipt_mismatches.get(signal_id):
+                self._receipt_mismatches[signal_id] = pending
+                if pending:
+                    LOG.warning("Patchbay retained a different event ID. Check the MASC and Radio "
+                                "webhook versions before resending. The original delivery remains unconfirmed.")
+        return sum(watch.values())
+
     def receipt_mismatches_pending(self, current=None) -> int:
-        return sum(self._receipt_watch(self._receipt_mismatches, current).values())
+        return self._report_mismatches(set(self._receipt_mismatches), current)
 
     def note_receipt_mismatch(self, signal_id: str, *, current=None) -> None:
-        if signal_id in self._receipt_mismatches:
+        if self._receipt_mismatches.get(signal_id):
             return
-        self._receipt_mismatches = set(self._receipt_watch(self._receipt_mismatches))
-        if not self._receipt_watch({signal_id}, current).get(signal_id):
-            return
-        self._receipt_mismatches.add(signal_id)
-        LOG.warning("Patchbay retained a different event ID. Check the MASC and Radio "
-                    "webhook versions before resending. The original delivery remains unconfirmed.")
+        retained = self._receipt_watch(set(self._receipt_mismatches))
+        self._receipt_mismatches = {sid: self._receipt_mismatches[sid] for sid in retained}
+        self._report_mismatches({signal_id}, current)
 
     def controller_attached(self) -> None:
         # Let the normal outbox run the query off the handshake path.
@@ -4911,7 +4922,7 @@ class RadioStore:
     """
 
     def mark_signal_delivered(self, signal_id: str, receipt_id: str, now: float, *, current=None):
-        recovering = (signal_id in self._receipt_mismatches
+        recovering = (self._receipt_mismatches.get(signal_id)
                       and self._receipt_watch({signal_id}, current).get(signal_id))
         with self.transaction():
             settled = self.db.execute(
@@ -4919,7 +4930,7 @@ class RadioStore:
                 (now, receipt_id, signal_id, SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER, SignalKind.SHIFT_PREPARE),
             ).rowcount
         if settled:
-            self._receipt_mismatches.discard(signal_id)
+            self._receipt_mismatches.pop(signal_id, None)
             if recovering:
                 LOG.info("Patchbay confirmed a previously mismatched delivery on the original route.")
 

@@ -228,6 +228,38 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         await self.call("host-a", "radio_script_cancel", **ref)
         self.assertIsNone(self.air.scripts.pending_host_script("main", "host-a", self.now))
 
+    async def test_repeat_retry_keeps_the_editors_reference_while_a_newer_answer_finishes(self):
+        self.enable_repeat_review()
+        speech, prior, _ = await self.aired_panel_pair(finish=False)
+        # The first reply is still on air. A second identical ask can go live.
+        second = await self.call("host-a", "radio_speak", **speech)
+        self.now = self.store.current_segment()["ends_at"] + 1
+        await self.air.tick()
+        latest = second["panel_ask"]["ask_id"]
+        answer = await self.call("guest-c", "radio_panel_reply", ask_id=latest,
+                                 decision="accept", consent=True, text="문이 닫히는 소리도 생각납니다.")
+        draft = await self.call("host-a", "radio_speak", **speech)
+        self.assertEqual(draft["repeat_of_ask_id"], prior)
+        event = self.event(draft)
+        self.assertIsNotNone(event)
+        for _ in range(2):
+            self.now = self.store.current_segment()["ends_at"] + 1
+            await self.air.tick()
+        self.assertEqual(self.store.get_segment(answer["segment"]["id"])["status"], "finished")
+        self.assertEqual(await self.call("host-a", "radio_speak", **speech), draft)
+        self.assertEqual(self.event(draft), event)
+        ref = {k: draft[k] for k in ("script_id", "revision")}
+        returned = await self.review(EDITOR, **ref, decision="revise", feedback="앞선 답을 짚어 주세요.")
+        self.assertEqual(await self.call("host-a", "radio_speak", **speech), returned)
+
+        # If that first answer is withdrawn, the old reference must not be reused.
+        await self.call("guest-c", "radio_panel_withdraw", ask_id=prior)
+        fresh = await self.call("host-a", "radio_speak", **speech)
+        self.assertNotEqual(fresh["script_id"], draft["script_id"])
+        self.assertEqual(fresh["repeat_of_ask_id"], latest)
+        await self.air.tick()
+        self.assertIsNotNone(self.event(fresh))
+
     async def test_withdrawal_removes_earlier_evidence_even_if_the_thread_has_advanced(self):
         self.enable_repeat_review()
         speech, prior, answer = await self.aired_panel_pair()

@@ -56,6 +56,11 @@ def _recording(track: dict | None) -> dict | None:
     return {key: track[key] for key in ("id", "source", "artist", "title", "seconds")}
 
 
+def _submitted_copy(version: dict) -> dict:
+    # A later answer can finish while the editor still has this draft.
+    return {key: value for key, value in version.items() if key != "repeat_of_ask_id"}
+
+
 class ScriptDesk:
     """Use the air store for drafts, decisions, segment references and Patchbay outbox."""
 
@@ -498,9 +503,11 @@ class ScriptDesk:
         with self.store.transaction():
             version = {**copy, "recording": _recording(track)}
             if "repeat_of_ask_id" in copy:
+                submission = _submitted_copy(version)
                 for pending in self._host_copies(channel, programme=programme, host=author):
-                    if (json.loads(pending["copy_json"]) == version
-                            and not self._stale_reason(pending, version, now)):
+                    saved = json.loads(pending["copy_json"])
+                    if ("repeat_of_ask_id" in saved and _submitted_copy(saved) == submission
+                            and not self._stale_reason(pending, saved, now)):
                         return self._summary(dict(pending))
             station = self.air.config.station
             if track and (station.one_play_per_day or

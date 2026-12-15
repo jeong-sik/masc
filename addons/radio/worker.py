@@ -1880,8 +1880,16 @@ class RadioWorker:
                 self.air.check_queue(actor, ch_id, float(self.air.clock()), revision)
                 mark_effect()
 
-                def rotation():
-                    return self.air.scripts.reserved_tracks(ch_id, float(self.air.clock()))
+                def rotation(previews: dict[str, dict]) -> set[str]:
+                    now = float(self.air.clock())
+                    station = self.config.station
+                    if not station.one_play_per_day:
+                        return self.store.recently_played_track_ids(channel=ch_id, now=now)
+                    used = self.air.scripts.reserved_tracks(ch_id, now)
+                    if previews:
+                        start, end = station.broadcast_day(now)
+                        used.update(self.store.used_uploads(ch_id, start, end, used, previews))
+                    return used
 
                 tracks = await self.search.search(
                     q, source=src, limit=lim, actor=actor or "operator", channel=ch_id, country=st.country,

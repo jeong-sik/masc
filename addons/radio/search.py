@@ -771,18 +771,19 @@ class TrackSearcher:
         allow_live_youtube: bool = True,
         vault: MediaVault | None = None,
         country: str = "US",
-        rotation: Callable[[], set[str]] | None = None,
+        rotation: Callable[[dict[str, dict]], set[str]] | None = None,
     ) -> list[dict]:
         lim = max(1, min(int(limit), 20))
         q = query.strip()
         if not q:
             return []
 
-        recently = rotation() if rotation else self.store.recently_played_track_ids(channel=channel)
+        previews: dict[str, dict] = {}
+        recently = rotation(previews) if rotation else self.store.recently_played_track_ids(channel=channel)
 
         def annotate(items):
             # A provider may just have registered a new edition of today's song.
-            used = rotation() if rotation else recently
+            used = rotation(previews) if rotation else recently
             return [{**tr, "recently_played": tr["id"] in used} for tr in items]
 
         # Direct YouTube URL / video ID lookup
@@ -952,7 +953,8 @@ class TrackSearcher:
                     # Ranking needs the whole batch, but refreshing an unseen
                     # upload could invalidate a script on a different channel.
                     pending_uploads = {cand["id"]: cand for cand in cands}
-                    by_id.update(self.store.preview_uploads(pending_uploads))
+                    previews = self.store.preview_uploads(pending_uploads)
+                    by_id.update(previews)
                     continue
                 if kind == "spotify":
                     committed = self._commit_spotify_candidates(cands, actor)

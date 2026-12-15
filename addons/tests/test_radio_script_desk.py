@@ -1577,6 +1577,51 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(result["code"], code)
                 self.assertNotIn("tracks", result)
 
+    async def test_upload_rotation_checks_airtime_credits_before_the_first_page(self):
+        self.daily_rotation()
+        original = self.store.upsert_track(
+            track_id="spotify:track:" + "A" * 22, source=TrackSource.SPOTIFY,
+            artist="North Quartet", title="Last Train", seconds=184,
+        )
+        self.now = _kst_ts(1)
+        await self.call("host-a", "radio_play", channel="main", track_id=original["id"])
+        self.now = _kst_ts(16, 15)
+        await self.air.tick()
+        self.store.upsert_track(track_id=original["id"], source=TrackSource.SPOTIFY,
+                                artist="New credits", title="New name", seconds=184)
+        self.worker.search = TrackSearcher(self.store, yt_dlp="yt-dlp", allow_live_network=False)
+        batch = [
+            {"id": "ytArtist001", "artist": "NORTH QUARTET", "title": "Last Train",
+             "channel": "North Quartet - Topic", "seconds": 184},
+            {"id": "ytLabel0001", "artist": "North Quartet", "title": "Last Train (Other)",
+             "channel": "The Label", "seconds": 187},
+        ]
+        with patch.object(self.worker.search, "_fetch_youtube_candidates", return_value=batch):
+            async def first():
+                songs = await self.call("host-a", "radio_search", channel="main",
+                                        query="North Quartet - Last Train", limit=1)
+                return songs["tracks"][0]
+            self.assertEqual((await first())["id"], "ytLabel0001")
+            self.assertIsNone(self.store.get_track("ytArtist001"))
+            self.now = _kst_ts(0) + 86400
+            self.assertEqual((await first())["id"], "ytArtist001")
+
+    async def test_upload_rotation_checks_a_reserved_song_before_storing_another_version(self):
+        self.daily_rotation()
+        ref = await self.draft()
+        self.worker.search = TrackSearcher(self.store, yt_dlp="yt-dlp", allow_live_network=False)
+        batch = [{"id": "ytArtist001", "artist": "하늘", "title": "먼 바다",
+                  "channel": "하늘 - Topic", "seconds": 184},
+                 {"id": "ytLabel0001", "artist": "하늘", "title": "먼 바다 (Live)",
+                  "channel": "Label", "seconds": 195}]
+        with patch.object(self.worker.search, "_fetch_youtube_candidates", return_value=batch):
+            rows = await self.call("host-a", "radio_search", channel="main", query="하늘 - 먼 바다", limit=1)
+            self.assertEqual([t["id"] for t in rows["tracks"]], ["ytLabel0001"])
+            self.assertIsNone(self.store.get_track("ytArtist001"))
+            await self.call("host-a", "radio_script_cancel", **ref)
+            all_rows = await self.call("host-a", "radio_search", channel="main", query="하늘 - 먼 바다", limit=4)
+            self.assertTrue(all(not t["recently_played"] for t in all_rows["tracks"]))
+
     async def test_unselected_upload_cannot_cancel_another_channels_script(self):
         ref = await self.draft()
         first = self.event(ref)

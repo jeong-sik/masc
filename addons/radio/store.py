@@ -1822,6 +1822,26 @@ class RadioStore:
         )
         return ids.union(r[0] for r in rows)
 
+    def used_uploads(self, channel: str, since: float, until: float, used: set[str],
+                     uploads: dict[str, dict]) -> set[str]:
+        """Check previews independently against today's credits without publishing any of them."""
+        credits = {tid: [t["artist"], t["title"]] for tid, t in uploads.items()}
+        matches = self.db.execute(
+            """WITH taken(artist,title) AS (
+                   SELECT t.artist, t.title FROM json_each(?) ids JOIN tracks t ON t.id=ids.value
+                   UNION ALL
+                   SELECT c.artist, c.title FROM segments s JOIN track_air_credits c ON c.segment_id=s.id
+                   WHERE s.channel=? AND s.kind='track' AND s.started_at>=? AND s.started_at<?
+                     AND s.started_at<s.ends_at
+               )
+               SELECT DISTINCT u.key FROM json_each(?) u JOIN taken
+                 ON taken.artist=json_extract(u.value,'$[0]') COLLATE NOCASE
+                AND taken.title=json_extract(u.value,'$[1]') COLLATE NOCASE
+               WHERE taken.artist<>'' AND taken.title<>''""",
+            (json.dumps(sorted(used)), channel, since, until, json.dumps(credits)),
+        )
+        return {r[0] for r in matches}
+
     def aired_tracks(self, channel: str, since: float, until: float) -> set[str]:
         """All aired IDs plus releases matching the credits at the actual start."""
         rows = self.db.execute(

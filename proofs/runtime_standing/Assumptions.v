@@ -42,6 +42,8 @@ Print Assumptions Waits.clear_exact.
 Print Assumptions Waits.active_iff.
 Print Assumptions Waits.heard_after_clear.
 Print Assumptions Waits.head_latest.
+Print Assumptions Composition.Return.read_cannot_revive.
+Print Assumptions Composition.Return.expired_provider_and_delayed_floor.
 Print Assumptions Composition.Return.late_rate_limit.
 Print Assumptions Composition.Return.step_ordered.
 Print Assumptions Composition.Return.run_ordered.

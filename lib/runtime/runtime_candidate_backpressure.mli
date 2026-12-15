@@ -126,6 +126,8 @@ val candidate_backpressure : now:float -> candidate:candidate -> candidate_backp
     its usable Retry-After (RFC-exact-lane-waits-for-a-stated-reset).
     The latest active deadline takes precedence, with its original observation
     time and duration. A newer undated limit remains after that deadline.
+    A read can expire the wait without forgetting when it was observed.
+    An older undated refusal cannot then reinstate a local rest.
     No-hint rate limits and failed attempts have no invented deadline. *)
 
 val rate_limits : now:float -> candidate:candidate -> rate_limit list

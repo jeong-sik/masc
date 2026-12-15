@@ -179,12 +179,19 @@ let note_unstarted_answer_at ~answered_at ~candidate =
 let note_unstarted_answer ~candidate =
   note_unstarted_answer_at ~answered_at:(now ()) ~candidate
 
+(* An expired hint still dates the last refusal. Only prune the binding
+   waits in the CAS. Return timed evidence exclusively from those waits,
+   so a backward read cannot bring an expired hint back. *)
 let observe_at ~now ~candidate =
-  update_candidate candidate (fun current ->
-    let backpressure = State.observe ~now current.backpressure in
-    let waits = active_waits ~now current.waits in
-    if backpressure == current.backpressure && waits == current.waits then current
-    else { current with backpressure; waits })
+  let stored =
+    update_candidate candidate (fun current ->
+      let waits = active_waits ~now current.waits in
+      if waits == current.waits then current else { current with waits })
+  in
+  match stored.backpressure.rate_limit with
+  | Some (Unknown_scope_rate_limit { retry_after = Some _; _ }) ->
+    { stored with backpressure = { stored.backpressure with rate_limit = None } }
+  | Some (Unknown_scope_rate_limit { retry_after = None; _ }) | None -> stored
 
 let provider_limit wait =
   Unknown_scope_rate_limit { noted_at = wait.noted_at; retry_after = Some wait.seconds }

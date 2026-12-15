@@ -70,7 +70,7 @@ Definition step x e :=
     publish x n (L.note_failed_attempt time lt recorder n reason owner) id
   | Limit n retry => publish x n (L.note_rate_limit time lt recorder n retry) (insert n retry)
   | Read now =>
-    {| boundary := x.(boundary); facts := L.observe time lt recorder now x.(facts);
+    {| boundary := x.(boundary); facts := x.(facts);
        waits := H.active lt deadline now x.(waits) |}
   end.
 
@@ -172,11 +172,32 @@ Proof.
     (L.note_rate_limit time lt recorder n retry) (insert n retry) Answer Earlier).
 Qed.
 
+(** A read only trims the live provider waits. Dated evidence has one
+    authority for display and scheduling. The raw cell retains its stamp
+    to order future writes even when its wait has expired. *)
+Definition undated (cell : L.cell time recorder) :=
+  match L.c_rate time recorder cell with
+  | Some r =>
+    match L.rl_retry_ends time r with Some _ => None | None => Some r end
+  | None => None
+  end.
+
+Theorem read_cannot_revive x now latest n :
+  L.c_rate time recorder x.(facts) = Some latest ->
+  lt n (L.rl_noted_at time latest) = true ->
+  H.active lt deadline now x.(waits) = [] ->
+  step (step x (Read now)) (Limit n None) = step x (Read now).
+Proof.
+  intros Last Earlier Expired. unfold step, publish. simpl. rewrite Expired.
+  destruct (W.eligible lt (boundary x) n); [|reflexivity].
+  unfold L.note_rate_limit. now rewrite Last, Earlier.
+Qed.
+
 Definition effective now x :=
   let seen := step x (Read now) in
   let cell := seen.(facts) in
   L.Build_cell time recorder
-    (H.project provider seen.(waits) (L.c_rate time recorder cell))
+    (H.project provider seen.(waits) (undated cell))
     (L.c_failed time recorder cell) (L.c_success time recorder cell).
 
 Context (same : recorder -> recorder -> bool) (rest : L.rate_limit time -> time).
@@ -189,7 +210,7 @@ Definition displayed now x :=
     | None => Some (rest r)
     end in
   L.Build_cell time recorder
-    (H.display lt deadline provider floor_end seen.(waits) (L.c_rate time recorder cell))
+    (H.display lt deadline provider floor_end seen.(waits) (undated cell))
     (L.c_failed time recorder cell) (L.c_success time recorder cell).
 Definition screen now account scope x :=
   L.runtime_standing time lt recorder rest now account scope (displayed now x).
@@ -295,7 +316,7 @@ Theorem overlapping_deadlines :
   let x := @step nat unit Nat.ltb
      (step Nat.ltb initial (Limit 10 (Some 310))) (Limit 11 (Some 13)) in
   let deadline_of r := match L.rl_retry_ends nat r with Some n => n | None => 0 end in
-  L.c_rate nat unit (facts (step Nat.ltb x (Read 14))) = None /\
+  L.c_rate nat unit (facts (step Nat.ltb x (Read 14))) = Some (L.Build_rate_limit nat 11 (Some 13)) /\
   L.c_rate nat unit (effective Nat.ltb 14 x) =
     Some (L.Build_rate_limit nat 10 (Some 310)) /\
   singleton Nat.ltb deadline_of 14 x = Some L.Deferred /\
@@ -320,6 +341,17 @@ Theorem mixed_deadlines :
   L.st_until nat (view 20) = Some (71, L.By_masc) /\
   wake 20 = Some 71 /\ wake 71 = None /\
   L.st_state nat (view 71) = L.Unverified.
+Proof. repeat split. Qed.
+
+Theorem expired_provider_and_delayed_floor :
+  let x := @step nat unit Nat.ltb initial (Limit 11 (Some 12)) in
+  let y := step Nat.ltb x (Read 12) in
+  let delayed z := step Nat.ltb z (Limit 10 None) in
+  effective Nat.ltb 13 (delayed y) = effective Nat.ltb 13 (delayed x) /\
+  L.c_rate nat unit (effective Nat.ltb 11 y) = None /\
+  L.c_rate nat unit (effective Nat.ltb 13 (delayed y)) = None /\
+  L.c_rate nat unit (effective Nat.ltb 13 (step Nat.ltb y (Limit 10 (Some 40)))) =
+    Some (L.Build_rate_limit nat 10 (Some 40)).
 Proof. repeat split. Qed.
 End Return.
 

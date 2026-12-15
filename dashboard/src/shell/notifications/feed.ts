@@ -35,6 +35,8 @@ const tasksKey = 'shell:notifications:tasks'
 const asksKey = 'shell:notifications:asks'
 const schedulesKey = 'shell:notifications:schedules'
 const runtimeKey = 'shell:notifications:runtime'
+/** The dataset the server names when the runtime alert list moves. */
+const runtimeAlertsTopics = ['runtime_alerts'] as const
 
 /** The Board tab's default view (signal-only, system posts out), shorter. */
 const feedBoardPostsQuery = graphql`
@@ -214,13 +216,18 @@ function isRuntimeAccountCause(value: unknown): value is RuntimeAccountCause {
   return value === 'credential_rejected' || value === 'every_request_refused' || value === 'key_unreadable'
 }
 
+function isStringList(value: unknown): value is readonly string[] {
+  return Array.isArray(value) && value.every((item): item is string => typeof item === 'string')
+}
+
 function decodeRuntimeAlert(raw: unknown): RuntimeAlertRow {
   if (!isRecord(raw)) throw new Error('a runtime alert is unreadable')
   if (raw.kind === 'account_needs_person') {
-    if (typeof raw.scope_id !== 'string' || !isRuntimeAccountCause(raw.cause)) {
+    const runtimeIds = raw.runtime_ids
+    if (typeof raw.scope_id !== 'string' || !isStringList(runtimeIds) || !isRuntimeAccountCause(raw.cause)) {
       throw new Error('an account alert is unreadable')
     }
-    return { kind: 'account_needs_person', scopeId: raw.scope_id, cause: raw.cause }
+    return { kind: 'account_needs_person', scopeId: raw.scope_id, runtimeIds, cause: raw.cause }
   }
   if (raw.kind === 'no_callable_candidate') {
     const keepers = raw.keepers
@@ -228,7 +235,7 @@ function decodeRuntimeAlert(raw: unknown): RuntimeAlertRow {
       typeof raw.assignment_id !== 'string'
       || typeof raw.release_at !== 'number' || !Number.isFinite(raw.release_at)
       || typeof raw.release_runtime_id !== 'string'
-      || !Array.isArray(keepers) || !keepers.every((keeper): keeper is string => typeof keeper === 'string')
+      || !isStringList(keepers)
     ) {
       throw new Error('an assignment alert is unreadable')
     }
@@ -259,7 +266,9 @@ export async function readRuntimeAlertsFeed(reason: FetchReason): Promise<Runtim
   return valueOf(await resourceCache.fetch<RuntimeAlertsFeed>(
     runtimeKey,
     (signal) => apiGet('/api/v1/runtime/alerts', { signal, decode: decodeRuntimeAlerts }),
-    options(reason),
+    // The server's notice invalidates the list, so the read it starts is not
+    // answered from the cache.
+    { ...options(reason), topics: runtimeAlertsTopics },
   ))
 }
 

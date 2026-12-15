@@ -76,6 +76,8 @@ export type RuntimeAlertRow =
   | {
     readonly kind: 'account_needs_person'
     readonly scopeId: string
+    /** The runtimes that use the account: the scope id is opaque. */
+    readonly runtimeIds: readonly string[]
     readonly cause: RuntimeAccountCause
   }
   | {
@@ -162,7 +164,7 @@ function runtimeAlertHref(alert: RuntimeAlertRow): string {
 
 function runtimeAlertTitle(alert: RuntimeAlertRow): string {
   switch (alert.kind) {
-    case 'account_needs_person': return `계정 확인 필요 · ${alert.scopeId}`
+    case 'account_needs_person': return `계정 확인 필요 · ${alert.runtimeIds.join(', ')}`
     case 'no_callable_candidate': return `부를 후보 없음 · ${alert.assignmentId}`
   }
 }
@@ -175,10 +177,11 @@ function runtimeAlertBody(alert: RuntimeAlertRow): string {
   }
 }
 
+/** The list does not say what cleared an alert: a candidate back, or Keepers moved or stopped. */
 function runtimeAlertClearedTitle(alert: RuntimeAlertRow): string {
   switch (alert.kind) {
-    case 'account_needs_person': return `계정 막힘 풀림 · ${alert.scopeId}`
-    case 'no_callable_candidate': return `부를 후보 생김 · ${alert.assignmentId}`
+    case 'account_needs_person': return `계정 알림 풀림 · ${alert.runtimeIds.join(', ')}`
+    case 'no_callable_candidate': return `배정 알림 풀림 · ${alert.assignmentId}`
   }
 }
 

@@ -202,7 +202,12 @@ function isRuntimeAlertsRead(url: string): boolean {
   return url.includes('/api/v1/runtime/alerts')
 }
 
-const accountAlert = { kind: 'account_needs_person', scope_id: 'scope-a', cause: 'credential_rejected' }
+const accountAlert = {
+  kind: 'account_needs_person',
+  scope_id: 'scope-a',
+  runtime_ids: ['own_a.model'],
+  cause: 'credential_rejected',
+}
 
 it('keeps the runtime alerts it last read through a failed read and tells no recovery', async () => {
   authSession.value = makeSignedInSession()
@@ -222,6 +227,28 @@ it('keeps the runtime alerts it last read through a failed read and tells no rec
   expect(await read()).toEqual(['runtime:open:inst-1:account:scope-a'])
   expect(await read()).toEqual(['runtime:open:inst-1:account:scope-a'])
   expect(await read()).toEqual(['runtime:open:inst-1:account:scope-a'])
+})
+
+it('reads the runtime alerts again when the server says the list moved, inside the cache window', async () => {
+  authSession.value = makeSignedInSession()
+  const lists = [
+    { instance_id: 'inst-1', alerts: [] },
+    { instance_id: 'inst-1', alerts: [accountAlert] },
+  ]
+  let reads = 0
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    if (!isRuntimeAlertsRead(String(input))) return Response.json({})
+    const list = lists[Math.min(reads, lists.length - 1)]!
+    reads += 1
+    return Response.json(list)
+  }))
+  await refreshNotifications('sse', { feeds: ['runtime'] })
+  expect(reads).toBe(1)
+  // What the observer does with the server's `runtime_alerts` frame.
+  resourceCache.invalidateTopics(['runtime_alerts'])
+  await refreshNotifications('sse', { feeds: ['runtime'] })
+  expect(reads).toBe(2)
+  expect(shellNotifications.value.map((item) => item.title)).toEqual(['계정 확인 필요 · own_a.model'])
 })
 
 it('never reads the runtime alerts for a session that is not Admin', async () => {

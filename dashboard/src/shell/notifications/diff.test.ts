@@ -326,7 +326,12 @@ describe('NotificationDiffer · schedules', () => {
 })
 
 describe('NotificationDiffer · runtime alerts', () => {
-  const account: RuntimeAlertRow = { kind: 'account_needs_person', scopeId: 'scope-a', cause: 'credential_rejected' }
+  const account: RuntimeAlertRow = {
+    kind: 'account_needs_person',
+    scopeId: 'scope-a',
+    runtimeIds: ['own_a.model', 'own_a.small'],
+    cause: 'credential_rejected',
+  }
   const assignment: RuntimeAlertRow = {
     kind: 'no_callable_candidate',
     assignmentId: 'lane-a',
@@ -352,7 +357,7 @@ describe('NotificationDiffer · runtime alerts', () => {
   it('primes silently on an empty first list', () => {
     const differ = new NotificationDiffer()
     expect(read(differ, 'inst-1', [])).toEqual([])
-    expect(read(differ, 'inst-1', [account]).map((seed) => seed.title)).toEqual(['계정 확인 필요 · scope-a'])
+    expect(read(differ, 'inst-1', [account]).map((seed) => seed.title)).toEqual(['계정 확인 필요 · own_a.model, own_a.small'])
   })
 
   it('tells an alert when it appears and when it goes, by its subject', () => {
@@ -367,7 +372,7 @@ describe('NotificationDiffer · runtime alerts', () => {
     const otherCause: RuntimeAlertRow = { ...account, cause: 'every_request_refused' }
     expect(read(differ, 'inst-1', [otherCause, moved], OBSERVED + 2)).toEqual([])
     expect(read(differ, 'inst-1', [moved], OBSERVED + 3).map((seed) => [seed.id, seed.title, seed.href])).toEqual([
-      [`runtime:cleared:inst-1:account:scope-a:${OBSERVED + 3}`, '계정 막힘 풀림 · scope-a', '/observability/quotas'],
+      [`runtime:cleared:inst-1:account:scope-a:${OBSERVED + 3}`, '계정 알림 풀림 · own_a.model, own_a.small', '/observability/quotas'],
     ])
   })
 

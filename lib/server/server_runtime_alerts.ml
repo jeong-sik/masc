@@ -222,7 +222,9 @@ type subject =
   | Assignment of string
 
 let subject = function
-  | Account_needs_person { scope_id; cause = (_ : account_cause) } -> Account scope_id
+  | Account_needs_person
+      { scope_id; runtime_ids = (_ : string list); cause = (_ : account_cause) } ->
+    Account scope_id
   | No_callable_candidate
       { assignment_id
       ; release_at = (_ : float)
@@ -262,11 +264,27 @@ let clock_text at =
     tm.Unix.tm_min
 ;;
 
+let name_list = String.concat ", "
+
+(* The subject as the operator reads it: the runtimes that use the account,
+   since its scope id is opaque, or the assignment. *)
+let subject_text = function
+  | Account_needs_person { scope_id = (_ : string); runtime_ids; cause = (_ : account_cause) } ->
+    name_list runtime_ids
+  | No_callable_candidate
+      { assignment_id
+      ; release_at = (_ : float)
+      ; release_runtime_id = (_ : string)
+      ; keepers = (_ : string list)
+      } -> assignment_id
+;;
+
 let describe = function
-  | Account_needs_person { scope_id; cause } -> Printf.sprintf "%s: %s" scope_id (cause_text cause)
+  | Account_needs_person { scope_id = (_ : string); runtime_ids; cause } ->
+    Printf.sprintf "%s: %s" (name_list runtime_ids) (cause_text cause)
   | No_callable_candidate { assignment_id; release_at; release_runtime_id; keepers } ->
     Printf.sprintf "%s (%s): every candidate rests; %s is back at %s" assignment_id
-      (String.concat ", " keepers) release_runtime_id (clock_text release_at)
+      (name_list keepers) release_runtime_id (clock_text release_at)
 ;;
 
 (* One notice slot per subject, so the notice that an alert cleared takes the
@@ -282,14 +300,20 @@ let group alert =
 
 let tell_operator = function
   | Open_at_start alerts ->
-    Notify.notify_operator ~group:"masc-runtime-start"
-      ~subtitle:(Printf.sprintf "Runtime alerts open at server start: %d" (List.length alerts))
-      ~message:(String.concat "; " (List.map describe alerts))
-      ~sound:true
+    (* Each in its subject's slot, so the notice that one cleared takes its
+       place. They arrive together: the first one sounds. *)
+    List.iteri
+      (fun index alert ->
+         Notify.notify_operator ~group:(group alert)
+           ~subtitle:("Open at server start: " ^ headline alert)
+           ~message:(describe alert) ~sound:(index = 0))
+      alerts
   | Raised alert ->
     Notify.notify_operator ~group:(group alert) ~subtitle:(headline alert)
       ~message:(describe alert) ~sound:true
   | Cleared alert ->
+    (* Only the subject: the read does not say what cleared it, a candidate
+       that came back or Keepers that moved or stopped. *)
     Notify.notify_operator ~group:(group alert) ~subtitle:("Cleared: " ^ headline alert)
-      ~message:(describe alert) ~sound:false
+      ~message:(subject_text alert) ~sound:false
 ;;

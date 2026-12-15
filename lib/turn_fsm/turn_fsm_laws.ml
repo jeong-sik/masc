@@ -48,6 +48,8 @@ type transition_action =
 | Act_supervisor_requests_stop
 | Act_honor_stop_signal
 | Act_terminal_stutter
+| Act_external_cancel
+| Act_input_required
 
 type ctx_opt =
 | Ctx_omitted
@@ -56,7 +58,7 @@ type ctx_opt =
 (** val all_transition_actions : transition_action list **)
 
 let all_transition_actions =
-  Act_start_turn :: (Act_phase_gate_skip :: (Act_phase_gate_ok :: (Act_runtime_routed :: (Act_runtime_unavailable :: (Act_provider_responded :: (Act_provider_timeout :: (Act_stream_yields_tool :: (Act_tool_returned :: (Act_tool_timeout :: (Act_stream_complete :: (Act_finish_turn :: (Act_receipt_lost :: (Act_provider_error :: (Act_generic_fail :: (Act_supervisor_requests_stop :: (Act_honor_stop_signal :: (Act_terminal_stutter :: [])))))))))))))))))
+  Act_start_turn :: (Act_phase_gate_skip :: (Act_phase_gate_ok :: (Act_runtime_routed :: (Act_runtime_unavailable :: (Act_provider_responded :: (Act_provider_timeout :: (Act_stream_yields_tool :: (Act_tool_returned :: (Act_tool_timeout :: (Act_stream_complete :: (Act_finish_turn :: (Act_receipt_lost :: (Act_provider_error :: (Act_generic_fail :: (Act_supervisor_requests_stop :: (Act_honor_stop_signal :: (Act_terminal_stutter :: (Act_external_cancel :: (Act_input_required :: [])))))))))))))))))))
 
 (** val cancel_reason_eqb : cancel_reason -> cancel_reason -> bool **)
 
@@ -315,13 +317,17 @@ let classify_transition ctx from_s to_s =
         | Cr_supervisor_stop ->
           if honor_stop_allowed ctx then Some Act_honor_stop_signal else None
         | Cr_external ->
-          if honor_stop_allowed ctx then Some Act_honor_stop_signal else None
+          if not_stop_before ctx
+          then Some Act_external_cancel
+          else Some Act_honor_stop_signal
         | Cr_provider_timeout ->
           if not_stop_before ctx
           then Some Act_provider_timeout
           else Some Act_honor_stop_signal
         | Cr_input_required ->
-          if honor_stop_allowed ctx then Some Act_honor_stop_signal else None))
+          if not_stop_before ctx
+          then Some Act_input_required
+          else Some Act_honor_stop_signal))
   | Ts_awaiting_tool_result ->
     (match to_s with
      | Ts_idle -> None

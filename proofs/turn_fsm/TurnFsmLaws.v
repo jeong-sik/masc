@@ -66,7 +66,9 @@ Inductive transition_action : Type :=
 | Act_generic_fail
 | Act_supervisor_requests_stop
 | Act_honor_stop_signal
-| Act_terminal_stutter.
+| Act_terminal_stutter
+| Act_external_cancel
+| Act_input_required.
 
 Inductive ctx_opt : Type :=
 | Ctx_omitted
@@ -134,6 +136,8 @@ Definition all_transition_actions : list transition_action :=
   ; Act_supervisor_requests_stop
   ; Act_honor_stop_signal
   ; Act_terminal_stutter
+  ; Act_external_cancel
+  ; Act_input_required
   ].
 
 Definition all_ctx_opts : list ctx_opt :=
@@ -428,7 +432,13 @@ Definition classify_transition
           | Cr_provider_timeout =>
               if not_stop_before ctx then Some Act_provider_timeout
               else Some Act_honor_stop_signal
-          | Cr_supervisor_stop | Cr_external | Cr_input_required =>
+          | Cr_external =>
+              if not_stop_before ctx then Some Act_external_cancel
+              else Some Act_honor_stop_signal
+          | Cr_input_required =>
+              if not_stop_before ctx then Some Act_input_required
+              else Some Act_honor_stop_signal
+          | Cr_supervisor_stop =>
               if honor_stop_allowed ctx then Some Act_honor_stop_signal else None
           end
       | Ts_idle | Ts_phase_gating | Ts_runtime_routing
@@ -545,6 +555,8 @@ Definition receipt_transition
   | Act_generic_fail => r' = Ro_failed
   | Act_provider_timeout
   | Act_tool_timeout
+  | Act_external_cancel
+  | Act_input_required
   | Act_honor_stop_signal => r' = Ro_cancelled
   end.
 
@@ -731,7 +743,7 @@ Theorem all_enumerations_complete_and_nodup :
   length all_turn_states = 17 /\
   (forall act, In act all_transition_actions) /\
   NoDup all_transition_actions /\
-  length all_transition_actions = 18 /\
+  length all_transition_actions = 20 /\
   (forall ctx, In ctx all_ctx_opts) /\
   NoDup all_ctx_opts /\
   length all_ctx_opts = 5.
@@ -899,7 +911,29 @@ Proof.
      | intros [Hact [Heq [Hctx | Hctx]]]; try discriminate; reflexivity ]).
 Qed.
 
-(* ── Theorem 9: Exact iff for all three cancellation actions ───────── *)
+(* Cancellation edges carrying a more specific reason without a
+   supervisor stop. All other sources retain the ordinary stop rule. *)
+Definition specific_cancellation from_s to_s : bool :=
+  match from_s, to_s with
+  | Ts_awaiting_provider, Ts_cancelled Cr_provider_timeout
+  | Ts_awaiting_tool_result, Ts_cancelled Cr_provider_timeout
+  | Ts_streaming, Ts_cancelled Cr_provider_timeout
+  | Ts_streaming, Ts_cancelled Cr_external
+  | Ts_streaming, Ts_cancelled Cr_input_required => true
+  | _, _ => false
+  end.
+
+Theorem streaming_cancellation_iff ctx from_s to_s :
+  (classify_transition ctx from_s to_s = Some Act_external_cancel <->
+     from_s = Ts_streaming /\ to_s = Ts_cancelled Cr_external /\ not_stop_before ctx = true) /\
+  (classify_transition ctx from_s to_s = Some Act_input_required <->
+     from_s = Ts_streaming /\ to_s = Ts_cancelled Cr_input_required /\ not_stop_before ctx = true).
+Proof.
+  destruct_ctx ctx; destruct_state from_s; destruct_state to_s; simpl;
+    split; split; try discriminate; try (intros [? [? ?]]; discriminate); auto.
+Qed.
+
+(* Theorem 9: Exact iff for timeouts and the supervisor stop. *)
 
 Theorem honor_stop_and_timeout_cancel_iff :
   (forall ctx from_s to_s,
@@ -918,10 +952,7 @@ Theorem honor_stop_and_timeout_cancel_iff :
      (exists cr, to_s = Ts_cancelled cr) /\
      (ctx = Ctx_omitted \/ exists after, ctx = Ctx_present true after) /\
      ~((ctx = Ctx_omitted \/ exists after, ctx = Ctx_present false after) /\
-       to_s = Ts_cancelled Cr_provider_timeout /\
-       (from_s = Ts_awaiting_provider \/
-        from_s = Ts_streaming \/
-        from_s = Ts_awaiting_tool_result))).
+       specific_cancellation from_s to_s = true)).
 Proof.
   split; [| split].
   - intros ctx from_s to_s.
@@ -947,15 +978,11 @@ Proof.
     all: try (solve [ intros [Hact [[cr Hcr] [[Hctx | [a Hctx]] Hnot]]];
                       try discriminate;
                       exfalso; apply Hnot;
-                      (repeat split;
-                       [ first [ left; reflexivity | right; eexists; reflexivity ]
-                       | first [ left; reflexivity
-                               | right; left; reflexivity
-                               | right; right; reflexivity ] ]) ]).
+                      split; [left; reflexivity|reflexivity] ]).
     all: try (solve [ intro H; repeat split;
                       [ eexists; reflexivity
                       | first [ left; reflexivity | right; eexists; reflexivity ]
-                      | intros [[Hctx | [a Hctx]] [Ht [Hf | [Hf | Hf]]]]; discriminate ] ]).
+                      | intros [[Hctx | [a Hctx]] Hspecific]; discriminate ] ]).
     all: try (solve [ intros [Hact [[cr Hcr] [[Hctx | [a Hctx]] Hnot]]]; reflexivity ]).
 Qed.
 
@@ -1054,6 +1081,8 @@ Proof.
   - exists false, true, Ts_streaming, Ts_streaming; reflexivity.
   - exists true, true, Ts_streaming, (Ts_cancelled Cr_supervisor_stop); reflexivity.
   - exists false, false, Ts_done, Ts_done; reflexivity.
+  - exists false, false, Ts_streaming, (Ts_cancelled Cr_external); reflexivity.
+  - exists false, false, Ts_streaming, (Ts_cancelled Cr_input_required); reflexivity.
 Qed.
 
 (* ── Theorem 12: Omitted vs explicit stop-signal context soundness ─── *)
@@ -1339,7 +1368,7 @@ Qed.
 
 (* ── Theorem 15: Exact iff for all 9 forward progress actions ────────
    Together with Theorems 5 (TerminalStutter), 8 (SupervisorRequestsStop),
-   9 (3 cancel actions), and 10 (4 failure actions), this pins all 18/18
+   9 (5 cancel actions), and 10 (4 failure actions), this pins all 20
    actions and every single cell of the 5 x 17 x 17 transition matrix. *)
 
 Theorem forward_actions_characterization_iff :

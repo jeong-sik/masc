@@ -59,6 +59,20 @@ let test_emit_transition_carries_typed_record () =
     | rows -> Alcotest.failf "expected two audit transitions, got %d" (List.length rows))
 ;;
 
+let test_streaming_cancellation_action reason expected () =
+  with_audit_sink (fun path ->
+    let keeper_name = "cancel-source" and turn_id = 92418 in
+    run_eio (fun () ->
+      F.emit_transition ~keeper_name ~turn_id ~prev:F.Streaming (F.Cancelled reason));
+    match read_audit_transitions path ~keeper_name ~turn_id with
+    | [record] ->
+      Alcotest.(check string) "audited cause" expected
+        (Keeper_transition_audit.fsm_action_to_string record.turn_fsm_action);
+      Alcotest.(check (option bool)) "no invented prior stop" None record.turn_fsm_stop_signaled_before;
+      Alcotest.(check (option bool)) "no invented subsequent stop" None record.turn_fsm_stop_signaled_after
+    | rows -> Alcotest.failf "expected one cancellation, got %d rows" (List.length rows))
+;;
+
 let read_fsm_guard_count ~stage =
   P.metric_value_or_zero P.metric_fsm_guard_violation
     ~labels:[ "action", "KeeperTurnFSM.Next"; "stage", stage ]
@@ -113,6 +127,12 @@ let () =
     [ "emission",
       [ Alcotest.test_case "initial and classified transitions reach the audit sink" `Quick
           test_emit_transition_carries_typed_record
+      ; Alcotest.test_case "input request retains its cause" `Quick
+          (test_streaming_cancellation_action F.Cancelled_input_required "InputRequired")
+      ; Alcotest.test_case "external cancellation retains its cause" `Quick
+          (test_streaming_cancellation_action F.Cancelled_external "ExternalCancel")
+      ; Alcotest.test_case "supervisor stop retains its action" `Quick
+          (test_streaming_cancellation_action F.Cancelled_supervisor_stop "HonorStopSignal")
       ; Alcotest.test_case "rejected transitions preserve phase dwell" `Quick
           test_rejected_transition_preserves_phase_dwell
       ]

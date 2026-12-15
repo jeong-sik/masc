@@ -1,4 +1,5 @@
 From MascTurnPhase Require Import TurnPhaseLaws.
+From MascTurnPhase Require Composition.
 
 Set Printing All.
 
@@ -17,3 +18,10 @@ Print Assumptions bug_executing_without_tool_policy_refuted.
 Print Assumptions bug_select_without_measurement_refuted.
 Print Assumptions forbidden_gadt_shortcuts_rejected.
 Print Assumptions ktc_exact_8_reachable_states_iff_and_1step_finish.
+Print Assumptions Composition.Provider.rounds.
+Print Assumptions Composition.Provider.dispatch_iff.
+Print Assumptions Composition.Provider.close_running.
+Print Assumptions Composition.Provider.response_is_not_completion.
+Print Assumptions Composition.Provider.missing_return_control.
+Print Assumptions Composition.Provider.stopped_control.
+Print Assumptions Composition.Provider.missing_policy_control.

@@ -19,6 +19,8 @@ type member_status =
           keeps the row in its queue; one whose queue a shutdown closed
           refuses it. *)
 
+(** The first row for each group supplies membership to hearing, delivery
+    and the loop graph. A repeated name uses its first status in that row. *)
 type group_roster = {
   group_id : Patchbay_first_class.slug;
   members : (string * member_status) list;

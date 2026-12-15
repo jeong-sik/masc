@@ -581,4 +581,20 @@ Section Reach.
     apply (reached_from_complete nodes v (Hnodes k v Hk Hkv) Hnodes k) in Hr'.
     rewrite (Hwith k v Hk Hkv Hturn Hr') in Hcar. discriminate.
   Qed.
+  (** Routing uses the cached reachability walk only when this patch,
+      cable and target identify a real edge from the ended turn. *)
+  Definition hold (edge : bool) (turn : A) (walk : unit -> list A) :=
+    if edge then mem turn (walk tt) else false.
+
+  Theorem hold_iff nodes edge turn target :
+    In target nodes ->
+    (forall x y, In x nodes -> In y (succ x) -> In y nodes) ->
+    hold edge turn (fun _ => reached_from nodes target) = true <->
+    edge = true /\ reach delivers target turn.
+  Proof.
+    intros Target Closed. unfold hold. destruct edge; [|intuition discriminate].
+    rewrite mem_In. split.
+    - intro H. split; [reflexivity|now apply reached_from_sound in H].
+    - intros [_ H]. now apply reached_from_complete.
+  Qed.
 End Reach.

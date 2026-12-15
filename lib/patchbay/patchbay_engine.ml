@@ -141,34 +141,21 @@ let dedup_roster_members members =
   in
   loop [] [] members
 
+module Roster = Patchbay_heard_at_laws.Roster
+
+let group_of_row (r : group_roster) = r.group_id
+
 let find_roster rosters group_id =
-  match
-    List.find_opt
-      (fun (r : group_roster) ->
-        Patchbay_first_class.equal_slug r.group_id group_id)
-      rosters
-  with
+  match Roster.lookup group_of_row Patchbay_first_class.equal_slug group_id rosters with
   | Some r -> dedup_roster_members r.members
   | None -> []
 
+(* Hearing and loop detection must agree about the first row of a group.
+   A later membership cannot add a source that the return graph omits. *)
 let groups_of_keeper rosters keeper_name =
-  let rec loop seen acc = function
-    | [] -> List.rev acc
-    | (r : group_roster) :: rest ->
-        let in_group =
-          List.exists
-            (fun (name, _) -> String.equal name keeper_name)
-            r.members
-        in
-        if
-          in_group
-          && not (List.exists (Patchbay_first_class.equal_slug r.group_id) seen)
-        then
-          loop (r.group_id :: seen) (r.group_id :: acc) rest
-        else
-          loop seen acc rest
-  in
-  loop [] [] rosters
+  Roster.groups group_of_row Patchbay_first_class.equal_slug
+    (fun r -> List.exists (fun (name, _) -> String.equal name keeper_name) r.members)
+    rosters
 
 let heard_at ~rosters (envelope : Patchbay_signal.trigger_envelope) =
   Patchbay_signal.heard_at

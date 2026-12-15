@@ -85,3 +85,5 @@ val closure :
 
 val reached_from :
   ('a1 -> 'a1 -> bool) -> ('a1 -> 'a1 list) -> 'a1 list -> 'a1 -> 'a1 list
+
+val hold : ('a1 -> 'a1 -> bool) -> bool -> 'a1 -> (unit -> 'a1 list) -> bool

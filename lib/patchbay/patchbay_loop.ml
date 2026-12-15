@@ -501,13 +501,15 @@ let leads_back t ended ~patch_id ~cable_id receiver =
           match Receivers.find_opt (Turn name) t.ids with
           | None -> false
           | Some turn ->
-              List.exists
-                (fun e ->
-                  Int.equal e.e_target target
-                  && String.equal e.e_patch_id patch_id
-                  && String.equal e.e_cable_id cable_id)
-                t.out.(turn)
-              && List.exists (Int.equal turn) (reached t target))
+              let edge =
+                List.exists
+                  (fun e ->
+                    Int.equal e.e_target target
+                    && String.equal e.e_patch_id patch_id
+                    && String.equal e.e_cable_id cable_id)
+                  t.out.(turn)
+              in
+              Laws.hold Int.equal edge turn (fun () -> reached t target))
         ended_turns
 
 type step = {

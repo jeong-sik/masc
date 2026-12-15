@@ -571,6 +571,29 @@ let routed ?operator_authority ~rosters cables moment =
            None)
   |> List.sort String.compare
 
+let test_one_roster_for_hearing_and_loops () =
+  let group = group_of "g" in
+  let row names : E.group_roster =
+    { group_id = group; members = List.map (fun n -> n, E.Member_idle) names } in
+  let without = row ["second"] and with_lead = row ["lead";"lead"] in
+  let closed = P.Keeper_turn_closed {event_id = "closed";keeper_name = "lead"} in
+  let heard rosters =
+    E.heard_at ~rosters (P.envelope closed)
+    |> List.filter (FC.equal_module_addr (FC.Mod_group group))
+    |> List.length in
+  let loop = [cable "group:g.out.turn_closed" "keeper:lead.in.inbox"] in
+  Alcotest.(check (list string)) "a second row cannot introduce an unguarded self wake" []
+    (routed ~rosters:[without;with_lead] loop closed);
+  Alcotest.(check int) "the first row supplies membership" 0 (heard [without;with_lead]);
+  Alcotest.(check int) "duplicate members and rows give one address" 1
+    (heard [with_lead;without;with_lead]);
+  Alcotest.(check (list string)) "an admitted group edge uses the same return graph"
+    ["kept back from lead via c1"] (routed ~rosters:[with_lead;without] loop closed);
+  Alcotest.(check (list string)) "a delivery with no way back is still made"
+    ["wake second via c1"]
+    (routed ~rosters:[with_lead;without]
+       [cable "group:g.out.turn_closed" "keeper:second.in.inbox"] closed)
+
 let lead_and_second =
   [
     {
@@ -670,6 +693,8 @@ let () =
         ] );
       ( "routing",
         [
+          Alcotest.test_case "one roster for hearing and loop detection" `Quick
+            test_one_roster_for_hearing_and_loops;
           Alcotest.test_case "the delivery that closes a loop is kept back"
             `Quick test_routing_keeps_back_the_delivery_that_closes_a_loop;
           Alcotest.test_case "a group's idle wake and an action are kept back"

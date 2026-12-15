@@ -297,3 +297,9 @@ let closure eqb succ =
 
 let reached_from eqb succ nodes start =
   closure eqb succ nodes (start :: []) (start :: [])
+
+(** val hold :
+    ('a1 -> 'a1 -> bool) -> bool -> 'a1 -> (unit -> 'a1 list) -> bool **)
+
+let hold eqb edge turn walk =
+  if edge then mem eqb turn (walk ()) else false

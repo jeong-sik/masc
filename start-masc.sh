@@ -183,20 +183,12 @@ is_truthy() {
     esac
 }
 
-is_absolute_path() {
-    case "${1:-}" in
-        /*) return 0 ;;
-        *) return 1 ;;
-    esac
-}
-
 default_base_path() {
     printf ''
 }
 
-# Resolve a path to its git-root equivalent (worktree-aware).
-# Used both by the ambiguity guard and the final MASC_BASE_PATH export
-# so both see the same effective base path.
+# Resolve a path to its git-root equivalent (worktree-aware). The server
+# receives the result as --base-path.
 resolve_base_path() {
     local path="$1"
     local abs_path=""
@@ -473,9 +465,6 @@ clear_repo_local_config_for_explicit_base_path() {
     local resolved_repo_env_root="$REPO_ENV_ROOT"
     local resolved_script_dir="$SCRIPT_DIR"
 
-    if [ "$BASE_PATH_EXPLICIT" != "1" ]; then
-        return 0
-    fi
     if [ -d "$resolved_repo_env_root" ]; then
         resolved_repo_env_root="$(cd "$resolved_repo_env_root" && pwd -P)"
     fi
@@ -497,15 +486,13 @@ for env_name in \
     MASC_KEEPER_AUTONOMOUS_ENABLED \
     MASC_PORT \
     MASC_HOST \
-    MASC_BASE_PATH \
     MASC_CONFIG_DIR
 do
     preserve_env_override "$env_name"
 done
 
 # Load repo-local env for development overrides and secrets kept out of user shell.
-# User shell profiles (for example ~/.zshenv) are intentionally ignored: they
-# can silently re-home runtime state by setting MASC_BASE_PATH.
+# User shell profiles (for example ~/.zshenv) are not sourced.
 load_env_file "$REPO_ENV_ROOT/.env"
 load_env_file "$REPO_ENV_ROOT/.env.local"
 if [ "$REPO_ENV_ROOT" != "$SCRIPT_DIR" ]; then
@@ -517,22 +504,10 @@ for env_name in \
     MASC_KEEPER_AUTONOMOUS_ENABLED \
     MASC_PORT \
     MASC_HOST \
-    MASC_BASE_PATH \
     MASC_CONFIG_DIR
 do
     restore_env_override "$env_name"
 done
-
-# Did caller provide --base-path explicitly on CLI?
-BASE_PATH_EXPLICIT=0
-
-# Track whether MASC_BASE_PATH is set after repo-local env-file restoration.
-# User shell profiles are intentionally not sourced, so this captures only
-# caller-provided exports plus repo-local .env files.
-MASC_BASE_PATH_WAS_SET=0
-if [ -n "${MASC_BASE_PATH:-}" ]; then
-    MASC_BASE_PATH_WAS_SET=1
-fi
 
 raise_open_file_limit() {
     # Multi-keeper local runs can fan out across many LLM/provider CLIs,
@@ -565,7 +540,7 @@ PRINT_PORT_ONLY=0
 WORKTREE_PORT_HINT=""
 HTTP_MODE="true"
 DEFAULT_BASE_PATH="$(default_base_path)"
-BASE_PATH="${MASC_BASE_PATH:-$DEFAULT_BASE_PATH}"
+BASE_PATH="$DEFAULT_BASE_PATH"
 HOST="${MASC_HOST:-127.0.0.1}"
 
 if [ -n "${MASC_PORT:-}" ]; then
@@ -598,7 +573,6 @@ while [[ $# -gt 0 ]]; do
             ;;
         --base-path|--path)
             BASE_PATH="$2"
-            BASE_PATH_EXPLICIT=1
             shift 2
             ;;
         *)
@@ -610,15 +584,8 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-BASE_PATH_RESOLUTION_SOURCE="implicit_base_path"
-if [ "$BASE_PATH_EXPLICIT" = "1" ]; then
-    BASE_PATH_RESOLUTION_SOURCE="explicit_cli"
-elif [ "$MASC_BASE_PATH_WAS_SET" = "1" ] && is_absolute_path "$BASE_PATH"; then
-    BASE_PATH_RESOLUTION_SOURCE="explicit_env"
-fi
-
 if [ -z "$BASE_PATH" ]; then
-    echo "Error: MASC base path is required; pass --base-path PATH or set MASC_BASE_PATH." >&2
+    echo "Error: MASC base path is required; pass --base-path PATH." >&2
     echo "Refusing to infer a runtime root from HOME; runtime data must live under <base-path>/.masc." >&2
     exit 2
 fi
@@ -763,8 +730,6 @@ fi
 
 RESOLVED_BASE_PATH="$(resolve_base_path "$BASE_PATH")"
 clear_repo_local_config_for_explicit_base_path "$RESOLVED_BASE_PATH"
-export MASC_BASE_PATH="$RESOLVED_BASE_PATH"
-export MASC_BASE_PATH_RESOLUTION_SOURCE="$BASE_PATH_RESOLUTION_SOURCE"
 ask_config_bootstrap "$RESOLVED_BASE_PATH/.masc/config"
 bootstrap_base_path_config "$RESOLVED_BASE_PATH"
 if [ -z "${MASC_CONFIG_DIR:-}" ]; then

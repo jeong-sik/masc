@@ -55,8 +55,6 @@ let scrubbed_env_names =
       "MASC_KEEPER_AUTONOMOUS_ENABLED";
       "MASC_PORT";
       "MASC_HOST";
-      "MASC_BASE_PATH";
-      "MASC_BASE_PATH_RESOLUTION_SOURCE";
       "MASC_CONFIG_DIR";
     ]
 
@@ -145,7 +143,6 @@ capture="${FAKE_CAPTURE_FILE:?}"
 {
   printf 'FAKE_EXE_MARKER=%s\n' '%s'
   printf 'PWD=%%s\n' "$(pwd)"
-  printf 'MASC_BASE_PATH=%%s\n' "${MASC_BASE_PATH:-}"
   printf 'MASC_CONFIG_DIR=%%s\n' "${MASC_CONFIG_DIR:-}"
   printf 'MASC_KEEPER_AUTONOMOUS_ENABLED=%%s\n' "${MASC_KEEPER_AUTONOMOUS_ENABLED:-}"
   printf 'ARGS=%%s\n' "$*"
@@ -338,7 +335,6 @@ printf '%s\n' "$@" > "$CAPTURE"
 ''')
     env = {
         "PATH": str(commands) + os.pathsep + os.defpath,
-        "MASC_BASE_PATH": str(root),
         "MASC_CONFIG_DIR": str(config),
         "MASC_HOST": "127.0.0.1",
         "MASC_SKIP_DASHBOARD_BUILD": "1",
@@ -400,7 +396,6 @@ let test_explicit_env_overrides_repo_env_files () =
             [
               ("FAKE_CAPTURE_FILE", capture);
               ("MASC_KEEPER_AUTONOMOUS_ENABLED", "1");
-              ("MASC_BASE_PATH", dir);
               ("MASC_CONFIG_DIR", Filename.concat dir "config");
             ]
           [ "--http"; "--port"; "9955"; "--base-path"; dir ]
@@ -411,9 +406,9 @@ let test_explicit_env_overrides_repo_env_files () =
       let captured = read_file capture in
       check bool "explicit env wins over env file" true
         (String_util.contains_substring captured "MASC_KEEPER_AUTONOMOUS_ENABLED=1");
-      check bool "base path passed through" true
+      check bool "base path passed as the flag" true
         (String_util.contains_substring captured
-           ("MASC_BASE_PATH=" ^ canonical_path dir));
+           ("--base-path=" ^ canonical_path dir));
       check bool "explicit config dir preserved" true
         (String_util.contains_substring captured ("MASC_CONFIG_DIR=" ^ Filename.concat dir "config")))
 
@@ -436,7 +431,6 @@ let test_config_dir_defaults_to_base_path_config_and_preserves_override () =
             [
               ("FAKE_CAPTURE_FILE", capture_default);
               ("HOME", ignored_dir);
-              ("MASC_BASE_PATH", dir);
               ("MASC_CONFIG_DIR", "");
             ]
           [ "--http"; "--port"; "9956"; "--base-path"; dir ]
@@ -456,7 +450,6 @@ let test_config_dir_defaults_to_base_path_config_and_preserves_override () =
           ~env:
             [
               ("FAKE_CAPTURE_FILE", capture_override);
-              ("MASC_BASE_PATH", dir);
               ("MASC_CONFIG_DIR", Filename.concat dir "custom-config");
             ]
           [ "--http"; "--port"; "9957"; "--base-path"; dir ]
@@ -485,7 +478,6 @@ let test_bootstraps_base_path_config_from_repo_when_unset () =
             [
               ("FAKE_CAPTURE_FILE", capture);
               ("HOME", Filename.concat dir "empty-home");
-              ("MASC_BASE_PATH", dir);
               ("MASC_CONFIG_DIR", "");
             ]
           [ "--http"; "--port"; "9959"; "--base-path"; dir ]
@@ -509,6 +501,8 @@ let test_default_base_path_requires_explicit_base_path () =
       let home_dir = Filename.concat dir "home" in
       let home_workspace = Filename.concat home_dir "workspace" in
       mkdir_p home_workspace;
+      let env_workspace = Filename.concat dir "env-workspace" in
+      mkdir_p (Filename.concat env_workspace ".masc/config");
       let capture = Filename.concat dir "captured-no-home-default.txt" in
       let code, stdout, stderr =
         run_script ~cwd:dir script
@@ -516,7 +510,8 @@ let test_default_base_path_requires_explicit_base_path () =
             [
               ("FAKE_CAPTURE_FILE", capture);
               ("HOME", home_dir);
-              ("MASC_BASE_PATH", "");
+              (* A workspace named only by the old variable is not read. *)
+              ("MASC_BASE_PATH", env_workspace);
               ("MASC_CONFIG_DIR", "");
             ]
           [ "--http"; "--port"; "9969" ]
@@ -524,130 +519,12 @@ let test_default_base_path_requires_explicit_base_path () =
       check int "start script fails without explicit base path" 2 code;
       check bool "does not invoke server executable" false
         (Sys.file_exists capture);
-      check bool "stderr names required base path" true
-        (String_util.contains_substring stderr "MASC base path is required");
+      check bool "stderr names the flag as the only way" true
+        (String_util.contains_substring stderr
+           "MASC base path is required; pass --base-path PATH.");
       check bool "stderr rejects HOME inference" true
         (String_util.contains_substring stderr "Refusing to infer a runtime root from HOME");
       ignore stdout)
-
-let test_absolute_env_base_path_is_preserved () =
-  with_temp_dir "start-masc-script" (fun dir ->
-      let script = Filename.concat dir "start-masc.sh" in
-      copy_script (script_path ()) script;
-      make_fake_eio_exe dir;
-      let stale_root = Filename.concat dir "stale-root" in
-      let home_dir = Filename.concat dir "empty-home" in
-      mkdir_p (Filename.concat dir Common.masc_dirname);
-      mkdir_p (Filename.concat stale_root Common.masc_dirname);
-      mkdir_p home_dir;
-      let capture = Filename.concat dir "captured-sanitized.txt" in
-      let code, stdout, stderr =
-        run_script ~cwd:dir script
-          ~env:
-            [
-              ("FAKE_CAPTURE_FILE", capture);
-              ("HOME", home_dir);
-              ("MASC_BASE_PATH", stale_root);
-            ]
-          [ "--http"; "--port"; "9960" ]
-      in
-      if code <> 0 then
-        failf "start script failed (%d)\nstdout:\n%s\nstderr:\n%s" code stdout
-          stderr;
-      let captured = read_file capture in
-      let expected_root = canonical_path stale_root in
-      check bool "absolute env base path preserved" true
-        (String_util.contains_substring captured ("MASC_BASE_PATH=" ^ expected_root)))
-
-let test_absolute_parent_project_base_path_is_preserved () =
-  with_temp_dir "start-masc-script" (fun dir ->
-      let parent = Filename.concat dir "parent-root" in
-      let repo = Filename.concat parent "workspace/yousleepwhen/masc" in
-      let home_dir = Filename.concat dir "empty-home" in
-      mkdir_p repo;
-      mkdir_p home_dir;
-      mkdir_p (Filename.concat parent Common.masc_dirname);
-      mkdir_p (Filename.concat repo Common.masc_dirname);
-      let script = Filename.concat repo "start-masc.sh" in
-      copy_script (script_path ()) script;
-      make_fake_eio_exe repo;
-      let capture = Filename.concat dir "captured-parent-sanitized.txt" in
-      let code, stdout, stderr =
-        run_script ~cwd:repo script
-          ~env:
-            [
-              ("FAKE_CAPTURE_FILE", capture);
-              ("HOME", home_dir);
-              ("MASC_BASE_PATH", parent);
-            ]
-          [ "--http"; "--port"; "9963" ]
-      in
-      if code <> 0 then
-        failf "start script failed (%d)\nstdout:\n%s\nstderr:\n%s" code stdout
-          stderr;
-      let captured = read_file capture in
-      let expected_root = canonical_path parent in
-      check bool "absolute parent root inheritance preserved" true
-        (String_util.contains_substring captured ("MASC_BASE_PATH=" ^ expected_root)))
-
-let test_zshenv_absolute_base_path_is_ignored () =
-  with_temp_dir "start-masc-script" (fun dir ->
-      let parent = Filename.concat dir "parent-root" in
-      let repo = Filename.concat parent "workspace/yousleepwhen/masc" in
-      let home_dir = Filename.concat dir "home" in
-      mkdir_p repo;
-      mkdir_p home_dir;
-      mkdir_p (Filename.concat parent Common.masc_dirname);
-      mkdir_p (Filename.concat repo Common.masc_dirname);
-      write_file (Filename.concat home_dir ".zshenv")
-        (Printf.sprintf "export MASC_BASE_PATH=%s\n" parent);
-      let script = Filename.concat repo "start-masc.sh" in
-      copy_script (script_path ()) script;
-      make_fake_eio_exe repo;
-      let capture = Filename.concat dir "captured-zshenv-sanitized.txt" in
-      let code, stdout, stderr =
-        run_script ~cwd:repo script
-          ~env:
-            [
-              ("FAKE_CAPTURE_FILE", capture);
-              ("HOME", home_dir);
-            ]
-          [ "--http"; "--port"; "9965" ]
-      in
-      let _ = stdout in
-      check bool "zshenv base path alone is rejected" true (code <> 0);
-      check bool "stderr rejects HOME/profile inference" true
-        (String_util.contains_substring stderr
-           "Refusing to infer a runtime root from HOME"))
-
-let test_shared_root_env_base_path_is_preserved () =
-  with_temp_dir "start-masc-script" (fun dir ->
-      let script = Filename.concat dir "start-masc.sh" in
-      copy_script (script_path ()) script;
-      make_fake_eio_exe dir;
-      let inherited_root = Filename.concat dir "shared-root" in
-      let home_dir = Filename.concat dir "empty-home" in
-      mkdir_p (Filename.concat dir Common.masc_dirname);
-      mkdir_p (Filename.concat inherited_root Common.masc_dirname);
-      mkdir_p home_dir;
-      let capture = Filename.concat dir "captured-opt-in.txt" in
-      let code, stdout, stderr =
-        run_script ~cwd:dir script
-          ~env:
-            [
-              ("FAKE_CAPTURE_FILE", capture);
-              ("HOME", home_dir);
-              ("MASC_BASE_PATH", inherited_root);
-            ]
-          [ "--http"; "--port"; "9964" ]
-      in
-      if code <> 0 then
-        failf "start script failed (%d)\nstdout:\n%s\nstderr:\n%s" code stdout
-          stderr;
-      let captured = read_file capture in
-      let expected_root = canonical_path inherited_root in
-      check bool "shared-root env base path preserved" true
-        (String_util.contains_substring captured ("MASC_BASE_PATH=" ^ expected_root)))
 
 let test_worktree_prefers_local_build_over_workspace_build () =
   with_temp_dir "start-masc-script" (fun dir ->
@@ -670,7 +547,6 @@ let test_worktree_prefers_local_build_over_workspace_build () =
           ~env:
             [
               ("FAKE_CAPTURE_FILE", capture);
-              ("MASC_BASE_PATH", repo_root);
             ]
           [ "--http"; "--port"; "9958"; "--base-path"; repo_root ]
       in
@@ -700,7 +576,6 @@ let test_explicit_base_path_execs_from_base_path () =
             [
               ("FAKE_CAPTURE_FILE", capture);
               ("HOME", home_dir);
-              ("MASC_BASE_PATH", parent);
             ]
           [ "--http"; "--port"; "9966"; "--base-path"; parent ]
       in
@@ -805,7 +680,6 @@ let test_stale_dune_artifacts_are_cleaned_and_retried () =
               ~env:
                 [
                   ("FAKE_CAPTURE_FILE", capture);
-                  ("MASC_BASE_PATH", dir);
                   ("MASC_DUNE_JOBS", "2");
                   ("PATH", fake_bin ^ ":" ^ Sys.getenv "PATH");
                 ]
@@ -864,7 +738,6 @@ let test_dune_cache_temp_error_retries_with_cache_disabled () =
               ~env:
                 [
                   ("FAKE_CAPTURE_FILE", capture);
-                  ("MASC_BASE_PATH", dir);
                   ("MASC_DUNE_JOBS", "2");
                   ("PATH", fake_bin ^ ":" ^ Sys.getenv "PATH");
                 ]
@@ -920,7 +793,6 @@ let test_stale_executable_requires_build_lock () =
               ~env:
                 [
                   ("FAKE_CAPTURE_FILE", capture);
-                  ("MASC_BASE_PATH", dir);
                   ("MASC_BUILD_LOCK_PATH", lock_dir);
                   ("PATH", fake_bin ^ ":" ^ Sys.getenv "PATH");
                 ]
@@ -968,7 +840,6 @@ exit 0
           ~env:
             [
               ("FAKE_CAPTURE_FILE", capture);
-              ("MASC_BASE_PATH", dir);
               ("PATH", fake_bin ^ ":" ^ Sys.getenv "PATH");
             ]
           [ "--stdio"; "--base-path"; dir ]
@@ -995,7 +866,7 @@ let test_http_dashboard_build_failure_is_non_blocking_by_default () =
       write_failing_dashboard_build_helper dir dashboard_marker;
       let code, stdout, stderr =
         run_script ~cwd:dir script
-          ~env:[ ("FAKE_CAPTURE_FILE", capture); ("MASC_BASE_PATH", dir) ]
+          ~env:[ ("FAKE_CAPTURE_FILE", capture) ]
           [ "--http"; "--port"; "9956"; "--base-path"; dir ]
       in
       if code <> 0 then
@@ -1021,7 +892,6 @@ let test_http_dashboard_build_blocking_mode_fails_closed () =
           ~env:
             [
               ("FAKE_CAPTURE_FILE", capture);
-              ("MASC_BASE_PATH", dir);
               ("MASC_DASHBOARD_BUILD_BLOCKING", "1");
             ]
           [ "--http"; "--port"; "9957"; "--base-path"; dir ]
@@ -1066,7 +936,6 @@ exit 1
           ~env:
             [
               ("FAKE_CAPTURE_FILE", capture);
-              ("MASC_BASE_PATH", dir);
               ("MASC_ALLOW_PORT_REUSE", "0");
               ("MASC_PORT_PREFLIGHT_WAIT_MAX_SEC", "1");
               ("PATH", fake_bin ^ ":" ^ Sys.getenv "PATH");
@@ -1100,14 +969,6 @@ let () =
             test_bootstraps_base_path_config_from_repo_when_unset;
           test_case "default base path requires explicit base path" `Quick
             test_default_base_path_requires_explicit_base_path;
-          test_case
-            "absolute env base path is preserved"
-            `Quick
-            test_absolute_env_base_path_is_preserved;
-          test_case
-            "absolute parent project env base path is preserved"
-            `Quick
-            test_absolute_parent_project_base_path_is_preserved;
           test_case "explicit base path execs from base path" `Quick
             test_explicit_base_path_execs_from_base_path;
           test_case
@@ -1135,10 +996,6 @@ let () =
             `Quick test_http_dashboard_build_blocking_mode_fails_closed;
           test_case "HTTP preflight waits for transient port conflict" `Quick
             test_http_preflight_waits_for_port_to_clear_before_build;
-          test_case "zshenv absolute base path is ignored" `Quick
-            test_zshenv_absolute_base_path_is_ignored;
-          test_case "shared-root env base path is preserved" `Quick
-            test_shared_root_env_base_path_is_preserved;
           test_case "worktree prefers local build over workspace build" `Quick
             test_worktree_prefers_local_build_over_workspace_build;
         ] );

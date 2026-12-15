@@ -55,7 +55,10 @@ format = "command"
     const link = 'https://example.org/request?type=client&source=guide'
     expect(parseRemoteMcp(config(`request_url = "${link}"`)).catalogs?.example?.request_url).toBe(link)
     expect(() => parseRemoteMcp(config(''))).toThrow()
-    for (const url of ['javascript:alert(1)', '/path', 'http://example.org', 'https://user@example.org']) {
+    for (const url of [
+      'javascript:alert(1)', '/path', 'http://example.org', 'https://user@example.org',
+      'https:example.org/guide', 'https:/example.org/guide', 'https:///example.org/guide',
+    ]) {
       expect(() => parseRemoteMcp(config(`request_url = "${url}"`))).toThrow()
     }
   })

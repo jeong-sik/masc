@@ -28,9 +28,10 @@ const client = Schema.Union(
   Schema.Struct({ ...common, format: Schema.Literal('url') }),
 )
 const publicLink = Schema.String.pipe(Schema.filter(value => {
-  if (!URL.canParse(value)) return 'Expected an absolute URL'
+  // A bare "https:host" parses alone but resolves relative to an HTTPS page.
+  if (!/^https:\/\/[^/\\?#\s]/i.test(value) || !URL.canParse(value)) return 'Expected an absolute HTTPS URL'
   const url = new URL(value)
-  return (url.protocol === 'https:' && !url.username && !url.password)
+  return (!url.username && !url.password)
     || 'Expected an HTTPS link without credentials'
 }))
 const decode = Schema.decodeUnknownSync(Schema.Struct({

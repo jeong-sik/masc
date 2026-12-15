@@ -851,7 +851,9 @@ let test_all_webhook_protocols_and_dynamic_ports () =
          ~outputs:d.package.outputs ~action_ids:["lane_act"] dynamic_hooks));
     ignore (load (source ())))
 
-let () = run "lane webhook binding" ["authority",[
+let () = run "lane webhook binding" [
+  "CloudEvents", Lane_webhook_cloudevent_cases.cases;
+  "authority",[
   test_case "owner before exact secret" `Quick test_authority_and_key_selection;
   test_case "signed body and identity" `Quick test_exact_signed_bytes;
   test_case "pending authority continuity" `Quick test_connection_revision;

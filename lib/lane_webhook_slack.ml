@@ -16,13 +16,7 @@ let is_form body =
   | Some _ | None -> false
 
 let decode_component raw =
-  let hex = function '0'..'9' | 'a'..'f' | 'A'..'F' -> true | _ -> false in
-  let rec valid i =
-    if i = String.length raw then true
-    else if raw.[i] <> '%' then valid (i+1)
-    else i+2 < String.length raw && hex raw.[i+1] && hex raw.[i+2] && valid (i+3)
-  in
-  if not (valid 0) then Error "invalid Slack form escape"
+  if not (Lane_webhook_http.valid_escapes raw) then Error "invalid Slack form escape"
   else
     let decoded = Uri.pct_decode (String.map (function '+' -> ' ' | c -> c) raw) in
     if String.is_valid_utf_8 decoded && not (String.contains decoded '\000') then Ok decoded

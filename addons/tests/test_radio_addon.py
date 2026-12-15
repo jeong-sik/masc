@@ -7006,10 +7006,11 @@ models = ["runtime", "eleven_flash_v2_5"]
         await self.air.tick()
         return self.store.current_segment(channel)
 
-    def _buffer_discussion(self, seconds=80, *, idle=0):
+    def _buffer_discussion(self, seconds=80, *, idle=0, start=None):
         self.air.prepare_panel = True
+        policy = f"\npanel_start_seconds = {start}" if start is not None else ""
         self.cfg_path.write_text(MULTI_CHANNEL_TOML.replace(
-            "[station]", f"[station]\npanel_buffer_seconds = {seconds}\npanel_idle_seconds = {idle}", 1,
+            "[station]", f"[station]\npanel_buffer_seconds = {seconds}\npanel_idle_seconds = {idle}{policy}", 1,
         ))
         self.config.reload_strict()
         self._add_breaks()
@@ -7196,6 +7197,16 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertIsNone(await self._discussion_wait())
         for item in (again["voice_segment"], reply, challenge["voice_segment"], answer, close["voice_segment"]):
             self.assertEqual((await self.finish_current())["id"], item["id"])
+
+    async def test_panel_start_can_release_a_complete_return_after_the_song(self):
+        again = await self._return_during_song()
+        self.cfg_path.write_text(self.cfg_path.read_text().replace("[station]", "[station]\npanel_start_seconds = 12"))
+        self.config.reload_strict()
+        self.assertIsNotNone(await self._discussion_wait())
+        reply = await self.answer_panel(again)
+        self.assertIsNone(await self._discussion_wait())
+        self.assertEqual((await self.finish_current())["id"], again["voice_segment"]["id"])
+        self.assertEqual((await self.finish_current())["id"], reply["id"])
 
     async def test_panel_return_defaults_to_the_ready_followup_pair(self):
         again = await self._return_during_song(enabled=False)
@@ -7447,6 +7458,53 @@ models = ["runtime", "eleven_flash_v2_5"]
         result = await self._call_keeper(actor, "radio_status", {"channel": "main", "discussion": True})
         self.assertFalse(result["isError"], result)
         return result["structuredContent"]["channel"].get("panel_preparation")
+
+    async def test_panel_start_uses_ready_seconds_at_the_cut_and_keeps_the_thread_open(self):
+        self._buffer_discussion(80, idle=40, start=24)
+        first = await self.ask_without_track()
+        reply = await self.answer_panel(first)
+        self.assertIsNotNone(await self._discussion_wait())
+        await self.finish_current()
+        again = await self._prepared_followup(first)
+        answer = await self.answer_panel(again)
+        self.assertIsNone(await self._discussion_wait())
+        self.assertEqual(self.store.current_segment()["audio_file"], "station-notice.mp3")
+        self.assertEqual((await self.finish_current())["id"], first["voice_segment"]["id"])
+        challenge = await self._prepared_followup(again, question="그 숫자를 다시 보면 어떨까요?")
+        response = await self.answer_panel(challenge)
+        for line in (reply, again["voice_segment"], answer, challenge["voice_segment"], response):
+            self.assertEqual((await self.finish_current())["id"], line["id"])
+
+    async def test_panel_start_waits_for_the_slowest_admission_even_after_restart(self):
+        self._buffer_discussion(80, idle=40, start=12)
+        first = await self.ask_without_track()
+        await self.finish_current()
+        await self.finish_current()
+        await self.answer_panel(first)
+        # Twelve seconds of voice cannot cover a sixteen second gap.
+        await self._restart_for_panel(connected=True)
+        self._add_breaks()
+        self.assertIsNotNone(await self._discussion_wait())
+        self.assertEqual((await self.finish_current())["audio_file"], "station-notice.mp3")
+        again = await self._prepared_followup(first)
+        # The question is queued but the answer is still missing.
+        self.assertIsNotNone(await self._discussion_wait())
+        await self.answer_panel(again)
+        self.assertIsNone(await self._discussion_wait())
+        self.assertEqual((await self.finish_current())["id"], first["voice_segment"]["id"])
+
+    async def test_panel_start_excludes_tick_margin_and_rechecks_an_open_invitation(self):
+        self._buffer_discussion(80, idle=40, start=13)
+        first = await self.ask_without_track()
+        await self.answer_panel(first)
+        self.assertIsNotNone(await self._discussion_wait())
+        self._buffer_discussion(80, idle=40, start=12)
+        self.assertIsNone(await self._discussion_wait())
+        again = await self._prepared_followup(first)
+        self.assertIsNotNone(await self._discussion_wait())
+        self.assertEqual((await self.finish_current())["audio_file"], "station-notice.mp3")
+        await self.answer_panel(again)
+        self.assertEqual((await self.finish_current())["id"], first["voice_segment"]["id"])
 
     async def test_discussion_idle_clock_tracks_actual_voices_then_releases_the_whole_exchange(self):
         self._buffer_discussion(80, idle=16)
@@ -7821,7 +7879,16 @@ models = ["runtime", "eleven_flash_v2_5"]
     async def test_buffered_discussion_is_opt_in_and_validates_the_wait(self):
         self.assertEqual(self.config.station.panel_buffer_seconds, 0)
         self.assertEqual(self.config.station.panel_idle_seconds, 0)
+        self.assertEqual(self.config.station.panel_start_seconds, 0)
+        self._buffer_discussion()
+        revision = self.config.station.revision
+        self._buffer_discussion(start=0)
+        self.assertEqual(self.config.station.revision, revision)
+        with self.assertRaisesRegex(ValueError, "panel_start_seconds"):
+            self._buffer_discussion(0, start=30)
         for value in ("true", "-1", "901", "5.5"):
+            with self.subTest(start=value), self.assertRaisesRegex(ValueError, "panel_start_seconds"):
+                self._buffer_discussion(start=value)
             with self.subTest(value=value), self.assertRaisesRegex(ValueError, "panel_buffer_seconds"):
                 self._buffer_discussion(value)
             with self.subTest(idle=value), self.assertRaisesRegex(ValueError, "panel_idle_seconds"):

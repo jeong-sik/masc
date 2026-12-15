@@ -7688,6 +7688,22 @@ frequency = "FM 98.7"
         self.assertEqual(self.store.current_segment()["audio_file"], "station-theme.mp3")
         self.assertEqual((await self.next_daily_item())["audio_file"], "station-notice.mp3")
 
+    async def test_panel_start_keeps_a_reply_private_until_review_and_respects_the_song(self):
+        ask = await self.review_invitation()
+        self.review_window(opening=600)
+        self.cfg.write_text(self.cfg.read_text().replace("[station]", "[station]\npanel_start_seconds = 1"))
+        self.cfg_live.reload_strict()
+        song = self.store.current_segment()["id"]
+        answer = await self.answer_draft(ask)
+        status = (await self.call("host-a", "radio_status", channel="main", discussion=True))["channel"]
+        self.assertEqual(status["panel_preparation"]["thread_id"], ask["thread_id"])
+        self.assertNotIn("피곤하니까요.", str(status))
+        self.assertNotIn(ask["host_text"], str(self.air.public_on_air("main")))
+        await self.review(EDITOR, **answer, decision="approve", feedback="지친 하루였군요.")
+        self.assertEqual(self.store.current_segment()["id"], song)
+        self.assertEqual((await self.next_daily_item())["text"], ask["host_text"])
+        self.assertEqual((await self.next_daily_item())["text"], "피곤하니까요.")
+
     async def test_discussion_idle_clock_links_reviewed_replies_and_a_return_question_before_air(self):
         ask = await self.review_invitation()
         self.review_window(opening=600, idle=120)

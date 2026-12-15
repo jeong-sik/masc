@@ -959,6 +959,7 @@ class StationConfig:
     panel_buffer_seconds: int = 0
     buffer_panel_after_song: bool = False
     panel_idle_seconds: int = 0
+    panel_start_seconds: int = 0
     panel_followup_seconds: int = 0
     panel_review_seconds: int = 0
     max_consecutive_spots: int = 3
@@ -1367,7 +1368,7 @@ class StationConfig:
             "pre_break_seconds", "max_pre_break_seconds", "break_reminder_seconds",
             "standby_failover_seconds", "standby_offer_timeout_seconds",
             "idle_spot_delay_seconds", "notice_repeat_seconds", "reading_block_seconds", "request_hold_seconds",
-            "panel_ask_timeout_seconds", "panel_buffer_seconds", "panel_idle_seconds",
+            "panel_ask_timeout_seconds", "panel_buffer_seconds", "panel_idle_seconds", "panel_start_seconds",
             "panel_followup_seconds", "panel_review_seconds", "buffer_panel_after_song",
             "review_repeated_questions",
             "explicit_panel_turns", "review_prepared_replies", "require_station_music_choice",
@@ -1420,6 +1421,11 @@ class StationConfig:
         panel_idle = _strict_int(
             st.get("panel_idle_seconds", 0), "panel_idle_seconds", minimum=0, maximum=900,
         )
+        panel_start = _strict_int(
+            st.get("panel_start_seconds", 0), "panel_start_seconds", minimum=0, maximum=900,
+        )
+        if panel_start and not panel_buffer:
+            raise ValueError("panel_start_seconds requires panel_buffer_seconds")
         panel_followup = _strict_int(
             st.get("panel_followup_seconds", 0), "panel_followup_seconds", minimum=0, maximum=900,
         )
@@ -1594,6 +1600,7 @@ class StationConfig:
             standby_offer_timeout_seconds=standby_timeout, idle_spot_delay_seconds=idle_delay,
             panel_ask_timeout_seconds=panel_timeout, panel_buffer_seconds=panel_buffer,
             buffer_panel_after_song=buffer_returns,
+            panel_start_seconds=panel_start,
             panel_idle_seconds=panel_idle, panel_followup_seconds=panel_followup, panel_review_seconds=panel_review,
             notice_repeat_seconds=notice_repeat, reading_block_seconds=reading_block,
             request_hold_seconds=request_hold,
@@ -1608,6 +1615,8 @@ class StationConfig:
         snapshot = asdict(cfg)
         if not buffer_returns:
             snapshot.pop("buffer_panel_after_song")
+        if not panel_start:
+            snapshot.pop("panel_start_seconds")
         if not promos:
             snapshot.pop("listener_promos")
         if not promos_for_originals:

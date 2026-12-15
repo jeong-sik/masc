@@ -14,6 +14,7 @@ from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 import inspect
+from itertools import pairwise
 import json
 import logging
 import math
@@ -2318,7 +2319,8 @@ class AirEngine:
             left = max(left, st.panel_review_seconds - elapsed)
         if left <= 0:
             return 0
-        reserved = self.store.reserved_seconds(ch.id) + (len(queue) + 1) * AIR_TICK_SECONDS
+        voice_seconds = self.store.reserved_seconds(ch.id)
+        reserved = voice_seconds + (len(queue) + 1) * AIR_TICK_SECONDS
         if ch.shows:
             left = min(left, end - now - reserved, end - now - HANDOVER_SECONDS)
         if left <= 0:
@@ -2367,6 +2369,15 @@ class AirEngine:
         if latest["state"] == AskState.ANSWERED:
             pending.append(latest)
         if replies != {s["id"] for s in queue if s["is_panel"]}:
+            return 0
+        # At each cut, a complete exchange can cover another turn if its
+        # playable audio spans even the slowest gap between admissions.
+        # A new question before the cut puts the answer back in the budget.
+        if (st.panel_start_seconds and not followup and not unanswered
+                and latest["state"] == AskState.ANSWERED and queue
+                and queue[-1]["id"] == latest["reply_segment_id"] and queue[-1]["created_at"] <= now
+                and voice_seconds >= st.panel_start_seconds
+                and all(0 <= b["created_at"] - a["created_at"] <= voice_seconds for a, b in pairwise(queue))):
             return 0
 
         def fits(wait: float) -> bool:

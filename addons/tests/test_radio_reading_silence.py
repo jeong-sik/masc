@@ -129,6 +129,17 @@ class PresenterSilenceReadingTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await self.at(voice["ends_at"] + QUIET - 1))
         self.assertEqual(self.text(await self.at(voice["ends_at"] + QUIET)), "unsu intro")
 
+    async def test_configured_wait_restarts_at_the_end_of_the_presenters_line(self):
+        path = self.station.data_dir / "station.toml"
+        path.write_text(path.read_text().replace("[station]\n", "[station]\nreading_after_silence_seconds = 90\n", 1))
+        self.station.config.reload_strict()
+        self.assertIsNone(await self.at(OPEN + 89))
+        await self.speak()
+        voice = present(await self.at(OPEN + 89))
+        self.assertEqual(voice["text"], BACK)
+        self.assertIsNone(await self.at(voice["ends_at"] + 89))
+        self.assertEqual(self.text(await self.at(voice["ends_at"] + 90)), "unsu intro")
+
     async def _guest_signoff(self, station_settings: str = "") -> float:
         path = self.station.data_dir / "station.toml"
         path.write_text(path.read_text().replace("[station]\n", f"[station]\n{station_settings}\n", 1)

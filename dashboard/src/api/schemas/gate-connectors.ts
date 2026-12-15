@@ -65,6 +65,12 @@ const ImessageConfigSchema = object({
   cursor_path: string(),
 })
 
+const ConnectorConfigStateSchema = variant('state', [
+  object({ state: literal('enabled') }),
+  object({ state: literal('disabled') }),
+  object({ state: literal('invalid'), reason: NonBlankString }),
+])
+
 const ConnectorRowSchema = object({
   connector_id: NonBlankString,
   display_name: NonBlankString,
@@ -77,6 +83,9 @@ const ConnectorRowSchema = object({
   // send it with their gateway block (the status JSON is flat), Telegram and
   // iMessage beside their other details.
   enabled: boolean(),
+  // Older polling connectors only supplied enabled. Gateways still require
+  // their closed config_state below.
+  config_state: optional(ConnectorConfigStateSchema),
   bot_token_present: optional(boolean()),
   credential_source: optional(ConnectorCredentialSourceSchema),
   imessage_config: optional(ImessageConfigSchema),
@@ -98,12 +107,6 @@ const GatewayStateSchema = picklist([
   'connected',
   'reconnect_pending',
   'failed',
-])
-
-const ConnectorConfigStateSchema = variant('state', [
-  object({ state: literal('enabled') }),
-  object({ state: literal('disabled') }),
-  object({ state: literal('invalid'), reason: NonBlankString }),
 ])
 
 const GatewaySchema = object({

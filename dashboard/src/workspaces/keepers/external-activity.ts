@@ -16,7 +16,22 @@ export const providerAliases = {
   slack: '슬랙', discord: '디스코드', telegram: '텔레그램', imessage: '아이메시지', webhook: '웹훅',
 } satisfies Record<keyof typeof providers, string>
 
-type Channel = Exclude<keyof typeof providers, 'webhook'>
+export const receiptStatus = {
+  received: '수신됨', rejected: '거부됨', confirmed: '전송 확인', not_sent: '발신 안 됨', unconfirmed: '전송 미확인',
+} as const
+export const receiptActions = {
+  message: '메시지 수신', ambient: '채널 관찰', reply: '답장', post: '메시지 발신',
+  webhook_in: '수신', webhook_rejected: '수신 거부', webhook_out: '발신',
+} as const
+
+export type Channel = Exclude<keyof typeof providers, 'webhook'>
+export const channels = (Object.keys(providers) as (keyof typeof providers)[])
+  .filter((id): id is Channel => id !== 'webhook')
+
+export function isChannel(id: string): id is Channel {
+  return channels.some(channel => channel === id)
+}
+
 type Inbound = { readonly kind: 'message' | 'ambient' | 'webhook_in'; readonly state: 'received' }
 type Outbound = { readonly kind: 'post' | 'reply' | 'webhook_out'; readonly state: 'confirmed' | 'not_sent' | 'unconfirmed' }
 
@@ -238,8 +253,8 @@ interface Page {
   readonly next: string | null
 }
 
-export function decodeActivity(raw: unknown): Page {
-  if (!isRecord(raw) || raw.schema !== 'masc.external_activity.v1' || !Array.isArray(raw.entries)
+function decodePage(raw: unknown, schema: string): Page {
+  if (!isRecord(raw) || raw.schema !== schema || !Array.isArray(raw.entries)
     || raw.entries.length > ACTIVITY_PAGE_SIZE) return invalid()
   const entries = raw.entries.map(decodeReceipt)
   const next = raw.next === null ? null : id(raw.next)
@@ -247,6 +262,21 @@ export function decodeActivity(raw: unknown): Page {
   if (new Set(entries.map(row => row.id)).size !== entries.length
     || entries.some((row, i) => i > 0 && row.ts > entries[i - 1]!.ts)) return invalid()
   return { entries, next }
+}
+
+export function decodeActivity(raw: unknown): Page {
+  return decodePage(raw, 'masc.external_activity.v1')
+}
+
+export function decodeLatest(raw: unknown): readonly Receipt[] {
+  const { entries, next } = decodePage(raw, 'masc.external_activity.latest.v1')
+  const outcomes = entries.map(row => [row.service, row.kind, row.state].join(':'))
+  if (next !== null || new Set(outcomes).size !== outcomes.length) return invalid()
+  return entries
+}
+
+export function activityPath(personal: boolean): string {
+  return personal ? '/api/v1/external-activity/mine' : '/api/v1/external-activity'
 }
 
 export type WebhookVisibility = 'all' | 'problems' | 'hidden'
@@ -280,7 +310,7 @@ export function useExternalActivity(webhooks: WebhookVisibility = 'all', persona
     const params = new URLSearchParams()
     if (webhooks !== 'all') params.set('webhooks', webhooks)
     if (pending.before) params.set('before', pending.before)
-    const path = (personal ? '/api/v1/external-activity/mine' : '/api/v1/external-activity') + (params.size ? '?' + params.toString() : '')
+    const path = activityPath(personal) + (params.size ? '?' + params.toString() : '')
     const failed = () => {
       if (current()) setHistory(old => old.pending !== pending ? old : { ...old, pending: null, failed: pending })
     }

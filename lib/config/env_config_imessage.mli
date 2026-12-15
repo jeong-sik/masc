@@ -40,6 +40,9 @@ val configure_connector : connector_state -> unit
     the gateway starts, and updated live on hot-toggle. Missing [imessage.enabled]
     preserves [Enabled]. *)
 
+val unavailable_reason_of_state : connector_state -> string option
+(** Describe a captured state without reading the live toggle again. *)
+
 val unavailable_reason : unit -> string option
 (** Operator-facing configuration reason. *)
 

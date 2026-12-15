@@ -9458,7 +9458,7 @@ let gate_connector_typ =
       ; Schema.field "gateway"
           ~typ:gate_connector_gateway_typ
           ~args:Arg.[]
-          ~resolve:(fun _ (r : gate_connector_row) -> r.gcr_snapshot.gateway)
+          ~resolve:(fun _ (r : gate_connector_row) -> Channel_gate_connector.gateway r.gcr_snapshot)
       ; Schema.field "channel"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
@@ -9470,7 +9470,13 @@ let gate_connector_typ =
       ; Schema.field "enabled"
           ~typ:(Schema.non_null Schema.bool)
           ~args:Arg.[]
-          ~resolve:(fun _ (r : gate_connector_row) -> r.gcr_snapshot.enabled)
+          ~resolve:(fun _ (r : gate_connector_row) ->
+            Channel_gate_connector.enabled r.gcr_snapshot)
+      ; Schema.field "configState"
+          ~typ:(Schema.non_null gate_connector_config_state_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : gate_connector_row) ->
+            Channel_gate_connector.config_state r.gcr_snapshot)
       ; Schema.field "botTokenPresent"
           ~typ:Schema.bool
           ~args:Arg.[]

@@ -1,4 +1,7 @@
 import {
+  botTokenPresent, configInvalidReason as discordConfigInvalidReason, isConnectorDisabled as isDiscordDisabled,
+} from './connector-status'
+import {
   useEffect,
   useMemo,
   useRef,
@@ -52,14 +55,7 @@ interface StatusBadge {
 
 const DISCORD_CONNECTOR_ID = 'discord'
 
-export function isDiscordDisabled(row: GateConnectorRow): boolean {
-  return row.gateway?.config_state.state === 'disabled'
-}
-
-export function discordConfigInvalidReason(row: GateConnectorRow): string | null {
-  const cs = row.gateway?.config_state
-  return cs?.state === 'invalid' ? cs.reason : null
-}
+export { isDiscordDisabled, discordConfigInvalidReason }
 
 function discordCredentialBadgeOf(row: GateConnectorRow): StatusBadge {
   switch (row.credential_source) {
@@ -487,12 +483,7 @@ export function DiscordConnectorSection({
   )
 
   const credentialSource = row.credential_source
-  const tokenPresent =
-    credentialSource === 'file' || credentialSource === 'env'
-      ? true
-      : credentialSource === 'none'
-        ? false
-        : Boolean(gateway?.bot_token_present ?? row.bot_token_present)
+  const tokenPresent = botTokenPresent(row)
   const credentialBadge = discordCredentialBadgeOf(row)
   const gatewayBadge = gatewayBadgeOf(
     discordDisabled,

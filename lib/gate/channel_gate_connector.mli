@@ -83,7 +83,7 @@ type slack_apps_status = {
   folder_error : string option;
 }
 
-(** Whether a gateway connector's runtime configuration admits a gateway.
+(** Whether a connector's runtime configuration admits its transport.
     Distinct from [enabled : bool]: a switched-off connector and a broken
     configuration both keep the gateway down, but only [Config_disabled] is
     the operator's choice. [Config_invalid] carries the operator-facing
@@ -208,11 +208,16 @@ type imessage_status = {
   chat_db_readable : bool;
 }
 
+(** The two runtime shapes carry their own configuration state. REST and
+    GraphQL project it from the same observation without rereading settings. *)
+type runtime =
+  | Gateway of gateway
+  | Polling of config_state
+
 type snapshot = {
   available : bool;
   connected : bool;
   stale : bool;
-  enabled : bool;
   error : string;
   binding_read : (Channel_gate_binding_store.binding list, string) result;
   target_rows : target_rows;
@@ -225,17 +230,22 @@ type snapshot = {
   workspace_id : string option;
   imessage : imessage_status option;
   imessage_config : imessage_config option;
-  gateway : gateway option;
+  runtime : runtime;
   details : (string * Yojson.Safe.t) list;
   descriptor_details : (string * Yojson.Safe.t) list;
 }
-(** One immutable observation. [gateway] and [target_rows] are the typed parts
+(** One immutable observation. [runtime] and [target_rows] are the typed parts
     the wire projections read; the projections write their JSON fields from
     them, so a connector does not repeat those fields in [details].
     Transport-specific fields stay in [details]; [descriptor_details] adds
     descriptor-only fields. Neither extension repeats common fields or module
     identity. A binding read error remains explicit, even though its wire
     projection displays an empty binding list. *)
+
+val gateway : snapshot -> gateway option
+val config_state : snapshot -> config_state
+val enabled : snapshot -> bool
+(** A running gateway can report a rejected startup while its switch is on. *)
 
 type connection =
   | Connected

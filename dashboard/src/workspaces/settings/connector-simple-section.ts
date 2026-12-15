@@ -1,3 +1,4 @@
+import { botTokenPresent, configInvalidReason, isConnectorDisabled as isSimpleConnectorDisabled, simpleConnectionSummary } from './connector-status'
 import {
   useEffect,
   useMemo,
@@ -76,15 +77,7 @@ export function extractIMessageChatIdentifier(raw: string): string | null {
   return extracted.length > 0 ? extracted : null
 }
 
-export function isSimpleConnectorDisabled(row: GateConnectorRow): boolean {
-  return !row.enabled
-}
-
-function telegramTokenPresentOf(row: GateConnectorRow): boolean {
-  if (row.credential_source === 'file' || row.credential_source === 'env') return true
-  if (row.credential_source === 'none') return false
-  return Boolean(row.bot_token_present)
-}
+export { isSimpleConnectorDisabled }
 
 function telegramCredentialBadgeOf(row: GateConnectorRow): StatusBadge {
   switch (row.credential_source) {
@@ -98,50 +91,6 @@ function telegramCredentialBadgeOf(row: GateConnectorRow): StatusBadge {
       return row.bot_token_present
         ? { label: '토큰 설정됨', tone: 'ok' }
         : { label: '미설정', tone: 'warn' }
-  }
-}
-
-function simpleStatusBadgeOf(
-  row: GateConnectorRow,
-  kind: SimpleConnectorKind,
-  disabled: boolean,
-): StatusBadge {
-  if (disabled) {
-    return { label: '꺼짐 (설정에서 비활성화됨)', tone: 'warn' }
-  }
-  switch (row.status) {
-    case 'connected':
-      return { label: '연결됨', tone: 'ok' }
-    case 'stale':
-      return { label: '응답 지연', tone: 'warn' }
-    case 'disconnected':
-      return { label: '끊김', tone: 'warn' }
-    case 'offline': {
-      // Backend `Connected_unavailable`: transport/poll is open (`connected: true`) while
-      // availability checks fail (e.g. iMessage missing `self_chat_guid` or unreadable store).
-      if (row.connected) {
-        return { label: '응답 불가 · 확인 필요', tone: 'warn' }
-      }
-      const trimmedError = row.error.trim()
-      const hasError = !row.binding_store_read_ok || trimmedError !== ''
-      const isMissingTelegramToken =
-        row.binding_store_read_ok
-        && (trimmedError === '' || /TELEGRAM_BOT_TOKEN.*not configured/i.test(trimmedError))
-      switch (kind) {
-        case 'telegram':
-          return !telegramTokenPresentOf(row) && isMissingTelegramToken
-            ? { label: '봇 토큰 미설정', tone: 'warn' }
-            : hasError
-              ? { label: '설정·저장소 확인 필요', tone: 'warn' }
-              : { label: '꺼짐', tone: 'warn' }
-        case 'imessage':
-          return hasError
-            ? { label: '권한·설정 확인 필요', tone: 'warn' }
-            : { label: '꺼짐 (macOS 전용)' }
-        case 'generic':
-          return hasError ? { label: '확인 필요', tone: 'warn' } : { label: '꺼짐' }
-      }
-    }
   }
 }
 
@@ -352,7 +301,8 @@ export function SimpleConnectorSection({
 
   const kind = simpleConnectorKindOf(row.connector_id)
   const disabled = isSimpleConnectorDisabled(row)
-  const supportsToggle = kind === 'telegram' || kind === 'imessage'
+  const invalidReason = configInvalidReason(row)
+  const supportsToggle = invalidReason === null && (kind === 'telegram' || kind === 'imessage')
 
   const serverImessageConfig = useMemo(
     () => normalizedImessageConfig(row.imessage_config),
@@ -530,7 +480,7 @@ export function SimpleConnectorSection({
   useEffect(() => {
     setConfirmDisable(false)
     setToggleError(null)
-  }, [disabled])
+  }, [disabled, invalidReason])
 
   useEffect(() => {
     if (row.credential_source !== 'file') {
@@ -539,9 +489,9 @@ export function SimpleConnectorSection({
   }, [row.credential_source])
 
   const audit = useConnectorAudit(row.connector_id, refreshNonce)
-  const statusBadge = simpleStatusBadgeOf(row, kind, disabled)
-  const visibleError = visibleConnectorRowError(row, disabled)
-  const telegramTokenPresent = telegramTokenPresentOf(row)
+  const statusBadge = simpleConnectionSummary(row)
+  const visibleError = invalidReason ?? visibleConnectorRowError(row, disabled)
+  const telegramTokenPresent = botTokenPresent(row)
   const telegramCredBadge = telegramCredentialBadgeOf(row)
   const telegramTokenBusy = telegramTokenSaving || telegramTokenDeleting
   const bindingRows: readonly GateConnectorBinding[] =
@@ -1032,7 +982,7 @@ export function SimpleConnectorSection({
                 data-tone=${row.imessage.chat_db_readable ? 'ok' : 'warn'}
                 data-testid="imessage-chatdb-pill"
               >
-                ${row.imessage.chat_db_readable ? 'chat.db 읽기 가능' : '전체 디스크 접근 권한 필요'}
+                ${row.imessage.chat_db_readable ? 'chat.db 읽기 가능' : 'DB 경로·접근 권한 확인'}
               </span>
               <span
                 className="kp-pill"

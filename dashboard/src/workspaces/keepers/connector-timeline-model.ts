@@ -8,7 +8,7 @@ import { argumentScopes, callScopes, connectionAccountScope, receiptScopes, type
 import { serviceName } from './connector-model'
 import { isSlackPost } from './connector-slack-text'
 import { connectorOperation, connectorTemplate } from './connector-results'
-import { ACTIVITY_DETAIL_LABELS, providerAliases, providers, type Receipt } from './external-activity'
+import { ACTIVITY_DETAIL_LABELS, providerAliases, providers, receiptActions, receiptStatus, type Receipt } from './external-activity'
 import type { KeeperRosterItem, KeeperToolCallEntry } from './types'
 
 export interface TimelineSource extends Pick<KeeperRosterItem, 'name' | 'ownership'> {
@@ -53,13 +53,7 @@ export interface TimelineCall {
   readonly search: string
 }
 
-export const receiptStatus = {
-  received: '수신됨', rejected: '거부됨', confirmed: '전송 확인', not_sent: '발신 안 됨', unconfirmed: '전송 미확인',
-} as const
-const actions = {
-  message: '메시지 수신', ambient: '채널 관찰', reply: '답장', post: '메시지 발신',
-  webhook_in: '수신', webhook_rejected: '수신 거부', webhook_out: '발신',
-} as const
+export { receiptStatus }
 
 export interface TimelineReceipt {
   readonly flow: 'in' | 'out'
@@ -164,7 +158,7 @@ export function receiptRow(receipt: Receipt): TimelineReceipt {
   const { ts, keeper, kind, service, state, label, http } = receipt
   const providerLabel = providers[service]
   const instant = new Date(ts * 1000)
-  const operation = actions[kind]
+  const operation = receiptActions[kind]
   const direction = state === 'received' || state === 'rejected' ? 'in' : 'out'
   const event = receipt.kind === 'webhook_in' ? receipt.delivery?.cloudEvent : undefined
   const detailLabel = service === 'webhook' && receipt.detail ? ACTIVITY_DETAIL_LABELS[receipt.detail] : ''
@@ -376,7 +370,7 @@ export function timelineOptions<T extends TimelineRow>(rows: readonly T[], filte
     tools.set(id, label + ' · ' + (id.startsWith(prefix) ? id.slice(prefix.length) : id))
   }
   if (filters.tool && !tools.has(filters.tool)) {
-    const receipt = Object.entries(actions).find(([kind]) => 'receipt:' + kind === filters.tool)
+    const receipt = Object.entries(receiptActions).find(([kind]) => 'receipt:' + kind === filters.tool)
     tools.set(filters.tool, receipt?.[1] ?? connectorTemplate(filters.tool)?.operation ?? filters.tool)
   }
   results.sort((a, b) => filters.oldest && a.instant && b.instant ? newestFirst(b, a) : newestFirst(a, b))

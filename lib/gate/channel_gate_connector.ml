@@ -158,11 +158,14 @@ type imessage_status = {
   chat_db_readable : bool;
 }
 
+type runtime =
+  | Gateway of gateway
+  | Polling of config_state
+
 type snapshot = {
   available : bool;
   connected : bool;
   stale : bool;
-  enabled : bool;
   error : string;
   binding_read : (Channel_gate_binding_store.binding list, string) result;
   target_rows : target_rows;
@@ -175,10 +178,22 @@ type snapshot = {
   workspace_id : string option;
   imessage : imessage_status option;
   imessage_config : imessage_config option;
-  gateway : gateway option;
+  runtime : runtime;
   details : (string * Yojson.Safe.t) list;
   descriptor_details : (string * Yojson.Safe.t) list;
 }
+
+let gateway snapshot =
+  match snapshot.runtime with Gateway g -> Some g | Polling _ -> None
+
+let config_state snapshot =
+  match snapshot.runtime with Gateway g -> g.config_state | Polling state -> state
+
+let enabled snapshot =
+  match snapshot.runtime with
+  | Gateway g -> g.enabled
+  | Polling Config_enabled -> true
+  | Polling (Config_disabled | Config_invalid _) -> false
 
 module type S = sig
   val connector_id : string
@@ -405,8 +420,7 @@ let gateway_fields (gateway : gateway) =
   @ (match gateway.app_token_present with
      | None -> []
      | Some present -> [ "app_token_present", `Bool present ])
-  @ [ "config_state", config_state_json gateway.config_state
-    ; "trigger_policy", `String gateway.trigger_policy
+  @ [ "trigger_policy", `String gateway.trigger_policy
     ; "last_ready_at", `String (Option.value ~default:"" gateway.last_ready_at)
     ]
   @ (match gateway.directory with
@@ -448,7 +462,8 @@ let snapshot_fields snapshot =
   ; "connected", `Bool snapshot.connected
   ; "status", `String (connection_label (connection ~available:snapshot.available
       ~connected:snapshot.connected ~stale:snapshot.stale))
-  ; "enabled", `Bool snapshot.enabled
+  ; "enabled", `Bool (enabled snapshot)
+  ; "config_state", config_state_json (config_state snapshot)
   ; "error", `String snapshot.error
   ; "binding_store_path", `String snapshot.binding_store_path
   ; "audit_path", `String snapshot.audit_path
@@ -460,7 +475,7 @@ let snapshot_fields snapshot =
   ; "recent_audit", `List snapshot.recent_audit
   ; "updated_at", `String snapshot.updated_at
   ]
-  @ (match snapshot.gateway, snapshot.bot_token_present with
+  @ (match gateway snapshot, snapshot.bot_token_present with
      | None, Some present -> [ "bot_token_present", `Bool present ]
      | Some _, (Some _ | None) | None, None -> [])
   @ (match snapshot.credential_source with
@@ -489,7 +504,7 @@ let snapshot_fields snapshot =
   @ (match snapshot.imessage_config with
      | None -> []
      | Some cfg -> [ "imessage_config", imessage_config_json cfg ])
-  @ (match snapshot.gateway with
+  @ (match gateway snapshot with
      | None -> []
      | Some gateway -> gateway_fields gateway)
   @ snapshot.details

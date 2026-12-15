@@ -13,7 +13,6 @@ module Registry_test_connector_a = struct
     { available = false
     ; connected = false
     ; stale = false
-    ; enabled = false
     ; error = ""
     ; binding_read = Ok []
     ; target_rows = Channel_gate_connector.Channel_rows
@@ -26,7 +25,7 @@ module Registry_test_connector_a = struct
     ; workspace_id = None
     ; imessage = None
     ; imessage_config = None
-    ; gateway = None
+    ; runtime = Channel_gate_connector.Polling Config_disabled
     ; details = []
     ; descriptor_details = []
     }

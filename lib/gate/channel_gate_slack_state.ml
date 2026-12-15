@@ -467,7 +467,6 @@ let snapshot_of_status (status : status) : Channel_gate_connector.snapshot =
   { available = status.available
   ; connected = status.connected
   ; stale = false
-  ; enabled = status.enabled
   ; error = status.error
   ; binding_read = status.binding_read
   ; target_rows =
@@ -481,8 +480,8 @@ let snapshot_of_status (status : status) : Channel_gate_connector.snapshot =
   ; workspace_id = status.workspace_id
   ; imessage = None
   ; imessage_config = None
-  ; gateway =
-      Some
+  ; runtime =
+      Channel_gate_connector.Gateway
         { state = gateway_state_of status.gateway_state
         ; bot_token_present = status.bot_token_present
         ; app_token_present = Some status.app_token_present

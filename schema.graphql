@@ -1521,6 +1521,7 @@ type GateConnector {
   channel: String!
   connected: Boolean!
   enabled: Boolean!
+  configState: GateConnectorConfigState!
   botTokenPresent: Boolean
   credentialSource: GateConnectorCredentialSource
   bindingShape: GateConnectorBindingShape!

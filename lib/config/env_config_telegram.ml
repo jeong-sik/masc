@@ -22,12 +22,13 @@ let is_enabled () =
 
 let configure_connector value = Atomic.set state value
 
-let unavailable_reason () =
-  match connector_state () with
+let unavailable_reason_of_state = function
   | Enabled -> None
   | Disabled -> Some "Telegram connector disabled by [telegram] enabled=false"
   | Invalid_configuration detail -> Some detail
 ;;
+
+let unavailable_reason () = unavailable_reason_of_state (connector_state ())
 
 let configure_file_token value = Atomic.set file_token (Env_config_core.trim_opt value)
 

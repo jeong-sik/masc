@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { fetchConfiguredKeeperGroups } from '../../api/dashboard-shell-groups'
 import { fetchKeeperRosterNamesGql } from '../../api/keeper-roster-names'
 import {
@@ -119,7 +120,7 @@ export interface ConnectorSectionProps {
 export async function fetchGateConnectorsApi(
   signal: AbortSignal,
 ): Promise<Result<readonly GateConnectorRow[], ApiError>> {
-  return fetchGateConnectorsGql({ signal })
+  return fetchGateConnectorsGql({ signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS })
 }
 
 function firstNonEmptyString(...values: readonly unknown[]): string {

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<675c8d6802f6f5e2dfa48a087cb368fc>>
+ * @generated SignedSource<<8f71892eb7e7dc22a3976e2633eaa74a>>
  * @lightSyntaxTransform
  */
 
@@ -45,6 +45,10 @@ export type GateConnectorsReadQuery$data = {
     };
     readonly botTokenPresent: boolean | null | undefined;
     readonly channel: string;
+    readonly configState: {
+      readonly reason: string | null | undefined;
+      readonly state: GateConnectorConfigPhase;
+    };
     readonly connected: boolean;
     readonly connection: GateConnectorConnection;
     readonly connectorId: string;
@@ -72,10 +76,6 @@ export type GateConnectorsReadQuery$data = {
     readonly gateway: {
       readonly appTokenPresent: boolean | null | undefined;
       readonly botTokenPresent: boolean;
-      readonly configState: {
-        readonly reason: string | null | undefined;
-        readonly state: GateConnectorConfigPhase;
-      };
       readonly directory: {
         readonly authenticationFailed: ReadonlyArray<string>;
         readonly botUserName: string | null | undefined;
@@ -146,59 +146,59 @@ v2 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "error",
+  "name": "state",
   "storageKey": null
 },
 v3 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "botTokenPresent",
+  "name": "reason",
   "storageKey": null
 },
 v4 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "__typename",
+  "name": "error",
   "storageKey": null
 },
 v5 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "kind",
+  "name": "botTokenPresent",
   "storageKey": null
 },
 v6 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "keeperName",
+  "name": "__typename",
   "storageKey": null
 },
 v7 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "reason",
+  "name": "kind",
   "storageKey": null
 },
-v8 = [
-  (v7/*:: as any*/)
-],
-v9 = {
+v8 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "workspaceId",
+  "name": "keeperName",
   "storageKey": null
 },
+v9 = [
+  (v3/*:: as any*/)
+],
 v10 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "state",
+  "name": "workspaceId",
   "storageKey": null
 },
 v11 = {
@@ -261,8 +261,21 @@ v14 = [
       },
       (v0/*:: as any*/),
       (v1/*:: as any*/),
-      (v2/*:: as any*/),
-      (v3/*:: as any*/),
+      {
+        "alias": null,
+        "args": null,
+        "concreteType": "GateConnectorConfigState",
+        "kind": "LinkedField",
+        "name": "configState",
+        "plural": false,
+        "selections": [
+          (v2/*:: as any*/),
+          (v3/*:: as any*/)
+        ],
+        "storageKey": null
+      },
+      (v4/*:: as any*/),
+      (v5/*:: as any*/),
       {
         "alias": null,
         "args": null,
@@ -285,7 +298,7 @@ v14 = [
         "name": "bindings",
         "plural": false,
         "selections": [
-          (v4/*:: as any*/),
+          (v6/*:: as any*/),
           {
             "kind": "InlineFragment",
             "selections": [
@@ -297,7 +310,7 @@ v14 = [
                 "name": "targets",
                 "plural": true,
                 "selections": [
-                  (v5/*:: as any*/),
+                  (v7/*:: as any*/),
                   {
                     "alias": "targetId",
                     "args": null,
@@ -305,7 +318,7 @@ v14 = [
                     "name": "id",
                     "storageKey": null
                   },
-                  (v6/*:: as any*/),
+                  (v8/*:: as any*/),
                   {
                     "alias": null,
                     "args": null,
@@ -340,7 +353,7 @@ v14 = [
           },
           {
             "kind": "InlineFragment",
-            "selections": (v8/*:: as any*/),
+            "selections": (v9/*:: as any*/),
             "type": "GateConnectorBindingsUnreadable",
             "abstractKey": null
           }
@@ -355,7 +368,7 @@ v14 = [
         "name": "directMessages",
         "plural": false,
         "selections": [
-          (v9/*:: as any*/),
+          (v10/*:: as any*/),
           {
             "alias": null,
             "args": null,
@@ -364,7 +377,7 @@ v14 = [
             "name": "rows",
             "plural": false,
             "selections": [
-              (v4/*:: as any*/),
+              (v6/*:: as any*/),
               {
                 "kind": "InlineFragment",
                 "selections": [
@@ -383,7 +396,7 @@ v14 = [
                         "name": "teamId",
                         "storageKey": null
                       },
-                      (v6/*:: as any*/)
+                      (v8/*:: as any*/)
                     ],
                     "storageKey": null
                   }
@@ -393,7 +406,7 @@ v14 = [
               },
               {
                 "kind": "InlineFragment",
-                "selections": (v8/*:: as any*/),
+                "selections": (v9/*:: as any*/),
                 "type": "GateConnectorDirectMessagesUnreadable",
                 "abstractKey": null
               }
@@ -412,26 +425,13 @@ v14 = [
         "plural": false,
         "selections": [
           (v1/*:: as any*/),
-          (v10/*:: as any*/),
-          (v3/*:: as any*/),
+          (v2/*:: as any*/),
+          (v5/*:: as any*/),
           {
             "alias": null,
             "args": null,
             "kind": "ScalarField",
             "name": "appTokenPresent",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "concreteType": "GateConnectorConfigState",
-            "kind": "LinkedField",
-            "name": "configState",
-            "plural": false,
-            "selections": [
-              (v10/*:: as any*/),
-              (v7/*:: as any*/)
-            ],
             "storageKey": null
           },
           {
@@ -511,8 +511,8 @@ v14 = [
                 "name": "apps",
                 "plural": true,
                 "selections": [
-                  (v5/*:: as any*/),
-                  (v6/*:: as any*/),
+                  (v7/*:: as any*/),
+                  (v8/*:: as any*/),
                   (v11/*:: as any*/),
                   (v0/*:: as any*/),
                   {
@@ -529,8 +529,8 @@ v14 = [
                     "name": "botUserId",
                     "storageKey": null
                   },
-                  (v9/*:: as any*/),
-                  (v2/*:: as any*/),
+                  (v10/*:: as any*/),
+                  (v4/*:: as any*/),
                   {
                     "alias": null,
                     "args": null,
@@ -665,16 +665,16 @@ return {
     "selections": (v14/*:: as any*/)
   },
   "params": {
-    "cacheID": "ebe48fff94e07afebe602145c42dcd9b",
+    "cacheID": "daf7d8b4b6ed323ab1fbdfb4d952babb",
     "id": null,
     "metadata": {},
     "name": "GateConnectorsReadQuery",
     "operationKind": "query",
-    "text": "query GateConnectorsReadQuery {\n  gateConnectors {\n    connectorId\n    displayName\n    channel\n    connection\n    connected\n    enabled\n    error\n    botTokenPresent\n    credentialSource\n    bindingShape\n    bindings {\n      __typename\n      ... on GateConnectorBindingsRead {\n        targets {\n          kind\n          targetId: id\n          keeperName\n          stance {\n            trigger\n            unmentioned\n          }\n        }\n      }\n      ... on GateConnectorBindingsUnreadable {\n        reason\n      }\n    }\n    directMessages {\n      workspaceId\n      rows {\n        __typename\n        ... on GateConnectorDirectMessagesRead {\n          rows {\n            teamId\n            keeperName\n          }\n        }\n        ... on GateConnectorDirectMessagesUnreadable {\n          reason\n        }\n      }\n    }\n    gateway {\n      enabled\n      state\n      botTokenPresent\n      appTokenPresent\n      configState {\n        state\n        reason\n      }\n      triggerPolicy\n      lastReadyAt\n      directory {\n        phase\n        botUserName\n        guildCount\n        authenticationFailed\n        permissionDenied\n        errors\n      }\n      slackApps {\n        apps {\n          kind\n          keeperName\n          phase\n          connected\n          gatewayState\n          botUserId\n          workspaceId\n          error\n          remainingChannels\n          remainingDirectMessages\n        }\n        strayFiles\n        folderError\n      }\n    }\n    imessageConfig {\n      replyMode\n      pollIntervalSec\n      chatDbPath\n      selfChatGuid\n      selfChatGuidConfigured\n      cursorPath\n    }\n    imessage {\n      pollState\n      replyMode\n      selfChatGuid\n      cursorRowid\n      chatDbReadable\n    }\n  }\n}\n"
+    "text": "query GateConnectorsReadQuery {\n  gateConnectors {\n    connectorId\n    displayName\n    channel\n    connection\n    connected\n    enabled\n    configState {\n      state\n      reason\n    }\n    error\n    botTokenPresent\n    credentialSource\n    bindingShape\n    bindings {\n      __typename\n      ... on GateConnectorBindingsRead {\n        targets {\n          kind\n          targetId: id\n          keeperName\n          stance {\n            trigger\n            unmentioned\n          }\n        }\n      }\n      ... on GateConnectorBindingsUnreadable {\n        reason\n      }\n    }\n    directMessages {\n      workspaceId\n      rows {\n        __typename\n        ... on GateConnectorDirectMessagesRead {\n          rows {\n            teamId\n            keeperName\n          }\n        }\n        ... on GateConnectorDirectMessagesUnreadable {\n          reason\n        }\n      }\n    }\n    gateway {\n      enabled\n      state\n      botTokenPresent\n      appTokenPresent\n      triggerPolicy\n      lastReadyAt\n      directory {\n        phase\n        botUserName\n        guildCount\n        authenticationFailed\n        permissionDenied\n        errors\n      }\n      slackApps {\n        apps {\n          kind\n          keeperName\n          phase\n          connected\n          gatewayState\n          botUserId\n          workspaceId\n          error\n          remainingChannels\n          remainingDirectMessages\n        }\n        strayFiles\n        folderError\n      }\n    }\n    imessageConfig {\n      replyMode\n      pollIntervalSec\n      chatDbPath\n      selfChatGuid\n      selfChatGuidConfigured\n      cursorPath\n    }\n    imessage {\n      pollState\n      replyMode\n      selfChatGuid\n      cursorRowid\n      chatDbReadable\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "03aa4bf4314d4e0011bf6c677a15d32b";
+(node as any).hash = "6d93cadfccb3fee6e424ad00dfc6fc14";
 
 export default node;

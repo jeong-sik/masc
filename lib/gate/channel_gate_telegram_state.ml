@@ -51,8 +51,13 @@ let snapshot ?(audit_limit = 10) () : Channel_gate_connector.snapshot =
     Store.read_bindings_result store
     |> Result.map_error Store.binding_store_error_to_string
   in
-  let enabled = Env_config_telegram.is_enabled () in
-  let unavailable_reason = Env_config_telegram.unavailable_reason () in
+  let setting = Env_config_telegram.connector_state () in
+  let config_state : Channel_gate_connector.config_state = match setting with
+    | Enabled -> Config_enabled
+    | Disabled -> Config_disabled
+    | Invalid_configuration reason -> Config_invalid reason in
+  let enabled = setting = Env_config_telegram.Enabled in
+  let unavailable_reason = Env_config_telegram.unavailable_reason_of_state setting in
   let credential_source = Env_config_telegram.credential_source () in
   let configured = Option.is_some (Env_config_telegram.bot_token_opt ()) in
   let available = enabled && configured && Result.is_ok binding_read in
@@ -94,7 +99,6 @@ let snapshot ?(audit_limit = 10) () : Channel_gate_connector.snapshot =
   { available
   ; connected
   ; stale = false
-  ; enabled
   ; error
   ; binding_read
   ; target_rows = Channel_gate_connector.Channel_rows
@@ -107,7 +111,7 @@ let snapshot ?(audit_limit = 10) () : Channel_gate_connector.snapshot =
   ; workspace_id = None
   ; imessage = None
   ; imessage_config = None
-  ; gateway = None
+  ; runtime = Channel_gate_connector.Polling config_state
   ; details =
       [ "capabilities", Channel_gate_connector_capability.all_json
       ; "status_source", `String "in_process_gateway"

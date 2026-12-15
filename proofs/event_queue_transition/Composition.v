@@ -3,7 +3,10 @@
     the queue observations refer to that item's post at its producer.
     [queue_ok] is the result of the strict snapshot transaction, including
     admission or import of retained history on Insert. An OK notification
-    is neither required nor sufficient. The no-Keeper path has a separate
+    is neither required nor sufficient. [returned] is true only after the
+    receiving marker has matched and been synced. Failure of this check
+    aborts admission. [sync_ok] refers to the separate verdict digest.
+    The no-Keeper path has a separate
     routing check and cannot be used as a queue receipt. *)
 From Coq Require Import List Bool.
 From MascTaskLifecycle Require TaskLifecycleLaws.
@@ -18,6 +21,24 @@ Module A := Q.VerdictArchive.
 Module R := Q.ReturnedVerdict.
 
 Module Approval.
+
+(** [finish] proposes the new rows. Only the primary write installs
+    them. A mirror failure after that commit does not roll it back.
+    A failed call alone cannot establish which rows another caller reads. *)
+Inductive primary := Unchanged | Committed | Unknown.
+
+Definition persisted {A : Type} (prior : A) (proposal : option A) status :=
+  match proposal, status with
+  | None, _ | Some _, Unchanged => Some prior
+  | Some next, Committed => Some next
+  | Some _, Unknown => None
+  end.
+
+Theorem write_boundaries {A : Type} (prior next : A) :
+  persisted prior (Some next) Unchanged = Some prior /\
+  persisted prior (Some next) Committed = Some next /\
+  persisted prior (Some next) Unknown = None.
+Proof. repeat split; reflexivity. Qed.
 
 Definition evidence prior returned pending past (sync_ok queue_ok : bool) :=
   let file_ok :=
@@ -85,7 +106,7 @@ Proof.
   apply finish_iff in E. destruct E as (_ & _ & [Only _] & _). congruence.
 Qed.
 
-Theorem cannot_ack_twice before after first second prior received pending past
+Theorem cannot_republish before after first second prior received pending past
     sync_ok queue_ok rest :
   finish before after first second prior received pending past sync_ok queue_ok =
     Some rest ->
@@ -100,11 +121,54 @@ Proof.
     submission item). reflexivity.
 Qed.
 
+(** A second publisher may already have passed its first check before
+    the first acknowledgement committed. It must inspect the new rows
+    under the lock. The pre-commit observation can be arbitrary. *)
+Theorem racing_ack before after first second prior received pending past
+    sync_ok queue_ok rest :
+  finish before after first second prior received pending past sync_ok queue_ok =
+    Some rest ->
+  forall earlier a b digest returned now history synced persisted_queue,
+    finish earlier rest a b digest returned now history synced persisted_queue = None.
+Proof.
+  unfold finish at 1.
+  destruct (D.inspect _ _ _ _ _ before), first; try discriminate.
+  intros Ack earlier a b digest returned now history synced persisted_queue.
+  pose proof (C.cannot_reissue row target submission equal item eq_spec _ _ _ _ Ack
+    submission item) as Gone.
+  unfold finish, C.confirm. rewrite Gone.
+  destruct (D.inspect _ _ _ _ _ earlier), a; reflexivity.
+Qed.
+
+(** Under a live second read, observed removal of this obligation
+    in the immediate post-state is equivalent to a committed proposal.
+    An uncertain write does not establish absence. *)
+Theorem retirement_iff before after first second prior received pending past
+    sync_ok queue_ok status :
+  live after ->
+  let proposal := finish before after first second prior received pending past
+                         sync_ok queue_ok in
+  (exists rows, persisted after proposal status = Some rows /\ filter target rows = []) <->
+  status = Committed /\ exists rows, proposal = Some rows.
+Proof.
+  intros [Live _] proposal. destruct proposal as [rest|] eqn:P.
+  - assert (Gone : filter target rest = []).
+    { apply finish_iff in P. destruct P as (_ & _ & _ & _ & _ & ->).
+      clear Live. induction after as [|h t IH]; simpl; auto.
+      destruct (target h) eqn:E; simpl; rewrite ?E; auto. }
+    destruct status; cbn.
+    + split; [intros (rows & E & H); inversion E; congruence|intuition discriminate].
+    + split; intro; eauto.
+    + split; [intros (? & E & _); discriminate|intuition discriminate].
+  - split; [intros (rows & E & H); inversion E; congruence|].
+    intros (_ & ? & E); discriminate.
+Qed.
+
 (** A consumed post can disappear from pending between publication and a
     retried reconciliation. A matching terminal observation, or its durable
     digest, can finish the handoff. Neither permits inserting the post again. *)
-Theorem after_consumption before after first second archived sync_ok queue_ok rest :
-  let prior := if archived : bool then A.Finished else A.Missing in
+Theorem after_consumption before after first second (archived : bool) sync_ok queue_ok rest :
+  let prior := if archived then A.Finished else A.Missing in
   let past := if archived then V.Absent else V.observe true true true in
   A.route prior false V.Absent past <> R.Ordinary Q.Receipt.Insert /\
   (finish before after first second prior false V.Absent past sync_ok queue_ok =
@@ -135,6 +199,76 @@ Proof.
     tauto.
   - rewrite T.Rejection.unconfirmed. intuition discriminate.
 Qed.
+Section Returned.
+Context {actor stamp verification text : Type}.
+Variable same : actor -> actor -> bool.
+Hypothesis owner_eq : forall x y, same x y = true <-> x = y.
+Variable producer : actor.
+
+Definition running (s : option (T.status actor stamp verification text)) :=
+  match s with Some (T.InProgress owner _) => Some owner | _ => None end.
+
+Definition active d a s := T.Rejection.active same producer d a (running s).
+
+Lemma active_iff d a s :
+  active d a s = true <->
+  (exists start, s = Some (T.InProgress producer start)) /\ d = false /\ a = false.
+Proof.
+  unfold active. rewrite T.Rejection.active_iff by exact owner_eq.
+  split.
+  - intros (R & -> & ->). destruct s as [[]|]; cbn in R; try discriminate.
+    inversion R; subst. repeat split; eauto.
+  - intros ([start ->] & -> & ->). auto.
+Qed.
+
+Definition reject before delivered d a s after receipts d' a' s'
+    prior received pending past sync_ok queue_ok :=
+  match D.inspect row target submission equal item before with
+  | D.Current =>
+    if negb (existsb target delivered) && active d a s
+    then T.Rejection.finish row target submission equal item (active d' a' s')
+      (evidence prior received pending past sync_ok queue_ok) after receipts
+    else None
+  | D.Retired | D.Conflict => None
+  end.
+
+Theorem reject_iff before delivered d a s after receipts d' a' s'
+    prior received pending past sync_ok queue_ok rest marked :
+  reject before delivered d a s after receipts d' a' s'
+    prior received pending past sync_ok queue_ok = Some (rest,marked) <->
+  live before /\ existsb target delivered = false /\
+  ((exists t, s = Some (T.InProgress producer t)) /\ d = false /\ a = false) /\
+  evidence prior received pending past sync_ok queue_ok = C.Queue_committed /\
+  existsb target receipts = false /\ live after /\
+  ((exists t, s' = Some (T.InProgress producer t)) /\ d' = false /\ a' = false) /\
+  rest = filter (fun r => negb (target r)) after /\ marked = item :: receipts.
+Proof.
+  unfold reject. rewrite <- !active_iff.
+  assert (H : live before <-> D.inspect row target submission equal item before = D.Current)
+    by (symmetry; apply D.current_iff; exact eq_spec).
+  rewrite H. destruct (D.inspect _ _ _ _ _ before);
+    try (split; intuition congruence).
+  destruct (negb _ && _) eqn:E.
+  - rewrite rejection_retained. apply andb_true_iff in E.
+    destruct E as [No Live]. apply negb_true_iff in No. tauto.
+  - split; [discriminate|].
+    intros (_ & No & Live & _). rewrite No, Live in E. discriminate.
+Qed.
+
+Theorem changed_owner before delivered d a s after receipts d' a' other start
+    prior received pending past sync_ok queue_ok status :
+  other <> producer ->
+  persisted (after,receipts)
+    (reject before delivered d a s after receipts d' a'
+       (Some (T.InProgress other start)) prior received pending past sync_ok queue_ok)
+    status = Some (after,receipts).
+Proof.
+  intro Ne. destruct (reject _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _) as [[rest marked]|] eqn:E;
+    [|reflexivity].
+  apply reject_iff in E. destruct E as (_ & _ & _ & _ & _ & _ & [[t F] _] & _).
+  congruence.
+Qed.
+End Returned.
 End Source.
 
 Section Completion.

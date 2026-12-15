@@ -146,9 +146,14 @@ Print Assumptions VerdictProducer.approved_projection.
 Print Assumptions Composition.Approval.publication_iff.
 Print Assumptions Composition.Approval.finish_iff.
 Print Assumptions Composition.Approval.replacement_survives.
-Print Assumptions Composition.Approval.cannot_ack_twice.
+Print Assumptions Composition.Approval.cannot_republish.
 Print Assumptions Composition.Approval.after_consumption.
 Print Assumptions Composition.Approval.rejection_retained.
 Print Assumptions Composition.Approval.done_twice.
 Print Assumptions Composition.Approval.failed_digest_sync_control.
 Print Assumptions Composition.Approval.same_post_changed_payload_control.
+Print Assumptions Composition.Approval.write_boundaries.
+Print Assumptions Composition.Approval.racing_ack.
+Print Assumptions Composition.Approval.reject_iff.
+Print Assumptions Composition.Approval.changed_owner.
+Print Assumptions Composition.Approval.retirement_iff.

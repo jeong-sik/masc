@@ -1,22 +1,22 @@
 (** Read-only Fusion run detail projected from the run registry and Board's
     exact typed-origin index. *)
 
-type evidence_status =
+type evidence_status = Fusion_run_projection.evidence_status =
   | Recorded
   | Pending
   | Absent
 
-type evidence =
+type evidence = Fusion_run_projection.evidence =
   { status : evidence_status
   ; post : Board.post option
   }
 
-type detail =
+type detail = Fusion_run_projection.detail =
   { run : Fusion_run_registry.run
   ; evidence : evidence
   }
 
-type lookup =
+type lookup = Fusion_run_projection.lookup =
   | Found of detail
   | Run_absent  (** The registry holds no run of this id. *)
   | Run_hidden

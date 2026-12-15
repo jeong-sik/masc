@@ -1,19 +1,21 @@
-type evidence_status =
+module Projection = Fusion_run_projection
+
+type evidence_status = Projection.evidence_status =
   | Recorded
   | Pending
   | Absent
 
-type evidence =
+type evidence = Projection.evidence =
   { status : evidence_status
   ; post : Board.post option
   }
 
-type detail =
+type detail = Projection.detail =
   { run : Fusion_run_registry.run
   ; evidence : evidence
   }
 
-type lookup =
+type lookup = Projection.lookup =
   | Found of detail
   | Run_absent
   | Run_hidden
@@ -26,32 +28,12 @@ let evidence_status_to_string = function
   | Absent -> "absent"
 ;;
 
-let has_exact_fusion_origin ~run_id (post : Board.post) =
-  match post.origin with
-  | Some { source = Some source; fusion_run_id = Some origin_run_id; _ } ->
-    String.equal source "fusion" && String.equal origin_run_id run_id
-  | Some _ | None -> false
-;;
-
-(* RFC keeper-events-reach-their-readers D6: a run is shown only to a caller
-   who reads its Keeper with [Private_read]. *)
 let find ~reader ~reads_keeper ~registry ~run_id =
-  match Fusion_run_registry.get registry ~run_id with
-  | None -> Run_absent
-  | Some run when not (reads_keeper run.Fusion_run_registry.keeper) -> Run_hidden
-  | Some run ->
-    let post =
-      match Board_dispatch.find_post_by_run_id ~reader ~run_id with
-      | Some post when has_exact_fusion_origin ~run_id post -> Some post
-      | Some _ | None -> None
-    in
-    let status =
-      match post, run.status with
-      | Some _, _ -> Recorded
-      | None, Fusion_run_registry.Running -> Pending
-      | None, Fusion_run_registry.Completed _ -> Absent
-    in
-    Found { run; evidence = { status; post } }
+  Projection.lookup_run
+    ~reads_keeper
+    ~find_run:(fun ~run_id -> Fusion_run_registry.get registry ~run_id)
+    ~find_post:(fun ~run_id -> Board_dispatch.find_post_by_run_id ~reader ~run_id)
+    ~run_id
 ;;
 
 let evidence_to_yojson evidence =
@@ -72,32 +54,24 @@ let to_yojson ~generated_at detail =
     ]
 ;;
 
-let historical_reference (post : Board.post) run_id =
+let historical_reference_to_yojson (h : Projection.historical_reference) =
   `Assoc
-    [ "run_id", `String run_id
-    ; "post_id", `String (Board.Post_id.to_string post.id)
-    ; "title", `String post.title
-    ; "created_at", `Float post.created_at
+    [ "run_id", `String h.run_id
+    ; "post_id", `String h.post_id
+    ; "title", `String h.title
+    ; "created_at", `Float h.created_at
     ]
 ;;
 
-module Run_ids = Set.Make (String)
-
 let historical_evidence ~reader ~runs =
-  let retained = Run_ids.of_list
-      (List.map (fun (run : Fusion_run_registry.run) -> run.run_id) runs) in
-  Board_dispatch.list_posts_by_run_origin ~reader ()
-  |> List.filter_map (fun (post : Board.post) ->
-       match post.origin with
-       | Some { source = Some "fusion"; fusion_run_id = Some run_id; _ }
-         when not (Run_ids.mem run_id retained) ->
-         Some (historical_reference post run_id)
-       | Some _ | None -> None)
+  let posts = Board_dispatch.list_posts_by_run_origin ~reader () in
+  Projection.historical_evidence_from_posts ~runs ~posts
+  |> List.map historical_reference_to_yojson
 ;;
 
 let replay_to_yojson = function
-  | Run_registry_core.Not_replayed -> `Assoc ["status", `String "not_replayed"]
-  | Run_registry_core.Log_absent -> `Assoc ["status", `String "absent"]
+  | Run_registry_core.Not_replayed -> `Assoc [ "status", `String "not_replayed" ]
+  | Run_registry_core.Log_absent -> `Assoc [ "status", `String "absent" ]
   | Run_registry_core.Replayed report ->
       `Assoc
         [ "status", `String (if report.reached_end then "complete" else "incomplete")
@@ -112,9 +86,7 @@ let list_response ~reader ~reads_keeper ~generated_at ~registry =
   (* [historical_evidence] reads the Board by [reader]'s rule and takes every
      retained run: a run the registry still holds is not historical, whoever
      may read its Keeper. *)
-  let readable =
-    List.filter (fun (run : Fusion_run_registry.run) -> reads_keeper run.keeper) runs
-  in
+  let readable = Projection.readable_runs ~reads_keeper runs in
   `Assoc
     [ "generated_at", `String generated_at
     ; (* The replay counts are the registry's, summed over every Keeper. They
@@ -144,10 +116,14 @@ let detail_response ~reader ~reads_keeper ~generated_at ~registry ~path =
       match find ~reader ~reads_keeper ~registry ~run_id with
       | Run_absent ->
         not_found
-          (match Board_dispatch.find_post_by_run_id ~reader ~run_id with
-           | Some post when has_exact_fusion_origin ~run_id post ->
-               historical_reference post run_id
-           | Some _ | None -> `Null)
+          (match
+             Projection.find_historical_reference
+               ~find_post:(fun ~run_id ->
+                 Board_dispatch.find_post_by_run_id ~reader ~run_id)
+               ~run_id
+           with
+           | Some h -> historical_reference_to_yojson h
+           | None -> `Null)
       | Run_hidden ->
         (* Answered as a run the registry does not hold and the Board never
            recorded. A Board reference here would show that the run exists,

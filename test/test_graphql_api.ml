@@ -893,6 +893,8 @@ let test_permission_set_narrowing_denies_reads () =
       , "{ goalCandle(goalId: \"g1\", expectedBasePath: \"/tmp\", expectedMascRoot: \"/tmp/.masc\") { __typename } }" )
     ; ("dashboardTools", "{ dashboardTools { __typename } }")
     ; ("providerUsageHistory", "{ providerUsageHistory { __typename } }")
+    ; ("fusionRuns", "{ fusionRuns { generatedAt count } }")
+    ; ("fusionRun", "{ fusionRun(runId: \"r1\") { __typename } }")
     ];
   let gid = Graphql_api.encode_global_id Graphql_api.Goal_node "missing-goal" in
   let denied_node =
@@ -975,6 +977,8 @@ let test_permission_set_narrowing_denies_reads () =
     ; "keeperSandbox"
     ; "candleLedger"
     ; "dashboardTools"
+    ; "fusionRuns"
+    ; "fusionRun"
     ; "tuiPreferences"
     ; "node"
     ];
@@ -4293,6 +4297,8 @@ let test_runtime_defaults_query () =
       , "{ goalCandle(goalId: \"g1\", expectedBasePath: \"/tmp\", expectedMascRoot: \"/tmp/.masc\") { __typename } }" )
     ; ("dashboardTools", "{ dashboardTools { __typename } }")
     ; ("providerUsageHistory", "{ providerUsageHistory { __typename } }")
+    ; ("fusionRuns", "{ fusionRuns { generatedAt count } }")
+    ; ("fusionRun", "{ fusionRun(runId: \"r1\") { __typename } }")
     ]
 
 (* 18. Query.taskLoop(window: $window) accepts JSON string enum variables

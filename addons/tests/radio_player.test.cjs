@@ -1840,6 +1840,56 @@ test("a pause during the first YouTube load survives a later HTML5 error", async
   }
 });
 
+test("a failed YouTube replacement still counts before the first poll on tab return", async () => {
+  const r = videoReceiver({ delayReady: true });
+  const song = track("live", { video: "A".repeat(11) });
+  r.radio.sync(song);
+  await flush();
+  r.ready();
+  await flush();
+  r.buffer();
+  r.failed(5);
+  r.radio.sync(song, 10);
+  await flush();
+  const replacement = r.events;
+  r.radio.onVisible();
+  r.failed(5);
+  await flush();
+  r.radio.sync({ ...song }, 20);
+  await flush();
+  assert.equal(r.events, replacement);
+  assert.equal(r.radio.youtubePlayback(), "retry");
+  r.radio.unmuteNow();
+  await flush();
+  r.ready();
+  await flush();
+  assert.deepEqual(r.loads, [2, 22]);
+  r.radio.stop();
+});
+
+test("a paused standalone stage honors Hear on return unless paused again", async () => {
+  for (const pausedAgain of [false, true]) {
+    const r = videoReceiver();
+    const stage = { id: "intro", show_video: true, video: "A".repeat(11), elapsed: 2, duration: 120 };
+    const air = { state: "live", stage, playing: null };
+    r.radio.sync(air);
+    await flush();
+    r.buffer();
+    r.pause();
+    r.failed(5);
+    r.radio.onVisible();
+    r.radio.unmuteNow();
+    await flush();
+    assert.deepEqual(r.loads, [2]);
+    if (pausedAgain) r.pause();
+    r.radio.sync({ ...air }, 20);
+    await flush();
+    assert.deepEqual(r.loads, pausedAgain ? [2] : [2, 22]);
+    assert.equal(r.radio.youtubePlayback(), pausedAgain ? "retry" : "waiting");
+    r.radio.stop();
+  }
+});
+
 test("a stage replacement that fails to initialize waits for the listener", async () => {
   for (const withLine of [false, true]) {
     const r = videoReceiver({ delayReady: true });

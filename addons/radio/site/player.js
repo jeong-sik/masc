@@ -2396,7 +2396,8 @@
 
   async function playYouTube(videoId, clock, mySeq) {
     if (!VIDEO_RE.test(videoId)) return;
-    ytRetry = currentYouTubeRetry();
+    const retry = currentYouTubeRetry();
+    ytRetry = retry;
     clearYouTubeBufferWatch();
     stopVoice();
     stopDirectAudio();
@@ -2419,7 +2420,12 @@
     ytJoining = true;
     ytLastSeek = null;
     listening?.render(listening.slot(lastSyncOnAir));
-    const p = await ensureYouTubePlayer();
+    // A tab return can retire this caller while its replacement frame
+    // initializes. The next poll must inherit the failure as well as success.
+    const ready = retry?.initializing || ensureYouTubePlayer();
+    if (retry?.replace) retry.initializing = ready;
+    const p = await ready;
+    if (retry?.replace) retry.initializing = null;
     if (mySeq !== seq || !tuned || activeSource !== "youtube" || !ytClock) return;
     const offset = ytClock.position();
     if (offset >= ytClock.end) {
@@ -3009,7 +3015,8 @@
       // PLAYING or another PAUSED replaces it before this handoff.
       if (restoring && ytBufferPause?.seq === seq && ytBufferPause.retryOnReturn) {
         ytBufferPause.retryOnReturn = false;
-        if (activeChannelId === previousChannel && seg?.id === activeSegId && !musicSilent()) {
+        const id = seg ? seg.id : stage && `stage-yt:${stage.id}`;
+        if (activeChannelId === previousChannel && id === activeSegId && !musicSilent()) {
           ytBufferPause = null;
           ytLoadKey = null;
           ytRetry = null;

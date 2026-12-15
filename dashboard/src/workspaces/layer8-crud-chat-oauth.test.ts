@@ -136,6 +136,18 @@ function setupInventoryCodexGql(displayName: string) {
   }
 }
 
+function emptyDashboardToolsGql() {
+  return {
+    data: {
+      dashboardTools: {
+        __typename: 'DashboardToolsReady',
+        tools: [],
+        usageByTool: [],
+      },
+    },
+  }
+}
+
 function emptyToolSeriesGql() {
   return {
     data: {
@@ -1524,7 +1536,7 @@ candidates = ["safe.model"]
       if (graphqlOp(url) === 'ToolsTabToolSeriesQuery') {
         return jsonResponse(emptyToolSeriesGql())
       }
-      if (url === '/api/v1/dashboard/tools') return jsonResponse({ tools: [] })
+      if (graphqlOp(url) === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       if (isKeepersRosterGqlUrl(url)) {
         return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [{ name: 'sangsu' }, { name: 'code-reviewer-sister' }] }))
       }
@@ -1701,6 +1713,7 @@ candidates = ["safe.model"]
         })
       }
       if (graphqlOp(url) === 'ToolsTabToolSeriesQuery') return jsonResponse(emptyToolSeriesGql())
+      if (graphqlOp(url) === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       return jsonResponse({})
     }) as typeof fetch
 
@@ -1766,6 +1779,7 @@ candidates = ["safe.model"]
         })
       }
       if (graphqlOp(url) === 'ToolsTabToolSeriesQuery') return jsonResponse(emptyToolSeriesGql())
+      if (graphqlOp(url) === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       return jsonResponse({})
     }) as typeof fetch
 
@@ -1812,6 +1826,7 @@ candidates = ["safe.model"]
         return new Promise<Response>(resolve => { answer = resolve })
       }
       if (graphqlOp(url.toString()) === 'ToolsTabToolSeriesQuery') return jsonResponse(emptyToolSeriesGql())
+      if (graphqlOp(url.toString()) === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       return jsonResponse({})
     }) as typeof fetch
     render(html`<${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
@@ -1843,6 +1858,7 @@ candidates = ["safe.model"]
         ] })
       }
       if (graphqlOp(url.toString()) === 'ToolsTabToolSeriesQuery') return jsonResponse(emptyToolSeriesGql())
+      if (graphqlOp(url.toString()) === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       return jsonResponse({})
     }) as typeof fetch
     render(html`<${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
@@ -1877,6 +1893,7 @@ candidates = ["safe.model"]
         return jsonResponse({ providers: [] })
       }
       if (graphqlOp(url.toString()) === 'ToolsTabToolSeriesQuery') return jsonResponse(emptyToolSeriesGql())
+      if (graphqlOp(url.toString()) === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       return jsonResponse({})
     }) as typeof fetch
     // Keep the same workspace instance so its own epoch handling is exercised.
@@ -1909,6 +1926,7 @@ candidates = ["safe.model"]
         return jsonResponse({ providers: [] })
       }
       if (graphqlOp(url.toString()) === 'ToolsTabToolSeriesQuery') return jsonResponse(emptyToolSeriesGql())
+      if (graphqlOp(url.toString()) === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       return jsonResponse({})
     }) as typeof fetch
     render(html`<${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
@@ -1994,6 +2012,7 @@ candidates = ["safe.model"]
       if (url.endsWith('/identity-switch')) switches.push(url)
       if (url === '/api/v1/keepers/oauth/disconnect') disconnected.push(JSON.parse(String(init?.body)).keeper)
       if (graphqlOp(url) === 'ToolsTabToolSeriesQuery') return jsonResponse(emptyToolSeriesGql())
+      if (graphqlOp(url) === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       return jsonResponse({})
     }) as typeof fetch
     render(html`<${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
@@ -2034,6 +2053,7 @@ candidates = ["safe.model"]
         return jsonResponse({ authorize_url: 'https://example.invalid/authorize', attempt_id: 'attempt-alpha' })
       }
       if (graphqlOp(url) === 'ToolsTabToolSeriesQuery') return jsonResponse(emptyToolSeriesGql())
+      if (graphqlOp(url) === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       return jsonResponse({})
     }) as typeof fetch
     const click = (text: string) => {
@@ -2086,7 +2106,7 @@ candidates = ["safe.model"]
       if (graphqlOp(url) === 'ToolsTabToolSeriesQuery') {
         return jsonResponse(emptyToolSeriesGql())
       }
-      if (url === '/api/v1/dashboard/tools') return jsonResponse({ tools: [] })
+      if (graphqlOp(url) === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       if (isKeepersRosterGqlUrl(url)) return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [] }))
       if (url.startsWith('/graphql?query=') && url.includes('operationName=DashboardShellGroupsQuery')) {
         return jsonResponse({

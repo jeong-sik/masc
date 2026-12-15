@@ -38,12 +38,13 @@ let prepare ?(during=Fun.id) ?(authorized=fun () -> true) ?(discovered_at=sent_t
   in
   env.prepare ~authorized ~discovered_at ~send
 
-let stream ?(acknowledge=true) ?(close=`Change) f =
+let stream ?(acknowledge=true) ?(cancel=false) ?(close=`Change) f =
   let stream ~url:_ ~headers:_ ~body ~on_response ~on_chunk =
     let id = Yojson.Safe.from_string body |> Yojson.Safe.Util.member "id" in
     let send json = on_chunk ("data: " ^ Yojson.Safe.to_string json ^ "\n\n") in
     on_response ~status:200 ~headers:["content-type","text/event-stream"];
     if acknowledge then send (Server.acknowledgement ~subscription_id:id offered);
+    if cancel then send (Server.cancellation ~subscription_id:id ~reason:"retiring");
     f ();
     match close with
     | `Complete -> send (Server.completion ~subscription_id:id)
@@ -90,7 +91,7 @@ let revocation fixture () =
     let watch = prepare ~authorized:(fun () -> !allowed) env |> Result.get_ok in
     let transport = stream (fun () -> action env allowed) in
     let seen = ref [] in
-    let result = watch.listen ~transport ~resources:[] ~max_frame_bytes:4096
+    let result = watch.listen ~transport ~on_closing:ignore ~resources:[] ~max_frame_bytes:4096
         ~on_event:(fun event -> seen := event :: !seen; true) in
     check bool (name ^ " ends the observation") true (result = Listen.Stopped);
     check bool "no event after retirement" true (!seen = [Listen.Acknowledged offered]);
@@ -111,6 +112,39 @@ let retired_at_close fixture () =
         ~max_frame_bytes:4096 ~resources:[] ~on_event:(fun _ -> true) in
     check bool "retirement supersedes remote ending" true (ending = Watch.Access_changed))
     [`Complete; `Disconnect]
+
+let refusals fixture () =
+  List.iter (fun (status, reason) ->
+    let state = fixture () in
+    let send ~url:_ ~headers:_ ~body:_ =
+      Ok { Masc_http_client.status; headers=[]; body="" } in
+    check bool "distinguish expired login from refused access" true
+      (state.prepare ~authorized:(fun () -> true) ~discovered_at:sent_time ~send = Error reason))
+    [401, Tools.Watch_login_required; 403, Tools.Watch_refused]
+
+let cancelling fixture () =
+  Eio_main.run @@ fun _ ->
+  List.iter (fun (complete, expected) ->
+    let state = fixture () in
+    let clock = Eio_mock.Clock.make () in
+    Eio_mock.Clock.set_time clock 0.;
+    Eio.Switch.run @@ fun sw ->
+    let entered, notify = Eio.Promise.create () and cleaned = ref false in
+    let transport = stream ~cancel:true ~close:`Complete (fun () ->
+        Eio.Promise.resolve notify ();
+        Fun.protect ~finally:(fun () -> cleaned := true) (fun () ->
+          if complete then Eio.Fiber.yield () else Eio.Fiber.await_cancel ())) in
+    let work = Eio.Fiber.fork_promise ~sw (fun () ->
+        Watch.run ~clock ~heartbeat_s:2. ~opening_timeout_s:1.
+          ~authorized:(fun () -> true) ~heartbeat:(fun () -> true)
+          ~prepare:(fun () -> prepare state) ~transport ~max_frame_bytes:4096
+          ~resources:[] ~on_event:(fun _ -> true)) in
+    Eio.Promise.await entered;
+    Eio.Fiber.yield ();
+    if not complete then Eio_mock.Clock.set_time clock 2.;
+    check bool "closing deadline or matching completion" true (Eio.Promise.await_exn work = Watch.Remote expected);
+    check bool "cancelled peer released" true !cleaned)
+    [false, Listen.Cancelled; true, Listen.Completed]
 
 let silent fixture () =
   Eio_main.run @@ fun _ ->
@@ -145,5 +179,7 @@ let cases fixture = "live catalog watch", [
   test_case "sends only for a current, authorized selection" `Quick (refuses_obsolete fixture);
   test_case "switch, credential, disconnect and logout invalidate a stream" `Quick (revocation fixture);
   test_case "recheck access on remote completion" `Quick (retired_at_close fixture);
+  test_case "a cancellation has a bounded wait for completion" `Quick (cancelling fixture);
+  test_case "discovery authentication and permission failures" `Quick (refusals fixture);
   test_case "silent opening and idle disconnection cancel the request" `Quick (silent fixture);
 ]

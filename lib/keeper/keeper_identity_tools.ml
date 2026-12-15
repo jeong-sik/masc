@@ -1518,6 +1518,7 @@ type catalog_watch_error =
   | Watch_changed
   | Watch_login_required
   | Watch_delegated
+  | Watch_refused
   | Watch_discovery_failed
 
 type catalog_watch = {
@@ -1526,6 +1527,7 @@ type catalog_watch = {
     transport:Mcp_client_listen.transport ->
     max_frame_bytes:int ->
     resources:string list ->
+    on_closing:(unit -> unit) ->
     on_event:(Mcp_client_listen.event -> bool) ->
     Mcp_client_listen.ending;
 }
@@ -1604,17 +1606,18 @@ let prepare_catalog_watch ~(post : Mcp_client.post) ~config ~keeper_name
       ~url:provider.mcp_url ~access_token:stored_token with
     | _ when not (current ()) -> Error Watch_changed
     | Error (Mcp_client.Unauthorized _) -> Error Watch_login_required
+    | Error (Mcp_client.Http {status = 403; _}) -> Error Watch_refused
     | Error (Mcp_client.Rpc {code = -32601; _}) -> Ok None
     | Error (Mcp_client.Rpc _ | Transport _ | Unsent _ | Unsendable _ | Http _ | Input_required _
              | Tool_schema_changed | Tool_not_in_catalog | Before_tool_call _ | Malformed _) ->
         Error Watch_discovery_failed
     | Ok peer -> Ok peer in
-  let listen ~transport ~max_frame_bytes ~resources ~on_event =
+  let listen ~transport ~max_frame_bytes ~resources ~on_closing ~on_event =
     match peer with
     | None -> Mcp_client_listen.Unsupported
     | Some client ->
       if not (current ()) then Mcp_client_listen.Stopped else
-      Mcp_client.listen ~transport ~max_frame_bytes ~resources client
+      Mcp_client.listen ~transport ~max_frame_bytes ~resources ~on_closing client
         ~on_event:(fun event -> current () && on_event event)
   in
   Ok { current; listen }

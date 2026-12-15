@@ -476,6 +476,7 @@ type catalog_watch_error =
   | Watch_changed
   | Watch_login_required
   | Watch_delegated
+  | Watch_refused
   | Watch_discovery_failed
 
 type catalog_watch = private {
@@ -484,6 +485,7 @@ type catalog_watch = private {
     transport:Mcp_client_listen.transport ->
     max_frame_bytes:int ->
     resources:string list ->
+    on_closing:(unit -> unit) ->
     on_event:(Mcp_client_listen.event -> bool) ->
     Mcp_client_listen.ending;
 }

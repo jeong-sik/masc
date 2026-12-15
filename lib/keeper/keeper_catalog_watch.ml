@@ -21,7 +21,17 @@ let run ~clock ~heartbeat_s ~opening_timeout_s ~authorized ~heartbeat ~prepare
          | Mcp_client_listen.Acknowledged _ -> acknowledged := true
          | Tools_changed | Resources_changed | Prompts_changed | Resource_updated _ -> ());
         on_event event in
-      let ending = feed.listen ~transport ~max_frame_bytes ~resources ~on_event:emit in
+      (* A server can cancel without a final result. Give a split completion
+         one heartbeat to arrive, without timing out a quiet live stream. *)
+      let closing, notified = Eio.Promise.create () in
+      let await_completion () =
+        Eio.Promise.await closing;
+        Eio.Time.sleep clock heartbeat_s;
+        Mcp_client_listen.Cancelled in
+      let listen () =
+        feed.listen ~transport ~max_frame_bytes ~resources ~on_event:emit
+          ~on_closing:(fun () -> Eio.Promise.resolve notified ()) in
+      let ending = Eio.Fiber.first listen await_completion in
       if not (feed.current ()) then Access_changed else
       match ending with
       | Mcp_client_listen.Stopped -> Viewer_closed

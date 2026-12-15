@@ -6,21 +6,32 @@ type origin = {
   output_id : string; identity : Lane_webhook_config.identity; protocol : Lane_webhook_config.protocol;
   principal_fingerprint : string; authority_revision : string; configuration_revision : string;
 }
+(** Who named the arrival. Only a sender's own delivery ID is stored as a
+    delivery and compared for retries; masc names nothing on its behalf. *)
+type source =
+  | Sender of Lane_webhook_wire.delivery
+      (** An authenticated HTTP arrival, with the delivery ID it carried if any. *)
+  | Test_signal  (** The operator's test signal from the Dashboard. *)
 type row = private {
   cloud_event : Lane_webhook_cloudevent.t option;
-  origin : origin; delivery_id : string; event_id : string; body_digest : string;
+  origin : origin; source : source; event_id : string; body_digest : string;
   revision : string; previous : string option; receipt : string; observed_at : float;
 }
 type acceptance = Retained | Already_retained
-type error = Conflicting_delivery | Storage_error of string
+type error =
+  | Conflicting_delivery
+  | Other_format of int64
+      (** The file was written in a stored format this build does not read.
+          Nothing reads or converts it; the operator deletes it. *)
+  | Storage_error of string
 val error_to_string : error -> string
-val admit : config:Workspace.config -> origin:origin -> observed_at:float -> delivery_id:string ->
+val admit : config:Workspace.config -> origin:origin -> observed_at:float -> source:source ->
   cloud_event:Lane_webhook_cloudevent.t option -> body:string ->
   ((row * acceptance), error) result
-(** Ingress supplies the sender's delivery ID or a fresh ID for each unnamed
-    arrival. A repeated scoped delivery names the first row and records an
-    attempt without publishing work. Different bytes, context or authority
-    conflict. *)
+(** A repeated [Sender (Named _)] in the same binding names the first row and
+    records an attempt without publishing work; different bytes, context or
+    authority conflict. An unnamed arrival and a test signal are always a new
+    row with an event ID chosen once at admission. *)
 val envelope : row -> (Patchbay_signal.trigger_envelope, string) result
 val drain : config:Workspace.config -> accept:(row -> (unit, string) result) -> (unit, string) result
 (** Offer the oldest pending row outside its writer transaction. Its chain
@@ -74,3 +85,7 @@ val read_event_ref : decode:decode_payload -> config:Workspace.config -> event:P
 val is_event_id : string -> bool
 (** The canonical wire identifier of a retained webhook source. *)
 val database_path : Workspace.config -> string
+val inspect : base_path:string -> ((string * (unit, string) result) list, string) result
+(** Every stored observation under [base_path], labelled, with the verdict of
+    the reader admission and evidence use. A file in another stored format is
+    one refused entry naming it, and no file is no entries. Opens read-only. *)

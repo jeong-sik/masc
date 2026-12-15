@@ -524,7 +524,7 @@ let poke_inbound_webhook state _actor request reqd =
             Ingress.poke ~config ~installation_id ~binding_id ~expected_source_revision
               ~can_trigger_keeper:can_mutate_keeper ~payload
           with
-          | Ok ({ event_id; acceptance }, delivery_id) ->
+          | Ok { event_id; acceptance } ->
               let state_str =
                 match acceptance with
                 | Lane_webhook_ingress_store.Retained -> "retained"
@@ -533,7 +533,6 @@ let poke_inbound_webhook state _actor request reqd =
               respond_no_store ~status:`Accepted request reqd
                 (`Assoc [
                   "event_id", `String event_id;
-                  "delivery_id", `String delivery_id;
                   "state", `String state_str;
                 ])
           | Error Ingress.Binding_not_found ->

@@ -50,6 +50,15 @@ let record_rejection ~base_path ~(connection : B.connection) ~now ~http_status d
     External_activity_capture.webhook ~base_path ~connection ~key ~at:now ~detail
       (External_activity.Rejected http_status)
 
+let admission_error ~base_path ~connection ~now = function
+  | S.Conflicting_delivery ->
+      record_rejection ~base_path ~connection ~now ~http_status:409
+        External_activity.Delivery_conflict;
+      Delivery_conflict
+  | (Other_format _ | Storage_error _) as error ->
+      Log.Keeper.warn "webhook receipt storage failed: %s" (S.error_to_string error);
+      Service_unavailable
+
 let accept_resolved_http ~allow_challenge ~resolve ~after_commit ~config ~now ~headers ~body =
   let* selected = resolve () |> Result.map_error binding_error in
   let connection = B.inbound_connection selected in
@@ -90,21 +99,9 @@ let accept_resolved_http ~allow_challenge ~resolve ~after_commit ~config ~now ~h
             binding_id=connection.binding_id;output_id=B.output_id selected;identity=connection.identity;
             protocol=connection.protocol;principal_fingerprint=connection.principal_fingerprint;authority_revision=connection.authority_revision;
             configuration_revision=connection.configuration_revision} in
-          (* A sender that names no delivery cannot be told apart from its
-             own retry, so every such arrival is a delivery of its own. *)
-          let delivery_id = match authenticated.delivery with
-            | Lane_webhook_wire.Named id -> id
-            | Unnamed -> "arrival:" ^ Random_id.uuid_v7 () in
-          let* row,acceptance = S.admit ~config ~origin ~observed_at:now ~delivery_id
-              ~cloud_event:authenticated.cloud_event ~body
-            |> Result.map_error (function
-              | S.Conflicting_delivery ->
-                  record_rejection ~base_path ~connection ~now ~http_status:409
-                    External_activity.Delivery_conflict;
-                  Delivery_conflict
-              | Storage_error detail ->
-                  Log.Keeper.warn "webhook receipt storage failed: %s" detail;
-                  Service_unavailable) in
+          let* row,acceptance = S.admit ~config ~origin ~observed_at:now
+              ~source:(S.Sender authenticated.delivery) ~cloud_event:authenticated.cloud_event ~body
+            |> Result.map_error (admission_error ~base_path ~connection ~now) in
           External_activity_capture.webhook ~base_path ~connection
             ~key:row.event_id ~at:row.observed_at ~receipt_id:row.event_id Received;
           after_commit row;
@@ -148,27 +145,30 @@ let poke ~config ~installation_id ~binding_id ~expected_source_revision ~can_tri
   let* selected = resolve () in
   let connection = B.inbound_connection selected in
   let base_path = config.Workspace.base_path in
-  let delivery_id = "poke:" ^ Random_id.uuid_v7 () in
+  (* The masc and CloudEvents bodies must carry an ID to be readable as
+     what they are. It labels the body only: the stored row is a test
+     signal, which keeps no delivery. *)
+  let body_id = Random_id.uuid_v7 () in
   let* wire_json =
     match connection.protocol with
     | Lane_webhook_config.Discord_v1 -> Error Authentication_failed
-    | Masc_v1 -> Ok (`Assoc ["delivery_id", `String delivery_id; "payload", payload])
+    | Masc_v1 -> Ok (`Assoc ["delivery_id", `String body_id; "payload", payload])
     | Cloudevents_v1 | Cloudevents_hmac_v1 ->
-        Ok (`Assoc ["specversion",`String "1.0";"id",`String delivery_id;
+        Ok (`Assoc ["specversion",`String "1.0";"id",`String body_id;
                     "source",`String "urn:masc:operator";"type",`String "masc.webhook.test";"data",payload])
     | Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Linear_v1 | Vercel_v1 | Hmac_sha256_v1 | Bearer_v1 ->
         Ok payload
   in
   let body = Yojson.Safe.to_string wire_json in
-  let* delivery_id, cloud_event = match connection.protocol with
+  let* cloud_event = match connection.protocol with
     | Cloudevents_v1 | Cloudevents_hmac_v1 ->
         Lane_webhook_cloudevent.decode ~allow_binary:false
           ~headers:["Content-Type","application/cloudevents+json"] ~body
-        |> Result.map (fun (context,_) -> Lane_webhook_cloudevent.delivery_id context, Some context)
+        |> Result.map (fun (context,_) -> Some context)
         |> Result.map_error (fun reason -> Invalid_payload reason)
     | Masc_v1 | Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1
     | Linear_v1 | Hmac_sha256_v1 | Vercel_v1 | Bearer_v1 ->
-        Ok (delivery_id, None)
+        Ok None
   in
   let now = Time_compat.now () in
   if not (String.is_valid_utf_8 body) then begin
@@ -197,20 +197,13 @@ let poke ~config ~installation_id ~binding_id ~expected_source_revision ~can_tri
       configuration_revision = connection.configuration_revision;
     } in
     let* row, acceptance =
-      S.admit ~config ~origin ~observed_at:now ~delivery_id ~cloud_event ~body
-      |> Result.map_error (function
-        | S.Conflicting_delivery ->
-            record_rejection ~base_path ~connection ~now ~http_status:409
-              External_activity.Delivery_conflict;
-            Delivery_conflict
-        | Storage_error detail ->
-            Log.Keeper.warn "webhook receipt storage failed: %s" detail;
-            Service_unavailable)
+      S.admit ~config ~origin ~observed_at:now ~source:S.Test_signal ~cloud_event ~body
+      |> Result.map_error (admission_error ~base_path ~connection ~now)
     in
     External_activity_capture.webhook ~base_path ~connection
       ~key:row.event_id ~at:row.observed_at ~receipt_id:row.event_id Received;
     offer ~config row;
-    Ok ({ event_id = row.event_id; acceptance }, delivery_id)
+    Ok { event_id = row.event_id; acceptance }
 
 let read_evidence ~config ~access ~event_id =
   S.evidence ~decode:Lane_webhook_wire.payload ~config ~access ~event_id

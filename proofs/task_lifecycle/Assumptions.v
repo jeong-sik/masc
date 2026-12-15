@@ -85,3 +85,6 @@ Print Assumptions Composition.Capture.host_submission_iff.
 Print Assumptions Composition.Capture.refused_retains_task.
 Print Assumptions Composition.Capture.stale_after_capture.
 Print Assumptions Composition.Capture.approved_producer.
+Print Assumptions Composition.Review.limited_exact.
+Print Assumptions Composition.Review.live_requires_current_route.
+Print Assumptions Composition.Review.no_mixed_file_fallback.

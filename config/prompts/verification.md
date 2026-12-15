@@ -169,6 +169,21 @@ main으로 취급하지 말고, 증거가 현재 main의 내용을 싣지 않았
 ### lookup.root_layout_empty
 (this root is empty)
 
+### lookup.producer_evidence_only (vars: lookup_tools)
+<live_lookup>
+이 검증에는 생산자 파일 트리를 읽을 권한이 없습니다. 제출된 기록과
+{{lookup_tools}} 도구를 사용해 근거를 확인하세요. 메모에 적힌 주장이나
+링크만 보고 승인하지 마세요. 웹 페이지와 협업 기록의 본문을 직접 읽고,
+확인하지 못한 부분은 판정 사유에 남기세요.
+
+<evidence_lookup_status>
+{"lookup_surface":"producer_evidence_only","evidence_lookup_succeeded":false}
+</evidence_lookup_status>
+
+조회에 성공한 경우에만 결과에 `evidence_lookup_succeeded`가 true로
+표시됩니다. 조회 실패는 대상의 부재를 증명하지 않습니다.
+</live_lookup>
+
 ### lookup.producer_root_absent (vars: lookup_tools, root)
 <live_lookup>
 이 producer는 Keeper가 아니어서 playground 트리가 없습니다. `{{root}}`는

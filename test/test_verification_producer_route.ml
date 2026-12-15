@@ -144,11 +144,67 @@ let no_live_tree config producer =
        ~config ~producer ~submitted_evidence:[]))
 ;;
 
+module Review = Masc.Verification_authority_tools
+module Judge = Masc.Task.Anti_rationalization
+
+let note_review ~producer config request_id =
+  let evidence_access = inspect ~producer config request_id in
+  match Review.create_task_review ~config ~verification_id:request_id ~task_id
+      ~producer ~evidence_access with
+  | Ok review -> review
+  | Error reason -> fail reason
+;;
+
+let assert_recorded review =
+  check bool "no live file grant" true
+    (Review.task_review_root review = Judge.Producer_evidence_only);
+  (match Review.validate_task_review review with
+   | Ok () -> () | Error detail -> fail detail);
+  let lookup = Review.task_review_lookup review in
+  let names = List.map (fun (s : D.tool_schema) -> s.name) lookup.schemas in
+  List.iter (fun name ->
+    check bool name false (List.mem name names);
+    let result = lookup.dispatch ~name ~args:(`Assoc ["file_path", `String "report.txt"]) in
+    check bool "cannot dispatch a file tool" false (Tool_result.is_success result))
+    ["tool_read_file"; "tool_search_files"];
+  List.iter (fun name -> check bool name true (List.mem name names))
+    ["masc_web_fetch"; "keeper_artifact_read"; "masc_board_post_get"; "masc_fusion_status"]
+;;
+
+let review_recovery = with_task (fun config ->
+  outdated config;
+  let id, note = submit config false in
+  ignore (require note);
+  let review = note_review ~producer:owner config id in
+  assert_recorded review;
+  let items = [Store.Evidence_note "a"; Store.Evidence_invalid_reference] in
+  let request : Store.request_header = {id;task_id;worker=owner;created_at=1.} in
+  List.iter (fun (task_id,items) ->
+    let evidence_access = Store.Evidence_available { request; items } in
+    check bool "limited grant requires a matching non-file record" true
+      (Result.is_error (Review.create_task_review ~config ~verification_id:id ~task_id
+         ~producer:owner ~evidence_access)))
+    [task_id,items; task_id,[]; "another", [Store.Evidence_note "a"];
+     task_id,[Store.Evidence_artifact {reference="artifact:report.txt";content="x";bytes=1}]];
+  snapshot config owner;
+  let restored = note_review ~producer:owner config id in
+  check string "same frozen submission"
+    (Review.task_review_question_binding review) (Review.task_review_question_binding restored);
+  check bool "new attempt has its own authority" false
+    (String.equal (Review.task_review_authority_binding review)
+       (Review.task_review_authority_binding restored));
+  let live = Review.task_review_lookup restored in
+  check bool "new attempt can read" true
+    (List.exists (fun (s : D.tool_schema) -> String.equal s.name "tool_read_file") live.schemas);
+  assert_recorded review)
+;;
+
 let alias producer = with_task ~producer (fun config ->
   write_host ~producer config;
   refuse ~producer config;
-  let _, note = submit ~producer config false in
+  let id, note = submit ~producer config false in
   ignore (require note);
+  assert_recorded (note_review ~producer config id);
   no_live_tree config producer)
 ;;
 
@@ -228,6 +284,7 @@ let () = run "verification_producer_route" [
       test_case "another file claims a current Keeper" `Quick (keeper_conflict true);
       test_case "declaration change cannot redirect a reader" `Quick pinned;
       test_case "endpoint reader checks producer before I/O" `Quick foreign_endpoint;
+      test_case "new live access cannot expand a retained review" `Quick review_recovery;
       test_case "failed replacement retains the old request" `Quick resubmit
     ]
   ]

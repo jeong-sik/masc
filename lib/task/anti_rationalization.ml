@@ -47,6 +47,7 @@ let lookup_result_projection =
 ;;
 
 type lookup_root =
+  | Producer_evidence_only
   | Producer_namespace of { root : string }
   | Producer_tree of string list
   | Producer_root_absent of { root : string }
@@ -293,6 +294,9 @@ let tool_names schemas =
    because a producer with no tree must not be told it has one. *)
 let lookup_section ~(lookup : lookup_surface) ~lookup_root =
   match lookup_root with
+  | Producer_evidence_only ->
+    render Prompt_names.verification_lookup_producer_evidence_only
+      [ "lookup_tools", tool_names lookup.schemas ]
   | Producer_namespace { root } ->
     render
       Prompt_names.verification_lookup_producer_namespace

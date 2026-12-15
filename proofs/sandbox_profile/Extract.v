@@ -9,6 +9,7 @@ From MascSandboxProfile Require Import SandboxProfileLaws.
 Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
+Extract Inductive sum => "result" [ "Ok" "Error" ].
 Extraction "keeper_sandbox_profile_laws.ml"
   all_sandbox_profiles
   all_network_modes
@@ -19,4 +20,5 @@ Extraction "keeper_sandbox_profile_laws.ml"
   network_mode_rejection
   runs_in_disposable_guest
   tree_location_of_profile
-  Evidence.select.
+  Evidence.select
+  Evidence.choose_review.

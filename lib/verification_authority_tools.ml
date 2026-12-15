@@ -44,8 +44,7 @@ let source_tools submitted_evidence =
   @ (if has_task_source then [Task_source] else [])
 
 type t =
-  { ownership_root : string
-  ; read_authority : Keeper_sandbox_remote_lane.read_authority option
+  { read_authority : Keeper_sandbox_remote_lane.read_authority option
   ; config : Workspace.config
   ; submitted_evidence : Workspace_verification_store.submitted_evidence_item list
   ; producer_scope : producer_scope
@@ -54,8 +53,9 @@ type t =
   }
 
 and producer_scope =
-  | Keeper_producer of Keeper_meta_contract.keeper_meta
-  | Workspace_producer
+  | Keeper_producer of {meta : Keeper_meta_contract.keeper_meta; root : string}
+  | Workspace_producer of string
+  | Recorded_only
 
 (* A Keeper's masc_fusion_status lists its tracked runs when run_id is omitted.
    This reader has no listing: it reads one exact run. Reusing the Keeper schema
@@ -262,37 +262,58 @@ let rec resolve_tools = function
     Ok (descriptor :: descriptors)
 ;;
 
+let scope ~config = function
+  | Verification_producer.Host (host, None) ->
+    Workspace_producer (Workspace_verification_store.bound_host_root host)
+  | Host (host, Some meta) ->
+    Keeper_producer {meta; root = Workspace_verification_store.bound_host_root host}
+  | Endpoint meta ->
+    let root = Keeper_sandbox.host_root_abs_of_meta ~config meta
+               |> Env_config_core.strip_trailing_slashes in
+    Keeper_producer {meta; root}
+
+let ownership_root t =
+  match t.producer_scope with
+  | Keeper_producer {root; _} | Workspace_producer root -> Some root
+  | Recorded_only -> None
+
+let surface ~config ~submitted_evidence producer_scope =
+  let open Result.Syntax in
+  let files = match producer_scope with
+    | Keeper_producer _ -> [Read_file; Search_files]
+    | Workspace_producer _ -> [Read_file]
+    | Recorded_only -> [] in
+  let* tools = resolve_tools
+    (files @ [Web_fetch; Artifact_source] @ source_tools submitted_evidence) in
+  let* read_authority = match producer_scope with
+    | Recorded_only | Workspace_producer _ -> Ok None
+    | Keeper_producer {meta; _} ->
+      Keeper_sandbox_remote_lane.capture_read_authority ~config ~meta () in
+  Ok { read_authority; config; producer_scope; tools
+     ; submitted_evidence; stored_pages = Atomic.make [] }
+;;
+
 let create ~config ~producer ~submitted_evidence =
   let open Result.Syntax in
   let* source = Verification_producer.resolve ~config ~producer in
-  let producer_scope, ownership_root =
-    match source with
-    | Verification_producer.Host (host, meta) ->
-      let scope = match meta with
-        | None -> Workspace_producer
-        | Some m -> Keeper_producer m in
-      scope, Workspace_verification_store.bound_host_root host
-    | Endpoint meta ->
-      Keeper_producer meta, Keeper_sandbox.host_root_abs_of_meta ~config meta
-  in
-  (* The artifact reader follows the web fetch: a long page comes back as a
-     window around a marker, and the marker's full_text_sha256 is what the
-     reader pages. *)
-  let* tools =
-    resolve_tools
-      ((match producer_scope with
-        | Keeper_producer _ -> [Read_file; Search_files; Web_fetch; Artifact_source]
-        | Workspace_producer -> [Read_file; Web_fetch; Artifact_source])
-       @ source_tools submitted_evidence)
-  in
-  let ownership_root =
-    Env_config_core.strip_trailing_slashes ownership_root
-  in
-  let* read_authority = match producer_scope with
-    | Workspace_producer -> Ok None
-    | Keeper_producer meta -> Keeper_sandbox_remote_lane.capture_read_authority ~config ~meta () in
-  Ok { ownership_root; read_authority; config; producer_scope; tools
-     ; submitted_evidence; stored_pages = Atomic.make [] }
+  surface ~config ~submitted_evidence (scope ~config source)
+;;
+
+(* Only a verified request may retain a review without live file access.
+   An access or descriptor failure after resolution remains an error. *)
+let review_surface ~config ~producer ~submitted_evidence =
+  let module E = Keeper_sandbox_profile_laws.Evidence in
+  let classify = function
+    | Workspace_verification_store.Evidence_note _ -> E.Note
+    | Evidence_collaboration _ -> E.Collaboration
+    | Evidence_invalid_reference -> E.Invalid_reference
+    | Evidence_artifact _ | Evidence_artifact_body _
+    | Evidence_artifact_unreadable _ | Evidence_artifact_binary _ -> E.File_item in
+  let resolution = Verification_producer.resolve ~config ~producer in
+  match E.choose_review resolution (List.map classify submitted_evidence) with
+  | Live route -> surface ~config ~submitted_evidence (scope ~config route)
+  | Evidence_only -> surface ~config ~submitted_evidence Recorded_only
+  | Unavailable detail -> Error detail
 ;;
 
 (* The Goal proof surface. A Goal names no producer: it is a shared intent
@@ -318,7 +339,7 @@ let create_goal_proof ~(config : Workspace.config) ~submitted_evidence =
     Env_config_core.strip_trailing_slashes
       (Filename.concat project_root Playground_paths.all_playgrounds_prefix)
   in
-  Ok { ownership_root; read_authority=None; config; producer_scope = Workspace_producer; tools
+  Ok { read_authority=None; config; producer_scope = Workspace_producer ownership_root; tools
      ; submitted_evidence; stored_pages = Atomic.make [] }
 ;;
 
@@ -467,18 +488,19 @@ let root_kind root =
    infrastructure and stays a deferral. *)
 let root_layout t =
   let open Result.Syntax in
-  let host_layout () =
-    let* entry_lines = entry_lines_of t.ownership_root ~cap:root_entry_cap in
+  let host_layout root =
+    let* entry_lines = entry_lines_of root ~cap:root_entry_cap in
     let* checkout_lines = checkout_lines
       ~describe:(fun checkouts -> List.map describe_checkout
         (Keeper_sandbox_control.checkout_identity_rows ~config:t.config checkouts))
-      (Keeper_playground_checkouts.discover ~root:t.ownership_root) in
+      (Keeper_playground_checkouts.discover ~root) in
     Ok (Task.Anti_rationalization.Producer_tree (entry_lines @ checkout_lines))
   in
   match t.producer_scope with
-  | Keeper_producer meta ->
+  | Recorded_only -> Ok Task.Anti_rationalization.Producer_evidence_only
+  | Keeper_producer {meta; root} ->
     (match Keeper_types_profile_sandbox.tree_location_of_profile meta.sandbox_profile with
-     | Keeper_types_profile_sandbox.Shared_mount -> host_layout ()
+     | Keeper_types_profile_sandbox.Shared_mount -> host_layout root
      | Keeper_types_profile_sandbox.Endpoint_owned ->
        let* layout = Keeper_sandbox_remote_checkouts.discover_layout
          ?read_authority:t.read_authority ~timeout_sec:Repo_git.inspection_timeout_sec ~config:t.config ~meta ()
@@ -488,11 +510,11 @@ let root_layout t =
          (Ok layout.discovery) in
        Ok (Task.Anti_rationalization.Producer_tree
          (entry_lines layout.entries ~cap:root_entry_cap @ checkout_lines)))
-  | Workspace_producer ->
-  match root_kind t.ownership_root with
+  | Workspace_producer root ->
+  match root_kind root with
   | Ok Fs_compat.Exact_missing ->
-    Ok (Task.Anti_rationalization.Producer_root_absent { root = t.ownership_root })
-  | Ok (Fs_compat.Exact_unknown | Fs_compat.Exact_kind _) | Error _ -> host_layout ()
+    Ok (Task.Anti_rationalization.Producer_root_absent {root})
+  | Ok (Fs_compat.Exact_unknown | Fs_compat.Exact_kind _) | Error _ -> host_layout root
 ;;
 
 (* The Goal proof root holds every producer, so the checkout scan that maps one
@@ -510,7 +532,10 @@ let root_layout t =
    path the judge opens comes from the Goal's metric, not from this listing.
    The listing tells the judge which producer directories exist under the
    root. The cap is per-producer-entry and states its own omissions. *)
-let goal_proof_root_layout t = entry_lines_of t.ownership_root ~cap:goal_root_entry_cap
+let goal_proof_root_layout t =
+  match ownership_root t with
+  | Some root -> entry_lines_of root ~cap:goal_root_entry_cap
+  | None -> Error "Goal proof needs a shared root"
 ;;
 
 (* ================================================================ *)
@@ -588,7 +613,7 @@ let log_call t ~name ~argument ~outcome =
     (Printf.sprintf
        "[verification-lookup] tool=%s root=%s argument=%s outcome=%s"
        name
-       t.ownership_root
+       (Option.value (ownership_root t) ~default:"(evidence only)")
        argument
        (lookup_outcome_label outcome))
 ;;
@@ -708,7 +733,7 @@ let run t tool ~args =
     |> Result.map_error (fun error -> Collaboration_error error)
   in
   match t.producer_scope, tool with
-  | Keeper_producer producer_meta, Read_file ->
+  | Keeper_producer {meta=producer_meta; _}, Read_file ->
     (* The review loop sends the judge's results through
        [lookup_result_projection], so a Read page is held to that projection's
        ceiling, the one the bridge applies to it. *)
@@ -724,19 +749,21 @@ let run t tool ~args =
          ~fits_ceiling ~read_authority ~turn_sandbox_factory:None ~config:t.config
          ~meta:producer_meta ~args)
     |> execution_result
-  | Keeper_producer producer_meta, Search_files ->
+  | Keeper_producer {meta=producer_meta; _}, Search_files ->
     (match t.read_authority with
      | None -> Keeper_workspace_ops.handle_tool_search_files_with_outcome
          ~turn_sandbox_factory:None ~config:t.config ~meta:producer_meta ~args
      | Some read_authority -> Keeper_workspace_ops.handle_tool_search_files_with_authority
          ~read_authority ~turn_sandbox_factory:None ~config:t.config ~meta:producer_meta ~args)
     |> execution_result
-  | Workspace_producer, Read_file ->
+  | Recorded_only, (Read_file | Search_files) ->
+    Error (Runtime_error "no live producer tree was granted")
+  | Workspace_producer ownership_root, Read_file ->
     Keeper_tool_filesystem_runtime.handle_owned_read_file_with_outcome
-      ~ownership_root:t.ownership_root
+      ~ownership_root
       ~args
     |> execution_result
-  | Workspace_producer, Search_files ->
+  | Workspace_producer _, Search_files ->
     Error (Runtime_error "workspace producers do not expose tool_search_files")
   (* Evidence notes carry URLs (a PR, a CI run) the judge must be able to
      dereference itself — a producer's claim about a URL is not inspection
@@ -747,13 +774,13 @@ let run t tool ~args =
      public internet, not the producer tree, so it is producer-scope
      independent; it dispatches directly because the judge has no turn
      continuation for a Gate to resume. *)
-  | (Keeper_producer _ | Workspace_producer), Board_source ->
+  | (Keeper_producer _ | Workspace_producer _ | Recorded_only), Board_source ->
     collaboration_read Verification_collaboration_evidence.read_board
-  | (Keeper_producer _ | Workspace_producer), Fusion_source ->
+  | (Keeper_producer _ | Workspace_producer _ | Recorded_only), Fusion_source ->
     collaboration_read Verification_collaboration_evidence.read_fusion
-  | (Keeper_producer _ | Workspace_producer), Task_source ->
+  | (Keeper_producer _ | Workspace_producer _ | Recorded_only), Task_source ->
     collaboration_read Verification_collaboration_evidence.read_task
-  | (Keeper_producer _ | Workspace_producer), Artifact_source ->
+  | (Keeper_producer _ | Workspace_producer _ | Recorded_only), Artifact_source ->
     (* What a review may read from the workspace's blob
        store. Two kinds of sha256 are admitted: one this surface's own
        masc_web_fetch answered with, and one the submission's record holds for
@@ -780,7 +807,7 @@ let run t tool ~args =
                 read by the full_text_sha256 a masc_web_fetch of this review \
                 returned, or by the sha256 an evidence item of this submission \
                 names; a hash quoted in a note or a post is not one")))
-  | (Keeper_producer _ | Workspace_producer), Web_fetch ->
+  | (Keeper_producer _ | Workspace_producer _ | Recorded_only), Web_fetch ->
     let result =
       Tool_misc_web_fetch.handle
         ~base_path:t.config.Workspace.base_path
@@ -823,7 +850,7 @@ let media_result t tool ~name ~args ~start_time =
        let limit = Env_config_keeper.KeeperVision.max_image_bytes () in
        let bytes =
          match t.producer_scope with
-         | Keeper_producer meta ->
+         | Keeper_producer {meta; _} ->
            (* Probe exact bytes so non-UTF-8 box sizes cannot shift the
               signature before format detection. *)
            (match Keeper_tool_filesystem_runtime.read_sandbox_raw_prefix ?read_authority:t.read_authority
@@ -838,12 +865,14 @@ let media_result t tool ~name ~args ~start_time =
                    ~max_bytes:(max_media_source_bytes + 1) ()
                | false, Ok _ -> Keeper_tool_filesystem_runtime.read_sandbox_raw_prefix ?read_authority:t.read_authority
                    ~config:t.config ~meta ~path ?cwd ~max_bytes:(limit + 1) ()))
-         | Workspace_producer ->
+         | Recorded_only ->
+           Error (Keeper_sandbox_read_backend.Read_failed "no live producer tree was granted")
+         | Workspace_producer ownership_root ->
            (match Keeper_tool_filesystem_runtime.read_owned_bytes
-             ~ownership_root:t.ownership_root ~path ?cwd ~max_bytes:(limit + 1) () with
+             ~ownership_root ~path ?cwd ~max_bytes:(limit + 1) () with
             | Ok probe when Verification_media_inspection.is_pdf path probe || Verification_media_inspection.is_presentation path || Verification_media_inspection.is_mp4 path probe ->
               (match Keeper_tool_filesystem_runtime.read_owned_bytes
-                 ~ownership_root:t.ownership_root ~path ?cwd
+                 ~ownership_root ~path ?cwd
                  ~max_bytes:(max_media_source_bytes + 1) () with
                | Error detail -> Error (Keeper_sandbox_read_backend.Read_failed detail)
                | Ok whole -> Ok whole)
@@ -1016,8 +1045,9 @@ let keeper_review_route (meta : Keeper_meta_contract.keeper_meta) route =
 let review_route t =
   let open Result.Syntax in
   match t.producer_scope with
-  | Workspace_producer -> Ok (`Assoc ["kind", `String "workspace"])
-  | Keeper_producer meta ->
+  | Workspace_producer _ -> Ok (`Assoc ["kind", `String "workspace"])
+  | Recorded_only -> Ok (`Assoc ["kind", `String "evidence_only"])
+  | Keeper_producer {meta; _} ->
     let* route = match meta.sandbox_profile with
       | Docker -> Ok (`Assoc ["kind", `String "shared_mount"])
       | Remote_ssh ->
@@ -1035,10 +1065,10 @@ let review_route t =
 
 let captured_review_route t =
   match t.producer_scope, t.read_authority with
-  | Keeper_producer meta, Some authority ->
+  | Keeper_producer {meta; _}, Some authority ->
     Ok (keeper_review_route meta (Keeper_sandbox_remote_lane.read_authority_route authority))
-  | (Workspace_producer | Keeper_producer _), None -> review_route t
-  | Workspace_producer, Some _ -> Error "workspace producer cannot own a Keeper endpoint"
+  | (Workspace_producer _ | Keeper_producer _ | Recorded_only), None -> review_route t
+  | (Workspace_producer _ | Recorded_only), Some _ -> Error "only a Keeper may own an endpoint"
 
 let projection_digest projection =
   let open Result.Syntax in
@@ -1055,9 +1085,10 @@ let create_task_review ~config ~verification_id ~task_id ~producer ~evidence_acc
       && String.equal request.worker producer)
     then Error "submitted evidence does not name this verification, task and producer"
     else
-      let* review_tools = create ~config ~producer ~submitted_evidence:items in
-      let layout = Task.Anti_rationalization.Producer_namespace
-        {root=review_tools.ownership_root} in
+      let* review_tools = review_surface ~config ~producer ~submitted_evidence:items in
+      let layout = match ownership_root review_tools with
+        | Some root -> Task.Anti_rationalization.Producer_namespace {root}
+        | None -> Task.Anti_rationalization.Producer_evidence_only in
       let* route = captured_review_route review_tools in
       let tool_json (tool : Types_core.tool_schema) =
         `Assoc ["name", `String tool.name; "description", `String tool.description;
@@ -1070,7 +1101,7 @@ let create_task_review ~config ~verification_id ~task_id ~producer ~evidence_acc
         "base_path", `String config.Workspace.base_path;
         "submitted_evidence", `List (List.map Workspace_verification_store.submitted_evidence_item_to_yojson items)]) in
       let* authority_binding = projection_digest (`Assoc ["purpose", `String "task_review_authority";
-        "ownership_root", `String review_tools.ownership_root;
+        "ownership_root", Json_util.string_opt_to_json (ownership_root review_tools);
         "route", route;
         "read_authority", (match review_tools.read_authority with None -> `Null
           | Some authority -> Keeper_sandbox_remote_lane.read_authority_identity authority);
@@ -1137,7 +1168,7 @@ let create_goal_review ~config ~goal_id =
       "submitted_evidence", `List (List.map
         Workspace_verification_store.submitted_evidence_item_to_yojson submitted_evidence)]) in
     let* goal_authority_binding = projection_digest (`Assoc ["purpose", `String "goal_proof_review_authority";
-      "ownership_root", `String goal_tools.ownership_root;
+      "ownership_root", Json_util.string_opt_to_json (ownership_root goal_tools);
       "schemas", `List (List.map tool_json (schemas goal_tools))]) in
     (* The report is context, not a grant. A retained original keeps the
        report it was asked with; an updated report cannot revoke that

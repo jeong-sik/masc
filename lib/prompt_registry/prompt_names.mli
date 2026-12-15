@@ -30,6 +30,7 @@ val goal_criterion_review_criterion : string
 (** Goal completion proof review: did the value read by the
     goal's declared procedure reach its declared measure? *)
 
+val verification_lookup_producer_evidence_only : string
 val verification_lookup_producer_tree : string
 val verification_lookup_producer_namespace : string
 val verification_lookup_root_layout_empty : string

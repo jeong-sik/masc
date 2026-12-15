@@ -1,4 +1,12 @@
 
+(** val forallb : ('a1 -> bool) -> 'a1 list -> bool **)
+
+let forallb f =
+  let rec forallb0 = function
+  | [] -> true
+  | a :: l0 -> (&&) (f a) (forallb0 l0)
+  in forallb0
+
 type sandbox_profile =
 | Prof_docker
 | Prof_micro_vm
@@ -136,4 +144,35 @@ module Evidence =
     then if endpoint (profile m) then Endpoint_tree m else Shared_tree
     else Refused Wrong_producer
   | Unresolved e -> Refused (Unknown_profile e)
+
+  type item =
+  | Note
+  | Collaboration
+  | File_item
+  | Invalid_reference
+
+  (** val recorded : item -> bool **)
+
+  let recorded = function
+  | Note -> true
+  | Collaboration -> true
+  | File_item -> false
+  | Invalid_reference -> false
+
+  type ('route, 'error) access =
+  | Live of 'route
+  | Evidence_only
+  | Unavailable of 'error
+
+  (** val choose_review :
+      ('a1, 'a2) result -> item list -> ('a1, 'a2) access **)
+
+  let choose_review resolved items =
+    match resolved with
+    | Ok route -> Live route
+    | Error e ->
+      (match items with
+       | [] -> Unavailable e
+       | _ :: _ ->
+         if forallb recorded items then Evidence_only else Unavailable e)
  end

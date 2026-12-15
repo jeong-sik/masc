@@ -19,6 +19,7 @@ let goal_criterion_review_criterion = "goal_criterion_review.criterion"
    the operator layer, and so a code change cannot leave the instructions
    stale: [Anti_rationalization] supplies the data and picks the key, and holds
    no review prose of its own. *)
+let verification_lookup_producer_evidence_only = "verification.lookup.producer_evidence_only"
 let verification_lookup_producer_tree = "verification.lookup.producer_tree"
 let verification_lookup_producer_namespace = "verification.lookup.producer_namespace"
 let verification_lookup_root_layout_empty = "verification.lookup.root_layout_empty"

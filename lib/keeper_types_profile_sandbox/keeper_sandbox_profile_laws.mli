@@ -1,4 +1,6 @@
 
+val forallb : ('a1 -> bool) -> 'a1 list -> bool
+
 type sandbox_profile =
 | Prof_docker
 | Prof_micro_vm
@@ -67,4 +69,19 @@ module Evidence :
   val select :
     ('a1 -> bool) -> ('a2 -> 'a1) -> ('a2 -> bool) -> ('a1, 'a2, 'a3) origin
     -> ('a2, 'a3) source
+
+  type item =
+  | Note
+  | Collaboration
+  | File_item
+  | Invalid_reference
+
+  val recorded : item -> bool
+
+  type ('route, 'error) access =
+  | Live of 'route
+  | Evidence_only
+  | Unavailable of 'error
+
+  val choose_review : ('a1, 'a2) result -> item list -> ('a1, 'a2) access
  end

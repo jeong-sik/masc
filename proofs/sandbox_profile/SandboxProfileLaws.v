@@ -221,6 +221,59 @@ Proof.
   - intros [-> [Own End]]. simpl. now rewrite Own, End.
 Qed.
 End Route.
+(** The immutable request header has already been checked. A failed tree
+    resolution may still leave notes and exact collaboration records to
+    inspect. That review has no file capability. *)
+Inductive item := Note | Collaboration | File_item | Invalid_reference.
+
+Definition recorded (i : item) :=
+  match i with
+  | Note | Collaboration => true
+  | File_item | Invalid_reference => false
+  end.
+
+Inductive access (Route Error : Type) :=
+| Live (route : Route)
+| Evidence_only
+| Unavailable (reason : Error).
+Arguments Live {Route Error} _.
+Arguments Evidence_only {Route Error}.
+Arguments Unavailable {Route Error} _.
+
+Definition choose_review {R E : Type} (resolved : R + E) (items : list item)
+  : access R E :=
+  match resolved with
+  | inl route => Live route
+  | inr e =>
+    match items with
+    | [] => Unavailable e
+    | _ :: _ => if forallb recorded items then Evidence_only else Unavailable e
+    end
+  end.
+
+Theorem live_exact {R E : Type} (resolution : R + E) items route :
+  choose_review resolution items = Live route <-> resolution = inl route.
+Proof.
+  destruct resolution as [r|e]; [simpl; split; intro Eq; inversion Eq; reflexivity|].
+  destruct items as [|i items]; [split; discriminate|].
+  unfold choose_review. destruct (forallb recorded (i :: items)); split; discriminate.
+Qed.
+
+Theorem recorded_only_iff {R E : Type} items (e : E) :
+  @choose_review R E (inr e) items = Evidence_only <->
+  items <> [] /\ Forall (fun i => i = Note \/ i = Collaboration) items.
+Proof.
+  assert (Recorded : forall xs, forallb recorded xs = true <->
+    Forall (fun i => i = Note \/ i = Collaboration) xs).
+  { intro xs. rewrite forallb_forall, Forall_forall.
+    split; intros All i Member; specialize (All i Member); destruct i; simpl in *;
+      intuition discriminate. }
+  destruct items as [|i items].
+  - simpl; intuition discriminate.
+  - unfold choose_review. rewrite <- Recorded.
+    destruct (forallb recorded (i :: items)); intuition discriminate.
+Qed.
+
 End Evidence.
 
 (** * 2. Proof-only enumerations, cross-axis validity, and sandbox dispatch model *)

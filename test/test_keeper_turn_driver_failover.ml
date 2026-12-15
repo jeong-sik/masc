@@ -7700,7 +7700,9 @@ let test_retry_floor_distinguishes_expiry_from_recovery () =
             ~assignment_id ~deferred_runtime_lane:None ~basis
         | None | Some (Driver.Dispatch_now _) -> Alcotest.fail "no retry floor" in
       Alcotest.(check (option (float 0.))) "path release is the provider's own deadline"
-        (Some (at 0.25)) (Driver.assignment_next_dated_release ~now:(at 0.1) assignment_id);
+        (Some (at 0.25))
+        (Driver.assignment_next_dated_release ~now:(at 0.1) ~spill:Runtime.Own_assignment_only
+           assignment_id);
       let before = interrupt_at (at 0.1) in
       Alcotest.(check bool) "a clock tick does not prove recovery" false (before ~now:(at 0.3));
       let after = interrupt_at (at 0.3) in

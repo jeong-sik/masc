@@ -182,6 +182,8 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "publishedArtifact", Holds Masc_domain.CanReadState)
   ; ("Query", "keepers", Holds Masc_domain.CanBroadcast)
   ; ("Query", "keeperTurns", Holds Masc_domain.CanReadState)
+  ; ("Query", "dashboardTools", Holds Masc_domain.CanReadState)
+  ; ("Query", "providerUsageHistory", Holds Masc_domain.CanAdmin)
   ; ("Node", "Goal", Holds Masc_domain.CanReadState)
   ; ("Node", "McpClient", Holds Masc_domain.CanReadState)
   ; ("Node", "Task", Holds Masc_domain.CanReadState)
@@ -880,6 +882,7 @@ type live_ctx = {
   pending_approvals_lookup :
     (Yojson.Safe.t list, Keeper_approval_queue_result.storage_error) result
     Lazy.t;
+  runtime_tools_usage_request : Graphql_runtime_tools_usage.request Lazy.t;
   goal_links_lookup : (goal_links_table, string) result Lazy.t;
   goal_activity_lookup : (Goal_store.goal -> goal_activity_view, string) result Lazy.t;
   measurement_lookup : (Goal_measurement.t list, string) result Lazy.t;
@@ -1558,6 +1561,7 @@ let make_live_ctx ~(config : Workspace_utils.config) ~caller ?read_cache_stats
                   Goal_criterion_review.load config)));
       verification_lookup = lazy (project_verification config);
       pending_approvals_lookup;
+      runtime_tools_usage_request = lazy (Graphql_runtime_tools_usage.create_request config);
       goal_links_lookup;
       goal_activity_lookup;
       measurement_lookup =
@@ -15177,6 +15181,17 @@ let candle_query_fields =
     | Error msg -> Error msg
     | Ok live -> Ok live.candle_request)
 
+let runtime_tools_usage_query_fields =
+  Graphql_runtime_tools_usage.make_fields ~authorize:(fun ctx ~parent ~field ->
+    match authorize_entry ctx ~parent ~field with
+    | Error msg -> Error msg
+    | Ok live ->
+        Ok
+          { Graphql_runtime_tools_usage.request = Lazy.force live.runtime_tools_usage_request
+          ; caller = live.caller
+          ; authz_state = live.authz_state
+          })
+
 let with_lane_cover_generator_for_test ~is_available ~generate f =
   Graphql_patchbay.with_lane_cover_generator_for_test
     { is_available; generate } f
@@ -18708,7 +18723,8 @@ let schema : ctx Schema.schema =
     @ published_artifacts_query_fields
     @ dashboard_gate_fields
     @ keepers_query_fields
-    @ candle_query_fields)
+    @ candle_query_fields
+    @ runtime_tools_usage_query_fields)
 
 (* ------------------------------------------------------------------------- *)
 (* Introspection-driven schema index, SDL printer, and upfront validator     *)

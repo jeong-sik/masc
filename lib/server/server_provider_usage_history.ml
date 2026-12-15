@@ -1,6 +1,6 @@
 module Usage = Runtime_provider_usage_window
 
-module Projection = Server_provider_usage_history_projection
+module Projection = Runtime_provider_usage_history_projection
 
 open Result.Syntax
 
@@ -151,3 +151,10 @@ let restore config ~now ~scopes =
            reports))
     scopes;
   Ok ()
+
+let () =
+  Graphql_runtime_tools_usage.install_provider_usage_history_reader
+    (fun config ~now ~days ->
+      match window_of_days days with
+      | None -> Error "days must be 1, 7, or 14"
+      | Some window -> read config ~now ~window)

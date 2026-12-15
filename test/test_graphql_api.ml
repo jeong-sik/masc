@@ -889,6 +889,8 @@ let test_permission_set_narrowing_denies_reads () =
     ; ("candleLedger", "{ candleLedger { __typename } }")
     ; ( "goalCandle"
       , "{ goalCandle(goalId: \"g1\", expectedBasePath: \"/tmp\", expectedMascRoot: \"/tmp/.masc\") { __typename } }" )
+    ; ("dashboardTools", "{ dashboardTools { __typename } }")
+    ; ("providerUsageHistory", "{ providerUsageHistory { __typename } }")
     ];
   let gid = Graphql_api.encode_global_id Graphql_api.Goal_node "missing-goal" in
   let denied_node =
@@ -969,6 +971,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; "publishedArtifact"
     ; "keeperTurns"
     ; "candleLedger"
+    ; "dashboardTools"
     ; "tuiPreferences"
     ; "node"
     ];
@@ -979,6 +982,15 @@ let test_permission_set_narrowing_denies_reads () =
        (fun (parent, field, perm) ->
          parent = "Query"
          && field = "goalCandle"
+         && perm = Graphql_api.Holds Masc_domain.CanAdmin)
+       Graphql_api.field_permissions);
+  Alcotest.(check bool)
+    "field_permissions declares Query.providerUsageHistory with CanAdmin"
+    true
+    (List.exists
+       (fun (parent, field, perm) ->
+         parent = "Query"
+         && field = "providerUsageHistory"
          && perm = Graphql_api.Holds Masc_domain.CanAdmin)
        Graphql_api.field_permissions);
   Alcotest.(check bool)
@@ -4265,6 +4277,8 @@ let test_runtime_defaults_query () =
     ; ("candleLedger", "{ candleLedger { __typename } }")
     ; ( "goalCandle"
       , "{ goalCandle(goalId: \"g1\", expectedBasePath: \"/tmp\", expectedMascRoot: \"/tmp/.masc\") { __typename } }" )
+    ; ("dashboardTools", "{ dashboardTools { __typename } }")
+    ; ("providerUsageHistory", "{ providerUsageHistory { __typename } }")
     ]
 
 (* 18. Query.taskLoop(window: $window) accepts JSON string enum variables
@@ -10139,6 +10153,9 @@ let test_forbidden_extensions_code_and_non_permission_failures () =
     (check_forbidden "worker on CanAdmin goalCandle" ~caller:worker
        "{ goalCandle(goalId: \"g1\", expectedBasePath: \"/tmp\", expectedMascRoot: \"/tmp/.masc\") { __typename } }");
   ignore
+    (check_forbidden "worker on CanAdmin providerUsageHistory" ~caller:worker
+       "{ providerUsageHistory { __typename } }");
+  ignore
     (check_forbidden "player on CanReadState preset" ~caller:player
        "{ preset(name: \"default\") { __typename } }");
   ignore
@@ -10203,7 +10220,10 @@ let test_forbidden_extensions_code_and_non_permission_failures () =
     "{ laneRun(runId: \"  \") { __typename } }";
   check_failed_no_extensions "input validation blank goalCandle goalId"
     ~caller:operator
-    "{ goalCandle(goalId: \"   \", expectedBasePath: \"/tmp\", expectedMascRoot: \"/tmp/.masc\") { __typename } }"
+    "{ goalCandle(goalId: \"   \", expectedBasePath: \"/tmp\", expectedMascRoot: \"/tmp/.masc\") { __typename } }";
+  check_failed_no_extensions "input validation invalid providerUsageHistory days"
+    ~caller:operator
+    "{ providerUsageHistory(days: 30) { __typename } }"
 
 let test_gate_connectors_parity_and_names_cursor_pagination () =
   let open Yojson.Safe.Util in

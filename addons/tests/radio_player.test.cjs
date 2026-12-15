@@ -665,6 +665,17 @@ test("a station cut can beat the next poll, including while decoding, for its ow
   assert.equal(r.starts.length, 1);
 });
 
+test("tuning before the first poll catches the opening even if that response arrives after the hour", async () => {
+  const r = receiver();
+  r.advance(.6);
+  r.radio.sync(station(10.4, programme(.4, 16, "opening")));
+  await flush();
+  r.decodes.shift()(speech(16));
+  await flush();
+  assert.equal(r.starts[0].offset, 0);
+  assert.ok(Math.abs(r.starts[0].source.until - 16.2) < 1e-9);
+});
+
 test("an opening first heard mid-show follows the live clock", async () => {
   const r = receiver();
   r.radio.sync(station(12, programme(2, 16, "opening")));
@@ -708,6 +719,23 @@ test("stop and tune from a cached card respect a cut received while stopped", as
   r.radio.sync(old, .5);
   await flush();
   assert.equal(r.starts.at(-1).source.until, 2.25);
+});
+
+test("a later cue does not lengthen a stopped receiver's last confirmed card", async () => {
+  const r = receiver();
+  const old = station(10, programme(0));
+  r.radio.sync(old);
+  await flush();
+  r.decodes.shift()(speech(52));
+  await flush();
+  r.radio.toggleTune();
+  r.radio.musicExit({ channel: "main", music_id: "music", ends_at: 12.25 });
+  r.radio.musicExit({ channel: "main", music_id: "next", ends_at: 14 });
+  r.advance(3);
+  r.radio.toggleTune();
+  r.radio.sync(old, 3);
+  await flush();
+  assert.equal(r.starts.length, 1);
 });
 
 test("a cut received while decoding the signal suppresses the next strike and preserves a reply", async () => {

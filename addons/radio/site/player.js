@@ -61,7 +61,8 @@
   let voiceSource = null;
   let voiceClock = null;
   let programmeDeck = null;
-  const programmeExits = new Map();
+  let programmeCard = null;
+  let pendingProgrammeExit = null;
   let observation = null;
   let continuousVoice = null;
   let completedVoiceSeq = null;
@@ -2050,12 +2051,31 @@
   // A theme is a live instrumental. Never scan it for words, stretch it
   // or protect its tail over a presenter. The station may move its exit
   // earlier while the recording is still downloading.
+  function sameProgramme(card, channel, id) {
+    return card?.channel === channel && card?.id === id;
+  }
+
+  function observeProgramme(data) {
+    const part = data?.playing;
+    if (!part?.programme_music || !data.channel) return;
+    const channel = data.channel.id;
+    const { id } = part;
+    if (!sameProgramme(programmeCard, channel, id)) {
+      programmeCard = { channel, id, end: Infinity };
+    }
+    if (sameProgramme(pendingProgrammeExit, channel, id)) {
+      programmeCard.end = Math.min(programmeCard.end, pendingProgrammeExit.end);
+      pendingProgrammeExit = null;
+    }
+    if (Number.isFinite(part.ends_at)) programmeCard.end = Math.min(programmeCard.end, part.ends_at);
+  }
+
   function programmeSlot(part) {
-    if (!part?.programme_music) return part;
-    const exit = programmeExits.get(activeChannelId);
-    if (!exit || exit.id !== part.id || !Number.isFinite(part.started_at)
-        || exit.end < part.started_at || exit.end >= part.ends_at) return part;
-    return { ...part, ends_at: exit.end, remaining: exit.end - part.started_at - part.elapsed };
+    if (!part?.programme_music || !sameProgramme(programmeCard, activeChannelId, part.id)) return part;
+    const end = programmeCard.end;
+    if (!Number.isFinite(end) || !Number.isFinite(part.started_at)
+        || end < part.started_at || end >= part.ends_at) return part;
+    return { ...part, ends_at: end, remaining: end - part.started_at - part.elapsed };
   }
 
   function programmePlayback(initial, openingMark) {
@@ -3083,17 +3103,21 @@
     musicExit(event) {
       if (!event || event.channel !== activeChannelId || typeof event.music_id !== "string"
           || !Number.isFinite(event.ends_at)) return;
-      // A cue can overtake a protected voice or a cached Tune In card.
-      // Keep just the current station exit per channel across deck teardown.
-      const previous = programmeExits.get(event.channel);
-      const id = event.music_id;
-      const end = previous?.id === id ? Math.min(previous.end, event.ends_at) : event.ends_at;
-      programmeExits.set(event.channel, { id, end });
+      // Keep a cached Tune In card (or a signal behind a protected voice)
+      // until its replacement is observed. A newer cue is not that card.
+      const { music_id: id, channel } = event;
+      if (!sameProgramme(programmeCard, channel, id)) {
+        const prior = sameProgramme(pendingProgrammeExit, channel, id) ? pendingProgrammeExit.end : Infinity;
+        pendingProgrammeExit = { channel, id, end: Math.min(prior, event.ends_at) };
+        return;
+      }
+      programmeCard.end = Math.min(programmeCard.end, event.ends_at);
       const part = lastSyncOnAir?.playing;
       if (part?.id === id && id === activeSegId) programmeDeck?.update(programmeSlot(part));
     },
     sync(onAir, extraDriftSec, opts) {
       if (awaitingFirstSnapshot && onAir && snapshotBeforeReturn === onAir) return;
+      observeProgramme(onAir);
       const extraDrift = Math.max(0, Number(extraDriftSec) || 0);
       // Finishing the previous voice ages the playback clock, but the listener
       // already witnessed this poll, even if it showed a brief standby.
@@ -3468,7 +3492,9 @@
           joined: previous && stamp && previous.channel === stamp.channel && previous.id !== seg.id
             && Number.isFinite(seg.started_at) ? previous.now - seg.started_at : clock.position() - tuneWait,
         };
-        playVoice(seg.audio_url, clock, mySeq, isTransition, witnessed, opts?.download, buffered, {
+        const tunedBeforeOpening = seg.programme_music?.kind === "opening" && tuneWait > 0
+          && seg.elapsed + lastSyncExtraDrift <= tuneWait;
+        playVoice(seg.audio_url, clock, mySeq, isTransition, witnessed || tunedBeforeOpening, opts?.download, buffered, {
           panelHandoff, musicIntro, bus, national: window.RadioWeather?.nationalFor(seg),
           instrumental: seg.kind === "spot" && seg.programme_music,
         }).catch(() => {

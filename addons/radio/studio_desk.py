@@ -24,7 +24,8 @@ def _copies_direction(text: str, directions: tuple[str | None, ...]) -> bool:
     # An explanation can quote the whole instruction inside a longer note.
     # A one-word style tag can also occur naturally in a sentence.
     line = " ".join(text.split())
-    return any(d and (line == d or (" " in d and d in line)) for d in directions)
+    phrases = (" ".join(direction.split()) for direction in directions if direction)
+    return any(line == phrase or (" " in phrase and phrase in line) for phrase in phrases)
 
 
 class Decision(StrEnum):

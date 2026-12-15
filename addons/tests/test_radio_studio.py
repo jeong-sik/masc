@@ -212,6 +212,20 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         await self.run_tool("scribe", tool="radio_studio_turn", grant=following, decision="pass")
         self.assertEqual([t["decision"] for t in (await self.status())["turns"]], ["speak", "pass"])
 
+    async def test_direction_and_reply_share_unicode_whitespace_normalization(self):
+        self.path.write_text(STATION.replace("just for this guest", "한마디로\u3000짧게")
+                             .replace("보고 들은 차이를 좁혀 보기", "객석에서\u00a0들어보기"))
+        self.config.reload_strict()
+        await self.start()
+        event = self.event("window")
+        for text in ("한마디로\u3000짧게", "지시는 한마디로\u00a0짧게입니다.",
+                     "객석에서\u00a0들어보기", "객석에서 들어보기라는 주문입니다."):
+            rejected = await self.run_tool("guest", tool="radio_studio_turn", grant=event,
+                                           decision="speak", consent=True, text=text, reject=True)
+            self.assertEqual(rejected["code"], "studio_direction")
+        self.assertEqual((await self.status())["turns"], [])
+        self.assertEqual(self.event("window"), event)
+
     async def test_one_word_direction_can_appear_naturally_in_a_reply(self):
         self.path.write_text(STATION.replace("just for this guest", "천천히"))
         self.config.reload_strict()

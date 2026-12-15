@@ -95,7 +95,10 @@
     if (!["station_buffer", "interval_ready", "panel_backchannel", "panel_reply", "speak", "play_track"].includes(reason)) {
       cancelAirReads();
     }
-    if (sseRefreshTimer) return;
+    const musicCut = reason === "music_exit"
+      || (lastOnAir?.playing?.programme_music && (reason === "segment_start" || reason === "segment_end"));
+    if (sseRefreshTimer && !musicCut) return;
+    if (sseRefreshTimer) window.clearTimeout(sseRefreshTimer);
     sseRefreshTimer = window.setTimeout(() => {
       sseRefreshTimer = null;
       if (mySeq !== channelSeq) return;
@@ -104,7 +107,7 @@
         ssePlaylistPending = false;
         refreshPlaylist(null);
       }
-    }, 150);
+    }, musicCut ? 0 : 150);
   }
 
   function connectEvents() {
@@ -168,6 +171,9 @@
           renderReactions(parsed.reactions);
           return;
         }
+        // The next beat can arrive before a round trip to /on-air.
+        // Cut only a matching deck. A poll still owns the next speaker.
+        if (reason === "music_exit") window.RadioPlayer?.musicExit?.(parsed);
         scheduleSseRefresh(mySeq, reason);
         if (category === "config") {
           refreshStation();

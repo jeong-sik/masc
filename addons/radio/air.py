@@ -2332,7 +2332,7 @@ class AirEngine:
             cur["ends_at"] = cut
             if self._next_boundary is None or cut < self._next_boundary:
                 self._next_boundary = cut
-            self.notify_change(ch.id, "music_exit")
+            self.notify_change(ch.id, "music_exit", data={"music_id": cur["id"], "ends_at": cut})
 
     def _queue_needs_tick(self, ch: ChannelConfig, at: float) -> bool:
         """Commit the first eligible beat at admission, before the next poll."""

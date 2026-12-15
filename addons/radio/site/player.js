@@ -3065,6 +3065,15 @@
       }
       return muted;
     },
+    musicExit(event) {
+      const part = lastSyncOnAir?.playing;
+      if (!programmeDeck || !part?.programme_music || part.id !== activeSegId
+          || event?.channel !== activeChannelId || event.music_id !== activeSegId
+          || !Number.isFinite(event.ends_at) || !Number.isFinite(part.started_at)
+          || event.ends_at < part.started_at) return;
+      programmeDeck.update({ ...part, ends_at: event.ends_at,
+        remaining: event.ends_at - part.started_at - part.elapsed });
+    },
     sync(onAir, extraDriftSec, opts) {
       if (awaitingFirstSnapshot && onAir && snapshotBeforeReturn === onAir) return;
       const extraDrift = Math.max(0, Number(extraDriftSec) || 0);

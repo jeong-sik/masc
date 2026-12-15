@@ -642,6 +642,29 @@ test("a programme opening follows the music fader and never stretches to save no
   assert.equal(source.stopped, true);
 });
 
+test("a station cut can beat the next poll, including while decoding, for its own channel only", async () => {
+  const r = receiver();
+  r.radio.sync(station(10, programme(0)));
+  await flush();
+  const event = { channel: "main", music_id: "music", ends_at: 12.25 };
+  r.radio.musicExit({ ...event, channel: "cinema", ends_at: 10.25 });
+  r.radio.musicExit({ ...event, music_id: "other", ends_at: 10.5 });
+  r.radio.musicExit({ ...event, ends_at: null });
+  r.advance(.5);
+  r.radio.musicExit({ ...event, ends_at: 13 });
+  r.decodes.shift()(speech(52));
+  await flush();
+  const { source } = r.starts[0];
+  assert.equal(source.until, 3);
+  r.advance(1.71);
+  r.radio.musicExit(event);
+  assert.equal(source.until, 2.25);
+  assert.deepEqual(source.to.gain.events.at(-1), [0, 2.25]);
+  r.radio.sync(station(12.21, programme(2.21, 52)));
+  assert.equal(source.until, 2.25);
+  assert.equal(r.starts.length, 1);
+});
+
 test("a cut received while decoding the signal suppresses the next strike and preserves a reply", async () => {
   const r = receiver();
   r.radio.sync(station(10, programme(0)));

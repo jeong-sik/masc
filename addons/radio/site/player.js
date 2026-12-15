@@ -2562,7 +2562,8 @@
     // Record natural completion even if a channel switch wins the race
     // with onended. A scheduled cut cannot advance the playhead past it.
     get ended() { return Boolean(this.source && this.currentTime >= this.duration); }
-    get paused() { return !this.source || this.ended; }
+    get cutReached() { return this.source && this.ctx.currentTime >= this.until && !this.ended; }
+    get paused() { return !this.source || this.ended || this.cutReached; }
     get currentTime() {
       return this.source ? Math.min(this.duration, Math.min(this.ctx.currentTime, this.until) - this.started) : this.offset;
     }
@@ -3515,7 +3516,10 @@
       }
       // A pause event may race the visibility change. Recheck on the first
       // response as well, without interrupting a deck that stayed healthy.
-      const restartDirect = (restoring || checkDirect) && (directStalled() || Boolean(directAudio?.error));
+      // An extension after a scheduled stop needs a new buffer source at
+      // the cut. Calling stop(later) cannot revive the previous source.
+      const restartDirect = (directAudio !== directElement && directAudio.cutReached)
+        || ((restoring || checkDirect) && (directStalled() || Boolean(directAudio?.error)));
       const restartProvider = restoring && !outputSilent()
         && ((resumeProvider && providerNeedsStart()) || providerStalled());
       if (restoring) {

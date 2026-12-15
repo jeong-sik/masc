@@ -7928,6 +7928,41 @@ test("hidden station abandons a pending decode on return and rechecks the curren
   assert.equal(r.starts.length, 0);
 });
 
+test("hidden station resumes only the unheard tail when a cut is extended after the audio clock stopped", async t => {
+  const slot = (elapsed, duration) => withPromos(duration - elapsed, {
+    station_fallback: { ...original, seconds: 38, manual_only: false, music_after: 6 },
+    elapsed, duration, started_at: 10, ends_at: 10 + duration,
+  });
+  for (const elapsed of [29, 30, 31, 39]) {
+    const r = hiddenStation(t);
+    r.radio.sync(slot(0, 30));
+    await flush();
+    r.decodes.shift()(speech(38));
+    await flush();
+    const node = r.starts[0].source;
+    const delayed = node.onended;
+    assert.equal(node.until, 30);
+    r.advance(elapsed);
+    r.radio.sync(slot(elapsed, 90));
+    await flush();
+    if (elapsed < 30) {
+      assert.equal(r.requests.length, 1);
+      assert.equal(node.until, 90);
+      continue;
+    }
+    assert.ok(node.disconnected, String(elapsed));
+    assert.equal(r.requests[1].url, original.audio_url);
+    r.decodes.shift()(speech(38));
+    await flush();
+    delayed();
+    await flush();
+    assert.equal(r.starts.length, 2);
+    assert.equal(r.starts[1].offset, 30);
+    assert.equal(r.starts[1].source.until, 90);
+    assert.equal(r.requests.length, 2);
+  }
+});
+
 test("hidden station counts a finished feature before its queued ended event on a channel switch", async t => {
   for (const mode of ["switch", "retune", "partial"]) {
     const r = hiddenStation(t);

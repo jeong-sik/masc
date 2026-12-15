@@ -2324,8 +2324,11 @@ class AirEngine:
                 if hold_panel and key and host and seg["thread_id"] and not seg["is_panel"]:
                     st = self.config.station
                     lead = self._panel_lead(ch, st, seg, host, key, now, end)
-                    if lead > 0 and (fill := self._start_station_break(ch, st, now, key, end, panel_lead=lead)):
-                        return fill, False
+                    if lead > 0:
+                        if fill := self._start_station_break(ch, st, now, key, end, panel_lead=lead):
+                            return fill, False
+                        if self._review_waits_for_notice(ch, st, seg, now, lead):
+                            return None, missed_answer
                 stale_notice = self._idle_notice(seg) and (
                     (self.stage_active_fn and self.stage_active_fn(ch.id, now))
                     or (ch.shows and (seg["created_at"] < start or now + seg["duration"] > end))
@@ -3546,6 +3549,22 @@ class AirEngine:
         if st.notice_repeat_seconds:
             return self.store.recent_notices(ch.id, now - st.notice_repeat_seconds)
         return None
+
+    def _review_waits_for_notice(self, ch: ChannelConfig, st: StationConfig, question: dict,
+                                 now: float, lead: float) -> bool:
+        # Resting notices leave the mic quiet, but do not end a private invitation.
+        # The caller rechecks the original preparation deadline on every cut.
+        reel = self.breaks
+        if not st.notice_repeat_seconds or not reel or reel.suspended:
+            return False
+        ask = self.store.question_for_segment(question["id"])
+        if not ask or ask["state"] != AskState.OPEN or not ask["reply_review_id"]:
+            return False
+        # A notice can become eligible again too late to fit before the cut.
+        resting = self._recent_notices(ch, st, now) or set()
+        notices = [clip for clip in reel.eligible(ch.id, now, st.tz())
+                   if clip.music_after is None and clip.rotation.minute is None]
+        return bool(notices) and all(clip.filename in resting or clip.duration > lead for clip in notices)
 
     def _notice_on_hold(self, ch: ChannelConfig, st: StationConfig, now: float, end: int, *,
                         opening: TimedOpening | None = None) -> bool:

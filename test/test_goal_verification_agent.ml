@@ -1842,7 +1842,7 @@ let test_original_failure_projection_is_bound_to_request_and_workspace () =
   let original_projection = project original_snapshot in
   check bool "the captured view contains the observed original failure" true
     (original_projection <> `Null);
-  Masc_test_deps.with_process_env "MASC_BASE_PATH" (Some config.base_path) (fun () ->
+  Masc_test_deps.with_workspace config.base_path (fun () ->
     let other = Workspace.default_config (Filename.concat config.base_path "cloned-diagnostic-workspace") in
     let copy source target =
       Fs_compat.mkdir_p (Filename.dirname target);

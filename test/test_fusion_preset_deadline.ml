@@ -138,7 +138,7 @@ let test_preset_deadline ~client ~pause_s ~override_s ~expect_timeout () =
   let root = Filename.temp_dir "fusion-preset-deadline-" "" |> Unix.realpath in
   let runtime_snapshot = Runtime.For_testing.snapshot () in
   let eio_snapshot = Eio_context.snapshot_state () in
-  Masc_test_deps.with_process_env "MASC_BASE_PATH" (Some root) @@ fun () ->
+  Masc_test_deps.with_workspace root @@ fun () ->
   Fun.protect ~finally:(fun () ->
     Runtime.For_testing.restore runtime_snapshot;
     Eio_context.restore_state eio_snapshot;

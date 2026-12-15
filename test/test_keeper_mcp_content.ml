@@ -337,12 +337,24 @@ let test_mixed_redaction () =
   check string "error text masks private prose and copied structured fields"
     "summary\n[REDACTED]\n{\"password\":\"[REDACTED]\",\"rows\":3}"
     (fst (V.redact ~recorded:failed.content (Some failed.shared_view)));
-  let message, mask = V.failure_message ~content:failed.content ~warning:"do not retry" failed.shared_view in
+  let message = V.warn failed.content in
+  let mask = V.failure_mask ~content:failed.content failed.shared_view in
   let check_mask = V.to_json mask |> V.of_json |> Option.get in
   let redacted, layout = V.redact ~recorded:message (Some check_mask) in
-  check string "model warning is preserved on both surfaces" (failed.content ^ "\ndo not retry") message;
+  check string "model warning is preserved on both surfaces" (failed.content ^ "\n" ^ V.failure_warning) message;
   check string "hide assistant-only error text with the warning attached"
-    "summary\n[REDACTED]\n{\"password\":\"[REDACTED]\",\"rows\":3}\ndo not retry" redacted;
+    (V.warn "summary\n[REDACTED]\n{\"password\":\"[REDACTED]\",\"rows\":3}") redacted;
+  let split = project { (result [text "{"; text {|"password":"private-secret"|}; text "}"]) with is_error=true } in
+  let split_mask = V.failure_mask ~content:split.content split.shared_view in
+  check string "mask a single JSON document assembled before the warning"
+    (V.warn {|{"password":"[REDACTED]"}|})
+    (V.observed_text ~recorded:(V.warn split.content) (Some split_mask));
+  let _, index = V.compose ~schema_check:V.Undeclared ~contract:Mcp_output_contract.empty public in
+  let marker = "[masc:blob retained]" in
+  let stored = V.stored ~marker index in
+  check string "a marker is bound to itself, not to the pre-storage spans" marker
+    (V.observed_text ~recorded:marker (Some stored));
+  check bool "no stored marker becomes native content" false (V.has_shared_output stored);
   check bool "error index is only a mask" true (Option.is_none layout && V.mask_only check_mask);
   check string "do not reuse the mask on different error bytes" "[REDACTED]"
     (V.observed_text ~recorded:(message ^ "!") (Some check_mask));

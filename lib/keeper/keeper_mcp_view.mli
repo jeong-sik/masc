@@ -26,9 +26,14 @@ val redact :
 val text_nesting : string -> int option
 (** JSON bracket depth, or [None] for a slash outside strings. *)
 
-val failure_message : content:string -> warning:string -> t -> string * t
+val failure_warning : string
+val warn : string -> string
+val failure_mask : content:string -> t -> t
 (** Keep the assistant's error intact, binding an observation-only mask to
     the exact error bytes including the host warning. *)
+
+val stored : marker:string -> t -> t
+(** Bind to a host-generated artifact marker and discard all old ranges. *)
 
 val summary : sha256:string -> t option -> t
 (** An empty public layout keeps a recorded response distinct from a

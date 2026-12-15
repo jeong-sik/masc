@@ -494,7 +494,7 @@ let assemble_hooks
           observation_attribution_for_tool_input ~config ~meta:!meta_ref ~tool_name input)
         ~on_tool_executed:
           (fun
-            ~tool_name ~input ~output_text ~execution_evidence ~observation:_ ~success ~duration_ms
+            ~tool_name ~input ~output_text ~progress_io_fingerprints ~execution_evidence ~observation:_ ~success ~duration_ms
             ~provider ~typed_outcome ->
             serialize_tool_observer (fun () ->
               let route_evidence =
@@ -504,12 +504,8 @@ let assemble_hooks
                   ~output_text
                   ~execution_evidence
               in
-              let progress_io_fingerprints =
-                Keeper_tool_progress_identity.digest_tool_io ~base_path:config.base_path
-                  ~tool_name
-                  ~input
-                  ~output_text ()
-              in
+              (* Reuse the same raw fingerprints as the ledger. The
+                 observer only receives output safe for route evidence. *)
               (match Keeper_registry.get ~base_path:config.base_path meta.name with
                | Some entry ->
                  let adopted =

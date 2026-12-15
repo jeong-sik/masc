@@ -2054,7 +2054,7 @@ let test_production_post_tool_hook_cancellation_releases_next_completion () =
            ~keeper_turn_id:1
            ~on_tool_executed:
              (fun
-               ~tool_name:_ ~input:_ ~output_text:_ ~execution_evidence:_ ~observation:_ ~success:_
+               ~tool_name:_ ~input:_ ~output_text:_ ~progress_io_fingerprints:_ ~execution_evidence:_ ~observation:_ ~success:_
                ~duration_ms:_ ~provider:_ ~typed_outcome:_ ->
                serialize (fun () ->
                  incr observation_count;
@@ -2191,7 +2191,7 @@ let test_canonical_fact_precedes_stalled_observer () =
               ~turn_ctx_cell:(Masc.Keeper_tool_call_log.create_turn_ctx_cell ())
               ~trace_id:(keeper_name ^ "-trace") ~keeper_turn_id:19
               ~attribute_tool_input:(fun ~tool_name:_ _ -> incr attributions; !current_attribution)
-              ~on_tool_executed:(fun ~tool_name:_ ~input:_ ~output_text:_
+              ~on_tool_executed:(fun ~tool_name:_ ~input:_ ~output_text:_ ~progress_io_fingerprints:_
                   ~execution_evidence:_ ~observation ~success:_ ~duration_ms:_
                   ~provider:_ ~typed_outcome:_ ->
                 check bool "observer receives captured attribution" true

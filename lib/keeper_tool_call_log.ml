@@ -1350,8 +1350,8 @@ let log_call
         input |> Observability_redact.redact_json_value |> preview_input_strings
       in
       let safe_input = bound_input_json input_fields in
+      let display = Keeper_mcp_view.observed_text ~recorded:output_text mcp_view in
       let safe_output =
-        let display = Keeper_mcp_view.observed_text ~recorded:output_text mcp_view in
         Observability_redact.truncate_json_document
           ~max_len:max_output_len display
       in
@@ -1408,7 +1408,7 @@ let log_call
           route_evidence_json_of_tool_io
             ~tool_name
             ~input:safe_input
-            ~output_text
+            ~output_text:display
             ~execution_evidence:redacted_execution_evidence
         with
         | Some evidence -> [ "route_evidence", evidence ]

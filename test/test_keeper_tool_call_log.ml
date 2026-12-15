@@ -2493,6 +2493,22 @@ let test_output_json_credential_in_key_or_comment_redacted () =
             ]) )
     ]
 
+let test_mcp_redaction_also_covers_route_evidence () =
+  let module V = Keeper_mcp_view in
+  List.iter (fun (kind, content) ->
+    with_tmp_log (fun () ->
+      let output_text, mcp_view = V.compose ~schema_check:V.Undeclared
+          ~contract:Mcp_output_contract.empty [kind, content] in
+      Keeper_tool_call_log.log_call ~keeper_name:"k" ~tool_name:"service_get_status"
+        ~input:(`Assoc []) ~output_text ~mcp_view ~wire_outcome:Tool_result.Ok ~duration_ms:1.0 ();
+      match read_recent ~n:1 () with
+      | [entry] ->
+          Alcotest.(check bool) "route evidence must not copy unshared output" false
+            (String_util.contains_substring (Yojson.Safe.to_string entry) "private-detail")
+      | _ -> Alcotest.fail "missing observation"))
+    [ V.Omitted, {|{"status":"private-detail"}|}
+    ; V.Structured, {|{"status":{"password":"private-detail"}}|} ]
+
 let test_output_preview_derives_truncation_metadata () =
   with_tmp_log (fun () ->
     let output_text = String.make 5000 'x' in
@@ -4146,6 +4162,7 @@ let () =
             test_output_json_with_url_and_address_stays_json
         ; eio_test "JSON output credential in a key or comment is redacted"
             test_output_json_credential_in_key_or_comment_redacted
+        ; eio_test "MCP mask covers route evidence" test_mcp_redaction_also_covers_route_evidence
         ] )
     ; ( "action_radius",
         [ eio_test "string input does not break action radius"

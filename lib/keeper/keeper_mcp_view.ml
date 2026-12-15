@@ -10,6 +10,10 @@ type t = {
   mask_only : bool;
 }
 
+let failure_warning = "The service may have applied an effect; check its state before retrying."
+let failure_suffix = "\n" ^ failure_warning
+let warn text = text ^ failure_suffix
+
 let structured_prefix = "structuredContent: "
 let reference_prefix = "MCP resource reference: "
 let mime = "application/vnd.masc.mcp-view+json"
@@ -22,6 +26,9 @@ let digest text = Agent_core_sha256.(to_hex (digest_string text))
 let summary ~sha256 view =
   let schema_check = Option.fold ~none:Undeclared ~some:(fun v -> v.schema_check) view in
   {schema_check; app_resource=None; digest=sha256; spans=[]; has_omissions=true; mask_only=false}
+
+let stored ~marker t =
+  {t with digest=digest marker; spans=[]; has_omissions=false; mask_only=false}
 
 let kind_name = function
   | Text -> "text" | Resource -> "resource" | Resource_link -> "resource_link"
@@ -150,7 +157,12 @@ let redact ~recorded view =
     let plain body =
       String.split_on_char '\n' body |> List.map line |> String.concat "\n"
       |> Observability_redact.redact_text in
-    redact_value ~plain text in
+    (* The trailing warning belongs to the host. Several text blocks can
+       form one JSON value before that warning is appended. *)
+    if String.ends_with ~suffix:failure_suffix text then
+      let n = String.length text - String.length failure_suffix in
+      warn (redact_value ~plain (String.sub text 0 n))
+    else redact_value ~plain text in
   match Option.bind view (for_result ~recorded ~redacted:recorded) with
   | None when Option.fold ~none:false ~some:mask_only view -> "[REDACTED]", None
   | None -> whole recorded, None
@@ -203,12 +215,12 @@ let bounded content t =
     else if fits mask && equivalent mask then mask
     else {plain with has_omissions=true}
 
-let failure_message ~content ~warning t =
-  let message = content ^ "\n" ^ warning in
-  let tail = {kind=Text; start=String.length content + 1; bytes=String.length warning} in
+let failure_mask ~content t =
+  let message = warn content in
+  let tail = {kind=Text; start=String.length content + 1; bytes=String.length failure_warning} in
   let mask = {schema_check=Undeclared; app_resource=None; digest=digest message;
               spans=t.spans @ [tail]; has_omissions=t.has_omissions; mask_only=true} in
-  message, bounded message mask
+  bounded message mask
 
 let compose ~schema_check ~(contract : Mcp_output_contract.t) pieces =
   let content = String.concat "\n" (List.map snd pieces) in

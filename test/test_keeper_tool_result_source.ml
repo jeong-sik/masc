@@ -274,11 +274,12 @@ let test_mcp_view_authority () = with_record Direct (fun _ record ->
     Option.map V.to_json (read_body ?is_error row text).mcp_view in
   let original, parts = V.compose ~contract:Mcp_output_contract.empty ~schema_check:Undeclared
       [V.Text,"failed"; V.Omitted,"assistant detail"; V.Structured,"{\"password\":\"private\"}"] in
-  let message, mask = V.failure_message ~content:original ~warning:"inspect before retry" parts in
+  let message = V.warn original in
+  let mask = V.failure_mask ~content:original parts in
   let failure = owner |> replace "wire_outcome" (`String "error") |> replace "mcp_view" (V.to_json mask) in
   let body = read_body ~is_error:true failure message in
   Alcotest.(check string) "error page keeps the warning and only shared text"
-    "failed\n[REDACTED]\n{\"password\":\"[REDACTED]\"}\ninspect before retry" body.content;
+    (V.warn "failed\n[REDACTED]\n{\"password\":\"[REDACTED]\"}") body.content;
   Alcotest.(check bool) "no renderer on an error" true (body.mcp_view = None && body.mcp_images = []);
   let public = Keeper_tool_definition_source.annotate_row failure in
   Alcotest.(check bool) "an error mask stays private" true

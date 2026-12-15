@@ -279,6 +279,7 @@ val make_hooks :
   ?on_tool_executed:(tool_name:string ->
                      input:Yojson.Safe.t ->
                      output_text:string ->
+                     progress_io_fingerprints:Keeper_tool_progress_identity.io_fingerprints option ->
                      execution_evidence:Yojson.Safe.t option ->
                      observation:Tool_observation.t option ->
                      success:bool ->
@@ -293,6 +294,9 @@ val make_hooks :
     trajectory hooks wired together. [on_tool_stream_observation] reports an
     exact Agent Core admission mapping or an unavailable-sidecar turn close
     without conflating those states.
+    [on_tool_executed] receives the same progress fingerprints used for
+    persistence, computed before applying visibility rules to the observed
+    output text.
     [attribute_tool_input] captures attribution once before the canonical tool
     row commits. Its presence makes that commit required; failure is propagated.
     The later observer receives the identical immutable observation. Omission

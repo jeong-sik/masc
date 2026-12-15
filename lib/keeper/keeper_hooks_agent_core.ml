@@ -343,11 +343,12 @@ let make_hooks
     ?attribute_tool_input
     ?(on_tool_executed :
         tool_name:string -> input:Yojson.Safe.t -> output_text:string ->
+        progress_io_fingerprints:Keeper_tool_progress_identity.io_fingerprints option ->
         execution_evidence:Yojson.Safe.t option ->
         observation:Tool_observation.t option ->
         success:bool -> duration_ms:float -> provider:string ->
         typed_outcome:Keeper_tool_outcome.t option -> unit =
-        fun ~tool_name:_ ~input:_ ~output_text:_ ~execution_evidence:_ ~observation:_ ~success:_
+        fun ~tool_name:_ ~input:_ ~output_text:_ ~progress_io_fingerprints:_ ~execution_evidence:_ ~observation:_ ~success:_
           ~duration_ms:_ ~provider:_ ~typed_outcome:_ -> ())
     ?tool_result_commit_required
     ?on_tool_result_ready
@@ -1121,7 +1122,8 @@ let make_hooks
            on_tool_executed
              ~tool_name
              ~input
-             ~output_text
+             ~output_text:observed_output
+             ~progress_io_fingerprints
              ~execution_evidence
              ~observation:tool_observation
              ~success:(outcome = Tool_result.Ok)

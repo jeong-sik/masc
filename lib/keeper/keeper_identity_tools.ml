@@ -846,14 +846,7 @@ let tool_result_of_call ~base_path ~inline_ceiling_bytes ~accepts_image_input ~r
             | Error detail -> received_failure detail
             | Ok (blocks, references) ->
               let full_content = String.concat "\n" (projection.content :: List.map fst references) in
-              let warning = "The service may have applied an effect; check its state before retrying." in
-              let failure = lazy (Keeper_mcp_view.failure_message
-                  ~content:projection.content ~warning projection.shared_view) in
-              let compose text =
-                if not result.is_error then text
-                else if text = "" then "\n" ^ warning
-                else if references = [] then fst (Lazy.force failure)
-                else text ^ "\n" ^ warning in
+              let compose = if result.is_error then Keeper_mcp_view.warn else Fun.id in
               let rendered = match references with
                 | [] -> fit ~compose full_content
                 | _ :: _ ->
@@ -863,7 +856,7 @@ let tool_result_of_call ~base_path ~inline_ceiling_bytes ~accepts_image_input ~r
                       (List.map (fun (_, reference) ->
                         Tool_output.normalized_artifact_ref_to_json reference) references)]) in
                   store_model ~mime:Tool_output.artifact_manifest_mime
-                    ~preview:(if result.is_error then warning else "")
+                    ~preview:(if result.is_error then Keeper_mcp_view.failure_warning else "")
                     (Yojson.Safe.to_string manifest)
               in
               (match rendered with
@@ -872,7 +865,9 @@ let tool_result_of_call ~base_path ~inline_ceiling_bytes ~accepts_image_input ~r
                  if result.is_error then (
                    (* Markers already carry a safe warning, not inline bytes.
                       The mask for an inline failure never authorizes a card. *)
-                   if Option.is_none !model_artifact then shared_view := Some (snd (Lazy.force failure));
+                   if Option.is_none !model_artifact then
+                     shared_view := Some (Keeper_mcp_view.failure_mask
+                         ~content:projection.content projection.shared_view);
                    failed ~recoverable:false ~error_class:(Some Agent_core.Types.Unknown) content)
                  else
                    let content_blocks =
@@ -889,7 +884,9 @@ let tool_result_of_call ~base_path ~inline_ceiling_bytes ~accepts_image_input ~r
                        then Some (Llm_provider.Types.Text content :: native)
                        else Some (blocks @ [Llm_provider.Types.Text content])
                    in
-                   shared_view := Some projection.shared_view;
+                   shared_view := Some (match !model_artifact with
+                     | None -> projection.shared_view
+                     | Some _ -> Keeper_mcp_view.stored ~marker:content projection.shared_view);
                    shared_images := projection.shared_images;
                    Ok { Agent_core.Types.content; content_blocks; _meta = None })))
   | Error (Precondition message) ->

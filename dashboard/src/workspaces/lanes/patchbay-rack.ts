@@ -118,6 +118,7 @@ import {
   nextFreePatchId,
   nextUniqueSlug,
   patchFromTemplate,
+  templateDraftId,
   parseFilterExpr,
   parseGateExpr,
   cableDelivery,
@@ -316,8 +317,8 @@ const directCardKey = (name: string) => `@${name}`
 
 /** A template's tile, drawn with the inputs the rack head uses once the template opens as a patch: the
  *  cover the template names, or else the one its text points to. */
-function templateTile(patch: PatchbayPatch, size: LaneHeadSize) {
-  const identity = resolvePatchIdentity(patch, [])
+function templateTile(patch: PatchbayPatch, groups: readonly PatchbayGroup[], size: LaneHeadSize) {
+  const identity = resolvePatchIdentity(patch, groups)
   return html`
     <${LaneHeadTile}
       archetype=${identity.archetype}
@@ -5483,7 +5484,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
                           title=${props.canWrite ? undefined : '템플릿을 열려면 쓰기 권한이 필요합니다'}
                           onClick=${() => { close(); handleOpenTemplate(template) }}
                         >
-                          ${templateTile(template.patch, 'thumb')}
+                          ${templateTile(
+                            { ...template.patch, id: templateDraftId(template, takenPatchIds) }, liveGroups, 'thumb',
+                          )}
                           <span className="pb-pop-preset-copy">
                             <span className="pb-pop-title-row">
                               <span className="pb-pop-title">${template.patch.name || template.templateId}</span>
@@ -5514,7 +5517,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                               data-selected=${activePresetId === preset.id ? 'true' : 'false'}
                               onClick=${() => { close(); handleTogglePreset(preset) }}
                             >
-                              ${templateTile(preset.patch, 'thumb')}
+                              ${templateTile(preset.patch, buildPresetPreviewGroups(preset, liveGroups).groups, 'thumb')}
                               <span className="pb-pop-preset-copy">
                                 <span className="pb-pop-title-row">
                                   <span className="pb-pop-title">${preset.shortLabel}</span>
@@ -6016,7 +6019,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
           >
             <header className="pb-sheet-head">
               <div className="pb-sheet-head-lead">
-                ${templateTile(activePreset.patch, 'flagship')}
+                ${templateTile(activePreset.patch, groups, 'flagship')}
                 <div>
                   <div className="pb-sheet-title-row">
                     <h2 className="pb-sheet-title">${activePreset.shortLabel} 적용</h2>

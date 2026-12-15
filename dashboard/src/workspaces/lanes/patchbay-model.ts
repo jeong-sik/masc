@@ -1491,6 +1491,12 @@ export function filterPatchByGoal(
   return { activeGroupIds: groupIds, activeModuleKeys: moduleKeys, visibleCables }
 }
 
+/** Preview and opening must use the same free id, including the seed for a generated cover. */
+export function templateDraftId(template: PatchbayTemplate, takenIds: Iterable<string>): string {
+  const taken = [...takenIds]
+  return taken.includes(template.templateId) ? nextUniqueSlug(template.templateId, taken) : template.templateId
+}
+
 /**
  * The unsaved patch a template opens as: the template's own document under
  * an id no patch holds, switched off. The template's id is kept when it is
@@ -1499,8 +1505,7 @@ export function filterPatchByGoal(
  * belong to the template's document and are left behind.
  */
 export function patchFromTemplate(template: PatchbayTemplate, takenIds: Iterable<string>): PatchbayPatch {
-  const taken = [...takenIds]
-  const id = taken.includes(template.templateId) ? nextUniqueSlug(template.templateId, taken) : template.templateId
+  const id = templateDraftId(template, takenIds)
   const { layout: _layout, ...document } = template.patch
   const opened: PatchbayPatch = { ...document, id, enabled: false }
   return { ...opened, toml: renderPatchToml(opened) }

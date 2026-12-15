@@ -2402,7 +2402,10 @@ class AirEngine:
         # the station's songs as a signal cannot put it inside a discussion.
         if self.breaks and (preparing or self.store.count_open_panel_asks(ch.id)
                             or self.store.panel_pickup_pending(ch.id, programme)):
-            used = used.union(clip.original_sha256 for clip in self.breaks.music if clip.original_sha256)
+            # During speech, hold the declared recording, including its
+            # pinned files. Shared credits alone do not identify a recording.
+            masters = {clip.original_sha256 for clip in self.breaks.music if clip.original_sha256}
+            used = used.union(expand(self.store, st, set(), masters, match_credits=False).originals)
         if cue.sha256 in used or cue.filename in used:
             return self.music.lookup(ch.id, excluded=used)
         return cue

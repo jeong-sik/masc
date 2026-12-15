@@ -20,8 +20,8 @@ class SongUse:
 
 
 def expand(store: RadioStore, station: StationConfig, tracks: set[str], originals: set[str],
-           *, replacing: str | None = None) -> SongUse:
-    """Follow station equivalences and shared credits in both directions."""
+           *, replacing: str | None = None, match_credits: bool = True) -> SongUse:
+    """Follow declared equivalences, optionally including shared song credits."""
     seen: set[str] = set()
     sources = set(originals)
     pending = set(tracks)
@@ -32,7 +32,7 @@ def expand(store: RadioStore, station: StationConfig, tracks: set[str], original
               for group in station.recordings]
     while pending:
         seen.update(pending)
-        more = store.same_song_ids(pending)
+        more = store.same_song_ids(pending) if match_credits else set()
         if replacing is not None:
             # Drop only the old credit match. A directly aired ID or a
             # station-declared equivalent remains bound to the recording.

@@ -552,7 +552,9 @@ also credits older signal plays whose exact cached filename matches a verified
 entry. The filename incorporates the approved digest. The clock never infers
 identity from a title. While waiting for a panel response or the host's return
 to that conversation, the clock skips signals that share a master with a song
-on the station break reel. A dedicated cue can still hand off on the next beat.
+on the station break reel. This includes vault files and pinned local files grouped under
+`[[recordings]]`. Matching artist and title alone does not exclude a separate recording
+from a panel exchange. A dedicated cue can still hand off on the next beat.
 
 ## Live handover and station breaks
 

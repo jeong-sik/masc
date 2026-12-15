@@ -236,9 +236,12 @@ TOOL_SPECS = {
         "Original author only. For changes_requested, renew consent and write the full spoken wording "
         "without {song} or {previous_song}. "
         "Set drop_invitation=true to remove this draft's guest and private question while keeping the thread. "
+        "Omit listen_for to keep the on-screen cue or supply a replacement. "
+        "To remove an existing cue, set drop_listen_for=true and omit listen_for. "
         "You can also revise the private break_note for the same song.",
         closed({**SCRIPT_REF, "text": {**STR, "maxLength": 600}, "consent": BOOL,
-                "listen_for": {**STR, "maxLength": 180}, "break_note": BREAK_NOTE, "drop_invitation": BOOL},
+                "listen_for": {**STR, "maxLength": 180}, "drop_listen_for": BOOL,
+                "break_note": BREAK_NOTE, "drop_invitation": BOOL},
                ("script_id", "revision", "text", "consent")),
     ),
     "radio_script_cancel": (
@@ -290,6 +293,7 @@ TOOL_SPECS = {
         "Follow an unexpected detail in the answer. When the conversation ends, introduce a verified track "
         "(track_id + optional listen_for). A guest reply ready when the question ends plays before the track. "
         "Include the reason for this pick in the spoken text. listen_for is shown separately. "
+        "Omit it unless you can point to a specific sound verified in this recording. "
         "If next_break.song_reserved is true, wait for that song to start before selecting another. "
         "With review_repeated_questions, an already answered question can return in_review even for ad_lib. "
         "For scripted intros track_id selects the recording. Write artist, title and distinguishing version "
@@ -2138,6 +2142,7 @@ class RadioWorker:
                     require_str(args["listen_for"], "listen_for", max_len=180) if "listen_for" in args else None,
                     break_note=break_note,
                     drop_invitation=require_bool(args.get("drop_invitation", False), "drop_invitation"),
+                    drop_listen_for=require_bool(args.get("drop_listen_for", False), "drop_listen_for"),
                 )
             else:
                 result = self.air.scripts.cancel(actor, sid, revision)

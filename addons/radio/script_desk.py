@@ -811,7 +811,8 @@ class ScriptDesk:
         )
 
     def revise(self, actor: str | None, script_id: str, revision: int, text: str, consent: bool,
-               listen_for: str | None, *, break_note: str | None = None, drop_invitation: bool = False) -> dict:
+               listen_for: str | None, *, break_note: str | None = None, drop_invitation: bool = False,
+               drop_listen_for: bool = False) -> dict:
         if consent is not True:
             raise ValueError("Consent is required for the revised wording")
         now = float(self.air.clock())
@@ -831,7 +832,14 @@ class ScriptDesk:
                 reply["sources"] = list(dict.fromkeys([*reply["sources"], *sources]))
             if "{song}" in words or "{previous_song}" in words:
                 raise ValueError("Write out the spoken artist and title in the revision")
-            cue = spoken(listen_for, 180) if listen_for is not None else copy["listen_for"]
+            if drop_listen_for:
+                if listen_for is not None:
+                    raise ValueError("Omit listen_for when setting drop_listen_for=true")
+                if copy["listen_for"] is None:
+                    raise ValueError("This draft has no listening cue to remove")
+                cue = None
+            else:
+                cue = spoken(listen_for, 180) if listen_for is not None else copy["listen_for"]
             if cue is not None and not copy["track_id"]:
                 raise ValueError("listen_for requires a track")
             if break_note is not None and not copy["track_id"]:

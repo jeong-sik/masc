@@ -2892,6 +2892,62 @@ frequency = "FM 98.7"
         await self.call("guest-c", "radio_panel_reply", ask_id=ask["panel_ask"]["ask_id"], decision="decline")
         self.assertEqual((await self.call("host-a", "radio_play", **proposed))["state"], "in_review")
 
+    async def test_listen_for_can_be_removed_without_changing_the_song_or_intro(self):
+        cue = "첫 소절을 들어 보세요."
+        ref = await self.draft(text=REVISION, listen_for=cue, break_note="대담을 맺고 고른 곡입니다.")
+        first_event = self.event(ref)
+        await self.review(EDITOR, **ref, decision="revise", feedback="확인하지 못한 감상 안내는 빼 주세요.")
+        result = await self.call("host-a", "radio_script_revise", **ref, text=REVISION,
+                                 consent=True, drop_listen_for=True)
+        self.assertEqual(result["state"], "in_review")
+        self.assertFalse(self.voice.calls)
+        self.assertFalse(self.store.queued_segments())
+        await self.call(EDITOR, "radio_scripts", grant=first_event, rejected=True)
+        ref["revision"] += 1
+        current = await self.call(EDITOR, "radio_scripts", grant=self.event(ref))
+        latest, original = (version["copy"] for version in current["history"])
+        self.assertEqual(original["listen_for"], cue)
+        self.assertEqual(latest, {**original, "listen_for": None})
+        await self.review(EDITOR, **ref, decision="approve", feedback="소개와 녹음이 맞습니다.")
+        self.assertEqual(self.voice.calls, [("host-a", REVISION)])
+        song = await self.next_daily_item()
+        self.assertEqual(song["track_id"], self.track["id"])
+        self.assertIsNone(song["text"])
+        self.assertNotIn(cue, json.dumps(self.air.public_on_air("main"), ensure_ascii=False))
+
+    async def test_listen_for_omission_keeps_the_cue_and_a_replacement_updates_it(self):
+        cue = "간주가 시작될 때 박수를 들어 보세요."
+        ref = await self.draft(listen_for=cue)
+        await self.review(EDITOR, **ref, decision="revise", feedback=NOTE)
+        await self.call("host-a", "radio_script_revise", **ref, text=REVISION, consent=True)
+        ref["revision"] += 1
+        await self.review(EDITOR, **ref, decision="revise", feedback="어느 악기 다음에 박수가 나오나요?")
+        new = "피아노가 멈춘 뒤 처음 들리는 박수요."
+        await self.call("host-a", "radio_script_revise", **ref, text=REVISION,
+                        consent=True, listen_for=new, drop_listen_for=False)
+        ref["revision"] += 1
+        result = await self.call(EDITOR, "radio_scripts", grant=self.event(ref))
+        self.assertEqual([v["copy"]["listen_for"] for v in result["history"]], [new, cue, cue])
+
+    async def test_listen_for_removal_checks_author_consent_and_conflicts_before_writing(self):
+        ref = await self.draft(listen_for="첫 소절")
+        await self.review(EDITOR, **ref, decision="revise", feedback="감상 안내는 빼 주세요.")
+        for actor, consent, drop, extra in (("host-b", True, True, {}), ("host-a", False, True, {}),
+                                            ("host-a", True, "true", {}), ("host-a", True, 1, {}),
+                                            ("host-a", True, True, {"listen_for": "간주의 박수"})):
+            with self.subTest(actor=actor, consent=consent, drop=drop, extra=extra):
+                await self.call(actor, "radio_script_revise", **ref, text=REVISION, consent=consent,
+                                drop_listen_for=drop, rejected=True, **extra)
+        result = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual(len(result["history"]), 1)
+        self.assertEqual(result["history"][0]["copy"]["listen_for"], "첫 소절")
+
+    async def test_listen_for_removal_requires_a_cue_on_this_draft(self):
+        ref = await self.draft(track_id=None, text="오늘 어떤 소리가 기억에 남으세요?")
+        await self.review(EDITOR, **ref, decision="revise", feedback=NOTE)
+        await self.call("host-a", "radio_script_revise", **ref, text=REVISION,
+                        consent=True, drop_listen_for=True, rejected=True)
+
     async def test_edit_loop_persists_revisions_consent_original_song_and_queue_receipt(self):
         ref = await self.draft(listen_for="후렴에서 피아노가 잠시 쉬어요.")
         self.assertEqual(self.voice.calls, [])

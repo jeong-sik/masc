@@ -158,7 +158,8 @@ YouTube 후보가 있습니다. 빈 목록이면 대체 연주곡이 나오거�
 등록된 대체 녹음과 동일한 가수·제목을 묶습니다. 다른 가수의 커버와 다른 표기의 판본은 직접 비교하세요.
 
 - 제작진은 `radio_status(channel=…, airplay_offset=0)`으로 방송 당시 표기별 목록을 열고
-  다음 페이지는 `airplay_offset=next_offset`, `airplay_at=첫 페이지의 now`로 읽습니다. CLI에서는 `--offset`과 `--at`입니다.
+  이후에는 첫 페이지의 `channel`과 `now`를 각각 `channel`, `airplay_at`에 넣고 `airplay_offset=next_offset`으로 읽습니다.
+  진행자 교대나 대타 종료 뒤에도 같은 채널을 조회합니다. CLI에서는 `--channel`, `--at`, `--offset`입니다.
   첫 보유 기록은 `earliest_recorded_start`입니다. 서로 다른 제목 표기를 그대로 두며, 녹음 ID 수와 마지막 ID를 함께 제공합니다.
 - 현재 검수 중인 곡은 `radio_scripts`의 `airplay.last_play`와 `prior_same_hours`에서 최근 방송과
   이전 같은 시간대에 실제로 끝까지 나간 소개를 확인합니다. 편성표가 바뀌면 시간대가 같아도 다른 프로그램일 수 있습니다.

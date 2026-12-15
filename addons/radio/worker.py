@@ -262,7 +262,8 @@ TOOL_SPECS = {
         "active stage cue, recent segments, open panel asks, panel_recap with the latest aired "
         "exchange, panel_thread with recent turns and panel_opening with the original completed exchange, "
         "reactions and pending request counts. channel.today has local time and recent on-air material. "
-        "For a separate report use airplay_offset=0. Pass next_offset as airplay_offset and now as airplay_at for more starts over "
+        "For a separate report use airplay_offset=0. Continue with the same channel, next_offset as "
+        "airplay_offset and the first page's now as airplay_at for more starts over "
         "the last calendar month. Or use chart=apple_music for the dated regional most-played feed. "
         "Check its date and exact recording before citing a trend. These are editorial context, not rules. "
         "Use discussion=true at a panel cue to see the show, "
@@ -2187,8 +2188,8 @@ class RadioWorker:
                         return await asyncio.to_thread(airplay.apple_chart, st.country)
                     page = require_int(args["airplay_offset"], "airplay_offset", minimum=0, maximum=2**63 - 1)
                     # Keep the same month and ranking while new songs go on air.
-                    if page and "airplay_at" not in args:
-                        raise ValueError("Continue with airplay_at set to the first page's now")
+                    if page and (not ch_id or "airplay_at" not in args):
+                        raise ValueError("Continue with channel and airplay_at from the first page's channel and now")
                     return airplay.overview(self.store, st, channel.id, as_of, page, 20)
                 offset = require_int(args.get("queue_offset", 0), "queue_offset", minimum=0)
                 discussion = require_bool(args.get("discussion", False), "discussion")

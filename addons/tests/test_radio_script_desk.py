@@ -939,7 +939,7 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         newest = await self.call("host-a", "radio_status", channel="main", airplay_offset=0)
         self.assertEqual(newest["songs"][0]["starts"], 2)
 
-    async def test_airplay_without_channel_after_handover_keeps_the_original_station(self):
+    async def test_airplay_continuation_requires_first_channel_across_handover(self):
         for n in range(21):
             when = self.now - (21 - n) * 20
             row = self.store.enqueue_segment(channel="cinema", kind=SegmentKind.TRACK,
@@ -951,7 +951,9 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first["next_offset"], 20)
         self.now = _kst_ts(19)
         self.assertEqual(self.air.default_channel("host-b", self.now).id, "main")
-        last = await self.call("host-b", "radio_status", airplay_at=first["now"], airplay_offset=20)
+        await self.call("host-b", "radio_status", rejected=True, airplay_at=first["now"], airplay_offset=20)
+        last = await self.call("host-b", "radio_status", channel=first["channel"],
+                               airplay_at=first["now"], airplay_offset=20)
         self.assertEqual(last["channel"], "cinema")
         self.assertEqual([song["aired_title"] for song in last["songs"]], ["song 0"])
 

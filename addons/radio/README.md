@@ -449,8 +449,9 @@ When `--agent-clients` is configured, external Agents sign requests with:
 calendar month, clamping a missing date to month end. Starts include interrupted songs and exclude
 reservations. Counts follow the station's recording links and matching artist/title credits.
 `radio_status(channel=…, airplay_offset=0)` pages the titles **as aired**, with the ID count, last ID and earliest
-retained start. Continue with `airplay_offset=next_offset` and `airplay_at` set to the first page’s `now`
-(CLI `--offset` and `--at`). Check other versions and covers against the actual credits.
+retained start. Pass the first page’s `channel` and `now` as `channel` and `airplay_at` on every subsequent
+request with `airplay_offset=next_offset` (CLI `--channel`, `--at` and `--offset`). This keeps a change
+of host or a completed cover shift from silently changing channels. Check other versions and covers against the actual credits.
 For a chart claim, request `radio_status(channel=…, chart="apple_music")` explicitly. Only the station
 country goes to [Apple's chart feed](https://rss.marketingtools.apple.com/). Check `available`, `updated_at`
 and `source_url`. The operator CLI offers `airplay --channel main` and `chart --channel main`.

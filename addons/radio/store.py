@@ -1781,7 +1781,8 @@ class RadioStore:
         """
         rows = self.db.execute(
             """SELECT t.*, MAX(s.started_at) AS last_aired,
-                      MAX(s.status = ? AND COALESCE(s.speaker, 'station') != 'station') AS hosted
+                      MAX(s.status = ? AND COALESCE(s.speaker, 'station') != 'station'
+                          AND s.ends_at >= s.started_at + s.duration) AS hosted
                  FROM segments s JOIN tracks t ON t.id = s.track_id
                 WHERE s.channel = ? AND s.kind = ? AND s.started_at >= ? AND s.started_at <= ?
                 GROUP BY t.id HAVING hosted = 1 AND t.seconds > 0

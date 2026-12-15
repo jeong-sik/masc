@@ -221,6 +221,9 @@ class TakingSeats(unittest.TestCase):
         request = self.table.listed("exact_output")
         self.assertEqual(request["request_id"], f"narrate-{self.table.table().campaign_id}-2-1")
         self.assertEqual([d["seat"] for d in payload_of(request)["declarations"]], ["brin", "me"])
+        # The round was written as closed once, when it was told to, and not again with the answer.
+        self.assertEqual([type(line).__name__ for line in self.table.flow.read_events()[-1:]],
+                         ["NarrationRequested"])
 
 
 class Round(unittest.TestCase):

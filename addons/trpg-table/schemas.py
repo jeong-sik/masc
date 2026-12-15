@@ -54,7 +54,19 @@ ACTION: dict[str, object] = {"type": "object", "oneOf": [
                 []),
     action_kind("Sit", "sit", "The operator takes a seat at a table opened without one",
                 {"seat": TEXT, "name": TEXT, "abilities": ABILITIES}, ["seat", "name", "abilities"]),
-    action_kind("Export", "export", "Return the whole log", {}, [])]}
+    action_kind("Export", "export", "Return the whole log", {}, []),
+    # What a cable into in.act:resolve sends. The host checks it against this
+    # schema as it checks any other action, so it is one alternative of it.
+    {"type": "object", "title": "Cabled close",
+     "description": "What a cable into in.act:resolve sends: the action by its id, and pointers, never words",
+     "additionalProperties": False,
+     "required": ["action_id", "refs", "subject_key", "source_event_id", "patch_id", "cable_id"],
+     "properties": {"action_id": {"type": "string", "const": "resolve"},
+                    "refs": {"type": "array", "items": {
+                        "type": "object", "additionalProperties": False,
+                        "required": ["kind", "id", "revision_digest"],
+                        "properties": {"kind": TEXT, "id": TEXT, "revision_digest": TEXT}}},
+                    "subject_key": TEXT, "source_event_id": TEXT, "patch_id": TEXT, "cable_id": TEXT}}]}
 ACTION_SCHEMA: dict[str, object] = {
     "type": "object", "additionalProperties": False, "required": ["context", "request_id", "action"],
     "properties": {"context": CONTEXT, "request_id": TEXT, "action": ACTION}}

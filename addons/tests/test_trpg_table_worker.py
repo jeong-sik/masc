@@ -124,9 +124,10 @@ class OverStdio(unittest.TestCase):
         observe = next(tool for tool in listed if tool["name"] == "lane_observe")
         self.assertEqual(set(observe["outputSchema"]["properties"]), {"rows", "coverage"})
         act = next(tool for tool in listed if tool["name"] == "lane_act")
-        kinds = [alternative["properties"]["kind"]["const"] for alternative in act["inputSchema"]["properties"]
-                 ["action"]["oneOf"]]
-        self.assertEqual(kinds, ["open", "declare", "resolve", "sit", "export"])
+        alternatives = act["inputSchema"]["properties"]["action"]["oneOf"]
+        self.assertEqual([alternative["properties"].get("kind", {}).get("const") for alternative in alternatives],
+                         ["open", "declare", "resolve", "sit", "export", None])
+        self.assertEqual(alternatives[-1]["properties"]["action_id"], {"type": "string", "const": "resolve"})
         # Every tool a Keeper calls is closed, and each is one the manifest exports.
         manifest = tomllib.loads((PACKAGE / "lane.toml").read_text(encoding="utf-8"))
         self.assertEqual(manifest["world"]["tools"], {"invocation": "host_context", "export": list(EXPORTED)})

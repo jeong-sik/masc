@@ -354,8 +354,9 @@ class Flow:
         after = step(table, declared)
         if not (after.complete() or after.closing()):
             return lines
-        closed = e.RoundClosed(table.round_no, now)
-        return (*lines, closed, *self.advance((*lines, closed), table.round_no + 1, now))
+        # A round a Keeper closed is already on the log as closed.
+        closed = () if after.resolving else (e.RoundClosed(table.round_no, now),)
+        return (*lines, *closed, *self.advance((*lines, *closed), table.round_no + 1, now))
 
     def advance(self, lines: Lines, target: int, now: float) -> Lines:
         """Ask for the scene of round [target], or end the campaign when even

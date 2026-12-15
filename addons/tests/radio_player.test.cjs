@@ -1845,6 +1845,36 @@ test("a failed YouTube replacement waits through mute for a new choice or a live
   }
 });
 
+test("retrying a paused replacement on tab return honors a newer player decision", async () => {
+  for (const click of ["hear", "choose"]) {
+    for (const outcome of ["retry", "pause", "playing"]) {
+      const r = videoReceiver();
+      const song = track("live", { video: "A".repeat(11) });
+      r.radio.sync(song);
+      await flush();
+      r.playing(2);
+      r.failed();
+      r.radio.sync({ ...song }, 15);
+      await flush();
+      r.unstarted();
+      r.pause();
+      r.blocked();
+      r.radio.onVisible();
+      if (click === "choose") r.listening.select("youtube");
+      else r.radio.unmuteNow();
+      await flush();
+      assert.deepEqual(r.loads, [2, 17]);
+      if (outcome === "pause") r.pause();
+      if (outcome === "playing") r.playing(42);
+      r.radio.sync({ ...song }, 40);
+      await flush();
+      assert.deepEqual(r.loads, outcome === "retry" ? [2, 17, 42] : [2, 17], click + " " + outcome);
+      if (outcome === "pause") assert.equal(r.radio.youtubePlayback(), "retry");
+      r.radio.stop();
+    }
+  }
+});
+
 test("YouTube recovery does not replace a blocked frame or start a song beyond its cut", async () => {
   for (const action of ["embed", "initial", "stop", "expired", "mute"]) {
     const r = videoReceiver();
@@ -2201,6 +2231,29 @@ test("YouTube state changes alone cannot reset a pending stall check", async () 
       assert.equal(r.stops.length, 1);
       r.radio.stop();
     }
+  }
+});
+
+test("a frame that goes idle after playback still has a deadline without a tab change", async () => {
+  for (const progress of ["none", "buffer", "data"]) {
+    const r = await bufferingVideo({ starting: true });
+    r.playing(60);
+    r.unstarted();
+    if (progress !== "none") {
+      if (progress === "buffer") r.buffer();
+      else r.loaded(0.5);
+      r.radio.onVisible();
+      r.radio.sync({ ...r.clip });
+      await flush();
+      assert.deepEqual(r.loads, [60], progress);
+    }
+    await r.expireNext();
+    if (progress === "data") {
+      assert.deepEqual(r.audio.plays, []);
+      await r.expireNext();
+    }
+    assert.deepEqual(r.audio.plays, [0], progress);
+    r.radio.stop();
   }
 });
 

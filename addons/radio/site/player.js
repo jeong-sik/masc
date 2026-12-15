@@ -959,6 +959,12 @@
   }
 
   function acceptYouTubeClick() {
+    // Keep the old deck until the returning tab confirms this pause.
+    // A newer PAUSED or PLAYING supersedes the click on either control.
+    if (awaitingFirstSnapshot && ytBufferPause?.seq === seq && gestureSeq === seq) {
+      if (!musicSilent()) ytBufferPause.retryOnReturn = true;
+      return;
+    }
     if (!awaitingYouTubeClick()) return;
     ytRetry = null;
     ytLoadKey = null;
@@ -1034,7 +1040,7 @@
   // playhead as a second progress signal after the first PLAYING.
   function watchYouTubeBuffer(player, mySeq, phase = "rebuffering") {
     let at = null;
-    if (phase === "rebuffering") {
+    if (phase === "rebuffering" || phase === "interrupted") {
       try { at = player.getCurrentTime(); } catch (_) { return; }
       if (!Number.isFinite(at)) return;
     }
@@ -1049,22 +1055,31 @@
     }, PROVIDER_READY_MS);
   }
 
+  function youtubeBufferAdvanced({ player, loaded, at }) {
+    if (youtubeLoadedFraction(player) > loaded) return true;
+    if (at === null) return false;
+    try {
+      const position = player.getCurrentTime();
+      return Number.isFinite(position) && position !== at;
+    } catch (_) { return false; }
+  }
+
   function checkYouTubeBuffer() {
     // Keep an expired observation until unmute or the first fresh snapshot.
     // A pause, stop or new song cancels it, even while deferred.
     if (!ytBufferWatch || ytBufferWatch.timer !== null || awaitingFirstSnapshot) return;
-    const { player, mySeq, phase, at, loaded } = ytBufferWatch;
-    if (phase === "rebuffering" && musicSilent()) return;
+    const watch = ytBufferWatch;
+    const { player, mySeq, at } = watch;
+    if (at !== null && musicSilent()) return;
     ytBufferWatch = null;
     if (player !== ytPlayer || ytPlaying || !canRecoverYouTube(mySeq)) return;
-    if (phase === "rebuffering") {
+    if (at !== null) {
       try {
         if (!youtubeWaiting(player.getPlayerState())) return;
-        if (player.getCurrentTime() !== at) return watchYouTubeBuffer(player, mySeq);
       } catch (_) { return; }
     }
-    if (youtubeLoadedFraction(player) > loaded) {
-      return watchYouTubeBuffer(player, mySeq, phase === "starting" ? "loading" : phase);
+    if (youtubeBufferAdvanced(watch)) {
+      return watchYouTubeBuffer(player, mySeq, at === null ? "loading" : "rebuffering");
     }
     // PAUSED then BUFFERING can be a seek. Offer a retry without switching players.
     if (keepYouTubePause(ytLastSeek?.pending)) return;
@@ -1155,7 +1170,13 @@
             // neither cancel the watch nor buy the player a fresh interval.
             const waiting = youtubeWaiting(ev.data);
             if (waiting) {
-              if (ytPlaying || (ytLastSeek && !ytBufferWatch)) watchYouTubeBuffer(p, ytLoadSeq);
+              if (!ytBufferWatch && (ytPlaying || ytLastSeek)) {
+                const idle = ev.data === YT.PlayerState.UNSTARTED && !ytLastSeek?.pending;
+                watchYouTubeBuffer(p, ytLoadSeq, idle ? "interrupted" : "rebuffering");
+              }
+              if (ytBufferWatch?.phase === "interrupted" && ev.data === YT.PlayerState.BUFFERING) {
+                ytBufferWatch.phase = "rebuffering";
+              }
               if (!ytBufferWatch && pausedBeforePlayback()) watchYouTubeBuffer(p, ytLoadSeq, "loading");
               if (ytBufferWatch?.phase === "starting") ytBufferWatch.phase = "loading";
             } else if (isPlaying || ev.data === YT.PlayerState.PAUSED || ev.data === YT.PlayerState.ENDED) {
@@ -1789,7 +1810,10 @@
       // Once it plays, ordinary tab recovery applies again.
       const starting = ytLoadSeq === seq && ytPlayedSeq !== seq;
       if (currentYouTubeRetry()?.replace && (starting || gestureSeq === seq)) return false;
-      return !ytPlaying && (!ytBufferWatch || ytBufferWatch.phase === "starting")
+      // UNSTARTED after playback can be a stopped iframe. Recover at the
+      // live position on return unless data arrived or buffering resumed.
+      const idle = ytBufferWatch?.phase === "interrupted" && !youtubeBufferAdvanced(ytBufferWatch);
+      return !ytPlaying && (!ytBufferWatch || ytBufferWatch.phase === "starting" || idle)
         && (ytBufferPause?.seq !== seq || (ytBufferPause.phase === "starting" && gestureSeq !== seq))
         && (!ytLastSeek?.pending || gestureSeq === seq);
     }
@@ -2841,7 +2865,6 @@
       const waiting = awaitingFirstSnapshot;
       acceptYouTubeClick();
       if (waiting && providerNeedsStart()) resumeProvider = true;
-      if (waiting && pause?.seq === seq && gestureSeq === seq && !musicSilent()) pause.retryOnReturn = true;
       const resync = () => {
         if (!tuned || gestureSilent() || waiting || awaitingFirstSnapshot || resumeSeq !== seq) return;
         if (flushPendingAfterVoice(resumeSeq)) return;

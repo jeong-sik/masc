@@ -81,7 +81,7 @@ class LocalVoiceTests(unittest.IsolatedAsyncioTestCase):
             self.assertGreater(_mp3_frame_duration((self.root / name).read_bytes()), 0)
             return name
 
-        with local_voice.listener(self.root, "qwen") as server:
+        with local_voice.reserve_model(self.root, "qwen") as slot, local_voice.listener(slot, self.engine) as server:
             server.settimeout(4)
 
             def serve_one():
@@ -171,14 +171,19 @@ class LocalVoiceTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(client.recv(8), local_voice.HEADER.pack(24000, 20))
 
     def test_protocol_rejects_truncation_and_unsafe_destinations(self):
-        with local_voice.listener(self.root, "qwen"):
-            with self.assertRaises(BlockingIOError), local_voice.listener(self.root, "qwen"):
+        with local_voice.reserve_model(self.root, "qwen") as slot, local_voice.listener(slot, self.engine):
+            self.assertTrue(local_voice.engine_running(self.root, "qwen", self.engine))
+            self.path.write_text(CONFIG.replace('"v2"', '"v3"'))
+            new_engine = StationConfig.load(self.path).local_voices["qwen"]
+            self.assertFalse(local_voice.engine_running(self.root, "qwen", new_engine))
+            with self.assertRaises(BlockingIOError), local_voice.reserve_model(self.root, "qwen"):
                 self.fail("two owners")
             path = local_voice.bound_socket(self.root, "qwen")
             path.chmod(0o666)
             with self.assertRaises(ValueError):
                 local_voice.bound_socket(self.root, "qwen")
         self.assertFalse(path.exists())
+        self.assertFalse(local_voice.engine_running(self.root, "qwen", self.engine))
         for rate, size in ((24000, 3), (24000, 0), (24000, 2 ** 32 - 2), (1, 48000)):
             with self.assertRaises(ValueError):
                 local_voice.check_pcm(rate, size)

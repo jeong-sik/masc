@@ -91,21 +91,48 @@ def synthesize_local(data_dir: Path, route: VoiceRoute, words: str, language: st
 
 
 @contextmanager
-def listener(data_dir: Path, model: str):
+def reserve_model(data_dir: Path, model: str):
     """Claim the model before loading it and leave no discoverable stale socket."""
     path = socket_path(data_dir, model, create=True)
     with os.fdopen(os.open(path.with_suffix(".lock"), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600), "wb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if path.exists() or path.is_symlink():
             bound_socket(data_dir, model).unlink()
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
-            server.bind(str(path))
+        lock.truncate(0)
+        yield path, lock
+
+
+def engine_stamp(engine: LocalVoiceEngine) -> bytes:
+    return identity(engine.version, sorted(engine.voices)).encode("ascii")
+
+
+@contextmanager
+def listener(slot, engine: LocalVoiceEngine):
+    path, lock = slot
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
+        server.bind(str(path))
+        try:
+            path.chmod(0o600)
+            server.listen()
+            lock.write(engine_stamp(engine))
+            lock.flush()
+            yield server
+        finally:
+            path.unlink(missing_ok=True)
+
+
+def engine_running(data_dir: Path, model: str, engine: LocalVoiceEngine) -> bool:
+    """Check a live lock and registration without queueing a synth or touching the model."""
+    try:
+        lock_file = bound_socket(data_dir, model).with_suffix(".lock")
+        with os.fdopen(os.open(lock_file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as lock:
             try:
-                path.chmod(0o600)
-                server.listen()
-                yield server
-            finally:
-                path.unlink(missing_ok=True)
+                fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return lock.read(65) == engine_stamp(engine)
+    except (ValueError, OSError):
+        pass
+    return False
 
 
 def serve_request(conn: socket.socket, model: str, engine: LocalVoiceEngine, render: Render):

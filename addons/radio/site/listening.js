@@ -300,6 +300,10 @@
     return choices.concat(short);
   }
 
+  function skipVideo(ready) {
+    return preferred === "auto" && !ready.pausedRoute && ready.videoVisible?.() === false;
+  }
+
   function options(seg, ready) {
     const primary = candidate(seg.track, true, ready);
     const originals = primary ? [primary] : [];
@@ -340,7 +344,12 @@
     // A provider-specific preference also allows its own official embed.
     // Automatic selection avoids sending an unconnected listener to a sign-in screen.
     const favorites = originals.filter(item => item.provider === preferred);
-    const checkApple = once && ready.checkApple && originals.some(item => item.provider === "apple_music");
+    const canCheckApple = ready.checkApple && originals.some(item => item.provider === "apple_music");
+    // A hidden video cannot take over from an existing MusicKit grant.
+    // Probe before offering a substitute, including during verification.
+    const checkApple = available => canCheckApple && (available.length
+      ? available.every(item => item.provider === "youtube") && skipVideo(ready)
+      : once);
     const probe = { key: "station:apple", provider: "station", checking: true, checkApple: true, track: {} };
     const fallback = [];
     const appleHandoff = preferred === "apple_music" && ready.apple && Boolean(ready.announced);
@@ -355,7 +364,7 @@
         : [...favorites, ...pool.filter(item => item.provider !== preferred)];
       const choices = active ? [active, ...usable.filter(item => item !== active)] : usable;
       const available = choices.filter(item => !unavailable.has(item.key));
-      if (!available.length && checkApple && !ready.announced) return [probe];
+      if (!ready.announced && checkApple(available)) return [probe];
       const checking = { key: "station:checking", provider: "station", checking: true,
         pendingFallback: pending, track: {} };
       return retry ? [...available, retry, checking] : [...available, checking];
@@ -401,8 +410,13 @@
       const tail = retry ? [retry, ...features, wait] : [...features, wait];
       if (airing) return [airing, ...available, ...permitted, ...tail.filter(item => item !== airing)];
       if (keep) return [...permitted, ...available, ...tail];
-      if (!available.length && checkApple) return [probe];
+      if (checkApple(available)) return [probe];
       return [...available, ...permitted, ...tail];
+    }
+    // An original-only request may declare the same recording on Apple.
+    // Restore that grant without converting the request into a station slot.
+    if (canCheckApple && !ready.announced && checkApple(pool.filter(item => !unavailable.has(item.key)))) {
+      return [probe];
     }
     const ordered = keep ? [...fallback, ...favorites, ...pool, ...originals]
       : preferred === "station" ? [...favorites, ...fallback, ...pool, ...originals]
@@ -441,6 +455,14 @@
       if (!current || preferred === "auto") pendingSelection = null;
     }
     let choices = options(seg, ready);
+    // Visibility is temporary. Do not spend a provider retry or authorize
+    // an interval the station did not offer for this particular song.
+    if (choices[0]?.provider === "youtube" && skipVideo(ready)) {
+      const audio = choices.filter(c => c.provider !== "youtube" &&
+        (c.connected || c.substitute || c.signal || c.checking || c.waiting));
+      // A pending check has no audio. Keep the frame available for re-entry.
+      if (audio.some(c => !c.waiting && !c.checking)) choices = audio;
+    }
     if (awaitingBackup && ready.playingRoute === awaitingBackup) awaitingBackup = null;
     if (awaitingBackup && choices.some(c => c.key !== awaitingBackup && !c.checking && !c.waiting)) {
       unavailable.add(awaitingBackup);
@@ -581,6 +603,9 @@
     if (route.provider === "spotify" && window.RadioPlayer?.manualSpotify?.(seg.id)) {
       note = language ? "Spotify에서 재생 버튼을 눌러 주세요. 로그인이 필요할 수 있어요. 다음 멘트는 자동으로 이어집니다."
         : "Press Play in Spotify. You may need to sign in. Speech will resume automatically.";
+    } else if (youtube === "offscreen") {
+      note = language ? "YouTube 영상이 화면에 보이면 현재 방송 시점부터 재생합니다."
+        : "Bring the YouTube player into view to join the song at its live position.";
     } else if (youtube === "waiting") {
       note = language ? "YouTube에서 재생을 준비하고 있어요." : "Waiting for YouTube playback.";
     } else if (youtube === "retry") {

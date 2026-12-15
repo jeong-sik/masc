@@ -12,12 +12,12 @@ related: ["a-keeper-answers-its-slack-guests", "a-keeper-has-its-own-slack-app",
 
 ## 0. 요약
 
-Keeper 를 스레드 중간에 부르면 부르기 전에 올라온 글을 몰라요. Slack 글은 이벤트로 온 것만 Keeper 의 대화 기록에 남고, 스레드 글을 Slack 에서 가져오는 호출(`conversations.replies`)이 masc 에 없어요. Discord 는 같은 읽기를 Keeper 가 부를 때 Discord API 로 바로 해요.
+Keeper 를 스레드 중간에 부르면 앱이 들어오기 전의 글처럼 로컬 대화 기록에 없는 내용을 알기 어려워요. 지금 Slack 에서는 전달받은 이벤트만 기록해요. Discord 는 Keeper 가 읽기를 요청하면 Discord API 에서 바로 가져와요.
 
 이 RFC 는 Slack 에 같은 읽기를 더해요.
 
 - `keeper_surface_read` 에 Slack 용 `thread` 모드를 더해요. Keeper 가 부르면 `conversations.replies` 로 그 스레드의 글을 한 쪽 읽어요.
-- 쌓지 않아요. Slack 이 원본이고, 읽은 글은 그 호출의 결과로만 돌려줘요.
+- Slack 에서 한 쪽씩 읽고, 스레드를 따로 복제해 두지 않아요. 도구 결과에는 기존 보관과 큰 응답의 나눠 읽기 규칙이 적용돼요.
 - 턴마다 스레드 글을 자동으로 넣지 않아요. 읽을지는 Keeper 가 골라요.
 - 토큰은 지금 쓰는 앱의 봇 토큰이에요. `Vin` 처럼 `channels:history`·`im:history` 가 있는 앱은 scope 를 더하지 않아요. user 토큰은 쓰지 않아요.
 
@@ -37,7 +37,7 @@ Keeper 를 스레드 중간에 부르면 부르기 전에 올라온 글을 몰�
 
 Keeper 가 부르기 전의 스레드 글을 모르는 이유는 둘이에요.
 
-- 받은 이벤트만 기록에 남아요. 들어가기 전 글은 이벤트로 오지 않았어요.
+- 멘션이 없는 글도 앱이 이벤트를 받으면 대화에 남을 수 있어요(`server_slack_in_process_gateway.ml:418-432`). 앱이 참여하기 전이라 이벤트가 오지 않았거나 로컬 기록에서 빠진 글은 이 방법으로 읽을 수 없어요.
 - Slack 에서 다시 가져오는 읽기가 없어요.
 
 아직 재지 않은 것: 실제 Keeper 가 스레드 중간에서 불렸을 때 앞 글을 보는지. 이 RFC 의 §5 시험으로 재요.
@@ -53,15 +53,19 @@ Keeper 가 부르기 전의 스레드 글을 모르는 이유는 둘이에요.
 | `surface` | `slack` |
 | `mode` | `thread` |
 | `channel_id` | 읽을 채널이나 DM 의 ID(`C…`, `G…`, `D…`). 전용 Slack 앱을 가진 Keeper 는 꼭 줘야 해요 |
-| `thread_ts` | 스레드 뿌리 글의 `ts`. 필수예요. 숫자 두 덩어리를 점으로 이은 꼴이 아니면 거절해요 |
+| `thread_ts` | 스레드를 가리키는 글의 `ts`. 보통 뿌리 글의 시각을 써요. 필수예요. 숫자 두 덩어리를 점으로 이은 꼴이 아니면 거절해요 |
 | `limit` | 한 번에 읽을 글 수. `keeper_surface_read` 의 기존 `limit` 이에요(기본 20, 1~100 밖의 값은 가까운 값으로 맞춰요) |
 | `cursor` | 이어 읽을 때 앞 응답의 `next_cursor`. 빈 문자열은 거절해요 |
 
-돌려주는 값은 채널, `thread_ts`, 글 목록(`ts`, `user_id` 또는 `bot_id`, `subtype`, `thread_ts`, `text`), 글 수, `has_more`, `next_cursor`(없으면 `null`)예요. Slack 응답에 있는 글을 그대로 돌려줘요.
+돌려주는 값은 채널, `thread_ts`, 글 목록(`ts`, `user_id` 또는 `bot_id`, `subtype`, `thread_ts`, `text`), 글 수, `has_more`, `next_cursor` 예요. 글은 Slack 이 반환한 순서로 보여 줘요. 도구 결과의 `has_more` 는 이 커서로 다음 쪽을 읽을 수 있다는 뜻이에요.
 
 ### 2.2 Slack 호출
 
-`Slack_rest_client` 에 `conversations_replies` 를 더해요. 모양은 `conversations_history` 와 같아요. 요청을 만드는 함수와 응답을 읽는 함수를 나누고, 한 쪽만 불러요. 쪽을 넘기는 일은 부르는 쪽이 `next_cursor` 로 해요. scope 가 모자라면 `Slack_api` 오류로 드러나요.
+`Slack_rest_client` 에 `conversations_replies` 를 더해요. 요청을 만드는 함수와 응답을 읽는 함수를 나누고 호출마다 한 쪽만 가져와요. scope 가 모자라면 `Slack_api` 오류로 보여요.
+
+- [Slack 의 커서 방식](https://docs.slack.dev/apis/web-api/pagination/)에 따라 `response_metadata.next_cursor` 가 있으면 같은 채널·스레드에서 그 값을 그대로 넘겨요. 커서가 있으면 글 수가 적거나 시간 범위의 `has_more` 가 거짓이어도 다음 쪽을 읽어요.
+- 커서가 비어 있고 더 읽을 글이 없으면 `has_more=false`, `next_cursor=null` 을 돌려줘요. Slack 이 `has_more=true` 라고 했는데 쓸 수 있는 커서가 없으면 더 읽을 수 없는 응답으로 보고 오류를 돌려줘요.
+- 기존 `conversations.history` 의 시간 범위와 커서 판정은 그대로 둬요.
 
 토큰은 `Slack_apps.bot_token_for ~keeper_name` 이에요. 반응 도구가 이미 이 길로 가요.
 
@@ -83,7 +87,7 @@ Slack 의 오류 코드를 보고 갈리는 분기는 없어요. 오류의 종�
 
 - 턴마다 스레드 글을 자동으로 넣는 일. 손님 RFC 의 결정을 따라 Keeper 가 골라요.
 - `Slack_lane` 에 스레드 글을 모으는 일. 그 버퍼는 읽는 곳이 없고 최근 글만 보여 주는 뷰예요.
-- 스레드 글을 저장하거나 캐시하는 일.
+- 스레드 전용 저장소나 주기적으로 갱신하는 캐시를 만드는 일. 기존 도구 결과가 클 때는 저장소에 보관하고 참조로 나눠 읽을 수 있어요(`lib/tool_projection/tool_projection.ml:147-166,185-193`).
 - 손님 walk 에 `thread` 모드를 주는 일. 이유는 §2.3 에 적었어요. 손님 대화 키(`keeper_slack_guest_conversation.ml` 의 `key`)는 지금 `engine_name`, `team_id`, `channel_id`, `thread` 로만 나뉘고 손님별 구분이 없어요. 손님별로 나누는 일은 손님 답변 쪽에서 따로 다루고 있어서 이 RFC 는 건드리지 않아요.
 - user 토큰과 새 scope.
 - Discord 변경. 스레드 채널은 이미 `messages` 모드의 연결 검사를 통과할 수 있어요. 실제 스레드로 읽어 본 적은 없어요.
@@ -91,8 +95,8 @@ Slack 의 오류 코드를 보고 갈리는 분기는 없어요. 오류의 종�
 ## 4. 위험과 한계
 
 - 읽은 글은 남이 쓴 글이에요. 이 RFC 가 더하는 장치는 없고, 위험한 도구는 지금처럼 승인 흐름을 거쳐요.
-- 호출 한도. 공식 문서(`conversations.replies`)에 따르면 이 메서드는 Tier 3(분당 50회 이상)이에요. 다만 2025-05-29 이후 만든 앱 중 Marketplace 승인을 받지 않고 자기 조직 밖에 설치한 앱은 Tier 1(분당 1회)에 `limit` 최대 15(기본값도 15)예요. 내부 앱은 Tier 3 에 최대 1000 을 그대로 가져요. 키즈노트 앱은 키즈노트 워크스페이스에서 만들어 그 안에만 설치해서 내부 앱이라고 읽었는데, Slack 앱 설정의 Manage Distribution 을 보고 확인해야 해요(확인 필요). 15 건 한도에 걸려도 `has_more` 와 `next_cursor` 로 이어 읽을 수 있고, 429 는 `rate_limited` 로 보여요.
-- `thread_ts` 에 스레드 안 어느 글의 `ts` 를 줘도 Slack 이 스레드 전체를 돌려줘요. 답글이 없는 글의 `ts` 를 주면 그 글 하나만 와요(공식 문서 확인, 2026-12-15). 그래서 이 도구는 `ts` 가 뿌리인지 검사하지 않아요.
+- [Slack 의 호출 한도](https://docs.slack.dev/reference/methods/conversations.replies/)는 설치 조건에 따라 달라요. 조직 내부 앱과 Marketplace 승인 앱은 Tier 3 를 유지해요. 2025년 5월 29일 이후에 생성됐거나 새로 설치된 외부 배포 앱 중 Marketplace 승인이 없는 경우에는 분당 1회, 한 번에 최대 15건으로 제한될 수 있어요. 실제 배포 유형을 확인해야 해요. 429 는 `rate_limited` 로 보여요.
+- [Slack 의 `ts` 인자](https://docs.slack.dev/reference/methods/conversations.replies/)는 뿌리 글과 답글의 시각을 모두 받아요. 답글이 없는 일반 글을 지정하면 한 건만 반환해요. 도구는 `ts` 가 뿌리인지 따로 검사하지 않아요.
 - 공용 앱 Keeper 가 자기 DM 스레드를 읽는 길은 이 RFC 에 없어요. 열려면 디스패처가 읽기 도구에 `continuation_channel` 을 넘겨야 하고, `handle_surface_read_with_outcome` 의 시그니처가 바뀌어요. 전용 Slack 앱을 가진 Keeper 는 `channel_id` 를 늘 직접 주므로 영향이 없어요.
 - Slack 이 200 응답의 `ok:false` 로 돌려주는 서버 쪽 오류(`fatal_error`, `internal_error`)도 `precondition_failed` 로 보여요. 갈라 보이려면 오류 문자열이 아니라 REST 클라이언트가 형으로 나눠야 하고, 이 RFC 는 하지 않아요.
 - HTTP 오류의 응답 본문은 길이 제한 없이 도구 결과에 실려요. Discord 읽기 경로도 같아요.
@@ -100,10 +104,11 @@ Slack 의 오류 코드를 보고 갈리는 분기는 없어요. 오류의 종�
 ## 5. 확인 방법
 
 - 요청 만들기: `channel`, `ts`, `limit`, `cursor` 가 폼에 실려요.
-- 응답 읽기: `ok:false` 의 오류 문자열(`missing_scope`, `not_in_channel`, `thread_not_found`)이 오류로 나오고, `ok:true` 는 글 목록과 `has_more` 가 나와요.
+- 응답 읽기에서는 `ok:false` 의 거절과 잘못된 응답을 구분해요. 시간 범위 표시가 거짓이어도 커서가 있으면 다음 쪽으로 이어지는지, 참인데 커서가 없으면 누락을 알리는지 확인해요.
 - 모드: `mode=thread` 는 `surface=slack` 에서만 받고, `thread_ts` 가 없거나 형식이 틀리거나 `cursor` 가 빈 문자열이면 거절해요. 이 거절은 채널 선택과 토큰 읽기와 Slack 호출보다 앞이라 네트워크 없는 시험으로 확인해요.
 - 오류 코드: 네트워크·HTTP·429·Slack 의 거절·읽을 수 없는 응답이 각각 어떤 도구 오류 코드가 되는지는 표로 시험해요.
-- 실측: Keeper 를 띄운 뒤 테스트 채널에 앱을 초대하고, 새 스레드에 멘션 없이 글 둘을 쓴 다음 셋째 글에서 멘션해 "앞 내용을 한 줄로 요약해 줘"라고 물어요. 답에 앞 두 글의 내용이 있으면 성공이에요.
+- 실제 스레드 조회를 확인할 때는 앱을 초대하기 전에 테스트 스레드에 식별 문구가 서로 다른 글 두 개를 남겨요. 앱을 초대한 후 두 문구가 Keeper 의 로컬 기록에 없음을 확인하고, 내용을 인용하지 않은 채 스레드에서 Keeper 를 불러 앞 글의 요약을 요청해요.
+- 같은 채널·스레드에 대한 `mode=thread` 호출과 두 글의 시각, 답변에 반영된 내용을 대조해요. 첫 쪽에 두 글이 모두 없다면 앞 응답의 커서로 다음 쪽을 읽은 기록도 확인해요. 로컬 기록에 문구가 이미 있거나 실제 호출을 확인하지 못하면 성공으로 세지 않아요.
 
 ## 6. 구현에서 정한 것
 

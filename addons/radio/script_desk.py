@@ -21,7 +21,7 @@ from song_rotation import expand, used_today
 if TYPE_CHECKING:
     from sqlite3 import Row
     from air import AirEngine
-    from models import StationConfig
+    from models import ChannelConfig, StationConfig
 
 
 class Verdict(StrEnum):
@@ -137,6 +137,22 @@ class ScriptDesk:
 
     def _first_host_copy(self, channel: str, *, programme: str | None = None, host: str | None = None) -> Row | None:
         return self._host_copies(channel, programme=programme, host=host).fetchone()
+
+    def can_offer_panel_intro(self, ch: ChannelConfig, host: str, exchange: dict, now: float) -> bool:
+        """A host may attach a song while the guest is awaiting a response."""
+        if not self.air.wired_outputs:
+            return False
+        try:
+            self._programme(ch.id, host, now)
+        except ValueError:
+            return False
+        key = self.air._programme_key(ch, now)
+        thread = exchange["thread_id"]
+        return bool(key and self.store.panel_pickup_pending(ch.id, key)
+                    and self.store.completed_panel_return(ch.id, exchange["ask_id"], thread, now)
+                    and self.air.thread_current(thread, ch, now)
+                    and not self.pending_host_script(ch.id, host, now)
+                    and not self.next_song_reserved(ch.id))
 
     def pending_host_script(self, channel: str, host: str, now: float) -> dict | None:
         """Only the presenter's own current draft, separate from playable audio."""

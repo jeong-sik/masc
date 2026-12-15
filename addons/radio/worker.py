@@ -28,7 +28,7 @@ HERE = Path(__file__).resolve().parent
 if not (HERE / "protocol.py").is_file():
     sys.path.append(str(HERE.parent))
 
-from air import THREAD_HISTORY_TURNS, AirEngine, LocalPlayback
+from air import HANDOVER_SECONDS, THREAD_HISTORY_TURNS, AirEngine, LocalPlayback
 from editorial import awaiting_refresh, desk_binding, refresh_calendar
 from external_intake import AgentAuthenticator, INTAKE_KINDS, INTAKE_STATUSES, RESOLVE_STATUSES
 from hub import BroadcastHub
@@ -37,6 +37,7 @@ from inputs import Refusal, fields, require_bool, require_enum, require_int, req
 from media_vault import ASSET_KINDS, ORIGINS
 from models import (
     AIR_TICK_SECONDS,
+    BreakState,
     ChannelConfig,
     ControlCommand,
     Delivery,
@@ -213,7 +214,8 @@ TOOL_SPECS = {
     ),
     "radio_status": (
         "Read live on-air state across channels, active show/host, next_show and its booking, available panelists, "
-        "my_active_shift.pending_script, next_break audio readiness and next_cue_at, "
+        "my_active_shift.pending_script, next_break audio readiness, next_cue_at and an optional "
+        "panel_song_intro for a presenter moving from an answered question to a song, "
         "active stage cue, recent segments, open panel asks, panel_recap with the latest aired "
         "exchange, panel_thread with recent turns and panel_opening with the original completed exchange, "
         "reactions, and pending request counts. Use discussion=true at a panel cue to see the show, "
@@ -248,7 +250,7 @@ TOOL_SPECS = {
         "Scripted copy goes to Patchbay before air. Use delivery=ad_lib for live improvisation. "
         "Name the guest with ask_guest for every invitation, including follow-ups. thread_id alone sends no invitation. "
         "Ask the full question in text. Include your response to the guest in the same text when following up. "
-        "To close, send thread_id with no_reply=true and omit ask_guest. Automatic music can then resume. "
+        "To close, send thread_id with no_reply=true and omit ask_guest. A solo close reserves no song. "
         "Usually omit question "
         "(optional private prompt, never spoken). Continue with thread_id and no track_id for follow-ups. "
         "Follow an unexpected detail in the answer. When the conversation ends, introduce a verified track "
@@ -257,8 +259,9 @@ TOOL_SPECS = {
         "If next_break.song_reserved is true, wait for that song to start before selecting another. "
         "With review_repeated_questions, an already answered question can return in_review even for ad_lib. "
         "For scripted introductions track_id binds the recording independently of the spoken text. "
-        "On shows with review_music_breaks, finish the exchange before submitting a separate "
-        "scripted song introduction with a private break_note. "
+        "When leaving a discussion for music, use next_break.panel_song_intro if available. "
+        "Put your response and the introduction in ONE text with track_id. Do not promise immediate "
+        "playback in a separate ad lib. With review_music_breaks, use delivery=scripted and a private break_note. "
         "{song} expands the catalog label. {previous_song} references a current track with an empty queue. "
         "Requires consent=true.",
         closed({
@@ -996,6 +999,27 @@ class RadioWorker:
             keeper_segment(s)
             for s in self.store.aired_thread_history(ch.id, exchange["thread_id"], THREAD_HISTORY_TURNS)
         ] if exchange else []
+        # An optional way to close the exchange, not a booking. A follow-up
+        # or a spoken close is still the presenter's decision. Never supply
+        # their consent, a listener request, a track, or the words to say.
+        if (show and show.review_music_breaks and not self.config.last_error
+                and actor and actor == active_host and exchange and exchange["host"] == actor
+                and not exchange["answer_playing"] and not (count or open_asks or pending_callout)
+                and channel_break["state"] in (BreakState.AT_MIC, BreakState.LISTENER_REQUEST)
+                and slot_end - now > HANDOVER_SECONDS
+                and not (self.air.stage_active_fn and self.air.stage_active_fn(ch.id, now))
+                and self.air.scripts.can_offer_panel_intro(ch, actor, exchange, now)):
+            channel_break["panel_song_intro"] = {
+                "suggested_call": {
+                    "tool": "radio_speak", "channel": ch.id,
+                    "thread_id": exchange["thread_id"], "no_reply": True,
+                    "delivery": Delivery.SCRIPTED, "queue_revision": revision,
+                },
+                "required": ["text", "track_id", "break_note", "consent"],
+                "guidance": "If you choose music, verify a recording with radio_search first. "
+                            "Answer the guest and introduce the song in the same text. "
+                            "Only promise it in this paired introduction. For a listener pick, add request_id.",
+            }
         status = {
             "queue_revision": revision,
             "station": {

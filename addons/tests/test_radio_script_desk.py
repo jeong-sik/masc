@@ -2294,6 +2294,130 @@ frequency = "FM 98.7"
                                             'title = "All-Day Main"\n  review_music_breaks = true'))
         self.cfg_live.reload_strict()
 
+    async def panel_song_cue(self, who="host-a", *, discussion=True):
+        status = await self.call(who, "radio_status", channel="main", discussion=discussion)
+        return status["channel"]["next_break"].get("panel_song_intro")
+
+    async def test_panel_song_intro_binds_the_answer_request_and_track_through_revision(self):
+        self.music_review_show()
+        self.cfg.write_text(self.cfg.read_text().replace("[station]", "[station]\nexplicit_panel_turns = true"))
+        self.cfg_live.reload_strict()
+        speech, _, answer = await self.aired_panel_pair()
+        request = self.request()
+        cue = await self.panel_song_cue()
+        self.assertTrue(cue)
+        self.assertEqual(cue, await self.panel_song_cue(discussion=False))
+        self.assertIsNone(await self.panel_song_cue("guest-c"))
+        self.assertNotIn("panel_song_intro", json.dumps(self.air.public_on_air("main")))
+        call = dict(cue["suggested_call"])
+        tool = call.pop("tool")
+        self.assertEqual(call["thread_id"], speech["thread_id"])
+        for field in ("consent", "track_id", "text", "request_id"):
+            self.assertNotIn(field, call)
+        rendered = len(self.voice.calls)
+        args = dict(call, consent=True, request_id=request, track_id=self.track["id"],
+                    text="그 발소리가 이어지네요. {song} 듣겠습니다.", break_note="발소리에서 건반으로.")
+        item = await self.call("host-a", tool, **args)
+        ref = {"script_id": item["script_id"], "revision": item["revision"]}
+        self.assertIsNone(await self.panel_song_cue())
+        event = self.event(ref)
+        copy = await self.call(EDITOR, "radio_scripts", grant=event)
+        self.assertEqual(copy["aired_dialogue"]["latest"]["answer"], answer)
+        await self.review(EDITOR, decision="revise", feedback=NOTE, **ref)
+        self.assertIsNone(await self.panel_song_cue())
+        self.assertEqual(len(self.voice.calls), rendered)
+        self.assertFalse(self.store.queued_segments())
+        text = "말씀하신 계단 소리처럼 건반이 한 음씩 내려오죠. 하늘의 먼 바다입니다."
+        await self.call("host-a", "radio_script_revise", **ref, text=text, consent=True)
+        await self.review(EDITOR, script_id=ref["script_id"], revision=2, decision="approve")
+        await self.air.tick()
+        intro = self.store.current_segment()
+        self.assertEqual(intro["text"], text)
+        self.assertEqual(intro["thread_id"], speech["thread_id"])
+        self.assertIsNone(await self.panel_song_cue())
+        self.assertNotEqual(self.store.get_listener_request(request)["status"], RequestStatus.PLAYED)
+        self.now = intro["ends_at"]
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["track_id"], self.track["id"])
+        self.assertEqual(self.store.get_listener_request(request)["status"], RequestStatus.PLAYED)
+        self.assertIsNone(await self.panel_song_cue())
+
+    async def test_panel_song_intro_waits_for_the_actual_answer_and_never_preempts_a_followup(self):
+        self.music_review_show()
+        speech, _, _ = await self.aired_panel_pair(finish=False)
+        self.assertIsNone(await self.panel_song_cue())
+        self.now = self.store.current_segment()["ends_at"]
+        await self.air.tick()
+        self.assertTrue(await self.panel_song_cue())
+        await self.call("host-a", "radio_speak", thread_id=speech["thread_id"], consent=True,
+                        ask_guest="guest-c", text="그 발소리의 주인공은 보였나요?", delivery="ad_lib")
+        self.assertIsNone(await self.panel_song_cue())
+
+    async def test_panel_song_intro_leaves_an_unreviewed_show_alone(self):
+        await self.aired_panel_pair()
+        self.assertIsNone(await self.panel_song_cue())
+
+    async def test_panel_song_intro_cannot_use_the_previous_answer_after_the_clock_moves_back(self):
+        self.music_review_show()
+        await self.aired_panel_pair()
+        self.assertTrue(await self.panel_song_cue())
+        self.now -= 60
+        await self.aired_panel_pair(finish=False)
+        self.assertIsNone(await self.panel_song_cue())
+        self.now = self.store.current_segment()["ends_at"]
+        await self.air.tick()
+        self.assertIsNone(await self.panel_song_cue())
+
+    async def test_panel_song_intro_requires_the_current_answer_even_in_the_same_thread(self):
+        self.music_review_show()
+        speech, _, _ = await self.aired_panel_pair()
+        self.now -= 60
+        q = await self.call("host-a", "radio_speak", thread_id=speech["thread_id"], consent=True,
+                            ask_guest="guest-c", text="몇 걸음이나 걸어야 했나요?", delivery="ad_lib")
+        await self.call("guest-c", "radio_panel_reply", ask_id=q["panel_ask"]["ask_id"],
+                        decision="accept", consent=True, text="딱 세 걸음이었어요.")
+        for _ in range(2):
+            self.now = self.store.current_segment()["ends_at"]
+            await self.air.tick()
+        self.assertIsNone(await self.panel_song_cue())
+
+    async def test_panel_song_intro_respects_the_spoken_end_time_after_a_clock_correction(self):
+        self.music_review_show()
+        await self.aired_panel_pair()
+        self.now -= 3
+        self.assertIsNone(await self.panel_song_cue())
+        self.now += 3
+        self.assertTrue(await self.panel_song_cue())
+
+    async def test_panel_song_intro_requires_the_return_wire_and_a_free_desk(self):
+        self.music_review_show()
+        speech, _, _ = await self.aired_panel_pair()
+        self.air.wired_outputs.remove("script-host-a")
+        self.assertIsNone(await self.panel_song_cue())
+        self.air.wired_outputs.add("script-host-a")
+        with patch.object(self.air, "wired_outputs", set()):
+            self.assertIsNone(await self.panel_song_cue())
+        self.assertTrue(await self.panel_song_cue())
+        ref = await self.draft(text="그날 누가 계단을 올랐나요?", track_id=None,
+                               thread_id=speech["thread_id"], ask_guest="guest-c")
+        self.assertIsNone(await self.panel_song_cue())
+        await self.call("host-a", "radio_script_cancel", **ref)
+        self.assertTrue(await self.panel_song_cue())
+
+    async def test_panel_song_intro_requires_explicit_consent_and_a_verified_recording(self):
+        self.music_review_show()
+        await self.aired_panel_pair()
+        args = dict((await self.panel_song_cue())["suggested_call"])
+        tool = args.pop("tool")
+        rendered = len(self.voice.calls)
+        for details in ({"track_id": self.track["id"], "consent": False},
+                        {"track_id": "unlisted", "consent": True}, {"consent": True}):
+            await self.call("host-a", tool, **args, **details, text=REVISION, break_note="이어서 들어 봅니다.",
+                            rejected=True)
+        self.assertEqual(len(self.voice.calls), rendered)
+        self.assertFalse(self.store.queued_segments())
+        self.assertTrue(await self.panel_song_cue())
+
     async def test_review_pairs_the_intro_with_on_air_words_and_never_private_prompts(self):
         self.music_review_show()
         speech, ask, answer = await self.aired_panel_pair()

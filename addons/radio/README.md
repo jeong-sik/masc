@@ -1837,8 +1837,9 @@ The new question starts one preparation window. For example, with
 up to eight minutes and can wait up to four and a half minutes for the
 next playable line. The remaining song time counts toward both limits.
 The host can ask again, disagree or close the exchange. A close releases
-the voices at the next cut. Existing timed bookings can still take priority
-during the wait. A return never grants another reserve song in that thread.
+the voices at the next cut. Timed bookings can still take priority during
+the return even with reserve music disabled. A return never grants another
+reserve song in that thread.
 Skipped tracks, queued introductions, signals and ordinary follow-ups
 cannot renew the window.
 

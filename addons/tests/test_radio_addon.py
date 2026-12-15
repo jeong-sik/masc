@@ -7133,7 +7133,8 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertEqual((await self.finish_current())["id"], answer["id"])
         self.assertEqual((await self.finish_current())["id"], second["voice_segment"]["id"])
 
-    async def _return_during_song(self, *, enabled=True, seconds_left=14, idle=32, while_intro=False):
+    async def _return_during_song(self, *, enabled=True, seconds_left=14, idle=32, while_intro=False,
+                                  before_tick=None):
         self._buffer_discussion(80, idle=idle)
         settings = "panel_followup_seconds = 16"
         if enabled:
@@ -7149,6 +7150,9 @@ models = ["runtime", "eleven_flash_v2_5"]
         for item in (first["voice_segment"], answer, track["voice_segment"]):
             self.assertEqual((await self.finish_current())["id"], item["id"])
         if while_intro:
+            return await self._prepared_followup(first)
+        if before_tick is not None:
+            self.now = self.store.current_segment()["ends_at"] + before_tick
             return await self._prepared_followup(first)
         playing = await self.finish_current()
         self.assertEqual(playing["id"], track["track_segment"]["id"])
@@ -7252,6 +7256,12 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertGreater(self.store.announcement_seconds("main", self.air._programme_key(channel, self.now),
                                                           self.now), 1)
         self.assertIsNone(reserve._opening(self.air, channel, self.now))
+        self._book_return_campaign()
+        self.assertEqual((await self.finish_current())["title"], "Campaign")
+        self.assertEqual(self.store.next_queued()["id"], again["voice_segment"]["id"])
+        self.assertIsNone(self.store.get_segment(reply["id"])["started_at"])
+
+    def _book_return_campaign(self):
         start = self.store.current_segment()["ends_at"]
         minute = datetime.fromtimestamp(start, self.config.station.tz()).minute
         spot = StationClip("Campaign", "Our campaign", "campaign.mp3", 9, None,
@@ -7259,9 +7269,29 @@ models = ["runtime", "eleven_flash_v2_5"]
         (self.store.audio_dir / spot.filename).write_bytes(b"ID3EXAMPLE")
         reel = self.air.breaks
         self.air.breaks = StationBreaks(self.store.audio_dir, [*reel.short, *reel.music, spot])
+
+    async def test_panel_return_queued_before_the_tick_cannot_borrow_an_equal_song_start(self):
+        again = await self._return_during_song(before_tick=0.25)
+        track = self.store.current_segment()
+        self.assertEqual(track["kind"], "track")
+        self.assertEqual(track["started_at"], self.store.get_segment(again["voice_segment"]["id"])["created_at"])
+        await self.answer_panel(again)
+        self.assertIsNone(await self._discussion_wait())
+
+    async def test_panel_return_already_playing_at_the_same_time_as_admission_qualifies(self):
+        again = await self._return_during_song(seconds_left=self.track["seconds"])
+        question = self.store.get_segment(again["voice_segment"]["id"])
+        self.assertEqual(self.store.current_segment()["started_at"], question["created_at"])
+        await self.answer_panel(again)
+        self.assertIsNotNone(await self._discussion_wait())
+
+    async def test_panel_return_can_air_a_booking_with_no_reserve_plan(self):
+        again = await self._return_during_song(idle=60)
+        await self.answer_panel(again)
+        self.assertEqual((await self.finish_current())["audio_file"], "station-notice.mp3")
+        self._book_return_campaign()
         self.assertEqual((await self.finish_current())["title"], "Campaign")
         self.assertEqual(self.store.next_queued()["id"], again["voice_segment"]["id"])
-        self.assertIsNone(self.store.get_segment(reply["id"])["started_at"])
 
     async def test_panel_return_rejects_non_boolean_policy(self):
         revision = self.config.station.revision

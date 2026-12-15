@@ -269,6 +269,13 @@ CREATE INDEX IF NOT EXISTS idx_asks_open_guest ON panel_asks(created_at, channel
 CREATE INDEX IF NOT EXISTS idx_asks_decision ON panel_asks(channel, updated_at)
     WHERE state IN ('declined','expired');
 
+-- Only a song already on air at admission can start a new discussion window.
+-- Keep the evidence out of the invitation and public thread payloads.
+CREATE TABLE IF NOT EXISTS panel_returns (
+    ask_id TEXT PRIMARY KEY REFERENCES panel_asks(id) ON DELETE CASCADE,
+    track_segment_id TEXT NOT NULL REFERENCES segments(id) ON DELETE CASCADE
+) WITHOUT ROWID;
+
 -- Only pending, private references between a guest's own recordings.
 -- A finished source is public. A cancelled source also retires any
 -- unplayed reply that could repeat it, including indirect quotations.
@@ -3004,25 +3011,31 @@ class RadioStore:
         ).fetchone()
         return float(row["ends_at"]) if row else None
 
-    def song_before_return(self, ask: dict, programme: str, admitted: float) -> bool:
-        """The host introduced a song after the last pair, before admitting this question."""
+    def record_panel_return(self, ask: dict, programme: str) -> None:
+        """Capture the song inside the question transaction, before the clock can start a queued track."""
+        admitted = ask["created_at"]
         end = self.preceding_reply_end(ask, programme, admitted)
         if end is None:
-            return False
-        # Compare airtime as well as queue order. A later booking or a song
-        # that only started while the question waited cannot reopen the clock.
-        return self.db.execute(
-            """SELECT 1 FROM segments s
+            return
+        self.db.execute(
+            """INSERT INTO panel_returns(ask_id, track_segment_id)
+               SELECT ?, s.id FROM segments s
                JOIN track_intros t ON t.track_segment_id=s.id
                JOIN segments i ON i.id=t.intro_segment_id AND i.channel=s.channel
                  AND i.programme_key=s.programme_key AND i.speaker=s.speaker
-               JOIN segments q ON q.id=? AND s.rowid<q.rowid
                WHERE s.channel=? AND s.programme_key=? AND s.speaker=?
                  AND s.kind='track' AND s.track_id IS NOT NULL AND s.status IN ('playing','finished')
                  AND s.started_at BETWEEN ? AND ? AND i.kind='voice' AND i.is_panel=0
                  AND i.status='finished' AND i.started_at>=? AND i.ends_at<=s.started_at
-               LIMIT 1""",
-            (ask["ask_segment_id"], ask["channel"], programme, ask["host"], end, admitted, end),
+               ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1""",
+            (ask["id"], ask["channel"], programme, ask["host"], end, admitted, end),
+        )
+
+    def panel_return_active(self, ask_id: str) -> bool:
+        # A skip or cancellation after admission releases the normal follow-up.
+        return self.db.execute(
+            """SELECT 1 FROM panel_returns p JOIN segments s ON s.id=p.track_segment_id
+               WHERE p.ask_id=? AND s.status IN ('playing','finished')""", (ask_id,),
         ).fetchone() is not None
 
     def panel_opening(self, channel: str, thread_id: str) -> dict | None:

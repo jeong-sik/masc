@@ -167,11 +167,14 @@ class MusicReserve:
 
     def _opening(self, air, ch, now, *, booking=False) -> Window | None:
         plan = self.plan
-        if (not plan or ch.id not in plan.channels or not ch.enabled or air.config.last_error
-                or not air.breaks or air.breaks.suspended or air.store.mode() != PlaybackMode.LIVE
-                or not air.config.station.auto_dj_enabled):
-            return None
         st = air.config.station
+        music = plan is not None and ch.id in plan.channels
+        if not music and not (booking and st.buffer_panel_after_song):
+            return None
+        if (not ch.enabled or air.config.last_error
+                or not air.breaks or air.breaks.suspended or air.store.mode() != PlaybackMode.LIVE
+                or not st.auto_dj_enabled):
+            return None
         tz = st.tz()
         show, _, end = ch.current_show(now, tz)
         host, shift, _, _ = air.effective_host(ch, now, tz)
@@ -193,7 +196,7 @@ class MusicReserve:
             deadline = min(deadline, timed)
         head = air.store.next_queued(ch.id)
         if head:
-            if (not plan.before_panel or not head["thread_id"]
+            if (not head["thread_id"]
                     or (not booking and air.store.panel_reserve_used(ch.id, head["id"]))):
                 return None
             ask = air.store.question_for_segment(head["id"])
@@ -201,7 +204,10 @@ class MusicReserve:
                 return None
             # Returning from a song may leave room for a timed booking, but
             # never makes a second song eligible within the same discussion.
-            if ask["turn_index"] != 1 and not (booking and air._discussion_opening(st, head, ask)):
+            if ask["turn_index"] == 1:
+                if not music or not plan.before_panel:
+                    return None
+            elif not booking or not air._discussion_opening(st, ask):
                 return None
             # Only the private opening batch can wait. Live questions, a
             # separate conversation and the presenter's close keep the floor.
@@ -212,7 +218,7 @@ class MusicReserve:
             if not queued.issuperset(air.store.pending_question_ids(ch.id)):
                 return None
             deadline = min(deadline, now + lead)
-        elif air.store.count_open_panel_asks(ch.id):
+        elif booking or air.store.count_open_panel_asks(ch.id):
             return None
         return Window(key, day, deadline, head["id"] if head else None)
 
@@ -326,8 +332,6 @@ class MusicReserve:
         """A due spot has first claim on the same private opening window."""
         # The first cut can precede the asynchronous reserve voice loop.
         self._configure()
-        if not self.plan or not self.plan.before_panel:
-            return None
         window = self._opening(air, ch, now, booking=True)
         if not window or not window.question:
             return None

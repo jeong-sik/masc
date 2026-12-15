@@ -458,6 +458,16 @@ let test_fork_has_its_own_input_and_no_parent_files () =
         check bool "revoked after workspace creation" true
           (run revoked = Error Keeper_fork_runner.Revalidate_before_model);
         check bool "client never receives the revoked request" false (exists cwd_marker);
+        (* The fixture writes the marker before replying to initialize and
+           .prompt only after it has read the user message. *)
+        let revoke_during_init () =
+          if exists cwd_marker then Error Keeper_fork_runner.Revalidate_before_model else Ok () in
+        check bool "revoked during client initialization" true
+          (run revoke_during_init = Error Keeper_fork_runner.Revalidate_before_model);
+        check bool "client did initialize" true (exists cwd_marker);
+        check bool "no user input reached the client" false (exists (cwd_marker ^ ".prompt"));
+        check bool "retired client removed" false (exists (planted_folder ~cwd_marker));
+        check bool "retired workspace gone" false (exists (folder :> string));
         let draft = match run (fun () -> Ok ()) with
           | Ok draft -> draft
           | Error (Rejected reason) -> fail reason
@@ -541,6 +551,8 @@ let test_fork_replay_and_delivery () =
           refused (call "keeper_fork" original);
           enroll 2;
           refused (call ~origin:"retired" "keeper_fork" original);
+          check (option string) "the isolated candidate keeps the assigned route"
+            (Some "claude.claude") (Keeper_isolated_runtime.fork_route ~keeper_name:keeper);
           let first = success (call "keeper_fork" original) in
           let id = J.(first |> member "fork_id" |> to_string) in
           let exact = `Assoc ["fork_id", `String id] in
@@ -972,6 +984,8 @@ let test_a_client_saving_in_the_server_home_is_refused () =
         Masc_test_deps.declare_fixture_keeper ~base_path ~sandbox_profile:None host_name;
         let outcome, started_by_the_walk =
           with_runtime ~toml ~cli_path:command (fun env ->
+            check (option string) "a server-home-only lane cannot start a fork"
+              None (Keeper_isolated_runtime.fork_route ~keeper_name:host_name);
             let outcome = run_walk ~base_path ~config_dir ~runtime_id:"kimi.kimi" () in
             let started_by_the_walk = exists started in
             (* The host's own turn on the same client. The script exits at

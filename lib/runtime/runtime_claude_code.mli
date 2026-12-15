@@ -719,6 +719,9 @@ val run_turn :
   cwd:Eio.Fs.dir_ty Eio.Path.t ->
   ?on_session_ready:(session_id:string -> (unit, string) result) ->
   ?on_turn_starting:(session_id:string -> (unit, string) result) ->
+  ?authorize_input:(unit -> (unit, string) result) ->
+  (* If supplied, check before starting the client with its system prompt
+     and again after initialization and serialization, before the user write. *)
   ?on_turn_started:(session_id:string -> turn_id:string -> (unit, string) result) ->
   ?on_terminal_received:(unit -> unit) ->
   (* Called after the result's session/turn identity is validated, before any

@@ -10,3 +10,10 @@ type t =
 let trace_id = function
   | Keeper_history { trace_id } -> Some trace_id
   | Sessionless _ -> None
+
+let before_fork_write source check =
+  match source with
+  | Sessionless Fork_snapshot ->
+    Some (fun () -> Result.map_error (fun _ -> "fork model admission denied") (check ()))
+  | Keeper_history _ | Sessionless (Completion_review | Slack_guest) -> None
+;;

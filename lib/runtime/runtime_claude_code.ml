@@ -1024,7 +1024,7 @@ let find_dynamic_tool tools name =
 
 type io =
   { send : Yojson.Safe.t -> unit
-  ; send_context : Yojson.Safe.t -> unit
+  ; send_context : Yojson.Safe.t -> (unit, error) result
         (* The same line write, encoded off the scheduler domain. *)
   ; receive : unit -> (Yojson.Safe.t, error) result
   }
@@ -3520,14 +3520,13 @@ let run_protocol io ~native_posture ~dynamic_tools ~subscription ~session_mode ~
     raise exn in
   let* () =
     try
-      (try io.send_context
-          (Input_attribution.user_message input_observer.input_state
-             ~content:(List.map image_block images @
-               [`Assoc ["type", `String "text"; "text", `String prompt]]))
-       with
-       | exn when Keeper_operator_interrupt.is_operator_interrupt exn -> failed_write exn
-       | Eio.Cancel.Cancelled _ as exn -> failed_write exn
-       | exn -> failed_write exn);
+      let* () =
+        try io.send_context
+            (Input_attribution.user_message input_observer.input_state
+               ~content:(List.map image_block images @
+                 [`Assoc ["type", `String "text"; "text", `String prompt]]))
+        with exn -> failed_write exn
+      in
       turn_admitted := true;
       Ok ()
     with
@@ -3600,7 +3599,7 @@ let with_system_prompt_file prompt use = match prompt with
         use (Some absolute_path))
 ;;
 
-let run_spawned ~on_protocol_result ?on_spawned ~mgr ~clock ~cwd ~account config ~dynamic_tools
+let run_spawned ~on_protocol_result ?on_spawned ~authorize_input ~mgr ~clock ~cwd ~account config ~dynamic_tools
     ~reasoning_effort ~session_mode ~session_id ~subscription ~prompt ~images
     ~on_session_ready ~on_turn_starting ~on_terminal_received ~on_turn_started ~on_prompt_sent
     ~on_stream_event ~on_input_observation =
@@ -3620,6 +3619,10 @@ let run_spawned ~on_protocol_result ?on_spawned ~mgr ~clock ~cwd ~account config
         (client_environment account)
     in
     Eio.Switch.run (fun sw ->
+    let admit () = match authorize_input with
+      | None -> Ok ()
+      | Some check -> invoke_state_callback ~stage:"client input admission" check in
+    let* () = admit () in
     let stderr_tail = Stderr.create ~limit:stderr_tail_bytes in
     let { Process_eio.process = proc; to_stdin = stdin_w; from_stdout = stdout_r; from_stderr = stderr_r } =
       match Process_eio.spawn_streaming_child ~sw mgr ~cwd ~env:environment argv with
@@ -3651,7 +3654,9 @@ let run_spawned ~on_protocol_result ?on_spawned ~mgr ~clock ~cwd ~account config
           Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
             Yojson.Safe.to_string json)
         in
-        Process_eio.write_line stdin_w payload)
+        let* () = admit () in
+        Process_eio.write_line stdin_w payload;
+        Ok ())
     in
     let receive () =
       let window = current_window () in
@@ -3913,7 +3918,7 @@ let purge_project ~mgr ~clock ~cwd ~account ~cli_path ~timeout_s ~project =
 let run_turn ?(on_protocol_result = ignore) ?(dynamic_tools = []) ?reasoning_effort ?(session_mode = Start)
     ?admitted_subscription ?on_spawned ?(on_prompt_sent = fun () -> ()) ~mgr ~clock ~cwd
     ?(on_session_ready = fun ~session_id:_ -> Ok ())
-    ?(on_turn_starting = fun ~session_id:_ -> Ok ())
+    ?(on_turn_starting = fun ~session_id:_ -> Ok ()) ?authorize_input
     ?(on_turn_started = fun ~session_id:_ ~turn_id:_ -> Ok ())
     ?(on_terminal_received = fun () -> ()) ?on_stream_event ?on_input_observation ~account config
     ~prompt ~images =
@@ -3945,6 +3950,7 @@ let run_turn ?(on_protocol_result = ignore) ?(dynamic_tools = []) ?reasoning_eff
       run_spawned
         ~on_protocol_result
         ?on_spawned
+        ~authorize_input
         ~mgr
         ~clock
         ~cwd

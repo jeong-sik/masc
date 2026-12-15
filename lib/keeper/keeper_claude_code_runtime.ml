@@ -1929,6 +1929,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         let terminal_received_at = ref None in
         let client_result =
            Runtime_claude_code.run_turn
+             ?authorize_input:(Keeper_request_source.before_fork_write input_source on_guidance_prepared)
              ~on_protocol_result:(fun _ ->
                Keeper_official_client_attempt.Response_clock.record response_clock (Time_compat.now ()))
              ~mgr:process_mgr

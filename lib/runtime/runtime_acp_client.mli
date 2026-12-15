@@ -1010,10 +1010,13 @@ val stderr_tail : t -> string
     {!Secret_patterns.redact_text} plus any configured MCP server header
     secrets. *)
 
+(** [before_send] runs under the writer lock before releasing the new
+    session's system guidance to the client. A refusal writes no request. *)
 val new_session
   :  t
   -> cwd:string
   -> ?system_prompt_append:string
+  -> ?before_send:(unit -> (unit, string) result)
   -> ?mcp_server:mcp_http_server
   -> ?additional_directories:string list
   -> ?mode:string
@@ -1089,12 +1092,17 @@ val prompt
   :  t
   -> session_id:string
   -> blocks:prompt_block list
+  -> ?before_send:(unit -> (unit, string) result)
+  -> ?on_prompt_sent:(unit -> unit)
   -> ?permission_policy:permission_policy
   -> ?on_event:(stream_event -> unit)
   -> ?prior_context_used:int
   -> unit
   -> (prompt_result, error) result
-(** Execute one [session/prompt] turn on an existing ACP session, streaming
+(** [before_send] can refuse the prompt under the writer lock. The
+    [on_prompt_sent] notification follows a completed line write.
+
+    Execute one [session/prompt] turn on an existing ACP session, streaming
     [session/update] notifications to [on_event] and answering server-initiated
     [session/request_permission] requests according to [permission_policy].
     The prompt has no silence deadline: an agent that is thinking, running its

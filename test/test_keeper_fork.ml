@@ -797,9 +797,23 @@ let publication () =
        check "the truncated file remains for diagnosis" ((Unix.stat path).st_size = 0))
 ;;
 
+let model_retry () =
+  let permission = ref None and reads = ref 0 in
+  let observe denial =
+    permission := L.before_request !permission (fun () -> incr reads; denial) in
+  observe None;
+  check "initial preparation" (!permission = None);
+  observe (Some "paused during handshake");
+  observe None;
+  observe (Some "another candidate");
+  check "the original refusal survives retries" (!permission = Some "paused during handshake");
+  check "no authority lookup can revive this walk" (!reads = 2)
+;;
+
 let () =
   let case name f = Alcotest.test_case name `Quick (with_store f) in
   Alcotest.run "keeper fork" [
+    "admission", [Alcotest.test_case "first refusal ends the entire walk" `Quick model_retry];
     "isolation", [case "damaged live partition and healthy owner" damaged_partition;
                   case "unresolved retirement must match journal" damaged_observation;
                   case "priority survives a failed scan" (transient_partition ~defer:false);

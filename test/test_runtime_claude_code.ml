@@ -235,6 +235,7 @@ let run_fixture ?(dynamic_tools = []) ?session_mode
     ?account_home ?(git_author_environment = [])
     ?(admission_timeout_s = 2.0) ?on_session_ready_delay_s
     ?on_turn_started_delay_s ?on_stream_event ?on_input_observation ?on_prompt_sent ?on_spawned
+    ?authorize_input
     ?(prompt = "Return the fixture marker") ?(images = []) path =
   Eio_main.run (fun env ->
     let clock = Eio.Stdenv.clock env in
@@ -267,6 +268,7 @@ let run_fixture ?(dynamic_tools = []) ?session_mode
       ~dynamic_tools
       ?session_mode
       ?on_session_ready
+      ?authorize_input
       ?on_turn_started
       ?on_stream_event
       ?on_input_observation
@@ -565,6 +567,22 @@ let test_prompt_transmission_boundary () =
   check bool "missing client fails" true
     (Result.is_error (run_fixture ~on_prompt_sent:report missing));
   check int "spawn failure emits no input" 0 !sent;
+  with_fixture [ Expect_user_message_contains "must-stay-local"; Emit assistant; Emit result ]
+    (fun path ->
+       let spawned = ref false and checks = ref [] and writes = ref [] in
+       let authorize_input () =
+         checks := !spawned :: !checks;
+         if !spawned then Error "retired" else Ok () in
+       let on_input_observation (o : Runtime_claude_input_attribution.observation) =
+         writes := o.phase :: !writes in
+       (match run_fixture path ~prompt:"must-stay-local" ~authorize_input
+                ~on_spawned:(fun () -> spawned := true) ~on_input_observation ~on_prompt_sent:report with
+        | Error (Runtime_claude_code.Protocol_error {stage="client input admission"; _}) -> ()
+        | Error error -> fail (Runtime_claude_code.error_to_string error)
+        | Ok _ -> fail "a retired request reached the client");
+       check (list bool) "check at spawn and at the user line" [false; true] (List.rev !checks);
+       check bool "prepared without a write" true (!writes = [Runtime_claude_input_attribution.Prepared]);
+       check int "refusal emits no input" 0 !sent);
   let input_writes = ref [] in
   with_fixture ~close_before_user:true [] (fun path ->
     (match run_fixture ~prompt:(String.make 1_100_000 'x') ~on_prompt_sent:report

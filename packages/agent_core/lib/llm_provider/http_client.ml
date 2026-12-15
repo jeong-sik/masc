@@ -1836,6 +1836,27 @@ let delete_sync ?cache ?clock ?timeout_s ~sw ~net ~url ~headers () =
           , Reuse_verdict.decide ~request_headers:hdr ~response:resp ~body:`Drained ))))
 ;;
 
+(* This permission belongs to one invocation. It must not survive on a
+   pooled connection, be reused by another call to the same endpoint or
+   enter the serialized provider configuration. *)
+let post_guard : (unit -> (unit, string) result) Eio.Fiber.key = Eio.Fiber.create_key ()
+
+let with_post_guard guard run =
+  let check = match Eio.Fiber.get post_guard with
+    | None -> guard
+    | Some outer -> (fun () -> let* () = outer () in guard ()) in
+  Eio.Fiber.with_binding post_guard check run
+;;
+
+let admit_post before_send =
+  let* () = match Eio.Fiber.get post_guard with
+    | None -> Ok ()
+    | Some guard -> guard () |> Result.map_error (fun reason -> AcceptRejected {reason}) in
+  (* A successful shared claim cannot be returned without terminal
+     evidence. Never make that claim for a locally refused request. *)
+  match before_send with None -> Ok () | Some claim -> claim ()
+;;
+
 let post_sync ?cache ?clock ?timeout_s ?max_response_bytes ~sw ~net ~url ~headers ~body () =
   Http_request_observer.with_call ~mode:Synchronous ~body @@ fun observation ->
   let* max_response_bytes =
@@ -1860,6 +1881,7 @@ let post_sync ?cache ?clock ?timeout_s ?max_response_bytes ~sw ~net ~url ~header
           :: maybe_add_connection_close ?cache headers
         in
         let hdr = Http.Header.of_list headers_with_length in
+        let* () = admit_post None in
         Http_request_observer.dispatch_entered observation;
         let resp, resp_body =
           Cohttp_eio.Client.post
@@ -2046,7 +2068,7 @@ let post_sync_once_after_validation
         let* conn = open_connection cache ~sw ~net ~origin in
         connection := Some conn;
         let client = tracked_client ~wire (held_flow conn) in
-        let* () = match before_send with None -> Ok () | Some claim -> claim () in
+        let* () = admit_post before_send in
         phase := Dispatch_started;
         Http_client_phase_observer.observe Http_client_phase_observer.Dispatch_started;
         Http_request_observer.dispatch_entered observation;
@@ -2426,12 +2448,9 @@ let with_post_stream
             connection := Some conn;
             let transport_eof_seen = Request_wire.eof_seen wire in
             let client = tracked_client ~wire (held_flow conn) in
-            let* () = match before_send with
-              | None -> Ok ()
-              | Some claim ->
-                (match claim () with
-                 | Ok () -> Ok ()
-                 | Error _ as denied -> close_connection (); denied) in
+            let* () = match admit_post before_send with
+              | Ok () -> Ok ()
+              | Error _ as denied -> close_connection (); denied in
             Http_request_observer.dispatch_entered observation;
             match
               Cohttp_eio.Client.post

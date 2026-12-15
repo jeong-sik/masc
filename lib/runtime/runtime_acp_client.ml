@@ -2964,12 +2964,18 @@ let append_stderr t chunk =
       Buffer.add_string t.stderr_buf keep))
 ;;
 
-let send_json t json =
+let send_json ?before_send ?request_method t json =
   let line = Yojson.Safe.to_string json in
   Eio.Mutex.use_rw ~protect:true t.write_mutex (fun () ->
     if Atomic.get t.closed
     then Error Client_closed
     else (
+      (* A queued writer can outlive the permission it held at
+         serialization. Do not mark a denied request as sent. *)
+      let* () = match before_send with
+        | None -> Ok ()
+        | Some check -> check () |> Result.map_error (fun detail -> Invalid_config detail) in
+      Option.iter (fun name -> note_activity t (Request_sent name)) request_method;
       try
         Process_eio.write_line t.to_stdin line;
         Ok ()
@@ -3296,6 +3302,8 @@ let log_host_error t err =
 
 let rpc_call_with_wait
       (type a)
+      ?before_send
+      ?on_sent
       t
       ~(method_name : string)
       ~(params : Yojson.Safe.t)
@@ -3333,10 +3341,14 @@ let rpc_call_with_wait
            ; last_activity = Some (activity_trace t)
            })
     in
-    note_activity t (Request_sent method_name);
-    match send_json t request with
+    let remove_pending () = with_state_lock t (fun () -> Hashtbl.remove t.pending id) in
+    match send_json ?before_send ~request_method:method_name t request with
+    | exception exn ->
+      let bt = Printexc.get_raw_backtrace () in
+      remove_pending ();
+      Printexc.raise_with_backtrace exn bt
     | Error err ->
-      with_state_lock t (fun () -> Hashtbl.remove t.pending id);
+      remove_pending ();
       (match err with
        | Process_exited { detail; stderr_tail; last_activity = _ } ->
          ended_without_answer ~detail ~stderr_tail
@@ -3344,10 +3356,9 @@ let rpc_call_with_wait
        | Rpc_error _ | Timeout _ | Host_turn_failed _ | Client_closed
        | Message_over_client_limit _ -> Error err)
     | Ok () ->
-      let remove_pending () =
-        with_state_lock t (fun () -> Hashtbl.remove t.pending id)
-      in
-      let* resp = Fun.protect ~finally:remove_pending (fun () -> wait promise) in
+      let* resp = Fun.protect ~finally:remove_pending (fun () ->
+        Option.iter (fun sent -> sent ()) on_sent;
+        wait promise) in
       (match resp with
        | Rpc_ok json ->
          decoder.decode json
@@ -3361,13 +3372,14 @@ let rpc_call_with_wait
 
 let rpc_call_decoded
       (type a)
+      ?before_send
       t
       ~(method_name : string)
       ~(params : Yojson.Safe.t)
       ~(decoder : a json_decoder)
   : (a, error) result
   =
-  rpc_call_with_wait t ~method_name ~params ~decoder ~wait:(fun promise ->
+  rpc_call_with_wait ?before_send t ~method_name ~params ~decoder ~wait:(fun promise ->
     Ok (Eio.Promise.await promise))
 ;;
 
@@ -4465,6 +4477,7 @@ let new_session
       t
       ~cwd
       ?system_prompt_append
+      ?before_send
       ?mcp_server
       ?(additional_directories = [])
       ?mode
@@ -4498,6 +4511,7 @@ let new_session
   in
   let* info =
     rpc_call_decoded
+      ?before_send
       t
       ~method_name:"session/new"
       ~params
@@ -4747,6 +4761,8 @@ let prompt
       t
       ~session_id
       ~blocks
+      ?before_send
+      ?on_prompt_sent
       ?(permission_policy = Allow_all)
       ?(on_event = ignore)
       ?prior_context_used
@@ -4949,7 +4965,8 @@ let prompt
   in
   let result =
     Fun.protect ~finally:clear_active_turn (fun () ->
-      try rpc_call_with_wait t ~method_name:"session/prompt" ~params ~decoder ~wait:wait_prompt with
+      try rpc_call_with_wait ?before_send ?on_sent:on_prompt_sent t
+            ~method_name:"session/prompt" ~params ~decoder ~wait:wait_prompt with
       | Eio.Cancel.Cancelled _ as exn ->
         Log.Runtime_agent.info
           "ACP session/prompt %s cancelled by its caller; %s"

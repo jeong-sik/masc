@@ -5202,9 +5202,10 @@ frequency = "FM 98.7"
         for private in (wording, "다른 예시", "피곤하니까요."):
             self.assertNotIn(private, str(archive))
 
-    def review_music(self):
+    def review_music(self, *extra):
         clips = [StationClip("Notice", "Station", "station-notice.mp3", 8, None),
                  StationClip("Theme", "Short music", "station-theme.mp3", 37, 6, Rotation("original"))]
+        clips.extend(extra)
         for clip in clips:
             (self.store.audio_dir / clip.filename).write_bytes(b"ID3TEST")
         self.air.breaks = StationBreaks(self.store.audio_dir, clips)
@@ -5345,6 +5346,24 @@ frequency = "FM 98.7"
         self.cfg.write_text(STATION)
         self.cfg_live.reload_strict()
         self.assertEqual((await self.next_daily_item())["audio_file"], "station-notice.mp3")
+
+    async def test_timed_ad_keeps_its_last_boundary_after_a_declined_question_and_restart(self):
+        self.now = _kst_ts(16, 4)
+        ask = await self.review_invitation()
+        await self.call("guest-c", "radio_panel_reply", ask_id=ask["ask_id"], decision="decline")
+        self.now += 1
+        await self.air.tick()
+        self.assertFalse(self.store.queued_segments("main"))
+        await self.air.shutdown()
+        # The song finished while down. The 16:00 booking can still start.
+        self.now = _kst_ts(16, 8) - 1
+        self.open_worker()
+        self.review_music(StationClip("Booked", "Ad", "station-ad.mp3", 10, None, Rotation("ad", minute=0)))
+        self.air.reconcile_on_boot()
+        await self.air.tick()
+        playing = self.store.current_segment("main")
+        self.assertEqual(playing["audio_file"], "station-ad.mp3")
+        self.assertEqual(playing["title"], "Booked")
 
     async def test_declining_a_question_during_music_respects_the_same_gap(self):
         self.cfg.write_text(STATION.replace(

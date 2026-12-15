@@ -2857,7 +2857,8 @@ class AirEngine:
         # A late follow-up may use one announced song while the host still
         # owes a response. A different open invitation always keeps priority.
         asking = self.store.count_open_panel_asks(ch.id)
-        if asking or (not missed_answer and self.store.panel_pickup_pending(ch.id, programme)):
+        pickup = self.store.panel_pickup_pending(ch.id, programme)
+        if asking or (not missed_answer and pickup):
             if timed_only or missed_answer:
                 return None
             if (not asking and not queued and not pending_request and not reel.suspended and not reading
@@ -2867,7 +2868,7 @@ class AirEngine:
             return reel.select(ch.id, music=False, remaining=left, now=now, tz=tz, preferred=preferred,
                                recent_notices=self._recent_notices(ch, st, now))
         opening = None
-        if not missed_answer and not pending_request and not (queued and self.store.has_queued_news(ch.id)):
+        if not pickup and not pending_request and not (queued and self.store.has_queued_news(ch.id)):
             space = left - self.store.reserved_seconds(ch.id) if left is not None and queued else left
             last_slot = self.store.last_station_slot(ch.id)
             recent = self.store.recent_timed_starts(ch.id, now - TIMED_REST_SECONDS)
@@ -2875,8 +2876,9 @@ class AirEngine:
                                 last_slot=last_slot, preferred=preferred, recent_timed=set(recent))
             if timed:
                 return timed
-            # Only offer reports in unclaimed airtime.
-            if not timed_only and not reading and queued is None and not reel.suspended:
+            # A declined question frees a booked slot. Keep the requested
+            # music or notice ahead of optional reports and reserve songs.
+            if not missed_answer and not timed_only and not reading and queued is None and not reel.suspended:
                 report = self._report(ch, now, left)
                 if report:
                     opening = reel.missed_opening(
@@ -2994,7 +2996,7 @@ class AirEngine:
                     or (not timed_only and not panel_lead and self.store.next_queued(ch.id))):
                 return None
             title = clip.title
-            if missed_answer and clip.music_after is None:
+            if missed_answer and clip.music_after is None and clip.rotation.minute is None:
                 # Retain the approved notice and its credit. Listeners need the
                 # station's status, never the reason a private draft was held.
                 label = "방송 준비 중" if st.language.lower().startswith("ko") else "Preparing the next segment"

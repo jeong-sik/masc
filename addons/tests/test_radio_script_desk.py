@@ -5483,6 +5483,66 @@ frequency = "FM 98.7"
         self.assertEqual((await self.next_daily_item())["text"], question)
         self.assertEqual((await self.next_daily_item())["text"], "옆집 형이요.")
 
+    async def early_followup(self, *, review=240, followup=180, submitted=True):
+        first = await self.review_invitation()
+        self.review_window(followup=followup, review=review)
+        reply = await self.answer_draft(first, text="퇴근해도 갈 데가 없거든요.")
+        await self.review(EDITOR, **reply, decision="approve", feedback="퇴근길에 대한 답입니다.")
+        # Queue the follow-up during the song. Its answer reaches the desk
+        # before either voice of the first pair has aired.
+        self.now = self.store.current_segment("main")["ends_at"] - 57
+        ref = await self.draft(track_id=None, ask_guest="guest-c", thread_id=first["thread_id"],
+                               text="퇴근하고 만날 사람이 있는 날은 어때요?")
+        await self.review(EDITOR, **ref, decision="approve", feedback="퇴근길의 차이를 물었습니다.")
+        ask, = (await self.call("guest-c", "radio_inbox"))["questions"]
+        self.now += 36
+        answer = await self.answer_draft(ask, text="그날은 발걸음이 빨라져요.") if submitted else None
+        self.assertEqual((await self.next_daily_item())["text"], first["host_text"])
+        self.assertEqual((await self.next_daily_item())["text"], "퇴근해도 갈 데가 없거든요.")
+        return ask, answer
+
+    async def test_review_window_keeps_an_early_followup_when_the_previous_reply_finishes(self):
+        ask, answer = await self.early_followup()
+        self.assertEqual((await self.next_daily_item())["audio_file"], "station-notice.mp3")
+        self.assertEqual(self.store.get_panel_ask(ask["ask_id"])["state"], "open")
+        await self.review(EDITOR, **answer, decision="approve", feedback="걷는 속도가 달라지네요.")
+        self.assertEqual((await self.next_daily_item())["text"], ask["host_text"])
+        self.assertEqual((await self.next_daily_item())["text"], "그날은 발걸음이 빨라져요.")
+
+    async def test_review_window_counts_music_and_earlier_voices_against_an_early_followup(self):
+        ask, _ = await self.early_followup(review=80)
+        self.assertEqual((await self.next_daily_item())["audio_file"], "station-notice.mp3")
+        await self.next_daily_item()
+        self.assertEqual(self.store.get_panel_ask(ask["ask_id"])["state"], "withdrawn")
+
+    async def test_review_window_gives_no_second_wait_to_an_early_invitation(self):
+        ask, _ = await self.early_followup(submitted=False)
+        await self.next_daily_item()
+        self.assertEqual(self.store.get_panel_ask(ask["ask_id"])["state"], "withdrawn")
+
+    async def test_review_window_does_not_enable_disabled_followups_in_the_opening_queue(self):
+        ask, _ = await self.early_followup(followup=0)
+        await self.next_daily_item()
+        self.assertEqual(self.store.get_panel_ask(ask["ask_id"])["state"], "withdrawn")
+
+    async def test_review_window_early_followup_requires_an_explicit_review_budget(self):
+        ask, _ = await self.early_followup(review=0)
+        await self.next_daily_item()
+        self.assertEqual(self.store.get_panel_ask(ask["ask_id"])["state"], "withdrawn")
+
+    async def test_review_window_early_followup_requires_a_reachable_reviewer(self):
+        ask, answer = await self.early_followup()
+        draft = await self.call("guest-c", "radio_scripts", script_id=answer["script_id"])
+        self.store.fail_signal(draft["delivery"]["delivery_id"], self.now, terminal="rejected")
+        await self.next_daily_item()
+        self.assertEqual(self.store.get_panel_ask(ask["ask_id"])["state"], "withdrawn")
+
+    async def test_review_window_early_followup_ready_before_the_cut_keeps_all_four_voices_together(self):
+        ask, answer = await self.early_followup()
+        await self.review(EDITOR, **answer, decision="approve", feedback="걸음으로 답했습니다.")
+        self.assertEqual((await self.next_daily_item())["text"], ask["host_text"])
+        self.assertEqual((await self.next_daily_item())["text"], "그날은 발걸음이 빨라져요.")
+
     async def test_prepared_answer_persists_across_restart_and_pause_without_an_authority_change(self):
         ask = await self.review_invitation()
         ref = await self.answer_draft(ask)

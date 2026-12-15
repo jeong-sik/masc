@@ -1593,9 +1593,9 @@ question already queued before that line can still play.
 Set `panel_followup_seconds = 120` in `[station]` to wait for the reply to a
 single new follow-up in an ongoing interview. This is optional (0 by default,
 up to 900 seconds). It uses the same private routes, short station notices
-and handover checks as the opening buffer below. The preceding answer must
-have finished on air before the follow-up entered the queue. A question
-already in the opening batch cannot renew its deadline.
+and handover checks as the opening buffer below. A question queued after
+the preceding answer finishes can wait for the guest to accept. An earlier
+follow-up can use only the remaining review time described below.
 
 The wait starts at queue admission, including time behind a song. When the
 guest responds, the question and reply can air at the next boundary. Other
@@ -1710,6 +1710,13 @@ notice, routing, schedule and handover checks apply.
 If only the extension would conflict with a guest's next show, or a pending
 review or revision request cannot be delivered before the cut, the original
 window still applies.
+
+When a follow-up is queued before the preceding pair finishes, the station
+can still wait for a submitted reply under review or awaiting revision.
+Both `panel_followup_seconds` and `panel_review_seconds` must be positive.
+With a 240-second review limit, a minute spent behind music and the
+preceding pair leaves at most three minutes. A pending invitation alone
+gets no extra time. An approved and recorded pair can air at the next cut.
 
 When `radio_inbox` shows `reply_review_required`, accept with `consent=true`
 and `submit_for_review=true` on `radio_panel_reply` to submit a draft, or

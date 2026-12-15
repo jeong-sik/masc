@@ -1405,7 +1405,8 @@ let test_gate_mode_rules_and_audit_settled_caches () =
         | Error err -> fail (Rule_types.rule_store_error_to_string err));
        check int "delete_rule invalidates settled rules cache immediately" 0
          (List.length (list_ok "after delete"));
-       let _rule2, _ = upsert_exn ~base_path ~resolution_sequence:2 ~input in
+       let next_input = `Assoc [ "target", `String "/workspace/cache-next.md" ] in
+       let _rule2, _ = upsert_exn ~base_path ~resolution_sequence:2 ~input:next_input in
        Unix.sleepf 0.07;
        let r3 = list_ok "re-settled rules 1" in
        let r4 = list_ok "re-settled rules 2" in

@@ -2957,7 +2957,7 @@ class AirEngine:
                 missed_answer = bool(last and last["id"] == after and last["programme_key"] == key
                                      and last["status"] == SegmentStatus.FINISHED)
             cur = self._start_station_break(
-                ch, st, now, key, slot_end, ended=ended, reading=bool(books),
+                ch, st, now, key, slot_end, ended=ended, reading=bool(books) and not has_open_panel,
                 missed_answer=missed_answer and not books and not has_open_panel,
             )
             if cur:

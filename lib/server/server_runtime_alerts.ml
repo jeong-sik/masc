@@ -29,8 +29,9 @@ let account_cause (account : Runtime_accounts_view.account) =
       | None -> None)
 ;;
 
-(* By scope id: the accounts view starts with the default runtime's account,
-   and a list that moved with the default would read as changed. *)
+(* By scope id, and each account's runtimes by id: the accounts view starts
+   with the default runtime's account and, within an account, with the default
+   runtime, so a list that moved with the default would read as changed. *)
 let account_alerts ~now =
   (Runtime_accounts_view.load ~now).accounts
   |> List.filter_map (fun (account : Runtime_accounts_view.account) ->
@@ -41,7 +42,10 @@ let account_alerts ~now =
           String.compare left.scope_id right.scope_id)
   |> List.map (fun ((account : Runtime_accounts_view.account), cause) ->
     Account_needs_person
-      { scope_id = account.scope_id; runtime_ids = account.runtime_ids; cause })
+      { scope_id = account.scope_id
+      ; runtime_ids = List.sort String.compare account.runtime_ids
+      ; cause
+      })
 ;;
 
 (* The projections the turn's walk reads a candidate's stated rest through

@@ -584,6 +584,7 @@ type surface_read_mode =
   | Discord_emojis
   | Discord_roles
   | Discord_channels
+  | Slack_thread
 
 let surface_read_mode_of_args args =
   let raw_mode =
@@ -608,11 +609,12 @@ let surface_read_mode_of_args args =
      | "emojis" -> Ok Discord_emojis
      | "roles" -> Ok Discord_roles
      | "channels" -> Ok Discord_channels
+     | "thread" -> Ok Slack_thread
      | other ->
        Error
          (Printf.sprintf
             "mode %S is invalid; expected local, channel, messages, members, member, \
-             emojis, roles, or channels"
+             emojis, roles, channels, or thread"
             other))
 ;;
 
@@ -891,7 +893,7 @@ let discord_require_shape mode json =
     discord_require_items ~kind:"channel"
       (fun item -> discord_required_snowflake_field ~field:"id" "id" item)
       json
-  | Local_lane -> Ok ()
+  | Local_lane | Slack_thread -> Ok ()
 ;;
 
 (* The server lists carry far more than a name for an id (a channel's
@@ -912,7 +914,8 @@ let discord_catalog_view mode (json : Yojson.Safe.t) =
   | Discord_emojis -> project [ "id"; "name"; "animated"; "available" ]
   | Discord_roles -> project [ "id"; "name"; "mentionable"; "managed" ]
   | Discord_channels -> project [ "id"; "name"; "type"; "parent_id" ]
-  | Local_lane | Discord_channel | Discord_messages | Discord_members | Discord_member ->
+  | Local_lane | Discord_channel | Discord_messages | Discord_members | Discord_member
+  | Slack_thread ->
     json
 ;;
 
@@ -925,6 +928,7 @@ let surface_read_mode_label = function
   | Discord_emojis -> "emojis"
   | Discord_roles -> "roles"
   | Discord_channels -> "channels"
+  | Slack_thread -> "thread"
 ;;
 
 let discord_result_count (data : Yojson.Safe.t) =
@@ -1007,7 +1011,7 @@ let handle_discord_surface_read ~meta ~args ~mode =
                    (discord_catalog_view mode data))
           in
           match mode with
-          | Local_lane ->
+          | Local_lane | Slack_thread ->
             discord_tool_error ~code:Tool_args.Internal_error
               "invalid Discord read mode"
           | Discord_channel ->
@@ -1164,113 +1168,13 @@ let handle_discord_surface_read ~meta ~args ~mode =
                               ?clock ~token ~guild_id ())
                          ~guild_id
                          "channels"
-                     | Local_lane | Discord_channel | Discord_messages ->
+                     | Local_lane | Discord_channel | Discord_messages | Slack_thread ->
                        discord_tool_error ~code:Tool_args.Internal_error
                          "invalid Discord read mode")))))
   | Ok _ ->
     discord_tool_error
       ~code:Tool_args.Validation_error
       "Discord live read modes require surface='discord'"
-;;
-
-let handle_surface_read_with_outcome ~config ~(meta : keeper_meta) ~args =
-  match
-    discord_validate_unique_object ~context:"keeper_surface_read arguments" args
-  with
-  | Error message -> discord_tool_error ~code:Tool_args.Validation_error message
-  | Ok () ->
-    (match surface_read_mode_of_args args with
-     | Error message -> discord_tool_error ~code:Tool_args.Validation_error message
-     | Ok
-         (( Discord_channel | Discord_messages | Discord_members | Discord_member
-          | Discord_emojis | Discord_roles | Discord_channels ) as mode) ->
-       handle_discord_surface_read ~meta ~args ~mode
-     | Ok Local_lane ->
-       let cursor =
-         if Option.is_some (Json_util.assoc_member_opt "before" args) then
-           Error "local history uses cursor from the previous response, not before"
-         else
-           match strict_string_opt "cursor" args with
-           | Error _ as error -> error
-           | Ok None -> Ok None
-           | Ok (Some encoded) ->
-             Keeper_chat_history_page.cursor_of_string encoded
-             |> Result.map Option.some
-             |> Result.map_error Keeper_chat_history_page.error_to_string
-       in
-       (match cursor with
-       | Error message -> discord_tool_error ~code:Tool_args.Validation_error message
-       | Ok cursor ->
-         let surface = Safe_ops.json_string ~default:"" "surface" args in
-         let limit =
-           Safe_ops.json_int ~default:Keeper_surface_read.default_limit "limit" args
-           |> Keeper_surface_read.normalize_limit
-         in
-         let replay =
-           if String.equal (String.trim surface) "discord" then
-             Keeper_discord_passive_inbox.replay
-               ~base_path:config.Workspace.base_path ~keeper_name:meta.name ~scope:All
-           else Ok ()
-         in
-         match
-           Keeper_chat_store.load_history_page_result
-             ~base_dir:config.Workspace.base_path
-             ~keeper_name:meta.name
-             ?cursor
-             ~max_total:limit
-             ()
-         with
-         | Error error ->
-           let code = match error with
-             | Keeper_chat_history_page.Invalid_cursor _ -> Tool_args.Validation_error
-             | Stale_cursor -> Tool_args.Precondition_failed
-             | Invalid_row _ | Row_exceeds_window | Io_error _ -> Tool_args.Internal_error
-           in
-           discord_tool_error ~code (Keeper_chat_history_page.error_to_string error)
-         | Ok page ->
-           (* Task-1596: hand the read the same binding knowledge post gets,
-              so an unbound connector label or a label matching no lane is
-              refused with an error instead of a silent zero-row page. A
-              binding-store lookup failure degrades to the unverified
-              projection — reads stay available, and only *provable* wrong
-              labels are refused (writes still fail hard on lookup errors). *)
-           let bindings =
-             match
-               Channel_gate_discord_state.bound_targets_result
-                 ~keeper_name:meta.name
-             with
-             | Error _ -> None
-             | Ok { Channel_gate_discord_state.channels = bound_discord_channels
-                  ; servers = bound_discord_servers } ->
-               (* The direct-messages file is read only for a "slack" read,
-                  so a broken file never loosens the checks on other labels.
-                  For a Keeper with its own Slack app, neither binding file
-                  is read (RFC a-keeper-has-its-own-slack-app §3.6). *)
-               let read_direct_messages =
-                 Keeper_continuation_channel.kind_of_channel_word surface
-                 = Keeper_continuation_channel.Kind_slack
-               in
-               (match
-                  Channel_gate_slack_state.of_keeper ~read_direct_messages
-                    ~keeper_name:meta.name ()
-                with
-                | Error _ -> None
-                | Ok slack_reach ->
-                  Some
-                    { Keeper_surface_read.slack = slack_reach;
-                      discord = bound_discord_channels;
-                      discord_servers = bound_discord_servers })
-           in
-           (match
-              Keeper_surface_read.respond ?bindings
-                ?passive_replay_error:(match replay with Ok () -> None | Error detail -> Some detail)
-                ~surface ~cursor page
-            with
-            | Ok body -> Keeper_tool_execution.success body
-            | Error refusal ->
-              Keeper_tool_execution.failure
-                ~class_:Tool_result.Policy_rejection
-                (Keeper_tool_shared_runtime.error_json refusal))))
 ;;
 
 
@@ -2235,6 +2139,208 @@ let slack_reaction_channel_with_route ~(meta : keeper_meta) ?continuation_channe
 let slack_reaction_channel ~(meta : keeper_meta) ?continuation_channel requested =
   Result.map snd
     (slack_reaction_channel_with_route ~meta ?continuation_channel requested)
+;;
+
+(* [keeper_surface_read] with mode "thread": one Slack thread, read from Slack
+   when the Keeper asks (RFC a-keeper-reads-a-slack-thread-from-slack). The
+   channel is chosen as for a reaction: a Keeper with its own Slack app names
+   any channel or DM id its app belongs to and Slack enforces membership; a
+   Keeper on shared rows reaches its bound channels. Slack's own error text
+   reaches the Keeper unchanged, and no Slack error code decides anything here. *)
+let slack_thread_read_error (error : Slack_rest_client.error) =
+  discord_tool_error
+    ~code:(Keeper_slack_thread_read.error_code_of_rest_error error)
+    (Format.asprintf "Slack thread read failed: %a" Slack_rest_client.pp_error error)
+;;
+
+let handle_slack_thread_read ~(meta : keeper_meta) ~args =
+  match
+    ( strict_string_opt "surface" args
+    , strict_string_opt "channel_id" args
+    , strict_string_opt "thread_ts" args
+    , strict_int_opt "limit" args
+    , strict_string_opt "cursor" args )
+  with
+  | Error message, _, _, _, _
+  | _, Error message, _, _, _
+  | _, _, Error message, _, _
+  | _, _, _, Error message, _
+  | _, _, _, _, Error message ->
+    discord_tool_error ~code:Tool_args.Validation_error message
+  | Ok surface, Ok channel_id, Ok thread_ts, Ok limit, Ok cursor ->
+    let is_slack =
+      match surface with
+      | Some word ->
+        Keeper_continuation_channel.kind_of_channel_word word
+        = Keeper_continuation_channel.Kind_slack
+      | None -> false
+    in
+    if not is_slack
+    then
+      discord_tool_error
+        ~code:Tool_args.Validation_error
+        "mode='thread' reads a Slack thread and requires surface='slack'"
+    else if cursor = Some ""
+    then
+      discord_tool_error
+        ~code:Tool_args.Validation_error
+        "cursor must not be empty; leave it out to read the first page"
+    else (
+      match Option.map Keeper_slack_thread_read.thread_ts_of_string thread_ts with
+      | None ->
+        discord_tool_error
+          ~code:Tool_args.Validation_error
+          "thread_ts is required for mode='thread'"
+      | Some (Error message) ->
+        discord_tool_error ~code:Tool_args.Validation_error message
+      | Some (Ok thread_ts) ->
+        (match slack_reaction_channel ~meta channel_id with
+         | Error selection_error -> channel_selection_failure selection_error
+         | Ok channel_id ->
+           (match Slack_apps.bot_token_for ~keeper_name:meta.name with
+            | Error token_error ->
+              discord_tool_error
+                ~code:Tool_args.Auth_required
+                ("no Slack bot token: " ^ Slack_app.token_error_to_string token_error)
+            | Ok token ->
+              let thread_ts_raw = Keeper_slack_thread_read.thread_ts_to_string thread_ts in
+              let limit =
+                Keeper_surface_read.normalize_limit
+                  (Option.value limit ~default:Keeper_surface_read.default_limit)
+              in
+              (match
+                 Slack_rest_client.conversations_replies
+                   ?clock:(Eio_context.get_clock_opt ())
+                   ~token
+                   ~channel_id
+                   ~thread_ts:thread_ts_raw
+                   ~limit
+                   ?cursor
+                   ()
+               with
+               | Error error ->
+                 Log.Keeper.warn
+                   ~keeper_name:meta.name
+                   "slack_thread_read failed channel=%s thread_ts=%s: %s"
+                   channel_id
+                   thread_ts_raw
+                   (Format.asprintf "%a" Slack_rest_client.pp_error error);
+                 slack_thread_read_error error
+               | Ok page ->
+                 Log.Keeper.info
+                   ~keeper_name:meta.name
+                   "slack_thread_read channel=%s thread_ts=%s count=%d"
+                   channel_id
+                   thread_ts_raw
+                   (List.length page.Slack_rest_client.messages);
+                 Keeper_tool_execution.success
+                   (Yojson.Safe.to_string
+                      (Tool_args.ok_assoc
+                         (Keeper_slack_thread_read.result_fields
+                            ~channel_id
+                            ~thread_ts
+                            page)))))))
+;;
+
+let handle_surface_read_with_outcome ~config ~(meta : keeper_meta) ~args =
+  match
+    discord_validate_unique_object ~context:"keeper_surface_read arguments" args
+  with
+  | Error message -> discord_tool_error ~code:Tool_args.Validation_error message
+  | Ok () ->
+    (match surface_read_mode_of_args args with
+     | Error message -> discord_tool_error ~code:Tool_args.Validation_error message
+     | Ok
+         (( Discord_channel | Discord_messages | Discord_members | Discord_member
+          | Discord_emojis | Discord_roles | Discord_channels ) as mode) ->
+       handle_discord_surface_read ~meta ~args ~mode
+     | Ok Slack_thread -> handle_slack_thread_read ~meta ~args
+     | Ok Local_lane ->
+       let cursor =
+         if Option.is_some (Json_util.assoc_member_opt "before" args) then
+           Error "local history uses cursor from the previous response, not before"
+         else
+           match strict_string_opt "cursor" args with
+           | Error _ as error -> error
+           | Ok None -> Ok None
+           | Ok (Some encoded) ->
+             Keeper_chat_history_page.cursor_of_string encoded
+             |> Result.map Option.some
+             |> Result.map_error Keeper_chat_history_page.error_to_string
+       in
+       (match cursor with
+       | Error message -> discord_tool_error ~code:Tool_args.Validation_error message
+       | Ok cursor ->
+         let surface = Safe_ops.json_string ~default:"" "surface" args in
+         let limit =
+           Safe_ops.json_int ~default:Keeper_surface_read.default_limit "limit" args
+           |> Keeper_surface_read.normalize_limit
+         in
+         let replay =
+           if String.equal (String.trim surface) "discord" then
+             Keeper_discord_passive_inbox.replay
+               ~base_path:config.Workspace.base_path ~keeper_name:meta.name ~scope:All
+           else Ok ()
+         in
+         match
+           Keeper_chat_store.load_history_page_result
+             ~base_dir:config.Workspace.base_path
+             ~keeper_name:meta.name
+             ?cursor
+             ~max_total:limit
+             ()
+         with
+         | Error error ->
+           let code = match error with
+             | Keeper_chat_history_page.Invalid_cursor _ -> Tool_args.Validation_error
+             | Stale_cursor -> Tool_args.Precondition_failed
+             | Invalid_row _ | Row_exceeds_window | Io_error _ -> Tool_args.Internal_error
+           in
+           discord_tool_error ~code (Keeper_chat_history_page.error_to_string error)
+         | Ok page ->
+           (* Task-1596: hand the read the same binding knowledge post gets,
+              so an unbound connector label or a label matching no lane is
+              refused with an error instead of a silent zero-row page. A
+              binding-store lookup failure degrades to the unverified
+              projection — reads stay available, and only *provable* wrong
+              labels are refused (writes still fail hard on lookup errors). *)
+           let bindings =
+             match
+               Channel_gate_discord_state.bound_targets_result
+                 ~keeper_name:meta.name
+             with
+             | Error _ -> None
+             | Ok { Channel_gate_discord_state.channels = bound_discord_channels
+                  ; servers = bound_discord_servers } ->
+               (* The direct-messages file is read only for a "slack" read,
+                  so a broken file never loosens the checks on other labels.
+                  For a Keeper with its own Slack app, neither binding file
+                  is read (RFC a-keeper-has-its-own-slack-app §3.6). *)
+               let read_direct_messages =
+                 Keeper_continuation_channel.kind_of_channel_word surface
+                 = Keeper_continuation_channel.Kind_slack
+               in
+               (match
+                  Channel_gate_slack_state.of_keeper ~read_direct_messages
+                    ~keeper_name:meta.name ()
+                with
+                | Error _ -> None
+                | Ok slack_reach ->
+                  Some
+                    { Keeper_surface_read.slack = slack_reach;
+                      discord = bound_discord_channels;
+                      discord_servers = bound_discord_servers })
+           in
+           (match
+              Keeper_surface_read.respond ?bindings
+                ?passive_replay_error:(match replay with Ok () -> None | Error detail -> Some detail)
+                ~surface ~cursor page
+            with
+            | Ok body -> Keeper_tool_execution.success body
+            | Error refusal ->
+              Keeper_tool_execution.failure
+                ~class_:Tool_result.Policy_rejection
+                (Keeper_tool_shared_runtime.error_json refusal))))
 ;;
 
 (* Whether Slack applied a reaction that answered with an error. Slack says

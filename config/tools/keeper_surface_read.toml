@@ -8,8 +8,11 @@ participant roster. With mode='channel', 'messages', 'members', 'member', \
 channel and server read surface from the keeper's bound channels. 'emojis' \
 lists the server's custom emojis (react with one as name:id), 'roles' names \
 the role ids members carry, and 'channels' lists the channels the bot can see \
-(threads are not included). A transcript row with a 'reaction' field is not a \
-message: its speaker put that emoji on that message_id."""
+(threads are not included). With mode='thread' and surface='slack', it reads \
+one Slack thread live from Slack by channel_id and thread_ts, so a thread you \
+were called into shows what was said before the call. A transcript row with a \
+'reaction' field is not a message: its speaker put that emoji on that \
+message_id."""
 
 [[params]]
 name = "surface"
@@ -24,8 +27,9 @@ rows with a typed surface whose lane label matches are returned."""
 name = "limit"
 type = "integer"
 description = """
-Maximum local transcript rows per page, Discord messages, or Discord members \
-to return (default 20; rows/messages: 1-100; members: 1-1000). A local page \
+Maximum local transcript rows per page, Discord messages, Slack thread \
+messages, or Discord members to return (default 20; rows/messages: 1-100; \
+members: 1-1000). A local page \
 can contain fewer matching lane rows; keep paging with next_cursor even when \
 messages is empty. The local participant roster covers the loaded lane rows."""
 
@@ -36,23 +40,26 @@ description = """
 Opaque local history cursor returned as next_cursor by the previous response. \
 Omit for the newest page; pass it unchanged to read earlier rows in append \
 order, including after an empty lane page. Stop when next_cursor is null \
-(has_more is false). A stale cursor refuses the read; start again without it."""
+(has_more is false). A stale cursor refuses the read; start again without it. \
+In mode='thread' it is the next_cursor of the previous thread page."""
 
 [[params]]
 name = "mode"
 type = "string"
-enum = ["local", "channel", "messages", "members", "member", "emojis", "roles", "channels"]
+enum = ["local", "channel", "messages", "members", "member", "emojis", "roles", "channels", "thread"]
 description = """
 Optional exact read mode. When absent, the request is exactly 'local' for \
-the persisted lane; padded or unknown values are invalid. The other modes \
-query Discord live and require surface='discord'."""
+the persisted lane; padded or unknown values are invalid. 'thread' queries \
+Slack live and requires surface='slack'; the other modes query Discord live \
+and require surface='discord'."""
 
 [[params]]
 name = "channel_id"
 type = "string"
 description = """
-Bound Discord channel snowflake. Optional when this keeper has one bound \
-channel; required when it has multiple."""
+Bound Discord channel snowflake, or the Slack channel or DM id for \
+mode='thread'. Optional when this keeper has one bound channel; required when \
+it has multiple, and always required for a keeper with its own Slack app."""
 
 [[params]]
 name = "user_id"
@@ -76,3 +83,11 @@ type = "string"
 description = """
 Discord message/member snowflake for forward paging. Do not send it together \
 with discord_before."""
+
+[[params]]
+name = "thread_ts"
+type = "string"
+description = """
+Slack message ts of the thread root, such as 1700000000.000100; required for \
+mode='thread'. Take it from a message's thread_ts, or from its ts when the \
+message starts the thread."""

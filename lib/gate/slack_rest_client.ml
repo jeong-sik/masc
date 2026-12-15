@@ -208,17 +208,16 @@ let parse_auth_test_response ~status ~body =
     match parse_json_safe body with
     | Error msg -> Error (Other (Printf.sprintf "response rejected (%s): %s" msg body))
     | Ok json ->
-      let ok =
-        match Gate_rest_json.bool_field "ok" json with Some b -> b | None -> false
-      in
-      if not ok then
+      match Gate_rest_json.bool_field "ok" json with
+      | None -> Error (Other "auth.test requires a boolean 'ok'")
+      | Some false ->
         let err =
           match Gate_rest_json.string_field "error" json with
           | Some e -> e
           | None -> "auth.test failed"
         in
         Error (Slack_api { error = err })
-      else
+      | Some true ->
         (match Gate_rest_json.string_field "user_id" json with
          | Some user_id ->
            let team_id = Gate_rest_json.string_field "team_id" json in

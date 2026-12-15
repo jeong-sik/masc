@@ -60,6 +60,9 @@ let telegram () =
   let ok = get 200 {|{"ok":true,"result":{"id":9797979797,"first_name":"Only","is_bot":true}}|} in
   expect ok body "verified";
   expect (get 429 {|{"ok":false,"error_code":429,"description":"private"}|}) body "rate_limited";
+  expect (get 429 {|{"detail":"busy"}|}) body "rate_limited";
+  expect (get 503 {|{"detail":"busy"}|}) body "unavailable";
+  expect (get 200 {|{"detail":"busy"}|}) body "invalid_response";
   expect (get 200 {|{"ok":true,"result":{"id":987,"is_bot":false,"first_name":"No"}}|}) body "invalid_response";
   state ~bot_user_id:777L ~next_offset:None;
   expect ok body "identity_mismatch";
@@ -79,6 +82,8 @@ let slack () =
        Slack_rest_client.parse_auth_test_response ~status:200 ~body)} in
   expect unused own "inactive";
   expect (answer "shared-bot" identity) shared "verified";
+  expect (answer "shared-bot" {|{"error":"invalid_auth"}|}) shared "invalid_response";
+  expect (answer "shared-bot" {|{"ok":"false","error":"invalid_auth"}|}) shared "invalid_response";
   expect (answer "shared-bot" {|{"ok":false,"error":"invalid_auth"}|}) shared "unauthorized";
   expect (answer "shared-bot" {|{"ok":false,"error":"ratelimited"}|}) shared "rate_limited";
   expect (answer "shared-bot" {|{"ok":true,"user_id":"U2","team_id":"T1"}|}) shared "invalid_response";

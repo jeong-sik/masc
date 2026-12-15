@@ -184,4 +184,9 @@ let edit_message_text ?post ?clock ?(timeout_sec=Masc_http_client.default_reques
 
 let get_me ?post ?clock ?(timeout_sec=Masc_http_client.default_request_timeout_sec) client () =
   call ?post ?clock ~timeout_sec client "getMe" []
-    (fun ~status ~body -> let* json = api_result ~status ~body in user "result" json)
+    (fun ~status ~body ->
+       match api_result ~status ~body with
+       | Ok json -> user "result" json
+       (* A proxy can send JSON without a Telegram error envelope. *)
+       | Error (Invalid_response _) when status < 200 || status >= 300 -> Error (Http_status status)
+       | Error _ as error -> error)

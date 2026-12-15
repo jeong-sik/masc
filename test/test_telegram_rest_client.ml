@@ -85,6 +85,10 @@ let test_failures_keep_typed_directives () =
     | Error (R.Invalid_response "retry_after") -> () | _ -> fail "bad retry directive admitted")
     [ {|{"ok":false,"error_code":429,"parameters":{"retry_after":-1}}|};
       {|{"ok":false,"error_code":429,"parameters":{"retry_after":"17"}}|} ];
+  let post ~url:_ ~body:_ = Ok (429, error_json) in
+  (match R.get_me ~post client () with
+   | Error (R.Api_error {code=429; retry_after=Some 17; _}) -> ()
+   | _ -> fail "getMe lost the Telegram retry directive");
   (* A duplicate document is rejected by the shared JSON boundary before its
      envelope can authorize any API directive; only the HTTP status is trusted. *)
   (match R.parse_updates_response ~status:429

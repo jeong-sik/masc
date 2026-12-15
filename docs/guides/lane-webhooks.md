@@ -381,10 +381,18 @@ For automatic Linear registration the host supplies the key directly.
 | Sender | Inbound protocol | What to configure |
 | --- | --- | --- |
 | [Vercel](https://vercel.com/docs/headers/request-headers#x-vercel-signature) | `vercel_v1` | Use the Webhook Secret for `X-Vercel-Signature`. The signed event ID distinguishes deployments. This profile only receives events. |
-| [Sentry](https://docs.sentry.io/organization/integrations/integration-platform/webhooks/) | `hmac_sha256_v1` | Supply the integration's Client Secret for `Sentry-Hook-Signature`. Identical bodies forwarded under different request IDs share one receipt. |
+| [Sentry](https://docs.sentry.io/organization/integrations/integration-platform/webhooks/) | `hmac_sha256_v1` | Supply the integration's Client Secret for `Sentry-Hook-Signature`. A delivery ID header takes precedence over a top-level `id`. Nested issue IDs do not name deliveries. |
 | Shopify | `hmac_sha256_v1` | Supply the app's Client Secret for `X-Shopify-Hmac-Sha256`. |
 | Custom sender | `hmac_sha256_v1` | Share a generated secret with your sender and sign the original body. For outbound deliveries MASC sends `X-Signature-256` and `X-Delivery-Id`. |
 | Linear | `linear_v1` | New inbound setups check `webhookTimestamp` within 300 seconds by default. An empty optional tolerance disables this check. |
+
+For `hmac_sha256_v1` and `bearer_v1`, a delivery ID header takes precedence
+over the top-level `id` field. A body ID must be
+a nonempty printable ASCII string without spaces.
+
+A request without a delivery ID is a new event each time it arrives. Slack
+commands and actions with a trigger or action time retain their identity
+when the same form is retried.
 
 Each new HTTP binding in a dynamic module suggests an unused port. Reusing
 an inbound port deliberately shares its cables. Use a separate port for each

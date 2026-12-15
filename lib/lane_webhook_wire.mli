@@ -1,8 +1,11 @@
 (** Wire protocols on a declared webhook connection. The direction, signing key
     and permitted protocol come from the installation. Only the signed event
     identity and application payload cross into the source journal. *)
+(** The sender's name for a delivery. A retry under the same name is the same
+    delivery. A sender that names none sends a new delivery every time. *)
+type delivery = Named of string | Unnamed
 type accepted = {
-  delivery_id : string;
+  delivery : delivery;
   payload : Yojson.Safe.t;
   cloud_event : Lane_webhook_cloudevent.t option;
 }

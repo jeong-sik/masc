@@ -172,6 +172,12 @@ let wire_ok = function
   | Error Lane_webhook_wire.Invalid_authentication -> fail "signature was refused"
   | Error (Lane_webhook_wire.Invalid_payload why) -> fail why
 
+(* The name a sender gave this delivery. *)
+let named (event : Lane_webhook_wire.accepted) =
+  match event.delivery with
+  | Named id -> id
+  | Unnamed -> fail "the sender named no delivery"
+
 let test_standard_webhook_wire () = with_declaration (fun ~base_path ~packages:_ ~directory:_ ~path:_ ~load:_ d ->
   let module W = Lane_webhook_wire in
   let _, d = standard_connections ~tolerance:20 d in
@@ -187,14 +193,14 @@ let test_standard_webhook_wire () = with_declaration (fun ~base_path ~packages:_
   let headers = ["WEBHOOK-ID","evt_patch_42"; "webhook-timestamp","1700000000";
                  "webhook-signature", "v2a,unavailable " ^ signature] in
   let event = W.authenticate ~inbound ~now ~headers ~body |> wire_ok in
-  check string "original signed occurrence" "evt_patch_42" event.delivery_id;
+  check string "original signed occurrence" "evt_patch_42" (named event);
   let svix = ["Svix-Id", "evt_patch_42"; "Svix-Timestamp", "1700000000"; "Svix-Signature", signature] in
   let branded = W.authenticate ~inbound ~now ~headers:svix ~body |> wire_ok in
-  check string "branded replay keeps signed identity" event.delivery_id branded.delivery_id;
+  check string "branded replay keeps signed identity" (named event) (named branded);
   check bool "branded replay keeps signed data" true (event.payload = branded.payload);
   let with_transport_id = ("Idempotency-Key", "proxy-request-77") :: headers in
   let accepted = W.authenticate ~inbound ~now ~headers:with_transport_id ~body |> wire_ok in
-  check string "the signed ID survives an independent transport header" event.delivery_id accepted.delivery_id;
+  check string "the signed ID survives an independent transport header" (named event) (named accepted);
   check bool "original JSON reaches the consumer" true (Yojson.Safe.from_string body = event.payload);
   let rejected label ~now ~headers ~body =
     check bool label true (Result.is_error (W.authenticate ~inbound ~now ~headers ~body)) in
@@ -210,7 +216,7 @@ let test_standard_webhook_wire () = with_declaration (fun ~base_path ~packages:_
   rejected "changing just the delivery id invalidates the signature" ~now ~headers:tampered ~body;
   let sent = W.encode ~outbound ~now ~delivery_id:"evt_43" ~payload:event.payload |> ok in
   let received = W.authenticate ~inbound ~now ~headers:sent.headers ~body:sent.body |> wire_ok in
-  check string "the receiving adapter recovers the signed output identity" "evt_43" received.delivery_id;
+  check string "the receiving adapter recovers the signed output identity" "evt_43" (named received);
   check bool "standard body is the event itself" true (Yojson.Safe.from_string sent.body=event.payload))
 
 let test_masc_webhook_wire () = with_declaration (fun ~base_path ~packages:_ ~directory:_ ~path:_ ~load:_ d ->
@@ -219,13 +225,13 @@ let test_masc_webhook_wire () = with_declaration (fun ~base_path ~packages:_ ~di
   let payload = `Assoc ["task", `String "T1"] in
   let sent = W.encode ~outbound ~now:10. ~delivery_id:"job-1" ~payload |> ok in
   let received = W.authenticate ~inbound ~now:10. ~headers:sent.headers ~body:sent.body |> wire_ok in
-  check string "signed delivery id" "job-1" received.delivery_id;
+  check string "signed delivery id" "job-1" (named received);
   check bool "invalid UTF-8 is rejected before signing" true
     (Result.is_error (W.encode ~outbound ~now:10. ~delivery_id:"job-2" ~payload:(`String "\xff")));
   check bool "signed business data" true (received.payload=payload);
   let conflict = ("idempotency-key","other") :: List.remove_assoc "Idempotency-Key" sent.headers in
   let received = W.authenticate ~inbound ~now:10. ~headers:conflict ~body:sent.body |> wire_ok in
-  check string "a proxy cannot replace the signed occurrence" "job-1" received.delivery_id;
+  check string "a proxy cannot replace the signed occurrence" "job-1" (named received);
   let duplicate = {|{"delivery_id":"a","delivery_id":"b","payload":{}}|} in
   let signature = B.sign outbound ~body:duplicate |> bound in
   check bool "even a signed ambiguous envelope is not admitted" true
@@ -725,7 +731,7 @@ let test_all_webhook_protocols_and_dynamic_ports () =
       "subject_key", `String "pr-42";
       "source_event_id", `String "ev-1";
     ] in
-    let check_roundtrip ?tolerance proto delivery_id =
+    let check_roundtrip ?tolerance ?(carries_id = true) proto delivery_id =
       let decl = with_protocol ?tolerance proto in
       let inbound = input ~base_path ~read_secret:reader decl |> bound in
       let outbound = output ~base_path ~read_secret:reader decl |> bound in
@@ -735,7 +741,20 @@ let test_all_webhook_protocols_and_dynamic_ports () =
         |> Result.map_error (function
           | Lane_webhook_wire.Invalid_authentication -> "invalid auth"
           | Invalid_payload detail -> detail) |> ok in
-      check bool (C.protocol_to_string proto ^ " authenticates") true (accepted.delivery_id <> "");
+      let sent_as =
+        if carries_id then Lane_webhook_wire.Named delivery_id else Lane_webhook_wire.Unnamed in
+      check bool (C.protocol_to_string proto ^ " authenticates under the id it was sent with") true
+        (accepted.delivery = sent_as);
+      (* Each rendering checked here carries its id in a header, if at all. *)
+      let id_headers = ["idempotency-key"; "x-github-delivery"; "linear-delivery"; "x-delivery-id"] in
+      let bare = List.filter (fun (name, _) -> not (List.mem (String.lowercase_ascii name) id_headers))
+          encoded.headers in
+      let unnamed = Lane_webhook_wire.authenticate ~inbound ~now ~headers:bare ~body:encoded.body
+        |> Result.map_error (function
+          | Lane_webhook_wire.Invalid_authentication -> "invalid auth"
+          | Invalid_payload detail -> detail) |> ok in
+      check bool (C.protocol_to_string proto ^ " names no delivery without its id header") true
+        (unnamed.delivery = Lane_webhook_wire.Unnamed);
       (match proto with
        | C.Bearer_v1 ->
            check bool "bearer_v1 rejects wrong token" true
@@ -747,8 +766,10 @@ let test_all_webhook_protocols_and_dynamic_ports () =
              (Result.is_error (Lane_webhook_wire.authenticate ~inbound ~now ~headers:encoded.headers ~body:(encoded.body ^ " "))))
     in
     check_roundtrip C.Github_v1 "gh-deliv-1";
-    check_roundtrip ~tolerance:300 C.Stripe_v1 "stripe-deliv-1";
-    check_roundtrip ~tolerance:300 C.Slack_v1 "slack-deliv-1";
+    (* Stripe and Slack name a delivery by the event ID in their own event
+       bodies, which an outbound rendering does not have. *)
+    check_roundtrip ~tolerance:300 ~carries_id:false C.Stripe_v1 "stripe-deliv-1";
+    check_roundtrip ~tolerance:300 ~carries_id:false C.Slack_v1 "slack-deliv-1";
     check_roundtrip C.Linear_v1 "lin-deliv-1";
     check_roundtrip ~tolerance:300 C.Linear_v1 "lin-with-default-tolerance";
     check_roundtrip C.Hmac_sha256_v1 "hmac-deliv-1";
@@ -774,6 +795,28 @@ let test_all_webhook_protocols_and_dynamic_ports () =
     check (option string) "non-slack ignores challenge" None
       (Lane_webhook_wire.slack_challenge ~protocol:C.Github_v1
          (`Assoc ["type", `String "url_verification"; "challenge", `String "abc-challenge"]));
+    (* A Slack command names its press by its signed bytes, which carry the
+       one-use trigger. A retry signed at a new time is the same press. A form
+       without a trigger or action time names no delivery. *)
+    let slack_in = input ~base_path ~read_secret:reader slack_decl |> bound in
+    let press ~at body =
+      let ts = Printf.sprintf "%.0f" at in
+      let headers = ["Content-Type", "application/x-www-form-urlencoded";
+                     "X-Slack-Request-Timestamp", ts;
+                     "X-Slack-Signature", "v0=" ^ B.hex_mac slack_out ~message:("v0:" ^ ts ^ ":" ^ body)] in
+      match Lane_webhook_wire.authenticate_http ~inbound:slack_in ~now ~headers ~body with
+      | Ok (Lane_webhook_wire.Delivery accepted) -> accepted.delivery
+      | Ok Lane_webhook_wire.Slack_ssl_check -> fail "a command is not an SSL check"
+      | Error _ -> fail "a signed Slack command is accepted" in
+    let command = "command=%2Fstatus&text=go&team_id=T1&channel_id=C1&user_id=U1" in
+    let pressed = press ~at:now (command ^ "&trigger_id=t-1") in
+    check bool "a Slack command with a trigger is named" true (pressed <> Lane_webhook_wire.Unnamed);
+    check bool "a Slack command retried at a new time is the same press" true
+      (press ~at:(now +. 1.) (command ^ "&trigger_id=t-1") = pressed);
+    check bool "another trigger is another press" true
+      (press ~at:now (command ^ "&trigger_id=t-2") <> pressed);
+    check bool "a Slack form without a trigger or action time names no delivery" true
+      (press ~at:now command = Lane_webhook_wire.Unnamed);
     (* Verify Discord outbound formatting & inbound config refusal *)
     let discord_outbound_json = `List [`Assoc [
       "id", `String "alert"; "direction", `String "outbound"; "protocol", `String "discord_v1";
@@ -799,23 +842,26 @@ let test_all_webhook_protocols_and_dynamic_ports () =
     let hmac_out = output ~base_path ~read_secret:reader hmac_decl |> bound in
     let shopify_body = {|{"id":"order-99"}|} in
     let shopify_sig = B.mac hmac_out ~message:shopify_body |> Base64.encode_string in
-    check bool "hmac_sha256_v1 accepts Shopify Base64 header" true
-      (Result.is_ok (Lane_webhook_wire.authenticate ~inbound:hmac_in ~now
-         ~headers:["X-Shopify-Hmac-Sha256", shopify_sig] ~body:shopify_body));
+    check string "hmac_sha256_v1 accepts Shopify Base64 header, named by the body id" "order-99"
+      (named (Lane_webhook_wire.authenticate ~inbound:hmac_in ~now
+         ~headers:["X-Shopify-Hmac-Sha256", shopify_sig] ~body:shopify_body |> wire_ok));
     let sentry_body = {|{"action":"created","data":{"issue":{"id":"s-1"}}}|} in
     let digest = B.hex_mac hmac_out ~message:sentry_body in
-    let receive header request body =
-      Lane_webhook_wire.authenticate ~inbound:hmac_in ~now
-        ~headers:[header, B.hex_mac hmac_out ~message:body; "X-Request-Id", request] ~body |> wire_ok in
-    let event = receive "Sentry-Hook-Signature" "request-a" sentry_body in
-    check bool "Sentry retry keeps one delivery across header aliases and proxy ids"
-      true (event = receive "X-Sentry-Hook-Signature" "request-b" sentry_body);
-    let changed = receive "Sentry-Hook-Signature" "request-a"
-        {|{"action":"resolved","data":{"issue":{"id":"s-1"}}}|} in
-    check bool "another Sentry action keeps a distinct delivery" true
-      (event.delivery_id <> changed.delivery_id);
-    let generic = receive "X-Signature-256" "request-a" sentry_body in
-    check string "generic sender can still provide a delivery id" "request-a" generic.delivery_id;
+    let receive ?(header = "Sentry-Hook-Signature") ?request body =
+      let id = match request with Some request -> ["X-Request-Id", request] | None -> [] in
+      Lane_webhook_wire.authenticate ~inbound:hmac_in ~now ~body
+        ~headers:((header, B.hex_mac hmac_out ~message:body) :: id) |> wire_ok in
+    check string "a top-level id identifies a Sentry delivery without an ID header" "delivery-7"
+      (named (receive {|{"id":"delivery-7"}|}));
+    let unnamed = receive sentry_body in
+    check bool "a Sentry body without an id names no delivery, whatever its bytes" true
+      (unnamed.delivery = Lane_webhook_wire.Unnamed);
+    check bool "the X- alias authenticates the same unnamed delivery" true
+      (receive ~header:"X-Sentry-Hook-Signature" sentry_body = unnamed);
+    check string "a request id names a Sentry delivery as it names any other" "request-a"
+      (named (receive ~request:"request-a" sentry_body));
+    check string "generic sender can still provide a delivery id" "request-a"
+      (named (receive ~header:"X-Signature-256" ~request:"request-a" sentry_body));
     check bool "competing Sentry headers are ambiguous" true
       (Result.is_error (Lane_webhook_wire.authenticate ~inbound:hmac_in ~now
         ~headers:["Sentry-Hook-Signature",digest; "X-Sentry-Hook-Signature",digest] ~body:sentry_body));
@@ -824,7 +870,12 @@ let test_all_webhook_protocols_and_dynamic_ports () =
     let signature = Digestif.SHA1.(to_hex (hmac_string ~key:secret deployment)) in
     let headers = ["X-Vercel-Signature", signature] in
     let delivered = Lane_webhook_wire.authenticate ~inbound:vercel_in ~now ~headers ~body:deployment |> wire_ok in
-    check string "Vercel reads the signed body id" "ev-1" delivered.delivery_id;
+    check string "Vercel reads the signed body id" "ev-1" (named delivered);
+    let anonymous = {|{"type":"deployment.succeeded","payload":{"name":"show"}}|} in
+    let anonymous_signature = Digestif.SHA1.(to_hex (hmac_string ~key:secret anonymous)) in
+    check bool "a Vercel body without an id names no delivery" true
+      ((Lane_webhook_wire.authenticate ~inbound:vercel_in ~now ~body:anonymous
+          ~headers:["X-Vercel-Signature", anonymous_signature] |> wire_ok).delivery = Lane_webhook_wire.Unnamed);
     check bool "Vercel keeps the provider payload" true (delivered.payload = Yojson.Safe.from_string deployment);
     check bool "Vercel cannot change the generic HMAC algorithm" true
       (Result.is_error (Lane_webhook_wire.authenticate ~inbound:hmac_in ~now ~headers ~body:deployment));

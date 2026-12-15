@@ -2618,7 +2618,9 @@ let test_withdrawal_skips_an_entry_a_turn_settled_first () =
   let cancellation =
     { Keeper_event_queue_state.source = selection.source
     ; source_incarnation = selection.admitted_revision
-    ; operator_operation_id = "schedule-cancel:raced-by-turn-terminal"
+    ; operator_operation_id =
+        Keeper_event_queue_state.schedule_cancel_operation_id ~keeper_name
+          ~admitted_revision:selection.admitted_revision selection.source
     ; reason = "schedule cancelled after its turn already settled the wake"
     }
   in
@@ -3521,25 +3523,9 @@ let test_consumed_occurrence_retry_does_not_enqueue_again () =
     (Schedule_runner.dispatch_status_to_string (List.hd failed.dispatches).status);
   Sys.remove ledger_dir;
   mkdir_p ledger_dir;
-  let ack_of_selection selection operation_id =
-    match
-      Keeper_registry_event_queue.ack_pending_source_terminal_result
-        ~base_path
-        keeper_name
-        ~acked_at:201.5
-        ~source_terminal:
-          Keeper_registry_event_queue.
-            { source = selection.Keeper_event_queue_state.source
-            ; source_incarnation = selection.Keeper_event_queue_state.admitted_revision
-            ; operator_operation_id = operation_id
-            ; source_receipt = Keeper_event_queue_state.Turn_completed
-            }
-    with
-    | Ok (Keeper_registry_event_queue.Acked _) -> ()
-    | Ok (Keeper_registry_event_queue.Already_acked _) -> ()
-    | Ok (Keeper_registry_event_queue.Ack_committed_followup_failed { detail; _ })
-      -> failf "ack follow-up failed: %s" detail
-    | Error detail -> failf "ack failed: %s" detail
+  let ack_of_selection selection label =
+    complete_turn ~base_path ~keeper_name ~applied_at:201.5 selection
+    |> check_turn_acked label
   in
   ack_of_selection (pending_selection_exn ~base_path ~keeper_name) "consumed-ack";
   let displacing : Keeper_event_queue.stimulus =

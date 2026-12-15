@@ -104,13 +104,5 @@ val save_if_absent :
     returned for exact replay or conflict handling and is never overwritten.
     [Queue_conflict] means the id is reserved or has a known queue owner. *)
 
-val durable_receipt_exists :
-  masc_root:string -> keeper_name:string -> operator_operation_id:string -> bool
-(** Whether a receipt for this operation is on disk (#38527: the event-queue
-    projection retention predicate -- a receipt nobody can re-ask is dropped
-    from the queue's projected dispositions, one that a standing paused-work
-    receipt can still re-ask stays). Existence only: no decode, no lock.
-    [masc_root] is [<base>/.masc]. *)
-
 val store_dirname : string
 (** The receipt store directory below [<base>/.masc]. *)

@@ -124,14 +124,6 @@ let schedule_occurrence_receipt_path ~base_path ~keeper_name ~occurrence_id =
     ("occurrence-" ^ digest ^ ".json")
 ;;
 
-let schedule_receipt_belongs_to keeper_name = function
-  | Keeper_event_queue_state.Projected_transfer { from_keeper; to_keeper; _ } ->
-    Keeper_event_queue_transition_laws.TransferOwner.accepts String.equal Outgoing
-      keeper_name from_keeper to_keeper
-  | Projected_cancel _ | Projected_turn_completed | Projected_fusion_terminal
-  | Projected_hitl_terminal -> true
-;;
-
 let schedule_occurrence_receipt_result ~base_path ~keeper_name ~occurrence_id =
   let path =
     schedule_occurrence_receipt_path ~base_path ~keeper_name ~occurrence_id
@@ -156,7 +148,7 @@ let schedule_occurrence_receipt_result ~base_path ~keeper_name ~occurrence_id =
         | Error detail -> Error (Printf.sprintf "schedule occurrence receipt invalid at %s: %s" path detail)
         | Ok (Keeper_event_queue_state.Projected_witness witness)
           when String.equal witness.post_id occurrence_id
-               && schedule_receipt_belongs_to keeper_name witness.kind
+               && Keeper_event_queue_operation_owner.witness ~keeper_name witness
                && witness.source_kind = Keeper_event_queue_state.Source_schedule_due ->
           Ok (Some witness)
         | Ok (Keeper_event_queue_state.Projected_witness _
@@ -527,38 +519,6 @@ let event_queue_transition_reaction_json
        ])
 ;;
 
-(* Ordinary transfers can be retried by HTTP after the target was
-   consumed. They share their operation id with cancellation and paused
-   work, even when no paused-work file was ever written. Only automatic
-   withdrawals and completions without a standing caller can retire. *)
-let transition_prior_receipt_has_standing_asker
-      ~base_path
-      ~keeper_name
-      (receipt : Keeper_event_queue_state.transition_receipt)
-  =
-  let module Law = Keeper_queue_operation_laws in
-  let module State = Keeper_event_queue_state in
-  let paused operator_operation_id () =
-    Keeper_paused_work_disposition_receipt.durable_receipt_exists
-      ~masc_root:(Common.masc_dir_from_base_path ~base_path) ~keeper_name ~operator_operation_id
-  in
-  match receipt.transition with
-  | State.Cancel_accepted cancellation ->
-    let who =
-      if State.is_schedule_cancel_cancellation ~keeper_name cancellation
-      then Law.Scheduled else Operator
-    in
-    Law.keep who Cancel (paused cancellation.operator_operation_id)
-  | Transfer_accepted transfer -> Law.keep Operator Transfer (paused transfer.operator_operation_id)
-  | Ack_source_terminal terminal ->
-    let who =
-      match terminal.source_receipt with
-      | Turn_completed -> Law.Turn
-      | Fusion_terminal _ | Hitl_terminal _ -> Law.Operator
-    in
-    Law.keep who Acknowledge (paused terminal.operator_operation_id)
-;;
-
 let project_event_queue_transition_outbox_result
       ~base_path
       ~keeper_name
@@ -567,9 +527,7 @@ let project_event_queue_transition_outbox_result
   let open Result.Syntax in
   Keeper_event_queue_persistence.project_transition_outbox_entry_result
     ~transition_id:expected_transition_id
-    ~retain_previous:(transition_prior_receipt_has_standing_asker
-                       ~base_path
-                       ~keeper_name)
+    ~retain_previous:(Keeper_event_queue_operation_owner.keep ~keeper_name)
     ~append_before_retire:(fun
         (state : Keeper_event_queue_state.t)
         (entry : Keeper_event_queue_state.outbox_entry)

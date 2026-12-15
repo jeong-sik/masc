@@ -368,9 +368,16 @@ let test_compact_terminal kind () =
   in
   let finish state source source_receipt id =
     let state = State.with_pending (queue [ source ]) state in
+    let source_incarnation = (select state).admitted_revision in
+    let operator_operation_id =
+      match source_receipt with
+      | State.Turn_completed ->
+        Keeper_event_queue_operation_id.turn ~admitted_revision:source_incarnation
+          ~source_ref:(State.source_snapshot_ref source)
+      | Fusion_terminal _ | Hitl_terminal _ -> id
+    in
     let source_terminal : State.accepted_source_terminal =
-      { source; source_incarnation = (select state).admitted_revision
-      ; operator_operation_id = id; source_receipt }
+      { source; source_incarnation; operator_operation_id; source_receipt }
     in
     match State.ack_pending_source_terminal ~applied_at:(source.arrived_at +. 0.5)
             ~source_terminal state |> require_ok "accept terminal" with
@@ -3060,10 +3067,8 @@ let test_multi_entry_wal_evicted_receipt_and_observer_order () =
     (match State.of_yojson overlap_evicted_json with
      | Error _ -> ()
      | Ok _ -> Alcotest.fail "evicted_transition_ids overlapping last_transition must be rejected");
-    (* Re-applying a transition whose transition_id was previously evicted via
-       retain_previous=false must strip that id from evicted_transition_ids in
-       apply_pending_transition so snapshot serialization, subsequent updates,
-       and reloads never self-poison into Start_quarantine. *)
+    (* A retirement without a payload cannot authorize removing a new
+       pending source under the same operator operation id. *)
     let reuse_keeper = "wal-reapply-evicted-op-id" in
     Persistence.update_result ~base_path ~keeper_name:reuse_keeper (fun _ ->
       queue
@@ -3125,43 +3130,30 @@ let test_multi_entry_wal_evicted_receipt_and_observer_order () =
     in
     Alcotest.(check bool) "T1 transition_id is evicted" true
       (State.transition_id_is_evicted reuse_r1.transition_id st_evicted);
-    let reuse_r3 =
-      match
-        Persistence.cancel_pending_accepted_result
-          ~base_path ~keeper_name:reuse_keeper ~applied_at:502.0
-          ~cancellation:(cancel_of reuse_sel3 "reused-op-1") ()
-        |> require_ok "apply T3 reusing evicted operation_id"
-      with
-      | Persistence.Transition_applied r | Persistence.Transition_already_applied r -> r
-      | Persistence.Transition_committed_followup_failed { detail; _ } -> Alcotest.fail detail
-    in
-    Alcotest.(check string) "reused operation_id produces same transition_id"
-      reuse_r1.transition_id reuse_r3.transition_id;
-    let st_reapplied =
-      Persistence.load_state_result ~base_path ~keeper_name:reuse_keeper
-      |> require_ok "load state after re-applying evicted transition_id"
-    in
-    Alcotest.(check bool) "re-applied transition_id stripped from evicted_transition_ids" false
-      (State.transition_id_is_evicted reuse_r3.transition_id st_reapplied);
-    ignore
-      (State.to_yojson st_reapplied |> State.of_yojson
-       |> require_ok "re-applied state round-trips through validate_state");
-    Persistence.update_result ~base_path ~keeper_name:reuse_keeper (fun q ->
-      Queue.enqueue q (stimulus "reuse-after-reapply" 503.0))
-    |> require_ok "subsequent update_result succeeds cleanly";
-    Persistence.For_testing.reset_snapshot_cache_for_testing ();
     (match
-       Persistence.validate_existing_state_read_only_classified_result
-         ~base_path ~keeper_name:reuse_keeper
+       Persistence.cancel_pending_accepted_result
+         ~base_path ~keeper_name:reuse_keeper ~applied_at:502.0
+         ~cancellation:(cancel_of reuse_sel3 "reused-op-1") ()
      with
-     | Ok _ -> ()
-     | Error failure ->
-       Alcotest.failf
-         "read-only validation failed after re-applying evicted transition_id: %s"
-         (Persistence.read_only_failure_to_string failure));
+     | Error _ -> ()
+     | Ok _ -> Alcotest.fail "evicted operation claimed a new source");
+    Persistence.For_testing.reset_snapshot_cache_for_testing ();
+    let restored =
+      Persistence.validate_existing_state_read_only_result
+        ~base_path ~keeper_name:reuse_keeper
+      |> require_ok "read an unchanged queue after refused id reuse"
+    in
+    Alcotest.(check bool) "no new outbox, removal or revision" true (st_evicted = restored);
     ignore
-      (Persistence.load_state_result ~base_path ~keeper_name:reuse_keeper
-       |> require_ok "authoritative reload succeeds after cache reset");
+      (Persistence.cancel_pending_accepted_result
+         ~base_path ~keeper_name:reuse_keeper ~applied_at:503.0
+         ~cancellation:(cancel_of reuse_sel3 "fresh-op-3") ()
+       |> require_ok "the fresh id can cancel the same row");
+    Persistence.For_testing.reset_snapshot_cache_for_testing ();
+    let fresh = Persistence.load_state_result ~base_path ~keeper_name:reuse_keeper
+      |> require_ok "fresh cancellation survives a restart" in
+    Alcotest.(check bool) "new cancellation leaves prior retirement in place" true
+      (State.transition_id_is_evicted reuse_r1.transition_id fresh);
     (* Verify cardinality bound on transition_outbox fails closed cleanly. *)
     let rec fill_outbox n st =
       if n >= State.max_transition_outbox_entries

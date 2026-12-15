@@ -9,13 +9,24 @@ let turn ~admitted_revision ~source_ref =
 let schedule ~keeper_name ~admitted_revision ~source_ref =
   Printf.sprintf "%s%s:%Ld" (schedule_prefix keeper_name) source_ref admitted_revision
 
+let transition_prefix = function
+  | Law.Cancel -> "pending-cancel:"
+  | Transfer -> "pending-transfer:"
+  | Acknowledge | Complete -> "pending-source-terminal-ack:"
+
 let transition action operator_operation_id =
-  let prefix = match action with
-    | Law.Cancel -> "pending-cancel:"
-    | Transfer -> "pending-transfer:"
-    | Acknowledge -> "pending-source-terminal-ack:"
-  in
-  prefix ^ operator_operation_id
+  transition_prefix action ^ operator_operation_id
+
+(* Both acknowledgement kinds share a wire prefix. A retirement carries
+   only the operation id and the prefix, never evidence of completion. *)
+let operation_of_transition id =
+  List.find_map (fun action ->
+    let prefix = transition_prefix action in
+    if String.starts_with ~prefix id then
+      let start = String.length prefix in
+      let key = String.sub id start (String.length id - start) in
+      if String.trim key = "" then None else Some key
+    else None) [Law.Cancel; Transfer; Acknowledge]
 
 let canonical reference revision =
   String.length reference = 64
@@ -43,10 +54,12 @@ let issuer ~keeper_name id =
       | _ -> Operator
     else Operator
 
+let is_operator ~keeper_name id =
+  Law.available (issuer ~keeper_name id) false
+
+let is_retired ~evicted_transition_ids id =
+  Law.retired String.equal id (List.filter_map operation_of_transition evicted_transition_ids)
+
 let available ~keeper_name ~operator_operation_id ~evicted_transition_ids =
-  let retired =
-    List.exists (fun action ->
-      List.mem (transition action operator_operation_id) evicted_transition_ids)
-      [Law.Cancel; Transfer; Acknowledge]
-  in
-  Law.available (issuer ~keeper_name operator_operation_id) retired
+  Law.available (issuer ~keeper_name operator_operation_id)
+    (is_retired ~evicted_transition_ids operator_operation_id)

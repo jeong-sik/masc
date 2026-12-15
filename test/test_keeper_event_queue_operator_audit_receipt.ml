@@ -305,7 +305,7 @@ let test_replay ?(collision = false) failure () =
   check bool "consumed target never resurrects" true (target () = [])
 
 let operation_namespace scenario () =
-  with_transfer @@ fun ~base_path ~state ~sw:_ ~config:_ ~set_target:_ ~request:_
+  with_transfer @@ fun ~base_path ~state ~sw:_ ~config ~set_target:_ ~request:_
        (transfer : P.accepted_transfer) ->
   let keeper_name = transfer.from_keeper in
   let source, source_incarnation = transfer.source, transfer.source_incarnation in
@@ -344,26 +344,103 @@ let operation_namespace scenario () =
     check int "ordinary automatic withdrawal" 1
       (ok (Masc.Keeper_registry_event_queue.cancel_scheduled_wakes_result
              ~base_path keeper_name ~applied_at:2. ~schedule_ids:["schedule"] ~reason:"retired"));
+    let withdrawn = load () in
+    let echo = cancel_json ~operator_operation_id:id ~reason:"retired"
+        ~source_ref:(S.source_snapshot_ref wake) ~source_incarnation:entry.admitted_revision in
+    ignore (post ~committed:false state keeper_name echo);
+    let module Cancel = Masc.Keeper_paused_work_cancellation_transaction in
+    (match Cancel.cancel_pending config ~keeper_name
+             {source = wake; source_incarnation = entry.admitted_revision
+             ; operator_operation_id = id; reason = "retired"} with
+     | Error (Failed {cause = Operation_conflict; _}) -> ()
+     | Error err -> fail (Cancel.error_to_string err)
+     | Ok _ -> fail "paused cancel replayed an automatic withdrawal");
+    check bool "other callers leave the exact receipt alone" true (withdrawn = load ());
     displace ~base_path ~keeper_name {source with post_id = "next"; arrived_at = 3.};
+    ignore (post ~committed:false state keeper_name echo);
     check bool "automatic withdrawal leaves the full slot" true
       (S.prior_disposition_by_operation_id id (load ()) = None);
-    check bool "the occurrence keeps its independent receipt" true
-      (Option.is_some (ok (Masc.Keeper_reaction_ledger.schedule_occurrence_receipt_result
-                            ~base_path ~keeper_name ~occurrence_id)))
-  | `Legacy ->
-    (* A non-scheduled row could have received this id on an older writer. *)
+    let module Ledger = Masc.Keeper_reaction_ledger in
+    let occurrence () =
+      Ledger.schedule_occurrence_receipt_result ~base_path ~keeper_name ~occurrence_id in
+    let original = match ok (occurrence ()) with
+      | Some witness -> witness
+      | None -> fail "missing independent schedule receipt" in
+    let file = Ledger.For_testing.schedule_occurrence_receipt_path
+        ~base_path ~keeper_name ~occurrence_id in
+    let changed = S.Projected_witness
+        {original with source_incarnation = Int64.succ original.source_incarnation} in
+    ok (Fs_compat.save_file_atomic file
+          (Yojson.Safe.to_string (S.durable_disposition_to_yojson changed)));
+    check bool "a changed schedule generation cannot use the same address" true
+      (Result.is_error (occurrence ()))
+  | `Direct ->
+    let before = load () in
     let cancellation : P.accepted_cancellation =
       { source; source_incarnation; operator_operation_id = schedule_id; reason } in
-    let receipt = match ok (P.cancel_pending_accepted_result ~base_path ~keeper_name
-                              ~applied_at:2. ~cancellation ()) with
-      | Transition_applied receipt -> receipt
-      | _ -> fail "expected legacy cancellation" in
-    ok (Masc.Keeper_reaction_ledger.project_event_queue_transition_outbox_result
-          ~base_path ~keeper_name ~expected_transition_id:receipt.transition_id);
-    displace ~base_path ~keeper_name { source with post_id = "sibling"; arrived_at = 3. };
-    let result = post state keeper_name (request schedule_id) in
-    check string "legacy external cancellation remains replayable" "already_applied"
-      (member "status" result |> Yojson.Safe.Util.to_string)
+    let transfer = {transfer with operator_operation_id = turn_id} in
+    check bool "schedule address cannot cancel a board row" true
+      (Result.is_error (P.cancel_pending_accepted_result ~base_path ~keeper_name
+                          ~applied_at:2. ~cancellation ()));
+    check bool "transfer cannot own a turn address" true
+      (Result.is_error (P.transfer_pending_accepted_result ~base_path ~keeper_name
+                          ~applied_at:2. ~transfer ()));
+    check bool "no writes" true (before = load ())
+  | `Other_keeper ->
+    let id = S.schedule_cancel_operation_id ~keeper_name:transfer.to_keeper
+        ~admitted_revision:source_incarnation source in
+    let move = {transfer with operator_operation_id = id} in
+    ignore (ok (P.transfer_pending_accepted_result ~base_path ~keeper_name
+                  ~applied_at:2. ~transfer:move ()));
+    ignore (ok (S.project_accepted_transfer move S.empty));
+    P.For_testing.reset_snapshot_cache_for_testing ();
+    check bool "the sender owns the operation" true
+      (Option.is_some (S.prior_disposition_by_operation_id id (load ())))
+  | `Paused ->
+    let receipt : Intent.t =
+      { keeper_name; expected_trace_id = ok (Keeper_id.Trace_id.of_string "source-trace")
+      ; operator_operation_id = turn_id; requested_at = 3.; operation = Resume_owner } in
+    check bool "a reserved id cannot become a paused intent at restore" true
+      (Result.is_error (Intent.of_yojson (Intent.to_yojson receipt)))
+  | (`Outbox | `Full | `Compact | `Wal | `Overlapping) as surface ->
+    let before = load () in
+    let operator_operation_id = if surface = `Overlapping then "ordinary" else schedule_id in
+    let cancellation : P.accepted_cancellation =
+      {source; source_incarnation; operator_operation_id; reason} in
+    (* A bare state has no storage owner. Exercise the actual owner's reader. *)
+    let staged, _ = ok (S.cancel_pending_accepted ~applied_at:2. ~cancellation before) in
+    let entry = List.hd (S.transition_outbox staged) in
+    let project staged =
+      let pending = List.hd (S.transition_outbox staged) in
+      ok (S.mark_transition_projected ~transition_id:pending.receipt.transition_id
+            ~retain_previous:(fun _ -> true) staged) in
+    let root = Filename.concat (Common.keepers_runtime_dir_of_base ~base_path) keeper_name in
+    let save file json =
+      ok (Fs_compat.save_file_atomic (Filename.concat root file)
+            (Yojson.Safe.to_string json ^ "\n")) in
+    let snapshot s = save P.snapshot_filename (S.to_yojson s) in
+    (match surface with
+     | `Outbox -> snapshot staged
+     | `Full -> snapshot (project staged)
+     | `Compact ->
+       let sibling = {source with post_id = "sibling"; arrived_at = 3.} in
+       let current = S.with_pending (Q.enqueue Q.empty sibling) (project staged) in
+       let selection = List.hd (S.pending_selections current) in
+       let next, _ = ok (S.terminalize_pending_turn_completed ~applied_at:4. ~selection current) in
+       snapshot (project next)
+     | `Wal ->
+       save P.transition_wal_filename (`Assoc
+         ["schema", `String Keeper_event_queue_schema.transition_wal
+         ;"base_path", `String base_path; "keeper_name", `String keeper_name
+         ;"pre_state", S.to_yojson before; "outbox_entry", S.outbox_entry_to_yojson entry])
+     | `Overlapping ->
+       let fields = Yojson.Safe.Util.to_assoc (S.to_yojson staged) in
+       save P.snapshot_filename (`Assoc (("evicted_transition_ids",
+            `List [`String ("pending-transfer:" ^ operator_operation_id)])
+            :: List.remove_assoc "evicted_transition_ids" fields)));
+    P.For_testing.reset_snapshot_cache_for_testing ();
+    check bool "refuse conflicting operation before cache or replay" true
+      (Result.is_error (P.validate_existing_state_read_only_result ~base_path ~keeper_name))
   | `Evicted ->
     (* Model the prior ledger retiring an ordinary transfer without a
        paused-work receipt. The bounded eviction record still names it. *)
@@ -538,7 +615,14 @@ let () =
       [ test_case "only canonical automatic ids are reserved" `Quick (operation_namespace `Reserved)
       ; test_case "automatic withdrawal retains only the schedule receipt" `Quick
           (operation_namespace `Automatic)
-      ; test_case "legacy external cancellation stays replayable" `Quick (operation_namespace `Legacy)
+      ; test_case "direct claims before WAL commit" `Quick (operation_namespace `Direct)
+      ; test_case "sender owns the transfer id" `Quick (operation_namespace `Other_keeper)
+      ; test_case "reserved paused intent read" `Quick (operation_namespace `Paused)
+      ; test_case "reserved outbox entry" `Quick (operation_namespace `Outbox)
+      ; test_case "reserved full receipt" `Quick (operation_namespace `Full)
+      ; test_case "reserved compact receipt" `Quick (operation_namespace `Compact)
+      ; test_case "reserved WAL entry" `Quick (operation_namespace `Wal)
+      ; test_case "retired id overlaps another kind" `Quick (operation_namespace `Overlapping)
       ; test_case "evicted transfer still owns its id" `Quick (operation_namespace `Evicted) ]
     ; "cancellation",
       [ test_case "reason matches only the edited witness" `Quick (compact_cancellation `Reason)

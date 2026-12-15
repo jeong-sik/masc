@@ -549,9 +549,9 @@ val cancel_pending_accepted_result :
   cancellation:accepted_cancellation ->
   unit ->
   (transition_result, string) result
-(** Append and fsync the canonical source-bearing cancellation transition before
-    checkpointing removal of the exact pending source. WAL replay can complete
-    the transition from the pre-removal state after a crash. *)
+(** Append and fsync an external cancellation before checkpointing the
+    exact pending source removal. This entry point rejects automatic ids
+    before replay. WAL replay uses the committed pre-removal state. *)
 
 val cancel_pending_if_present_result :
   ?after_commit:(Keeper_event_queue.t -> unit) ->
@@ -561,8 +561,8 @@ val cancel_pending_if_present_result :
   cancellation:accepted_cancellation ->
   unit ->
   (pending_cancellation_result, string) result
-(** {!cancel_pending_accepted_result} for a caller that read the pending list
-    before taking the lock. A source another transition already removed
+(** Withdraw a scheduled wake by its exact Keeper, source and admission
+    address. A source another transition already removed
     answers [Cancellation_source_withdrawn] under the same lock and nothing is
     written ({!Keeper_event_queue_state.pending_cancellation_source_withdrawn}). *)
 

@@ -4,4 +4,4 @@ From MascQueueOperation Require Import QueueOperationLaws.
 Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
-Extraction "keeper_queue_operation_laws.ml" available keep.
+Extraction "keeper_queue_operation_laws.ml" available keep accepts retired.

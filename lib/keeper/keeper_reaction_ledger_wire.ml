@@ -339,6 +339,7 @@ let decode_transition_source = function
 ;;
 
 let decode_transition_reaction
+      ~keeper_name
       ~event_id
       ~metadata
       ~reaction_kind
@@ -385,6 +386,10 @@ let decode_transition_reaction
     Keeper_event_queue_state.transition_receipt_of_yojson receipt_json
     |> Result.map_error (fun _ -> Invalid_transition_receipt)
   in
+  let* () =
+    if Keeper_event_queue_operation_owner.receipt ~keeper_name receipt
+    then Ok () else Error Invalid_transition_receipt
+  in
   let expected_event_id = event_queue_transition_event_id receipt source_index in
   let transition_id_matches =
     match string_field "transition_id" reaction with
@@ -398,7 +403,7 @@ let decode_transition_reaction
   else Error Transition_kind_mismatch
 ;;
 
-let decode_reaction_row ~event_id metadata reaction =
+let decode_reaction_row ~keeper_name ~event_id metadata reaction =
   let open Result.Syntax in
   let* raw_kind = require_string Missing_reaction_kind "kind" reaction in
   let* reaction_kind =
@@ -417,6 +422,7 @@ let decode_reaction_row ~event_id metadata reaction =
   in
   let transition_receipt () =
     decode_transition_reaction
+      ~keeper_name
       ~event_id
       ~metadata
       ~reaction_kind
@@ -550,6 +556,6 @@ let decode_current_row ~keeper_name row =
       | Some value -> Ok value
       | None -> Error Missing_reaction
     in
-    decode_reaction_row ~event_id metadata reaction
+    decode_reaction_row ~keeper_name ~event_id metadata reaction
   | _ -> Error Unknown_record_kind
 ;;

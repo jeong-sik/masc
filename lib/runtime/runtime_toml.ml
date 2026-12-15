@@ -78,21 +78,24 @@ let parse_keeper_assignments (toml : Otoml.t)
 
 type runtime_section =
   { default_runtime_id : string option
+  ; spare_lane_id : string option
   ; media : Runtime_schema.media_overrides
   }
 
 let empty_runtime_section =
   { default_runtime_id = None
+  ; spare_lane_id = None
   ; media = Runtime_schema.empty_media_overrides
   }
 ;;
 
-let parse_runtime_string_leaf ~path ~key value =
+let parse_runtime_string_leaf ~path ~key ~names value =
   match value with
   | Otoml.TomlString value -> Ok value
   | Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _ | Otoml.TomlOffsetDateTime _
   | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _ | Otoml.TomlArray _
-  | Otoml.TomlTable _ | Otoml.TomlInlineTable _ | Otoml.TomlTableArray _ -> Error (error path (key ^ " must be a string runtime id"))
+  | Otoml.TomlTable _ | Otoml.TomlInlineTable _ | Otoml.TomlTableArray _ ->
+    Error (error path (Printf.sprintf "%s must be a string %s" key names))
 ;;
 
 let parse_runtime_media_table ~path tbl
@@ -126,9 +129,19 @@ let parse_runtime_section (toml : Otoml.t) : (runtime_section, parse_error list)
         (fun (section, errs) (key, value) ->
            match key with
            | "default" ->
-             (match parse_runtime_string_leaf ~path:(Ns.(key Runtime) ^ ".default") ~key value with
+             (match
+                parse_runtime_string_leaf ~path:(Ns.(key Runtime) ^ ".default") ~key
+                  ~names:"runtime id" value
+              with
               | Ok default_runtime_id ->
                 { section with default_runtime_id = Some default_runtime_id }, errs
+              | Error e -> section, errs @ e)
+           | "spare" ->
+             (match
+                parse_runtime_string_leaf ~path:(Ns.(key Runtime) ^ ".spare") ~key
+                  ~names:"lane id" value
+              with
+              | Ok spare_lane_id -> { section with spare_lane_id = Some spare_lane_id }, errs
               | Error e -> section, errs @ e)
            | "media_failover" ->
              ( section
@@ -164,7 +177,7 @@ let parse_runtime_section (toml : Otoml.t) : (runtime_section, parse_error list)
                @ error
                    (Ns.(path Runtime) key)
                    (Printf.sprintf
-                      "unknown [runtime] key %S; expected default, \
+                      "unknown [runtime] key %S; expected default, spare, \
                        [runtime.media], [runtime.lanes], \
                        [runtime.exact_output_lanes], [runtime.addon_exact_lanes], \
                        [runtime.assignments], or a table-valued [runtime.<profile>]"
@@ -1104,6 +1117,7 @@ let parse_table ~home (toml : Otoml.t) : (Runtime_schema.config, parse_error lis
       ; models
       ; bindings
       ; default_runtime_id = runtime_section.default_runtime_id
+      ; spare_lane_id = runtime_section.spare_lane_id
       ; keeper_assignments
       ; media = runtime_section.media
       ; media_readers

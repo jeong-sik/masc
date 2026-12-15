@@ -158,6 +158,50 @@ let the_credential_is_of_the_account () =
         (code (of_template ~template:"claude_code" ~binding None)))
 ;;
 
+(* A person's account runtime walks alone, so a spare lane the workspace
+   names does not come with it: the account still materializes. *)
+let a_workspace_spare_stays_out_of_the_account () =
+  let with_spare =
+    match
+      Runtime_toml.parse_string
+        {|
+[runtime]
+default = "claude_code.claude-sonnet-5"
+spare = "reserve"
+
+[runtime.lanes.reserve]
+candidates = [ "claude_code.claude-sonnet-5" ]
+
+[providers.claude_code]
+display-name = "Claude Code"
+protocol = "claude-code"
+command = "/usr/bin/true"
+
+[models."claude-sonnet-5"]
+api-name = "claude-sonnet-5"
+max-context = 1000000
+tools-support = true
+streaming = true
+
+[claude_code."claude-sonnet-5"]
+|}
+    with
+    | Ok config -> config
+    | Error _ -> fail "fixture runtime.toml with a spare refused"
+  in
+  let home = Filename.temp_dir ~perms:0o700 "account-runtime-" "" |> Unix.realpath in
+  Fun.protect
+    ~finally:(fun () -> Fs_compat.remove_tree home)
+    (fun () ->
+      check
+        string
+        "the account's runtime materializes"
+        "ok acct-1.claude-sonnet-5"
+        (outcome
+           (of_template ~config:with_spare ~template:"claude_code"
+              ~binding:(A.Model "claude-sonnet-5") (Some home))))
+;;
+
 (* RFC a-persons-api-key-is-their-own-provider-account 3.9: an HTTP provider
    account has no CLI account_home, never inherits operator credentials or
    headers from its template, preserves catalog provider identity, and is
@@ -409,6 +453,8 @@ let () =
       , [ test_case "the template with the person's home" `Quick the_template_with_the_persons_home
         ; test_case "the binding of a Runtime id" `Quick the_binding_of_a_runtime_id
         ; test_case "the credential is of the account" `Quick the_credential_is_of_the_account
+        ; test_case "a workspace spare stays out of the account" `Quick
+            a_workspace_spare_stays_out_of_the_account
         ; test_case "HTTP provider template" `Quick http_provider_template
         ; test_case "person template error surface" `Quick person_template_error_surface
         ] )

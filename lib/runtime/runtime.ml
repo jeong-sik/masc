@@ -417,6 +417,8 @@ type materialized_config =
   { runtimes : t list
   ; default_runtime : t
   ; default_route : string
+  ; spare_lane_id : string option
+        (* [\[runtime\].spare], checked to name a declared lane. *)
   ; keeper_assignments : (string * string) list
   ; media : Runtime_schema.media_overrides
   ; lanes : Runtime_lane.t list
@@ -633,6 +635,38 @@ let materialize_config
                     ~runtime_count:(List.length runtimes) did))
           | Some rt -> Ok (did, rt)))
   in
+  (* The spare names a conversation lane and nothing else. It is looked up
+     among the declared lanes first, as a lane id shadows a runtime's; the
+     other cases only choose which refusal to name. A built-in exact lane's id
+     is reserved, an add-on lane's key is one only when the file declares that
+     lane, and a runtime's id stays one while its binding is turned off. *)
+  let* spare_lane_id =
+    match cfg.spare_lane_id with
+    | None -> Ok None
+    | Some lane_id ->
+      (match find_declared_lane lanes lane_id with
+       | Some (_ : Runtime_lane.t) -> Ok (Some lane_id)
+       | None ->
+         let names_exact_lane =
+           match Runtime_schema.exact_lane_owner_of_key lane_id with
+           | None -> false
+           | Some (Runtime_schema.Builtin _) -> true
+           | Some (Runtime_schema.Addon _ as owner) ->
+             List.exists
+               (fun (decl : Runtime_schema.exact_output_lane_decl) ->
+                  Runtime_schema.equal_exact_lane_owner decl.owner owner)
+               cfg.exact_output_lane_decls
+         in
+         let refusal =
+           if names_exact_lane
+           then Spare_names_exact_lane
+           else if List.exists (fun (r : t) -> String.equal r.id lane_id) runtimes
+                || List.mem_assoc lane_id dropped_bindings
+           then Spare_names_runtime
+           else Spare_not_declared
+         in
+         Error (Spare_lane_refused { lane_id; refusal }))
+  in
   let* () =
     validate_runtime_references ~dropped_bindings runtimes lanes
       (assignment_references assignments)
@@ -708,6 +742,7 @@ let materialize_config
     { runtimes
     ; default_runtime = rt
     ; default_route
+    ; spare_lane_id
     ; keeper_assignments = assignments
     ; media = cfg.media
     ; lanes
@@ -794,6 +829,10 @@ type loaded_state =
         (* [\[runtime\].default] as the file writes it: a declared lane's id or
            a runtime's. It is the route a keeper with no assignment is resolved
            by, and [default_runtime] is the runtime that route enters on. *)
+  ; spare_lane_id : string option
+        (* [\[runtime\].spare] as the file writes it, checked to name a
+           declared lane. It is read through [lanes], so the spare walks the
+           lane as it is loaded. *)
   ; runtimes : t list
   ; host_admission_caps : int Admission_accounts.t
   ; keeper_assignments : (string * string) list
@@ -817,6 +856,7 @@ type loaded_state =
 let empty_loaded_state : loaded_state =
   { default_runtime = None
   ; default_route = None
+  ; spare_lane_id = None
   ; runtimes = []
   ; host_admission_caps = Admission_accounts.empty
   ; keeper_assignments = []
@@ -1118,6 +1158,7 @@ let set_loaded
   publish_loaded_state
     { default_runtime = Some rt
     ; default_route = Some loaded.default_route
+    ; spare_lane_id = loaded.spare_lane_id
     ; runtimes
     ; host_admission_caps = host_admission_capacities runtimes
     ; keeper_assignments = loaded.keeper_assignments
@@ -1913,6 +1954,7 @@ let resolve_assignment_for_keeper ~keeper_name (assigned_id : string) =
 
 type dashboard_runtime_resolved_snapshot =
   { rs_default_route : string option
+  ; rs_spare_lane : Runtime_lane.t option
   ; rs_default_runtime : t option
   ; rs_runtimes : t list
   ; rs_assignments : (string * string) list
@@ -1926,6 +1968,7 @@ type dashboard_runtime_resolved_snapshot =
 let dashboard_runtime_resolved_snapshot () =
   let state = runtime_state () in
   { rs_default_route = state.default_route
+  ; rs_spare_lane = Option.bind state.spare_lane_id (find_declared_lane state.lanes)
   ; rs_default_runtime = state.default_runtime
   ; rs_runtimes = state.runtimes
   ; rs_assignments = state.keeper_assignments

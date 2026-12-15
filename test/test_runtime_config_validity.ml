@@ -5103,7 +5103,7 @@ let test_of_binding_reports_an_undeclared_provider () =
     ; lane_decls = []
     ; exact_output_lane_decls = []
     ; exec_ssh_endpoints = []; exec_ssh_endpoint_notes = []
-    ; browser = Browser_configuration.none; machines = Machine_configuration.default; operator_keeper_readers = Runtime_keeper_readers.Admins; media_readers = []; typesafeai = Masc_test_deps.shipped_typesafeai ()
+    ; browser = Browser_configuration.none; machines = Machine_configuration.default; operator_keeper_readers = Runtime_keeper_readers.Admins; spare_lane_id = None; media_readers = []; typesafeai = Masc_test_deps.shipped_typesafeai ()
     ; egress_allowlists = []
     ; lsp_servers = []
     }

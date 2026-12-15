@@ -331,6 +331,7 @@ let remove text ~id =
        = after.bindings
     && after.models = config.models
     && after.default_runtime_id = config.default_runtime_id
+    && Option.equal String.equal after.spare_lane_id config.spare_lane_id
     && List.equal S.equal_lane_decl (List.map expected_lane config.lane_decls) after.lane_decls
     && List.equal
          S.equal_exact_output_lane_decl

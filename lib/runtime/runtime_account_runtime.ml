@@ -107,6 +107,7 @@ let materialize_single_runtime
         ]
     ; bindings = [ binding ]
     ; default_runtime_id = Some id
+    ; spare_lane_id = None
     ; keeper_assignments = []
     ; media = Runtime_schema.empty_media_overrides
     ; lane_decls = []

@@ -80,6 +80,11 @@ type exact_lane_cli_slot_unservable =
   ; reason : exact_lane_cli_slot_unservable_reason
   }
 
+type spare_lane_refusal =
+  | Spare_not_declared
+  | Spare_names_exact_lane
+  | Spare_names_runtime
+
 (* The ways loading runtime.toml fails, closed so a consumer decides per case
    instead of matching rendered text — the contract [drop_reason] already keeps
    one level down. [Toml_unparsable] is the single case whose text comes from
@@ -90,6 +95,10 @@ type load_failure =
   | Undeclared_bindings of (string * drop_reason) list
   | Default_runtime_absent
   | Default_runtime_unresolved of resolution_failure
+  | Spare_lane_refused of
+      { lane_id : string
+      ; refusal : spare_lane_refusal
+      }
   | Reference_unresolved of
       { site : string
       ; shape : reference_shape
@@ -224,6 +233,23 @@ let to_diagnostic_text ~(config_path : string) : load_failure -> string = functi
       config_path
       resolution.unresolved_id
       (resolution_suffix resolution)
+  | Spare_lane_refused { lane_id; refusal = Spare_not_declared } ->
+    Printf.sprintf
+      "%s: [runtime].spare = %S, and no [runtime.lanes] table declares it"
+      config_path
+      lane_id
+  | Spare_lane_refused { lane_id; refusal = Spare_names_exact_lane } ->
+    Printf.sprintf
+      "%s: [runtime].spare = %S names an exact-output lane; operator Keeper \
+       turns walk the spare, so name a [runtime.lanes] lane"
+      config_path
+      lane_id
+  | Spare_lane_refused { lane_id; refusal = Spare_names_runtime } ->
+    Printf.sprintf
+      "%s: [runtime].spare = %S names a runtime, not a lane; declare a \
+       [runtime.lanes.<id>] table that lists it and name that lane"
+      config_path
+      lane_id
   | Reference_unresolved { site; shape; resolution } ->
     let named =
       match shape with
@@ -387,6 +413,7 @@ let to_operator_text ~(config_path : string) (failure : load_failure) : string =
   | Undeclared_bindings _
   | Default_runtime_absent
   | Default_runtime_unresolved _
+  | Spare_lane_refused _
   | Reference_unresolved _
   | Lane_candidate_unresolved _
   | Max_context_absent _

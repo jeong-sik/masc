@@ -2018,7 +2018,7 @@ class AirEngine:
 
     def _panel_lead(self, ch: ChannelConfig, st: StationConfig, first: dict, host: str,
                     key: str, now: float, end: int) -> float:
-        """Wait for the opening batch or a single new question's own reply."""
+        """Wait for the opening batch or one follow-up's own reply."""
         if (not (st.panel_buffer_seconds or st.panel_followup_seconds)
                 or not self.prepare_panel or not self.breaks
                 or first["created_at"] > now or not first["thread_id"]
@@ -2039,12 +2039,19 @@ class AirEngine:
                 or (ch.shows and end - now <= HANDOVER_SECONDS)):
             return 0
         queue = self.store.queued_ownership(ch.id)
-        if followup and (opening["state"] != AskState.OPEN or len(queue) != 1
-                         or not self.store.follows_aired_reply(opening, key, first["created_at"])):
-            return 0
+        ordinary = budget - elapsed
+        if followup:
+            if opening["state"] != AskState.OPEN or len(queue) != 1:
+                return 0
+            previous_end = self.store.preceding_reply_end(opening, key, now)
+            if previous_end is None:
+                return 0
+            if previous_end > first["created_at"]:
+                # A question prepared with the preceding pair gets no new
+                # invitation window. Only its pending review can still qualify.
+                ordinary = 0
         # Only a single pending reply at the cut can use the review ceiling.
         # Keep the normal deadline in case the extension would conflict with a shift.
-        ordinary = budget - elapsed
         left = ordinary
         if len(queue) == 1 and opening["state"] == AskState.OPEN and opening["reply_review_id"]:
             left = max(left, st.panel_review_seconds - elapsed)

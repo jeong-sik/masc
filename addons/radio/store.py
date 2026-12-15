@@ -2743,10 +2743,10 @@ class RadioStore:
             "answered_at": float(row["updated_at"]),
         }
 
-    def follows_aired_reply(self, ask: dict, programme: str, queued_at: float) -> bool:
-        """An invitation already in the opening batch cannot earn another wait."""
-        return self.db.execute(
-            f"""SELECT 1 FROM panel_asks a {self._PANEL_QUESTION_JOIN}
+    def preceding_reply_end(self, ask: dict, programme: str, now: float) -> float | None:
+        """Return the end of the immediately preceding pair in this broadcast, once aired."""
+        row = self.db.execute(
+            f"""SELECT r.ends_at FROM panel_asks a {self._PANEL_QUESTION_JOIN}
                 JOIN segments r ON r.id=a.reply_segment_id AND r.channel=a.channel
                   AND r.thread_id=a.thread_id AND r.speaker=a.guest AND r.is_panel=1
                   AND r.kind='voice' AND r.programme_key=q.programme_key
@@ -2755,8 +2755,9 @@ class RadioStore:
                   AND q.status='finished' AND r.status='finished'
                   AND r.started_at>=q.started_at AND r.ends_at<=?""",
             (ask["channel"], ask["thread_id"], ask["host"], ask["turn_index"] - 1,
-             programme, queued_at),
-        ).fetchone() is not None
+             programme, now),
+        ).fetchone()
+        return float(row["ends_at"]) if row else None
 
     def panel_opening(self, channel: str, thread_id: str) -> dict | None:
         """Keep the original exchange available as the recent conversation moves on."""

@@ -180,18 +180,22 @@ def parse_observations(raw: bytes, now: float) -> Report:
     table.close()
     if not table.complete or not table.stamp:
         raise ValueError("Missing official city observations")
-    stamp = int(datetime.strptime(table.stamp, "%Y.%m.%d.%H:%M").replace(tzinfo=KST).timestamp())
+    observed = datetime.strptime(table.stamp, "%Y.%m.%d.%H:%M").replace(tzinfo=KST)
+    stamp = int(observed.timestamp())
     if not stamp <= now < stamp + VALID_FOR:
         raise ValueError("Observations are stale or from the future")
     labels = ("이름", "현재기온", "습도%", "현재일기")
     if any(table.columns.count(label) != 1 for label in labels):
         raise ValueError("Unrecognized observation columns")
     name, temp, humidity, sky = (table.columns.index(label) for label in labels)
+    # Before 10:00 KST the official row links can omit the leading zero
+    # used by the heading. Accept only that hour spelling on the same date.
+    row_times = ([table.stamp], [f"{observed:%Y.%m.%d}.{observed.hour}:00"])
     readings = {}
     for link, row in table.rows:
         location = urlsplit(link)
-        query = parse_qs(location.query)
-        if (not location.path.endswith("city-obs.do") or query.get("tm") != [table.stamp]
+        query = parse_qs(location.query, keep_blank_values=True)
+        if (not location.path.endswith("city-obs.do") or query.get("tm") not in row_times
                 or len(query.get("stn", [])) != 1 or len(row) != len(table.columns)):
             continue
         code = query["stn"][0]

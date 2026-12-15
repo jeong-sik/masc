@@ -3528,7 +3528,7 @@ models = ["runtime", "eleven_flash_v2_5"]
             self.assertEqual(self.store.receipt_mismatches_pending(), 0)
         self.assertEqual([r.levelname for r in logs.records], ["WARNING", "WARNING", "INFO"])
 
-    async def _withdraw_while_waiting_for_receipt(self, *, matches, reply=False):
+    async def _withdraw_while_waiting_for_receipt(self, *, matches, reply=False, stop=False, decline=False):
         import patchbay_signal
         from worker import deliver_signal
 
@@ -3536,7 +3536,12 @@ models = ["runtime", "eleven_flash_v2_5"]
             self.air.wired_outputs.add("return-host-a")
             self.store.configure_returns(self.config.station, self.air.wired_outputs)
         turn = await self._question_during_music()
-        if reply:
+        if decline:
+            response = await self._call_keeper("guest-c", "radio_panel_reply", {
+                "ask_id": turn["panel_ask"]["ask_id"], "decision": "decline",
+            })
+            self.assertFalse(response["isError"], response)
+        elif reply:
             await self.answer_panel(turn)
         kind = SignalKind.PANEL_REPLY if reply else SignalKind.PANEL_ASK
 
@@ -3546,7 +3551,11 @@ models = ["runtime", "eleven_flash_v2_5"]
             return wake
 
         async def delayed(_base, _port, station, wire, delivery, *_args, **_options):
-            await self.air.panel_withdraw(actor="guest-c", ask_id=turn["panel_ask"]["ask_id"])
+            if stop:
+                result = await self._call_keeper("host-a", "radio_control", {"channel": "main", "command": "stop"})
+                self.assertFalse(result["isError"], result)
+            else:
+                await self.air.panel_withdraw(actor="guest-c", ask_id=turn["panel_ask"]["ask_id"])
             if not matches:
                 raise patchbay_signal.ReceiptMismatch
             return patchbay_signal.event_id(station, wire, delivery), False
@@ -3572,6 +3581,12 @@ models = ["runtime", "eleven_flash_v2_5"]
 
     async def test_late_receipt_mismatch_for_a_retracted_reply_is_not_pending(self):
         await self._withdraw_while_waiting_for_receipt(matches=False, reply=True)
+
+    async def test_late_correct_receipt_after_a_stopped_reply_does_not_announce_recovery(self):
+        await self._withdraw_while_waiting_for_receipt(matches=True, reply=True, stop=True)
+
+    async def test_late_receipt_mismatch_after_a_stopped_decline_is_not_pending(self):
+        await self._withdraw_while_waiting_for_receipt(matches=False, reply=True, stop=True, decline=True)
 
     async def test_only_a_retained_foreign_id_is_a_receipt_mismatch(self):
         import patchbay_signal
@@ -4692,6 +4707,70 @@ models = ["runtime", "eleven_flash_v2_5"]
         })
         self.assertTrue(answer["isError"])
         self.assertEqual(len(self.voice.calls), 1)
+
+    async def test_receipt_mismatch_stays_with_the_channel_until_the_last_request_is_closed(self):
+        import patchbay_signal
+        from worker import deliver_signal
+
+        await self.air.tick(self.now)
+        requests = []
+        for name in ("A", "B"):
+            item = self.store.add_listener_request(channel="main", listener_name=name, query_text=name)
+            requests.append(item)
+            self.air.notify_listener_request("main", item, self.now)
+
+        async def pending():
+            result = await self._call_op("radio_status", {"channel": "main"})
+            return result["structuredContent"]["result"]["station"]["realtime"]["receipt_mismatches_pending"]
+
+        def signal():
+            wake, = [s for s in self.store.due_signals(self.now) if s["kind"] == SignalKind.LISTENER_REQUEST]
+            return wake
+
+        observations = []
+
+        async def reply(_base, _port, station, wire, delivery, *_args, **_options):
+            self.store.update_listener_request(requests[0]["id"], status=RequestStatus.DISMISSED)
+            observations.append(await pending())
+            return patchbay_signal.event_id(station, wire, delivery), False
+
+        with self.assertLogs("radio.store", level="INFO") as logs:
+            with patch("worker.deliver", side_effect=patchbay_signal.ReceiptMismatch()):
+                await deliver_signal(self.air, self.root, 8935, "radio", signal())
+            self.store.update_listener_request(requests[1]["id"], status=RequestStatus.DISMISSED)
+            self.assertEqual(await pending(), 1)
+            self.now += 3
+            with patch("worker.deliver", reply):
+                await deliver_signal(self.air, self.root, 8935, "radio", signal())
+            self.assertEqual(observations, [0])
+            self.assertEqual(await pending(), 0)
+        self.assertEqual([r.levelname for r in logs.records], ["WARNING"])
+
+    async def test_receipt_mismatch_check_cannot_block_a_verified_receipt(self):
+        import patchbay_signal
+        from worker import deliver_signal
+
+        await self._question_during_music()
+        wake, = [s for s in self.store.due_signals(self.now, prepare_panel=True)
+                 if s["kind"] == SignalKind.PANEL_ASK]
+        with (patch("worker.deliver", side_effect=patchbay_signal.ReceiptMismatch()),
+              self.assertLogs("radio.store", level="WARNING")):
+            await deliver_signal(self.air, self.root, 8935, "radio", wake)
+        self.now += 3
+        retry, = [s for s in self.store.due_signals(self.now, prepare_panel=True)
+                  if s["kind"] == SignalKind.PANEL_ASK]
+        expected = patchbay_signal.event_id("radio", retry["binding"], retry["id"])
+
+        async def reply(*_args, **_kwargs):
+            current.side_effect = ValueError("show has changed")
+            return expected, False
+
+        with (patch.object(self.air, "signal_current", wraps=self.air.signal_current) as current,
+              patch("worker.deliver", reply)):
+            await deliver_signal(self.air, self.root, 8935, "radio", retry)
+        self.assertEqual(self.store.db.execute(
+            "SELECT receipt_id FROM signals WHERE id=?", (wake["id"],)
+        ).fetchone()[0], expected)
 
     async def test_pause_and_request_coalescing_do_not_drop_an_earlier_unanswered_song(self):
         import worker

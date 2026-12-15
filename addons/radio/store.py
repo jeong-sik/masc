@@ -2486,13 +2486,13 @@ class RadioStore:
                 "WHERE channel = ? AND state = ?",
                 (AskState.WITHDRAWN.value, reason, ts, cid, AskState.OPEN.value),
             )
-            # An undelivered panel cue for a stopped channel would wake the
-            # guest after release. Leave existing delivery receipts intact.
+            # A stopped conversation must not wake the guest or the presenter.
+            # Leave existing delivery receipts intact.
             self.db.execute(
                 """UPDATE signals SET terminal_error = 'panel_withdrawn'
-                   WHERE delivered_at IS NULL AND terminal_error IS NULL AND kind = ?
+                   WHERE delivered_at IS NULL AND terminal_error IS NULL AND kind IN (?, ?)
                      AND json_extract(payload_json, '$.channel') = ?""",
-                (SignalKind.PANEL_ASK.value, cid),
+                (SignalKind.PANEL_ASK, SignalKind.PANEL_REPLY, cid),
             )
             return cur.rowcount
 
@@ -4541,7 +4541,7 @@ class RadioStore:
         ).fetchone()
         return int(row["c"]) if row else 0
 
-    def _receipt_watch(self, ids: set[str]) -> dict[str, bool]:
+    def _receipt_watch(self, ids: set[str], current: Callable[[dict], bool] | None = None) -> dict[str, bool]:
         """Map unconfirmed calls to pending (True) or resumable (False)."""
         if not ids:
             return {}
@@ -4549,7 +4549,7 @@ class RadioStore:
         # live. Review, editorial or presenter changes can also pause a call.
         # A panel withdrawal takes effect even while the HTTP reply is in flight.
         rows = self.db.execute(
-            """SELECT id, terminal_error IS NULL AS pending FROM signals
+            """SELECT * FROM signals
                WHERE id IN (SELECT value FROM json_each(:ids)) AND delivered_at IS NULL
                  AND (kind NOT IN (:ask,:reply) OR EXISTS (
                      SELECT 1 FROM panel_asks a
@@ -4565,17 +4565,19 @@ class RadioStore:
              "due": SignalKind.BREAK_DUE, "reminder": SignalKind.BREAK_REMINDER,
              "news": SignalKind.NEWSROOM_BRIEF, "incoming": SignalKind.SHIFT_PREPARE},
         )
-        return {row["id"]: bool(row["pending"]) for row in rows}
+        return {row["id"]: row["terminal_error"] is None and (current is None or current(dict(row)))
+                for row in rows}
 
-    def receipt_mismatches_pending(self) -> int:
-        return sum(self._receipt_watch(self._receipt_mismatches).values())
+    def receipt_mismatches_pending(self, current=None) -> int:
+        return sum(self._receipt_watch(self._receipt_mismatches, current).values())
 
-    def note_receipt_mismatch(self, signal_id: str) -> None:
+    def note_receipt_mismatch(self, signal_id: str, *, current=None) -> None:
         if signal_id in self._receipt_mismatches:
             return
-        self._receipt_mismatches = set(self._receipt_watch(self._receipt_mismatches | {signal_id}))
-        if signal_id not in self._receipt_mismatches:
+        self._receipt_mismatches = set(self._receipt_watch(self._receipt_mismatches))
+        if not self._receipt_watch({signal_id}, current).get(signal_id):
             return
+        self._receipt_mismatches.add(signal_id)
         LOG.warning("Patchbay retained a different event ID. Check the MASC and Radio "
                     "webhook versions before resending. The original delivery remains unconfirmed.")
 
@@ -4764,9 +4766,10 @@ class RadioStore:
             OR (terminal_error='superseded' AND kind=?))
     """
 
-    def mark_signal_delivered(self, signal_id: str, receipt_id: str, now: float):
+    def mark_signal_delivered(self, signal_id: str, receipt_id: str, now: float, *, current=None):
+        recovering = (signal_id in self._receipt_mismatches
+                      and self._receipt_watch({signal_id}, current).get(signal_id))
         with self.transaction():
-            recovering = signal_id in self._receipt_mismatches and self._receipt_watch({signal_id}).get(signal_id)
             settled = self.db.execute(
                 "UPDATE signals SET delivered_at=?, receipt_id=?, terminal_error=NULL " + self._SETTLE_SIGNAL,
                 (now, receipt_id, signal_id, SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER, SignalKind.SHIFT_PREPARE),

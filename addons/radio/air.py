@@ -681,6 +681,18 @@ class AirEngine:
             return self._host_binding(host)
         return "requests" if not self.wired_outputs or "requests" in self.wired_outputs else "cue"
 
+    def receipt_current(self, sig: dict) -> bool:
+        """Use the same assignment as the pump, including the original role before steering."""
+        try:
+            if sig["kind"] == SignalKind.STUDIO_CUE:
+                return self.studio.current(sig["id"])
+            # None means the assigned output is temporarily unavailable.
+            return self.signal_current(sig, json.loads(sig["payload_json"]), self.clock()) is not False
+        except Exception as exc:
+            # A diagnostic cannot reject an authenticated receipt or change its retry budget.
+            LOG.debug("Could not check the current assignment for a receipt (%s)", type(exc).__name__)
+            return False
+
     def signal_current(self, sig: dict, payload: dict, now: float) -> bool | None:
         """False retires a stale wake. None waits for its original output."""
         kind = sig["kind"]

@@ -1082,7 +1082,7 @@ class RadioWorker:
                     "heartbeat_age_s": rt["heartbeat_age_s"],
                     "last_tick_ms": rt["last_tick_ms"],
                     "signals_pending": self.store.pending_signals_count(),
-                    "receipt_mismatches_pending": self.store.receipt_mismatches_pending(),
+                    "receipt_mismatches_pending": self.store.receipt_mismatches_pending(self.air.receipt_current),
                 },
                 "broadcast": {
                     "media": self.hub.vault.summary(),
@@ -2664,7 +2664,7 @@ SIGNAL_POLL_SECONDS = 0.15
 
 async def _deliver_one_signal(
     store: RadioStore, workspace: Path, port: int, installation: str, sig: dict,
-    *, context: dict | None = None, clock=None,
+    *, context: dict | None = None, clock=None, current=None,
 ) -> None:
     if clock is None:
         clock = time.time
@@ -2694,7 +2694,7 @@ async def _deliver_one_signal(
     except ReceiptMismatch:
         # The request reached Patchbay. Never release its reserved route or
         # treat the unrelated ID as authority to read a script.
-        store.note_receipt_mismatch(sig["id"])
+        store.note_receipt_mismatch(sig["id"], current=current)
         store.fail_signal(sig["id"], clock(), controller=controller)
         return
     except NotSent:
@@ -2711,7 +2711,7 @@ async def _deliver_one_signal(
         return
 
     if receipt:
-        store.mark_signal_delivered(sig["id"], receipt, clock())
+        store.mark_signal_delivered(sig["id"], receipt, clock(), current=current)
     elif terminal:
         store.fail_signal(sig["id"], clock(), terminal="rejected_or_unconfigured")
     else:
@@ -2852,14 +2852,18 @@ async def pump_signals_once(
 async def deliver_signal(air: AirEngine, workspace: Path, port: int, installation: str, sig: dict):
     store = air.store
     if sig["kind"] in (SignalKind.SCRIPT_REVIEW, SignalKind.SCRIPT_CHANGES, SignalKind.SCRIPT_QUEUED):
-        return await _deliver_one_signal(store, workspace, port, installation, sig, clock=air.clock)
+        return await _deliver_one_signal(
+            store, workspace, port, installation, sig, clock=air.clock, current=air.receipt_current,
+        )
     if not store.signal_pending(sig["id"]):
         return
     if sig["kind"] == SignalKind.STUDIO_CUE:
         if not air.studio.prepare_dispatch(sig["id"], sig["binding"]):
             store.fail_signal(sig["id"], air.clock(), terminal="superseded")
             return
-        return await _deliver_one_signal(store, workspace, port, installation, sig, clock=air.clock)
+        return await _deliver_one_signal(
+            store, workspace, port, installation, sig, clock=air.clock, current=air.receipt_current,
+        )
     if store.mode() != PlaybackMode.LIVE and sig["kind"] in LIVE_ONLY_SIGNALS:
         return
     now = float(air.clock())
@@ -2908,7 +2912,9 @@ async def deliver_signal(air: AirEngine, workspace: Path, port: int, installatio
         if remaining > 0:
             try:
                 async with asyncio.timeout(remaining):
-                    await _deliver_one_signal(store, workspace, port, installation, sig, context=context, clock=air.clock)
+                    await _deliver_one_signal(
+                        store, workspace, port, installation, sig, context=context, clock=air.clock, current=air.receipt_current,
+                    )
                 return
             except TimeoutError:
                 pass
@@ -2917,7 +2923,9 @@ async def deliver_signal(air: AirEngine, workspace: Path, port: int, installatio
     if context and sig["kind"] in (SignalKind.PANEL_ASK, SignalKind.PANEL_REPLY):
         # A guest's private decline reason may coincide with a station cue.
         context = {"channel": context.get("channel")}
-    await _deliver_one_signal(store, workspace, port, installation, sig, context=context, clock=air.clock)
+    await _deliver_one_signal(
+        store, workspace, port, installation, sig, context=context, clock=air.clock, current=air.receipt_current,
+    )
 
 
 async def signal_loop(air: AirEngine, workspace: Path | None, port: int | None, installation: str):

@@ -4552,10 +4552,10 @@ panelists = ["guest-d"]
                 arrived.set()
             return signal_id, False
 
-        def save(*args):
+        def save(*args, **kwargs):
             if len(seen) <= SIGNAL_BATCH_CONCURRENCY:
                 raise sqlite3.OperationalError("temporary receipt storage outage")
-            original(*args)
+            original(*args, **kwargs)
 
         async def backoff(delay):
             delays.append(delay)

@@ -10,6 +10,7 @@ import { RecordedAnswers } from './connector-recorded-answers'
 import type { TimelineAsk } from './connector-questions'
 import { settlementLabels, type TimelineDecision } from './connector-decision-model'
 import type { Answer, DecisionControls } from './connector-decision-read'
+import { ConnectorInputPanel } from './connector-input-panel'
 import './connector-decision-panel.css'
 
 type Props = { row: TimelineDecision; controls: DecisionControls }
@@ -107,7 +108,7 @@ function Ask({ row, controls, ask }: Props & { ask: TimelineAsk }) {
 
 function Approval({ row, controls }: Props) {
   const { decision } = row
-  if (decision.kind === 'ask') return null
+  if (decision.kind === 'ask' || decision.kind === 'input') return null
   if (decision.kind === 'settled') {
     return html`<div>
       <strong>${settlementLabels[decision.result][1]}</strong>
@@ -155,6 +156,11 @@ function Approval({ row, controls }: Props) {
 
 export function DecisionPanel({ row, controls }: Props) {
   const { decision } = row
+  if (decision.kind === 'input') {
+    return html`<div className="ct-content ct-decision" data-state=${row.outcome}>
+      <${ConnectorInputPanel} item=${decision.item} row=${row} controls=${controls} />
+    </div>`
+  }
   const taskId = row.scopes.find(scope => scope.group === 'task')?.label
   const goalId = row.scopes.find(scope => scope.group === 'goal')?.label
   const inbox = decision.kind === 'ask' ? entityPath(ROUTE.workInbox, row.requestId) : ROUTE.workInbox

@@ -106,6 +106,10 @@ export function workScopes(task?: unknown, goal?: unknown): ActivityScope[] {
 }
 
 export function callScopes(provider: string, entry: KeeperToolCallEntry, args: unknown = entry.input): ActivityScope[] {
+  return argumentScopes(provider, args).concat(workScopes(entry.task_id))
+}
+
+export function argumentScopes(provider: string, args: unknown): ActivityScope[] {
   const scopes: ActivityScope[] = []
   if (isRecord(args)) {
     switch (provider) {
@@ -161,5 +165,5 @@ export function callScopes(provider: string, entry: KeeperToolCallEntry, args: u
       }
     }
   }
-  return scopes.concat(workScopes(entry.task_id))
+  return scopes
 }

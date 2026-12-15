@@ -2,6 +2,7 @@ import { OBSERVER_INSTANCE_HEADER, readObserverIdleTimeout } from '../../lib/obs
 import type { ReactNode } from 'react'
 import { isWindowCurrentlySpent } from '../../lib/quota-window'
 import { decodeCachedInput, type CachedInputMetric } from '../../lib/cached-input'
+import { transientReadStatus } from '../../lib/http-read'
 import { isSseResponse, readSse, scheduleSseRetry } from '../../lib/sse-reader'
 import type { Result } from '../../lib/result'
 import {
@@ -1490,10 +1491,7 @@ export function openViewSseStream(
         if (!isSseResponse(res)) {
           onStatus?.('error', `HTTP ${res.status}`)
           shouldReconnect =
-            res.status === 408
-            || res.status === 429
-            || res.status >= 500
-            || (res.status === 200 && !res.body)
+            transientReadStatus(res.status) || (res.status === 200 && !res.body)
         } else {
           const idleTimeoutMs = readObserverIdleTimeout(res.headers)
           if (res.headers.get(OBSERVER_INSTANCE_HEADER) !== sseInstanceId

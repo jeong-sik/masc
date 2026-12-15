@@ -47,6 +47,7 @@ function mountCards({ queue = [], identity = [], input = '{}', owners = readers,
   vi.stubGlobal('fetch', vi.fn(async (path: RequestInfo | URL) => {
     const url = new URL(path instanceof Request ? path.url : String(path), 'http://localhost')
     paths.push(url.pathname + url.search)
+    if (url.pathname === '/api/v1/connector-inputs') return Response.json({ pending: [] })
     if (url.pathname === '/api/v1/external-activity/gate' || url.pathname === '/api/v1/external-activity/mine/gate') {
       return new Response(gate, { headers: { 'Content-Type': 'application/json' } })
     }

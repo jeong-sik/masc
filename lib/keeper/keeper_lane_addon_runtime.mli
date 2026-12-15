@@ -23,6 +23,15 @@ val call_admitted :
     replacement. Both the call and the check must be on the frozen surface.
     An unconfirmed mutation is never forwarded to the new worker. *)
 
+val call_checked_webhook :
+  route:Lane_addon_tool_export.webhook_route ->
+  recheck:Lane_addon_call_context.dispatch_check ->
+  config:Workspace.config -> keeper_name:string -> surface:Keeper_capability_surface.t ->
+  export:Lane_addon_tool_export.t -> arguments:Yojson.Safe.t ->
+  (Keeper_tool_execution.t, Lane_addon_runtime.tool_call_error) result
+(** Checked calls stay on the exact worker selected by the frozen
+    surface. No replacement may inherit a pending dispatch guard. *)
+
 val install_success_observer :
   (config:Workspace.config -> keeper_name:string -> tool_name:string -> Yojson.Safe.t ->
    Tool_dispatch.observer_id option) ->

@@ -447,7 +447,7 @@ let recent_attempts ~config ~(row:row) ~limit =
     else Error (Storage_error "invalid webhook delivery history"))
   |> Result.map_error error_to_string
 
-let recipient_admission ~config ~principal ~input_schema ~arguments =
+let recipient_delivery ~config ~principal ~input_schema ~arguments =
   let module C = Lane_addon_call_context in
   let* recipient_schema = C.webhook_input_schema input_schema
     |> Result.map_error (fun detail -> C.Rejected detail) in
@@ -467,10 +467,14 @@ let recipient_admission ~config ~principal ~input_schema ~arguments =
             | Ok None -> refuse ()
             | Ok (Some (row, _)) ->
                 (match row.origin.identity with
-                 | Lane_webhook_config.Installation -> Ok (Some (C.Webhook_recipient event_id))
+                 | Lane_webhook_config.Installation -> Ok (Some row)
                  | Keeper _ -> refuse ()))
        | C.Authenticated_agent _ | Host_actor _ | Operator | Anonymous -> refuse ())
   | _ :: _ -> refuse ()
+
+let recipient_admission ~config ~principal ~input_schema ~arguments =
+  let+ found = recipient_delivery ~config ~principal ~input_schema ~arguments in
+  Option.map (fun (row : row) -> Lane_addon_call_context.Webhook_recipient row.event_id) found
 
 let evidence ~decode ~config ~access ~event_id =
   let* found = owned_body ~config ~access ~event_id in

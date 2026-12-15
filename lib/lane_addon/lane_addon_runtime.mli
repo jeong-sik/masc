@@ -224,6 +224,12 @@ val tool_export_snapshot : config:Workspace.config -> access:Lane_addon_sources.
     cannot read is in no list. Public tools only: the exports and unready
     installations of MCP tool packages. Browser services are read with
     {!browser_service_reading}. *)
+val webhook_exports : config:Workspace.config -> access:Lane_addon_sources.access ->
+  reserved:string list -> route:Lane_addon_tool_export.webhook_route ->
+  Lane_addon_tool_export.snapshot
+(** Host-directed delivery only. Restrict the visible public exports to
+    the original installation before checking for name collisions. *)
+
 val retain_tool_request_owner : config:Workspace.config -> access:Lane_addon_sources.access ->
   reserved:string list -> export:tool_export -> scope:string -> request_id:string -> summary:Yojson.Safe.t ->
   request:Yojson.Safe.t -> (unit, tool_call_error) result
@@ -273,6 +279,16 @@ val capture_tool_request_owner : config:Workspace.config -> access:Lane_addon_so
     discover the original ID rather than minting another one. This does not
     dispatch, commit or authorize a later RPC. Manual/missing/conflicting
     configuration is refused rather than supplying invented revisions. *)
+val call_checked_webhook :
+  route:Lane_addon_tool_export.webhook_route ->
+  on_complete:(unit -> unit) -> on_result:(Mcp_protocol.Mcp_types.tool_result -> unit) ->
+  authorize:Lane_addon_call_context.mediation -> principal:Lane_addon_call_context.principal ->
+  config:Workspace.config -> access:Lane_addon_sources.access -> reserved:string list ->
+  export:tool_export -> arguments:Yojson.Safe.t ->
+  (Mcp_protocol.Mcp_types.tool_result, tool_call_error) result
+(** Trusted host dispatch with a confirmed delivery and a mandatory
+    recipient check at the worker. Ordinary calls keep global isolation. *)
+
 val call_exported_tool_with_authority :
   on_complete:(unit -> unit) -> on_result:(Mcp_protocol.Mcp_types.tool_result -> unit) -> authorize:Lane_addon_call_context.mediation option -> principal:Lane_addon_call_context.principal option ->
   config:Workspace.config -> access:Lane_addon_sources.access -> reserved:string list ->

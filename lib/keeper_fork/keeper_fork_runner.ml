@@ -52,7 +52,7 @@ let pulse t = Atomic.incr t.generation; signal t
 let submit t input =
   let now = t.hooks.now () in
   let result = t.hooks.io.run (fun () -> Store.submit t.store ~now input) in
-  pulse t;
+  signal t;
   result
 ;;
 
@@ -64,17 +64,17 @@ let change t row c =
 let cancel t row =
   let now = t.hooks.now () in
   let result = t.hooks.io.run (fun () -> Store.request_cancel t.store ~now row) in
-  pulse t;
+  signal t;
   result
 ;;
 
 (* Only the supervisor's domain accesses these reservations. No request
    fiber is an ancestor of an execution, including its ambient bindings. *)
 type live =
-  { writers : (string, unit Eio.Promise.u) Hashtbl.t
+  { writers : (string, Store.row * unit Eio.Promise.u) Hashtbl.t
   ; delivering : (string * string, unit) Hashtbl.t
   ; observing : (string, unit) Hashtbl.t
-  ; capturing : (string * string, unit) Hashtbl.t
+  ; capturing : (string * string * string, unit) Hashtbl.t
   ; deferred : (string * string, int * Keeper_fork.resource list) Hashtbl.t
   }
 
@@ -215,13 +215,18 @@ let rec fill t ~sw live keeper =
     let slots = t.hooks.slots ~keeper in
     if slots > 0 then (
     let now = t.hooks.now () in
-    let blocked = blocked t live (keeper,trace) in
+    (* A previous writer may surrender its SQLite reservation while this
+       claim waits for the store. Exclude its resource through cleanup. *)
+    let blocked = Hashtbl.fold (fun _ ((row : Store.row),_) keys ->
+      if String.equal row.input.keeper keeper && String.equal row.input.trace trace
+      then Keeper_fork.resource row.input :: keys else keys)
+        live.writers (blocked t live (keeper,trace)) in
     match t.hooks.io.run (fun () -> Store.claim ~blocked t.store ~keeper ~trace ~slots ~now) with
     | Error error -> report t ~keeper (Store.describe error)
     | Ok None -> ()
     | Ok (Some r) ->
       let stopped, stop = Eio.Promise.create () in
-      launch t ~sw ~keeper live.writers r.id stop (fun () -> compute t live r stopped);
+      launch t ~sw ~keeper live.writers r.id (r,stop) (fun () -> compute t live r stopped);
       fill t ~sw live keeper)
 ;;
 
@@ -233,7 +238,7 @@ let reconcile t ~sw live (r : Store.row) =
   match r.phase with
   | Running | Stopping | Dispatching _ ->
     (match Hashtbl.find_opt live.writers r.id with
-     | Some stop ->
+     | Some (_,stop) ->
        (match r.phase with
         | Stopping -> ignore (Eio.Promise.try_resolve stop () : bool)
         | Running | Dispatching _ | Awaiting_snapshot | Waiting | Ready _ | Joined _ -> ())
@@ -246,19 +251,22 @@ let reconcile t ~sw live (r : Store.row) =
   | Awaiting_snapshot | Waiting -> ()
 ;;
 
-let capture t ~sw live (r : Store.row) =
+let capture t ~sw live ~installation (r : Store.row) =
   let keeper = r.input.keeper in
   let owner = keeper,r.input.trace in
+  let station = keeper,r.input.trace,installation in
   let available () = not (List.exists (Keeper_fork.same_resource (Keeper_fork.resource r.input))
                               (blocked t live owner)) in
-  if not (Hashtbl.mem live.capturing owner) && available () && t.hooks.slots ~keeper > 0 then
-    launch t ~sw ~keeper live.capturing owner () (fun () ->
+  if not (Hashtbl.mem live.capturing station) && available () && t.hooks.slots ~keeper > 0 then
+    launch t ~sw ~keeper live.capturing station () (fun () ->
       let generation = Atomic.get t.generation in
       if not (current t r) then false
       else match t.hooks.capture r with
         | Not_available -> defer t live generation r
         | Refusal reason -> finish t r (Refused reason)
-        | Question (invitation,context) -> finish t r (Capture (invitation,context)))
+        | Question (invitation,context) ->
+          if current t r then finish t r (Capture (invitation,context))
+          else false)
 ;;
 
 let discover_keeper t ~sw live keeper =
@@ -271,11 +279,17 @@ let discover_keeper t ~sw live keeper =
     let current = t.hooks.active_trace ~keeper in
     let visible (row : Store.row) = Option.equal String.equal current (Some row.input.trace) in
     let mine = List.filter visible rows in
-    (* The webhook is deliberately opaque about the discussion. Resolve
-       deliveries in ticket order until each has a verified resource key.
-       This read runs outside intake and independently of model workers. *)
-    List.find_opt (fun (r : Store.row) -> r.phase = Awaiting_snapshot) mine
-    |> Option.iter (capture t ~sw live);
+    (* The webhook is opaque about the discussion. Resolve the first
+       unsealed ticket per installation, even if deferred. Panel and
+       return outputs can belong to the same conversation. *)
+    let stations = Hashtbl.create 4 in
+    List.iter (fun (r : Store.row) ->
+      match r.input.source with
+      | Panel_delivery p when r.phase = Awaiting_snapshot
+           && not (Hashtbl.mem stations p.installation) ->
+        Hashtbl.add stations p.installation ();
+        capture t ~sw live ~installation:p.installation r
+      | Panel_delivery _ | Panel _ | Thought _ -> ()) mine;
     (match Store.ready_in_order mine with
      | [] -> ()
      | r :: _ ->

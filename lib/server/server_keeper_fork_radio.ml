@@ -66,11 +66,18 @@ let admitted surface {origin;_} name =
   export
 ;;
 
+let route d : Export.webhook_route =
+  {webhook_run=d.origin.run_id;webhook_installation=d.origin.installation_id;webhook_package="radio"}
+;;
+
+let exports ~config ~keeper d =
+  Lane_addon_runtime.webhook_exports ~config ~access:(Lane_addon_sources.Keeper keeper)
+    ~reserved:(Unified_tool_registry.reserved_tool_names ()) ~route:(route d)
+;;
+
 let panel_tools ~config (host : Access.t) d =
-  let inventory = Lane.snapshot ~config ~keeper_name:host.meta.name in
-  let belongs (export : Export.t) = Export.belongs_to export.owner ~package_id:"radio"
-      ~run_id:d.origin.run_id ~installation_id:d.origin.installation_id in
-  if not (List.exists belongs inventory.exports) then Ok None
+  let inventory = exports ~config ~keeper:host.meta.name d in
+  if inventory.exports = [] && inventory.conflicts = [] then Ok None
   else
     let tools = surface ~config ~exports:inventory.exports host.meta host.profile in
     let* reader = admitted tools d "radio_inbox" in
@@ -82,26 +89,78 @@ let panel_tools ~config (host : Access.t) d =
 
 (* Use only the producer's typed disposition and structured result. An
    envelope, a diagnostic string or a delivered request is not an answer. *)
-let call ~config ~keeper ~tools export arguments =
-  let result = Lane.call_admitted ~config ~keeper_name:keeper ~surface:tools ~export ~arguments in
+type station_error = Unready | Refused of string | Unknown of string
+
+let call ~config ~keeper ~tools ~recheck ~route ~read export arguments =
+  let* result =
+    Lane.call_checked_webhook ~route ~recheck ~config ~keeper_name:keeper ~surface:tools
+      ~export ~arguments
+    |> Result.map_error (function
+      | Lane_addon_runtime.Host_refusal (Unavailable _ | Activity_unobserved _)
+      | Unavailable _ -> Unready
+      | Host_refusal (Rejected _ | Activity_disabled _) ->
+          Refused "the host refused the invitation request"
+      | Outcome_unknown _ ->
+          if read then Unready else Unknown "station outcome unconfirmed") in
   match result.disposition with
   | Completed () ->
     (match result.data with
      | Some (`Assoc fields) ->
        (match List.filter (fun (key, _) -> String.equal key "structuredContent") fields with
         | [_, value] -> Ok value
-        | [] | _ :: _ -> Error (Radio.Unknown "missing or ambiguous station result"))
-     | None | Some _ -> Error (Radio.Unknown "missing station result"))
-  | Deferred () -> Error (Radio.Unknown "the station has not confirmed this request")
+        | [] | _ :: _ -> Error (Unknown "missing or ambiguous station result"))
+     | None | Some _ -> Error (Unknown "missing station result"))
+  | Deferred () -> Error (Unknown "the station has not confirmed this request")
+  | Failed _ when read && Radio.inbox_unavailable result.data -> Error Unready
   | Failed _ ->
     match result.failure_effect_disposition with
-    | Proven_pre_effect -> Error (Radio.Before_effect "the station refused the invitation request")
-    | Proven_post_effect | Effect_outcome_unknown -> Error (Radio.Unknown "station outcome unconfirmed")
+    | Proven_pre_effect -> Error (Refused "the station refused the invitation request")
+    | Proven_post_effect | Effect_outcome_unknown -> Error (Unknown "station outcome unconfirmed")
 ;;
 
-let inbox ~config ~keeper ~tools reader d =
-  call ~config ~keeper ~tools reader (Radio.inbox d.wire)
-  |> Result.map_error (function Radio.Unknown why | Before_effect why -> why)
+let same_host ~base_path (original : Access.t) (row : Store.row) =
+  let* live = Access.recheck ~base_path row.input in
+  let* () = check (Keeper_lane.Id.equal live.lane original.lane
+                    && live.meta.sandbox_profile = original.meta.sandbox_profile
+                    && live.profile.tool_deny = original.profile.tool_deny
+                    && live.profile.skill_names = original.profile.skill_names)
+      "Keeper lane or tool authority changed" in
+  Keeper_lifecycle_reservation.authorize ~base_path ~keeper_name:row.input.keeper ()
+  |> Result.map_error (fun _ -> "Keeper is changing roles")
+;;
+
+let before_rpc ~base_path original row () =
+  let verify () =
+    let* runner = Keeper_fork_workspace.find ~base_path
+        |> Option.to_result ~none:"fork supervisor is no longer serving" in
+    let* allowed = Eio_guard.run_in_systhread ~label:"keeper-fork-intent" (fun () ->
+      Store.can_issue (Runner.store runner) row Authorized)
+      |> Result.map_error Store.describe in
+    let* () = check allowed "fork reservation is no longer active" in
+    same_host ~base_path original row
+  in
+  verify () |> Result.map_error (fun why -> Lane_addon_call_context.Rejected why)
+;;
+
+let inbox ~(config : Workspace.config) ~keeper ~owner ~tools (reader : Export.t) d =
+  let verify () =
+    let base_path = config.base_path in
+    match owner with
+    | Some (host,row) -> same_host ~base_path host row
+    | None ->
+      (* A prior lifetime can leave an unresolved destination. Only a
+         current reader may observe closure. No draft is recovered here. *)
+      let* _, profile = Access.current_profile ~base_path ~keeper in
+      check (not (List.exists (Keeper_tool_deny.matches ~lane_addon:true ~name:reader.tool.name)
+                     profile.tool_deny)) "station inbox access revoked"
+  in
+  let recheck () = verify () |> Result.map_error (fun why -> Lane_addon_call_context.Rejected why) in
+  let* payload = call ~config ~keeper ~tools ~recheck ~route:(route d) ~read:true
+      reader (Radio.inbox d.wire) in
+  (* The read can outlive its authority. Check again before sealing the
+     private question or handing it to a model. *)
+  let+ () = verify () |> Result.map_error (fun why -> Refused why) in
+  payload
 ;;
 
 let invitation ~(config : Workspace.config) ~keeper ~event =
@@ -136,9 +195,10 @@ let capture ~config (row : Store.row) =
   match live ~config row with
   | Error why -> Runner.Refusal why
   | Ok None -> Runner.Not_available
-  | Ok (Some (d,_,tools,reader,_)) ->
-    match inbox ~config ~keeper:row.input.keeper ~tools reader d with
-    | Error why -> Runner.Refusal why
+  | Ok (Some (d,host,tools,reader,_)) ->
+    match inbox ~config ~keeper:row.input.keeper ~owner:(Some (host,row)) ~tools reader d with
+    | Error Unready -> Runner.Not_available
+    | Error (Refused why | Unknown why) -> Runner.Refusal why
     | Ok payload ->
       match Radio.snapshot d.wire payload with
       | Error why -> Runner.Refusal why
@@ -150,17 +210,25 @@ let prepare ~(config : Workspace.config) (row : Store.row) ~compute =
   match live ~config row with
   | Error why -> Runner.Failed why
   | Ok None -> Runner.Wait_for_station
-  | Ok (Some (d,_,tools,reader,_)) ->
-    let read () = inbox ~config ~keeper ~tools reader d in
+  | Ok (Some (d,original,tools,reader,_)) ->
     let send intent arguments =
       (* The worker itself checks the question revision inside its commit
          transaction, including after asynchronous voice synthesis. *)
       match live ~config intent with
       | Error why -> Error (Radio.Before_effect why)
       | Ok None -> Error (Radio.Before_effect "station unavailable before dispatch")
-      | Ok (Some (_, _, tools, _, writer)) -> call ~config ~keeper ~tools writer arguments
+      | Ok (Some (current, host, tools, _, writer)) ->
+        let recheck = before_rpc ~base_path:config.base_path host intent in
+        call ~config ~keeper ~tools ~recheck ~route:(route current) ~read:false writer arguments
+        |> Result.map_error (function
+          | Unready -> Radio.Before_effect "station unavailable before dispatch"
+          | Refused why -> Radio.Before_effect why
+          | Unknown why -> Radio.Unknown why)
     in
-    Radio.prepare d.wire row ~read ~compute ~send
+    match inbox ~config ~keeper ~owner:(Some (original,row)) ~tools reader d with
+    | Error Unready -> Runner.Wait_for_station
+    | Error (Refused why | Unknown why) -> Runner.Failed why
+    | Ok payload -> Radio.prepare d.wire row ~read:(fun () -> Ok payload) ~compute ~send
 ;;
 
 let observe ~(config : Workspace.config) (row : Store.row) =
@@ -168,10 +236,11 @@ let observe ~(config : Workspace.config) (row : Store.row) =
   let read () =
     let* d = restore ~config row in
     let* meta, profile = Access.current_profile ~base_path:config.base_path ~keeper in
-    let exports = (Lane.snapshot ~config ~keeper_name:keeper).exports in
+    let exports = (exports ~config ~keeper d).exports in
     let tools = surface ~config ~exports meta profile in
     let* reader = admitted tools d "radio_inbox" in
-    let+ payload = inbox ~config ~keeper ~tools reader d in
+    let+ payload = inbox ~config ~keeper ~owner:None ~tools reader d
+        |> Result.map_error (fun _ -> "no current evidence of closure") in
     Radio.closure_evidence d.wire row payload
   in
   match read () with

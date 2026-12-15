@@ -7,6 +7,17 @@ val call :
   export:Lane_addon_tool_export.t -> arguments:Yojson.Safe.t ->
   (Mcp_protocol.Mcp_types.tool_result, Lane_addon_runtime.tool_call_error) result
 
+val call_checked_webhook :
+  route:Lane_addon_tool_export.webhook_route ->
+  recheck:Lane_addon_call_context.dispatch_check ->
+  principal:Lane_addon_call_context.principal -> config:Workspace.config ->
+  access:Lane_addon_sources.access -> reserved:string list ->
+  export:Lane_addon_tool_export.t -> arguments:Yojson.Safe.t ->
+  (Mcp_protocol.Mcp_types.tool_result, Lane_addon_runtime.tool_call_error) result
+(** Requires a verified webhook recipient and checks it again together
+    with [recheck] after the RPC wait. The guard performs local reads
+    only. A failed check leaves the worker session intact. *)
+
 val call_shared :
   principal:Lane_addon_call_context.principal -> config:Workspace.config ->
   name:string -> arguments:Yojson.Safe.t ->

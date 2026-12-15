@@ -507,6 +507,69 @@ let slow_capture db _ _ =
   check "conversation resolved in ticket order" (List.rev !same_thread = ["first snapshot"; "second snapshot"])
 ;;
 
+let station_fairness db _ _ =
+  let invitation, p = envelope "one" and followup, q = envelope "two" in
+  let remote, r = envelope "three" in
+  let r = {r with installation="other"} in
+  let remote = { remote with source=Panel_delivery
+      {installation=r.installation; output=r.output; event=r.event} } in
+  let first = create db invitation in
+  let second = create db followup in
+  let third = create db remote in
+  let blocked, release = Promise.create () and opened, busy = Promise.create () in
+  let remote_done, done_ = Promise.create () and all, finished = Promise.create () in
+  let arrived = ref [] and seals = ref [] in
+  let capture (row : S.row) =
+    let snapshot = if row.id = first.id then (
+        Promise.resolve busy ();
+        Promise.await blocked;
+        p)
+      else if row.id = second.id then q else r in
+    seals := row.id :: !seals;
+    Runner.Question (snapshot,"question")
+  in
+  let prepare _ = Runner.Proposal (draft "consider this") in
+  let deliver (row : S.row) ~receipt =
+    arrived := row.id :: !arrived;
+    if row.id = third.id then Promise.resolve done_ ();
+    if row.id = second.id then Promise.resolve finished ();
+    Ok receipt
+  in
+  Eio_main.run (fun env -> Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5. (fun () ->
+    Eio.Switch.run (fun sw ->
+      ignore (Runner.start ~sw db {(hooks ~slots:1 ~prepare ~deliver) with capture});
+      Promise.await opened;
+      Promise.await remote_done;
+      check "same station still unsealed" ((find db second.id).phase = Awaiting_snapshot);
+      Promise.resolve release ();
+      Promise.await all)));
+  check "independent read, then ordered questions" (List.rev !seals = [third.id;first.id;second.id]);
+  check "one canonical sequence" (List.rev !arrived = [third.id;first.id;second.id])
+;;
+
+let revoked_capture db _ _ =
+  let invitation, p = envelope "revoked" in
+  let original = create db invitation in
+  let current = ref (Some "lifetime") in
+  let returned, finish = Promise.create () in
+  let capture _ =
+    current := Some "replacement";
+    Promise.resolve finish ();
+    Runner.Question (p,"private old question")
+  in
+  let prepare _ = Alcotest.fail "unexpected computation" in
+  let deliver _ ~receipt:_ = Alcotest.fail "unexpected delivery" in
+  Eio_main.run (fun env -> Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5. (fun () ->
+    Eio.Switch.run (fun sw ->
+      ignore (Runner.start ~sw db {(hooks ~slots:1 ~prepare ~deliver) with
+        capture; active_trace=(fun ~keeper:_ -> !current)});
+      Promise.await returned;
+      Eio.Fiber.yield ())));
+  let after = find db original.id in
+  check "a later trace cannot seal the question"
+    (after.phase = Awaiting_snapshot && after.input = invitation)
+;;
+
 let restart_readiness db reopen _ =
   let raw, p = envelope "recover" in
   let pending = create db raw in
@@ -524,14 +587,15 @@ let restart_readiness db reopen _ =
     else Runner.Question (p,"question")
   in
   let prepare (row : S.row) =
-    if row.id = personal.id then Runner.Proposal (draft "independent")
+    if row.id = personal.id || row.input.keeper <> keeper then Runner.Proposal (draft "independent")
     else (
       incr attempts;
       if !attempts = 1 then (Promise.resolve deferred (); Runner.Wait_for_station)
       else Runner.Authorized_effect (draft "answer",fun _ -> incr sends; Runner.Confirmed "done"))
   in
   let deliver (r : S.row) ~receipt =
-    if r.id = personal.id then Promise.resolve work_done () else Promise.resolve finish ();
+    if r.id = personal.id then Promise.resolve work_done ()
+    else if r.id = pending.id then Promise.resolve finish ();
     Ok receipt
   in
   let active_trace ~keeper:_ = if !owner_ready then Some "lifetime" else None in
@@ -547,6 +611,16 @@ let restart_readiness db reopen _ =
       station_open := true; Runner.pulse runner;
       Promise.await second;
       Eio.Fiber.yield ();
+      let waiting = find db pending.id in
+      check "slot returned" (waiting.phase = Waiting);
+      for n=1 to 8 do
+        let input = input ~owner:"other" (string_of_int n) in
+        let row = match ok (Runner.submit runner input) with
+          | Created r -> r | Existing _ -> Alcotest.fail "duplicate" in
+        if n mod 2 = 0 then ignore (ok (Runner.cancel runner row));
+        Eio.Fiber.yield ()
+      done;
+      check "new work did not retry station" ((find db pending.id).revision = waiting.revision);
       Runner.pulse runner;
       Promise.await completed)));
   check "one successful read, one attempt suspended before inference" (!reads = 2 && !attempts = 2);
@@ -592,6 +666,8 @@ let () =
                    case "lost delivery acknowledgement" lost_ack];
     "capture", [case "one sealed snapshot" seal_once;
                 case "independent work during a slow station read" slow_capture;
+                case "separate stations, one conversation per station" station_fairness;
+                case "owner changed during snapshot" revoked_capture;
                 case "startup order and transient station loss" restart_readiness];
     "journal", [Alcotest.test_case "atomic initialization and recovery" `Quick publication;
                 case "panel source across lifetimes" panel_replay;

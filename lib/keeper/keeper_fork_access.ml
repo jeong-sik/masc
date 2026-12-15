@@ -4,6 +4,7 @@ module Policy = Keeper_fork_policy
 type t =
   { meta : Meta.keeper_meta
   ; profile : Keeper_types_profile.keeper_profile_defaults
+  ; lane : Keeper_lane.Id.t
   ; trace : string
   ; route : string
   ; policy : Policy.t
@@ -40,23 +41,29 @@ let current_trace ~base_path ~keeper =
   active ~base_path ~keeper |> Result.map trace
 ;;
 
-let current_profile ~base_path ~keeper =
+let profile_for_entry ~base_path ~keeper =
   let* profile = Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path
       ~base_path keeper |> Result.map_error Keeper_types_profile.keeper_toml_load_error_to_string in
-  let* owner = active ~base_path ~keeper in
-  let* meta = Meta.effective_meta_of_profile_defaults profile owner in
-  if Meta.effective_masc_tools_enabled meta then Ok (meta, profile) else Error "Keeper tools disabled"
+  let* entry = current_entry ~base_path ~keeper in
+  let* meta = Meta.effective_meta_of_profile_defaults profile entry.meta in
+  if Meta.effective_masc_tools_enabled meta then Ok (meta, profile, Keeper_lane.id entry.lane)
+  else Error "Keeper tools disabled"
+;;
+
+let current_profile ~base_path ~keeper =
+  let* meta,profile,_ = profile_for_entry ~base_path ~keeper in
+  Ok (meta,profile)
 ;;
 
 let capture ~base_path ~keeper =
   let* policy = Policy.load ~base_path in
   if Policy.slots policy ~keeper <= 0 then Error "forks disabled for this Keeper"
   else
-    let* meta, profile = current_profile ~base_path ~keeper in
+    let* meta, profile, lane = profile_for_entry ~base_path ~keeper in
     let* route = Meta.runtime_route_of_keeper_name keeper
       |> Option.to_result ~none:"Keeper has no assigned runtime" in
     let basis = Keeper_execution_basis.capture ~base_path ~keeper_name:keeper in
-    Ok {meta;profile;trace=trace meta;route;policy;basis}
+    Ok {meta;profile;lane;trace=trace meta;route;policy;basis}
 ;;
 
 let recheck ~base_path (snapshot : Keeper_fork.input) =

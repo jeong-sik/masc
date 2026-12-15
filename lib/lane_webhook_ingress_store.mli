@@ -65,6 +65,13 @@ val recent_attempts : config:Workspace.config -> row:row -> limit:int -> (attemp
 (** Latest deliveries first, for an already authorized receipt. The
     immutable observation is attempt 1. *)
 
+val recipient_delivery :
+  config:Workspace.config -> principal:Lane_addon_call_context.principal ->
+  input_schema:Yojson.Safe.t -> arguments:Yojson.Safe.t ->
+  (row option, Lane_addon_call_context.host_refusal) result
+(** The same admission as [recipient_admission] with the original route
+    available to the host for a directed dispatch. *)
+
 val recipient_admission :
   config:Workspace.config -> principal:Lane_addon_call_context.principal ->
   input_schema:Yojson.Safe.t -> arguments:Yojson.Safe.t ->

@@ -51,9 +51,11 @@ type t
 val start : sw:Eio.Switch.t -> Store.t -> hooks -> t
 (** Invoke once for a workspace, after previous writers have exited. The
     server switch owns the supervisor. It must outlive tool invocations. *)
+val signal : t -> unit
+(** Request discovery after ordinary intake, cancellation or owner changes.
+    These hints coalesce and do not retry a deferred station. *)
 val pulse : t -> unit
-(** Request discovery on admission, cancellation or a maintenance pulse.
-    Repeated hints coalesce. An error waits for another hint. *)
+(** Release deferred station reads on export readiness or maintenance. *)
 val submit : t -> Keeper_fork.input -> (Store.admission, Store.error) result
 val cancel : t -> Store.row -> (Store.row, Store.error) result
 (** A committed request can be [Stopping] until its exact child exits. *)

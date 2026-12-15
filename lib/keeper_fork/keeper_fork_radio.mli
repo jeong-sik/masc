@@ -9,6 +9,10 @@ val wire :
 
 val inbox : wire -> Yojson.Safe.t
 
+val inbox_unavailable : Yojson.Safe.t option -> bool
+(** Only for a failed read. Recognize the worker's structured error,
+    never prose or fields from a possibly completed mutation. *)
+
 type snapshot = private
   { invitation : Keeper_fork.invitation
   ; context : string

@@ -45,6 +45,17 @@ let text pairs key =
 
 let object_at pairs name = let* value = field pairs name in fields value
 
+let inbox_unavailable data =
+  let result =
+    let* envelope = Option.to_result ~none:"absent" data in
+    let* outer = fields envelope in
+    let* inner = object_at outer "structuredContent" in
+    text inner "code" in
+  match result with
+  | Ok ("controller_busy" | "unavailable") -> true
+  | Ok _ | Error _ -> false
+;;
+
 let matches pairs expected =
   let ok (k,v) = List.assoc_opt k pairs = Some (`String v) in
   check (List.for_all ok expected) "radio delivery does not match this invitation"

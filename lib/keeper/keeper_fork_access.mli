@@ -3,6 +3,7 @@
 type t = private
   { meta : Keeper_meta_contract.keeper_meta
   ; profile : Keeper_types_profile.keeper_profile_defaults
+  ; lane : Keeper_lane.Id.t
   ; trace : string
   ; route : string
   ; policy : Keeper_fork_policy.t

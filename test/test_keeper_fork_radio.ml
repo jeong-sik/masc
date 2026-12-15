@@ -190,11 +190,24 @@ let test_lost_review state db =
   check string "the next invitation can run" (F.id next) (Option.get (claim ())).id
 ;;
 
+let test_availability () =
+  let code s = "code", `String s in
+  let failed pairs = Some (`Assoc ["structuredContent", `Assoc pairs]) in
+  List.iter (fun s -> check bool "transient" true (Station.inbox_unavailable (failed [code s])))
+    ["controller_busy"; "unavailable"];
+  List.iter (fun reply -> check bool "no inferred retry" false (Station.inbox_unavailable reply))
+    [None; failed [code "refused"]; failed ["message",`String "controller_busy"];
+     failed [code "unavailable"; code "refused"];
+     Some (`Assoc ["structuredContent", `Assoc [code "controller_busy"];
+                   "structuredContent", `Assoc []])]
+;;
+
 let () =
   let case name f = test_case name `Quick (with_store f) in
   let declined = `Assoc (coordinates @ ["panel_delivery",original; "state",`String "declined"]) in
   run "forked panel guest"
-    ["invitation", [test_case "exact recipient and question" `Quick test_address;
+    ["invitation", [test_case "transient inbox responses only" `Quick test_availability;
+                    test_case "exact recipient and question" `Quick test_address;
                     case "drift, consent and destination" test_refusals];
      "acknowledgement", [
        case "review commit survived response loss" (test_lost_review "in_review");

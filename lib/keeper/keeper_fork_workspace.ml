@@ -14,7 +14,7 @@ let installed ~base_path =
 
 let owner_changed ~base_path =
   match Option.bind (Paths.find_opt base_path (Atomic.get cells)) Atomic.get with
-  | Some (runner, _) -> Keeper_fork_runner.pulse runner
+  | Some (runner, _) -> Keeper_fork_runner.signal runner
   | None -> ()
 ;;
 

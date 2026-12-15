@@ -337,14 +337,28 @@ let call_exported_tool ?(on_result = fun _ -> ()) ?(on_dispatch = fun () -> ())
         | None -> Error (Protocol_failed "exported tool middleware is unavailable") in
       let* () = Lane_addon_tool_hooks.before_call hooks arguments
         |> Result.map_error (fun detail -> Host_refusal (Lane_addon_call_context.Rejected detail)) in
-      let call ~name ~arguments =
+      let call ~check ~name ~arguments =
+        let module Call = Lane_addon_call_context in
         Eio.Mutex.use_ro t.mutex (fun () ->
-          if revoked t
-          then Error "Add-on worker is unavailable"
+          (* A station can be occupied by another recording. Admission
+             observed before that wait cannot authorize a later write. *)
+          let* () = match check with
+            | None -> Ok ()
+            | Some recheck ->
+              (match recheck () with
+               | Ok () -> Ok ()
+               | Error why -> Error (Call.Host_refusal why)
+               | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+               | exception _ ->
+                 Error (Call.Host_refusal (Unavailable "dispatch authority unavailable"))) in
+          if revoked t then
+            (match check with
+             | None -> Error (Call.Transport_error "Add-on worker is unavailable")
+             | Some _ -> Error (Call.Host_refusal (Unavailable "Add-on worker is unavailable")))
           else (on_dispatch ();
             Agent_core.Mcp.call_tool_full client ~name ~arguments)
             |> Result.map (fun result -> on_result result; result)
-            |> Result.map_error Agent_core.Error.to_string) in
+            |> Result.map_error (fun error -> Call.Transport_error (Agent_core.Error.to_string error))) in
       try
         let* result = Lane_addon_worker_invocation.run ~invocation:t.contract.tool_invocation
           ~authorize ~principal ~name ~arguments ~call

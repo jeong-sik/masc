@@ -81,6 +81,17 @@ let isolate ~reserved exports =
   {exports=List.filter (fun (export : t) ->
      not (List.exists (fun conflict -> String.equal conflict.name export.tool.name) conflicts)) exports;
    conflicts}
+type webhook_route =
+  { webhook_run : string
+  ; webhook_installation : string
+  ; webhook_package : string
+  }
+let for_webhook route ~reserved exports =
+  List.filter (fun (e : t) ->
+    belongs_to e.owner ~run_id:route.webhook_run ~installation_id:route.webhook_installation
+      ~package_id:route.webhook_package) exports
+  |> isolate ~reserved
+
 let conflict_to_string conflict =
   Printf.sprintf "%s: %s (instances: %s)" conflict.name
     (match conflict.reason with Reserved_host_name -> "reserved host tool name"

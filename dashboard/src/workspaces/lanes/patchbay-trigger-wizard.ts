@@ -82,6 +82,11 @@ import {
   WEBHOOK_PROTOCOL_INFO,
   WEBHOOK_PROTOCOLS,
   webhookDefaults,
+  webhookGuide,
+  webhookTolerance,
+  needsWebhookKey,
+  uniqueWebhookName,
+  freeWebhookPort,
   type PokeWebhookReceipt,
   type RemoteWebhookCredentialOption,
   type RemoteWebhookRegistrationReceipt,
@@ -498,17 +503,7 @@ function extractCatalogManifests(raw: unknown): { readonly webhook: string | nul
 }
 
 function uniqueId(base: string, existing: ReadonlySet<string>): string {
-  if (!existing.has(base)) return base
-  let n = 2
-  while (existing.has(`${base}-${n}`)) n += 1
-  return `${base}-${n}`
-}
-
-function uniquePort(base: string, existing: ReadonlySet<string>): string {
-  if (!existing.has(base)) return base
-  let n = 2
-  while (existing.has(`${base}_${n}`)) n += 1
-  return `${base}_${n}`
+  return uniqueWebhookName(base, existing, '-')
 }
 
 // An ambiguous match must not silently attach to the first installation
@@ -635,6 +630,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
   const [signalArg, setSignalArg] = useState('')
   const [destination, setDestination] = useState('')
   const [ephemeralSecret, setEphemeralSecret] = useState('')
+  const [customSender, setCustomSender] = useState(false)
   const [secretProvided, setSecretProvided] = useState(false)
   const generateSecret = (protocol: WebhookProtocol) => {
     setSecretProvided(false)
@@ -1156,7 +1152,11 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
         return
       }
       setRemoteReceipt({ ...res.value, requestKey: remoteRequestKey })
-      if (completion.protocol === 'linear_v1') {
+      if (completion.protocol === 'linear_v1' && res.value.provider === 'linear') {
+        // Linear installs the provisioned key during automatic registration.
+        setCompletion(cur => cur !== null && cur.createdEpoch === completion.createdEpoch
+          && cur.installationId === completion.installationId && cur.bindingId === completion.bindingId
+          ? { ...cur, providerKeyPending: false } : cur)
         setReplaceSecretOpen(false)
         setReplaceSecretInput('')
         setReplaceSecretVisible(false)
@@ -1188,10 +1188,9 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
           setTargetInstallId(best.installationId)
           setInstallReconcileNotice(null)
           const existingIds = new Set(best.bindings.map((b) => b.id))
-          const existingPorts = new Set(best.bindings.filter(b => b.direction === direction).map(b => b.port))
           setBindingId((cur) => (cur === '' || existingIds.has(cur) ? uniqueId(cur || selectedChoice.defaultBindingId, existingIds) : cur))
           setPortName(cur => selectedChoice.source === 'signal'
-            ? selectedChoice.defaultPort : uniquePort(cur || selectedChoice.defaultPort, existingPorts))
+            ? selectedChoice.defaultPort : freeWebhookPort(cur || selectedChoice.defaultPort, direction, best.bindings))
           setIdentityKind('installation')
         } else if (requestedId) {
           setInstallReconcileNotice(unavailableInstallationNotice(dynamicDecls, requestedId))
@@ -1214,21 +1213,17 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     installId: string,
   ) => {
     const proto = choice.defaultProtocol
-    const protoInfo = WEBHOOK_PROTOCOL_INFO[proto]
     const decl = dynamicDecls.find((d) => d.installationId === installId) ?? null
     const existingIds = new Set((decl?.bindings ?? []).map((b) => b.id))
     // A Webhook can use a fresh port. Device bindings need the canonical
     // port even if their binding ID is given a unique suffix.
-    const existingPorts = new Set((decl?.bindings ?? []).filter(b => b.direction === dir).map(b => b.port))
 
     const defaults = webhookDefaults(proto, dir)
     const baseId = dir === choice.defaultDirection ? choice.defaultBindingId : defaults.id
     const basePort = dir === choice.defaultDirection ? choice.defaultPort : defaults.port
     const nextBindingId = uniqueId(baseId, existingIds)
-    const nextPortName = choice.source === 'signal' ? basePort : uniquePort(basePort, existingPorts)
-    const nextTolerance = dir === 'inbound' && protoInfo.toleranceMode !== 'forbidden'
-      ? String(DEFAULT_STANDARD_TOLERANCE_SECONDS)
-      : ''
+    const nextPortName = choice.source === 'signal' ? basePort : freeWebhookPort(basePort, dir, decl?.bindings ?? [])
+    const nextTolerance = webhookTolerance(proto, dir)
     const siblingIdentity = decl?.bindings[0]?.identity ?? null
     const nextIdentityKind: 'installation' | 'keeper' = siblingIdentity?.kind === 'keeper' ? 'keeper' : 'installation'
     const nextIdentityKeeper = siblingIdentity?.kind === 'keeper' ? siblingIdentity.keeper : (keepers[0] ?? '')
@@ -1250,6 +1245,11 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     change: 'trigger' | 'installation' | 'direction',
   ) => {
     const defaults = computeDefaultsForChoiceAndDirection(choice, dir, installId)
+    if (change === 'direction' && dir !== direction) {
+      // A key pasted for one sender must not follow a different destination.
+      generateSecret(defaults.proto)
+      setCustomSender(false)
+    }
     setDirection(dir)
     setProtocol(defaults.proto)
     setBindingId(defaults.bindingId)
@@ -1272,6 +1272,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     const suggested = pending ? undefined : suggestedInstallation(dynamicDecls, choice, requestedId)
     const installId = suggested?.installationId ?? CREATE_NEW_INSTALLATION
     setSelectedChoice(choice)
+    setCustomSender(false)
     setTargetInstallId(installId)
     setPendingInstallation(pending ? { requestedId } : null)
     setInstallReconcileNotice(!pending && requestedId && !suggested
@@ -1741,7 +1742,8 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
       setReplaceSecretVisible(false)
       setReplaceSecretError(null)
       const providerKeyPending = params.direction === 'inbound' && params.choice.source === 'webhook'
-        && WEBHOOK_PROTOCOL_INFO[params.protocol].providerKey && (params.fromStep1 || !secretProvided)
+        && needsWebhookKey(WEBHOOK_PROTOCOL_INFO[params.protocol].keyMode, !params.fromStep1 && customSender)
+        && (params.fromStep1 || !secretProvided)
       setReplaceSecretOpen(providerKeyPending)
 
       setCompletion({
@@ -1843,6 +1845,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     const freshSecret = generateWebhookKey(defaults.proto)
 
     setSelectedChoice(choice)
+    setCustomSender(false)
     setTargetInstallId(installId)
     setPendingInstallation(null)
     setInstallReconcileNotice(null)
@@ -2387,7 +2390,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                       : '수신'
                   const dirTone = choice.defaultDirection === 'outbound' && !choice.bidirectional ? 'warn' : 'ok'
                   const canQuickConnect = choice.source === 'webhook' && choice.defaultDirection === 'inbound'
-                  const action = WEBHOOK_PROTOCOL_INFO[choice.defaultProtocol].providerKey ? '수신 주소 만들기' : '바로 연결'
+                  const action = needsWebhookKey(WEBHOOK_PROTOCOL_INFO[choice.defaultProtocol].keyMode) ? '수신 주소 만들기' : '바로 연결'
                   const isQuickBusy = quickConnectChoiceId === choice.id && busyStage !== null
                   const quickTargetLabel = target.kind === 'keeper'
                     ? `@${target.name}`
@@ -2438,9 +2441,10 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
 
   // ── Step 2: Single-Screen Minimal Setup ─────────────────────────────────────
   if (step === 2) {
-    const protoInfo = WEBHOOK_PROTOCOL_INFO[protocol]
+    const protoInfo = webhookGuide(protocol, direction)
     const needsDestination = direction === 'outbound'
-    const needsIssuedKey = !needsDestination && protoInfo.providerKey
+    const outboundGuide = needsDestination && selectedChoice.source === 'webhook'
+    const needsIssuedKey = !needsDestination && needsWebhookKey(protoInfo.keyMode, customSender)
     const needsTolerance = direction === 'inbound' && protoInfo.toleranceMode !== 'forbidden'
     const endpoint = target.kind === 'keeper' ? `@${target.name}`
       : selectedGroup ? groupLabel(selectedGroup) : null
@@ -2475,8 +2479,8 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
             <${ArrowLeft} size=${14} aria-hidden="true" /> 다른 트리거 고르기
           </button>
           <div className="pb-wiz-picked-meta">
-            <strong>${selectedChoice.label}</strong>
-            <span>${selectedChoice.summary}</span>
+            <strong>${outboundGuide ? protoInfo.label : selectedChoice.label}</strong>
+            <span>${outboundGuide ? protoInfo.summary : selectedChoice.summary}</span>
           </div>
         </div>
 
@@ -2804,6 +2808,15 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
 
         ${!isUrlTokenOutbound(direction, protocol) && html`
           <div className="pb-wiz-section">
+            ${protoInfo.keyMode === 'mixed' && selectedChoice.source === 'webhook' && html`
+              <label className="pb-wiz-hint">
+                <input type="checkbox" checked=${customSender} data-testid="pb-wiz-custom-sender"
+                  disabled=${busyStage !== null}
+                  onChange=${editDraft(e => setCustomSender((e.currentTarget as HTMLInputElement).checked))}
+                />
+                직접 만든 발신기에 MASC에서 생성한 공유 키 사용
+              </label>
+            `}
             <div className="pb-wiz-key-head">
               <span className="pb-wiz-label">
                 <${KeyRound} size=${13} aria-hidden="true" />
@@ -2825,7 +2838,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                   disabled=${busyStage !== null}
                   onClick=${editDraft(() => generateSecret(protocol))}
                 >
-                  <${RefreshCw} size=${13} aria-hidden="true" /> 새 랜덤 키
+                  <${RefreshCw} size=${13} aria-hidden="true" /> ${needsIssuedKey ? '새 임시 키' : '새 랜덤 키'}
                 </button>
               </div>
             </div>
@@ -3047,6 +3060,8 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     }
   })()
 
+  const completedGuide = completion.direction === 'outbound' && completion.choice.source === 'webhook'
+    ? webhookGuide(completion.protocol, completion.direction) : completion.choice
   return html`
     <div className="pb-wiz" data-testid="pb-trigger-wizard-done">
       ${renderStepper()}
@@ -3057,8 +3072,8 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
           <strong>
             ${completion.keyProvisioned && completion.providerKeyPending
               ? `${completion.choice.shortLabel} 수신 주소 생성됨 · 발급된 키 등록 필요`
-              : completion.keyProvisioned ? `${completion.choice.label} 설정과 서명 키를 저장했습니다`
-              : `${completion.choice.label} 선언은 저장됐지만 서명 키 등록이 필요합니다`}
+              : completion.keyProvisioned ? `${completedGuide.label} 설정과 서명 키를 저장했습니다`
+              : `${completedGuide.label} 선언은 저장됐지만 서명 키 등록이 필요합니다`}
           </strong>
           <span className="mono">
             모듈 ${completion.installationId} · ID ${completion.bindingId} · 잭 ${completion.patchbayJack}
@@ -3656,7 +3671,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
               onSubmit=${(e: SyntheticEvent) => void handleReplaceSecret(e)}
             >
               <span className="pb-wiz-hint">
-                ${WEBHOOK_PROTOCOL_INFO[completion.protocol].providerKey
+                ${needsWebhookKey(WEBHOOK_PROTOCOL_INFO[completion.protocol].keyMode, customSender)
                   ? '외부 서비스에 위 수신 URL을 등록한 뒤 발급된 Signing Secret을 아래에 붙여 넣으면 즉시 덮어씁니다.'
                   : '외부 서비스에 이미 설정된 시크릿을 쓰려면 아래에 붙여 넣어 바로 교체하세요.'}
               </span>
@@ -3733,7 +3748,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
       <div className="pb-wiz-box">
         <span className="pb-wiz-label">다음에 이렇게 쓰세요</span>
         <ol className="pb-wiz-checklist">
-          ${completion.choice.setupSteps.map((line, i) => html`<li key=${i}>${line}</li>`)}
+          ${completedGuide.setupSteps.map((line, i) => html`<li key=${i}>${line}</li>`)}
         </ol>
       </div>
 

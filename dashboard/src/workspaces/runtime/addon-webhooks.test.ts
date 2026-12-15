@@ -827,6 +827,45 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
     expect(view.container.querySelector('form[data-subscribe-output="received"]')).toBeNull()
   })
 
+  it('keeps issued secrets, fresh ports and the optional Linear default distinct from existing settings', () => {
+    const view = render(html`
+      <${AddonWebhooksPanel}
+        fileName="webhook.toml"
+        installationId="webhook"
+        runId="default"
+        ports=${[{ id: 'incoming', direction: 'inbound', port: 'received' }]}
+        inventory=${sampleInventory({
+          bindings: [
+            sampleBinding({ id: 'vercel-events', protocol: 'vercel_v1', port: 'vercel_event', timestampToleranceSeconds: null }),
+            sampleBinding({ id: 'linear', protocol: 'linear_v1', port: 'linear_event', timestampToleranceSeconds: null }),
+          ],
+        })}
+        inventoryState="ready"
+        inventoryError=${null}
+        lockedReason=${null}
+        onEditDeclaration=${vi.fn(async () => true)}
+        onRefreshInventory=${vi.fn()}
+        onCredentialProvisioned=${vi.fn()}
+      />
+    `)
+
+    fireEvent.click(view.getByTestId('webhook-key-btn-vercel-events'))
+    expect(view.queryByTestId('webhook-key-generate-vercel-events')).toBeNull()
+    fireEvent.click(view.getByTestId('webhook-preset-vercel-in'))
+    const form = () => view.getByTestId('addon-webhook-editor-form')
+    const port = () => form().querySelector<HTMLInputElement>('input[list]')!
+    expect(port().value).toBe('vercel_event_2')
+    fireEvent.input(port(), { target: { value: 'vercel_event' } })
+    expect(form().querySelector('[role="status"]')).not.toBeNull()
+    fireEvent.click(view.getByTestId('webhook-preset-linear-in'))
+    const tolerance = () => form().querySelector<HTMLInputElement>('input[type=number]')!
+    expect(tolerance().value).toBe('300')
+    fireEvent.input(tolerance(), { target: { value: '' } })
+    expect(tolerance().value).toBe('')
+    fireEvent.click(view.getByTestId('webhook-edit-btn-linear'))
+    expect(tolerance().value).toBe('')
+  })
+
   it('opens quick GitHub preset and curl preview in AddonWebhooksPanel', async () => {
     const view = render(html`
       <${AddonWebhooksPanel}

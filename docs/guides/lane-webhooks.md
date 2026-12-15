@@ -277,8 +277,29 @@ For ingress, set a positive `timestamp_tolerance_seconds` to match the sender's
 clock agreement. Use `whsec_` followed by canonical Base64 of a 24–64 byte
 key. The adapter accepts one trailing newline in a key file. It verifies
 `webhook-id`, `webhook-timestamp` and the exact body against
-`webhook-signature`. Configure the timestamp tolerance only on Standard
-inbound connections. [Standard Webhooks specification](https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md)
+`webhook-signature`. The [Svix branded headers](https://docs.svix.com/receiving/verifying-payloads/how-manual)
+`svix-id`, `svix-timestamp` and `svix-signature` are also accepted as a complete
+set. Send one set per request. Outbound deliveries use the standard names.
+[Standard Webhooks specification](https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md)
+
+## Connecting a service
+
+In Patchbay, select the sender and direction. Copy the inbound URL into the
+service. If it issues a secret only after registering that URL, replace the
+temporary key in the last step. Key approval only confirms local storage.
+For automatic Linear registration the host supplies the key directly.
+
+| Sender | Inbound protocol | What to configure |
+| --- | --- | --- |
+| [Vercel](https://vercel.com/docs/headers/request-headers#x-vercel-signature) | `vercel_v1` | Use the Webhook Secret for `X-Vercel-Signature`. The signed event ID distinguishes deployments. This profile only receives events. |
+| [Sentry](https://docs.sentry.io/organization/integrations/integration-platform/webhooks/) | `hmac_sha256_v1` | Supply the integration's Client Secret for `Sentry-Hook-Signature`. Identical bodies forwarded under different request IDs share one receipt. |
+| Shopify | `hmac_sha256_v1` | Supply the app's Client Secret for `X-Shopify-Hmac-Sha256`. |
+| Custom sender | `hmac_sha256_v1` | Share a generated secret with your sender and sign the original body. For outbound deliveries MASC sends `X-Signature-256` and `X-Delivery-Id`. |
+| Linear | `linear_v1` | New inbound setups check `webhookTimestamp` within 300 seconds by default. An empty optional tolerance disables this check. |
+
+Each new HTTP binding in a dynamic module suggests an unused port. Reusing
+an inbound port deliberately shares its cables. Use a separate port for each
+tenant if the recipients differ. Verify routing with the first delivery.
 
 ## Outgoing delivery and recovery
 

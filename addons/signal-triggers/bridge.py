@@ -187,7 +187,7 @@ class MascWebhookSender:
             headers["Idempotency-Key"] = deliv
         elif self.protocol == "vercel_v1":
             # Vercel carries the delivery id inside the signed JSON.
-            event = {"id": deliv, **payload}
+            event = {"id": deliv, "type": "masc.signal", "payload": payload}
             body = json.dumps(event, separators=(",", ":"), allow_nan=False).encode("utf-8")
             headers["X-Vercel-Signature"] = hmac.new(self.secret.encode("utf-8"), body, hashlib.sha1).hexdigest()
         elif self.protocol == "hmac_sha256_v1":

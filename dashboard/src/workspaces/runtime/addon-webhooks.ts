@@ -28,9 +28,10 @@ import {
   type WebhookSpec,
 } from './addon-inputs'
 
-import { WEBHOOK_PROTOCOLS, WEBHOOK_PROTOCOL_INFO } from './webhook-protocols'
+import { WEBHOOK_PROTOCOLS, WEBHOOK_PROTOCOL_INFO, webhookGuide } from './webhook-protocols'
 export {
   WEBHOOK_PROTOCOLS, WEBHOOK_PROTOCOL_INFO, WEBHOOK_QUICK_PRESETS, webhookDefaults, webhookSupports,
+  DEFAULT_STANDARD_TOLERANCE_SECONDS, needsWebhookKey, freeWebhookPort, uniqueWebhookName, webhookGuide, webhookKeyPrompt, webhookTolerance,
   type WebhookPresetTemplate, type WebhookProtocolInfo, type ToleranceMode,
 } from './webhook-protocols'
 
@@ -42,7 +43,6 @@ export const WEBHOOK_TUNNEL_START_PATH = '/api/v1/lane-addons/webhook-tunnel/sta
 export const WEBHOOK_TUNNEL_STOP_PATH = '/api/v1/lane-addons/webhook-tunnel/stop'
 export const WEBHOOK_REMOTE_TARGETS_PATH = '/api/v1/lane-addons/webhook-remote/targets'
 export const WEBHOOK_REMOTE_REGISTER_PATH = '/api/v1/lane-addons/webhook-remote/register'
-export const DEFAULT_STANDARD_TOLERANCE_SECONDS = 300
 
 export function isDynamicWebhookPackage(packageId: string): boolean {
   return packageId === 'webhook' || packageId === 'signal-triggers'
@@ -73,9 +73,9 @@ export interface CredentialStatusDisplay {
 
 export const WEBHOOK_CREDENTIAL_STATUS_INFO: Readonly<Record<WebhookCredentialStatus, CredentialStatusDisplay>> = {
   ready: {
-    label: '키 준비됨',
+    label: '호스트 키 저장됨',
     tone: 'ok',
-    detail: '호스트가 서명 키와 선언 승인 상태를 확인했습니다.',
+    detail: '호스트에 키를 저장하고 선언을 승인했습니다. 외부 서비스의 등록 상태는 별도로 확인하세요.',
   },
   missing: {
     label: '키 미설정',
@@ -1654,8 +1654,8 @@ export function protocolShortLabel(protocol: WebhookProtocol): string {
   return WEBHOOK_PROTOCOL_INFO[protocol].shortLabel
 }
 
-export function protocolSignatureGuide(protocol: WebhookProtocol, toleranceSeconds: number | null): string {
-  const info = WEBHOOK_PROTOCOL_INFO[protocol]
+export function protocolSignatureGuide(protocol: WebhookProtocol, toleranceSeconds: number | null, direction: 'inbound' | 'outbound' = 'inbound'): string {
+  const info = webhookGuide(protocol, direction)
   const tol = toleranceSeconds !== null ? ` · 허용 오차 ${toleranceSeconds}초` : ''
   return `${info.headerSpec}${tol}`
 }

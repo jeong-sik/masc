@@ -373,6 +373,13 @@ class SignalTriggersTests(unittest.TestCase):
                 self.assertEqual(headers["Authorization"], "Bearer test-secret-key")
             elif proto == "vercel_v1":
                 self.assertEqual(json.loads(body)["id"], "deliv-1")
+                obj = {"id": "object-42", "trigger_kind": "udp"}
+                first = sender.build_request(obj, delivery_id="event-1")
+                second = sender.build_request(obj, delivery_id="event-2")
+                self.assertEqual(json.loads(first[0])["id"], "event-1")
+                self.assertEqual(json.loads(second[0])["id"], "event-2")
+                self.assertEqual(json.loads(second[0])["payload"]["id"], "object-42")
+                self.assertEqual(first, sender.build_request(obj, delivery_id="event-1"))
                 self.assertEqual(headers["X-Vercel-Signature"], hmac.new(sec.encode(), body, hashlib.sha1).hexdigest())
             elif proto == "hmac_sha256_v1":
                 self.assertTrue(headers["X-Signature-256"].startswith("sha256="))

@@ -18,6 +18,7 @@ import { PULSE_HOP_DURATION_MS } from './patchbay-signal-flow'
 import { PatchbayWebhooksDrawer } from './patchbay-webhooks-drawer'
 import {
   filterWizardTriggers,
+  WIZARD_TRIGGER_CHOICES,
   PatchbayTriggerWizard,
   type WizardWireOutcome,
 } from './patchbay-trigger-wizard'
@@ -3242,6 +3243,30 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     await act(async () => { fireEvent.submit(setup) })
     expect(view.getByTestId('pb-trigger-wizard-done').textContent).not.toContain('발급된 키 등록 필요')
     expect(view.queryByTestId('pb-wiz-replace-secret-form')).toBeNull()
+
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-add-another')) })
+    fireEvent.click(view.getByTestId('pb-wiz-cat-http_webhook'))
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-quick-wh-hmac')) })
+    expect(view.getByTestId('pb-wiz-replace-secret-form')).not.toBeNull()
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-add-another')) })
+    fireEvent.click(view.getByTestId('pb-wiz-cat-http_webhook'))
+    fireEvent.click(view.getByTestId('pb-wiz-choice-wh-hmac'))
+    fireEvent.click(view.getByTestId('pb-wiz-custom-sender'))
+    await act(async () => { fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2')) })
+    expect(view.getByTestId('pb-trigger-wizard-done').textContent).not.toContain('발급된 키 등록 필요')
+    expect(view.queryByTestId('pb-wiz-replace-secret-form')).toBeNull()
+
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-add-another')) })
+    fireEvent.click(view.getByTestId('pb-wiz-cat-http_webhook'))
+    fireEvent.click(view.getByTestId('pb-wiz-choice-wh-hmac'))
+    fireEvent.input(view.getByTestId('pb-wiz-secret'), { target: { value: 'provider-key-inbound' } })
+    fireEvent.click(view.getByTestId('pb-wiz-dir-outbound'))
+    expect((view.getByTestId('pb-wiz-secret') as HTMLInputElement).value).not.toBe('provider-key-inbound')
+    fireEvent.input(view.getByTestId('pb-wiz-destination'), { target: { value: 'https://example.test/events' } })
+    await act(async () => { fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2')) })
+    const sent = view.getByTestId('pb-trigger-wizard-done').textContent
+    expect(sent).toContain('X-Delivery-Id')
+    expect(sent).not.toContain('Shopify')
   })
 
   it('routes 1-click quick connect to Step 2 instead of silently escalating a disabled declaration', async () => {
@@ -3614,12 +3639,25 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-quick-wh-linear')) })
     fireEvent.click(view.getByText('특정 팀 선택'))
     expect((view.getByTestId('pb-wiz-remote-team-select') as HTMLSelectElement).value).toBe('team-1')
+    expect(view.queryByTestId('pb-wiz-replace-secret-form')).not.toBeNull()
     if (all) fireEvent.click(view.getByText('모든 공개 팀'))
     await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-remote-submit')) })
     expect(registerPayloads).toHaveLength(1)
     expect(registerPayloads[0]).toMatchObject({ provider: 'linear', all_public_teams: all })
+    expect(view.queryByTestId('pb-wiz-replace-secret-form')).toBeNull()
+    expect(view.getByTestId('pb-trigger-wizard-done').textContent).not.toContain('발급된 키 등록 필요')
     if (all) expect(registerPayloads[0]).not.toHaveProperty('team_id')
     else expect(registerPayloads[0]?.team_id).toBe('team-1')
+  })
+
+  it('keeps the existing key pending when Linear creation cannot be confirmed', async () => {
+    const { view, registerPayloads } = renderRemoteWizard(true, 1)
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-cat-http_webhook')) })
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-quick-wh-linear')) })
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-remote-submit')) })
+    expect(registerPayloads).toHaveLength(1)
+    expect(view.queryByTestId('pb-wiz-replace-secret-form')).not.toBeNull()
+    expect(view.getByTestId('pb-trigger-wizard-done').textContent).toContain('발급된 키 등록 필요')
   })
 
   it('does not reuse a previous Linear team list after a failed change of Keeper', async () => {

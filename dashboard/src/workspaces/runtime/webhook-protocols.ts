@@ -2,6 +2,11 @@
 // these same directions, public labels and suggested ports.
 export type ToleranceMode = 'required' | 'optional' | 'forbidden'
 
+type Direction = 'inbound' | 'outbound'
+type KeyMode = 'shared' | 'issued' | 'mixed' | 'approval'
+
+export const DEFAULT_STANDARD_TOLERANCE_SECONDS = 300
+
 export interface WebhookProtocolInfo {
   readonly id: string
   readonly label: string
@@ -12,7 +17,8 @@ export interface WebhookProtocolInfo {
   readonly popular: boolean
   readonly keywords: readonly string[]
   readonly setupSteps: readonly string[]
-  readonly providerKey: boolean
+  readonly keyMode: KeyMode
+  readonly outboundSpec?: string
   readonly urlToken: boolean
   readonly providers: readonly string[]
   readonly inboundSupported: boolean
@@ -35,13 +41,14 @@ const catalog = {
     keywords: ['github', 'gitea', 'forgejo', 'pr', 'push', 'issue', 'webhook', '깃헙'],
     defaultDirection: 'inbound',
     inboundId: 'github-events',
-    providerKey: false,
+    keyMode: 'shared',
     urlToken: false,
     shortLabel: 'GitHub',
     providers: ['GitHub', 'Gitea', 'Forgejo'],
     inboundSupported: true,
     outboundSupported: true,
     toleranceMode: 'forbidden',
+    outboundSpec: 'X-Hub-Signature-256 · X-GitHub-Delivery · X-GitHub-Event masc.patchbay',
     headerSpec: 'X-Hub-Signature-256: sha256=<hex> · X-GitHub-Delivery',
     keyPlaceholder: 'GitHub Webhook Secret 입력 또는 랜덤 생성',
     keyHint: 'GitHub 저장소 Settings → Webhooks 의 Secret 값과 동일한 문자열을 저장하세요.',
@@ -62,22 +69,22 @@ const catalog = {
     keywords: ['slack', '슬랙', '알림', '멘션', 'incoming webhook', 'events api'],
     defaultDirection: 'outbound',
     inboundId: 'slack-events',
-    providerKey: true,
+    keyMode: 'issued',
     urlToken: true,
     shortLabel: 'Slack',
     providers: ['Slack Events API', 'Slack Incoming Webhook'],
     inboundSupported: true,
     outboundSupported: true,
     toleranceMode: 'required',
+    outboundSpec: 'Slack Incoming Webhook · JSON',
     headerSpec: 'X-Slack-Request-Timestamp + X-Slack-Signature: v0=<hex> (url_verification 자동 응답)',
-    keyPlaceholder: 'Slack Signing Secret 입력 또는 랜덤 생성',
-    keyHint: '수신은 Slack App의 Signing Secret을, Slack Incoming Webhook 발신은 승인용 랜덤 키를 생성해 저장하세요.',
+    keyPlaceholder: 'Slack Signing Secret',
+    keyHint: 'Slack 앱의 Basic Information에서 Signing Secret을 복사해 저장하세요.',
     destinationPlaceholder: 'https://hooks.slack.com/services/T000/B000/XXXX',
     suggestedInboundPort: 'slack_event',
     suggestedOutboundPort: 'notify_slack',
     setupSteps: [
-      '발신: Slack App → Incoming Webhooks 에서 받은 https://hooks.slack.com/services/... URL을 입력하면 완료됩니다.',
-      '수신: Slack App → Event Subscriptions → Request URL 에 아래 수신 주소를 넣고 Signing Secret 을 키로 저장하세요 (url_verification 자동 응답).',
+      'Slack App → Event Subscriptions → Request URL 에 아래 수신 주소를 넣고 Signing Secret 을 키로 저장하세요 (url_verification 자동 응답).',
     ],
   },
   discord_v1: {
@@ -88,7 +95,7 @@ const catalog = {
     keywords: ['discord', '디스코드', '알림', 'embed', '채널'],
     defaultDirection: 'outbound',
     inboundId: '',
-    providerKey: false,
+    keyMode: 'approval',
     urlToken: true,
     shortLabel: 'Discord',
     providers: ['Discord Webhook'],
@@ -114,13 +121,14 @@ const catalog = {
     keywords: ['gitlab', 'n8n', 'zapier', 'make', 'grafana', 'alertmanager', 'bearer', 'token', '토큰'],
     defaultDirection: 'inbound',
     inboundId: 'token-hook',
-    providerKey: false,
+    keyMode: 'shared',
     urlToken: false,
     shortLabel: 'Bearer/Token',
     providers: ['GitLab', 'Grafana', 'Alertmanager', 'n8n', '사용자 지정 인증 헤더'],
     inboundSupported: true,
     outboundSupported: true,
     toleranceMode: 'forbidden',
+    outboundSpec: 'Authorization Bearer · X-Webhook-Token',
     headerSpec: 'Authorization: Bearer <token> / X-Webhook-Token / X-Gitlab-Token / X-Api-Key',
     keyPlaceholder: '공유 토큰 문자열 입력 또는 랜덤 생성',
     keyHint: 'GitLab X-Gitlab-Token 또는 Authorization: Bearer 헤더로 전송하는 서비스와 바로 연결됩니다.',
@@ -140,7 +148,7 @@ const catalog = {
     keywords: ['stripe', '결제', '구독', '스트라이프', 'whsec'],
     defaultDirection: 'inbound',
     inboundId: 'stripe-events',
-    providerKey: true,
+    keyMode: 'issued',
     urlToken: false,
     shortLabel: 'Stripe',
     providers: ['Stripe'],
@@ -166,13 +174,14 @@ const catalog = {
     keywords: ['linear', '이슈', '리니어', '티켓'],
     defaultDirection: 'inbound',
     inboundId: 'linear-events',
-    providerKey: true,
+    keyMode: 'issued',
     urlToken: false,
     shortLabel: 'Linear',
     providers: ['Linear'],
     inboundSupported: true,
     outboundSupported: true,
     toleranceMode: 'optional',
+    outboundSpec: 'Linear-Signature · Linear-Delivery',
     headerSpec: 'Linear-Signature: <hex> · Linear-Delivery (webhookTimestamp 선택 검증)',
     keyPlaceholder: 'lin_wh_... (Linear Signing Secret)',
     keyHint: 'Linear Settings → API → Webhooks 의 Signing secret을 그대로 저장하세요.',
@@ -194,7 +203,7 @@ const catalog = {
     keywords: ['deployment', 'preview', '배포', '빌드', '버셀'],
     defaultDirection: 'inbound',
     inboundId: 'vercel-events',
-    providerKey: true,
+    keyMode: 'issued',
     urlToken: false,
     inboundSupported: true,
     outboundSupported: false,
@@ -218,16 +227,17 @@ const catalog = {
     keywords: ['shopify', 'sentry', 'hmac', 'sha256', 'custom'],
     defaultDirection: 'inbound',
     inboundId: 'hmac-hook',
-    providerKey: false,
+    keyMode: 'mixed',
     urlToken: false,
     shortLabel: 'HMAC-256',
     providers: ['Shopify', 'Sentry', 'Custom HMAC'],
     inboundSupported: true,
     outboundSupported: true,
     toleranceMode: 'forbidden',
+    outboundSpec: 'X-Signature-256 · X-Delivery-Id',
     headerSpec: 'X-Signature-256 · X-Hub-Signature-256 · X-Shopify-Hmac-Sha256 · Sentry-Hook-Signature',
     keyPlaceholder: '공유 HMAC-SHA256 시크릿 문자열',
-    keyHint: 'Hex·sha256=Hex·Base64 형식의 HMAC-SHA256 서명 헤더를 자동 인식합니다.',
+    keyHint: 'Shopify와 Sentry는 앱의 Client Secret을 붙여 넣으세요. 직접 구현한 발신기에는 공유 키를 생성할 수 있습니다.',
     destinationPlaceholder: 'https://receiver.example/hmac-webhook',
     suggestedInboundPort: 'hmac_event',
     suggestedOutboundPort: 'send_hmac',
@@ -244,16 +254,17 @@ const catalog = {
     keywords: ['standard', 'svix', 'clerk', 'resend', 'openai', 'whsec'],
     defaultDirection: 'inbound',
     inboundId: 'standard-hook',
-    providerKey: true,
+    keyMode: 'mixed',
     urlToken: false,
     shortLabel: 'Standard',
     providers: ['Standard Webhooks', 'Svix', 'Clerk', 'Resend', 'OpenAI'],
     inboundSupported: true,
     outboundSupported: true,
     toleranceMode: 'required',
+    outboundSpec: 'webhook-id · webhook-timestamp · webhook-signature',
     headerSpec: 'webhook-id · webhook-timestamp · webhook-signature 또는 svix-id · svix-timestamp · svix-signature',
     keyPlaceholder: 'whsec_... (Base64 24~64바이트)',
-    keyHint: 'Standard Webhooks 1.0 규격의 whsec_<base64> 대칭 키를 입력하세요.',
+    keyHint: '서비스가 발급한 whsec_<base64> 키를 입력하세요. 직접 구현한 발신기에는 공유 키를 생성할 수 있습니다.',
     destinationPlaceholder: 'https://receiver.example/standard-webhook',
     suggestedInboundPort: 'standard_event',
     suggestedOutboundPort: 'send_standard',
@@ -270,7 +281,7 @@ const catalog = {
     keywords: ['masc', 'relay', '릴레이', '서명', '커스텀'],
     defaultDirection: 'inbound',
     inboundId: 'masc-relay',
-    providerKey: false,
+    keyMode: 'shared',
     urlToken: false,
     shortLabel: 'MASC',
     providers: ['MASC Relay'],
@@ -303,6 +314,66 @@ export function webhookDefaults(protocol: WebhookProtocol, direction: 'inbound' 
   const info = WEBHOOK_PROTOCOL_INFO[protocol]
   const port = direction === 'inbound' ? info.suggestedInboundPort : info.suggestedOutboundPort
   return { port, id: direction === 'inbound' ? info.inboundId : port.replaceAll('_', '-') }
+}
+
+export function webhookGuide(protocol: WebhookProtocol, direction: Direction): WebhookProtocolInfo {
+  const info = WEBHOOK_PROTOCOL_INFO[protocol]
+  if (direction === 'inbound' || !info.outboundSupported || !info.inboundSupported) return info
+  const headerSpec = info.outboundSpec ?? info.headerSpec
+  if (info.urlToken) {
+    return {
+      ...info, headerSpec, providers: ['Slack Incoming Webhook'], keyMode: 'approval',
+      label: 'Slack 채널 알림', summary: '저장한 Incoming Webhook 주소로 채널 메시지를 보냅니다.',
+      keyPlaceholder: '발신 승인용 키',
+      keyHint: '토큰은 대상 URL에 포함됩니다. MASC의 발신 승인용 키를 생성해 저장하세요.',
+      setupSteps: [
+        'Slack 앱의 Incoming Webhooks에서 채널과 대상 URL을 확인하세요.',
+        '연결된 출력에서 이벤트를 보내고 Slack에서 메시지를 확인하세요.',
+      ],
+    }
+  }
+  return {
+    ...info, headerSpec, providers: [`${info.shortLabel} 형식의 수신 서버`], keyMode: 'shared',
+    label: `${info.shortLabel} 형식으로 발신`,
+    summary: `지정한 서버에 ${headerSpec} 헤더를 포함한 POST 요청을 보냅니다.`,
+    keyHint: '수신 서버가 검증할 키와 동일한 값을 저장하세요.',
+    keyPlaceholder: protocol === 'standard_v1' ? info.keyPlaceholder : '수신 서버와 공유할 키',
+    setupSteps: [
+      `발신 대상이 ${headerSpec} 형식으로 요청을 검증하도록 같은 키를 저장하세요.`,
+      '연결한 출력에서 이벤트를 보내고 대상 서버의 수신 기록을 확인하세요.',
+    ],
+  }
+}
+
+export function needsWebhookKey(mode: KeyMode, customSender = false): boolean {
+  return mode === 'issued' || (mode === 'mixed' && !customSender)
+}
+
+export function webhookKeyPrompt(mode: KeyMode) {
+  switch (mode) {
+    case 'issued': return { action: null, hint: '' }
+    case 'approval': return { action: '승인 키 생성', hint: '호스트가 발신을 승인하는 데 쓰는 키입니다. 외부에 복사할 필요가 없습니다.' }
+    case 'mixed': return { action: '직접 만든 발신기용 키 생성', hint: '직접 만든 발신기에만 이 키를 복사하세요. 외부 서비스에는 해당 서비스가 발급한 키를 사용하세요.' }
+    case 'shared': return { action: '랜덤 키 생성', hint: '저장 전에 키를 복사하고 상대편에도 같은 키를 등록하세요.' }
+  }
+}
+
+export function webhookTolerance(protocol: WebhookProtocol, direction: Direction): string {
+  return direction === 'inbound' && WEBHOOK_PROTOCOL_INFO[protocol].toleranceMode !== 'forbidden'
+    ? String(DEFAULT_STANDARD_TOLERANCE_SECONDS)
+    : ''
+}
+
+export function uniqueWebhookName(base: string, existing: ReadonlySet<string>, separator: '-' | '_'): string {
+  if (!existing.has(base)) return base
+  let n = 2
+  while (existing.has(`${base}${separator}${n}`)) n += 1
+  return `${base}${separator}${n}`
+}
+
+export function freeWebhookPort(base: string, direction: Direction,
+  bindings: readonly { direction: Direction, port: string }[]): string {
+  return uniqueWebhookName(base, new Set(bindings.filter(b => b.direction === direction).map(b => b.port)), '_')
 }
 
 export interface WebhookPresetTemplate {

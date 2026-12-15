@@ -23,7 +23,8 @@ import {
   provisionKeeperWebhookKey,
   validateWebhookKey,
   WEBHOOK_CREDENTIAL_STATUS_INFO,
-  WEBHOOK_PROTOCOL_INFO,
+  webhookGuide,
+  webhookKeyPrompt,
   type KeeperWebhookConnection,
   type KeeperWebhooksPayload,
 } from '../runtime/addon-webhooks'
@@ -286,6 +287,8 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
           <ul className="rack-wh-list" aria-label="Keeper Webhook 연결">
             ${connections.map((conn) => {
               const rowKey = `${conn.installationId}:${conn.bindingId}`
+              const protoInfo = webhookGuide(conn.protocol, conn.direction)
+              const prompt = webhookKeyPrompt(protoInfo.keyMode)
               const statusInfo = WEBHOOK_CREDENTIAL_STATUS_INFO[conn.credentialStatus]
               const isOpen = activeKey === rowKey
               const canApproveNow = conn.canProvision && conn.enabled && conn.operatorAuthority
@@ -300,7 +303,7 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
                       <span className="rack-wh-port">${conn.direction === 'inbound' ? '출력' : '동작'} <bdi className="mono">${conn.port}</bdi></span>
                     </div>
                     <div className="rack-wh-row-badges">
-                      <span className="rack-wh-chip" title=${WEBHOOK_PROTOCOL_INFO[conn.protocol].providers.join(', ')}>
+                      <span className="rack-wh-chip" title=${protoInfo.providers.join(', ')}>
                         ${protocolShortLabel(conn.protocol)} · <span className="mono">${conn.protocol}</span>
                       </span>
                       <span className="rack-wh-pill" data-tone=${statusInfo.tone} title=${statusInfo.detail}>${statusInfo.label}</span>
@@ -323,7 +326,7 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
                     `}
                     <div className="rack-wh-meta-line">
                       <span className="rack-wh-meta-k">서명 규격</span>
-                      <span>${protocolSignatureGuide(conn.protocol, conn.timestampToleranceSeconds)} · secret <bdi className="mono">${conn.secretName}</bdi></span>
+                      <span>${protocolSignatureGuide(conn.protocol, conn.timestampToleranceSeconds, conn.direction)} · secret <bdi className="mono">${conn.secretName}</bdi></span>
                     </div>
                     <div className="rack-wh-meta-line">
                       <span className="rack-wh-meta-k">Patchbay</span>
@@ -372,6 +375,7 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
                         <strong>${conn.bindingId} 서명 키 승인 (Write-only)</strong>
                         <span className="rack-wh-key-note">현재 선언 리비전(${conn.sourceRevision.slice(0, 12)})에 대해 승인됩니다.</span>
                       </div>
+                      <div className="rack-wh-key-note">${protoInfo.keyHint}</div>
                       <div className="rack-wh-key-row">
                         <input
                           type=${keyVisible ? 'text' : 'password'}
@@ -379,7 +383,7 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
                           autoComplete="off"
                           spellCheck=${false}
                           aria-label=${`${conn.bindingId} 서명 키`}
-                          placeholder=${WEBHOOK_PROTOCOL_INFO[conn.protocol].keyPlaceholder}
+                          placeholder=${protoInfo.keyPlaceholder}
                           value=${keyInput}
                           disabled=${keyBusy}
                           onInput=${(event: SyntheticEvent) => {
@@ -391,7 +395,7 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
                         <button type="button" className="btn-ghost" disabled=${keyBusy} onClick=${() => setKeyVisible((v) => !v)}>
                           ${keyVisible ? '숨기기' : '보기'}
                         </button>
-                        <button
+                        ${prompt.action && html`<button
                           type="button"
                           className="btn-ghost"
                           disabled=${keyBusy}
@@ -402,7 +406,7 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
                             setKeyGenerated(true)
                             setKeyError(null)
                           }}
-                        >랜덤 키 생성</button>
+                        >${prompt.action}</button>`}
                         ${keyInput !== '' && html`
                           <button type="button" className="btn-ghost" disabled=${keyBusy} onClick=${() => void copyText('서명 키', keyInput)}>
                             키 복사
@@ -410,7 +414,7 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
                         `}
                       </div>
                       ${keyGenerated && html`
-                        <div className="rack-wh-key-note">외부 서비스에도 같은 키를 등록할 수 있도록 저장 전에 키를 복사해 두세요.</div>
+                        <div className="rack-wh-key-note">${prompt.hint}</div>
                       `}
                       ${keyValidation !== null && html`<div className="rack-reason">${keyValidation}</div>`}
                       ${keyError !== null && html`<div className="ap-error" role="alert">${keyError}</div>`}

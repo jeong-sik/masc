@@ -34,6 +34,11 @@ import {
   WEBHOOK_CREDENTIAL_STATUS_INFO,
   WEBHOOK_PROTOCOL_INFO,
   webhookSupports,
+  webhookGuide,
+  webhookKeyPrompt,
+  webhookTolerance,
+  uniqueWebhookName,
+  freeWebhookPort,
   WEBHOOK_PROTOCOLS,
   WEBHOOK_QUICK_PRESETS,
   type WebhookBindingInventory,
@@ -89,28 +94,12 @@ const DYNAMIC_OUTBOUND_PORT_SUGGESTIONS = [
   'trigger_webhook',
 ] as const
 
-function uniqueId(base: string, existing: readonly WebhookBindingInventory[]): string {
-  if (!existing.some((b) => b.id === base)) return base
-  let n = 2
-  while (existing.some((b) => b.id === `${base}-${n}`)) n += 1
-  return `${base}-${n}`
-}
-
-function uniquePort(base: string, direction: 'inbound' | 'outbound', existing: readonly WebhookBindingInventory[]): string {
-  if (direction === 'inbound') return base
-  if (!existing.some((b) => b.direction === 'outbound' && b.port === base)) return base
-  let n = 2
-  while (existing.some((b) => b.direction === 'outbound' && b.port === `${base}_${n}`)) n += 1
-  return `${base}_${n}`
-}
-
 function initialDraft(
   inventory: WebhookDeclarationInventory | null,
   editing: WebhookBindingInventory | null,
   preset?: WebhookPresetTemplate,
 ): WebhookDraft {
   if (editing !== null) {
-    const info = WEBHOOK_PROTOCOL_INFO[editing.protocol]
     return {
       id: editing.id,
       direction: editing.direction,
@@ -122,23 +111,20 @@ function initialDraft(
       secretName: editing.secretName,
       timestampToleranceSeconds: editing.timestampToleranceSeconds !== null
         ? String(editing.timestampToleranceSeconds)
-        : info.toleranceMode === 'required'
-          ? String(DEFAULT_STANDARD_TOLERANCE_SECONDS)
-          : '',
+        : ''
     }
   }
   const existingBindings = inventory?.bindings ?? []
   const existingIdentity = existingBindings[0]?.identity
   const allowDynamic = inventory?.allowDynamicPorts ?? false
   if (preset !== undefined) {
-    const id = uniqueId(preset.defaultId, existingBindings)
+    const id = uniqueWebhookName(preset.defaultId, new Set(existingBindings.map(b => b.id)), '-')
     const fallbackPort = preset.direction === 'inbound'
       ? (inventory?.availableOutputs[0] ?? 'received')
       : (inventory?.availableActions[0] ?? 'send')
     const port = allowDynamic
-      ? uniquePort(preset.defaultPort, preset.direction, existingBindings)
+      ? freeWebhookPort(preset.defaultPort, preset.direction, existingBindings)
       : fallbackPort
-    const info = WEBHOOK_PROTOCOL_INFO[preset.protocol]
     return {
       id,
       direction: preset.direction,
@@ -148,14 +134,16 @@ function initialDraft(
       keeperName: existingIdentity?.kind === 'keeper' ? existingIdentity.keeper : '',
       protocol: preset.protocol,
       secretName: `${id}_key`,
-      timestampToleranceSeconds: preset.direction === 'inbound' && info.toleranceMode === 'required' ? String(DEFAULT_STANDARD_TOLERANCE_SECONDS) : '',
+      timestampToleranceSeconds: webhookTolerance(preset.protocol, preset.direction),
     }
   }
   const defaultOutput = inventory?.availableOutputs[0] ?? 'received'
   return {
     id: '',
     direction: 'inbound',
-    port: defaultOutput,
+    port: allowDynamic
+      ? freeWebhookPort(WEBHOOK_PROTOCOL_INFO.github_v1.suggestedInboundPort, 'inbound', existingBindings)
+      : defaultOutput,
     destination: '',
     identityKind: existingIdentity?.kind ?? 'installation',
     keeperName: existingIdentity?.kind === 'keeper' ? existingIdentity.keeper : '',
@@ -171,6 +159,11 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editingRevision, setEditingRevision] = useState<string | null>(null)
   const [draft, setDraft] = useState<WebhookDraft>(() => initialDraft(inventory, null))
+  const editField = (field: 'port' | 'keeperName' | 'secretName' | 'timestampToleranceSeconds' | 'destination') =>
+    (event: SyntheticEvent) => {
+      const value = (event.currentTarget as HTMLInputElement | HTMLSelectElement).value
+      setDraft(cur => ({ ...cur, [field]: value }))
+    }
   const [formError, setFormError] = useState<string | null>(null)
   const [formBusy, setFormBusy] = useState(false)
 
@@ -437,7 +430,10 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
   const portChoices = draft.direction === 'inbound'
     ? (inventory?.availableOutputs ?? ['received'])
     : (inventory?.availableActions ?? ['send'])
-  const draftProtocolInfo = WEBHOOK_PROTOCOL_INFO[draft.protocol]
+  const draftProtocolInfo = webhookGuide(draft.protocol, draft.direction)
+  const otherBindings = (bindings ?? []).filter(b => b.id !== editingId)
+  const sharedPort = draft.direction === 'inbound' && otherBindings.some(b =>
+    b.direction === draft.direction && b.port === draft.port.trim())
   const protocolOptions = WEBHOOK_PROTOCOLS.filter((p) =>
     webhookSupports(p, draft.direction),
   )
@@ -559,7 +555,8 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
         <ul className="rack-wh-list" aria-label="저장된 Webhook 연결">
           ${bindings.map((binding) => {
             const statusInfo = WEBHOOK_CREDENTIAL_STATUS_INFO[binding.credentialStatus]
-            const protoInfo = WEBHOOK_PROTOCOL_INFO[binding.protocol]
+            const protoInfo = webhookGuide(binding.protocol, binding.direction)
+            const prompt = webhookKeyPrompt(protoInfo.keyMode)
             const activityLink = canAccessAdmin(session) && inventory
               ? '#' + connectorTimelinePath({ kind: 'webhook', installation: inventory.installationId, binding: binding.id })
               : null
@@ -604,7 +601,7 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
                   `}
                   <div className="rack-wh-meta-line">
                     <span className="rack-wh-meta-k">서명 규격</span>
-                    <span>${protocolSignatureGuide(binding.protocol, binding.timestampToleranceSeconds)} · secret <bdi className="mono">${binding.secretName}</bdi></span>
+                    <span>${protocolSignatureGuide(binding.protocol, binding.timestampToleranceSeconds, binding.direction)} · secret <bdi className="mono">${binding.secretName}</bdi></span>
                   </div>
                   <div className="rack-wh-meta-line">
                     <span className="rack-wh-meta-k">호환 서비스</span>
@@ -769,7 +766,7 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
                       <button type="button" className="btn-ghost" disabled=${keyBusy} onClick=${() => setKeyVisible((v) => !v)}>
                         ${keyVisible ? '숨기기' : '보기'}
                       </button>
-                      <button
+                      ${prompt.action && html`<button
                         type="button"
                         className="btn-ghost"
                         data-testid=${`webhook-key-generate-${binding.id}`}
@@ -781,7 +778,7 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
                           setKeyGenerated(true)
                           setKeyError(null)
                         }}
-                      >랜덤 키 생성</button>
+                      >${prompt.action}</button>`}
                       ${keyValue !== '' && html`
                         <button type="button" className="btn-ghost" disabled=${keyBusy} onClick=${() => void copyText('서명 키', keyValue)}>
                           키 복사
@@ -789,7 +786,7 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
                       `}
                     </div>
                     ${keyGenerated && html`
-                      <div className="rack-wh-key-note">새 키를 생성했습니다. 외부 발신·수신 측에 등록할 수 있도록 저장 전에 키를 복사해 두세요.</div>
+                      <div className="rack-wh-key-note">${prompt.hint}</div>
                     `}
                     ${keyValidation !== null && html`<div className="rack-reason">${keyValidation}</div>`}
                     ${keyError !== null && html`<div className="ap-error" role="alert">${keyError}</div>`}
@@ -870,11 +867,9 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
                       : cur.protocol
                     const info = WEBHOOK_PROTOCOL_INFO[nextProtocol]
                     const nextPort = allowDynamicPorts
-                      ? (direction === 'inbound' ? info.suggestedInboundPort : uniquePort(info.suggestedOutboundPort, 'outbound', bindings ?? []))
+                      ? freeWebhookPort(direction === 'inbound' ? info.suggestedInboundPort : info.suggestedOutboundPort, direction, otherBindings)
                       : (direction === 'inbound' ? (inventory?.availableOutputs[0] ?? 'received') : (inventory?.availableActions[0] ?? 'send'))
-                    const nextTol = direction === 'inbound' && info.toleranceMode === 'required'
-                      ? (cur.timestampToleranceSeconds || String(DEFAULT_STANDARD_TOLERANCE_SECONDS))
-                      : ''
+                    const nextTol = webhookTolerance(nextProtocol, direction)
                     return { ...cur, direction, protocol: nextProtocol, port: nextPort, timestampToleranceSeconds: nextTol }
                   })
                 }}
@@ -894,7 +889,7 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
                       value=${draft.port}
                       placeholder=${draft.direction === 'inbound' ? '예: github_pr' : '예: notify_slack'}
                       disabled=${formBusy}
-                      onInput=${(event: SyntheticEvent) => setDraft((cur) => ({ ...cur, port: (event.currentTarget as HTMLInputElement).value }))}
+                      onInput=${editField('port')}
                     />
                     <datalist id=${portListId}>
                       ${portSuggestions.map((port) => html`<option key=${port} value=${port} />`)}
@@ -905,7 +900,7 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
                       className="mono"
                       value=${draft.port}
                       disabled=${formBusy}
-                      onChange=${(event: SyntheticEvent) => setDraft((cur) => ({ ...cur, port: (event.currentTarget as HTMLSelectElement).value }))}
+                      onChange=${editField('port')}
                     >
                       ${portChoices.map((port) => html`<option key=${port} value=${port}>${port}</option>`)}
                     </select>
@@ -919,19 +914,21 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
                 disabled=${formBusy}
                 onChange=${(event: SyntheticEvent) => {
                   const protocol = (event.currentTarget as HTMLSelectElement).value as WebhookProtocol
-                  const info = WEBHOOK_PROTOCOL_INFO[protocol]
                   setDraft((cur) => {
-                    const nextTol = cur.direction === 'inbound' && info.toleranceMode === 'required'
-                      ? (cur.timestampToleranceSeconds || String(DEFAULT_STANDARD_TOLERANCE_SECONDS))
-                      : info.toleranceMode === 'optional'
-                        ? cur.timestampToleranceSeconds
-                        : ''
-                    return { ...cur, protocol, timestampToleranceSeconds: nextTol }
+                    const defaultPort = (p: WebhookProtocol) => {
+                      const info = WEBHOOK_PROTOCOL_INFO[p]
+                      const suggested = cur.direction === 'inbound' ? info.suggestedInboundPort : info.suggestedOutboundPort
+                      return freeWebhookPort(suggested, cur.direction, otherBindings)
+                    }
+                    const port = allowDynamicPorts && formMode === 'add' && cur.port === defaultPort(cur.protocol)
+                      ? defaultPort(protocol) : cur.port
+                    const nextTol = webhookTolerance(protocol, cur.direction)
+                    return { ...cur, protocol, port, timestampToleranceSeconds: nextTol }
                   })
                 }}
               >
                 ${protocolOptions.map((proto) => html`
-                  <option key=${proto} value=${proto}>${WEBHOOK_PROTOCOL_INFO[proto].label}</option>
+                  <option key=${proto} value=${proto}>${webhookGuide(proto, draft.direction).label}</option>
                 `)}
               </select>
             </label>
@@ -958,7 +955,7 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
                   value=${draft.keeperName}
                   placeholder="예: maker"
                   disabled=${formBusy}
-                  onInput=${(event: SyntheticEvent) => setDraft((cur) => ({ ...cur, keeperName: (event.currentTarget as HTMLInputElement).value }))}
+                  onInput=${editField('keeperName')}
                 />
               </label>
             `}
@@ -970,7 +967,7 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
                 value=${draft.secretName}
                 placeholder="예: github_pr_key"
                 disabled=${formBusy}
-                onInput=${(event: SyntheticEvent) => setDraft((cur) => ({ ...cur, secretName: (event.currentTarget as HTMLInputElement).value }))}
+                onInput=${editField('secretName')}
               />
             </label>
             ${draft.direction === 'inbound' && (draftProtocolInfo.toleranceMode === 'required' || draftProtocolInfo.toleranceMode === 'optional') && html`
@@ -981,10 +978,10 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
                   min="1"
                   step="1"
                   className="mono"
-                  placeholder=${draftProtocolInfo.toleranceMode === 'optional' ? '비워 두면 생략' : '300'}
+                  placeholder=${draftProtocolInfo.toleranceMode === 'optional' ? '비워 두면 생략' : String(DEFAULT_STANDARD_TOLERANCE_SECONDS)}
                   value=${draft.timestampToleranceSeconds}
                   disabled=${formBusy}
-                  onInput=${(event: SyntheticEvent) => setDraft((cur) => ({ ...cur, timestampToleranceSeconds: (event.currentTarget as HTMLInputElement).value }))}
+                  onInput=${editField('timestampToleranceSeconds')}
                 />
               </label>
             `}
@@ -997,7 +994,7 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
                   value=${draft.destination}
                   placeholder=${draftProtocolInfo.destinationPlaceholder}
                   disabled=${formBusy}
-                  onInput=${(event: SyntheticEvent) => setDraft((cur) => ({ ...cur, destination: (event.currentTarget as HTMLInputElement).value }))}
+                  onInput=${editField('destination')}
                 />
               </label>
             `}
@@ -1005,6 +1002,9 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
           <div className="rack-wh-key-note">
             <strong>${draftProtocolInfo.shortLabel}</strong> · 호환: ${draftProtocolInfo.providers.join(', ')} · 규격: <span className="mono">${draftProtocolInfo.headerSpec}</span>
           </div>
+          ${sharedPort && html`
+            <div className="rack-wh-key-note" role="status">같은 포트의 연결은 배선을 공유합니다. 기존 대상도 이벤트를 받습니다.</div>
+          `}
           ${allowDynamicPorts && html`
             <div className="rack-wh-key-note">
               포트 이름(<code className="mono">${draft.direction === 'inbound' ? `out.${draft.port || '<port>'}` : `in.act:${draft.port || '<port>'}`}</code>)을 자유롭게 지정해 하나의 Webhook 선언에서 여러 Patchbay 잭을 분리할 수 있습니다.

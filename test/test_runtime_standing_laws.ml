@@ -247,6 +247,31 @@ let test_split_reads_once () =
   check (list (pair string (float 0.))) "new provider evidence holds the next walk"
     ["candidate", 31.] split.held
 
+let test_read_cannot_reopen_an_older_floor () =
+  List.iter (fun read ->
+    let candidate = B.create_candidate ~binding:(B.Http_binding_unavailable "expiry") in
+    let note noted_at retry_after = B.note_rate_limit_at ~candidate ~noted_at ~retry_after in
+    let rate now = fst (B.standing_evidence ~candidate ~now) |> fun b -> b.rate_limit in
+    note 11. (Some 1.);
+    if read then (
+      check bool "no provider wait at expiry" true (Option.is_none (rate 12.));
+      check bool "no resurrection on a backward read" true (Option.is_none (rate 11.)));
+    note 10. None;
+    check bool "a delayed undated refusal cannot reopen the old floor" true
+      (Option.is_none (rate 13.));
+    note 10. (Some 30.);
+    check bool "an older binding deadline is still respected" true
+      (match rate 13. with
+       | Some (B.Unknown_scope_rate_limit { noted_at = 10.; retry_after = Some 30. }) -> true
+       | _ -> false);
+    note 11. None;
+    check bool "equal-stamp undated evidence can set its own floor" true
+      (match rate 40. with
+       | Some (B.Unknown_scope_rate_limit { noted_at = 11.; retry_after = None }) -> true
+       | _ -> false))
+    [false; true]
+;;
+
 let test_bad_stamp_cannot_block () =
   let candidate = B.create_candidate ~binding:(B.Http_binding_unavailable "invalid") in
   let recorded_by = S.keeper_recorder ~keeper_name:"recorder" in
@@ -404,6 +429,7 @@ let () =
             test_wait_projection_after_publication
         ; test_case "mixed provider wait and local floor" `Quick test_undated_and_provider_wait
         ; test_case "one read per exact candidate" `Quick test_split_reads_once
+        ; test_case "a read cannot revive delayed rate evidence" `Quick test_read_cannot_reopen_an_older_floor
         ; test_case "ignore unusable observation times" `Quick test_bad_stamp_cannot_block
         ; test_case "a delayed failure cannot undo the clearing boundary"
             `Quick test_publish_after_answer

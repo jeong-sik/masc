@@ -390,6 +390,21 @@ console.log(JSON.stringify({sources: [...sources], fallback: next.substitute ? "
         db.execute("UPDATE radio_scripts SET author='someone-else'")
         self.assertNotIn("station_promos", await self.on_air())
 
+    async def test_listener_promos_for_originals_hide_a_missing_or_replaced_clip(self):
+        clip, _ = self.reviewed_original()
+        self.offer_speech()
+        feature, = (await self.on_air())["station_promos"]
+        file = self.store.audio_dir / clip.filename
+        file.unlink()
+        for missing in (True, False):
+            if not missing:
+                file.write_bytes(b"another clip")
+            current = await self.on_air()
+            self.assertNotIn("station_promos", current)
+            self.assertNotIn("station_fallback", current)
+            self.assertEqual((await self.client.get(feature["audio_url"])).status, 404)
+            self.assertIsNone(self.store.listener_interval(self.seg["id"]))
+
     async def test_listener_promos_for_originals_recheck_approval_and_recording(self):
         _, choice = self.reviewed_original()
         self.offer_speech()

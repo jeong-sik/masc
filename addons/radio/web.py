@@ -682,7 +682,8 @@ def build_app(
             clip = reel.by_filename.get(name)
             if (not clip or clip.rotation.kind != "promo" or clip.music_after is not None or name in recent
                     or clip.duration > slot.end - slot.start
-                    or not clip.rotation.eligible(slot.channel, slot.start, slot.tz, slot.end - slot.start)):
+                    or not clip.rotation.eligible(slot.channel, slot.start, slot.tz, slot.end - slot.start)
+                    or not reel.cached(name)):
                 continue
             resource = identity("listener-promo", slot.channel, slot.id, digest)
             yield resource, digest, clip

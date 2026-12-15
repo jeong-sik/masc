@@ -8289,6 +8289,41 @@ function withPromos(remaining = 78, extra = {}) {
   return data;
 }
 
+test("a new speech-only offer preserves audible Auto playback on the same original", async t => {
+  for (const provider of ["spotify", "soundcloud"]) {
+    const r = provider === "spotify" ? deferredSpotify() : soundCloudSetup();
+    t.after(() => r.radio.stop());
+    const song = provider === "spotify" ? spotify("A") : soundCloud("first");
+    song.channel = { id: "main" };
+    song.playing.track.source = provider;
+    r.radio.sync(song);
+    await flush();
+    const { handlers, events } = provider === "spotify" ? r : r.instances[0];
+    if (provider === "spotify") {
+      r.activate();
+      handlers.playback_update({ data: { playingURI: "spotify:track:" + song.playing.track.spotify_id,
+        isPaused: false, isBuffering: false, position: 3000, duration: 120000 } });
+    } else {
+      handlers.ready();
+      handlers.progress();
+    }
+    await flush();
+    const before = events.slice();
+    assert.ok(before.some(([event]) => event === "play"));
+    const offer = { station_fallback: null, station_promos: withPromos().playing.station_promos };
+    r.advance(1);
+    r.radio.sync({ ...song, playing: { ...song.playing, elapsed: 3, ...offer } });
+    await flush();
+    assert.deepEqual(events, before, provider);
+    assert.equal(r.audio.plays.length, 0, provider);
+    const other = provider === "spotify" ? spotify("B") : soundCloud("second");
+    r.radio.sync({ ...song, playing: { ...song.playing, elapsed: 4, track: other.playing.track, ...offer } });
+    await flush();
+    assert.ok(events.some(([event]) => event === "pause"), provider);
+    assert.equal(r.audio.plays.length, 1, provider);
+  }
+});
+
 function hiddenStation(t, fetcher) {
   const requests = [];
   const r = timedReceiver({

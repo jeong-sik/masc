@@ -4770,6 +4770,32 @@ frequency = "FM 98.7"
                                track_id=self.track["id"], text=REVISION, break_note="신청곡을 이어 듣습니다.")
         self.assertTrue(self.event(item))
 
+    async def test_listener_fallback_can_first_choose_original_in_revision(self):
+        self.fallback_choice("false")
+        intro = "원래 연주를 들어 볼까요. 하늘의 먼 바다."
+        first = await self.draft(text=intro)
+        await self.review(EDITOR, **first, decision="revise", feedback="이 버전을 꼭 들을지 정해 주세요.")
+        pick = dict(text=intro, consent=True, allow_station_music=False)
+        edit = await self.call("host-a", "radio_script_revise", **first, **pick)
+        second = {k: edit[k] for k in first}
+        detail = await self.call(EDITOR, "radio_scripts", grant=self.event(second))
+        self.assertIs(detail["history"][0]["copy"]["allow_station_music"], False)
+        self.assertNotIn("allow_station_music", detail["history"][1]["copy"])
+        await self.review(EDITOR, **second, decision="revise", feedback=NOTE)
+        await self.call("host-a", "radio_script_revise", **second, **pick, rejected=True)
+        revision = await self.call("host-a", "radio_script_revise", **second, consent=True, text=REVISION)
+        approved = await self.review(EDITOR, **{k: revision[k] for k in first}, decision="approve")
+        self.assertIs(self.store.listener_music_choice(approved["track_segment_id"]), False)
+
+    async def test_listener_fallback_preserves_explicit_original_with_changed_words(self):
+        self.fallback_choice("false")
+        first = await self.draft()
+        await self.review(EDITOR, **first, decision="revise", feedback=NOTE)
+        edit = await self.call("host-a", "radio_script_revise", **first, consent=True,
+                               text=REVISION, allow_station_music=False)
+        approved = await self.review(EDITOR, **{k: edit[k] for k in first}, decision="approve")
+        self.assertIs(self.store.listener_music_choice(approved["track_segment_id"]), False)
+
     async def test_listener_fallback_is_part_of_the_exact_reviewed_song(self):
         first = await self.draft(allow_station_music=True)
         info = await self.call(EDITOR, "radio_scripts", grant=self.event(first))

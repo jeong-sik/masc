@@ -1608,7 +1608,7 @@ candidates = ["safe.model"]
     expect(clientForm.textContent).toContain('http://127.0.0.1:8935/oauth/callback')
     fireEvent.input(within(clientForm).getByLabelText('OAuth Client ID'), { target: { value: 'my-slack-client-id' } })
     fireEvent.click(within(clientForm).getByRole('button', { name: '공용 앱 저장' }))
-    await vi.waitFor(() => expect(clientBodies).toEqual([{ provider: 'slack', client_id: 'my-slack-client-id' }]))
+    await vi.waitFor(() => expect(clientBodies).toEqual([{ provider: 'slack', client_id: 'my-slack-client-id', scopes: '' }]))
     expect(keeperSelect.disabled).toBe(true)
     fireEvent.change(keeperSelect, { target: { value: 'code-reviewer-sister' } })
     expect(keeperSelect.value).toBe('sangsu')

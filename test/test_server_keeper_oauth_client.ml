@@ -53,9 +53,9 @@ let member json key =
   | `Assoc pairs -> List.assoc_opt key pairs
   | _ -> Alcotest.fail "the answer is not an object"
 
-let set ?(scopes = "") base_path ~client_secret =
+let set ?scopes ?(client_id = "an-app") base_path ~client_secret =
   match
-    Oauth.set_client ~base_path ~account:Keeper_oauth_account.default ~provider_id:"slack" ~client_id:"an-app"
+    Oauth.set_client ~base_path ~account:Keeper_oauth_account.default ~provider_id:"slack" ~client_id
       ~client_secret ~scopes
   with
   | Ok payload -> payload
@@ -94,9 +94,8 @@ let test_an_app_without_a_secret_is_allowed () =
     (member payload "has_client_secret" = Some (`Bool false))
 
 let test_a_blank_secret_is_the_same_as_none () =
-  (* Clearing the field is saying "this app has none", not "leave what is
-     there". Writing an empty string would put one on file that no server
-     will accept. *)
+  (* A secret given blank says "this app has none". Writing an empty string
+     would put one on file that no server will accept. *)
   let base_path = base_path () in
   let payload = set base_path ~client_secret:(Some "   ") in
   check Alcotest.bool "still none on file" true
@@ -106,7 +105,7 @@ let test_a_blank_client_id_is_refused () =
   let base_path = base_path () in
   match
     Oauth.set_client ~base_path ~account:Keeper_oauth_account.default ~provider_id:"slack" ~client_id:"  "
-      ~client_secret:None ~scopes:""
+      ~client_secret:None ~scopes:(Some "")
   with
   | Error _ -> ()
   | Ok _ -> Alcotest.fail "a blank client id was written"
@@ -117,7 +116,7 @@ let test_an_undeclared_provider_is_refused () =
   let base_path = base_path () in
   match
     Oauth.set_client ~base_path ~account:Keeper_oauth_account.default ~provider_id:"not-a-provider"
-      ~client_id:"an-app" ~client_secret:None ~scopes:""
+      ~client_id:"an-app" ~client_secret:None ~scopes:(Some "")
   with
   | Error _ -> ()
   | Ok _ -> Alcotest.fail "a client was written for a provider nobody declared"
@@ -188,7 +187,7 @@ let test_one_google_app_answers_for_all_of_them () =
   let base_path = base_path () in
   match
     Oauth.set_client ~base_path ~account:Keeper_oauth_account.default ~provider_id:"googlesheets"
-      ~client_id:"one-cloud-project" ~client_secret:(Some "s3cret") ~scopes:""
+      ~client_id:"one-cloud-project" ~client_secret:(Some "s3cret") ~scopes:(Some "")
   with
   | Error message -> Alcotest.failf "set_client failed: %s" message
   | Ok _ ->
@@ -254,7 +253,7 @@ let test_an_account_files_its_own_app_beside_the_default () =
   let file account client_id =
     match
       Oauth.set_client ~base_path ~account ~provider_id:"googledrive" ~client_id
-        ~client_secret:(Some "s") ~scopes:""
+        ~client_secret:(Some "s") ~scopes:(Some "")
     with
     | Ok answer ->
       check (Alcotest.option Alcotest.string) "the answer names the account"
@@ -300,7 +299,7 @@ let test_the_apps_list_keeps_default_and_names_a_problem () =
     (apps_listed ~base_path "googledrive");
   (match
      Oauth.set_client ~base_path ~account:work ~provider_id:"googledrive" ~client_id:"work-project"
-       ~client_secret:(Some "s") ~scopes:""
+       ~client_secret:(Some "s") ~scopes:(Some "")
    with
    | Ok _ -> ()
    | Error message -> Alcotest.failf "set_client failed: %s" message);
@@ -325,7 +324,7 @@ let test_an_unlistable_apps_directory_is_named () =
   in
   (match
      Oauth.set_client ~base_path ~account:work ~provider_id:"googledrive" ~client_id:"work-project"
-       ~client_secret:(Some "s") ~scopes:""
+       ~client_secret:(Some "s") ~scopes:(Some "")
    with
    | Ok _ -> ()
    | Error message -> Alcotest.failf "set_client failed: %s" message);
@@ -385,12 +384,14 @@ let test_no_scopes_means_ask_for_what_the_service_publishes () =
     (member payload "scopes" = Some (`List []))
 
 let test_clearing_an_app_removes_old_secret_and_scopes () =
+  (* Clearing is said with blank fields: a blank secret says the app has
+     none, and blank scopes ask for what the service publishes. *)
   let base_path = base_path () in
   let _ =
     set ~scopes:"channels:read chat:write" base_path
       ~client_secret:(Some "old-secret")
   in
-  let _ = set base_path ~client_secret:None in
+  let _ = set ~scopes:"" base_path ~client_secret:(Some "") in
   match Store.load_app ~identity_dir:(identity_dir base_path) ~provider:(provider_or_fail "slack") ~account:Keeper_oauth_account.default with
   | Ok (Some app) ->
     check
@@ -401,6 +402,70 @@ let test_clearing_an_app_removes_old_secret_and_scopes () =
       "the old scope override is gone" [] app.Store.App.scopes
   | Ok None -> Alcotest.fail "clearing optional fields removed the client id"
   | Error message -> Alcotest.failf "reading cleared app failed: %s" message
+
+let slack_app_on_file base_path =
+  match
+    Store.load_app ~identity_dir:(identity_dir base_path) ~provider:(provider_or_fail "slack")
+      ~account:Keeper_oauth_account.default
+  with
+  | Ok (Some app) -> app
+  | Ok None -> Alcotest.fail "nothing is on file"
+  | Error message -> Alcotest.failf "reading the app back failed: %s" message
+
+let test_saving_the_same_app_again_keeps_its_secret_and_scopes () =
+  (* The secret never comes back out, so a form that edits an app opens with
+     the field empty, and the Storage form has no scope field at all. Saving
+     the same client id from such a form must not take either away: one
+     Google app answers for eight services. *)
+  let base_path = base_path () in
+  let _ = set ~scopes:"channels:read chat:write" base_path ~client_secret:(Some "s3cret") in
+  let payload = set base_path ~client_secret:None in
+  check Alcotest.bool "the answer says a secret is on file" true
+    (member payload "has_client_secret" = Some (`Bool true));
+  let app = slack_app_on_file base_path in
+  check
+    (Alcotest.option Alcotest.string)
+    "the secret stays" (Some "s3cret") app.Store.App.client_secret;
+  check
+    (Alcotest.list Alcotest.string)
+    "the scopes stay" [ "channels:read"; "chat:write" ] app.Store.App.scopes
+
+let test_a_new_client_id_starts_from_what_the_save_gives () =
+  (* Another app's secret is no use to this one, and each app is the
+     authority on the scopes it may be granted. *)
+  let base_path = base_path () in
+  let _ = set ~scopes:"channels:read chat:write" base_path ~client_secret:(Some "s3cret") in
+  let _ = set ~client_id:"another-app" base_path ~client_secret:None in
+  let app = slack_app_on_file base_path in
+  check Alcotest.string "the new id" "another-app" app.Store.App.client_id;
+  check
+    (Alcotest.option Alcotest.string)
+    "no secret carried over" None app.Store.App.client_secret;
+  check (Alcotest.list Alcotest.string) "no scopes carried over" [] app.Store.App.scopes
+
+let test_a_save_that_leaves_something_out_keeps_an_unreadable_app_as_it_is () =
+  (* What is left out is kept, and what cannot be read cannot be kept. A save
+     that gives both fields says everything the app is, so it is written. *)
+  let base_path = base_path () in
+  let _ = set ~scopes:"" base_path ~client_secret:(Some "s3cret") in
+  let path =
+    Store.app_path ~identity_dir:(identity_dir base_path) ~provider:(provider_or_fail "slack")
+      ~account:Keeper_oauth_account.default
+  in
+  Out_channel.with_open_bin path (fun oc -> Out_channel.output_string oc "{");
+  (match
+     Oauth.set_client ~base_path ~account:Keeper_oauth_account.default ~provider_id:"slack"
+       ~client_id:"an-app" ~client_secret:None ~scopes:None
+   with
+   | Error _ -> ()
+   | Ok _ -> Alcotest.fail "a save that leaves the secret out wrote over an app it could not read");
+  check Alcotest.string "the file is as it was" "{"
+    (In_channel.with_open_bin path In_channel.input_all);
+  let _ = set ~scopes:"" base_path ~client_secret:(Some "new-secret") in
+  check
+    (Alcotest.option Alcotest.string)
+    "a save that gives both is written" (Some "new-secret")
+    (slack_app_on_file base_path).Store.App.client_secret
 
 (* A provider declared [callback = "loopback"] names 127.0.0.1 on the port the
    server bound, whatever the public base URL says; a provider declared
@@ -765,6 +830,12 @@ let () =
             `Quick test_no_scopes_means_ask_for_what_the_service_publishes;
           Alcotest.test_case "clearing removes old secret and scopes" `Quick
             test_clearing_an_app_removes_old_secret_and_scopes;
+          Alcotest.test_case "saving the same app again keeps its secret and scopes" `Quick
+            test_saving_the_same_app_again_keeps_its_secret_and_scopes;
+          Alcotest.test_case "a new client id starts from what the save gives" `Quick
+            test_a_new_client_id_starts_from_what_the_save_gives;
+          Alcotest.test_case "a partial save keeps an unreadable app as it is" `Quick
+            test_a_save_that_leaves_something_out_keeps_an_unreadable_app_as_it_is;
           Alcotest.test_case "each provider names the callback it accepts" `Quick
             test_each_provider_names_the_callback_it_accepts;
           Alcotest.test_case "zero-config local loopback fallback for server_callback providers"

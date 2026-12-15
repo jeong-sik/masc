@@ -664,7 +664,12 @@ export function saveKeeperOAuthClient(params: {
   /** The account the app is filed under; absent is `default`. */
   readonly account?: string
   readonly clientId: string
+  /** Left out when blank. The stored secret is never shown again, so a blank
+   *  field means "unchanged": the server keeps the secret this client id has. */
   readonly clientSecret?: string
+  /** Sent whenever the form has a scope field, blank included: blank asks for
+   *  what the service publishes. Absent for a form without one, and the server
+   *  then keeps the scopes this client id has on file. */
   readonly scopes?: string
 }): Promise<Result<Record<string, unknown>, ApiError>> {
   const body: Record<string, string> = {
@@ -673,7 +678,7 @@ export function saveKeeperOAuthClient(params: {
     ...accountFields(params.account?.trim()),
   }
   if (params.clientSecret?.trim()) body.client_secret = params.clientSecret.trim()
-  if (params.scopes?.trim()) body.scopes = params.scopes.trim()
+  if (params.scopes !== undefined) body.scopes = params.scopes.trim()
   return apiMutate<Record<string, unknown>>('POST', '/api/v1/keepers/oauth/client', body)
 }
 

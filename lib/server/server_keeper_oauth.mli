@@ -61,12 +61,17 @@ val set_client :
           Google account needs its own. *)
   client_id:string ->
   client_secret:string option ->
-  scopes:string ->
-      (** Space-separated, and empty to ask for whatever the resource
-          publishes. An app an operator brought is the authority on what it
-          may be granted: asking for a scope it does not declare is refused,
-          and adding that scope means reinstalling an app other people may
-          depend on. *)
+      (** [None] when the save leaves it out: the app with this client id
+          keeps the secret it has on file, and a different client id gets
+          none. Blank says the app has none. *)
+  scopes:string option ->
+      (** Space-separated, and blank to ask for whatever the resource
+          publishes. [None] when the save leaves them out: the app with this
+          client id keeps the scopes it has on file, and a different client
+          id asks for what the resource publishes. An app an operator
+          brought is the authority on what it may be granted: asking for a
+          scope it does not declare is refused, and adding that scope means
+          reinstalling an app other people may depend on. *)
   (Yojson.Safe.t, string) result
 (** Record an app an operator made themselves.
 

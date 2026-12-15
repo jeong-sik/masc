@@ -1,0 +1,157 @@
+(* TUI read model for GraphQL [Query.candleLedger].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [candle_ledger_graphql_query.ml] and
+   [candle_ledger_graphql_query.mli].
+
+   Do NOT attach an [adapter.ocaml] to union types here:
+   [Planning_graphql_normalize] rewrites GraphQL union objects
+   [{"__typename":"T", ...}] into atdgen's native [["T", {...}]] form before
+   decoding (RFC #57418 §3.4). *)
+
+type candle_ledger_state = [
+  | State_missing <json name="MISSING">
+  | State_present <json name="PRESENT">
+] <ocaml repr="classic">
+
+type candle_configuration_state = [
+  | Cfg_off <json name="OFF">
+  | Cfg_disabled <json name="DISABLED">
+  | Cfg_enabled <json name="ENABLED">
+] <ocaml repr="classic">
+
+type candle_pricing_mode = [
+  | Pricing_off <json name="OFF">
+  | Pricing_disabled <json name="DISABLED">
+  | Pricing_fixed <json name="FIXED">
+  | Pricing_supply_scaled <json name="SUPPLY_SCALED">
+] <ocaml repr="classic">
+
+type candle_half_life_mode = [
+  | Half_life_off <json name="OFF">
+  | Half_life_decay <json name="DECAY">
+] <ocaml repr="classic">
+
+type candle_unattributed_reason = [
+  | Reason_no_candidates <json name="NO_CANDIDATES">
+  | Reason_all_unrelated <json name="ALL_UNRELATED">
+  | Reason_no_related_keepers <json name="NO_RELATED_KEEPERS">
+  | Reason_window_released <json name="WINDOW_RELEASED">
+] <ocaml repr="classic">
+
+type candle_event_kind = [
+  | Ev_half_life_set <json name="HALF_LIFE_SET">
+  | Ev_snapshot <json name="SNAPSHOT">
+  | Ev_payout_owed <json name="PAYOUT_OWED">
+  | Ev_candidates <json name="CANDIDATES">
+  | Ev_candidates_fenced <json name="CANDIDATES_FENCED">
+  | Ev_candidate_window_held <json name="CANDIDATE_WINDOW_HELD">
+  | Ev_candidate_window_released <json name="CANDIDATE_WINDOW_RELEASED">
+  | Ev_paid <json name="PAID">
+  | Ev_unattributed <json name="UNATTRIBUTED">
+  | Ev_payout_failed <json name="PAYOUT_FAILED">
+  | Ev_purchased <json name="PURCHASED">
+  | Ev_granted <json name="GRANTED">
+  | Ev_gifted <json name="GIFTED">
+  | Ev_gifted_item <json name="GIFTED_ITEM">
+  | Ev_equipped <json name="EQUIPPED">
+] <ocaml repr="classic">
+
+type candle_half_life = {
+  hl_mode <json name="mode"> : candle_half_life_mode;
+  hl_hours <json name="halfLifeHours"> : int nullable;
+  hl_sec <json name="halfLifeSec"> : float nullable;
+}
+
+type candle_policy = {
+  pol_configuration <json name="configuration"> : candle_configuration_state;
+  pol_disabled_reason <json name="disabledReason"> : string nullable;
+  pol_pricing_mode <json name="pricingMode"> : candle_pricing_mode;
+  pol_half_life <json name="halfLife"> : candle_half_life;
+}
+
+type candle_supply = {
+  issued_milli <json name="issuedMilli"> : string;
+  burned_milli <json name="burnedMilli"> : string;
+  circulating_milli <json name="circulatingMilli"> : string;
+  total_supply_milli <json name="totalSupplyMilli"> : string;
+  active_keepers <json name="activeKeepers"> : int;
+}
+
+type candle_balance_row = {
+  bal_keeper <json name="keeper"> : string;
+  bal_balance_milli <json name="balanceMilli"> : string;
+  bal_decayed_milli <json name="decayedMilli"> : string;
+  bal_last_event_unix <json name="lastEventUnix"> : float nullable;
+  bal_owned_items <json name="ownedItems"> : string list;
+}
+
+type candle_diagnostics = {
+  unattributed_count <json name="unattributedCount"> : int;
+  backlog_fenced_count <json name="backlogFencedCount"> : int;
+  zero_linked_tasks_goals <json name="zeroLinkedTasksGoals"> : int;
+  held_windows_count <json name="heldWindowsCount"> : int;
+}
+
+type candle_allocation = {
+  alloc_keeper <json name="keeper"> : string;
+  alloc_amount_milli <json name="amountMilli"> : string;
+  alloc_weight <json name="weight"> : int;
+}
+
+type candle_event = {
+  ev_seq <json name="seq"> : int;
+  ev_at_unix <json name="atUnix"> : float;
+  ev_kind <json name="kind"> : candle_event_kind;
+  ev_goal_id <json name="goalId"> : string nullable;
+  ev_title <json name="title"> : string nullable;
+  ev_keeper <json name="keeper"> : string nullable;
+  ev_from_keeper <json name="fromKeeper"> : string nullable;
+  ev_to_keeper <json name="toKeeper"> : string nullable;
+  ev_item <json name="item"> : string nullable;
+  ev_slot <json name="slot"> : string nullable;
+  ev_choice <json name="choice"> : string nullable;
+  ev_equipped <json name="equipped"> : bool nullable;
+  ev_amount_milli <json name="amountMilli"> : string nullable;
+  ev_total_milli <json name="totalMilli"> : string nullable;
+  ev_reason <json name="reason"> : string nullable;
+  ev_unattributed_reason <json name="unattributedReason"> : candle_unattributed_reason nullable;
+  ev_due_date <json name="dueDate"> : string nullable;
+  ev_observation <json name="observation"> : string nullable;
+  ev_diagnostic_hint <json name="diagnosticHint"> : string nullable;
+  ev_linked_task_count <json name="linkedTaskCount"> : int nullable;
+  ev_candidate_task_count <json name="candidateTaskCount"> : int nullable;
+  ev_candidate_keeper_count <json name="candidateKeeperCount"> : int nullable;
+  ev_task_count <json name="taskCount"> : int nullable;
+  ev_half_life <json name="halfLife"> : candle_half_life nullable;
+  ev_allocations <json name="allocations"> : candle_allocation list;
+}
+
+type candle_ledger_ready = {
+  ledger_state <json name="ledgerState"> : candle_ledger_state;
+  total_events <json name="totalEvents"> : int;
+  balance_error <json name="balanceError"> : string nullable;
+  policy : candle_policy;
+  supply : candle_supply;
+  balances : candle_balance_row list;
+  diagnostics : candle_diagnostics;
+  recent_events <json name="recentEvents"> : candle_event list;
+}
+
+type candle_ledger_unavailable = {
+  unavail_reason <json name="reason"> : string;
+}
+
+type candle_ledger_result = [
+  | CandleLedgerReady <json name="CandleLedgerReady"> of candle_ledger_ready
+  | CandleLedgerUnavailable <json name="CandleLedgerUnavailable"> of candle_ledger_unavailable
+] <ocaml repr="classic">
+
+type query_variables = {
+  limit : int nullable;
+}
+
+type query_root = {
+  candle_ledger <json name="candleLedger"> : candle_ledger_result;
+}

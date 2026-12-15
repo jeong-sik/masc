@@ -1025,6 +1025,17 @@ let keeper_sandbox_read_result ~keeper = function
   | Ok (Wire_infra.Keeper_sandbox_unavailable { message }) ->
       Error (Msg.Http_error { status = 503; body = message; api_error = None })
 
+let candle_ledger_read_result = function
+  | Error err -> Error err
+  | Ok (Wire_work.Candle_ledger_ready ledger) -> Ok ledger
+  | Ok (Wire_work.Candle_ledger_unavailable { reason }) ->
+      Error
+        (Msg.Http_error
+           {
+             status = 503;
+             body = "candle ledger unavailable: " ^ reason;
+             api_error = None;
+           })
 let preset_detail_read_result = function
   | Error err -> Error err
   | Ok (Wire_runtime.Preset_detail_found detail) -> Ok detail
@@ -1880,7 +1891,8 @@ let rec execute_get t ~epoch req =
             let reply =
               Msg.Reply_candle_ledger
                 (fetch_and_decode_get t ~path
-                   ~decode:Wire_work.decode_candle_ledger)
+                   ~decode:Wire_work.decode_candle_ledger_read
+                |> candle_ledger_read_result)
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_board_feed _ ->

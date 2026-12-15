@@ -1203,47 +1203,134 @@ let test_wire_work () =
   ignore
     (expect_err "settled and remembered"
        (approval_answer ~settled:true ~remembered:true));
-  (* Real Candle Ledger: ledger_state=missing, nullable half_life_sec, all 15 event kinds *)
+  (* Real Candle Ledger (GraphQL Query.candleLedger): MISSING, nullable halfLifeSec, all 15 event kinds *)
+  let candle_path = Wire_work.candle_ledger_path ~limit:50 () in
+  Alcotest.(check bool) "candle_ledger_path uses GET /graphql" true
+    (String.starts_with ~prefix:"/graphql?query=" candle_path);
+  Alcotest.(check bool) "candle_ledger_path <= 7500B" true
+    (String.length candle_path <= 7500);
+  let mk_candle_ev ~seq ~at_unix ~kind ?(goal_id = "null") ?(title = "null")
+      ?(keeper = "null") ?(from_keeper = "null") ?(to_keeper = "null")
+      ?(item = "null") ?(slot = "null") ?(choice = "null")
+      ?(equipped = "null") ?(amount_milli = "null") ?(total_milli = "null")
+      ?(reason = "null") ?(unattributed_reason = "null") ?(due_date = "null")
+      ?(observation = "null") ?(diagnostic_hint = "null")
+      ?(linked_task_count = "null") ?(candidate_task_count = "null")
+      ?(candidate_keeper_count = "null") ?(task_count = "null")
+      ?(half_life = "null") ?(allocations = "[]") () =
+    Printf.sprintf
+      {|{
+        "seq": %d, "atUnix": %.1f, "kind": %S,
+        "goalId": %s, "title": %s, "keeper": %s,
+        "fromKeeper": %s, "toKeeper": %s, "item": %s,
+        "slot": %s, "choice": %s, "equipped": %s,
+        "amountMilli": %s, "totalMilli": %s, "reason": %s,
+        "unattributedReason": %s, "dueDate": %s, "observation": %s,
+        "diagnosticHint": %s, "linkedTaskCount": %s,
+        "candidateTaskCount": %s, "candidateKeeperCount": %s,
+        "taskCount": %s, "halfLife": %s, "allocations": %s
+      }|}
+      seq at_unix kind goal_id title keeper from_keeper to_keeper item slot
+      choice equipped amount_milli total_milli reason unattributed_reason
+      due_date observation diagnostic_hint linked_task_count
+      candidate_task_count candidate_keeper_count task_count half_life
+      allocations
+  in
+  let candle_events_json =
+    String.concat ","
+      [ mk_candle_ev ~seq:1 ~at_unix:1.0 ~kind:"PAID" ~goal_id:{|"g1"|}
+          ~total_milli:{|"500"|}
+          ~allocations:
+            {|[{"keeper":"k1","amountMilli":"500","weight":1}]|} ()
+      ; mk_candle_ev ~seq:2 ~at_unix:2.0 ~kind:"PURCHASED" ~keeper:{|"k1"|}
+          ~item:{|"hat"|} ~amount_milli:{|"100"|} ~equipped:"true" ()
+      ; mk_candle_ev ~seq:3 ~at_unix:3.0 ~kind:"GRANTED" ~keeper:{|"k1"|}
+          ~amount_milli:{|"500"|} ~reason:{|"bonus"|} ()
+      ; mk_candle_ev ~seq:4 ~at_unix:4.0 ~kind:"GIFTED" ~from_keeper:{|"k1"|}
+          ~to_keeper:{|"k2"|} ~amount_milli:{|"50"|} ~reason:{|"thanks"|} ()
+      ; mk_candle_ev ~seq:5 ~at_unix:5.0 ~kind:"GIFTED_ITEM"
+          ~from_keeper:{|"k1"|} ~to_keeper:{|"k2"|} ~item:{|"hat"|} ()
+      ; mk_candle_ev ~seq:6 ~at_unix:6.0 ~kind:"EQUIPPED" ~keeper:{|"k2"|}
+          ~slot:{|"head"|} ~choice:{|"hat"|} ()
+      ; mk_candle_ev ~seq:7 ~at_unix:7.0 ~kind:"HALF_LIFE_SET"
+          ~half_life:
+            {|{"mode":"DECAY","halfLifeHours":168,"halfLifeSec":604800.0}|} ()
+      ; mk_candle_ev ~seq:8 ~at_unix:8.0 ~kind:"SNAPSHOT" ~goal_id:{|"g1"|}
+          ~title:{|"Goal 1"|} ~linked_task_count:"2" ()
+      ; mk_candle_ev ~seq:9 ~at_unix:9.0 ~kind:"PAYOUT_OWED" ~goal_id:{|"g1"|}
+          ()
+      ; mk_candle_ev ~seq:10 ~at_unix:10.0 ~kind:"CANDIDATES" ~goal_id:{|"g1"|}
+          ~observation:{|"candidates"|} ~candidate_task_count:"2"
+          ~candidate_keeper_count:"1" ()
+      ; mk_candle_ev ~seq:11 ~at_unix:11.0 ~kind:"CANDIDATES_FENCED"
+          ~goal_id:{|"g2"|} ~observation:{|"backlog_fenced"|}
+          ~candidate_task_count:"0" ~candidate_keeper_count:"0" ()
+      ; mk_candle_ev ~seq:12 ~at_unix:12.0 ~kind:"CANDIDATE_WINDOW_HELD"
+          ~goal_id:{|"g1"|} ~task_count:"1" ()
+      ; mk_candle_ev ~seq:13 ~at_unix:13.0 ~kind:"CANDIDATE_WINDOW_RELEASED"
+          ~goal_id:{|"g1"|} ()
+      ; mk_candle_ev ~seq:14 ~at_unix:14.0 ~kind:"UNATTRIBUTED"
+          ~goal_id:{|"g2"|} ~unattributed_reason:{|"NO_CANDIDATES"|}
+          ~observation:{|"backlog_fenced"|}
+          ~diagnostic_hint:{|"0 tasks linked"|} ()
+      ; mk_candle_ev ~seq:15 ~at_unix:15.0 ~kind:"PAYOUT_FAILED"
+          ~goal_id:{|"g2"|} ~due_date:{|"2026-11-22"|} ()
+      ]
+  in
   let candle_json =
     parse_json
-      {|{
-        "schema_version": 1,
-        "instance_id": "srv-1",
-        "generated_at_unix": 1795252092.48,
-        "data": {
-          "ledger_state": "missing",
-          "total_events": 15,
-          "balance_error": null,
-          "policy": { "configuration": "active", "disabled_reason": null, "pricing_mode": "linear", "half_life": { "mode": "off", "half_life_hours": null, "half_life_sec": null }, "half_life_sec": null },
-          "supply": { "issued_milli": "1000", "burned_milli": "200", "circulating_milli": "800", "total_supply_milli": "800", "active_keepers": 1 },
-          "diagnostics": { "unattributed_count": 1, "backlog_fenced_count": 1, "zero_linked_tasks_goals": 1, "held_windows_count": 0, "items": [] },
-          "balances": [
-            { "keeper": "k1", "balance_milli": 800, "decayed_milli": "800", "last_event_unix": null, "owned_items": [] }
-          ],
-          "recent_events": [
-            { "seq": 1, "at_unix": 1.0, "kind": "paid", "goal_id": "g1", "total_milli": 500, "allocations": [{ "keeper": "k1", "amount_milli": 500, "weight": 1 }] },
-            { "seq": 2, "at_unix": 2.0, "kind": "purchased", "keeper": "k1", "item": "hat", "amount_milli": 100 },
-            { "seq": 3, "at_unix": 3.0, "kind": "granted", "keeper": "k1", "amount_milli": 500, "reason": "bonus" },
-            { "seq": 4, "at_unix": 4.0, "kind": "gifted", "from_keeper": "k1", "to_keeper": "k2", "amount_milli": 50, "reason": "thanks" },
-            { "seq": 5, "at_unix": 5.0, "kind": "gifted_item", "from_keeper": "k1", "to_keeper": "k2", "item": "hat" },
-            { "seq": 6, "at_unix": 6.0, "kind": "equipped", "keeper": "k2", "slot": "head", "choice": "hat" },
-            { "seq": 7, "at_unix": 7.0, "kind": "half_life_set", "half_life": { "mode": "decay", "half_life_hours": 168, "half_life_sec": 604800.0 } },
-            { "seq": 8, "at_unix": 8.0, "kind": "snapshot", "goal_id": "g1", "title": "Goal 1", "linked_task_count": 2 },
-            { "seq": 9, "at_unix": 9.0, "kind": "payout_owed", "goal_id": "g1" },
-            { "seq": 10, "at_unix": 10.0, "kind": "candidates", "goal_id": "g1", "observation": "candidates", "candidate_task_count": 2, "candidate_keeper_count": 1 },
-            { "seq": 11, "at_unix": 11.0, "kind": "candidates_fenced", "goal_id": "g2", "observation": "backlog_fenced", "candidate_task_count": 0, "candidate_keeper_count": 0 },
-            { "seq": 12, "at_unix": 12.0, "kind": "candidate_window_held", "goal_id": "g1", "task_count": 1 },
-            { "seq": 13, "at_unix": 13.0, "kind": "candidate_window_released", "goal_id": "g1" },
-            { "seq": 14, "at_unix": 14.0, "kind": "unattributed", "goal_id": "g2", "reason": "no_candidates", "observation": "backlog_fenced", "diagnostic_hint": "0 tasks linked" },
-            { "seq": 15, "at_unix": 15.0, "kind": "payout_failed", "goal_id": "g2", "due_date": "2026-11-22" }
-          ]
-        }
-      }|}
+      (Printf.sprintf
+         {|{
+           "data": {
+             "candleLedger": {
+               "__typename": "CandleLedgerReady",
+               "ledgerState": "MISSING",
+               "totalEvents": 15,
+               "balanceError": null,
+               "policy": {
+                 "configuration": "ENABLED",
+                 "disabledReason": null,
+                 "pricingMode": "FIXED",
+                 "halfLife": { "mode": "OFF", "halfLifeHours": null, "halfLifeSec": null }
+               },
+               "supply": {
+                 "issuedMilli": "1000",
+                 "burnedMilli": "200",
+                 "circulatingMilli": "800",
+                 "totalSupplyMilli": "800",
+                 "activeKeepers": 1
+               },
+               "diagnostics": {
+                 "unattributedCount": 1,
+                 "backlogFencedCount": 1,
+                 "zeroLinkedTasksGoals": 1,
+                 "heldWindowsCount": 0
+               },
+               "balances": [
+                 { "keeper": "k1", "balanceMilli": "800", "decayedMilli": "800", "lastEventUnix": null, "ownedItems": [] }
+               ],
+               "recentEvents": [%s]
+             }
+           }
+         }|}
+         candle_events_json)
   in
   let cl = expect_ok "candle ledger 15 events" (Wire_work.decode_candle_ledger candle_json) in
   Alcotest.(check bool) "ledger_state missing" true (cl.ledger_state = Wire_work.Ledger_missing);
   Alcotest.(check (option (float 0.001))) "nullable half_life_sec" None cl.half_life_sec;
-  Alcotest.(check int) "all 15 candle event kinds decoded" 15 (List.length cl.recent_events)
+  Alcotest.(check int) "all 15 candle event kinds decoded" 15 (List.length cl.recent_events);
+  let unavail_candle_json =
+    parse_json
+      {|{ "data": { "candleLedger": { "__typename": "CandleLedgerUnavailable", "reason": "ledger corrupt" } } }|}
+  in
+  (match
+     expect_ok "candle ledger unavailable union"
+       (Wire_work.decode_candle_ledger_read unavail_candle_json)
+   with
+   | Wire_work.Candle_ledger_unavailable { reason } ->
+       Alcotest.(check string) "unavailable reason" "ledger corrupt" reason
+   | Wire_work.Candle_ledger_ready _ ->
+       Alcotest.fail "expected Candle_ledger_unavailable")
 
 (* 4. Wire_knowledge: Board, Wiki (all 5 endpoints), World Memory, Keeper+World Memory Diff, Act_skip_line *)
 let test_wire_knowledge () =

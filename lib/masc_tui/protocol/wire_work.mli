@@ -698,7 +698,7 @@ val decode_tool_approval_outcome :
 val encode_gate_resolution :
   id:string -> approved:bool -> reason:string option -> Yojson.Safe.t
 
-(** {1 Fleet Candle Ledger ([/api/v1/candle/ledger])} *)
+(** {1 Fleet Candle Ledger (GraphQL [Query.candleLedger])} *)
 
 type candle_ledger_state =
   | Ledger_present
@@ -802,6 +802,13 @@ type candle_ledger = {
   balances : candle_balance_row list;
   recent_events : candle_event list;
 }
+
+type candle_ledger_read =
+  | Candle_ledger_ready of candle_ledger
+  | Candle_ledger_unavailable of { reason : string }
+
+val decode_candle_ledger_read :
+  Yojson.Safe.t -> (candle_ledger_read, string) result
 
 val decode_candle_ledger : Yojson.Safe.t -> (candle_ledger, string) result
 

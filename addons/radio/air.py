@@ -3667,7 +3667,8 @@ class AirEngine:
                         break
         return None
 
-    def _take_reserve(self, ch, key, now, clip, segment_id=None):
+    def _take_reserve(self, ch: ChannelConfig, key: str, now: float, clip: StationClip,
+                      segment_id: str | None = None) -> dict | None:
         try:
             return self.reserve.take(self, ch, key, now, clip, segment_id)
         except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
@@ -3707,9 +3708,10 @@ class AirEngine:
             # exchange and handover. Never renew it to accommodate a report.
             clip = None
             if (queued and not reading and not reel.suspended
-                    and not self.listener_has_priority(ch, now, for_fill=True)
-                    and self._late_panel_report(ch, key, now, preparing=queued)):
-                clip = self._report(ch, now, panel_lead)
+                    and not self.listener_has_priority(ch, now, for_fill=True)):
+                clip = self.reserve.panel_booking(self, ch, now, panel_lead)
+                if not clip and self._late_panel_report(ch, key, now, preparing=queued):
+                    clip = self._report(ch, now, panel_lead)
             if not clip and not reading and (reserve := self.reserve.hint(self, ch.id, now)):
                 if started := self._take_reserve(ch, key, now, reserve):
                     return started

@@ -1570,6 +1570,9 @@ class RadioStore:
     def panel_reserve_used(self, channel: str, question: str) -> bool:
         return self.get_meta(f"panel_reserve_question:{channel}") == question
 
+    def is_panel_reserve(self, channel: str, song: str) -> bool:
+        return self.get_meta(f"panel_reserve_song:{channel}") == song
+
     def reserve_before_panel(self, channel: str, question: str, track_segment: str) -> None:
         # Write with the introduction. Only the exact promised queue entry
         # precedes the unheard discussion, including after a restart.

@@ -86,11 +86,13 @@ class EmergencyMusic(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.boundary())["title"], "bumper")
         await self.prepare()
 
-    async def panel_gap(self, *, opt_in=True, seconds=420):
+    async def panel_gap(self, *, opt_in=True, seconds=420, master=None):
         await self.history()
         config = self.home / "station.toml"
         config.write_text(config.read_text().replace(
             "[station]", f"[station]\npanel_buffer_seconds = {seconds}\npanel_followup_seconds = 320"))
+        if master:
+            config.write_text(config.read_text() + f'\n[[recordings]]\ntracks = ["vault:{master}", "{self.track["id"]}"]\n')
         self.config.reload_strict()
         if opt_in:
             self.configure(before_panel=True)
@@ -219,6 +221,76 @@ class EmergencyMusic(unittest.IsolatedAsyncioTestCase):
             self.configure(before_panel=value)
             with self.assertRaises(ValueError):
                 policy(self.home)
+
+    async def test_reserve_before_panel_never_returns_for_an_unanswered_followup(self):
+        question = await self.panel_gap(seconds=45)
+        answer = await self.air.panel_reply(actor="guest-c", ask_id=question["panel_ask"]["ask_id"],
+                                            decision="accept", text="귀가 먼저 열려요.", consent=True)
+        self.assertEqual((await self.boundary())["title"], "bumper")
+        self.assertEqual((await self.boundary())["id"], question["voice_segment"]["id"])
+        self.assertEqual((await self.boundary())["id"], answer["segment"]["id"])
+        await self.boundary()
+        followup = await self.air.speak(actor="host-a", text="그러면 눈을 감아 볼까요?", consent=True,
+                                       thread_id=question["panel_ask"]["thread_id"], ask_guest="guest-c")
+        await self.gap()
+        self.assertNotIn("main", self.air.reserve.prepared)
+        self.assertEqual(self.store.next_queued()["id"], followup["voice_segment"]["id"])
+
+    async def test_reserve_before_panel_never_replaces_a_queued_or_aired_question(self):
+        q = await self.panel_gap()
+        self.assertIn("main", self.air.reserve.prepared)
+        await self.air.panel_withdraw(actor="guest-c", ask_id=q["panel_ask"]["ask_id"])
+        replacement = await self.air.speak(actor="host-a", text="두 번째 소리도 들으셨어요?",
+                                           consent=True, ask_guest="guest-c")
+        self.assertEqual((await self.boundary())["title"], "bumper")
+        self.assertEqual(self.store.next_queued()["id"], replacement["voice_segment"]["id"])
+        self.assertFalse(self.air.reserve.prepared)
+
+    def mark_as_station_recording(self, digest):
+        from dataclasses import replace
+        original, = self.air.breaks.music
+        self.air.breaks = StationBreaks(self.store.audio_dir, [
+            *self.air.breaks.short, replace(original, original_sha256=digest),
+        ])
+
+    async def test_reserve_before_panel_never_uses_a_station_original_under_its_external_id(self):
+        master = "c" * 64
+        await self.panel_gap(master=master)
+        self.assertIn("main", self.air.reserve.prepared)
+        self.mark_as_station_recording(master)
+        self.assertIn(self.track["id"], self.air.reserve._held(self.air, "main", self.now))
+        self.assertEqual((await self.boundary())["title"], "bumper")
+        self.now += 12
+        await self.prepare()
+        self.assertNotIn("main", self.air.reserve.prepared)
+
+    async def test_reserve_before_panel_plays_the_due_campaign_first(self):
+        await self.panel_gap()
+        self.assertIn("main", self.air.reserve.prepared)
+        from datetime import datetime
+        minute = datetime.fromtimestamp(self.now, self.config.station.tz()).minute
+        spot = StationClip("Campaign", "C", "campaign.mp3", 12, None, Rotation("campaign", minute=minute))
+        (self.store.audio_dir / spot.filename).write_bytes(b"ID3" + bytes(512))
+        self.air.breaks = StationBreaks(self.store.audio_dir, [*self.air.breaks.short, *self.air.breaks.music, spot])
+        self.assertEqual((await self.boundary())["title"], "Campaign")
+        self.assertIn("먼 바다", (await self.boundary())["text"])
+        self.assertEqual((await self.boundary())["track_id"], self.track["id"])
+
+    async def test_reserve_before_panel_a_new_booking_during_the_intro_protects_its_minute(self):
+        await self.panel_gap()
+        intro = await self.boundary()
+        self.assertIn("먼 바다", intro["text"])
+        song = self.store.next_queued()
+        from datetime import datetime
+        minute = (datetime.fromtimestamp(self.now, self.config.station.tz()).minute + 1) % 60
+        spot = StationClip("Campaign", "C", "campaign.mp3", 12, None, Rotation("campaign", minute=minute))
+        (self.store.audio_dir / spot.filename).write_bytes(b"ID3" + bytes(512))
+        self.air.breaks = StationBreaks(self.store.audio_dir, [*self.air.breaks.short, *self.air.breaks.music, spot])
+        self.assertEqual((await self.boundary())["title"], "bumper")
+        self.assertEqual(self.store.get_segment(song["id"])["status"], SegmentStatus.CANCELLED)
+        self.now = self.air.breaks.next_timed_at("main", self.now, self.config.station.tz())
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["title"], "Campaign")
 
     async def test_instrumental_wait_hands_back_to_ready_reserve_instead_of_running_to_end(self):
         await self.history()

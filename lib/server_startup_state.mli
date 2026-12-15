@@ -93,15 +93,17 @@ type lazy_prepare_error =
 
 val lazy_prepare_error_to_string : lazy_prepare_error -> string
 
-val prepare_lazy_tasks : tasks:string list -> (unit, lazy_prepare_error) result
+type lazy_batch
+(** One reservation. Resetting startup or preparing a new batch invalidates it. *)
 
-(** Remove [task] from pending. When the list empties, transition
-    to [Ready] (unless already [Degraded], which is preserved). *)
-val finish_lazy_task : task:string -> unit
+val prepare_lazy_tasks : tasks:string list -> (lazy_batch, lazy_prepare_error) result
+(** Reserve distinct task names. A pending batch cannot be replaced. *)
 
-(** Remove [task], set [phase = Degraded] and record [error] in
-    [last_error]. *)
-val fail_lazy_task : task:string -> error:string -> unit
+val finish_lazy_task : batch:lazy_batch -> task:string -> unit
+(** Remove a pending member of this batch. Ignore stale and duplicate completions. *)
+
+val fail_lazy_task : batch:lazy_batch -> task:string -> error:string -> unit
+(** Record an error only while removing a pending member of this batch. *)
 
 val mark_degraded : error:string -> unit
 

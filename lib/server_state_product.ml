@@ -103,11 +103,8 @@ module Lazy_task_queue = struct
   let apply_event ~current event =
     match current, event with
     | Complete, Tasks_appear tasks -> Pending tasks
-    | Pending tasks, Task_finish task ->
-      let remaining = List.filter (fun t -> t <> task) tasks in
-      if remaining = [] then Complete else Pending remaining
-    | Pending tasks, Task_fail { task; _ } ->
-      let remaining = List.filter (fun t -> t <> task) tasks in
+    | Pending tasks, (Task_finish task | Task_fail {task; _}) ->
+      let remaining = Laws.Inventory.remove String.equal task tasks in
       if remaining = [] then Complete else Pending remaining
     | Complete, (Task_finish _ | Task_fail _) | Pending _, Tasks_appear _ -> current
 

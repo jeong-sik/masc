@@ -68,11 +68,19 @@ let initial_state () =
       started_at = Unix.gettimeofday ();
     }
 
-let state = Atomic.make (initial_state ())
+type lazy_batch = unit ref
+type observed = { view : t; batch : lazy_batch }
 
-let snapshot () = Atomic.get state
+let fresh view = {view; batch = ref ()}
+let state = Atomic.make (fresh (initial_state ()))
 
-let update f = Atomic_util.update state f
+let snapshot () = (Atomic.get state).view
+
+let update f =
+  Atomic_util.update state (fun current -> {current with view = f current.view})
+
+let restart f =
+  Atomic_util.update state (fun current -> fresh (f current.view))
 
 (* NDT-OK: startup elapsed time is operational telemetry and timeout budgeting;
    wall-clock sampling is confined to this observation boundary. *)
@@ -104,12 +112,12 @@ let note_input_base_path value = Atomic.set input_base_path_cell value
 let input_base_path () = Atomic.get input_base_path_cell
 
 let reset () =
-  Atomic.set state (initial_state ());
+  Atomic.set state (fresh (initial_state ()));
   Atomic.set input_base_path_cell None;
   Startup_progress.reset ()
 
 let mark_blocking () =
-  update (fun current ->
+  restart (fun current ->
       let open Server_state_product in
       let product = to_product current in
       (* Transition lifecycle toward Booting via Stopped if needed. *)
@@ -167,7 +175,8 @@ let transition_error stage reason =
   Error (State_ready_transition_rejected { stage; reason })
 
 let rec mark_state_ready () =
-  let current = snapshot () in
+  let seen = Atomic.get state in
+  let current = seen.view in
   let open Server_state_product in
   let product = to_product current in
   let after_boot =
@@ -209,7 +218,7 @@ let rec mark_state_ready () =
         current.path_diagnostics
         current.config_resolution
     in
-    if Atomic.compare_and_set state current next
+    if Atomic.compare_and_set state seen {seen with view = next}
     then Ok ()
     else mark_state_ready ()
 
@@ -220,53 +229,64 @@ let lazy_prepare_error_to_string = function
   | Lazy_state_transition_rejected reason ->
     "lazy startup barrier transition rejected: " ^ reason
 
-let rec prepare_lazy_tasks ~tasks =
-  let current = snapshot () in
+let prepare_lazy_tasks ~tasks =
   let open Server_state_product in
-  let product = to_product current in
-  let transition =
-    if tasks = []
-    then Result.map (fun () -> product) (check_invariants product)
-    else apply_lazy_event product (Tasks_appear tasks)
+  let rec reserve seen =
+    let current = seen.view in
+    if not (Server_state_product_laws.Inventory.may_start
+              String.equal current.pending_lazy_tasks tasks)
+    then Error (Lazy_state_transition_rejected
+                  "lazy startup requires distinct names and no outstanding inventory")
+    else
+      let product = to_product current in
+      let transition = match tasks with
+        | [] -> Result.map (fun () -> product) (check_invariants product)
+        | _ :: _ -> apply_lazy_event product (Tasks_appear tasks) in
+      match transition with
+      | Error reason -> Error (Lazy_state_transition_rejected reason)
+      | Ok prepared ->
+        let next = fresh (of_product prepared current.started_at
+                            current.path_diagnostics current.config_resolution) in
+        if Atomic.compare_and_set state seen next then Ok next.batch
+        else
+          let latest = Atomic.get state in
+          if latest.batch == seen.batch then reserve latest
+          else Error (Lazy_state_transition_rejected "startup inventory was replaced")
   in
-  match transition with
-  | Error reason -> Error (Lazy_state_transition_rejected reason)
-  | Ok prepared ->
-    let next =
-      of_product
-        prepared
-        current.started_at
-        current.path_diagnostics
-        current.config_resolution
-    in
-    if Atomic.compare_and_set state current next
-    then Ok ()
-    else prepare_lazy_tasks ~tasks
+  reserve (Atomic.get state)
 
-let finish_lazy_task ~task =
-  update (fun current ->
-      let open Server_state_product in
-      let product = to_product current in
-      let product =
-        match apply_lazy_event product (Task_finish task) with
-        | Ok p -> p
-        | Error _ -> product
-      in
-      of_product product current.started_at current.path_diagnostics
-        current.config_resolution)
+(* Both success and failure publish a completion. A reset, a new
+   reservation or an earlier delivery invalidates this publication.
+   Re-evaluate both checks on every compare-and-set retry. *)
+let settle ~batch ~task failure =
+  let open Server_state_product in
+  let rec publish () =
+    let seen = Atomic.get state in
+    let current = seen.view in
+    let active =
+      seen.batch == batch &&
+      Server_state_product_laws.Inventory.outstanding
+        String.equal task current.pending_lazy_tasks in
+    match Runtime_concurrency_laws.settle_slot active (Published failure) with
+    | Preserve | Evict -> ()
+    | Install error ->
+      let event = match error with
+        | None -> Lazy_task_queue.Task_finish task
+        | Some error -> Task_fail {task; error} in
+      match apply_lazy_event (to_product current) event with
+      | Error _ -> ()
+      | Ok product ->
+        let product = match error with
+          | None -> product
+          | Some _ -> {product with last_error = error} in
+        let view = of_product product current.started_at
+            current.path_diagnostics current.config_resolution in
+        if not (Atomic.compare_and_set state seen {seen with view}) then publish ()
+  in
+  publish ()
 
-let fail_lazy_task ~task ~error =
-  update (fun current ->
-      let open Server_state_product in
-      let product = to_product current in
-      let product =
-        match apply_lazy_event product (Task_fail { task; error }) with
-        | Ok p -> p
-        | Error _ -> product
-      in
-      let product = { product with last_error = Some error } in
-      of_product product current.started_at current.path_diagnostics
-        current.config_resolution)
+let finish_lazy_task ~batch ~task = settle ~batch ~task None
+let fail_lazy_task ~batch ~task ~error = settle ~batch ~task (Some error)
 
 let mark_degraded ~error =
   update (fun current ->
@@ -315,5 +335,5 @@ let to_yojson () =
     ]
 
 module For_testing = struct
-  let restore snapshot = Atomic.set state snapshot
+  let restore snapshot = Atomic.set state (fresh snapshot)
 end

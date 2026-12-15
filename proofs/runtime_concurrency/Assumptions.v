@@ -1,4 +1,5 @@
 From MascRuntimeConcurrency Require Import RuntimeConcurrencyLaws.
+From MascRuntimeConcurrency Require Composition.
 
 Print Assumptions all_enumerations_complete_and_nodup.
 Print Assumptions resolve_switch_laws.
@@ -36,3 +37,16 @@ Print Assumptions CacheClaim.failed_runner_must_settle.
 Print Assumptions CacheClaim.owner_cannot_evict_claimant.
 Print Assumptions CacheClaim.late_poll_after_abandon.
 Print Assumptions waiter_and_slot_are_independent.
+Print Assumptions Composition.Startup.accepted_iff.
+Print Assumptions Composition.Startup.delivered.
+Print Assumptions Composition.Startup.no_stale_publication.
+Print Assumptions Composition.Startup.once.
+Print Assumptions Composition.Startup.remaining_iff.
+Print Assumptions Composition.Startup.preserves_product.
+Print Assumptions Composition.Startup.phase_after_last.
+Print Assumptions Composition.Startup.readiness_commutes.
+Print Assumptions Composition.Startup.reused_name_control.
+Print Assumptions Composition.Startup.accounting.
+Print Assumptions Composition.Startup.canonical.
+Print Assumptions Composition.Startup.barrier_exact.
+Print Assumptions Composition.Startup.readiness_barrier.

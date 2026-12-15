@@ -28,4 +28,5 @@ Extraction "server_state_product_laws.ml"
   step_lifecycle_core
   step_lazy_core
   step_readiness_core
-  derive_startup_phase.
+  derive_startup_phase
+  Inventory.outstanding Inventory.may_start Inventory.remove.

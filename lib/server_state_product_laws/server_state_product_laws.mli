@@ -1,4 +1,12 @@
 
+val negb : bool -> bool
+
+
+
+val existsb : ('a1 -> bool) -> 'a1 list -> bool
+
+val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list
+
 type lifecycle_phase =
 | Lp_booting
 | Lp_serving
@@ -86,3 +94,14 @@ type startup_phase =
 val all_startup_phases : startup_phase list
 
 val derive_startup_phase : product_core -> startup_phase
+
+module Inventory :
+ sig
+  val outstanding : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 list -> bool
+
+  val unique : ('a1 -> 'a1 -> bool) -> 'a1 list -> bool
+
+  val may_start : ('a1 -> 'a1 -> bool) -> 'a1 list -> 'a1 list -> bool
+
+  val remove : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 list -> 'a1 list
+ end

@@ -567,9 +567,10 @@ let lazy_startup_plan () =
 let lazy_startup_task_name = function
   | Restore_sessions -> "restore_sessions"
 
-let lazy_startup_task_names () =
-  lazy_startup_plan ()
-  |> List.concat_map (fun group -> List.map lazy_startup_task_name group.tasks)
+let names_of_lazy_plan plan =
+  List.concat_map (fun group -> List.map lazy_startup_task_name group.tasks) plan
+
+let lazy_startup_task_names () = names_of_lazy_plan (lazy_startup_plan ())
 
 type startup_failure_disposition =
   | Fatal_pre_ready
@@ -1289,25 +1290,31 @@ let bootstrap_prompt_state ~boot_stage (state : Mcp_server.server_state) =
   Keeper_working_context_pass.prompts_ready ~prompt_markdown_dir
 
 let start_owner_lazy_tasks ~sw state =
+  let plan = lazy_startup_plan () in
+  let task_names = names_of_lazy_plan plan in
+  let batch =
+    match Server_startup_state.prepare_lazy_tasks ~tasks:task_names with
+    | Ok batch -> batch
+    | Error error ->
+      raise (Owner_initialization_failed (Lazy_startup_barrier_failed error)) in
   let run_lazy_task (task_name, task_fn) =
     Log.Server.info "lazy_task: starting %s" task_name;
     try
       task_fn ();
       Log.Server.info "lazy_task: finished %s" task_name;
-      Server_startup_state.finish_lazy_task ~task:task_name
+      Server_startup_state.finish_lazy_task ~batch ~task:task_name
     with
     | Eio.Cancel.Cancelled _ as exn -> raise exn
     | exn ->
       let error = Printexc.to_string exn in
       Log.Server.error "lazy startup task %s failed: %s" task_name error;
-      Server_startup_state.fail_lazy_task ~task:task_name ~error
+      Server_startup_state.fail_lazy_task ~batch ~task:task_name ~error
   in
   let task_fn = function
     | Restore_sessions -> fun () -> restore_persisted_sessions state
   in
-  let task_names = lazy_startup_task_names () in
   let task_groups =
-    lazy_startup_plan ()
+    plan
     |> List.map (fun group ->
       group, List.map (fun task -> lazy_startup_task_name task, task_fn task) group.tasks)
   in
@@ -1319,10 +1326,6 @@ let start_owner_lazy_tasks ~sw state =
     Eio.Fiber.all (List.map (fun task () -> run_lazy_task task) tasks);
     Log.Server.info "lazy_task_group: finished %s" group.group_name
   in
-  (match Server_startup_state.prepare_lazy_tasks ~tasks:task_names with
-   | Ok () -> ()
-   | Error error ->
-     raise (Owner_initialization_failed (Lazy_startup_barrier_failed error)));
   Eio.Fiber.fork ~sw (fun () ->
     Eio.Switch.run ~name:"lazy-startup-tasks" @@ fun _ ->
     List.iter run_lazy_task_group task_groups)

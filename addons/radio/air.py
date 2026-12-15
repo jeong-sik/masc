@@ -3497,6 +3497,8 @@ class AirEngine:
             for window in windows:
                 for music in (music_first, not music_first):
                     held = None
+                    if music and not st.limits_song_repeats:
+                        held = self.store.listener_originals_since(ch.id, *st.broadcast_day(now))
                     if music and st.limits_song_repeats:
                         if played_at is None:
                             played_at = original_history(self.store, st, reel, ch.id, now)
@@ -3792,6 +3794,7 @@ class AirEngine:
         track_id: str | None = None,
         listen_for: str | None = None,
         break_note: str | None = None,
+        allow_station_music: bool = False,
         ask_guest: str | None = None,
         no_reply: bool = False,
         question: str | None = None,
@@ -3807,7 +3810,7 @@ class AirEngine:
             return await self._speak_in_turn(
                 turn=turn, actor=actor, text=text, consent=consent, channel=cid,
                 delivery=delivery, approval=approval,
-                break_note=break_note,
+                break_note=break_note, allow_station_music=allow_station_music,
                 track_id=track_id, listen_for=listen_for, ask_guest=ask_guest, no_reply=no_reply,
                 question=question, thread_id=thread_id, request_id=request_id,
                 queue_revision=queue_revision, now=now, mark_effect=mark_effect,
@@ -3892,6 +3895,7 @@ class AirEngine:
         track_id: str | None = None,
         listen_for: str | None = None,
         break_note: str | None = None,
+        allow_station_music: bool = False,
         ask_guest: str | None = None,
         no_reply: bool = False,
         question: str | None = None,
@@ -3982,6 +3986,9 @@ class AirEngine:
         if delivery is None:
             delivery = st.script_delivery if actor else Delivery.AD_LIB
 
+        if allow_station_music and (not track or request_id or (approval is None and delivery != Delivery.SCRIPTED)):
+            raise ValueError("Station alternatives require a scripted song without a listener request")
+
         def submit_if_needed(station: StationConfig, current: ChannelConfig, at: float) -> dict | None:
             if approval is not None:
                 return None
@@ -4000,6 +4007,7 @@ class AirEngine:
                 "text": words, "track_id": track_id, "listen_for": clean_listen_for,
                 "ask_guest": clean_guest, "question": clean_prompt if question is not None else None,
                 "thread_id": thread_id, "request_id": request_id,
+                **({"allow_station_music": True} if allow_station_music else {}),
                 **({"break_note": plain(break_note, 600)} if break_note is not None else {}),
                 **({"previous_segment_id": previous_id} if previous_id is not None else {}),
             }
@@ -4258,6 +4266,7 @@ class AirEngine:
         channel: str | None = None,
         intro: str | None = None,
         break_note: str | None = None,
+        allow_station_music: bool = False,
         delivery: Delivery | None = None,
         consent: bool = False,
         request_id: str | None = None,
@@ -4268,9 +4277,11 @@ class AirEngine:
         if intro is not None:
             return await self.speak(
                 actor=actor, text=intro, consent=consent, channel=channel, track_id=track_id, delivery=delivery,
-                break_note=break_note,
+                break_note=break_note, allow_station_music=allow_station_music,
                 request_id=request_id, now=now, mark_effect=mark_effect, queue_revision=queue_revision,
             )
+        if allow_station_music:
+            raise ValueError("Station alternatives require a scripted song introduction")
         if break_note is not None:
             raise ValueError("A private break_note requires an introduction")
         if delivery is not None:

@@ -66,6 +66,18 @@ def _verified(path: Path, digest: str, stamp: tuple) -> bool:
 
 
 @dataclass(frozen=True)
+class ListenerFallback:
+    """A single verified choice for a scheduled song. Never choose by title."""
+    excluded: frozenset[str] = frozenset()
+    issued: tuple[str, str] | None = None
+
+    def accepts(self, original: str, digest: str) -> bool:
+        if self.issued is not None:
+            return self.issued == (original, digest)
+        return original not in self.excluded
+
+
+@dataclass(frozen=True)
 class MusicSlot:
     channel: str
     id: str
@@ -73,6 +85,7 @@ class MusicSlot:
     end: float
     tz: tzinfo
     rotation: int | None = None
+    fallback: ListenerFallback | None = None
 
 
 @dataclass(frozen=True)
@@ -84,6 +97,8 @@ class Interval:
     approval: bytes
     music_after: float | None = None
     manual_only: bool = False
+    original: str | None = None
+    resource: str | None = None
 
     @property
     def size(self) -> int:
@@ -91,7 +106,7 @@ class Interval:
 
     def public(self) -> dict:
         item = {"title": self.title, "seconds": interval_seconds(self.size),
-                "audio_url": f"/interval/{self.digest}.mp3"}
+                "audio_url": f"/interval/{self.resource or self.digest}.mp3"}
         if self.music_after is not None:
             item.update(music_after=self.music_after, manual_only=self.manual_only)
         return item
@@ -149,7 +164,14 @@ def station_interval(data_dir: Path | None, slot: MusicSlot) -> Interval | None:
                 rule = Rotation.parse({"kind": "original", **{k: row[k] for k in row.keys() & _CALENDAR}})
                 if not rule.eligible(slot.channel, slot.start, slot.tz, slot.end - slot.start):
                     continue
-            eligible.append((digest, title, seconds, after, manual))
+            original = None
+            if slot.fallback:
+                if after is None or manual:
+                    continue
+                original = token(row["key"])
+                if not slot.fallback.accepts(original, digest):
+                    continue
+            eligible.append((digest, title, seconds, after, manual, original))
         except (ValueError, OverflowError):
             continue
     if not eligible:
@@ -162,7 +184,7 @@ def station_interval(data_dir: Path | None, slot: MusicSlot) -> Interval | None:
     # A failed master must not give its neighbour an extra turn.
     playable = {}
     approval = hashlib.sha256(catalog).digest()
-    for digest, title, seconds, after, manual in eligible:
+    for digest, title, seconds, after, manual, original in eligible:
         if digest in playable:
             continue
         try:
@@ -172,7 +194,11 @@ def station_interval(data_dir: Path | None, slot: MusicSlot) -> Interval | None:
             if not math.isclose(interval_seconds(stamp[0]), seconds, abs_tol=1 / _BYTES_PER_SECOND):
                 continue
             if _verified(path, digest, stamp):
-                item = Interval(folder, digest, title, stamp, approval, after, manual)
+                # Scope a fallback URL to one channel and segment. Otherwise an
+                # identical file on two channels could debit the wrong rotation.
+                resource = (identity("listener-interval", slot.channel, slot.id, original, digest)
+                            if original else None)
+                item = Interval(folder, digest, title, stamp, approval, after, manual, original, resource)
                 if slot.rotation is None:
                     return item if item.read_slice(0, 0) is not None else None
                 playable[digest] = item
@@ -211,13 +237,15 @@ class IntervalChecks:
     def matches(self, folder: Path | None, slot: MusicSlot, digest: str) -> bool:
         """Scheduling hint only. A stream still needs a fresh check."""
         choice = self._choice(folder, slot)
-        return choice is not None and choice.digest == digest
+        return choice is not None and (choice.resource or choice.digest) == digest
 
     def checking(self, folder: Path, slot: MusicSlot) -> bool:
         """Only the first, undecided scan can defer a provider."""
         key = folder, slot
         existing = self._choices.get(slot.channel)
-        return key in self._pending and (existing is None or existing[:2] != key)
+        return key in self._pending and (
+            existing is None or existing[:2] != key or (slot.fallback is not None and existing[2] is not None)
+        )
 
     async def _scan(self, folder: Path, slot: MusicSlot):
         # Repeating an expensive full scan on the ready cue could miss

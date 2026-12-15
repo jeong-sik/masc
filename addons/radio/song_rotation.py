@@ -55,7 +55,8 @@ def used_in_rotation(store: RadioStore, station: StationConfig, reel: StationBre
     if reserved is not None:
         if intro := store.announced_original(channel, now):
             music.append(intro)
-    originals, files = set(), set()
+    originals = store.listener_originals_since(channel, start, end)
+    files: set[str] = set()
     for filename, source in music:
         files.add(filename)
         # Resolve a pre-upgrade play by its exact approved audio digest.

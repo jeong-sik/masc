@@ -1,0 +1,126 @@
+/**
+ * The patch flowchart on screen (RFC a-patch-draws-itself-as-a-flowchart D2): the text `patchDiagram` writes,
+ * drawn by the shared Pele canvas.
+ *
+ * `PatchDiagram` draws a patch with the layout the server made of that same document. `RackDiagram` gets that
+ * layout the way the rack's stages do: a patch as the server sent it carries one, and an edited one is sent to
+ * the server and drawn from the answer. `FoldedDiagram` draws only once its fold is opened, so a list of patches
+ * or a sheet asks Pele and the server for nothing until someone looks.
+ */
+
+import './patchbay-diagram-view.css'
+import { useState, type ReactNode } from 'react'
+import { PeleCanvas } from '../../components/common/pele-canvas'
+import { html } from '../../lib/html'
+import { patchDiagram } from './patchbay-diagram'
+import { loopOf, LoopNotice } from './patchbay-loop-notice'
+import type { PatchbayPatch, PatchbayRackLayout } from './patchbay-model'
+import type { PatchbayTransport } from './patchbay-relay'
+import { useStageReading } from './patchbay-stage-reading'
+
+function DiagramNote(props: { readonly text: string; readonly alert: boolean; readonly testId: string }) {
+  return html`
+    <p
+      className=${props.alert ? 'ap-error' : 'pb-diagram-note'}
+      role=${props.alert ? 'alert' : 'status'}
+      data-testid=${props.testId}
+    >${props.text}</p>
+  `
+}
+
+export function PatchDiagram(props: {
+  readonly patch: PatchbayPatch
+  /** The server's layout of this patch; absent when it sent none. */
+  readonly layout: PatchbayRackLayout | undefined
+  readonly groupNameById: ReadonlyMap<string, string>
+}) {
+  const { patch, layout } = props
+  if (layout === undefined) {
+    return html`<${DiagramNote}
+      text="서버가 이 패치의 단 배치를 보내지 않아 그림을 그릴 수 없습니다."
+      alert=${false}
+      testId="pb-diagram-no-layout"
+    />`
+  }
+  const diagram = patchDiagram(patch, layout, props.groupNameById)
+  switch (diagram.kind) {
+    case 'text':
+      return html`<${PeleCanvas}
+        source=${diagram.text}
+        filename=${`masc-patch-${patch.id}.svg`}
+        label=${`${patch.name || patch.id} 흐름 그림`}
+      />`
+    case 'layout_mismatch':
+      return html`<${DiagramNote}
+        text=${`단 배치가 케이블 ${diagram.cableId} 와 맞지 않아 그림을 그릴 수 없습니다. 새로고침한 뒤 다시 보세요.`}
+        alert=${true}
+        testId="pb-diagram-mismatch"
+      />`
+  }
+}
+
+export function RackDiagram(props: {
+  readonly patch: PatchbayPatch | null
+  readonly edited: boolean
+  readonly viewDraft: PatchbayTransport['viewDraft']
+  readonly groupNameById: ReadonlyMap<string, string>
+}) {
+  const reading = useStageReading(props.patch, props.edited, props.viewDraft)
+  const body = (() => {
+    switch (reading.kind) {
+      case 'none':
+        return html`<${DiagramNote} text="패치를 고르면 흐름 그림이 보입니다." alert=${false} testId="pb-diagram-empty" />`
+      case 'reading':
+        return html`<${DiagramNote} text="단 배치를 읽는 중…" alert=${false} testId="pb-diagram-reading" />`
+      case 'refused':
+        return html`<${DiagramNote}
+          text=${`지금 초안은 패치로 읽히지 않아 그림을 그릴 수 없습니다: ${reading.reason}`}
+          alert=${true}
+          testId="pb-diagram-refused"
+        />`
+      case 'failed':
+        return html`<${DiagramNote} text=${`단 배치를 읽지 못했습니다: ${reading.message}`} alert=${true} testId="pb-diagram-failed" />`
+      case 'unreadable':
+        return html`<${DiagramNote}
+          text="저장하지 않은 변경은 저장한 뒤에 그림으로 볼 수 있습니다."
+          alert=${false}
+          testId="pb-diagram-unreadable"
+        />`
+      case 'drawn': {
+        // The patch drawn is the document the server answered for, an edited one included, so its loop is that
+        // document's, as on the stages.
+        const loop = loopOf(reading.patch)
+        return html`
+          ${reading.behind && html`<${DiagramNote} text="바뀐 초안의 단 배치를 읽는 중…" alert=${false} testId="pb-diagram-behind" />`}
+          ${loop !== null && html`<${LoopNotice} patch=${reading.patch} steps=${loop} groupNameById=${props.groupNameById} />`}
+          <${PatchDiagram} patch=${reading.patch} layout=${reading.layout} groupNameById=${props.groupNameById} />
+        `
+      }
+    }
+  })()
+  const busy = reading.kind === 'reading' || (reading.kind === 'drawn' && reading.behind)
+  return html`
+    <section className="pb-diagram" data-testid="pb-diagram" aria-label="흐름 그림" aria-busy=${busy}>${body}</section>
+  `
+}
+
+export function FoldedDiagram(props: {
+  /** Whose picture it is, read out after the fold's name so a list of folds is told apart. */
+  readonly name: string
+  readonly className: string
+  readonly testId: string
+  readonly draw: () => ReactNode
+}) {
+  const [open, setOpen] = useState(false)
+  return html`
+    <details
+      className=${props.className}
+      data-testid=${props.testId}
+      open=${open}
+      onToggle=${(event: { readonly currentTarget: HTMLDetailsElement }) => setOpen(event.currentTarget.open)}
+    >
+      <summary>흐름 그림<span className="sr-only"> · ${props.name}</span></summary>
+      ${open && props.draw()}
+    </details>
+  `
+}

@@ -1970,6 +1970,25 @@ describe('PatchbayRack DOM integration', () => {
     }
   })
 
+  it.each(['diagram', 'stage'] as const)('restores first-cable editing after closing a %s preset preview without a saved patch', async view => {
+    await mountRack({ ...makeFixtureSnapshot(), patches: [] })
+    expect(jackEl(OUT_JACK)).not.toBeNull()
+    await previewPreset()
+    await act(async () => {
+      fireEvent.click(q(`pb-view-${view}`)!)
+    })
+    expect(q(`pb-view-${view}`)?.getAttribute('aria-pressed')).toBe('true')
+    await act(async () => {
+      fireEvent.click(q('pb-preset-exit')!)
+    })
+    expect(q('pb-view-toggle')).toBeNull()
+    expect(jackEl(OUT_JACK)).not.toBeNull()
+    await connectByDrag()
+    expect(patchSelect().value).toBe('patch-1')
+    expect(q('pb-view-shelf')?.getAttribute('aria-pressed')).toBe('true')
+    expect(cableCount()).toBe(1)
+  })
+
   it('starts an unsaved patch for the first cable when the workspace has none', async () => {
     const savedCalls: Array<{ id: string; toml: string }> = []
     await mountRack({ ...makeFixtureSnapshot(), patches: [] }, { savedCalls })
@@ -2621,6 +2640,146 @@ describe('PatchbayRack DOM integration', () => {
     expect(onRack('pb-stage')).toBeNull()
   })
 
+  it('draws the patch as a flowchart in the 그림 view, and leaves the shelf for it', async () => {
+    const base = blankRackSnapshot()
+    const snapshot: PatchbaySnapshot = {
+      ...base,
+      patches: [{
+        ...base.patches[0]!,
+        cables: [{ id: 'c1', fromJack: OUT_JACK, toJack: IN_JACK, wake: 'NOW', whenFilter: 'any', excludeActor: true, gate: null }],
+        layout: {
+          bays: [
+            { index: 0, bayId: 'stage-1', title: '1단', pinned: false, modules: [{ address: 'domain:tasks', kind: 'TASKS', slotIndex: 0 }] },
+            { index: 1, bayId: 'stage-2', title: '2단', pinned: false, modules: [{ address: 'group:builders', kind: 'GROUP', slotIndex: 0 }] },
+          ],
+          cables: [{ cableId: 'c1', geometry: 'FORWARD', fromBay: 0, fromSlot: 0, toBay: 1, toSlot: 0 }],
+        },
+      }],
+    }
+    await mountRack(snapshot)
+    await startEditing(container)
+    const onRack = (testId: string) => container.querySelector(`[data-testid="${testId}"]`)
+
+    await act(async () => {
+      fireEvent.click(onRack('pb-view-diagram')!)
+    })
+    expect(onRack('pb-view-diagram')?.getAttribute('aria-pressed')).toBe('true')
+    expect(onRack('patchbay-chassis')).toBeNull()
+    expect(onRack('pb-stage')).toBeNull()
+    await waitFor(() => expect(container.querySelector('[data-testid="pb-diagram"] [data-testid="pele-canvas"] img')).not.toBeNull(), { timeout: 20_000 })
+    const source = container.querySelector('[data-testid="pb-diagram"] .pc-src')?.textContent ?? ''
+    expect(source.split('\n').filter((line) => line.includes('@--'))).toHaveLength(1)
+
+    await act(async () => {
+      fireEvent.click(onRack('pb-view-shelf')!)
+    })
+    expect(onRack('patchbay-chassis')).not.toBeNull()
+    expect(onRack('pb-diagram')).toBeNull()
+  })
+
+  it('folds the template picture in the preset sheet and draws it from the server layout only when opened', async () => {
+    const starter = shippedPresetTemplates.find((t) => t.templateId === 'preset-starter-handoff')!
+    expect(starter.patch.cables.map((c) => c.id)).toEqual(['submit-to-review', 'reject-to-builder'])
+    const laidOut: PatchbayTemplate = {
+      ...starter,
+      patch: {
+        ...starter.patch,
+        layout: {
+          bays: [
+            { index: 0, bayId: 'auto-0', title: '1단', pinned: false, modules: [{ address: 'group:builders', kind: 'GROUP', slotIndex: 0 }] },
+            { index: 1, bayId: 'auto-1', title: '2단', pinned: false, modules: [{ address: 'group:reviewers', kind: 'GROUP', slotIndex: 0 }] },
+          ],
+          cables: [
+            { cableId: 'submit-to-review', geometry: 'FORWARD', fromBay: 0, fromSlot: 0, toBay: 1, toSlot: 0 },
+            { cableId: 'reject-to-builder', geometry: 'INTRA_BAY', fromBay: 0, fromSlot: 0, toBay: 0, toSlot: 0 },
+          ],
+        },
+      },
+    }
+    // A workspace without the template's groups: applying the preset would make them.
+    await mountRack({
+      ...blankRackSnapshot(),
+      groups: [],
+      templates: shippedPresetTemplates.map((t) => (t.templateId === starter.templateId ? laidOut : t)),
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-menu-btn"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-preset-starter-handoff"]') as HTMLButtonElement)
+    })
+    await act(async () => {
+      fireEvent.click(container.querySelector('[data-testid="pb-preset-apply"]') as HTMLButtonElement)
+    })
+    const fold = container.querySelector<HTMLDetailsElement>('[data-testid="pb-preset-sheet"] [data-testid="pb-preset-diagram"]')!
+    expect(fold).not.toBeNull()
+    expect(fold.querySelector('[data-testid="pele-canvas"]')).toBeNull()
+    await act(async () => {
+      fold.open = true
+      fireEvent(fold, new Event('toggle'))
+    })
+    await waitFor(() => expect(fold.querySelector('[data-testid="pele-canvas"] img')).not.toBeNull(), { timeout: 20_000 })
+    // The groups are not in the workspace yet, so their names come from the template.
+    const source = fold.querySelector('.pc-src')?.textContent ?? ''
+    for (const group of starter.groups) expect(source).toContain(group.name)
+    expect(starter.groups.map((g) => g.name)).toEqual(['구현 그룹', '리뷰 그룹'])
+  })
+
+  it('draws in the preset sheet the edited preview that 적용 would save, laid out by the server', async () => {
+    const starter = shippedPresetTemplates.find((t) => t.templateId === 'preset-starter-handoff')!
+    const bays = [
+      { index: 0, bayId: 'auto-0', title: '1단', pinned: false, modules: [{ address: 'group:builders', kind: 'GROUP' as const, slotIndex: 0 }] },
+      { index: 1, bayId: 'auto-1', title: '2단', pinned: false, modules: [{ address: 'group:reviewers', kind: 'GROUP' as const, slotIndex: 0 }] },
+    ]
+    const forward = { cableId: 'submit-to-review', geometry: 'FORWARD' as const, fromBay: 0, fromSlot: 0, toBay: 1, toSlot: 0 }
+    const laidOut: PatchbayTemplate = {
+      ...starter,
+      patch: {
+        ...starter.patch,
+        layout: {
+          bays,
+          cables: [forward, { cableId: 'reject-to-builder', geometry: 'INTRA_BAY', fromBay: 0, fromSlot: 0, toBay: 0, toSlot: 0 }],
+        },
+      },
+    }
+    const asked: string[] = []
+    const transport: PatchbayTransport = {
+      ...makeMockTransport([]),
+      viewDraft: vi.fn(async (_id: string, toml: string) => {
+        asked.push(toml)
+        const kept = laidOut.patch.cables.filter((c) => c.id === 'submit-to-review')
+        return ok({ kind: 'viewed' as const, patch: { ...laidOut.patch, cables: kept, layout: { bays, cables: [forward] } } })
+      }),
+    }
+    await mountRack({
+      ...blankRackSnapshot(),
+      groups: [],
+      templates: shippedPresetTemplates.map((t) => (t.templateId === starter.templateId ? laidOut : t)),
+    }, { transport })
+    const click = async (selector: string) => {
+      const el = container.querySelector(selector)
+      expect(el).not.toBeNull()
+      await act(async () => { fireEvent.click(el!) })
+    }
+    await click('[data-testid="pb-preset-menu-btn"]')
+    await click('[data-testid="pb-preset-preset-starter-handoff"]')
+    // The preview is edited before it is applied: the rejection cable comes out.
+    await click('[data-testid="patchbay-cable-reject-to-builder"] .pb-cable-hit')
+    await click('[data-testid="pb-cable-unplug"]')
+    await click('[data-testid="pb-preset-apply"]')
+    const fold = container.querySelector<HTMLDetailsElement>('[data-testid="pb-preset-diagram"]')!
+    expect(asked).toEqual([])
+    await act(async () => {
+      fold.open = true
+      fireEvent(fold, new Event('toggle'))
+    })
+    await waitFor(() => expect(fold.querySelector('[data-testid="pele-canvas"] img')).not.toBeNull(), { timeout: 20_000 })
+    expect(asked).toHaveLength(1)
+    expect(asked[0]).not.toContain('reject-to-builder')
+    const source = fold.querySelector('.pc-src')?.textContent ?? ''
+    expect(source.split('\n').filter((line) => line.includes('@--'))).toHaveLength(1)
+  })
+
   it('takes the patch after a cable drawn on the stages as the edited patch, without laying it out twice', async () => {
     const base = blankRackSnapshot()
     const stages = (cabled: boolean) => ({
@@ -3167,9 +3326,9 @@ describe('PatchbayRack DOM integration', () => {
     expect(container.querySelector('[data-testid="pb-preset-deck"]')?.textContent).toContain('source jack refused')
   })
 
-  async function mountStudioSheet() {
+  async function mountStudioSheet(viewDraft?: PatchbayTransport['viewDraft']) {
     const saved: Array<{ id: string; toml: string }> = []
-    const transport = makeMockTransport(saved)
+    const transport = { ...makeMockTransport(saved), viewDraft }
     const outputs = ['studio-check', 'studio-outdoors', 'studio-broken', 'studio-unknown', 'script_review']
     const inventory: LaneAddonsPayload = {
       rows: [], coverage: [],
@@ -3204,6 +3363,77 @@ describe('PatchbayRack DOM integration', () => {
     }
     return { submit, selectStation, panel, publish, inventory, transport, saved }
   }
+
+  it('previews only the studio outputs selected for the patch that 적용 saves', async () => {
+    const asked: Array<{ id: string; toml: string }> = []
+    const { selectStation, submit, panel, saved } = await mountStudioSheet(async (id, toml) => {
+      asked.push({ id, toml })
+      const studio = findPatchbayPreset('preset-radio-studio')!.patch
+      if (!toml.includes('addon:east/festival.out.studio-outdoors')) {
+        return ok({ kind: 'validation_failure', reason: 'not the chosen output' })
+      }
+      return ok({ kind: 'viewed', patch: {
+        ...studio,
+        cables: [{ ...studio.cables[0]!, id: 'studio-outdoors',
+          fromJack: 'addon:east/festival.out.studio-outdoors', toJack: 'group:studio-panel.in.dispatch_one' }],
+        layout: {
+          bays: [
+            { index: 0, bayId: 'source', title: '1단', pinned: false, modules: [{ address: 'addon:east/festival', kind: 'ADDON', slotIndex: 0 }] },
+            { index: 1, bayId: 'target', title: '2단', pinned: false, modules: [{ address: 'group:studio-panel', kind: 'GROUP', slotIndex: 0 }] },
+          ],
+          cables: [{ cableId: 'studio-outdoors', geometry: 'FORWARD', fromBay: 0, fromSlot: 0, toBay: 1, toSlot: 0 }],
+        },
+      } })
+    })
+    const fold = q('pb-preset-diagram') as HTMLDetailsElement
+    await act(async () => {
+      fold.open = true
+      fireEvent(fold, new Event('toggle'))
+    })
+    expect(asked).toEqual([])
+    selectStation()
+    await waitFor(() => expect(asked.at(-1)?.toml).toContain('addon:east/festival.out.studio-check'))
+    fireEvent.change(panel.getByLabelText('studio-check'), { target: { value: '' } })
+    expect(fold.querySelector('[data-testid="pele-canvas"]')).toBeNull()
+    fireEvent.change(panel.getByLabelText('studio-outdoors'), { target: { value: 'studio-panel' } })
+    await waitFor(() => expect(fold.querySelector('.pc-src')?.textContent).toContain('festival'))
+    expect(fold.querySelector('.pc-src')?.textContent).toContain('studio-panel')
+    expect(asked).toHaveLength(2)
+    await act(async () => { fireEvent.click(submit()) })
+    expect(saved).toEqual([asked[1]])
+    act(() => { resourceCache.clearAll() })
+  })
+
+  it('lays out the disabled preset copy under its actual new id and restores the original on overwrite', async () => {
+    const starter = shippedPresetTemplates.find(t => t.templateId === 'preset-starter-handoff')!
+    const saved: Array<{ id: string; toml: string }> = []
+    const asked: typeof saved = []
+    const transport: PatchbayTransport = {
+      ...makeMockTransport(saved),
+      viewDraft: async (id, toml) => {
+        asked.push({ id, toml })
+        return ok({ kind: 'validation_failure', reason: 'capture the submitted document' })
+      },
+    }
+    await mountRack({ ...blankRackSnapshot(), patches: [starter.patch] }, { transport })
+    for (const id of ['pb-preset-menu-btn', 'pb-preset-preset-starter-handoff', 'pb-preset-apply']) {
+      await act(async () => { fireEvent.click(q(id)!) })
+    }
+    const fold = q('pb-preset-diagram') as HTMLDetailsElement
+    await act(async () => {
+      fold.open = true
+      fireEvent(fold, new Event('toggle'))
+    })
+    expect(asked).toHaveLength(1)
+    expect(asked[0]!.id).not.toBe(starter.patch.id)
+    expect(asked[0]!.toml).toContain('enabled = false')
+    await act(async () => { fireEvent.click(q('pb-preset-mode-overwrite')!) })
+    expect(asked[1]?.id).toBe(starter.patch.id)
+    await act(async () => { fireEvent.click(q('pb-preset-mode-new')!) })
+    expect(asked[2]).toEqual(asked[0])
+    await act(async () => { fireEvent.click(q('pb-preset-sheet-submit')!) })
+    expect(saved).toEqual([asked[0]])
+  })
 
   it('binds private studio groups only to selected, produced outputs of the running station', async () => {
     const { submit, selectStation, panel, publish, inventory, transport, saved } = await mountStudioSheet()

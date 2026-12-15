@@ -55,6 +55,7 @@ import {
 import { dismissShellToast, pushShellToast } from '../../shell/shell-state'
 import type { GoalItem } from '../work/types'
 import { PresetRoles, presetRoster } from './patchbay-preset-roles'
+import { FoldedDiagram, RackDiagram } from './patchbay-diagram-view'
 import { CablePassageLog, PASSAGE_RECORD_FAILED } from './patchbay-cable-passages'
 import {
   AI_COVER_EXHAUSTED_NOTE,
@@ -835,8 +836,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const renameDescription = renaming?.description ?? renameBase?.description ?? ''
   const [showToml, setShowToml] = useState(false)
   // 'shelf' is the editing surface. 'stage' draws the same patch on the
-  // stages the server laid out.
-  const [rackView, setRackView] = useState<'shelf' | 'stage'>('shelf')
+  // stages the server laid out, and 'diagram' as a flowchart of those stages.
+  const [rackView, setRackView] = useState<'shelf' | 'stage' | 'diagram'>('shelf')
+  // Without a draft there is no view switch. Keep the first cable accessible.
+  useLayoutEffect(() => { if (draft === null) setRackView('shelf') }, [draft])
   // The draft the server sent after a drop on the stages. It carries the
   // layout of that very document, so the stages draw it without asking again.
   const laidOutDraftRef = useRef<PatchbayPatch | null>(null)
@@ -2187,6 +2190,27 @@ export function PatchbayRack(input: PatchbayRackProps) {
       new Map([...previous].filter(([, group]) => groups.has(group)))),
   )
   const outputBlocked = bindingPreview && (!outputs?.patch || outputs.stale)
+  const presetHasConflict =
+    activePreset !== null && patches.some((p) => p.id === activePreset.patch.id)
+  const priorDraftId = savedBeforePresetRef.current?.dirty ? savedBeforePresetRef.current.draft?.id : undefined
+  const protectsDraftId = activePreset !== null && activePreset.patch.id === priorDraftId
+  const suggestedPresetId = useMemo(() => {
+    if (activePreset === null) return ''
+    const reserved = priorDraftId ? [...takenPatchIds, priorDraftId] : takenPatchIds
+    return nextUniqueSlug(activePreset.patch.id, reserved)
+  }, [activePreset, takenPatchIds, priorDraftId])
+  const isDisabledCopy = protectsDraftId || (presetHasConflict && presetConflictMode === 'new')
+  // The sheet and the save share one document. Studio template jacks are examples
+  // until the user chooses a running installation and its outputs.
+  const presetPatch = ((): PatchbayPatch | null => {
+    if (activePreset === null || outputBlocked) return null
+    const raw = outputs?.patch ??
+      (draft !== null && draft.id === activePreset.patch.id ? draft : activePreset.patch)
+    if (!isDisabledCopy) return raw
+    const base = raw.name.trim() || activePreset.patch.name || activePreset.patch.id
+    const name = base.endsWith('(사본)') ? base : `${base} (사본)`
+    return { ...raw, id: suggestedPresetId, name, enabled: false }
+  })()
   const personal = (name: string) => bindingPreview && props.personalKeepers?.has(name)
   const roster = showPresetSheet && props.isAdmin && snapshot !== null
     ? presetRoster(liveGroups, snapshot.refusedGroups, outputs?.groups ?? activePreset.groups,
@@ -2205,7 +2229,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   }
 
   const executeApplyPreset = async (assignKeepers: boolean) => {
-    if (activePreset === null || !props.canWrite || saving || groupReadBlocked || outputBlocked) return
+    if (activePreset === null || presetPatch === null || !props.canWrite || saving || groupReadBlocked) return
     if (assignKeepers && roster?.invalid.length) return
     // All the sheet's controls become disabled during a write.
     presetPanel.current?.focus({ preventScroll: true })
@@ -2311,19 +2335,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
 
     if (!readyForWrite()) return
     setPresetProgress('패치 저장 중…')
-    const rawPatch = outputs?.patch ??
-      (draft !== null && draft.id === activePreset.patch.id ? draft : activePreset.patch)
-    const hasExistingSameId = patches.some((p) => p.id === activePreset.patch.id)
-    const isDisabledCopy = protectsDraftId || (hasExistingSameId && presetConflictMode === 'new')
-    const targetPatchId = isDisabledCopy ? suggestedPresetId : activePreset.patch.id
-    const baseName = rawPatch.name.trim() || activePreset.patch.name || activePreset.patch.id
-    const copyName = baseName.endsWith('(사본)') ? baseName : `${baseName} (사본)`
-    const patchToSave: PatchbayPatch = isDisabledCopy
-      ? { ...rawPatch, id: targetPatchId, name: copyName, enabled: false }
-      : rawPatch
-    const toml = renderPatchToml(patchToSave)
+    const toml = renderPatchToml(presetPatch)
     // Only replacing a patch this screen lists may write over a stored one.
-    const pRes = await transport.savePatch(targetPatchId, toml, !hasExistingSameId || isDisabledCopy)
+    const pRes = await transport.savePatch(presetPatch.id, toml, !presetHasConflict || isDisabledCopy)
     if (!mountedRef.current) return
     if (!pRes.ok) {
       failPresetApply(pRes.error.message, '프리셋 저장 오류')
@@ -3426,14 +3440,24 @@ export function PatchbayRack(input: PatchbayRackProps) {
   // category or the view drops the chip, the key is cleared here, so the card does not come back unseen and Esc
   // has no unseen state. The stages read their own layout, so on the stages every group's members and every
   // Keeper a cable names count as drawn (a member's own card there is its member's).
+  // The flowchart draws no Keeper card.
   const memberNames = new Set(groups.flatMap((g) => g.members.map((m) => m.name)))
-  const groupsDrawn = rackView === 'stage' ? groups : showGroups ? shelfGroups : []
+  const cardsDrawn = (() => {
+    switch (rackView) {
+      case 'stage':
+        return { groups, keepers: keepersWiredBy(draft?.cables ?? []).filter((name) => !memberNames.has(name)) }
+      case 'shelf':
+        return {
+          groups: showGroups ? shelfGroups : [],
+          keepers: renderKeepers ? shelfKeepers.filter((k) => k.wired).map((k) => k.name) : [],
+        }
+      case 'diagram':
+        return { groups: [], keepers: [] }
+    }
+  })()
   const drawnKeeperCardKeys = new Set([
-    ...groupsDrawn.flatMap((g) => g.members.map((m) => memberCardKey(g.id, m.name))),
-    ...(rackView === 'stage'
-      ? keepersWiredBy(draft?.cables ?? []).filter((name) => !memberNames.has(name))
-      : renderKeepers ? shelfKeepers.filter((k) => k.wired).map((k) => k.name) : []
-    ).map(directCardKey),
+    ...cardsDrawn.groups.flatMap((g) => g.members.map((m) => memberCardKey(g.id, m.name))),
+    ...cardsDrawn.keepers.map(directCardKey),
   ])
   if (openKeeperKey !== null && !drawnKeeperCardKeys.has(openKeeperKey)) setOpenKeeperKey(null)
 
@@ -4696,15 +4720,6 @@ export function PatchbayRack(input: PatchbayRackProps) {
       (draft.archetype ?? null) !== (headBaseline.archetype ?? null)
       || (draft.cover ?? null) !== (headBaseline.cover ?? null)
     )
-  const presetHasConflict =
-    activePreset !== null && patches.some((p) => p.id === activePreset.patch.id)
-  const priorDraftId = savedBeforePresetRef.current?.dirty ? savedBeforePresetRef.current.draft?.id : undefined
-  const protectsDraftId = activePreset !== null && activePreset.patch.id === priorDraftId
-  const suggestedPresetId = useMemo(() => {
-    if (activePreset === null) return ''
-    const reserved = priorDraftId ? [...takenPatchIds, priorDraftId] : takenPatchIds
-    return nextUniqueSlug(activePreset.patch.id, reserved)
-  }, [activePreset, takenPatchIds, priorDraftId])
   // Each cable's state as the overlay draws it. The chips name it, the 상태 sentence and the head tile count it.
   const cableStates = useMemo(
     () => drawnCableStates(cables, { utilities, gateContext, nowSec, producedByJack }, observedIds),
@@ -5896,6 +5911,23 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 >
                   신호 단
                 </button>
+                <button
+                  type="button"
+                  className="pb-seg-item"
+                  data-testid="pb-view-diagram"
+                  aria-pressed=${rackView === 'diagram'}
+                  title="같은 단을 상자와 화살표로 그린 흐름도로 봐요"
+                  onClick=${() => {
+                    // The picture marks no cable, so a cable picked elsewhere is put down.
+                    setArmedOutJack(null)
+                    setHoveredInJack(null)
+                    setPointer(null)
+                    setSelectedCableId(null)
+                    setRackView('diagram')
+                  }}
+                >
+                  그림
+                </button>
               </div>
             `}
             ${canMutateWebhooks && html`
@@ -6076,6 +6108,28 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 onClick=${closePresetSheet}
               >×</button>
             </header>
+
+            <${FoldedDiagram}
+              name=${activePreset.shortLabel}
+              className="pb-sheet-diagram"
+              testId="pb-preset-diagram"
+              draw=${() => presetPatch === null ? html`
+                <p className="pb-diagram-note" role="status">${outputs?.stale
+                  ? '방송국 상태를 다시 확인하면 그림이 보입니다.'
+                  : '방송국과 역할 출력을 선택하면 연결할 그림이 보입니다.'}</p>
+              ` : html`
+                <${RackDiagram}
+                  key=${bindingPreview ? renderPatchToml(presetPatch) : presetPatch.id}
+                  patch=${presetPatch}
+                  edited=${bindingPreview || isDisabledCopy || (presetPatch === draft && dirty && draft !== laidOutDraftRef.current)}
+                  viewDraft=${transport.viewDraft}
+                  groupNameById=${new Map([
+                    ...activePreset.groups.map((g): [string, string] => [g.id, g.name]),
+                    ...groupNameById,
+                  ])}
+                />
+              `}
+            />
 
             ${protectsDraftId && html`
               <p className="pb-sheet-conflict">
@@ -6346,6 +6400,14 @@ export function PatchbayRack(input: PatchbayRackProps) {
             setPinnedFlowId(null)
             setSelectedCableId((prev) => (prev === id ? null : id))
           }}
+        />
+      `}
+      ${rackView === 'diagram' && html`
+        <${RackDiagram}
+          patch=${draft}
+          edited=${dirty && draft !== laidOutDraftRef.current}
+          viewDraft=${transport.viewDraft}
+          groupNameById=${groupNameById}
         />
       `}
       ${rackView === 'shelf' && html`

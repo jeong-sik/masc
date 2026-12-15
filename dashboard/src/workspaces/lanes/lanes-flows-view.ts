@@ -13,7 +13,8 @@ import type { FlowArrival, FlowCableGroup, FlowSideKind } from './lanes-flow-hop
 import { buildFlowList, type FlowRow, type FlowStation } from './lanes-flows'
 import type { LaneActivity } from './lanes-model'
 import { addonAct, LampFace, ModuleLamps } from './module-lamps'
-import type { PatchbaySnapshot } from './patchbay-model'
+import { FoldedDiagram, PatchDiagram } from './patchbay-diagram-view'
+import type { PatchbayPatch, PatchbaySnapshot } from './patchbay-model'
 import { QUEUED_ROWS_TEXT, queuedElsewhereText, unreadQueuesText } from './patchbay-queued-rows'
 import { PATCH_STATUS_SEPARATOR } from './patchbay-rack-status'
 import './lanes-flows.css'
@@ -165,14 +166,18 @@ const OPEN_PATCH_HINT = '패치베이에서 이 패치 열기'
  * The patch's name is the row's button. Its pane stretches over the whole row, so a click anywhere opens
  * the patch, while the stages stay a list outside the button: a screen reader reads them, not one long name.
  * The pane also covers the pills, so the button's title carries how many cables cannot ring and, on a patch that
- * is on, why signals were blocked. A Keeper's station is the one thing drawn over the pane: it opens the Keeper.
+ * is on, why signals were blocked. Two things are drawn over the pane: a Keeper's station, which opens the
+ * Keeper, and the folded flowchart, which opens, pans and zooms in place.
  */
 function FlowRowView(props: {
   readonly row: FlowRow
+  /** The patch the row reads, drawn as a flowchart when its fold opens. */
+  readonly patch: PatchbayPatch | undefined
+  readonly groupNameById: ReadonlyMap<string, string>
   readonly onOpen: (patchId: string) => void
   readonly onOpenKeeper: (name: string) => void
 }) {
-  const { row } = props
+  const { row, patch } = props
   const { status } = row
   // A switched-off patch handles no event, so its row names no signal passing, none held and no delivery it
   // did not make, as its arrows draw it off. A jack nothing rings is wiring, true whether the patch is on or
@@ -275,6 +280,14 @@ function FlowRowView(props: {
             data-testid=${`lanes-flow-queued-elsewhere-${row.id}`}
           >${queuedElsewhereText(row.queuedElsewhere.word)}</span>
         `}
+        ${patch !== undefined && html`
+          <${FoldedDiagram}
+            name=${row.name}
+            className="ln-flow-diagram"
+            testId=${`lanes-flow-diagram-${row.id}`}
+            draw=${() => html`<${PatchDiagram} patch=${patch} layout=${patch.layout} groupNameById=${props.groupNameById} />`}
+          />
+        `}
       </div>
     </li>
   `
@@ -284,6 +297,8 @@ export function FlowSection(props: FlowSectionProps) {
   useNowSecondsTicker()
   const { read } = props
   const nowSec = Math.max(nowSecondsSignal.value, Date.now() / 1000)
+  const patchById = new Map(read.kind === 'value' ? read.snapshot.patches.map((p) => [p.id, p]) : [])
+  const groupNameById = new Map(read.kind === 'value' ? read.snapshot.groups.map((g) => [g.id, g.name]) : [])
   const list = read.kind === 'value'
     ? buildFlowList({
         snapshot: read.snapshot,
@@ -332,7 +347,14 @@ export function FlowSection(props: FlowSectionProps) {
 
       ${list !== null && (list.on.length > 0 || list.refused.length > 0) && html`
         <ul className="ln-flow-list">
-          ${list.on.map((row) => html`<${FlowRowView} key=${row.id} row=${row} onOpen=${props.onOpenPatch} onOpenKeeper=${props.onOpenKeeper} />`)}
+          ${list.on.map((row) => html`<${FlowRowView}
+            key=${row.id}
+            row=${row}
+            patch=${patchById.get(row.id)}
+            groupNameById=${groupNameById}
+            onOpen=${props.onOpenPatch}
+            onOpenKeeper=${props.onOpenKeeper}
+          />`)}
           ${list.refused.map((file) => html`
             <li key=${`refused:${file.idOrFile}`} className="ln-flow" data-refused="true" data-testid=${`lanes-flow-refused-${file.idOrFile}`}>
               <div className="ln-flow-main">
@@ -356,7 +378,14 @@ export function FlowSection(props: FlowSectionProps) {
         >
           <summary>꺼진 패치 ${list.off.length}</summary>
           <ul className="ln-flow-list">
-            ${list.off.map((row) => html`<${FlowRowView} key=${row.id} row=${row} onOpen=${props.onOpenPatch} onOpenKeeper=${props.onOpenKeeper} />`)}
+            ${list.off.map((row) => html`<${FlowRowView}
+            key=${row.id}
+            row=${row}
+            patch=${patchById.get(row.id)}
+            groupNameById=${groupNameById}
+            onOpen=${props.onOpenPatch}
+            onOpenKeeper=${props.onOpenKeeper}
+          />`)}
           </ul>
         </details>
       `}

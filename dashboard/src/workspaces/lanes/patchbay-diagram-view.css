@@ -1,0 +1,27 @@
+/* The patch flowchart: the rack's 「그림」 view and the folded picture in the preset sheet. */
+
+.pb-diagram {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-2);
+}
+
+.pb-diagram-note {
+  margin: 0;
+  color: var(--fg-3);
+  font-size: 0.82rem;
+}
+
+.pb-sheet-diagram {
+  margin-block: var(--sp-2);
+}
+
+.pb-sheet-diagram > summary {
+  inline-size: fit-content;
+  color: var(--fg-2);
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+
+.pb-sheet-diagram[open] > summary { margin-block-end: var(--sp-2); }

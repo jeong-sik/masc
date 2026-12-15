@@ -1684,6 +1684,7 @@ class RadioStore:
             # Advance once per aired track, even with no listeners. A rolled-back
             # start, a station break and a receiver poll must not consume a turn.
             if row["kind"] == SegmentKind.TRACK:
+                self.set_meta(f"last_track:{row['channel']}", seg_id)
                 self.db.execute(
                     """INSERT INTO track_air_credits(segment_id, artist, title)
                        SELECT s.id, t.artist, t.title FROM segments s JOIN tracks t ON t.id=s.track_id
@@ -3017,26 +3018,30 @@ class RadioStore:
         end = self.preceding_reply_end(ask, programme, admitted)
         if end is None:
             return
-        # Choose the last track first. A different thread or an earlier
-        # claim cannot cause the search to revive an older song.
+        # Only the last real start can qualify. A time correction must not
+        # revive an older song, and an idle channel needs no history scan.
+        track = self.get_meta(f"last_track:{ask['channel']}")
+        if not track:
+            return
         self.db.execute(
-            """WITH latest AS (
-                   SELECT * FROM segments
-                   WHERE channel=? AND programme_key=? AND kind='track'
-                     AND started_at BETWEEN ? AND ?
-                   ORDER BY started_at DESC, rowid DESC LIMIT 1
-               )
-               INSERT INTO panel_returns(ask_id, track_segment_id)
-               SELECT ?, s.id FROM latest s
+            """INSERT INTO panel_returns(ask_id, track_segment_id)
+               SELECT ?, s.id FROM segments s
                JOIN track_intros t ON t.track_segment_id=s.id
                JOIN segments i ON i.id=t.intro_segment_id AND i.channel=s.channel
                  AND i.programme_key=s.programme_key AND i.speaker=s.speaker
-               WHERE s.speaker=? AND s.track_id IS NOT NULL AND s.status IN ('playing','finished')
-                 AND i.thread_id IS s.thread_id AND (i.thread_id IS NULL OR i.thread_id=?)
+               WHERE s.id=? AND s.channel=? AND s.kind='track'
+                 AND s.programme_key=? AND s.speaker=? AND s.track_id IS NOT NULL
+                 AND s.status IN ('playing','finished') AND s.started_at BETWEEN ? AND ?
+                 AND i.thread_id IS s.thread_id AND COALESCE(i.thread_id, (
+                     SELECT q.thread_id FROM segments q JOIN panel_asks a ON a.ask_segment_id=q.id
+                     WHERE q.channel=i.channel AND q.kind='voice' AND q.programme_key=i.programme_key
+                       AND q.started_at<=i.started_at
+                     ORDER BY q.started_at DESC, q.rowid DESC LIMIT 1
+                 ))=?
                  AND i.kind='voice' AND i.is_panel=0 AND i.status='finished'
                  AND i.started_at>=? AND i.ends_at<=s.started_at
-               ON CONFLICT(track_segment_id) DO NOTHING""",
-            (ask["channel"], programme, end, admitted, ask["id"], ask["host"], ask["thread_id"], end),
+                 AND NOT EXISTS (SELECT 1 FROM panel_returns p WHERE p.track_segment_id=s.id)""",
+            (ask["id"], track, ask["channel"], programme, ask["host"], end, admitted, ask["thread_id"], end),
         )
 
     def panel_return_active(self, ask_id: str) -> bool:

@@ -1841,7 +1841,8 @@ the voices at the next cut. Timed bookings can still take priority during
 the return even with reserve music disabled. A return never grants another
 reserve song in that thread.
 Only the latest track can qualify. An introduction in a thread belongs
-to that thread. An introduction outside a thread can support one return.
+to that thread. An introduction outside a thread can support one return
+to the conversation whose question aired most recently before the introduction.
 Skipped tracks, queued introductions, signals and ordinary follow-ups
 cannot renew the window.
 

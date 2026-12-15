@@ -7343,6 +7343,31 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertIsNone(await self._discussion_wait())
         self.assertEqual((await self.finish_current())["id"], other["voice_segment"]["id"])
 
+    async def test_panel_return_unthreaded_song_belongs_to_the_latest_conversation(self):
+        older, _ = await self._song_between_discussions(threaded=False)
+        turn = await self._prepared_followup(older)
+        await self.answer_panel(turn)
+        self.assertIsNone(await self._discussion_wait())
+        self.assertEqual((await self.finish_current())["id"], turn["voice_segment"]["id"])
+
+    async def test_panel_return_clock_rollback_cannot_revive_the_older_song(self):
+        _, recent = await self._song_between_discussions(threaded=False)
+        await self.air.speak(actor="host-a", text="다음 곡은 {song}입니다.", track_id=self.track["id"],
+                             consent=True, thread_id=recent["panel_ask"]["thread_id"])
+        await self.finish_current()
+        song = await self.finish_current()
+        self.assertEqual(song["kind"], "track")
+        self.now += 1
+        await self.air.tick()
+        self.now -= 1.5
+        again = await self._prepared_followup(recent)
+        self.now += 2.5
+        await self.answer_panel(again)
+        await self.air.control(actor="host-a", command=ControlCommand.SKIP, channel="main")
+        await self.air.tick()
+        self.assertIsNone(await self._discussion_wait())
+        self.assertEqual(self.store.current_segment()["id"], again["voice_segment"]["id"])
+
     async def test_panel_return_rejects_non_boolean_policy(self):
         revision = self.config.station.revision
         for enabled in (False, True):

@@ -76,10 +76,11 @@ export function ConnectorCheck({ id, row, keeper, ready, revision }: {
   id: Channel; row: GateConnectorRow; keeper?: string; ready: boolean; revision: number
 }) {
   const options = id === 'slack' ? slackTargets(row) : []
-  const [selected, select] = useState(() =>
-    options.find(item => keeper && item.key === keeper)?.key
-    ?? options.find(item => item.app?.phase === 'open' && item.app.connected)?.key
-    ?? (!row.gateway?.bot_token_present && options[1] ? options[1].key : ''))
+  const [selected, select] = useState(() => {
+    if (keeper) return options.some(item => item.key === keeper) ? keeper : ''
+    return options.find(item => item.app?.phase === 'open' && item.app.connected)?.key
+      ?? (!row.gateway?.bot_token_present && options[1] ? options[1].key : '')
+  })
   const choice = options.find(item => item.key === selected)
   const chosen = choice?.app
   const missing = id === 'slack' && !choice

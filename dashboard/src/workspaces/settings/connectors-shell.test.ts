@@ -293,6 +293,20 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(check).toHaveBeenCalledTimes(1)
   })
 
+  it('never defaults a scoped Slack check to a different Keeper’s app', async () => {
+    authSession.value = makeSignedInSession()
+    const check = vi.fn(async (body: unknown) => jsonResponse({ ...checkReply, keeper: (body as { keeper?: string }).keeper ?? null }))
+    wireChecks(check, () => latest([]))
+    const view = render(html`<${ConnectorsPanel} keeper="sol" />`)
+    const select = await view.findByRole('combobox', { name: '점검할 Slack 앱' })
+    const start = () => fireEvent.click(view.getByRole('button', { name: 'Slack 봇 계정 점검' }))
+    start()
+    await waitFor(() => expect(check).toHaveBeenCalledExactlyOnceWith({ name: 'slack' }))
+    fireEvent.change(select, { target: { value: 'sangsu' } })
+    start()
+    await waitFor(() => expect(check).toHaveBeenLastCalledWith({ name: 'slack', keeper: 'sangsu' }))
+  })
+
   it('checks only the chosen Slack app on demand and discards a late answer after a selection change', async () => {
     authSession.value = makeSignedInSession()
     let finish!: (response: Response) => void

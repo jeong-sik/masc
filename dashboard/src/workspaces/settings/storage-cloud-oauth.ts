@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
-import { Cloud, ExternalLink, KeyRound, Link2 } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
+import { Cloud, ExternalLink, KeyRound, Link2, Plus } from 'lucide-react'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { OAuthClientSetupGuide, setupShowsCallback } from '../../components/common/oauth-client'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
@@ -27,6 +27,7 @@ import {
   decodeGoogleWorkspaceSuiteRows,
   GoogleDriveQuotaMeter,
   GoogleWorkspaceSuiteStrip,
+  validateSecondaryAccountName,
   type GoogleDriveQuotaState,
   type GoogleWorkspaceServiceRow,
 } from './storage-google-drive-quota'
@@ -60,6 +61,11 @@ type AppState =
   | { readonly kind: 'problem'; readonly problem: string }
   | { readonly kind: 'unknown' }
 
+interface FiledAppEntry {
+  readonly account: string
+  readonly appState: AppState
+}
+
 interface CloudOAuthRow {
   readonly id: CloudDriveProviderId
   readonly label: string
@@ -68,6 +74,8 @@ interface CloudOAuthRow {
   readonly toolCount: number
   readonly alsoOn: readonly string[]
   readonly appState: AppState
+  readonly filedApps: readonly FiledAppEntry[]
+  readonly appsProblem: string | null
   /** Where to make the app and what that page will not say, when the provider declares it. */
   readonly clientSetup: OAuthClientSetup | null
   readonly callbackUrl: string | null
@@ -75,11 +83,12 @@ interface CloudOAuthRow {
   readonly problem: string | null
   readonly switchProblem: string | null
   /**
-   * The Keeper's accounts of this service other than `default`. This card logs in and detaches `default` alone, and
-   * the others are added and detached in the Keeper's settings. Its pause is the service's switch, which every
-   * account's tools follow.
+   * The Keeper's accounts of this service other than `default`. Non-Google cards manage `default` alone;
+   * Google Drive supports multi-account quota observation, app filing, and OAuth connect/disconnect here.
    */
   readonly otherAccounts: readonly string[]
+  readonly otherAccountProblems: Readonly<Record<string, string>>
+  readonly accountsProblem: string | null
 }
 
 function isCloudDriveId(id: string): id is CloudDriveProviderId {
@@ -118,6 +127,20 @@ function resolveRowCallback(
   return { callbackUrl: topCb.url, callbackProblem: topCb.problem }
 }
 
+function decodeFiledApps(raw: unknown): readonly FiledAppEntry[] {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set<string>()
+  const out: FiledAppEntry[] = []
+  for (const entry of raw) {
+    if (!isRecord(entry)) continue
+    const account = asStr(entry.account)
+    if (!account || seen.has(account)) continue
+    seen.add(account)
+    out.push({ account, appState: decodeAppState(entry.app_state) })
+  }
+  return out
+}
+
 function decodeDeclarationRows(raw: unknown): readonly CloudOAuthRow[] {
   if (!isRecord(raw) || !Array.isArray(raw.providers)) return []
   const topCb = decodeCallback(raw.callback)
@@ -135,12 +158,16 @@ function decodeDeclarationRows(raw: unknown): readonly CloudOAuthRow[] {
       toolCount: 0,
       alsoOn: [],
       appState: decodeAppState(item.app_state),
+      filedApps: decodeFiledApps(item.apps),
+      appsProblem: asStr(item.apps_problem),
       clientSetup: decodeOAuthClientSetup(item.client_setup) ?? null,
       callbackUrl,
       callbackProblem,
       problem: asStr(item.problem),
       switchProblem: null,
       otherAccounts: [],
+      otherAccountProblems: {},
+      accountsProblem: null,
     })
   }
   return CLOUD_DRIVE_ORDER.map(id => byId.get(id)).filter((r): r is CloudOAuthRow => r !== undefined)
@@ -159,6 +186,18 @@ function decodeAttachedRows(raw: unknown): readonly CloudOAuthRow[] {
     const alsoOn = Array.isArray(item.also_on)
       ? item.also_on.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
       : []
+    const otherAccounts: string[] = []
+    const otherAccountProblems: Record<string, string> = {}
+    if (Array.isArray(item.accounts)) {
+      for (const entry of item.accounts) {
+        if (!isRecord(entry)) continue
+        const name = asStr(entry.account)
+        if (!name || name === DEFAULT_ACCOUNT) continue
+        if (!otherAccounts.includes(name)) otherAccounts.push(name)
+        const entryProblem = asStr(entry.problem)
+        if (entryProblem) otherAccountProblems[name] = entryProblem
+      }
+    }
     byId.set(id, {
       id,
       label: asStr(item.provider_label) ?? id,
@@ -167,17 +206,16 @@ function decodeAttachedRows(raw: unknown): readonly CloudOAuthRow[] {
       toolCount: tools.length,
       alsoOn,
       appState: decodeAppState(item.app_state),
+      filedApps: decodeFiledApps(item.apps),
+      appsProblem: asStr(item.apps_problem),
       clientSetup: decodeOAuthClientSetup(item.client_setup) ?? null,
       callbackUrl,
       callbackProblem,
       problem: asStr(item.problem),
       switchProblem: asStr(item.switch_problem),
-      otherAccounts: Array.isArray(item.accounts)
-        ? item.accounts.flatMap(entry => {
-          const name = isRecord(entry) ? asStr(entry.account) : null
-          return name && name !== DEFAULT_ACCOUNT ? [name] : []
-        })
-        : [],
+      otherAccounts,
+      otherAccountProblems,
+      accountsProblem: asStr(item.accounts_problem),
     })
   }
   return CLOUD_DRIVE_ORDER.map(id => byId.get(id)).filter((r): r is CloudOAuthRow => r !== undefined)
@@ -202,6 +240,12 @@ function canEditApp(row: CloudOAuthRow): boolean {
   return !row.problem && (row.appState.kind === 'none' || row.appState.kind === 'on_file')
 }
 
+function canEditSecondaryApp(row: CloudOAuthRow, entry: FiledAppEntry | undefined): boolean {
+  if (row.problem || row.appsProblem) return false
+  if (entry === undefined) return true
+  return entry.appState.kind === 'none' || entry.appState.kind === 'on_file'
+}
+
 interface CloudOAuthNotice {
   readonly ok: boolean
   readonly text: string
@@ -216,8 +260,10 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
   const [selectedKeeper, setSelectedKeeper] = useState<string>('')
   const [rows, setRows] = useState<readonly CloudOAuthRow[] | null>(null)
   const [googleSuite, setGoogleSuite] = useState<readonly GoogleWorkspaceServiceRow[]>([])
-  const [driveQuota, setDriveQuota] = useState<GoogleDriveQuotaState>({ kind: 'idle' })
-  const [quotaRefreshing, setQuotaRefreshing] = useState(false)
+  const [driveQuotas, setDriveQuotas] = useState<Readonly<Record<string, GoogleDriveQuotaState>>>({})
+  const [quotaRefreshingAccount, setQuotaRefreshingAccount] = useState<string | null>(null)
+  const [activeGoogleAccount, setActiveGoogleAccount] = useState<string>(DEFAULT_ACCOUNT)
+  const [snapshotSeq, setSnapshotSeq] = useState(0)
   const [loading, setLoading] = useState(false)
   const [notice, setNotice] = useState<CloudOAuthNotice | null>(null)
 
@@ -225,17 +271,43 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
   const [clientId, setClientId] = useState('')
   const [clientSecret, setClientSecret] = useState('')
   const [copyFeedback, setCopyFeedback] = useState<string | null>(null)
+  const [addAccountOpen, setAddAccountOpen] = useState(false)
+  const [newAccountAlias, setNewAccountAlias] = useState('')
+  const [editSecondaryApp, setEditSecondaryApp] = useState(false)
+  const [secondaryClientId, setSecondaryClientId] = useState('')
+  const [secondaryClientSecret, setSecondaryClientSecret] = useState('')
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const [confirmDisconnectId, setConfirmDisconnectId] = useState<CloudDriveProviderId | null>(null)
+  const [confirmDisconnectAccount, setConfirmDisconnectAccount] = useState<string | null>(null)
   const [activeFlow, setActiveFlow] = useState<ActiveKeeperOAuthFlow | null>(null)
 
   const flowHandleRef = useRef<KeeperOAuthFlowHandle | null>(null)
   const readAbortRef = useRef<AbortController | null>(null)
   const quotaAbortRef = useRef<AbortController | null>(null)
+  const quotaRefreshAbortRef = useRef<AbortController | null>(null)
   const pendingRef = useRef(false)
+  const pendingGoogleAccountRef = useRef<string | null>(null)
   const selectedKeeperRef = useRef(selectedKeeper)
   selectedKeeperRef.current = selectedKeeper
   const lastIdentitySeqRef = useRef(identitySeq)
+
+  const clearPrimaryAppDraft = useCallback(() => {
+    setAppEditorId(null)
+    setClientId('')
+    setClientSecret('')
+    setCopyFeedback(null)
+  }, [])
+
+  const clearSecondaryAppDraft = useCallback((closePanel = false) => {
+    setEditSecondaryApp(false)
+    setSecondaryClientId('')
+    setSecondaryClientSecret('')
+    setCopyFeedback(null)
+    if (closePanel) {
+      setAddAccountOpen(false)
+      setNewAccountAlias('')
+    }
+  }, [])
 
   const stopActiveFlow = useCallback(() => {
     flowHandleRef.current?.cancel()
@@ -256,7 +328,7 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
       // Retain the last selection list for navigation only. No cards are usable.
       setRows(null)
       setGoogleSuite([])
-      setDriveQuota({ kind: 'idle' })
+      setDriveQuotas({})
       return
     }
 
@@ -283,10 +355,11 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
         }
         setRows(decodeAttachedRows(attachedRes.value))
         setGoogleSuite(decodeGoogleWorkspaceSuiteRows(attachedRes.value))
+        setSnapshotSeq(seq => seq + 1)
       } else {
         setRows(null)
         setGoogleSuite([])
-        setDriveQuota({ kind: 'idle' })
+        setDriveQuotas({})
       }
       return
     }
@@ -294,45 +367,84 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
     if (declRes.ok) {
       setRows(decodeDeclarationRows(declRes.value))
       setGoogleSuite([])
-      setDriveQuota({ kind: 'idle' })
+      setDriveQuotas({})
     } else {
       setRows(null)
       setGoogleSuite([])
-      setDriveQuota({ kind: 'idle' })
+      setDriveQuotas({})
     }
   }, [])
 
-  const loadDriveQuota = useCallback(async (keeperName: string, refresh = false) => {
-    if (!canManageWorkspaceContent(authSession.peek()) || !keeperName) return
+  const fetchOneDriveQuota = useCallback(async (
+    keeperName: string,
+    account: string,
+    signal: AbortSignal,
+    refresh: boolean,
+  ): Promise<GoogleDriveQuotaState | null> => {
+    const startEpoch = currentSessionEpoch()
+    const qs = new URLSearchParams({ keeper: keeperName })
+    if (account !== DEFAULT_ACCOUNT) qs.set('account', account)
+    if (refresh) qs.set('refresh', '1')
+    const res = await apiGet<unknown>(`/api/v1/keepers/oauth/google-drive-quota?${qs.toString()}`, {
+      signal,
+      timeoutMs: DEFAULT_GET_TIMEOUT_MS,
+    })
+    if (signal.aborted || !isEpochCurrent(startEpoch)) return null
+    if (res.ok) return { kind: 'loaded', quota: decodeGoogleDriveQuota(res.value) }
+    return { kind: 'loaded', quota: { kind: 'error', reason: res.error.message } }
+  }, [])
+
+  const loadDriveQuotas = useCallback(async (keeperName: string, accounts: readonly string[]) => {
+    if (!canManageWorkspaceContent(authSession.peek()) || !keeperName || accounts.length === 0) return
     quotaAbortRef.current?.abort()
+    quotaAbortRef.current = null
+    if (quotaRefreshAbortRef.current) {
+      quotaRefreshAbortRef.current.abort()
+      quotaRefreshAbortRef.current = null
+      setQuotaRefreshingAccount(null)
+    }
     const ctrl = new AbortController()
     quotaAbortRef.current = ctrl
     const startEpoch = currentSessionEpoch()
-    if (refresh) {
-      setQuotaRefreshing(true)
-    } else {
-      setDriveQuota({ kind: 'loading' })
-    }
+    const initial: Record<string, GoogleDriveQuotaState> = {}
+    for (const acct of accounts) initial[acct] = { kind: 'loading' }
+    setDriveQuotas(initial)
     try {
-      const qs = new URLSearchParams({ keeper: keeperName })
-      if (refresh) qs.set('refresh', '1')
-      const res = await apiGet<unknown>(`/api/v1/keepers/oauth/google-drive-quota?${qs.toString()}`, {
-        signal: ctrl.signal,
-        timeoutMs: DEFAULT_GET_TIMEOUT_MS,
-      })
+      const settled = await Promise.all(
+        accounts.map(async acct => [acct, await fetchOneDriveQuota(keeperName, acct, ctrl.signal, false)] as const),
+      )
       if (ctrl.signal.aborted || !isEpochCurrent(startEpoch)) return
-      if (res.ok) {
-        setDriveQuota({ kind: 'loaded', quota: decodeGoogleDriveQuota(res.value) })
-      } else {
-        setDriveQuota({ kind: 'loaded', quota: { kind: 'error', reason: res.error.message } })
+      const next: Record<string, GoogleDriveQuotaState> = {}
+      for (const [acct, result] of settled) {
+        if (result !== null) next[acct] = result
       }
+      setDriveQuotas(next)
     } finally {
       if (quotaAbortRef.current === ctrl) {
         quotaAbortRef.current = null
-        setQuotaRefreshing(false)
       }
     }
-  }, [])
+  }, [fetchOneDriveQuota])
+
+  const refreshOneDriveQuota = useCallback(async (keeperName: string, account: string) => {
+    if (!canManageWorkspaceContent(authSession.peek()) || !keeperName) return
+    quotaRefreshAbortRef.current?.abort()
+    quotaRefreshAbortRef.current = null
+    const ctrl = new AbortController()
+    quotaRefreshAbortRef.current = ctrl
+    const startEpoch = currentSessionEpoch()
+    setQuotaRefreshingAccount(account)
+    try {
+      const result = await fetchOneDriveQuota(keeperName, account, ctrl.signal, true)
+      if (ctrl.signal.aborted || !isEpochCurrent(startEpoch) || result === null) return
+      setDriveQuotas(prev => ({ ...prev, [account]: result }))
+    } finally {
+      if (quotaRefreshAbortRef.current === ctrl) {
+        quotaRefreshAbortRef.current = null
+        setQuotaRefreshingAccount(null)
+      }
+    }
+  }, [fetchOneDriveQuota])
 
   const loadSnapshot = useCallback(async (explicitKeeper?: string) => {
     if (!canManageWorkspaceContent(authSession.peek())) return
@@ -357,19 +469,22 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
     readAbortRef.current = null
     quotaAbortRef.current?.abort()
     quotaAbortRef.current = null
+    quotaRefreshAbortRef.current?.abort()
+    quotaRefreshAbortRef.current = null
     setRows(null)
     setGoogleSuite([])
-    setDriveQuota({ kind: 'idle' })
-    setQuotaRefreshing(false)
+    setDriveQuotas({})
+    setQuotaRefreshingAccount(null)
+    setActiveGoogleAccount(DEFAULT_ACCOUNT)
     setKeepers([])
     setSelectedKeeper('')
     selectedKeeperRef.current = ''
+    pendingGoogleAccountRef.current = null
     setNotice(null)
-    setAppEditorId(null)
-    setClientId('')
-    setClientSecret('')
-    setCopyFeedback(null)
+    clearPrimaryAppDraft()
+    clearSecondaryAppDraft(true)
     setConfirmDisconnectId(null)
+    setConfirmDisconnectAccount(null)
     setActiveFlow(null)
     setBusyAction(null)
     pendingRef.current = false
@@ -383,7 +498,7 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
       readAbortRef.current?.abort()
       readAbortRef.current = null
     }
-  }, [allowed, epoch, loadSnapshot, stopActiveFlow])
+  }, [allowed, epoch, loadSnapshot, stopActiveFlow, clearPrimaryAppDraft, clearSecondaryAppDraft])
 
   // Refresh in place when another tab or action changes Keeper identities.
   useEffect(() => {
@@ -398,25 +513,99 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
     readAbortRef.current = null
     quotaAbortRef.current?.abort()
     quotaAbortRef.current = null
+    quotaRefreshAbortRef.current?.abort()
+    quotaRefreshAbortRef.current = null
   }, [stopActiveFlow])
 
   const keeperValidForQuota = selectedKeeper !== '' && keepers.includes(selectedKeeper)
-  const driveAttachedForQuota = rows?.some(r => r.id === 'googledrive' && r.attached) ?? false
+  const driveRowForQuota = rows?.find(r => r.id === 'googledrive') ?? null
+  const driveHealthyAccounts = useMemo(() => {
+    if (!driveRowForQuota) return [] as readonly string[]
+    return [
+      ...(driveRowForQuota.attached && !driveRowForQuota.problem ? [DEFAULT_ACCOUNT] : []),
+      ...driveRowForQuota.otherAccounts.filter(acct => !driveRowForQuota.otherAccountProblems[acct]),
+    ]
+  }, [driveRowForQuota])
+  const driveListedAccounts = useMemo(() => {
+    if (!driveRowForQuota) return [] as readonly string[]
+    return [
+      ...(driveRowForQuota.attached ? [DEFAULT_ACCOUNT] : []),
+      ...driveRowForQuota.otherAccounts,
+    ]
+  }, [driveRowForQuota])
+  const previewDriveKeeper = useMemo(() => {
+    if (!driveRowForQuota || driveListedAccounts.length > 0) return null
+    const candidate = driveRowForQuota.alsoOn.find(k => keepers.includes(k))
+    return candidate ?? null
+  }, [driveRowForQuota, driveListedAccounts.length, keepers])
+  const quotaTargetKeeper = keeperValidForQuota && driveHealthyAccounts.length > 0
+    ? selectedKeeper
+    : previewDriveKeeper
+  const quotaTargetAccountsKey = quotaTargetKeeper === selectedKeeper
+    ? driveHealthyAccounts.join('\0')
+    : (quotaTargetKeeper ? DEFAULT_ACCOUNT : '')
 
   useEffect(() => {
-    if (!allowed || !keeperValidForQuota || !driveAttachedForQuota) {
+    if (!allowed || !quotaTargetKeeper || !quotaTargetAccountsKey) {
       quotaAbortRef.current?.abort()
       quotaAbortRef.current = null
-      setDriveQuota({ kind: 'idle' })
-      setQuotaRefreshing(false)
+      quotaRefreshAbortRef.current?.abort()
+      quotaRefreshAbortRef.current = null
+      setDriveQuotas({})
+      setQuotaRefreshingAccount(null)
       return
     }
-    void loadDriveQuota(selectedKeeper)
+    const accounts = quotaTargetAccountsKey.split('\0').filter(Boolean)
+    void loadDriveQuotas(quotaTargetKeeper, accounts)
     return () => {
       quotaAbortRef.current?.abort()
       quotaAbortRef.current = null
+      if (quotaRefreshAbortRef.current) {
+        quotaRefreshAbortRef.current.abort()
+        quotaRefreshAbortRef.current = null
+        setQuotaRefreshingAccount(null)
+      }
     }
-  }, [allowed, epoch, identitySeq, selectedKeeper, keeperValidForQuota, driveAttachedForQuota, loadDriveQuota])
+  }, [allowed, epoch, snapshotSeq, quotaTargetKeeper, quotaTargetAccountsKey, loadDriveQuotas])
+
+  const availableGoogleAccounts = useMemo(() => {
+    const seen = new Set<string>()
+    const list: string[] = []
+    const push = (acct: string) => {
+      if (!seen.has(acct)) {
+        seen.add(acct)
+        list.push(acct)
+      }
+    }
+    push(DEFAULT_ACCOUNT)
+    for (const acct of driveListedAccounts) push(acct)
+    for (const app of driveRowForQuota?.filedApps ?? []) {
+      if (app.appState.kind === 'on_file' || app.appState.kind === 'problem') push(app.account)
+    }
+    for (const svc of googleSuite) {
+      for (const acct of svc.attachedAccounts) push(acct)
+      for (const acct of Object.keys(svc.accountProblems)) push(acct)
+      for (const acct of svc.filedAppAccounts) push(acct)
+      for (const acct of Object.keys(svc.appProblems)) push(acct)
+    }
+    return list
+  }, [driveListedAccounts, driveRowForQuota, googleSuite])
+
+  useEffect(() => {
+    const pending = pendingGoogleAccountRef.current
+    if (pending !== null && availableGoogleAccounts.includes(pending)) {
+      pendingGoogleAccountRef.current = null
+      if (activeGoogleAccount !== pending) setActiveGoogleAccount(pending)
+      return
+    }
+    if (!availableGoogleAccounts.includes(activeGoogleAccount)) {
+      setActiveGoogleAccount(DEFAULT_ACCOUNT)
+    }
+  }, [availableGoogleAccounts, activeGoogleAccount])
+
+  const effectiveGoogleAccount = availableGoogleAccounts.includes(activeGoogleAccount)
+    ? activeGoogleAccount
+    : DEFAULT_ACCOUNT
 
   const recovering = rows === null && selectedKeeper !== ''
   if (!allowed || (!rows?.length && !recovering && !notice && !activeFlow)) return null
@@ -429,35 +618,53 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
   const busy = loading || changing
 
   const handleKeeperChange = (next: string) => {
+    if (changing || pendingRef.current) return
     stopActiveFlow()
     quotaAbortRef.current?.abort()
     quotaAbortRef.current = null
+    quotaRefreshAbortRef.current?.abort()
+    quotaRefreshAbortRef.current = null
+    pendingGoogleAccountRef.current = null
     setActiveFlow(null)
     setConfirmDisconnectId(null)
+    setConfirmDisconnectAccount(null)
+    clearPrimaryAppDraft()
+    clearSecondaryAppDraft(true)
     setNotice(null)
     setRows(null)
     setGoogleSuite([])
-    setDriveQuota({ kind: 'idle' })
+    setDriveQuotas({})
+    setQuotaRefreshingAccount(null)
+    setActiveGoogleAccount(DEFAULT_ACCOUNT)
     setSelectedKeeper(next)
     selectedKeeperRef.current = next
     if (next) void loadSnapshot(next)
   }
 
-  const startProviderOAuth = (providerId: string, providerLabel: string) => {
+  const startProviderOAuth = (providerId: string, providerLabel: string, account?: string) => {
     if (!canManageWorkspaceContent(authSession.peek()) || !keeperValid || busy || pendingRef.current) return
     stopActiveFlow()
     setNotice(null)
-    setAppEditorId(null)
+    clearPrimaryAppDraft()
+    clearSecondaryAppDraft(false)
     setConfirmDisconnectId(null)
+    setConfirmDisconnectAccount(null)
+    const actionKeeper = selectedKeeper
+    const targetAccount = account && account !== DEFAULT_ACCOUNT ? account : undefined
     const handle = startKeeperOAuthPopupFlow({
-      keeper: selectedKeeper,
+      keeper: actionKeeper,
       provider: providerId,
-      providerLabel,
+      account: targetAccount,
+      providerLabel: targetAccount ? `${providerLabel} (${targetAccount})` : providerLabel,
       onUpdate: next => setActiveFlow(next),
       onSettled: succeeded => {
         flowHandleRef.current = null
         if (succeeded) {
-          void loadSnapshot(selectedKeeper)
+          if (targetAccount) {
+            pendingGoogleAccountRef.current = targetAccount
+            clearSecondaryAppDraft(true)
+          }
+          void loadSnapshot(selectedKeeperRef.current || actionKeeper)
         }
       },
     })
@@ -473,6 +680,8 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
     if (!canEditApp(row) || busy) return
     setNotice(null)
     setConfirmDisconnectId(null)
+    setConfirmDisconnectAccount(null)
+    clearSecondaryAppDraft(true)
     setCopyFeedback(null)
     setClientId('')
     setClientSecret('')
@@ -494,14 +703,12 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
       })
       if (!isEpochCurrent(startEpoch)) return
       if (res.ok) {
-        setAppEditorId(null)
-        setClientId('')
-        setClientSecret('')
+        clearPrimaryAppDraft()
         setNotice({
           ok: true,
           text: `${row.label} OAuth 앱을 저장했습니다. 이제 [OAuth로 바로 연결] 버튼으로 로그인하세요.`,
         })
-        await loadSnapshot(selectedKeeper || undefined)
+        await loadSnapshot(selectedKeeperRef.current || undefined)
       } else {
         setNotice({ ok: false, text: `${row.label} OAuth 앱 저장 실패: ${res.error.message}` })
       }
@@ -517,19 +724,20 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
     if (!canManageWorkspaceContent(authSession.peek()) || !keeperValid || pendingRef.current || busy) return
     if (row.switchProblem !== null || row.enabled === null) return
     const startEpoch = currentSessionEpoch()
+    const actionKeeper = selectedKeeper
     pendingRef.current = true
     setBusyAction(`switch:${row.id}`)
     setNotice(null)
     try {
       const nextEnabled = !row.enabled
-      const res = await setKeeperIdentitySwitch(selectedKeeper, row.id, nextEnabled)
+      const res = await setKeeperIdentitySwitch(actionKeeper, row.id, nextEnabled)
       if (!isEpochCurrent(startEpoch)) return
       if (res.ok) {
         setNotice({
           ok: true,
-          text: `${selectedKeeper}의 ${row.label} 연결을 ${nextEnabled ? '켰습니다' : '일시 중지했습니다'}.`,
+          text: `${actionKeeper}의 ${row.label} 연결을 ${nextEnabled ? '켰습니다' : '일시 중지했습니다'}.`,
         })
-        await loadSnapshot(selectedKeeper)
+        await loadSnapshot(selectedKeeperRef.current || actionKeeper)
       } else {
         setNotice({ ok: false, text: `${row.label} 상태 변경 실패: ${res.error.message}` })
       }
@@ -541,22 +749,67 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
     }
   }
 
-  const confirmDisconnect = async (row: CloudOAuthRow) => {
-    if (!canManageWorkspaceContent(authSession.peek()) || !keeperValid || !row.attached || pendingRef.current || busy) return
+  const submitSecondaryGoogleApp = async (event: FormEvent<HTMLFormElement>, row: CloudOAuthRow, alias: string) => {
+    event.preventDefault()
+    const aliasCheck = validateSecondaryAccountName(alias)
+    if (!aliasCheck.ok) return
+    const normalizedAlias = aliasCheck.value
+    const aliasEntry = row.filedApps.find(entry => entry.account === normalizedAlias)
+    if (!canManageWorkspaceContent(authSession.peek()) || !canEditSecondaryApp(row, aliasEntry)
+      || busy || pendingRef.current || !secondaryClientId.trim()) return
     const startEpoch = currentSessionEpoch()
     pendingRef.current = true
-    setBusyAction(`disconnect:${row.id}`)
+    setBusyAction(`app:${row.id}:${normalizedAlias}`)
     setNotice(null)
     try {
-      const res = await disconnectKeeperOAuth(selectedKeeper, row.id)
+      const res = await saveKeeperOAuthClient({
+        provider: row.id,
+        account: normalizedAlias,
+        clientId: secondaryClientId.trim(),
+        clientSecret: secondaryClientSecret.trim() || undefined,
+      })
+      if (!isEpochCurrent(startEpoch)) return
+      if (res.ok) {
+        clearSecondaryAppDraft(false)
+        pendingGoogleAccountRef.current = normalizedAlias
+        setNotice({
+          ok: true,
+          text: `${normalizedAlias} Google OAuth 앱을 저장했습니다. 이제 [${normalizedAlias} 계정 OAuth로 바로 연결] 버튼으로 로그인하세요.`,
+        })
+        await loadSnapshot(selectedKeeperRef.current || undefined)
+      } else {
+        setNotice({ ok: false, text: `${normalizedAlias} Google OAuth 앱 저장 실패: ${res.error.message}` })
+      }
+    } finally {
+      if (isEpochCurrent(startEpoch)) {
+        pendingRef.current = false
+        setBusyAction(null)
+      }
+    }
+  }
+
+  const confirmDisconnect = async (row: CloudOAuthRow, account?: string) => {
+    const targetAccount = account && account !== DEFAULT_ACCOUNT ? account : undefined
+    const canDetach = targetAccount ? row.otherAccounts.includes(targetAccount) : row.attached
+    if (!canManageWorkspaceContent(authSession.peek()) || !keeperValid || !canDetach || pendingRef.current || busy) return
+    const startEpoch = currentSessionEpoch()
+    const actionKeeper = selectedKeeper
+    pendingRef.current = true
+    setBusyAction(`disconnect:${row.id}${targetAccount ? `:${targetAccount}` : ''}`)
+    setNotice(null)
+    try {
+      const res = await disconnectKeeperOAuth(actionKeeper, row.id, targetAccount)
       if (!isEpochCurrent(startEpoch)) return
       if (res.ok) {
         setConfirmDisconnectId(null)
+        setConfirmDisconnectAccount(null)
         setNotice({
           ok: true,
-          text: `${selectedKeeper}의 ${row.label} OAuth 연결을 해제했습니다.`,
+          text: targetAccount
+            ? `${actionKeeper}의 ${row.label} (${targetAccount}) OAuth 연결을 해제했습니다.`
+            : `${actionKeeper}의 ${row.label} OAuth 연결을 해제했습니다.`,
         })
-        await loadSnapshot(selectedKeeper)
+        await loadSnapshot(selectedKeeperRef.current || actionKeeper)
       } else {
         setNotice({ ok: false, text: `${row.label} 연결 해제 실패: ${res.error.message}` })
       }
@@ -647,12 +900,19 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
           const editableApp = canEditApp(row)
           const needsApp = meta.requiresApp && row.appState.kind === 'none'
           const appProblem = row.appState.kind === 'problem' ? row.appState.problem : null
-          const switchUnreadable = row.attached && (row.switchProblem !== null || row.enabled === null)
+          const hasAnyAttachment = row.attached || (row.id === 'googledrive' && row.otherAccounts.length > 0)
+          const healthyOtherCount = row.id === 'googledrive'
+            ? row.otherAccounts.filter(acct => !row.otherAccountProblems[acct]).length
+            : 0
+          const brokenOtherCount = row.id === 'googledrive'
+            ? row.otherAccounts.length - healthyOtherCount
+            : 0
+          const switchUnreadable = hasAnyAttachment && (row.switchProblem !== null || row.enabled === null)
           const isEditingApp = appEditorId === row.id && editableApp
           const isConfirmingDisconnect = confirmDisconnectId === row.id && row.attached && keeperValid
           const canConnectNow = keeperValid && editableApp && !needsApp && !row.callbackProblem
-          // Google Drive shows two routes; its OAuth buttons sit inside the OAuth route.
-          const showsDriveRoutes = row.id === 'googledrive' && !row.attached
+          // Google Drive shows two routes only before any Google Drive account is attached.
+          const showsDriveRoutes = row.id === 'googledrive' && !hasAnyAttachment
           const oauthActions = html`
             <span className="storage-actions">
               ${editableApp && !isEditingApp && html`
@@ -687,12 +947,22 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
                   ? html`<span className="storage-warning">설정 확인 필요</span>`
                   : appProblem
                     ? html`<span className="storage-warning">OAuth 앱 오류</span>`
-                    : row.attached
+                    : hasAnyAttachment
                       ? switchUnreadable
                         ? html`<span className="storage-warning">스위치 확인 필요</span>`
-                        : html`<span className=${row.enabled ? 'storage-verified' : 'storage-warning'}>
-                            ${row.enabled ? `연결됨${row.toolCount > 0 ? ` · 도구 ${row.toolCount}개` : ''}` : '일시 중지됨'}
-                          </span>`
+                        : !row.enabled
+                          ? html`<span className="storage-warning">일시 중지됨</span>`
+                          : row.attached
+                            ? brokenOtherCount > 0
+                              ? html`<span className="storage-warning">연결됨 · 계정 ${brokenOtherCount}개 확인 필요</span>`
+                              : html`<span className="storage-verified">
+                                  연결됨${row.toolCount > 0 ? ` · 도구 ${row.toolCount}개` : ''}
+                                </span>`
+                            : healthyOtherCount === 0
+                              ? html`<span className="storage-warning">계정 확인 필요</span>`
+                              : brokenOtherCount > 0
+                                ? html`<span className="storage-warning">계정 ${healthyOtherCount}개 연결 · ${brokenOtherCount}개 확인 필요</span>`
+                                : html`<span className="storage-verified">연결됨 · 계정 ${healthyOtherCount}개</span>`
                       : row.callbackProblem
                         ? html`<span className="storage-warning">콜백 URL 확인 필요</span>`
                         : needsApp
@@ -708,31 +978,262 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
                 ? html`<${GoogleDriveRoutes} folder=${googleDriveFolder} actions=${oauthActions} />`
                 : html`<p className="storage-note">${meta.hint}</p>`}
 
-              ${row.id === 'googledrive' && row.attached && keeperValid && html`
+              ${row.id === 'googledrive' && keeperValid && driveListedAccounts.length > 0 && html`
+                <div className="storage-drive-quota-stack" data-testid="google-drive-quota-stack">
+                  ${driveListedAccounts.map(acct => {
+                    const catalogProblem = acct !== DEFAULT_ACCOUNT ? row.otherAccountProblems[acct] : null
+                    if (catalogProblem) {
+                      return html`
+                        <div key=${acct} className="storage-drive-quota storage-quota-error" role="alert">
+                          <span className="storage-warning">
+                            [${acct}] 계정 카탈로그를 읽을 수 없습니다: ${catalogProblem}
+                          </span>
+                          <button type="button" className="btn-ghost storage-quota-refresh"
+                            disabled=${busy}
+                            aria-label=${`${acct} Google Drive 해제`}
+                            onClick=${() => {
+                              setNotice(null)
+                              clearPrimaryAppDraft()
+                              clearSecondaryAppDraft(false)
+                              setConfirmDisconnectId(null)
+                              setConfirmDisconnectAccount(acct)
+                            }}>해제</button>
+                        </div>
+                      `
+                    }
+                    return html`
+                      <${GoogleDriveQuotaMeter}
+                        key=${acct}
+                        account=${acct}
+                        showAccountBadge=${driveListedAccounts.length > 1 || acct !== DEFAULT_ACCOUNT}
+                        state=${driveQuotas[acct] ?? { kind: 'idle' }}
+                        refreshing=${quotaRefreshingAccount === acct}
+                        onRefresh=${() => void refreshOneDriveQuota(selectedKeeper, acct)}
+                        onDisconnectAccount=${acct !== DEFAULT_ACCOUNT
+                          ? (target: string) => {
+                            setNotice(null)
+                            clearPrimaryAppDraft()
+                            clearSecondaryAppDraft(false)
+                            setConfirmDisconnectId(null)
+                            setConfirmDisconnectAccount(target)
+                          }
+                          : undefined}
+                        disconnectDisabled=${busy}
+                      />
+                    `
+                  })}
+                </div>
+              `}
+
+              ${row.id === 'googledrive' && driveListedAccounts.length === 0 && previewDriveKeeper && html`
                 <${GoogleDriveQuotaMeter}
-                  state=${driveQuota}
-                  refreshing=${quotaRefreshing}
-                  onRefresh=${() => void loadDriveQuota(selectedKeeper, true)}
+                  account=${DEFAULT_ACCOUNT}
+                  previewKeeper=${previewDriveKeeper}
+                  state=${driveQuotas[DEFAULT_ACCOUNT] ?? { kind: 'idle' }}
+                  refreshing=${quotaRefreshingAccount === DEFAULT_ACCOUNT}
+                  onRefresh=${() => void refreshOneDriveQuota(previewDriveKeeper, DEFAULT_ACCOUNT)}
+                  onSelectKeeper=${handleKeeperChange}
+                  selectKeeperDisabled=${busy}
                 />
               `}
 
               ${row.alsoOn.length > 0 && html`
-                <p className="storage-note">다른 연결 Keeper: <code>${row.alsoOn.join(', ')}</code></p>
+                <p className="storage-note storage-also-on">
+                  다른 연결 Keeper:
+                  ${row.alsoOn.map(name => keepers.includes(name)
+                    ? html`
+                      <button key=${name} type="button" className="storage-keeper-chip"
+                        disabled=${busy}
+                        onClick=${() => handleKeeperChange(name)}>
+                        ${name}
+                      </button>
+                    `
+                    : html`
+                      <span key=${name} className="storage-keeper-chip storage-keeper-chip-static"
+                        title="현재 Keeper 목록에 없습니다">
+                        ${name}
+                      </span>
+                    `)}
+                </p>
               `}
 
+              ${row.id === 'googledrive' && keeperValid && !row.problem && !row.callbackProblem && (() => {
+                const unattachedFiledApps = row.appsProblem
+                  ? []
+                  : row.filedApps.filter(entry =>
+                    entry.account !== DEFAULT_ACCOUNT
+                    && entry.appState.kind === 'on_file'
+                    && !row.otherAccounts.includes(entry.account),
+                  )
+                const aliasCheck = newAccountAlias.trim().length > 0
+                  ? validateSecondaryAccountName(newAccountAlias)
+                  : null
+                const validAlias = aliasCheck?.ok ? aliasCheck.value : null
+                const aliasAppEntry = validAlias
+                  ? row.filedApps.find(entry => entry.account === validAlias)
+                  : undefined
+                const aliasAppOnFile = !row.appsProblem && aliasAppEntry?.appState.kind === 'on_file'
+                const aliasAppProblem = row.appsProblem
+                  ?? (aliasAppEntry?.appState.kind === 'problem' ? aliasAppEntry.appState.problem : null)
+                  ?? (aliasAppEntry?.appState.kind === 'unknown' ? `${validAlias} OAuth 앱 상태를 확인할 수 없습니다.` : null)
+                const aliasAlreadyAttached = validAlias !== null && row.otherAccounts.includes(validAlias)
+                const showAppForm = validAlias !== null
+                  && canEditSecondaryApp(row, aliasAppEntry)
+                  && (!aliasAppOnFile || editSecondaryApp)
+
+                return html`
+                  <div className="storage-multi-account-bar">
+                    <button type="button" className="btn-ghost"
+                      disabled=${busy}
+                      aria-label="Google Drive 다른 계정 추가"
+                      onClick=${() => {
+                        setNotice(null)
+                        clearPrimaryAppDraft()
+                        setConfirmDisconnectId(null)
+                        setConfirmDisconnectAccount(null)
+                        if (addAccountOpen) {
+                          clearSecondaryAppDraft(true)
+                        } else {
+                          clearSecondaryAppDraft(false)
+                          setAddAccountOpen(true)
+                        }
+                      }}>
+                      <${Plus} size=${13} aria-hidden="true" />
+                      ${addAccountOpen ? '계정 추가 닫기' : '다른 Google 계정 추가'}
+                    </button>
+                    ${unattachedFiledApps.map(entry => html`
+                      <button key=${entry.account} type="button" className="btn-ghost"
+                        disabled=${busy}
+                        aria-label=${`${entry.account} Google Drive OAuth로 바로 연결`}
+                        onClick=${() => startProviderOAuth('googledrive', row.label, entry.account)}>
+                        <${Link2} size=${12} aria-hidden="true" />
+                        ${entry.account} 바로 연결
+                      </button>
+                    `)}
+                  </div>
+                  ${addAccountOpen && html`
+                    <div className="storage-editor" role="region" aria-label="Google Drive 다른 계정 추가">
+                      <strong>다른 Google 계정 추가 (${selectedKeeper})</strong>
+                      <p className="storage-note">
+                        Google Personal OAuth 앱은 만든 본인 계정 1개만 로그인할 수 있습니다. 새 Google 계정마다 별칭(예: <code>yhhjsjmk</code>, <code>kidsnote</code>)으로 앱을 1회 등록하면 같은 별칭으로 Drive·Docs·Sheets·Slides·Gmail·Calendar·Contacts·Chat 8종을 함께 연결할 수 있습니다.
+                      </p>
+                      ${row.appsProblem
+                        ? html`<p role="alert" className="storage-warning">${row.appsProblem}</p>`
+                        : html`
+                          <label className="storage-field">
+                            <span>Google 계정 별칭</span>
+                            <input type="text" className="ap-input" aria-label="Google 계정 별칭"
+                              placeholder="예: yhhjsjmk, forsyphilis, kidsnote"
+                              disabled=${busy}
+                              value=${newAccountAlias}
+                              onInput=${(e: ChangeEvent<HTMLInputElement>) => {
+                                setNewAccountAlias(e.currentTarget.value)
+                                clearSecondaryAppDraft(false)
+                              }}
+                              onChange=${(e: ChangeEvent<HTMLInputElement>) => {
+                                setNewAccountAlias(e.currentTarget.value)
+                                clearSecondaryAppDraft(false)
+                              }} />
+                          </label>
+                          ${aliasCheck && !aliasCheck.ok && html`
+                            <p className="storage-warning">${aliasCheck.message}</p>
+                          `}
+                          ${aliasAppProblem && html`
+                            <p className="storage-warning">${aliasAppProblem}</p>
+                          `}
+                          ${validAlias && aliasAppOnFile && !editSecondaryApp && html`
+                            <div className="storage-actions">
+                              <span className="storage-verified"><code>${validAlias}</code> Google OAuth 앱 등록됨</span>
+                              ${!aliasAlreadyAttached && html`
+                                <button type="button" className="btn-primary" disabled=${busy}
+                                  aria-label=${`${validAlias} 계정 OAuth로 바로 연결`}
+                                  onClick=${() => startProviderOAuth('googledrive', row.label, validAlias)}>
+                                  <${Link2} size=${14} aria-hidden="true" />
+                                  ${validAlias} 계정 OAuth로 바로 연결
+                                </button>
+                              `}
+                              ${aliasAlreadyAttached && html`
+                                <span className="storage-note">이미 이 Keeper에 연결돼 있습니다.</span>
+                              `}
+                              <button type="button" className="btn-ghost" disabled=${busy}
+                                onClick=${() => {
+                                  clearSecondaryAppDraft(false)
+                                  setEditSecondaryApp(true)
+                                }}>앱 변경</button>
+                            </div>
+                          `}
+                          ${validAlias && showAppForm && html`
+                            <form className="storage-editor" aria-label=${`${validAlias} Google OAuth 앱 설정`}
+                              onSubmit=${(e: FormEvent<HTMLFormElement>) => void submitSecondaryGoogleApp(e, row, validAlias)}>
+                              <strong>${validAlias} Google Personal OAuth 앱 등록</strong>
+                              ${row.callbackUrl ? !setupShowsCallback(row.clientSetup) && html`
+                                <div className="storage-example">
+                                  <span>Callback URL</span>
+                                  <code dir="auto">${row.callbackUrl}</code>
+                                  <button type="button" className="btn-ghost" onClick=${async () => {
+                                    setCopyFeedback(await copyToClipboard(row.callbackUrl!) ? 'Callback URL을 복사했습니다.' : '직접 선택해 복사하세요.')
+                                  }}>Callback URL 복사</button>
+                                </div>
+                              ` : row.callbackProblem && html`
+                                <p className="storage-warning">${row.callbackProblem}</p>
+                              `}
+                              ${copyFeedback && html`<span role="status" className="storage-note">${copyFeedback}</span>`}
+                              ${row.clientSetup && html`
+                                <${OAuthClientSetupGuide} providerLabel=${`${row.label} (${validAlias})`} setup=${row.clientSetup} callbackUrl=${row.callbackUrl} />
+                              `}
+                              <label className="storage-field">
+                                <span>Client ID (${validAlias})</span>
+                                <input type="text" className="ap-input" aria-label=${`${validAlias} Client ID`}
+                                  disabled=${busy}
+                                  value=${secondaryClientId}
+                                  onInput=${(e: ChangeEvent<HTMLInputElement>) => setSecondaryClientId(e.currentTarget.value)}
+                                  onChange=${(e: ChangeEvent<HTMLInputElement>) => setSecondaryClientId(e.currentTarget.value)} />
+                              </label>
+                              <label className="storage-field">
+                                <span>Client Secret (${validAlias}, 선택)</span>
+                                <input type="password" className="ap-input" aria-label=${`${validAlias} Client Secret`}
+                                  autoComplete="new-password"
+                                  disabled=${busy}
+                                  value=${secondaryClientSecret}
+                                  onInput=${(e: ChangeEvent<HTMLInputElement>) => setSecondaryClientSecret(e.currentTarget.value)}
+                                  onChange=${(e: ChangeEvent<HTMLInputElement>) => setSecondaryClientSecret(e.currentTarget.value)} />
+                              </label>
+                              <div className="storage-actions">
+                                <button type="button" className="btn-ghost" disabled=${busy}
+                                  onClick=${() => clearSecondaryAppDraft(!aliasAppOnFile)}>취소</button>
+                                <button type="submit" className="btn-primary" disabled=${busy || !secondaryClientId.trim()}>
+                                  ${busyAction === `app:${row.id}:${validAlias}` ? '저장 중…' : `${validAlias} 앱 저장`}
+                                </button>
+                              </div>
+                            </form>
+                          `}
+                        `}
+                    </div>
+                  `}
+                `
+              })()}
+
               ${row.id === 'googledrive' && keeperValid
-                && (row.attached || row.appState.kind === 'on_file' || googleSuite.some(s => s.attached || s.otherAccounts.length > 0))
+                && (row.attached || row.otherAccounts.length > 0 || row.appState.kind === 'on_file'
+                  || availableGoogleAccounts.length > 1
+                  || googleSuite.some(s => s.attachedAccounts.length > 0))
                 && googleSuite.length > 0 && html`
                 <${GoogleWorkspaceSuiteStrip}
                   keeper=${selectedKeeper}
                   services=${googleSuite}
-                  driveAttached=${row.attached}
+                  driveAccounts=${driveHealthyAccounts}
+                  availableAccounts=${availableGoogleAccounts}
+                  activeAccount=${effectiveGoogleAccount}
+                  onSelectAccount=${(acct: string) => {
+                    pendingGoogleAccountRef.current = null
+                    setActiveGoogleAccount(acct)
+                  }}
                   busy=${busy}
                   onConnect=${startProviderOAuth}
                 />
               `}
 
-              ${row.otherAccounts.length > 0 && keeperValid && html`
+              ${row.id !== 'googledrive' && row.otherAccounts.length > 0 && keeperValid && html`
                 <p className="storage-note">
                   이 카드의 연결과 해제는 default 계정에만 닿고, 일시 중지는 모든 계정에 걸립니다.
                   다른 계정 <code>${row.otherAccounts.join(', ')}</code>은
@@ -740,12 +1241,14 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
                 </p>
               `}
 
-              ${(row.problem || appProblem || row.switchProblem || row.callbackProblem) && html`
-                <p className="storage-warning">${row.problem ?? appProblem ?? row.switchProblem ?? row.callbackProblem}</p>
+              ${(row.problem || appProblem || row.switchProblem || row.callbackProblem || row.accountsProblem || row.appsProblem) && html`
+                <p className="storage-warning">
+                  ${row.problem ?? appProblem ?? row.switchProblem ?? row.callbackProblem ?? row.accountsProblem ?? row.appsProblem}
+                </p>
               `}
 
               ${!showsDriveRoutes && html`<div className="storage-preset-foot">
-                ${row.attached ? html`
+                ${hasAnyAttachment ? html`
                   <span className="storage-actions">
                     <button type="button" className="btn-ghost"
                       disabled=${busy || !keeperValid || switchUnreadable}
@@ -753,15 +1256,18 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
                       onClick=${() => void toggleSwitch(row)}>
                       ${row.enabled ? '일시 중지' : '다시 켜기'}
                     </button>
-                    ${!isConfirmingDisconnect && html`
+                    ${row.attached && !isConfirmingDisconnect && html`
                       <button type="button" className="btn-ghost" disabled=${busy || !keeperValid}
                         aria-label=${`${row.label} OAuth 해제`}
                         onClick=${() => {
                           setNotice(null)
-                          setAppEditorId(null)
+                          clearPrimaryAppDraft()
+                          clearSecondaryAppDraft(false)
+                          setConfirmDisconnectAccount(null)
                           setConfirmDisconnectId(row.id)
                         }}>해제</button>
                     `}
+                    ${!row.attached && oauthActions}
                   </span>
                 ` : oauthActions}
               </div>`}
@@ -776,6 +1282,20 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
                     <button type="button" className="btn-danger" disabled=${busy}
                       onClick=${() => void confirmDisconnect(row)}>
                       ${busyAction === `disconnect:${row.id}` ? '해제 중…' : '해제 확인'}
+                    </button>
+                  </div>
+                </div>
+              `}
+
+              ${row.id === 'googledrive' && confirmDisconnectAccount && row.otherAccounts.includes(confirmDisconnectAccount) && html`
+                <div className="storage-editor" role="region" aria-label=${`${confirmDisconnectAccount} Google Drive 해제 확인`}>
+                  <p><strong>${selectedKeeper}</strong>에서 Google Drive <code>${confirmDisconnectAccount}</code> 계정 연결을 해제합니다. 클라우드 원본 파일과 다른 계정은 유지됩니다.</p>
+                  <div className="storage-actions">
+                    <button type="button" className="btn-ghost" disabled=${busyAction === `disconnect:${row.id}:${confirmDisconnectAccount}`}
+                      onClick=${() => setConfirmDisconnectAccount(null)}>취소</button>
+                    <button type="button" className="btn-danger" disabled=${busy}
+                      onClick=${() => void confirmDisconnect(row, confirmDisconnectAccount)}>
+                      ${busyAction === `disconnect:${row.id}:${confirmDisconnectAccount}` ? '해제 중…' : '해제 확인'}
                     </button>
                   </div>
                 </div>
@@ -819,7 +1339,7 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
                   </label>
                   <div className="storage-actions">
                     <button type="button" className="btn-ghost" disabled=${busyAction === `app:${row.id}`}
-                      onClick=${() => setAppEditorId(null)}>취소</button>
+                      onClick=${clearPrimaryAppDraft}>취소</button>
                     <button type="submit" className="btn-primary"
                       disabled=${busy || !clientId.trim()}>
                       ${busyAction === `app:${row.id}` ? '저장 중…' : '앱 저장'}

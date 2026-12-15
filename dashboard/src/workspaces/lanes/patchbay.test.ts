@@ -1970,6 +1970,25 @@ describe('PatchbayRack DOM integration', () => {
     }
   })
 
+  it.each(['diagram', 'stage'] as const)('restores first-cable editing after closing a %s preset preview without a saved patch', async view => {
+    await mountRack({ ...makeFixtureSnapshot(), patches: [] })
+    expect(jackEl(OUT_JACK)).not.toBeNull()
+    await previewPreset()
+    await act(async () => {
+      fireEvent.click(q(`pb-view-${view}`)!)
+    })
+    expect(q(`pb-view-${view}`)?.getAttribute('aria-pressed')).toBe('true')
+    await act(async () => {
+      fireEvent.click(q('pb-preset-exit')!)
+    })
+    expect(q('pb-view-toggle')).toBeNull()
+    expect(jackEl(OUT_JACK)).not.toBeNull()
+    await connectByDrag()
+    expect(patchSelect().value).toBe('patch-1')
+    expect(q('pb-view-shelf')?.getAttribute('aria-pressed')).toBe('true')
+    expect(cableCount()).toBe(1)
+  })
+
   it('starts an unsaved patch for the first cable when the workspace has none', async () => {
     const savedCalls: Array<{ id: string; toml: string }> = []
     await mountRack({ ...makeFixtureSnapshot(), patches: [] }, { savedCalls })
@@ -3307,9 +3326,9 @@ describe('PatchbayRack DOM integration', () => {
     expect(container.querySelector('[data-testid="pb-preset-deck"]')?.textContent).toContain('source jack refused')
   })
 
-  async function mountStudioSheet() {
+  async function mountStudioSheet(viewDraft?: PatchbayTransport['viewDraft']) {
     const saved: Array<{ id: string; toml: string }> = []
-    const transport = makeMockTransport(saved)
+    const transport = { ...makeMockTransport(saved), viewDraft }
     const outputs = ['studio-check', 'studio-outdoors', 'studio-broken', 'studio-unknown', 'script_review']
     const inventory: LaneAddonsPayload = {
       rows: [], coverage: [],
@@ -3344,6 +3363,77 @@ describe('PatchbayRack DOM integration', () => {
     }
     return { submit, selectStation, panel, publish, inventory, transport, saved }
   }
+
+  it('previews only the studio outputs selected for the patch that 적용 saves', async () => {
+    const asked: Array<{ id: string; toml: string }> = []
+    const { selectStation, submit, panel, saved } = await mountStudioSheet(async (id, toml) => {
+      asked.push({ id, toml })
+      const studio = findPatchbayPreset('preset-radio-studio')!.patch
+      if (!toml.includes('addon:east/festival.out.studio-outdoors')) {
+        return ok({ kind: 'validation_failure', reason: 'not the chosen output' })
+      }
+      return ok({ kind: 'viewed', patch: {
+        ...studio,
+        cables: [{ ...studio.cables[0]!, id: 'studio-outdoors',
+          fromJack: 'addon:east/festival.out.studio-outdoors', toJack: 'group:studio-panel.in.dispatch_one' }],
+        layout: {
+          bays: [
+            { index: 0, bayId: 'source', title: '1단', pinned: false, modules: [{ address: 'addon:east/festival', kind: 'ADDON', slotIndex: 0 }] },
+            { index: 1, bayId: 'target', title: '2단', pinned: false, modules: [{ address: 'group:studio-panel', kind: 'GROUP', slotIndex: 0 }] },
+          ],
+          cables: [{ cableId: 'studio-outdoors', geometry: 'FORWARD', fromBay: 0, fromSlot: 0, toBay: 1, toSlot: 0 }],
+        },
+      } })
+    })
+    const fold = q('pb-preset-diagram') as HTMLDetailsElement
+    await act(async () => {
+      fold.open = true
+      fireEvent(fold, new Event('toggle'))
+    })
+    expect(asked).toEqual([])
+    selectStation()
+    await waitFor(() => expect(asked.at(-1)?.toml).toContain('addon:east/festival.out.studio-check'))
+    fireEvent.change(panel.getByLabelText('studio-check'), { target: { value: '' } })
+    expect(fold.querySelector('[data-testid="pele-canvas"]')).toBeNull()
+    fireEvent.change(panel.getByLabelText('studio-outdoors'), { target: { value: 'studio-panel' } })
+    await waitFor(() => expect(fold.querySelector('.pc-src')?.textContent).toContain('festival'))
+    expect(fold.querySelector('.pc-src')?.textContent).toContain('studio-panel')
+    expect(asked).toHaveLength(2)
+    await act(async () => { fireEvent.click(submit()) })
+    expect(saved).toEqual([asked[1]])
+    act(() => { resourceCache.clearAll() })
+  })
+
+  it('lays out the disabled preset copy under its actual new id and restores the original on overwrite', async () => {
+    const starter = shippedPresetTemplates.find(t => t.templateId === 'preset-starter-handoff')!
+    const saved: Array<{ id: string; toml: string }> = []
+    const asked: typeof saved = []
+    const transport: PatchbayTransport = {
+      ...makeMockTransport(saved),
+      viewDraft: async (id, toml) => {
+        asked.push({ id, toml })
+        return ok({ kind: 'validation_failure', reason: 'capture the submitted document' })
+      },
+    }
+    await mountRack({ ...blankRackSnapshot(), patches: [starter.patch] }, { transport })
+    for (const id of ['pb-preset-menu-btn', 'pb-preset-preset-starter-handoff', 'pb-preset-apply']) {
+      await act(async () => { fireEvent.click(q(id)!) })
+    }
+    const fold = q('pb-preset-diagram') as HTMLDetailsElement
+    await act(async () => {
+      fold.open = true
+      fireEvent(fold, new Event('toggle'))
+    })
+    expect(asked).toHaveLength(1)
+    expect(asked[0]!.id).not.toBe(starter.patch.id)
+    expect(asked[0]!.toml).toContain('enabled = false')
+    await act(async () => { fireEvent.click(q('pb-preset-mode-overwrite')!) })
+    expect(asked[1]?.id).toBe(starter.patch.id)
+    await act(async () => { fireEvent.click(q('pb-preset-mode-new')!) })
+    expect(asked[2]).toEqual(asked[0])
+    await act(async () => { fireEvent.click(q('pb-preset-sheet-submit')!) })
+    expect(saved).toEqual([asked[0]])
+  })
 
   it('binds private studio groups only to selected, produced outputs of the running station', async () => {
     const { submit, selectStation, panel, publish, inventory, transport, saved } = await mountStudioSheet()

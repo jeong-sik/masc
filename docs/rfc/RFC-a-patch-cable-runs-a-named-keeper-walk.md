@@ -21,6 +21,7 @@ Slack 손님 RFC 묶음 B 를 만들다 보니 손님 전용 장치가 계속 �
 - 사용자 결정(12-15)
   - 「결정론적 wake 대상에 따라 Tools 를 조정 가능하게, 특수 프롬프팅이 추가되게(캐시 효율을 따지며) 패치베이 랙에 설정할 것이 더 있어야 한다. 이런 제약이나 흐름은 패치베이다.」
   - 처음에는 손님에게 필요한 칸만 둔다(도구, 지시문, 기억, 검토). 나머지는 쓸 곳이 생길 때 더한다.
+  - 「닫힌 구현이어야 한다」, 「Rocq 로도 설명되는지」: walk 를 정하는 결정은 Rocq 로 증명하고 OCaml 로 뽑아 쓴다(§3.10).
 - 근거 기준: 코드는 main `b19c512d695` 에서 읽었다.
 
 ## 0. 요약
@@ -178,6 +179,28 @@ instructions = """
 - walk 한 번마다 passage 기록에 줄 하나: 패치, walk id, 사건 id, 결과(`answered`·`blocked`·`failed` 와 사유), 걸린 시간.
 - 초안과 답 본문은 passage 에 적지 않는다. `out.answered` 를 받은 쪽이 그 답을 가진다.
 
+### 3.10 닫힌 결정과 Rocq 증명
+
+walk 를 정하는 결정은 모두 닫힌 합과 전체 함수로 쓴다. 문자열로 가르는 곳이 없다.
+그 결정은 Rocq suite `patch_walk` 에서 증명하고 `ExtrOcamlBasic` 으로 뽑는다. 다른 39개 suite 와 같은 모양이다(`proofs/README.md`).
+
+- 뽑아 쓰는 것(`lib/patch_walk_laws/patch_walk_laws.{ml,mli}`)
+  - 저장 검사: walk 선언 → `Ok` 또는 닫힌 거절 사유(§3.8).
+  - 실행 도구: 선언한 도구와 Keeper 의 지금 도구 표면의 교집합.
+  - 한 walk 의 상태 전이: `Running → Drafted → Reviewing → Answered | Blocked | Failed of reason`, 그리고 어느 출력 잭이 울리는가.
+  - 검토 판정 해석 결과 `Pass | Block | Unreadable` 에서 출력으로 가는 함수.
+- 증명하는 법칙
+  - 실행 도구는 선언한 도구의 부분집합이고, Keeper 도구 표면의 부분집합이다.
+  - 저장을 통과한 walk 에서 `memory = none` 이면 실행 도구에 `Reads_keeper_records` 도구가 없다.
+  - `out.answered` 는 검토자가 없거나 판정이 `Pass` 일 때만 울린다.
+  - `out.blocked` 와 `out.failed` 는 초안을 싣지 않는다.
+  - 한 `(walk, event)` 에 walk 는 많아야 한 번 돈다. 재시작 뒤 돌던 walk 는 `Failed restart` 로만 끝난다.
+  - 사건 내용은 System 에 들어가지 않는다. System 조각의 순서는 지시문, 페르소나, 기억이다.
+- 반박하는 잘못(버그 행동). 각각 법칙을 깨는 상태에 닿는 것을 보인다.
+  - 검토 없이 답하기, 막힌 초안 싣기, 같은 사건으로 두 번 돌기, 기억을 끄고 사적 기록 도구 쓰기.
+- 루프: walk 의 출력은 아무도 고르지 않은 사건이다. `patchbay_loop` suite 에 walk 를 일(work)의 한 종류로 더한다. walk 출력이 같은 walk 로 돌아오는 패치는 저장을 거절한다.
+- Rocq 밖에 남는 것: TOML 읽기, 도구 이름을 닫힌 이름으로 바꾸기, 런타임 실행, 파일 정리. 이것은 시험으로 본다.
+
 ## 4. 왜 보통 턴이 아니라 walk 인가
 
 | | 보통 턴에 프로필을 붙인다 | 따로 도는 walk (고름) |
@@ -188,6 +211,7 @@ instructions = """
 | 결정론 | 32줄이 섞이는 턴이라 「무엇이 깨웠는가」가 하나가 아님 | 사건 하나에 walk 한 번 |
 | 선례 | 없음. 손님 RFC §2.5 가 같은 이유로 버림 | 손님 walk, 완료 검토 |
 
+- Rocq 로 보이는 차이: 보통 턴의 모델에서는 「턴의 도구 = 깨운 케이블의 도구」가 함수가 되지 않는다. 지금 받아들이기 규칙으로 두 케이블의 줄이 한 턴에 함께 들어가는 상태에 닿기 때문이다(§2.1). walk 의 모델에서는 사건 하나가 walk 하나를 열므로 함수다. `patch_walk` suite 가 두 모델을 다 적고, 앞의 것에는 반례를, 뒤의 것에는 증명을 둔다.
 - walk 의 단점: walk 의 결과는 Keeper 의 대화에도 기억에도 남지 않는다. 남기려면 `out.answered` 를 그 Keeper 의 `in.inbox` 에 꽂는다. 그러면 Keeper 의 보통 턴이 그 답을 한 줄로 받는다.
 - 대화를 이어야 하는 흐름(Slack 손님)은 그 출처가 대화를 저장하고, 사건 기록에 실어 보낸다(§6 3층).
 
@@ -204,7 +228,7 @@ instructions = """
 
 각 층은 시험과 함께 들어간다. 1~2층을 native stack 하나로 올린다.
 
-1. **walk 선언과 실행**: `[[walks]]` 파서와 저장 검사(§3.1, §3.8), `walk:<id>.in.run` 과 출력 잭 셋(§3.2), `Patch_walk` walk owner 와 실행·정리(§3.3), 도구 좁히기와 거절(§3.4), 프롬프트 순서(§3.5), passage 기록(§3.9). 기억은 `none` 만. 검토는 아직 없음.
+1. **walk 선언과 실행**: Rocq suite `patch_walk` 와 뽑은 결정(§3.10), `patchbay_loop` 에 walk 더하기, `[[walks]]` 파서와 저장 검사(§3.1, §3.8), `walk:<id>.in.run` 과 출력 잭 셋(§3.2), `Patch_walk` walk owner 와 실행·정리(§3.3), 도구 좁히기와 거절(§3.4), 프롬프트 순서(§3.5), passage 기록(§3.9). 기억은 `none` 만. 검토는 아직 없음.
 2. **기억과 검토**: `memory = "digest"`(§3.7), `review`(§3.6).
 3. **Slack 손님을 walk 로**: Slack 앱에 `slack:<app>.out.guest_message` 출력 잭과 `slack:<app>.in.reply` 입력 잭. 손님 대화는 지금처럼 스레드마다 저장하고, 사건 기록에 대화를 싣는다. 받은편지함의 가져가기·답하기 줄은 그대로 두고, walk 를 고르는 일만 패치로 옮긴다. 자세한 것은 손님 RFC 를 고쳐 정한다.
 4. **대시보드**: 패치 편집기에 walk 카드. 도구 고르기, 기억, 검토자, 저장 거절 사유를 보여 준다.

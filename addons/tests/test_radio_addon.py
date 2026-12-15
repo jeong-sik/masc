@@ -2176,6 +2176,57 @@ id = "cinema" """))
         self.assertFalse(reply["isError"], reply)
         return reply["structuredContent"]
 
+    async def test_inbox_mcp_pages_preserve_entire_questions_for_panel_and_operator(self):
+        self.disable_auto_dj()
+        for i in range(5):
+            await self.air.speak(actor="host-a", channel="main", consent=True, ask_guest="guest-c",
+                                 text=f'오늘 {i}번 곡의 "첫 음"을 기억하세요?' + "가" * 360)
+            await self.finish_current()
+
+        async def read(name, offset, limit):
+            arguments = {"tool": "radio_inbox", "arguments": {"channel": "main", "question_offset": offset}}
+            if name == "lane_call":
+                arguments["caller"] = {"kind": "keeper", "name": "guest-c"}
+            request = {"jsonrpc": "2.0", "id": "방송", "method": "tools/call",
+                       "params": {"name": name, "arguments": arguments}}
+            reader = asyncio.StreamReader()
+            reader.feed_data(radio_mcp.frame_bytes(request))
+            reader.feed_eof()
+            output = []
+            async def send(frame):
+                output.append(frame)
+
+            await radio_mcp.serve_frames(reader, send, self.worker, limit, "radio", "test")
+            frame, = output
+            self.assertLessEqual(len(frame), limit)
+            reply = json.loads(frame)
+            self.assertEqual(reply["id"], request["id"])
+            self.assertNotIn("error", reply)
+            result = reply["result"]
+            content = result["structuredContent"]
+            self.assertEqual(json.loads(result["content"][0]["text"]), content)
+            if name == "lane_operator":
+                self.assertEqual(content["status"], "confirmed")
+                self.assertEqual(content["io.github.jeong-sik/masc.observation-effect"], "reads_only")
+                content = content["result"]
+            return content, len(frame)
+
+        for name in ("lane_call", "lane_operator"):
+            with self.subTest(name=name):
+                original, size = await read(name, 0, 524288)
+                self.assertEqual(len(original["questions"]), 5)
+                seen = []
+                offset = 0
+                while offset is not None:
+                    part, _ = await read(name, offset, size // 2)
+                    self.assertTrue(part["questions"])
+                    seen.extend(part["questions"])
+                    offset = part["next_question_offset"]
+                    if offset is not None:
+                        self.assertEqual(offset, len(seen))
+                        self.assertLess(offset, len(original["questions"]))
+                self.assertEqual(seen, original["questions"])
+
     async def test_inbox_keeps_live_questions_ahead_of_other_channels_preparations(self):
         self.air.prepare_panel = True
         await self.air.play_track(actor="host-a", track_id=self.track["id"])

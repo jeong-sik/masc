@@ -49,7 +49,33 @@ def frame_bytes(reply) -> bytes:
     return (encode_output(reply) + "\n").encode("utf-8")
 
 
-async def response(worker, raw, name, version):
+def _inbox_page(envelope, result, args, *, operator, limit):
+    """Fit whole invitations to the actual MCP frame, including escaped text.
+
+    Use the one authorized snapshot. Retrying the worker here could change
+    ordering while an invitation goes live or a guest answers.
+    """
+    content = result["structuredContent"]
+    page = content["result"] if operator else content
+    questions = page["questions"]
+    if len(questions) < 2 or len(frame_bytes({**envelope, "result": result})) <= limit:
+        return result
+    offset = args["arguments"].get("question_offset", 0)
+    low, high = 1, len(questions) - 1
+    best = result  # Preserve the frame error if even the first question cannot fit.
+    while low <= high:
+        count = (low + high) // 2
+        part = {**page, "questions": questions[:count], "next_question_offset": offset + count}
+        payload = {**content, "result": part} if operator else part
+        candidate = {**result, **tool_result(payload)}
+        if len(frame_bytes({**envelope, "result": candidate})) <= limit:
+            best, low = candidate, count + 1
+        else:
+            high = count - 1
+    return best
+
+
+async def response(worker, raw, name, version, *, limit=None):
     request_id = None
     try:
         request = object_value(decode_json(raw.decode("utf-8")), "request")
@@ -75,6 +101,10 @@ async def response(worker, raw, name, version):
                 tool, args = params.get("name"), params.get("arguments", {})
                 called = worker.call(tool, args)
                 result = await called if asyncio.iscoroutine(called) else called
+                if (limit is not None and tool in ("lane_call", "lane_operator")
+                        and not result["isError"] and args.get("tool") == "radio_inbox"
+                        and (tool == "lane_call" or result["structuredContent"]["status"] == "confirmed")):
+                    result = _inbox_page(envelope, result, args, operator=tool == "lane_operator", limit=limit)
             case _:
                 return {**envelope, "error": {"code": -32601, "message": "Method not found"}}
         return {**envelope, "result": result}
@@ -139,7 +169,7 @@ async def serve_frames(reader, send, worker, limit: int, name: str, version: str
             return
         if not line:
             break
-        reply = await response(worker, line, name, version)
+        reply = await response(worker, line, name, version, limit=limit)
         if reply is None:
             continue
         frame = frame_bytes(reply)

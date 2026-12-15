@@ -3639,6 +3639,7 @@ let test_openrouter_top_level_cache_control_and_1h_pricing () =
        check_bool (label ^ " omits cache_control") false
          (List.mem_assoc "cache_control" fields))
     [ "openrouter gpt", Provider_config.OpenAI_compat, Some "openrouter", "openai/gpt-5.6-sol", "https://openrouter.ai/api/v1"
+    ; "openrouter deepseek 1214", Provider_config.OpenAI_compat, Some "openrouter", "deepseek/deepseek-v4.1-flash-1214", "https://openrouter.ai/api/v1"
     ; "openrouter deepseek", Provider_config.OpenAI_compat, Some "openrouter", "deepseek/deepseek-v4.1-flash-1017", "https://openrouter.ai/api/v1"
     ; "openrouter gemini", Provider_config.OpenAI_compat, Some "openrouter", "google/gemini-3.8-flash", "https://openrouter.ai/api/v1"
     ; "direct openai", Provider_config.OpenAI_compat, Some "openai", "gpt-5.5", "https://api.openai.com/v1"
@@ -3948,7 +3949,8 @@ let test_openrouter_pre_ext_breakpoints_and_gpt_explicit_opt_out () =
                    (msg_part_field "prompt_cache_breakpoint" m = None))
               (member "messages" body |> to_list))
          [ true; false ])
-    [ "openrouter deepseek", Some "openrouter", "deepseek/deepseek-v4.1-flash-1017", "https://openrouter.ai/api/v1"
+    [ "openrouter deepseek 1214", Some "openrouter", "deepseek/deepseek-v4.1-flash-1214", "https://openrouter.ai/api/v1"
+    ; "openrouter deepseek", Some "openrouter", "deepseek/deepseek-v4.1-flash-1017", "https://openrouter.ai/api/v1"
     ; "openrouter gemini", Some "openrouter", "google/gemini-3.8-flash", "https://openrouter.ai/api/v1"
     ; "direct openai gpt-5.5", Some "openai", "gpt-5.5", "https://api.openai.com/v1"
     ; "anonymous compat", None, "openai/gpt-5.6-sol", "https://example.invalid/v1"

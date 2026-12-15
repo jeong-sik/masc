@@ -2125,6 +2125,19 @@ id = "cinema" """))
         self.assertNotIn("thread_history", entry)
         self.assertNotIn(private, json.dumps(self.air.public_on_air("main"), ensure_ascii=False))
         self.assertFalse(self.worker._inbox_payload("host-b", "main", False)["questions"])
+        for discussion in (False, True):
+            for actor in (None, "host-a", "guest-c", "host-b"):
+                with self.subTest(actor=actor, discussion=discussion):
+                    status = self.worker._status_payload(
+                        actor, "main", self.config.station, 0, discussion=discussion,
+                    )
+                    item, = status["channel"]["open_panel_asks"]
+                    self.assertEqual(item["ask_id"], entry["ask_id"])
+                    if actor == "host-b":
+                        self.assertNotIn("prompt", item)
+                        self.assertNotIn(private, json.dumps(status, ensure_ascii=False))
+                    else:
+                        self.assertEqual(item["prompt"], private)
         await self.answer_panel(turn)
         self.assertFalse(self.worker._inbox_payload("guest-c", "main", False)["questions"])
 

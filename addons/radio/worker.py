@@ -963,7 +963,8 @@ class RadioWorker:
                         "host": a["host"],
                         "guest": a["guest"],
                         "turn_index": a["turn_index"],
-                        "prompt": a["prompt"],
+                        **({"prompt": a["prompt"]}
+                           if actor is None or actor in (a["host"], a["guest"]) else {}),
                         "created_at": a["created_at"],
                     }
                     for a in open_asks

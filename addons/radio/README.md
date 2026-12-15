@@ -85,9 +85,10 @@ participating Keepers through Patchbay cables.
   Ask the full question in `text`. In `radio_inbox`, answer `host_text`,
   the exact recorded line, even when reading without history. The optional
   `question` is a private prompt and defaults to that line. Listeners
-  hear only `text`. A line marked `preparing` remains private until aired.
-  Prepare the question during
-  the current song. For an extended exchange, send `track_id` with the
+  hear only `text`. The prompt in `open_panel_asks` is visible to its host,
+  guest and the operator. Assigned editors can also read submitted copy.
+  A line marked `preparing` remains private until aired. Prepare the question
+  during the current song. For an extended exchange, send `track_id` with the
   wrap-up. For a question and song in one call, a consented reply ready by
   the end of that question plays directly after it, before the song.
   A late answer keeps its original queue position. Music continues if

@@ -3455,6 +3455,55 @@ panelists = ["guest-d"]
         self.assertEqual(spot["title"], "bumper")
         self.assertEqual(spot["ends_at"], boundary)
 
+    async def test_wordless_cut_when_only_evergreen_ids_survive_a_bad_calendar(self):
+        boundary = self._wordless_cut(2.047)
+        self.air.breaks.suspended = True
+        await self.air.tick()
+        spot = self.store.current_segment("main")
+        self.assertFalse(spot["text"])
+        self.assertEqual(spot["ends_at"], boundary)
+
+    async def test_wordless_cut_never_starts_half_a_notice_on_transient_write_failure(self):
+        from unittest.mock import patch
+        boundary = self._wordless_cut(2.047)
+        with patch("voice._atomic_write_mp3", side_effect=OSError("write interrupted")):
+            await self.air.tick()
+        self.assertIsNone(self.store.current_segment("main"))
+        self.clock.advance(0.2)
+        await self.air.tick()
+        spot = self.store.current_segment("main")
+        self.assertFalse(spot["text"])
+        self.assertEqual(spot["ends_at"], boundary)
+
+    async def test_wordless_cut_retires_an_active_replaced_cue_and_fills_the_remainder(self):
+        boundary = self._wordless_cut(2.047)
+        await self.air.tick()
+        current = self.store.current_segment("main")
+        self.clock.now = boundary - 1.4
+        (self.store.audio_dir / current["audio_file"]).write_bytes(b"ID3" + bytes(1024))
+        self.assertIsNone(self.air.current_air(self.config.station.channel("main"), self.clock()))
+        await self.air.tick()
+        actual = self.store.current_segment("main")
+        self.assertEqual(self.store.get_segment(current["id"])["status"], "failed")
+        self.assertNotEqual(current["id"], actual["id"])
+        self.assertFalse(actual["text"])
+        self.assertEqual(actual["ends_at"], boundary)
+
+    async def test_wordless_cut_rechecks_content_after_calendar_reload_and_restart(self):
+        self._wordless_cut(2.047)
+        await self.air.tick()
+        segment = self.store.current_segment("main")
+        self._editor_reel()
+        channel = self.config.station.channel("main")
+        self.assertIsNotNone(self.air.current_air(channel, self.clock()))
+        path = self.store.audio_dir / segment["audio_file"]
+        path.write_bytes(bytes(path.stat().st_size))
+        self.assertIsNone(self.air.current_air(channel, self.clock()))
+        restarted = AirEngine(self.store, self.config, self.voice, clock=self.clock)
+        self.addAsyncCleanup(restarted.shutdown)
+        restarted.reconcile_on_boot()
+        self.assertEqual(self.store.get_segment(segment["id"])["status"], "failed")
+
     async def test_wordless_cut_when_the_last_evergreen_notice_is_on_rest(self):
         boundary = self._wordless_cut(12.047)
         cfg = self.data_dir / "station.toml"

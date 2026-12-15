@@ -17,6 +17,8 @@ import base64
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from enum import StrEnum
+from functools import lru_cache
+import hashlib
 import http.client
 import json
 import logging
@@ -292,6 +294,34 @@ class HandoverTone:
     """A locally mastered station cue. The clock only slices whole MPEG frames."""
 
     audio: bytes
+    PREFIX = "handover-"
+
+    @staticmethod
+    @lru_cache(maxsize=32)
+    def _verified(directory: Path, name: str, stamp: AudioStamp) -> bool:
+        data = read_voice_safe(directory, name)
+        return bool(data and data[0] == stamp and HandoverTone.filename(data[1]) == name)
+
+    @classmethod
+    def filename(cls, audio: bytes) -> str:
+        return f"{cls.PREFIX}{hashlib.sha256(audio).hexdigest()}.mp3"
+
+    @classmethod
+    def available(cls, directory: Path, name: str) -> bool:
+        # The active cue can survive a reel swap or a process restart.
+        stamp = voice_stamp(directory, name)
+        return bool(stamp and cls._verified(directory, name, stamp))
+
+    @classmethod
+    def publish(cls, directory: Path, audio: bytes) -> str | None:
+        name = cls.filename(audio)
+        if not cls.available(directory, name):
+            try:
+                _atomic_write_mp3(directory / name, audio)
+            except OSError as exc:
+                LOG.warning("Handover write failed (%s)", type(exc).__name__)
+                return None
+        return name if cls.available(directory, name) else None
 
     @classmethod
     def prepare(cls, ffmpeg: str | None) -> HandoverTone | None:
@@ -314,7 +344,8 @@ class HandoverTone:
 
     def excerpt(self, remaining: float) -> DialogueChime:
         end, duration = 0, 0.0
-        while end < len(self.audio) and duration < remaining:
+        # A one-frame stream cannot be probed reliably by MP3 demuxers.
+        while end < len(self.audio) and duration < max(remaining, 2 * 1152 / 44100):
             size, seconds = _layer3_frame(self.audio, end, fixed=True)
             end += size
             duration += seconds

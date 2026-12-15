@@ -1731,6 +1731,8 @@ class AirEngine:
         if segment["kind"] == SegmentKind.VOICE and not (segment.get("text") or "").strip():
             return False
         name = segment.get("audio_file")
+        if name and name.startswith(HandoverTone.PREFIX):
+            return HandoverTone.available(self.store.audio_dir, name)
         if name and self.breaks and name in self.breaks.by_filename:
             return self.breaks.available(name)
         return bool(name and voice_stamp(self.store.audio_dir, name) is not None)
@@ -4595,6 +4597,8 @@ class AirEngine:
                     or (self.stage_active_fn and self.stage_active_fn(ch.id, now))):
                 return None
             rotation = plan.clip.rotation
+            if rotation.kind == "handover" and not self.breaks.available(plan.clip.filename):
+                return None
             if ((rotation.minute is not None or rotation.kind in {"weather", "traffic", "reserve"})
                     and self.listener_has_priority(ch, now)):
                 return None

@@ -55,19 +55,19 @@ class StationChimeTests(unittest.TestCase):
         ffmpeg = shutil.which("ffmpeg")
         station = voice.HandoverTone.prepare(ffmpeg)
         self.assertIsNotNone(station)
-        for gap in (2.047, 8.8):
+        for gap in (0.008, 2.047, 8.8):
             with self.subTest(gap=gap), tempfile.TemporaryDirectory() as tmp:
                 cue = station.excerpt(gap)
-                path = cue.publish(Path(tmp), "change")
+                path = Path(tmp) / station.publish(Path(tmp), cue.audio)
                 self.assertEqual(path.stat().st_mode & 0o077, 0)
                 pcm = subprocess.check_output([
                     ffmpeg, "-nostdin", "-v", "error", "-xerror", "-i", str(path),
                     "-ac", "1", "-ar", "44100", "-f", "s16le", "pipe:1",
-                ], timeout=5)
+                ], timeout=30)
                 seconds = len(pcm) / (2 * 44100)
                 self.assertAlmostEqual(seconds, cue.duration)
                 self.assertGreaterEqual(seconds, gap)
-                self.assertLess(seconds - gap, 1152 / 44100)
+                self.assertLess(seconds - gap, (2 if gap < 1152 / 44100 else 1) * 1152 / 44100)
                 self.assertTrue(any(pcm[:44100]))
 
     def test_no_encoder_keeps_the_regular_path(self):

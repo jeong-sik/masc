@@ -12,6 +12,11 @@ and asks the Keeper to resume without repeating the original constraints. Two
 steps request an actual read of the Keeper's own context. The harness does not
 restart the server or touch another Keeper.
 
+For independent work arriving during a turn, see
+[Keeper forks](KEEPER-FORKS.md). The parent remains the sole author of
+its checkpoint. A fork receipt records queue acceptance. To establish
+what the Keeper actually read, follow the later turn and its sources.
+
 ## Run a fresh scenario
 
 Use the configured runtime's exact ID and an image promoted in Docker's own

@@ -1918,6 +1918,10 @@ unplayed questions in `radio_status.channel.prepared_panel_decisions`. Each
 entry has an invitation ID and `accept` or `decline`, even after the cue was
 delivered. For actual appearances use the playout log.
 
+To let a guest handle a private invitation while its current turn continues,
+see [Keeper forks](../../docs/guides/KEEPER-FORKS.md). Enroll individual
+guest outputs. Editorial decisions and playout stay with the station.
+
 For one private panel or return-line invitation, pass only `webhook_event_id`
 to `radio_inbox`. The host attests the recipient and the station checks the
 original output. This read isolates one invitation and its conversation.

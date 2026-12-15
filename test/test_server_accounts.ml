@@ -1215,8 +1215,13 @@ let directives policy =
   |> List.sort String.compare
 ;;
 
-(* The nonce of the style-src directive of a policy, without its quotes. *)
+(* The nonce of the style-src directive of a policy, without its quotes: 64
+   hex digits, as the server draws it, or none. *)
 let style_nonce policy =
+  let hex = function
+    | '0' .. '9' | 'a' .. 'f' -> true
+    | _ -> false
+  in
   String.split_on_char ';' policy
   |> List.concat_map (fun directive ->
     match String.split_on_char ' ' (String.trim directive) with
@@ -1225,7 +1230,9 @@ let style_nonce policy =
   |> List.find_map (fun source ->
     let prefix = "'nonce-" in
     if String.starts_with ~prefix source && String.ends_with ~suffix:"'" source
-    then Some (String.sub source (String.length prefix) (String.length source - String.length prefix - 1))
+    then (
+      let value = String.sub source (String.length prefix) (String.length source - String.length prefix - 1) in
+      if String.length value = 64 && String.for_all hex value then Some value else None)
     else None)
 ;;
 

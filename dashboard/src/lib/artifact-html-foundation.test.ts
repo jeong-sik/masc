@@ -584,6 +584,19 @@ describe('style nonce of a preview', () => {
     }
   })
 
+  it('keeps the blank line inside a template, and leaves SVG elements of those names alone', () => {
+    const source = [
+      '<div><template shadowrootmode="open"><pre>\n\nA</pre></template></div>',
+      '<svg><textarea>\nB</textarea><template></template></svg>',
+    ].join('')
+    const once = prepareArtifactHtmlPreview(source, undefined, 'n0nce')
+    expect(prepareArtifactHtmlPreview(once, undefined, 'n0nce')).toBe(once)
+    const framed = new DOMParser().parseFromString(once, 'text/html')
+    const template = framed.querySelector('div > template') as HTMLTemplateElement
+    expect(template.content.querySelector('pre')?.textContent).toBe('\nA')
+    expect(framed.querySelector('svg textarea')?.textContent).toBe('\nB')
+  })
+
   it('leaves the sheets without one when no nonce is given, as for a download', () => {
     expect(styleNonces(prepareArtifactHtmlPreview(raw))).toEqual([null, null, null, null])
   })
@@ -596,7 +609,7 @@ describe('style nonce of a preview', () => {
     expect(readDashboardStyleNonce(page)).toBe('abc123')
     // A browser hides the attribute of a page under a policy and keeps the property.
     const meta = page.querySelector('meta[property="csp-nonce"]') as HTMLMetaElement
-    meta.removeAttribute('nonce')
+    meta.setAttribute('nonce', '')
     Object.defineProperty(meta, 'nonce', { configurable: true, value: 'hidden-attr' })
     expect(readDashboardStyleNonce(page)).toBe('hidden-attr')
     const bare = new DOMParser().parseFromString('<!DOCTYPE html><html><head></head></html>', 'text/html')

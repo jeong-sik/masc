@@ -2121,7 +2121,8 @@ let catalog_watch_fixture () =
   let now = ref 1786000000. in
   let selected = Keeper_oauth_pending.capture_attachment
       (Keeper_oauth_pending.for_base_path base_path) ~keeper:keeper_name ~provider_id ~account in
-  let revision = Keeper_oauth_pending.attachment_revision selected in
+  let _,revision = Identity_tools.catalog_watch_selection ~config ~keeper_name ~provider ~account
+      ~authorized:(fun () -> true) ~now:(fun () -> !now) |> Result.get_ok in
   let prepare ~authorized ~discovered_at ~send =
     Identity_tools.prepare_catalog_watch ~post:(transports_of_post send).mcp_post
       ~config ~keeper_name ~provider ~account ~authorized ~discovered_at ~revision ~now:(fun () -> !now) in
@@ -2139,7 +2140,8 @@ let catalog_watch_fixture () =
     match Keeper_oauth_pending.publish_renewal selected ~write:(fun () -> Ok ()) with
     | Published _ -> ()
     | Publication_superseded | Publication_failed _ -> Alcotest.fail "fixture renewal failed" in
-  { Keeper_catalog_watch_cases.prepare; disable; retire; rotate; expires; now; republish }
+  let restore () = project_token ~base_path in
+  { Keeper_catalog_watch_cases.prepare; disable; retire; rotate; restore; expires; now; republish }
 
 let () =
   Alcotest.run "keeper_identity_tools"

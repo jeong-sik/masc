@@ -488,6 +488,13 @@ type catalog_watch = private {
     Mcp_client_listen.ending;
 }
 
+val catalog_watch_selection :
+  config:Workspace.config -> keeper_name:string -> provider:Keeper_oauth_provider.t ->
+  account:Keeper_oauth_account.t -> authorized:(unit -> bool) -> now:(unit -> float) ->
+  (catalog * string, catalog_watch_error) result
+(** Read the catalog and a fresh opaque selection for the host login.
+    For an authorized operator account picker only. No remote call. *)
+
 val prepare_catalog_watch :
   post:Mcp_client.post -> config:Workspace.config -> keeper_name:string ->
   provider:Keeper_oauth_provider.t -> account:Keeper_oauth_account.t ->

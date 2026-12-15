@@ -37,10 +37,11 @@ type entry = {
   status : status;
 }
 
-(* This cell is the existing physical revision. Its optional, immutable
-   display id is minted only for clients that need to pin a selection.
-   It contains no credential bytes and is never an access grant. *)
-type credential_revision = string option Atomic.t
+(* This cell is the existing physical revision. Only a private account
+   selection associates an opaque id with a host observation. A later
+   observation of an external login change replaces that id. *)
+type selection = { id : string; fingerprint : string }
+type credential_revision = selection option Atomic.t
 let fresh_revision () = Atomic.make None
 
 type scope_state = {
@@ -71,6 +72,7 @@ type attachment = {
   scope : scope;
   epoch : unit ref;
   credential_revision : credential_revision;
+  observed_selection : selection option;
 }
 type catalog_publication = { attachment : attachment; revision : unit ref }
 type catalog_observation = { observed_attachment : attachment; observed_revision : unit ref }
@@ -140,18 +142,35 @@ let scope_key (scope : scope) = scope.keeper, scope.provider_id, scope.account
 let attachment_for (owner : t) ((keeper, provider_id, account) as key) =
   let state = state_for_scope owner key in
   {owner; scope={base_path=owner.base_path;keeper;provider_id;account};
-   epoch=state.epoch;credential_revision=state.credential_revision}
+   epoch=state.epoch;credential_revision=state.credential_revision;
+   observed_selection=Atomic.get state.credential_revision}
 
 let capture_attachment t ~keeper ~provider_id ~account =
   with_lock t (fun () -> attachment_for t (keeper, provider_id, account))
 let attachment_scope attachment = attachment.scope
-let rec attachment_revision (attachment : attachment) =
+let forget_selection (attachment : attachment) =
+  ignore (Atomic.compare_and_set attachment.credential_revision attachment.observed_selection None)
+
+let select_attachment (attachment : attachment) ~fingerprint =
   let cell = attachment.credential_revision in
-  match Atomic.get cell with
-  | Some id -> id
+  let existing () = match Atomic.get cell with
+    | Some selected when String.equal fingerprint selected.fingerprint -> Some selected.id
+    | Some _ | None -> None in
+  match existing () with
+  | Some _ as selected -> selected
   | None ->
     let id = Random_id.hex ~bytes:16 in
-    if Atomic.compare_and_set cell None (Some id) then id else attachment_revision attachment
+    (* A newer selection may have finished during local credential I/O.
+       Never restore the old observation over it. *)
+    if Atomic.compare_and_set cell attachment.observed_selection (Some { id; fingerprint })
+    then Some id else existing ()
+
+let matches_selection (attachment : attachment) ~fingerprint ~revision =
+  match Atomic.get attachment.credential_revision with
+  | Some selected when String.equal selected.fingerprint fingerprint ->
+    String.equal selected.id revision
+  | Some _ -> forget_selection attachment; false
+  | None -> false
 
 let catalog_scope publication = publication.attachment.scope
 

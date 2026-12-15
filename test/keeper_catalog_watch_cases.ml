@@ -13,6 +13,7 @@ type fixture = {
   disable : unit -> unit;
   retire : unit -> unit;
   rotate : unit -> unit;
+  restore : unit -> unit;
   expires : float -> unit;
   now : float ref;
   republish : unit -> unit;
@@ -70,6 +71,13 @@ let refuses_obsolete fixture () =
   check bool "no implicit renewal in the renewal window" true (feed.current ());
   near.now := sent_time +. 1.;
   check bool "expiry stops the stream" false (feed.current ());
+  let rotated = fixture () in
+  rotated.rotate ();
+  check bool "a login replaced outside MASC cannot reuse the original selection" true
+    (prepare ~during:no_send rotated = Error Tools.Watch_changed);
+  rotated.restore ();
+  check bool "an observed external change retires the previous selection" true
+    (prepare ~during:no_send rotated = Error Tools.Watch_changed);
   let changed = fixture () in
   changed.republish ();
   check bool "new attachment cannot reuse prior selection" true

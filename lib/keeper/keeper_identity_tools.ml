@@ -1532,18 +1532,18 @@ type catalog_watch = {
 
 (* Recheck both the publication token and the credential itself. A host
    GitHub login can change outside the OAuth publication registry. *)
+let bearer_fingerprint value = Agent_core_sha256.(to_hex (digest_string value))
 let current_host_bearer ~config ~keeper_name ~provider ~attachment ~token =
-  let digest value = Agent_core_sha256.(to_hex (digest_string value)) in
-  let expected = digest token in
+  let expected = bearer_fingerprint token in
   fun () ->
     Keeper_oauth_pending.attachment_current attachment
     && (match presented_for ~config ~keeper_name ~provider ~account:(account_of attachment) with
-        | Ok (Bearer token) -> Eqaf.equal expected (digest token)
+        | Ok (Bearer token) -> Eqaf.equal expected (bearer_fingerprint token)
         | Ok (Endpoint _) | Error _ -> false)
     && Keeper_oauth_pending.attachment_current attachment
 
-let prepare_catalog_watch ~(post : Mcp_client.post) ~(config : Workspace.config) ~keeper_name
-    ~(provider : Provider.t) ~account ~discovered_at ~revision ~authorized ~now =
+let inspect_catalog_watch ~(config : Workspace.config) ~keeper_name
+    ~(provider : Provider.t) ~account ~authorized ~now =
   let base_path = config.base_path and provider_id = provider.id in
   let enabled () =
     authorized () &&
@@ -1553,19 +1553,15 @@ let prepare_catalog_watch ~(post : Mcp_client.post) ~(config : Workspace.config)
   let attachment =
     Keeper_oauth_pending.capture_attachment (Keeper_oauth_pending.for_base_path base_path)
       ~keeper:keeper_name ~provider_id ~account in
-  let* () =
-    if String.equal revision (Keeper_oauth_pending.attachment_revision attachment)
-    then Ok () else Error Watch_changed in
-  let* () = match load ~base_path ~keeper_name ~provider_id ~account with
+  let* catalog = match load ~base_path ~keeper_name ~provider_id ~account with
     | Ok (Some catalog) when String.equal catalog.provider_id provider_id
-        && Float.is_finite discovered_at && discovered_at > 0.
-        && Float.equal discovered_at catalog.discovered_at -> Ok ()
+        && Float.is_finite catalog.discovered_at && catalog.discovered_at > 0. -> Ok catalog
     | Ok (Some _) | Ok None -> Error Watch_changed
     | Error _ -> Error Watch_unavailable in
   let* stored_token = match presented_for ~config ~keeper_name ~provider ~account with
     | Ok (Bearer token) -> Ok token
-    | Ok (Endpoint _) -> Error Watch_delegated
-    | Error _ -> Error Watch_login_required in
+    | Ok (Endpoint _) -> Keeper_oauth_pending.forget_selection attachment; Error Watch_delegated
+    | Error _ -> Keeper_oauth_pending.forget_selection attachment; Error Watch_login_required in
   let* () = if enabled () then Ok () else Error Watch_changed in
   (* A viewer can leave during any network hop. A watch must never
      become the owner of a rotating credential exchange. *)
@@ -1577,7 +1573,30 @@ let prepare_catalog_watch ~(post : Mcp_client.post) ~(config : Workspace.config)
   let unexpired () = Option.fold ~none:true ~some:(fun expiry -> now () < expiry) expires_at in
   let* () = if unexpired () then Ok () else Error Watch_login_required in
   let current () =
-    enabled () && same_bearer () && authorized () && unexpired () in
+    if not (enabled ()) then false
+    else if not (same_bearer ()) then (Keeper_oauth_pending.forget_selection attachment; false)
+    else authorized () && unexpired () in
+  if current () then Ok (attachment, catalog, stored_token, current) else Error Watch_changed
+
+let catalog_watch_selection ~config ~keeper_name ~provider ~account ~authorized ~now =
+  let* attachment, catalog, token, current =
+    inspect_catalog_watch ~config ~keeper_name ~provider ~account ~authorized ~now in
+  let fingerprint = bearer_fingerprint token in
+  let* revision =
+    Option.to_result ~none:Watch_changed (Keeper_oauth_pending.select_attachment attachment ~fingerprint) in
+  if current () && Keeper_oauth_pending.matches_selection attachment ~revision ~fingerprint
+  then Ok (catalog, revision) else Error Watch_changed
+
+let prepare_catalog_watch ~(post : Mcp_client.post) ~config ~keeper_name
+    ~provider ~account ~discovered_at ~revision ~authorized ~now =
+  let* attachment, catalog, stored_token, active =
+    inspect_catalog_watch ~config ~keeper_name ~provider ~account ~authorized ~now in
+  let fingerprint = bearer_fingerprint stored_token in
+  let current () =
+    active () && Keeper_oauth_pending.matches_selection attachment ~revision ~fingerprint in
+  let* () =
+    if Float.equal discovered_at catalog.discovered_at && current ()
+    then Ok () else Error Watch_changed in
   let send ~deadline ~url ~headers ~body =
     if current () then post.send ~deadline ~url ~headers ~body
     else Error (Mcp_client.Unsent superseded_operation : Mcp_client.send_error) in

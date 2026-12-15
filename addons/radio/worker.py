@@ -985,12 +985,20 @@ class RadioWorker:
         focus["preparable_panelists"] = (
             self.air.preparable_panelists(ch, active_host, now) if controls_queue and active_host else []
         )
-        focus["preparing_panel_asks"] = [
-            {"ask_id": a["id"], "thread_id": a["thread_id"], "guest": a["guest"],
-             "can_prepare": self.air.question_preparing(a, now)}
-            for a in asks if controls_queue and active_host and a["host"] == active_host
-            and self.air.queued_panel_ask(a, now)
-        ]
+        # Follow the same queue page even when older invitations fill the
+        # separate live-questions window. A prepared reply is not a question.
+        preparing = []
+        if controls_queue and active_host:
+            for line in queued:
+                if line["is_panel"] or not line["thread_id"] or line["speaker"] != active_host:
+                    continue
+                ask = self.store.question_for_segment(line["id"])
+                if ask and self.air.queued_panel_ask(ask, now):
+                    preparing.append({
+                        "ask_id": ask["id"], "thread_id": ask["thread_id"], "guest": ask["guest"],
+                        "can_prepare": self.air.question_preparing(ask, now),
+                    })
+        focus["preparing_panel_asks"] = preparing
         return {"queue_revision": revision, "now": int(now), "my_active_shift": my_active_shift,
                 "station": {"mode": status["station"]["mode"], "revision": st.revision}, "channel": focus}
 

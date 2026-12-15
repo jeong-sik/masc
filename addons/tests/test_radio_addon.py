@@ -1970,6 +1970,43 @@ id = "cinema" """))
         await self.finish_current()
         self.assertEqual((await self._panel_inbox_entry(turn))["ask_id"], invitation["ask_id"])
 
+    async def test_discussion_lists_each_queued_invitation_on_its_page_after_restart(self):
+        self.now = _kst_ts(15, 12)
+        self.air.prepare_panel = True
+        await self.air.play_track(actor="host-a", track_id=self.track["id"])
+        ask_ids = []
+        for index in range(21):
+            self.now += 0.1
+            response = await self._call_keeper("host-a", "radio_speak", {
+                "channel": "main", "text": f"Question {index + 1}", "consent": True,
+                "ask_guest": "host-b" if index == 20 else "guest-c",
+            })
+            self.assertFalse(response["isError"], response)
+            ask_ids.append(response["structuredContent"]["panel_ask"]["ask_id"])
+        wires = self.air.wired_outputs - {"panel-host-b"}
+        await self.air.shutdown()
+        self.store.close()
+        self.store = RadioStore(self.root / "state")
+        self.config = LiveConfig(self.data_dir, dynamic_provider=self.store.list_dynamic_channels)
+        self.air = AirEngine(self.store, self.config, self.voice, clock=lambda: self.now,
+                             local_playback=LocalPlayback(enabled=False), prepare_panel=True, wired_outputs=wires)
+        self.search = TrackSearcher(self.store, allow_youtube=False)
+        self.worker = RadioWorker(self.store, self.config, self.search, self.air)
+        self.air.reconcile_on_boot(self.now)
+        ids, revisions = [], set()
+        for offset in (0, 10, 20):
+            page = await self._call_keeper("host-a", "radio_status", {
+                "channel": "main", "discussion": True, "queue_offset": offset,
+            })
+            self.assertFalse(page["isError"], page)
+            revisions.add(page["structuredContent"]["queue_revision"])
+            channel = page["structuredContent"]["channel"]
+            asks = channel["preparing_panel_asks"]
+            ids.extend(ask["ask_id"] for ask in asks)
+        self.assertEqual(len(revisions), 1)
+        self.assertEqual(ids, ask_ids)
+        self.assertEqual((asks[0]["guest"], asks[0]["can_prepare"]), ("host-b", False))
+
     async def test_discussion_read_keeps_preparation_private_and_plays_followups_in_order(self):
         async def status(actor="host-a"):
             response = await self._call_keeper(actor, "radio_status", {"channel": "main", "discussion": True})

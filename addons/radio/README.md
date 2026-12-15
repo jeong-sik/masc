@@ -129,7 +129,8 @@ participating Keepers through Patchbay cables.
   Read `radio_status(channel=…, discussion=true)` for the current brief,
   pending script, conversation and queue. The presenter and operator see
   current private routes in `channel.preparable_panelists` and outstanding
-  invitations in `channel.preparing_panel_asks`. With `can_prepare=false`,
+  invitations for the current queue page in `channel.preparing_panel_asks`.
+  Use `next_queue_offset` while `queue_revision` is unchanged. With `can_prepare=false`,
   wait for the route or live question. Check the queue too. A reviewed
   question without a private route may create its invitation only on air.
   Wait for a decision and check the same thread's actual queued answer

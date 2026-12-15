@@ -1742,6 +1742,16 @@ type HarnessVerdictRow {
   notesHash: String!
 }
 
+type KeeperActiveTurn {
+  lane: KeeperTurnLane!
+  turnRef: String
+  startedAtUnix: Float!
+  interruptToken: String!
+  ownerKey: String!
+  previewObservedThrough: Int!
+  preview: KeeperTurnPreview
+}
+
 type KeeperAddonSubscription {
   keeperName: String!
   installationId: String!
@@ -1833,6 +1843,17 @@ type KeeperAsksUnavailable {
   detail: String!
 }
 
+type KeeperAttention {
+  state: KeeperAttentionState!
+  summary: String
+}
+
+enum KeeperAttentionState {
+  CLEAR
+  RETRYING
+  BLOCKED
+}
+
 type KeeperBoardAttention {
   keepers: [KeeperBoardAttentionKeeper!]!
   errors: [KeeperBoardAttentionReadError!]!
@@ -1889,6 +1910,45 @@ type KeeperBoardAttentionWaiting {
   oldestCreatedAt: Float!
 }
 
+type KeeperBriefMeta {
+  name: String!
+  traceId: String!
+  createdAt: String!
+  updatedAt: String!
+  sandboxProfile: String!
+}
+
+type KeeperCandleDecayBasis {
+  issuedMilli: String!
+  burnedMilli: String!
+  halfLifeHours: Int
+  keepers: [KeeperCandleDecayEntry!]!
+}
+
+type KeeperCandleDecayEntry {
+  keeper: String!
+  since: String!
+  amountMilli: String!
+}
+
+type KeeperCandleDisabled {
+  status: String!
+  reason: String!
+}
+
+union KeeperCandleObservation = KeeperCandleDisabled | KeeperCandleOff | KeeperCandleReady
+
+type KeeperCandleOff {
+  status: String!
+}
+
+type KeeperCandleReady {
+  status: String!
+  issuedMilli: String!
+  burnedMilli: String!
+  circulatingMilli: String!
+}
+
 type KeeperCheckpointFailure {
   snapshotId: String!
   sizeBytes: Int
@@ -1919,6 +1979,22 @@ type KeeperCheckpoints {
   currentError: KeeperCheckpointLoadError
   history: [KeeperCheckpointSummary!]!
   historyErrors: [KeeperCheckpointFailure!]!
+}
+
+type KeeperContextObservation {
+  contextRatio: Float
+  contextTokens: Int
+  contextMax: Int
+  contextSource: String
+  provenance: KeeperContextProvenance!
+  estimatedContextRatio: Float
+  metricsUnavailableReason: String
+}
+
+enum KeeperContextProvenance {
+  MEASURED
+  ESTIMATED
+  UNAVAILABLE
 }
 
 type KeeperCostRow {
@@ -1952,6 +2028,15 @@ type KeeperCostWindow {
 enum KeeperCycleChannel {
   REACTIVE
   SCHEDULED_AUTONOMOUS
+}
+
+type KeeperEffectiveMetaError {
+  keeper: String!
+  message: String!
+  terminalReason: String!
+  severity: String!
+  operatorActionRequired: Boolean!
+  nextAction: String!
 }
 
 type KeeperEfficiencyFleet {
@@ -2041,6 +2126,11 @@ type KeeperIdentityConnections {
   connections: [KeeperIdentityConnection!]!
 }
 
+type KeeperLastFailure {
+  cause: String!
+  atUnix: Float
+}
+
 type KeeperLateApprovalAttempt {
   consumeId: String!
   keeperName: String!
@@ -2098,8 +2188,155 @@ type KeeperMetricsToolCount {
   count: Int!
 }
 
+type KeeperOwnership {
+  kind: KeeperOwnershipKind!
+  ownerAccountId: String
+}
+
+enum KeeperOwnershipKind {
+  OPERATOR
+  PERSON
+  UNKNOWN
+}
+
+type KeeperPathRest {
+  status: KeeperPathRestStatus!
+  runtimeId: String!
+  releaseAt: Float
+  releaseBasis: String
+}
+
+enum KeeperPathRestStatus {
+  SERVING
+  RESTING
+}
+
+type KeeperPortraitEquipment {
+  face: String!
+  neck: String!
+  head: String!
+  hand: String!
+  base: String!
+  back: String!
+}
+
+union KeeperPortraitReading = KeeperPortraitReady | KeeperPortraitUnavailable
+
+type KeeperPortraitReady {
+  equipment: KeeperPortraitEquipment!
+}
+
+type KeeperPortraitUnavailable {
+  reason: String!
+}
+
+enum KeeperPreparationRequirement {
+  RUNTIME_CHECK_REQUIRED
+  SANDBOX_CHECK_REQUIRED
+  DECLARATION_INVALID
+}
+
 type KeeperProfileNotFound {
   keeperName: String!
+}
+
+type KeeperRecentTurnSlot {
+  startsAt: Int!
+  ok: Int!
+  rested: Int!
+  failed: Int!
+  scheduled: Int!
+  reacted: Int!
+  chat: Int!
+  own: Int!
+  unknown: Int!
+}
+
+type KeeperRecentTurns {
+  knownSince: Float!
+  slots: [KeeperRecentTurnSlot!]!
+}
+
+type KeeperRosterDeclared {
+  name: String!
+  runtimeClass: String!
+  group: String
+  ownership: KeeperOwnership!
+  status: String!
+  phase: String!
+  keepaliveRunning: Boolean!
+  attention: KeeperAttention!
+  preparationRequirements: [KeeperPreparationRequirement!]!
+  portrait: KeeperPortraitReading!
+  candleBalanceMilli: String
+  candleAccountRevision: String
+}
+
+type KeeperRosterPage {
+  observerInstanceId: String!
+  keepers: [KeeperRosterRow!]!
+  count: Int!
+  total: Int!
+  limit: Int!
+  truncated: Boolean!
+  offset: Int
+  nextOffset: Int
+  rosterRevision: String
+  name: String
+  projectionCacheBypassed: Boolean!
+  candle: KeeperCandleObservation
+  candleDecay: KeeperCandleDecayBasis
+}
+
+type KeeperRosterReady {
+  name: String!
+  runtimeClass: String!
+  group: String
+  ownership: KeeperOwnership!
+  meta: KeeperBriefMeta!
+  status: String!
+  phase: String!
+  health: String!
+  paused: Boolean!
+  nextAction: String
+  lastFailure: KeeperLastFailure
+  runtimeBlockerSummary: String
+  runtimeBlockerSignature: String
+  attention: KeeperAttention!
+  runtimeLaneObservationJson: String
+  runtimePathRest: KeeperPathRest!
+  operatorDisposition: String
+  operatorDispositionReason: String
+  failingSince: Float
+  turnFailureStreak: KeeperTurnFailureStreak
+  recentTurns: KeeperRecentTurns
+  keepaliveRunning: Boolean!
+  activationMode: String!
+  runtimeId: String!
+  createdAt: String!
+  updatedAt: String!
+  context: KeeperContextObservation!
+  portrait: KeeperPortraitReading!
+  candleBalanceMilli: String
+  candleAccountRevision: String
+}
+
+union KeeperRosterRow = KeeperRosterDeclared | KeeperRosterReady | KeeperRosterUnreadable
+
+type KeeperRosterUnreadable {
+  name: String!
+  runtimeClass: String!
+  group: String
+  ownership: KeeperOwnership!
+  keepaliveRunning: Boolean!
+  effectiveMetaError: KeeperEffectiveMetaError!
+  persistedMeta: KeeperBriefMeta
+  persistedCreatedAt: String
+  persistedUpdatedAt: String
+  persistedActivationMode: String
+  portrait: KeeperPortraitReading!
+  candleBalanceMilli: String
+  candleAccountRevision: String
 }
 
 type KeeperToolApproval implements Node {
@@ -2217,6 +2454,110 @@ type KeeperToolStats {
   timeline: [KeeperToolHourlyBucket!]!
 }
 
+enum KeeperTurnActivity {
+  PREPARING
+  AWAITING_RESPONSE
+  RECEIVING_RESPONSE
+  TOOL_OBSERVED
+  FAILED
+}
+
+union KeeperTurnEntry = KeeperTurnReady | KeeperTurnUnavailable
+
+type KeeperTurnFailureStreak {
+  count: Int!
+  since: Float
+}
+
+enum KeeperTurnLane {
+  AUTONOMOUS
+  CHAT_OPERATION
+  MAINTENANCE
+}
+
+union KeeperTurnOpenActivity = KeeperTurnOpenResponse | KeeperTurnOpenTool
+
+type KeeperTurnOpenResponse {
+  channel: KeeperTurnResponseChannel!
+  prefill: KeeperTurnPrefillProgress
+  startedAtUnix: Float!
+  sinceUnix: Float!
+}
+
+type KeeperTurnOpenTool {
+  toolUseId: String
+  name: String!
+  stage: KeeperTurnToolStage!
+  startedAtUnix: Float!
+  sinceUnix: Float!
+  cohort: KeeperTurnToolCohort
+  reach: String
+}
+
+type KeeperTurnPrefillProgress {
+  processedTokens: Int!
+  totalTokens: Int!
+}
+
+type KeeperTurnPreparation {
+  phase: KeeperTurnPreparationPhase!
+  turnRef: String
+  startedAtUnix: Float!
+  state: KeeperTurnPreparationState!
+  finishedAtUnix: Float
+  elapsedNs: String
+}
+
+enum KeeperTurnPreparationPhase {
+  TASK
+  WORLD
+  CONTEXT
+  PROMPT
+  TOOLS
+  SKILLS
+  LANE_INPUTS
+  WORKSPACE_MEMORY
+  WIKI
+}
+
+type KeeperTurnPreparationSpan {
+  scopeId: Int!
+  parentScopeId: Int
+  preparation: KeeperTurnPreparation!
+}
+
+enum KeeperTurnPreparationState {
+  ACTIVE
+  PREPARED
+  REJECTED
+  RAISED
+  CANCELLED
+}
+
+type KeeperTurnPreview {
+  statusText: String!
+  runtimeId: String
+  activity: KeeperTurnActivity!
+  openActivities: [KeeperTurnOpenActivity!]!
+  textTail: String!
+  textPosition: KeeperTurnSourcePosition!
+  lastTool: String
+  lastFailure: String
+  updatedAtUnix: Float!
+  revision: Int!
+  preparation: KeeperTurnPreparation
+  preparationTimeline: [KeeperTurnPreparationSpan!]
+  executionScopeJson: String
+  workContext: KeeperTurnWorkContext
+}
+
+type KeeperTurnReady {
+  keeperName: String!
+  chatControlToken: String!
+  turn: KeeperActiveTurn
+  waiting: KeeperTurnWaiting
+}
+
 type KeeperTurnRecordRow {
   absoluteTurn: Int!
   inputTokens: Int
@@ -2230,6 +2571,87 @@ type KeeperTurnRecords {
   keeper: String!
   skippedRows: Int!
   rows: [KeeperTurnRecordRow!]!
+}
+
+enum KeeperTurnResponseChannel {
+  NO_CONTENT
+  PREFILL
+  THINKING
+  TEXT
+}
+
+type KeeperTurnSourcePosition {
+  generation: Int!
+  startByte: Int!
+}
+
+type KeeperTurnToolCohort {
+  batchIndex: Int!
+  batchSize: Int!
+  concurrent: Boolean!
+}
+
+enum KeeperTurnToolStage {
+  REQUESTED
+  EXECUTING
+}
+
+type KeeperTurnUnavailable {
+  keeperName: String!
+  detail: String!
+  waiting: KeeperTurnWaiting
+}
+
+type KeeperTurnWaiting {
+  keeperName: String!
+  state: KeeperTurnWaitingState!
+  waitingCount: Int!
+  stateHoldingCount: Int!
+  sources: [KeeperTurnWaitingSourceCount!]!
+  since: Float
+  dueAt: Float
+  waitingHeads: [KeeperTurnWaitingHead!]!
+}
+
+type KeeperTurnWaitingError {
+  source: String!
+  waitingOn: String!
+  what: String!
+  wakeProducer: String!
+  nextAction: String!
+}
+
+type KeeperTurnWaitingHead {
+  source: String!
+  waitingOn: String!
+  what: String!
+  wakeProducer: String!
+  since: Float
+  dueAt: Float
+  nextAction: String!
+}
+
+type KeeperTurnWaitingSourceCount {
+  source: String!
+  count: Int!
+}
+
+enum KeeperTurnWaitingState {
+  IDLE
+  BUSY
+  WAITING
+  DEFERRED
+}
+
+type KeeperTurnWorkContext {
+  taskId: String
+  startReasons: [String!]!
+}
+
+type KeeperTurnsSnapshot {
+  observerInstanceId: String!
+  keepers: [KeeperTurnEntry!]!
+  waitingErrors: [KeeperTurnWaitingError!]!
 }
 
 type KeeperWaitingInventory {
@@ -3502,6 +3924,8 @@ type Query {
   publishedArtifacts: PublishedArtifactsResult!
   publishedArtifact(artifactId: String!, expectedBasePath: String, expectedMascRoot: String, revision: Int): PublishedArtifactResult!
   dashboardGate(force: Boolean, limit: Int, windowMinutes: Int): DashboardGate!
+  keepers(fresh: Boolean, limit: Int, name: String, offset: Int): KeeperRosterPage!
+  keeperTurns(preparationDetailsFor: String): KeeperTurnsSnapshot!
 }
 
 type Repository {

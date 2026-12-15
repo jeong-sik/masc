@@ -467,6 +467,47 @@ let test_enum_exhaustiveness () =
     ; ( "WorldMemoryChangeKind"
       , [ "FACT_UPSERTED"; "FACT_LIFECYCLE_CHANGED"; "EDGE_ADDED"
         ; "INDEX_UPSERTED"; "DIGEST_COMMITTED" ] )
+    ; ( "KeeperOwnershipKind"
+      , [ "OPERATOR"; "PERSON"; "UNKNOWN" ] )
+    ; ( "KeeperAttentionState"
+      , [ "CLEAR"; "RETRYING"; "BLOCKED" ] )
+    ; ( "KeeperPathRestStatus"
+      , [ "SERVING"; "RESTING" ] )
+    ; ( "KeeperContextProvenance"
+      , [ "MEASURED"; "ESTIMATED"; "UNAVAILABLE" ] )
+    ; ( "KeeperPreparationRequirement"
+      , [ "RUNTIME_CHECK_REQUIRED"
+        ; "SANDBOX_CHECK_REQUIRED"
+        ; "DECLARATION_INVALID"
+        ] )
+    ; ( "KeeperTurnLane"
+      , [ "AUTONOMOUS"; "CHAT_OPERATION"; "MAINTENANCE" ] )
+    ; ( "KeeperTurnActivity"
+      , [ "PREPARING"
+        ; "AWAITING_RESPONSE"
+        ; "RECEIVING_RESPONSE"
+        ; "TOOL_OBSERVED"
+        ; "FAILED"
+        ] )
+    ; ( "KeeperTurnResponseChannel"
+      , [ "NO_CONTENT"; "PREFILL"; "THINKING"; "TEXT" ] )
+    ; ( "KeeperTurnToolStage"
+      , [ "REQUESTED"; "EXECUTING" ] )
+    ; ( "KeeperTurnPreparationPhase"
+      , [ "TASK"
+        ; "WORLD"
+        ; "CONTEXT"
+        ; "PROMPT"
+        ; "TOOLS"
+        ; "SKILLS"
+        ; "LANE_INPUTS"
+        ; "WORKSPACE_MEMORY"
+        ; "WIKI"
+        ] )
+    ; ( "KeeperTurnPreparationState"
+      , [ "ACTIVE"; "PREPARED"; "REJECTED"; "RAISED"; "CANCELLED" ] )
+    ; ( "KeeperTurnWaitingState"
+      , [ "IDLE"; "BUSY"; "WAITING"; "DEFERRED" ] )
     ]
   in
   let open Yojson.Safe.Util in
@@ -935,9 +976,19 @@ let test_permission_set_narrowing_denies_reads () =
     ; "scheduledAutomation"
     ; "publishedArtifacts"
     ; "publishedArtifact"
+    ; "keeperTurns"
     ; "tuiPreferences"
     ; "node"
     ];
+  Alcotest.(check bool)
+    "field_permissions declares Query.keepers with CanBroadcast"
+    true
+    (List.exists
+       (fun (parent, field, perm) ->
+         parent = "Query"
+         && field = "keepers"
+         && perm = Graphql_api.Holds Masc_domain.CanBroadcast)
+       Graphql_api.field_permissions);
   List.iter
     (fun type_name ->
       Alcotest.(check bool)

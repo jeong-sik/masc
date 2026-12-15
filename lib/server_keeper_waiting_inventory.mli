@@ -130,6 +130,12 @@ type next_action =
 
 val next_action_to_string : next_action -> string
 
+type keeper_state =
+  | Idle
+  | Busy
+  | Waiting
+  | Deferred
+
 type waiting_row =
   { keeper_name : string option
   ; source : waiting_source
@@ -142,6 +148,29 @@ type waiting_row =
   ; next_action : next_action
   ; detail : Yojson.Safe.t
   }
+
+type keeper_turn_waiting =
+  { keeper_name : string
+  ; state : keeper_state
+  ; waiting_count : int
+  ; state_holding_count : int
+  ; sources : (string * int) list
+  ; since : float option
+  ; due_at : float option
+  ; waiting_heads : waiting_row list
+  }
+
+type turns_waiting_typed =
+  | Typed_waiting_by_name of (string * keeper_turn_waiting) list
+  | Typed_waiting_unavailable of
+      { keeper_names : string list
+      ; errors : waiting_row list
+      }
+
+val keeper_turns_by_name :
+  Workspace.config -> (turns_waiting_typed, string) result
+(** Typed counterpart of {!keeper_turns_json_by_name}, sharing the exact same
+    single name census, fleet-error check, and waiting-head collapse. *)
 
 type keeper_summary =
   { keeper_count : int

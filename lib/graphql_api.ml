@@ -176,6 +176,8 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "scheduledAutomation", Holds Masc_domain.CanReadState)
   ; ("Query", "publishedArtifacts", Holds Masc_domain.CanReadState)
   ; ("Query", "publishedArtifact", Holds Masc_domain.CanReadState)
+  ; ("Query", "keepers", Holds Masc_domain.CanBroadcast)
+  ; ("Query", "keeperTurns", Holds Masc_domain.CanReadState)
   ; ("Node", "Goal", Holds Masc_domain.CanReadState)
   ; ("Node", "McpClient", Holds Masc_domain.CanReadState)
   ; ("Node", "Task", Holds Masc_domain.CanReadState)
@@ -865,6 +867,7 @@ type live_ctx = {
      entry point did not supply it; a field that reads a person's own records
      from it then fails instead of reading no records. *)
   authz_state : Authz_state.t option;
+  observer_instance_id : string;
   criterion_review_lookup : (Goal_store.goal -> criterion_review_view) Lazy.t;
   verification_lookup :
     (Goal_store.goal -> (verification_record_view, string) result) Lazy.t;
@@ -1509,7 +1512,8 @@ let project_goal_activity config goal_links_lookup =
 
 let make_live_ctx ~(config : Workspace_utils.config) ~caller ?read_cache_stats
     ?keeper_costs ?runtime_probe ?tool_series ?models_metrics ?reads_keeper
-    ?board_reader ?authz_state () =
+    ?board_reader ?authz_state
+    ?(observer_instance_id = Build_identity.runtime_instance_id) () =
   let tasks_cache = ref None in
   let load_tasks () =
     memoize "tasks" tasks_cache (fun () -> load_tasks_uncached config)
@@ -1537,6 +1541,7 @@ let make_live_ctx ~(config : Workspace_utils.config) ~caller ?read_cache_stats
       reads_keeper;
       board_reader;
       authz_state;
+      observer_instance_id;
       criterion_review_lookup =
         lazy
           (project_criterion_review
@@ -14055,6 +14060,19 @@ let dashboard_gate_fields =
     | Error msg -> Error msg
     | Ok live -> Ok { Graphql_dashboard_gate.config = live.workspace_config })
 
+let keepers_query_fields =
+  Graphql_keepers.make_fields ~authorize:(fun ctx ~parent ~field ->
+    match authorize_entry ctx ~parent ~field with
+    | Error msg -> Error msg
+    | Ok live ->
+        Ok
+          { Graphql_keepers.config = live.workspace_config
+          ; caller = live.caller
+          ; reads_keeper = live.reads_keeper
+          ; authz_state = live.authz_state
+          ; observer_instance_id = live.observer_instance_id
+          })
+
 let with_lane_cover_generator_for_test ~is_available ~generate f =
   Graphql_patchbay.with_lane_cover_generator_for_test
     { is_available; generate } f
@@ -17476,7 +17494,8 @@ let schema : ctx Schema.schema =
     @ board_query_fields
     @ gate_query_fields
     @ published_artifacts_query_fields
-    @ dashboard_gate_fields)
+    @ dashboard_gate_fields
+    @ keepers_query_fields)
 
 (* ------------------------------------------------------------------------- *)
 (* Introspection-driven schema index, SDL printer, and upfront validator     *)
@@ -18098,7 +18117,7 @@ let error_http_response status message : http_response =
 
 let handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_probe
     ?tool_series ?models_metrics ?reads_keeper
-    ?board_reader ?authz_state ?(allow_mutations = true) ?variables_json ?operation_name ~query () :
+    ?board_reader ?authz_state ?observer_instance_id ?(allow_mutations = true) ?variables_json ?operation_name ~query () :
     http_response =
   let operation_name = normalize_operation_name operation_name in
   match parse_raw_variables variables_json with
@@ -18165,7 +18184,7 @@ let handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_p
                        make_live_ctx ~config ~caller ?read_cache_stats
                          ?keeper_costs ?runtime_probe ?tool_series
                          ?models_metrics ?reads_keeper ?board_reader
-                         ?authz_state ()
+                         ?authz_state ?observer_instance_id ()
                      in
                      let result =
                        match variables with
@@ -18225,16 +18244,16 @@ let response_of_http (r : http_response) : response =
 
 let handle_query ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_probe
     ?tool_series ?models_metrics ?reads_keeper
-    ?board_reader ?authz_state ?allow_mutations ?variables_json ?operation_name ~query () :
+    ?board_reader ?authz_state ?observer_instance_id ?allow_mutations ?variables_json ?operation_name ~query () :
     response =
   handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_probe
     ?tool_series ?models_metrics ?reads_keeper
-    ?board_reader ?authz_state ?allow_mutations ?variables_json ?operation_name ~query ()
+    ?board_reader ?authz_state ?observer_instance_id ?allow_mutations ?variables_json ?operation_name ~query ()
   |> response_of_http
 
 let handle_request_http ~config ~caller ?read_cache_stats ?keeper_costs
     ?runtime_probe ?tool_series ?models_metrics ?reads_keeper
-    ?board_reader ?authz_state body_str :
+    ?board_reader ?authz_state ?observer_instance_id body_str :
     http_response =
   match Safe_ops.parse_json_safe ~context:"graphql" body_str with
   | Error msg -> error_http_response `Bad_request msg
@@ -18262,7 +18281,7 @@ let handle_request_http ~config ~caller ?read_cache_stats ?keeper_costs
             | Ok operation_name, Ok () ->
                 let variables_json = List.assoc_opt "variables" fields in
                 handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs
-                  ?runtime_probe ?tool_series ?models_metrics ?reads_keeper ?board_reader ?authz_state ~allow_mutations:true ?variables_json ?operation_name ~query
+                  ?runtime_probe ?tool_series ?models_metrics ?reads_keeper ?board_reader ?authz_state ?observer_instance_id ~allow_mutations:true ?variables_json ?operation_name ~query
                   ())
        | Some _ ->
            error_http_response `Bad_request "Field \"query\" must be a string")
@@ -18271,11 +18290,11 @@ let handle_request_http ~config ~caller ?read_cache_stats ?keeper_costs
 
 let handle_request ~config ~caller ?read_cache_stats ?keeper_costs
     ?runtime_probe ?tool_series ?models_metrics ?reads_keeper
-    ?board_reader ?authz_state body_str :
+    ?board_reader ?authz_state ?observer_instance_id body_str :
     response =
   handle_request_http ~config ~caller ?read_cache_stats ?keeper_costs
     ?runtime_probe ?tool_series ?models_metrics ?reads_keeper
-    ?board_reader ?authz_state body_str
+    ?board_reader ?authz_state ?observer_instance_id body_str
   |> response_of_http
 
 module For_testing = struct

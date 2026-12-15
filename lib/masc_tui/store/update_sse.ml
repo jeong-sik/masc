@@ -895,12 +895,12 @@ let apply_observation_changed ~now (m : Model.t)
       ({ m with knowledge }, cmds)
   | `Verification_requests -> reread_verification_requests m
   | `Verification_rocq ->
-      let work = { m.work with verification_specs = Observed.invalidate m.work.verification_specs } in
-      let req = View_fetches.verification_specs_read work in
+      let work = { m.work with verification_rocq = Observed.invalidate m.work.verification_rocq } in
+      let req = View_fetches.verification_rocq_read work in
       let visible =
         match Model.active_inspector m with
         | Some (Nav.Verification_inspector _) ->
-            Work_store.equal_verification_dive_tab work.verification_dive_tab Work_store.Verif_tab_specs
+            Work_store.equal_verification_dive_tab work.verification_dive_tab Work_store.Verif_tab_rocq
         | Some (Nav.Tool_inspector _ | Nav.Skill_inspector _ | Nav.Exact_run_inspector _
                | Nav.File_inspector _) | None -> false
       in

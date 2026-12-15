@@ -23,7 +23,7 @@ val reread_personal_memory : Model.t -> Model.t * Cmd.t list
 (** Drop the open view's rows and ask again. Nothing happens without a view. *)
 
 val verification_requests_read : Work_store.t -> Cmd.get_request
-val verification_specs_read : Work_store.t -> Cmd.get_request
+val verification_rocq_read : Work_store.t -> Cmd.get_request
 
 val sandbox_detail_fetch : ?keeper:string -> Model.t -> Cmd.t list
 (** The named read due for the Sandbox view. When [keeper] is supplied, only

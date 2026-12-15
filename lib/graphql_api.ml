@@ -95,8 +95,7 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "goals", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperGroups", Holds Masc_domain.CanReadState)
   ; ("Query", "verificationRuns", Holds Masc_domain.CanReadState)
-  ; ("Query", "verificationSpecs", Holds Masc_domain.CanReadState)
-  ; ("Query", "verificationTlcResults", Holds Masc_domain.CanReadState)
+  ; ("Query", "verificationRocq", Holds Masc_domain.CanReadState)
   ; ("Query", "verificationEvidence", Holds Masc_domain.CanAdmin)
   ; ("Query", "verificationSummary", Holds Masc_domain.CanReadState)
   ; ("Query", "verificationRequests", Holds Masc_domain.CanReadState)
@@ -787,24 +786,17 @@ type memoized_keeper_groups = {
 
 let memo_load_observer : (string -> unit) option Atomic.t = Atomic.make None
 
+let observe_memo_load label =
+  Option.iter (fun observe -> observe label) (Atomic.get memo_load_observer)
+
 let memoize (label : string) (slot : 'a option ref) (f : unit -> 'a) : 'a =
   match !slot with
   | Some v -> v
   | None ->
-      (match Atomic.get memo_load_observer with
-       | Some obs -> obs label
-       | None -> ());
+      observe_memo_load label;
       let v = f () in
       slot := Some v;
       v
-
-(* One timestamp for all aliases. Each source is loaded on its own selection. *)
-type verification_specs_snapshot = {
-  vsp_now : float;
-  vsp_generated_at : string;
-  vsp_external : Dashboard_tla_specs.specs_snapshot option ref;
-  vsp_rocq : Dashboard_rocq.t option ref;
-}
 
 type backing_cache_stamp =
   | Stamp_planning of { base_path : string; gen : int; entry_id : int }
@@ -892,7 +884,7 @@ type live_ctx = {
   tasks_cache : (memoized_tasks, string) result option ref;
   task_goal_map_cache :
     (string list Workspace_goal_index.Task_id_map.t, string) result option ref;
-  verification_specs_cache : (verification_specs_snapshot, string) result option ref;
+  verification_rocq_cache : (Graphql_rocq.snapshot, string) result option ref;
   verification_runs_cache : memoized_verification_runs option ref;
   goal_verification_runs_cache : memoized_goal_verification_runs option ref;
   lane_runs_cache : memoized_lane_runs option ref;
@@ -1572,7 +1564,7 @@ let make_live_ctx ~(config : Workspace_utils.config) ~caller ?read_cache_stats
       goals_cache = ref None;
       tasks_cache;
       task_goal_map_cache = ref None;
-      verification_specs_cache = ref None;
+      verification_rocq_cache = ref None;
       verification_runs_cache = ref None;
       goal_verification_runs_cache = ref None;
       lane_runs_cache = ref None;
@@ -4848,179 +4840,6 @@ let verification_runs_as_snapshot =
 
 let verification_runs_as_unavailable =
   Schema.add_type verification_runs_result_typ verification_runs_unavailable_typ
-
-type verification_tlc_status =
-  | Vts_passed
-  | Vts_violated
-  | Vts_running
-  | Vts_error
-  | Vts_not_run
-[@@deriving enumerate]
-
-let verification_tlc_status_of = function
-  | Dashboard_tla_specs.Tlc_passed -> Vts_passed
-  | Dashboard_tla_specs.Tlc_violated -> Vts_violated
-  | Dashboard_tla_specs.Tlc_running -> Vts_running
-  | Dashboard_tla_specs.Tlc_error -> Vts_error
-  | Dashboard_tla_specs.Tlc_not_run -> Vts_not_run
-
-let verification_tlc_status_name = function
-  | Vts_passed -> "PASSED"
-  | Vts_violated -> "VIOLATED"
-  | Vts_running -> "RUNNING"
-  | Vts_error -> "ERROR"
-  | Vts_not_run -> "NOT_RUN"
-
-let external_specs s =
-  memoize "external_specs" s.vsp_external (fun () ->
-    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ Dashboard_tla_specs.specs_snapshot)
-
-let verification_spec_typ =
-  Schema.obj "VerificationSpec"
-    ~fields:
-      [ Schema.field "name"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (e : Dashboard_tla_specs.spec_entry) -> e.name)
-      ; Schema.field "path"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (e : Dashboard_tla_specs.spec_entry) -> e.path)
-      ; Schema.field "category"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (e : Dashboard_tla_specs.spec_entry) -> e.category)
-      ; Schema.field "hasCleanCfg"
-          ~typ:(Schema.non_null Schema.bool)
-          ~args:Arg.[]
-          ~resolve:(fun _ (e : Dashboard_tla_specs.spec_entry) ->
-            e.has_clean_cfg)
-      ; Schema.field "hasBuggyCfg"
-          ~typ:(Schema.non_null Schema.bool)
-          ~args:Arg.[]
-          ~resolve:(fun _ (e : Dashboard_tla_specs.spec_entry) ->
-            e.has_buggy_cfg)
-      ; Schema.field "mtime"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (e : Dashboard_tla_specs.spec_entry) ->
-            Masc_domain.iso8601_of_unix_seconds e.mtime)
-      ]
-
-let verification_specs_snapshot_typ =
-  Schema.obj "VerificationSpecsSnapshot"
-    ~fields:
-      [ Schema.field "generatedAt"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : verification_specs_snapshot) ->
-            s.vsp_generated_at)
-      ; Schema.io_field "specsDir"
-          ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ s -> Ok (external_specs s).specs_dir)
-      ; Schema.io_field "entries"
-          ~typ:
-            (Schema.non_null
-               (Schema.list (Schema.non_null verification_spec_typ)))
-          ~args:Arg.[]
-          ~resolve:(fun _ s -> Ok (external_specs s).entries)
-      ; Graphql_rocq.make_field ~read:(fun s ->
-          memoize "rocq" s.vsp_rocq (fun () ->
-            Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-              (fun () -> Dashboard_rocq.snapshot_at ~now:s.vsp_now)))
-      ]
-
-type verification_tlc_results_snapshot = {
-  vtr_generated_at : string;
-  vtr_results_dir : string option;
-  vtr_entries : Dashboard_tla_specs.tlc_result_entry list;
-}
-
-let verification_tlc_status_typ =
-  Schema.enum "VerificationTlcStatus"
-    ~values:
-      (List.map
-         (fun v ->
-           Schema.enum_value (verification_tlc_status_name v) ~value:v)
-         all_of_verification_tlc_status)
-
-let verification_tlc_result_typ =
-  Schema.obj "VerificationTlcResult"
-    ~fields:
-      [ Schema.field "specName"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (e : Dashboard_tla_specs.tlc_result_entry) ->
-            e.spec_name)
-      ; Schema.field "cfgName"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (e : Dashboard_tla_specs.tlc_result_entry) ->
-            e.cfg_name)
-      ; Schema.field "category"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (e : Dashboard_tla_specs.tlc_result_entry) ->
-            e.category)
-      ; Schema.field "status"
-          ~typ:(Schema.non_null verification_tlc_status_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (e : Dashboard_tla_specs.tlc_result_entry) ->
-            verification_tlc_status_of e.status)
-      ; Schema.field "statesExplored"
-          ~typ:Schema.int
-          ~args:Arg.[]
-          ~resolve:(fun _ (e : Dashboard_tla_specs.tlc_result_entry) ->
-            e.states_explored)
-      ; Schema.field "distinctStates"
-          ~typ:Schema.int
-          ~args:Arg.[]
-          ~resolve:(fun _ (e : Dashboard_tla_specs.tlc_result_entry) ->
-            e.distinct_states)
-      ; Schema.field "diameter"
-          ~typ:Schema.int
-          ~args:Arg.[]
-          ~resolve:(fun _ (e : Dashboard_tla_specs.tlc_result_entry) ->
-            e.diameter)
-      ; Schema.field "lastRunAt"
-          ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (e : Dashboard_tla_specs.tlc_result_entry) ->
-            Option.map Masc_domain.iso8601_of_unix_seconds e.last_run_at)
-      ; Schema.field "violation"
-          ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (e : Dashboard_tla_specs.tlc_result_entry) ->
-            e.violation)
-      ; Schema.field "logPath"
-          ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (e : Dashboard_tla_specs.tlc_result_entry) ->
-            e.log_path)
-      ]
-
-let verification_tlc_results_snapshot_typ =
-  Schema.obj "VerificationTlcResultsSnapshot"
-    ~fields:
-      [ Schema.field "generatedAt"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : verification_tlc_results_snapshot) ->
-            s.vtr_generated_at)
-      ; Schema.field "resultsDir"
-          ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : verification_tlc_results_snapshot) ->
-            s.vtr_results_dir)
-      ; Schema.field "entries"
-          ~typ:
-            (Schema.non_null
-               (Schema.list (Schema.non_null verification_tlc_result_typ)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : verification_tlc_results_snapshot) ->
-            s.vtr_entries)
-      ]
 
 (* The request store, counted. [generatedAt] is read when the answer is built,
    as [VerificationRunsSnapshot.generatedAt] is. *)
@@ -17242,43 +17061,25 @@ let schema : ctx Schema.schema =
                | Ok snapshot -> Ok (verification_runs_as_snapshot snapshot)
                | Error detail ->
                    Ok (verification_runs_as_unavailable detail)))
-    ; Schema.io_field "verificationSpecs"
-        ~typ:(Schema.non_null verification_specs_snapshot_typ)
+    ; Schema.io_field "verificationRocq"
+        ~typ:(Schema.non_null (Graphql_rocq.snapshot_type ()))
         ~args:Arg.[]
         ~resolve:(fun info () ->
-          match
-            authorize_entry info.ctx ~parent:"Query" ~field:"verificationSpecs"
-          with
+          match authorize_entry info.ctx ~parent:"Query" ~field:"verificationRocq" with
           | Error msg -> Error msg
           | Ok live ->
-              memoize "verification_specs" live.verification_specs_cache (fun () ->
+              memoize "verification_rocq" live.verification_rocq_cache (fun () ->
                 let now = Time_compat.now () in
                 match Time_codec.rfc3339_of_unix_checked now with
                 | Error _ -> Error "Verification clock outside RFC 3339 range"
-                | Ok stamp ->
-                  Ok { vsp_now = now; vsp_generated_at = stamp;
-                       vsp_external = ref None; vsp_rocq = ref None })
+                | Ok generated_at ->
+                  let report = lazy (
+                    observe_memo_load "rocq_report";
+                    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                      (fun () -> Dashboard_rocq.snapshot_at ~now))
+                  in
+                  Ok Graphql_rocq.{ generated_at; report })
               |> Result.map_error Gql_field_error.failed)
-    ; Schema.io_field "verificationTlcResults"
-        ~typ:(Schema.non_null verification_tlc_results_snapshot_typ)
-        ~args:Arg.[]
-        ~resolve:(fun info () ->
-          match
-            authorize_entry info.ctx ~parent:"Query"
-              ~field:"verificationTlcResults"
-          with
-          | Error msg -> Error msg
-          | Ok _live ->
-              (* Scans the specs directory and reads the TLC logs. *)
-              Ok
-                (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                   (fun () ->
-                     let snapshot = Dashboard_tla_specs.tlc_results_snapshot () in
-                     {
-                       vtr_generated_at = Masc_domain.now_iso ();
-                       vtr_results_dir = snapshot.results_dir;
-                       vtr_entries = snapshot.entries;
-                     })))
     ; Schema.io_field "verificationEvidence"
         ~doc:
           "One verification request's submitted evidence, read as the operator \

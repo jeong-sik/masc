@@ -996,12 +996,12 @@ let reserve_work_reads ~now (m : Model.t) flat_cmds =
              (* The reply guard drops every older generation's answer, so the
                 next generation takes the slot from the read that is out. The
                 executor still sends it after that read. *)
-             | Cmd.Get_verification_specs { generation }
-               when generation = work.verification_specs_generation + 1 ->
+             | Cmd.Get_verification_rocq { generation }
+               when generation = work.verification_rocq_generation + 1 ->
                  { work with
-                   verification_specs =
-                     Observed.supersede read (Observed.invalidate work.verification_specs);
-                   verification_specs_generation = generation;
+                   verification_rocq =
+                     Observed.supersede read (Observed.invalidate work.verification_rocq);
+                   verification_rocq_generation = generation;
                  }
              | Cmd.Get_verifications { view; generation; _ }
                when view = work.verification_view

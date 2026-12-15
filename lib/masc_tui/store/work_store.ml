@@ -51,7 +51,7 @@ type goal_sort_mode =
 type verification_dive_tab =
   | Verif_tab_evidence
   | Verif_tab_summary
-  | Verif_tab_specs
+  | Verif_tab_rocq
 
 type inbox_subview =
   | Inbox_queue
@@ -109,8 +109,8 @@ type t = {
     (string * Wire_work.verification_evidence_bundle) Observed.t;
   verification_evidence_auth_denied : bool;
   verification_summary : Wire_work.verification_summary Observed.t;
-  verification_specs : Wire_work.verification_specs Observed.t;
-  verification_specs_generation : int;
+  verification_rocq : Wire_work.verification_rocq Observed.t;
+  verification_rocq_generation : int;
   verification_dive_tab : verification_dive_tab;
   schedules : (Wire_work.schedule_row list * string option) Observed.t;
   schedule_query : Wire_work.schedule_page_query;
@@ -183,8 +183,8 @@ let empty =
     verification_evidence = Observed.unreported;
     verification_evidence_auth_denied = false;
     verification_summary = Observed.unreported;
-    verification_specs = Observed.unreported;
-    verification_specs_generation = 0;
+    verification_rocq = Observed.unreported;
+    verification_rocq_generation = 0;
     verification_dive_tab = Verif_tab_evidence;
     schedules = Observed.unreported;
     schedule_query = { active_only = true; keeper = None; cursor = None; generation = 0 };
@@ -1912,7 +1912,7 @@ let mark_stale_all t =
     verification_evidence = Observed.invalidate t.verification_evidence;
     verification_evidence_auth_denied = false;
     verification_summary = Observed.invalidate t.verification_summary;
-    verification_specs = Observed.invalidate t.verification_specs;
+    verification_rocq = Observed.invalidate t.verification_rocq;
     schedules = Observed.invalidate t.schedules;
     schedule_page = Observed.invalidate t.schedule_page;
     schedule_history = Option.map (fun (query, row, view) -> query, row, Observed.invalidate view) t.schedule_history;
@@ -1937,7 +1937,7 @@ let mark_stale_all t =
 let verification_dive_tab_rank = function
   | Verif_tab_evidence -> 0
   | Verif_tab_summary -> 1
-  | Verif_tab_specs -> 2
+  | Verif_tab_rocq -> 2
 
 let equal_verification_dive_tab a b =
   Int.equal (verification_dive_tab_rank a) (verification_dive_tab_rank b)
@@ -1945,20 +1945,20 @@ let equal_verification_dive_tab a b =
 let set_verification_dive_tab verification_dive_tab t =
   (* Files on the source host can change while another tab is open.
      Revalidate once on entry and distinguish the earlier answer. *)
-  let verification_specs =
-    if equal_verification_dive_tab verification_dive_tab Verif_tab_specs
-       && not (equal_verification_dive_tab t.verification_dive_tab Verif_tab_specs)
-    then Observed.invalidate t.verification_specs
-    else t.verification_specs
+  let verification_rocq =
+    if equal_verification_dive_tab verification_dive_tab Verif_tab_rocq
+       && not (equal_verification_dive_tab t.verification_dive_tab Verif_tab_rocq)
+    then Observed.invalidate t.verification_rocq
+    else t.verification_rocq
   in
-  { t with verification_dive_tab; verification_specs }
+  { t with verification_dive_tab; verification_rocq }
 
 let cycle_verification_dive_tab t =
   let next =
     match t.verification_dive_tab with
     | Verif_tab_evidence -> Verif_tab_summary
-    | Verif_tab_summary -> Verif_tab_specs
-    | Verif_tab_specs -> Verif_tab_evidence
+    | Verif_tab_summary -> Verif_tab_rocq
+    | Verif_tab_rocq -> Verif_tab_evidence
   in
   set_verification_dive_tab next t
 
@@ -2023,11 +2023,11 @@ let apply_verification_summary ~observed_at summary t =
       Observed.settle (Observed.answer ~observed_at summary) t.verification_summary;
   }
 
-let apply_verification_specs ~observed_at specs t =
+let apply_verification_rocq ~observed_at observation t =
   {
     t with
-    verification_specs =
-      Observed.settle (Observed.answer ~observed_at specs) t.verification_specs;
+    verification_rocq =
+      Observed.settle (Observed.answer ~observed_at observation) t.verification_rocq;
   }
 
 let equal_inbox_subview a b =

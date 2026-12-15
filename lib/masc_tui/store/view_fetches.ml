@@ -135,8 +135,8 @@ let verification_requests_read (work : Work_store.t) =
       offset = 0;
     }
 
-let verification_specs_read (work : Work_store.t) =
-  Cmd.Get_verification_specs { generation = work.verification_specs_generation + 1 }
+let verification_rocq_read (work : Work_store.t) =
+  Cmd.Get_verification_rocq { generation = work.verification_rocq_generation + 1 }
 
 let add_if cond req acc = if cond then req :: acc else acc
 
@@ -904,8 +904,8 @@ let fetches_for_inspector ~force (m : Model.t) =
              Cmd.Get_verification_summary
         |> add_if
              (Work_store.equal_verification_dive_tab m.work.verification_dive_tab
-                Work_store.Verif_tab_specs && needs_read ~force m m.work.verification_specs)
-             (verification_specs_read m.work)
+                Work_store.Verif_tab_rocq && needs_read ~force m m.work.verification_rocq)
+             (verification_rocq_read m.work)
       in
       ([]
       |> add_if (needs_planning ~force m) Cmd.Get_planning

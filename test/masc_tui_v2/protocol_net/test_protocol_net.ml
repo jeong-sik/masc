@@ -7266,22 +7266,18 @@ let test_wave3_live_wire_codecs () =
        Alcotest.(check bool) "unavailable summary names the reason" true
          (String.ends_with ~suffix:"cannot list" msg)
    | Ok _ -> Alcotest.fail "an unavailable summary must be an error");
-  let vspecs =
-    expect_ok "decode_verification_specs"
-      (Wire_work.decode_verification_specs
-         (parse_json {|{ "data": { "verificationSpecs": { "generatedAt": "2026-11-23T08:00:00Z", "specsDir": "specs", "entries": [{ "name": "KeeperFSM.tla", "path": "specs/KeeperFSM.tla", "category": "keeper", "hasCleanCfg": true, "hasBuggyCfg": false, "mtime": "2026-11-23T07:00:00Z" }] } } }|}))
+  let observation =
+    expect_ok "decode_verification_rocq"
+      (Wire_work.decode_verification_rocq
+         (parse_json {|{ "data": { "verificationRocq": {
+           "generatedAt": "2026-11-23T08:00:00Z", "status": "UNAVAILABLE",
+           "problem": "NO_REGISTRY", "suites": [], "verifiedAt": null,
+           "inputsSha256": null, "coqc": null, "ocaml": null } } }|}))
   in
-  let external_entries =
-    match vspecs.external_specs, vspecs.rocq with
-    | External_specs { entries; _ }, None -> entries
-    | _ -> Alcotest.fail "legacy spec response must preserve external entries"
-  in
-  Alcotest.(check int) "1 TLA spec" 1 (List.length external_entries);
-  Alcotest.(check (list (pair bool bool))) "TLA spec cfg coverage"
-    [ (true, false) ]
-    (List.map
-       (fun (e : Wire_work.tla_spec_entry) -> (e.has_clean_cfg, e.has_buggy_cfg))
-       external_entries);
+  Alcotest.(check bool) "the source is unavailable" true
+    (match observation.rocq with
+     | Wire_work.Rocq.Unavailable NO_REGISTRY -> true
+     | _ -> false);
   let act_events, next_seq =
     expect_ok "decode_activity_events_page"
       (Wire_infra.decode_activity_events_page

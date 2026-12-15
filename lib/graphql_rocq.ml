@@ -1,5 +1,10 @@
 module Schema = Gql_field_error.Schema
 module R = Dashboard_rocq
+type snapshot = {
+  generated_at : string;
+  report : R.t Lazy.t;
+}
+
 type state = Unavailable | Not_run | Stale | Verified
 
 let state = function
@@ -14,7 +19,7 @@ let problem = function
   | R.Not_run _ | R.Verified _ -> None
 ;;
 
-let evidence extract _ = function
+let evidence extract = function
   | R.Verified run -> Some (extract run)
   | R.Unavailable _ | R.Not_run _ | R.Stale _ -> None
 ;;
@@ -25,7 +30,7 @@ let entries = function
   | R.Verified run -> List.map (fun (s, n) -> s, Some n) run.results
 ;;
 
-let make_field ~read =
+let snapshot_type () =
   let status_type =
     Schema.enum "VerificationRocqStatus" ~values:
       [ Schema.enum_value "UNAVAILABLE" ~value:Unavailable
@@ -53,21 +58,21 @@ let make_field ~read =
           ~resolve:(fun _ ((s : R.suite), _) -> s.listed)
       ; Schema.field "closed" ~typ:Schema.int ~args:[] ~resolve:(fun _ (_, n) -> n) ]
   in
-  let snapshot =
-    let recorded name get =
-      Schema.field name ~typ:Schema.string ~args:[] ~resolve:(evidence get)
-    in
-    Schema.obj "VerificationRocqSnapshot" ~fields:
-      [ Schema.field "status" ~typ:(Schema.non_null status_type) ~args:[]
-          ~resolve:(fun _ s -> state s)
-      ; Schema.field "problem" ~typ:problem_type ~args:[] ~resolve:(fun _ s -> problem s)
-      ; recorded "verifiedAt" (fun run -> run.verified_at)
-      ; recorded "coqc" (fun run -> run.coqc)
-      ; recorded "ocaml" (fun run -> run.ocaml)
-      ; recorded "inputsSha256" (fun run -> run.inputs_sha256)
-      ; Schema.field "suites" ~typ:(Schema.non_null (Schema.list (Schema.non_null suite_type)))
-          ~args:[] ~resolve:(fun _ s -> entries s) ]
+  let recorded name get =
+    Schema.field name ~typ:Schema.string ~args:[]
+      ~resolve:(fun _ s -> evidence get (Lazy.force s.report))
   in
-  Schema.io_field "rocq" ~typ:(Schema.non_null snapshot) ~args:[]
-    ~resolve:(fun _ parent -> Ok (read parent))
+  Schema.obj "VerificationRocqSnapshot" ~fields:
+    [ Schema.field "generatedAt" ~typ:(Schema.non_null Schema.string) ~args:[]
+        ~resolve:(fun _ s -> s.generated_at)
+    ; Schema.field "status" ~typ:(Schema.non_null status_type) ~args:[]
+        ~resolve:(fun _ s -> state (Lazy.force s.report))
+    ; Schema.field "problem" ~typ:problem_type ~args:[]
+        ~resolve:(fun _ s -> problem (Lazy.force s.report))
+    ; recorded "verifiedAt" (fun run -> run.verified_at)
+    ; recorded "coqc" (fun run -> run.coqc)
+    ; recorded "ocaml" (fun run -> run.ocaml)
+    ; recorded "inputsSha256" (fun run -> run.inputs_sha256)
+    ; Schema.field "suites" ~typ:(Schema.non_null (Schema.list (Schema.non_null suite_type)))
+        ~args:[] ~resolve:(fun _ s -> entries (Lazy.force s.report)) ]
 ;;

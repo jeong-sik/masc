@@ -153,7 +153,7 @@ type get_request =
   | Get_harness_health
   | Get_verification_evidence of { task_id : string; verification_id : string }
   | Get_verification_summary
-  | Get_verification_specs of { generation : int }
+  | Get_verification_rocq of { generation : int }
   | Get_activity_events of { limit : int option; after_seq : int option }
   | Get_keeper_runtime_trace of { keeper : string; limit : int option }
   | Get_keeper_metrics of { keeper : string }
@@ -930,7 +930,7 @@ let get_request_path = function
   | Get_verification_evidence { task_id; verification_id } ->
       Wire_work.verification_evidence_path ~task_id ~verification_id
   | Get_verification_summary -> Wire_work.verification_summary_path
-  | Get_verification_specs _ -> Wire_work.verification_specs_path
+  | Get_verification_rocq _ -> Wire_work.verification_rocq_path
   | Get_activity_events { limit; after_seq } ->
       Wire_infra.activity_events_path ?limit ?after_seq ()
   | Get_keeper_runtime_trace { keeper; limit } ->
@@ -1722,7 +1722,7 @@ let timeout_sec_for_get : get_request -> float = function
   | Get_harness_health
   | Get_verification_evidence _
   | Get_verification_summary
-  | Get_verification_specs _
+  | Get_verification_rocq _
   | Get_activity_events _
   | Get_keeper_runtime_trace _
   | Get_keeper_metrics _

@@ -1,4 +1,4 @@
-type problem = Verification_specs_graphql_t.rocq_problem =
+type problem = Verification_rocq_graphql_t.rocq_problem =
   | NO_REGISTRY
   | INVALID_REGISTRY
   | UNREADABLE_SOURCE
@@ -21,6 +21,6 @@ type t =
       }
 
 val decode :
-  observed_at:float -> Verification_specs_graphql_t.rocq_snapshot -> (t, string) result
+  observed_at:float -> Verification_rocq_graphql_t.rocq_snapshot -> (t, string) result
 (** Only a complete matching run may carry closure counts. A recorded
     failure is distinct from an absent or inconsistent GraphQL field. *)

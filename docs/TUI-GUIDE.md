@@ -302,7 +302,8 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
      **Verification Dive**, press `v` to switch between **Evidence**
      (GraphQL `Query.verificationEvidence`, which needs `CanAdmin`), **Summary**
      (GraphQL `Query.verificationSummary`), and **Rocq**
-     (GraphQL `Query.verificationSpecs`).
+     (GraphQL `Query.verificationRocq`). The Rocq tab reads the current source
+     comparison on entry and when the server reports input changes.
 2. **Tasks**: workspace task backlog (`Space` cycles the status chip
    All → Active → AwaitingVerify → Todo → Unlinked → Done, `/` narrows by title
    or id within the chip, `Enter` dives into Task detail, `n` opens new

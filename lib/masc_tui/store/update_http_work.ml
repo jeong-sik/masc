@@ -596,28 +596,28 @@ let verification_summary ~now
 
 let accepts_verification_reply (m : Model.t) generation =
   let pending =
-    match m.work.verification_specs with
+    match m.work.verification_rocq with
     | Observed.Loading read | Value { reading = Reading read; _ } ->
-        Some (read.epoch, m.work.verification_specs_generation)
+        Some (read.epoch, m.work.verification_rocq_generation)
     | Value { reading = Idle | Read_failed _; _ }
     | Absent | Unreported | Failed _ -> None
   in
   let same (epoch, id) (other, incoming) = Epoch.equal epoch other && Int.equal id incoming in
   Verification_report_laws.Reply.accepts same pending (m.epoch, generation)
 
-let verification_specs ~now ~generation
-    (result : (Wire_work.verification_specs, Msg.http_error) result)
+let verification_rocq ~now ~generation
+    (result : (Wire_work.verification_rocq, Msg.http_error) result)
     (m : Model.t) =
-  let request = Say.make ~ko:"Rocq 검증 및 외부 명세 조회" ~en:"Verification specs fetch" in
+  let request = Say.make ~ko:"Rocq 검증 결과 조회" ~en:"Rocq verification request" in
   match result with
   | Error (Msg.Workspace_mismatch _ as err) ->
       Update_incident.record_http_incident ~now ~source:Health.Source_client_http ~context:request err m
   | Ok _ | Error _ when not (accepts_verification_reply m generation) -> (m, [])
-  | Ok specs ->
+  | Ok observation ->
       ( {
           m with
           work =
-            Work_store.apply_verification_specs ~observed_at:now specs m.work;
+            Work_store.apply_verification_rocq ~observed_at:now observation m.work;
         }
       , [] )
   | Error ((Msg.Transport _ | Msg.Http_error _ | Msg.Decode_error _) as err) ->
@@ -627,7 +627,7 @@ let verification_specs ~now ~generation
             (on_work (fun (x : Work_store.t) ->
                {
                  x with
-                 verification_specs = settle_failed_read x.verification_specs;
+                 verification_rocq = settle_failed_read x.verification_rocq;
                })))
         ~source:Health.Source_client_http ~ko:request.ko ~en:request.en err m
 

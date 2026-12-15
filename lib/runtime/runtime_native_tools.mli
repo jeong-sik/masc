@@ -170,11 +170,16 @@ type claude_code_built_ins =
       (** The client's own default set, which MASC does not enumerate and
           whose effects it cannot observe. *)
 
-val claude_code_built_ins : posture -> claude_code_built_ins
-(** The built-ins [--tools] lets Claude Code run under [posture]. The argv
-    and the effect fence both read this one value. *)
+val claude_code_resource_read_tool_name : string
 
-val claude_code_tools_arg : posture -> string
+val claude_code_built_ins : mcp_resources:bool -> posture -> claude_code_built_ins
+(** The built-ins [--tools] lets Claude Code run under [posture]. The argv
+    and the effect fence both read this one value. [mcp_resources] adds the
+    resource reader, for a launch that declares an MCP server of its own. A
+    declared server's tool calls are not on this list, so the effect fence
+    counts each of them as an attempted effect. *)
+
+val claude_code_tools_arg : mcp_resources:bool -> posture -> string
 (** Value for the [--tools] flag, rendered from {!claude_code_built_ins}:
     ["default"] for the client's whole set, otherwise a comma-separated
     allowlist. *)

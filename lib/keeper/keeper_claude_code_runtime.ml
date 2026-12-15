@@ -1010,17 +1010,20 @@ let recording_effect_attempt ~effect_cell =
     ~observe_effect_attempted:(fun () -> Effect_cell.attempted effect_cell)
 ;;
 
-(* Under [none] and [read] ([Granted _]), the CLI may run only the read-only
-   built-ins its [--tools] list grants, so every mutating effect of the turn
-   passes through a MASC handler that [recording_effect_attempt] observes.
-   Under [full] ([Client_default]), the client's own mutating built-ins can
-   act out of MASC's sight from the moment a prompt write starts, so unknown
-   prompt delivery, transport interruptions, and post-admission exits must
-   fence same-turn failover as [Observation_unavailable]. *)
-let note_uncertainty_beyond_masc_tools ~built_ins effect_cell =
-  match built_ins with
-  | Runtime_native_tools.Granted _ -> ()
-  | Runtime_native_tools.Client_default -> Effect_cell.unobserved effect_cell
+(* Under [none] and [read] ([Granted _]) with no declared MCP server, the CLI
+   may run only the read-only built-ins its [--tools] list grants, so every
+   mutating effect of the turn passes through a MASC handler that
+   [recording_effect_attempt] observes. Under [full] ([Client_default]), or
+   with a declared server, the client can act out of MASC's sight from the
+   moment a prompt write starts, so unknown prompt delivery, transport
+   interruptions, and post-admission exits must fence same-turn failover as
+   [Observation_unavailable]. *)
+let note_uncertainty_beyond_masc_tools ~built_ins ~declared_servers effect_cell =
+  match built_ins, declared_servers with
+  | Runtime_native_tools.Granted _, [] -> ()
+  | Runtime_native_tools.Granted _, _ :: _
+  | Runtime_native_tools.Client_default, ([] | _ :: _) ->
+    Effect_cell.unobserved effect_cell
 ;;
 
 (* What the stream itself shows:
@@ -1284,8 +1287,38 @@ let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~input_sou
     (* A signed-out home cannot take this input. Check it after the host
        has validated the hook result, before projecting history or loading
        retained results. Only the current attempt owns this admission. *)
+    (* Declared servers belong to the Keeper's own turns. A sessionless input
+       (a completion review, a Slack guest) runs without them, and a review
+       runs under a disposable name that has no TOML to read. A turn that gets
+       no masc tool (a runtime without tool support, [tools.masc_enabled =
+       false], a person Keeper turn) gets no declared server either. *)
+    let* mcp_servers =
+      match input_source, required_native_posture with
+      | Keeper_request_source.Sessionless _, (None | Some _)
+      (* A program-defined posture reads no declaration from the Keeper TOML. *)
+      | Keeper_request_source.Keeper_history _, Some _ -> Ok []
+      | Keeper_request_source.Keeper_history _, None ->
+        let* defaults =
+          Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path
+            ~base_path
+            keeper_name
+          |> Result.map_error (fun load_error ->
+            config_error
+              ~field:"keeper.tools.mcp_servers"
+              (Keeper_types_profile.keeper_toml_load_error_to_string load_error))
+        in
+        (match host_dynamic_tools, defaults.mcp_servers with
+         | [], [] -> Ok []
+         | [], _ :: _ ->
+           Log.Keeper.warn
+             ~keeper_name
+             "declared MCP servers are not launched: this turn has no masc tool";
+           Ok []
+         | _ :: _, ([] | _ :: _) -> Ok defaults.mcp_servers)
+    in
     let process_config : Runtime_claude_code.config =
       { cli_path = config.cli_path
+      ; mcp_servers
       ; cwd = base_path
       ; model = config.model
       ; native = native_posture
@@ -1814,7 +1847,11 @@ let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~input_sou
         let task_binding = match on_native_task_observation, on_child_content_observation with
           | None, None -> None
           | Some _, _ | _, Some _ -> Some (Keeper_claude_task_binding.create ()) in
-        let built_ins = Runtime_native_tools.claude_code_built_ins native_posture in
+        let built_ins =
+          Runtime_native_tools.claude_code_built_ins
+            ~mcp_resources:(process_config.mcp_servers <> [])
+            native_posture
+        in
         let streamed_user_text = ref false in
         let on_input_observation
             (observation : Runtime_claude_input_attribution.observation) =
@@ -1826,7 +1863,10 @@ let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~input_sou
           (match observation.phase with
            | Runtime_claude_input_attribution.Write_unknown ->
              input_write_started := true;
-             note_uncertainty_beyond_masc_tools ~built_ins effect_cell
+             note_uncertainty_beyond_masc_tools
+                 ~built_ins
+                 ~declared_servers:process_config.mcp_servers
+                 effect_cell
            | Runtime_claude_input_attribution.Written
            | Runtime_claude_input_attribution.Consumed
            | Runtime_claude_input_attribution.Settled _ ->
@@ -1895,7 +1935,10 @@ let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~input_sou
              ~on_prompt_sent:(fun () ->
                input_write_started := true;
                prompt_sent_at := Some (Mtime_clock.now ());
-               note_uncertainty_beyond_masc_tools ~built_ins effect_cell;
+               note_uncertainty_beyond_masc_tools
+                 ~built_ins
+                 ~declared_servers:process_config.mcp_servers
+                 effect_cell;
                report_transmitted_input ())
              ~on_turn_starting:(fun ~session_id ->
                update_session "turn-starting transition" (fun expected ->
@@ -1997,7 +2040,10 @@ let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~input_sou
               if not !streamed_user_text then Effect_cell.quiet effect_cell
             | Runtime_claude_code.Turn_transport_interrupted _
             | Runtime_claude_code.Process_exited { turn_admitted = true; _ } ->
-              note_uncertainty_beyond_masc_tools ~built_ins effect_cell
+              note_uncertainty_beyond_masc_tools
+                 ~built_ins
+                 ~declared_servers:process_config.mcp_servers
+                 effect_cell
             | Runtime_claude_code.Turn_failed_with_observation _
             | Runtime_claude_code.Quota_blocked _
             | Runtime_claude_code.Context_window_exceeded _

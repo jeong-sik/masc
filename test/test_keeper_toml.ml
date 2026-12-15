@@ -876,6 +876,45 @@ let test_board_interests_default_off_and_canonical () =
     exact.KTP.board_interests
 ;;
 
+let test_declared_mcp_servers_parse_or_refuse_the_load () =
+  let load input =
+    match TL.parse_toml input with
+    | Error error -> fail error
+    | Ok doc -> KTP.profile_defaults_of_toml doc
+  in
+  (match
+     load "[keeper.tools.mcp_servers]\nfigma = \"https://mcp.figma.com/mcp\"\n"
+   with
+   | Error detail -> fail detail
+   | Ok defaults ->
+     check
+       (list (pair string string))
+       "name and URL"
+       [ "figma", "https://mcp.figma.com/mcp" ]
+       (List.map
+          (fun server ->
+             ( Runtime_external_mcp_server.name server
+             , Runtime_external_mcp_server.url server ))
+          defaults.KTP.mcp_servers));
+  List.iter
+    (fun (label, input) ->
+       check bool label true (Result.is_error (load input)))
+    [ ( "masc's own server name"
+      , "[keeper.tools.mcp_servers]\nmasc = \"https://example.com/mcp\"\n" )
+    ; ( "tool name separator"
+      , "[keeper.tools.mcp_servers]\na__b = \"https://example.com/mcp\"\n" )
+    ; ( "trailing underscore"
+      , "[keeper.tools.mcp_servers]\nfigma_ = \"https://example.com/mcp\"\n" )
+    ; ( "non-http URL"
+      , "[keeper.tools.mcp_servers]\nfigma = \"ftp://example.com/mcp\"\n" )
+    ; ( "credentials in the URL"
+      , "[keeper.tools.mcp_servers]\nfigma = \"https://u:p@example.com/mcp\"\n" )
+    ; "non-string value", "[keeper.tools.mcp_servers]\nfigma = 1\n"
+    ; ( "misspelled table"
+      , "[keeper.tools.mcp_server]\nfigma = \"https://example.com/mcp\"\n" )
+    ]
+;;
+
 let test_tool_deny_parses_absent_empty_and_exact_values () =
   let parse input =
     match TL.parse_toml input with
@@ -2577,6 +2616,8 @@ let () =
             test_board_interests_default_off_and_canonical;
           test_case "tool deny parses absent, empty and exact values" `Quick
             test_tool_deny_parses_absent_empty_and_exact_values;
+          test_case "declared MCP servers parse or refuse the load" `Quick
+            test_declared_mcp_servers_parse_or_refuse_the_load;
           test_case "materializable helper uses base path" `Quick
             test_profile_defaults_materializable_for_name_uses_base_path;
           test_case "every shipped keeper TOML loads" `Quick

@@ -422,6 +422,16 @@ let full_fields
     | [] -> fields
     | names -> ("tools.deny", Keeper_toml_loader.Toml_string_array names) :: fields
   in
+  (* Same carry rule: the file is the only source of the declared servers. *)
+  let fields =
+    List.fold_left
+      (fun fields server ->
+         ( "tools.mcp_servers." ^ Runtime_external_mcp_server.name server
+         , Keeper_toml_loader.Toml_string (Runtime_external_mcp_server.url server) )
+         :: fields)
+      fields
+      parsed.profile_defaults.mcp_servers
+  in
   let fields =
     match
       if parsed.native_tool_posture_present

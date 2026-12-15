@@ -87,6 +87,7 @@ let claude_config ~base_dir ~system_prompt ~output_schema
   ; output_schema
   ; autocompact_window
   ; git_author_environment = []
+  ; mcp_servers = []
   }
 ;;
 

@@ -290,19 +290,29 @@ let degrade_on_admission ~posture ~none_supported () =
    without this name, 8,926 with it. *)
 let claude_code_schema_lookup_tool_name = "ToolSearch"
 
+(* A declared MCP server can publish its usage guide as a resource rather than
+   a tool (Figma's [skill://] documents). Reading one changes nothing. *)
+let claude_code_resource_read_tool_name = "ReadMcpResourceTool"
+
 type claude_code_built_ins =
   | Granted of string list
   | Client_default
 
-let claude_code_built_ins = function
-  | Native_none -> Granted [ claude_code_schema_lookup_tool_name ]
+let claude_code_built_ins ~mcp_resources posture =
+  let resources =
+    if mcp_resources then [ claude_code_resource_read_tool_name ] else []
+  in
+  match posture with
+  | Native_none -> Granted (claude_code_schema_lookup_tool_name :: resources)
   | Native_read ->
-    Granted (claude_code_read_tool_names @ [ claude_code_schema_lookup_tool_name ])
+    Granted
+      (claude_code_read_tool_names
+       @ (claude_code_schema_lookup_tool_name :: resources))
   | Native_full -> Client_default
 ;;
 
-let claude_code_tools_arg posture =
-  match claude_code_built_ins posture with
+let claude_code_tools_arg ~mcp_resources posture =
+  match claude_code_built_ins ~mcp_resources posture with
   | Granted names -> String.concat "," names
   (* [default] is the whole built-in set, which already carries the lookup. *)
   | Client_default -> "default"

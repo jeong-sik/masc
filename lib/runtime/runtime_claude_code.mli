@@ -84,6 +84,12 @@ type config =
         A Keeper's turn gives the Keeper's names
         ([Keeper_official_client_host.git_author_environment]). [[]] leaves
         the client the git identity it inherits. *)
+  ; mcp_servers : Runtime_external_mcp_server.t list
+    (** Remote MCP servers this launch adds next to masc's, passed in
+        [--mcp-config] as HTTP servers with every tool allowed. The client signs
+        in from its own account home; masc holds no token for them. Their calls
+        do not reach masc tool handlers or the Gate. [[]] for every launch that
+        is not a Keeper turn. *)
   }
 
 val default_admission_timeout_s : float

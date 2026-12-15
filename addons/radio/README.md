@@ -413,6 +413,17 @@ During music with a ready line, `next_cue_at` is the earlier of track end
 and the handover cue, in Unix seconds. Otherwise it is null. A listener
 request, guest question or change of programme can change this snapshot.
 
+For a live request show, set `one_song_ahead = true` in `[station]` after
+upgrading the worker and receiver. The default is false. When enabled,
+`radio_status.channel.next_break.song_reserved` covers the next song in
+review, revision, or the playable queue on this channel. An approval
+receipt confirms the booking. It does not ask for another pick.
+When the song starts or the booking is withdrawn, check requests and the
+latest conversation before choosing again. A refusal with
+`next_song_reserved` leaves the listener request pending. Live speech,
+panel turns, other channels and existing reservations continue. The
+`one_play_per_day` setting independently controls repeats.
+
 During the final four minutes, a presenter who has spoken on air can
 leave an approved station break running through the cut. The station holds
 idle reminders and standby invitations during this coverage. If a listener

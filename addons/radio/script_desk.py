@@ -8,6 +8,7 @@ import json
 import secrets
 from typing import TYPE_CHECKING
 
+from inputs import Refusal
 from models import (
     AIR_TICK_SECONDS, NewsroomKind, NewsroomStatus, PlaybackMode, RequestStatus, SegmentKind, SegmentStatus, SignalKind,
     binding_id, identity, plain, spoken, token,
@@ -459,7 +460,8 @@ class ScriptDesk:
         programme, context = self._programme(channel, author, now, "newsroom" in copy)
         script_id = secrets.token_hex(32)
         with self.store.transaction():
-            if track and self.air.config.station.one_play_per_day:
+            station = self.air.config.station
+            if track and (station.one_play_per_day or station.one_song_ahead and self.store.mode() == PlaybackMode.LIVE):
                 self.check_unreserved(channel, track["id"], now)
             if (source := copy.get("newsroom")) and "id" in source:
                 if not self._news_item(source, script_id):
@@ -558,7 +560,24 @@ class ScriptDesk:
                 self._withdraw(row, "channel_stopped")
             return self.store.cancel_queued(channel)
 
+    def next_song_reserved(self, channel: str, now: float) -> bool:
+        """Count a live draft or a playable song, never the current song or past plays."""
+        if self.store.mode() != PlaybackMode.LIVE:
+            return False
+        for row in self._host_copies(channel):
+            copy = json.loads(row["copy_json"])
+            if copy.get("track_id") and not self._stale_reason(row, copy, now):
+                return True
+        ch = self.air.config.station.channel(channel)
+        programme = self.air._programme_key(ch, now)
+        return any(s["kind"] == SegmentKind.TRACK and self.air._matches_programme(s, ch, programme, now)
+                   for s in self.store.queued_ownership(channel))
+
     def check_unreserved(self, channel: str, track_id: str, now: float):
+        if self.air.config.station.one_song_ahead and self.next_song_reserved(channel, now):
+            raise Refusal("next_song_reserved",
+                          "The next song is already in review or queued. Check radio_scripts and radio_status. "
+                          "Leave listener requests pending until that song starts or is withdrawn.")
         if track_id in self.reserved_tracks(channel, now):
             if self.air.config.station.one_play_per_day:
                 raise ValueError("This song is reserved or has aired today on this channel. Choose a different song.")

@@ -186,6 +186,7 @@ let every_kind_of_row =
   ; Line.Answering { event_id = id; text = "an answer" }
   ; Line.Answered { event_id = id; reply_ts = ts "1700000001.000001" }
   ; Line.Failed { event_id = id; reason = Line.Executor Line.Executor_failure.Send_failed }
+  ; Line.Failed { event_id = id; reason = Line.Executor Line.Executor_failure.Executor_raised }
   ; Line.Failed { event_id = id; reason = Line.After_acting Line.Before_answer_cause.Zone_uncertain }
   ; Line.Failed { event_id = id; reason = Line.Restart_while_answering }
   ]
@@ -333,6 +334,7 @@ let test_the_matrix_takes_exactly_the_allowed_pairs () =
 
 type outcome =
   | Writes
+  | Writes_nothing  (** Taken, with no row: a close of a message being answered. *)
   | Matrix_refuses
   | Claim_refuses
 
@@ -374,7 +376,7 @@ let test_the_store_takes_a_write_only_from_the_claim_that_holds_it () =
     [ "claimed", [ Writes; Writes; Writes; Matrix_refuses; Writes ]
     ; "released", stale
     ; "acting", [ Writes; Matrix_refuses; Writes; Matrix_refuses; Writes ]
-    ; "answering", [ Matrix_refuses; Matrix_refuses; Matrix_refuses; Writes; Writes ]
+    ; "answering", [ Writes_nothing; Matrix_refuses; Matrix_refuses; Writes; Writes ]
     ; "answered", stale
     ; "failed", stale
     ]
@@ -392,8 +394,9 @@ let test_the_store_takes_a_write_only_from_the_claim_that_holds_it () =
             let label = Printf.sprintf "%s then %s" state_name write_name in
             match outcome, write inbox claim write_name with
             | Writes, Ok () -> ()
-            | Writes, Error error -> failf "%s: %s" label (Inbox.error_to_string error)
+            | (Writes | Writes_nothing), Error error -> failf "%s: %s" label (Inbox.error_to_string error)
             | (Matrix_refuses | Claim_refuses), Ok () -> failf "%s was written" label
+            | Writes_nothing, Ok ()
             | Matrix_refuses, Error (Inbox.Refused (Table.Illegal (_ : Table.illegal_transition)))
             | Claim_refuses, Error (Inbox.Stale_claim (_ : Table.stale_claim)) ->
               check string (label ^ ": the file is as it was") before (file_bytes ~engine_name base_path)
@@ -451,6 +454,7 @@ let test_a_conversation_takes_one_message_at_a_time () =
   (match Inbox.close_before_answer inbox three Line.Before_answer_cause.Account_busy with
    | Ok Inbox.Put_back -> ()
    | Ok Inbox.Closed_after_acting -> fail "a message that never acted was closed"
+   | Ok Inbox.Already_answering -> fail "a message never answered was answering"
    | Error error -> fail (Inbox.error_to_string error));
   check (option string) "a released message waits" None (claimed_id inbox old_run);
   receive inbox (message dm 5);
@@ -545,8 +549,8 @@ let causes =
 ;;
 
 (* The inbox, not the executor, picks the row: [released] without an
-   [acting] row, [failed] after one, for each cause; after [answering]
-   neither. *)
+   [acting] row, [failed] after one, for each cause; after [answering] no
+   row, and the message is still [answering]. *)
 let test_close_before_answer_puts_back_or_closes_by_the_table () =
   with_base_path
   @@ fun base_path ->
@@ -562,6 +566,7 @@ let test_close_before_answer_puts_back_or_closes_by_the_table () =
        (match Inbox.close_before_answer inbox one cause with
         | Ok Inbox.Put_back -> ()
         | Ok Inbox.Closed_after_acting -> fail "a message that never acted was closed"
+        | Ok Inbox.Already_answering -> fail "a message never answered was answering"
         | Error error -> fail (Inbox.error_to_string error));
        (match last_row () with
         | Line.Released { reason; event_id = _ } when reason = cause -> ()
@@ -571,16 +576,21 @@ let test_close_before_answer_puts_back_or_closes_by_the_table () =
        (match Inbox.close_before_answer inbox two cause with
         | Ok Inbox.Closed_after_acting -> ()
         | Ok Inbox.Put_back -> fail "a message that acted was put back"
+        | Ok Inbox.Already_answering -> fail "a message never answered was answering"
         | Error error -> fail (Inbox.error_to_string error));
        (match last_row () with
         | Line.Failed { reason = Line.After_acting closed; event_id = _ } when closed = cause -> ()
         | other -> failf "after acting: %s" (Wire.to_row other));
        let three = claim_of inbox old_run 3 in
        ok "answering" (Inbox.answering inbox three ~text:"three");
-       match Inbox.close_before_answer inbox three cause with
-       | Error (Inbox.Refused (Table.Illegal (_ : Table.illegal_transition))) -> ()
-       | Error error -> fail (Inbox.error_to_string error)
-       | Ok (_ : Inbox.closed) -> fail "a message being answered was closed as before the answer")
+       (match Inbox.close_before_answer inbox three cause with
+        | Ok Inbox.Already_answering -> ()
+        | Ok (Inbox.Put_back | Inbox.Closed_after_acting) ->
+          fail "a message being answered was closed as before the answer"
+        | Error error -> fail (Inbox.error_to_string error));
+       match last_row () with
+       | Line.Answering { event_id = _; text = "three" } -> ()
+       | other -> failf "while answering: %s" (Wire.to_row other))
     causes
 ;;
 

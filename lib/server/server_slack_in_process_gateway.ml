@@ -948,6 +948,13 @@ let send_reply ~app ~clock ~channel_id ~thread_ts ~text =
     Slack_rest_client.send_message ~clock ~token ~channel_id ~text ~thread_ts ()
     |> Result.map_error (fun error -> Reply_not_sent error)
 
+let send_ephemeral ~app ~clock ~channel_id ~user_id ~thread_ts ~text =
+  match app_bot_token app with
+  | Error error -> Error (Reply_app_unreachable error)
+  | Ok token ->
+    Slack_rest_client.post_ephemeral ~clock ~token ~channel_id ~user_id ?thread_ts ~text ()
+    |> Result.map_error (fun error -> Reply_not_sent error)
+
 (* Runs only after [accepted_receipt] answered [Durable_accepted], so the
    operation is in the Keeper's queue. The gateway's bot token is read here,
    so a missing one fails the way a refused request does: logged and counted
@@ -1488,8 +1495,11 @@ let tell_sender ~ingress ~post_ephemeral ~keeper_name ~channel_id ~thread_ts ~ev
 (* Slack guests (RFC a-keeper-answers-its-slack-guests §3.1, §3.2)   *)
 (* ---------------------------------------------------------------- *)
 
-let guest_wake : (engine_name:string -> unit) Atomic.t =
-  Atomic.make (fun ~engine_name:(_ : string) -> ())
+type guest_runner =
+  | Not_running
+  | Running of (engine_name:string -> unit)
+
+let guest_runner : guest_runner Atomic.t = Atomic.make Not_running
 
 (* Where a message was written, for a guest grant of a channel. A direct
    message and the app's Messages tab are both a person's one-to-one
@@ -1500,9 +1510,6 @@ let guest_place ~app ~conversation ~event_team_id ~gateway_team_id ~channel_id =
   | Some (Gw.Public_channel | Gw.Private_channel | Gw.Group_direct_message) | None ->
     Slack_sender_access.Channel
       { team_id = effective_team_id ~app ~event_team_id ~gateway_team_id; channel_id }
-
-let blank_guest_message_notice =
-  "이 Keeper는 글로 보낸 메시지에만 답합니다. 하고 싶은 말을 글로 적어 주세요."
 
 (* The [received] row of an admitted guest's message. The event id is the
    one the Keeper's attention record would give the same message, so the
@@ -1583,10 +1590,12 @@ let guest_joined_thread ~base_dir ~keeper_name ~team_id ~channel_id ~root_ts =
    is written. A message with no text is not written: the guest is told
    that only text is answered. A message longer than a connector message
    may be is not written either, and nothing is told, as on the owner's
-   turn path. *)
+   turn path. What the guest is told is a guest notice, through the
+   gate's [tell]. *)
 let receive_guest ~app ~base_dir ~tell ~user_directory ~bot_user_id ~keeper_name ~grant_id
     ~conversation ~event_team_id ~gateway_team_id ~channel_id ~thread_ts ~ts ~user_id
     ~sender_team_id ~text =
+  let tell notice = tell (Server_slack_guest_notice.text notice) in
   let grant = Authz_types.Slack_guest_grant_id.to_string grant_id in
   let text = rewrite_mentions ?user_directory ?bot_user_id ~keeper_name text in
   (* The walk makes its user message with [turn], which refuses a blank
@@ -1596,7 +1605,7 @@ let receive_guest ~app ~base_dir ~tell ~user_directory ~bot_user_id ~keeper_name
     Log.Server.info
       "Slack guest message without text not kept keeper=%s channel=%s event=%s grant=%s"
       keeper_name channel_id ts grant;
-    tell blank_guest_message_notice;
+    tell Server_slack_guest_notice.No_text;
     Ok (Gw.Intentionally_ignored Gw.Empty_message)
   | Ok (_ : Keeper_slack_guest_conversation.turn) ->
     if String.length text > Channel_gate.max_content_length () then begin
@@ -1633,10 +1642,25 @@ let receive_guest ~app ~base_dir ~tell ~user_directory ~bot_user_id ~keeper_name
             Log.Server.info
               "Slack guest message already kept keeper=%s channel=%s event=%s grant=%s"
               keeper_name channel_id ts grant);
-         (* A duplicate wakes the runner too: the write that kept the row
-            may have failed after the row landed, or its wake may have
-            raised, and a wake only asks the runner to look again. *)
-         (Atomic.get guest_wake) ~engine_name:keeper_name;
+         (match Atomic.get guest_runner, receipt with
+          | Running wake, (Keeper_slack_guest_inbox.Received_new | Keeper_slack_guest_inbox.Duplicate) ->
+            (* A duplicate wakes the runner too: the write that kept the row
+               may have failed after the row landed, or its wake may have
+               raised, and a wake only asks the runner to look again. *)
+            wake ~engine_name:keeper_name
+          | Not_running, Keeper_slack_guest_inbox.Received_new ->
+            (* The row waits for the next runner start, which drains it.
+               Slack is ACKed all the same: refused, it sends the event
+               again only a few times, and a runner that did not start
+               stays down until the server starts again. *)
+            Log.Server.warn
+              "Slack guest message kept with no guest runner running keeper=%s channel=%s event=%s grant=%s"
+              keeper_name channel_id ts grant;
+            tell Server_slack_guest_notice.Cannot_answer
+          | Not_running, Keeper_slack_guest_inbox.Duplicate ->
+            (* The [message] and [app_mention] events of one mention are one
+               row: the guest was told on the first. *)
+            ());
          Ok Gw.Durable_accepted)
 
 let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id

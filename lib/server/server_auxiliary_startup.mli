@@ -9,6 +9,7 @@ type component =
   | Heap_roots
   | Owner_lanes
   | Discord_gateway
+  | Slack_guest_runner
   | Slack_gateway
   | Slack_poll
   | Imessage_gateway
@@ -28,6 +29,7 @@ type starts =
   ; heap_roots : unit -> unit
   ; owner_lanes : unit -> unit
   ; discord_gateway : unit -> unit
+  ; slack_guest_runner : unit -> unit
   ; slack_gateway : unit -> unit
   ; slack_poll : unit -> unit
   ; imessage_gateway : unit -> unit

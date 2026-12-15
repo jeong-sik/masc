@@ -17,8 +17,8 @@
        Keeper is known ({!Server_slack_sender_gate}). A guest of the Keeper
        (RFC a-keeper-answers-its-slack-guests §3.1, §3.2) is not a turn:
        the message is written to the Keeper's guest inbox
-       ({!Keeper_slack_guest_inbox}) before the ACK, and {!guest_wake} is
-       called. A guest's reply that mentions no bot, in a thread the Keeper
+       ({!Keeper_slack_guest_inbox}) before the ACK, and the
+       {!guest_runner} is woken. A guest's reply that mentions no bot, in a thread the Keeper
        has not joined, goes to the guest inbox when a guest called the
        Keeper in that thread; every other writer's reply there stays
        ambient, and only a guest's reply reads the guest inbox.
@@ -93,14 +93,25 @@ type chosen_keeper
 (** The Keeper a thread reply already resolved, handed on so both lanes use
     it. *)
 
-val guest_wake : (engine_name:string -> unit) Atomic.t
-(** Called once each time the gateway ACKs a guest's message to the Keeper
-    of [engine_name], after its [received] row is durable: a new row, and a
-    duplicate event of a row already written, since the write or the wake
-    of that row may have failed after the row landed. A wake only asks the
-    runner to look again. The server sets it once to wake the guest walk
-    runner; until then it does nothing, and the row waits in the inbox for
-    the runner's next look. It returns at once: Slack waits for the ACK. *)
+(** Whether a guest walk runner answers the guest inboxes of this process. *)
+type guest_runner =
+  | Not_running
+      (** No runner started, or the one that did has stopped. A guest's
+          message is still written and ACKed, and the guest is told, once
+          per row, that the Keeper cannot answer now
+          ({!Server_slack_guest_notice.Cannot_answer}). The row waits for
+          the next start of a runner, which drains it. *)
+  | Running of (engine_name:string -> unit)
+      (** Asks the runner to look at the inbox of the Keeper of
+          [engine_name] again. Returns at once: Slack waits for the ACK. *)
+
+val guest_runner : guest_runner Atomic.t
+(** [Not_running] until the server's runner is made
+    ({!Server_slack_guest_runner.start}), and again once it stops. Read
+    each time the gateway ACKs a guest's message, after its [received] row
+    is durable. [Running] is woken for a new row, and for a duplicate event
+    of a row already written, since the write or the wake of that row may
+    have failed after the row landed. *)
 
 (** Why {!send_reply} did not send. *)
 type reply_failure =
@@ -116,7 +127,8 @@ type reply_failure =
           ([Gateway_unavailable]); a closed app stays closed while the
           server runs. *)
   | Reply_not_sent of Slack_rest_client.error
-      (** [chat.postMessage] failed. The message may still have arrived. *)
+      (** [chat.postMessage] or [chat.postEphemeral] failed. The message may
+          still have arrived. *)
 
 val reply_failure_to_string : reply_failure -> string
 
@@ -133,6 +145,23 @@ val send_reply :
     inbox's [received] row names: the one that received the message, which
     is a member of that channel. Only that app's token is used; the shared
     app does not answer for a Keeper app, nor the other way round. *)
+
+val send_ephemeral :
+  app:Slack_app.t ->
+  clock:_ Eio.Time.clock ->
+  channel_id:string ->
+  user_id:string ->
+  thread_ts:string option ->
+  text:string ->
+  (unit, reply_failure) result
+(** Posts [text] once with [chat.postEphemeral], seen only by [user_id] in
+    [channel_id], in the thread [thread_ts] when given: the way the sender
+    gate tells a writer it turns away. Slack shows an ephemeral in a thread
+    only once the thread has a reply, so a notice about the message that
+    starts a thread goes without [thread_ts], as the gate's does. Like
+    {!send_reply}, only the bot token of [app] is used: for a guest's
+    notice (RFC a-keeper-answers-its-slack-guests §3.6) the app the inbox's
+    [received] row names. *)
 
 module For_testing : sig
   val submit_event :

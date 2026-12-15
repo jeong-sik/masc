@@ -74,6 +74,7 @@ module Executor_failure = struct
     | Size_refused
     | Send_failed
     | Exit_after_answering
+    | Executor_raised
 end
 
 type failed_reason =

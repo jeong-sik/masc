@@ -77,7 +77,9 @@ type t =
   ; drain : unit -> unit  (** Runs what both Keepers' lanes hold. *)
   ; kept : unit -> int * int  (** Attention rows and queued stimuli of [keeper]. *)
   ; remembered : string -> string option  (** The name kept on disk for a Slack id. *)
-  ; woken : string list ref  (** The Keepers whose guest walk runner was woken, newest first. *)
+  ; woken : string list ref
+        (** The Keepers whose guest walk runner was woken, newest first. The
+            rig sets {!G.guest_runner} to a [Running] that records here. *)
   ; guest_rows : unit -> Keeper_slack_guest_inbox_line.received list
         (** The [received] rows of [keeper]'s guest inbox, in order. *)
   }
@@ -149,9 +151,9 @@ let with_rig f =
   let prompts_sent = ref 0 in
   let context_cache = Slack_context_cache.create () in
   let woken = ref [] in
-  let wake_before = Atomic.get G.guest_wake in
-  Atomic.set G.guest_wake (fun ~engine_name -> woken := engine_name :: !woken);
-  Eio.Switch.on_release sw (fun () -> Atomic.set G.guest_wake wake_before);
+  let runner_before = Atomic.get G.guest_runner in
+  Atomic.set G.guest_runner (G.Running (fun ~engine_name -> woken := engine_name :: !woken));
+  Eio.Switch.on_release sw (fun () -> Atomic.set G.guest_runner runner_before);
   let guest_rows () =
     match Keeper_slack_guest_inbox.load ~base_path:base_dir ~engine_name:keeper with
     | Error error -> fail (Keeper_slack_guest_inbox.error_to_string error)

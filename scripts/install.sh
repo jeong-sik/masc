@@ -549,7 +549,7 @@ print_workspace_command() {
   # Quote whole argv words for Bash/zsh, including env assignments. A custom
   # prefix or workspace may contain spaces, quotes or literal shell syntax.
   printf 'env'
-  printf ' %q' "MASC_ASSETS_DIR=$DASHBOARD_ASSETS_DIR" "MASC_BASE_PATH=$BASE_PATH"
+  printf ' %q' "MASC_ASSETS_DIR=$DASHBOARD_ASSETS_DIR"
   if [ "${MASC_RUNTIME_EVENTS+x}" = x ]; then
     printf ' %q' "MASC_RUNTIME_EVENTS=$MASC_RUNTIME_EVENTS"
   fi
@@ -1304,16 +1304,12 @@ model_catalog_env_value() {
 run_masc_with_install_env() {
   local catalog
   catalog=$(model_catalog_env_value)
-  # MASC_BASE_PATH is the resolved runtime root; every masc command reads the
-  # workspace from it (or from --base-path) and from nothing else.
   if [ -n "$catalog" ]; then
-    MASC_BASE_PATH="$BASE_PATH" \
-      AGENT_CORE_MODEL_CATALOG="$catalog" \
+    AGENT_CORE_MODEL_CATALOG="$catalog" \
       MASC_RUNTIME_EVENTS="${MASC_RUNTIME_EVENTS:-0}" \
       "$@"
   else
-    MASC_BASE_PATH="$BASE_PATH" \
-      MASC_RUNTIME_EVENTS="${MASC_RUNTIME_EVENTS:-0}" \
+    MASC_RUNTIME_EVENTS="${MASC_RUNTIME_EVENTS:-0}" \
       "$@"
   fi
 }

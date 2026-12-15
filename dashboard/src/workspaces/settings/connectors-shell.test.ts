@@ -20,6 +20,13 @@ import { buildPaletteCommands } from '../../shell/command-palette'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '../../test-support/auth-session'
 import {
+  gqlGateConnectorNamesEnvelope,
+  gqlGateConnectorsEnvelope,
+  isGateConnectorNamesRead,
+  isGateConnectorsRead,
+  parseGateConnectorsGraphqlRequest,
+} from '../../test-support/gate-connectors-graphql'
+import {
   fetchConnectorAuditApi,
   formatTriggerPolicy,
   isKnownTriggerPolicy,
@@ -261,23 +268,22 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       requestedUrls.push(url)
-      if (url === '/api/v1/gate/connectors') {
-        return jsonResponse({ connectors: SAMPLE_CONNECTORS })
+      if (isGateConnectorsRead(url)) {
+        return jsonResponse(gqlGateConnectorsEnvelope(SAMPLE_CONNECTORS))
       }
       if (url.startsWith('/api/v1/gate/connector/status')) {
         const parsed = new URL(url, 'http://localhost')
         return jsonResponse({ channel: parsed.searchParams.get('name') ?? 'slack', recent_audit: [] })
       }
-      if (url.startsWith('/api/v1/gate/connector/names')) {
-        const parsed = new URL(url, 'http://localhost')
-        return jsonResponse({
-          connector_id: parsed.searchParams.get('name') ?? 'slack',
-          kind: parsed.searchParams.get('scope') ?? 'channel',
-          after_id: null,
-          next_after_id: null,
-          has_more: false,
-          mappings: [],
-        })
+      if (isGateConnectorNamesRead(url)) {
+        const req = parseGateConnectorsGraphqlRequest(input)
+        return jsonResponse(
+          gqlGateConnectorNamesEnvelope({
+            connectorId: String(req?.vars.connector ?? 'slack'),
+            scope: String(req?.vars.scope ?? 'CHANNEL'),
+            mappings: [],
+          }),
+        )
       }
       return jsonResponse({ error: 'unexpected' }, 500)
     }) as typeof fetch
@@ -296,7 +302,8 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     })
 
     // Zero speculative 403 schema or admin-only fetches
-    expect(requestedUrls).toContain('/api/v1/gate/connectors')
+    expect(requestedUrls.some(isGateConnectorsRead)).toBe(true)
+    expect(requestedUrls.some((u) => u.includes('/api/v1/gate/connectors'))).toBe(false)
     expect(requestedUrls.some((u) => u.includes('/api/v1/config/schema'))).toBe(false)
     expect(requestedUrls.some((u) => u.includes('/api/v1/config/effective'))).toBe(false)
     expect(requestedUrls.some((u) => isKeepersRosterGqlUrl(u) || u.includes('/api/v1/gate/keepers'))).toBe(false)
@@ -320,8 +327,8 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       requestedUrls.push(url)
-      if (url === '/api/v1/gate/connectors') {
-        return jsonResponse({ connectors: SAMPLE_CONNECTORS })
+      if (isGateConnectorsRead(url)) {
+        return jsonResponse(gqlGateConnectorsEnvelope(SAMPLE_CONNECTORS))
       }
       if (isKeepersRosterGqlUrl(url)) {
         return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [{ name: 'sangsu' }, { name: 'luna' }, { name: 'sol' }] }))
@@ -330,16 +337,15 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
         const parsed = new URL(url, 'http://localhost')
         return jsonResponse({ channel: parsed.searchParams.get('name') ?? 'slack', recent_audit: [] })
       }
-      if (url.startsWith('/api/v1/gate/connector/names')) {
-        const parsed = new URL(url, 'http://localhost')
-        return jsonResponse({
-          connector_id: parsed.searchParams.get('name') ?? 'slack',
-          kind: parsed.searchParams.get('scope') ?? 'channel',
-          after_id: null,
-          next_after_id: null,
-          has_more: false,
-          mappings: [],
-        })
+      if (isGateConnectorNamesRead(url)) {
+        const req = parseGateConnectorsGraphqlRequest(input)
+        return jsonResponse(
+          gqlGateConnectorNamesEnvelope({
+            connectorId: String(req?.vars.connector ?? 'slack'),
+            scope: String(req?.vars.scope ?? 'CHANNEL'),
+            mappings: [],
+          }),
+        )
       }
       return jsonResponse({ error: 'unexpected' }, 404)
     }) as typeof fetch
@@ -356,7 +362,8 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     })
     expect(view.queryByTestId('connectors-readonly-notice')).toBeNull()
     expect(requestedUrls.some((u) => u.includes('/api/v1/config/schema'))).toBe(false)
-    expect(requestedUrls).toContain('/api/v1/gate/connectors')
+    expect(requestedUrls.some(isGateConnectorsRead)).toBe(true)
+    expect(requestedUrls.some((u) => u.includes('/api/v1/gate/connectors'))).toBe(false)
     expect(requestedUrls.some((u) => isKeepersRosterGqlUrl(u))).toBe(true)
     expect(requestedUrls.some((u) => u.includes('/api/v1/gate/keepers'))).toBe(false)
 
@@ -407,10 +414,10 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(onNavigate).toHaveBeenCalledWith('/settings/connectors?connector=imessage&keeper=sangsu')
 
     // Manual refresh triggers fresh connectors fetch
-    const beforeRefresh = requestedUrls.filter((u) => u === '/api/v1/gate/connectors').length
+    const beforeRefresh = requestedUrls.filter(isGateConnectorsRead).length
     fireEvent.click(view.getByRole('button', { name: '새로고침' }))
     await waitFor(() => {
-      expect(requestedUrls.filter((u) => u === '/api/v1/gate/connectors').length).toBe(beforeRefresh + 1)
+      expect(requestedUrls.filter(isGateConnectorsRead).length).toBe(beforeRefresh + 1)
     })
   })
 
@@ -440,8 +447,8 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url === '/api/v1/gate/connectors') {
-        return jsonResponse({ connectors: invalidSlackConnectors })
+      if (isGateConnectorsRead(url)) {
+        return jsonResponse(gqlGateConnectorsEnvelope(invalidSlackConnectors))
       }
       if (isKeepersRosterGqlUrl(url)) {
         return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [] }))
@@ -449,15 +456,14 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
       if (url.startsWith('/api/v1/gate/connector/status')) {
         return jsonResponse({ channel: 'slack', recent_audit: [] })
       }
-      if (url.startsWith('/api/v1/gate/connector/names')) {
-        return jsonResponse({
-          connector_id: 'slack',
-          kind: 'channel',
-          after_id: null,
-          next_after_id: null,
-          has_more: false,
-          mappings: [],
-        })
+      if (isGateConnectorNamesRead(url)) {
+        return jsonResponse(
+          gqlGateConnectorNamesEnvelope({
+            connectorId: 'slack',
+            scope: 'CHANNEL',
+            mappings: [],
+          }),
+        )
       }
       return jsonResponse({}, 404)
     }) as typeof fetch
@@ -501,8 +507,8 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url === '/api/v1/gate/connectors') {
-        return jsonResponse({ connectors: disabledSlackConnectors })
+      if (isGateConnectorsRead(url)) {
+        return jsonResponse(gqlGateConnectorsEnvelope(disabledSlackConnectors))
       }
       if (isKeepersRosterGqlUrl(url)) {
         return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [] }))
@@ -510,15 +516,14 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
       if (url.startsWith('/api/v1/gate/connector/status')) {
         return jsonResponse({ channel: 'slack', recent_audit: [] })
       }
-      if (url.startsWith('/api/v1/gate/connector/names')) {
-        return jsonResponse({
-          connector_id: 'slack',
-          kind: 'channel',
-          after_id: null,
-          next_after_id: null,
-          has_more: false,
-          mappings: [],
-        })
+      if (isGateConnectorNamesRead(url)) {
+        return jsonResponse(
+          gqlGateConnectorNamesEnvelope({
+            connectorId: 'slack',
+            scope: 'CHANNEL',
+            mappings: [],
+          }),
+        )
       }
       return jsonResponse({}, 404)
     }) as typeof fetch
@@ -585,8 +590,8 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url === '/api/v1/gate/connectors') {
-        return jsonResponse({ connectors: allDisabledConnectors })
+      if (isGateConnectorsRead(url)) {
+        return jsonResponse(gqlGateConnectorsEnvelope(allDisabledConnectors))
       }
       if (isKeepersRosterGqlUrl(url)) {
         return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [] }))
@@ -594,15 +599,14 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
       if (url.startsWith('/api/v1/gate/connector/status')) {
         return jsonResponse({ channel: 'slack', recent_audit: [] })
       }
-      if (url.startsWith('/api/v1/gate/connector/names')) {
-        return jsonResponse({
-          connector_id: 'slack',
-          kind: 'channel',
-          after_id: null,
-          next_after_id: null,
-          has_more: false,
-          mappings: [],
-        })
+      if (isGateConnectorNamesRead(url)) {
+        return jsonResponse(
+          gqlGateConnectorNamesEnvelope({
+            connectorId: 'slack',
+            scope: 'CHANNEL',
+            mappings: [],
+          }),
+        )
       }
       return jsonResponse({}, 404)
     }) as typeof fetch
@@ -638,8 +642,8 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
           data: { target: 'runtime', file_exists: true, file_sha256: 'abc', categories: [] },
         })
       }
-      if (url === '/api/v1/gate/connectors') {
-        return jsonResponse({ connectors: SAMPLE_CONNECTORS })
+      if (isGateConnectorsRead(url)) {
+        return jsonResponse(gqlGateConnectorsEnvelope(SAMPLE_CONNECTORS))
       }
       if (isKeepersRosterGqlUrl(url)) {
         return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [] }))
@@ -705,26 +709,33 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
           ],
         })
       }
-      if (url.pathname === '/api/v1/gate/connector/names') {
-        const after = url.searchParams.get('after_id')
+      if (isGateConnectorNamesRead(String(input))) {
+        const req = parseGateConnectorsGraphqlRequest(input)
+        const after = typeof req?.vars.afterId === 'string' ? req.vars.afterId : null
         if (after === null) {
-          return jsonResponse({
-            connector_id: 'discord',
-            kind: 'channel',
-            after_id: null,
-            next_after_id: '1001',
-            has_more: true,
-            mappings: [{ id: '1001', name: 'dev-masc' }],
-          })
+          return jsonResponse(
+            gqlGateConnectorNamesEnvelope({
+              connectorId: 'discord',
+              scope: 'CHANNEL',
+              afterId: null,
+              nextAfterId: '1001',
+              hasMore: true,
+              total: 2,
+              mappings: [{ id: '1001', name: 'dev-masc' }],
+            }),
+          )
         }
-        return jsonResponse({
-          connector_id: 'discord',
-          kind: 'channel',
-          after_id: after,
-          next_after_id: null,
-          has_more: false,
-          mappings: [{ id: '1002', name: 'general' }],
-        })
+        return jsonResponse(
+          gqlGateConnectorNamesEnvelope({
+            connectorId: 'discord',
+            scope: 'CHANNEL',
+            afterId: after,
+            nextAfterId: null,
+            hasMore: false,
+            total: 2,
+            mappings: [{ id: '1002', name: 'general' }],
+          }),
+        )
       }
       return jsonResponse({}, 404)
     }) as typeof fetch
@@ -791,7 +802,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url === '/api/v1/gate/connectors') {
+      if (isGateConnectorsRead(url)) {
         return jsonResponse({ error: 'gateway unreachable' }, 503)
       }
       return jsonResponse({}, 404)
@@ -817,23 +828,22 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url === '/api/v1/gate/connectors') {
-        return jsonResponse({ connectors: SAMPLE_CONNECTORS })
+      if (isGateConnectorsRead(url)) {
+        return jsonResponse(gqlGateConnectorsEnvelope(SAMPLE_CONNECTORS))
       }
       if (url.startsWith('/api/v1/gate/connector/status')) {
         const parsed = new URL(url, 'http://localhost')
         return jsonResponse({ channel: parsed.searchParams.get('name') ?? 'discord', recent_audit: [] })
       }
-      if (url.startsWith('/api/v1/gate/connector/names')) {
-        const parsed = new URL(url, 'http://localhost')
-        return jsonResponse({
-          connector_id: parsed.searchParams.get('name') ?? 'discord',
-          kind: parsed.searchParams.get('scope') ?? 'channel',
-          after_id: null,
-          next_after_id: null,
-          has_more: false,
-          mappings: [],
-        })
+      if (isGateConnectorNamesRead(url)) {
+        const req = parseGateConnectorsGraphqlRequest(input)
+        return jsonResponse(
+          gqlGateConnectorNamesEnvelope({
+            connectorId: String(req?.vars.connector ?? 'discord'),
+            scope: String(req?.vars.scope ?? 'CHANNEL'),
+            mappings: [],
+          }),
+        )
       }
       return jsonResponse({}, 404)
     }) as typeof fetch
@@ -860,22 +870,18 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     let resolveThird!: (res: Response) => void
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = new URL(String(input), 'http://localhost')
-      if (url.pathname === '/api/v1/gate/connector/names') {
+      if (isGateConnectorNamesRead(String(input))) {
         callCount += 1
         if (callCount === 3) {
           return new Promise<Response>((resolve) => { resolveThird = resolve })
         }
-        return jsonResponse({
-          connector_id: 'discord',
-          kind: 'channel',
-          after_id: null,
-          next_after_id: null,
-          has_more: false,
-          mappings: callCount === 1
-            ? []
-            : [{ id: '1001', name: 'dev-masc' }],
-        })
+        return jsonResponse(
+          gqlGateConnectorNamesEnvelope({
+            connectorId: 'discord',
+            scope: 'CHANNEL',
+            mappings: callCount === 1 ? [] : [{ id: '1001', name: 'dev-masc' }],
+          }),
+        )
       }
       return jsonResponse({}, 404)
     }) as typeof fetch
@@ -915,9 +921,9 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url === '/api/v1/gate/connectors') {
-        return jsonResponse({
-          connectors: [
+      if (isGateConnectorsRead(url)) {
+        return jsonResponse(
+          gqlGateConnectorsEnvelope([
             {
               connector_id: 'slack',
               display_name: 'Slack',
@@ -957,8 +963,8 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
               enabled: true,
               configured_bindings: [],
             },
-          ],
-        })
+          ]),
+        )
       }
       if (url.startsWith('/api/v1/gate/connector/status')) {
         return jsonResponse({ channel: 'slack', recent_audit: [] })
@@ -995,9 +1001,9 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url === '/api/v1/gate/connectors') {
-        return jsonResponse({
-          connectors: [
+      if (isGateConnectorsRead(url)) {
+        return jsonResponse(
+          gqlGateConnectorsEnvelope([
             {
               connector_id: 'telegram',
               display_name: 'Telegram',
@@ -1020,8 +1026,8 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
               enabled: true,
               configured_bindings: [],
             },
-          ],
-        })
+          ]),
+        )
       }
       if (isKeepersRosterGqlUrl(url)) {
         return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [{ name: 'sangsu' }] }))
@@ -1099,20 +1105,19 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     } : row)
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url === '/api/v1/gate/connectors') return jsonResponse({ connectors })
+      if (isGateConnectorsRead(url)) return jsonResponse(gqlGateConnectorsEnvelope(connectors))
       if (url.startsWith('/api/v1/gate/connector/status')) {
         return jsonResponse({ channel: 'discord', recent_audit: [] })
       }
-      if (url.startsWith('/api/v1/gate/connector/names')) {
-        const parsed = new URL(url, 'http://localhost')
-        return jsonResponse({
-          connector_id: 'discord',
-          kind: parsed.searchParams.get('scope') ?? 'channel',
-          after_id: null,
-          next_after_id: null,
-          has_more: false,
-          mappings: [],
-        })
+      if (isGateConnectorNamesRead(url)) {
+        const req = parseGateConnectorsGraphqlRequest(input)
+        return jsonResponse(
+          gqlGateConnectorNamesEnvelope({
+            connectorId: 'discord',
+            scope: String(req?.vars.scope ?? 'CHANNEL'),
+            mappings: [],
+          }),
+        )
       }
       if (isKeepersRosterGqlUrl(url)) {
         return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [] }))
@@ -1139,9 +1144,9 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     let reads = 0
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url === '/api/v1/gate/connectors') {
+      if (isGateConnectorsRead(url)) {
         reads += 1
-        return jsonResponse({ connectors: SAMPLE_CONNECTORS })
+        return jsonResponse(gqlGateConnectorsEnvelope(SAMPLE_CONNECTORS))
       }
       if (url === '/api/v1/gate/connector/unbind?name=discord') {
         return new Promise<Response>((resolve) => { finishUnbind = resolve })
@@ -1149,16 +1154,15 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
       if (url.startsWith('/api/v1/gate/connector/status')) {
         return jsonResponse({ channel: 'discord', recent_audit: [] })
       }
-      if (url.startsWith('/api/v1/gate/connector/names')) {
-        const parsed = new URL(url, 'http://localhost')
-        return jsonResponse({
-          connector_id: 'discord',
-          kind: parsed.searchParams.get('scope') ?? 'channel',
-          after_id: null,
-          next_after_id: null,
-          has_more: false,
-          mappings: [],
-        })
+      if (isGateConnectorNamesRead(url)) {
+        const req = parseGateConnectorsGraphqlRequest(input)
+        return jsonResponse(
+          gqlGateConnectorNamesEnvelope({
+            connectorId: 'discord',
+            scope: String(req?.vars.scope ?? 'CHANNEL'),
+            mappings: [],
+          }),
+        )
       }
       if (isKeepersRosterGqlUrl(url)) {
         return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [] }))
@@ -1183,11 +1187,21 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url === '/api/v1/gate/connectors') {
-        return jsonResponse({ connectors: SAMPLE_CONNECTORS })
+      if (isGateConnectorsRead(url)) {
+        return jsonResponse(gqlGateConnectorsEnvelope(SAMPLE_CONNECTORS))
       }
       if (isKeepersRosterGqlUrl(url)) {
         return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [{ name: 'jeongsik-docs' }, { name: 'sangsu' }] }))
+      }
+      if (isGateConnectorNamesRead(url)) {
+        const req = parseGateConnectorsGraphqlRequest(input, init)
+        return jsonResponse(
+          gqlGateConnectorNamesEnvelope({
+            connectorId: String(req?.vars.connector ?? 'slack'),
+            scope: String(req?.vars.scope ?? 'CHANNEL'),
+            mappings: [],
+          }),
+        )
       }
       if (url.startsWith('/graphql')) {
         const parsed = new URL(url, 'http://localhost')

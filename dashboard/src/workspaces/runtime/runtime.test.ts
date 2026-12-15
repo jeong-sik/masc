@@ -36,6 +36,13 @@ import { refreshMusicInstallation } from '../../api/music'
 import { currentSessionEpoch } from '../../core/auth'
 import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '../../test-support/auth-session'
 import { isRuntimeResolvedGqlUrl, runtimeResolvedGqlBody } from '../../test-support/runtime-resolved-graphql'
+import {
+  gqlGateConnectorNamesEnvelope,
+  gqlGateConnectorsEnvelope,
+  isGateConnectorNamesRead,
+  isGateConnectorsRead,
+  parseGateConnectorsGraphqlRequest,
+} from '../../test-support/gate-connectors-graphql'
 import { RuntimeWorkspace, type WorkspaceInspectPayload } from './index'
 import { blue, browserRack } from './addon-browser.test-fixture'
 import { ProviderAccountsTab } from '../account/provider-accounts-tab'
@@ -1675,14 +1682,14 @@ describe('workspaces/runtime', () => {
         unbinds.push(JSON.parse(String(init.body)))
         return jsonResponse({ error: 'binding changed' }, 409)
       }
-      if (url.startsWith('/api/v1/gate/connectors')) {
-        return jsonResponse({
-          connectors: [{
+      if (isGateConnectorsRead(url)) {
+        return jsonResponse(
+          gqlGateConnectorsEnvelope([{
             connector_id: 'discord', display_name: 'Discord', channel: 'discord',
             status: 'connected', connected: true, error: '', binding_store_read_ok: true, enabled: true,
             configured_bindings: [{ channel_id: '900000000000000002', keeper_name: 'lane_a' }],
-          }],
-        })
+          }]),
+        )
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -1706,36 +1713,42 @@ describe('workspaces/runtime', () => {
   })
 
   it('aborts the outstanding target page when the binding scope changes', async () => {
-    const nameReads: string[] = []
+    const nameReads: Array<{ readonly connector: string; readonly scope: string; readonly afterId: string | null }> = []
     let finishChannelPage = () => {}
     const channelPage = new Promise<void>((resolve) => { finishChannelPage = resolve })
     let channelSignal: AbortSignal | null | undefined
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/gate/connector/names?')) {
-        nameReads.push(url)
-        const params = new URLSearchParams(url.split('?')[1])
-        const scope = params.get('scope')
-        const after = params.get('after_id')
+      if (isGateConnectorNamesRead(url)) {
+        const req = parseGateConnectorsGraphqlRequest(input, init)
+        const connector = String(req?.vars.connector ?? '')
+        const scope = String(req?.vars.scope ?? '')
+        const after = typeof req?.vars.afterId === 'string' ? req.vars.afterId : null
+        nameReads.push({ connector, scope, afterId: after })
         if (after !== null) {
           channelSignal = init?.signal
           await channelPage
         }
-        const id = scope === 'server' ? '2002' : after === null ? '1001' : '1002'
-        return jsonResponse({
-          connector_id: 'discord', kind: scope, after_id: after,
-          has_more: scope === 'channel' && after === null, next_after_id: id,
-          mappings: [{ id, name: `luna ${scope}` }],
-        })
+        const id = scope === 'SERVER' ? '2002' : after === null ? '1001' : '1002'
+        return jsonResponse(
+          gqlGateConnectorNamesEnvelope({
+            connectorId: 'discord',
+            scope,
+            afterId: after,
+            hasMore: scope === 'CHANNEL' && after === null,
+            nextAfterId: id,
+            mappings: [{ id, name: `luna ${scope.toLowerCase()}` }],
+          }),
+        )
       }
-      if (url.startsWith('/api/v1/gate/connectors')) {
-        return jsonResponse({
-          connectors: [{
+      if (isGateConnectorsRead(url)) {
+        return jsonResponse(
+          gqlGateConnectorsEnvelope([{
             connector_id: 'discord', display_name: 'Discord', channel: 'discord',
             status: 'connected', connected: true, error: '', binding_store_read_ok: true, enabled: true,
             configured_bindings: [], configured_targets: [],
-          }],
-        })
+          }]),
+        )
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -1773,8 +1786,7 @@ describe('workspaces/runtime', () => {
       channelPicker.dispatchEvent(new Event('change', { bubbles: true }))
     })
     expect(container.querySelector<HTMLInputElement>('input[aria-label="채널 ID"]')?.value).toBe('1001')
-    const channelPath = '/api/v1/gate/connector/names?name=discord&scope=channel'
-    expect(nameReads).toEqual([channelPath])
+    expect(nameReads).toEqual([{ connector: 'discord', scope: 'CHANNEL', afterId: null }])
     const more = await findButton('채널 더 불러오기')
     await act(() => more.click())
     await vi.waitFor(() => expect(channelSignal).toBeDefined())
@@ -1784,33 +1796,47 @@ describe('workspaces/runtime', () => {
     expect(channelSignal?.aborted).toBe(true)
     await act(() => finishChannelPage())
     expect(container.querySelector('option[value="1002"]')).toBeNull()
-    expect(nameReads).toEqual([channelPath, channelPath + '&after_id=1001', '/api/v1/gate/connector/names?name=discord&scope=server'])
+    expect(nameReads).toEqual([
+      { connector: 'discord', scope: 'CHANNEL', afterId: null },
+      { connector: 'discord', scope: 'CHANNEL', afterId: '1001' },
+      { connector: 'discord', scope: 'SERVER', afterId: null },
+    ])
   })
 
   it('keeps available connector targets and the manual ID while a later page is retried', async () => {
     const nameReads: Array<string | null> = []
     const cursor = 'channel/id & one'
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = new URL(String(input), location.origin)
-      if (url.pathname === '/api/v1/gate/connector/names') {
-        expect(url.searchParams.get('name')).toBe('discord')
-        expect(url.searchParams.get('scope')).toBe('channel')
-        expect(url.searchParams.has('limit')).toBe(false)
-        const after = url.searchParams.get('after_id')
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (isGateConnectorNamesRead(url)) {
+        const req = parseGateConnectorsGraphqlRequest(input, init)
+        expect(req?.vars.connector).toBe('discord')
+        expect(req?.vars.scope).toBe('CHANNEL')
+        expect(req?.vars.limit ?? null).toBeNull()
+        const after = typeof req?.vars.afterId === 'string' ? req.vars.afterId : null
         nameReads.push(after)
         if (nameReads.length === 2) return jsonResponse({ error: 'directory unavailable' }, 503)
         const id = after === null ? cursor : nameReads.length === 4 ? '0 earlier id' : 'next channel'
         const loops = nameReads.length === 3
-        return jsonResponse({
-          connector_id: 'discord', kind: 'channel', after_id: after,
-          has_more: after === null || loops, next_after_id: loops ? cursor : id,
-          mappings: [{ id, name: after === null ? 'first choice' : 'second choice' }],
-        })
+        return jsonResponse(
+          gqlGateConnectorNamesEnvelope({
+            connectorId: 'discord',
+            scope: 'CHANNEL',
+            afterId: after,
+            hasMore: after === null || loops,
+            nextAfterId: loops ? cursor : id,
+            mappings: [{ id, name: after === null ? 'first choice' : 'second choice' }],
+          }),
+        )
       }
-      if (url.pathname === '/api/v1/gate/connectors') {
-        return jsonResponse({ connectors: [{ connector_id: 'discord', display_name: 'Discord', channel: 'discord',
-          status: 'connected', connected: true, error: '', binding_store_read_ok: true, enabled: true,
-          configured_bindings: [], configured_targets: [] }] })
+      if (isGateConnectorsRead(url)) {
+        return jsonResponse(
+          gqlGateConnectorsEnvelope([{
+            connector_id: 'discord', display_name: 'Discord', channel: 'discord',
+            status: 'connected', connected: true, error: '', binding_store_read_ok: true, enabled: true,
+            configured_bindings: [], configured_targets: [],
+          }]),
+        )
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -5072,17 +5098,20 @@ describe('workspaces/runtime', () => {
           },
         })
       }
-      if (url.startsWith('/api/v1/gate/connectors')) {
-        return jsonResponse({
-          connectors: [{
+      if (isGateConnectorsRead(url)) {
+        return jsonResponse(
+          gqlGateConnectorsEnvelope([{
             connector_id: 'discord-main',
             display_name: 'Discord',
             channel: 'discord',
             connected: true,
             status: 'connected',
-            bindings: [{ channel_id: 'ch-1', keeper_name: 'sangsu' }],
-          }],
-        })
+            error: '',
+            binding_store_read_ok: true,
+            enabled: true,
+            configured_bindings: [{ channel_id: 'ch-1', keeper_name: 'sangsu' }],
+          }]),
+        )
       }
       if (isKeepersRosterGqlUrl(url)) return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [{ name: 'sangsu' }] }))
       if (url.startsWith('/api/v1/keepers/oauth/attached-tools')) {
@@ -5210,7 +5239,8 @@ describe('workspaces/runtime', () => {
       .find((b) => b.textContent?.includes('Gate 커넥터'))!
     connectorsTab.click()
     await vi.waitFor(() => {
-      expect(seenUrls.some((u) => u.includes('/api/v1/gate/connectors'))).toBe(true)
+      expect(seenUrls.some(isGateConnectorsRead)).toBe(true)
+      expect(seenUrls.some((u) => u.includes('/api/v1/gate/connectors'))).toBe(false)
       expect(connectorsTab.getAttribute('aria-selected')).toBe('true')
     })
     const connBtns = [...container.querySelectorAll('button')].map((b) => b.textContent?.trim() ?? '')

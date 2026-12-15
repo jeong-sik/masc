@@ -882,8 +882,9 @@ outcomes as `Librarian_bottom`. Changing the lane can hide a refusal
 without deleting it. A later completion can replace it.
 
 `Librarian_ask` can replay a size fact for the same question and slot.
-`BottomAlarm.uncached_visit` proves that when `fill` constructs the slot
-outcomes, at least one of the current keys must have an uncached visit
+`BottomAlarm.uncached_visit` assumes that `fill` constructs the slot
+outcomes and the verdict is `Rest_unsized`. It proves that at least
+one of the current keys must have an uncached visit
 that refused without a size. Replays supply measured votes. Missing
 visits supply silence. `replay_with_one_call` shows a two-slot refusal
 with only one new visit. The proof assumes that the adapter passes

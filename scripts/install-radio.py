@@ -36,7 +36,8 @@ for p in (str(RADIO_PKG_DIR), str(ADDONS_DIR)):
     if p not in sys.path:
         sys.path.insert(0, p)
 
-from models import StationConfig, binding_id, directory, load_spotify_toml, plain, read_private_file, slug, workspace_root
+from models import (MAX_CONFIG_BYTES, StationConfig, binding_id, directory, load_spotify_toml, plain,
+                    read_private_file, slug, workspace_root)
 from patchbay_signal import signing_key
 from voice import DialogueModel
 
@@ -566,13 +567,21 @@ def _render_outputs_and_cables(
         source = f"addon:{installation}/{installation}.out.{output}"
         cable_blocks.append(_cable_text(cable_id, source, target, wake))
 
+    def output(b: str) -> None:
+        bindings.append(b)
+        output_blocks.append(f'\n[world.outputs.{_toml_key(b)}]\nlanes = [{_quote(f"radio/{b}")}]\n')
+
     def route(prefix: str, name: str, wake: str = "now") -> None:
         b = binding_id(prefix, name)
         if b in bindings:
             return
-        bindings.append(b)
-        output_blocks.append(f'\n[world.outputs.{_toml_key(b)}]\nlanes = [{_quote(f"radio/{b}")}]\n')
+        output(b)
         cable(b, b, f"keeper:{name}.in.inbox", wake)
+
+    # No implicit connection to the broadcast microphones. A role can stay
+    # unpatched until the operator connects its jack in the rack.
+    for port in station.studio.values():
+        output(port.binding)
 
     for index, target in enumerate(dict.fromkeys(review_to), 1):
         cable(f"review-route-{index}", "script_review", plain(target))
@@ -950,6 +959,11 @@ def install_radio(args) -> dict:
                 else:
                     tomllib.loads(installed)
                     patch_toml = installed
+            # The next install must be able to read every file it inspects.
+            for kind, content in (("declaration", declaration_toml), ("manifest", manifest_text),
+                                  ("patch", patch_toml)):
+                if len(content.encode("utf-8")) > MAX_CONFIG_BYTES:
+                    raise ValueError(f"Radio {kind} exceeds the {MAX_CONFIG_BYTES} byte configuration limit")
             publish_id, changed = _publish_pair(
                 decl_path, patch_path, declaration_toml, patch_toml,
                 dry_run=args.dry_run, publish=args.publish, prepare=prepare,
@@ -975,6 +989,8 @@ def install_radio(args) -> dict:
         "patch_preserved": preserve_patch,
         "channels": [ch.id for ch in station.channels],
         "webhooks": bindings,
+        "studio_outputs": {role: f"addon:{installation}/{installation}.out.{port.binding}"
+                           for role, port in station.studio.items()},
         "declaration_toml": declaration_toml,
         "patch_toml": patch_toml,
     }

@@ -191,7 +191,7 @@ export function normalizeActivity(text: string) {
   return text.normalize('NFC').toLowerCase().replaceAll(/[\s._-]/g, '')
 }
 
-export function matchedService(source: TimelineSource, tool: string) {
+export function matchedService(source: Pick<TimelineSource, 'connections'>, tool: string) {
   // A longer provider id wins when names share an underscore boundary.
   return source.connections.reduce<IdentityConnection | undefined>((best, current) =>
     current.providerId && tool.startsWith(current.providerId + '_')

@@ -104,7 +104,7 @@ import {
   type BindForm,
 } from './connector-bindings'
 import { keeperToolsPath, ROUTE } from '../../routes/paths'
-import { currentRoute } from '../../routes/router'
+import { currentRoute, SETTINGS_CONNECTORS } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import {
   decodeToolMetricsSeriesPayload,
@@ -1898,10 +1898,10 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
             }}
           >
             <span style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-1)' }}>
-              메신저 커넥터 설정이 Settings → 메신저 커넥터로 옮겨졌습니다. Slack·Discord 연결과 응답 조건을 더 쉽게 설정할 수 있어요.
+              설정에서 메신저 응답 조건을 바꾸고 최근 수발신 기록을 확인할 수 있습니다.
             </span>
             <a className="btn-ghost btn-sm" href=${`#${ROUTE.settingsConnectors}`}>
-              Settings → 메신저 커넥터 열기 →
+              ${SETTINGS_CONNECTORS.label} 열기 →
             </a>
           </div>
           ${activeBind && html`

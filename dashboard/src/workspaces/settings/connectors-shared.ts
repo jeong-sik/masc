@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { fetchConfiguredKeeperGroups } from '../../api/dashboard-shell-groups'
-import { fetchKeeperRosterNamesGql } from '../../api/keeper-roster-names'
+import { fetchKeeperRosterRowsGql, mapRelayKeeperRosterNames } from '../../api/keeper-roster-names'
+import { canAccessKeeperPrivateContent } from '../keepers/keeper-access'
+import { mapRelayOwnership } from '../keepers/keepers-api'
 import {
   fetchGateConnectorNamesPageGql,
   fetchGateConnectorsGql,
@@ -429,31 +431,40 @@ export function useConnectorNameDirectory(
   }
 }
 
-export async function fetchKeeperRosterNamesApi(signal: AbortSignal): Promise<readonly string[]> {
-  const seen = new Set<string>()
-  const names: string[] = []
-  const addName = (raw: unknown) => {
-    if (typeof raw !== 'string') return
-    const trimmed = raw.trim()
-    if (trimmed && !seen.has(trimmed)) {
-      seen.add(trimmed)
-      names.push(trimmed)
+export type ConnectorRoster = {
+  readonly names: readonly string[]
+  readonly privateNames: readonly string[]
+}
+
+// Binding targets may include a declaration or a shared Person Keeper.
+// The latter's owner alone can inspect its history and use its account.
+// Keep the scope identical to the timeline, even on the fallback path.
+export async function fetchConnectorRosterApi(signal: AbortSignal): Promise<ConnectorRoster> {
+  const page = await fetchKeeperRosterRowsGql({ signal, withOwnership: true })
+  if (page.ok && !signal.aborted) {
+    const names = mapRelayKeeperRosterNames(page.value.keepers)
+    if (names.ok && names.value.length) {
+      const allowed = new Set<string>()
+      const seen = new Set<string>()
+      for (const row of page.value.keepers.keepers) {
+        if (row.__typename === '%other' || typeof row.name !== 'string') continue
+        const name = row.name.trim()
+        if (seen.has(name)) {
+          allowed.delete(name)
+          continue
+        }
+        seen.add(name)
+        if (row.__typename === 'KeeperRosterDeclared' || !row.ownership) continue
+        const mapped = mapRelayOwnership(row.ownership)
+        if (mapped.ok && canAccessKeeperPrivateContent(mapped.value, authSession.peek())) allowed.add(name)
+      }
+      const sorted = [...names.value].sort((a, b) => a.localeCompare(b))
+      return { names: sorted, privateNames: sorted.filter(name => allowed.has(name)) }
     }
   }
-
-  const gateRes = await fetchKeeperRosterNamesGql({ signal })
-  if (signal.aborted) return []
-  if (gateRes.ok) {
-    for (const name of gateRes.value) addName(name)
-  }
-
-  if (names.length === 0) {
-    const configured = await fetchConfiguredKeeperGroups(signal)
-    if (signal.aborted) return []
-    if (configured.ok) {
-      for (const name of configured.value.configuredKeeperNames) addName(name)
-    }
-  }
-
-  return names.sort((a, b) => a.localeCompare(b))
+  if (signal.aborted) return { names: [], privateNames: [] }
+  const configured = await fetchConfiguredKeeperGroups(signal)
+  const fallback = configured.ok ? configured.value.configuredKeeperNames : []
+  const names = [...new Set(fallback.map(name => name.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b))
+  return { names, privateNames: [] }
 }

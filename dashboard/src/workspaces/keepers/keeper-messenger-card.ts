@@ -15,6 +15,7 @@ import { RETAINED_VALUE_NOTE } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import { readFailureMessage } from '../../lib/read-failure'
 import { connectorTimelinePath, settingsConnectorsPath } from '../../routes/paths'
+import { SETTINGS_CONNECTORS } from '../../routes/router'
 import {
   channelBindingsFailure,
   channelsOf,
@@ -212,7 +213,7 @@ export function KeeperMessengerCard({ keeperName }: KeeperMessengerCardProps): R
 
             <div className="kp-lifecycle-bar kp-messenger-footer">
               <a className="btn-ghost btn-sm" href=${allConnectorsHref}>
-                전체 메신저 커넥터 열기 →
+                ${SETTINGS_CONNECTORS.label} 열기 →
               </a>
             </div>
           `}

@@ -1,0 +1,318 @@
+// @vitest-environment happy-dom
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
+import { bumpSessionEpoch, canManageWorkspaceContent } from '../../core/auth'
+import { keeperIdentityChanges } from '../../core/keeper-oauth-flow'
+import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
+import { html } from '../../lib/html'
+import { makeSignedInSession } from '../../test-support/auth-session'
+import { decodeCatalogCheck } from './connector-catalog-check'
+import { recentCalls } from './connector-health-calls'
+import { ConnectorOAuthSummary } from './connector-oauth-summary'
+
+const target = { keeper: 'haru', provider: 'googledrive', account: 'studio' }
+const listing = {
+  ...target, schema: 'masc.mcp_catalog_check.v1', checked_at: '2026-12-15T07:55:00Z',
+  status: 'listed', stored: 3, live: 3, added: 1, removed: 1, protocol: '2026-07-28',
+}
+const okCall = {
+  tool: 'googledrive_search_files', ts: 200, outcome: 'SUCCEEDED', failureClass: null, definitionSource: null,
+} as const
+const failedCall = {
+  ...okCall, ts: 100, tool: 'googledrive_get_file_metadata', outcome: 'FAILED', failureClass: 'POLICY_REJECTION',
+} as const
+
+describe('MCP observations', () => {
+  it('requires the complete account address and consistent name counts', () => {
+    expect(decodeCatalogCheck(listing, target)).toMatchObject({ stored: 3, live: 3, added: 1, removed: 1 })
+    expect(decodeCatalogCheck({ ...listing, live: 0, added: 0, removed: 3 }, target)).toMatchObject({ live: 0 })
+    for (const change of [
+      { schema: 'unknown' }, { keeper: 'luna' }, { provider: 'other' }, { account: undefined },
+      { account: 'default' }, { checked_at: 'never' }, { status: 'toString' }, { status: 'unknown' },
+      { protocol: 'raw provider detail' }, { removed: -1 }, { added: 0 }, { live: 1.1 },
+      { live: undefined }, { added: 4, removed: 4 }, { stored: '3' },
+    ]) expect(() => decodeCatalogCheck({ ...listing, ...change }, target)).toThrow()
+    const denied = decodeCatalogCheck({ ...listing, status: 'unauthorized', detail: 'upstream message' }, target)
+    expect(denied).toEqual({ status: 'unauthorized', date: new Date(listing.checked_at) })
+  })
+
+  it('uses the longest attached service id and only settled connector calls, regardless of order', () => {
+    const attached = ['googledrive', 'googledrive_archive'].map(providerId =>
+      ({ providerId, providerLabel: providerId, state: { kind: 'on' as const } }))
+    const page = {
+      keeper: target.keeper, health: 'coverage_gap',
+      calls: [
+        { ...okCall, ts: 1000, tool: 'googledrive_archive_read' },
+        { ...okCall, ts: 400, definitionSource: 'local' },
+        { ...okCall, ts: 300, outcome: 'DEFERRED' as const },
+        { ...okCall, ts: 299, tool: 'googledrive_' },
+        { ...failedCall, ts: 284, outcome: 'UNSETTLED' as const },
+        { ...okCall, ts: 0 }, { ...okCall, ts: 97 }, failedCall, okCall,
+      ],
+    }
+    expect(recentCalls(page, 'haru', 'googledrive', attached)).toEqual({
+      stale: true, success: { at: new Date(200000), operation: '파일 검색' },
+      failure: { at: new Date(100000), operation: '파일 정보', issue: '실행 정책에서 거부' },
+    })
+    expect(recentCalls(page, 'luna', 'googledrive', attached)).toBeNull()
+    expect(recentCalls({ ...page, calls: [], health: 'empty' }, 'haru', 'googledrive', attached)).toEqual({ stale: false })
+  })
+})
+
+const held = { account: 'studio', tool_count: 3, discovered_at: 1765700000 }
+const other = { account: 'default', tool_count: 4, discovered_at: 1765700010 }
+function attached(keeper: string) {
+  return { keeper, providers: [{
+    provider: 'googledrive', enabled: true, attached: keeper !== 'haru',
+    accounts: keeper === 'haru' ? [held] : [other, { account: 'broken', problem: 'private diagnosis' }],
+  }] }
+}
+
+function fixture(options: {
+  accounts?: (keeper: string) => unknown
+  post?: (body: unknown) => Promise<Response>
+  historyUnavailable?: boolean
+  visible?: () => string[]
+  driveState?: (keeper: string) => 'ON' | 'OFF' | 'UNREADABLE'
+} = {}) {
+  const json = (body: unknown) => Response.json(body)
+  const post = vi.fn(options.post ?? (async (body: unknown) => json({ ...listing, ...body as object })))
+  const accounts = vi.fn(options.accounts ?? attached)
+  const history = vi.fn()
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost')
+    if (url.pathname === '/api/v1/keepers/oauth/attached-tools' && init?.method === 'GET') {
+      return json(accounts(url.searchParams.get('keeper')!))
+    }
+    if (url.pathname === '/api/v1/keepers/oauth/check-tools' && init?.method === 'POST') {
+      return post(JSON.parse(String(init.body)))
+    }
+    const query = url.searchParams.get('query') ?? String(init?.body ?? '')
+    if (url.pathname === '/graphql' && query.includes('keeperIdentityConnections')) {
+      return json({ data: { keeperIdentityConnections: (options.visible?.() ?? ['haru', 'luna']).map(keeper => {
+        const state = options.driveState?.(keeper) ?? (keeper === 'luna' ? 'UNREADABLE' : 'ON')
+        return { keeper, connections: [
+        { providerId: 'googledrive', providerLabel: 'Google Drive', state, detail: state === 'UNREADABLE' ? 'private diagnosis' : null },
+        { providerId: 'github', providerLabel: 'GitHub', state: 'OFF', detail: null },
+        { providerId: 'gmail', providerLabel: 'Gmail', state: 'UNREADABLE', detail: 'private diagnosis' },
+        ] }
+      }) } })
+    }
+    if (url.pathname === '/graphql' && query.includes('keeperToolCalls')) {
+      const variables = JSON.parse(url.searchParams.get('variables') ?? 'null') ?? JSON.parse(String(init?.body)).variables
+      history(variables, query)
+      if (options.historyUnavailable) return json({ errors: [{ message: 'private diagnosis' }] })
+      return json({ data: { keeperToolCalls: { keeper: variables.keeper, health: 'ok',
+        calls: variables.keeper === 'haru' ? [okCall, failedCall] : [] } } })
+    }
+    return Response.json({}, { status: 404 })
+  }) as typeof fetch
+  return { post, accounts, history }
+}
+
+function cards(refreshNonce = 0, preferred?: string) {
+  return html`<${ConnectorOAuthSummary} keeperNames=${['haru', 'luna']} canAdmin=${true}
+    canManage=${canManageWorkspaceContent(authSession.value)} preferred=${preferred} refreshNonce=${refreshNonce} />`
+}
+
+describe('per-account diagnostics in Settings', () => {
+  const original = globalThis.fetch
+  beforeEach(() => {
+    window.localStorage.clear()
+    resetAuthStateForTests()
+    authSession.value = makeSignedInSession()
+    resourceCache.clearAll()
+    resetRelayEnvironmentForTest()
+  })
+  afterEach(() => {
+    cleanup()
+    globalThis.fetch = original
+    resourceCache.clearAll()
+    resetRelayEnvironmentForTest()
+    vi.restoreAllMocks()
+  })
+
+  const open = async (preferred?: string) => {
+    const view = render(cards(0, preferred))
+    fireEvent.click(await view.findByRole('button', { name: 'Google Drive 계정별 점검' }))
+    await view.findByRole('dialog', { name: 'Google Drive 연결 점검' })
+    return view
+  }
+
+  it('does not automatically check accounts and keeps listing health separate from recorded failures', async () => {
+    const { accounts, post, history } = fixture()
+    const view = render(cards())
+    await view.findByRole('button', { name: 'Google Drive 계정별 점검' })
+    expect(view.queryByRole('button', { name: 'GitHub 계정별 점검' })).toBeNull()
+    expect(view.getByRole('button', { name: 'Gmail 계정별 점검' })).toBeTruthy()
+    expect(accounts).not.toHaveBeenCalled()
+    expect(history).not.toHaveBeenCalled()
+    const search = view.getByRole('searchbox')
+    fireEvent.change(search, { target: { value: 'GitHub' } })
+    expect(view.queryByText('Google Drive')).toBeNull()
+    fireEvent.change(search, { target: { value: 'DRIVE' } })
+    fireEvent.click(view.getByRole('button', { name: 'Google Drive 계정별 점검' }))
+    const check = await view.findByRole('button', { name: 'studio 목록 점검' })
+    await view.findByText('실행 정책에서 거부')
+    expect(history).toHaveBeenCalledWith({ keeper: 'haru', limit: 50 }, expect.not.stringMatching(/inputJson|output|resultJson|executionId/))
+    expect(accounts).toHaveBeenCalledWith('haru')
+    expect(view.queryByText('기본 계정')).toBeNull()
+    expect(post).not.toHaveBeenCalled()
+    fireEvent.click(check)
+    await view.findByText(/서버에만 1개 · 저장본에만 1개/)
+    expect(post).toHaveBeenCalledExactlyOnceWith(target)
+    expect(view.getByText(/MCP 2026-07-28/)).toBeTruthy()
+    expect(view.getByRole('link', { name: '타임라인' }).getAttribute('href')).toContain('service=googledrive&keeper=haru')
+    expect(view.getByText('파일 검색')).toBeTruthy()
+    fireEvent.keyDown(view.getByRole('dialog'), { key: 'Escape' })
+    expect(view.queryByRole('dialog')).toBeNull()
+  })
+
+  it('requires explicit default, keeps the preferred Keeper and never echoes a provider error', async () => {
+    const { post } = fixture({ post: async () => Response.json({ ...listing, account: 'default', keeper: 'luna',
+      status: 'unauthorized', detail: 'private diagnosis' }), historyUnavailable: true })
+    const view = await open('luna')
+    const check = await view.findByRole('button', { name: '기본 계정 목록 점검' })
+    await view.findByText('호출 기록을 읽지 못했습니다.')
+    expect(view.queryByRole('button', { name: 'broken 목록 점검' })).toBeNull()
+    fireEvent.click(check)
+    await view.findByText(/서비스에서 인증을 거부/)
+    expect(post).toHaveBeenCalledExactlyOnceWith({ ...target, keeper: 'luna', account: 'default' })
+    expect(document.body.textContent).not.toContain('private diagnosis')
+  })
+
+  it.each([
+    { keeper: 'other' }, { providers: [] },
+    { providers: [{ ...attached('haru').providers[0], enabled: false }] },
+    { providers: [{ ...attached('haru').providers[0], enabled: undefined }] },
+    { providers: [{ ...attached('haru').providers[0], accounts_problem: 'private diagnosis' }] },
+    { providers: [{ ...attached('haru').providers[0], accounts: [held, held] }] },
+    { providers: [{ ...attached('haru').providers[0], switch_problem: 'private diagnosis' }] },
+  ])('keeps history visible when the account snapshot cannot be used %#', async change => {
+    const { post } = fixture({ accounts: keeper => ({ ...attached(keeper), ...change }) })
+    const view = await open()
+    await view.findByText('파일 검색')
+    await waitFor(() => expect(view.getByRole('dialog').textContent).not.toContain('계정을 불러오는 중'))
+    expect(view.queryByRole('button', { name: /목록 점검/ })).toBeNull()
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it('drops a default account detached after enumeration and keeps the named account usable', async () => {
+    const { post } = fixture({
+      accounts: keeper => ({ keeper, providers: [{
+        provider: 'googledrive', enabled: true, attached: false, accounts: [other, held],
+      }] }),
+    })
+    const view = await open('haru')
+    const check = await view.findByRole('button', { name: 'studio 목록 점검' })
+    expect(view.queryByRole('button', { name: '기본 계정 목록 점검' })).toBeNull()
+    fireEvent.click(check)
+    await waitFor(() => expect(post).toHaveBeenCalledExactlyOnceWith(target))
+  })
+
+  it('can check a held named sibling even when the default catalog is unreadable', async () => {
+    const { post } = fixture({
+      driveState: () => 'UNREADABLE',
+      accounts: keeper => ({ keeper, providers: [{
+        provider: 'googledrive', enabled: true, problem: 'private diagnosis', accounts: [other, held],
+      }] }),
+    })
+    const view = await open('haru')
+    const button = await view.findByRole('button', { name: 'studio 목록 점검' })
+    expect(view.getByText('기본 계정')).toBeTruthy()
+    expect(view.queryByRole('button', { name: '기본 계정 목록 점검' })).toBeNull()
+    expect(document.body.textContent).not.toContain('private diagnosis')
+    fireEvent.click(button)
+    await waitFor(() => expect(post).toHaveBeenCalledExactlyOnceWith(target))
+  })
+
+  it('only compares against the catalog at check time when a different tab refreshed it', async () => {
+    fixture({ post: async () => Response.json({ ...listing, stored: 7, live: 7, added: 0, removed: 0 }) })
+    const view = await open()
+    fireEvent.click(await view.findByRole('button', { name: 'studio 목록 점검' }))
+    await view.findByText(/점검 시 저장본 7개/)
+    expect(view.getByText(/조회 시 저장본 3개/)).toBeTruthy()
+    expect(view.getByText(/창을 다시 열어/)).toBeTruthy()
+  })
+
+  it('shows only the authorized subset and never falls back to another Keeper on loss of access', async () => {
+    let visible = ['luna', 'haru']
+    const { accounts, history } = fixture({ visible: () => visible })
+    const view = render(cards(0, 'luna'))
+    await view.findByText('Google Drive')
+    visible = ['haru']
+    view.rerender(cards(1, 'luna'))
+    const picker = await view.findByLabelText('MCP 서비스의 Keeper')
+    expect(picker.textContent).not.toContain('luna')
+    expect(picker.textContent).toContain('haru')
+    expect(view.queryByText('Google Drive')).toBeNull()
+    expect(view.queryByRole('button', { name: /계정별 점검/ })).toBeNull()
+    expect(accounts).not.toHaveBeenCalled()
+    expect(history).not.toHaveBeenCalled()
+    fireEvent.change(picker, { target: { value: 'haru' } })
+    expect(view.getByText('Google Drive')).toBeTruthy()
+    expect(view.getAllByRole('link', { name: '활동 보기' })[0]!.getAttribute('href')).toContain('keeper=haru')
+    visible = []
+    view.rerender(cards(2, 'luna'))
+    await view.findByLabelText('MCP 서비스의 Keeper')
+    expect(view.queryByText('Google Drive')).toBeNull()
+    expect(view.queryByText('다시 불러오기')).toBeNull()
+  })
+
+  it.each([['unexpected'], ['haru', 'haru']])('rejects foreign or duplicate authorization rows %#', async (...names) => {
+    fixture({ visible: () => names })
+    const view = render(cards())
+    await view.findByText('다시 불러오기')
+    expect(view.queryByText('Google Drive')).toBeNull()
+  })
+
+  it('remembers an explicit Keeper per workspace without opening another account for an off service', async () => {
+    const { accounts } = fixture({ driveState: keeper => keeper === 'luna' ? 'OFF' : 'ON' })
+    const view = render(cards(0, 'haru'))
+    const picker = await view.findByLabelText('MCP 서비스의 Keeper')
+    fireEvent.change(picker, { target: { value: 'luna' } })
+    expect(view.queryByRole('button', { name: 'Google Drive 계정별 점검' })).toBeNull()
+    expect(accounts).not.toHaveBeenCalled()
+    view.unmount()
+    const again = render(cards())
+    expect((await again.findByLabelText('MCP 서비스의 Keeper') as HTMLSelectElement).value).toBe('luna')
+    again.unmount()
+    authSession.value = makeSignedInSession({ workspaceId: 'different' })
+    const otherView = render(cards())
+    expect((await otherView.findByLabelText('MCP 서비스의 Keeper') as HTMLSelectElement).value).toBe('')
+  })
+
+  it.each(['keeper', 'session', 'subscription', 'refresh'])('drops an in-flight result on %s change', async cause => {
+    let complete!: (result: Response) => void
+    const { post } = fixture({ post: () => new Promise<Response>(resolve => { complete = resolve }) })
+    const view = await open()
+    const check = await view.findByRole('button', { name: 'studio 목록 점검' })
+    fireEvent.click(check)
+    fireEvent.click(check)
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    if (cause === 'keeper') {
+      fireEvent.change(view.getByLabelText('점검할 Keeper'), { target: { value: 'luna' } })
+      await view.findByRole('button', { name: '기본 계정 목록 점검' })
+    } else if (cause === 'refresh') view.rerender(cards(1))
+    else {
+      await act(async () => {
+        if (cause === 'session') bumpSessionEpoch()
+        else keeperIdentityChanges.value++
+      })
+    }
+    await act(async () => { complete(Response.json(listing)) })
+    if (cause !== 'keeper') expect(view.queryByRole('dialog')).toBeNull()
+    expect(view.queryByText(/목록 응답/)).toBeNull()
+  })
+
+  it('does not offer a check or read any account on a shared read-only server', async () => {
+    authSession.value = makeSignedInSession({ contentAccess: 'shared_read_only' })
+    const { post, accounts } = fixture()
+    const view = render(cards())
+    await view.findByText('Google Drive')
+    expect(view.queryByRole('button', { name: /계정별 점검/ })).toBeNull()
+    expect(accounts).not.toHaveBeenCalled()
+    expect(post).not.toHaveBeenCalled()
+  })
+})

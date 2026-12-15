@@ -128,7 +128,7 @@ describe('KeeperMessengerCard', () => {
     expect(within(imessageRow).getByRole('link', { name: '관리 →' }).getAttribute('href'))
       .toBe('#/settings/connectors?connector=imessage&keeper=sangsu')
 
-    expect(within(card).getByRole('link', { name: '전체 메신저 커넥터 열기 →' }).getAttribute('href'))
+    expect(within(card).getByRole('link', { name: '외부 연결 열기 →' }).getAttribute('href'))
       .toBe('#/settings/connectors?keeper=sangsu')
 
     // Re-mounting within cache TTL reuses the cached bindings with zero duplicate requests.
@@ -245,7 +245,7 @@ describe('KeeperMessengerCard', () => {
     )
     expect(within(card).getByRole('link', { name: '메신저 연결하러 가기 →' }).getAttribute('href'))
       .toBe('#/settings/connectors?keeper=sol')
-    expect(within(card).getByRole('link', { name: '전체 메신저 커넥터 열기 →' }).getAttribute('href'))
+    expect(within(card).getByRole('link', { name: '외부 연결 열기 →' }).getAttribute('href'))
       .toBe('#/settings/connectors?keeper=sol')
   })
 

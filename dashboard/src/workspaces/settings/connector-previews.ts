@@ -1,4 +1,4 @@
-// Live abstracted Slack & Discord thread preview primitives for Settings → 메신저 커넥터.
+// Live abstracted Slack & Discord thread preview primitives for Settings → 외부 연결.
 // Pure semantic HTML styled with MASC OKLCH tokens via connectors-panel.css (zero inline hex, zero external images).
 
 import type { ReactElement } from 'react'

@@ -18,9 +18,12 @@ let parse body =
        | ["account", `String name; "keeper", `String keeper; "provider", `String id]
          when Keeper_config.validate_name keeper ->
           (match Declarations.find id, Keeper_oauth_account.of_string name with
-           | Some (Declared provider), Ok account when Result.is_ok (Provider.accepts_account provider account) ->
-               Some {keeper; provider; account}
-           | _ -> None)
+           | Some (Declared provider), Ok account ->
+               if Result.is_ok (Provider.accepts_account provider account)
+               then Some {keeper; provider; account}
+               else None
+           | (None | Some (Unreadable _)), _
+           | Some (Declared _), Error _ -> None)
        | _ -> None)
   | _ -> None
   | exception Yojson.Json_error _ -> None

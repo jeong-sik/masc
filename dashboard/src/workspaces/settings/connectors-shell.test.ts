@@ -293,6 +293,20 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(check).toHaveBeenCalledTimes(1)
   })
 
+  it('never defaults a scoped Slack check to a different Keeper’s app', async () => {
+    authSession.value = makeSignedInSession()
+    const check = vi.fn(async (body: unknown) => jsonResponse({ ...checkReply, keeper: (body as { keeper?: string }).keeper ?? null }))
+    wireChecks(check, () => latest([]))
+    const view = render(html`<${ConnectorsPanel} keeper="sol" />`)
+    const select = await view.findByRole('combobox', { name: '점검할 Slack 앱' })
+    const start = () => fireEvent.click(view.getByRole('button', { name: 'Slack 봇 계정 점검' }))
+    start()
+    await waitFor(() => expect(check).toHaveBeenCalledExactlyOnceWith({ name: 'slack' }))
+    fireEvent.change(select, { target: { value: 'sangsu' } })
+    start()
+    await waitFor(() => expect(check).toHaveBeenLastCalledWith({ name: 'slack', keeper: 'sangsu' }))
+  })
+
   it('checks only the chosen Slack app on demand and discards a late answer after a selection change', async () => {
     authSession.value = makeSignedInSession()
     let finish!: (response: Response) => void
@@ -454,7 +468,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
       html`<${SettingsWorkspace} subroute="connectors" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
     )
 
-    expect(view.getByRole('heading', { level: 1 }).textContent).toBe('메신저 커넥터')
+    expect(view.getByRole('heading', { level: 1 }).textContent).toBe('외부 연결')
     expect(view.getByTestId('connectors-readonly-notice').textContent).toContain(
       '현재 읽기 전용 모드입니다. 연결 추가·변경은 관리자만 할 수 있습니다.',
     )
@@ -470,9 +484,9 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(requestedUrls.some((u) => u.includes('/api/v1/config/effective'))).toBe(false)
     expect(requestedUrls.some((u) => isKeepersRosterGqlUrl(u) || u.includes('/api/v1/gate/keepers'))).toBe(false)
 
-    // Left navigation shows ONLY 메신저 커넥터 (no Storage or admin schema categories)
+    // Left navigation shows ONLY 외부 연결 (no Storage or admin schema categories)
     const nav = within(view.getByRole('navigation', { name: '설정 카테고리' }))
-    expect(nav.getByRole('link', { name: '메신저 커넥터' }).getAttribute('aria-current')).toBe('page')
+    expect(nav.getByRole('link', { name: '외부 연결' }).getAttribute('aria-current')).toBe('page')
     expect(nav.queryByText('Storage · 공유 폴더')).toBeNull()
     expect(nav.queryAllByRole('button')).toHaveLength(0)
 
@@ -493,7 +507,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
         return jsonResponse(gqlGateConnectorsEnvelope(SAMPLE_CONNECTORS))
       }
       if (isKeepersRosterGqlUrl(url)) {
-        return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [{ name: 'sangsu' }, { name: 'luna' }, { name: 'sol' }] }))
+        return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [{ name: 'sangsu', owner_kind: 'operator' }, { name: 'luna' }, { name: 'sol' }] }))
       }
       if (url.startsWith('/api/v1/gate/connector/status')) {
         const parsed = new URL(url, 'http://localhost')
@@ -529,11 +543,11 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(requestedUrls.some((u) => isKeepersRosterGqlUrl(u))).toBe(true)
     expect(requestedUrls.some((u) => u.includes('/api/v1/gate/keepers'))).toBe(false)
 
-    // SettingsCategoryNav puts 메신저 커넥터 right above Storage · 공유 폴더
+    // SettingsCategoryNav puts 외부 연결 right above Storage · 공유 폴더
     const navLinks = Array.from(
       view.getByRole('navigation', { name: '설정 카테고리' }).querySelectorAll('.set-nav-desktop a'),
     )
-    expect(navLinks.map((a) => a.textContent?.trim())).toEqual(['메신저 커넥터', 'Storage · 공유 폴더'])
+    expect(navLinks.map((a) => a.textContent?.trim())).toEqual(['외부 연결', 'Storage · 공유 폴더'])
 
     // 4-messenger tab strip shows live metadata
     const tablist = within(view.getByRole('tablist', { name: '메신저 선택' }))
@@ -1345,15 +1359,21 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(shellToasts.peek()).toEqual(notices)
   })
 
-  it('displays fleet-wide Google Workspace & OAuth MCP connectors under Settings -> Connectors', async () => {
-    authSession.value = makeSignedInSession({ role: 'admin' })
+  it('includes only operator and personally owned Keepers in MCP settings', async () => {
+    const admin = makeSignedInSession({ role: 'admin' })
+    authSession.value = admin
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (isGateConnectorsRead(url)) {
         return jsonResponse(gqlGateConnectorsEnvelope(SAMPLE_CONNECTORS))
       }
       if (isKeepersRosterGqlUrl(url)) {
-        return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [{ name: 'jeongsik-docs' }, { name: 'sangsu' }] }))
+        return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [
+          { name: 'jeongsik-docs', owner_kind: 'operator' },
+          { name: 'sangsu', ownership: { kind: 'person', owner_account_id: admin.accountId } },
+          { name: 'shared-owner', ownership: { kind: 'person', owner_account_id: 'other' } },
+          { name: 'owner-unknown' },
+        ] }))
       }
       if (isGateConnectorNamesRead(url)) {
         const req = parseGateConnectorsGraphqlRequest(input, init)
@@ -1402,7 +1422,11 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     const summary = await view.findByTestId('connector-oauth-summary')
     await waitFor(() => expect(summary.textContent).toContain('Google Workspace 3/9'))
     expect(summary.textContent).toContain('Google Drive')
-    expect(summary.textContent).toContain('연결 2명')
+    expect(summary.textContent).toContain('켜짐 2명')
+    const identityRead = vi.mocked(globalThis.fetch).mock.calls
+      .map(([request, init]) => parseGateConnectorsGraphqlRequest(request, init))
+      .find(item => item?.op === 'KeeperIdentityConnectionsQuery')
+    expect(identityRead?.vars.keepers).toEqual(['jeongsik-docs', 'sangsu'])
     expect(summary.textContent).toContain('Google Docs')
     expect(summary.textContent).toContain('Gmail')
     expect(summary.textContent).toContain('일시 중지 1')

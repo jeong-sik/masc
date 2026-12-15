@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<7d5e7a8ac005e8614c0fd218e42d979f>>
+ * @generated SignedSource<<676f3ea1a9dcc32c96c10faa23a17908>>
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,10 @@
 // @ts-nocheck
 
 import { ConcreteRequest } from 'relay-runtime';
-export type KeeperRosterNamesQuery$variables = Record<PropertyKey, never>;
+export type KeeperOwnershipKind = "OPERATOR" | "PERSON" | "UNKNOWN" | "%future added value";
+export type KeeperRosterNamesQuery$variables = {
+  withOwnership: boolean;
+};
 export type KeeperRosterNamesQuery$data = {
   readonly keepers: {
     readonly keepers: ReadonlyArray<{
@@ -17,9 +20,17 @@ export type KeeperRosterNamesQuery$data = {
     } | {
       readonly __typename: "KeeperRosterReady";
       readonly name: string;
+      readonly ownership?: {
+        readonly kind: KeeperOwnershipKind;
+        readonly ownerAccountId: string | null | undefined;
+      };
     } | {
       readonly __typename: "KeeperRosterUnreadable";
       readonly name: string;
+      readonly ownership?: {
+        readonly kind: KeeperOwnershipKind;
+        readonly ownerAccountId: string | null | undefined;
+      };
     } | {
       // This will never be '%other', but we need some
       // value in case none of the concrete values match.
@@ -35,14 +46,54 @@ export type KeeperRosterNamesQuery = {
 const node: ConcreteRequest = (function(){
 var v0 = [
   {
-    "alias": null,
-    "args": null,
-    "kind": "ScalarField",
-    "name": "name",
-    "storageKey": null
+    "defaultValue": null,
+    "kind": "LocalArgument",
+    "name": "withOwnership"
   }
 ],
-v1 = [
+v1 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "name",
+  "storageKey": null
+},
+v2 = [
+  (v1/*:: as any*/),
+  {
+    "condition": "withOwnership",
+    "kind": "Condition",
+    "passingValue": true,
+    "selections": [
+      {
+        "alias": null,
+        "args": null,
+        "concreteType": "KeeperOwnership",
+        "kind": "LinkedField",
+        "name": "ownership",
+        "plural": false,
+        "selections": [
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "kind",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "ownerAccountId",
+            "storageKey": null
+          }
+        ],
+        "storageKey": null
+      }
+    ]
+  }
+],
+v3 = [
   {
     "alias": null,
     "args": null,
@@ -68,19 +119,21 @@ v1 = [
           },
           {
             "kind": "InlineFragment",
-            "selections": (v0/*:: as any*/),
+            "selections": (v2/*:: as any*/),
             "type": "KeeperRosterReady",
             "abstractKey": null
           },
           {
             "kind": "InlineFragment",
-            "selections": (v0/*:: as any*/),
+            "selections": [
+              (v1/*:: as any*/)
+            ],
             "type": "KeeperRosterDeclared",
             "abstractKey": null
           },
           {
             "kind": "InlineFragment",
-            "selections": (v0/*:: as any*/),
+            "selections": (v2/*:: as any*/),
             "type": "KeeperRosterUnreadable",
             "abstractKey": null
           }
@@ -93,32 +146,32 @@ v1 = [
 ];
 return {
   "fragment": {
-    "argumentDefinitions": [],
+    "argumentDefinitions": (v0/*:: as any*/),
     "kind": "Fragment",
     "metadata": null,
     "name": "KeeperRosterNamesQuery",
-    "selections": (v1/*:: as any*/),
+    "selections": (v3/*:: as any*/),
     "type": "Query",
     "abstractKey": null
   },
   "kind": "Request",
   "operation": {
-    "argumentDefinitions": [],
+    "argumentDefinitions": (v0/*:: as any*/),
     "kind": "Operation",
     "name": "KeeperRosterNamesQuery",
-    "selections": (v1/*:: as any*/)
+    "selections": (v3/*:: as any*/)
   },
   "params": {
-    "cacheID": "bf093caf2f9509eb1a8de8768e2c8908",
+    "cacheID": "515c84a6b0390c3cc3458f7d1c7d2e93",
     "id": null,
     "metadata": {},
     "name": "KeeperRosterNamesQuery",
     "operationKind": "query",
-    "text": "query KeeperRosterNamesQuery {\n  keepers {\n    keepers {\n      __typename\n      ... on KeeperRosterReady {\n        name\n      }\n      ... on KeeperRosterDeclared {\n        name\n      }\n      ... on KeeperRosterUnreadable {\n        name\n      }\n    }\n  }\n}\n"
+    "text": "query KeeperRosterNamesQuery(\n  $withOwnership: Boolean!\n) {\n  keepers {\n    keepers {\n      __typename\n      ... on KeeperRosterReady {\n        name\n        ownership @include(if: $withOwnership) {\n          kind\n          ownerAccountId\n        }\n      }\n      ... on KeeperRosterDeclared {\n        name\n      }\n      ... on KeeperRosterUnreadable {\n        name\n        ownership @include(if: $withOwnership) {\n          kind\n          ownerAccountId\n        }\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "3e57f2e3e56c3e41d255814200771650";
+(node as any).hash = "c148219f3acd700c2f64649f82d713e1";
 
 export default node;

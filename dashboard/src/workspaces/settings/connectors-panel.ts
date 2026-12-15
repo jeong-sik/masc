@@ -37,7 +37,8 @@ import { SimpleConnectorSection } from './connector-simple-section'
 import { SlackConnectorSection } from './connector-slack-section'
 import {
   fetchGateConnectorsApi,
-  fetchKeeperRosterNamesApi,
+  fetchConnectorRosterApi,
+  type ConnectorRoster,
   type ConnectorSectionProps,
 } from './connectors-shared'
 import './connectors-panel.css'
@@ -106,9 +107,11 @@ function ScopedConnectorPanel({
     normalizedQueryConnector || channels[0]!,
   )
   const [loadState, setLoadState] = useState<ConnectorsLoadState>({ kind: 'loading', rows: null })
-  const [keeperNames, setKeeperNames] = useState<readonly string[]>([])
+  const [roster, setRoster] = useState<(ConnectorRoster & { revision: number }) | null>(null)
   const [refreshNonce, setRefreshNonce] = useState<number>(0)
   const [activityRevision, refreshActivity] = useState(0)
+  const keeperNames = roster?.names ?? []
+  const privateNames = roster?.revision === activityRevision ? roster.privateNames : []
   const activity = useLatestActivity(canReadMember, !canAdmin, epoch, activityRevision)
 
   const mountedRef = useRef(true)
@@ -163,7 +166,7 @@ function ScopedConnectorPanel({
 
   useEffect(() => {
     setLoadState({ kind: 'loading', rows: null })
-    setKeeperNames([])
+    setRoster(null)
     if (!canReadMember) return undefined
     void loadConnectors()
     return () => {
@@ -176,25 +179,25 @@ function ScopedConnectorPanel({
     keepersReqRef.current?.abort()
     keepersReqRef.current = null
     if (!canAdmin) {
-      setKeeperNames([])
+      setRoster(null)
       return undefined
     }
     const controller = new AbortController()
     keepersReqRef.current = controller
     const startEpoch = currentSessionEpoch()
 
-    void fetchKeeperRosterNamesApi(controller.signal).then((names) => {
+    void fetchConnectorRosterApi(controller.signal).then((next) => {
       if (keepersReqRef.current !== controller || controller.signal.aborted) return
       keepersReqRef.current = null
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-      setKeeperNames(names)
+      setRoster({ ...next, revision: activityRevision })
     })
 
     return () => {
       controller.abort()
       if (keepersReqRef.current === controller) keepersReqRef.current = null
     }
-  }, [canAdmin, epoch])
+  }, [canAdmin, epoch, activityRevision])
 
   useStreamRefresh(CONNECTOR_SSE_TOPICS, () => {
     void loadConnectors({ bumpNonce: true })
@@ -240,7 +243,7 @@ function ScopedConnectorPanel({
   return html`
     <section
       className="set-card-b set-inspector conn-panel"
-      aria-label="메신저 커넥터 상세"
+      aria-label="메신저와 외부 서비스"
       data-testid="settings-connectors-panel"
     >
       <div className="wka-h">
@@ -295,7 +298,7 @@ function ScopedConnectorPanel({
           <a href=${'#' + sharedStoragePath()}>공유 스토리지</a>
           <a href=${'#' + patchbayTriggersPath()}>Webhook·기기 연결</a>
         `}
-        ${keeperNames.length > 0 && html`
+        ${privateNames.length > 0 && html`
           <button
             type="button"
             className="conn-shortcut"
@@ -312,7 +315,7 @@ function ScopedConnectorPanel({
             MCP 서비스 ↓
           </button>
         `}
-        <a href=${'#' + (preselectedKeeper && keeperNames.includes(preselectedKeeper)
+        <a href=${'#' + (preselectedKeeper && privateNames.includes(preselectedKeeper)
           ? keeperToolsPath(preselectedKeeper) : ROUTE.keepers)}>Keeper 외부 도구</a>
       </nav>
 
@@ -414,11 +417,12 @@ function ScopedConnectorPanel({
       </div>
 
       <div ref=${oauthSummaryRef} tabIndex=${-1}>
-        <${ConnectorOAuthSummary}
-          keeperNames=${keeperNames}
+        <${ConnectorOAuthSummary} key=${JSON.stringify([epoch, preselectedKeeper])}
+          keeperNames=${privateNames}
           canAdmin=${canAdmin}
-          canManageStorage=${canManageWorkspaceContent(session)}
-          refreshNonce=${refreshNonce}
+          canManage=${canManageWorkspaceContent(session)}
+          preferred=${preselectedKeeper}
+          refreshNonce=${activityRevision}
         />
       </div>
     </section>

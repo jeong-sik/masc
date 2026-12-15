@@ -363,6 +363,33 @@ of filters or columns in memory on this screen. The original deadline remains
 in force. A restart, changed connection or answer from another tab can close
 a request.
 
+#### Check a connection without sending a message or running a tool
+
+Open **Settings → 외부 연결** (`#/settings/connectors`) and select a messenger.
+The tiles show current status. **최근 수신** and **최근 발신 확인** show recorded
+inbound messages and confirmed outbound deliveries. Select a timestamp to
+open the timeline. Passive observations, unconfirmed sends and past failures
+have separate labels. Refresh to read the latest records. Administrators see
+the Keepers they may read. Members see their own Keepers.
+
+| Question | Where to look |
+|---|---|
+| Can the bot authenticate? | An administrator with write access can choose **봇 계정 점검** in Discord, Slack or Telegram. In Slack select the shared app or a dedicated bot first. Check the actual delivery history separately for a specific channel. |
+| Can the Mac prepare to read iMessage? | **DB 점검** prepares the incoming query without reading message contents or checking sending permissions. For an access failure check the database path and Full Disk Access for the app running MASC. |
+| Did a Webhook arrive? | Expand **Webhook** for latest receipts, confirmed deliveries and problems. You can inspect them without replaying an event. |
+| Which MCP account responds? | In **MCP 서비스**, select a Keeper and search by service. Choose **계정별 점검** and press **목록 점검** on one account. The browser remembers an explicit Keeper filter per workspace and signed-in account. |
+
+Administrators with write access can check operator Keepers and their own
+Person Keepers. A Person Keeper shared by someone else for reading is excluded.
+
+**켜짐** means the service is enabled. A check compares the saved tool names
+at the time of the check with the complete list the server returns. Counts
+can match even when the names differ. The check leaves credentials and the
+saved list unchanged. Use **계정 설정** and **갱신** to update that account.
+**실제 호출 기록** shows successes and failures for this service among the
+Keeper's last 50 tool calls. Those records lack an account identifier, so
+they cannot establish permission to run a tool under a particular login.
+
 #### Subscribe to changes at a connected service
 
 1. As an administrator, open **서버 전체** and choose **변경 구독**. Select an
@@ -608,9 +635,9 @@ screenshot, device, test or diagnostic records. PPT, HWP and document readers
 can supply extracted text. Binary document attachments use their own page viewer.
 Displaying a result grants no permissions and connects no accounts.
 
-The tool list is read once, when the service attaches. Nothing re-reads it on
-a timer -- press `도구 새로고침` on the dashboard when a service has added
-tools.
+The Keeper saves a tool list when you attach the service. If the service
+changes its tools, compare the lists under **외부 연결**, then press **갱신**
+for the account you want to update.
 
 Tokens renew before they expire, by the margin the declaration names.
 

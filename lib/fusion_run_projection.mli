@@ -1,7 +1,6 @@
-(** Shared read-only projection helpers for Fusion runs and their Board
-    evidence, used by both REST ({!Server_dashboard_fusion_run_projection})
-    and GraphQL ({!Graphql_fusion_runs}) so filtering, origin matching, and
-    RFC [keeper-events-reach-their-readers] D6 non-leakage cannot drift. *)
+(** Read-only helpers for the Fusion run registry and its Board evidence.
+    The REST list and detail projections share the same Keeper visibility
+    rules and require an exact Board origin. *)
 
 type evidence_status =
   | Recorded

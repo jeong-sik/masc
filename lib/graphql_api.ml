@@ -136,8 +136,6 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "dashboardGate", Holds Masc_domain.CanReadState)
   ; ("Query", "candleLedger", Holds Masc_domain.CanReadState)
   ; ("Query", "goalCandle", Holds Masc_domain.CanAdmin)
-  ; ("Query", "fusionRuns", Holds Masc_domain.CanReadState)
-  ; ("Query", "fusionRun", Holds Masc_domain.CanReadState)
   ; ("Query", "dashboardLogs", Holds Masc_domain.CanAdmin)
   ; ("Query", "keeperSandboxLogs", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperMemoryFacts", Holds Masc_domain.CanAdmin)
@@ -845,7 +843,6 @@ let next_backing_entry_id () = Atomic.fetch_and_add backing_entry_id_counter 1
 type live_ctx = {
   workspace_config : Workspace_utils.config;
   candle_request : Graphql_candle.request;
-  fusion_runs_request : Graphql_fusion_runs.request;
   caller : Auth_gate.authenticated;
   read_cache_stats : (unit -> cache_stats_snapshot) option;
   (* The cost window over the workspace's Keepers, for a window the caller
@@ -1561,7 +1558,6 @@ let make_live_ctx ~(config : Workspace_utils.config) ~caller ?read_cache_stats
     {
       workspace_config = config;
       candle_request = Graphql_candle.create_request config;
-      fusion_runs_request = Graphql_fusion_runs.create_request ();
       caller;
       read_cache_stats;
       keeper_costs;
@@ -15223,23 +15219,6 @@ let runtime_tools_usage_query_fields =
           ; authz_state = live.authz_state
           })
 
-let fusion_runs_query_fields =
-  Graphql_fusion_runs.make_fields ~authorize:(fun ctx ~parent ~field ->
-    match authorize_entry ctx ~parent ~field with
-    | Error msg -> Error msg
-    | Ok live ->
-        (match live.reads_keeper, live.board_reader with
-         | None, _ ->
-             Error
-               (Gql_field_error.Failed "Keeper read judge is not configured")
-         | _, None ->
-             Error (Gql_field_error.Failed "Board reader is not configured")
-         | Some reads_keeper, Some reader ->
-             Ok
-               { Graphql_fusion_runs.request = live.fusion_runs_request
-               ; reader
-               ; reads_keeper
-               }))
 
 let logs_and_keeper_memory_query_fields =
   Graphql_logs_and_keeper_memory.make_fields ~authorize:(fun ctx ~parent ~field ->
@@ -18801,7 +18780,6 @@ let schema : ctx Schema.schema =
     @ keepers_query_fields
     @ candle_query_fields
     @ runtime_tools_usage_query_fields
-    @ fusion_runs_query_fields
     @ logs_and_keeper_memory_query_fields
     @ ops_core_query_fields)
 

@@ -4118,7 +4118,6 @@
 (include stanzas/test_graphql_published_artifacts.inc)
 (include stanzas/test_graphql_candle.inc)
 (include stanzas/test_graphql_runtime_tools_usage.inc)
-(include stanzas/test_graphql_fusion_runs.inc)
 (include stanzas/test_graphql_logs_and_keeper_memory.inc)
 (include stanzas/test_graphql_ops_core.inc)
 

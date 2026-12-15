@@ -572,7 +572,7 @@ class AirEngine:
         host, booking, start, end = self.effective_host(ch, cut, tz)
         if not host or start != cut or (current and host == self.effective_host(ch, now, tz)[0]):
             return None
-        if booking and booking["status"] == ShiftStatus.ON_AIR:
+        if booking and booking["status"] in (ShiftStatus.ON_AIR, ShiftStatus.COMPLETED):
             return None  # Clock rollback after the successor already took the air.
         # Confirming the scheduled presenter changes the booking identity,
         # but not the person or the time of this private reminder.
@@ -605,6 +605,12 @@ class AirEngine:
         playing = self.store.current_segment(ch.id)
         if ((playing and playing["speaker"] == host and playing["ends_at"] and now < playing["ends_at"])
                 or host in self._unavailable_for_relief(st, now, ch.id)):
+            return None
+        # Acceptance closes the invitation before the recorded reply starts.
+        # Other channels are covered above. Keep this guest's own turn, too.
+        if any(line["is_panel"] and line["speaker"] == host
+               and self._matches_programme(line, ch, self._programme_key(ch, now), now)
+               for line in self.store.queued_ownership(ch.id)):
             return None
         return True
 

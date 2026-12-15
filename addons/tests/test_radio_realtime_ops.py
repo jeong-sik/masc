@@ -302,6 +302,36 @@ enabled = {str(lounge).lower()}''')
         self.assertEqual(self.store.get_shift("main", cut)["host"], "host-b")
         self.assertIn(("return-host-b", SignalKind.SHIFT_START), await self._try_returns())
 
+    async def test_incoming_shift_waits_for_the_accepted_reply_on_its_own_channel(self):
+        self._handover_to()
+        cfg = (self.data_dir / "station.toml").read_text()
+        self._write_station(cfg.replace('panelists = ["guest-c", "guest-d"]',
+                                        'panelists = ["guest-c", "guest-d", "host-b"]'))
+        self.config.reload_strict()
+        self.air.wired_outputs.add("panel-host-b")
+        self.store.configure_returns(self.config.station, self.air.wired_outputs)
+        asked = await self._keeper("host-a", "radio_speak", {
+            "channel": "main", "text": "Ready?", "ask_guest": "host-b", "consent": True,
+        })
+        cue = ("return-host-b", SignalKind.SHIFT_PREPARE)
+        self.assertNotIn(cue, await self._try_returns())
+        result = await self._keeper("host-b", "radio_panel_reply", {
+            "ask_id": asked["structuredContent"]["panel_ask"]["ask_id"],
+            "decision": "accept", "consent": True, "text": "Here I am.",
+        })
+        self.assertFalse(result["isError"], result)
+        self.clock.advance(2)
+        await self.air.tick()
+        self.assertEqual(self.store.next_queued("main")["speaker"], "host-b")
+        self.assertNotIn(cue, await self._try_returns())
+        self.clock.now = self.store.current_segment("main")["ends_at"]
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["speaker"], "host-b")
+        self.assertNotIn(cue, await self._try_returns())
+        self.clock.now = self.store.current_segment("main")["ends_at"]
+        await self.air.tick()
+        self.assertIn(cue, await self._try_returns())
+
     async def test_incoming_shift_no_shared_wire_or_other_channel_interruption(self):
         self._handover_to(lounge=True)
         await self.air.tick()
@@ -438,6 +468,19 @@ enabled = {str(lounge).lower()}''')
 
     async def test_incoming_shift_does_not_cancel_a_different_guests_wire(self):
         await self._incoming_during_question("guest-c")
+
+    async def test_incoming_shift_cannot_prepare_a_completed_slot_after_clock_rollback(self):
+        cut = self._handover_to()
+        # First start at the cut, so no earlier receipt can mask a stale wake.
+        self.clock.now = cut
+        await self.air.tick()
+        shift = self.store.get_shift("main", cut)
+        self.clock.now = shift["slot_end"]
+        await self.air.tick()
+        self.assertEqual(self.store.get_shift("main", cut)["status"], "completed")
+        self.clock.now = cut - 30
+        await self.air.tick()
+        self.assertFalse(self._preparations())
 
     async def test_incoming_shift_reboot_keeps_the_same_receipt(self):
         self._handover_to()

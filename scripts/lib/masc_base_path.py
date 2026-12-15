@@ -1,15 +1,15 @@
-"""The MASC base path a script works on: its flag, or ``MASC_BASE_PATH``.
+"""The MASC base path a script works on, named by its flag.
 
-There is no home-directory or cwd default. A script that guesses a base path
-reads or edits a workspace nobody named and reports confident numbers about
-it, so a caller with neither a flag nor ``MASC_BASE_PATH`` must stop.
+There is no environment, home-directory or cwd default. A script that guesses
+a base path reads or edits a workspace nobody named and reports confident
+numbers about it, so a caller that names none must stop.
 
 The value is taken as written and made absolute against the caller's cwd, so
 a child process started elsewhere reads the same directory. Nothing else of
 the server's own normalisation is repeated here: a second reading of what
 ``~`` or a trailing ``.masc`` means could disagree with the server the script
-is measuring. A shell expands a tilde before argv and before ``export``, so
-one that reaches this module was quoted; it is reported, not interpreted.
+is measuring. A shell expands a tilde before argv, so one that reaches this
+module was quoted; it is reported, not interpreted.
 """
 
 from __future__ import annotations
@@ -19,8 +19,6 @@ import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-
-ENV_KEY = "MASC_BASE_PATH"
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,20 +43,14 @@ def read_path_flag(raw: str) -> Path | Unexpanded | None:
 
 
 def resolve(flag_value: str | None) -> Path | Unexpanded | None:
-    """The base path named by the flag; without a flag, by ``MASC_BASE_PATH``.
-
-    ``None`` when nothing is named. A blank value names nothing, and a flag
-    that was passed is never replaced by the environment, so
-    ``--base-path ""`` is ``None`` rather than a silent switch to another
-    workspace.
-    """
-    raw = os.environ.get(ENV_KEY, "") if flag_value is None else flag_value
-    return read_path_flag(raw)
+    """The base path the flag names; ``None`` when the flag was not passed or
+    its value is blank."""
+    return None if flag_value is None else read_path_flag(flag_value)
 
 
 def required(flag: str) -> str:
     """The message for a caller whose :func:`resolve` named nothing."""
-    return f"{flag} or {ENV_KEY} is required"
+    return f"{flag} is required"
 
 
 def require(parser: argparse.ArgumentParser, flag_value: str | None, flag: str) -> Path:
@@ -76,16 +68,23 @@ def require_subpath(
     flag_value: str | None,
     flag: str,
     *relative_under_base: str,
+    base_value: str | None,
+    base_flag: str,
 ) -> Path:
     """The path named by ``flag_value``; when ``flag_value`` is ``None``,
-    ``relative_under_base`` under the ``MASC_BASE_PATH`` directory.
+    ``relative_under_base`` under the base path ``base_value`` names.
 
-    A blank ``flag_value`` names nothing (and does not fall back to
-    ``MASC_BASE_PATH``); an unexpanded leading tilde is refused with the same
+    A blank ``flag_value`` names nothing and does not fall back to the base;
+    an unexpanded leading tilde in either value is refused with the same
     message as :func:`require`.
     """
     if flag_value is None:
-        return require(parser, None, flag).joinpath(*relative_under_base)
+        base = resolve(base_value)
+        if base is None:
+            parser.error(f"{flag} or {base_flag} is required")
+        if isinstance(base, Unexpanded):
+            parser.error(base.message())
+        return base.joinpath(*relative_under_base)
     parsed = read_path_flag(flag_value)
     if parsed is None:
         parser.error(required(flag))

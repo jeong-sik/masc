@@ -227,9 +227,14 @@ def measure(target: Target, runs: int, timeout: float) -> tuple[str, dict[str, i
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
+        "--base-path",
+        default=None,
+        help="MASC base path; --config defaults to <base-path>/.masc/config/runtime.toml",
+    )
+    parser.add_argument(
         "--config",
         default=None,
-        help="runtime.toml to read (default: MASC_BASE_PATH/.masc/config/runtime.toml)",
+        help="runtime.toml to read (default: <base-path>/.masc/config/runtime.toml)",
     )
     parser.add_argument("-n", "--runs", type=int, default=5)
     parser.add_argument("--timeout", type=float, default=180.0)
@@ -246,11 +251,18 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    # SSOT-R6 (#31902): the runtime root comes from --config or MASC_BASE_PATH,
+    # SSOT-R6 (#31902): the runtime root comes from --config or --base-path,
     # never from a path under the home directory.
     args.config = str(
         masc_base_path.require_subpath(
-            parser, args.config, "--config", ".masc", "config", "runtime.toml"
+            parser,
+            args.config,
+            "--config",
+            ".masc",
+            "config",
+            "runtime.toml",
+            base_value=args.base_path,
+            base_flag="--base-path",
         )
     )
 

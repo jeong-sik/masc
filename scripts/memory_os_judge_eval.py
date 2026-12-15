@@ -437,12 +437,18 @@ def deterministic_sample(items: list, n: int) -> list:
 
 
 def config_path(
-    ap: argparse.ArgumentParser, named: str | None, leaf: str, flag: str
+    ap: argparse.ArgumentParser,
+    named: str | None,
+    leaf: str,
+    flag: str,
+    base: str | None,
 ) -> str:
-    """[named] as given; unnamed, [leaf] under MASC_BASE_PATH/.masc/config.
-    A usage error when it is unnamed and no base is set."""
+    """[named] as given; unnamed, [leaf] under <base>/.masc/config.
+    A usage error when it is unnamed and no base is named."""
     return str(
-        masc_base_path.require_subpath(ap, named, flag, ".masc", "config", leaf)
+        masc_base_path.require_subpath(
+            ap, named, flag, ".masc", "config", leaf, base_value=base, base_flag="--base-path"
+        )
     )
 
 
@@ -452,15 +458,21 @@ def main() -> int:
         "--mode", choices=["calibrate", "measure", "relabel"], default="calibrate"
     )
     ap.add_argument(
+        "--base-path",
+        default=None,
+        help="MASC base path; --store-dir and --runtime-config default under "
+        "<base-path>/.masc/config",
+    )
+    ap.add_argument(
         "--store-dir",
         default=None,
-        help="keeper fact store (default: MASC_BASE_PATH/.masc/config/keepers)",
+        help="keeper fact store (default: <base-path>/.masc/config/keepers)",
     )
     ap.add_argument(
         "--runtime-config",
         default=None,
         help="masc runtime.toml that defines the judge provider "
-        "(default: MASC_BASE_PATH/.masc/config/runtime.toml)",
+        "(default: <base-path>/.masc/config/runtime.toml)",
     )
     ap.add_argument(
         "--judge-provider",
@@ -481,13 +493,15 @@ def main() -> int:
     ap.add_argument("--out", default="", help="relabel mode: output JSONL path")
     args = ap.parse_args()
 
-    runtime_config = config_path(ap, args.runtime_config, "runtime.toml", "--runtime-config")
+    runtime_config = config_path(
+        ap, args.runtime_config, "runtime.toml", "--runtime-config", args.base_path
+    )
     # A calibrate run reads no fact store, so it is not refused for lacking
     # one. The other modes learn it before any judge call is paid for.
     store_dir = (
         None
         if args.mode == "calibrate"
-        else config_path(ap, args.store_dir, "keepers", "--store-dir")
+        else config_path(ap, args.store_dir, "keepers", "--store-dir", args.base_path)
     )
 
     cfg = load_runtime_cfg(runtime_config)

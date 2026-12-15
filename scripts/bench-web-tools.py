@@ -167,22 +167,22 @@ def probe_ollama(api_key: str, query: str) -> dict[str, Any]:
     return record
 
 
-def token_candidates() -> tuple[list[tuple[str, str]], list[str]]:
+def token_candidates(base_flag: str | None) -> tuple[list[tuple[str, str]], list[str]]:
     """Bearer token candidates, most likely first: MASC_MCP_TOKEN env,
     then every ``<base>/.masc/auth/*.token`` file newest-first (tokens
     rotate, so a stale env value must not end the search). ``<base>`` is
-    MASC_BASE_PATH; without it no token file is searched and the second
-    list says so. Returns (label-for-evidence, token value) pairs and the
-    sources that were not searched; labels never carry the value."""
+    the ``--base-path`` value; without it no token file is searched and the
+    second list says so. Returns (label-for-evidence, token value) pairs and
+    the sources that were not searched; labels never carry the value."""
     pairs: list[tuple[str, str]] = []
     from_env = os.environ.get("MASC_MCP_TOKEN")
     if from_env:
         pairs.append(("env:MASC_MCP_TOKEN", from_env.strip()))
-    base = masc_base_path.resolve(None)
+    base = masc_base_path.resolve(base_flag)
     if base is None:
-        return pairs, [f"token files not searched: {masc_base_path.ENV_KEY} is unset"]
+        return pairs, ["token files not searched: --base-path not given"]
     if isinstance(base, masc_base_path.Unexpanded):
-        return pairs, [f"token files not searched: {masc_base_path.ENV_KEY} {base.message()}"]
+        return pairs, [f"token files not searched: --base-path {base.message()}"]
     files = glob.glob(os.path.join(base, ".masc", "auth", "*.token"))
     for path in sorted(files, key=os.path.getmtime, reverse=True):
         with open(path, encoding="utf-8") as handle:
@@ -260,12 +260,12 @@ def content_duplication(payload_text: str) -> dict[str, Any]:
     }
 
 
-def authenticated_client(url: str) -> tuple[McpClient, dict[str, Any]]:
+def authenticated_client(url: str, base_flag: str | None) -> tuple[McpClient, dict[str, Any]]:
     """Try each token candidate until initialize succeeds. Auth failures
     per candidate are recorded, not swallowed; exhausting all candidates
     raises with the full attempt trail."""
     attempts: list[str] = []
-    candidates, unsearched = token_candidates()
+    candidates, unsearched = token_candidates(base_flag)
     for label, token in candidates or [("no-token", "")]:
         client = McpClient(url, token or None)
         try:
@@ -289,8 +289,8 @@ def authenticated_client(url: str) -> tuple[McpClient, dict[str, Any]]:
     raise RuntimeError("no token candidate accepted: " + " | ".join(attempts + unsearched))
 
 
-def probe_mcp(url: str) -> dict[str, Any]:
-    client, record = authenticated_client(url)
+def probe_mcp(url: str, base_flag: str | None) -> dict[str, Any]:
+    client, record = authenticated_client(url, base_flag)
     record["url"] = url
 
     listing, _, _ = client.rpc("tools/list", {})
@@ -347,6 +347,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("-o", "--output", required=True, help="evidence JSON path")
     parser.add_argument(
+        "--base-path",
+        help="MASC base path whose .masc/auth/*.token files are tried after MASC_MCP_TOKEN; "
+        "without it no token file is searched",
+    )
+    parser.add_argument(
         "--searxng-url",
         help="base address of the SearXNG to probe, as web_search.searxng_url names it; "
         "without it the SearXNG probe is recorded as skipped",
@@ -373,7 +378,7 @@ def main() -> None:
             if (ollama_key := os.environ.get("OLLAMA_API_KEY"))
             else {"skipped": "OLLAMA_API_KEY absent"},
         },
-        "mcp_tool": probe(probe_mcp, MCP_URL),
+        "mcp_tool": probe(probe_mcp, MCP_URL, args.base_path),
     }
     Path(args.output).parent.mkdir(parents=True, exist_ok=True)
     with open(args.output, "w", encoding="utf-8") as handle:

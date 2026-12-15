@@ -1,8 +1,10 @@
 """A running order is only a private suggestion for one programme occurrence."""
 
+from contextlib import contextmanager
 import json
 from pathlib import Path
 import sys
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_news_handoff import NewsDeskCase
@@ -161,3 +163,72 @@ class PreparationTests(NewsDeskCase):
         self.assertNotIn(self.copy, str(await self.worker.call("lane_observe", {})))
         self.assertNotIn(self.copy, str(await self.call("relief-e", "radio_status", {"channel": "main"})))
         self.assertFalse(self.voice.calls)
+
+    async def test_guest_visibility_follows_a_different_channels_mid_show_handover(self):
+        self.station.write_text(self.schedule.replace(
+            'hosts = ["host-a", "host-b"]', 'hosts = ["host-a", "host-b", "guest-c", "guest-d"]',
+        ).replace('end_hour = 20\ntitle = "Lounge Hour"\nhost = "host-b"\npanelists = ["guest-c"]',
+                  'end_hour = 19\ntitle = "First"\nhost = "guest-c"\n'
+                  '[[channels.shows]]\nindex = 1\nstart_hour = 19\nend_hour = 20\n'
+                  'title = "Second"\nhost = "guest-d"'))
+        self.cfg.reload_strict()
+        self.clock.advance(-601)
+        await self.write((await self.read())["brief_revision"])
+        self.assertNotIn("preparation", (await self.status("guest-c"))["next_show"])
+        self.assertIn("preparation", (await self.status("guest-d"))["next_show"])
+        self.clock.advance(3601)
+        self.assertNotIn("preparation", (await self.status("guest-d"))["show"])
+        self.assertIn("preparation", (await self.status("guest-c"))["show"])
+        await self.air.speak(channel="main", actor="host-a", text="이제 어떻게 들리세요?",
+                             consent=True, ask_guest="guest-c")
+        reply = await self.call("guest-c", "radio_inbox", {"include_history": False})
+        question = reply["structuredContent"]["questions"][0]
+        self.assertEqual(question["show"]["preparation"]["body"], self.copy)
+
+    async def test_inviting_and_confirming_the_scheduled_host_does_not_change_their_copy(self):
+        self.clock.advance(-901)
+        original = await self.write((await self.read())["brief_revision"])
+        invite = await self.call("host-b", "radio_shifts", {
+            "action": "book", "channel": "main", "slot_index": 0, "host": "host-a",
+        })
+        self.assertFalse(invite.get("isError"), invite)
+        row = invite["structuredContent"]["shift"]
+        self.assertEqual(row["status"], "invited")
+        self.assertEqual(await self.read(), original)
+        second = await self.write(original["brief_revision"], "host-a", body="다음 질문")
+        accept = await self.call("host-a", "radio_shifts", {"action": "accept", "shift_id": row["id"]})
+        self.assertFalse(accept.get("isError"), accept)
+        self.assertEqual(await self.read(), second)
+        self.clock.advance(301)
+        await self.air.tick()
+        self.assertEqual(await self.read(), second)
+
+    async def test_revalidate_after_the_write_lock_when_the_show_ends_or_the_desk_changes(self):
+        current = await self.read()
+        before = self.clock()
+        original = self.store.transaction
+
+        for change in ("end", "remove_editor", "change_show", "broken_config"):
+            self.clock.now = before
+            self.station.write_text(self.schedule)
+            self.cfg.reload_strict()
+
+            @contextmanager
+            def lock():
+                with original():
+                    if change == "end":
+                        self.clock.now = current["slot_end"]
+                    elif change == "remove_editor":
+                        self.station.write_text(self.schedule.replace('"news-cal", ', ""))
+                    elif change == "change_show":
+                        self.station.write_text(self.schedule.replace('title = "Evening Talk"',
+                                                                      'title = "Special Edition"'))
+                    else:
+                        self.station.write_text("invalid [")
+                    yield
+
+            args = {**self.slot, "action": "prepare", "brief_revision": current["brief_revision"], "body": self.copy}
+            with self.subTest(change=change), patch.object(self.store, "transaction", lock):
+                result = await self.call("news-cal", args=args)
+                self.assertTrue(result["isError"], result)
+                self.assertEqual(self.store.db.execute("SELECT count(*) FROM programme_briefs").fetchone()[0], 0)

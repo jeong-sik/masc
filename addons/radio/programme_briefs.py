@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from inputs import Refusal, fields, require_int, require_str
-from models import ChannelConfig, SlotFormat, identity, plain, slug
+from models import ChannelConfig, SlotFormat, StationConfig, identity, plain, slug
 
 if TYPE_CHECKING:
     from air import AirEngine
@@ -26,8 +26,7 @@ class Occurrence:
     key: str
 
 
-def occurrence(air: AirEngine, ch: ChannelConfig, start: int) -> Occurrence | None:
-    st = air.config.station
+def occurrence(air: AirEngine, st: StationConfig, ch: ChannelConfig, start: int) -> Occurrence | None:
     if not ch.enabled or air.config.last_error:
         return None
     show, left, end = ch.current_show(start, st.tz())
@@ -36,9 +35,9 @@ def occurrence(air: AirEngine, ch: ChannelConfig, start: int) -> Occurrence | No
     host, shift, _, _ = air.effective_host(ch, start, st.tz())
     if not host:
         return None
-    # A recurring presenter's on-air row is created only at the boundary.
-    # A replacement's accepted booking is already stable before the shift.
-    booking = shift["programme_booking_id"] if shift and shift["host"] == host else None
+    # Inviting or confirming the scheduled presenter doesn't change the team.
+    # For a substitute, bind the copy to that specific accepted assignment.
+    booking = shift["programme_booking_id"] if shift and host != ch.active_host(start, st.tz()) else None
     key = identity("radio-brief-v1", ch.id, show.to_keeper(start, end, st.credits), st.language, host, booking)
     return Occurrence(ch.id, start, end, show.title, host, show.panelists, key)
 
@@ -60,13 +59,12 @@ class ProgrammeBriefs:
         return version, {"author": row["author"], "prepared_at": row["created_at"],
                          "body": row["body"], "untrusted_content": True}
 
-    def for_show(self, actor, ch, start):
-        slot = occurrence(self.air, ch, start)
+    def for_show(self, actor, st, ch, start, *, at):
+        slot = occurrence(self.air, st, ch, start)
         if not slot:
             return {}
-        st = self.air.config.station
         if not st.is_newsroom(actor) and actor != slot.host:
-            if actor not in slot.panel or actor in self.air.busy_hosts(st, start, ch.id):
+            if actor not in slot.panel or actor in self.air.busy_hosts(st, at, ch.id):
                 return {}
         _, note = self._latest(slot)
         return {"preparation": note} if note else {}
@@ -84,21 +82,29 @@ class ProgrammeBriefs:
         if action == "prepare":
             required.append("body")
         fields(args, required)
-        st = self.air.config.station
-        ch = st.channel(slug(require_str(args["channel"], "channel", max_len=64), "channel"))
+        channel = slug(require_str(args["channel"], "channel", max_len=64), "channel")
+        # Leave room for the following local midnight in datetime's last year.
         start = require_int(args["slot_start"], "slot_start", minimum=0, maximum=253402128000)
-        slot = occurrence(self.air, ch, start)
-        now = float(self.air.clock())
-        if not slot or now >= slot.end:
-            raise Refusal("no_programme", "Choose the exact start of an active or upcoming hosted show")
-        if actor != slot.host and not st.is_newsroom(actor):
-            raise Refusal("unauthorized_host", "Only the assigned presenter and newsroom can edit working copy")
+
+        def resolve():
+            st = self.air.config.station
+            slot = occurrence(self.air, st, st.channel(channel), start)
+            now = float(self.air.clock())
+            if not slot or now >= slot.end:
+                raise Refusal("no_programme", "Choose the exact start of an active or upcoming hosted show")
+            if actor != slot.host and not st.is_newsroom(actor):
+                raise Refusal("unauthorized_host", "Only the assigned presenter and newsroom can edit working copy")
+            return slot, now
+
         if action == "brief":
+            slot, _ = resolve()
             return self._view(slot, *self._latest(slot))
 
         revision = require_str(args["brief_revision"], "brief_revision", max_len=64)
         body = plain(require_str(args["body"], "body", max_len=1200), 1200) if action == "prepare" else None
         with self.store.transaction():
+            # Acquiring the SQLite writer can outlast a slot or a roster change.
+            slot, now = resolve()
             version, note = self._latest(slot)
             if revision != identity(slot.key, version):
                 raise Refusal("stale_brief", "Read the current programme and copy before editing")

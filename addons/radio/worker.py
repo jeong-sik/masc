@@ -979,7 +979,7 @@ class RadioWorker:
             }
         next_show = None if self.config.last_error else ch.next_show(now, tz, st.credits, for_keeper=True)
         if next_show:
-            next_show.update(self.briefs.for_show(actor, ch, next_show["start"]))
+            next_show.update(self.briefs.for_show(actor, st, ch, next_show["start"], at=next_show["start"]))
             scheduled = ch.active_host(next_show["start"], tz)
             host, booking, _, _ = self.air.effective_host(ch, next_show["start"], tz)
             if host is None or host != next_show["host"]:
@@ -1151,7 +1151,7 @@ class RadioWorker:
                 "show": (
                     {
                         **show.to_keeper(slot_start, slot_end, st.credits),
-                        **self.briefs.for_show(actor, ch, slot_start),
+                        **self.briefs.for_show(actor, st, ch, slot_start, at=now),
                         **(
                             {"host": active_host, "credit": st.participant_credit(active_host)}
                             if active_host != show.host else {}
@@ -1305,7 +1305,7 @@ class RadioWorker:
                 # while the host's private speech directions stay with the host.
                 show_info = show.to_keeper(s_ts, e_ts, st.credits) if show else {"title": ch.name}
                 if show:
-                    show_info.update(self.briefs.for_show(actor, ch, s_ts))
+                    show_info.update(self.briefs.for_show(actor, st, ch, s_ts, at=now))
                 if show and ask["host"] != show.host:
                     show_info["host"] = ask["host"]
                     show_info["credit"] = st.participant_credit(ask["host"])

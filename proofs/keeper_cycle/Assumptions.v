@@ -64,3 +64,11 @@ Print Assumptions Checkpoint.unconfirmed_retained.
 Print Assumptions Checkpoint.no_checkpoint_receipt.
 Print Assumptions Checkpoint.checkpoint_queue_check_iff.
 Print Assumptions Checkpoint.dropped_observation_mutant.
+Print Assumptions Exit.authority.
+Print Assumptions Exit.failure_receipt.
+Print Assumptions Exit.announced.
+Print Assumptions Exit.progressed.
+Print Assumptions Composition.Service.service_iff.
+Print Assumptions Composition.Service.announcement_iff.
+Print Assumptions Composition.Service.provider_service.
+Print Assumptions Composition.Service.checkpoint_control.

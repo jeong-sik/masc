@@ -56,6 +56,42 @@ exercise these effects with the default 30-minute base and monotonic
 completion times. [The RFC](../rfc/RFC-keeper-reaction-and-queue.md) describes
 follow-up work in section 4.3 and idle intervals in section 4.4.
 
+## What happens when a turn ends?
+
+[Keeper_heartbeat_loop](../../lib/keeper/keeper_heartbeat_loop.ml) reads
+the cycle result once. The extracted `Exit.batch` selects which inputs
+the turn may acknowledge. `Exit.continuation` determines how to record
+the outcome of an approval handed to that turn. `Exit.finish` reads the
+queue error flag after all attempts. An error reports a crashed cycle
+and suppresses the success announcement. Receipts already committed
+remain in the queue history.
+
+| Exit | Inputs eligible for ACK | Approval continuation | Cycle without a queue error |
+| --- | --- | --- | --- |
+| Completed | All | Record | Successful with announcement |
+| Checkpoint | Delivered attention | Record | Successful |
+| Roll-over or input required | None | Keep | Successful |
+| Failed | None | Record failure if the provider answered, otherwise keep | Failed |
+| Rested | None | Keep | Rested |
+| Skipped, cancelled or absent | None | Keep | Without turn |
+
+An eligible input still needs its own terminal. In particular, an
+approval needs its own successful continuation projection. A failure
+after the provider answered can settle the continuation without
+granting authority to remove a queue entry.
+
+[Service.provider_service](../../proofs/keeper_cycle/Composition.v)
+relates admission, tool rounds and the recorded turn phase to the
+receipt batch. It covers the modeled provider-return paths when the
+runtime stop reason survives finalization, including installed input
+waits. The adapter supplies matching observations of that turn, the
+ordered revalidated selections, honest per-entry results and the queue
+failure flag. The theorem does not establish whether a provider returned,
+whether finalization succeeded, or whether the announcement arrived.
+`Service.service_iff` includes roll-over, preemption and failed cycles.
+`Service.checkpoint_control` exhibits a successful checkpoint that
+releases the queue after withdrawal while leaving the schedule unserved.
+
 ## What proves schedule service?
 
 Dispatch revalidates the admitted sources. A selection withdrawn before

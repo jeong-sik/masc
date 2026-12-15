@@ -175,3 +175,40 @@ module Checkpoint :
 
   val decide : source -> bool -> action
  end
+
+module Exit :
+ sig
+  type ('meta, 'route) outcome =
+  | Completed of 'meta
+  | Checkpointed
+  | Rolled_over
+  | Input_required
+  | Failed of 'route
+  | Rested
+  | Without_turn
+
+  type disposition =
+  | Batch_ack_completed
+  | Batch_ack_attention_only
+  | Batch_no_action
+
+  type 'route settlement =
+  | Recorded
+  | After_answer of 'route
+  | Pending
+
+  type 'meta report =
+  | Success of 'meta option
+  | Failure
+  | Rest
+  | Inactive
+  | Queue_failure
+
+  val records : disposition -> bool
+
+  val batch : ('a1, 'a2) outcome -> disposition
+
+  val continuation : ('a2 -> bool) -> ('a1, 'a2) outcome -> 'a2 settlement
+
+  val finish : ('a1, 'a2) outcome -> bool -> 'a1 report
+ end

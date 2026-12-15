@@ -10,4 +10,5 @@ Extraction "keeper_cycle_laws.ml"
   Cadence.served Cadence.settle Cadence.next_cycle Cadence.retry_at_boundary
   Cadence.stage Cadence.advance
   Receipt.summarize Receipt.settled Receipt.complete
-  Checkpoint.may_ack Checkpoint.decide.
+  Checkpoint.may_ack Checkpoint.decide
+  Exit.batch Exit.records Exit.continuation Exit.finish.

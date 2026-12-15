@@ -4,6 +4,8 @@
 From Coq Require Import Bool List.
 From MascKeeperHeartbeat Require KeeperHeartbeatLaws.
 From MascKeeperCycle Require KeeperCycleLaws.
+From MascKeeperStateMachine Require KeeperStateMachineLaws.
+From MascTurnPhase Require Composition.
 Import ListNotations.
 Module H := KeeperHeartbeatLaws.
 Module K := KeeperCycleLaws.
@@ -235,3 +237,132 @@ Proof.
     by (apply R.delivered_iff; auto).
   unfold outcome. rewrite D. repeat split; reflexivity.
 Qed.
+
+(** Queue disposition and the final cycle report share one outcome.
+    Each admitted member carries its own observed result. A missing
+    continuation or failed terminal write is represented by Retained.
+    A schedule is always preserved through a checkpoint. *)
+Module Service.
+Module X := K.Exit.
+Module A := K.Checkpoint.
+Inductive family := Schedule | Work | Attention.
+Record member := Member {
+  source : family;
+  withdrawn : bool;
+  attempted : R.terminal
+}.
+
+Definition policy f :=
+  match f with
+  | Schedule | Work => A.Preserve_and_rotate
+  | Attention => A.Attention_delivered
+  end.
+Definition scheduled m := match source m with Schedule => true | _ => false end.
+Definition settle d m :=
+  match d with
+  | X.Batch_ack_completed => attempted m
+  | X.Batch_ack_attention_only =>
+      A.terminal (policy (source m)) (withdrawn m) (attempted m)
+  | X.Batch_no_action => R.Retained
+  end.
+
+Section Cycle.
+Context {Meta Route : Type}.
+Definition terminals (x : X.outcome Meta Route) rows :=
+  map (settle (X.batch x)) rows.
+Definition served x failed rows :=
+  C.served (X.status (X.finish x failed))
+    (R.complete (R.summarize (terminals x rows))) (existsb scheduled rows).
+
+Lemma due_completed (x : X.outcome Meta Route) m :
+  scheduled m = true -> settle (X.batch x) m = R.Confirmed ->
+  exists meta, x = X.Completed meta.
+Proof.
+  destruct m as [[] [] t], x; cbn; intros; try discriminate; eauto.
+Qed.
+
+Theorem service_iff x failed rows :
+  served x failed rows = true <->
+  (exists meta, x = X.Completed meta) /\ failed = false /\
+  (exists m, In m rows /\ scheduled m = true) /\
+  (forall m, In m rows -> attempted m = R.Confirmed).
+Proof.
+  unfold served, terminals. rewrite R.service_iff, existsb_exists.
+  split.
+  - intros [Success [_ [All [m [I Due]]]]].
+    destruct (due_completed x m Due (All _ (in_map _ _ _ I))) as [meta ->].
+    destruct failed; [discriminate|]. split; [eauto|].
+    split; [reflexivity|]. split; [eauto|].
+    intros n J. exact (All _ (in_map _ _ _ J)).
+  - intros [[meta ->] [-> [[m [I Due]] Each]]].
+    split; [reflexivity|]. split.
+    + intro Empty. pose proof (in_map (settle (X.batch (@X.Completed Meta Route meta))) rows m I)
+        as Seen. rewrite Empty in Seen. contradiction.
+    + split; [|eauto]. intros t J. apply in_map_iff in J as [n [<- H]]. exact (Each n H).
+Qed.
+
+Theorem announcement_iff x failed rows :
+  served x failed rows = true <->
+  (exists m, X.finish x failed = X.Success (Some m)) /\
+  (exists m, In m rows /\ scheduled m = true) /\
+  (forall m, In m rows -> attempted m = R.Confirmed).
+Proof.
+  rewrite service_iff. split.
+  - intros [[m E] [Ok Rest]]. split; [exists m; now apply X.announced|exact Rest].
+  - intros [[m Announce] Rest]. apply X.announced in Announce as [E Ok].
+    split; [now exists m|now split].
+Qed.
+End Cycle.
+
+Module D := MascTurnPhase.Composition.Provider.
+Module S := KeeperStateMachineLaws.
+Module G := MascTurnPhase.Composition.G.
+Module F := MascTurnPhase.Composition.F.
+
+(** Runtime_agent.Completed, a typed checkpoint, and the two paths to
+    input wait after installation. Roll-over, failure and preemption
+    are covered by service_iff, outside this provider-return projection. *)
+Definition result plan r : X.outcome unit unit :=
+  match plan with
+  | S.Phase_executable S.Running =>
+    match r with
+    | D.Answer => X.Completed tt
+    | D.Checkpoint => X.Checkpointed
+    | D.AwaitInput | D.InputError => X.Input_required
+    end
+  | _ => X.Without_turn
+  end.
+
+Lemma completion plan r :
+  (exists m, result plan r = X.Completed m) <->
+  plan = S.Phase_executable S.Running /\ D.deferred r = false.
+Proof.
+  split.
+  - intros [[] E]. destruct plan as [| |p|p]; try discriminate.
+    destruct p,r; cbn in *; try discriminate; auto.
+  - intros [-> E]. destruct r; try discriminate. now exists tt.
+Qed.
+
+Theorem provider_service {Entry : Type} stopped phase (lookup : unit -> option Entry)
+    intervals r failed rows :
+  let plan := S.plan_turn S.can_execute_turn stopped phase lookup in
+  served (result plan r) failed rows = true <->
+  G.follows F.init_composite (D.audit plan intervals r) (D.outcome r) /\
+  D.observed D.idle (D.entering :: D.installed :: D.executing :: D.observations intervals) /\
+  D.deferred r = false /\ failed = false /\
+  (exists m, In m rows /\ scheduled m = true) /\
+  (forall m, In m rows -> attempted m = R.Confirmed).
+Proof.
+  cbv zeta. rewrite service_iff, completion, S.plan_from_one_entry,
+    (D.dispatch_iff stopped phase lookup).
+  destruct (D.close_running intervals r) as [_ [Obs _]]. tauto.
+Qed.
+
+Theorem checkpoint_control :
+  let x := @X.Checkpointed unit unit in
+  let rows := [Member Attention false R.Confirmed; Member Schedule true R.Confirmed] in
+  X.status (X.finish x false) = C.Succeeded /\
+  R.settled (R.summarize (terminals x rows)) = true /\
+  existsb scheduled rows = true /\ served x false rows = false.
+Proof. repeat split; reflexivity. Qed.
+End Service.

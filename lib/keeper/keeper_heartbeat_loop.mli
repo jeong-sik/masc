@@ -415,6 +415,11 @@ module For_testing : sig
       peek supplies at most one input only when that vector is empty and
       the ordinary startup delay has elapsed. *)
 
+  val cycle_report :
+    queue_failed:bool -> Keeper_heartbeat_loop_cycle.cycle_outcome option ->
+    keepalive_cycle_status * keeper_meta option
+  (** Final status and optional success announcement after queue settlement. *)
+
   val settle_hitl_continuations :
     base_path:string -> keeper_name:string ->
     cycle_outcome:Keeper_heartbeat_loop_cycle.cycle_outcome option ->

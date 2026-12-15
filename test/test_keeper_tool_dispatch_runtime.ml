@@ -830,6 +830,53 @@ let test_discord_surface_read_channel_selection_causes () =
       write_file path "{";
       check_failure "unreadable binding" [] "internal_error" "runtime_failure")
 
+(* keeper_surface_read mode=thread, surface=slack. Everything below is refused
+   before a channel is chosen, a token is read or Slack is called, so no
+   binding store, token file or network is involved. *)
+let test_slack_thread_read_refuses_bad_input_before_any_io () =
+  with_exec_fixture
+    "keeper_surface_read_slack_thread_validation"
+    (fun ~config ~meta ~publication_recovery:_ ~ctx_work:_ ->
+      let run fields =
+        Masc.Keeper_tool_in_process_runtime.handle_surface_read_with_outcome
+          ~config ~meta ~args:(`Assoc (("mode", `String "thread") :: fields))
+      in
+      let check_refused label fields =
+        let result = run fields in
+        let code =
+          Yojson.Safe.Util.(member "error_code" (parse_json result.raw_output) |> to_string)
+        in
+        check string (label ^ " code") "validation_error" code;
+        match result.disposition with
+        | Tool_result.Failed class_ ->
+          check string (label ^ " class") "policy_rejection"
+            (Tool_result.tool_failure_class_to_string class_)
+        | Tool_result.Completed () | Tool_result.Deferred () ->
+          fail (label ^ " unexpectedly completed")
+      in
+      let slack = "surface", `String "slack" in
+      let ts = "thread_ts", `String "1700000000.000100" in
+      check_refused "wrong surface" [ "surface", `String "discord"; ts ];
+      check_refused "no surface" [ ts ];
+      check_refused "no thread_ts" [ slack ];
+      check_refused "thread_ts not a string" [ slack; "thread_ts", `Int 1 ];
+      check_refused "thread_ts not a ts" [ slack; "thread_ts", `String "yesterday" ];
+      check_refused "empty cursor" [ slack; ts; "cursor", `String "" ])
+
+let test_slack_thread_read_rest_errors_map_to_codes () =
+  let module Rest = Slack_rest_client in
+  List.iter
+    (fun (label, error, expected) ->
+      check string label expected
+        (Tool_args.error_code_to_string
+           (Masc.Keeper_slack_thread_read.error_code_of_rest_error error)))
+    [ "network", Rest.Network "dns", "external_service_unavailable"
+    ; "HTTP 429", Rest.Http_status { code = 429; body = "" }, "rate_limited"
+    ; "HTTP 500", Rest.Http_status { code = 500; body = "" }, "external_service_unavailable"
+    ; "Slack refusal", Rest.Slack_api { error = "not_in_channel" }, "precondition_failed"
+    ; "unusable response", Rest.Other "body", "internal_error"
+    ]
+
 let test_board_runtime_rejects_unknown_route () =
   let meta = make_meta ~name:"keeper-board-runtime-guard" () in
   let raw =
@@ -8738,6 +8785,10 @@ let () =
         test_discord_surface_read_rest_failure_causes;
       test_case "Discord surface Read selects typed channel causes" `Quick
         test_discord_surface_read_channel_selection_causes;
+      test_case "Slack thread Read refuses bad input before any I/O" `Quick
+        test_slack_thread_read_refuses_bad_input_before_any_io;
+      test_case "Slack thread Read maps REST errors to tool error codes" `Quick
+        test_slack_thread_read_rest_errors_map_to_codes;
       test_case "Discord server lists join ids and names" `Quick
         test_discord_server_lists_join_ids_and_names;
       test_case "missing file is failure" `Quick

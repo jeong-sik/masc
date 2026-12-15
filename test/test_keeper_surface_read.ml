@@ -10,6 +10,8 @@ open Alcotest
 module Store = Masc.Keeper_chat_store
 module SR = Masc.Keeper_surface_read
 module Cursor = Masc.Keeper_chat_history_page
+module TR = Masc.Keeper_slack_thread_read
+module Rest = Slack_rest_client
 
 let fixture_cursor =
   let path = Filename.temp_file "surface-page-cursor" ".jsonl" in
@@ -423,6 +425,73 @@ let test_known_lanes_still_read_with_bindings () =
   check int "core lane reads as before" 1
     (to_int (member "lane_row_count" json))
 
+(* mode = "thread": the pure half of the Slack thread read. The channel
+   choice, the token and the Slack call are the runtime's and are covered by
+   the Slack REST client tests; here a page becomes JSON and a ts is parsed. *)
+
+let test_thread_ts_accepts_a_slack_message_ts () =
+  match TR.thread_ts_of_string "1700000000.000100" with
+  | Ok thread_ts ->
+    check string "round trip" "1700000000.000100" (TR.thread_ts_to_string thread_ts)
+  | Error message -> failf "expected Ok, got %s" message
+
+let test_thread_ts_refuses_anything_else () =
+  List.iter
+    (fun raw ->
+      match TR.thread_ts_of_string raw with
+      | Error _ -> ()
+      | Ok _ -> failf "expected %S to be refused" raw)
+    [ ""
+    ; " 1700000000.000100"
+    ; "1700000000"
+    ; "1700000000."
+    ; ".000100"
+    ; "1.2.3"
+    ; "abc.def"
+    ; "1700000000.00010x"
+    ]
+
+let thread_page_body =
+  {|{"ok":true,"messages":[{"ts":"1700000000.000100","user":"U1","text":"root","thread_ts":"1700000000.000100"},{"ts":"1700000001.000200","bot_id":"B9","subtype":"bot_message","text":"reply","thread_ts":"1700000000.000100"}],"has_more":true,"response_metadata":{"next_cursor":"abc="}}|}
+
+let thread_result_json ~body =
+  match
+    ( Rest.parse_conversations_replies_response ~status:200 ~body
+    , TR.thread_ts_of_string "1700000000.000100" )
+  with
+  | Ok page, Ok thread_ts ->
+    `Assoc (TR.result_fields ~channel_id:"C123" ~thread_ts page)
+  | Error error, _ -> failf "page: %a" Rest.pp_error error
+  | _, Error message -> failf "thread_ts: %s" message
+
+let test_thread_result_keeps_authors_and_cursor () =
+  let json = thread_result_json ~body:thread_page_body in
+  check string "surface" "slack" (to_string_j (member "surface" json));
+  check string "mode" "thread" (to_string_j (member "mode" json));
+  check string "channel" "C123" (to_string_j (member "channel_id" json));
+  check string "thread ts" "1700000000.000100" (to_string_j (member "thread_ts" json));
+  check int "count" 2 (to_int (member "data_count" json));
+  check bool "has_more" true (Yojson.Safe.Util.to_bool (member "has_more" json));
+  check string "next cursor" "abc=" (to_string_j (member "next_cursor" json));
+  match to_list (member "data" json) with
+  | [ root; reply ] ->
+    check string "root user" "U1" (to_string_j (member "user_id" root));
+    check bool "a human message carries no bot_id" true (member "bot_id" root = `Null);
+    check string "reply bot" "B9" (to_string_j (member "bot_id" reply));
+    check string "reply subtype" "bot_message" (to_string_j (member "subtype" reply));
+    check string "reply thread ts" "1700000000.000100"
+      (to_string_j (member "thread_ts" reply));
+    check string "reply text" "reply" (to_string_j (member "text" reply))
+  | messages -> failf "expected two messages, got %d" (List.length messages)
+
+let test_thread_result_of_the_last_page_has_a_null_cursor () =
+  let json =
+    thread_result_json ~body:{|{"ok":true,"messages":[],"has_more":false}|}
+  in
+  check int "count" 0 (to_int (member "data_count" json));
+  check bool "has_more" false (Yojson.Safe.Util.to_bool (member "has_more" json));
+  check bool "next_cursor is null" true (member "next_cursor" json = `Null)
+
 let () =
   run "keeper_surface_read"
     [
@@ -476,5 +545,16 @@ let () =
             test_gate_label_absent_from_page_is_error;
           test_case "known lanes still read with bindings" `Quick
             test_known_lanes_still_read_with_bindings;
+        ] );
+      ( "slack thread read",
+        [
+          test_case "a Slack message ts is accepted as the thread root" `Quick
+            test_thread_ts_accepts_a_slack_message_ts;
+          test_case "anything but two digit runs around a dot is refused" `Quick
+            test_thread_ts_refuses_anything_else;
+          test_case "a page keeps authors, subtype, thread_ts and cursor" `Quick
+            test_thread_result_keeps_authors_and_cursor;
+          test_case "the last page has a null cursor" `Quick
+            test_thread_result_of_the_last_page_has_a_null_cursor;
         ] );
     ]

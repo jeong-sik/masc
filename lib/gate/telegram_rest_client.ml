@@ -189,4 +189,5 @@ let get_me ?post ?clock ?(timeout_sec=Masc_http_client.default_request_timeout_s
        | Ok json -> user "result" json
        (* A proxy can send JSON without a Telegram error envelope. *)
        | Error (Invalid_response _) when status < 200 || status >= 300 -> Error (Http_status status)
-       | Error _ as error -> error)
+       | Error (Invalid_response _ | Invalid_request _ | Transport_failed | Http_status _ | Api_error _)
+         as error -> error)

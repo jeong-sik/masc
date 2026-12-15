@@ -2299,6 +2299,43 @@ id = "cinema" """))
         self.assertLessEqual(len(radio_mcp.frame_bytes(frame)), limit)
         self.assertEqual(frame["result"]["structuredContent"], one)
 
+    async def _live_fork(self):
+        turn = await self.ask_before_music()
+        ask = turn["panel_ask"]["ask_id"]
+        sig, = [row for row in self.store.due_signals(self.now, limit=50)
+                if row["kind"] == SignalKind.PANEL_ASK and json.loads(row["payload_json"])["ask_id"] == ask]
+        self.assertTrue(self.store.begin_signal_delivery(sig))
+        grant = webhook_event_id("radio", sig["binding"], sig["id"])
+        current = await self.worker.dispatch("guest-c", "radio_inbox", {"webhook_event_id": grant},
+                                             lambda: None, grant=grant)
+        return {"tool": "radio_panel_reply", "caller": {"kind": "keeper", "name": "guest-c"},
+                "webhook_event_id": grant, "arguments": {
+                    "webhook_event_id": grant, "ask_id": ask, "question_revision": current["question_revision"],
+                    "decision": "accept", "consent": True, "text": "I hear the bass."}}
+
+    async def test_fork_accepts_normal_question_finish_before_the_answer(self):
+        reply = await self._live_fork()
+        await self.finish_current()
+        result = await self.worker.call("lane_call", reply)
+        self.assertFalse(result["isError"], result)
+        self.assertEqual(result["structuredContent"]["state"], "answered")
+
+    async def test_fork_accepts_normal_question_finish_during_synthesis(self):
+        reply = await self._live_fork()
+        segment = self.store.current_segment("main")
+        self.voice.on_before_finish = lambda: self.store.finish_segment(segment["id"], now=segment["ends_at"])
+        result = await self.worker.call("lane_call", reply)
+        self.assertFalse(result["isError"], result)
+
+    async def test_fork_rejects_an_interrupted_question_during_synthesis(self):
+        reply = await self._live_fork()
+        segment = self.store.current_segment("main")
+        self.voice.on_before_finish = lambda: self.store.finish_segment(
+            segment["id"], SegmentStatus.SKIPPED, now=self.now)
+        result = await self.worker.call("lane_call", reply)
+        self.assertTrue(result["isError"], result)
+        self.assertIsNone(self.store.get_panel_ask(reply["arguments"]["ask_id"])["reply_segment_id"])
+
     async def test_fork_mcp_keeps_an_older_private_question_separate_from_a_live_one(self):
         prepared = await self._question_during_music()
         other = await self.air.speak(actor="host-b", channel="cinema", text="On air", consent=True,

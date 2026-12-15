@@ -548,6 +548,7 @@ CREATE TABLE IF NOT EXISTS signals (
 CREATE INDEX IF NOT EXISTS idx_signals_due ON signals(delivered_at, terminal_error, next_attempt_at, priority);
 CREATE INDEX IF NOT EXISTS idx_signals_coalesce ON signals(coalesce_key, delivered_at, terminal_error);
 CREATE INDEX IF NOT EXISTS idx_signals_receipt ON signals(receipt_id) WHERE receipt_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_signals_panel_receipt ON signals(kind, binding, receipt_id);
 
 -- One private desk. The current invitation and its wake commit together.
 -- Only the outbox is shared with playout. No rehearsal writes a segment.
@@ -2659,8 +2660,11 @@ class RadioStore:
         binding = binding_id("panel", guest)
         rows = self.db.execute(
             """SELECT id, binding, return_binding, payload_json FROM signals
-               WHERE kind=? AND binding=? AND reserved=0 AND (receipt_id=? OR receipt_id IS NULL)""",
-            (SignalKind.PANEL_ASK, binding, event),
+               WHERE kind=:kind AND binding=:binding AND reserved=0 AND receipt_id=:event
+               UNION ALL
+               SELECT id, binding, return_binding, payload_json FROM signals
+               WHERE kind=:kind AND binding=:binding AND reserved=0 AND receipt_id IS NULL""",
+            {"kind": SignalKind.PANEL_ASK, "binding": binding, "event": event},
         )
         for row in rows:
             wire = row["return_binding"] or row["binding"]

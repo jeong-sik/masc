@@ -50,6 +50,7 @@ from models import (
     PlaybackMode,
     ReplyDecision,
     RequestStatus,
+    SegmentKind,
     SegmentStatus,
     ShiftStatus,
     SignalKind,
@@ -1533,7 +1534,15 @@ class RadioWorker:
         # changing availability of other guests are not part of that decision.
         question.pop("backchannel", None)
         question.pop("co_panelists", None)
-        revision = identity("panel-invitation-v1", event, ask["ask_segment_id"], question)
+        # Normal playout can end while the guest is speaking. Only aired or
+        # still eligible private lines reach inbox_history. A skipped line
+        # disappears, a new voice changes the sequence, and a private line
+        # going on air gains its own start. The song the host just announced
+        # can begin without changing what anyone said.
+        evidence = [{k: row[k] for k in ("id", "speaker", "text", "started_at")}
+                    for row in question["thread_history"] if row["kind"] == SegmentKind.VOICE]
+        revision = identity("panel-invitation-v1", event, ask["ask_segment_id"],
+                            {**question, "thread_history": evidence})
         return {**result, "question_revision": revision, "question": question}
 
     def _handle_shifts(self, actor: str | None, args: dict, mark_effect) -> dict:

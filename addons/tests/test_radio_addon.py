@@ -2113,6 +2113,34 @@ id = "cinema" """))
         return next(q for q in response["structuredContent"]["questions"]
                     if q["ask_id"] == turn["panel_ask"]["ask_id"])
 
+    async def test_guest_can_answer_what_the_host_said_even_without_history(self):
+        spoken = "익숙한 노래를 다르게 부르면 어디까지 반가울까요?"
+        private = "발음하고 반주 중 어느 쪽이 먼저 들려요?"
+        turn = await self.air.speak(actor="host-a", text=spoken, question=private,
+                                    ask_guest="guest-c", consent=True)
+        entry = await self._panel_inbox_entry(turn, history=False)
+        self.assertEqual(entry["phase"], "live")
+        self.assertEqual(entry["host_text"], spoken)
+        self.assertEqual(entry["question"], private)
+        self.assertNotIn("thread_history", entry)
+        self.assertNotIn(private, json.dumps(self.air.public_on_air("main"), ensure_ascii=False))
+        self.assertFalse(self.worker._inbox_payload("host-b", "main", False)["questions"])
+        for discussion in (False, True):
+            for actor in (None, "host-a", "guest-c", "host-b"):
+                with self.subTest(actor=actor, discussion=discussion):
+                    status = self.worker._status_payload(
+                        actor, "main", self.config.station, 0, discussion=discussion,
+                    )
+                    item, = status["channel"]["open_panel_asks"]
+                    self.assertEqual(item["ask_id"], entry["ask_id"])
+                    if actor == "host-b":
+                        self.assertNotIn("prompt", item)
+                        self.assertNotIn(private, json.dumps(status, ensure_ascii=False))
+                    else:
+                        self.assertEqual(item["prompt"], private)
+        await self.answer_panel(turn)
+        self.assertFalse(self.worker._inbox_payload("guest-c", "main", False)["questions"])
+
     async def test_prepared_history_keeps_the_guests_own_words_and_the_actual_followup(self):
         first = await self._question_during_music()
         answer = await self._call_keeper("guest-c", "radio_panel_reply", {
@@ -2123,10 +2151,14 @@ id = "cinema" """))
         segment = answer["structuredContent"]["segment"]
         second = await self._prepared_followup(first)
         expected = [first["voice_segment"]["id"], segment["id"], second["voice_segment"]["id"]]
-        self.assertNotIn("thread_history", await self._panel_inbox_entry(second, history=False))
         for started in range(4):
             with self.subTest(started=started):
+                brief = await self._panel_inbox_entry(second, history=False)
+                self.assertNotIn("thread_history", brief)
+                self.assertEqual(brief["host_text"], second["voice_segment"]["text"])
+                self.assertEqual(brief["question"], "답을 이어주세요.")
                 entry = await self._panel_inbox_entry(second)
+                self.assertEqual(entry["host_text"], brief["host_text"])
                 history = entry["thread_history"]
                 self.assertEqual([s["id"] for s in history], expected)
                 self.assertEqual([s["started_at"] is not None for s in history], [n < started for n in range(3)])

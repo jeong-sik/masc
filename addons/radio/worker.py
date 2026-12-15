@@ -178,8 +178,9 @@ TOOL_SPECS = {
         }, ("query",)),
     ),
     "radio_speak": (
-        "Scripted copy goes to Patchbay before air. Use delivery=ad_lib for live improvisation. Optionally invite a panel guest (ask_guest + question, continuing "
-        "a multi-turn dialogue via thread_id). Leave out track_id while asking follow-ups. "
+        "Scripted copy goes to Patchbay before air. Use delivery=ad_lib for live improvisation. "
+        "Invite a guest with ask_guest and ask the full question in text. Usually omit question "
+        "(optional private prompt, never spoken). Continue with thread_id and no track_id for follow-ups. "
         "After the guest answers, introduce a verified track "
         "(track_id + optional listen_for). A guest reply ready when the question ends plays before the track. "
         "Include the reason for this pick in the spoken text. listen_for is shown separately. "
@@ -220,6 +221,7 @@ TOOL_SPECS = {
     ),
     "radio_inbox": (
         "Read standby_offers with remaining_seconds and live or advance panel questions addressed to you. "
+        "Answer host_text, the presenter's spoken line. The private question prompt may differ. "
         "With include_history, follow the actual words in thread_history and revisit panel_opening. "
         "An entry without started_at is still private preparation.",
         closed({"channel": STR, "include_history": BOOL}),
@@ -973,7 +975,8 @@ class RadioWorker:
                         "host": a["host"],
                         "guest": a["guest"],
                         "turn_index": a["turn_index"],
-                        "prompt": a["prompt"],
+                        **({"prompt": a["prompt"]}
+                           if actor is None or actor in (a["host"], a["guest"]) else {}),
                         "created_at": a["created_at"],
                     }
                     for a in open_asks
@@ -1065,6 +1068,11 @@ class RadioWorker:
                 {"handle": h, "credit": st.participant_credit(h)}
                 for h in self.store.thread_participants(ask["thread_id"], invitation=ask["id"])
             ]
+            # The invitation can contain a private production prompt. Answer
+            # the exact recorded line even if the guest omitted the history.
+            source = self.store.get_segment(ask["ask_segment_id"])
+            if not source:
+                continue
             entry = {
                 "ask_id": ask["id"],
                 "channel": ask["channel"],
@@ -1075,6 +1083,7 @@ class RadioWorker:
                 "host": ask["host"],
                 "host_credit": st.participant_credit(ask["host"]),
                 "guest": ask["guest"],
+                "host_text": source["text"],
                 "question": ask["prompt"],
                 "phase": "preparing" if preparing else "live",
                 "my_speech": st.speech[actor].directions() if actor in st.speech else {},
@@ -1083,13 +1092,12 @@ class RadioWorker:
                 "thread_participants": participants,
                 "created_at": ask["created_at"],
             }
-            if self.air.panel_mix.available(ask) and actor == ask["guest"]:
-                source = self.store.get_segment(ask["ask_segment_id"])
-                if source and (preparing or (source["ends_at"] or 0) > now):
-                    entry["backchannel"] = {
-                        "question_ms": int(source["duration"] * 1000),
-                        "elapsed_ms": 0 if preparing else int((now - source["started_at"]) * 1000),
-                    }
+            if (self.air.panel_mix.available(ask) and actor == ask["guest"]
+                    and (preparing or (source["ends_at"] or 0) > now)):
+                entry["backchannel"] = {
+                    "question_ms": int(source["duration"] * 1000),
+                    "elapsed_ms": 0 if preparing else int((now - source["started_at"]) * 1000),
+                }
             if include_history:
                 history = self.air.inbox_history(ask, now, preparing=preparing)
                 entry["thread_history"] = [keeper_segment(s) for s in history]

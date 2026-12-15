@@ -216,7 +216,9 @@ class Codec(unittest.TestCase):
                 e.Declared(1, "brin", "문을 찬다", Ability.DEX, roll, 7.0),
                 e.Declared(1, "me", SKIPPED, None, None, 8.0),
                 e.OperatorAsked("ask-c-1-1", 1, 9.0), e.OperatorAnswered("ask-c-1-1", False, {"name": "operator"}, 10.0),
-                e.Ended(STORY_CONCLUDED, 11.0)]
+                e.RoundClosed(1, 10.5),
+                e.SeatJoined(2, "kiri", "키리", False, SCORES, 11.5),
+                e.Ended(STORY_CONCLUDED, 12.0)]
 
     def test_every_fact_reads_back_as_it_was_written(self):
         for fact in self.facts():

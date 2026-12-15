@@ -12,7 +12,7 @@ from typing import Callable, cast
 from records import InvalidResult, LogError
 
 from events import Effect, effect_of_json
-from rules import DC_MAX, DC_MIN, effects_problem
+from rules import DC_MAX, DC_MIN, Character, effects_problem
 from table import Declaration, Scene, Table
 
 OUTPUT = "narrate"
@@ -57,6 +57,11 @@ def _round(table: Table, round_no: int) -> dict[str, object]:
             "declarations": [_declaration(d) for d in table.declarations if d.round_no == round_no]}
 
 
+def _party(table: Table) -> tuple[Character, ...]:
+    """Keep the same party for the request and its reply, even if someone sits mid-scene."""
+    return table.pending.party if table.pending is not None else table.characters
+
+
 def payload(table: Table, history: int) -> dict[str, object]:
     """What the model is told. [history] is how many rounds before the last
     scene are told in full."""
@@ -65,7 +70,7 @@ def payload(table: Table, history: int) -> dict[str, object]:
     return {"language": table.language, "premise": table.premise, "round": target,
             "party": [{"seat": c.seat, "name": c.name, "operator": c.operator, "hp": c.hp, "max_hp": c.max_hp,
                        "down": c.down, "items": list(c.items), "abilities": c.abilities.to_json()}
-                      for c in table.characters],
+                      for c in _party(table)],
             "history": [_round(table, r) for r in range(max(1, target - 1 - history), target - 1)],
             "last_scene": None if last is None else _scene(last),
             "declarations": [_declaration(d) for d in table.declarations if d.round_no == target - 1],
@@ -113,7 +118,7 @@ def draft_of(output: object, table: Table) -> Draft | str:
         applied = tuple(effect_of_json(effect) for effect in cast(list[object], effects))
     except (LogError, ValueError) as error:
         return str(error)
-    problem = effects_problem(applied, table.characters, opening=target_of(table) == 1)
+    problem = effects_problem(applied, _party(table), opening=target_of(table) == 1)
     if problem is not None:
         return problem
     return Draft(narration.strip(), situation.strip(), dc, prompt.strip(), ended, applied)

@@ -70,7 +70,7 @@ let reply_thread (received : Line.received) =
 
 let deliver_notice deps (received : Line.received) notice =
   let text = Notice.text notice in
-  let { Conversation.channel_id; thread; engine_name = _; team_id = _ } = received.conversation in
+  let { Conversation.channel_id; thread; sender; engine_name = _; team_id = _ } = received.conversation in
   match thread with
   | Conversation.Direct_message ->
     deps.send ~app:received.app ~channel_id ~thread_ts:(reply_thread received) ~text
@@ -83,7 +83,7 @@ let deliver_notice deps (received : Line.received) notice =
     deps.send_ephemeral
       ~app:received.app
       ~channel_id
-      ~user_id:(Authz_types.Slack_user_id.to_string received.sender.user_id)
+      ~user_id:(Authz_types.Slack_user_id.to_string sender.user)
       ~thread_ts
       ~text
 ;;

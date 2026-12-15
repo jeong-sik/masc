@@ -107,7 +107,13 @@ module Key_map = Map.Make (struct
         (match String.compare a.team_id b.team_id with
          | 0 ->
            (match String.compare a.channel_id b.channel_id with
-            | 0 -> compare_thread a.thread b.thread
+            | 0 ->
+              (match compare_thread a.thread b.thread with
+               | 0 ->
+                 (match Authz_types.Slack_team_id.compare a.sender.team b.sender.team with
+                  | 0 -> Authz_types.Slack_user_id.compare a.sender.user b.sender.user
+                  | order -> order)
+               | order -> order)
             | order -> order)
          | order -> order)
       | order -> order

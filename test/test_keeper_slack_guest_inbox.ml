@@ -30,20 +30,36 @@ let old_run = Line.Run_id.fresh ()
 let new_run = Line.Run_id.fresh ()
 let run_word run = Line.Run_id.to_string run
 
+let authz label of_string value =
+  of_string value |> Result.map_error Authz_id.error_to_string |> get label
+;;
+
+let sender_of user =
+  { Conversation.team = authz "team" Authz_types.Slack_team_id.of_string team_id
+  ; user = authz "user" Authz_types.Slack_user_id.of_string user
+  }
+;;
+
 let thread_key ?(engine_name = engine_name) ?(channel_id = channel_id) root_ts =
-  Conversation.key ~engine_name ~team_id ~channel_id ~thread:(Conversation.Thread root_ts)
+  Conversation.key
+    ~engine_name
+    ~team_id
+    ~channel_id
+    ~thread:(Conversation.Thread root_ts)
+    ~sender:(sender_of "U0001")
   |> Result.map_error Conversation.key_error_to_string
   |> get "key"
 ;;
 
 let dm_key dm_channel =
-  Conversation.key ~engine_name ~team_id ~channel_id:dm_channel ~thread:Conversation.Direct_message
+  Conversation.key
+    ~engine_name
+    ~team_id
+    ~channel_id:dm_channel
+    ~thread:Conversation.Direct_message
+    ~sender:(sender_of "U0001")
   |> Result.map_error Conversation.key_error_to_string
   |> get "dm key"
-;;
-
-let authz label of_string value =
-  of_string value |> Result.map_error Authz_id.error_to_string |> get label
 ;;
 
 (* Message [n] in [conversation]; its own [ts] is unique per [n]. *)
@@ -51,10 +67,6 @@ let message ?dm_thread ?(text = "hello") ?(app = Slack_app.Shared) conversation 
   { event_id = event n
   ; app
   ; conversation
-  ; sender =
-      { team_id = authz "team" Authz_types.Slack_team_id.of_string team_id
-      ; user_id = authz "user" Authz_types.Slack_user_id.of_string "U0001"
-      }
   ; grant_id = authz "grant" Authz_types.Slack_guest_grant_id.of_string "grant-1"
   ; text
   ; ts = ts (Printf.sprintf "1700000000.%06d" n)

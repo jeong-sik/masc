@@ -85,8 +85,8 @@ let received_to_yojson (r : received) =
   ; "conversation", conversation_to_yojson r.conversation
   ; ( "sender"
     , `Assoc
-        [ "team_id", `String (Authz_types.Slack_team_id.to_string r.sender.team_id)
-        ; "user_id", `String (Authz_types.Slack_user_id.to_string r.sender.user_id)
+        [ "team_id", `String (Authz_types.Slack_team_id.to_string r.conversation.sender.team)
+        ; "user_id", `String (Authz_types.Slack_user_id.to_string r.conversation.sender.user)
         ] )
   ; "grant_id", `String (Authz_types.Slack_guest_grant_id.to_string r.grant_id)
   ; "text", `String r.text
@@ -151,10 +151,12 @@ let decode_app ~kind (json : Yojson.Safe.t) : (Slack_app.t, decode_error) result
     invalid "not {kind: shared} or {kind: keeper_app, keeper_name}"
 ;;
 
-let decode_conversation ~kind (json : Yojson.Safe.t) =
+(* The row's [conversation] member names the place, and its [sender]
+   member the guest; the key is both. *)
+let decode_conversation ~kind ~sender (json : Yojson.Safe.t) =
   let invalid detail = Error (Invalid_value { kind; field = "conversation"; detail }) in
   let build ~engine_name ~team_id ~channel_id thread =
-    Conversation.key ~engine_name ~team_id ~channel_id ~thread
+    Conversation.key ~engine_name ~team_id ~channel_id ~thread ~sender
     |> Result.map_error (fun error -> Invalid_value
          { kind; field = "conversation"; detail = Conversation.key_error_to_string error })
   in
@@ -202,12 +204,14 @@ let decode_received members =
     :: rest ->
     let* event_id = decode_field ~kind ~field:"event_id" Event_id.of_string event_id in
     let* app = decode_app ~kind app in
-    let* conversation = decode_conversation ~kind conversation in
     let* team_id =
       decode_authz_id ~kind ~field:"sender.team_id" Authz_types.Slack_team_id.of_string team_id
     in
     let* user_id =
       decode_authz_id ~kind ~field:"sender.user_id" Authz_types.Slack_user_id.of_string user_id
+    in
+    let* conversation =
+      decode_conversation ~kind ~sender:{ Conversation.team = team_id; user = user_id } conversation
     in
     let* grant_id =
       decode_authz_id
@@ -228,7 +232,7 @@ let decode_received members =
         Ok (Some (Messages_tab root))
       | (Conversation.Thread _ | Conversation.Direct_message), _ -> Error (Bad_shape kind)
     in
-    Ok (Received { event_id; app; conversation; sender = { team_id; user_id }; grant_id; text; ts; dm_thread })
+    Ok (Received { event_id; app; conversation; grant_id; text; ts; dm_thread })
   | (_ : (string * Yojson.Safe.t) list) -> Error (Bad_shape kind)
 ;;
 

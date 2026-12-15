@@ -13,9 +13,20 @@ let team_id = "T0001"
 let channel_id = "C0001"
 let root_ts = "1712345678.000100"
 
+(* The guest who wrote: [U0001] of [T0001] unless a test says. *)
+let sender_exn ?(team = "T0001") ?(user = "U0001") () =
+  match
+    Authz_types.Slack_team_id.of_string team, Authz_types.Slack_user_id.of_string user
+  with
+  | Ok team, Ok user -> { Conversation.team; user }
+  | Error error, (Ok (_ : Authz_types.Slack_user_id.t) | Error (_ : Authz_id.error))
+  | Ok (_ : Authz_types.Slack_team_id.t), Error error ->
+    failf "sender refused: %s" (Authz_id.error_to_string error)
+;;
+
 let key_exn ?(engine_name = engine_name) ?(team_id = team_id) ?(channel_id = channel_id)
-    ?(thread = Conversation.Thread root_ts) () =
-  match Conversation.key ~engine_name ~team_id ~channel_id ~thread with
+    ?(thread = Conversation.Thread root_ts) ?(sender = sender_exn ()) () =
+  match Conversation.key ~engine_name ~team_id ~channel_id ~thread ~sender with
   | Ok key -> key
   | Error error -> failf "key refused: %s" (Conversation.key_error_to_string error)
 ;;
@@ -96,24 +107,24 @@ let test_a_key_refuses_blank_fields () =
        refused
          ("engine name " ^ shown)
          (Conversation.key ~engine_name:blank ~team_id ~channel_id
-            ~thread:(Conversation.Thread root_ts));
+            ~thread:(Conversation.Thread root_ts) ~sender:(sender_exn ()));
        refused
          ("team id " ^ shown)
          (Conversation.key ~engine_name ~team_id:blank ~channel_id
-            ~thread:(Conversation.Thread root_ts));
+            ~thread:(Conversation.Thread root_ts) ~sender:(sender_exn ()));
        refused
          ("channel id " ^ shown)
          (Conversation.key ~engine_name ~team_id ~channel_id:blank
-            ~thread:(Conversation.Thread root_ts));
+            ~thread:(Conversation.Thread root_ts) ~sender:(sender_exn ()));
        refused
          ("thread ts " ^ shown)
          (Conversation.key ~engine_name ~team_id ~channel_id
-            ~thread:(Conversation.Thread blank)))
+            ~thread:(Conversation.Thread blank) ~sender:(sender_exn ())))
     [ ""; " "; "\t" ];
   refused
     "an engine name that is a path segment"
     (Conversation.key ~engine_name:".." ~team_id ~channel_id
-       ~thread:Conversation.Direct_message);
+       ~thread:Conversation.Direct_message ~sender:(sender_exn ()));
   let key = key_exn ~thread:Conversation.Direct_message () in
   check string "a direct message keeps its channel" channel_id key.channel_id
 ;;
@@ -130,6 +141,8 @@ let test_the_file_stem_names_one_conversation () =
     ; "channel id", key_exn ~channel_id:"C0002" ()
     ; "thread root", key_exn ~thread:(Conversation.Thread "1712345678.000200") ()
     ; "direct message", key_exn ~thread:Conversation.Direct_message ()
+    ; "guest's user", key_exn ~sender:(sender_exn ~user:"U0002" ()) ()
+    ; "guest's workspace", key_exn ~sender:(sender_exn ~team:"T0002" ()) ()
     ]
   in
   List.iter
@@ -165,7 +178,15 @@ let test_appended_exchanges_come_back_oldest_first () =
       (questions
          (recent_exn ~base_path
             (key_exn ~thread:(Conversation.Thread "1712345678.000200") ())
-            ~max_exchanges:20 ~max_bytes:roomy)))
+            ~max_exchanges:20 ~max_bytes:roomy));
+    (* Two guests in one thread: each walk reads only its own guest's
+       exchanges (RFC a-keeper-answers-its-slack-guests §3.5). *)
+    let other_guest = key_exn ~sender:(sender_exn ~user:"U0002" ()) () in
+    check (list string) "another guest in the same thread sees none of them" []
+      (questions (recent_exn ~base_path other_guest ~max_exchanges:20 ~max_bytes:roomy));
+    append_exn ~base_path other_guest e3;
+    check (list string) "and its own exchange stays out of the first guest's" [ "q1"; "q2" ]
+      (questions (recent_exn ~base_path key ~max_exchanges:20 ~max_bytes:roomy)))
 ;;
 
 (* The bound counts exchanges, so the result starts with a guest's message

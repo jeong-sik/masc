@@ -1514,10 +1514,11 @@ let guest_place ~app ~conversation ~event_team_id ~gateway_team_id ~channel_id =
 (* The [received] row of an admitted guest's message. The event id is the
    one the Keeper's attention record would give the same message, so the
    [message] and [app_mention] events of one mention are one row. A
-   channel message is the conversation of its thread, whose root is the
-   message itself when it opens one (the Keeper answers in that thread); a
-   direct message, and a message in the app's Messages tab, is the
-   conversation of its channel (RFC a-keeper-answers-its-slack-guests §3.5). *)
+   channel message is its guest's conversation in its thread, whose root
+   is the message itself when it opens one (the Keeper answers in that
+   thread); a direct message, and a message in the app's Messages tab, is
+   the conversation of its channel (RFC a-keeper-answers-its-slack-guests
+   §3.5). *)
 let guest_received ~app ~keeper_name ~grant_id ~conversation ~team_id ~channel_id ~thread_ts ~ts
     ~user_id ~sender_team_id ~text =
   let module Line = Keeper_slack_guest_inbox_line in
@@ -1532,7 +1533,7 @@ let guest_received ~app ~keeper_name ~grant_id ~conversation ~team_id ~channel_i
     | None -> Error "the event names no workspace of the guest"
     | Some team ->
       (match Authz_types.Slack_team_id.of_string team, Authz_types.Slack_user_id.of_string user_id with
-       | Ok team_id, Ok user_id -> Ok { Line.team_id; user_id }
+       | Ok team, Ok user -> Ok { Conversation.team; user }
        | Error error, (Ok (_ : Authz_types.Slack_user_id.t) | Error (_ : Authz_id.error))
        | Ok (_ : Authz_types.Slack_team_id.t), Error error -> Error (Authz_id.error_to_string error))
   in
@@ -1552,14 +1553,13 @@ let guest_received ~app ~keeper_name ~grant_id ~conversation ~team_id ~channel_i
     match team_id with
     | None -> Error "no workspace names the channel"
     | Some team_id ->
-      Conversation.key ~engine_name:keeper_name ~team_id ~channel_id ~thread
+      Conversation.key ~engine_name:keeper_name ~team_id ~channel_id ~thread ~sender
       |> Result.map_error Conversation.key_error_to_string
   in
   Ok
     { Line.event_id
     ; app = slack_app_of app
     ; conversation
-    ; sender
     ; grant_id
     ; text
     ; ts = message_ts

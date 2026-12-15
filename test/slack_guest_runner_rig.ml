@@ -33,8 +33,24 @@ let ok label = function
 let event n = get "event id" (Line.Event_id.of_string (Printf.sprintf "Ev%04d" n))
 let message_ts n = Printf.sprintf "1700000000.%06d" n
 
+let authz label of_string value =
+  of_string value |> Result.map_error Authz_id.error_to_string |> get label
+;;
+
+let sender =
+  lazy
+    { Conversation.team = authz "team" Authz_types.Slack_team_id.of_string team_id
+    ; user = authz "user" Authz_types.Slack_user_id.of_string guest_user
+    }
+;;
+
 let thread_key root_ts =
-  Conversation.key ~engine_name ~team_id ~channel_id ~thread:(Conversation.Thread root_ts)
+  Conversation.key
+    ~engine_name
+    ~team_id
+    ~channel_id
+    ~thread:(Conversation.Thread root_ts)
+    ~sender:(Lazy.force sender)
   |> Result.map_error Conversation.key_error_to_string
   |> get "key"
 ;;
@@ -43,13 +59,14 @@ let dm_channel = "D0001"
 
 let dm_key =
   lazy
-    (Conversation.key ~engine_name ~team_id ~channel_id:dm_channel ~thread:Conversation.Direct_message
+    (Conversation.key
+       ~engine_name
+       ~team_id
+       ~channel_id:dm_channel
+       ~thread:Conversation.Direct_message
+       ~sender:(Lazy.force sender)
      |> Result.map_error Conversation.key_error_to_string
      |> get "dm key")
-;;
-
-let authz label of_string value =
-  of_string value |> Result.map_error Authz_id.error_to_string |> get label
 ;;
 
 (* The app of a Keeper that has its own. *)
@@ -62,10 +79,6 @@ let message ?dm_thread ?(app = Slack_app.Shared) conversation n : Line.received 
   { event_id = event n
   ; app
   ; conversation
-  ; sender =
-      { team_id = authz "team" Authz_types.Slack_team_id.of_string team_id
-      ; user_id = authz "user" Authz_types.Slack_user_id.of_string guest_user
-      }
   ; grant_id = authz "grant" Authz_types.Slack_guest_grant_id.of_string "grant-1"
   ; text = Printf.sprintf "guest %d" n
   ; ts = get "ts" (Line.Ts.of_string (message_ts n))

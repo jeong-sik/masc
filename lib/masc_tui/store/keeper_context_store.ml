@@ -1545,11 +1545,11 @@ let put_tool_result_cache ~execution_id obs ks =
     tool_result_page_errors;
   }
 
-(* Route-level authorization gate: [lib/server/server_dashboard_http_keeper_get_route.ml]
-   maps [Tool_result -> Some Masc_domain.CanAdmin]. A 401/403 on [/tool-result]
-   is therefore a keeper-wide [CanAdmin] denial rather than a per-execution
-   restriction, so marking [tool_result_auth_denied = true] on any execution
-   prevents doomed repeat 403s across the keeper's hydration batch. *)
+(* A 401/403 on [/tool-result] refuses the caller for the whole Keeper, not
+   for one execution: the route is gated by the caller's right to read this
+   Keeper's private records. Marking [tool_result_auth_denied = true] on any
+   execution prevents doomed repeat 403s across the keeper's hydration
+   batch. *)
 let mark_tool_result_denied ~at ~keeper ?execution_id ~reason t =
   update_keeper ~keeper
     (fun ks ->

@@ -15,8 +15,9 @@ let test_dashboard_worker_permissions () =
     (Api.get_permission
        (Api.Operation_exact { keeper_name = "alpha"; raw_operation_id = "kmsg-1" })
      = Masc_domain.CanReadState);
-  (* The journal carries reasoning in full: same data as /raw-trace, same
-     gate. A Worker token that reads operations must not read events. *)
+  (* The journal carries reasoning in full, so [get_permission] asks for
+     CanAdmin. A Worker token that reads operations must not read events
+     through this gate. *)
   check bool
     "chat events read requires admin authority"
     true
@@ -720,7 +721,8 @@ let test_the_route_reads_both_cursors_from_the_query () =
 ;;
 
 (* The response is the journal as written: each element is the stage-1
-   envelope, reasoning delta included -- which is why the route is CanAdmin. *)
+   envelope, reasoning delta included -- which is why [get_permission] asks
+   for CanAdmin. *)
 let test_chat_events_are_the_journal_lines () =
   let body = page ~since_seq:L.Whole_turn ~limit:Keeper_chat_event_log.page_default_limit () in
   (match field "events" body with

@@ -413,6 +413,15 @@ an interval at least as long as the regular one keeps the original policy.
 Signals, scheduled music, delivered alternatives and the station's own
 playout still follow the full rule. All catalog approvals continue to apply.
 
+With `station_music = "on_failure"`, optionally set `require_station_music_choice = true`
+under `[station]` to require a decision for each new scripted pick and each replacement.
+Set `allow_station_music` to `true` for an optional recording or `false` for an
+essential recording. Omission returns `station_music_choice_required` before
+reserving a song or dispatching review. Requests remain protected and need
+no choice. Existing submissions, wording edits and ad libs are unaffected.
+The requirement defaults to off. Both views of `radio_status` report its
+effective value in `channel.require_station_music_choice`.
+
 A compatible player reads `station_fallback` in the live slot. Older
 players ignore this field and keep the scheduled song. A null value means
 there is no eligible master. `station_fallback_pending` means verification

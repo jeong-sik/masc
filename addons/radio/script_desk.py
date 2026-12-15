@@ -774,6 +774,12 @@ class ScriptDesk:
             self._signal(row, SignalKind.SCRIPT_REVIEW, now)
             return self._summary(row)
 
+    def _check_music_choice(self, choice: bool | None) -> None:
+        if choice is None and self.air.config.station.station_music_choice_required:
+            raise Refusal("station_music_choice_required",
+                          "Set allow_station_music=true to permit an announced alternative if playback fails, "
+                          "or false to keep this recording. Use false for comparisons.")
+
     def submit(self, author: str | None, channel: str, copy: dict, track: dict | None, now: float) -> dict:
         if author is None:
             raise ValueError("Scripted speech requires a Keeper author")
@@ -792,6 +798,8 @@ class ScriptDesk:
             if track:
                 # A retry above returns the existing receipt. Only a new
                 # submission needs the floor and a fresh song reservation.
+                if not copy["request_id"]:
+                    self._check_music_choice(copy.get("allow_station_music"))
                 ch = station.channel(channel)
                 key = self.air._programme_key(ch, now)
                 if key is None:
@@ -889,6 +897,7 @@ class ScriptDesk:
                     raise ValueError("Write a new spoken introduction for the replacement song")
                 if not replacement_track_id or not break_note:
                     raise ValueError("Choose a new song and explain the replacement in a new break_note")
+                self._check_music_choice(allow_station_music)
                 channel = row["channel"]
                 track = self.store.get_track(replacement_track_id)
                 if not track or replacement_track_id in self.song_ids({copy["track_id"]}):
@@ -926,7 +935,7 @@ class ScriptDesk:
             if note is not None:
                 copy["break_note"] = note
             updated_copy = {**copy, "text": words, "listen_for": cue}
-            if fallback != prior:
+            if fallback != prior or (replacing and allow_station_music is not None):
                 updated_copy["allow_station_music"] = fallback
             updated_copy.pop("repeat_of_ask_id", None)
             if previous := self.previous_exchange(actor, row["channel"], updated_copy, now):

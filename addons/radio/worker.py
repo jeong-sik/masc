@@ -103,6 +103,12 @@ QUEUE_REVISION = {
 }
 OPERATOR_ONLY_TOOLS = {"radio_configure", "radio_voices", "radio_human_reply", "radio_agent_submit"}
 
+VOICE_ROUTE = closed({"model": STR, "voice": STR}, ("model",))
+VOICE_PLAN = {"type": "array", "items": VOICE_ROUTE, "minItems": 1}
+SPEECH_PROFILE = closed({
+    "dialect": {**STR, "maxLength": 80}, "direction": {**STR, "maxLength": 480},
+    "models": VOICE_PLAN, "backchannel_models": VOICE_PLAN, "supertonic_voice": STR,
+})
 DELIVERY = {"type": "string", "enum": list(Delivery)}
 BREAK_NOTE = {
     **STR, "maxLength": 600,
@@ -476,7 +482,8 @@ TOOL_SPECS = {
         "Operator-only speech profiles and private single-voice auditions.",
         closed({
             "action": {"type": "string", "enum": ["status", "save", "preview", "preview_result"]},
-            "speaker": STR, "profile": OBJ, "revision": STR, "route": OBJ, "text": STR,
+            "speaker": STR, "profile": SPEECH_PROFILE, "revision": STR, "route": VOICE_ROUTE,
+            "text": {**STR, "maxLength": 80},
             "allow_paid": BOOL, "backchannel": BOOL, "preview_id": STR,
         }, ("action",)),
     ),
@@ -563,6 +570,7 @@ class RadioWorker:
         air: AirEngine,
         *,
         hub: BroadcastHub | None = None,
+        max_reply_bytes: int = 524288,
     ):
         self.store = store
         self.config = config
@@ -570,6 +578,7 @@ class RadioWorker:
         self.air = air
         self._hub: BroadcastHub | None = hub
         self._voice_desk: VoiceDesk | None = None
+        self.max_reply_bytes = max_reply_bytes
 
     @property
     def hub(self) -> BroadcastHub:
@@ -2269,7 +2278,7 @@ class RadioWorker:
 
             case "radio_voices":
                 if self._voice_desk is None:
-                    self._voice_desk = VoiceDesk(self.config, self.air.dialogue_voice)
+                    self._voice_desk = VoiceDesk(self.config, self.air.dialogue_voice, self.max_reply_bytes)
                     self.store.register_close(self._voice_desk.close)
                 result = await self._voice_desk.invoke(args, mark_effect)
                 if args["action"] == "save":
@@ -2784,7 +2793,7 @@ async def run_station(args, sock):
         sync_feeds(air, args.data_dir)
         revision = await reload_station_breaks(air, args.data_dir, None)
         air.reconcile_on_boot()
-        worker = RadioWorker(store, config, search, air, hub=hub)
+        worker = RadioWorker(store, config, search, air, hub=hub, max_reply_bytes=args.max_reply_bytes)
 
         if args.web_port:
             try:

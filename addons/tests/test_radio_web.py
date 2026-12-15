@@ -486,6 +486,10 @@ class InstallerAndCliTests(unittest.TestCase):
                 {"state": "pending"},
                 {"state": "ready", "audio_base64": base64.b64encode(b"fixture").decode(), "seconds": 1.0},
             ]
+            with patch.object(self.ctl.sys, "stdin", io.StringIO("가" * 80 + " 더 있어요")):
+                with self.assertRaises(self.ctl.RadioCtlError):
+                    self.ctl._audition(client, args)
+            client.invoke.assert_not_called()
             with patch.object(self.ctl.sys, "stdin", io.StringIO("안녕하세요")), patch.object(self.ctl.time, "sleep"):
                 self.ctl._audition(client, args)
                 with self.assertRaises(self.ctl.RadioCtlError):

@@ -180,6 +180,8 @@ class RadioOperatorClient:
             "mode": "invoke",
             "arguments": {"tool": tool, "arguments": arguments},
         })
+        if resp.get("status") == "outcome_unknown":
+            raise RadioCtlError(f"Outcome unknown for {tool}. Check status before trying again.")
         if resp.get("status") != "confirmed":
             detail = (resp.get("result") or {}).get("message", "operation refused")
             raise RadioCtlError(f"Worker refused {tool}: {detail}")
@@ -203,6 +205,9 @@ def build_parser() -> argparse.ArgumentParser:
     for cmd in (save, preview):
         cmd.add_argument("--speaker", required=True)
         cmd.add_argument("--revision", required=True, help="Current revision from voices")
+    result = sub.add_parser("voice-result", help="Retrieve a previous audition without running synthesis")
+    result.add_argument("--preview-id", required=True)
+    result.add_argument("--output", type=Path, required=True, help="New MP3 file")
     preview.add_argument("--model", required=True)
     preview.add_argument("--voice")
     preview.add_argument("--output", type=Path, required=True, help="New MP3 file")
@@ -349,15 +354,26 @@ def build_parser() -> argparse.ArgumentParser:
 def _audition(client, args):
     if args.output.exists() or args.output.is_symlink():
         raise RadioCtlError("Choose a new output file for this audition")
+    if args.cmd == "voice-result":
+        return _preview_result(client, args.preview_id, args.output)
+    text = sys.stdin.read(82).removesuffix("\n")
+    if not text.strip() or len(text) > 80 or "\n" in text:
+        raise RadioCtlError("Use one line of at most 80 characters")
     route = {"model": args.model}
     if args.voice:
         route["voice"] = args.voice
     started = client.invoke("radio_voices", {
         "action": "preview", "speaker": args.speaker, "revision": args.revision,
-        "text": sys.stdin.read(81).strip(), "route": route,
+        "text": text, "route": route,
         "backchannel": args.backchannel, "allow_paid": args.allow_paid,
     })
-    pending = {"action": "preview_result", "preview_id": started["preview_id"]}
+    print(f"Retrieve the same preview with voice-result --preview-id {started['preview_id']} --output FILE",
+          file=sys.stderr)
+    return _preview_result(client, started["preview_id"], args.output)
+
+
+def _preview_result(client, preview_id, output):
+    pending = {"action": "preview_result", "preview_id": preview_id}
     until = time.monotonic() + 960
     while True:
         if time.monotonic() > until:
@@ -370,11 +386,11 @@ def _audition(client, args):
         raise RadioCtlError(reply.get("message", "Preview failed"))
     try:
         audio = base64.b64decode(reply["audio_base64"], validate=True)
-        with args.output.open("xb") as stream:
+        with output.open("xb") as stream:
             stream.write(audio)
     except (ValueError, OSError) as exc:
         raise RadioCtlError("Could not save the audition MP3") from exc
-    return {"output": str(args.output), "seconds": reply["seconds"]}
+    return {"output": str(output), "seconds": reply["seconds"]}
 
 
 def main():
@@ -387,7 +403,7 @@ def main():
             out = client.invoke("radio_configure", {"action": "status"})
         elif args.cmd == "voices":
             out = client.invoke("radio_voices", {"action": "status"})
-        elif args.cmd == "voice-preview":
+        elif args.cmd in ("voice-preview", "voice-result"):
             out = _audition(client, args)
         elif args.cmd == "voice-save":
             try:
@@ -396,6 +412,9 @@ def main():
                 raise RadioCtlError("Provide one speech profile in TOML on stdin") from exc
             if not profile and not args.reset:
                 raise RadioCtlError("Use --reset to remove the speaker's overrides")
+            for field in ("models", "backchannel_models"):
+                if isinstance(profile.get(field), list):
+                    profile[field] = [{"model": item} if isinstance(item, str) else item for item in profile[field]]
             out = client.invoke("radio_voices", {
                 "action": "save", "speaker": args.speaker, "revision": args.revision, "profile": profile,
             })

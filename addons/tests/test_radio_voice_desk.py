@@ -124,6 +124,51 @@ class VoiceDeskTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.path.read_text(), changed)
         self.assertFalse(list(self.root.glob(".voice-*.tmp")))
 
+    async def test_oversize_alias_catalog_refuses_before_editing_or_exceeding_lane_frame(self):
+        self.config.voices_path.write_text(json.dumps({f"studio{i}": "privateVoiceId1" for i in range(8000)}))
+        await self.invoke("status", expected="failed_before_effect")
+        revision = self.worker._voice_desk._read()[-1]
+        await self.invoke("save", speaker="radio.dj", revision=revision, profile=PROFILE,
+                          expected="failed_before_effect")
+        self.assertEqual(self.path.read_text(), SOURCE)
+
+    async def test_an_unmapped_exclusive_paid_voice_is_refused_before_save_or_preview(self):
+        self.config.voices_path.write_text('{"studio":"voiceAliasId1"}')
+        revision = (await self.invoke("status"))["revision"]
+        for route in ({"model": "eleven_flash_v2_5"}, {"model": "eleven_v4_turbo", "voice": "missing"}):
+            await self.invoke("preview", revision=revision, speaker="collector", text="안녕", route=route,
+                              allow_paid=True, expected="failed_before_effect")
+            await self.invoke("save", revision=revision, speaker="collector",
+                              profile={"models": ["runtime"], "backchannel_models": [route]},
+                              expected="failed_before_effect")
+        self.assertEqual(self.path.read_text(), SOURCE)
+
+    async def test_changing_only_a_voice_mapping_during_save_refuses_the_write(self):
+        path = self.config.voices_path
+        path.write_text('{"studio": "originalVoice1"}')
+        revision = (await self.invoke("status"))["revision"]
+        with patch("voice_config.os.fsync", side_effect=lambda _: path.write_text('{"studio":"updatedVoice2"}')):
+            await self.invoke("save", speaker="radio.dj", revision=revision,
+                              profile=PROFILE, expected="failed_before_effect")
+        self.assertEqual(self.path.read_text(), SOURCE)
+
+    async def test_approved_preview_cannot_switch_to_another_paid_voice_after_validation(self):
+        path = self.config.voices_path
+        path.write_text('{"studio":"originalVoice1"}')
+        revision = (await self.invoke("status"))["revision"]
+        ids = []
+
+        def render(client, *args, **kwargs):
+            path.write_text('{"studio":"anotherVoice2"}')
+            ids.append(client._voice_id_for("collector"))
+            return None, 0
+
+        with patch.object(VoiceSynthesizer, "_synthesize_sync", render):
+            await self.invoke("preview", speaker="collector", revision=revision, text="안녕하세요", allow_paid=True,
+                              route={"model": "eleven_flash_v2_5", "voice": "studio"})
+            await self.worker._voice_desk._preview
+        self.assertEqual(ids, ["originalVoice1"])
+
     async def test_concurrent_writes_using_one_revision_only_apply_once(self):
         revision = (await self.invoke("status"))["revision"]
 

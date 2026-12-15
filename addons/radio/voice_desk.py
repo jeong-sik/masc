@@ -1,4 +1,4 @@
-"""Private, incarnation-bound operator controls for station speech profiles."""
+"""Private operator controls and station-lifetime previews for speech profiles."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ import tempfile
 
 from inputs import fields, require_enum
 from local_voice import engine_running
+from protocol import encode_output
 from models import DialogueModel, HANDLE_RE, LiveConfig, SpeechProfile, VoiceRoute, handle, identity, read_private_file, spoken, token
 from voice import DialogueVoices, SpeechTiming, VoiceSynthesizer
 from voice_config import STALE, edit_profile, replace_station
@@ -56,7 +57,8 @@ def _installed_styles(client):
 def _catalog(station, data_dir, client, aliases):
     def item(model, label, available, choices, *, required=False):
         return {"model": model, "label": label, "available": bool(available), "may_charge": model in PAID,
-                "voice_required": required, "voices": [{"id": k, "label": v} for k, v in choices.items()]}
+                "voice_required": required, "speaker_mapping": model in (DialogueModel.FLASH, DialogueModel.TURBO),
+                "voices": [{"id": k, "label": v} for k, v in choices.items()]}
 
     styles = _installed_styles(client)
     mapped = {key: key for key in sorted(aliases) if HANDLE_RE.fullmatch(key) and ".." not in key}
@@ -72,10 +74,17 @@ def _catalog(station, data_dir, client, aliases):
     ]
 
 
+def _check_mapping(route, speaker, aliases):
+    if route.model in (DialogueModel.FLASH, DialogueModel.TURBO) and (route.voice or speaker) not in aliases:
+        raise ValueError("Choose an installed voices.json alias for this speaker")
+
+
 class VoiceDesk:
-    def __init__(self, config: LiveConfig, voices: DialogueVoices):
+    def __init__(self, config: LiveConfig, voices: DialogueVoices, max_reply_bytes: int):
         self.config = config
         self.voices = voices
+        # Reserve space for the MCP and Lane envelopes, summary and request ID.
+        self.payload_limit = max_reply_bytes - 4096
         self._preview = None
         self._expiry = None
         self._id = None
@@ -102,24 +111,35 @@ class VoiceDesk:
         revision = _revision(raw, aliases)
         return station, raw, client, aliases, revision
 
-    def _status(self):
+    def _status(self, edit=None):
         station, _, client, aliases, revision = self._read()
-        return {"revision": revision, "language": station.language, "default_model": self.voices.default,
-                "speakers": list(_speakers(station).values()),
-                "models": _catalog(station, self.config.data_dir, client, aliases)}
+        speakers = _speakers(station)
+        if edit:
+            name, profile = edit
+            speakers[name]["profile"] = profile.document()
+        result = {"revision": revision, "language": station.language, "default_model": self.voices.default,
+                  "speakers": list(speakers.values()),
+                  "models": _catalog(station, self.config.data_dir, client, aliases)}
+        if len(encode_output(result).encode("utf-8")) > self.payload_limit:
+            raise ValueError("Voice catalog exceeds the station operator reply limit")
+        return result
 
-    def _render(self, route, speaker, text, language, timing, revision):
+    def _render(self, route, speaker, text, language, timing, revision, aliases):
         # The temp directory belongs to this thread even if the worker is cancelled.
         # Preview never uses the on-air store, shared cache, or a fallback provider.
         with tempfile.TemporaryDirectory(prefix="radio-audition-") as tmp:
             options = {**self.voices.options, "audio_dir": Path(tmp)}
-            client = VoiceSynthesizer(dialogue_model=route, local_data_dir=self.config.data_dir, **options)
+            client = VoiceSynthesizer(dialogue_model=route, local_data_dir=self.config.data_dir,
+                                      voice_snapshot=aliases, **options)
             if _revision(read_private_file(self.config.station_path), client._load_voices()) != revision:
                 raise ValueError(STALE)
             name, seconds = client._synthesize_sync(speaker, text, "", language, timing=timing)
             if not name:
                 raise ValueError("Voice unavailable")
-            audio = read_private_file(Path(tmp) / name, max_bytes=MAX_PREVIEW_BYTES)
+            limit = min(MAX_PREVIEW_BYTES, max(0, self.payload_limit // 4 * 3))
+            audio = read_private_file(Path(tmp) / name, max_bytes=limit)
+            if not audio:
+                raise ValueError("Empty preview")
             return {"state": "ready", "audio_base64": base64.b64encode(audio).decode("ascii"),
                     "seconds": seconds}
 
@@ -155,7 +175,7 @@ class VoiceDesk:
             fields(args, (*required, "profile"))
         else:
             fields(args, (*required, "route", "text"), ("allow_paid", "backchannel"))
-        station, raw, _, _, revision = self._read()
+        station, raw, client, aliases, revision = self._read()
         if token(args["revision"]) != revision:
             raise ValueError(STALE)
         speaker = handle(args["speaker"])
@@ -163,14 +183,24 @@ class VoiceDesk:
             raise ValueError("Select a registered station speaker")
         if action == "save":
             profile = SpeechProfile.parse(args["profile"], station.local_voices)
+            for route in profile.models + profile.backchannel_models:
+                _check_mapping(route, speaker, aliases)
+            self._status((speaker, profile))  # Ensure the resulting catalog fits before any write.
             updated = edit_profile(raw, speaker, profile)
-            await asyncio.to_thread(replace_station, self.config.station_path, raw, updated, mark_effect)
+
+            def commit():
+                if client._load_voices() != aliases:
+                    raise ValueError(STALE)
+                mark_effect()
+
+            await asyncio.to_thread(replace_station, self.config.station_path, raw, updated, commit)
             result = self._status()
-            if read_private_file(self.config.station_path) != updated:
+            if result["revision"] != _revision(updated, aliases):
                 raise ValueError(STALE)
             return result
 
         route = VoiceRoute.parse(args["route"], station.local_voices)
+        _check_mapping(route, speaker, aliases)
         for field in ("allow_paid", "backchannel"):
             if field in args and type(args[field]) is not bool:
                 raise ValueError(f"Expected a boolean for {field}")
@@ -183,6 +213,8 @@ class VoiceDesk:
         self.close()
         self._id = secrets.token_hex(32)
         mark_effect()
-        self._preview = asyncio.create_task(self._audition(route, speaker, text, station.language, timing, revision))
+        self._preview = asyncio.create_task(
+            self._audition(route, speaker, text, station.language, timing, revision, aliases)
+        )
         self._preview.add_done_callback(self._schedule_expiry)
         return {"preview_id": self._id, "state": "pending"}

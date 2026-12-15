@@ -169,7 +169,11 @@ runtime previews require `--allow-paid`. The provider can charge even if
 you leave early. Each worker accepts one preview at a time. Its result
 expires after five minutes or upon the next preview. Clips exceeding the
 operator response limit require a shorter line. No preview is queued for
-air. The CLI writes only to a new output file.
+air. The CLI writes only to a new output file. To recover the same clip
+after a disconnect, use `voice-result --preview-id ID --output FILE` with
+the ID printed by the first command. Each operator request requires the
+current installation and incarnation. With a separate persistent station,
+unexpired previews can survive a controller reconnect.
 
 Save replaces a single speaker's speech table. Use the latest revision
 and `voice-save --reset` to restore the installed defaults for that speaker.

@@ -308,6 +308,7 @@ class VoiceSynthesizer:
         elevenlabs_model: str = DEFAULT_ELEVENLABS_MODEL,
         dialogue_model: DialogueModel | str | VoiceRoute | None = None,
         local_data_dir: Path | None = None,
+        voice_snapshot: dict[str, str] | None = None,
         exclusive: bool = False,
         supertonic_voice: str | None = None,
         voice_python: str | None = None,
@@ -325,6 +326,7 @@ class VoiceSynthesizer:
         self.elevenlabs_model = elevenlabs_model
         self.route = dialogue_model if isinstance(dialogue_model, VoiceRoute) else None
         self.local_data_dir = local_data_dir
+        self._voice_snapshot = dict(voice_snapshot) if voice_snapshot is not None else None
         if self.route:
             self.dialogue_model = self.route.model
             if self.dialogue_model == DialogueModel.SUPERTONIC:
@@ -501,7 +503,7 @@ class VoiceSynthesizer:
         return env_key or None
 
     def _voice_id_for(self, speaker: str, *, spot_kind: str | None = None) -> str | None:
-        voices = self._load_voices()
+        voices = self._voice_snapshot if self._voice_snapshot is not None else self._load_voices()
         if self.route and self.route.voice and not spot_kind:
             return voices.get(self.route.voice)
         if speaker and speaker in voices:

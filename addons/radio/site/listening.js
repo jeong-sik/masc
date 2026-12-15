@@ -407,7 +407,10 @@
       const features = listenerPromos(seg, ready, slot, left).filter(item => !unavailable.has(item.key));
       const airing = !pendingSelection && features.find(item => item.promo && item.resume);
       const wait = { key: "station:waiting", provider: "station", waiting: true, track: {} };
-      const tail = retry ? [retry, ...features, wait] : [...features, wait];
+      const tail = [...features, wait];
+      // Keep a single original retry behind the specific feature attempting
+      // to take over. Its removal or failure puts the retry back in front.
+      if (retry) tail.splice(tail[0].key === ready.idleBackup ? 1 : 0, 0, retry);
       if (airing) return [airing, ...available, ...permitted, ...tail.filter(item => item !== airing)];
       if (keep) return [...permitted, ...available, ...tail];
       if (checkApple(available)) return [probe];
@@ -488,8 +491,10 @@
       const next = others[0];
       if (selected.provider === "youtube" && Object.hasOwn(seg, "station_fallback")
           && !seg.station_fallback_pending && !ready.continuity) {
-        if (next?.promo) selected.idleHandoff = next.track.seconds;
-        else if (next?.connected && next.provider !== "youtube") selected.idleHandoff = 0;
+        if (next?.promo) selected.idleHandoff = { key: next.key, seconds: next.track.seconds, bus: "station" };
+        else if (next?.connected && next.provider !== "youtube") {
+          selected.idleHandoff = { key: next.key, seconds: 0, bus: "music" };
+        }
       }
       selected.startupVideo = others.find(c => c.key === ready.deferredVideo)?.key;
       selected.hasNext = backups.length > 0;
@@ -636,9 +641,11 @@
     canSwitchAutomatically(remaining) {
       return preferred === "auto" && !pendingSelection && hasBackup(remaining);
     },
-    canLeaveIdleVideo(key, remaining) {
-      return preferred === "auto" && !pendingSelection && selected?.provider === "youtube" && selected.key === key
-        && Number.isFinite(selected.idleHandoff) && remaining > selected.idleHandoff && hasBackup(remaining);
+    idleVideoBackup(key, remaining) {
+      if (preferred !== "auto" || pendingSelection || selected?.provider !== "youtube"
+          || selected.key !== key || !hasBackup(remaining)) return null;
+      const backup = selected.idleHandoff;
+      return backup && remaining > backup.seconds ? backup : null;
     },
     completeFallback(channel, id, promoKey) {
       // Losing the live feed clears the selector, not a completed recording.

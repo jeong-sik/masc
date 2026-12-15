@@ -349,7 +349,9 @@ and [background playback policy](https://developers.google.com/youtube/terms/dev
 In **Automatic**, if YouTube reports an unstarted video and three seconds
 pass without data or buffering, the receiver can try another connected
 source or a station feature that fits in full. This applies only to slots
-that permit alternatives. Explicit player choices and original-only
+that permit alternatives and an audible target. If that attempt fails before
+it plays, the original video can retry once at the live position.
+Explicit player choices and original-only
 requests keep their normal startup window.
 
 If a playing YouTube video buffers at the same position for eight seconds,

@@ -1,8 +1,9 @@
 import { defineConfig } from 'vitest/config'
 import { dashboardRelayPlugin } from './dev/relay-plugin'
+import { remoteMcpPlugin } from './dev/remote-mcp'
 
 export default defineConfig({
-  plugins: [dashboardRelayPlugin()],
+  plugins: [dashboardRelayPlugin(), remoteMcpPlugin()],
   test: {
     environment: 'happy-dom',
     include: ['src/**/*.test.ts', 'design-system/**/*.test.ts'],

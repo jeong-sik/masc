@@ -1,11 +1,34 @@
 // @vitest-environment happy-dom
 import { act, fireEvent, render, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
+import { parseRemoteMcp } from '../../../dev/remote-mcp'
 import { html } from '../../lib/html'
 import { heldUnderAnyAccount, OAuthServiceList } from './oauth-service-list'
 import { remoteMcpClients } from './remote-mcp-setup'
 
 describe('remote MCP configuration', () => {
+  it('rejects ambiguous copy targets and non-literal arguments before bundling', () => {
+    const entry = `[[clients]]
+id = "example"
+label = "Example"
+help = "Add {provider}"
+format = "command"
+`
+    const valid = entry + 'argv = ["sample", "add", "{provider}", "{url}"]\n'
+    expect(parseRemoteMcp(valid).clients[0].format).toBe('command')
+    expect(() => parseRemoteMcp(valid + valid)).toThrow()
+    expect(() => parseRemoteMcp(valid + 'client_name = "example"')).toThrow()
+    for (const args of [
+      ['sample', '{provider}'],
+      ['sample', '{provider}', '{url}', '{url}'],
+      ['{provider}', '{url}'],
+      ['sample', '--url={url}', '{provider}'],
+      ['sample', 'bad;arg', '{provider}', '{url}'],
+    ]) {
+      expect(() => parseRemoteMcp(entry + 'argv = ' + JSON.stringify(args))).toThrow()
+    }
+  })
+
   it('produces client-specific configurations from one public endpoint', () => {
     const url = 'https://mcp.figma.com/mcp'
     const entries = remoteMcpClients('figma', url)

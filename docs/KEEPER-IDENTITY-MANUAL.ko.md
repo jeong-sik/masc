@@ -105,6 +105,21 @@ Figma가 MASC를 허용해야 합니다. [Figma 제공자 설정](../config/iden
 연결 문제를 확인할 때는 공개 OAuth 메타데이터 조회, 앱 등록, 사용자 동의,
 도구 목록 조회를 구분합니다. 공개 문서가 열려도 앱 등록이 거절될 수 있습니다.
 
+### 다른 앱에 복사할 설정 편집
+
+[대시보드 설정](../dashboard/config/remote-mcp.toml)의 `[[clients]]` 순서가
+앱 메뉴 순서입니다. 각 앱에 고유한 `id`, 표시할 `label`, 사용법 `help`와
+복사 형식 `format`을 적고 대시보드를 다시 빌드하세요.
+
+- `command`는 `argv`에 실행 파일 이름과 인수를 차례로 적습니다.
+  `{provider}`와 `{url}`은 각각 한 번씩 독립된 인수로 넣으세요.
+- `json`은 `section` 아래에 서비스 ID와 URL을 넣습니다.
+  `transport = "http"`를 추가하면 서버 항목에 `"type": "http"`가 들어갑니다.
+- `url`은 공개 MCP 주소만 복사합니다.
+
+이 파일은 브라우저로 전달됩니다. 앱 비밀값이나 토큰을 넣지 마세요.
+Keeper가 등록할 이름은 아래의 제공자 설정에서 정합니다.
+
 ### 원격 서버에서 사용할 등록 이름
 
 [Hermes HTTP 서버 가이드](https://hermesagent.com/docs/user-guide/features/mcp#http-servers)의

@@ -64,6 +64,7 @@
     "playwright": "1.61.1",
     "relay-compiler": "^21.0.1",
     "rollup-plugin-visualizer": "^6.0.5",
+    "smol-toml": "^1.9.1",
     "tailwindcss": "^4.2.4",
     "tsx": "^4.23.12",
     "typescript": "^6.0.3",

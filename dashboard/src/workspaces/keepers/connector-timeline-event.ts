@@ -136,7 +136,7 @@ export function TimelineEvent({ row, services, names, state, personal, compact, 
             </button>`}
           ${row.flow === 'tool' && state?.kind !== 'on' && html`<small>${state?.kind === 'off' ? '현재 꺼짐' : '연결 상태 미확인'}</small>`}
           ${row.scopes.map(scope => html`
-            <button className="ct-ref" type="button" key=${scope.key} aria-label=${scopeName(scope, services) + ' 범위만 보기'}
+            <button className="ct-ref" type="button" key=${scope.key} data-scope=${scope.group} aria-label=${scopeName(scope, services) + ' 범위만 보기'}
               title=${scopeName(scope, services) + ' 범위만 보기'}
               onClick=${() => patch({ scopes: [scope.key] })}>
               ${scope.group !== 'binding' && html`<${scopeIcons[scope.group]} size=${14} aria-hidden="true" />`}

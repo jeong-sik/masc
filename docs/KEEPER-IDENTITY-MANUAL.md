@@ -234,6 +234,12 @@ outside this view.
   Tool decision history starts when recording is enabled. A full queue or a
   failed write can leave gaps. Select **이전 도구 결정 더 보기** for an older page.
 
+In columns, GitHub pull requests show the title, status, file count and lines
+added and removed first. Select **세부 정보** for authors, reviewers, branches,
+the description and code changes. An external link icon appears when the recorded
+browser URL matches the repository and PR number. Select the title to open
+GitHub in a new tab. **넓게 보기** also shows the full result.
+
 When a result includes multiple states or log levels, the strip above the cards
 shows counts and proportions for the received page. Select a state such as
 Datadog **Warn** to open its rows in a table. Select **필터 해제** to restore

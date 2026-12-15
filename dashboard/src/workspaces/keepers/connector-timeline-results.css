@@ -63,6 +63,32 @@
 .connector-results[data-in-timeline] .connector-row[data-kind="pull_request"] .connector-meta {
   gap: 5px 10px;
 }
+/* In a lane the title opens GitHub, the disclosure opens the full result.
+   The wide reader is portalled outside the cell and retains all metadata. */
+.ct-cell .connector-row[data-kind="pull_request"] .connector-entry > a {
+  justify-content: flex-start;
+  flex-wrap: nowrap;
+  align-items: baseline;
+  gap: 7px;
+  text-underline-offset: 3px;
+}
+.ct-cell .connector-row[data-kind="pull_request"] .connector-entry > a bdi { min-width: 0; overflow-wrap: anywhere; }
+.ct-cell .connector-row[data-kind="pull_request"] .connector-source > span { display: none; }
+.ct-cell .connector-row[data-kind="pull_request"] .connector-source svg { color: var(--info-fg); }
+.ct-cell .connector-row[data-kind="pull_request"] .connector-meta {
+  margin-top: 5px;
+  align-items: center;
+  font-variant-numeric: tabular-nums;
+}
+.ct-cell .connector-row[data-kind="pull_request"][data-open="false"]:has(> .connector-local) {
+  .connector-meta > :not([data-field="status"], [data-field="project"], [data-field="files"], [data-field="added"], [data-field="deleted"]),
+  > .cp-row { display: none; }
+}
+/* A scoped call already names its repo. Unscoped search results need it
+   on each item to distinguish identical PR numbers across repositories. */
+.ct-cell .ct-row:has(.ct-ref[data-scope="project"]) .connector-row[data-kind="pull_request"] .connector-meta [data-field="project"] {
+  display: none;
+}
 /* Closed issues and unmerged pull requests have distinct meanings. */
 .connector-results[data-in-timeline][data-service="github"] :is(.connector-icon[data-state="open"], [data-field="status"][data-value="open"]) { color: var(--ok-fg); }
 .connector-results[data-in-timeline][data-service="github"] .connector-row[data-kind="issue"] :is(.connector-icon[data-state="closed"], [data-field="status"][data-value="closed"]) { color: var(--fg-2); }

@@ -895,6 +895,13 @@ let test_permission_set_narrowing_denies_reads () =
     ; ("providerUsageHistory", "{ providerUsageHistory { __typename } }")
     ; ("fusionRuns", "{ fusionRuns { generatedAt count } }")
     ; ("fusionRun", "{ fusionRun(runId: \"r1\") { __typename } }")
+    ; ("dashboardLogs", "{ dashboardLogs { returned } }")
+    ; ("keeperSandboxLogs", "{ keeperSandboxLogs(keeper: \"alpha\") { __typename } }")
+    ; ("keeperMemoryFacts", "{ keeperMemoryFacts(keeper: \"alpha\") { keeper } }")
+    ; ("keeperMemoryJournal", "{ keeperMemoryJournal(keeper: \"alpha\") { __typename } }")
+    ; ("keeperMemoryOsInternals", "{ keeperMemoryOsInternals(keeper: \"alpha\") { keeper } }")
+    ; ("keeperPersonalMemory", "{ keeperPersonalMemory(keeper: \"alpha\") { __typename } }")
+    ; ("keeperMemoryHealth", "{ keeperMemoryHealth { schema } }")
     ];
   let gid = Graphql_api.encode_global_id Graphql_api.Goal_node "missing-goal" in
   let denied_node =
@@ -979,9 +986,25 @@ let test_permission_set_narrowing_denies_reads () =
     ; "dashboardTools"
     ; "fusionRuns"
     ; "fusionRun"
+    ; "keeperSandboxLogs"
+    ; "keeperMemoryOsInternals"
+    ; "keeperPersonalMemory"
+    ; "keeperMemoryHealth"
     ; "tuiPreferences"
     ; "node"
     ];
+  List.iter
+    (fun field_name ->
+      Alcotest.(check bool)
+        ("field_permissions declares Query." ^ field_name ^ " with CanAdmin")
+        true
+        (List.exists
+           (fun (parent, field, perm) ->
+             parent = "Query"
+             && field = field_name
+             && perm = Graphql_api.Holds Masc_domain.CanAdmin)
+           Graphql_api.field_permissions))
+    [ "dashboardLogs"; "keeperMemoryFacts"; "keeperMemoryJournal" ];
   Alcotest.(check bool)
     "field_permissions declares Query.sandboxes with CanAdmin"
     true
@@ -4299,6 +4322,13 @@ let test_runtime_defaults_query () =
     ; ("providerUsageHistory", "{ providerUsageHistory { __typename } }")
     ; ("fusionRuns", "{ fusionRuns { generatedAt count } }")
     ; ("fusionRun", "{ fusionRun(runId: \"r1\") { __typename } }")
+    ; ("dashboardLogs", "{ dashboardLogs { returned } }")
+    ; ("keeperSandboxLogs", "{ keeperSandboxLogs(keeper: \"alpha\") { __typename } }")
+    ; ("keeperMemoryFacts", "{ keeperMemoryFacts(keeper: \"alpha\") { keeper } }")
+    ; ("keeperMemoryJournal", "{ keeperMemoryJournal(keeper: \"alpha\") { __typename } }")
+    ; ("keeperMemoryOsInternals", "{ keeperMemoryOsInternals(keeper: \"alpha\") { keeper } }")
+    ; ("keeperPersonalMemory", "{ keeperPersonalMemory(keeper: \"alpha\") { __typename } }")
+    ; ("keeperMemoryHealth", "{ keeperMemoryHealth { schema } }")
     ]
 
 (* 18. Query.taskLoop(window: $window) accepts JSON string enum variables

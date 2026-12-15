@@ -254,6 +254,29 @@ let respond_shell_snapshot ~light ~timing ~req reqd base_shell =
     (fun () -> body) reqd
 
 let add_routes ~sw ~clock router =
+  Graphql_logs_and_keeper_memory.install_server_memory_health_reader
+    (Some
+       { Graphql_logs_and_keeper_memory.read_fleet =
+           (fun ~base_path ->
+             let cache_key, read =
+               Server_dashboard_http_keeper_memory_health.fleet_request ~base_path
+             in
+             (Dashboard_cache.get_or_compute_payload
+                ~preparation:Dashboard_cache.Http_encodings cache_key
+                ~ttl:standard_cache_ttl_s
+                (Pool_work.cpu
+                   ~name:"Graphql_logs_and_keeper_memory.keeperMemoryHealth"
+                   read))
+               .json)
+       ; read_row =
+           (fun ~base_path ~keeper ->
+             Pool_work.submit
+               (Pool_work.cpu
+                  ~name:"Graphql_logs_and_keeper_memory.keeperMemoryHealthRow"
+                  (fun () ->
+                    Server_dashboard_http_keeper_memory_health
+                    .keeper_memory_health_row_http_json ~base_path ~keeper)))
+       });
   router
   (* POST /api/v1/broadcast - HTTP API for external tools *)
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanBroadcast) "/api/v1/broadcast" (fun state agent_name _req reqd ->

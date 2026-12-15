@@ -21,3 +21,14 @@
 (rule
  (alias runtest-test_keeper_result_scope_dispatch)
  (action (run %{exe:test_keeper_tool_dispatch_runtime.exe} test "peer_delegate_schema")))
+
+(test
+ (name test_keeper_registered_dispatch)
+ (modules test_keeper_registered_dispatch)
+ (libraries masc_test_deps))
+
+(test
+ (name test_keeper_wiki_dispatch)
+ (modules test_keeper_wiki_dispatch)
+ (deps (source_tree %{workspace_root}/config/prompts))
+ (libraries masc_test_deps masc.keeper_runtime masc.keeper_registry))

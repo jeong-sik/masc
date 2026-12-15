@@ -128,7 +128,13 @@ val guarded_dispatch
     handler lookup, exception capture, result transformation, and observer
     fan-out. [None] means that the token has no directly registered handler. *)
 
-(** {1 Introspection} *)
+val guarded_keeper_dispatch :
+  token:Tool_token.t -> args:Yojson.Safe.t -> tag_handler:handler -> Tool_result.result
+(** Select a registered handler or the already resolved tag implementation.
+    Both receive the output of the same host pre-hooks, inside one span.
+    The outer Keeper bridge notifies dispatch observers for every result.
+    This inner call must not deliver another observation.
+    A missing result from a span wrapper is an error and cannot cause replay. *)
 
 val guarded_external_dispatch :
   name:string -> schema:Yojson.Safe.t -> args:Yojson.Safe.t ->
@@ -138,6 +144,8 @@ val guarded_external_dispatch :
     Does not register or authorize an export. The caller must resolve/authenticate
     its live export and the handler must recheck its execution ownership. The
     supplied schema belongs to that exact export, never the global registry. *)
+
+(** {1 Introspection} *)
 
 val registered_count : unit -> int
 (** Number of registered tool names. *)

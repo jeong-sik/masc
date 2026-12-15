@@ -314,14 +314,15 @@ let run_dispatch_observers ?already_observed_by outcome result =
                                          [Tool_telemetry.with_span] at runtime)
       2. pre-hook chain                (reject / coerce-args)
       3. registry lookup + handler     (handler exception capture)
-      4. observer fan-out              ([run_dispatch_observers]) *)
-let dispatch_with_handler ~name ~schema ~surface ~args handler =
+      4. observer fan-out here or at the outer Keeper bridge *)
+let dispatch_with_handler ?force_new_trace_id ~observation ~name ~schema ~surface ~args handler =
   let hooks = Atomic.get hook_snapshot in
   let result, _outcome =
     (* Injected telemetry span wrapper (default identity). The composition
        root registers [Tool_telemetry.with_span] so this lib stays free of
        the Otel/Otel_metric_store stack. *)
     hooks.span_wrapper
+      ?force_new_trace_id
       ~tool_name:name
       ~surface
       (fun _trace_id_thunk ->
@@ -346,7 +347,9 @@ let dispatch_with_handler ~name ~schema ~surface ~args handler =
          [Tool_dispatch_emit] without creating a dependency cycle.  Observers
          receive the exact handler result and cannot mutate it. *)
       let typed_outcome = outcome_of_law law_outcome in
-      notify_dispatch_observers hooks.dispatch_observers typed_outcome r;
+      (match observation with
+       | `Here -> notify_dispatch_observers hooks.dispatch_observers typed_outcome r
+       | `Keeper_bridge -> ());
       r, Dispatch_outcome.to_string typed_outcome)
   in
   result
@@ -355,13 +358,28 @@ let dispatch_with_handler ~name ~schema ~surface ~args handler =
 let guarded_dispatch ~(token : Tool_token.t) ~args () : Tool_result.result option =
   let name = token.name in
   let handler = By_name.find_opt name (Atomic.get handler_registry) in
-  dispatch_with_handler ~name ~schema:None ~surface:(surface_of_tool_name name)
+  dispatch_with_handler ~observation:`Here ~name ~schema:None ~surface:(surface_of_tool_name name)
     ~args handler
+;;
+
+let guarded_keeper_dispatch ~(token : Tool_token.t) ~args ~tag_handler =
+  let name = token.name in
+  let direct = By_name.find_opt name (Atomic.get handler_registry) in
+  let handler = Tool_dispatch_laws.select_handler direct tag_handler in
+  let start_time = Tool_timing.start () in
+  match dispatch_with_handler ~observation:`Keeper_bridge ~force_new_trace_id:(Option.is_none direct)
+          ~name ~schema:None ~surface:"keeper" ~args (Some handler) with
+  | Some result -> result
+  | None ->
+    (* Both routes are total. A lost span result says nothing about
+       whether the action happened and must never trigger another call. *)
+    Tool_result.make_err ~tool_name:name ~start_time ~class_:Tool_result.Runtime_failure
+      "Keeper dispatch did not retain its result"
 ;;
 
 let guarded_external_dispatch ~name ~schema ~args ~handler () =
   let start_time = Tool_timing.start () in
-  match dispatch_with_handler ~name ~schema:(Some schema) ~surface:"mcp" ~args
+  match dispatch_with_handler ~observation:`Here ~name ~schema:(Some schema) ~surface:"mcp" ~args
           (Some handler) with
   | Some result -> result
   | None ->

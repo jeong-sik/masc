@@ -2976,6 +2976,7 @@ type check_input = {
   check_name : string;
   check_runner : string option;
   check_harness_sha256 : string option;
+  check_timeout_sec : int option;
   check_argv : string list;
   check_steps : string list;
 }
@@ -2993,13 +2994,18 @@ let check_input_arg =
         ; arg "harnessSha256"
             ~doc:"The harness bundle's SHA-256 in the blob store. Omit it while there is none; the check cannot run until there is."
             ~typ:string
+        ; arg "timeoutSec"
+            ~doc:"Seconds after which masc cuts the run, at least 1. Omit it while there is none; the check cannot run until there is."
+            ~typ:int
         ; arg "argv" ~doc:"The command. Its first word names the program."
             ~typ:(non_null (list (non_null string)))
         ; arg "steps" ~doc:"The failure steps the check may report, each named once."
             ~typ:(non_null (list (non_null string)))
         ]
-    ~coerce:(fun check_name check_runner check_harness_sha256 check_argv check_steps ->
-      { check_name; check_runner; check_harness_sha256; check_argv; check_steps })
+    ~coerce:(fun check_name check_runner check_harness_sha256 check_timeout_sec check_argv
+               check_steps ->
+      { check_name; check_runner; check_harness_sha256; check_timeout_sec; check_argv;
+        check_steps })
 
 (* What a save stores as [[check.<name>]] tables, kept or passed the way
    {!required_identities_to_store} keeps [[requires]]: a client that edits a
@@ -3013,7 +3019,8 @@ let checks_to_store ~kept checks =
         | input :: rest -> (
             match
               Keeper_group_check.make ~name:input.check_name ~runner:input.check_runner
-                ~harness_sha256:input.check_harness_sha256 ~argv:input.check_argv
+                ~harness_sha256:input.check_harness_sha256
+                ~timeout_sec:input.check_timeout_sec ~argv:input.check_argv
                 ~steps:input.check_steps
             with
             | Ok check -> make (check :: acc) rest
@@ -3395,6 +3402,11 @@ let make_fields (type ctx)
               ~typ:Schema.string
               ~args:Arg.[]
               ~resolve:(fun _ (c : Keeper_group_check.t) -> c.harness_sha256)
+          ; Schema.field "timeoutSec"
+              ~doc:"Seconds after which masc cuts the run. Null when the file names none, and then the check cannot run."
+              ~typ:Schema.int
+              ~args:Arg.[]
+              ~resolve:(fun _ (c : Keeper_group_check.t) -> c.timeout_sec)
           ; texts "argv" ~doc:"The command." (fun c -> c.argv)
           ; texts "steps" ~doc:"The failure steps the check may report." (fun c -> c.steps)
           ]

@@ -5160,6 +5160,7 @@ type PatchbayGroupCheck {
   name: String!
   runner: String
   harnessSha256: String
+  timeoutSec: Int
   argv: [String!]!
   steps: [String!]!
 }
@@ -5168,6 +5169,7 @@ input PatchbayGroupCheckInput {
   name: String!
   runner: String
   harnessSha256: String
+  timeoutSec: Int
   argv: [String!]!
   steps: [String!]!
 }

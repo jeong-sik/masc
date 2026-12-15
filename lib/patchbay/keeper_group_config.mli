@@ -61,8 +61,9 @@ val parse_toml : id:Patchbay_first_class.slug -> string -> (t, read_error) resul
     stops shipping a service.
 
     Optional [[check.<name>]] tables each hold [argv] (string array),
-    [steps] (string array), an optional [runner] (string) and an optional
-    [harness_sha256] (string), and nothing else; {!Keeper_group_check.make} decides what the
+    [steps] (string array), an optional [runner] (string), an optional
+    [harness_sha256] (string) and an optional [timeout_sec] (integer), and
+    nothing else; {!Keeper_group_check.make} decides what the
     values may be. Any other top-level key is refused. *)
 
 val to_toml_string : t -> string

@@ -3,7 +3,7 @@ rfc: "a-production-template-brings-qualified-desks-and-typed-checks"
 title: "제작 템플릿이 책상을 싣고, 책상은 앉을 자격을 묻고, 검사는 타입 있는 판정을 낸다"
 status: Draft
 created: 2026-12-14
-updated: 2026-12-15
+updated: 2026-12-16
 author: claude
 related: ["patchbay-stages-first-class-modules-across-bays", "keeper-group-is-a-config-file-that-names-its-goals", "a-patch-cable-connects-named-jacks-across-modules", "a-goal-states-its-measure-as-a-typed-value"]
 ---
@@ -185,11 +185,12 @@ identity = ["cloudflare", "github"]   # config/identity/<id>.toml 의 id
 [check.page]
 runner = "web-checker"                               # runtime.toml 의 [exec.ssh.endpoints.<이름>]. 템플릿은 이 키를 빼고 싣는다
 harness_sha256 = "…"                                 # 블롭 저장소의 하네스 묶음. 템플릿은 이 키를 빼고 싣는다
+timeout_sec = 600                                    # 이 시간이 지나면 masc 가 끊는다
 argv = ["sh", "-c", "tar -xf harness.tar && sh harness/check.sh deliverable.tar"]
 steps = ["schema", "render", "text-overlap", "provenance"]   # 이 검사가 낼 수 있는 실패 단계
 ```
 
-**검사 정의.** 한 그룹은 이름 붙은 검사 정의를 여럿 둘 수 있다(`[check.<이름>]`). 이름은 그룹 id 와 같은 문법이다. 네 칸(`runner`, `harness_sha256`, `argv`, `steps`)이 한 검사 정의다. 정의의 `steps` 가 비었거나 이름이 겹치면 그룹 파서가 그 파일을 거절한다. 저장도, 읽기도 같다. masc 는 네 칸으로 정의 다이제스트를 만들어 기록마다 남긴다. `runner` 와 `harness_sha256` 은 템플릿이 알 수 없는 운영자 값이라 빼고 실을 수 있다. 빠져 있으면 검사 도구는 `Runner_unset`·`Harness_unset` 으로 거절한다. 빈 문자열로 자리를 채우지 않는다.
+**검사 정의.** 한 그룹은 이름 붙은 검사 정의를 여럿 둘 수 있다(`[check.<이름>]`). 이름은 그룹 id 와 같은 문법이다. 다섯 칸(`runner`, `harness_sha256`, `timeout_sec`, `argv`, `steps`)이 한 검사 정의다. 정의의 `steps` 가 비었거나 이름이 겹치면 그룹 파서가 그 파일을 거절한다. 저장도, 읽기도 같다. masc 는 다섯 칸으로 정의 다이제스트를 만들어 기록마다 남긴다. `runner` 와 `harness_sha256` 은 템플릿이 알 수 없는 운영자 값이라 빼고 실을 수 있다. `timeout_sec` 은 1 이상의 정수(초)다. 템플릿은 하네스가 걸리는 시간을 알아서 실을 수 있고, 운영자가 바꿀 수 있다. 셋 가운데 빠진 것이 있으면 검사 도구는 `Runner_unset`·`Harness_unset`·`Timeout_unset` 으로 거절한다. 빈 값으로 자리를 채우지 않는다.
 
 **저장.** `saveKeeperGroup` 의 `checks` 인자는 이름 붙은 정의 목록이다. 빼면 파일의 정의를 그대로 두고, 빈 목록을 보내야 지운다. 그래서 지시문만 고치는 저장이 검사 정의를 지우지 않는다.
 
@@ -219,7 +220,9 @@ steps = ["schema", "render", "text-overlap", "provenance"]   # 이 검사가 낼
 - 의존성은 검사 상자나 하네스 묶음에 들어 있어야 한다.
 - 검사 도구는 시작, 상태, 취소 셋을 받는다. 시작은 그룹 구성원이 부른다. 상태와 취소는 그 검사를 부른 Keeper 가 부른다. 그사이 그룹을 떠났어도 된다. 셋 다 프로필과 상관없다. 지금의 `keeper_job_status`·`keeper_job_cancel` 은 Docker 프로필 Keeper 만 부를 수 있어서(`keeper_capability_surface.mli:86-89`) 검사에는 쓰지 않는다.
 - 운영자도 검사를 끊을 수 있다. 층 3 이 운영자 취소 mutation 을 더한다.
-- 끝나지 않는 검사는 부른 Keeper 나 운영자가 끊는다. 대시보드는 돌고 있는 검사와 시작 시각을 보인다. 끊긴 검사와 시작이 확인되지 않은 채 끝난 검사는 판정이 아니다. 시간 한도는 따로 더하지 않는다.
+- 실행 shim 은 시간 한도 없이는 명령을 돌리지 않는다(`lib/keeper/keeper_sandbox_remote.mli` `runner` 의 `timeout_sec`). 그래서 정의의 `timeout_sec` 이 지나면 masc 가 끊는다. 부른 Keeper 나 운영자는 그 전에도 끊을 수 있다.
+- 검사가 도는 동안 masc 는 그 SSH 연결을 붙들고 있다. 서버가 다시 뜨면 돌던 검사는 끊긴 것으로 적고, 부른 Keeper 를 깨운다.
+- 대시보드는 돌고 있는 검사와 시작 시각을 보인다. 끊긴 검사와 시작이 확인되지 않은 채 끝난 검사는 판정이 아니다.
 
 **판정.** 명령은 표준 출력 마지막 줄에 판정 하나를 JSON 으로 낸다.
 
@@ -243,7 +246,7 @@ steps = ["schema", "render", "text-overlap", "provenance"]   # 이 검사가 낼
 
 **사슬과 진척.** 진척은 사슬 안에서 정한다.
 
-- 사슬의 열쇠는 셋이다. Task, 검사 정의 다이제스트, 낸 파일 경로의 집합이다. 운영자가 정의를 바꾸거나, Keeper 가 내용이 다른 정의를 부르거나 다른 파일 집합을 내면 새 사슬이다. 이름이 달라도 네 칸이 같은 정의는 같은 사슬이다.
+- 사슬의 열쇠는 셋이다. Task, 검사 정의 다이제스트, 낸 파일 경로의 집합이다. 운영자가 정의를 바꾸거나, Keeper 가 내용이 다른 정의를 부르거나 다른 파일 집합을 내면 새 사슬이다. 이름이 달라도 다섯 칸이 같은 정의는 같은 사슬이다.
 - 한 사슬에서는 검사 하나만 돈다. 돌고 있는 동안 같은 사슬의 검사를 부르면 `Check_running` 으로 거절하고 돌고 있는 작업 id 를 알린다. 그래서 기록 순서가 시작 순서와 같다. 이 거절은 Task claim 처럼 같은 대상의 동시 쓰기를 막는다. 지난 기록이 아니라 지금 돌고 있는 작업을 읽는다. 잠금은 그 작업이 끝나거나 끊기면 풀린다. 취소가 아직 확인되지 않은 동안에는 잠금도 남는다. 대시보드는 그 상태를 그대로 보인다.
 - masc 는 판정을 기록하기 전에 같은 사슬의 앞 기록과 견준다.
   - 비교 기준은 마지막 `passed` 뒤에 나온 기록 가운데 가장 최근의 `failed` 다. `stopped` 와 「판정 아님」은 기준이 되지 않는다.
@@ -375,13 +378,13 @@ steps = ["schema", "render", "text-overlap", "provenance"]   # 이 검사가 낼
 
 ## 6. 단계와 확인 방법
 
-한 층이 PR 하나다. 층 3 은 넷으로 나눈다. 3a 는 검사 정의와 저장, 3b 는 상자 실행과 검사 도구, 3c 는 사슬·진척·잭 넷, 3d 는 `check:` 증거와 `Same_as_checked` 다. 맨 아래 층만 `main` 을 base 로 한다.
+한 층이 PR 하나다. 층 3 은 넷으로 나눈다. 3a 는 검사 정의와 저장, 3b 는 넷이다. 3b-1 은 정의의 `timeout_sec` 과 상자 실행, 3b-2 는 실행 기록·검사 도구·끝나면 깨우기, 3b-3 은 하네스 올리기·블롭 정리·운영자 취소, 3b-4 는 대시보드다. 3c 는 사슬·진척·잭 넷, 3d 는 `check:` 증거와 `Same_as_checked` 다. 맨 아래 층만 `main` 을 base 로 한다.
 
 | 층 | 내용 | 확인 |
 |---|---|---|
 | 1 | 그룹 `[requires]` 파싱, 그룹 카드 표시, 자리 고르기 화면의 순서, `saveKeeperGroup` 에 `requiredIdentities` 인자(빼면 파일의 목록을 그대로 둔다) | 그룹 파서의 「모르는 칸 거절」과 `saveKeeperGroup` 인자는 같은 PR 에서 바꾼다. `[requires]` 를 쓴 그룹 파일이 읽히고, 저장한 뒤 다시 읽어도 같다. 모르는 서비스 id 를 쓰는 저장은 거절된다. 연결 없는 구성원은 「자격 모자람」, 카탈로그를 못 읽은 구성원은 「읽지 못함」으로 보인다. Keeper 의 그룹 쓰기와 부팅은 그대로 된다 |
 | 2 | 폴더 템플릿 스캔, `Query.patchbay.templates` 에 `groups`, 프리셋 그룹 내용을 대시보드 코드에서 템플릿 폴더로 옮기기, 시트가 템플릿의 그룹 내용으로 만들기 | 실린 템플릿이 모두 읽힌다. 실리지 않은 그룹을 이은 템플릿은 거절된다. 같은 id 그룹이 있으면 그대로 쓰고 「기존 그룹 사용」으로 적는다 |
-| 3 | 그룹 `[check.<이름>]`, `saveKeeperGroup` 에 `checks` 인자(이름 붙은 정의 목록, 빼면 파일의 정의를 그대로 둔다), `Unknown_check` 거절, 검사 상자 실행 경로(정의의 `runner`, 프로필 무관), 검사 도구의 시작·상태·취소, 운영자 취소 mutation, 결과물 묶기, 사슬과 `Check_running`, 끝나는 경로에서 판정 기록, `Check_ref`, 네 잭, `check:` 증거와 `Same_as_checked` | 층 1 처럼 파서와 `saveKeeperGroup` 을 같이 바꾼다. 검사 정의 둘을 쓴 그룹 파일이 읽히고, 저장한 뒤 다시 읽어도 같다. 엔진 시나리오로 확인한다(`test/fixtures/patchbay_scenarios/`). 줄어드는 실패 둘 뒤에 줄지 않는 실패가 오면 `check_stopped` 로 사람 케이블에 닿는다. 정의를 바꾸거나 내용이 다른 정의를 부르면 새 사슬이 되고, 네 칸이 같은 두 정의는 같은 사슬이다. 없는 이름은 `Unknown_check` 로 거절된다. 앞 기록이 깨져 있으면 `Unread` 로 적히고 `check_stopped` 는 울리지 않는다. 목록에 없는 단계는 판정이 아니고, 그때 판정 잭 셋은 조용하고 `check_invalid` 만 울린다. 끊긴 검사는 어느 잭도 울리지 않는다. 원격 프로필 Keeper 도 검사를 부르고, 상태를 읽고, 끊을 수 있다. 끊으면 `Check_running` 이 풀린다. `runner` 가 비었거나, 선언에 없거나, 어느 Keeper 의 계정과 같으면 `Runner_unset`·`Runner_unknown`·`Runner_shared_with_keeper` 로 거절된다. 이름이 달라도 계정이 같으면 거절되고, 읽히지 않는 Keeper 선언이 있으면 `Runner_claim_unread` 로 거절된다. Docker 가 없는 호스트에서도 검사가 돈다 |
+| 3 | 그룹 `[check.<이름>]`, `saveKeeperGroup` 에 `checks` 인자(이름 붙은 정의 목록, 빼면 파일의 정의를 그대로 둔다), `Unknown_check` 거절, 검사 상자 실행 경로(정의의 `runner`, 프로필 무관), 검사 도구의 시작·상태·취소, 운영자 취소 mutation, 결과물 묶기, 사슬과 `Check_running`, 끝나는 경로에서 판정 기록, `Check_ref`, 네 잭, `check:` 증거와 `Same_as_checked` | 층 1 처럼 파서와 `saveKeeperGroup` 을 같이 바꾼다. 검사 정의 둘을 쓴 그룹 파일이 읽히고, 저장한 뒤 다시 읽어도 같다. 엔진 시나리오로 확인한다(`test/fixtures/patchbay_scenarios/`). 줄어드는 실패 둘 뒤에 줄지 않는 실패가 오면 `check_stopped` 로 사람 케이블에 닿는다. 정의를 바꾸거나 내용이 다른 정의를 부르면 새 사슬이 되고, 다섯 칸이 같은 두 정의는 같은 사슬이다. 없는 이름은 `Unknown_check` 로 거절된다. 앞 기록이 깨져 있으면 `Unread` 로 적히고 `check_stopped` 는 울리지 않는다. 목록에 없는 단계는 판정이 아니고, 그때 판정 잭 셋은 조용하고 `check_invalid` 만 울린다. 끊긴 검사는 어느 잭도 울리지 않는다. 원격 프로필 Keeper 도 검사를 부르고, 상태를 읽고, 끊을 수 있다. 끊으면 `Check_running` 이 풀린다. `runner` 가 비었거나, 선언에 없거나, 어느 Keeper 의 계정과 같으면 `Runner_unset`·`Runner_unknown`·`Runner_shared_with_keeper` 로 거절된다. 이름이 달라도 계정이 같으면 거절되고, 읽히지 않는 Keeper 선언이 있으면 `Runner_claim_unread` 로 거절된다. `timeout_sec` 이 없으면 `Timeout_unset` 으로 거절되고, 지나면 끊김으로 적힌다. 서버가 다시 뜨면 돌던 검사는 끊김으로 적힌다. Docker 가 없는 호스트에서도 검사가 돈다 |
 | 4 | 진척 정리를 Rocq 로 증명하고 추출. 정리는 비어 있지 않은 집합의 열에 대해 세운다(「첫」·「줄었다」로 적힌 것의 수 ≤ 첫 집합의 크기). D3 은 첫 집합이 첫 실패의 `steps` 인 경우다. 그 집합이 정의의 `steps` 안에 있으니 `steps` 개수 상한이 따라 나온다. D5 는 첫 집합이 「첫 반려」로 적힌 반려의 결함 목록인 경우다. 층 3 과 층 5 가 같은 추출 코드를 쓴다 | `proofs/` 검사가 통과한다. 층 3 시나리오가 추출 코드로 그대로 통과한다 |
 | 5 | 반려의 `flaws`, `Verdict_rejected` 의 결함 목록, Task 레코드의 결함 반려 목록 칸과 진척 갈래(판정 커밋과 같은 backlog 쓰기, 칸 없는 Task 는 빈 목록), `verdict_stopped` 잭, 확인 검수 지시에 기준 목록과 새로 나온 결함 싣기 | 첫 반려와 줄어든 반려 뒤에 줄지 않는 반려가 오면 `verdict_rejected` 와 `verdict_stopped` 가 같이 울린다. 목록 없는 반려는 지금처럼 `verdict_rejected` 만 울린다. 빈 목록, 빈 id, 겹친 id 의 반려는 받지 않고, Goal 판정의 `flaws` 도 받지 않는다. release 뒤에도 사슬이 이어지고, 검증 실행이 64개 넘게 끝난 뒤에도 기준을 찾는다. 커밋이 어긋난 반려에는 줄이 생기지 않는다. 확인 검수 지시에 기준 목록과 새로 나온 결함이 실린다. 진척 갈래는 층 4 의 추출 코드로 계산한다 |
 | 6 | 검사 상자 안내서 | 안내서대로 준비한 실제 SSH 검사 상자에서 Node 가 뜨고, 하네스 묶음의 Playwright 와 브라우저로 페이지 한 장을 렌더한다. 한 실행이 홈 폴더에 남긴 파일이 안내서대로 되돌린 뒤 다음 실행에 보이지 않는다 |
@@ -398,7 +401,7 @@ steps = ["schema", "render", "text-overlap", "provenance"]   # 이 검사가 낼
 
 - **흐름마다 다른 검수 기준**: 내용 검수는 판정 권한이 한다. 판정 권한에게 그 흐름의 검수 기준을 줄 길은 지금 Task 설명과 증거뿐이다. 그룹별 검수 기준이 필요하면 따로 다룬다.
 - **맥락 없이 여는 검수**: 어떤 흐름은 앞 작업의 맥락 없이 검수하라고 한다. 판정 권한이 그 조건을 지키는지는 재지 않았다.
-- **하네스 묶음을 올리는 길**: 운영자가 하네스 묶음을 블롭 저장소에 올리고 다이제스트를 얻는 길은 층 3 에서 정한다.
+- **하네스 묶음을 올리는 길**: 운영자가 하네스 묶음을 블롭 저장소에 올리고 다이제스트를 얻는 길은 지금 없다. 3b-3 이 GraphQL mutation 으로 연다. 블롭 정리는 운영자 설정 폴더를 참조로 세지 않아서(`lib/server/server_tool_blob_scope.ml`), 그룹 파일만 가리키는 하네스를 지울 수 있다. 3b-3 이 그룹의 `harness_sha256` 을 참조로 센다.
 - **검사 상자의 네트워크**: masc 는 검사 상자의 네트워크를 막지 않는다. 바깥 서비스를 부르는 단계는 그 서비스 상태에 따라 판정이 달라진다. 막아야 하는 흐름이 생기면 따로 다룬다.
 - **검사 상자는 실행 사이에 남는다**: masc 는 실행 폴더만 지운다. 결과물은 Keeper 가 만든 것이고, 하네스가 그 코드를 상자에서 돌린다. 그 코드가 폴더 밖(홈 폴더, 캐시, 거기 둔 브라우저)에 남긴 것이 다음 판정을 바꿀 수 있다. Keeper 의 상자를 거절하는 이유와 같은 위험이다. 앞 RFC 판의 Docker 작업은 실행마다 새 컨테이너였다. 이 판에서는 상자를 되돌리는 일을 운영자가 맡는다. 안내서가 그 방법을 적고, 층 6 이 되돌림을 확인한다. 되돌리지 않는 상자의 판정은 그만큼 약하다. 되돌림을 masc 가 맡아야 하면 따로 다룬다.
 - **계정 비교가 못 잡는 것**: `same_account` 는 적힌 호스트 문자열을 견준다. 같은 기계를 별칭이나 IP 로 적거나, 같은 호스트의 다른 Unix 사용자로 적으면 다른 계정으로 본다. 운영자 설정에서만 생기는 일이다. 안내서는 검사 상자를 Keeper 상자와 다른 기계에 두라고 적는다.

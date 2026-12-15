@@ -2375,6 +2375,17 @@ models = ["runtime", "eleven_flash_v2_5"]
         await self._restart_for_panel(connected=True)
         self.assertEqual(await self._pump_invitations(), [])
 
+    async def test_first_private_output_does_not_wait_past_the_reply_deadline(self):
+        self.air.wired_outputs.clear()
+        await self.air.speak(actor="host-a", text="첫 음이 뭔가요?", consent=True, ask_guest="guest-c")
+        self.now += self.config.station.panel_ask_timeout_seconds - 0.75
+        self.assertEqual(await self._pump_invitations(), [])
+        self.now += 0.25
+        await self._restart_for_panel(connected=True)
+        notice, = await self._pump_invitations()
+        self.assertEqual(notice.args[3], "panel-guest-c")
+        self.assertEqual(await self._pump_invitations(), [])
+
     async def test_unwired_live_invitation_can_use_the_first_panel_output(self):
         self.air.wired_outputs.clear()
         await self.air.speak(actor="host-a", text="첫 음이 뭔가요?", consent=True, ask_guest="guest-c")

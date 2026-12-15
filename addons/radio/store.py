@@ -3599,18 +3599,20 @@ class RadioStore:
         return True
 
     def recheck_unwired_invitations(self, now: float, outputs: set[str]):
-        """A new shared route need not wait out the missing output's retry delay."""
-        if "cue" not in outputs:
+        """Wake a newly connected output without shortening transport backoff."""
+        if not outputs:
             return
-        # Only make the invitation due. The pump still checks the question, guest,
-        # live mode and reply deadline before it can replace the invitation.
+        # A first send may be waiting on the one-second missing-output poll.
+        # Retry a failed send early only when moving to the shared cue.
         self.db.execute(
-            """UPDATE signals SET next_attempt_at=?
+            """WITH installed AS (SELECT value FROM json_each(?))
+               UPDATE signals SET next_attempt_at=?
                WHERE delivered_at IS NULL AND terminal_error IS NULL AND next_attempt_at>?
                  AND kind=? AND reserved=1 AND live_retry_base IS NOT NULL
-                 AND NOT EXISTS (SELECT 1 FROM json_each(?)
-                                 WHERE value IN (signals.binding, signals.return_binding))""",
-            (now, now, SignalKind.PANEL_ASK, json.dumps(sorted(outputs))),
+                 AND ((attempts=0 AND COALESCE(return_binding, binding) IN installed)
+                      OR ('cue' IN installed AND NOT EXISTS (
+                          SELECT 1 FROM installed WHERE value IN (signals.binding, signals.return_binding))))""",
+            (json.dumps(sorted(outputs)), now, now, SignalKind.PANEL_ASK),
         )
 
     def _share_unsent_invitation(self, signal_id: str, now: float, outputs: set[str]) -> bool:

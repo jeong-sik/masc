@@ -183,8 +183,11 @@ val with_current_norms : World_constitution_types.t list -> t -> t
 
 val with_bytes : issued:t -> string -> t
 (** The System a request sends when a hook overrides the bytes {!issue}
-    gave: [issued] when they are its own, otherwise those bytes with no
-    ordinary amendments, since which articles rendered them is not known.
+    gave: [issued] when they are its own. Bytes that keep [issued.text] as
+    a prefix (the issued System plus an observation suffix) keep its
+    ordinary amendments, since the basis that rendered the body is still
+    the one named. Any other bytes carry no ordinary amendments, since
+    which articles rendered them is not known.
     The complete current norms remain true for any System: a set [issued]
     kept {!In_text} travels {!Beside_text} with the new bytes. *)
 

@@ -2273,11 +2273,7 @@ class AirEngine:
         with self.store.transaction():
             # Booking selection also consults the channel's open invitations.
             # An aired question from a previous slot can still be open at :00.
-            for ask in self.store.open_panel_asks(channel=ch.id, limit=100):
-                if ask["created_at"] < start:
-                    self.store.resolve_panel_ask(
-                        ask["id"], AskState.WITHDRAWN, decline_reason="programme_changed", now=now,
-                    )
+            self.store.withdraw_previous_questions(ch.id, start, now)
             while (head := self.store.next_queued(ch.id)) is not None:
                 if self._belongs_to_programme(head, ch, key, now):
                     break

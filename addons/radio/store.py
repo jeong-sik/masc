@@ -2640,6 +2640,15 @@ class RadioStore:
             )
             return cur.rowcount
 
+    def withdraw_previous_questions(self, channel: str, start: float, now: float) -> None:
+        """Close the previous slot's invitations without paging through the inbox."""
+        self.db.execute(
+            """UPDATE panel_asks SET state=?, decline_reason='programme_changed',
+                      share_for_review=0, updated_at=?
+               WHERE channel=? AND state=? AND created_at<?""",
+            (AskState.WITHDRAWN, now, channel, AskState.OPEN, start),
+        )
+
     def expire_stale_panel_asks(
         self,
         channel_id: str,

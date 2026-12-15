@@ -160,6 +160,20 @@ sha256 = "{self.signal}"
         self.assertEqual(self.store.get_segment(previous["id"])["status"], SegmentStatus.CANCELLED)
         self.assertEqual(self.store.count_open_panel_asks("cinema"), 0)
 
+    async def test_slot_change_is_not_limited_by_inbox_page_size(self):
+        with self.store.transaction():
+            for i in range(102):
+                at = self.now if i == 101 else self.now - 4
+                row = self.store.enqueue_segment(
+                    kind=SegmentKind.VOICE, channel="cinema", duration=2, speaker="host-b",
+                    programme_key="episode", thread_id=f"thread-{i}", now=at,
+                )
+                last = self.store.create_panel_ask(ask_segment_id=row["id"], guest="guest-c",
+                                                   prompt="인터뷰", now=at)
+            self.store.withdraw_previous_questions("cinema", self.now, self.now)
+        self.assertEqual(self.store.count_open_panel_asks("cinema"), 1)
+        self.assertEqual(self.store.open_panel_asks(channel="cinema")[0]["id"], last["id"])
+
     async def test_aired_question_from_previous_slot_cannot_displace_a_booking(self):
         await self.boot(campaign=True)
         previous = self.store.enqueue_segment(

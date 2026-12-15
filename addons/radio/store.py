@@ -30,6 +30,7 @@ import sqlite3
 import stat
 import time
 
+from protocol import webhook_event_id
 from reading_clock import BlockBody, ReadingCue, ReadingEnd, ReadingPlay, ReadingRole
 from song_rotation import rotation_title
 from models import (
@@ -547,6 +548,7 @@ CREATE TABLE IF NOT EXISTS signals (
 CREATE INDEX IF NOT EXISTS idx_signals_due ON signals(delivered_at, terminal_error, next_attempt_at, priority);
 CREATE INDEX IF NOT EXISTS idx_signals_coalesce ON signals(coalesce_key, delivered_at, terminal_error);
 CREATE INDEX IF NOT EXISTS idx_signals_receipt ON signals(receipt_id) WHERE receipt_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_signals_panel_receipt ON signals(kind, binding, receipt_id);
 
 -- One private desk. The current invitation and its wake commit together.
 -- Only the outbox is shared with playout. No rehearsal writes a segment.
@@ -2653,6 +2655,32 @@ class RadioStore:
         row = self.db.execute("SELECT * FROM panel_asks WHERE id = ?", (ask_id,)).fetchone()
         return dict(row) if row else None
 
+    def panel_invitation(self, installation: str, event: str, guest: str) -> tuple[dict, str] | None:
+        """Resolve a host-attested delivery against the original wire, including a receipt in flight."""
+        binding = binding_id("panel", guest)
+        rows = self.db.execute(
+            """SELECT id, binding, return_binding, payload_json FROM signals
+               WHERE kind=:kind AND binding=:binding AND reserved=0 AND receipt_id=:event
+               UNION ALL
+               SELECT id, binding, return_binding, payload_json FROM signals
+               WHERE kind=:kind AND binding=:binding AND reserved=0 AND receipt_id IS NULL""",
+            {"kind": SignalKind.PANEL_ASK, "binding": binding, "event": event},
+        )
+        for row in rows:
+            wire = row["return_binding"] or row["binding"]
+            if webhook_event_id(installation, wire, row["id"]) != event:
+                continue
+            if wire not in (binding, binding_id("return", guest)):
+                return None
+            payload = json.loads(row["payload_json"])
+            ask = self.get_panel_ask(payload["ask_id"])
+            if (not ask or ask["guest"] != guest
+                    or row["id"] != self._signal_id(binding, SignalKind.PANEL_ASK, f"ask:{ask['id']}")
+                    or any(payload.get(k) != ask[k] for k in ("channel", "thread_id", "guest", "host"))):
+                return None
+            return ask, wire
+        return None
+
     def completed_panel_return(self, channel: str, ask_id: str, thread: str, now: float) -> bool:
         """Only the exact guest reply holding the floor can prompt an introduction."""
         ask = self.get_panel_ask(ask_id)
@@ -2737,15 +2765,16 @@ class RadioStore:
     """
 
     def inbox_panel_asks(
-        self, *, channel: str | None, guest: str | None, cutoff_ts: float,
+        self, *, channel: str | None, guest: str | None, cutoff_ts: float, ask_id: str | None = None,
     ) -> Iterator[dict]:
         """Offer live questions first. The guest can only page through eligible rows."""
         rows = self.db.execute(
             "SELECT a.* " + self._OPEN_PANEL_SQL + """
                AND (:channel IS NULL OR a.channel=:channel)
                AND (:guest IS NULL OR a.guest=:guest)
+               AND (:ask_id IS NULL OR a.id=:ask_id)
                ORDER BY q.status='queued', a.created_at, a.rowid""",
-            {"channel": channel, "guest": guest, "cutoff": cutoff_ts},
+            {"channel": channel, "guest": guest, "cutoff": cutoff_ts, "ask_id": ask_id},
         )
         for row in rows:
             yield dict(row)
@@ -2909,7 +2938,7 @@ class RadioStore:
     def previous_panel_answer(self, *, channel: str, thread_id: str, host: str, guest: str,
                               prompt: str | None, words: str, programme: str | None = None,
                               ask_id: str | None = None, before_turn: int | None = None,
-                              answer: str | None = None) -> dict | None:
+                              answer: str | None = None, represented: tuple[str, ...] = ()) -> dict | None:
         """Find a completed exchange beyond the recent conversation window.
 
         An editor can use the private prompt or reopen a pinned question by ID.
@@ -2930,12 +2959,16 @@ class RadioStore:
                  AND (:before_turn IS NULL OR a.turn_index<:before_turn)
                  AND (a.prompt=:prompt OR q.text=:words OR r.text=:answer)
                  AND (a.id=:ask OR (:ask IS NULL AND q.programme_key=:programme))
-                 AND a.state='answered' AND r.started_at>=q.started_at
+                 AND a.state='answered' AND q.started_at IS NOT NULL AND r.started_at IS NOT NULL
+                 AND (r.start_seq,r.started_at)>=(q.start_seq,q.started_at)
+                 AND NOT (q.id IN (SELECT value FROM json_each(:represented))
+                      AND r.id IN (SELECT value FROM json_each(:represented)))
                  AND NULLIF(TRIM(q.audio_file),'') IS NOT NULL AND NULLIF(TRIM(r.audio_file),'') IS NOT NULL
                  AND q.text IS NOT NULL AND r.text IS NOT NULL
                ORDER BY a.turn_index DESC LIMIT 1""",
             dict(channel=channel, thread=thread_id, host=host, guest=guest, prompt=prompt,
-                 words=words, programme=programme, ask=ask_id, before_turn=before_turn, answer=answer),
+                 words=words, programme=programme, ask=ask_id, before_turn=before_turn, answer=answer,
+                 represented=json.dumps(represented)),
         ).fetchone()
         return dict(row) if row else None
 
@@ -3067,7 +3100,8 @@ class RadioStore:
                 WHERE a.channel=? AND a.thread_id=? AND a.host=? AND a.turn_index=?
                   AND q.programme_key=? AND a.state='answered'
                   AND q.status='finished' AND r.status='finished'
-                  AND r.started_at>=q.started_at AND r.ends_at<=?""",
+                  AND q.started_at IS NOT NULL AND r.started_at IS NOT NULL
+                  AND (r.start_seq,r.started_at)>=(q.start_seq,q.started_at) AND r.ends_at<=?""",
             (ask["channel"], ask["thread_id"], ask["host"], ask["turn_index"] - 1,
              programme, now),
         ).fetchone()
@@ -3112,7 +3146,7 @@ class RadioStore:
                WHERE p.ask_id=? AND s.status IN ('playing','finished')""", (ask_id,),
         ).fetchone() is not None
 
-    def panel_opening(self, channel: str, thread_id: str) -> dict | None:
+    def panel_opening(self, channel: str, thread_id: str, *, represented: tuple[str, ...] = ()) -> dict | None:
         """Keep the original exchange available as the recent conversation moves on."""
         row = self.db.execute(
             f"""SELECT a.thread_id, a.host, a.guest, q.text AS question, r.text AS answer
@@ -3125,13 +3159,14 @@ class RadioStore:
                             ORDER BY turn_index LIMIT 1)
                   AND q.status='finished' AND r.status='finished'
                   AND (r.start_seq,r.started_at)>=(q.start_seq,q.started_at)
+                  AND NOT (q.id IN (SELECT value FROM json_each(?3)) AND r.id IN (SELECT value FROM json_each(?3)))
                   AND q.text IS NOT NULL AND r.text IS NOT NULL
                   AND NULLIF(TRIM(q.audio_file),'') IS NOT NULL AND NULLIF(TRIM(r.audio_file),'') IS NOT NULL""",
-            (channel, thread_id),
+            (channel, thread_id, json.dumps(represented)),
         ).fetchone()
         return dict(row) if row else None
 
-    def aired_thread_history(self, channel: str, thread_id: str, limit: int) -> list[dict]:
+    def aired_thread_history(self, channel: str, thread_id: str, limit: int, *, voices_only: bool = False) -> list[dict]:
         # A fresh conversation rarely fills the history window. Look up that
         # thread directly to avoid scanning every programme on this channel.
         # A turn cut off on air (skipped) or whose audio never played (failed)
@@ -3141,10 +3176,10 @@ class RadioStore:
             """
             SELECT * FROM segments INDEXED BY idx_segments_thread
             WHERE thread_id = ? AND channel = ? AND started_at IS NOT NULL
-              AND status IN (?, ?)
+              AND status IN (?, ?) AND (?=0 OR kind='voice')
             ORDER BY start_seq DESC, started_at DESC, rowid DESC LIMIT ?
             """,
-            (thread_id, channel, SegmentStatus.PLAYING.value, SegmentStatus.FINISHED.value, limit),
+            (thread_id, channel, SegmentStatus.PLAYING.value, SegmentStatus.FINISHED.value, voices_only, limit),
         ).fetchall()
         return [self._row_to_segment(r) for r in reversed(rows)]
 

@@ -42,6 +42,7 @@ from models import (
     speech_label,
 )
 import radio_mcp
+from protocol import webhook_event_id
 from search import TrackSearcher
 from stdio_fixture import run_stdio
 from station_breaks import Rotation, StationBreaks, StationClip, load_breaks
@@ -2297,6 +2298,110 @@ id = "cinema" """))
         frame = await radio_mcp.response(self.worker, raw, "radio", "test", limit=limit)
         self.assertLessEqual(len(radio_mcp.frame_bytes(frame)), limit)
         self.assertEqual(frame["result"]["structuredContent"], one)
+
+    async def _live_fork(self, turn=None):
+        if turn is None:
+            turn = await self.ask_before_music()
+        ask = turn["panel_ask"]["ask_id"]
+        sig, = [row for row in self.store.due_signals(self.now, limit=50, prepare_panel=self.air.prepare_panel)
+                if row["kind"] == SignalKind.PANEL_ASK and json.loads(row["payload_json"])["ask_id"] == ask]
+        self.assertTrue(self.store.begin_signal_delivery(sig))
+        grant = webhook_event_id("radio", sig["binding"], sig["id"])
+        current = await self.worker.dispatch("guest-c", "radio_inbox", {"webhook_event_id": grant},
+                                             lambda: None, grant=grant)
+        return {"tool": "radio_panel_reply", "caller": {"kind": "keeper", "name": "guest-c"},
+                "webhook_event_id": grant, "arguments": {
+                    "webhook_event_id": grant, "ask_id": ask, "question_revision": current["question_revision"],
+                    "decision": "accept", "consent": True, "text": "I hear the bass."}}
+
+    async def test_fork_accepts_normal_question_finish_before_the_answer(self):
+        reply = await self._live_fork()
+        await self.finish_current()
+        result = await self.worker.call("lane_call", reply)
+        self.assertFalse(result["isError"], result)
+        self.assertEqual(result["structuredContent"]["state"], "answered")
+
+    async def test_fork_keeps_all_recent_voices_when_music_starts(self):
+        self.disable_auto_dj()
+        first = await self.ask_without_track()
+        turn = first
+        for i in range(THREAD_HISTORY_TURNS // 2 + 1):
+            await self.answer_panel(turn)
+            await self.finish_current()
+            await self.finish_current()
+            if i < THREAD_HISTORY_TURNS // 2:
+                turn = await self._prepared_followup(first, question=f"Another subject {i}?")
+        live = await self.ask_before_music(thread_id=first["panel_ask"]["thread_id"])
+        reply = await self._live_fork(live)
+        await self.finish_current()
+        result = await self.worker.call("lane_call", reply)
+        self.assertFalse(result["isError"], result)
+
+    async def test_fork_keeps_a_prepared_question_when_a_recent_pair_becomes_recallable(self):
+        self.air.prepare_panel = True
+        first = await self.ask_before_music()
+        await self.answer_panel(first)
+        turn = await self._prepared_followup(first, question=first["voice_segment"]["text"])
+        await self.finish_current()
+        reply = await self._live_fork(turn)
+        await self.finish_current()
+        result = await self.worker.call("lane_call", reply)
+        self.assertFalse(result["isError"], result)
+
+    async def test_fork_accepts_normal_question_finish_during_synthesis(self):
+        reply = await self._live_fork()
+        segment = self.store.current_segment("main")
+        self.voice.on_before_finish = lambda: self.store.finish_segment(segment["id"], now=segment["ends_at"])
+        result = await self.worker.call("lane_call", reply)
+        self.assertFalse(result["isError"], result)
+
+    async def test_fork_rejects_an_interrupted_question_during_synthesis(self):
+        reply = await self._live_fork()
+        segment = self.store.current_segment("main")
+        self.voice.on_before_finish = lambda: self.store.finish_segment(
+            segment["id"], SegmentStatus.SKIPPED, now=self.now)
+        result = await self.worker.call("lane_call", reply)
+        self.assertTrue(result["isError"], result)
+        self.assertIsNone(self.store.get_panel_ask(reply["arguments"]["ask_id"])["reply_segment_id"])
+
+    async def test_fork_mcp_keeps_an_older_private_question_separate_from_a_live_one(self):
+        prepared = await self._question_during_music()
+        other = await self.air.speak(actor="host-b", channel="cinema", text="On air", consent=True,
+                                     ask_guest="guest-c", question="Other booth")
+        events = {}
+        for signal in self.store.due_signals(self.now, limit=50, prepare_panel=True):
+            if signal["kind"] == SignalKind.PANEL_ASK:
+                self.assertTrue(self.store.begin_signal_delivery(signal))
+                events[json.loads(signal["payload_json"])["ask_id"]] = webhook_event_id(
+                    "radio", signal["binding"], signal["id"])
+        first, second = (t["panel_ask"]["ask_id"] for t in (prepared, other))
+
+        async def addressed(ask_id):
+            args = {"tool": "radio_inbox", "arguments": {"webhook_event_id": events[ask_id]},
+                    "webhook_event_id": events[ask_id], "caller": {"kind": "keeper", "name": "guest-c"}}
+            request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                       "params": {"name": "lane_call", "arguments": args}}
+            frame = await radio_mcp.response(self.worker, radio_mcp.frame_bytes(request), "radio", "test",
+                                             limit=self.worker.max_reply_bytes)
+            self.assertFalse(frame["result"]["isError"], frame)
+            return frame["result"]["structuredContent"]
+
+        private, live = await asyncio.gather(addressed(first), addressed(second))
+        self.assertEqual((private["ask_id"], private["question"]["phase"]), (first, "preparing"))
+        self.assertEqual((live["ask_id"], live["question"]["host_text"]), (second, "On air"))
+        self.assertNotIn("Other booth", json.dumps(private))
+        self.assertNotIn(private["question"]["host_text"], json.dumps(live, ensure_ascii=False))
+        reply = {"tool": "radio_panel_reply", "caller": {"kind": "keeper", "name": "guest-c"},
+                 "webhook_event_id": events[second],
+                 "arguments": {"webhook_event_id": events[second], "question_revision": live["question_revision"],
+                               "ask_id": first, "decision": "accept", "consent": True, "text": "I hear the bass."}}
+        self.assertTrue((await self.worker.call("lane_call", reply))["isError"])
+        reply["arguments"]["ask_id"] = second
+        sent = await self.worker.call("lane_call", reply)
+        self.assertFalse(sent["isError"], sent)
+        self.assertEqual((await addressed(second))["reply_segment_id"], sent["structuredContent"]["segment"]["id"])
+        self.assertEqual((await addressed(first))["state"], "open")
+        self.assertTrue((await self.worker.call("lane_call", reply))["isError"])
 
     async def test_inbox_keeps_live_questions_ahead_of_other_channels_preparations(self):
         self.air.prepare_panel = True
@@ -8783,8 +8888,46 @@ direction = "Take the side of the sound engineer."
         self.assertEqual((previous["question"], previous["answer"]), (entry["host_text"], reply["text"]))
         self.assertNotIn(entry["question"], json.dumps(previous, ensure_ascii=False))
         self.assertNotIn("previous_exchange", await self._panel_inbox_entry(current, history=False))
+        # The clock was corrected after the question aired. An addressed
+        # fork still needs the original exchange beyond its voice window.
+        self.store.db.execute("UPDATE segments SET started_at=? WHERE id=?",
+                              (previous["asked_at"] - 1, reply["id"]))
+        event = (await self._live_fork(current))["webhook_event_id"]
+        invitation = await self.worker.dispatch("guest-c", "radio_inbox", {"webhook_event_id": event},
+                                                lambda: None, grant=event)
+        self.assertEqual(invitation["question"]["previous_exchange"]["ask_id"], previous["ask_id"])
         await self.air.panel_withdraw(actor="guest-c", ask_id=earlier["panel_ask"]["ask_id"])
         self.assertIsNone((await self._panel_inbox_entry(current))["previous_exchange"])
+
+    async def test_panel_fork_uses_playout_order_across_clock_corrections(self):
+        self.disable_auto_dj()
+        turn = await self.ask_without_track()
+        answer = await self.answer_panel(turn)
+        await self.finish_current()
+        await self.finish_current()
+        first = self.store.get_panel_ask(turn["panel_ask"]["ask_id"])
+        question = self.store.get_segment(first["ask_segment_id"])
+        reply = self.store.get_segment(answer["id"])
+        followup = {**first, "turn_index": first["turn_index"] + 1}
+
+        def end(now):
+            return self.store.preceding_reply_end(followup, question["programme_key"], now)
+
+        self.assertEqual(end(self.now), reply["ends_at"])
+        self.store.db.execute("UPDATE segments SET started_at=? WHERE id=?",
+                              (question["started_at"] - 1, reply["id"]))
+        self.assertEqual(end(self.now), reply["ends_at"])
+        self.assertIsNone(end(reply["ends_at"] - 1))
+        # A later wall time cannot legitimize an earlier playout position.
+        self.store.db.execute("UPDATE segments SET start_seq=0, started_at=? WHERE id=?",
+                              (reply["started_at"], reply["id"]))
+        self.assertIsNone(end(self.now))
+        # Rows from before position tracking retain the timestamp rule.
+        self.store.db.execute("UPDATE segments SET start_seq=0 WHERE id=?", (question["id"],))
+        self.assertEqual(end(self.now), reply["ends_at"])
+        self.store.db.execute("UPDATE segments SET started_at=? WHERE id=?",
+                              (question["started_at"] - 1, reply["id"]))
+        self.assertIsNone(end(self.now))
 
     async def test_on_demand_recall_belongs_to_the_actual_presenter(self):
         self.cfg_path.write_text(MULTI_CHANNEL_TOML.split("  [[channels.shows]]", 1)[0]

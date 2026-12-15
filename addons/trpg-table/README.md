@@ -40,6 +40,45 @@ gives it at most one item.
 
 ## Install and wiring
 
+`scripts/install-trpg-table.py` publishes the package into a workspace and
+writes its declaration and its Patchbay patch. It prints the plan and writes
+nothing until `--write`:
+
+```sh
+python3 scripts/install-trpg-table.py --base-path <workspace> --player <keeper> --player <keeper>
+python3 scripts/install-trpg-table.py --base-path <workspace> --player <keeper> --player <keeper> --write
+```
+
+- The package is published as it is in the repository, under
+  `<workspace>/.masc/packages/trpg-table/<digest>/`, with the shared modules
+  its worker imports beside it.
+- The worker runs as a host process. The package directory is the worker and
+  its log is a plain file in the state directory the host names. The
+  declaration carries `operator_authority = true`, which a host process needs.
+- Without `--player` no patch is written. Each `--player` is a Keeper with a
+  declaration under `config/keepers/`. The patch holds one cable per player,
+  from `scene` to that Keeper's inbox. To change the players, run the same
+  command with the new list: the installer replaces the patch it wrote, and
+  leaves a patch on or off as the operator left it.
+- The plan lists what `--write` would refuse. `--write` writes nothing when
+  anything is refused.
+- The plan ends with the `runtime.toml` table to bind. The installer does not
+  edit `runtime.toml`.
+- `--update-existing` moves a declaration this installer wrote to the current
+  package revision, and refreshes the patch when `--player` is given. A
+  declaration someone edited by hand is refused, and so is `--run-id` when the
+  declaration already names another.
+- `config/keepers`, `config/patches` and `config/lane-addons` are read under
+  one config root: `<workspace>/.masc/config`, or what `MASC_CONFIG_DIR` or
+  `--config-dir` names.
+- The worker needs Python 3.11 or later, from the `python3` on the server's
+  `PATH`.
+- The manifest is refused unless it runs as a host process that keeps state:
+  no `image`, one `{state_dir}` argument, and only `max_reply_bytes` under
+  `[resources]`. A workspace that installed the 0.2.0 image form holds state
+  under the same installation id, and the host refuses a change of executor
+  under one id: remove that declaration and its state first.
+
 Bind the model of the narration next to the installation's declaration:
 
 ```toml
@@ -48,8 +87,7 @@ slots = ["<runtime id>.<model id>"]
 max_output_tokens = 8192
 ```
 
-Declare the installation under `lane-addons/`, then open the campaign with
-one action from the Dashboard's Add-ons screen or `masc_lane_act`:
+Open the campaign from the Dashboard's Add-ons screen or `masc_lane_act`:
 
 ```json
 {"kind": "open", "premise": "Two thieves wake in a cell", "language": "ko",
@@ -59,7 +97,7 @@ one action from the Dashboard's Add-ons screen or `masc_lane_act`:
 
 One installation holds one campaign. At most one seat is the operator's.
 
-Wake the party's Keepers when a scene is narrated:
+The patch the installer writes wakes every player when a scene is narrated:
 
 ```toml
 [patch]
@@ -67,16 +105,17 @@ name = "TRPG table"
 enabled = true
 
 [[cables]]
-id = "scene-to-party"
-from = "addon:trpg/trpg-table.out.scene"
-to = "group:trpg-party.in.broadcast"
+id = "scene-to-brin"
+from = "addon:trpg-table/trpg-table.out.scene"
+to = "keeper:brin.in.inbox"
 wake = "now"
 when = "any"
 exclude_actor = false
 ```
 
-`addon:<run_id>/<installation id>` names the installation. `table` is the
-other output: it selects the table's status row, the characters and the
+`addon:<run_id>/<installation id>` names the installation, and both are
+`trpg-table` unless the declaration says otherwise. `table` is the other
+output: it selects the table's status row, the characters and the
 declarations, and rings when any of them changes. The status row says whose
 turn it is and whether the campaign ended, so it is not the output to wake
 the party with.

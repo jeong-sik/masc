@@ -266,10 +266,14 @@
     return Math.max(0, (musicAfter ?? 0) - (resume?.at ?? 0));
   }
 
+  function promoCompleted(channel, id, key) {
+    const completed = completedPromos.get(channel);
+    return completed?.id === id && completed.keys.has(key);
+  }
+
   function listenerPromos(seg, ready) {
     if (!Object.hasOwn(seg, "station_fallback") || !Array.isArray(seg.station_promos)
         || ready.announced === undefined) return [];
-    const completed = completedPromos.get(ready.channel);
     const remaining = Number.isFinite(seg.remaining) ? seg.remaining : seg.duration - seg.elapsed;
     const left = remaining - (ready.drift || 0);
     const choices = [];
@@ -280,7 +284,7 @@
           || !Number.isFinite(track.seconds) || track.seconds <= 0 || typeof track.title !== "string") continue;
       offered = true;
       const key = "promo:" + track.audio_url;
-      if (completed?.id === seg.id && completed.keys.has(key)) continue;
+      if (promoCompleted(ready.channel, seg.id, key)) continue;
       const resume = ready.announced?.key === key ? ready.announced : null;
       if (left > noticeRemaining(track.seconds, resume)) {
         const pool = track.seconds <= MAX_JOIN_SECONDS ? short : choices;
@@ -314,7 +318,10 @@
     const completed = completedFallback.get(ready.channel) === seg.id;
     // The relay carries the song clock without a new offer. Like an ongoing
     // check it can keep the playing deck, never issue another file.
-    const pending = seg.station_fallback_pending === true || (ready.relayFallback && !completed);
+    // The master may have finished before the current feature started.
+    const promoKey = ready.announced?.promoKey;
+    const deckFinished = promoKey ? promoCompleted(ready.channel, seg.id, promoKey) : completed;
+    const pending = seg.station_fallback_pending === true || (ready.relayFallback && !deckFinished);
     const once = pending || Object.hasOwn(seg, "station_fallback") || (ready.continuity && completed);
     const introduced = once ? seg.station_fallback : seg.announced_interval;
     const station = once ? introduced : introduced ?? seg.station_music;

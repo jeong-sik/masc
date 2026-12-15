@@ -7706,6 +7706,56 @@ test("listener promos fill a short master once, preserve the live clock and give
   assert.ok(r.signals.every(osc => osc.disconnected));
 });
 
+test("listener promos keep only the playing feature when the relay takes over after a finished master", async t => {
+  for (const returnAt of ["during", "after", "withdrawn"]) {
+    const r = receiver();
+    t.after(() => r.radio.stop());
+    const data = left => withPromos(left);
+    const slot = data(110);
+    const [first, second] = slot.playing.station_promos;
+    r.audio.readyState = 4;
+    r.audio.duration = slot.playing.station_fallback.seconds = 20;
+    r.radio.sync(slot);
+    await flush();
+    r.advance(20);
+    r.audio.currentTime = 20;
+    r.audio.duration = first.seconds;
+    r.audio.onended();
+    await flush();
+    r.advance(5);
+    r.audio.currentTime = 5;
+    r.radio.sync(relaySong(85));
+    await flush();
+    assert.equal(r.audio.src, first.audio_url);
+    assert.equal(r.audio.currentTime, 5);
+    assert.ok(r.audio.onended);
+    if (returnAt === "after") {
+      r.advance(first.seconds - 5);
+      r.audio.currentTime = first.seconds;
+      r.audio.onended();
+      await flush();
+      r.radio.sync(relaySong(66));
+      await flush();
+      assert.deepEqual(r.audio.plays, [0, 0], "the relay cannot start a new feature");
+      r.audio.duration = second.seconds;
+      r.radio.sync(data(65));
+      await flush();
+      assert.equal(r.audio.src, second.audio_url);
+      assert.deepEqual(r.audio.plays, [0, 0, 0]);
+    } else {
+      r.advance(2);
+      r.audio.currentTime = 7;
+      const next = data(83);
+      if (returnAt === "withdrawn") delete next.playing.station_promos;
+      r.radio.sync(next);
+      await flush();
+      assert.deepEqual(r.audio.plays, [0, 0]);
+      if (returnAt === "withdrawn") assert.equal(r.audio.onended, null);
+      else assert.equal(r.audio.currentTime, 7);
+    }
+  }
+});
+
 test("listener promos wait for connected recordings and continue at their playhead on focus", async t => {
   const r = receiver();
   t.after(() => r.radio.stop());
@@ -7853,6 +7903,32 @@ test("listener promos save short pieces for the end and restore the music fader 
   await flush();
   assert.equal(r.audio.src, local.audio_url);
   assert.equal(r.audio.to, r.mixer.input("music"));
+});
+
+test("listener promos follow the station volume immediately without Web Audio", async t => {
+  const r = receiver({ AudioContext: undefined, webkitAudioContext: undefined });
+  t.after(() => r.radio.stop());
+  r.radio.setVolume(80);
+  r.audio.duration = 24;
+  r.radio.sync(withPromos(80, { station_fallback: null }));
+  await flush();
+  assert.equal(r.audio.volume, 0.8);
+  r.mixer.setLevel("station", 25);
+  assert.equal(r.audio.volume, 0.2);
+  r.mixer.toggleMute("station");
+  assert.equal(r.audio.muted, true);
+  r.mixer.setLevel("music", 50);
+  assert.equal(r.audio.muted, true);
+  r.mixer.toggleMute("station");
+  assert.equal(r.audio.muted, false);
+  assert.equal(r.audio.volume, 0.2);
+  r.audio.duration = 120;
+  r.radio.sync(withPromos(90, { id: "next", track: { audio_url: "/track/local:nextsong" } }));
+  await flush();
+  assert.equal(r.audio.volume, 0.4);
+  r.mixer.toggleMute("station");
+  assert.equal(r.audio.muted, false);
+  assert.equal(r.audio.volume, 0.4);
 });
 
 test("listener promos do not turn an invalid offer into a tone", async t => {

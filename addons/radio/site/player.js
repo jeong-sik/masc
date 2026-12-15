@@ -1847,13 +1847,7 @@
     }
   }
 
-  function applyVolume() {
-    expireOfflineInterval();
-    const eff = muted ? 0 : volume;
-    const music = muted ? 0 : musicLevel();
-    if (gainNode && audioCtx) {
-      gainNode.gain.setValueAtTime(eff, audioCtx.currentTime);
-    }
+  function applyDirectVolume() {
     if (directAudio) {
       try {
         if (directInput) {
@@ -1865,6 +1859,16 @@
         }
       } catch (_) {}
     }
+  }
+
+  function applyVolume() {
+    expireOfflineInterval();
+    const eff = muted ? 0 : volume;
+    const music = muted ? 0 : musicLevel();
+    if (gainNode && audioCtx) {
+      gainNode.gain.setValueAtTime(eff, audioCtx.currentTime);
+    }
+    applyDirectVolume();
     if (vaultVideo) {
       try {
         vaultVideo.volume = musicLevel();
@@ -2937,6 +2941,8 @@
         || waitingForVideoAudio()
       );
       updateOutput(suspended);
+    } else if (bus === directBus && directAudioActive && !directInput) {
+      applyDirectVolume();
     }
     refreshVisibleMeter();
   });

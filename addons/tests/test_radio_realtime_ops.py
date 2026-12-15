@@ -2189,21 +2189,21 @@ end_hour = 24"""
         self.assertTrue(reel.available(filename))
         self.assertEqual(cache.read_bytes(), master)
 
-    async def test_inherited_panel_signal_keeps_its_receipt_until_the_question_plays(self):
+    async def test_disabling_preparation_delays_a_wired_invitation_until_airtime(self):
+        self.air.wired_outputs.add("panel-guest-c")
+        self.air.prepare_panel = True
         await self.air.play_track(actor="host-a", channel="main", track_id=self.track["id"])
         asked = await self._keeper("host-a", "radio_speak", {
             "channel": "main", "text": "Now for a question.", "consent": True,
             "ask_guest": "guest-c", "question": "Which instrument was that?",
         })
         self.assertFalse(asked.get("isError"), asked)
-        ask_id = asked["structuredContent"]["panel_ask"]["ask_id"]
-        original = self.store.enqueue_signal(
-            binding="panel-guest-c", kind=SignalKind.PANEL_ASK,
-            payload={"channel": "main", "host": "host-a", "guest": "guest-c", "ask_id": ask_id},
-            dedup_key=f"ask:{ask_id}", now=self.clock(),
-        )
+        original, = [s["id"] for s in self.store.due_signals(self.clock(), prepare_panel=True)
+                     if s["kind"] == SignalKind.PANEL_ASK]
+        self.air.prepare_panel = False
         with patch("worker.deliver", return_value=("webhook:ack", False)) as send:
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+            self.assertFalse(any(c.args[5] == SignalKind.PANEL_ASK for c in send.call_args_list))
             self.assertTrue(self.store.signal_pending(original))
             self.clock.advance(self.track["seconds"])
             await self.air.tick()

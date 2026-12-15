@@ -205,6 +205,21 @@
     return match?.video ?? null;
   }
 
+  // A relay can alternate a break and silence while the origin is down.
+  // Carry just the listener's place on this channel. Only a fresh origin
+  // poll can identify a voice eligible to play when the link returns.
+  function beforeBreak(prior, now) {
+    const anchor = prior?.beforeBreak || prior;
+    const played = prior?.beforeBreak?.played ?? Boolean(prior && (completedVoiceSeq === seq
+      || (voiceSource && (!voiceClock || audioCtx.currentTime > voiceClock.first))));
+    return {
+      now: awaitingFirstSnapshot ? now : anchor?.now ?? now,
+      id: anchor?.id,
+      played,
+      witnessed: !awaitingFirstSnapshot && anchor?.witnessed && !played,
+    };
+  }
+
   function remainingVoiceTailSec(onAir) {
     if (!tuned || !onAir || onAir.state !== "live") return null;
     // Rejoin the producer immediately. The temporary break is not a live
@@ -2077,7 +2092,7 @@
     let startOffset = liveOffset;
     let catchupRate = 1.0;
     let catchupSec = 0;
-    const { onset, end: speechEnd, lastSample } = musicIntro
+    const { onset, end: speechEnd, firstSample, lastSample } = musicIntro
       ? { onset: null, end: decoded.duration } : speechBounds(decoded, Boolean(turn));
     // Handover can preserve the tail across music, but the next voice
     // or an idle station replaces this audio immediately.
@@ -2174,7 +2189,9 @@
       const fast = Math.min(Math.max(0, relative), catchupRate * catchupSec);
       return at + fast / catchupRate + (relative - fast);
     };
-    voiceClock = hasCtxClock ? { at, wall: performance.now(), bus, timeAt, end: timeAt(end) } : null;
+    // Starting a padded recording does not mean the first word has played.
+    const first = Number.isFinite(firstSample) ? timeAt(firstSample / decoded.sampleRate) : at;
+    voiceClock = hasCtxClock ? { at, first, wall: performance.now(), bus, timeAt, end: timeAt(end) } : null;
     syncCue(lastSyncOnAir);
     refreshVisibleMeter();
   }
@@ -2817,7 +2834,12 @@
         // key are rechecked by updateVoiceBuffer on the next poll.
         // Cancel stale starts before onReady. The fresh poll may adopt
         // the pending player, but it still counts as this slot's retry.
+        const channel = observation?.channel;
+        const heard = beforeBreak(observation);
         retireAudio(true, retryProvider ? currentYouTubeRetry() : null);
+        // No old clock crosses a suspended tab. Remember an interrupted
+        // voice if the first fresh response is another emergency break.
+        if (channel && heard.played) observation = { channel, beforeBreak: heard };
       }
       if (!suspended) return;
       if (audioCtx.state === "closed") {
@@ -2987,6 +3009,10 @@
       const stamp = onAir?.channel?.id && Number.isFinite(onAir.now)
         ? { channel: onAir.channel.id, now: onAir.now + observedDrift, id: onAir.playing?.id }
         : null;
+      const prior = previous && stamp && previous.channel === stamp.channel ? previous : null;
+      if (stamp && onAir.continuity && (onAir.state === "live" || onAir.state === "waiting")) {
+        stamp.beforeBreak = beforeBreak(prior, stamp.now);
+      }
       if (!onAir || onAir.state !== "live") {
         stopAll(awaitingHandoff(onAir));
         if (stamp && !onAir.playing && ["waiting", "off_schedule"].includes(onAir.state)) {
@@ -3006,8 +3032,10 @@
       const seg = listening?.slot(onAir) || onAir.playing || null;
       observeSoloistExit(onAir, seg);
       const buffered = updateVoiceBuffer(onAir, seg);
-      const witnessed = Boolean(opts?.download || (previous && stamp && previous.channel === stamp.channel
-        && (previous.id === seg?.id ? previous.witnessed : previous.now <= seg?.started_at)));
+      const recovery = !onAir.continuity && seg?.kind === "voice" ? prior?.beforeBreak : null;
+      const last = (!awaitingFirstSnapshot && recovery) || prior;
+      const witnessed = Boolean(opts?.download || (last
+        && (last.id === seg?.id ? last.witnessed : last.now <= seg?.started_at)));
       observation = stamp && { ...stamp, witnessed };
       const stage = onAir.stage || null;
       const restoring = fresh && awaitingFirstSnapshot;
@@ -3042,6 +3070,9 @@
           stopVaultVideo();
         }
       }
+      // A late-join rewind here would repeat words heard before the break,
+      // including when the return poll is also the first one after focus.
+      if (recovery?.played && recovery.id === seg.id) restoredVoice = seg.id;
       if (fresh && (awaitingFirstSnapshot || document.visibilityState === "hidden")) {
         // A plain embedded card has no live seek. Do not automatically start
         // it from zero partway through a restored programme.

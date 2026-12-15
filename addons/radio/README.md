@@ -202,6 +202,10 @@ participating Keepers through Patchbay cables.
   delayed download. Only an immediately preceding voice that the server
   reports as naturally finished can drain. The next song joins at its current
   broadcast position. Skip, withdrawal and retuning cancel that handoff.
+  During a receiver break, repeated continuity updates preserve when the
+  listener joined the channel. If the origin still lists a voice that began
+  during that gap, a listener already tuned in hears its opening. Speech
+  that started before the break resumes at the current broadcast position.
   On a late join, the receiver
   replays the intro at up to 1.06× speed if the speech fits before the next
   segment. When music is queued next, it can also wait up to 6.5 seconds for

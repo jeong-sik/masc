@@ -12,10 +12,12 @@ type capture =
   | Not_available
   | Refusal of string
 
+type failure = Revalidate_before_model | Reservation_released | Rejected of string
+
 type plan =
   | Proposal of Keeper_fork.draft
   | Authorized_effect of Keeper_fork.draft * (Store.row -> effect_result)
-  | Failed of string
+  | Failed of failure
 
 type preflight = Wait_for_station | Prepared of (Store.row -> plan)
 
@@ -29,7 +31,7 @@ type hooks =
   ; slots : keeper:string -> int
   ; active_owner : keeper:string -> owner option
   ; capture : Store.row -> capture
-  ; panel : owner:owner -> Store.row -> preflight
+  ; panel : owner:owner -> same_station:(unit -> bool) -> Store.row -> preflight
   ; prepare : owner:owner -> Store.row -> plan
   ; deliver : Store.row -> receipt:string -> (string, string) result
   ; observe : Store.row -> string option
@@ -77,15 +79,6 @@ let station_changed t ~installation =
 let inventory t installation = version (Atomic.get t.stations) installation
 let generation t installation = Atomic.get t.maintenance,inventory t installation
 
-let unchanged_inventory t (input : Keeper_fork.input) =
-  match input.source with
-  | Thought _ -> (fun () -> true)
-  | Panel_delivery _ -> (fun () -> false)
-  | Panel p ->
-    let initial = inventory t p.installation in
-    (fun () -> inventory t p.installation = initial)
-;;
-
 let submit t input =
   let now = t.hooks.now () in
   let result = t.hooks.io.run (fun () -> Store.submit t.store ~now input) in
@@ -117,7 +110,7 @@ type window =
 
 type prepared =
   { window : window
-  ; station_generation : int
+  ; same_station : unit -> bool
   ; row : Store.row
   ; run : Store.row -> plan
   ; observed : Preference.duration
@@ -208,7 +201,7 @@ let compute t ~owner ~same_station run (r : Store.row) stopped =
     match run r with
     | plan -> Some plan
     | exception (Eio.Cancel.Cancelled _ as exn) when Eio.Fiber.is_cancelled () -> raise exn
-    | exception exn -> Some (Failed (Printexc.to_string exn))
+    | exception exn -> Some (Failed (Rejected (Printexc.to_string exn)))
   in
   let interrupted () = Eio.Promise.await stopped; None in
   match t.hooks.io.run (fun () -> Store.can_compute t.store r) with
@@ -222,7 +215,10 @@ let compute t ~owner ~same_station run (r : Store.row) stopped =
   | Run ->
   match Eio.Fiber.first prepare interrupted with
   | None -> true
-  | Some (Failed reason) -> finish t r (Refused reason)
+  | Some (Failed Reservation_released) -> true
+  | Some (Failed Revalidate_before_model) ->
+    finish t r (Writer_exited "owner or station changed at model admission")
+  | Some (Failed (Rejected reason)) -> finish t r (Refused reason)
   | Some (Proposal draft) -> finish t r (Propose draft)
   | Some (Authorized_effect _) when not (current t r && owner.current () && same_station ()) ->
     finish t r (Writer_exited "owner or station changed before effect intent")
@@ -319,8 +315,7 @@ let lose_capacity live window (rows : Store.row list) =
 let fill t ~sw live ~window ~mine ~room ~keeper ~trace ~slots ~blocked candidates =
   let prepared = List.map fst candidates in
   let jobs = Hashtbl.create (List.length candidates) in
-  List.iter (fun ((r : Store.row),run) ->
-    Hashtbl.add jobs r.id (run,unchanged_inventory t r.input)) candidates;
+  List.iter (fun ((r : Store.row),job) -> Hashtbl.add jobs r.id job) candidates;
   let now = t.hooks.now () in
   match t.hooks.io.run (fun () ->
       Store.claim_pass t.store ~keeper ~trace ~slots ~now ~blocked ~prepared) with
@@ -375,7 +370,16 @@ let preflight t ~sw live ~window ~reserve ~installation (r : Store.row) =
         let owner = window.owner in
         if not (current t r && owner.current ()) then false
         else
-          let result = t.hooks.panel ~owner r in
+          let same_station () = inventory t installation = snd generation in
+          let result = match t.hooks.panel ~owner ~same_station r with
+            | result -> result
+            | exception (Eio.Cancel.Cancelled _ as exn) when Eio.Fiber.is_cancelled () -> raise exn
+            | exception exn ->
+              (* Defer before releasing a preference. The release itself
+                 signals the next pass, which must not repeat a failed read. *)
+              defer live generation r;
+              report t ~keeper (Printexc.to_string exn);
+              Wait_for_station in
           if not (current t r && owner.current () && Option.exists ((==) window)
               (Hashtbl.find_opt live.windows (keeper,r.input.trace))) then true
           else match result with
@@ -387,7 +391,7 @@ let preflight t ~sw live ~window ~reserve ~installation (r : Store.row) =
                 let observed = Preference.elapsed check in
                 if batch <> window.batch then displaced live r observed
                 else Hashtbl.replace live.prepared r.id
-                  {window;station_generation=snd generation;row=r;run;observed});
+                  {window;same_station;row=r;run;observed});
               true)))
 ;;
 
@@ -481,13 +485,13 @@ let discover_keeper t ~sw live ~present ~traces ~unread keeper =
            && not (List.exists (Keeper_fork.same_resource key) !blocked) then (
           Hashtbl.add seen key ();
           match r.input.source with
-          | Thought _ -> offer (r,t.hooks.prepare ~owner)
+          | Thought _ -> offer (r,(t.hooks.prepare ~owner,(fun () -> true)))
           | Panel p ->
             (match Hashtbl.find_opt live.prepared r.id with
              | Some checked
-               when checked.window == window && checked.station_generation = inventory t p.installation
+               when checked.window == window && checked.same_station ()
                     && Int64.equal checked.row.revision r.revision ->
-               offer (checked.row,checked.run)
+               offer (checked.row,(checked.run,checked.same_station))
              | None | Some _ ->
                Hashtbl.remove live.prepared r.id;
                preflight t ~sw live ~window ~reserve:(query ~slots)

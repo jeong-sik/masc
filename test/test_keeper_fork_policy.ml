@@ -65,11 +65,32 @@ let test_routes () =
     [[a; b]; [a; c]; [None; a]; [a; None]; [Some (C.unrouted "unknown")]]
 ;;
 
+let test_release () =
+  let module L = Keeper_lifecycle_reservation in
+  let base_path = Filename.temp_dir "keeper-fork-release" ".base" and keeper_name = "host" in
+  let seen = ref [] in
+  Fun.protect ~finally:(fun () ->
+      L.install_reopen_observer (fun ~base_path:_ -> ());
+      Unix.rmdir base_path) (fun () ->
+    let token = match L.acquire ~base_path ~keeper_name ~purpose:Keepalive_launch with
+      | Ok token -> token
+      | Error _ -> fail "unexpected previous owner" in
+    let resolved = L.base_path token in
+    let available () = Result.is_ok (L.authorize_for_base_path ~base_path:resolved ~keeper_name ()) in
+    L.install_reopen_observer (fun ~base_path -> seen := (base_path,available ()) :: !seen);
+    check bool "running can be published before release" false (available ());
+    check bool "released" true (L.release token = Released);
+    check bool "duplicate" true (L.release token = Release_missing);
+    check (list (pair string bool)) "one hint after actual release"
+      [Keeper_registry_types.Registry_base_path.to_string resolved,true] !seen)
+;;
+
 let () =
   run "keeper fork policy"
     [ "enrollment",
       [ test_case "keeper, installation and output" `Quick test_enrollment
       ; test_case "mixed input provenance" `Quick test_routes
       ; test_case "reject malformed policy" `Quick test_invalid
+      ; test_case "release after resume" `Quick test_release
       ] ]
 ;;

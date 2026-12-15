@@ -227,7 +227,7 @@ let capture ~config (row : Store.row) =
 let prepare ~(config : Workspace.config) (row : Store.row) ~compute =
   let keeper = row.input.keeper in
   match live ~reject_replaced:true ~config row with
-  | Error why -> Runner.Prepared (fun _ -> Runner.Failed why)
+  | Error why -> Runner.Prepared (fun _ -> Runner.Failed (Rejected why))
   | Ok None -> Runner.Wait_for_station
   | Ok (Some (d,original,tools,reader,writer)) ->
     let send intent arguments =
@@ -253,7 +253,7 @@ let prepare ~(config : Workspace.config) (row : Store.row) ~compute =
     in
     match inbox ~config ~keeper ~owner:(Some (original,row)) ~tools reader d with
     | Error Unready -> Runner.Wait_for_station
-    | Error (Refused why | Unknown why) -> Runner.Prepared (fun _ -> Runner.Failed why)
+    | Error (Refused why | Unknown why) -> Runner.Prepared (fun _ -> Runner.Failed (Rejected why))
     | Ok payload ->
       Runner.Prepared (fun running ->
         (* A preflight may have waited behind another branch. Rebind

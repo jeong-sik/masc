@@ -3,8 +3,8 @@
     only the visible answer and the winning provider's reported usage. *)
 
 val run :
-  base_path:string -> recheck:(unit -> (unit, string) result) -> Keeper_fork.input ->
-  (Keeper_fork.draft, string) result
+  base_path:string -> recheck:(unit -> (unit, Keeper_fork_runner.failure) result) -> Keeper_fork.input ->
+  (Keeper_fork.draft, Keeper_fork_runner.failure) result
 
 val sweep :
   base_path:string -> (unit, string) result
@@ -13,6 +13,6 @@ val sweep :
 
 module For_testing : sig
   val run :
-    base_path:string -> config_dir:string option -> recheck:(unit -> (unit, string) result) ->
-    Keeper_fork.input -> (Keeper_fork.draft, string) result
+    base_path:string -> config_dir:string option -> recheck:(unit -> (unit, Keeper_fork_runner.failure) result) ->
+    Keeper_fork.input -> (Keeper_fork.draft, Keeper_fork_runner.failure) result
 end

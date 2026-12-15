@@ -462,6 +462,7 @@ let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
   Server_dashboard_http.install_goal_projection_observer ();
   Server_gate_connector_broadcast.install ~sw;
   External_activity_capture.install ~sw;
+  Keeper_lifecycle_reservation.install_reopen_observer Keeper_fork_workspace.owner_changed;
   Keeper_registry.install_state_change_observer (fun ~base_path change ->
     (match change with
      | Membership_changed | Lifecycle_phase_changed -> Keeper_fork_workspace.owner_changed ~base_path

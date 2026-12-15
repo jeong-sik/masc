@@ -59,7 +59,7 @@ let run env ~jobs ~delay ~slots dependencies =
     let io : R.io = {run=(fun f -> incr reads; Eio_unix.run_in_systhread f)} in
     let hooks : R.hooks =
       {now;io;active_owner=(fun ~keeper:_ -> Some {trace="lifetime";current=(fun () -> true)});slots=(fun ~keeper:_ -> slots)
-      ;capture=(fun _ -> failwith "unexpected station");panel=(fun ~owner:_ _ -> R.Prepared prepare);prepare=(fun ~owner:_ -> prepare);deliver;observe=(fun _ -> None)
+      ;capture=(fun _ -> failwith "unexpected station");panel=(fun ~owner:_ ~same_station:_ _ -> R.Prepared prepare);prepare=(fun ~owner:_ -> prepare);deliver;observe=(fun _ -> None)
       ;error=(fun ~keeper:_ -> report)} in
     let requests = List.init jobs (input dependencies) in
     let start = Mtime_clock.counter () in

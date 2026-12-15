@@ -13,10 +13,15 @@ type capture =
   | Not_available
   | Refusal of string
 
+type failure = Revalidate_before_model | Reservation_released | Rejected of string
+(** Preserve the exact decision at admission. Only [Revalidate_before_model]
+    may release a running reservation for revalidation. Never reinterpret
+    a model refusal, missing consent or cleanup failure as a retry. *)
+
 type plan =
   | Proposal of Keeper_fork.draft
   | Authorized_effect of Keeper_fork.draft * (Store.row -> effect_result)
-  | Failed of string
+  | Failed of failure
 
 type preflight = Wait_for_station | Prepared of (Store.row -> plan)
 
@@ -32,7 +37,7 @@ type hooks =
   ; slots : keeper:string -> int
   ; active_owner : keeper:string -> owner option
   ; capture : Store.row -> capture
-  ; panel : owner:owner -> Store.row -> preflight
+  ; panel : owner:owner -> same_station:(unit -> bool) -> Store.row -> preflight
   ; prepare : owner:owner -> Store.row -> plan
   ; deliver : Store.row -> receipt:string -> (string, string) result
   ; observe : Store.row -> string option
@@ -64,9 +69,6 @@ val start : ?sleep:(float -> unit) -> ?monotonic_ns:(unit -> int64) -> sw:Eio.Sw
 val signal : t -> unit
 (** Request discovery after ordinary intake, cancellation or owner changes.
     These hints coalesce and do not retry a deferred station. *)
-val unchanged_inventory : t -> Keeper_fork.input -> unit -> bool
-(** Capture the installation version before a yielding authority check.
-    Calling the returned check performs only an atomic read. *)
 val station_changed : t -> installation:string -> unit
 (** Invalidate only reads bound to this installation's previous inventory. *)
 val pulse : t -> unit

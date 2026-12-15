@@ -46,7 +46,8 @@ let observe_for_base_path ~base_path ~keeper_name =
   let get () = Owner_map.find_opt key (Atomic.get owners) in
   Option.map (fun owner () ->
     match get () with
-    | Some live when live == owner -> Owner_projection (Keeper_owner.projection live)
+    | Some live when live == owner && Option.is_none (Keeper_owner.shutdown_operation_id live) ->
+      Owner_projection (Keeper_owner.projection live)
     | Some _ | None -> Owner_absent) (get ())
 ;;
 

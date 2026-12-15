@@ -36,7 +36,8 @@ val observe_for_base_path
   -> keeper_name:string
   -> (unit -> lookup) option
 (** Capture one installed Owner for non-yielding checks after I/O. The
-    reader returns [Owner_absent] when another handle takes its place. *)
+    reader returns [Owner_absent] while shutdown is reserved or when
+    another handle takes its place. *)
 
 val meta_the_file_holds
   :  base_path:string

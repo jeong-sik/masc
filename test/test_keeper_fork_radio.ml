@@ -101,8 +101,14 @@ let test_address () =
 let test_refusals db =
   let row = admit db (current ()) in
   let refused plan =
-    match plan with R.Failed _ -> () | _ -> fail "expected refusal before any effect" in
+    match plan with R.Failed (Rejected _) -> () | _ -> fail "expected refusal before any effect" in
   let send _ _ = fail "unauthorized dispatch" in
+  List.iter (fun decision ->
+      match Station.prepare invitation row ~read:(fun () -> Ok (current ()))
+        ~compute:(fun () -> Error decision) ~send with
+      | R.Failed actual -> check bool "typed admission survives the panel" true (actual = decision)
+      | _ -> fail "invalidated model must not issue a decision")
+    R.[Revalidate_before_model; Reservation_released];
   refused (Station.prepare invitation row ~read:(fun () -> Ok (current ~revision:"changed" ()))
     ~compute:(fun () -> fail "changed question reached the model") ~send);
   List.iter (fun choice ->
@@ -138,7 +144,7 @@ let test_effect review_required model reply expected db =
   let hooks : R.hooks = {
     now=Unix.gettimeofday; io={run=(fun f -> f ())}; slots=(fun ~keeper:_ -> 2);
     active_owner=(fun ~keeper:_ -> Some {trace="life";current=(fun () -> true)}); capture=(fun _ -> fail "unexpected capture");
-    panel=(fun ~owner:_ _ -> R.Prepared prepare);prepare=(fun ~owner:_ -> prepare); deliver;
+    panel=(fun ~owner:_ ~same_station:_ _ -> R.Prepared prepare);prepare=(fun ~owner:_ -> prepare); deliver;
     observe=(fun _ -> None); error=(fun ~keeper:_ detail -> fail detail)} in
   let completed = Eio_main.run (fun env ->
     Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5. (fun () ->

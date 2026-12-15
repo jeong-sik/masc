@@ -668,6 +668,7 @@ let publish_shutdown_operation_id t next =
   if not (shutdown_operation_id_equal previous next)
   then (
     Atomic.set t.shutdown_operation_id next;
+    if Option.is_none next then Keeper_lifecycle_reservation.notify_reopened ~base_path:t.base_path;
     Keeper_turn_broadcast.changed ~keeper_name:t.keeper_name;
     notify_state_change_observer ~keeper_name:t.keeper_name)
 ;;

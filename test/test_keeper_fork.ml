@@ -192,7 +192,7 @@ let hooks ~slots ~prepare ~deliver : Runner.hooks =
   { now = Unix.gettimeofday; io = { run = (fun f -> f ()) };
     slots = (fun ~keeper:_ -> slots); active_owner = (fun ~keeper:_ -> Some (owner "lifetime"));
     capture = (fun _ -> failwith "unexpected delivery");
-    panel = (fun ~owner:_ _ -> Runner.Prepared prepare); prepare=(fun ~owner:_ -> prepare); deliver; observe = (fun _ -> None);
+    panel = (fun ~owner:_ ~same_station:_ _ -> Runner.Prepared prepare); prepare=(fun ~owner:_ -> prepare); deliver; observe = (fun _ -> None);
     error = (fun ~keeper:_ msg -> Format.eprintf "%s@." msg) }
 ;;
 
@@ -399,7 +399,7 @@ let transient_partition ~defer db _ path =
     order := r.id :: !order;
     if r.id = other.id then (Promise.resolve started ();Promise.await armed);
     Runner.Proposal (draft "ok") in
-  let panel ~owner:_ _ =
+  let panel ~owner:_ ~same_station:_ _ =
     incr checks;
     if !checks = 1 then (
       Promise.await enter;
@@ -653,7 +653,7 @@ let restart_readiness db reopen _ =
     if row.id = personal.id || row.input.keeper <> keeper then Runner.Proposal (draft "independent")
     else Runner.Authorized_effect (draft "answer",fun _ -> incr sends; Runner.Confirmed "done")
   in
-  let panel ~owner:_ _ =
+  let panel ~owner:_ ~same_station:_ _ =
     incr attempts;
     if !attempts = 1 then (Promise.resolve deferred (); Runner.Wait_for_station)
     else Runner.Prepared prepare

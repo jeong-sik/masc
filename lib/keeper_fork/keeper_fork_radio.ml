@@ -212,13 +212,14 @@ let original w (row : Store.row) =
 ;;
 
 let prepare w row ~read ~compute ~send =
+  let reject result = Result.map_error (fun why -> Runner.Rejected why) result in
   let plan () =
-    let* p = original w row in
-    let* current = read () in
-    let* now = snapshot w current in
-    let* () = check (now.invitation = p) "question changed before the model ran" in
+    let* p = reject (original w row) in
+    let* current = reject (read ()) in
+    let* now = reject (snapshot w current) in
+    let* () = reject (check (now.invitation = p) "question changed before the model ran") in
     let* draft = compute () in
-    let+ choice = decision draft.Fork.text in
+    let+ choice = reject (decision draft.Fork.text) in
     Runner.Authorized_effect (draft, issue w now choice send)
   in
   match plan () with Ok result -> result | Error why -> Runner.Failed why

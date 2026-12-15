@@ -55,6 +55,12 @@ val owner_id : token -> string
 val base_path : token -> Keeper_registry_types.Registry_base_path.t
 val release : token -> release_outcome
 
+val install_reopen_observer : (base_path:string -> unit) -> unit
+val notify_reopened : base_path:string -> unit
+(** Non-yielding hint after a lifecycle reservation is released or an
+    Owner lifts its shutdown reservation. The observer must re-read all
+    authority. No hint is issued for an absent or foreign token. *)
+
 (** Serialize one ownership check plus authority mutation for this keeper key
     across Eio fibers and non-Eio callers. This is a per-keeper cooperative
     mutex, never a fleet-wide lock. *)

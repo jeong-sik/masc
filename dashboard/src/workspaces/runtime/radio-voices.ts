@@ -41,6 +41,12 @@ export function radioVoiceCandidate(instance: LaneAddonInstanceRow) {
     && !!instance.incarnation && !!instance.instance_id
 }
 
+export function radioStudioCandidate(instance: LaneAddonInstanceRow) {
+  const tools = instance.package?.exported_tools
+  return radioVoiceCandidate(instance) && isStringArray(tools)
+    && tools.includes('radio_studio_cue') && tools.includes('radio_studio_turn')
+}
+
 function sameOrigin() {
   try {
     return new URL(resolveWorkspaceUrl(endpoint), location.href).origin === location.origin
@@ -107,11 +113,11 @@ export function bindRadioVoices(instance: LaneAddonInstanceRow, epoch: number, s
     && canManageWorkspaceContent(authSession.peek())
   if (!radioVoiceCandidate(instance) || !current()) return null
   const target = { instance_id: instance.instance_id, expected_incarnation: instance.incarnation }
-  const invoke = async (args: Record<string, unknown>) => {
+  const invoke = async (args: Record<string, unknown>, tool: 'radio_voices' | 'radio_studio' = 'radio_voices') => {
     if (!current()) throw new Error('작업공간이 바뀌었습니다.')
     if (!available()) throw new RadioVoiceRetryable('방송국 연결을 확인한 후 다시 시도해 주세요.')
     const response = await apiMutate<unknown>('POST', endpoint, {
-      ...target, mode: 'invoke', arguments: { tool: 'radio_voices', arguments: args },
+      ...target, mode: 'invoke', arguments: { tool, arguments: args },
     }, { signal, cache: 'no-store', timeoutMs: DEFAULT_POST_TIMEOUT_MS })
     if (!current()) throw new Error('작업공간이 바뀌었습니다.')
     if (!response.ok) {
@@ -129,23 +135,26 @@ export function bindRadioVoices(instance: LaneAddonInstanceRow, epoch: number, s
     if (reply.status !== 'confirmed') throw new RadioVoiceRetryable('처리 결과가 불확실합니다. 다시 시도하기 전에 설정을 다시 읽어 주세요.')
     return reply.result
   }
+  async function ready(keep: () => boolean) {
+    while (current() && keep() && !available()) await waitForPoll(signal, 1000)
+    return current() && keep()
+  }
   return {
-    current,
+    current, ready,
+    studio: (command: import('./radio-studio').StudioCommand) => invoke(command, 'radio_studio'),
     read: async () => parseCatalog(await invoke({ action: 'status' })),
     save: async (revision: string, speaker: string, profile: RadioVoiceProfile) =>
       parseCatalog(await invoke({ action: 'save', revision, speaker, profile })),
-    async start(revision: string, speaker: string, route: RadioVoiceRoute, text: string, backchannel: boolean, paid: boolean) {
-      const result = await invoke({ action: 'preview', revision, speaker, route, text, backchannel, allow_paid: paid })
+    async start(revision: string, speaker: string, route: RadioVoiceRoute,
+                source: string | { revision: string; turn_id: number }, backchannel: boolean, paid: boolean) {
+      const line = typeof source === 'string' ? { text: source } : { studio_line: source }
+      const result = await invoke({ action: 'preview', revision, speaker, route, ...line, backchannel, allow_paid: paid })
       const id = Schema.decodeUnknownResult(token)(result.preview_id)
       if (!id.ok || result.state !== 'pending') throw new Error('미리듣기 요청을 확인하지 못했습니다.')
       return id.value
     },
     async listen(id: string, keep: () => boolean) {
-      for (let count = 0; current() && keep(); count++) {
-        if (!available()) {
-          await waitForPoll(signal, 1000)
-          continue
-        }
+      for (let count = 0; await ready(keep); count++) {
         const result = await invoke({ action: 'preview_result', preview_id: id })
         if (result.state !== 'pending') return previewAudio(result)
         await waitForPoll(signal, Math.min(2500, 450 + 150 * count))

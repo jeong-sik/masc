@@ -1189,6 +1189,70 @@ With the ports above, open `http://127.0.0.1:19425/station` on the host to
 check the station name. Both ports listen on loopback. Route the public
 origin through a proxy to port 19424, preserving its public Host header.
 
+### Private studio work through Patchbay
+
+Open **Lanes → Add-ons → your live Radio installation → 비공개 청음실** as a workspace administrator.
+The add-on holds one private rehearsal per installation. A role names work and explains its purpose.
+Patchbay delivers invitations to the Keepers or groups you connect. The recipient uses their own
+model and instructions to choose what to contribute. A rehearsal never schedules air time or
+writes to the programme queue.
+
+1. Declare the roles you need in the external `station.toml`. For example, a field producer can ask
+   an editor to check something, or leave the question open.
+
+   ```toml
+   [studio.floor]
+   label = "Field producer"
+   direction = "Compare what you heard in the room with the audience's observations."
+
+   [studio.check]
+   label = "Source review"
+   direction = "Flag a missing source or an unresolved claim."
+   ```
+
+2. Follow [installation and updates](#installation--patchbay-wiring) with the same options and
+   inspect `studio_outputs` in the dry run. Adding or renaming roles requires updated outputs
+   and an updated running worker. An empty studio table adds no outputs. An installed output
+   may have no cable.
+3. In **역할별 출력**, copy the address. In Patchbay connect it to a Keeper inbox or a group's
+   `dispatch_one` input. Use trusted recipients who may see the brief and the shared notes.
+   For example, an enabled patch in a personal workspace with a `listening-team` group
+   and an installation called `festival-lab` could include this cable.
+
+   ```toml
+   [[cables]]
+   id = "studio-review"
+   from = "addon:festival-lab/festival-lab.out.studio-check"
+   to = "group:listening-team.in.dispatch_one"
+   when = "any"
+   wake = "now"
+   exclude_actor = false
+   ```
+
+4. Enter a brief, choose any starting role and press **기획 시작**. The operator tool
+   `radio_studio` supports `status`, `start`, `invite`, `stop` and `clear`. Use the current
+   `revision` for edits and `studio_id` for stop. Each manual invitation has a fresh stop
+   handle. To change an outstanding invitation, stop it and invite again after rewiring.
+   The operator chooses the next role by default. Enabling `handoff` lets recipients
+   keep inviting roles until they finish or the operator selects **초대 중단**. Closing the
+   page leaves invitations active and further Keeper calls can incur charges.
+5. Check the actual actors and contributions in the transcript. A retained signal is a receipt.
+   Check Patchbay passages and Keeper activity if the response is missing.
+   The [Radio skill](skills/radio/SKILL.md) explains how to read `radio_studio_cue` and answer
+   once with `radio_studio_turn`. Both use the current, host-verified `webhook_event_id`.
+   Only the recipient can read the brief for that invitation. They can consent to a line,
+   share a silent production note or pass. With handoff enabled they can choose a `next_role`
+   from the offered roles, including their own. Omitting it ends the exchange.
+6. After invitations settle, load earlier entries and assign any missing voice profiles for
+   this audition. **대화 합성** renders the consented lines. It uses the first available route
+   in each saved plan, asks before using potentially paid routes and stops on failure.
+   Each clip uses the current rehearsal revision and turn ID. A submitted call can still cost
+   money if the operator stops or the reaction is too long to fit. A transient read failure
+   can retry the approved preview ID without resending the line. **청음 믹서** adjusts levels
+   and individual reactions locally. Save the WAV before closing the panel. **이번 기획 지우기**
+   clears the studio's saved brief and transcript. Keeper histories and downloaded files
+   remain separate.
+
 ### Run the station independently of MASC
 
 For continuous playout, run the published station under a separate OS

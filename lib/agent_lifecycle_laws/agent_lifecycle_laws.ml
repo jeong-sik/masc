@@ -136,14 +136,46 @@ module Invocation =
 
   (** val settle : entry -> 'a1 outcome -> 'a1 action * bool option **)
 
-  let settle mode result =
+  let settle mode result0 =
     let notify = fun ok -> match mode with
                            | Full -> Some ok
                            | Single -> None in
-    (match result with
+    (match result0 with
      | Answer -> (Finish, (notify true))
      | Terminal_tool -> (Finish, (notify true))
      | Yielded -> (Continue, None)
      | Returned_error err -> ((Fail err), (notify false))
      | Raised err -> ((Fail err), None))
+ end
+
+module Input =
+ struct
+  (** val settle :
+      ('a1 -> 'a2 * 'a2) -> ('a2 -> 'a2 -> bool) -> 'a3 -> 'a3 -> 'a1 option
+      -> 'a1 -> ('a1, 'a3) result **)
+
+  let settle key equal empty stale current supplied =
+    match current with
+    | Some owned ->
+      let (run, request) = key owned in
+      let (r, q) = key supplied in
+      if (&&) (equal run r) (equal request q) then Ok owned else Error stale
+    | None -> Error empty
+
+  type ('r, 'state, 'e) settlement =
+  | Refused of 'r
+  | Unwritten of 'e
+  | Stored of 'state
+
+  (** val commit :
+      ('a1 -> 'a3) -> ('a3 -> (unit, 'a4) result) -> ('a1, 'a2) result ->
+      ('a2, 'a3, 'a4) settlement **)
+
+  let commit prepare save = function
+  | Ok owned ->
+    let next = prepare owned in
+    (match save next with
+     | Ok _ -> Stored next
+     | Error error -> Unwritten error)
+  | Error reason -> Refused reason
  end

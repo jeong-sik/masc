@@ -424,6 +424,62 @@ let test_pause_survives_cleanup_and_answer_is_saved () =
     (last.content = [Types.Text "[User input] canonical question: \"yes\""])
 ;;
 
+let test_restored_owner_while_saving () =
+  with_input_checkpoint @@ fun path ->
+  Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
+  let request : Hooks.elicitation_request =
+    { question = "canonical"; schema = None; timeout_s = None } in
+  let options =
+    { Agent.default_options with
+      hooks = { Hooks.empty with before_turn = Some (fun _ -> Hooks.ElicitInput request) }
+    } in
+  let original = Agent.create ~media_store:(History.Memory_store.create ()) ~net:env#net
+      ~config:(Types.default_config ~model:"input-only") ~options
+      ~checkpoint_sink:(save_input_checkpoint path) () in
+  (match Agent.run ~sw original "first" with
+   | Error (Error.Agent (Error.InputRequired _)) -> ()
+   | Error error -> Alcotest.fail (Error.to_string error)
+   | Ok _ -> Alcotest.fail "expected input pause");
+  let checkpoint = read_input_checkpoint path in
+  let pending = Option.get checkpoint.pending_input in
+  let writes = ref 0 in
+  let sink snapshot =
+    incr writes;
+    Eio.Fiber.yield ();
+    save_input_checkpoint path snapshot in
+  let restored = Agent.resume ~media_store:(History.Memory_store.create ()) ~net:env#net
+      ~checkpoint ~checkpoint_sink:sink () |> Result.get_ok in
+  let stale_request = {pending with request =
+    { pending.request with request_id = pending.request.request_id ^ "-old" }} in
+  let stale_run = {pending with run_id = pending.run_id ^ "-old"} in
+  List.iter (fun stale ->
+    Alcotest.(check bool) "stale identity refused" true
+      (Agent.provide_input restored stale Hooks.Timeout =
+        Error (Agent.Input_not_current Agent_input_request.Request_not_current)))
+    [stale_request; stale_run; stale_request];
+  Alcotest.(check int) "no stale sink calls" 0 !writes;
+  Alcotest.(check bool) "same pending and same messages" true
+    (Agent.pending_input restored = Some pending &&
+     (Agent.state restored).messages = checkpoint.messages);
+  let supplied = {pending with request = {pending.request with question="wrong"}} in
+  let answer, decline = Eio.Fiber.pair
+      (fun () -> Agent.provide_input restored supplied (Hooks.Answer (`String "one")))
+      (fun () -> Agent.provide_input restored pending Hooks.Declined) in
+  let repeated = Error (Agent.Input_not_current Agent_input_request.No_pending_request) in
+  let last =
+    if answer = Ok () && decline = repeated
+    then Types.user_msg "[User input] canonical: \"one\""
+    else if answer = repeated && decline = Ok ()
+    then Types.user_msg "[Input declined] canonical"
+    else Alcotest.fail "exactly one reply must settle the wait" in
+  Alcotest.(check int) "one saved candidate" 1 !writes;
+  let saved = read_input_checkpoint path in
+  Alcotest.(check bool) "memory and reopened checkpoint have only the winning reply" true
+    (saved.pending_input = None && Agent.pending_input restored = None &&
+     saved.messages = checkpoint.messages @ [last] &&
+     saved.messages = (Agent.state restored).messages)
+;;
+
 let test_callback_and_restored_response_prepare_same_model_input () =
   List.iter (fun (response, expected_message) ->
     with_input_checkpoint @@ fun path ->
@@ -639,6 +695,8 @@ let () =
     "Elicitation"
     [ ( "durable input transitions"
       , [ test_case "first pause and canonical answer survive cleanup" `Quick test_pause_survives_cleanup_and_answer_is_saved
+        ; test_case "stale replies and a concurrent answer after restore" `Quick
+            test_restored_owner_while_saving
         ; test_case "all typed responses prepare the same live and durably restored model input" `Quick
             test_callback_and_restored_response_prepare_same_model_input
         ; test_case "accepted resume is saved before later failure" `Quick test_accepted_resume_persists_before_parameter_failure

@@ -58,3 +58,19 @@ module Invocation :
 
   val settle : entry -> 'a1 outcome -> 'a1 action * bool option
  end
+
+module Input :
+ sig
+  val settle :
+    ('a1 -> 'a2 * 'a2) -> ('a2 -> 'a2 -> bool) -> 'a3 -> 'a3 -> 'a1 option ->
+    'a1 -> ('a1, 'a3) result
+
+  type ('r, 'state, 'e) settlement =
+  | Refused of 'r
+  | Unwritten of 'e
+  | Stored of 'state
+
+  val commit :
+    ('a1 -> 'a3) -> ('a3 -> (unit, 'a4) result) -> ('a1, 'a2) result -> ('a2,
+    'a3, 'a4) settlement
+ end

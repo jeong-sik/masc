@@ -343,3 +343,158 @@ Proof.
 Qed.
 End Settle.
 End Invocation.
+
+Module Input.
+
+(** The adapter maps [result] to OCaml's result and supplies separate
+    errors for an empty continuation and for a different request. *)
+Inductive result (A B : Type) := Success (a : A) | Failure (b : B).
+Arguments Success {A B} _.
+Arguments Failure {A B} _.
+
+Section Owner.
+Context {P Id R : Type}.
+Variable key : P -> Id * Id.
+Variable equal : Id -> Id -> bool.
+Variables empty stale : R.
+
+Definition settle (current : option P) (supplied : P) : result P R :=
+  match current with
+  | None => Failure empty
+  | Some owned =>
+    let '(run, request) := key owned in
+    let '(r, q) := key supplied in
+    if equal run r && equal request q then Success owned else Failure stale
+  end.
+
+Theorem empty_refused p : settle None p = Failure empty.
+Proof. reflexivity. Qed.
+
+Hypothesis eq_spec : forall x y, equal x y = true <-> x = y.
+
+Theorem settle_iff current supplied owned :
+  settle current supplied = Success owned <->
+  current = Some owned /\ key owned = key supplied.
+Proof.
+  destruct current as [p|].
+  - cbn [settle]. destruct (key p) as [r q] eqn:K.
+    destruct (key supplied) as [s t] eqn:L.
+    destruct (equal r s && equal q t) eqn:Test.
+    + apply andb_true_iff in Test. rewrite !eq_spec in Test.
+      split; intros H; intuition congruence.
+    + split; [discriminate|]. intros [H Hkey]. inversion H; subst.
+      rewrite K in Hkey. inversion Hkey; subst.
+      rewrite (proj2 (eq_spec s s) eq_refl), (proj2 (eq_spec t t) eq_refl) in Test.
+      discriminate.
+  - simpl. intuition congruence.
+Qed.
+
+Theorem stale_refused p supplied :
+  key p <> key supplied -> settle (Some p) supplied = Failure stale.
+Proof.
+  intro Different. unfold settle.
+  destruct (key p) as [r q], (key supplied) as [s t].
+  destruct (equal r s && equal q t) eqn:Test; auto.
+  apply andb_true_iff in Test. rewrite !eq_spec in Test. intuition congruence.
+Qed.
+
+Theorem canonical_only p supplied :
+  key p = key supplied -> settle (Some p) supplied = Success p.
+Proof. intro E. now apply settle_iff. Qed.
+
+Section Save.
+Context {State E : Type}.
+Variable prepare : P -> State.
+Variable save : State -> result unit E.
+
+Inductive settlement := Refused (reason : R) | Unwritten (error : E) | Stored (next : State).
+
+(** Pass functions, so a refused claim cannot build a message or call
+    the sink in the strict target language. Save the exact candidate once. *)
+Definition commit (claim : result P R) :=
+  match claim with
+  | Failure reason => Refused reason
+  | Success owned =>
+    let next := prepare owned in
+    match save next with
+    | Failure error => Unwritten error
+    | Success _ => Stored next
+    end
+  end.
+
+Definition attempt current supplied := commit (settle current supplied).
+
+Theorem refused_claim r : commit (Failure r) = Refused r.
+Proof. reflexivity. Qed.
+
+Theorem stored_iff current supplied next :
+  attempt current supplied = Stored next <->
+  exists owned, current = Some owned /\ key owned = key supplied /\
+                next = prepare owned /\ save next = Success tt.
+Proof.
+  split.
+  - unfold attempt. destruct (settle current supplied) as [p|r] eqn:Claim;
+      cbn [commit]; [|discriminate].
+    apply settle_iff in Claim as [Owner Key].
+    destruct (save (prepare p)) as [[]|e] eqn:Saved; [|discriminate].
+    intros H. inversion H; subst. exists p. auto.
+  - intros [p [-> [Key [-> Saved]]]].
+    unfold attempt. rewrite (canonical_only p supplied Key).
+    cbn [commit]. now rewrite Saved.
+Qed.
+
+Definition remaining (prior : option P) (step : settlement) :=
+  match step with Stored _ => None | Refused _ | Unwritten _ => prior end.
+
+Theorem failed_save p supplied err :
+  key p = key supplied -> save (prepare p) = Failure err ->
+  attempt (Some p) supplied = Unwritten err /\
+  remaining (Some p) (attempt (Some p) supplied) = Some p.
+Proof.
+  intros K F. unfold attempt. rewrite (canonical_only p supplied K).
+  cbn [commit]. rewrite F. split; reflexivity.
+Qed.
+
+Theorem stale_keeps_replacement p supplied :
+  key p <> key supplied ->
+  remaining (Some p) (attempt (Some p) supplied) = Some p.
+Proof. intro H. unfold attempt. rewrite (stale_refused p supplied H). reflexivity. Qed.
+
+(** No new wait is installed during this sequence. An admitted response
+    ends this continuation's ability to accept any more responses. *)
+Fixpoint replies (current : option P) (requests : list P) : list State :=
+  match requests with
+  | [] => []
+  | p :: rest =>
+    let step := attempt current p in
+    let tail := replies (remaining current step) rest in
+    match step with Stored s => s :: tail | Refused _ | Unwritten _ => tail end
+  end.
+
+Theorem no_owner_no_write requests : replies None requests = [].
+Proof. induction requests; simpl; auto. Qed.
+
+Theorem once_only current requests :
+  replies current requests = [] \/
+  exists next, replies current requests = [next].
+Proof.
+  revert current. induction requests as [|p ps IH]; intro current; [now left|].
+  cbn [replies]. destruct (attempt current p); cbn [remaining]; try apply IH.
+  rewrite no_owner_no_write. right. eexists. reflexivity.
+Qed.
+
+Theorem latest_survives_stale_prefix p old supplied rest :
+  Forall (fun x => key p <> key x) old ->
+  key p = key supplied -> save (prepare p) = Success tt ->
+  replies (Some p) (old ++ supplied :: rest) = [prepare p].
+Proof.
+  intros H Key Saved. induction H as [|x xs Stale All IH].
+  - cbn [app replies]. assert (A : attempt (Some p) supplied = Stored (prepare p)).
+    { apply stored_iff. exists p. auto. }
+    rewrite A. cbn [remaining]. now rewrite no_owner_no_write.
+  - cbn [app replies]. unfold attempt.
+    rewrite (stale_refused p x Stale). exact IH.
+Qed.
+End Save.
+End Owner.
+End Input.

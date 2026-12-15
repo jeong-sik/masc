@@ -41,3 +41,14 @@ Print Assumptions Invocation.running_outcome.
 Print Assumptions Invocation.continuation_iff.
 Print Assumptions Invocation.replay_settles.
 Print Assumptions Invocation.final_stays_final.
+Print Assumptions Input.empty_refused.
+Print Assumptions Input.settle_iff.
+Print Assumptions Input.stale_refused.
+Print Assumptions Input.canonical_only.
+Print Assumptions Input.refused_claim.
+Print Assumptions Input.stored_iff.
+Print Assumptions Input.failed_save.
+Print Assumptions Input.stale_keeps_replacement.
+Print Assumptions Input.no_owner_no_write.
+Print Assumptions Input.once_only.
+Print Assumptions Input.latest_survives_stale_prefix.

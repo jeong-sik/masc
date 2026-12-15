@@ -362,18 +362,14 @@ let transition_ref transition =
       ~operator_operation_id:transfer.operator_operation_id ~from_keeper:transfer.from_keeper
       ~to_keeper:transfer.to_keeper ~target_trace_id:transfer.target_trace_id
   | Ack_source_terminal terminal ->
-    let kind = match terminal.source_receipt with
-      | Fusion_terminal _ -> "fusion"
-      | Hitl_terminal _ -> "hitl"
-      | Turn_completed -> "turn_completed"
+    let kind =
+      match terminal.source_receipt with
+      | Fusion_terminal _ -> Ref.Fusion
+      | Hitl_terminal _ -> Ref.Hitl
+      | Turn_completed -> Ref.Turn
     in
-    Ref.digest
-      [ "kind", `String "source_terminal"
-      ; "source_ref", `String source_ref
-      ; "source_incarnation", `Intlit (Int64.to_string terminal.source_incarnation)
-      ; "operator_operation_id", `String terminal.operator_operation_id
-      ; "source_receipt_kind", `String kind
-      ]
+    Ref.terminal ~source_ref ~source_incarnation:terminal.source_incarnation
+      ~operator_operation_id:terminal.operator_operation_id kind
 ;;
 
 let witness_of_receipt receipt =

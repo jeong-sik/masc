@@ -27,3 +27,18 @@ let transfer ~source_ref ~source_incarnation ~operator_operation_id
     ; "target_trace_id", `String (Keeper_id.Trace_id.to_string target_trace_id)
     ]
 ;;
+
+type terminal_kind = Fusion | Hitl | Turn
+
+let terminal ~source_ref ~source_incarnation ~operator_operation_id receipt =
+  let kind =
+    match receipt with Fusion -> "fusion" | Hitl -> "hitl" | Turn -> "turn_completed"
+  in
+  digest
+    [ "kind", `String "source_terminal"
+    ; "source_ref", `String source_ref
+    ; "source_incarnation", `Intlit (Int64.to_string source_incarnation)
+    ; "operator_operation_id", `String operator_operation_id
+    ; "source_receipt_kind", `String kind
+    ]
+;;

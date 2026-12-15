@@ -84,6 +84,7 @@ module paths are excluded from the run.
 | `verification_report` | `proofs/verification_report/VerificationReportLaws.v` | `lib/dashboard_rocq/verification_report_laws.{ml,mli}` | `lib/dashboard_rocq/dashboard_rocq.ml`, `lib/dashboard_rocq/rocq_registry.ml`, `lib/server/server_rocq_source_events.ml`, `lib/masc_tui/protocol/wire_rocq.ml` and `lib/masc_tui/store/update_http_work.ml` | 34 |
 | `keeper_working_context` | `proofs/keeper_working_context/WorkingContextLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_working_context_laws.{ml,mli}` | `lib/keeper/keeper_librarian_context_readership.ml` and `lib/keeper/keeper_working_context_pass.ml` | 11 |
 | `compact_cancellation` | `proofs/compact_cancellation/CompactCancellationLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_compact_cancellation_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_cancellation_replay.ml` via `lib/server/server_dashboard_http_keeper_event_queue_operator_execute.ml` | 9 |
+| `queue_operation` | `proofs/queue_operation/QueueOperationLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_queue_operation_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_operation_id.ml`, `lib/keeper/keeper_paused_work_disposition_receipt.ml` and `lib/keeper/keeper_reaction_ledger.ml` | 10 |
 
 ### Verification reports
 
@@ -513,6 +514,25 @@ A failed authority read prevents retirement. A confirmed obsolete
 rejection is withheld. The proofs assume truthful readership and set
 membership. They neither inspect text produced by a model nor promise
 that the next pass runs or that a stored summary is accurate.
+
+### Queue operation ownership
+
+`QueueOperationLaws.available` applies to a new operator claim only.
+Callers resolve any recorded request first. Canonical internal turn and
+schedule ids are reserved. An eviction record blocks reuse across all
+operation kinds while it remains visible, even though it lacks the
+payload for a positive replay. The queue checks the exact source under
+its own lock. The paused-work writer prevents a concurrent first claim.
+
+`keep` decides what leaves the full receipt slot as a compact witness.
+Ordinary transfers have a standing HTTP caller even without a paused
+intent. `new_claim_visible` and `transfer_visible` cover arbitrary
+subsequent displacements. The model assumes the adapter correctly
+identifies the issuer, resolves existing receipts before admission and
+preserves compact operations on disk. It cannot recover an old operation
+once all evidence of it has been discarded. The compact list grows with
+operator dispositions. Automatic withdrawals and unclaimed turn
+completions do not add entries.
 
 ### Cancellation after compaction
 

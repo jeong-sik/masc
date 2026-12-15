@@ -482,15 +482,14 @@ let witness_of_yojson json =
   let* source_incarnation = int64_field ~context "source_incarnation" fields in
   let* disposition_json = required_field ~context "disposition" fields in
   let* kind = projected_kind_of_yojson disposition_json in
-  let expected_transition_id =
+  let action =
     match kind with
-    | Projected_cancel _ -> "pending-cancel:" ^ operator_operation_id
-    | Projected_transfer _ -> "pending-transfer:" ^ operator_operation_id
-    | Projected_fusion_terminal
-    | Projected_hitl_terminal
-    | Projected_turn_completed ->
-      "pending-source-terminal-ack:" ^ operator_operation_id
+    | Projected_cancel _ -> Keeper_queue_operation_laws.Cancel
+    | Projected_transfer _ -> Transfer
+    | Projected_fusion_terminal | Projected_hitl_terminal
+    | Projected_turn_completed -> Acknowledge
   in
+  let expected_transition_id = Keeper_event_queue_operation_id.transition action operator_operation_id in
   if not (Float.is_finite applied_at)
   then Error "projected disposition application time must be finite"
   else if not (Float.is_finite source_arrived_at)

@@ -297,14 +297,14 @@ let project_transition_result ~base_path ~keeper_name result =
     finish receipt projected
 ;;
 
-let new_operation config ~keeper_name ~operator_operation_id commit =
+let new_operation config ~state ~keeper_name ~operator_operation_id commit =
   let* result =
     Keeper_paused_work_disposition_receipt.with_queue_operation
-      config ~keeper_name ~operator_operation_id commit
+      config ~state ~keeper_name ~operator_operation_id commit
   in
   match result with
   | Some committed -> Ok committed
-  | None -> Error ("operation ID already belongs to paused work: " ^ operator_operation_id)
+  | None -> Error ("operation ID is reserved or already in use: " ^ operator_operation_id)
 ;;
 
 let execute_cancellation ~config ~base_path ~keeper_name prepared =
@@ -319,7 +319,7 @@ let execute_cancellation ~config ~base_path ~keeper_name prepared =
     match prior with
     | Some _ -> commit ()
     | None ->
-      new_operation config ~keeper_name ~operator_operation_id:cancellation.operator_operation_id commit
+      new_operation config ~state:source ~keeper_name ~operator_operation_id:cancellation.operator_operation_id commit
   in
   Ok (project_transition_result ~base_path ~keeper_name result
       |> transition_outcome cancellation.source)
@@ -407,7 +407,7 @@ let execute_transfer ~config ~base_path ~keeper_name prepared =
       match prior with
       | Some _ -> commit ()
       | None ->
-        new_operation config ~keeper_name ~operator_operation_id:transfer.operator_operation_id
+        new_operation config ~state:current ~keeper_name ~operator_operation_id:transfer.operator_operation_id
           (fun () ->
              let* () =
                Keeper_registry_event_queue.check_fresh_transfer_result

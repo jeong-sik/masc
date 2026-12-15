@@ -35,6 +35,7 @@
   keeper_verdict_input
   keeper_event_queue_state
   keeper_event_queue_cancellation_replay
+  keeper_event_queue_operation_id
   keeper_schedule_generation
   keeper_event_queue_transition_reference
   keeper_event_queue_state_core

@@ -460,6 +460,34 @@ let test_tui_resume_attempts_use_distinct_receipts () =
       (Queue.to_list (State.pending queue) = [ source ]))
 ;;
 
+let test_reserved_operation_id () =
+  with_pending_lane ~paused:true @@ fun config keeper_name request ->
+  let module Operator = Keeper_paused_work_operator in
+  let base_path = config.Workspace.base_path in
+  let load () = Persistence.load_state_result ~base_path ~keeper_name |> require_ok "load queue" in
+  let before = load () in
+  let operator_operation_id =
+    State.schedule_cancel_operation_id ~keeper_name
+      ~admitted_revision:request.source_incarnation request.source
+  in
+  (match Operator.execute config ~keeper_name (Cancel_pending { request with operator_operation_id }) with
+   | Error error when Operator.error_class error = `Conflict -> ()
+   | Error error -> Alcotest.fail (Operator.error_to_string error)
+   | Ok _ -> Alcotest.fail "paused cancellation claimed a reserved id");
+  let meta = Keeper_meta_store.read_meta config keeper_name
+    |> require_ok "load metadata" |> require_some "metadata" in
+  let receipt : Disposition_receipt.t =
+    { keeper_name; expected_trace_id = meta.runtime.trace_id; operator_operation_id
+    ; requested_at = 5.; operation = Resume_owner } in
+  let stored = Disposition_receipt.with_keeper_lock config ~keeper_name (fun lock ->
+      Disposition_receipt.save_if_absent lock config receipt)
+    |> require_ok "lock intent" |> require_ok "claim resume" in
+  Alcotest.(check bool) "internal id stays available to the scheduler" true (stored = Queue_conflict);
+  Alcotest.(check bool) "no new paused intent" true
+    (Disposition_receipt.load config ~keeper_name ~operator_operation_id = Ok None);
+  Alcotest.(check bool) "pending preserved" true (before = load ())
+;;
+
 let test_resume_intent_blocks_cancel () =
   with_pending_lane ~paused:true @@ fun config keeper_name request ->
   let module Operator = Keeper_paused_work_operator in
@@ -738,6 +766,8 @@ let () =
             test_pending_cancellation_commits_exact_remove
         ; Alcotest.test_case "paused cancellation cannot take a resume id"
             `Quick test_resume_intent_blocks_cancel
+        ; Alcotest.test_case "canonical automatic id cannot claim paused work"
+            `Quick test_reserved_operation_id
         ; Alcotest.test_case
             "pending cancellation busy has zero mutation"
             `Quick

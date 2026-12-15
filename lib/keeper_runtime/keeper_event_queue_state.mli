@@ -171,9 +171,8 @@ val schedule_cancel_operation_id :
 
 val is_schedule_cancel_cancellation :
   keeper_name:string -> accepted_cancellation -> bool
-(** [true] iff [cancellation] carries the deterministic internal schedule-cancel
-    operation ID for its exact [keeper_name], [source_incarnation] and
-    [source]. *)
+(** An internal withdrawal requires a scheduled source and the exact
+    deterministic id for its Keeper, source and admission revision. *)
 
 val last_non_immediate_served : t -> Keeper_event_queue.urgency option
 (** Non-immediate urgency currently held in this state ([Normal] or [Low]),

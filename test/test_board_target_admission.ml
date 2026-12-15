@@ -296,12 +296,10 @@ let with_fixture run () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base = Filename.temp_dir "masc-board-target-admission-" "" in
-  let before = Sys.getenv_opt "MASC_BASE_PATH" in
   Fun.protect ~finally:(fun () ->
     Fs_compat.clear_fs ();
-    (match before with None -> Unix.unsetenv "MASC_BASE_PATH" | Some value -> Unix.putenv "MASC_BASE_PATH" value);
     remove_tree base)
-    (fun () -> Unix.putenv "MASC_BASE_PATH" base; run base)
+    (fun () -> Masc_test_deps.with_workspace base (fun () -> run base))
 
 let () = Alcotest.run "Board canonical target admission" ["feature", [
   Alcotest.test_case "partial deletion refuses four new mutations before leaf IO" `Quick (with_fixture (test_partial_delete false));

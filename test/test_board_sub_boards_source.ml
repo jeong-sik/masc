@@ -65,15 +65,11 @@ let with_fixture f () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_path = Filename.temp_dir "masc-board-policy-source-" "" in
-  let before = Sys.getenv_opt "MASC_BASE_PATH" in
   Fun.protect ~finally:(fun () ->
     Board.reset_global_for_test ();
     Board_dispatch.reset_for_test ();
-    (match before with
-     | None -> Unix.unsetenv "MASC_BASE_PATH"
-     | Some value -> Unix.putenv "MASC_BASE_PATH" value);
     remove_tree base_path)
-    (fun () -> Unix.putenv "MASC_BASE_PATH" base_path; f base_path)
+    (fun () -> Masc_test_deps.with_workspace base_path (fun () -> f base_path))
 
 let test_stale_update_preserves_foreign_policy base_path =
   let first = new_store base_path in

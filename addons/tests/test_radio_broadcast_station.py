@@ -1450,6 +1450,8 @@ const elements = {
 const fetches = [];
 const spCalls = [];
 const mkCalls = [];
+const settle = () => new Promise(resolve => setImmediate(resolve));
+let releaseMusicKit;
 
 const sandbox = {
   console,
@@ -1472,7 +1474,7 @@ const sandbox = {
         if (tag && tag.src && tag.src.includes("musickit.js")) {
           // Simulate MusicKit JS v3 async initialization firing document 'musickitloaded' AFTER tag.onload!
           if (typeof tag.onload === "function") tag.onload();
-          setTimeout(() => {
+          releaseMusicKit = () => {
             sandbox.window.MusicKit = {
               async configure(cfg) {
                 mkCalls.push(["configure", cfg.developerToken]);
@@ -1488,7 +1490,7 @@ const sandbox = {
               },
             };
             sandbox.document.dispatch("musickitloaded");
-          }, 5);
+          };
         }
       },
     },
@@ -1530,6 +1532,8 @@ sandbox.window.fetch = sandbox.fetch;
 sandbox.window.performance = sandbox.performance;
 vm.runInNewContext(PLAYER_JS, sandbox);
 
+// A pending Promise alone cannot keep Node alive. Require all six sources to finish.
+process.exitCode = 1;
 (async () => {
   const P = sandbox.window.RadioPlayer;
   P.setCapabilities({ stage: true, apple_music: true, spotify_soloist: true, local_channel: "main" });
@@ -1544,7 +1548,7 @@ vm.runInNewContext(PLAYER_JS, sandbox);
       track: { source: "spotify", spotify_id: "4cOdK2wGLETKBW3PvgPWqT", spotify_uri: "spotify:track:4cOdK2wGLETKBW3PvgPWqT" },
     },
   });
-  await new Promise((r) => setTimeout(r, 15));
+  await settle();
   assert.strictEqual(elements["spotify-stage"].hidden, false);
   assert.ok(fetches.some((f) => f.url === "/spotify/sync"));
   assert.strictEqual(spCalls.filter((c) => c[0] === "play").length, 0);
@@ -1558,7 +1562,7 @@ vm.runInNewContext(PLAYER_JS, sandbox);
       track: { source: "spotify", spotify_id: "4cOdK2wGLETKBW3PvgPWqT", spotify_uri: "spotify:track:4cOdK2wGLETKBW3PvgPWqT" },
     },
   });
-  await new Promise((r) => setTimeout(r, 15));
+  await settle();
   assert.ok(spCalls.some((c) => c[0] === "create" && c[1] === "spotify:track:4cOdK2wGLETKBW3PvgPWqT"));
   assert.ok(spCalls.some((c) => c[0] === "play"));
 
@@ -1571,19 +1575,28 @@ vm.runInNewContext(PLAYER_JS, sandbox);
       track: { source: "apple_music", apple_song: "1440857781" },
     },
   });
-  await new Promise((r) => setTimeout(r, 15));
+  await settle();
   assert.strictEqual(elements["spotify-stage"].hidden, true);
+  // The script tag loaded, but the SDK has not announced readiness yet.
+  assert.strictEqual(typeof releaseMusicKit, "function");
+  assert.strictEqual(mkCalls.length, 0);
+  assert.strictEqual(elements["embed-stage"].hidden, true);
+  releaseMusicKit();
+  await settle();
+  assert.deepStrictEqual(mkCalls.map(([action]) => action), ["configure"]);
   assert.strictEqual(elements["embed-stage"].hidden, false);
   assert.strictEqual(elements["embed-stage"].children[0].src, "https://embed.music.apple.com/us/song/1440857781?autoplay=1");
 
-  // 3. Connect Apple Music waits for document 'musickitloaded' event, then plays via MusicKit JS v3 with offset seek
+  // 3. Connect Apple Music authorizes the configured SDK and seeks to the live offset.
   const ok = await P.connectAppleMusic();
   assert.strictEqual(ok, true);
-  await new Promise((r) => setTimeout(r, 15));
-  assert.ok(mkCalls.some((c) => c[0] === "setQueue" && c[1] === "1440857781"));
-  assert.ok(mkCalls.some((c) => c[0] === "seek" && c[1] === 10));
+  await settle();
+  assert.deepStrictEqual(mkCalls.slice(1), [
+    ["authorize"], ["setQueue", "1440857781"], ["play"], ["seek", 10],
+  ]);
 
   // 4. SoundCloud track plays via official SoundCloud Widget iframe
+  const beforeSoundCloud = mkCalls.length;
   P.sync({
     state: "live",
     channel: { id: "cinema" },
@@ -1592,7 +1605,8 @@ vm.runInNewContext(PLAYER_JS, sandbox);
       track: { source: "soundcloud", soundcloud_url: "https://soundcloud.com/lofi-artist/midnight-tape" },
     },
   });
-  await new Promise((r) => setImmediate(r));
+  await settle();
+  assert.ok(mkCalls.slice(beforeSoundCloud).some(([action]) => action === "stop"));
   assert.strictEqual(elements["embed-stage"].hidden, false);
   assert.ok(elements["embed-stage"].children[0].src.startsWith("https://w.soundcloud.com/player/?url="));
 
@@ -1627,6 +1641,7 @@ vm.runInNewContext(PLAYER_JS, sandbox);
   });
   assert.strictEqual(elements["direct-audio"].src, `/media/${hex64}`);
   assert.strictEqual(elements["direct-audio"].paused, false);
+  process.exitCode = 0;
 })().catch((err) => { console.error(err); process.exit(1); });
 """
         proc = subprocess.run(

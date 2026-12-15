@@ -1568,4 +1568,31 @@ Proof.
 Qed.
 
 End Decisions.
+
+(** The walk reports in reverse visit order. A seat passed as full and
+    a slot held by its provider both count as resting. An actual failure
+    counts only when the caller classifies it as a standing refusal. *)
+Definition all_resting {P : Type} (rests : P -> bool) (passed : list P) :=
+  match passed with
+  | [] => false
+  | _ :: _ => forallb rests passed
+  end.
+
+Theorem all_resting_iff {P : Type} (rests : P -> bool) passed :
+  all_resting rests passed = true <->
+  passed <> [] /\ forall p, In p passed -> rests p = true.
+Proof.
+  destruct passed as [|p rest]; [simpl; intuition discriminate|].
+  unfold all_resting. rewrite forallb_forall. intuition discriminate.
+Qed.
+
+Theorem all_resting_rev {P : Type} (rests : P -> bool) passed :
+  all_resting rests (rev passed) = all_resting rests passed.
+Proof.
+  apply eq_true_iff_eq. rewrite !all_resting_iff.
+  assert (E : rev passed = [] <-> passed = []).
+  { split; [intro H; rewrite <- (rev_involutive passed), H | intros ->]; reflexivity. }
+  setoid_rewrite <- in_rev. tauto.
+Qed.
+
 End Exact.

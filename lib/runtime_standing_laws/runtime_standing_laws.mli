@@ -11,6 +11,8 @@ val snd : ('a1 * 'a2) -> 'a2
 
 val existsb : ('a1 -> bool) -> 'a1 list -> bool
 
+val forallb : ('a1 -> bool) -> 'a1 list -> bool
+
 val find : ('a1 -> bool) -> 'a1 list -> 'a1 option
 
 type attempt_failure =
@@ -217,4 +219,6 @@ module Exact :
   val place :
     ('a1 -> 'a1 -> bool) -> ('a1 rate_limit -> 'a1) -> 'a1 -> 'a1 scope_rest
     option -> ('a1, 'a2) cell -> 'a1 placement
+
+  val all_resting : ('a1 -> bool) -> 'a1 list -> bool
  end

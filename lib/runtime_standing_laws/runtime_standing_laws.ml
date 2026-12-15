@@ -31,6 +31,14 @@ let existsb f =
   | a :: l0 -> (||) (f a) (existsb0 l0)
   in existsb0
 
+(** val forallb : ('a1 -> bool) -> 'a1 list -> bool **)
+
+let forallb f =
+  let rec forallb0 = function
+  | [] -> true
+  | a :: l0 -> (&&) (f a) (forallb0 l0)
+  in forallb0
+
 (** val find : ('a1 -> bool) -> 'a1 list -> 'a1 option **)
 
 let find f =
@@ -595,4 +603,10 @@ module Exact =
       (match deferral lt rest now scope c with
        | Some _ -> Resting
        | None -> Ready)
+
+  (** val all_resting : ('a1 -> bool) -> 'a1 list -> bool **)
+
+  let all_resting rests passed = match passed with
+  | [] -> false
+  | _ :: _ -> forallb rests passed
  end

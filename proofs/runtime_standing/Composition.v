@@ -1,7 +1,8 @@
 (** From the Keeper's provider return to the next walk and the
     account view. The producer supplies a start from the same host
     clock as the failure, and a CAS retry uses the original stamp. *)
-From Coq Require Import List Bool Sorted.
+From Coq Require Import List Bool Sorted Sorting.Permutation.
+From MascCuratorNarrowing Require CuratorNarrowingLaws.
 From MascRuntimeStanding Require RuntimeStandingLaws.
 From MascTurnPhase Require Composition.
 Import ListNotations.
@@ -951,3 +952,155 @@ Theorem bounded_reset_mutant :
   run (Some 7) = (7, Some 7) /\ run None = (1, None).
 Proof. split; reflexivity. Qed.
 End Dated.
+
+(** The curator asks about one pending group at a time. Keep positions
+    separate even if their declared IDs agree. A lookup represents the
+    observation for this position, not a snapshot across all stores. *)
+Module Curator.
+Module N := CuratorNarrowingLaws.
+Module E := L.Exact.
+
+Section Lane.
+Context {Slot Key T R : Type}.
+Variable key : Slot -> Key.
+Variable eqb : Key -> Key -> bool.
+Hypothesis same : forall i j, eqb i j = true <-> i = j.
+Variable known : Key -> bool.
+Variable lt : T -> T -> bool.
+Variable rest : L.rate_limit T -> T.
+Variable stamp : Slot -> T.
+Variable scope : Slot -> option (L.scope_rest T).
+Variable cell : Slot -> L.cell T R.
+
+Definition held s :=
+  match E.stated lt (stamp s) (scope s) (cell s) with
+  | Some _ => true
+  | None => false
+  end.
+Definition place s := E.place lt rest (stamp s) (scope s) (cell s).
+
+Lemma held_iff s :
+  held s = true <-> exists t, place s = E.Held t.
+Proof.
+  unfold held, place. setoid_rewrite E.hold_iff.
+  destruct (E.stated _ _ _ _); split; intros H; try discriminate; eauto.
+  destruct H. discriminate.
+Qed.
+
+Definition callable s := place s = E.Ready \/ place s = E.Resting.
+
+Lemma callable_iff s :
+  callable s <-> held s = false.
+Proof.
+  unfold callable, place, held. rewrite E.callable_iff. unfold E.stated.
+  destruct (E.scope_hold _ _ _), (E.rate_hold _ _ _); simpl;
+    try destruct (lt t0 t); intuition discriminate.
+Qed.
+
+Theorem before_prepare lane :
+  N.lane_at_rest (fun _ => false) held lane = true <->
+  lane <> [] /\ forall s, In s lane -> exists until, place s = E.Held until.
+Proof.
+  rewrite N.lane_rest_exact. setoid_rewrite <- held_iff.
+  split; intros [NE All]; split; try assumption; intros s I.
+  - destruct (All s I); congruence.
+  - right. now apply All.
+Qed.
+
+(** A singleton with a recorded slot refusal excludes that ID. For
+    a larger group the curator uses the whole lane (known is false). *)
+Definition eligible lane s :=
+  existsb (eqb (key s)) (N.free_for_walk known (map key lane)).
+
+Lemma eligible_iff lane s :
+  In s lane -> (eligible lane s = true <-> known (key s) = false).
+Proof.
+  intro I. unfold eligible. rewrite existsb_exists. split.
+  - intros [k [Available Equal]]. apply same in Equal. subst k.
+    now apply N.eligible_exact in Available as [_ Available].
+  - intro Open. exists (key s). split.
+    + apply N.eligible_exact. split; [now apply in_map|assumption].
+    + now apply same.
+Qed.
+
+Context {P : Type}.
+Variable passed_slot : P -> Slot.
+Variable rests : P -> bool.
+
+Definition after_walk lane (passed : list P) :=
+  E.all_resting rests (rev passed) && N.lane_at_rest (eligible lane) held lane.
+
+Theorem rest_exact lane passed :
+  after_walk lane passed = true <->
+  passed <> [] /\ (forall p, In p passed -> rests p = true) /\
+  lane <> [] /\ (forall s, In s lane -> known (key s) = true ->
+    exists until, place s = E.Held until).
+Proof.
+  unfold after_walk. rewrite E.all_resting_rev, andb_true_iff, E.all_resting_iff,
+    N.lane_rest_exact.
+  split.
+  - intros [[NotEmpty All] [Present Each]].
+    split; [exact NotEmpty|]. split; [exact All|]. split; [exact Present|].
+    intros s I Veto. apply held_iff. destruct (Each s I) as [A|A]; [|exact A].
+    apply (eligible_iff lane s I) in A. congruence.
+  - intros [NotEmpty [All [Present Each]]]. split; [auto|].
+    split; [exact Present|]. intros s I.
+    destruct (known (key s)) eqn:Veto.
+    + right. apply held_iff. exact (Each s I Veto).
+    + left. now apply (eligible_iff lane s I).
+Qed.
+
+(** A complete exhausted walk accounts for each eligible position
+    once, possibly in a different order. A position that it did not
+    cover needs its own provider deadline. *)
+Theorem every_position lane passed :
+  Permutation (map passed_slot passed) (filter (eligible lane) lane) ->
+  after_walk lane passed = true ->
+  forall s, In s lane ->
+    (exists p, In p passed /\ passed_slot p = s /\ rests p = true) \/
+    (known (key s) = true /\ exists until, place s = E.Held until).
+Proof.
+  intros Covered Ended s I. apply rest_exact in Ended as [_ [All [_ Veto]]].
+  destruct (known (key s)) eqn:H.
+  - right. auto.
+  - left. assert (Seen : In s (map passed_slot passed)).
+    { apply (Permutation_in s (Permutation_sym Covered)).
+      apply filter_In. split; [assumption|]. now apply (eligible_iff lane s I). }
+    apply in_map_iff in Seen as [p [Equal Hit]]. exists p. auto.
+Qed.
+
+Theorem veto_local lane passed s :
+  In s lane -> known (key s) = true -> callable s ->
+  ~ In (key s) (N.free_for_walk known (map key lane)) /\
+  after_walk lane passed = false.
+Proof.
+  intros I Veto Ready. split; [now apply N.no_resend_of_refused|].
+  apply callable_iff in Ready.
+  assert (Excluded : eligible lane s = false).
+  { destruct (eligible lane s) eqn:A; [|reflexivity].
+    apply (eligible_iff lane s I) in A. congruence. }
+  unfold after_walk.
+  rewrite (@N.ready_sibling_continues _ _ _ _ _ I Excluded Ready).
+  apply andb_false_r.
+Qed.
+End Lane.
+
+(** The singleton vetoed the first slot and exhausted only the second.
+    Substituting the walk verdict for the lane verdict would also block
+    a pair which can still use the first, softly resting account. *)
+Theorem singleton_mutant :
+  let lane := [true; false] in
+  let passed := [(false, true)] in
+  let account source (s : bool) :=
+    if s then Some (L.Build_scope_rest nat 7 source L.Scope_payment) else None in
+  let stamp := fun _ : bool => 1 in
+  let cell := fun _ : bool => L.empty_cell nat unit in
+  let stop source := after_walk (fun s => s) Bool.eqb (fun s => s) Nat.ltb stamp
+    (account source) cell (@snd bool bool) lane passed in
+  N.free_for_walk (fun s => s) lane = [false] /\
+  map fst passed = filter (eligible (fun s => s) Bool.eqb (fun s => s) lane) lane /\
+  E.all_resting snd passed = true /\
+  place Nat.ltb (fun _ => 0) stamp (account L.By_masc) cell true = E.Resting /\
+  stop L.By_masc = false /\ stop L.By_provider = true.
+Proof. repeat split. Qed.
+End Curator.

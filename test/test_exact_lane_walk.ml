@@ -63,9 +63,9 @@ let visit visited slot seat =
   | Stops -> Walk.Stop slot.id
 ;;
 
-let walk ?(on_advance = fun ~failed:_ ~next:_ -> Ok ()) ?(on_pass = fun _ -> ()) visited slots =
+let walk ?(now = Unix.gettimeofday) ?(on_advance = fun ~failed:_ ~next:_ -> Ok ()) ?(on_pass = fun _ -> ()) visited slots =
   Walk.walk
-    ~now:Unix.gettimeofday
+    ~now
     ~kind:(fun slot -> slot.kind)
     ~quota_scope_of:(fun slot -> slot.quota_scope)
     ~candidate_backpressure_of:(fun slot -> slot.backpressure)
@@ -429,6 +429,51 @@ let test_a_full_slot_counts_as_resting_for_the_lane () =
           ]))
 ;;
 
+(* An exhausted singleton is evidence for each position it visited,
+   including both occurrences of one ID. Its veto on another ID tells
+   us nothing about other requests that can still call that slot. *)
+let test_curator_singleton_and_account_deadline () =
+  Eio_main.run
+  @@ fun _ ->
+  let module Quota = Runtime_quota_window in
+  let module Narrowing = Workspace_memory_narrowing in
+  let dated = Quota.scope_of_key_file "/exact-lane-walk-test/dated" in
+  let soft = spent_account "curator-veto" in
+  let start = Unix.gettimeofday () in
+  let until = start +. 600. in
+  let hold scope =
+    Quota.note_exhausted ~scope ~source:Quota.Provider_quota_refused ~resets_at:until
+  in
+  hold dated;
+  let http = make ~quota_scope:dated "pair" Walk.Http Walk.Seatless Answers in
+  let cli = make "pair" Walk.Cli Walk.Seatless (Fails { rests = true }) in
+  let other = make ~quota_scope:soft "vetoed" Walk.Http Walk.Seatless Answers in
+  let lane = [ http; cli; other ] in
+  let eligible s = String.equal s.id "pair" in
+  let held now slot =
+    Option.is_some
+      (Runtime_candidate_standing.stated_until ~now
+         ~quota_scope_of:(fun s -> s.quota_scope)
+         ~candidate_backpressure_of:(fun s -> s.backpressure)
+         slot)
+  in
+  let visited = ref [] in
+  (match walk ~now:(fun () -> start) visited (List.filter eligible lane) with
+   | Walk.Exhausted { passed = [ Held a; Failed b ]; standing = Every_slot_resting } ->
+     check bool "one hold and a different failed occurrence" true
+       (a.slot == http && b.slot == cli)
+   | _ -> fail "the walk lost an occurrence or called the held slot");
+  let after now = Narrowing.lane_at_rest ~exhausted:eligible ~held:(held now) lane in
+  check bool "a soft account is callable by the sibling" false (after start);
+  let called, _ = answered (walk ~now:(fun () -> start) visited lane) in
+  check string "the sibling gets its answer" "vetoed" called;
+  hold soft;
+  check bool "a separate deadline covers the vetoed slot" true (after start);
+  check bool "at expiry the sibling can run again" false (after until);
+  let called, _ = answered (walk ~now:(fun () -> until) visited lane) in
+  check string "the first occurrence returns at its deadline" "pair" called
+;;
+
 let test_http_slots_are_walked_before_cli_slots_until_the_hard_cut () =
   let visited = ref [] in
   (match
@@ -488,6 +533,8 @@ let () =
             "a lane rests only when every slot refused for its standing"
             `Quick
             test_a_lane_rests_only_when_every_slot_refused_for_its_standing
+        ; test_case "a curator veto needs a separate account deadline" `Quick
+            test_curator_singleton_and_account_deadline
         ; test_case
             "a full slot counts as resting for the lane"
             `Quick

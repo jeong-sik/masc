@@ -92,3 +92,13 @@ Print Assumptions Composition.Dated.record_newer.
 Print Assumptions Composition.Dated.same_deadline.
 Print Assumptions Composition.Dated.extended_path.
 Print Assumptions Composition.Dated.bounded_reset_mutant.
+Print Assumptions Exact.all_resting_iff.
+Print Assumptions Exact.all_resting_rev.
+Print Assumptions Composition.Curator.held_iff.
+Print Assumptions Composition.Curator.callable_iff.
+Print Assumptions Composition.Curator.before_prepare.
+Print Assumptions Composition.Curator.eligible_iff.
+Print Assumptions Composition.Curator.rest_exact.
+Print Assumptions Composition.Curator.every_position.
+Print Assumptions Composition.Curator.veto_local.
+Print Assumptions Composition.Curator.singleton_mutant.

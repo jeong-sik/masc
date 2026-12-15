@@ -138,12 +138,9 @@ let standing ~rests passed =
     | Held { slot = _; until = _ } | Seats_full _ -> true
     | Failed { slot = _; failure } -> rests failure
   in
-  match passed with
-  | [] -> Not_every_slot_resting
-  | _ :: _ ->
-    if List.for_all rests_on_standing passed
-    then Every_slot_resting
-    else Not_every_slot_resting
+  if Runtime_standing_laws.Exact.all_resting rests_on_standing passed
+  then Every_slot_resting
+  else Not_every_slot_resting
 ;;
 
 (* [before] runs while the called slot's seat is held, so a raise there

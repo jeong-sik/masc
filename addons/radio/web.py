@@ -1015,14 +1015,18 @@ def build_app(
             interval = await selected_interval(window)
             if not interval or (interval.resource or interval.digest) != digest:
                 continue
-            # A simultaneous GET may pin this exact master while its neighbour
-            # is verifying the file. No other change can extend the grant.
-            issued = None
-            if window.fallback is not None:
-                issued = replace(window, fallback=ListenerFallback(issued=(interval.original, interval.digest)))
-
             def current():
-                return permits_interval(window) and any(slot in (window, issued) for slot, _ in active_music())
+                if not permits_interval(window):
+                    return False
+                for slot, _ in active_music():
+                    if slot == window:
+                        return True
+                    # Another listener may have pinned this master or the
+                    # studio may have reserved a different recording mid-read.
+                    if (window.fallback and slot.fallback and replace(slot, fallback=window.fallback) == window
+                            and slot.fallback.accepts(interval.original, interval.digest)):
+                        return True
+                return False
 
             def issue():
                 with store.transaction():
@@ -1045,7 +1049,7 @@ def build_app(
                 request, total=interval.size, content_type="audio/mpeg",
                 extra_headers={"Accept-Ranges": "bytes", "Cache-Control": "no-store"},
                 read_slice=interval.read_slice, authorized=current,
-                on_first_read=issue if issued is not None else None,
+                on_first_read=issue if window.fallback is not None else None,
             )
         raise web.HTTPNotFound()
 

@@ -483,6 +483,47 @@ console.log(JSON.stringify({sources: [...sources], fallback: next.substitute ? "
             finally:
                 release.set()
 
+    async def during_fallback_get(self, *, same):
+        import threading
+        from listening import Interval
+        self.selective()
+        self.reserve()
+        url = (await self.on_air())["station_fallback"]["audio_url"]
+        read = Interval.read_slice
+        loop = asyncio.get_running_loop()
+        entered = asyncio.Event()
+        release = threading.Event()
+
+        def delayed(item, start, end):
+            if end == 127:
+                loop.call_soon_threadsafe(entered.set)
+                if not release.wait(5):
+                    raise TimeoutError("Range read did not resume")
+            return read(item, start, end)
+
+        with patch.object(Interval, "read_slice", delayed):
+            task = asyncio.create_task(self.client.get(url, headers={"Range": "bytes=0-127"}))
+            try:
+                await asyncio.wait_for(entered.wait(), timeout=5)
+                source = self.source if same else "d" * 64
+                tid = f"vault:{source}"
+                self.store.upsert_track(track_id=tid, source=TrackSource.VAULT, artist="하늘", title="비", seconds=20)
+                self.store.enqueue_segment(kind=SegmentKind.TRACK, track_id=tid, duration=20, now=self.now)
+            finally:
+                release.set()
+            return await task
+
+    async def test_listener_fallback_unrelated_booking_does_not_break_the_first_read(self):
+        r = await self.during_fallback_get(same=False)
+        self.assertEqual(r.status, 206)
+        self.assertEqual(await r.read(), self.body[:128])
+        self.assertEqual(self.store.listener_interval(self.seg["id"]), (self.source, self.digest))
+
+    async def test_listener_fallback_matching_booking_wins_during_the_first_read(self):
+        r = await self.during_fallback_get(same=True)
+        self.assertEqual(r.status, 404)
+        self.assertIsNone(self.store.listener_interval(self.seg["id"]))
+
     async def test_listener_fallback_never_grants_an_already_played_request(self):
         self.selective()
         req = self.store.add_listener_request(listener_name="손님", query_text="첫차", track_id=SONG, now=self.now)

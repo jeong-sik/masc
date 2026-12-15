@@ -770,6 +770,14 @@ type memoized_goal_verification_runs = {
   mgvr_reviews_by_id : Goal_verification_run_registry.run StringMap.t;
 }
 
+type memoized_lane_runs = {
+  mlr_generated_at : string;
+  mlr_exact_runs : Exact_lane_run_registry.run list;
+  mlr_verification_runs : Verification_run_registry.run list;
+  mlr_goal_verification_runs : Goal_verification_run_registry.run list;
+  mlr_details : (string, Retained_lane_runs.lookup_result) Hashtbl.t;
+}
+
 type memoized_keeper_groups = {
   mkg_snapshot : keeper_groups_snapshot;
   mkg_named : keeper_group_row StringMap.t;
@@ -887,6 +895,7 @@ type live_ctx = {
   verification_specs_cache : (verification_specs_snapshot, string) result option ref;
   verification_runs_cache : memoized_verification_runs option ref;
   goal_verification_runs_cache : memoized_goal_verification_runs option ref;
+  lane_runs_cache : memoized_lane_runs option ref;
   keeper_groups_cache : memoized_keeper_groups option ref;
   entity_edge_resolutions : int ref;
   response_cache_stamps : backing_cache_stamp list ref;
@@ -1566,6 +1575,7 @@ let make_live_ctx ~(config : Workspace_utils.config) ~caller ?read_cache_stats
       verification_specs_cache = ref None;
       verification_runs_cache = ref None;
       goal_verification_runs_cache = ref None;
+      lane_runs_cache = ref None;
       keeper_groups_cache = ref None;
       entity_edge_resolutions = ref 0;
       response_cache_stamps = ref [];
@@ -6634,7 +6644,64 @@ let lane_run_detail_as_not_found =
 let lane_run_detail_as_ambiguous =
   Schema.add_type lane_run_detail_result_typ lane_run_detail_ambiguous_typ
 
-let select_lane_runs_page ~limit ~lane_id ~run_kind ~status ~cursor =
+(* A list and its page aliases must filter the same rows. Share the verifier
+   snapshots with their own top-level queries, including the skipped-scan rule. *)
+let load_lane_runs_memoized (live : live_ctx) =
+  memoize "lane_runs" live.lane_runs_cache (fun () ->
+      let mlr_exact_runs =
+        Exact_lane_run_registry.list_runs (Exact_lane_run_registry.global ())
+      in
+      let mlr_verification_runs = (load_verification_runs_memoized live).mvr_runs in
+      let mlr_goal_verification_runs =
+        (load_goal_verification_runs_memoized live).mgvr_rows
+        |> List.filter_map (function
+          | Goal_verification_run_registry.Review run -> Some run
+          | Goal_verification_run_registry.Scan_skipped _ -> None)
+      in
+      { mlr_generated_at = Masc_domain.now_iso ()
+      ; mlr_exact_runs
+      ; mlr_verification_runs
+      ; mlr_goal_verification_runs
+      ; mlr_details = Hashtbl.create 4
+      })
+
+let lookup_lane_run snapshot ~run_id =
+  let open Retained_lane_runs in
+  match Hashtbl.find_opt snapshot.mlr_details run_id with
+  | Some detail -> detail
+  | None ->
+      let detail =
+        match
+          lookup_with ~run_id ~exact_runs:snapshot.mlr_exact_runs
+            ~verification_runs:snapshot.mlr_verification_runs
+            ~goal_verification_runs:snapshot.mlr_goal_verification_runs
+        with
+        | Lookup_found (Exact_run summary as selected) ->
+            (* Only the exact registry keeps payloads outside its projection.
+               A completion or eviction between selection and this read must
+               not attach another observation's result to the selected row. *)
+            (match
+               Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+                   Exact_lane_run_registry.get (Exact_lane_run_registry.global ()) ~run_id)
+             with
+             | Some loaded when row (Exact_run loaded) = row selected ->
+                 Lookup_found (Exact_run loaded)
+             | Some _ | None ->
+                 let changed = Exact_lane_run_registry.Unavailable Snapshot_changed in
+                 Lookup_found
+                   (Exact_run
+                      { summary with
+                        input_availability = changed
+                      ; output_availability =
+                          Option.map (fun _ -> changed) summary.output_availability
+                      }))
+        | (Lookup_found (Task_verification_run _ | Goal_verification_run _)
+          | Lookup_not_found | Lookup_ambiguous) as result -> result
+      in
+      Hashtbl.replace snapshot.mlr_details run_id detail;
+      detail
+
+let select_lane_runs_page live ~limit ~lane_id ~run_kind ~status ~cursor =
   let trim_non_blank text =
     let trimmed = String.trim text in
     if String.equal trimmed "" then None else Some trimmed
@@ -6665,12 +6732,12 @@ let select_lane_runs_page ~limit ~lane_id ~run_kind ~status ~cursor =
   match lane_res, before_res with
   | (Error _ as err), (Ok _ | Error _) | Ok _, (Error _ as err) -> err
   | Ok lane, Ok before ->
-      let exact_runs, verification_runs, goal_verification_runs =
-        Retained_lane_runs.registered ()
-      in
+      let snapshot = load_lane_runs_memoized live in
       let page =
         Retained_lane_runs.select_page ~limit ~before ~lane ~run_kind ~status
-          ~exact_runs ~verification_runs ~goal_verification_runs
+          ~exact_runs:snapshot.mlr_exact_runs
+          ~verification_runs:snapshot.mlr_verification_runs
+          ~goal_verification_runs:snapshot.mlr_goal_verification_runs
       in
       let runs = List.map Retained_lane_runs.row page.runs in
       let next_cursor =
@@ -6688,7 +6755,7 @@ let select_lane_runs_page ~limit ~lane_id ~run_kind ~status ~cursor =
         ; lrp_total = page.total
         ; lrp_has_more = page.has_more
         ; lrp_next_cursor = next_cursor
-        ; lrp_generated_at = Masc_domain.now_iso ()
+        ; lrp_generated_at = snapshot.mlr_generated_at
         }
 
 (* ------------------------------------------------------------------------- *)
@@ -17344,8 +17411,8 @@ let schema : ctx Schema.schema =
         ~resolve:(fun info () limit lane_id run_kind status cursor ->
           match authorize_entry info.ctx ~parent:"Query" ~field:"laneRuns" with
           | Error msg -> Error msg
-          | Ok _live ->
-              select_lane_runs_page ~limit ~lane_id ~run_kind ~status ~cursor
+          | Ok live ->
+              select_lane_runs_page live ~limit ~lane_id ~run_kind ~status ~cursor
               |> Result.map (fun page -> page.lrp_runs))
     ; Schema.io_field "laneRunsPage"
         ~doc:
@@ -17366,8 +17433,8 @@ let schema : ctx Schema.schema =
             authorize_entry info.ctx ~parent:"Query" ~field:"laneRunsPage"
           with
           | Error msg -> Error msg
-          | Ok _live ->
-              select_lane_runs_page ~limit ~lane_id ~run_kind ~status ~cursor)
+          | Ok live ->
+              select_lane_runs_page live ~limit ~lane_id ~run_kind ~status ~cursor)
     ; Schema.io_field "laneRun"
         ~doc:
           "Detail view with exact input/output payloads and payload \
@@ -17377,17 +17444,13 @@ let schema : ctx Schema.schema =
         ~resolve:(fun info () run_id ->
           match authorize_entry info.ctx ~parent:"Query" ~field:"laneRun" with
           | Error msg -> Error msg
-          | Ok _live -> (
+          | Ok live -> (
               let run_id = String.trim run_id in
               if String.equal run_id "" then
                 Error (Gql_field_error.Failed "runId is required")
               else
-                (* Exact_lane_run_registry.get reads payload files from disk, so
-                   it runs on the I/O pool. *)
-                match
-                  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                    (fun () -> Retained_lane_runs.lookup ~run_id)
-                with
+                let snapshot = load_lane_runs_memoized live in
+                match lookup_lane_run snapshot ~run_id with
                 | Retained_lane_runs.Lookup_not_found ->
                     Ok (lane_run_detail_as_not_found run_id)
                 | Retained_lane_runs.Lookup_ambiguous ->
@@ -17399,7 +17462,7 @@ let schema : ctx Schema.schema =
                 | Retained_lane_runs.Lookup_found run ->
                     Ok
                       (lane_run_detail_as_found
-                         { lrdf_generated_at = Masc_domain.now_iso ()
+                         { lrdf_generated_at = snapshot.mlr_generated_at
                          ; lrdf_run = Retained_lane_runs.row run
                          ; lrdf_payload = Retained_lane_runs.payload_of run
                          })))

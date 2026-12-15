@@ -10455,6 +10455,20 @@ let test_preset_detail_query_union_and_cache () =
         }
       }|}
   in
+  (* A file in place of the preset store is a failed lookup, not a missing preset. *)
+  let blocked_base = Filename.concat base_path "blocked-preset-base" in
+  Unix.mkdir blocked_base 0o755;
+  let workspace = Filename.concat blocked_base ".masc" in
+  Unix.mkdir workspace 0o755;
+  let blocked_root = Filename.concat workspace Masc.Prompt_preset.presets_dirname in
+  Out_channel.with_open_text blocked_root (fun out -> output_string out "unavailable");
+  (match Masc.Prompt_preset.load_detail ~base_path:blocked_base "night-shift" with
+   | Masc.Prompt_preset.Preset_unavailable { reason; _ } ->
+     Alcotest.(check bool) "preset lookup failure has a reason" true (String.length reason > 0)
+   | Masc.Prompt_preset.Preset_loaded _
+   | Masc.Prompt_preset.Preset_not_found _
+   | Masc.Prompt_preset.Preset_invalid_name _ ->
+     Alcotest.fail "failed preset store lookup must be unavailable");
   (* 1. Absent preset -> PresetDetailNotFound *)
   let not_found =
     exec_ok ~config ~variables_json:(`Assoc [ ("name", `String "missing-preset") ]) query
@@ -10592,6 +10606,39 @@ let test_lane_runs_filters_page_and_detail () =
     ~started_at:(base_ts +. 100.0)
     ~input:(Masc.Exact_lane_run_registry.Exact_input (`Assoc [ ("q", `String "second") ]));
   let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
+  let loads = ref [] in
+  let together =
+    Graphql_api.For_testing.with_memo_load_observer
+      (fun label -> loads := label :: !loads)
+      (fun () ->
+        exec_ok ~config ~caller:admin
+          {|{
+              laneRuns(limit: 1, runKind: EXACT_OUTPUT) { runId }
+              page: laneRunsPage(limit: 1, runKind: EXACT_OUTPUT) {
+                runs { runId }
+                generatedAt
+              }
+              other: laneRunsPage(status: RUNNING) { generatedAt }
+              detail: laneRun(runId: "w2d-gql-exact-running") {
+                ... on LaneRunDetailFound { generatedAt run { runId } }
+              }
+            }|})
+    |> member "data"
+  in
+  let page = member "page" together in
+  Alcotest.(check bool) "list and page select the same rows" true
+    (member "laneRuns" together = member "runs" page);
+  Alcotest.(check string) "aliases share their observation time"
+    (member "generatedAt" page |> to_string)
+    (member "other" together |> member "generatedAt" |> to_string);
+  let detail = member "detail" together in
+  Alcotest.(check string) "detail shares the same observation"
+    (member "generatedAt" page |> to_string)
+    (member "generatedAt" detail |> to_string);
+  List.iter (fun key ->
+    Alcotest.(check int) ("one request snapshot for " ^ key) 1
+      (List.length (List.filter (String.equal key) !loads)))
+    [ "lane_runs"; "verification_runs"; "goal_verification_runs" ];
   (* 1. Filter by status=RUNNING + laneId + runKind *)
   let running_only =
     exec_ok ~config ~caller:admin
@@ -10699,7 +10746,49 @@ let test_lane_runs_filters_page_and_detail () =
   Alcotest.(check string) "laneRun missing typename" "LaneRunDetailNotFound"
     (missing |> member "__typename" |> to_string);
   Alcotest.(check string) "laneRun missing runId" "w2d-nonexistent-run"
-    (missing |> member "runId" |> to_string)
+    (missing |> member "runId" |> to_string);
+  (* Complete the exact run after its list is captured but before detail hydration. *)
+  let completed = ref false in
+  let complete_after_list label =
+    if String.equal label "verification_runs" && not !completed then (
+      completed := true;
+      match Masc.Exact_lane_run_registry.mark_completed reg ~run_id:run_running
+              ~outcome:Masc.Exact_lane_run_registry.Succeeded ~elapsed_s:1.
+              ~selected_slot:(Some "slot-1") ~output:(`String "finished") () with
+      | Ok () -> ()
+      | Error _ -> Alcotest.fail "fixture could not complete the selected run")
+  in
+  let observed =
+    Graphql_api.For_testing.with_memo_load_observer complete_after_list (fun () ->
+      exec_ok ~config ~caller:admin
+        {|{
+            laneRunsPage(status: RUNNING, runKind: EXACT_OUTPUT, limit: 1) {
+              runs { runId status }
+            }
+            laneRun(runId: "w2d-gql-exact-running") {
+              ... on LaneRunDetailFound {
+                run { runId status }
+                inputAvailability { error { code } }
+                outputJson
+              }
+            }
+          }|})
+    |> member "data"
+  in
+  let detail = member "laneRun" observed in
+  Alcotest.(check bool) "a completion does not split one observation" true
+    (member "run" detail = (member "laneRunsPage" observed |> member "runs" |> to_list |> List.hd));
+  Alcotest.(check string) "the result has moved since selection" "SNAPSHOT_CHANGED"
+    (member "inputAvailability" detail |> member "error" |> member "code" |> to_string);
+  Alcotest.(check bool) "no late result on the running row" true
+    (member "outputJson" detail = `Null);
+  let fresh =
+    exec_ok ~config ~caller:admin
+      ~variables_json:(`Assoc [ ("runId", `String run_running) ]) detail_query
+    |> member "data" |> member "laneRun"
+  in
+  Alcotest.(check string) "a new request sees the completion" "SUCCEEDED"
+    (member "run" fresh |> member "status" |> to_string)
 
 let () =
   let open Alcotest in

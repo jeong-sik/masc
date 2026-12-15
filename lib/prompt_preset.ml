@@ -891,11 +891,14 @@ let load_detail ~base_path name =
     | Some entry when List.for_all tracked_stat_matches entry.detail_tracked ->
       Preset_loaded entry.detail_snapshot
     | Some _ | None ->
-      (match File_version_cache.Strict.lstat_any dir with
-       | None ->
+      (match Unix.lstat dir with
+       | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
          drop_detail_cache_entry dir;
          Preset_not_found name
-       | Some _ ->
+       | exception Unix.Unix_error (error, _, _) ->
+         drop_detail_cache_entry dir;
+         Preset_unavailable { name; reason = Unix.error_message error }
+       | _ ->
          let gen_before = Atomic.get list_cache_gen in
          let tracked_dir = add_tracked_lstat (Some []) dir in
          (match load_tracked ~base_path name with

@@ -805,6 +805,7 @@ class ScriptDesk:
         if not story and (revising is not None or "repeat_of_ask_id" not in version):
             return None
         submission = _submitted_copy(version)
+        awaiting_song_rewrite = False
         for pending in self._host_copies(channel, programme=programme, host=author):
             if pending["script_id"] == revising:
                 continue
@@ -818,8 +819,11 @@ class ScriptDesk:
                     and pending["decision"] == Verdict.REVISE and saved["track_id"] and not saved["request_id"]
                     and _submitted_copy(_without_track(saved)) == submission
                     and not self._stale_reason(pending, saved, now)):
-                raise ValueError("This story already awaits revision with a song. Read radio_scripts "
-                                 "and send radio_script_revise with drop_track=true and fresh consent.")
+                # A later draft can already hold this exact speech receipt.
+                awaiting_song_rewrite = True
+        if awaiting_song_rewrite:
+            raise ValueError("This story already awaits revision with a song. Read radio_scripts "
+                             "and send radio_script_revise with drop_track=true and fresh consent.")
         return None
 
     def submit(self, author: str | None, channel: str, copy: dict, track: dict | None, now: float,

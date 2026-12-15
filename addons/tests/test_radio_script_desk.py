@@ -1474,6 +1474,17 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         new, old = [item["copy"] for item in detail["history"]]
         self.assertEqual(new, {**old, "text": REVISION})
 
+    async def test_story_retry_keeps_its_receipt_behind_a_song_rewrite(self):
+        text = "The streets were quiet when I opened the window."
+        pick = await self.draft(text=text)
+        story = await self.draft(text=text, track_id=None)
+        self.assertNotEqual(pick["script_id"], story["script_id"])
+        await self.review(EDITOR, **pick, decision="revise", feedback=NOTE)
+        self.assertEqual(await self.draft(text=text, track_id=None), story)
+        self.assertIsNone(self.event(story))
+        await self.call("host-a", "radio_script_cancel", **pick)
+        self.assertIsNotNone(self.event(story))
+
     async def test_drop_track_reuses_a_live_story_receipt_and_does_not_cancel_its_sibling(self):
         original = await self.draft()
         await self.review(EDITOR, **original, decision="revise", feedback="지금은 노래 없이 조금 더 해봐요.")

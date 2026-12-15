@@ -55,7 +55,7 @@ let check_styled_max_width ~label ~width (lines : Update_nav.styled_line list) =
 (* 1. UI Primitives: Json_tree, Html_doc, Chat_transcript hanging wrap       *)
 (* ========================================================================= *)
 
-let test_prefixed_payload_preserves_structure () =
+let test_prefixed_payload_strips_controls_and_bidi () =
   let wrap width prefix payload =
     Chat_transcript.wrap_prefixed_lines ~width ~prefix payload
   in
@@ -594,8 +594,8 @@ let () =
       , [
           Alcotest.test_case "Json_tree deep expand & control sanitization"
             `Quick test_json_tree_deep_expand_and_control_sanitization;
-          Alcotest.test_case "prefixed payload preserves structure" `Quick
-            test_prefixed_payload_preserves_structure;
+          Alcotest.test_case "prefixed payload strips controls and bidi, keeps grapheme clusters" `Quick
+            test_prefixed_payload_strips_controls_and_bidi;
         ] );
       ( "split_resize"
       , [

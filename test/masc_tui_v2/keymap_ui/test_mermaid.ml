@@ -398,7 +398,7 @@ let check_traced_rows source cols =
              plain)
   | _ -> Alcotest.fail ("expected traced render to succeed for: " ^ source)
 
-let test_box_labels_draw_line_breaks () =
+let test_box_labels_keep_line_breaks () =
   let src = "flowchart TD\nE[\"one<br/>two words<br/>three\"] --> F(\"a<br/>bb\")" in
   let labels (g : Mermaid.graph) =
     List.map (fun (n : Mermaid.node) -> n.label) g.nodes
@@ -557,8 +557,8 @@ let () =
             test_quoted_semicolons_and_class_attachment;
           Alcotest.test_case "render_adaptive auto-retries LR/RL as TD on Too_wide"
             `Quick test_render_adaptive_lr_to_td_fallback;
-          Alcotest.test_case "a box label draws each <br/> line on its own row" `Quick
-            test_box_labels_draw_line_breaks;
+          Alcotest.test_case "a box label keeps its line breaks and other shapes read them as a space" `Quick
+            test_box_labels_keep_line_breaks;
           Alcotest.test_case "fan-out edge labels route to destination branches without overlap"
             `Quick test_fan_out_edge_labels;
         ] );

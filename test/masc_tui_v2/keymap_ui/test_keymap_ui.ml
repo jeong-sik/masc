@@ -832,7 +832,7 @@ let test_json_tree_structured () =
   let folded = Json_tree.flatten ~collapsed:collapsed_paths json in
   Alcotest.(check bool) "folded hides nested children" false
     (List.exists (fun (l : Json_tree.line) -> String.equal l.path "$.nested.a") folded);
-  (* Draw onto Cell_grid and verify structured coloring (key fg != string fg) and no raw secret leak *)
+  (* Draw onto Cell_grid and verify no raw secret leak *)
   let grid = Cell_grid.create ~cols:60 ~rows:10 in
   ignore
     (Json_tree.draw grid ~rect:(Rect.make ~x:0 ~y:0 ~w:60 ~h:10)
@@ -999,7 +999,7 @@ let test_form_secret_and_validation () =
    | Form.Secret_val _ ->
        Alcotest.fail "Space on bool field should toggle true")
 
-(* --- 10. Composer Auto-Fold, Pending Tx Pills & Voice Braille Waveform --- *)
+(* --- 10. Composer Auto-Fold, Pending Tx Pills & Voice Recording Cursor --- *)
 
 let test_composer_modes_and_voice () =
   let st0 = Composer.empty ~target_keeper:"wkbl-growth" in
@@ -1021,7 +1021,7 @@ let test_composer_modes_and_voice () =
   in
   Alcotest.(check string) "kill_word deletes last word cleanly" "hello 한글 "
     st_edit.draft;
-  (* Voice PTT Braille waveform draws Braille cells directly *)
+  (* Voice PTT recording keeps the focused cursor visible *)
   let st_voice =
     {
       st_edit with
@@ -1931,7 +1931,26 @@ let test_markdown_link_first_lines_and_selected_link () =
       Alcotest.(check bool) (uri ^ " is on no earlier line") false
         (List.exists (fun earlier -> List.mem uri (links_on earlier))
            (List.init index Fun.id)))
-    firsts
+    firsts;
+  let reversed_cells ?selected_link () =
+    let grid = Cell_grid.create ~cols:120 ~rows:6 in
+    let rect = Rect.make ~x:0 ~y:0 ~w:120 ~h:6 in
+    ignore (Markdown.draw grid ~rect ~theme ?selected_link source);
+    List.init 6 (fun y ->
+        List.init 120 (fun x ->
+            Attr.has (Cell_grid.get grid ~x ~y).style.attrs Attr.reverse))
+    |> List.concat
+    |> List.filter Fun.id
+    |> List.length
+  in
+  Alcotest.(check int) "no selected link draws nothing reversed" 0
+    (reversed_cells ());
+  Alcotest.(check int) "every label linking to the selected target is reversed"
+    (String.length "B" + String.length "Bee")
+    (reversed_cells ~selected_link:"page-b.md" ());
+  Alcotest.(check int) "only that target's labels are reversed"
+    (String.length "C")
+    (reversed_cells ~selected_link:"page-c.md" ())
 
 let test_density_and_say_common_invariants () =
   Alcotest.(check bool) "density_of_string parses compact" true
@@ -2105,7 +2124,7 @@ let () =
         ] );
       ( "rich_content",
         [
-          Alcotest.test_case "Json_tree structured coloring, folding & redaction"
+          Alcotest.test_case "Json_tree folding & redaction"
             `Quick test_json_tree_structured;
           Alcotest.test_case "Json_tree viewport and scroll bound match the full tree"
             `Quick test_json_tree_viewport_and_scroll_bound;
@@ -2126,7 +2145,7 @@ let () =
             test_markdown_headings;
           Alcotest.test_case "Markdown callouts, code_blocks, YouTube embeds & Json_tree copy payload"
             `Quick test_rich_media_callouts_code_blocks_and_json_copy;
-          Alcotest.test_case "Wave 2: Html_doc strips script/style/hidden, aligns tables & search highlights"
+          Alcotest.test_case "Wave 2: Html_doc strips script/style/hidden & finds search matches"
             `Quick test_wave2_html_doc_renderer;
           Alcotest.test_case
             "Html_doc Workspace_media strict parser, normalization & Cell_grid anchors"
@@ -2138,7 +2157,7 @@ let () =
             `Quick test_form_secret_and_validation;
           Alcotest.test_case "Form secret-only diff, scroll, filter focus & bounds safety"
             `Quick test_form_secret_diff_scroll_filter_bounds;
-          Alcotest.test_case "Composer auto-fold, pending tx & voice waveform"
+          Alcotest.test_case "Composer auto-fold, pending tx & voice recording cursor"
             `Quick test_composer_modes_and_voice;
           Alcotest.test_case "Composer h=2 voice safety, narrow bar & horizontal panning"
             `Quick test_composer_voice_h2_narrow_and_panning;

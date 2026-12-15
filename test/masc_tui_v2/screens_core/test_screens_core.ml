@@ -1762,7 +1762,7 @@ let test_v25_pulse_4kpi_hero_and_5_companies () =
     ~rect:(Rect.make ~x:0 ~y:0 ~w:2 ~h:4)
     tiny_g
 
-let test_v25_settings_grouped_scroll_1subgroup_and_single_highlight () =
+let test_v25_settings_grouped_scroll_1subgroup () =
   let base = populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_ko in
   let mk_f ~table ~key ~kind ~value ?(prov = Wire_config.Prov_global)
       ?(rel = Wire_config.Hot_reload) () : Wire_config.schema_field =
@@ -1880,6 +1880,70 @@ let test_v25_settings_grouped_scroll_1subgroup_and_single_highlight () =
   assert_clean_grid ~label:"v25_settings_err_scroll_90x28" g_err;
   assert_contains ~label:"v25_settings_err_scroll_focused_visible"
     ~needle:"FOCUSED_TARGET_OK" (grid_all_text g_err)
+
+(* A goal confirmation with a long title and a held tool approval each get the
+   approval strip, at both supported sizes in both languages. *)
+let test_attention_reserves_an_approval_strip () =
+  let long_goal_title =
+    "MASC Core Overhaul (Clockwork / ACP / Living Memory / Runtime Failover / MCP Streamable HTTP Transport)"
+  in
+  let long_goal : Wire_work.goal =
+    {
+      id = "goal-long";
+      title = long_goal_title;
+      phase = Wire_work.Awaiting_confirmation;
+      priority = 1;
+      due_date = None;
+      measure = "All 3 stacks merged cleanly with zero regressions across 140x40 and 90x28";
+      procedure = "Visual Retina verification";
+      criterion_revision = Some "rev-9";
+      criterion_verdict = Wire_work.Criterion_valid;
+      last_review_note = None;
+      last_review_at = None;
+      created_at = None;
+      updated_at = None;
+      linked_task_count = obs 4;
+    }
+  in
+  let long_approval : Wire_work.held_tool_approval =
+    {
+      approval_id = "appr-long";
+      tool_call_id = "tc-long";
+      keeper = "e-masc-the-leader";
+      tool = "masc_shell";
+      args_preview = "dune build && dune runtest";
+      question =
+        "Allow executing long cross-repo verification pipeline for Living Memory and Runtime Failover MCP checks?";
+      because = None;
+      asked_at = 1763701100.0;
+      timeout_sec = 300.0;
+    }
+  in
+  List.iter
+    (fun lang ->
+      List.iter
+        (fun (cols, rows) ->
+          let base = populated_model ~cols ~rows ~lang in
+          let attn_goal =
+            Attention.rebuild ~asks:[] ~tool_approvals:[] ~gate_pending:[]
+              ~goals:[ long_goal ] Attention.empty
+          in
+          let m_goal = { base with attention = attn_goal } in
+          let layout_g = Chrome.compute_layout ~model:m_goal ~cols ~rows in
+          (match layout_g.approval_strip with
+           | Some _ -> ()
+           | None -> Alcotest.fail "expected approval_strip rect for goal");
+          let attn_tool =
+            Attention.rebuild ~asks:[] ~tool_approvals:[ long_approval ]
+              ~gate_pending:[] ~goals:[] Attention.empty
+          in
+          let m_tool = { base with attention = attn_tool } in
+          let layout_t = Chrome.compute_layout ~model:m_tool ~cols ~rows in
+          (match layout_t.approval_strip with
+           | Some _ -> ()
+           | None -> Alcotest.fail "expected approval_strip rect for tool"))
+        [ (140, 40); (90, 28) ])
+    [ Say.Lang_ko; Say.Lang_en ]
 
 let test_p1_pulse_collapsed_company_highlight_and_scroll () =
   let mk_k group name : Wire_fleet.keeper_summary =
@@ -2197,10 +2261,10 @@ let test_wave2_sidebar_keepers_sync_and_overlays () =
   let g_mv, _ = render_full ~model:m_mv ~cols:140 ~rows:40 in
   assert_clean_grid ~label:"Wave2/MediaViewer" g_mv
 
-let test_pr54557_form_cursor_insertion_and_settings_secret_mask () =
+let test_pr54557_settings_secret_mask () =
   let base = populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_en in
 
-  (* 2. Settings grouped inspector never leaks unrevealed Secret_val during inline editing *)
+  (* Settings grouped inspector never leaks unrevealed Secret_val during inline editing *)
   let secret_plain = "sk-ant-super-secret-999" in
   let secret_field : Wire_config.schema_field =
     {
@@ -2407,9 +2471,9 @@ let test_layer2_pulse_honesty_degradation_and_waiting_verifications () =
     | Runtime_store.Runtime_standing_unread -> true
     | Runtime_store.Runtime_clear _ | Runtime_store.Runtime_held _ -> false)
 
-let test_terminal_blur_and_popup_sidebar_scrim () =
+let test_terminal_blur_hides_hardware_cursor () =
   let base = populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_en in
-  (* 1. Focused composer exposes hardware cursor; terminal blur hides it while
+  (* Focused composer exposes hardware cursor; terminal blur hides it while
         preserving logical focus & draft text. *)
   let m_comp =
     {
@@ -2452,8 +2516,8 @@ let () =
             `Quick test_round1_local_clock_pills_and_compact_fit;
           Alcotest.test_case "Feature Wave 2: Left Navigation Sidebar & Drawer_context"
             `Quick test_wave2_sidebar_keepers_sync_and_overlays;
-          Alcotest.test_case "OS terminal blur hides hardware cursor & composer popup dims docked sidebar"
-            `Quick test_terminal_blur_and_popup_sidebar_scrim;
+          Alcotest.test_case "OS terminal blur hides hardware cursor and keeps logical focus"
+            `Quick test_terminal_blur_hides_hardware_cursor;
         ] );
       ( "pulse",
         [
@@ -2474,14 +2538,16 @@ let () =
             `Quick test_palette_high_selection_and_sync;
           Alcotest.test_case "incident prefixed JSON and truncated/plain-text secret redaction"
             `Quick test_incident_prefixed_and_truncated_redaction;
-          Alcotest.test_case "v2.5 Settings 1-subgroup, 2-row error scroll & single tree highlight"
-            `Quick test_v25_settings_grouped_scroll_1subgroup_and_single_highlight;
+          Alcotest.test_case "v2.5 Settings 1-subgroup & 2-row error scroll"
+            `Quick test_v25_settings_grouped_scroll_1subgroup;
+          Alcotest.test_case "An attention goal or held tool approval gets an approval strip"
+            `Quick test_attention_reserves_an_approval_strip;
           Alcotest.test_case "Setup API key inline modal masks secret field on screen"
             `Quick test_setup_key_inline_modal_masks_secret;
           Alcotest.test_case "Model build labels and commit mismatch"
             `Quick test_build_commit_display_in_help_and_settings;
-          Alcotest.test_case "PR #54557: Form cursor insertion (ASCII/CJK) & Settings secret edit masking"
-            `Quick test_pr54557_form_cursor_insertion_and_settings_secret_mask;
+          Alcotest.test_case "PR #54557: Settings secret edit masking"
+            `Quick test_pr54557_settings_secret_mask;
         ] );
       ( "memory_explorer",
         [

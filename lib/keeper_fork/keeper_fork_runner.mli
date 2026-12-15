@@ -13,10 +13,15 @@ type capture =
   | Not_available
   | Refusal of string
 
-type failure = Revalidate_before_model | Reservation_released | Rejected of string
-(** Preserve the exact decision at admission. Only [Revalidate_before_model]
-    may release a running reservation for revalidation. Never reinterpret
-    a model refusal, missing consent or cleanup failure as a retry. *)
+type failure =
+  | Revalidate_before_model
+  | Reservation_released
+  | Reservation_unavailable of string
+  | Rejected of string
+(** Preserve the exact decision at admission. A changed owner or station
+    requires a fresh check. A temporarily unavailable journal defers
+    revalidation until maintenance. A model refusal, missing consent
+    or cleanup failure stays final. *)
 
 type plan =
   | Proposal of Keeper_fork.draft

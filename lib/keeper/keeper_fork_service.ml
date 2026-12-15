@@ -68,7 +68,10 @@ let compute ~base_path ~(owner : Runner.owner) ~same_station (row : Store.row) ~
        commit during that lookup. Check the live reservation last. *)
     let* allowed = Eio_guard.run_in_systhread ~label:"keeper-fork-model-reservation" (fun () ->
         Store.can_compute (Runner.store runner) row)
-      |> Result.map_error (fun error -> Runner.Rejected (Store.describe error)) in
+      |> Result.map_error (function
+        | Store.Unavailable _ as e -> Runner.Reservation_unavailable (Store.describe e)
+        | (Invalid _ | Corrupt _ | Input_conflict | Stale_revision | Invalid_transition | Receipt_mismatch) as e ->
+          Runner.Rejected (Store.describe e)) in
     let valid = owner.current () && access.same_owner () in
     match Keeper_fork.Laws.model_admission allowed valid (same_station ()) with
     | Run -> Ok ()

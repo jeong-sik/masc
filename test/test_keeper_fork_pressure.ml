@@ -397,6 +397,49 @@ let final_admission outcome db =
     (!merged = 1 && !entered = (if outcome = `Recheck then 2 else 1))
 ;;
 
+let unavailable_store ~panel_request ~cancel db =
+  let ticket = add db (if panel_request then question "db" else thought "db") in
+  let sibling = thought "second" in
+  let attempts = ref 0 and errors = ref 0 and unavailable,observed = P.create () in
+  let done_,finish = P.create () and free,progress = P.create () in
+  let prepare (row:S.row) =
+    if row.id <> ticket.id then proposal row.id
+    else (
+      incr attempts;
+      if !attempts = 1 then (
+        if cancel then ignore (ok (S.request_cancel db ~now:2. row));
+        R.Failed (Reservation_unavailable "temporarily unavailable"))
+      else proposal row.id) in
+  let panel ~owner:_ ~same_station:_ _ = R.Prepared prepare in
+  let deliver (row:S.row) ~receipt =
+    if row.id = F.id sibling then P.resolve progress ()
+    else if row.id = ticket.id then (
+      let expected = match row.phase with
+        | Ready Cancelled when cancel -> true
+        | Ready (Proposed _) when not cancel -> true
+        | _ -> false in
+      require "cancel remains final" expected;
+      P.resolve finish ());
+    Ok receipt in
+  let error ~keeper:_ _ = incr errors;ignore (P.try_resolve observed () : bool) in
+  serve db {(hooks ~slots:1 ~deliver) with prepare=(fun ~owner:_ -> prepare);panel;error}
+    (fun runner ->
+      P.await unavailable;
+      ignore (ok (R.submit runner sibling));
+      P.await free;
+      if not cancel then (
+        R.station_changed runner ~installation:"studio";
+        R.signal runner;
+        Eio.Fiber.yield ();
+        let row = Option.get (ok (S.get db ~keeper ~id:ticket.id)) in
+        require "sibling and station signals cannot force a journal retry"
+          (row.phase = Waiting && !attempts = 1);
+        R.pulse runner);
+      P.await done_);
+  require "one admission per availability hint"
+    (!errors = 1 && !attempts = (if cancel then 1 else 2))
+;;
+
 let failed_preference db =
   let q = add db (question "retry-on-readiness") in
   let first = add db (thought "first") in
@@ -562,6 +605,9 @@ let () =
                       case "consent refusal survives inventory change" (final_admission `Refusal);
                       case "cancel before provider" (final_admission `Released);
                       case "read exception releases preference" failed_preference;
+                      case "unavailable journal for personal work" (unavailable_store ~panel_request:false ~cancel:false);
+                      case "unavailable journal for a question" (unavailable_store ~panel_request:true ~cancel:false);
+                      case "stop while journal unavailable" (unavailable_store ~panel_request:true ~cancel:true);
                       case "closure after acceptance" observation_after_ack;
                       case "one receipt during closure" concurrent_observation;
                       case "distinct installations have a read budget" read_limit;

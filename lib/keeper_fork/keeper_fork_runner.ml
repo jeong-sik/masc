@@ -12,7 +12,11 @@ type capture =
   | Not_available
   | Refusal of string
 
-type failure = Revalidate_before_model | Reservation_released | Rejected of string
+type failure =
+  | Revalidate_before_model
+  | Reservation_released
+  | Reservation_unavailable of string
+  | Rejected of string
 
 type plan =
   | Proposal of Keeper_fork.draft
@@ -116,6 +120,8 @@ type prepared =
   ; observed : Preference.duration
   }
 
+type wait_for = Station of (int * int) | Journal of int
+
 type live =
   { writers : (string, Store.row * unit Eio.Promise.u) Hashtbl.t
   ; delivering : (string * string, unit) Hashtbl.t
@@ -123,17 +129,17 @@ type live =
   ; capturing : (station, unit) Hashtbl.t
   ; querying : (station, unit) Hashtbl.t
   ; prepared : (string, prepared) Hashtbl.t
-  ; deferred : (string, string * (int * int)) Hashtbl.t
+  ; deferred : (string, string * wait_for) Hashtbl.t
   ; windows : (string * string, window) Hashtbl.t
   ; displaced : (string, string * int64 * Preference.allowance) Hashtbl.t
   }
 
 let deferred t live installation (r : Store.row) =
-  Hashtbl.find_opt live.deferred r.id = Some (r.input.keeper,generation t installation)
+  Hashtbl.find_opt live.deferred r.id = Some (r.input.keeper,Station (generation t installation))
 ;;
 
 let defer live generation (r : Store.row) =
-  Hashtbl.replace live.deferred r.id (r.input.keeper,generation)
+  Hashtbl.replace live.deferred r.id (r.input.keeper,Station generation)
 ;;
 
 (* Only this supervisor launches children. Mark a key before launch and
@@ -196,7 +202,14 @@ let current t (r : Store.row) =
     (t.hooks.active_owner ~keeper:r.input.keeper)
 ;;
 
-let compute t ~owner ~same_station run (r : Store.row) stopped =
+let compute t live ~owner ~same_station run (r : Store.row) stopped =
+  let unavailable detail =
+    (* A transient read failure before the model is safe to retry.
+       Releasing capacity wakes siblings, so mark this one first. *)
+    Hashtbl.replace live.deferred r.id (r.input.keeper,Journal (Atomic.get t.maintenance));
+    report t ~keeper:r.input.keeper detail;
+    finish t r (Writer_exited "model reservation could not be read")
+  in
   let prepare () =
     match run r with
     | plan -> Some plan
@@ -205,7 +218,9 @@ let compute t ~owner ~same_station run (r : Store.row) stopped =
   in
   let interrupted () = Eio.Promise.await stopped; None in
   match t.hooks.io.run (fun () -> Store.can_compute t.store r) with
-  | Error error -> write_error t r error
+  | Error (Unavailable _ as error) -> unavailable (Store.describe error)
+  | Error ((Invalid _ | Corrupt _ | Input_conflict | Stale_revision | Invalid_transition
+           | Receipt_mismatch) as error) -> write_error t r error
   | Ok allowed ->
   let owner_valid = current t r && owner.current () in
   match Laws.model_admission allowed owner_valid (same_station ()) with
@@ -216,6 +231,7 @@ let compute t ~owner ~same_station run (r : Store.row) stopped =
   match Eio.Fiber.first prepare interrupted with
   | None -> true
   | Some (Failed Reservation_released) -> true
+  | Some (Failed (Reservation_unavailable detail)) -> unavailable detail
   | Some (Failed Revalidate_before_model) ->
     finish t r (Writer_exited "owner or station changed at model admission")
   | Some (Failed (Rejected reason)) -> finish t r (Refused reason)
@@ -333,7 +349,7 @@ let fill t ~sw live ~window ~mine ~room ~keeper ~trace ~slots ~blocked candidate
       let run,same_station = Hashtbl.find jobs r.id in
       let stopped, stop = Eio.Promise.create () in
       launch t ~sw ~keeper live.writers r.id (r,stop) (fun () ->
-        compute t ~owner:window.owner ~same_station run r stopped))
+        compute t live ~owner:window.owner ~same_station run r stopped))
       claimed
 ;;
 
@@ -484,7 +500,10 @@ let discover_keeper t ~sw live ~present ~traces ~unread keeper =
         if !offered < room && not (Hashtbl.mem seen key)
            && not (List.exists (Keeper_fork.same_resource key) !blocked) then (
           Hashtbl.add seen key ();
-          match r.input.source with
+          (* A parked head cannot be overtaken on the same resource.
+             Cancellation, writer recovery and handoff never wait here. *)
+          if Hashtbl.find_opt live.deferred r.id <> Some (keeper,Journal (Atomic.get t.maintenance))
+          then match r.input.source with
           | Thought _ -> offer (r,(t.hooks.prepare ~owner,(fun () -> true)))
           | Panel p ->
             (match Hashtbl.find_opt live.prepared r.id with

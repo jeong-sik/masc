@@ -108,7 +108,7 @@ let test_refusals db =
         ~compute:(fun () -> Error decision) ~send with
       | R.Failed actual -> check bool "typed admission survives the panel" true (actual = decision)
       | _ -> fail "invalidated model must not issue a decision")
-    R.[Revalidate_before_model; Reservation_released];
+    R.[Revalidate_before_model; Reservation_released; Reservation_unavailable "busy"];
   refused (Station.prepare invitation row ~read:(fun () -> Ok (current ~revision:"changed" ()))
     ~compute:(fun () -> fail "changed question reached the model") ~send);
   List.iter (fun choice ->

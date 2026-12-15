@@ -461,7 +461,8 @@ let test_fork_has_its_own_input_and_no_parent_files () =
         let draft = match run (fun () -> Ok ()) with
           | Ok draft -> draft
           | Error (Rejected reason) -> fail reason
-          | Error (Revalidate_before_model | Reservation_released) -> fail "unexpected invalidation" in
+          | Error (Revalidate_before_model | Reservation_released | Reservation_unavailable _) ->
+            fail "unexpected invalidation" in
         check string "result only" "FORK ANSWER" draft.text;
         check string "runtime that answered" "claude.claude" draft.runtime;
         check bool "parent stores unchanged" true (before = snapshot ());
@@ -612,9 +613,9 @@ let test_fork_replay_and_delivery () =
           let entry, refresh = Option.get (Keeper_registry.observe_current_owner ~base_path keeper) in
           check bool "live observation" true (Option.is_some (refresh ()));
           let operation_id = Keeper_shutdown_types.Operation_id.generate () in
-          let reopen = ref 0 in
+          let reopen = ref [] in
           Keeper_lifecycle_reservation.install_reopen_observer
-            (fun ~base_path:_ -> incr reopen);
+            (fun ~base_path -> reopen := base_path :: !reopen);
           Eio.Switch.on_release sw (fun () ->
             Keeper_lifecycle_reservation.install_reopen_observer (fun ~base_path:_ -> ()));
           ignore (Owners.begin_shutdown ~base_path ~keeper_name:keeper ~operation_id
@@ -622,7 +623,8 @@ let test_fork_replay_and_delivery () =
           check bool "shutdown blocks dispatch before the lane stops" true (Option.is_none (refresh ()));
           ignore (Owners.rollback_shutdown ~base_path ~keeper_name:keeper ~operation_id
             |> Result.map_error Owners.command_error_to_string |> require);
-          check int "rollback wakes suspended branches" 1 !reopen;
+          check (list string) "rollback wakes the canonical workspace"
+            [Keeper_registry_types.canonical_base_path_exn base_path] !reopen;
           check bool "owner open after rollback" true
             (Option.is_some (Keeper_registry.observe_current_owner ~base_path keeper));
           Keeper_registry.For_testing.unsafe_put_entry ~base_path keeper

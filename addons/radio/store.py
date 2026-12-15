@@ -402,6 +402,12 @@ CREATE TABLE IF NOT EXISTS news_corrections (
     memberships_json TEXT NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_news_replacement ON news_corrections(superseded_by);
+-- A later edition makes the original unsuitable for reuse. It does not
+-- change the on-air record or re-open its newsroom review.
+CREATE TABLE IF NOT EXISTS news_air_corrections (
+    item_id TEXT PRIMARY KEY REFERENCES newsroom_items(id),
+    corrected_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS news_initial_conflicts (
     channel TEXT NOT NULL,
     url TEXT NOT NULL,
@@ -3770,7 +3776,7 @@ class RadioStore:
             if not current and (not on_air or not copies):
                 return None, False
             if current:
-                if not current["held"] and current["status"] not in ("pending", "approved", "queued"):
+                if not current["held"] and current["status"] not in ("pending", "approved", "queued", "aired"):
                     return None, False
                 if current["expires_at"] <= now:
                     return None, False
@@ -3785,6 +3791,15 @@ class RadioStore:
                     )
                     if titles.issubset({" ".join(r[0].split()) for r in retired}):
                         return None, True
+                if current["status"] == "aired":
+                    # A conflict can arrive between shows or during playout.
+                    # Remember it even if a lagging feed later returns old copy.
+                    if len(times) != 1 or titles != {" ".join(current["title"].split())}:
+                        self.db.execute(
+                            "INSERT OR IGNORE INTO news_air_corrections(item_id, corrected_at) VALUES (?,?)",
+                            (current["item_id"], now),
+                        )
+                    return None, False
             else:
                 initial = self.db.execute(
                     "SELECT published_at,withdrawn_at,sources_json FROM news_initial_conflicts WHERE channel=? AND url=?",

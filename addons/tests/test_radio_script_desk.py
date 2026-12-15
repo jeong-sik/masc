@@ -4327,6 +4327,16 @@ frequency = "FM 98.7"
         self.now = self.cfg_live.station.broadcast_day(self.now)[1]
         self.assertNotIn("last_song", await today())
 
+    async def test_shortened_track_is_not_a_complete_song_in_the_daily_notes(self):
+        item = self.store.enqueue_segment(kind=SegmentKind.TRACK, duration=181,
+                                          track_id=self.track["id"], now=self.now)
+        self.store.start_segment(item["id"], self.now, until=self.now + 4)
+        self.now += 5
+        await self.air.tick()
+        self.assertEqual(self.store.get_segment(item["id"])["status"], "finished")
+        status = await self.call("host-a", "radio_status", channel="main")
+        self.assertNotIn("last_song", status["channel"]["today"])
+
     async def test_today_only_offers_finished_confirmed_and_still_attributed_news(self):
         item_id = self.wire_story()
         words = "공연 시작이 한 시간 늦춰졌습니다."
@@ -4347,12 +4357,6 @@ frequency = "FM 98.7"
         self.assertLessEqual(view["verified_at"], view["aired_at"])
         self.store.db.execute("UPDATE newsroom_items SET body='private edit' WHERE id=?", (item_id,))
         self.assertNotIn("private edit", str(await today()))
-        self.store.db.execute(
-            "INSERT INTO news_corrections(item_id, superseded_at, source_json, memberships_json) VALUES(?,?,?,?)",
-            (item_id, self.now, json.dumps(self.store.get_newsroom_item(item_id)["source"]), "[]"),
-        )
-        self.assertNotIn("bulletin", await today())
-        self.store.db.execute("DELETE FROM news_corrections WHERE item_id=?", (item_id,))
         sources = source.read_bytes()
         source.unlink()
         self.assertNotIn("bulletin", await today())

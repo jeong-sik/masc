@@ -66,6 +66,10 @@ def _inbox_page(envelope, result, args, *, operator, limit):
     while low <= high:
         count = (low + high) // 2
         part = {**page, "questions": questions[:count], "next_question_offset": offset + count}
+        if "today_by_channel" in page:
+            part["today_by_channel"] = {
+                q["channel"]: page["today_by_channel"][q["channel"]] for q in part["questions"]
+            }
         payload = {**content, "result": part} if operator else part
         candidate = {**result, **tool_result(payload)}
         if len(frame_bytes({**envelope, "result": candidate})) <= limit:

@@ -64,7 +64,7 @@ def on_air_today(store, station, channel: str, now: float, feeds) -> dict:
     # All entries must have actually finished in this channel. Do not join
     # editable catalogue credits or return requests, briefs or proposed copy.
     completed = """s.channel=:channel AND s.status='finished'
-                   AND s.started_at>=:day AND s.started_at<s.ends_at AND s.ends_at<=:now"""
+                   AND s.started_at>=:day AND s.ends_at>=s.started_at+s.duration AND s.ends_at<=:now"""
     latest = "ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1"
     song = store.db.execute(
         f"""SELECT s.started_at AS aired_at, t.artist, t.title FROM segments s
@@ -94,7 +94,7 @@ def on_air_today(store, station, channel: str, now: float, feeds) -> dict:
                  WHERE n.status='aired' AND s.text IS NOT NULL AND {completed}
                    AND w.source_id IN (SELECT value FROM json_each(:sources))
                    AND w.published_at<=w.verified_at AND w.verified_at<=s.started_at AND w.expires_at>:now
-                   AND NOT EXISTS (SELECT 1 FROM news_corrections c WHERE c.item_id=n.id)
+                   AND NOT EXISTS (SELECT 1 FROM news_air_corrections c WHERE c.item_id=n.id)
                  {latest}""",
             {**params, "sources": json.dumps(selected)},
         ).fetchone()

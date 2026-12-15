@@ -2273,6 +2273,24 @@ id = "cinema" """))
                         self.assertLess(offset, len(original["questions"]))
                 self.assertEqual(seen, original["questions"])
 
+    async def test_mcp_inbox_frame_only_carries_today_for_the_returned_invitations(self):
+        self.air.prepare_panel = True
+        await self.air.play_track(actor="host-a", track_id=self.track["id"])
+        await self.air.speak(actor="host-a", text="Next?", consent=True, ask_guest="guest-c")
+        await self.air.speak(actor="host-b", channel="cinema", text="First?", consent=True, ask_guest="guest-c")
+        args = {"tool": "radio_inbox", "arguments": {}, "caller": {"kind": "keeper", "name": "guest-c"}}
+        request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                   "params": {"name": "lane_call", "arguments": args}}
+        raw = radio_mcp.frame_bytes(request)
+        inbox = (await self.worker.call("lane_call", args))["structuredContent"]
+        self.assertEqual(set(inbox["today_by_channel"]), {"main", "cinema"})
+        one = {**inbox, "questions": inbox["questions"][:1], "next_question_offset": 1,
+               "today_by_channel": {"cinema": inbox["today_by_channel"]["cinema"]}}
+        limit = len(radio_mcp.frame_bytes({"jsonrpc": "2.0", "id": 1, "result": radio_mcp.tool_result(one)}))
+        frame = await radio_mcp.response(self.worker, raw, "radio", "test", limit=limit)
+        self.assertLessEqual(len(radio_mcp.frame_bytes(frame)), limit)
+        self.assertEqual(frame["result"]["structuredContent"], one)
+
     async def test_inbox_keeps_live_questions_ahead_of_other_channels_preparations(self):
         self.air.prepare_panel = True
         await self.air.play_track(actor="host-a", track_id=self.track["id"])

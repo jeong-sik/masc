@@ -1051,8 +1051,10 @@ the phase becomes `live` and the ordinary response deadline begins.
 An invitation that failed in transit becomes due again at that moment.
 Preparation failures do not use up the live retry limit. Patchbay keeps
 the same delivery ID. Confirmed deliveries and permanent rejections stay closed.
-The worker reads installed outputs at startup. If a reinstall removes the
-panel output and any assigned return, the station can use the shared `cue`
+The worker reads installed outputs at startup. An empty output list pauses
+panel notifications without consuming retries. A new live invitation with
+no panel output waits for `cue`. The reply deadline still applies.
+If a reinstall removes the panel output and any assigned return, the station can use the shared `cue`
 once the question airs if it can prove that no request left the station.
 This includes a local connection refusal. The payload contains the kind and
 channel. Connect a recipient to this output in Patchbay.

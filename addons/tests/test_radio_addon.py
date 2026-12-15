@@ -2344,6 +2344,33 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertEqual([c.args[3] for c in send.await_args_list if c.args[5] == SignalKind.PANEL_ASK],
                          ["panel-guest-c"])
 
+    async def test_live_invitation_does_not_send_without_declared_outputs(self):
+        self.air.wired_outputs.clear()
+        await self.air.speak(actor="host-a", text="어떤 소리가 먼저 들려요?", consent=True, ask_guest="guest-c")
+        self.assertEqual(await self._pump_invitations(), [])
+        self.now += 1
+        self.air.wired_outputs.add("cue")
+        notice, = await self._pump_invitations()
+        self.assertEqual(notice.args[3], "cue")
+        self.assertEqual(notice.kwargs["context"], {"channel": "main"})
+        self.assertEqual(await self._pump_invitations(), [])
+
+    async def test_live_invitation_empty_outputs_hold_a_retry_on_its_original_route(self):
+        await self.air.speak(actor="host-a", text="어떤 소리가 먼저 들려요?", consent=True, ask_guest="guest-c")
+        first, = await self._pump_invitations(receipt=None)
+        self.now += 2
+        self.air.wired_outputs.clear()
+        self.assertEqual(await self._pump_invitations(), [])
+        self.assertTrue(self.store.signal_pending(first.args[4]))
+        self.now += 1
+        self.air.wired_outputs.add("cue")
+        self.assertEqual(await self._pump_invitations(), [])
+        self.now += 1
+        self.air.wired_outputs.add("panel-guest-c")
+        retry, = await self._pump_invitations()
+        self.assertEqual(retry.args, first.args)
+        self.assertEqual(await self._pump_invitations(), [])
+
     async def test_live_invitation_waits_for_its_original_output_after_a_lost_receipt(self):
         await self.air.speak(actor="host-a", text="Your thoughts?", consent=True, ask_guest="guest-c")
         first, = await self._pump_invitations(receipt=None)

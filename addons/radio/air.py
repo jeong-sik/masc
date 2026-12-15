@@ -498,9 +498,7 @@ class AirEngine:
 
     def _panel_binding(self, guest: str) -> str:
         specific = binding_id("panel", guest)
-        if not self.wired_outputs or specific in self.wired_outputs:
-            return specific
-        return "cue"
+        return specific if specific in self.wired_outputs else "cue"
 
     def return_ready(self, sig: dict, payload: dict, now: float) -> bool | None:
         """True for the current recipient, False for stale work, None while waiting."""
@@ -641,8 +639,6 @@ class AirEngine:
                         return True if "cue" in self.wired_outputs else None
                     if sig["binding"] != binding_id("panel", guest) or not self.question_live(ask, now):
                         return False
-                    if not self.wired_outputs and not sig.get("return_binding"):
-                        return True  # Older workers have no explicit list of installed outputs.
                 elif (not source or ask["state"] != AskState.OPEN or self.store.mode() != PlaybackMode.LIVE
                       or source["speaker"] != ask["host"] or payload.get("guest") != guest
                       or sig["binding"] != binding_id("panel", guest)):
@@ -1101,7 +1097,7 @@ class AirEngine:
 
     def _preparation_wired(self, guest: str) -> bool:
         # An unpublished question belongs only to its named guest. The shared
-        # cue route still works at airtime, as do older installations.
+        # cue route can carry the notice once the question airs.
         return self.prepare_panel and binding_id("panel", guest) in self.wired_outputs
 
     def question_preparing(self, ask: dict, now: float) -> bool:

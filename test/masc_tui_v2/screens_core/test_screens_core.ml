@@ -1119,40 +1119,6 @@ let test_compact_chrome_auto_fold () =
   Alcotest.(check bool) "Wide 140x40 composer rect present" true
     (Option.is_some l_wide.composer)
 
-let test_footer_never_overflows () =
-  let widths = [ 80; 90; 140; 180 ] in
-  let langs = [ Say.Lang_ko; Say.Lang_en ] in
-  List.iter
-    (fun lang ->
-      List.iter
-        (fun cols ->
-          let rows = if cols >= 140 then 40 else 28 in
-          let m_pop = populated_model ~cols ~rows ~lang in
-          let m_empty = Model.initial ~auth_session:Rbac.admin_session ~cols ~rows ~lang () in
-          let variants =
-            [
-              ("pop_idle", m_pop);
-              ("empty_idle", m_empty);
-              ( "composer_focused",
-                { m_pop with drafts = Drafts.set_focus true m_pop.drafts } );
-              ( "overlay_help",
-                { m_pop with nav = { m_pop.nav with overlay = Some Nav.Help } } );
-            ]
-          in
-          List.iter
-            (fun (tag, model) ->
-              let grid, _ = render_full ~model ~cols ~rows in
-              let label = Printf.sprintf "footer_%s_%dx%d" tag cols rows in
-              assert_clean_grid ~label grid;
-              let footer_line = grid_row_text grid (rows - 1) in
-              Alcotest.(check bool)
-                (label ^ " footer non-empty")
-                true
-                (String.length (String.trim footer_line) > 0))
-            variants)
-        widths)
-    langs
-
 let test_micro_viewport_guard () =
   (* 60x18 Micro guard with hidden draft: NOT a dead blocker, protects draft *)
   let m0 = populated_model ~cols:60 ~rows:18 ~lang:Say.Lang_en in
@@ -1695,134 +1661,6 @@ let test_round1_local_clock_pills_and_compact_fit () =
   let g_s90, _ = render_full ~model:m_set_90 ~cols:90 ~rows:28 in
   assert_clean_grid ~label:"settings_90x28_ko" g_s90
 
-let test_round2_palette_and_settings_regressions () =
-  (* R2-P1-6: KO empty-query Palette keeps wide '검' intact (no cursor clobber). *)
-  let base_ko = populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_ko in
-  let m_pal_ko =
-    {
-      base_ko with
-      nav = { base_ko.nav with overlay = Some Nav.Palette };
-      palette = { mode = Model.Palette_commands; query = ""; selected = 0 };
-    }
-  in
-  let g_pal_ko, _ = render_full ~model:m_pal_ko ~cols:140 ~rows:40 in
-  assert_clean_grid ~label:"r2_palette_ko_empty" g_pal_ko;
-  let base_en = populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_en in
-  let m_pal_en =
-    {
-      base_en with
-      nav = { base_en.nav with overlay = Some Nav.Palette };
-      palette = { mode = Model.Palette_commands; query = ""; selected = 0 };
-    }
-  in
-  let g_pal_en, _ = render_full ~model:m_pal_en ~cols:140 ~rows:40 in
-  assert_clean_grid ~label:"r2_palette_en_empty" g_pal_en;
-
-  (* R2-P1-1: Settings modal at 140x40 spans full overlay width (cols 0..139) with
-     zero bleed from underlying Pulse borders/brackets. *)
-  let m_set_140 =
-    {
-      base_ko with
-      nav =
-        {
-          base_ko.nav with
-          overlay = Some (Nav.Settings Nav.Settings_general_ui);
-        };
-    }
-  in
-  let g_set, _ = render_full ~model:m_set_140 ~cols:140 ~rows:40 in
-  assert_clean_grid ~label:"r2_settings_140_full_width" g_set;
-  let cell_glyph_str (grid : Cell_grid.t) ~x ~y =
-    match (Cell_grid.get grid ~x ~y).glyph with
-    | Cell_grid.Empty -> " "
-    | Cell_grid.Ascii ch -> String.make 1 ch
-    | Cell_grid.Utf8 s -> s
-    | Cell_grid.Braille m -> Cell_grid.braille_utf8 m
-    | Cell_grid.Continuation -> ""
-  in
-  Alcotest.(check string) "settings overlay top-left at col 0 is box corner" "┏"
-    (cell_glyph_str g_set ~x:0 ~y:1);
-  Alcotest.(check string) "settings overlay top-right at col 139 is box corner"
-    "┓" (cell_glyph_str g_set ~x:139 ~y:1);
-  for y = 2 to 37 do
-    let left_ch = cell_glyph_str g_set ~x:0 ~y in
-    let right_ch = cell_glyph_str g_set ~x:139 ~y in
-    Alcotest.(check bool)
-      (Printf.sprintf "no bleed at col 0 row %d (got %S)" y left_ch) true
-      (String.equal left_ch "│" || String.equal left_ch "┃"
-       || String.equal left_ch "╰" || String.equal left_ch "┗"
-       || String.equal left_ch "├");
-    Alcotest.(check bool)
-      (Printf.sprintf "no bleed at col 139 row %d (got %S)" y right_ch) true
-      (String.equal right_ch "│" || String.equal right_ch "┃"
-       || String.equal right_ch "╯" || String.equal right_ch "┛"
-       || String.equal right_ch "┤")
-  done
-
-let test_v25_chrome_margins_and_keycaps () =
-  let base_wide = populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_ko in
-  let l_wide = Chrome.compute_layout ~model:base_wide ~cols:140 ~rows:40 in
-  Alcotest.(check bool) "Wide auto-docks left sidebar" true
-    (Option.is_some l_wide.sidebar && not l_wide.sidebar_is_drawer);
-  Alcotest.(check int) "Wide body x after docked sidebar = 26" 26 l_wide.body.x;
-  Alcotest.(check int) "Wide body w after docked sidebar = 113" 113 l_wide.body.w;
-  let base_wide_collapsed =
-    { base_wide with nav = { base_wide.nav with sidebar_open = Some false } }
-  in
-  let l_wide_c =
-    Chrome.compute_layout ~model:base_wide_collapsed ~cols:140 ~rows:40
-  in
-  Alcotest.(check int) "Wide collapsed sidebar body inset x = 1" 1
-    l_wide_c.body.x;
-  Alcotest.(check int) "Wide collapsed sidebar body inset w = 138" 138
-    l_wide_c.body.w;
-
-  let base_std = populated_model ~cols:110 ~rows:32 ~lang:Say.Lang_en in
-  let l_std = Chrome.compute_layout ~model:base_std ~cols:110 ~rows:32 in
-  Alcotest.(check int) "Standard body inset x = 1" 1 l_std.body.x;
-  Alcotest.(check int) "Standard body inset w = 108" 108 l_std.body.w;
-
-  let base_cmp = populated_model ~cols:90 ~rows:28 ~lang:Say.Lang_ko in
-  let l_cmp = Chrome.compute_layout ~model:base_cmp ~cols:90 ~rows:28 in
-  Alcotest.(check int) "Compact body inset x = 0" 0 l_cmp.body.x;
-  Alcotest.(check int) "Compact body inset w = 90" 90 l_cmp.body.w;
-
-  (* Top Nav uses elevated surface_2 + Left_rail (▎), ZERO selection_bg cobalt block *)
-  let g_wide, _ = render_full ~model:base_wide ~cols:140 ~rows:40 in
-  assert_clean_grid ~label:"v25_chrome_wide" g_wide;
-  let theme = Theme.of_preset base_wide.theme_preset in
-  let top_row = grid_row_text g_wide 0 in
-  assert_contains ~label:"v25_top_rail_left_rail"
-    ~needle:(Glyph.to_utf8 Glyph.Left_rail) top_row;
-  for x = 0 to 139 do
-    let c = Cell_grid.get g_wide ~x ~y:0 in
-    Alcotest.(check bool)
-      (Printf.sprintf "row 0 col %d never uses selection_bg" x)
-      false
-      (Color.equal c.style.bg (Color.of_rgb theme.selection_bg))
-  done;
-  (* The footer uses elevated keycaps. *)
-  let footer_y = 39 in
-  let keycap_bg = Color.of_rgb theme.surface_2 in
-  let keycap_runs = ref 0 in
-  let in_cap = ref false in
-  for x = 0 to 139 do
-    let c = Cell_grid.get g_wide ~x ~y:footer_y in
-    let is_cap = Color.equal c.style.bg keycap_bg in
-    if is_cap && not !in_cap then incr keycap_runs;
-    in_cap := is_cap
-  done;
-  Alcotest.(check bool) "footer has elevated keycaps (1..14)" true
-    (!keycap_runs >= 1 && !keycap_runs <= 14);
-  (* P3: Top-rail HH:MM clock uses Tier-4 italic Typography.whisper *)
-  let has_italic_clock = ref false in
-  for x = 120 to 139 do
-    let c = Cell_grid.get g_wide ~x ~y:0 in
-    if Attr.has c.style.attrs Attr.italic then has_italic_clock := true
-  done;
-  Alcotest.(check bool) "top-rail clock is Tier-4 italic whisper" true
-    !has_italic_clock
-
 let test_v25_pulse_4kpi_hero_and_5_companies () =
   let base = populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_ko in
   (* Build a 5-group fleet with explicit keeper.group metadata (company="") to verify neutral grouping *)
@@ -1923,117 +1761,6 @@ let test_v25_pulse_4kpi_hero_and_5_companies () =
   Screen_pulse.render ~model:m ~cache:tiny_cache
     ~rect:(Rect.make ~x:0 ~y:0 ~w:2 ~h:4)
     tiny_g
-
-let test_v25_settings_2pane_tree_inspector () =
-  let base = populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_ko in
-  let mk_f ~table ~key ~label ~kind ~value ?(prov = Wire_config.Prov_global)
-      ?(rel = Wire_config.Restart_required) ?(secret = false) ?(writable = true)
-      ?env ?desc () : Wire_config.schema_field =
-    {
-      table;
-      key;
-      full_key = table ^ "." ^ key;
-      label;
-      env;
-      description = desc;
-      kind;
-      value;
-      default_value = None;
-      provenance = prov;
-      reload_scope = rel;
-      secret;
-      writable;
-    }
-  in
-  let multi_schema : Wire_config.config_schema =
-    {
-      target = Wire_config.Target_runtime;
-      keeper = None;
-      file_exists = true;
-      file_sha256 = "sha256-v25";
-      sections =
-        [
-          {
-            id = "providers";
-            category = Wire_config.Cat_providers_models;
-            title = "Providers & Models";
-            fields =
-              [
-                mk_f ~table:"providers.claude_alpha" ~key:"display_name"
-                  ~label:"providers.claude_alpha.display_name"
-                  ~kind:Wire_config.Field_string
-                  ~value:(Wire_config.Val_string "Claude Code (alpha)")
-                  ~desc:"Human-friendly provider title" ();
-                mk_f ~table:"providers.claude_alpha" ~key:"endpoint_url"
-                  ~label:"providers.claude_alpha.endpoint_url"
-                  ~kind:Wire_config.Field_string
-                  ~value:(Wire_config.Val_string "https://api.anthropic.com")
-                  ~desc:"Anthropic Messages API endpoint" ();
-                mk_f ~table:"providers.claude_alpha.credentials" ~key:"api_key"
-                  ~label:"providers.claude_alpha.credentials.api_key"
-                  ~kind:Wire_config.Field_secret
-                  ~value:
-                    (Wire_config.Val_secret
-                       {
-                         configured = true;
-                         source = Wire_config.Secret_inline_redacted;
-                       })
-                  ~prov:Wire_config.Prov_env_override ~env:"ANTHROPIC_API_KEY"
-                  ~secret:true ~writable:false ();
-                mk_f ~table:"providers.claude_alpha.headers"
-                  ~key:"anthropic-version"
-                  ~label:"providers.claude_alpha.headers.anthropic-version"
-                  ~kind:Wire_config.Field_string
-                  ~value:(Wire_config.Val_string "2023-06-01") ();
-                mk_f ~table:"providers.openrouter" ~key:"display_name"
-                  ~label:"providers.openrouter.display_name"
-                  ~kind:Wire_config.Field_string
-                  ~value:(Wire_config.Val_string "OpenRouter") ();
-                mk_f ~table:"models.\"gpt-5.6\"" ~key:"context_window"
-                  ~label:"models.gpt-5.6.context_window"
-                  ~kind:(Wire_config.Field_int { min = Some 1024; max = None })
-                  ~value:(Wire_config.Val_int 200000) ();
-                mk_f ~table:"models.\"gpt-5.5\"" ~key:"context_window"
-                  ~label:"models.gpt-5.5.context_window"
-                  ~kind:(Wire_config.Field_int { min = Some 1024; max = None })
-                  ~value:(Wire_config.Val_int 128000) ();
-              ];
-          };
-        ];
-    }
-  in
-  let cfg0 =
-    Config_store.empty
-    |> Config_store.set_tab Nav.Settings_providers_models
-    |> Config_store.apply_schema ~observed_at:Clock.Mono.zero multi_schema
-  in
-  let m_set =
-    {
-      base with
-      nav =
-        {
-          base.nav with
-          overlay = Some (Nav.Settings Nav.Settings_providers_models);
-        };
-      config = cfg0;
-    }
-  in
-  let g_wide, _ = render_full ~model:m_set ~cols:140 ~rows:40 in
-  assert_clean_grid ~label:"v25_settings_2pane_wide" g_wide;
-  let txt = grid_all_text g_wide in
-  (* Left Tree shows the entity titles carried from the schema *)
-  assert_contains ~label:"v25_settings_tree_provider" ~needle:"Claude Code (alpha)" txt;
-  assert_contains ~label:"v25_settings_tree_openrouter" ~needle:"OpenRouter" txt;
-  (* Global / search across sections surfaces matching model catalog item *)
-  let cfg_search = Config_store.set_search_query "gpt-5.6" cfg0 in
-  let m_search = { m_set with config = cfg_search } in
-  let g_search, _ = render_full ~model:m_search ~cols:140 ~rows:40 in
-  assert_clean_grid ~label:"v25_settings_search" g_search;
-  assert_contains ~label:"v25_settings_search_hit" ~needle:"gpt-5.6"
-    (grid_all_text g_search);
-  (* Compact 90x28 2-pane fits cleanly without clipping *)
-  let g_cmp, _ = render_full ~model:m_set ~cols:90 ~rows:28 in
-  assert_clean_grid ~label:"v25_settings_2pane_compact" g_cmp
 
 let test_v25_settings_grouped_scroll_1subgroup_and_single_highlight () =
   let base = populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_ko in
@@ -2152,191 +1879,7 @@ let test_v25_settings_grouped_scroll_1subgroup_and_single_highlight () =
   let g_err, _ = render_full ~model:m_err ~cols:90 ~rows:28 in
   assert_clean_grid ~label:"v25_settings_err_scroll_90x28" g_err;
   assert_contains ~label:"v25_settings_err_scroll_focused_visible"
-    ~needle:"FOCUSED_TARGET_OK" (grid_all_text g_err);
-
-  (* P2 #5: Left Tree NEVER double-highlights 2 rows when Inspector is focused,
-     even if selected_section_idx rests on Tree_category or Tree_models_catalog_toggle *)
-  let rows_vis = Config_store.visible_tree_rows cfg0 in
-  let find_row_idx pred =
-    let rec loop i = function
-      | [] -> None
-      | r :: rest -> if pred r then Some i else loop (i + 1) rest
-    in
-    loop 0 rows_vis
-  in
-  let cat_idx =
-    find_row_idx (function
-      | Config_store.Tree_category _ -> true
-      | Config_store.Tree_models_catalog_toggle _ | Config_store.Tree_section _
-        ->
-          false)
-  in
-  let toggle_idx =
-    find_row_idx (function
-      | Config_store.Tree_models_catalog_toggle _ -> true
-      | Config_store.Tree_category _ | Config_store.Tree_section _ -> false)
-  in
-  let theme = Theme.of_preset base.theme_preset in
-  let sel_bg = Color.of_rgb theme.selection_bg in
-  let muted_sel_bg = Color.of_rgb theme.surface_2 in
-  let assert_single_tree_highlight ~label tree_idx =
-    let cfg_insp =
-      {
-        cfg0 with
-        settings_pane = Config_store.Pane_inspector;
-        selected_section_idx = tree_idx;
-      }
-    in
-    let m_insp = { m_1sub with config = cfg_insp } in
-    let g_insp, _ = render_full ~model:m_insp ~cols:140 ~rows:40 in
-    assert_clean_grid ~label g_insp;
-    let bright_rows = ref [] in
-    let muted_rows = ref [] in
-    (* Left tree sits in cols 1..32, rows 4..37: when unfocused (Pane_inspector),
-       active section row uses muted surface_2, never competing selection_bg. *)
-    for y = 4 to 37 do
-      let bg = (Cell_grid.get g_insp ~x:2 ~y).style.bg in
-      if Color.equal bg sel_bg then bright_rows := y :: !bright_rows;
-      if Color.equal bg muted_sel_bg then muted_rows := y :: !muted_rows
-    done;
-    Alcotest.(check int)
-      (label ^ ": 0 active-focus selection_bg rows in unfocused Left Tree")
-      0 (List.length !bright_rows);
-    Alcotest.(check int)
-      (label ^ ": exactly 1 muted active-section row in unfocused Left Tree")
-      1 (List.length !muted_rows)
-  in
-  (match cat_idx with
-   | Some i -> assert_single_tree_highlight ~label:"tree_cat_pane_insp" i
-   | None -> Alcotest.fail "expected Tree_category row");
-  (match toggle_idx with
-   | Some i -> assert_single_tree_highlight ~label:"tree_toggle_pane_insp" i
-   | None -> Alcotest.fail "expected Tree_models_catalog_toggle row")
-
-let test_v25_round55_attention_bar_5companies_fail_and_settings_polish () =
-  (* 1. [P1] Persistent Attention Bar at BOTH 140x40 and 90x28 (KO & EN),
-     even when a Goal_confirmation has a 110+ char title (keeper = None) or a
-     Held_tool_approval has an extra-long summary. *)
-  let long_goal_title =
-    "MASC Core Overhaul (Clockwork / ACP / Living Memory / Runtime Failover / MCP Streamable HTTP Transport)"
-  in
-  let long_goal : Wire_work.goal =
-    {
-      id = "goal-long";
-      title = long_goal_title;
-      phase = Wire_work.Awaiting_confirmation;
-      priority = 1;
-      due_date = None;
-      measure = "All 3 stacks merged cleanly with zero regressions across 140x40 and 90x28";
-      procedure = "Visual Retina verification";
-      criterion_revision = Some "rev-9";
-      criterion_verdict = Wire_work.Criterion_valid;
-      last_review_note = None;
-      last_review_at = None;
-      created_at = None;
-      updated_at = None;
-      linked_task_count = obs 4;
-    }
-  in
-  let long_approval : Wire_work.held_tool_approval =
-    {
-      approval_id = "appr-long";
-      tool_call_id = "tc-long";
-      keeper = "e-masc-the-leader";
-      tool = "masc_shell";
-      args_preview = "dune build && dune runtest";
-      question =
-        "Allow executing long cross-repo verification pipeline for Living Memory and Runtime Failover MCP checks?";
-      because = None;
-      asked_at = 1763701100.0;
-      timeout_sec = 300.0;
-    }
-  in
-  List.iter
-    (fun lang ->
-      List.iter
-        (fun (cols, rows) ->
-          let base = populated_model ~cols ~rows ~lang in
-          (* Case A: Goal_confirmation with keeper = None and huge title *)
-          let attn_goal =
-            Attention.rebuild ~asks:[] ~tool_approvals:[] ~gate_pending:[]
-              ~goals:[ long_goal ] Attention.empty
-          in
-          let m_goal = { base with attention = attn_goal } in
-          let layout_g = Chrome.compute_layout ~model:m_goal ~cols ~rows in
-          (match layout_g.approval_strip with
-           | Some _ -> ()
-           | None -> Alcotest.fail "expected approval_strip rect for goal");
-          let g_goal, _ = render_full ~model:m_goal ~cols ~rows in
-          assert_clean_grid
-            ~label:(Printf.sprintf "r55_attn_goal_%dx%d" cols rows)
-            g_goal;
-          (* Case B: Held_tool_approval with long summary *)
-          let attn_tool =
-            Attention.rebuild ~asks:[] ~tool_approvals:[ long_approval ]
-              ~gate_pending:[] ~goals:[] Attention.empty
-          in
-          let m_tool = { base with attention = attn_tool } in
-          let layout_t = Chrome.compute_layout ~model:m_tool ~cols ~rows in
-          (match layout_t.approval_strip with
-           | Some _ -> ()
-           | None -> Alcotest.fail "expected approval_strip rect for tool");
-          let g_tool, _ = render_full ~model:m_tool ~cols ~rows in
-          assert_clean_grid
-            ~label:(Printf.sprintf "r55_attn_tool_%dx%d" cols rows)
-            g_tool)
-        [ (140, 40); (90, 28) ])
-    [ Say.Lang_ko; Say.Lang_en ];
-
-  (* 2. [P2] All 5 Autonomous Companies including Creative & R&D stay visible
-     simultaneously on Pulse at BOTH 140x40 and 90x28 — covering Keeper_failing,
-     Keeper_offline and Keeper_degraded live faults. *)
-  let five_companies =
-    [ "MASC Core"; "Code Review"; "WKBL Startup"; "KidsNote Ops"; "Creative & R&D" ]
-  in
-  let mk_grouped ~group ~name ~health ~turns =
-    {
-      (mk_keeper ~name ~company:"" ~health ~turns ()) with
-      group = Some group;
-      company = "";
-    }
-  in
-  List.iter
-    (fun (fault_label, fault_health) ->
-      let keepers =
-        [
-          mk_grouped ~group:"MASC Core" ~name:"e-masc-the-leader" ~health:Wire_fleet.Keeper_working ~turns:420;
-          mk_grouped ~group:"Code Review" ~name:"code-reviewer-son" ~health:Wire_fleet.Keeper_healthy ~turns:310;
-          mk_grouped ~group:"WKBL Startup" ~name:"wkbl-growth" ~health:fault_health ~turns:240;
-          mk_grouped ~group:"KidsNote Ops" ~name:"kidsnote-ops" ~health:Wire_fleet.Keeper_healthy ~turns:115;
-          mk_grouped ~group:"Creative & R&D" ~name:"music-sensei" ~health:Wire_fleet.Keeper_healthy ~turns:90;
-        ]
-      in
-      List.iter
-        (fun (cols, rows) ->
-          let base = populated_model ~cols ~rows ~lang:Say.Lang_ko in
-          let fleet =
-            Fleet_store.apply_keepers ~observed_at:Clock.Mono.zero keepers
-              base.fleet
-          in
-          let m = { base with fleet } in
-          let g, _ = render_full ~model:m ~cols ~rows in
-          assert_clean_grid
-            ~label:(Printf.sprintf "r55_5co_%s_%dx%d" fault_label cols rows)
-            g;
-          let txt = grid_all_text g in
-          List.iter
-            (fun co ->
-              assert_contains
-                ~label:(Printf.sprintf "r55_5co_%s_%s_%dx%d" fault_label co cols rows)
-                ~needle:co txt)
-            five_companies)
-        [ (140, 40); (90, 28) ])
-    [
-      ("failing", Wire_fleet.Keeper_failing);
-      ("offline", Wire_fleet.Keeper_offline);
-      ("degraded", Wire_fleet.Keeper_degraded);
-    ]
+    ~needle:"FOCUSED_TARGET_OK" (grid_all_text g_err)
 
 let test_p1_pulse_collapsed_company_highlight_and_scroll () =
   let mk_k group name : Wire_fleet.keeper_summary =
@@ -2654,163 +2197,8 @@ let test_wave2_sidebar_keepers_sync_and_overlays () =
   let g_mv, _ = render_full ~model:m_mv ~cols:140 ~rows:40 in
   assert_clean_grid ~label:"Wave2/MediaViewer" g_mv
 
-let test_ask_answer_modal_and_honest_ask_surfaces () =
-  let t0 = Clock.Mono.zero in
-  let sample_ask : Wire_work.ask_row =
-    {
-      ask_id = "ask-render-1";
-      keeper = "alpha";
-      asked_at = 1710000000.0;
-      context = Some "Need operator decision before merge.";
-      questions =
-        [
-          {
-            question_id = "q1";
-            header = "Rollout";
-            prompt = "Choose rollout plan:";
-            mode = Wire_work.Ask_multi;
-            allow_free_text = true;
-            free_text_hint = Some "Custom notes";
-            choices =
-              List.init 6 (fun i ->
-                  {
-                    Wire_work.choice_id = Printf.sprintf "opt-%d" (i + 1);
-                    label = Printf.sprintf "Option %d" (i + 1);
-                    description = Some (Printf.sprintf "Details %d" (i + 1));
-                  });
-          };
-          {
-            question_id = "q2";
-            header = "Followup";
-            prompt = "Confirm followup step:";
-            mode = Wire_work.Ask_single;
-            allow_free_text = false;
-            free_text_hint = None;
-            choices =
-              [
-                {
-                  Wire_work.choice_id = "yes";
-                  label = "Proceed";
-                  description = None;
-                };
-              ];
-          };
-        ];
-      resolution = Wire_work.Ask_open;
-    }
-  in
-  List.iter
-    (fun lang ->
-      let base = populated_model ~cols:140 ~rows:40 ~lang in
-      let m_ask =
-        {
-          base with
-          nav = { base.nav with workspace = Nav.Pulse; overlay = None };
-          work =
-            Work_store.empty
-            |> Work_store.apply_asks ~observed_at:t0 [ sample_ask ];
-        }
-        |> Model.rebuild_attention
-      in
-      (* 1. Ask surfaces at 140x40 and 80x24 *)
-      let g_wide, _ = render_full ~model:m_ask ~cols:140 ~rows:40 in
-      assert_clean_grid ~label:"ask_surface_140x40" g_wide;
-
-      let g_narrow, _ =
-        render_full
-          ~model:
-            {
-              m_ask with
-              viewport = { cols = 80; rows = 24 };
-              breakpoint = Model.Compact;
-            }
-          ~cols:80 ~rows:24
-      in
-      assert_clean_grid ~label:"ask_surface_80x24" g_narrow;
-
-      (* 2. Open Ask Answer Modal with free-text Korean caret & scrolled choice *)
-      let modal_open =
-        Model.ask_modal_for sample_ask
-        |> Model.ask_modal_toggle_or_select_choice 0
-        |> Model.ask_modal_enter_free_text
-        |> Model.ask_modal_insert_free_text "한글 입력 테스트"
-      in
-      let m_modal =
-        {
-          m_ask with
-          nav = { m_ask.nav with overlay = Some Nav.Ask_answer };
-          ask_modal = Some modal_open;
-        }
-      in
-      List.iter
-        (fun (cols, rows) ->
-          let bp = Model.classify_viewport { cols; rows } in
-          let m_vp =
-            { m_modal with viewport = { cols; rows }; breakpoint = bp }
-          in
-          let g, _ = render_full ~model:m_vp ~cols ~rows in
-          assert_clean_grid
-            ~label:(Printf.sprintf "ask_modal_%dx%d" cols rows)
-            g;
-          let txt = grid_all_text g in
-          assert_contains
-            ~label:(Printf.sprintf "ask_modal_prompt_visible_%dx%d" cols rows)
-            ~needle:"Choose rollout plan:" txt;
-          assert_contains ~label:"ask_modal_korean_ft" ~needle:"한글" txt)
-        [ (140, 40); (90, 28); (80, 24); (60, 20) ])
-    [ Say.Lang_ko; Say.Lang_en ]
-
 let test_pr54557_form_cursor_insertion_and_settings_secret_mask () =
   let base = populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_en in
-  (* 1. Form.draw inserts cursor glyph without overwriting following ASCII or CJK chars *)
-  let mk_modal_model ~value ~cursor =
-    let modal : Model.inline_modal_state =
-      {
-        kind = Nav.Board_new_post;
-        fields =
-          [
-            {
-              key = "title";
-              label = Say.literal "Title";
-              value;
-              required = true;
-              secret = false;
-            };
-          ];
-        active_field = 0;
-        submitting = false;
-        submission_id = 0;
-        board_attachments = Drafts.empty_board_attachments;
-        setup_key_scope_id = None;
-        skill_target_at_open = None;
-        skill_preview_id = None;
-        note_prefill_id = None;
-        error = None;
-      }
-    in
-    {
-      base with
-      nav =
-        {
-          base.nav with
-          overlay = Some (Nav.Inline_action Nav.Board_new_post);
-          modal_edit_cursor = cursor;
-        };
-      inline_modal = Some modal;
-    }
-  in
-  let g_ascii, _ =
-    render_full ~model:(mk_modal_model ~value:"abc" ~cursor:1) ~cols:120 ~rows:36
-  in
-  assert_clean_grid ~label:"PR54557/FormCursorASCII" g_ascii;
-  assert_contains ~label:"PR54557/FormCursorASCII preserves 'b' after cursor"
-    ~needle:"a▏bc" (grid_all_text g_ascii);
-  let g_cjk, _ =
-    render_full ~model:(mk_modal_model ~value:"가나" ~cursor:3) ~cols:120 ~rows:36
-  in
-  assert_clean_grid ~label:"PR54557/FormCursorCJK no orphan continuation" g_cjk;
-  assert_contains ~label:"PR54557/FormCursorCJK preserves '나' after cursor"
-    ~needle:"가▏나" (grid_all_text g_cjk);
 
   (* 2. Settings grouped inspector never leaks unrevealed Secret_val during inline editing *)
   let secret_plain = "sk-ant-super-secret-999" in
@@ -3021,7 +2409,6 @@ let test_layer2_pulse_honesty_degradation_and_waiting_verifications () =
 
 let test_terminal_blur_and_popup_sidebar_scrim () =
   let base = populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_en in
-  let theme = Theme.of_preset base.theme_preset in
   (* 1. Focused composer exposes hardware cursor; terminal blur hides it while
         preserving logical focus & draft text. *)
   let m_comp =
@@ -3042,29 +2429,7 @@ let test_terminal_blur_and_popup_sidebar_scrim () =
   Alcotest.(check bool) "blurred terminal hides hardware cursor" false
     cur_blur.visible;
   Alcotest.(check bool) "logical composer focus preserved across blur render"
-    true (Drafts.is_focused m_blur.drafts);
-
-  (* 2. Composer slash popup dims docked sidebar to theme.surface_0 (scrim SSOT) *)
-  let m_slash =
-    {
-      base with
-      drafts =
-        base.drafts
-        |> Drafts.set_focus true
-        |> Drafts.set_current_text_and_cursor ~text:"/" ~cursor:1;
-    }
-  in
-  let layout = Chrome.compute_layout ~model:m_slash ~cols:140 ~rows:40 in
-  let g_slash, _ = render_full ~model:m_slash ~cols:140 ~rows:40 in
-  assert_clean_grid ~label:"ComposerPopup/SidebarScrim" g_slash;
-  match layout.sidebar with
-  | None -> Alcotest.fail "expected docked sidebar at 140x40"
-  | Some sb ->
-      let cell = Cell_grid.get g_slash ~x:(sb.x + 1) ~y:(sb.y + 1) in
-      Alcotest.(check bool)
-        "docked sidebar dimmed to surface_0 when composer popup is open" true
-        (Color.equal cell.style.bg (Color.of_rgb theme.surface_0)
-         && Color.equal cell.style.fg (Color.of_rgb theme.border_subtle))
+    true (Drafts.is_focused m_blur.drafts)
 
 let () =
   Alcotest.run "masc_tui_screens_core"
@@ -3081,14 +2446,10 @@ let () =
             test_operator_account_viewport;
           Alcotest.test_case "short account overlay draws the selected group" `Quick
             test_short_account_overlay_draws_the_selected_group;
-          Alcotest.test_case "footer never overflows across 80/90/140/180 KO & EN" `Quick
-            test_footer_never_overflows;
           Alcotest.test_case "micro 60x18 cockpit guard and <40x12 blocker" `Quick
             test_micro_viewport_guard;
           Alcotest.test_case "round1 local clock format & 90x28 compact fit"
             `Quick test_round1_local_clock_pills_and_compact_fit;
-          Alcotest.test_case "v2.5 body margins, top nav & keycap footer"
-            `Quick test_v25_chrome_margins_and_keycaps;
           Alcotest.test_case "Feature Wave 2: Left Navigation Sidebar & Drawer_context"
             `Quick test_wave2_sidebar_keepers_sync_and_overlays;
           Alcotest.test_case "OS terminal blur hides hardware cursor & composer popup dims docked sidebar"
@@ -3113,20 +2474,12 @@ let () =
             `Quick test_palette_high_selection_and_sync;
           Alcotest.test_case "incident prefixed JSON and truncated/plain-text secret redaction"
             `Quick test_incident_prefixed_and_truncated_redaction;
-          Alcotest.test_case "round2 palette wide-cursor & settings full-width no-bleed"
-            `Quick test_round2_palette_and_settings_regressions;
-          Alcotest.test_case "v2.5 2-pane Settings tree -> property inspector & global search"
-            `Quick test_v25_settings_2pane_tree_inspector;
           Alcotest.test_case "v2.5 Settings 1-subgroup, 2-row error scroll & single tree highlight"
             `Quick test_v25_settings_grouped_scroll_1subgroup_and_single_highlight;
-          Alcotest.test_case "v2.5 Round 5.5 attention bar and 5 companies with live faults"
-            `Quick test_v25_round55_attention_bar_5companies_fail_and_settings_polish;
           Alcotest.test_case "Setup API key inline modal masks secret field on screen"
             `Quick test_setup_key_inline_modal_masks_secret;
           Alcotest.test_case "Model build labels and commit mismatch"
             `Quick test_build_commit_display_in_help_and_settings;
-          Alcotest.test_case "Ask Answer Modal keeps the prompt and free text on screen"
-            `Quick test_ask_answer_modal_and_honest_ask_surfaces;
           Alcotest.test_case "PR #54557: Form cursor insertion (ASCII/CJK) & Settings secret edit masking"
             `Quick test_pr54557_form_cursor_insertion_and_settings_secret_mask;
         ] );

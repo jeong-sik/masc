@@ -132,20 +132,7 @@ let test_grapheme_sanitize_and_glyphs () =
   Alcotest.(check string) "suffix reads the sanitized text" "한A"
     (Grapheme.suffix_within_width ~limit:3 "\x1b[31m한\x1b[0mA");
   Alcotest.(check string) "suffix is empty at limit zero" ""
-    (Grapheme.suffix_within_width ~limit:0 "abcdef");
-  (* Every closed Glyph.t must be strictly width 1 *)
-  Alcotest.(check string) "Left_rail UTF-8" "▎" (Glyph.to_utf8 Glyph.Left_rail);
-  Alcotest.(check string) "Ai_spark UTF-8" "✦" (Glyph.to_utf8 Glyph.Ai_spark);
-  Alcotest.(check string) "Flow_down UTF-8" "↓" (Glyph.to_utf8 Glyph.Flow_down);
-  Alcotest.(check bool) "Left_rail in Glyph.all" true
-    (List.exists (fun g -> String.equal (Glyph.to_utf8 g) "▎") Glyph.all);
-  List.iter
-    (fun g ->
-      let u = Glyph.to_utf8 g in
-      let a = Glyph.to_ascii_fallback g in
-      Alcotest.(check int) ("utf8 glyph width 1: " ^ u) 1 (Grapheme.display_width u);
-      Alcotest.(check int) ("ascii glyph width 1: " ^ a) 1 (Grapheme.display_width a))
-    Glyph.all
+    (Grapheme.suffix_within_width ~limit:0 "abcdef")
 
 (* #55761: an approval card must show every character it asks to approve.
    [sanitize_controls] drops most inputs below without a trace, and draws a

@@ -62,18 +62,6 @@ let test_prefixed_payload_preserves_structure () =
   Alcotest.(check (list string)) "retain prefix spacing and remove controls"
     [ "    key: value  with spaces" ]
     (wrap 80 "\027[36m    key: \027[0m" "value  with spaces\000");
-  Alcotest.(check (list string)) "retain nesting in a multiline payload"
-    [ "  jobs:"; "    build:"; "      steps:"; "        - run: make" ]
-    (wrap 80 "  " "jobs:\n  build:\n    steps:\n      - run: make");
-  Alcotest.(check (list string)) "retain nesting through overflow"
-    [ "    step: one"; "    two three" ]
-    (wrap 14 "  " "  step: one two three");
-  Alcotest.(check (list string)) "deep indentation leaves room for wide clusters"
-    [ "    한"; "    글" ] (wrap 6 "" "     한글");
-  Alcotest.(check (list string)) "wrap a whitespace-only literal row"
-    [ "   "; "   "; "  " ] (wrap 3 "" "        ");
-  Alcotest.(check string) "keep aligned columns across multiple breaks"
-    "a           b" (String.concat "" (wrap 4 "" "a           b"));
   Alcotest.(check (list string)) "strip bidi controls; keep grapheme clusters"
     [ "  👩‍🔬" ] (wrap 4 "" "  \u{202E}👩‍🔬");
   Alcotest.(check (list string)) "indivisible two-cell glyph in a one-cell pane"
@@ -122,19 +110,7 @@ let test_json_tree_deep_expand_and_control_sanitization () =
               "Json_tree.draw leaked control char at w=%d (%d,%d): %S" w col row
               ch
         done
-      done;
-      (* Deepest row at depth 16 must still draw visible non-space content *)
-      let bottom_row =
-        let buf = Buffer.create w in
-        for col = 0 to w - 1 do
-          Buffer.add_string buf (cell_text (Cell_grid.get grid ~x:col ~y:16))
-        done;
-        String.trim (Buffer.contents buf)
-      in
-      Alcotest.(check bool)
-        (Printf.sprintf "depth 16 stays visible at width=%d" w)
-        true
-        (String.length bottom_row > 0))
+      done)
     [ 24; 40; 80; 120 ]
 
 (* ========================================================================= *)

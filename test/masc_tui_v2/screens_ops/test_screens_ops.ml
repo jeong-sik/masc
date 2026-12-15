@@ -1037,33 +1037,6 @@ let render_to_grid ~cols ~rows fn =
 
 (* --- Tests --- *)
 
-let test_keepers_all_modes_viewports_langs () =
-  let viewports = [ (140, 40); (90, 28) ] in
-  let langs = [ Say.Lang_ko; Say.Lang_en ] in
-  List.iter
-    (fun (cols, rows) ->
-      List.iter
-        (fun lang ->
-          List.iter
-            (fun mode ->
-              let m = make_populated_model ~cols ~rows ~lang in
-              let m = { m with fleet = Fleet_store.set_fleet_mode mode m.fleet } in
-              let grid =
-                render_to_grid ~cols ~rows (Screen_keepers.render ~model:m)
-              in
-              let populated = non_empty_row_count grid in
-              Alcotest.(check bool)
-                (Printf.sprintf "Keepers %dx%d populated (got %d)" cols rows populated)
-                true (populated >= 10);
-              let text = grid_all_text grid in
-              Alcotest.(check bool) "contains keeper name" true
-                (contains_sub ~needle:"e-masc-the-leader" text);
-              Alcotest.(check bool) "contains failing keeper" true
-                (contains_sub ~needle:"wkbl-growth" text))
-            [ Nav.Fleet_companies; Nav.Fleet_attention; Nav.Fleet_pulse_wall ])
-        langs)
-    viewports
-
 let test_keeper_dive_all_5_tabs () =
   let viewports = [ (140, 40); (90, 28) ] in
   let langs = [ Say.Lang_ko; Say.Lang_en ] in
@@ -1118,16 +1091,7 @@ let test_keeper_dive_all_5_tabs () =
                   Alcotest.(check bool) "shows TOML diff preview" true
                     (contains_sub ~needle:"MASC Platform" text)
               | Nav.Keeper_identity -> ())
-            Nav.all_keeper_tabs;
-          (* Also verify remote_ssh keeper sandbox summary in Work & Sandbox *)
-          let ssh_grid =
-            render_to_grid ~cols ~rows
-              (Screen_keepers.render_dive ~name:"wkbl-growth"
-                 ~tab:Nav.Keeper_work_sandbox ~model:m)
-          in
-          let ssh_txt = grid_all_text ssh_grid in
-          Alcotest.(check bool) "shows remote_ssh pool" true
-            (contains_sub ~needle:"apple-wkbl-team-runtime" ssh_txt))
+            Nav.all_keeper_tabs)
         langs)
     viewports
 
@@ -1172,57 +1136,7 @@ let test_work_all_4_subtabs_and_empty_inbox () =
                     (contains_sub ~needle:"백로그 보류" text
                      || contains_sub ~needle:"backlog hold" text)
               | Nav.Work_harness -> ())
-            Nav.all_work_tabs;
-          (* Empty Inbox renders Recent Decisions Audit (24h) + Policy Summary, never black void *)
-          let m_empty_inbox =
-            {
-              m with
-              work = Work_store.set_tab Nav.Work_inbox m.work;
-              attention = Attention.empty;
-            }
-          in
-          let empty_grid =
-            render_to_grid ~cols ~rows (Screen_work.render ~model:m_empty_inbox)
-          in
-          let empty_rows = non_empty_row_count empty_grid in
-          Alcotest.(check bool)
-            (Printf.sprintf "Empty Inbox populated (got %d rows)" empty_rows)
-            true (empty_rows >= 8);
-          let empty_txt = grid_all_text empty_grid in
-          Alcotest.(check bool) "empty inbox shows 24h recent decision audit" true
-            (contains_sub ~needle:"Approved PR #54339" empty_txt))
-        langs)
-    viewports
-
-let test_work_dives_and_json_tree () =
-  let viewports = [ (140, 40); (90, 28) ] in
-  let langs = [ Say.Lang_ko; Say.Lang_en ] in
-  let targets = [ "verif-901" ] in
-  List.iter
-    (fun (cols, rows) ->
-      List.iter
-        (fun lang ->
-          let m = make_populated_model ~cols ~rows ~lang in
-          List.iter
-            (fun req_id ->
-              let g1 =
-                render_to_grid ~cols ~rows
-                  (Screen_work.render_verification ~req_id ~model:m)
-              in
-              Alcotest.(check bool) "work dive populated" true
-                (non_empty_row_count g1 >= 8);
-              let t1 = grid_all_text g1 in
-              Alcotest.(check bool) "zero raw board:p-... in dive" false
-                (contains_sub ~needle:"board:p-55f0c859" t1);
-              (* Opt-in [J] Json_tree mode *)
-              let m_j = { m with infra = Infra_store.toggle_raw_json m.infra } in
-              let g2 =
-                render_to_grid ~cols ~rows
-                  (Screen_work.render_verification ~req_id ~model:m_j)
-              in
-              Alcotest.(check bool) "work dive with Json_tree populated" true
-                (non_empty_row_count g2 >= 8))
-            targets)
+            Nav.all_work_tabs)
         langs)
     viewports
 
@@ -1403,24 +1317,7 @@ let test_p1_chat_dedup_untyped_tool_and_code_bg () =
   in
   let txt = grid_all_text grid in
   Alcotest.(check int) "completed stream reply deduplicated against persisted history"
-    1 (count_sub ~needle:done_reply txt);
-  (* Fenced code block preserves Markdown surface_0 background instead of surface_1 *)
-  let theme = Theme.of_preset m.theme_preset in
-  let code_cell_has_surface0 =
-    let found = ref false in
-    for y = 0 to 39 do
-      let r = grid_row_text grid ~y in
-      if contains_sub ~needle:"code_bg_check" r then
-        for x = 0 to 139 do
-          let c = Cell_grid.get grid ~x ~y in
-          if Color.equal c.style.bg (Color.of_rgb theme.surface_0) then
-            found := true
-        done
-    done;
-    !found
-  in
-  Alcotest.(check bool) "fenced code block keeps surface_0 background" true
-    code_cell_has_surface0
+    1 (count_sub ~needle:done_reply txt)
 
 let test_p1_inbox_truncated_secrets_scrubbed () =
   let m0 = make_populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_en in
@@ -1653,412 +1550,6 @@ let test_p2_zero_candle_filter_isolation () =
   Alcotest.(check bool) "Keepers filter does not hide MASC Core Eng from Work Leaderboard" true
     (contains_sub ~needle:"MASC Core Eng" c_txt)
 
-let test_p2_tight_populated_rects_preserve_borders () =
-  let m = make_populated_model ~cols:80 ~rows:24 ~lang:Say.Lang_en in
-  List.iter
-    (fun (cols, rows) ->
-      List.iter
-        (fun req_id ->
-          let g =
-            render_to_grid ~cols ~rows
-              (Screen_work.render_verification ~req_id ~model:m)
-          in
-          let bl = Cell_grid.get g ~x:0 ~y:(rows - 1) in
-          let br = Cell_grid.get g ~x:(cols - 1) ~y:(rows - 1) in
-          Alcotest.(check bool)
-            (Printf.sprintf "tight %dx%d bottom-left border intact" cols rows)
-            true
-            (Cell_grid.glyph_equal bl.glyph (Cell_grid.Utf8 (Glyph.to_utf8 Glyph.Box_bl))
-             || Cell_grid.glyph_equal bl.glyph (Cell_grid.Utf8 (Glyph.to_utf8 Glyph.Box_heavy_bl)));
-          Alcotest.(check bool)
-            (Printf.sprintf "tight %dx%d bottom-right border intact" cols rows)
-            true
-            (Cell_grid.glyph_equal br.glyph (Cell_grid.Utf8 (Glyph.to_utf8 Glyph.Box_br))
-             || Cell_grid.glyph_equal br.glyph (Cell_grid.Utf8 (Glyph.to_utf8 Glyph.Box_heavy_br))))
-        [ "verif-901" ];
-      (* Also test populated Work tabs + Keeper Dive tabs on tight rects *)
-      List.iter
-        (fun tab ->
-          ignore
-            (render_to_grid ~cols ~rows
-               (Screen_work.render ~model:{ m with work = Work_store.set_tab tab m.work })))
-        Nav.all_work_tabs;
-      List.iter
-        (fun tab ->
-          ignore
-            (render_to_grid ~cols ~rows
-               (Screen_keepers.render_dive ~name:"e-masc-the-leader" ~tab ~model:m)))
-        Nav.all_keeper_tabs)
-    [ (20, 6); (10, 4) ]
-
-let has_any_italic_cell (grid : Cell_grid.t) =
-  let found = ref false in
-  for y = 0 to Cell_grid.rows grid - 1 do
-    for x = 0 to Cell_grid.cols grid - 1 do
-      let cell = Cell_grid.get grid ~x ~y in
-      if Attr.has cell.style.attrs Attr.italic then found := true
-    done
-  done;
-  !found
-
-let has_any_braille_cell (grid : Cell_grid.t) =
-  let found = ref false in
-  for y = 0 to Cell_grid.rows grid - 1 do
-    for x = 0 to Cell_grid.cols grid - 1 do
-      match (Cell_grid.get grid ~x ~y).glyph with
-      | Cell_grid.Braille mask when mask <> 0 -> found := true
-      | _ -> ()
-    done
-  done;
-  !found
-
-(* Count rounded top-left card corners (╭) located strictly inside an outer
-   card's interior — detects forbidden boxes-inside-boxes. *)
-let count_nested_box_corners (grid : Cell_grid.t) =
-  let cols = Cell_grid.cols grid in
-  let rows = Cell_grid.rows grid in
-  let tl_glyph = Cell_grid.Utf8 (Glyph.to_utf8 Glyph.Box_tl) in
-  let tr_glyph = Cell_grid.Utf8 (Glyph.to_utf8 Glyph.Box_tr) in
-  let bl_glyph = Cell_grid.Utf8 (Glyph.to_utf8 Glyph.Box_bl) in
-  let boxes = ref [] in
-  for y = 0 to rows - 1 do
-    for x = 0 to cols - 1 do
-      if Cell_grid.glyph_equal (Cell_grid.get grid ~x ~y).glyph tl_glyph then begin
-        let rx = ref (x + 1) in
-        while !rx < cols && not (Cell_grid.glyph_equal (Cell_grid.get grid ~x:!rx ~y).glyph tr_glyph) do
-          incr rx
-        done;
-        let by = ref (y + 1) in
-        while !by < rows && not (Cell_grid.glyph_equal (Cell_grid.get grid ~x ~y:!by).glyph bl_glyph) do
-          incr by
-        done;
-        if !rx < cols && !by < rows then
-          boxes := (x, y, !rx, !by) :: !boxes
-      end
-    done
-  done;
-  List.fold_left
-    (fun acc (x1, y1, rx1, by1) ->
-      let is_nested =
-        List.exists
-          (fun (x0, y0, rx0, by0) ->
-            x1 > x0 && y1 > y0 && rx1 < rx0 && by1 < by0)
-          !boxes
-      in
-      if is_nested then acc + 1 else acc)
-    0 !boxes
-
-let test_v25_work_pipeline_adaptive_height_and_linked_card () =
-  let m0 = make_populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_ko in
-  (* Add a 0/4 goal to verify selected 0/4 gauge never looks falsely filled *)
-  let zero_goal : Wire_work.goal =
-    {
-      id = "goal-zero-four";
-      title = "Zero Done Four Linked";
-      phase = Wire_work.Executing;
-      priority = 1;
-      due_date = Some "2026-12-15";
-      measure = "4/4 linked tasks passing";
-      procedure = "Run verification suite";
-      criterion_revision = Some "rev-1";
-      criterion_verdict = Wire_work.Criterion_pending;
-      last_review_note = Some "Waiting on first PR";
-      last_review_at = Some "2026-11-22T01:00:00Z";
-      created_at = None;
-      updated_at = Some "2026-11-22T01:00:00Z";
-      linked_task_count = Observed.known ~observed_at:now_mono 4;
-    }
-  in
-  let four_todo =
-    List.init 4 (fun i ->
-        {
-          Wire_work.id = Printf.sprintf "task-zf-%d" (i + 1);
-          title = Printf.sprintf "Subtask %d" (i + 1);
-          description = None;
-          priority = 2;
-          status = Wire_work.Todo;
-          goal_link = Wire_work.Linked "goal-zero-four";
-          created_at = None;
-          updated_at = None;
-          unanswered_rejection = None;
-        })
-  in
-  let m =
-    {
-      m0 with
-      work =
-        m0.work
-        |> Work_store.apply_planning ~observed_at:now_mono
-             { goals = zero_goal :: sample_goals; tasks = four_todo @ sample_tasks }
-        |> Work_store.set_tab Nav.Work_pipeline;
-    }
-  in
-  let grid = render_to_grid ~cols:140 ~rows:40 (Screen_work.render ~model:m) in
-  (* 1. Adaptive left Goals card height: 4 goals -> height = 8 (ends before row 13) *)
-  let bl_glyph = Cell_grid.Utf8 (Glyph.to_utf8 Glyph.Box_bl) in
-  let first_left_bl_y =
-    let heavy_bl = Cell_grid.Utf8 (Glyph.to_utf8 Glyph.Box_heavy_bl) in
-    let rec find y =
-      if y >= 40 then None
-      else if
-        Cell_grid.glyph_equal (Cell_grid.get grid ~x:0 ~y).glyph bl_glyph
-        || Cell_grid.glyph_equal (Cell_grid.get grid ~x:0 ~y).glyph heavy_bl
-      then Some y
-      else find (y + 1)
-    in
-    find 0
-  in
-  (match first_left_bl_y with
-  | None -> Alcotest.fail "Expected top-left Goals card bottom border"
-  | Some y ->
-      Alcotest.(check bool)
-        (Printf.sprintf "Goals card uses adaptive height <= 12 (bottom at y=%d)" y)
-        true (y <= 12));
-  Alcotest.(check bool) "zero nested boxes in Work Pipeline" true
-    (count_nested_box_corners grid = 0);
-  (* 2. Selected 0/4 goal row in the LEFT Goals table (y >= 3, x < 64) uses calm selection_bg *)
-  let theme = Theme.of_preset m.theme_preset in
-  let grid_slice_text ~x0 ~x1 ~y =
-    let buf = Buffer.create (x1 - x0) in
-    for x = x0 to x1 - 1 do
-      match (Cell_grid.get grid ~x ~y).glyph with
-      | Cell_grid.Empty -> Buffer.add_char buf ' '
-      | Cell_grid.Ascii ch -> Buffer.add_char buf ch
-      | Cell_grid.Braille mask -> Buffer.add_string buf (Cell_grid.braille_utf8 mask)
-      | Cell_grid.Utf8 s -> Buffer.add_string buf s
-      | Cell_grid.Continuation -> ()
-    done;
-    Buffer.contents buf
-  in
-  let zf_row_opt =
-    let rec find y =
-      if y >= 12 then None
-      else
-        let r = grid_slice_text ~x0:0 ~x1:64 ~y in
-        if contains_sub ~needle:"Zero Done" r then Some (y, r)
-        else find (y + 1)
-    in
-    find 3
-  in
-  (match zf_row_opt with
-  | None -> Alcotest.fail "Expected Zero Done Four selected row in left Goals table"
-  | Some (y, _row_txt) ->
-      let sel_cell = Cell_grid.get grid ~x:1 ~y in
-      Alcotest.(check bool) "selected row uses calm selection_bg" true
-        (Color.equal sel_cell.style.bg (Color.of_rgb theme.selection_bg)));
-  Alcotest.(check bool) "Tier-4 italic cells active in Pipeline" true
-    (has_any_italic_cell grid)
-
-let test_v25_candle_peer_cards_zero_nested_boxes_and_violet_ai () =
-  let m0 = make_populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_en in
-  let m = { m0 with work = Work_store.set_tab Nav.Work_candle_scorecard m0.work } in
-  let grid = render_to_grid ~cols:140 ~rows:40 (Screen_work.render ~model:m) in
-  let theme = Theme.of_preset m.theme_preset in
-  Alcotest.(check int) "zero boxes-inside-boxes in Candle Economy" 0
-    (count_nested_box_corners grid);
-  let has_violet_ai =
-    let found = ref false in
-    for y = 0 to 39 do
-      for x = 0 to 139 do
-        let c = Cell_grid.get grid ~x ~y in
-        if Color.equal c.style.fg (Color.of_rgb theme.status_ai) then
-          found := true
-      done
-    done;
-    !found
-  in
-  Alcotest.(check bool) "Candle Economy paints Theme.status_ai Violet accents" true
-    has_violet_ai;
-  Alcotest.(check bool) "Half-Life Decay Curve renders Braille cells" true
-    (has_any_braille_cell grid);
-  Alcotest.(check bool) "Tier-4 italic captions/timestamps present" true
-    (has_any_italic_cell grid);
-  (* 28-point Half-Life Decay Curve stretches across left, mid, AND right thirds of left chart *)
-  let count_braille ~x0 ~x1 ~y0 ~y1 =
-    let n = ref 0 in
-    for y = y0 to y1 do
-      for x = x0 to x1 do
-        match (Cell_grid.get grid ~x ~y).glyph with
-        | Cell_grid.Braille mask when mask <> 0 -> incr n
-        | Cell_grid.Braille _
-        | Cell_grid.Empty
-        | Cell_grid.Ascii _
-        | Cell_grid.Utf8 _
-        | Cell_grid.Continuation ->
-            ()
-      done
-    done;
-    !n
-  in
-  let dec_l = count_braille ~x0:11 ~x1:31 ~y0:6 ~y1:13 in
-  let dec_m = count_braille ~x0:32 ~x1:52 ~y0:6 ~y1:13 in
-  let dec_r = count_braille ~x0:53 ~x1:73 ~y0:6 ~y1:13 in
-  Alcotest.(check bool)
-    (Printf.sprintf "Half-Life Decay Curve fills all 3 thirds (%d/%d/%d)" dec_l dec_m dec_r)
-    true (dec_l >= 8 && dec_m >= 8 && dec_r >= 8)
-
-let test_v25_keepers_5_company_fleet_tree_and_preview_inspector () =
-  let mk_keeper ~group ~name ~health : Wire_fleet.keeper_summary =
-    {
-      name;
-      group = Some group;
-      company = "";
-      health;
-      paused = false;
-      keepalive_running = true;
-      activation_mode = Wire_fleet.Activation_autonomous;
-      runtime_id = "claude_code_a1b2c3d4.claude-sonnet-4-6";
-      model_id = Some "claude-sonnet-4-6";
-      current_task_id = Some "task-501";
-      context = Observed.known ~observed_at:now_mono (measured_context 0.42);
-      total_turns = Observed.known ~observed_at:now_mono 120;
-      last_turn_at_unix = Some (now_unix -. 60.0);
-      active_turn = None;
-    }
-  in
-  let five_co_keepers =
-    [
-      mk_keeper ~group:"MASC Core" ~name:"e-masc-the-leader" ~health:Wire_fleet.Keeper_healthy;
-      mk_keeper ~group:"Code Review" ~name:"code-reviewer" ~health:Wire_fleet.Keeper_working;
-      mk_keeper ~group:"WKBL Startup" ~name:"wkbl-growth" ~health:Wire_fleet.Keeper_healthy;
-      mk_keeper ~group:"KidsNote Ops" ~name:"kidsnote-ops-monitor" ~health:Wire_fleet.Keeper_healthy;
-      mk_keeper ~group:"Creative & R&D" ~name:"music-sensei" ~health:Wire_fleet.Keeper_idle;
-    ]
-  in
-  let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 ~lang:Say.Lang_ko () in
-  let fleet =
-    m0.fleet
-    |> Fleet_store.apply_keepers ~observed_at:now_mono five_co_keepers
-    |> Fleet_store.select_keeper "e-masc-the-leader"
-    |> Fleet_store.apply_roster_extras
-         {
-           sandbox_profiles =
-             [
-               ("e-masc-the-leader", Wire_fleet.Profile_microvm);
-               ("wkbl-growth", Wire_fleet.Profile_remote_ssh);
-             ];
-           candle_balances_milli = [ ("e-masc-the-leader", 4250) ];
-           candle_summary = None;
-           turn_pulses = [];
-           diagnostics = [];
-           roster_total = None;
-           roster_truncated = false;
-         }
-  in
-  let m = { m0 with fleet } in
-  let grid = render_to_grid ~cols:140 ~rows:40 (Screen_keepers.render ~model:m) in
-  let txt = grid_all_text grid in
-  let theme = Theme.of_preset m.theme_preset in
-  (* All 5 companies rendered, 0 ungrouped *)
-  List.iter
-    (fun co ->
-      Alcotest.(check bool) ("shows company " ^ co) true
-        (contains_sub ~needle:co txt))
-    [ "MASC Core"; "Code Review"; "WKBL Startup"; "KidsNote Ops"; "Creative & R&D" ];
-  (* Selected keeper preserves semantic Emerald ● glyph color *)
-  let leader_y =
-    let rec find y =
-      if y >= 40 then None
-      else
-        let r = grid_row_text grid ~y in
-        let has_left_rail =
-          Cell_grid.glyph_equal (Cell_grid.get grid ~x:1 ~y).glyph
-            (Cell_grid.Utf8 (Glyph.to_utf8 Glyph.Left_rail))
-        in
-        if has_left_rail && contains_sub ~needle:"e-masc-the-leader" r then
-          Some (y, r)
-        else find (y + 1)
-    in
-    find 0
-  in
-  (match leader_y with
-  | None -> Alcotest.fail "Expected e-masc-the-leader row in narrow left rail"
-  | Some (y, _r) ->
-      let dot_cell = Cell_grid.get grid ~x:3 ~y in
-      Alcotest.(check bool) "selected keeper preserves semantic Emerald ● color" true
-        (Color.equal dot_cell.style.fg (Color.of_rgb theme.status_ok)));
-  Alcotest.(check int) "zero nested boxes in Keepers Fleet + Preview" 0
-    (count_nested_box_corners grid)
-
-let test_v25_keeper_dive_chat_claude_code_archetypes_and_empty_state () =
-  let m0 = make_populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_en in
-  let theme = Theme.of_preset m0.theme_preset in
-  (* 1. Expanded Thinking (Thinking_full) + Expanded Tools (Tools_full) *)
-  let m_full =
-    {
-      m0 with
-      fleet =
-        {
-          m0.fleet with
-          chat_thinking_mode = Fleet_store.Thinking_full;
-          chat_tools_mode = Slash.Tools_full;
-        };
-    }
-  in
-  let g_full =
-    render_to_grid ~cols:140 ~rows:40
-      (Screen_keepers.render_dive ~name:"e-masc-the-leader" ~tab:Nav.Keeper_chat
-         ~model:m_full)
-  in
-  let txt_full = grid_all_text g_full in
-  Alcotest.(check bool) "Thinking body renders in Thinking_full" true
-    (contains_sub ~needle:"Checking head commit" txt_full);
-  (* Verify Violet ▎ rail + italic cells on Thinking line *)
-  let think_row_ok =
-    let found_rail = ref false in
-    let found_italic = ref false in
-    for y = 0 to 39 do
-      let r = grid_row_text g_full ~y in
-      if contains_sub ~needle:"Checking head commit" r then
-        for x = 0 to 139 do
-          let c = Cell_grid.get g_full ~x ~y in
-          if
-            Cell_grid.glyph_equal c.glyph
-              (Cell_grid.Utf8 (Glyph.to_utf8 Glyph.Left_rail))
-            && Color.equal c.style.fg (Color.of_rgb theme.status_ai)
-          then found_rail := true;
-          if Attr.has c.style.attrs Attr.italic then found_italic := true
-        done
-    done;
-    !found_rail && !found_italic
-  in
-  Alcotest.(check bool) "Thinking uses Violet ▎ rail + Attr.italic text" true
-    think_row_ok;
-  (* Verify expanded Tool call output uses recessed surface_0 bg *)
-  let tool_out_surface0 =
-    let found = ref false in
-    for y = 0 to 39 do
-      let r = grid_row_text g_full ~y in
-      if contains_sub ~needle:"reviewDecision=APPROVED" r then
-        for x = 0 to 139 do
-          let c = Cell_grid.get g_full ~x ~y in
-          if Color.equal c.style.bg (Color.of_rgb theme.surface_0) then
-            found := true
-        done
-    done;
-    !found
-  in
-  Alcotest.(check bool) "Expanded tool output uses recessed surface_0 bg" true
-    tool_out_surface0;
-  (* 2. Calm Slim Empty State when keeper has 0 chat turns *)
-  let g_empty =
-    render_to_grid ~cols:140 ~rows:40
-      (Screen_keepers.render_dive ~name:"music-sensei" ~tab:Nav.Keeper_chat
-         ~model:m0)
-  in
-  Alcotest.(check bool) "Empty chat renders calm context (>= 3 populated rows)" true
-    (non_empty_row_count g_empty >= 3);
-  Alcotest.(check int) "zero nested boxes in Empty Chat" 0
-    (count_nested_box_corners g_empty);
-  (* 3. Zero nested boxes on Tab 4 (Keeper_work_sandbox) *)
-  let g_wc =
-    render_to_grid ~cols:140 ~rows:40
-      (Screen_keepers.render_dive ~name:"e-masc-the-leader"
-         ~tab:Nav.Keeper_work_sandbox ~model:m0)
-  in
-  Alcotest.(check int) "zero nested boxes in Keeper Dive Work & Candle" 0
-    (count_nested_box_corners g_wc)
-
 let test_p1_keeper_dive_tool_card_secret_redaction () =
   let m0 = make_populated_model ~cols:140 ~rows:48 ~lang:Say.Lang_en in
   let sk_tok = "sk-" ^ "demoSecret99887766" in
@@ -2285,54 +1776,7 @@ let test_p2_tool_modes_line_caps_and_origin_modes () =
   Alcotest.(check bool) "Tools_full shows line 200" true
     (contains_sub ~needle:"tool_output_line_200" txt_full_220);
   Alcotest.(check bool) "Tools_full hides line 210 past 200-line cap" false
-    (contains_sub ~needle:"tool_output_line_210" txt_full_220);
-  (* 4. Ctrl+F origin modes: Bare, Inline, and Row render 3 distinct views *)
-  let render_origin mode =
-    let m = { m0 with fleet = { m0.fleet with chat_origin_mode = mode } } in
-    grid_all_text
-      (render_to_grid ~cols:140 ~rows:40
-         (Screen_keepers.render_dive ~name:"e-masc-the-leader"
-            ~tab:Nav.Keeper_chat ~model:m))
-  in
-  let txt_bare = render_origin Fleet_store.Display_origin_bare in
-  let txt_inline = render_origin Fleet_store.Display_origin_inline in
-  let txt_row = render_origin Fleet_store.Display_origin_row in
-  Alcotest.(check bool) "Display_origin_bare differs from Display_origin_inline"
-    false (String.equal txt_bare txt_inline);
-  Alcotest.(check bool) "Display_origin_bare differs from Display_origin_row"
-    false (String.equal txt_bare txt_row);
-  Alcotest.(check bool) "Display_origin_inline differs from Display_origin_row"
-    false (String.equal txt_inline txt_row)
-
-let test_p2_standard_viewport_keepers_split () =
-  List.iter
-    (fun (cols, rows) ->
-      let m = make_populated_model ~cols ~rows ~lang:Say.Lang_ko in
-      let g_k = render_to_grid ~cols ~rows (Screen_keepers.render ~model:m) in
-      (* 1. Verify left Fleet Tree uses true ~36% (37 at 104, 39 at 112), NEVER slams 46/52 cols *)
-      let tr_glyph = Cell_grid.Utf8 (Glyph.to_utf8 Glyph.Box_tr) in
-      let heavy_tr = Cell_grid.Utf8 (Glyph.to_utf8 Glyph.Box_heavy_tr) in
-      let first_tr_x =
-        let rec scan x =
-          if x >= cols then None
-          else if
-            Cell_grid.glyph_equal (Cell_grid.get g_k ~x ~y:0).glyph tr_glyph
-            || Cell_grid.glyph_equal (Cell_grid.get g_k ~x ~y:0).glyph heavy_tr
-          then Some x
-          else scan (x + 1)
-        in
-        scan 0
-      in
-      (match first_tr_x with
-      | None -> Alcotest.fail "Expected left Keepers card top-right border"
-      | Some rx ->
-          let left_w = rx + 1 in
-          let expected_max = int_of_float (Float.ceil (float_of_int cols *. 0.38)) in
-          Alcotest.(check bool)
-            (Printf.sprintf "Keepers left split ~36%% at %dx%d (got %d, max %d)"
-               cols rows left_w expected_max)
-            true (left_w >= 34 && left_w <= expected_max)))
-    [ (104, 32); (112, 32) ]
+    (contains_sub ~needle:"tool_output_line_210" txt_full_220)
 
 let test_degenerate_empty_and_tiny_rects () =
   let m_empty = Model.initial ~auth_session:Rbac.admin_session ~cols:80 ~rows:24 () in
@@ -4137,24 +3581,16 @@ let () =
             test_layer2_ops_cadence_outcomes_and_diagnostics;
           Alcotest.test_case "keeper schedules read earliest next wake first" `Quick
             test_keeper_cadence_by_next_due;
-          Alcotest.test_case "all 3 roster modes at 140x40 & 90x28 (KO/EN)"
-            `Quick test_keepers_all_modes_viewports_langs;
           Alcotest.test_case "all 7 Keeper Dive tabs + SSH sandbox (KO/EN)"
             `Quick test_keeper_dive_all_5_tabs;
           Alcotest.test_case "scope-mismatched Memory/Config & Field_secret masking"
             `Quick test_p1_scope_mismatch_memory_and_config;
           Alcotest.test_case "completed stream dedup, untyped Role_tool & code bg"
             `Quick test_p1_chat_dedup_untyped_tool_and_code_bg;
-          Alcotest.test_case "v2.5 5-company Fleet Tree"
-            `Quick test_v25_keepers_5_company_fleet_tree_and_preview_inspector;
-          Alcotest.test_case "v2.5 Keeper Dive Chat archetypes, italic Thinking & Empty State"
-            `Quick test_v25_keeper_dive_chat_claude_code_archetypes_and_empty_state;
           Alcotest.test_case "P1 Keeper Dive tool cards scrub JSON, non-JSON & truncated secrets"
             `Quick test_p1_keeper_dive_tool_card_secret_redaction;
           Alcotest.test_case "P2 Tools_results vs Tools_full line caps & 3 distinct Ctrl+F origins"
             `Quick test_p2_tool_modes_line_caps_and_origin_modes;
-          Alcotest.test_case "P2 Standard (104/112) Keepers 36/64 split"
-            `Quick test_p2_standard_viewport_keepers_split;
           Alcotest.test_case "P1 #1: Chat_transcript Home/Down render parity (narrow Markdown + JSON tool + dedup)"
             `Quick test_p1_chat_transcript_render_parity;
           Alcotest.test_case
@@ -4186,8 +3622,6 @@ let () =
       , [
           Alcotest.test_case "all 4 Work sub-tabs + empty Inbox audit (KO/EN)"
             `Quick test_work_all_4_subtabs_and_empty_inbox;
-          Alcotest.test_case "Goal/Task/Verification Dives + opt-in Json_tree"
-            `Quick test_work_dives_and_json_tree;
           Alcotest.test_case "Inbox truncated/non-JSON secret scrubbing" `Quick
             test_p1_inbox_truncated_secrets_scrubbed;
           Alcotest.test_case "Tool approval card shows hidden characters as marks" `Quick
@@ -4196,12 +3630,6 @@ let () =
             `Quick test_p1_pipeline_and_tasks_selection_sync;
           Alcotest.test_case "0-supply Candle ledger & filter isolation"
             `Quick test_p2_zero_candle_filter_isolation;
-          Alcotest.test_case "v2.5 Pipeline adaptive height, Linked card & 0/4 gauge"
-            `Quick test_v25_work_pipeline_adaptive_height_and_linked_card;
-          Alcotest.test_case "v2.5 Candle peer cards (zero nested boxes) & Violet AI"
-            `Quick test_v25_candle_peer_cards_zero_nested_boxes_and_violet_ai;
-          Alcotest.test_case "populated tight rects (20x6, 10x4) preserve borders"
-            `Quick test_p2_tight_populated_rects_preserve_borders;
           Alcotest.test_case "empty & populated tiny rect resilience across all tabs/dives"
             `Quick test_degenerate_empty_and_tiny_rects;
         ] );

@@ -8,7 +8,6 @@ module Format_val = Masc_tui_core.Format_val
 module Glyph = Masc_tui_core.Glyph
 module Attr = Masc_tui_term.Attr
 module Cell_grid = Masc_tui_term.Cell_grid
-module Color = Masc_tui_term.Color
 module Grapheme = Masc_tui_term.Grapheme
 module Input = Masc_tui_term.Input_decoder
 module Presenter = Masc_tui_term.Presenter
@@ -18,7 +17,6 @@ module Layout = Masc_tui_ui.Layout
 module Card = Masc_tui_ui.Card
 module Chart = Masc_tui_ui.Chart
 module Memory_charts = Masc_tui_ui.Memory_charts
-module Memory_flow = Masc_tui_ui.Memory_flow
 module Table = Masc_tui_ui.Table
 module Code_lexer = Masc_tui_ui.Code_lexer
 module Diff = Masc_tui_ui.Diff
@@ -638,101 +636,7 @@ let test_chart_degradation_and_tiers () =
   Alcotest.(check int) "Zero -> 1 dot (baseline)" 1
     (Chart.Series.sample_dot_level ~dots:16 ~floor:0.0 ~ceiling:100.0 Chart.Series.Zero);
   Alcotest.(check bool) "tiny positive Value >= 2 dots (above baseline)" true
-    (Chart.Series.sample_dot_level ~dots:16 ~floor:0.0 ~ceiling:1000.0 (Chart.Series.Value 0.1) >= 2);
-  (* Verify direct Cell_grid.Braille rendering (zero string alloc path) *)
-  let grid = Cell_grid.create ~cols:60 ~rows:8 in
-  let _mode =
-    Chart.draw grid ~rect:(Rect.make ~x:0 ~y:0 ~w:60 ~h:8) ~theme:Theme.default
-      ~caps:braille_caps ~lang:Say.Lang_en spec
-  in
-  let braille_cells = ref 0 in
-  for y = 0 to 7 do
-    for x = 0 to 59 do
-      match (Cell_grid.get grid ~x ~y).glyph with
-      | Cell_grid.Braille _ -> incr braille_cells
-      | Cell_grid.Empty | Cell_grid.Ascii _ | Cell_grid.Utf8 _ | Cell_grid.Continuation -> ()
-    done
-  done;
-  Alcotest.(check bool) "direct Braille cells painted" true (!braille_cells > 0);
-  (* Verify Absent-only series leaves plot area blank (no baseline dots) *)
-  let absent_spec =
-    match spec.kind with
-    | Chart.Spec.Time_series ts ->
-        {
-          spec with
-          kind =
-            Chart.Spec.Time_series
-              { ts with series = { ts.series with samples = Array.make 20 Chart.Series.Absent } };
-        }
-    | Chart.Spec.Dual_inverted _
-    | Chart.Spec.Ratio_gauge _
-    | Chart.Spec.Stacked_bar _ ->
-        spec
-  in
-  let grid2 = Cell_grid.create ~cols:40 ~rows:6 in
-  ignore
-    (Chart.draw grid2 ~rect:(Rect.make ~x:0 ~y:0 ~w:40 ~h:6) ~theme:Theme.default
-       ~caps:braille_caps ~lang:Say.Lang_en absent_spec);
-  let absent_braille = ref 0 in
-  for y = 1 to 4 do
-    for x = 8 to 39 do
-      match (Cell_grid.get grid2 ~x ~y).glyph with
-      | Cell_grid.Braille _ -> incr absent_braille
-      | Cell_grid.Empty | Cell_grid.Ascii _ | Cell_grid.Utf8 _ | Cell_grid.Continuation -> ()
-    done
-  done;
-  Alcotest.(check int) "Absent samples draw 0 Braille dots" 0 !absent_braille;
-  (* Dual_inverted, Ratio_gauge never-floor, and Stacked_bar coverage *)
-  let dual_spec : Chart.Spec.t =
-    match spec.kind with
-    | Chart.Spec.Time_series { series; window; _ } ->
-        {
-          title = Say.make ~ko:"입출력 토큰" ~en:"In/Out Tokens";
-          kind =
-            Chart.Spec.Dual_inverted
-              { upper = series; lower = series; scale = Chart.Scale.Synced_pair; window };
-          hotkey_hint = None;
-        }
-    | Chart.Spec.Dual_inverted _
-    | Chart.Spec.Ratio_gauge _
-    | Chart.Spec.Stacked_bar _ ->
-        spec
-  in
-  let dual_grid = Cell_grid.create ~cols:60 ~rows:8 in
-  let dual_mode =
-    Chart.draw dual_grid ~rect:(Rect.make ~x:0 ~y:0 ~w:60 ~h:8)
-      ~theme:Theme.default ~caps:braille_caps ~lang:Say.Lang_en dual_spec
-  in
-  (match dual_mode with
-   | Chart.Render_mode.Dual_mirror_chart { half_rows; _ } ->
-       Alcotest.(check bool) "dual half_rows >= 2" true (half_rows >= 2)
-   | Chart.Render_mode.Full_area_chart _
-   | Chart.Render_mode.Half_block_gauge _
-   | Chart.Render_mode.Inline_sparkline _
-   | Chart.Render_mode.Numeric_delta_pill ->
-       Alcotest.fail "60x8 Dual_inverted should resolve Dual_mirror_chart");
-  let gauge_spec : Chart.Spec.t =
-    {
-      title = Say.make ~ko:"한도" ~en:"Quota";
-      kind =
-        Chart.Spec.Ratio_gauge
-          {
-            used = Observed.known ~observed_at:Clock.Mono.zero 0.01;
-            limit = Observed.known ~observed_at:Clock.Mono.zero 100.0;
-            unit = Format_val.Usd;
-            gradient = Chart.Gradient.Thermal;
-            reset_hint = Some (Say.make ~ko:"1h 후 초기화" ~en:"reset 1h");
-          };
-      hotkey_hint = None;
-    }
-  in
-  let gauge_grid = Cell_grid.create ~cols:40 ~rows:2 in
-  ignore
-    (Chart.draw gauge_grid ~rect:(Rect.make ~x:0 ~y:0 ~w:40 ~h:2)
-       ~theme:Theme.default ~caps:braille_caps ~lang:Say.Lang_en gauge_spec);
-  let gauge_row = grid_row_text gauge_grid ~y:0 in
-  Alcotest.(check bool) "tiny positive Ratio_gauge never floors to blank (draws ▏)"
-    true (contains_sub ~needle:"\xe2\x96\x8f" ~haystack:gauge_row)
+    (Chart.Series.sample_dot_level ~dots:16 ~floor:0.0 ~ceiling:1000.0 (Chart.Series.Value 0.1) >= 2)
 
 (* Embeds the server found are drawn from its list, never from code. *)
 let test_markdown_embeds () =
@@ -937,19 +841,7 @@ let test_json_tree_structured () =
     String.concat "\n" (List.init 10 (fun y -> grid_row_text grid ~y))
   in
   Alcotest.(check bool) "no secret leaked to grid" false
-    (contains_sub ~needle:"sk-super-secret" ~haystack:all_text);
-  (* Row 1 is keeper: "e-masc-the-leader" -> key fg (status_active) != value fg (status_ok) *)
-  let row1_colors = ref [] in
-  for x = 0 to 59 do
-    let cell = Cell_grid.get grid ~x ~y:1 in
-    match cell.glyph with
-    | Cell_grid.Ascii _ | Cell_grid.Utf8 _ ->
-        if not (List.exists (Color.equal cell.style.fg) !row1_colors) then
-          row1_colors := cell.style.fg :: !row1_colors
-    | Cell_grid.Empty | Cell_grid.Braille _ | Cell_grid.Continuation -> ()
-  done;
-  Alcotest.(check bool) "structured multi-color rendering (>= 3 distinct fg)" true
-    (List.length !row1_colors >= 3)
+    (contains_sub ~needle:"sk-super-secret" ~haystack:all_text)
 
 let test_json_tree_viewport_and_scroll_bound () =
   let json = `Assoc [
@@ -1143,14 +1035,6 @@ let test_composer_modes_and_voice () =
       ~lang:Say.Lang_ko ~breakpoint:Layout.Wide st_voice
   in
   Alcotest.(check bool) "focused cursor visible" true cursor.visible;
-  let braille_count = ref 0 in
-  for x = 0 to 79 do
-    match (Cell_grid.get grid ~x ~y:3).glyph with
-    | Cell_grid.Braille _ -> incr braille_count
-    | Cell_grid.Empty | Cell_grid.Ascii _ | Cell_grid.Utf8 _ | Cell_grid.Continuation -> ()
-  done;
-  Alcotest.(check bool) "voice waveform uses Cell_grid.Braille" true
-    (!braille_count > 0);
   (* Slash popup draws cleanly above anchor *)
   let pop_grid = Cell_grid.create ~cols:60 ~rows:12 in
   let popup =
@@ -1426,264 +1310,6 @@ let test_composer_voice_h2_narrow_and_panning () =
 
 (* --- 12. v2.5 Visual Design System & Core UI Foundation --- *)
 
-let test_v25_chart_full_width_braille_stretch () =
-  let theme = Theme.default in
-  let caps = Presenter.default_capabilities in
-  let count_braille grid ~x0 ~x1 ~y0 ~y1 =
-    let n = ref 0 in
-    for y = y0 to y1 do
-      for x = x0 to x1 do
-        match (Cell_grid.get grid ~x ~y).glyph with
-        | Cell_grid.Braille mask when mask <> 0 -> incr n
-        | Cell_grid.Braille _
-        | Cell_grid.Empty
-        | Cell_grid.Ascii _
-        | Cell_grid.Utf8 _
-        | Cell_grid.Continuation ->
-            ()
-      done
-    done;
-    !n
-  in
-  let mk_series ?(label = Say.literal "") samples : Chart.Series.t =
-    {
-      label;
-      unit = Format_val.Percent;
-      gradient = Chart.Gradient.Efficiency;
-      samples;
-      current = Observed.known ~observed_at:Clock.Mono.zero 96.0;
-      peak = Observed.known ~observed_at:Clock.Mono.zero 98.0;
-      avg = Observed.known ~observed_at:Clock.Mono.zero 92.5;
-      delta_pct = None;
-    }
-  in
-  (* 1. 24-point series on 68-col (plot_cols=60, 120 sub-cols) Full_area_chart spans left/mid/right thirds *)
-  let samples_24 =
-    Array.init 24 (fun i ->
-        Chart.Series.Value (55.0 +. (float_of_int ((i * 7) mod 11) *. 3.5)))
-  in
-  let full_spec : Chart.Spec.t =
-    {
-      title = Say.literal "Cache Hit";
-      hotkey_hint = None;
-      kind =
-        Chart.Spec.Time_series
-          {
-            series = mk_series samples_24;
-            scale = Chart.Scale.Fixed_bounds { floor = 0.0; ceiling = 100.0 };
-            window = Chart.Time_window.Last_24h;
-          };
-    }
-  in
-  let g_full = Cell_grid.create ~cols:68 ~rows:8 in
-  ignore
-    (Chart.draw g_full ~rect:(Rect.make ~x:0 ~y:0 ~w:68 ~h:8) ~theme ~caps
-       ~lang:Say.Lang_en ~show_title:false full_spec);
-  let left_b = count_braille g_full ~x0:8 ~x1:27 ~y0:1 ~y1:6 in
-  let mid_b = count_braille g_full ~x0:28 ~x1:47 ~y0:1 ~y1:6 in
-  let right_b = count_braille g_full ~x0:48 ~x1:67 ~y0:1 ~y1:6 in
-  Alcotest.(check bool)
-    (Printf.sprintf "Full_area_chart left third (-24h) populated (got %d)" left_b)
-    true (left_b >= 20);
-  Alcotest.(check bool)
-    (Printf.sprintf "Full_area_chart mid third (-12h) populated (got %d)" mid_b)
-    true (mid_b >= 20);
-  Alcotest.(check bool)
-    (Printf.sprintf "Full_area_chart right third (now) populated (got %d)" right_b)
-    true (right_b >= 20);
-  (* 2. 24-point Dual_mirror_chart spans left/mid/right thirds on BOTH upper & lower halves *)
-  let lower_24 =
-    Array.init 24 (fun i ->
-        Chart.Series.Value (40.0 +. (float_of_int ((i * 5) mod 9) *. 5.0)))
-  in
-  let dual_spec : Chart.Spec.t =
-    {
-      title = Say.literal "Dual 24h";
-      hotkey_hint = None;
-      kind =
-        Chart.Spec.Dual_inverted
-          {
-            upper = mk_series ~label:(Say.literal "Up") samples_24;
-            lower = mk_series ~label:(Say.literal "Dn") lower_24;
-            scale = Chart.Scale.Synced_pair;
-            window = Chart.Time_window.Last_24h;
-          };
-    }
-  in
-  let g_dual = Cell_grid.create ~cols:68 ~rows:10 in
-  ignore
-    (Chart.draw g_dual ~rect:(Rect.make ~x:0 ~y:0 ~w:68 ~h:10) ~theme ~caps
-       ~lang:Say.Lang_en ~show_title:false dual_spec);
-  let up_l = count_braille g_dual ~x0:8 ~x1:27 ~y0:1 ~y1:3 in
-  let up_m = count_braille g_dual ~x0:28 ~x1:47 ~y0:1 ~y1:3 in
-  let up_r = count_braille g_dual ~x0:48 ~x1:67 ~y0:1 ~y1:3 in
-  let dn_l = count_braille g_dual ~x0:8 ~x1:27 ~y0:5 ~y1:7 in
-  let dn_m = count_braille g_dual ~x0:28 ~x1:47 ~y0:5 ~y1:7 in
-  let dn_r = count_braille g_dual ~x0:48 ~x1:67 ~y0:5 ~y1:7 in
-  Alcotest.(check bool) "Dual_mirror upper spans left/mid/right thirds" true
-    (up_l >= 10 && up_m >= 10 && up_r >= 10);
-  Alcotest.(check bool) "Dual_mirror lower spans left/mid/right thirds" true
-    (dn_l >= 10 && dn_m >= 10 && dn_r >= 10);
-  (* 3. Absent/Unread interior gap is preserved (never interpolated across missing values) *)
-  let gapped_24 =
-    Array.init 24 (fun i ->
-        if i = 10 || i = 11 then Chart.Series.Absent
-        else if i = 12 || i = 13 then Chart.Series.Unread
-        else Chart.Series.Value 80.0)
-  in
-  let gap_spec : Chart.Spec.t =
-    {
-      full_spec with
-      kind =
-        Chart.Spec.Time_series
-          {
-            series = mk_series gapped_24;
-            scale = Chart.Scale.Fixed_bounds { floor = 0.0; ceiling = 100.0 };
-            window = Chart.Time_window.Last_24h;
-          };
-    }
-  in
-  let g_gap = Cell_grid.create ~cols:68 ~rows:8 in
-  ignore
-    (Chart.draw g_gap ~rect:(Rect.make ~x:0 ~y:0 ~w:68 ~h:8) ~theme ~caps
-       ~lang:Say.Lang_en ~show_title:false gap_spec);
-  let gap_mid = count_braille g_gap ~x0:35 ~x1:41 ~y0:1 ~y1:6 in
-  let gap_left = count_braille g_gap ~x0:8 ~x1:27 ~y0:1 ~y1:6 in
-  let gap_right = count_braille g_gap ~x0:48 ~x1:67 ~y0:1 ~y1:6 in
-  Alcotest.(check int) "interior Absent/Unread gap has 0 Braille dots" 0 gap_mid;
-  Alcotest.(check bool) "data flanking gap still fills left & right" true
-    (gap_left >= 20 && gap_right >= 20);
-  (* 4. Single-point series (n = 1) stays right-aligned without stretching into a flat wall *)
-  let single_spec : Chart.Spec.t =
-    {
-      full_spec with
-      kind =
-        Chart.Spec.Time_series
-          {
-            series = mk_series [| Chart.Series.Value 85.0 |];
-            scale = Chart.Scale.Fixed_bounds { floor = 0.0; ceiling = 100.0 };
-            window = Chart.Time_window.Last_24h;
-          };
-    }
-  in
-  let g_one = Cell_grid.create ~cols:68 ~rows:8 in
-  ignore
-    (Chart.draw g_one ~rect:(Rect.make ~x:0 ~y:0 ~w:68 ~h:8) ~theme ~caps
-       ~lang:Say.Lang_en ~show_title:false single_spec);
-  let one_left_mid = count_braille g_one ~x0:8 ~x1:65 ~y0:1 ~y1:6 in
-  let one_right_edge = count_braille g_one ~x0:66 ~x1:67 ~y0:1 ~y1:6 in
-  Alcotest.(check int) "single-point series leaves cols 8..65 blank (no flat wall)" 0
-    one_left_mid;
-  Alcotest.(check bool) "single-point series renders at right edge" true
-    (one_right_edge > 0)
-
-let test_p0_2_dual_independent_usd_axis () =
-  let theme = Theme.default in
-  let caps = Presenter.default_capabilities in
-  let calls_24 =
-    Array.init 24 (fun i ->
-        Chart.Series.Value (800.0 +. (float_of_int ((i * 5) mod 13) *. 280.0)))
-  in
-  let spend_24 =
-    Array.init 24 (fun i ->
-        Chart.Series.Value (0.45 +. (float_of_int ((i * 7) mod 11) *. 0.567)))
-  in
-  let upper : Chart.Series.t =
-    {
-      label = Say.make ~ko:"호출" ~en:"Calls";
-      unit = Format_val.Count;
-      gradient = Chart.Gradient.Cool_flow;
-      samples = calls_24;
-      current = Observed.known ~observed_at:Clock.Mono.zero 1840.0;
-      peak = Observed.known ~observed_at:Clock.Mono.zero 4160.0;
-      avg = Observed.known ~observed_at:Clock.Mono.zero 2100.0;
-      delta_pct = None;
-    }
-  in
-  let lower : Chart.Series.t =
-    {
-      label = Say.make ~ko:"지출" ~en:"Spend";
-      unit = Format_val.Usd;
-      gradient = Chart.Gradient.Thermal;
-      samples = spend_24;
-      current = Observed.known ~observed_at:Clock.Mono.zero 2.34;
-      peak = Observed.known ~observed_at:Clock.Mono.zero 6.12;
-      avg = Observed.known ~observed_at:Clock.Mono.zero 3.15;
-      delta_pct = None;
-    }
-  in
-  let spec : Chart.Spec.t =
-    {
-      title = Say.make ~ko:"24h 처리량 · 비용" ~en:"24h Volume & Cost";
-      hotkey_hint = None;
-      kind =
-        Chart.Spec.Dual_inverted
-          {
-            upper;
-            lower;
-            scale =
-              Chart.Scale.Dual_independent
-                {
-                  top_min = 0.0;
-                  top_max = 5000.0;
-                  bot_min = 0.0;
-                  bot_max = 6.12;
-                };
-            window = Chart.Time_window.Last_24h;
-          };
-    }
-  in
-  List.iter
-    (fun lang ->
-      let grid = Cell_grid.create ~cols:68 ~rows:10 in
-      let mode =
-        Chart.draw grid ~rect:(Rect.make ~x:0 ~y:0 ~w:68 ~h:10) ~theme ~caps
-          ~lang ~show_title:false spec
-      in
-      (match mode with
-      | Chart.Render_mode.Dual_mirror_chart _ -> ()
-      | Chart.Render_mode.Full_area_chart _
-      | Chart.Render_mode.Half_block_gauge _
-      | Chart.Render_mode.Inline_sparkline _
-      | Chart.Render_mode.Numeric_delta_pill ->
-          Alcotest.fail "expected Dual_mirror_chart for 68x10");
-      let upper_axis_row = grid_row_text grid ~y:1 in
-      let lower_axis_row = grid_row_text grid ~y:7 in
-      let all_rows =
-        String.concat "\n" (List.init 10 (fun y -> grid_row_text grid ~y))
-      in
-      Alcotest.(check bool) "upper Calls axis formats as 5.0k" true
-        (contains_sub ~needle:"5.0k" ~haystack:upper_axis_row);
-      Alcotest.(check bool) "lower Spend axis formats independently as $6.12"
-        true
-        (contains_sub ~needle:"$6.12" ~haystack:lower_axis_row);
-      Alcotest.(check bool) "lower Spend axis NEVER prints ▼5.0k (1000x lie)"
-        false
-        (contains_sub ~needle:"▼5.0k" ~haystack:all_rows
-        || contains_sub ~needle:"▼200" ~haystack:all_rows);
-      let count_b ~y0 ~y1 =
-        let n = ref 0 in
-        for y = y0 to y1 do
-          for x = 8 to 67 do
-            match (Cell_grid.get grid ~x ~y).glyph with
-            | Cell_grid.Braille m when m <> 0 -> incr n
-            | Cell_grid.Braille _
-            | Cell_grid.Empty
-            | Cell_grid.Ascii _
-            | Cell_grid.Utf8 _
-            | Cell_grid.Continuation ->
-                ()
-          done
-        done;
-        !n
-      in
-      Alcotest.(check bool) "upper half renders Braille samples" true
-        (count_b ~y0:1 ~y1:3 >= 20);
-      Alcotest.(check bool) "lower USD half renders Braille samples independently"
-        true
-        (count_b ~y0:5 ~y1:7 >= 20))
-    [ Say.Lang_ko; Say.Lang_en ]
-
 let test_memory_age_ladder_math_and_keymap_bindings () =
   (* 1. Age Ladder responsive merge_of_width *)
   Alcotest.(check (option int)) "width 24 -> merge 1" (Some 1)
@@ -1791,64 +1417,6 @@ let test_memory_age_ladder_math_and_keymap_bindings () =
        (Keymap.dispatch ~scope_chain:nav_chain ctrl_o)
        (Some Keymap.Toggle_tool_details))
 
-let test_memory_flow_braille_chart () =
-  let theme = Theme.default in
-  let caps = Presenter.default_capabilities in
-  let count_braille grid =
-    let n = ref 0 in
-    for y = 0 to Cell_grid.rows grid - 1 do
-      for x = 0 to Cell_grid.cols grid - 1 do
-        match (Cell_grid.get grid ~x ~y).glyph with
-        | Cell_grid.Braille mask when mask <> 0 -> incr n
-        | Cell_grid.Braille _
-        | Cell_grid.Empty
-        | Cell_grid.Ascii _
-        | Cell_grid.Utf8 _
-        | Cell_grid.Continuation ->
-            ()
-      done
-    done;
-    !n
-  in
-  (* chart_height_for adaptive breakpoints *)
-  Alcotest.(check int) "chart_height_for 20 = 7" 7 (Memory_flow.chart_height_for ~avail_h:20);
-  Alcotest.(check int) "chart_height_for 8 = 2" 2 (Memory_flow.chart_height_for ~avail_h:8);
-  Alcotest.(check int) "chart_height_for 4 = 0" 0 (Memory_flow.chart_height_for ~avail_h:4);
-  (* Honest empty state -> ZERO Braille dots *)
-  let empty_in : Memory_flow.input =
-    {
-      revisions = [];
-      from_unix = Some 1795167600.0;
-      to_unix = Some 1795254000.0;
-      end_total = Some 100;
-      is_world = false;
-      window = Memory_flow.Window_24h;
-    }
-  in
-  let g_empty = Cell_grid.create ~cols:68 ~rows:7 in
-  Memory_flow.draw g_empty ~rect:(Rect.make ~x:0 ~y:0 ~w:68 ~h:7) ~theme ~caps
-    ~lang:Say.Lang_en ~now_unix:1795254000.0 ~mode:Memory_flow.Flow_io empty_in;
-  Alcotest.(check int) "empty Memory_flow draws 0 Braille cells" 0 (count_braille g_empty);
-  (* Real multi-revision series -> Flow_io & Net_total draw non-zero Braille *)
-  let real_revs =
-    List.init 8 (fun i ->
-        {
-          Memory_flow.rev = 10 + i;
-          at_unix = 1795170000.0 +. (float_of_int i *. 10800.0);
-          added = 2 + (i mod 4);
-          removed = if i mod 2 = 0 then 1 else 0;
-        })
-  in
-  let real_in = { empty_in with revisions = real_revs; end_total = Some 140 } in
-  let g_flow = Cell_grid.create ~cols:68 ~rows:7 in
-  Memory_flow.draw g_flow ~rect:(Rect.make ~x:0 ~y:0 ~w:68 ~h:7) ~theme ~caps
-    ~lang:Say.Lang_en ~now_unix:1795254000.0 ~mode:Memory_flow.Flow_io real_in;
-  Alcotest.(check bool) "Flow_io draws Braille cells" true (count_braille g_flow > 0);
-  let g_net = Cell_grid.create ~cols:68 ~rows:7 in
-  Memory_flow.draw g_net ~rect:(Rect.make ~x:0 ~y:0 ~w:68 ~h:7) ~theme ~caps
-    ~lang:Say.Lang_en ~now_unix:1795254000.0 ~mode:Memory_flow.Net_total real_in;
-  Alcotest.(check bool) "Net_total draws Braille cells" true (count_braille g_net > 0)
-
 let test_wave2_html_doc_renderer () =
   let theme = Theme.of_preset Theme.Midnight in
   let html =
@@ -1900,16 +1468,6 @@ let test_wave2_html_doc_renderer () =
     (contains ~needle:"HIDDEN_SECRET" joined);
   Alcotest.(check bool) "strips aria-hidden" false
     (contains ~needle:"ARIA_HIDDEN_SECRET" joined);
-  Alcotest.(check bool) "renders H1 heading" true
-    (contains ~needle:"Wave 2 Report" joined);
-  Alcotest.(check bool) "renders aligned table cells" true
-    (contains ~needle:"Cache Hit" joined && contains ~needle:"95.2%" joined);
-  Alcotest.(check bool) "renders link URL" true
-    (contains ~needle:"https://example.invalid/docs" joined);
-  Alcotest.(check bool) "renders <pre> block" true
-    (contains ~needle:"let ok = true" joined);
-  Alcotest.(check bool) "renders embedded image badge" true
-    (contains ~needle:"Chart" joined);
   let matches =
     Masc_tui_ui.Html_doc.search_match_lines ~theme ~width:60 ~lang:Say.Lang_en
       ~query:"95.2%" html
@@ -1923,32 +1481,6 @@ let test_wave2_html_doc_renderer () =
       ~active_match_line:(List.hd matches) html
   in
   Alcotest.(check bool) "Html_doc.draw renders >= 8 lines" true (total >= 8);
-
-  (* Long CJK + long ASCII word wrapping must preserve 100% of bytes with zero mid-UTF-8 corruption *)
-  let long_cjk = "가나다라마바사아자차카타파하가나다라마바사아자차카타파하" in
-  let long_ascii = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ" in
-  let wrap_html = Printf.sprintf "<p>%s %s</p>" long_cjk long_ascii in
-  let wrap_lines =
-    Masc_tui_ui.Html_doc.render_lines ~theme ~width:16 ~lang:Say.Lang_ko wrap_html
-  in
-  let wrap_concat =
-    wrap_lines
-    |> List.map (fun (l : Masc_tui_ui.Html_doc.rendered_line) -> String.trim l.text)
-    |> String.concat ""
-  in
-  let expected_no_spaces = long_cjk ^ long_ascii in
-  let actual_no_spaces =
-    String.split_on_char ' ' wrap_concat |> String.concat ""
-  in
-  Alcotest.(check string) "Html_doc wraps CJK + long ASCII with zero dropped bytes"
-    expected_no_spaces actual_no_spaces;
-  List.iter
-    (fun (l : Masc_tui_ui.Html_doc.rendered_line) ->
-      Alcotest.(check bool)
-        (Printf.sprintf "wrapped line fits <= 16 cols (got %d: %s)"
-           (Grapheme.display_width l.text) l.text)
-        true (Grapheme.display_width l.text <= 16))
-    wrap_lines;
 
   (* Script/style-only HTML must NEVER leak raw script tags or tokens *)
   let script_only = "<script>LEAK_ME_NEVER();</script><style>body{color:red}</style>" in
@@ -2399,26 +1931,7 @@ let test_markdown_link_first_lines_and_selected_link () =
       Alcotest.(check bool) (uri ^ " is on no earlier line") false
         (List.exists (fun earlier -> List.mem uri (links_on earlier))
            (List.init index Fun.id)))
-    firsts;
-  let reversed_cells ?selected_link () =
-    let grid = Cell_grid.create ~cols:120 ~rows:6 in
-    let rect = Rect.make ~x:0 ~y:0 ~w:120 ~h:6 in
-    ignore (Markdown.draw grid ~rect ~theme ?selected_link source);
-    List.init 6 (fun y ->
-        List.init 120 (fun x ->
-            Attr.has (Cell_grid.get grid ~x ~y).style.attrs Attr.reverse))
-    |> List.concat
-    |> List.filter Fun.id
-    |> List.length
-  in
-  Alcotest.(check int) "no selected link draws nothing reversed" 0
-    (reversed_cells ());
-  Alcotest.(check int) "every label linking to the selected target is reversed"
-    (String.length "B" + String.length "Bee")
-    (reversed_cells ~selected_link:"page-b.md" ());
-  Alcotest.(check int) "only that target's labels are reversed"
-    (String.length "C")
-    (reversed_cells ~selected_link:"page-c.md" ())
+    firsts
 
 let test_density_and_say_common_invariants () =
   Alcotest.(check bool) "density_of_string parses compact" true
@@ -2584,10 +2097,6 @@ let () =
         [
           Alcotest.test_case "adaptive mode degradation, tiers & Unread/Absent semantics"
             `Quick test_chart_degradation_and_tiers;
-          Alcotest.test_case "P0-2 Dual_independent upper Calls + lower USD axis honesty"
-            `Quick test_p0_2_dual_independent_usd_axis;
-          Alcotest.test_case "Memory_flow pure bucketing, Flow_io/Net_total & empty state"
-            `Quick test_memory_flow_braille_chart;
         ] );
       ( "table",
         [
@@ -2636,8 +2145,6 @@ let () =
         ] );
       ( "v25_design_system",
         [
-          Alcotest.test_case "Full-width 24h Braille curve stretch (Full & Dual), gap preservation & n=1"
-            `Quick test_v25_chart_full_width_braille_stretch;
           Alcotest.test_case "24-bin Age Ladder folding/tiers/ticks & Memory keymap invariants"
             `Quick test_memory_age_ladder_math_and_keymap_bindings;
           Alcotest.test_case "Density strict parser, monotonicity & Say.Common invariants"

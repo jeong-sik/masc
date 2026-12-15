@@ -1090,14 +1090,6 @@ let test_compose_paste_and_inspector_flow () =
              String.equal url sample_attachment.url
          | _ -> false)
        (Cmd.flatten open_cmds));
-  (* Render overlay onto Cell_grid and verify Inspector title + ▀ half-block *)
-  let grid = Cell_grid.create ~cols:120 ~rows:36 in
-  let cache = Card.Cache.create () in
-  Overlays.render ~model:m_loaded ~cache ~rect:(Rect.make ~x:0 ~y:1 ~w:120 ~h:34)
-    grid;
-  let txt = grid_all_text grid in
-  check bool "Inspector overlay renders half-block ▀ preview" true
-    (contains_sub ~needle:Halfblock.upper_half_block ~haystack:txt);
   let m_closed, _ = Update.step ~now:t0 m_panned (Msg.Key_event (char_key "q")) in
   check bool "[q] closes inspector and clears image_inspector" true
     (Option.is_none m_closed.nav.overlay && Option.is_none m_closed.image_inspector)

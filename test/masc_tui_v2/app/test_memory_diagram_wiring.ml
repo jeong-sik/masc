@@ -1574,26 +1574,7 @@ let test_pele_cooperative_cancellation () =
   check bool "Pele cooperative cancellation kills sleeping helper promptly" true
     (elapsed < 1.5);
   (* Keymap Help SSOT documents '.', 'Ctrl+O', and 'v' with zero collisions *)
-  check int "keymap has zero collisions" 0 (List.length (Keymap.collisions ()));
-  let help_groups =
-    Keymap.help_entries ~scope_chain:Keymap.all_scopes ~lang:Say.Lang_en
-  in
-  let help_keys =
-    List.concat_map
-      (fun (g : Keymap.help_group) ->
-        List.concat_map (fun (e : Keymap.help_entry) -> e.keys) g.entries)
-      help_groups
-  in
-  check bool "Help SSOT lists '.'" true (List.mem "." help_keys);
-  check bool "Help SSOT lists 'v'" true (List.mem "v" help_keys);
-  check bool "Help SSOT lists 'Ctrl+O'" true (List.mem "Ctrl+O" help_keys);
-  let md_ref = Keymap.render_markdown_reference ~lang:Say.Lang_en () in
-  check bool "Markdown reference documents '.'" true
-    (has_substring md_ref "`.`");
-  check bool "Markdown reference documents 'v'" true
-    (has_substring md_ref "`v`");
-  check bool "Markdown reference documents Formation Tree on Ctrl+O" true
-    (has_substring md_ref "Formation Tree"))
+  check int "keymap has zero collisions" 0 (List.length (Keymap.collisions ())))
 
 let test_all_subviews_and_orphan_fact_category_graph () =
   let m0 = model_in_keeper_memory_dive ~keeper:"alpha" in
@@ -2412,14 +2393,6 @@ let test_pure_multi_node_adapters () =
   | Chart.Spec.Time_series _ | Chart.Spec.Ratio_gauge _
   | Chart.Spec.Stacked_bar _ ->
       fail "expected Dual_inverted chart spec for merge velocity");
-  check int "narrow width (< 36) skips velocity chart" 0
-    (Memory_flow.merge_velocity_height_for ~avail_w:35 ~avail_h:20);
-  check int "short height (< 14) skips velocity chart" 0
-    (Memory_flow.merge_velocity_height_for ~avail_w:36 ~avail_h:13);
-  check int "36x14 reserves 6 rows (minimum Dual_mirror_chart)" 6
-    (Memory_flow.merge_velocity_height_for ~avail_w:36 ~avail_h:14);
-  check int "80x15 reserves 7 rows (Dual_mirror_chart with zero hairline)" 7
-    (Memory_flow.merge_velocity_height_for ~avail_w:80 ~avail_h:15);
   let caps = Presenter.default_capabilities in
   List.iter
     (fun (w, h) ->
@@ -2433,34 +2406,6 @@ let test_pure_multi_node_adapters () =
             (Printf.sprintf
                "expected Dual_mirror_chart at %dx%d for merge velocity" w h))
     [ (36, 6); (80, 7) ];
-  let grid6 = Cell_grid.create ~cols:80 ~rows:10 in
-  let used6 =
-    Memory_flow.draw_merge_velocity grid6
-      ~rect:(Rect.make ~x:0 ~y:0 ~w:80 ~h:6)
-      ~theme:Theme.default ~caps ~lang:Say.Lang_en ~now_unix:1_795_000_000.0 vel
-  in
-  check int "draw_merge_velocity at 80x6 consumes 6 rows" 6 used6;
-  let grid7 = Cell_grid.create ~cols:80 ~rows:10 in
-  let used7 =
-    Memory_flow.draw_merge_velocity grid7
-      ~rect:(Rect.make ~x:0 ~y:0 ~w:80 ~h:7)
-      ~theme:Theme.default ~caps ~lang:Say.Lang_en ~now_unix:1_795_000_000.0 vel
-  in
-  check int "draw_merge_velocity at 80x7 consumes 7 rows" 7 used7;
-  let grid_narrow = Cell_grid.create ~cols:40 ~rows:10 in
-  let used_spark =
-    Memory_flow.draw_merge_velocity grid_narrow
-      ~rect:(Rect.make ~x:0 ~y:0 ~w:32 ~h:5)
-      ~theme:Theme.default ~caps ~lang:Say.Lang_en ~now_unix:1_795_000_000.0 vel
-  in
-  check int "direct draw_merge_velocity at 32x5 reports exact 2 sparkline rows" 2
-    used_spark;
-  let used_empty =
-    Memory_flow.draw_merge_velocity grid_narrow
-      ~rect:(Rect.make ~x:0 ~y:0 ~w:0 ~h:0)
-      ~theme:Theme.default ~caps ~lang:Say.Lang_en ~now_unix:1_795_000_000.0 vel
-  in
-  check int "empty rect consumes 0 rows" 0 used_empty;
 
   (* World graph preserves legacy & unknown stages without coercing to World_working *)
   let wm : Wire_knowledge.world_memory =

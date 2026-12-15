@@ -3,6 +3,11 @@ import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import {
+  isKeeperSandboxLogsGqlUrl,
+  keeperSandboxLogsFromLegacy,
+  keeperSandboxLogsVariables,
+} from '../../test-support/keeper-sandbox-logs-graphql'
 import { resetShellStateForTests } from '../../shell/shell-state'
 import {
   KeeperSandboxTerminal,
@@ -159,8 +164,8 @@ describe('KeeperSandboxTerminal', () => {
       if (url.includes('/execute-output/')) {
         return sseStreamResponse([`data: ${JSON.stringify({ type: 'no_task', keeper: 'vm-k' })}\n\n`]).response
       }
-      if (url.includes('/api/v1/gate/keeper-sandbox-logs')) {
-        return Response.json({
+      if (isKeeperSandboxLogsGqlUrl(url)) {
+        return Response.json(keeperSandboxLogsFromLegacy({
           keeper: 'vm-k',
           backend: 'docker',
           state: 'available',
@@ -177,14 +182,14 @@ describe('KeeperSandboxTerminal', () => {
               error: null,
             },
           ],
-        })
+        }))
       }
       return Response.json({}, { status: 404 })
     }))
 
     const view = render(html`<${KeeperSandboxTerminal} keeperName="vm-k" ownership=${{ kind: 'operator' }} />`)
     await waitFor(() => expect(calls.some((u) => u.includes('/execute-output/'))).toBe(true))
-    expect(calls.some((u) => u.includes('/keeper-sandbox-logs'))).toBe(false)
+    expect(calls.some(isKeeperSandboxLogsGqlUrl)).toBe(false)
 
     const disclosure = view.getByTestId('kst-host-logs-disclosure') as HTMLDetailsElement
     disclosure.open = true
@@ -194,7 +199,13 @@ describe('KeeperSandboxTerminal', () => {
       expect(view.getByTestId('kst-host-log-instance').textContent).toContain('container booted ok')
     })
     expect(view.getByTestId('kst-host-log-instance').textContent).toContain('minor stderr note')
-    expect(calls.some((u) => u.includes('/api/v1/gate/keeper-sandbox-logs?name=vm-k&tail=200'))).toBe(true)
+    // jsdom fires `toggle` itself when `open` is set, and this test fires it once more,
+    // so the read may be asked twice; every ask must name the same Keeper and tail.
+    const logsCalls = calls.filter(isKeeperSandboxLogsGqlUrl)
+    expect(logsCalls.length).toBeGreaterThan(0)
+    for (const call of logsCalls) {
+      expect(keeperSandboxLogsVariables(call)).toEqual({ keeper: 'vm-k', tail: 200 })
+    }
   })
 
   it('caps retained DOM lines at MAX_TERMINAL_LINES and tracks head-dropped count', () => {

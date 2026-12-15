@@ -212,12 +212,12 @@
     const anchor = prior?.beforeBreak || prior;
     const played = prior?.beforeBreak?.played ?? Boolean(prior && (completedVoiceSeq === seq
       || (voiceSource && (!voiceClock || audioCtx.currentTime > voiceClock.first))));
-    const joinedInLead = voiceSource && voiceClock?.joinedInLead && activeSegId === anchor?.id;
     return {
       now: awaitingFirstSnapshot ? now : anchor?.now ?? now,
       id: anchor?.id,
       played,
-      witnessed: !awaitingFirstSnapshot && !played && (anchor?.witnessed || joinedInLead),
+      witnessed: !awaitingFirstSnapshot && !played && anchor?.witnessed,
+      joined: !awaitingFirstSnapshot && !played ? anchor?.joined : null,
     };
   }
 
@@ -2022,7 +2022,10 @@
     stopVoice();
     const ctx = ensureAudioContext();
     if (!ctx) return;
-    const turn = fromStart ? { seq: mySeq, id: activeSegId, channel: activeChannelId } : null;
+    const newTurn = () => ({ seq: mySeq, id: activeSegId, channel: activeChannelId });
+    let turn = fromStart ? newTurn() : null;
+    const rejoin = observation?.recovered && observation.id === activeSegId
+      && observation.channel === activeChannelId ? observation.joined : null;
     continuousVoice = turn;
     const currentTurn = () => mySeq === seq && tuned && (!turn || turn === continuousVoice);
     async function decode(source, pending, sealed) {
@@ -2093,8 +2096,17 @@
     let startOffset = liveOffset;
     let catchupRate = 1.0;
     let catchupSec = 0;
+    // The relay can take over before the first download has decoded. Only
+    // the returned recording can tell us whether the listener joined in silence.
+    const opening = !turn && !restoring && Number.isFinite(rejoin) && current?.kind === "voice"
+      ? speechBounds(decoded, true) : null;
+    const unheard = Number.isFinite(opening?.firstSample) && rejoin * decoded.sampleRate <= opening.firstSample;
+    if (unheard) {
+      turn = newTurn();
+      continuousVoice = turn;
+    }
     const { onset, end: speechEnd, firstSample, lastSample } = musicIntro
-      ? { onset: null, end: decoded.duration } : speechBounds(decoded, Boolean(turn));
+      ? { onset: null, end: decoded.duration } : unheard ? opening : speechBounds(decoded, Boolean(turn));
     // Handover can preserve the tail across music, but the next voice
     // or an idle station replaces this audio immediately.
     const canDeferTrack = lastSyncOnAir?.up_next?.[0]?.kind === "track";
@@ -2192,11 +2204,7 @@
     };
     // Starting a padded recording does not mean the first word has played.
     const first = Number.isFinite(firstSample) ? timeAt(firstSample / decoded.sampleRate) : at;
-    // A first poll can land in the silence before speech. A late join that
-    // merely rewound to the opening for catch-up does not count.
-    const joinedInLead = !restoring && current?.kind === "voice"
-      && Number.isFinite(firstSample) && liveOffset * decoded.sampleRate <= firstSample;
-    voiceClock = hasCtxClock ? { at, first, joinedInLead, wall: performance.now(), bus, timeAt, end: timeAt(end) } : null;
+    voiceClock = hasCtxClock ? { at, first, wall: performance.now(), bus, timeAt, end: timeAt(end) } : null;
     syncCue(lastSyncOnAir);
     refreshVisibleMeter();
   }
@@ -3041,6 +3049,13 @@
       const last = recovery && awaitingFirstSnapshot ? null : recovery || prior;
       const witnessed = Boolean(opts?.download || (last
         && (last.id === seg?.id ? last.witnessed : last.now <= seg?.started_at)));
+      // Keep the first observed position through repeated polls, including
+      // when a break interrupts decoding. A tab return is a new live join.
+      if (stamp && !onAir.continuity && !awaitingFirstSnapshot && seg?.kind === "voice" && stamp.id === seg.id) {
+        const same = last?.id === seg.id;
+        stamp.joined = same && Number.isFinite(last.joined) ? last.joined : seg.elapsed + observedDrift;
+        stamp.recovered = same && Boolean(recovery || last.recovered);
+      }
       observation = stamp && { ...stamp, witnessed };
       const stage = onAir.stage || null;
       const restoring = fresh && awaitingFirstSnapshot;

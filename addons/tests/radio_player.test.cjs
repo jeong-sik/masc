@@ -710,6 +710,33 @@ test("a tune-in during the silent lead still hears the first word after an emerg
   }
 });
 
+test("a station break keeps the original tune-in time even if decoding was slow or unfinished", async () => {
+  for (const [join, drift, pending, expected] of [
+    [0.25, 0, true, 0.92], [0.25, 0, false, 0.92], [0.25, 1.5, true, 12], [3, 0, true, 12],
+  ]) {
+    const r = receiver();
+    r.radio.sync(station(100 + join, voice(30, join)), drift);
+    await flush();
+    const first = r.decodes.shift();
+    r.advance(1.2);
+    r.radio.sync(station(101.2 + join + drift, voice(30, join + drift + 1.2)));
+    if (!pending) first(speech(30));
+    await flush();
+    r.advance(0.02);
+    r.radio.sync(bridge(101.22 + join + drift));
+    r.radio.sync({ ...station(110, null), continuity: true });
+    if (pending) first(speech(30));
+    await flush();
+    r.decodes.length = 0;
+    r.radio.sync(station(112, voice(30, 12)));
+    await flush();
+    if (r.decodes.length) r.decodes.shift()(speech(30));
+    await flush();
+    assert.equal(r.starts.at(-1).offset, expected, JSON.stringify({ join, drift, pending }));
+    r.radio.stop();
+  }
+});
+
 test("a suspended station break remembers the spoken voice but retires its old clock", async () => {
   const r = receiver();
   r.radio.sync(station(95, song(20)));

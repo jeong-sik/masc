@@ -2384,6 +2384,49 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertEqual(retry.args, first.args)
         self.assertEqual(await self._pump_invitations(), [])
 
+    async def test_live_invitation_not_dispatched_before_reinstall_uses_cue_once(self):
+        await self.air.speak(actor="host-a", text="Your thoughts?", consent=True, ask_guest="guest-c")
+        await self._restart_for_panel(connected=False)
+        self.assertEqual(await self._pump_invitations(), [])
+        sent = await self._pump_invitations()
+        self.assertEqual([call.args[3] for call in sent], ["cue"])
+        self.assertEqual(sent[0].kwargs["context"], {"channel": "main"})
+        self.assertEqual(await self._pump_invitations(), [])
+
+    async def test_live_invitation_local_refusal_before_reinstall_uses_cue_once(self):
+        import patchbay_signal
+        from worker import deliver_signal
+
+        await self.air.speak(actor="host-a", text="Your thoughts?", consent=True, ask_guest="guest-c")
+        sig, = [s for s in self.store.due_signals(self.now) if s["kind"] == SignalKind.PANEL_ASK]
+        with patch("worker.deliver", side_effect=patchbay_signal.NotSent()):
+            await deliver_signal(self.air, self.root, 8935, "radio", sig)
+        self.now += 2
+        await self._restart_for_panel(connected=False)
+        self.assertEqual(await self._pump_invitations(), [])
+        self.assertEqual([call.args[3] for call in await self._pump_invitations()], ["cue"])
+        self.assertEqual(await self._pump_invitations(), [])
+
+    async def test_live_invitation_local_refusal_after_lost_receipt_keeps_original_route(self):
+        import patchbay_signal
+        from worker import deliver_signal
+
+        await self.air.speak(actor="host-a", text="Your thoughts?", consent=True, ask_guest="guest-c")
+        first, = await self._pump_invitations(receipt=None)
+        self.now += 2
+        sig, = [s for s in self.store.due_signals(self.now) if s["kind"] == SignalKind.PANEL_ASK]
+        with patch("worker.deliver", side_effect=patchbay_signal.NotSent()):
+            await deliver_signal(self.air, self.root, 8935, "radio", sig)
+        self.now += 4
+        await self._restart_for_panel(connected=False)
+        self.assertEqual(await self._pump_invitations(), [])
+        self.now += 1
+        self.assertEqual(await self._pump_invitations(), [])
+        self.now += 1
+        await self._restart_for_panel(connected=True)
+        retry, = await self._pump_invitations()
+        self.assertEqual(retry.args[3:5], first.args[3:5])
+
     async def test_live_invitation_keeps_its_assigned_return_after_panel_removal(self):
         self.air.wired_outputs.add("return-guest-c")
         self.store.configure_returns(self.config.station, self.air.wired_outputs)

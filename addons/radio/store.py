@@ -589,7 +589,7 @@ class RadioStore:
         if "live_retry_base" not in signals:
             self.db.execute("ALTER TABLE signals ADD COLUMN live_retry_base INTEGER")
         if "reserved" not in signals:
-            # 1: a prepared panel invitation that no attempt has handed to the
+            # 1: a private panel invitation that no attempt has handed to the
             # transport. A row written before this column may have been sent.
             self.db.execute("ALTER TABLE signals ADD COLUMN reserved INTEGER NOT NULL DEFAULT 0")
 
@@ -3618,7 +3618,7 @@ class RadioStore:
                 (signal_id,),
             )
             payload = json.loads(row["payload_json"])
-            del payload["prepare"]
+            payload.pop("prepare", None)
             self.enqueue_signal(binding="cue", kind=SignalKind.PANEL_ASK, payload=payload,
                                 dedup_key=f"ask:{payload['ask_id']}", now=now)
         return True
@@ -3658,17 +3658,21 @@ class RadioStore:
                     """,
                     (coalesce_key, sig_id),
                 )
+            # A live private invitation can also lose its output before its
+            # first send. Its live retry window has already started.
+            private_ask = kind == SignalKind.PANEL_ASK and binding != "cue"
+            live_base = 0 if private_ask and not payload.get("prepare") else None
             cur = self.db.execute(
                 """
                 INSERT INTO signals(
                     id, binding, kind, priority, coalesce_key, payload_json,
-                    created_at, attempts, next_attempt_at, reserved
-                ) VALUES(?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+                    created_at, attempts, next_attempt_at, reserved, live_retry_base
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET terminal_error=NULL, next_attempt_at=excluded.next_attempt_at
                 WHERE delivered_at IS NULL AND terminal_error=?
                 """,
                 (sig_id, binding, kind.value, prio, coalesce_key, json.dumps(payload, ensure_ascii=False),
-                 ts, ts, int(kind == SignalKind.PANEL_ASK and payload.get("prepare") is True), restore_reason),
+                 ts, ts, int(private_ask), live_base, restore_reason),
             )
             inserted = cur.rowcount == 1
             # Signal identity always includes the original role. Save the wire

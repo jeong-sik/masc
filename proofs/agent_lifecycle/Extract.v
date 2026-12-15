@@ -14,4 +14,5 @@ Extraction "agent_lifecycle_laws.ml"
   Slot.change
   Handoff.validate
   Fork.evidence Fork.view
-  Authority.permitted Authority.destination.
+  Authority.permitted Authority.destination
+  Prompt.verify.

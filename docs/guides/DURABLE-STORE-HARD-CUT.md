@@ -339,6 +339,23 @@ unavailable, now as a missing file beside its mirror.
 
 ### Execution journals
 
+Keep the execution locator with its matching journal and checkpoint. Stop
+writers and preserve them together before replacing the build. A prompted
+Agent Core run publishes a version 2 locator. The `prompt` object records
+the user message index and a SHA-256 digest covering the run ID, index and
+message. A scope-only locator still identifies a journal for projection or
+a turn without a caller prompt. It cannot prove the original input for a
+prompted restart. A build that only understands scope-only locators cannot
+read the new records. Upgrade readers and writers together.
+
+If `execution_store.resume` refuses the input, restore the exact locator and
+checkpoint for that call. A Keeper request records `locator.json` alongside
+its journal directory. A native call carries the locator in its operation
+record. If the input evidence is missing, preserve the journal and inspect
+its terminal and tool effects before deciding whether to start a separate
+call. Reissuing a prompt can repeat an effect. Never edit the index or
+rebuild a binding from the first or last user message.
+
 An execution journal is an `events.v1.wal` file. A Keeper request keeps one at
 `.masc/keepers/<keeper>/request-executions/<call ID>/journal/`, and a native
 call keeps one at `native-executions/<call ID>/` under its session directory,

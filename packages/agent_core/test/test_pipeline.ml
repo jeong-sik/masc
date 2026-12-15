@@ -1776,6 +1776,13 @@ let test_mock_multi_tool_response () =
   | Error _ -> Alcotest.fail "expected ok"
 ;;
 
+(* Manually interrupted runs have the same prompt evidence as the
+   locator published by a fresh public run. *)
+let input_locator scope text =
+  Internal_scope.bind_input (Internal_scope.scope_locator scope)
+    ~index:0 (Types.user_msg text)
+;;
+
 let with_execution_test_dir prefix f =
   Eio_main.run
   @@ fun env ->
@@ -2922,7 +2929,7 @@ let test_native_parent_cancellation ?(resumed = false) ?(tracer = Tracing.null) 
         match Internal_writer.run ~codec ~dir (fun ~sw:_ writer ->
           match Internal_scope.start ~writer ~agent_name:"native-parent-cancel" with
           | Ok scope -> Internal_scope.scope_locator_to_yojson
-              (Internal_scope.scope_locator scope)
+              (input_locator scope "wait for cancellation")
           | Error error -> Alcotest.fail (Internal_scope.error_to_string error)) with
         | Ok locator -> locator
         | Error error -> Alcotest.fail (Internal_writer.scope_failure_to_string error)
@@ -3340,7 +3347,7 @@ let test_agent_run_resumes_tool_without_duplicate_effects
             locator_json
             := Some
                  (Internal_scope.scope_locator_to_yojson
-                    (Internal_scope.scope_locator scope));
+                    (input_locator scope "run the tool"));
             let turn =
               match Internal_scope.open_turn scope ~ordinal:0 with
               | Ok turn -> turn
@@ -3484,7 +3491,7 @@ let test_agent_run_resumes_tool_without_duplicate_effects
        then (
          (* Fail-closed: a resume prompt that does not match the run's original
             prompt is rejected before the durable scope reopens. The rejection
-            short-circuits [resume_user_input] ahead of any journal I/O, so the
+            short-circuits [Agent_input.prepare] ahead of any journal I/O, so the
             settled tool effect is never rerun. *)
          (match run_result with
           | Error
@@ -3649,7 +3656,7 @@ let test_resume_restores_tool_admission ~settled () =
             locator_json
             := Some
                  (Internal_scope.scope_locator_to_yojson
-                    (Internal_scope.scope_locator scope));
+                    (input_locator scope "run the tool"));
             let turn = scope_ok (Internal_scope.open_turn scope ~ordinal:0) in
             let provider =
               scope_ok (Internal_scope.open_provider_attempt turn ~ordinal:0 binding)
@@ -4035,13 +4042,8 @@ let test_unattempted_legacy_invocation_requires_typed_readmission () =
        | Error failure -> Alcotest.fail (Internal_writer.scope_failure_to_string failure))
 ;;
 
-(* A context injector appends User-role messages during a turn (see
-   [Agent_turn.apply_context_injection]); after such a turn the latest User
-   message in the restored checkpoint is the injected one, not the run's
-   original prompt. Resume must match the original prompt (at the base-messages
-   boundary), so it succeeds even though a later injected User message differs.
-   Reverting [resume_user_input] to a latest-User-message scan makes this fail:
-   the injected message no longer equals the resume prompt. *)
+(* Context injection may append a different User message. The locator
+   still names the exact original input. *)
 let test_agent_run_resume_ignores_injected_user_context_message () =
   test_agent_run_resumes_tool_without_duplicate_effects
     ~settled:true
@@ -4183,7 +4185,7 @@ let test_agent_run_resumes_settled_closed_turn
             locator_json
             := Some
                  (Internal_scope.scope_locator_to_yojson
-                    (Internal_scope.scope_locator scope));
+                    (input_locator scope "run the tool"));
             let turn =
               match Internal_scope.open_turn scope ~ordinal:0 with
               | Ok turn -> turn
@@ -4471,7 +4473,7 @@ let check_advanced_settled_terminal_replay
       | Ok value -> value | Error error -> Alcotest.fail (Internal_scope.error_to_string error) in
     (match Internal_writer.run ~codec ~dir (fun ~sw:_ writer ->
        let scope = scope_ok (Internal_scope.start ~writer ~agent_name:config.name) in
-       locator_json := Some (Internal_scope.scope_locator_to_yojson (Internal_scope.scope_locator scope));
+       locator_json := Some (Internal_scope.scope_locator_to_yojson (input_locator scope "finish this request"));
        let turn = scope_ok (Internal_scope.open_turn scope ~ordinal:7) in
        let provider = scope_ok (Internal_scope.open_provider_attempt turn ~ordinal:0 binding) in
        record_durable_provider_response provider persisted;
@@ -4648,7 +4650,7 @@ let test_active_terminal_resumes_committed_checkpoint
   let locator_json = ref None in
   (match Internal_writer.run ~codec:(Internal_codec.of_runtime writer_runtime) ~dir (fun ~sw:_ writer ->
     let scope = scope_ok (Internal_scope.start ~writer ~agent_name:config.name) in
-    locator_json:=Some (Internal_scope.scope_locator_to_yojson (Internal_scope.scope_locator scope));
+    locator_json:=Some (Internal_scope.scope_locator_to_yojson (input_locator scope "finish this request"));
     let turn = scope_ok (Internal_scope.open_turn scope ~ordinal:7) in
     let provider = scope_ok (Internal_scope.open_provider_attempt turn ~ordinal:0 binding) in
     record_durable_provider_response provider response;
@@ -4893,7 +4895,7 @@ let test_terminal_stop_reason_owns_tool_content
   let locator_json = ref None in
   (match Internal_writer.run ~codec:(Internal_codec.of_runtime writer_runtime) ~dir (fun ~sw:_ writer ->
     let scope = scope_ok (Internal_scope.start ~writer ~agent_name:config.name) in
-    locator_json:=Some (Internal_scope.scope_locator_to_yojson (Internal_scope.scope_locator scope));
+    locator_json:=Some (Internal_scope.scope_locator_to_yojson (input_locator scope "finish this request"));
     let turn = scope_ok (Internal_scope.open_turn scope ~ordinal:7) in
     let provider = scope_ok (Internal_scope.open_provider_attempt turn ~ordinal:0 binding) in
     record_durable_provider_response provider admitted_response;
@@ -5614,7 +5616,7 @@ let test_agent_run_replays_stale_checkpoint_terminal_settlement () =
               locator_json
               := Some
                    (Internal_scope.scope_locator_to_yojson
-                      (Internal_scope.scope_locator scope));
+                      (input_locator scope "run the durable tool"));
               match
                 Internal.Execution_context.with_agent_scope scope (fun () ->
                   run_pipeline_turn
@@ -5777,7 +5779,7 @@ let test_agent_run_resumes_all_blocked_settled_turn () =
             locator_json
             := Some
                  (Internal_scope.scope_locator_to_yojson
-                    (Internal_scope.scope_locator scope));
+                    (input_locator scope "run the tool"));
             let turn =
               match Internal_scope.open_turn scope ~ordinal:0 with
               | Ok turn -> turn
@@ -5972,7 +5974,7 @@ let test_agent_run_resume_fires_on_yield () =
             locator_json
             := Some
                  (Internal_scope.scope_locator_to_yojson
-                    (Internal_scope.scope_locator scope));
+                    (input_locator scope "run the tool"));
             let turn =
               match Internal_scope.open_turn scope ~ordinal:0 with
               | Ok turn -> turn

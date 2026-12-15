@@ -141,3 +141,17 @@ module Authority :
     ('a1 -> 'a1 -> bool) -> use -> 'a1 option -> 'a1 option -> 'a2 option ->
     'a3 option -> ('a2, 'a3) target
  end
+
+module Prompt :
+ sig
+  type decision =
+  | Valid
+  | Unbound
+  | Missing
+  | Changed
+  | Different
+
+  val verify :
+    ('a1 -> 'a2 option) -> ('a1 -> 'a2 -> 'a3) -> ('a3 -> 'a3 -> bool) ->
+    ('a2 -> 'a4 -> bool) -> ('a1 * 'a3) option -> 'a4 option -> decision
+ end

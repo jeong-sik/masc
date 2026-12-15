@@ -907,3 +907,84 @@ Proof.
 Qed.
 End Caller.
 End Authority.
+
+Module Prompt.
+Inductive decision := Valid | Unbound | Missing | Changed | Different.
+
+Section Replay.
+Context {Index Message Digest Content : Type}.
+Variable lookup : Index -> option Message.
+Variable fingerprint : Index -> Message -> Digest.
+Variable same : Digest -> Digest -> bool.
+Variable matches : Message -> Content -> bool.
+
+(** A plain scope can continue a low-level turn without a caller prompt.
+    A prompted replay must have an exact binding. A bound scope also
+    checks its stored message when entered by a low-level driver. *)
+Definition verify (binding : option (Index * Digest)) (supplied : option Content) :=
+  match binding with
+  | None => match supplied with None => Valid | Some _ => Unbound end
+  | Some (i, expected) =>
+    match lookup i with
+    | None => Missing
+    | Some stored =>
+      if same expected (fingerprint i stored) then
+        match supplied with
+        | None => Valid
+        | Some prompt => if matches stored prompt then Valid else Different
+        end
+      else Changed
+    end
+  end.
+
+Theorem prompted_requires_binding prompt : verify None (Some prompt) = Unbound.
+Proof. reflexivity. Qed.
+
+Theorem prompted_iff binding prompt :
+  verify binding (Some prompt) = Valid <->
+  exists i digest stored, binding = Some (i, digest) /\ lookup i = Some stored /\
+    same digest (fingerprint i stored) = true /\ matches stored prompt = true.
+Proof.
+  split.
+  - destruct binding as [[i d]|]; [|discriminate]. cbn [verify].
+    destruct (lookup i) as [m|] eqn:At; [|discriminate].
+    destruct (same d (fingerprint i m)) eqn:Equal; [|discriminate].
+    destruct (matches m prompt) eqn:Exact; [|discriminate].
+    intro. exists i, d, m. auto.
+  - intros [i [d [m [-> [At [Equal Exact]]]]]].
+    cbn [verify]. now rewrite At, Equal, Exact.
+Qed.
+
+Theorem bound_turn_iff i d :
+  verify (Some (i, d)) None = Valid <->
+  exists m, lookup i = Some m /\ same d (fingerprint i m) = true.
+Proof.
+  split.
+  - cbn [verify]. destruct (lookup i) as [m|] eqn:At; [|discriminate].
+    destruct (same d (fingerprint i m)) eqn:Equal; [|discriminate].
+    intro. exists m. auto.
+  - intros [m [At Equal]]. cbn [verify]. now rewrite At, Equal.
+Qed.
+End Replay.
+
+Section History.
+Context {Message Digest Content : Type}.
+Variable fingerprint : nat -> Message -> Digest.
+Variable same : Digest -> Digest -> bool.
+Variable matches : Message -> Content -> bool.
+Hypothesis self : forall d, same d d = true.
+
+Theorem append_position prefix (stored : Message) suffix :
+  nth_error (prefix ++ stored :: suffix) (length prefix) = Some stored.
+Proof. induction prefix; simpl; auto. Qed.
+
+(** The exact appended position survives earlier conversations and any
+    later context supplied as User messages. *)
+Theorem replay_at_append prefix stored suffix prompt :
+  let i := length prefix in
+  verify (nth_error (prefix ++ stored :: suffix)) fingerprint same matches
+         (Some (i, fingerprint i stored)) (Some prompt) =
+  if matches stored prompt then Valid else Different.
+Proof. cbn [verify]. rewrite append_position, self. reflexivity. Qed.
+End History.
+End Prompt.

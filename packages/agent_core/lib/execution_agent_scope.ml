@@ -24,7 +24,10 @@ type provider_attempt =
   ; node : Event.Node_id.t
   }
 
-type scope_locator = { run_id : Event.Run_id.t }
+type scope_locator =
+  { run_id : Event.Run_id.t
+  ; prompt : Execution_prompt.t option
+  }
 
 type invocation_locator =
   { run_id : Event.Run_id.t
@@ -147,29 +150,45 @@ let require_locator_version fields =
   | Error _ as error -> error
 ;;
 
-let scope_locator scope = { run_id = Journal.run_id scope.run }
+let scope_locator scope = { run_id = Journal.run_id scope.run; prompt = None }
 let scope_locator_run_id (locator : scope_locator) = locator.run_id
+let prompted_locator_version = 2
+
+let bind_input (locator : scope_locator) ~index message =
+  let prompt = Execution_prompt.create
+      ~run_id:(Event.Run_id.to_string locator.run_id) ~index message in
+  { locator with prompt = Some prompt }
+;;
+
+let verify_input (locator : scope_locator) ~messages ~supplied =
+  Execution_prompt.verify ~run_id:(Event.Run_id.to_string locator.run_id)
+    ~messages ~supplied locator.prompt
+;;
 
 let scope_locator_to_yojson (locator : scope_locator) =
-  `Assoc
-    [ "version", `Int locator_version
-    ; "run_id", `String (Event.Run_id.to_string locator.run_id)
-    ]
+  let version, fields =
+    match locator.prompt with
+    | None -> locator_version, []
+    | Some prompt -> prompted_locator_version, ["prompt", Execution_prompt.to_yojson prompt]
+  in
+  `Assoc (("version", `Int version)
+          :: ("run_id", `String (Event.Run_id.to_string locator.run_id)) :: fields)
 ;;
 
 let scope_locator_of_yojson json =
   let open Result_syntax in
   let* fields =
-    Json.object_fields
-      ~context:"execution scope locator"
-      ~required:[ "version"; "run_id" ]
-      ~optional:[]
-      json
-  in
-  let* () = require_locator_version fields in
+    Json.object_fields ~context:"execution scope locator"
+      ~required:["version"; "run_id"] ~optional:["prompt"] json in
+  let* version = Json.int_field "version" fields in
   let* run_id = Json.string_field "run_id" fields in
-  let+ run_id = Event.Run_id.of_string run_id in
-  { run_id }
+  let* run_id = Event.Run_id.of_string run_id in
+  match version, List.assoc_opt "prompt" fields with
+  | v, None when v = locator_version -> Ok {run_id; prompt=None}
+  | v, Some json when v = prompted_locator_version ->
+    let+ prompt = Execution_prompt.of_yojson json in
+    {run_id; prompt=Some prompt}
+  | _ -> Error "execution scope version and input binding disagree"
 ;;
 
 let invocation_locator_to_yojson (locator : invocation_locator) =

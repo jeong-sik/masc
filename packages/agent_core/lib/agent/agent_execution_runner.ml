@@ -72,6 +72,20 @@ let locator_of_yojson = Execution_agent_scope.scope_locator_of_yojson
 let locator_run_id = Execution_agent_scope.scope_locator_run_id
 let locator_scope (locator : locator) = locator
 
+let resume_locator store =
+  match store.mode with
+  | Fresh -> None
+  | Resume (Resume_writer_exit_unproven locator | Resume_after_writer_exit locator) ->
+    Some locator
+;;
+
+let bind_input store ~index message =
+  let on_scope_ready =
+    Option.map (fun persist locator ->
+      persist (Execution_agent_scope.bind_input locator ~index message)) store.on_scope_ready in
+  {store with on_scope_ready}
+;;
+
 let execution_failure detail =
   Provider_failure_attribution.of_core_error
     (Error.Internal ("durable execution: " ^ detail))
@@ -332,7 +346,9 @@ let with_scope ?on_terminal_disposition ?host_stop ~event_bus scope run =
 ;;
 
 let prepare_scope store on_terminal_disposition scope =
-  let locator = Execution_agent_scope.scope_locator scope in
+  let locator = match resume_locator store with
+    | Some original -> original
+    | None -> Execution_agent_scope.scope_locator scope in
   match store.on_scope_ready with
   | None -> Ok ()
   | Some persist ->
@@ -480,10 +496,4 @@ let with_store store agent run =
   match store.mode with
   | Fresh -> with_fresh store agent run
   | Resume resume -> with_resumed store resume agent run
-;;
-
-let is_resume store =
-  match store.mode with
-  | Fresh -> false
-  | Resume _ -> true
 ;;

@@ -145,9 +145,109 @@ let test_save_diagnostics ~refuse () =
   Alcotest.(check int) "one install and one response attempt" 2 !attempts
 ;;
 
+let test_second_prompt ~wrong_first () =
+  Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
+  let runtime = Agent.create_execution_runtime ~sw ~domain_mgr:env#domain_mgr ~domain_count:1
+      |> Result.get_ok in
+  let path = Filename.temp_file "handoff-restore" ".dir" in
+  Sys.remove path;
+  let root = Eio.Path.(env#fs / path) in
+  let fresh = Eio.Path.(root / "original") and copy = Eio.Path.(root / "restart") in
+  List.iter (fun dir -> Eio.Path.mkdirs ~exists_ok:false ~perm:0o700 dir) [fresh;copy];
+  Eio.Switch.on_release sw (fun () -> Eio.Path.rmtree ~missing_ok:true root);
+  let wal dir = Eio.Path.(dir / "events.v1.wal") in
+  let locator = ref None and saved = ref None and calls = ref 0 in
+  let checkpoint_sink (snapshot : Agent.checkpoint_snapshot) =
+    if snapshot.stage = Agent.After_assistant_collected && Option.is_some !locator then (
+      (* Capture the durable prefix while the root is still open. *)
+      saved := Some (Checkpoint.to_string snapshot.checkpoint);
+      List.iter (fun name ->
+        Eio.Path.save ~create:(`Exclusive 0o600) Eio.Path.(copy / name)
+          (Eio.Path.load Eio.Path.(fresh / name))) ["events.v1.wal"; "events.v1.commit"]);
+    Ok () in
+  let transport = Llm_provider.Llm_transport.custom
+      { complete_sync=(fun _ ->
+          incr calls;
+          {response=Ok (Provider_mock.text_response "done" []); latency_ms=None})
+      ; complete_stream=(fun ?on_telemetry:_ ~on_event:_ _ ->
+          Alcotest.fail "replay dispatched a provider") } in
+  let options = {Agent.default_options with transport=Some transport;
+    provider_config=Some (Provider_mock.to_provider_config ())} in
+  let media_store = History.Memory_store.create () in
+  let agent = Agent.create ~media_store ~net:env#net ~options ~checkpoint_sink
+      ~config:(Types.default_config ~model:"test-model") () in
+  let run ?execution_store agent input =
+    Agent.run_with_handoffs ~sw ?execution_store ~targets:[] agent input in
+  let ok = function Ok _ -> () | Error error -> Alcotest.fail (Error.to_string error) in
+  ok (run agent "previous");
+  let store = Agent.execution_store ~runtime ~dir:fresh ~on_scope_ready:(fun value ->
+    locator := Some (Agent.execution_locator_to_yojson value); Ok ()) () in
+  ok (run ~execution_store:store agent "current");
+  let encoded = Option.get !locator in
+  let original = Agent.execution_locator_of_yojson encoded |> Result.get_ok in
+  let checkpoint = Checkpoint.of_string (Option.get !saved) |> Result.get_ok in
+  let restored = Agent.resume ~net:env#net ~media_store ~options ~checkpoint ()
+      |> Result.get_ok in
+  let published = ref None in
+  let reopen locator = Agent.execution_store ~runtime ~dir:copy
+      ~on_scope_ready:(fun value ->
+        published := Some (Agent.execution_locator_to_yojson value); Ok ())
+      ~resume:(Agent.Resume_writer_exit_unproven locator) () in
+  let resume = reopen original in
+  if wrong_first then (
+    let snapshot () =
+      Eio.Path.load (wal copy), Eio.Path.load Eio.Path.(copy / "events.v1.commit") in
+    let before = snapshot () in
+    let rejected = function
+      | Error (Error.Config (Error.InvalidConfig {field="execution_store.resume";_})) -> ()
+      | Error error -> Alcotest.fail (Error.to_string error)
+      | Ok _ -> Alcotest.fail "mismatched prompt reopened the later journal" in
+    rejected (run ~execution_store:resume restored "previous");
+    let fields = Yojson.Safe.Util.to_assoc encoded in
+    let prompt = Yojson.Safe.Util.to_assoc (List.assoc "prompt" fields) in
+    let body = List.remove_assoc "prompt" fields in
+    let replace name value = `Assoc (("prompt", `Assoc
+        ((name, value) :: List.remove_assoc name prompt)) :: body) in
+    let malformed =
+      [ `Assoc body
+      ; `Assoc (("prompt", `Null) :: body)
+      ; `Assoc (("prompt", `Assoc prompt) :: fields)
+      ; replace "index" (`Int (-1))
+      ; replace "sha256" (`String "truncated")
+      ; replace "extra" (`Bool true) ] in
+    List.iter (fun json ->
+      Alcotest.(check bool) "malformed prompt evidence refused" true
+        (Result.is_error (Agent.execution_locator_of_yojson json))) malformed;
+    let reopen_json json = Agent.execution_locator_of_yojson json |> Result.get_ok |> reopen in
+    let plain = `Assoc ["version", `Int 1; "run_id", List.assoc "run_id" fields] in
+    rejected (run ~execution_store:(reopen_json plain) restored "previous");
+    rejected (run ~execution_store:(reopen_json (replace "index" (`Int 0))) restored "previous");
+    rejected (run ~execution_store:(reopen_json (replace "index" (`Int max_int))) restored "current");
+    let changed = reopen_json (replace "sha256" (`String (String.make 64 '0'))) in
+    rejected (Agent.run_turn_stream ~sw ~execution_store:changed ~on_event:ignore restored);
+    let messages = List.mapi (fun i (message : Types.message) ->
+      if i = 2 then {message with metadata=["different", `Bool true]} else message)
+        checkpoint.messages in
+    let altered = Agent.resume ~net:env#net ~media_store ~options
+        ~checkpoint:{checkpoint with messages} () |> Result.get_ok in
+    rejected (run ~execution_store:resume altered "current");
+    Alcotest.(check bool) "refused before publication or journal mutation" true
+      (!published=None && before=snapshot ()));
+  ok (run ~execution_store:resume restored "current");
+  Alcotest.(check bool) "resume republishes the exact locator" true (!published=Some encoded);
+  Alcotest.(check int) "only the two original provider calls" 2 !calls;
+  Alcotest.(check bool) "restored the second completed turn" true
+    ((Agent.state restored).messages = checkpoint.messages &&
+     match Agent.lifecycle restored with Some {status=Completed;_} -> true | _ -> false)
+;;
+
 let () =
   Alcotest.run "Invocation ownership"
-    [ "diagnostics",
+    [ "prompt",
+      [ Alcotest.test_case "resume the second handoff" `Quick (test_second_prompt ~wrong_first:false)
+      ; Alcotest.test_case "refuse the first handoff input" `Quick (test_second_prompt ~wrong_first:true)
+      ]
+    ; "diagnostics",
       [ Alcotest.test_case "committed" `Quick (test_save_diagnostics ~refuse:false)
       ; Alcotest.test_case "refused" `Quick (test_save_diagnostics ~refuse:true)
       ]

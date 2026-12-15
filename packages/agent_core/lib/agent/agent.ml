@@ -209,14 +209,12 @@ let provide_input agent pending response =
 let base_messages = Agent_input.base_messages
 let trace_prompt_of_blocks = Agent_input.trace_prompt_of_blocks
 let validate_user_input_blocks = Agent_input.validate_user_input_blocks
-let append_user_input = Agent_input.append_user_input
 let validate_user_input_metadata = Agent_input.validate_user_input_metadata
 
 let validate_user_input ~input_metadata user_blocks =
   Result.bind (validate_user_input_blocks user_blocks) (fun () ->
     validate_user_input_metadata input_metadata)
 ;;
-let resume_user_input = Agent_input.resume_user_input
 
 (** Per-turn timing observability helper. Emits one structured record
     per turn so operators diagnosing wall-clock timeouts can see
@@ -353,16 +351,9 @@ let run_loop_detailed
       user_blocks
   =
   let open Result_syntax in
-  let resuming =
-    match execution_store with
-    | Some store -> Agent_execution_runner.is_resume store
-    | None -> false
-  in
-  let* user_blocks =
-    if resuming
-    then
-      resume_user_input agent user_blocks |> Result.map_error detailed_error_of_core_error
-    else Ok (append_user_input agent ~metadata:input_metadata user_blocks)
+  let* user_blocks, execution_store =
+    Agent_input.prepare agent ~metadata:input_metadata ~execution_store user_blocks
+    |> Result.map_error detailed_error_of_core_error
   in
   let trace_prompt = trace_prompt_of_blocks user_blocks in
   with_raw_trace_run_result
@@ -1036,17 +1027,9 @@ module Advanced = struct
         user_blocks
     =
     let open Result_syntax in
-    let resuming =
-      match execution_store with
-      | Some store -> Agent_execution_runner.is_resume store
-      | None -> false
-    in
-    let* user_blocks =
-      if resuming
-      then
-        resume_user_input agent user_blocks
-        |> Result.map_error detailed_error_of_core_error
-      else Ok (append_user_input agent ~metadata:input_metadata user_blocks)
+    let* user_blocks, execution_store =
+      Agent_input.prepare agent ~metadata:input_metadata ~execution_store user_blocks
+      |> Result.map_error detailed_error_of_core_error
     in
     let trace_prompt = trace_prompt_of_blocks user_blocks in
     with_raw_trace_run_classified_result
@@ -1160,6 +1143,9 @@ module Advanced = struct
         ~on_tool_boundary
         agent
     =
+    let open Result_syntax in
+    let* () = Agent_input.verify_continuation agent execution_store
+        |> Result.map_error detailed_error_of_core_error in
     with_raw_trace_run_classified_result
       ~error_to_string:(fun detailed -> Error.to_string detailed.error)
       ~classify_success:classify_trace_success
@@ -1243,6 +1229,9 @@ let run_turn_stream_detailed ~sw ?clock ~on_event ?on_telemetry ?execution_store
       | `TerminalToolCompleted receipt -> Agent_lifecycle_events.Completed receipt.Terminal_tool_receipt.response
       | `ToolsExecuted -> Agent_lifecycle_events.Yielded {turn=agent.state.turn_count})
   @@ fun () ->
+  let open Result_syntax in
+  let* () = Agent_input.verify_continuation agent execution_store
+      |> Result.map_error detailed_error_of_core_error in
   Agent_invocation.single_turn agent @@ fun () ->
   let run ~sw () =
     match Pipeline.resolve_turn_frontier agent with

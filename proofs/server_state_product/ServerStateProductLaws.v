@@ -5,6 +5,7 @@
     Scope of extracted OCaml code ([lib/server_state_product_laws/]):
     - Dimension 1 ([lifecycle_phase], [lifecycle_event], [lifecycle_transition],
       [lifecycle_apply_event], [lifecycle_apply_event_lossy])
+    - Lazy tasks ([Inventory.may_start], [Inventory.outstanding], [Inventory.remove])
     - Dimension 3 ([readiness_phase], [readiness_event], [readiness_transition],
       [readiness_apply_event], [readiness_apply_event_lossy])
     - Cross-dimension invariants ([invariant_violation], [product_core],
@@ -268,6 +269,75 @@ Definition derive_startup_phase (s : product_core) : startup_phase :=
     end
   | Lp_stopped => Sp_blocking
   end.
+
+(** A lazy task is accepted once per inventory. All releases below
+    require name equality in the same batch. The caller owns the
+    identity of a batch and serializes publication of a new inventory. *)
+Module Inventory.
+Section Names.
+Context {A : Type}.
+Variable eqb : A -> A -> bool.
+Definition outstanding name (tasks : list A) := existsb (eqb name) tasks.
+Fixpoint unique (tasks : list A) :=
+  match tasks with
+  | [] => true
+  | task :: rest => negb (outstanding task rest) && unique rest
+  end.
+
+Definition may_start (pending incoming : list A) :=
+  match pending with [] => unique incoming | _ :: _ => false end.
+
+Definition remove name (tasks : list A) :=
+  filter (fun task => negb (eqb name task)) tasks.
+
+Variable exact : forall x y, eqb x y = true <-> x = y.
+
+Theorem outstanding_iff name tasks :
+  outstanding name tasks = true <-> In name tasks.
+Proof.
+  unfold outstanding. rewrite existsb_exists. split.
+  - intros [x [Member Match]]. apply exact in Match. now subst.
+  - intro Member. exists name. rewrite exact. auto.
+Qed.
+
+Theorem may_start_iff pending incoming :
+  may_start pending incoming = true <-> pending = [] /\ NoDup incoming.
+Proof.
+  destruct pending as [|x xs]; [|split; [discriminate|intros [Eq _]; discriminate]].
+  unfold may_start.
+  induction incoming as [|x xs IH].
+  - split; [intros; split; auto; constructor|reflexivity].
+  - simpl. rewrite andb_true_iff, negb_true_iff, IH.
+    assert (NotIn : outstanding x xs = false <-> ~ In x xs).
+    { rewrite <- outstanding_iff. destruct (outstanding x xs); intuition discriminate. }
+    rewrite NotIn. split.
+    + intros [Not [Eq ND]]. split; [reflexivity|now constructor].
+    + intros [_ ND]. inversion ND; subst. auto.
+Qed.
+
+Theorem remove_iff name other tasks :
+  In other (remove name tasks) <-> In other tasks /\ name <> other.
+Proof.
+  unfold remove. rewrite filter_In, negb_true_iff, <- (exact name other).
+  destruct (eqb name other); intuition discriminate.
+Qed.
+
+Theorem consume_once name tasks :
+  outstanding name (remove name tasks) = false.
+Proof.
+  destruct (outstanding name (remove name tasks)) eqn:Left; [|reflexivity].
+  apply outstanding_iff in Left. apply remove_iff in Left. tauto.
+Qed.
+
+Theorem remove_commutes a b tasks :
+  remove a (remove b tasks) = remove b (remove a tasks).
+Proof.
+  unfold remove. induction tasks as [|x xs IH]; [reflexivity|].
+  simpl. destruct (eqb a x) eqn:Ax, (eqb b x) eqn:Bx; simpl;
+    rewrite ?Ax, ?Bx, IH; reflexivity.
+Qed.
+End Names.
+End Inventory.
 
 (** * 4. Proof-only rank and server transitions *)
 

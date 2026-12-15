@@ -1,4 +1,28 @@
 
+(** val negb : bool -> bool **)
+
+let negb = function
+| true -> false
+| false -> true
+
+
+
+(** val existsb : ('a1 -> bool) -> 'a1 list -> bool **)
+
+let existsb f =
+  let rec existsb0 = function
+  | [] -> false
+  | a :: l0 -> (||) (f a) (existsb0 l0)
+  in existsb0
+
+(** val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list **)
+
+let filter f =
+  let rec filter0 = function
+  | [] -> []
+  | x :: l0 -> if f x then x :: (filter0 l0) else filter0 l0
+  in filter0
+
 type lifecycle_phase =
 | Lp_booting
 | Lp_serving
@@ -230,3 +254,31 @@ let derive_startup_phase s =
      | Rp_not_ready -> Sp_blocking
      | Rp_ready -> Sp_ready)
   | Lp_stopped -> Sp_blocking
+
+module Inventory =
+ struct
+  (** val outstanding : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 list -> bool **)
+
+  let outstanding eqb name tasks =
+    existsb (eqb name) tasks
+
+  (** val unique : ('a1 -> 'a1 -> bool) -> 'a1 list -> bool **)
+
+  let unique eqb =
+    let rec unique0 = function
+    | [] -> true
+    | task :: rest -> (&&) (negb (outstanding eqb task rest)) (unique0 rest)
+    in unique0
+
+  (** val may_start : ('a1 -> 'a1 -> bool) -> 'a1 list -> 'a1 list -> bool **)
+
+  let may_start eqb pending incoming =
+    match pending with
+    | [] -> unique eqb incoming
+    | _ :: _ -> false
+
+  (** val remove : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 list -> 'a1 list **)
+
+  let remove eqb name tasks =
+    filter (fun task -> negb (eqb name task)) tasks
+ end

@@ -4707,9 +4707,9 @@ let test_retention_does_not_hold_restoration () =
     (fun () ->
       Server_startup_state.reset ();
       Server_startup_state.mark_state_ready () |> Result.get_ok;
-      Server_startup_state.prepare_lazy_tasks
+      let batch = Server_startup_state.prepare_lazy_tasks
         ~tasks:(Server_runtime_bootstrap.lazy_startup_task_names ())
-      |> Result.get_ok;
+      |> Result.get_ok in
       Eio_main.run (fun _ ->
         Eio.Switch.run (fun sw ->
           let entered, entered_r = Eio.Promise.create () in
@@ -4724,7 +4724,7 @@ let test_retention_does_not_hold_restoration () =
           Eio.Promise.await entered;
           Alcotest.(check bool) "pending restoration remains observable"
             false (Server_startup_state.pending_lazy_tasks () = []);
-          Server_startup_state.finish_lazy_task ~task:"restore_sessions";
+          Server_startup_state.finish_lazy_task ~batch ~task:"restore_sessions";
           Alcotest.(check (list string)) "held retention does not hold the barrier"
             [] (Server_startup_state.pending_lazy_tasks ());
           let state = Server_startup_state.snapshot () in
@@ -5138,11 +5138,11 @@ let test_startup_state_json () =
   Server_startup_state.reset ();
   Server_startup_state.mark_state_ready ()
   |> Result.get_ok;
-  Server_startup_state.prepare_lazy_tasks
+  let batch = Server_startup_state.prepare_lazy_tasks
     ~tasks:[ "restore_sessions"; "keeper_bootstrap" ]
-  |> Result.get_ok;
-  Server_startup_state.finish_lazy_task ~task:"restore_sessions";
-  Server_startup_state.fail_lazy_task ~task:"keeper_bootstrap"
+  |> Result.get_ok in
+  Server_startup_state.finish_lazy_task ~batch ~task:"restore_sessions";
+  Server_startup_state.fail_lazy_task ~batch ~task:"keeper_bootstrap"
     ~error:"keeper failed";
   let json = Server_startup_state.to_yojson () in
   Alcotest.(check string) "phase becomes degraded" "degraded"
@@ -5171,11 +5171,11 @@ let test_startup_state_catalog_degraded_survives_lazy_activation () =
   Server_startup_state.reset ();
   Server_startup_state.mark_state_ready ()
   |> Result.get_ok;
-  Server_startup_state.prepare_lazy_tasks ~tasks:[ "restore_sessions" ]
-  |> Result.get_ok;
+  let batch = Server_startup_state.prepare_lazy_tasks ~tasks:[ "restore_sessions" ]
+  |> Result.get_ok in
   Server_startup_state.mark_degraded
     ~error:"startup catalog validation failed: synthetic";
-  Server_startup_state.finish_lazy_task ~task:"restore_sessions";
+  Server_startup_state.finish_lazy_task ~batch ~task:"restore_sessions";
   let current = Server_startup_state.snapshot () in
   Alcotest.(check string) "phase stays degraded after lazy task completes"
     "degraded"
@@ -5196,7 +5196,7 @@ let test_startup_state_concurrent_lazy_completions_preserve_all_updates () =
       for _iteration = 1 to 32 do
         Server_startup_state.reset ();
         Server_startup_state.mark_state_ready () |> Result.get_ok;
-        Server_startup_state.prepare_lazy_tasks ~tasks |> Result.get_ok;
+        let batch = Server_startup_state.prepare_lazy_tasks ~tasks |> Result.get_ok in
         let ready = Atomic.make 0 in
         let workers =
           List.map
@@ -5206,7 +5206,7 @@ let test_startup_state_concurrent_lazy_completions_preserve_all_updates () =
                 while Atomic.get ready < List.length tasks do
                   Domain.cpu_relax ()
                 done;
-                Server_startup_state.finish_lazy_task ~task))
+                Server_startup_state.finish_lazy_task ~batch ~task))
             tasks
         in
         List.iter Domain.join workers;
@@ -5791,7 +5791,7 @@ let test_startup_state_lazy_inventory_does_not_publish_readiness () =
      Server_startup_state.prepare_lazy_tasks
        ~tasks:[ "restore_sessions" ]
    with
-   | Ok () -> ()
+   | Ok _ -> ()
    | Error error ->
      Alcotest.fail
        (Server_startup_state.lazy_prepare_error_to_string error));

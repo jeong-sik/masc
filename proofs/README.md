@@ -59,9 +59,9 @@ module paths are excluded from the run.
 | `chat_operation_reducer` | `proofs/chat_operation_reducer/ChatOperationReducerLaws.v` | `lib/keeper_chat_operations/keeper_chat_operation_reducer_laws.{ml,mli}` | `lib/keeper_chat_operations/keeper_chat_operation_reducer.ml`, `keeper_chat_operation.ml` | 31 |
 | `keeper_heartbeat` | `proofs/keeper_heartbeat/KeeperHeartbeatLaws.v` | `lib/keeper_heartbeat_laws/keeper_heartbeat_laws.{ml,mli}` | `lib/keeper/keeper_stimulus_wake_policy.ml`, `lib/keeper/keeper_keepalive_signal.ml` | 19 |
 | `keeper_cycle` | `proofs/keeper_cycle/KeeperCycleLaws.v` | `lib/keeper_heartbeat_laws/keeper_cycle_laws.{ml,mli}` | [`lib/keeper/keeper_world_observation.ml`](../docs/guides/KEEPER-CYCLE-MODEL-CORRESPONDENCE.md), `lib/keeper/keeper_heartbeat_loop.ml`, `lib/keeper/keeper_keepalive_signal.ml` | 63 |
-| `server_state_product` | `proofs/server_state_product/ServerStateProductLaws.v` | `lib/server_state_product_laws/server_state_product_laws.{ml,mli}` | `lib/server_state_product.ml` | 23 |
+| `server_state_product` | `proofs/server_state_product/ServerStateProductLaws.v` | `lib/server_state_product_laws/server_state_product_laws.{ml,mli}` | `lib/server_state_product.ml` | 28 |
 | `tool_dispatch` | `proofs/tool_dispatch/ToolDispatchLaws.v` | `lib/tool_dispatch_laws/tool_dispatch_laws.{ml,mli}` | `lib/tool/dispatch_outcome.ml`, `lib/tool/tool_dispatch.ml` | 28 |
-| `runtime_concurrency` | `proofs/runtime_concurrency/RuntimeConcurrencyLaws.v` | `lib/runtime_concurrency_laws/runtime_concurrency_laws.{ml,mli}` | `lib/eio_context/eio_context.ml`, `lib/dashboard/dashboard_cache.ml` | 35 |
+| `runtime_concurrency` | `proofs/runtime_concurrency/RuntimeConcurrencyLaws.v` | `lib/runtime_concurrency_laws/runtime_concurrency_laws.{ml,mli}` | `lib/eio_context/eio_context.ml`, `lib/dashboard/dashboard_cache.ml` | 48 |
 | `keeper_scheduling` | `proofs/keeper_scheduling/KeeperSchedulingLaws.v` | `lib/keeper_scheduling_laws/keeper_scheduling_laws.{ml,mli}` | `lib/keeper/keeper_owner.ml`, `keeper_official_client_retained_results.ml`, `keeper_client_tool_outbox.ml` | 24 |
 | `writer_recovery` | `proofs/writer_recovery/WriterRecoveryLaws.v` | `lib/librarian/librarian_recovery_laws.{ml,mli}` | `librarian_store.ml`, `librarian_log_store.ml`, `librarian_machine.ml` and `keeper_memory_snapshot_file.ml` | 126 |
 | `writer_questions` | `proofs/writer_questions/WriterQuestionLaws.v` | `lib/librarian/librarian_question_laws.{ml,mli}` | `lib/librarian/librarian_machine.ml` and `librarian_plan.ml` | 58 |
@@ -524,6 +524,32 @@ payload would select a different Task. `test_mcp_server_eio_tool_dispatch`
 checks the committed rows. `test_keeper_wiki_dispatch` exercises the
 Wiki descriptor and outer observation. `test_keeper_registered_dispatch`
 isolates the route, registry, hooks, span and tag callback.
+
+### Startup task completions
+
+`Server_runtime_bootstrap` reserves the same plan it starts. The
+reservation requires distinct names and no earlier pending inventory.
+The atomic state contains a private batch token and the public startup
+view. Reset and a new reservation allocate different tokens. A worker
+publishes its success or error through `Runtime_concurrency_laws.settle_slot`
+only for the current token and a pending name. A failed compare-and-set
+repeats both checks. A duplicate or late error cannot degrade the new boot.
+
+[Startup.accounting](runtime_concurrency/Composition.v) shows that after
+any finite sequence of results the remaining names are exactly the
+original names with no current delivery. `readiness_barrier` relates the
+remaining names to the public phase. Once serving, reaching `Ready`
+requires delivery for every task and no recorded error. Finishing a task
+cannot publish readiness. The separate `state_ready` flag can be true
+while the phase is `Lazy` or `Degraded`.
+
+The projection covers the startup observer's blocking and serving
+states. Its input is a linearization of reads and successful atomic
+updates, with faithful name and token comparison. It does not assume
+that a cancelled worker returns, prove a bound on restore time or
+cover the effects of restoring sessions. `test_server_startup_batch`
+checks delayed, repeated, missing and concurrent results.
+`test_keeper_held_session_restore` checks the real restore barrier.
 
 ### Dashboard cache claims
 

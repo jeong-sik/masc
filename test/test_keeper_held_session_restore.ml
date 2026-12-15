@@ -136,8 +136,8 @@ let test_keeper_boots_while_real_restore_is_held () =
       List.iter (write_agent ~agents_path)
         [ "live"; "retired"; "restored-peer" ];
       Server_startup_state.reset ();
-      Server_startup_state.prepare_lazy_tasks ~tasks:[ "restore_sessions" ]
-      |> require_ok Server_startup_state.lazy_prepare_error_to_string;
+      let batch = Server_startup_state.prepare_lazy_tasks ~tasks:[ "restore_sessions" ]
+          |> require_ok Server_startup_state.lazy_prepare_error_to_string in
       let discovered, signal_discovered = Eio.Promise.create () in
       let release, signal_release = Eio.Promise.create () in
       let restore_completed = ref false in
@@ -147,7 +147,7 @@ let test_keeper_boots_while_real_restore_is_held () =
             Eio.Promise.resolve signal_discovered ();
             Eio.Promise.await release);
         restore_completed := true;
-        Server_startup_state.finish_lazy_task ~task:"restore_sessions")
+        Server_startup_state.finish_lazy_task ~batch ~task:"restore_sessions")
       in
       Eio.Promise.await discovered;
       Session.unregister registry ~agent_name:"retired";

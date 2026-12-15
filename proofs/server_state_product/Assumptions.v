@@ -26,3 +26,8 @@ Print Assumptions audit_durable_before_ack.
 Print Assumptions bug_audit_ack_before_flush_violates_durability.
 Print Assumptions auth_identity_fsm_safety.
 Print Assumptions bug_auth_silent_rewrite_and_reread_violate_safety.
+Print Assumptions Inventory.outstanding_iff.
+Print Assumptions Inventory.may_start_iff.
+Print Assumptions Inventory.remove_iff.
+Print Assumptions Inventory.consume_once.
+Print Assumptions Inventory.remove_commutes.

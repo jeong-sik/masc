@@ -487,6 +487,11 @@
     return !videos.length && (!previous.videos.size || relay);
   }
 
+  function embeddedRecording(track) {
+    return track?.spotify_id || track?.spotify_uri || track?.soundcloud_url
+      || (track?.source === "soundcloud" ? track.url : null);
+  }
+
   // The app can offer the same card again after the deck has retired.
   // Keep just the station cut, never the discarded playback snapshot.
   function songDrift(onAir, at, drift) {
@@ -502,9 +507,9 @@
     // An ordinary embedded song may acquire a speech offer later. Keep
     // the station deadline while its controller waits for a fresh poll.
     const track = part.track;
-    const widgetId = track?.spotify_id ?? track?.spotify_uri ?? track?.soundcloud_url
-      ?? (track?.source === "soundcloud" ? track.url : null);
-    const trackId = track?.id ?? widgetId;
+    const alternative = Array.isArray(track?.alternatives) && track.alternatives.find(embeddedRecording);
+    const widgetId = embeddedRecording(track) ?? embeddedRecording(alternative);
+    const trackId = track?.id ?? track?.apple_song ?? widgetId;
     const same = songCut && songCut.channel === channel
       && songCut.id === part.id && sameRecording(songCut, videos, trackId, onAir.continuity);
     if (!same && !widgetId && !videos.length && !Array.isArray(part.station_promos)) {
@@ -1551,7 +1556,9 @@
             if (playing || finished) heldWidget = null;
             else if (spPlaying && (data.isPaused || data.isBuffering)) {
               heldWidget = { owner: request, buffering: Boolean(data.isBuffering) };
-            } else if (heldWidget?.owner === request && heldWidget.buffering && data.isPaused && !data.isBuffering) {
+            } else if (heldWidget?.owner === request && data.isBuffering) {
+              heldWidget.buffering = true;
+            } else if (heldWidget?.owner === request && heldWidget.buffering && data.isPaused) {
               // A pause after the initial buffering event supersedes a
               // queued rejoin. Repeated buffering alone leaves it intact.
               heldWidget = { owner: request };

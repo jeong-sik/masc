@@ -8579,11 +8579,18 @@ test("a confirmed widget rejoins an ordinary live slot when the first definitive
 });
 
 test("a late ordinary poll cannot replay a widget beyond the cut seen by the relay", async t => {
-  for (const spotifyWidget of [true, false]) {
+  for (const provider of ["spotify", "soundcloud", "spotify-alt", "soundcloud-alt"]) {
+    const spotifyWidget = provider.startsWith("spotify");
     for (const end of [30, 40]) {
       const r = spotifyWidget ? deferredSpotify() : soundCloudSetup();
       t.after(() => r.radio.stop());
       const song = spotifyWidget ? spotify("A") : soundCloud("first");
+      const widget = song.playing.track;
+      if (provider.endsWith("-alt")) {
+        widget.source = provider.split("-")[0];
+        r.listening.select(widget.source);
+        song.playing.track = { id: "apple:123", source: "apple_music", apple_song: "123", alternatives: [widget] };
+      }
       const poll = (elapsed, relay, cut) => r.radio.sync({ ...song, now: 100 + elapsed, continuity: relay, playing: {
         ...song.playing, elapsed, remaining: cut - elapsed, started_at: 100, ends_at: 100 + cut,
       } });
@@ -8592,7 +8599,7 @@ test("a late ordinary poll cannot replay a widget beyond the cut seen by the rel
       if (spotifyWidget) {
         r.activate();
         await flush();
-        const playingURI = "spotify:track:" + song.playing.track.spotify_id;
+        const playingURI = "spotify:track:" + widget.spotify_id;
         r.handlers.playback_started({ data: { playingURI } });
         r.handlers.playback_update({ data: { playingURI, isPaused: true } });
       } else {
@@ -8624,7 +8631,7 @@ test("a late ordinary poll cannot replay a widget beyond the cut seen by the rel
 });
 
 test("a new pause during relay recovery cancels the pending Spotify buffer retry", async t => {
-  for (const pause of [true, false]) {
+  for (const mode of ["new", "repeated-buffer", "resumed-buffer", "repeated-pause"]) {
     const r = deferredSpotify();
     t.after(() => r.radio.stop());
     const song = spotify("A");
@@ -8635,15 +8642,17 @@ test("a new pause during relay recovery cancels the pending Spotify buffer retry
     const playingURI = "spotify:track:" + song.playing.track.spotify_id;
     r.handlers.playback_started({ data: { playingURI } });
     const update = isPaused => r.handlers.playback_update({ data: { playingURI, isPaused, isBuffering: !isPaused } });
-    update(false);
+    update(mode === "resumed-buffer" || mode === "repeated-pause");
     r.radio.onVisible();
     r.radio.sync({ ...song, continuity: true, playing: { ...song.playing, elapsed: 12 } });
-    update(pause);
+    if (mode === "resumed-buffer") update(false);
+    update(mode !== "repeated-buffer");
     r.radio.sync({ ...song, playing: { ...song.playing, elapsed: 18 } });
     await flush();
     r.activate();
     await flush();
-    assert.deepEqual(r.events.filter(([name]) => name === "seek").map(e => e[1]), pause ? [2] : [2, 18]);
+    const interrupted = mode === "new" || mode === "resumed-buffer";
+    assert.deepEqual(r.events.filter(([name]) => name === "seek").map(e => e[1]), interrupted ? [2] : [2, 18], mode);
   }
 });
 

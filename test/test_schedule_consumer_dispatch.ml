@@ -2590,10 +2590,119 @@ let test_turn_batch_fences_reprioritized_schedule () =
            check string "resolution after displacement" keeper_name owner
          | Error detail -> fail detail
          | Ok _ -> fail "lost a completed occurrence after displacement")
-      [ replacement; sibling; third ]
+      [ replacement; sibling; third ];
+    (match Keeper_reaction_ledger.schedule_occurrence_receipt_result ~base_path ~keeper_name
+             ~occurrence_id:replacement.source.post_id with
+     | Error detail -> fail detail
+     | Ok None -> fail "missing displaced receipt"
+     | Ok (Some receipt) ->
+       check int64 "only the replacement generation is archived"
+         replacement.admitted_revision receipt.source_incarnation)
   in
   run true;
   run false
+;;
+
+(* A producer can observe absence and reach the queue after another
+   worker has completed or cancelled the occurrence. The third ACK
+   displaces a receipt and must not be poisoned by a second generation. *)
+let test_ordinary_admission_respects_schedule_history () =
+  let module P = Keeper_event_queue_persistence in
+  let module Queue = Keeper_registry_event_queue in
+  let module Consumer = Server_schedule_consumers in
+  let require = function Ok x -> x | Error detail -> fail detail in
+  let run cancelled =
+    with_two_schedule_wakes @@ fun ~base_path ~keeper_name selections ->
+    let victim, sibling =
+      match List.partition (fun (s : Keeper_event_queue_state.pending_selection) ->
+          String.equal s.source.post_id "cancelled-occurrence") selections with
+      | [ victim ], [ sibling ] -> victim, sibling
+      | _ -> fail "expected two independent occurrences"
+    in
+    let source = victim.source in
+    let state () =
+      P.For_testing.reset_snapshot_cache_for_testing ();
+      P.load_state_result ~base_path ~keeper_name |> require
+    in
+    let finish selection = complete_turn ~base_path ~keeper_name ~applied_at:204.0 selection in
+    let check_final () =
+      match Consumer.resolve_keeper_wake_occurrence ~base_path ~keeper_name
+              ~stimulus_id:source.post_id with
+      | Ok (Terminal_cancelled_at (owner, _, _, Terminal_evidence_recorded)) when cancelled ->
+        check string "cancellation belongs to the owner" keeper_name owner
+      | Ok (Terminal_completed_at (owner, _, Terminal_evidence_recorded)) when not cancelled ->
+        check string "completion belongs to the owner" keeper_name owner
+      | Error detail -> fail detail
+      | Ok _ -> fail "lost the original disposition"
+    in
+    let refused () =
+      let before = state () in
+      let published _ = fail "a rejected insertion was published" in
+      (match Queue.enqueue_stimulus_durable_result ~base_path keeper_name source with
+       | Queue.Stimulus_storage_error _ -> ()
+       | _ -> fail "the regular path reopened a terminal occurrence");
+      check bool "a callback cannot reinsert the occurrence" true
+        (Result.is_error (P.update_checked_result ~base_path ~keeper_name ~after_commit:published
+           (fun q -> Ok (Keeper_event_queue.enqueue q source))));
+      check bool "one-shot delivery cannot bypass the queue history" true
+        (Result.is_error (P.enqueue_stimulus_once_result ~base_path ~keeper_name
+           ~after_commit:published ~already_delivered:(fun () -> Ok false) source));
+      check bool "locked admission cannot bypass the queue history" true
+        (Result.is_error (P.with_stimulus_admission ~base_path ~keeper_name
+           ~after_commit:published (fun insert -> insert source) |> require));
+      check bool "no queue mutation on refusal" true (before = state ());
+      check_final ()
+    in
+    if cancelled then cancel_one_wake ~base_path ~keeper_name
+    else check_turn_acked "complete the original" (finish victim);
+    refused ();
+    check_turn_acked "unrelated sibling still completes" (finish sibling);
+    let archived = Keeper_reaction_ledger.schedule_occurrence_receipt_result
+        ~base_path ~keeper_name ~occurrence_id:source.post_id |> require in
+    check bool "the first receipt was displaced" true (Option.is_some archived);
+    refused ();
+    let later = batch_wake ~schedule_id:"cancelled-schedule" ~occurrence_id:"next-firing" in
+    (match Queue.enqueue_stimulus_durable_result ~base_path keeper_name later with
+     | Queue.Stimulus_enqueued -> ()
+     | Queue.Stimulus_storage_error detail -> fail detail
+     | _ -> fail "another occurrence of the same schedule must remain usable");
+    check_turn_acked "a later firing can retire" (finish (pending_selection_exn ~base_path ~keeper_name));
+    let current = state () in
+    check int "no pending item" 0 (List.length (Keeper_event_queue_state.pending_selections current));
+    check int "no blocked follow-up" 0 (List.length (Keeper_event_queue_state.transition_outbox current));
+    check_final ()
+  in
+  run false;
+  run true
+;;
+
+let test_ordinary_admission_requires_a_fresh_occurrence () =
+  with_workspace @@ fun config ->
+  let module P = Keeper_event_queue_persistence in
+  let module Q = Keeper_event_queue in
+  let base_path = config.Workspace_utils.base_path in
+  let keeper_name = "schedule-keeper" in
+  ignore (persist_keeper_meta config keeper_name : Keeper_meta_contract.keeper_meta);
+  let source = batch_wake ~schedule_id:"daily" ~occurrence_id:"claimed" in
+  let another = batch_wake ~schedule_id:"daily" ~occurrence_id:"fresh" in
+  let enqueue = P.enqueue_stimulus_if_absent_result ~base_path ~keeper_name in
+  let pending () = match P.pending_selections_result ~base_path ~keeper_name with
+    | Ok entries -> entries
+    | Error detail -> fail detail in
+  check bool "one write cannot add the same occurrence twice" true
+    (Result.is_error (P.update_result ~base_path ~keeper_name (fun q ->
+       Q.enqueue (Q.enqueue q source) {source with urgency = Immediate})));
+  let path = Keeper_reaction_ledger.For_testing.schedule_occurrence_receipt_path
+      ~base_path ~keeper_name ~occurrence_id:source.post_id in
+  mkdir_p (Filename.dirname path);
+  write_file path "{";
+  check bool "an unreadable receipt cannot authorize admission" true
+    (Result.is_error (enqueue source));
+  check int "neither write left a pending row" 0 (List.length (pending ()));
+  check bool "a different occurrence is unaffected" true (enqueue another = Ok P.Enqueued);
+  check bool "an existing occurrence is confirmed without reinsertion" true
+    (enqueue another = Ok P.Already_present);
+  check int "the fresh occurrence is present once" 1 (List.length (pending ()))
 ;;
 
 let test_schedule_receipts_and_incomplete_terminals () =
@@ -3483,7 +3592,15 @@ let different_priority (source : Keeper_event_queue.stimulus) =
 let test_duplicate_pending_priority () =
   with_retry_source @@ fun ~base_path ~keeper_name ~source ~wake ~enqueue ~accept ->
   enqueue source;
-  enqueue (different_priority source);
+  let other = different_priority source in
+  check bool "new producers cannot create two priorities" true
+    (Result.is_error (Keeper_event_queue_persistence.enqueue_stimulus_if_absent_result
+       ~base_path ~keeper_name other));
+  (* The resolver still has to handle snapshots from earlier producers. *)
+  (match Keeper_event_queue_persistence.For_testing.checkpoint_with_sync
+           ~sync:Fs_compat.sync_file_and_parent_strict ~base_path ~keeper_name (`Add other) with
+   | Ok () -> ()
+   | Error detail -> fail detail);
   let sibling = {source with post_id = "independent";
       payload = Schedule_due {wake with occurrence_id = "independent"}} in
   enqueue sibling;
@@ -3533,12 +3650,24 @@ let test_retry_dashboard_source () =
   check string "dashboard accepts a changed priority" "matched_pending" (status ());
   let updated = pending_selection_exn ~base_path ~keeper_name in
   let wake = Option.get (Keeper_event_queue.scheduled_wake updated.source) in
+  (* Exercise pre-upgrade and damaged queue snapshots independently of
+     the admission rules that now prevent replacing a scheduled source. *)
   let overwrite payload =
-    match Keeper_event_queue_persistence.update_result ~base_path ~keeper_name
-        (fun _ -> Keeper_event_queue.enqueue Keeper_event_queue.empty
-          {updated.source with payload = Schedule_due payload}) with
-    | Ok () -> ()
-    | Error detail -> fail detail in
+    let module P = Keeper_event_queue_persistence in
+    let path =
+      match files_named base_path P.snapshot_filename with
+      | [ path ] -> path
+      | _ -> fail "expected one queue snapshot"
+    in
+    let state = match P.load_state_result ~base_path ~keeper_name with
+      | Ok state -> state
+      | Error detail -> fail detail in
+    let queue = Keeper_event_queue.enqueue Keeper_event_queue.empty
+        {updated.source with payload = Schedule_due payload} in
+    write_file path (Keeper_event_queue_snapshot_codec.encode_state
+                       (Keeper_event_queue_state.with_pending queue state));
+    P.For_testing.reset_snapshot_cache_for_testing ()
+  in
   overwrite {wake with occurrence_id = ""};
   check string "dashboard recognizes pre-upgrade occurrence" "matched_pending" (status ());
   overwrite (new_destination wake);
@@ -6113,6 +6242,10 @@ let () =
             test_withdrawal_after_dispatch_keeps_the_next_boundary
         ; test_case "a replacement fences one receipt without suppressing a sibling" `Quick
             test_turn_batch_fences_reprioritized_schedule
+        ; test_case "ordinary writes respect current and archived dispositions" `Quick
+            test_ordinary_admission_respects_schedule_history
+        ; test_case "a new schedule occurrence must be fresh" `Quick
+            test_ordinary_admission_requires_a_fresh_occurrence
         ; test_case "only confirmed receipts can serve a schedule" `Quick
             test_schedule_receipts_and_incomplete_terminals
         ; test_case "withdrawal skips an entry a turn settled first" `Quick

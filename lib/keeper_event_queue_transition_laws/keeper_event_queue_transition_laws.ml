@@ -510,6 +510,18 @@ module Generation =
   | Replace
   | Conflict
 
+  (** val ordinary :
+      (unit -> ('a1 option, 'a2) result) -> bool -> (bool, 'a2) result **)
+
+  let ordinary archive = function
+  | true -> Ok false
+  | false ->
+    (match archive () with
+     | Ok value -> (match value with
+                    | Some _ -> Ok false
+                    | None -> Ok true)
+     | Error reason -> Error reason)
+
   (** val select :
       ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 -> bool -> bool -> (unit -> bool) ->
       (unit -> bool) -> choice **)

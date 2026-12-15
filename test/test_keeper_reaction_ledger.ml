@@ -920,11 +920,12 @@ let test_fleet_duplicate_scheduled_queue_entries_require_attention () =
     with_temp_base @@ fun base_path ->
     let keeper_name = "duplicate-scheduled-queue-entries" in
     Keeper_reaction_ledger.record_event_queue_stimulus ~base_path ~keeper_name original;
+    (* Reproduce durable rows from a writer that admitted separate
+       priorities for the same occurrence. *)
     List.iter (fun entry ->
-      match Keeper_event_queue_persistence.enqueue_stimulus_if_absent_result
-              ~base_path ~keeper_name entry |> require_ok "enqueue selection" with
-      | Keeper_event_queue_persistence.Enqueued -> ()
-      | Already_present -> fail "different priorities must be separate queue entries") entries;
+      Keeper_event_queue_persistence.For_testing.checkpoint_with_sync
+        ~sync:Fs_compat.sync_file_and_parent_strict ~base_path ~keeper_name (`Add entry)
+      |> require_ok "seed legacy queue") entries;
     let pending = Keeper_event_queue_persistence.pending_selections_result ~base_path ~keeper_name
       |> require_ok "load pending selections" in
     check int "both durable entries were observed" 2 (List.length pending);

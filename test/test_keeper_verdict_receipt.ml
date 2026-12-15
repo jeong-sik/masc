@@ -521,22 +521,26 @@ let damage_recorded_arrival base_path =
   write damaged
 
 let test_invalid_schedule_times () =
+  let occurrence_id = "bad-clock" in
+  let schedule due_at : Q.stimulus =
+    { post_id=occurrence_id; urgency=Normal; arrived_at=1.
+    ; payload=Schedule_due { occurrence_id; schedule_instance_id="instance"
+        ; schedule_id="schedule"; due_at; title=None; message="wake"
+        ; payload_digest="digest"; result_delivery=None } } in
+  let set base_path time =
+    ok (P.update_result ~base_path ~keeper_name (fun _ -> Q.enqueue Q.empty (schedule time))) in
   with_workspace (fun base_path ->
-    let occurrence_id = "bad-clock" in
-    let schedule due_at : Q.stimulus =
-      { post_id=occurrence_id; urgency=Normal; arrived_at=1.
-      ; payload=Schedule_due { occurrence_id; schedule_instance_id="instance"
-          ; schedule_id="schedule"; due_at; title=None; message="wake"
-          ; payload_digest="digest"; result_delivery=None } } in
-    let set time =
-      ok (P.update_result ~base_path ~keeper_name (fun _ -> Q.enqueue Q.empty (schedule time))) in
-    set Float.infinity;
+    set base_path Float.infinity;
     let selection = List.hd (pending base_path) in
     Alcotest.(check bool) "the ledger also needs a finite due time" true
       (Result.is_error (P.terminalize_pending_turn_completed_result
          ~base_path ~keeper_name ~applied_at:3. ~selection ()));
     Alcotest.(check bool) "no invalid WAL" true (pending base_path = [selection]);
-    set 1.;
+    Alcotest.(check bool) "a fresh enqueue cannot overwrite the stored clock" true
+      (Result.is_error (P.update_result ~base_path ~keeper_name
+        (fun _ -> Q.enqueue Q.empty (schedule 1.)))));
+  with_workspace (fun base_path ->
+    set base_path 1.;
     complete base_path;
     ok (project base_path);
     damage_recorded_arrival base_path;

@@ -3,8 +3,8 @@ import { decodeDashboardShellGroups } from '../../api/dashboard-shell-groups'
  * Pulse Workspace — Epoch-fenced, ResourceCache-backed data loaders.
  *
  * Respects all 3 wire envelopes from #36:
- * - V2Envelope (`apiGetV2`): `/api/v1/candle/ledger`
- * - Relay GraphQL (`fetchRelayQuery`): `Query.goals` (`PulseGoalsQuery`),
+ * - Relay GraphQL (`fetchRelayQuery` / `fetchRelaySnapshot`): `Query.goals` (`PulseGoalsQuery`),
+ *   `Query.candleLedger` (`PulseCandleLedgerQuery`),
  *   `Query.keeperToolApprovals` (`KeeperToolApprovalsQuery`),
  *   `Query.keeperCosts` (`PulseDataKeeperCostsQuery`),
  *   `Query.runtimeMetrics` (`PulseDataRuntimeMetricsQuery`),
@@ -25,7 +25,7 @@ import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { err, ok, type Result } from '../../lib/result'
 import { authSession, canAccessAdmin, canAccessMemberWorkspace } from '../../core/auth'
 import { fetchRelayQuery } from '../../core/relay-environment'
-import { apiGetV2, type ApiError } from '../../core/transport'
+import type { ApiError } from '../../core/transport'
 import { readKeeperToolApprovals, type KeeperToolApprovalRow } from '../../api/keeper-tool-approvals'
 import { GoalSourceUnavailableError, GoalStoreEnvelopeError } from '../../api/dashboard-goals'
 import { mapRelayPhaseKind, relayGoalStoreUnavailableError } from '../work/planning-relay'
@@ -57,6 +57,7 @@ import type {
   PulseDataWorldMemoryQuery,
   PulseDataWorldMemoryQuery$data,
 } from '../../__generated__/PulseDataWorldMemoryQuery.graphql'
+import { fetchPulseCandleDigest } from '../../api/candle-relay'
 import { decodeKeeperAttention, decodeKeeperLaneFailures, decodeKeeperPathRest } from '../../api/keeper-diagnostics'
 import { decodeValidatedTurnSlots } from '../keepers/turn-context'
 import type {
@@ -1419,38 +1420,6 @@ async function fetchPulseWorldMemory(
   return mapRelayPulseWorldMemory(res.value.worldMemory)
 }
 
-function decodeCandleDigest(raw: unknown): PulseCandleDigest {
-  if (!isRecord(raw)) {
-    throw new Error('Candle 원장 응답 형식이 잘못되었습니다.')
-  }
-  if (raw.ledger_state !== 'present' && raw.ledger_state !== 'missing') {
-    throw new Error('Candle 원장 ledger_state 값을 확인할 수 없습니다.')
-  }
-  const policy = isRecord(raw.policy) ? raw.policy : {}
-  const halfLife = isRecord(policy.half_life) ? policy.half_life : {}
-  const supply = isRecord(raw.supply) ? raw.supply : {}
-  const cfg = policy.configuration
-  const policyConfig: PulseCandleDigest['policy_configuration'] =
-    cfg === 'enabled' ? 'enabled' : cfg === 'disabled' ? 'disabled' : 'off'
-  const readMilliStr = (v: unknown): string => {
-    if (typeof v === 'string' && v.trim().length > 0) return v.trim()
-    if (typeof v === 'number' && Number.isFinite(v)) return String(Math.trunc(v))
-    return '0'
-  }
-  return {
-    ledger_state: raw.ledger_state,
-    total_events: asNum(raw.total_events) ?? 0,
-    policy_configuration: policyConfig,
-    disabled_reason: asStr(policy.disabled_reason),
-    pricing_mode: asStr(policy.pricing_mode) ?? 'off',
-    half_life_hours: asNum(halfLife.half_life_hours),
-    issued_milli: readMilliStr(supply.issued_milli),
-    burned_milli: readMilliStr(supply.burned_milli),
-    circulating_milli: readMilliStr(supply.circulating_milli),
-    active_keepers: asNum(supply.active_keepers) ?? 0,
-  }
-}
-
 // Authoritative server bound: lib/dashboard/dashboard_http_keeper_feeds.ml:91
 // enforces `keeper_costs_max_window_minutes = 1440` (>1440 returns HTTP 400).
 export const KEEPER_COSTS_MAX_WINDOW_MINUTES = 1440
@@ -1611,7 +1580,7 @@ export async function loadPulseBundle(reason: FetchReason = 'mount'): Promise<vo
     ),
     resourceCache.fetch<PulseCandleDigest>(
       PULSE_CACHE_KEYS.candle,
-      (signal) => wrapResult(apiGetV2('/api/v1/candle/ledger?limit=20', { signal, decode: decodeCandleDigest })),
+      (signal) => wrapResult(fetchPulseCandleDigest(signal, 20)),
       { ttlMs: 30_000, topics: PULSE_RESOURCE_TOPICS.candle, reason },
     ),
   ])

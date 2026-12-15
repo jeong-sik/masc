@@ -21,6 +21,10 @@ import { keeperRosterSources, observerConnected, resetObserverStateForTests, sta
 import { canFetchPortraitForSession, resetPortraitCacheForTests } from '../../lib/portrait-cache'
 import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '../../test-support/auth-session'
 import {
+  gqlCandleLedgerReady,
+  isKeeperCandleLedgerRead,
+} from '../../test-support/candle-graphql'
+import {
   gqlScheduledAutomationPageData,
   isScheduledAutomationPageRead,
 } from '../../test-support/gate-graphql'
@@ -3489,19 +3493,49 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       requestedUrls.push(url)
       const json = (data: unknown) =>
         new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
-      if (url.includes('/api/v1/candle/ledger')) {
+      if (isKeeperCandleLedgerRead(input)) {
         return json({
-          schema_version: 1,
-          instance_id: 'i1',
-          generated_at_unix: 1,
-          data: {
-            ledger_state: 'present',
-            total_events: 1,
-            policy: { configuration: 'enabled', disabled_reason: null, pricing_mode: 'fixed', half_life: { mode: 'decay', half_life_hours: 168 } },
-            supply: { issued_milli: '50000', burned_milli: '5000', circulating_milli: '45000' },
-            balances: [{ keeper: 'code-reviewer-sister', balance_milli: 12500, decayed_milli: '1250', last_event_unix: 100, owned_items: ['glasses'], equipped: { face: 'glasses', neck: null, head: null, hand: null, base: null } }],
-            recent_events: [{ seq: 1, at_unix: 100, at_rfc3339: '2026-11-24T00:00:00Z', kind: 'awarded', amount_milli: '12500' }],
-          },
+          data: gqlCandleLedgerReady({
+            ledgerState: 'PRESENT',
+            totalEvents: 1,
+            policy: {
+              configuration: 'ENABLED',
+              disabledReason: null,
+              pricingMode: 'FIXED',
+              halfLife: { mode: 'DECAY', halfLifeHours: 168, halfLifeSec: 604800 },
+            },
+            supply: {
+              issuedMilli: '50000',
+              burnedMilli: '5000',
+              circulatingMilli: '45000',
+              totalSupplyMilli: '50000',
+              activeKeepers: 1,
+            },
+            balances: [
+              {
+                keeper: 'code-reviewer-sister',
+                balanceMilli: '12500',
+                decayedMilli: '1250',
+                lastEventUnix: 100,
+                ownedItems: ['glasses'],
+              },
+            ],
+            recentEvents: [
+              {
+                seq: 1,
+                atUnix: 100,
+                atRfc3339: '2026-11-24T00:00:00Z',
+                kind: 'GRANTED',
+                item: null,
+                slot: null,
+                choice: null,
+                equipped: null,
+                goalId: null,
+                amountMilli: '12500',
+                reason: null,
+              },
+            ],
+          }),
         })
       }
       if (url.includes('/api/v1/keepers/code-reviewer-sister/items')) {
@@ -3620,7 +3654,9 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         ? { status: 'ready', keeper: keeper.name, equipment: keeper.portrait_equipment,
           balance_milli: '0', owned_items: ownsGlasses ? ['glasses'] : [],
           catalog: [{ id: 'glasses', slot: 'face', price_status: 'priced', price_milli: '0' }] }
-        : { schema_version: 1, instance_id: 'i1', generated_at_unix: 1, data: {} }
+        : isKeeperCandleLedgerRead(input)
+          ? { data: gqlCandleLedgerReady({ ledgerState: 'MISSING' }) }
+          : { data: {} }
       return new Response(JSON.stringify(payload), { headers: { 'Content-Type': 'application/json' } })
     })
     vi.stubGlobal('fetch', fetch)
@@ -3683,7 +3719,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
           { id: 'scarf', slot: 'neck', price_status: 'unpriced' },
         ],
       })
-      if (pathname === '/api/v1/candle/ledger') return Response.json({ schema_version: 1, instance_id: 'i1', generated_at_unix: 1, data: {} })
+      if (isKeeperCandleLedgerRead(input, init)) return Response.json({ data: gqlCandleLedgerReady({ ledgerState: 'MISSING' }) })
       if (pathname.endsWith('/chat/operations')) return Response.json(queuedOperations())
       return Response.json({ keepers: [], rows: [], messages: [], has_more: false })
     }))

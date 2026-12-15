@@ -52,7 +52,7 @@ export interface DataTableColumn<T> {
   readonly formatValue?: (value: unknown) => string
   readonly numeric?: boolean
   readonly sortable?: boolean
-  readonly sortValue?: (row: T) => string | number | undefined
+  readonly sortValue?: (row: T) => string | number | bigint | undefined
   readonly sortUndefined?: 'first' | 'last'
   /**
    * The column's width, as CSS: `'8rem'`, `'30%'`.

@@ -1123,6 +1123,7 @@ export function formatMilliCandles(raw: unknown): string {
 export interface CandleBalanceRow {
   readonly keeper: string
   readonly balanceMilli: number
+  readonly balanceMilliRaw: string
   readonly decayedMilli: number | null
   readonly decayedMilliRaw: string
   readonly lastEventUnix: number | null
@@ -1165,9 +1166,13 @@ export interface CandleLedgerData {
   }
   readonly supply: {
     readonly issuedMilli: number | null
+    readonly issuedMilliRaw: string
     readonly burnedMilli: number | null
+    readonly burnedMilliRaw: string
     readonly circulatingMilli: number | null
+    readonly circulatingMilliRaw: string
     readonly totalSupplyMilli: number | null
+    readonly totalSupplyMilliRaw: string
     readonly activeKeepers: number
   }
   readonly balances: readonly CandleBalanceRow[]
@@ -1179,118 +1184,6 @@ export interface CandleLedgerData {
     readonly items: readonly CandleDiagnosticItem[]
   }
   readonly recentEvents: readonly CandleEventRow[]
-}
-
-export function decodeCandleLedger(raw: unknown): Result<CandleLedgerData, string> {
-  if (!isRecord(raw)) return err('Candle 원장 응답이 객체가 아닙니다.')
-  const ledgerState = raw.ledger_state === 'missing' ? 'missing' : raw.ledger_state === 'present' ? 'present' : null
-  if (!ledgerState) return err(`알 수 없는 ledger_state: ${String(raw.ledger_state)}`)
-
-  const policyObj = isRecord(raw.policy) ? raw.policy : {}
-  const hlObj = isRecord(policyObj.half_life) ? policyObj.half_life : {}
-  const halfLifeMode = hlObj.mode === 'decay' ? 'decay' : 'off'
-  const halfLifeHours = asFiniteNumber(hlObj.half_life_hours)
-  const halfLifeSec = asFiniteNumber(hlObj.half_life_sec) ?? asFiniteNumber(policyObj.half_life_sec)
-
-  const supplyObj = isRecord(raw.supply) ? raw.supply : {}
-  const balancesRaw = Array.isArray(raw.balances) ? raw.balances : []
-  const balances: CandleBalanceRow[] = []
-  for (const row of balancesRaw) {
-    if (!isRecord(row)) continue
-    const keeper = asNonEmptyString(row.keeper)
-    if (!keeper) continue
-    const balanceMilli = parseCandleMilli(row.balance_milli) ?? 0
-    const decayedRaw = typeof row.decayed_milli === 'string'
-      ? row.decayed_milli
-      : typeof row.decayed_milli === 'number'
-        ? String(row.decayed_milli)
-        : ''
-    const eqRaw = isRecord(row.equipped) ? row.equipped : {}
-    balances.push({
-      keeper,
-      balanceMilli,
-      decayedMilli: parseCandleMilli(row.decayed_milli),
-      decayedMilliRaw: decayedRaw,
-      lastEventUnix: asFiniteNumber(row.last_event_unix),
-      ownedItems: asStringArray(row.owned_items),
-      equipped: {
-        face: asNonEmptyString(eqRaw.face),
-        neck: asNonEmptyString(eqRaw.neck),
-        head: asNonEmptyString(eqRaw.head),
-        hand: asNonEmptyString(eqRaw.hand),
-        base: asNonEmptyString(eqRaw.base),
-        back: asNonEmptyString(eqRaw.back),
-      },
-    })
-  }
-
-  const diagObj = isRecord(raw.diagnostics) ? raw.diagnostics : {}
-  const diagItemsRaw = Array.isArray(diagObj.items) ? diagObj.items : []
-  const diagItems: CandleDiagnosticItem[] = []
-  for (const d of diagItemsRaw) {
-    if (!isRecord(d)) continue
-    const goalId = asNonEmptyString(d.goal_id)
-    if (!goalId) continue
-    diagItems.push({
-      goalId,
-      title: asNonEmptyString(d.title),
-      kind: asString(d.kind, 'unattributed'),
-      reason: asNonEmptyString(d.reason),
-      observation: asString(d.observation, ''),
-      linkedTaskCount: asSafeInt(d.linked_task_count) ?? 0,
-      candidateTaskCount: asSafeInt(d.candidate_task_count),
-      candidateKeeperCount: asSafeInt(d.candidate_keeper_count),
-      atUnix: asFiniteNumber(d.at_unix) ?? 0,
-      diagnosticHint: asString(d.diagnostic_hint, ''),
-    })
-  }
-
-  const eventsRaw = Array.isArray(raw.recent_events) ? raw.recent_events : []
-  const recentEvents: CandleEventRow[] = []
-  for (const ev of eventsRaw) {
-    if (!isRecord(ev)) continue
-    const seq = asSafeInt(ev.seq)
-    const atUnix = asFiniteNumber(ev.at_unix)
-    const kind = asNonEmptyString(ev.kind)
-    if (seq === null || atUnix === null || !kind) continue
-    recentEvents.push({
-      seq,
-      atUnix,
-      atRfc3339: asString(ev.at_rfc3339, ''),
-      kind,
-      raw: ev,
-    })
-  }
-
-  return ok({
-    ledgerState,
-    totalEvents: asSafeInt(raw.total_events) ?? 0,
-    balanceError: asNonEmptyString(raw.balance_error),
-    policy: {
-      configuration: asString(policyObj.configuration, 'off'),
-      disabledReason: asNonEmptyString(policyObj.disabled_reason),
-      pricingMode: asString(policyObj.pricing_mode, 'off'),
-      halfLifeMode,
-      halfLifeHours,
-      halfLifeSec,
-    },
-    supply: {
-      issuedMilli: parseCandleMilli(supplyObj.issued_milli),
-      burnedMilli: parseCandleMilli(supplyObj.burned_milli),
-      circulatingMilli: parseCandleMilli(supplyObj.circulating_milli),
-      totalSupplyMilli: parseCandleMilli(supplyObj.total_supply_milli),
-      activeKeepers: asSafeInt(supplyObj.active_keepers) ?? balances.length,
-    },
-    balances,
-    diagnostics: {
-      unattributedCount: asSafeInt(diagObj.unattributed_count) ?? 0,
-      backlogFencedCount: asSafeInt(diagObj.backlog_fenced_count) ?? 0,
-      zeroLinkedTasksGoals: asSafeInt(diagObj.zero_linked_tasks_goals) ?? 0,
-      heldWindowsCount: asSafeInt(diagObj.held_windows_count) ?? 0,
-      items: diagItems,
-    },
-    recentEvents,
-  })
 }
 
 export interface CandleTrendSeries {

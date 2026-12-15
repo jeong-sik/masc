@@ -30,7 +30,7 @@ import { isSseResponse, readSse } from '../../lib/sse-reader'
  * `isEpochCurrent`, `getActiveCsrfToken`).
  *
  * Wire Envelopes strictly matched to #36:
- * - V2Envelope (`apiGetV2` / `apiMutateV2`): `/candle/ledger`, `/config/schema`, `/config/patch`, `/infra/sandboxes/:k`
+ * - V2Envelope (`apiGetV2` / `apiMutateV2`): `/config/schema`, `/config/patch`, `/infra/sandboxes/:k`
  * - Flat JSON (`apiGet` / `apiMutate`): all `/keepers/*`, `/gate/keepers`, `/dashboard/agents/purge`, `/voice/transcribe`
  */
 
@@ -87,7 +87,6 @@ import {
 import { keeperRosterSources } from '../../core/observer'
 import { acquireViewStream } from '../../core/view-stream-slot'
 import {
-  formatObserved,
   observedAbsent,
   observedLoading,
   observedValue,
@@ -124,6 +123,7 @@ import {
 } from '../../lib/keeper-chat-queue'
 import { randomUuid } from '../../lib/uuid'
 import { decodeTelemetryFreshnessMetadata } from '../../api/dashboard-shared'
+import { fetchKeeperCandleLedger } from '../../api/candle-relay'
 import { asSafeInt } from '../work/types'
 import {
   decodeAttachmentRef,
@@ -157,8 +157,6 @@ import type {
   KeeperRunOutcome,
 } from '../../lib/keeper-chat-stream-contract'
 import type {
-  CandleBalanceRow,
-  CandleLedgerEventRow,
   ChatEntryKind,
   ChatHistoryPage,
   ChatJournalCursor,
@@ -4450,89 +4448,14 @@ export async function postKeeperMemoryRetractions(
   return err({ ...result.error, recovery, message: recoveryMessage(recovery), retryable: false })
 }
 
-// ── Portrait & Candle (V2Envelope + Flat /items + MCP purchase/equip) ────
-
-function exactLedgerAmount(value: unknown): string | null {
-  if (typeof value === 'string' && /^\d+$/.test(value)) return value
-  if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) return String(value)
-  return null
-}
-
-function describeCandleEvent(event: Record<string, unknown>): string {
-  const amount = exactLedgerAmount(event.amount_milli)
-  switch (event.kind) {
-    case 'purchased':
-      return [asStr(event.item), amount === null ? '가격 미확인' : `${formatObserved(formatCandleMilli(amount))} C`,
-        event.equipped === true ? '착용' : null].filter(Boolean).join(' · ')
-    case 'equipped':
-      return [asStr(event.slot), asStr(event.choice)].filter(Boolean).join(' · ')
-    default:
-      return asStr(event.item) ?? asStr(event.goal_id)
-        ?? (amount === null ? asStr(event.reason) ?? '' : `${amount} mC`)
-  }
-}
+// ── Portrait & Candle (Relay Query.candleLedger + Flat /items + MCP purchase/equip) ────
 
 export function fetchKeeperCandleLedgerApi(
   keeper: string,
   limit = 100,
   signal?: AbortSignal,
 ): Promise<Result<KeeperCandleLedgerData, ApiError>> {
-  return apiGetV2<KeeperCandleLedgerData>(
-    `/api/v1/candle/ledger?keeper=${encodeURIComponent(keeper)}&limit=${limit}`,
-    {
-      signal,
-      decode: (raw) => {
-        const rec = isRecord(raw) ? raw : {}
-        const balanceError = asStr(rec.balance_error)
-        const policy = isRecord(rec.policy) ? rec.policy : {}
-        const halfLife = isRecord(policy.half_life) ? policy.half_life : {}
-        const supply = isRecord(rec.supply) ? rec.supply : {}
-        const strMilli = (v: unknown) =>
-          typeof v === 'string' && v.trim() ? v.trim() : typeof v === 'number' ? String(Math.trunc(v)) : '0'
-        const balances = Array.isArray(rec.balances) ? rec.balances.filter(isRecord) : []
-        const balRaw = balances.find((b) => asStr(b.keeper) === keeper) ?? null
-        const balance: CandleBalanceRow | null = balRaw && !balanceError
-          ? {
-              keeper: asStr(balRaw.keeper) ?? keeper,
-              balance_milli: exactLedgerAmount(balRaw.balance_milli),
-              decayed_milli: strMilli(balRaw.decayed_milli),
-              last_event_unix: asNum(balRaw.last_event_unix),
-              owned_items: Array.isArray(balRaw.owned_items)
-                ? balRaw.owned_items.filter((x): x is string => typeof x === 'string')
-                : [],
-            }
-          : null
-
-        const recentEvents: CandleLedgerEventRow[] = Array.isArray(rec.recent_events)
-          ? rec.recent_events.filter(isRecord).map((ev) => ({
-              seq: asNum(ev.seq) ?? 0,
-              at_unix: asNum(ev.at_unix) ?? 0,
-              at_rfc3339: asStr(ev.at_rfc3339) ?? '',
-              kind: asStr(ev.kind) ?? 'event',
-              summary: describeCandleEvent(ev),
-            }))
-          : []
-
-        const cfg = policy.configuration
-        return {
-          ledger_state: rec.ledger_state === 'present' ? 'present' : 'missing',
-          total_events: asNum(rec.total_events) ?? 0,
-          policy_configuration: cfg === 'enabled' ? 'enabled' : cfg === 'disabled' ? 'disabled' : 'off',
-          disabled_reason: asStr(policy.disabled_reason),
-          pricing_mode: asStr(policy.pricing_mode) ?? 'off',
-          half_life_hours: asNum(halfLife.half_life_hours),
-          balance_error: balanceError,
-          supply: balanceError ? null : {
-            issued_milli: strMilli(supply.issued_milli),
-            burned_milli: strMilli(supply.burned_milli),
-            circulating_milli: strMilli(supply.circulating_milli),
-          },
-          balance,
-          recent_events: recentEvents,
-        }
-      },
-    },
-  )
+  return fetchKeeperCandleLedger(keeper, limit, signal)
 }
 
 export function fetchKeeperItemsApi(

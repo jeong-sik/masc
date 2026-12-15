@@ -339,6 +339,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
       ],
     }
 
+    let revision = signalDecl.sourceRevision
     const editCalls: Record<string, unknown>[] = []
     const pokeCalls: Record<string, unknown>[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -348,7 +349,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
           file_name: 'signal-hub.toml',
           source_path: '/cfg/lane-addons/signal-hub.toml',
           source_text: 'id = "signal-hub"\nrun_id = "ops"\noperator_authority = true\n',
-          source_revision: 'a'.repeat(64),
+          source_revision: revision,
           installation_id: 'signal-hub',
           enabled: true,
           run_id: 'ops',
@@ -438,6 +439,13 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
       expect((view.getByTestId('pb-sig-add-udp') as HTMLButtonElement).disabled).toBe(false)
     })
 
+    // The signal shortcut must also compare the inventory revision, even
+    // if a background read already found a newer document at the same path.
+    revision = 'c'.repeat(64)
+    await act(async () => { fireEvent.click(view.getByTestId('pb-sig-add-udp')) })
+    expect(editCalls).toHaveLength(0)
+    expect(view.container.textContent).toContain('파일이 그사이 바뀌어서 Webhook udp-in')
+    revision = signalDecl.sourceRevision
     // Add UDP Patchbay jack in 1 click.
     await act(async () => {
       fireEvent.click(view.getByTestId('pb-sig-add-udp'))
@@ -2510,6 +2518,22 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     })
     expect(driftDrawer.queryByTestId('pb-log-empty')).toBeNull()
     expect(driftDrawer.queryByTestId('pb-log-load-more')).toBeNull()
+  })
+
+  it.each(['sourcePath', 'sourceRevision'])('resets transient wizard input after the selected %s changes under the same installation', async field => {
+    const wizard = (decl: WebhookDeclarationInventory) => html`
+      <${PatchbayTriggerWizard} declarations=${[decl]} preferredInstallationId="webhook" initialChoiceId="wh-github"
+        keepers=${[]} groups=${[]} loading=${false} onSelectInstallation=${vi.fn()} onRefreshAll=${vi.fn()} />`
+    const view = render(wizard(multiPortWebhookDecl))
+    const secret = () => view.getByTestId('pb-wiz-secret') as HTMLInputElement
+    fireEvent.input(secret(), { target: { value: 'private-wizard-key' } })
+    view.rerender(wizard({ ...multiPortWebhookDecl }))
+    expect(secret().value).toBe('private-wizard-key')
+    view.rerender(wizard({ ...multiPortWebhookDecl, [field]: 'changed' }))
+    await vi.waitFor(() => expect(view.getByTestId('pb-wiz-search')).toBeTruthy())
+    expect(view.container.textContent).toContain('선택한 모듈이 바뀌어')
+    fireEvent.click(view.getByTestId('pb-wiz-choice-wh-github'))
+    expect(secret().value).not.toBe('private-wizard-key')
   })
 
   it('keeps CREATE_NEW_INSTALLATION and reconcile notice when selected installation disappears while another exists', async () => {

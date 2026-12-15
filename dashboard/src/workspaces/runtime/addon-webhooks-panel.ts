@@ -13,7 +13,7 @@ import { authSession, canAccessAdmin, canManageWorkspaceContent, currentSessionE
 import { connectorTimelinePath, patchbayTriggersPath } from '../../routes/paths'
 import { pushShellToast } from '../../shell/shell-state'
 import type { WebhookPort } from './addon-declaration'
-import type { DeclarationEditChange, WebhookProtocol } from './addon-inputs'
+import type { WebhookProtocol } from './addon-inputs'
 import {
   buildWebhookCurlExample,
   DEFAULT_STANDARD_TOLERANCE_SECONDS,
@@ -38,6 +38,8 @@ import {
   webhookKeyPrompt,
   webhookTolerance,
   uniqueWebhookName,
+  webhookSelectionKey,
+  type WebhookEditorChange,
   freeWebhookPort,
   WEBHOOK_PROTOCOLS,
   WEBHOOK_QUICK_PRESETS,
@@ -58,7 +60,7 @@ export interface AddonWebhooksPanelProps {
   readonly inventoryError: string | null
   readonly lockedReason: string | null
   readonly hidePatchbayLink?: boolean
-  readonly onEditDeclaration: (change: DeclarationEditChange, expectedSourceRevision?: string | null) => Promise<boolean>
+  readonly onEditDeclaration: (change: WebhookEditorChange, expectedSourceRevision: string) => Promise<boolean>
   readonly onRefreshInventory: () => void
   readonly onCredentialProvisioned: () => void
 }
@@ -157,7 +159,7 @@ export function AddonWebhooksPanel(props: AddonWebhooksPanelProps) {
   const { inventory } = props
   // Identical binding names can refer to a new owner, port or protocol after
   // a reload. Keep drafts across refreshes only for the same declaration.
-  const revision = JSON.stringify([props.installationId, inventory?.sourcePath, inventory?.sourceRevision])
+  const revision = inventory ? webhookSelectionKey(inventory) : props.installationId
   return html`<${WebhookEditor} key=${revision} ...${props} />`
 }
 
@@ -165,7 +167,6 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
   const { inventory, ports } = props
   const [formMode, setFormMode] = useState<'closed' | 'add' | 'edit'>('closed')
   const [editingId, setEditingId] = useState<string | null>(null)
-  const [editingRevision, setEditingRevision] = useState<string | null>(null)
   const [draft, setDraft] = useState<WebhookDraft>(() => initialDraft(inventory, null))
   const editField = (field: 'port' | 'keeperName' | 'secretName' | 'timestampToleranceSeconds' | 'destination') =>
     (event: SyntheticEvent) => {
@@ -308,7 +309,6 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
     closeKeyDrawer()
     setConfirmRemoveId(null)
     setEditingId(null)
-    setEditingRevision(null)
     setDraft(initialDraft(inventory, null, preset))
     setFormError(null)
     setFormMode('add')
@@ -318,7 +318,6 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
     closeKeyDrawer()
     setConfirmRemoveId(null)
     setEditingId(binding.id)
-    setEditingRevision(inventory?.sourceRevision ?? null)
     setDraft(initialDraft(inventory, binding))
     setFormError(null)
     setFormMode('edit')
@@ -327,7 +326,6 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
   const closeForm = () => {
     setFormMode('closed')
     setEditingId(null)
-    setEditingRevision(null)
     setFormError(null)
   }
 
@@ -343,12 +341,10 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
     setFormError(null)
     try {
       const isEdit = formMode === 'edit' && editingId !== null
-      const change: DeclarationEditChange = isEdit
+      const change: WebhookEditorChange = isEdit
         ? { kind: 'replace_webhook', webhookId: editingId, webhook: parsed.value.spec }
         : { kind: 'add_webhook', webhookId: parsed.value.webhookId, webhook: parsed.value.spec }
-      const saved = isEdit
-        ? await props.onEditDeclaration(change, editingRevision ?? inventory.sourceRevision)
-        : await props.onEditDeclaration(change)
+      const saved = await props.onEditDeclaration(change, inventory.sourceRevision)
       if (!mountedRef.current) return
       if (saved) {
         closeForm()
@@ -360,12 +356,12 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
   }
 
   const handleRemoveBinding = async (webhookId: string) => {
-    if (formBusy || keyBusy || pokeBusy || props.lockedReason !== null) return
+    if (!inventory || formBusy || keyBusy || pokeBusy || props.lockedReason !== null) return
     setFormBusy(true)
     try {
       const saved = await props.onEditDeclaration(
         { kind: 'remove_webhook', webhookId },
-        inventory?.sourceRevision ?? null,
+        inventory.sourceRevision,
       )
       if (!mountedRef.current) return
       if (saved) {
@@ -385,10 +381,10 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
   }
 
   const handleEnableOperatorAuthority = async () => {
-    if (formBusy || keyBusy || pokeBusy || props.lockedReason !== null) return
+    if (!inventory || formBusy || keyBusy || pokeBusy || props.lockedReason !== null) return
     setFormBusy(true)
     try {
-      const saved = await props.onEditDeclaration({ kind: 'set_operator_authority', operatorAuthority: true })
+      const saved = await props.onEditDeclaration({ kind: 'set_operator_authority', operatorAuthority: true }, inventory.sourceRevision)
       if (!mountedRef.current) return
       if (saved) props.onRefreshInventory()
     } finally {

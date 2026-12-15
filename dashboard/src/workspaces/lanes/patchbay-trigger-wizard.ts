@@ -81,6 +81,8 @@ import {
   validateWebhookKey,
   WEBHOOK_PROTOCOL_INFO,
   WEBHOOK_PROTOCOLS,
+  matchesWebhookSource,
+  webhookSelectionKey,
   webhookDefaults,
   webhookGuide,
   webhookTolerance,
@@ -643,7 +645,12 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
   const [ephemeralBridgeToken, setEphemeralBridgeToken] = useState('')
   const [showSecret, setShowSecret] = useState(false)
   const [advancedOpen, setAdvancedOpen] = useState(false)
-  const [targetInstallId, setTargetInstallId] = useState<string>(CREATE_NEW_INSTALLATION)
+  const [selection, setSelection] = useState<{ id: string; key: string | null }>({ id: CREATE_NEW_INSTALLATION, key: null })
+  const targetInstallId = selection.id
+  const setTargetInstallId = useCallback((id: string) => {
+    const source = dynamicDecls.find(row => row.installationId === id)
+    setSelection({ id, key: source ? webhookSelectionKey(source) : null })
+  }, [dynamicDecls])
   const [pendingInstallation, setPendingInstallation] = useState<{ requestedId: string | null } | null>(null)
   const [installReconcileNotice, setInstallReconcileNotice] = useState<string | null>(null)
   const [bindingId, setBindingId] = useState('')
@@ -1205,7 +1212,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
       setIdentityKeeper(keepers[0] ?? '')
       setInstallReconcileNotice('선택했던 설치 모듈이 목록에서 사라져 새 모듈 자동 생성으로 전환했습니다.')
     }
-  }, [step, selectedChoice, busyStage, targetInstallId, pendingInstallation, props.loading, dynamicDecls, direction, keepers])
+  }, [step, selectedChoice, busyStage, targetInstallId, pendingInstallation, props.loading, dynamicDecls, direction, keepers, setTargetInstallId])
 
   const computeDefaultsForChoiceAndDirection = (
     choice: WizardTriggerChoice,
@@ -1378,6 +1385,14 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
   }
 
   const selectedDecl = dynamicDecls.find((d) => d.installationId === targetInstallId) ?? null
+  const replaced = selectedDecl !== null && webhookSelectionKey(selectedDecl) !== selection.key
+  const resetReplacedSelection = useEffectEvent(() => {
+    handleResetToStep1()
+    setInstallReconcileNotice('선택한 모듈이 바뀌어 입력한 키와 주소를 지웠습니다. 연결을 다시 선택해 주세요.')
+  })
+  useEffect(() => {
+    if (step === 2 && busyStage === null && replaced) resetReplacedSelection()
+  }, [step, busyStage, replaced])
   const siblingIdentityLocked = selectedDecl !== null && selectedDecl.bindings.length > 0
     ? selectedDecl.bindings[0]!.identity
     : null
@@ -1612,7 +1627,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
           return
         }
         const currentDoc = readRes.value
-        if (currentDoc.sourceRevision !== targetDecl.sourceRevision) {
+        if (!matchesWebhookSource(currentDoc, targetDecl)) {
           failWith('선언 파일이 그사이 바뀌었습니다. 최신 상태를 확인한 뒤 다시 시도해 주세요.')
           onRefreshAllRef.current()
           return
@@ -1811,7 +1826,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
 
   const handleSubmit = async (event: SyntheticEvent) => {
     event.preventDefault()
-    if (selectedChoice === null) return
+    if (selectedChoice === null || replaced || (targetInstallId !== CREATE_NEW_INSTALLATION && selectedDecl === null)) return
     await runConnect({
       choice: selectedChoice,
       direction,
@@ -2255,6 +2270,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     return html`
       <div className="pb-wiz" data-testid="pb-trigger-wizard">
         ${renderStepper()}
+        ${installReconcileNotice && html`<div className="pb-wiz-status-banner" data-tone="info" role="status">${installReconcileNotice}</div>`}
         <div className="pb-wiz-intro">
           <div className="pb-wiz-search-wrap">
             <${Search} size=${15} aria-hidden="true" />

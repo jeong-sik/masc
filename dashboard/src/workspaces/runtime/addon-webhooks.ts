@@ -21,8 +21,10 @@ import {
   expectStringElements,
   expectWireRecord,
 } from '../../lib/wire-decode'
-import type { WebhookPort } from './addon-declaration'
+import type { DeclarationDocument, WebhookPort } from './addon-declaration'
 import {
+  type RootFieldChange,
+  type WebhookChange,
   type WebhookIdentity,
   type WebhookProtocol,
   type WebhookSpec,
@@ -145,6 +147,26 @@ export interface WebhookDeclarationInventory {
   readonly availableOutputs: readonly string[]
   readonly availableActions: readonly string[]
   readonly bindings: readonly WebhookBindingInventory[]
+}
+
+export type WebhookEditorChange = WebhookChange | Extract<RootFieldChange, { kind: 'set_operator_authority' }>
+type WebhookSource = Pick<WebhookDeclarationInventory, 'installationId' | 'sourcePath' | 'sourceRevision'>
+
+export function webhookSelectionKey(source: WebhookSource) {
+  return JSON.stringify([source.installationId, source.sourcePath, source.sourceRevision])
+}
+
+// Match the freshly read file against the selection that supplied this
+// action, even when a different file now has the same installation ID.
+export function matchesWebhookSource(file: DeclarationDocument, selection: WebhookDeclarationInventory) {
+  return file.sourcePath === selection.sourcePath && file.fileName === selection.fileName
+    && (file.installationId === undefined || file.installationId === selection.installationId)
+    && file.sourceRevision === selection.sourceRevision
+}
+
+export function changedWebhookNotice(change: WebhookEditorChange) {
+  const target = 'webhookId' in change ? 'Webhook ' + change.webhookId : 'Webhook 권한'
+  return `파일이 그사이 바뀌어서 ${target} 변경을 중단했습니다. 바뀐 내용을 확인하고 다시 시도해 주세요.`
 }
 
 export interface WebhookInventoryPayload {

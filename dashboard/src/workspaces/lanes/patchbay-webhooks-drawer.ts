@@ -15,12 +15,14 @@ import {
   type DeclarationDocument,
   type DeclarationReceipt,
 } from '../runtime/addon-declaration'
-import {
-  requestEditedText,
-  type DeclarationEditChange,
-} from '../runtime/addon-inputs'
+import { requestEditedText } from '../runtime/addon-inputs'
 import {
   buildSignalBridgeCommand,
+  changedWebhookNotice,
+  matchesWebhookSource,
+  uniqueWebhookName,
+  webhookSelectionKey,
+  type WebhookEditorChange,
   buildSignalHubBundleCommand,
   fullEndpointUrl,
   isDynamicWebhookPackage,
@@ -232,7 +234,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
 
   const mountedRef = useRef(true)
   const docAbortRef = useRef<AbortController | null>(null)
-  const activeSourcePathRef = useRef<string | null>(null)
+  const activeSelectionRef = useRef<string | null>(null)
   const createGenRef = useRef(0)
   const signalGenRef = useRef(0)
   const signalInFlightRef = useRef(false)
@@ -344,7 +346,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
 
   const pickedSourcePath = picked?.sourcePath ?? null
   const pickedRevision = picked?.sourceRevision ?? null
-  activeSourcePathRef.current = pickedSourcePath
+  activeSelectionRef.current = picked ? webhookSelectionKey(picked) : null
 
   useEffect(() => {
     setEditError(null)
@@ -364,39 +366,32 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
   if (!open) return null
 
   const handleEditDeclaration = async (
-    change: DeclarationEditChange,
-    expectedSourceRevision: string | null = null,
+    change: WebhookEditorChange,
+    expectedSourceRevision: string,
   ): Promise<boolean> => {
     if (picked === null) return false
     const targetPath = picked.sourcePath
     const startEpoch = currentSessionEpoch()
     const stillActive = () =>
-      mountedRef.current && isEpochCurrent(startEpoch) && activeSourcePathRef.current === targetPath
+      mountedRef.current && isEpochCurrent(startEpoch) && activeSelectionRef.current === webhookSelectionKey(picked)
     setEditError(null)
-    let current = doc
-    if (current === null || current.sourcePath !== targetPath || expectedSourceRevision !== null) {
-      const readRes = await apiGet<DeclarationDocument>(
-        `${DECLARATION_PATH}?source_path=${encodeURIComponent(targetPath)}`,
-        { decode: (raw) => decodeDeclarationDocument(raw, `GET ${DECLARATION_PATH}`) },
-      )
-      if (!stillActive()) return false
-      if (!readRes.ok) {
-        setDocError(readRes.error.message)
-        return false
-      }
-      current = readRes.value
-      setDoc(current)
-      setDocError(null)
+    const readRes = await apiGet<DeclarationDocument>(
+      `${DECLARATION_PATH}?source_path=${encodeURIComponent(targetPath)}`,
+      { decode: (raw) => decodeDeclarationDocument(raw, `GET ${DECLARATION_PATH}`) },
+    )
+    if (!stillActive()) return false
+    if (!readRes.ok) {
+      setDocError(readRes.error.message)
+      return false
     }
-    if (
-      (change.kind === 'replace_webhook' || change.kind === 'remove_webhook')
-      && expectedSourceRevision !== null
-      && current.sourceRevision !== expectedSourceRevision
-    ) {
-      setEditError(`파일이 그사이 바뀌어서 Webhook ${change.webhookId} 를 고치지 않았습니다. 바뀐 내용을 확인하고 다시 시도해 주세요.`)
+    const current = readRes.value
+    if (expectedSourceRevision !== picked.sourceRevision || !matchesWebhookSource(current, picked)) {
+      setEditError(changedWebhookNotice(change))
       onRefreshAll()
       return false
     }
+    setDoc(current)
+    setDocError(null)
     const edited = await requestEditedText(current.sourceText, change)
     if (!stillActive()) return false
     if (!edited.ok) {
@@ -429,12 +424,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
     if (picked === null || signalInFlightRef.current || signalBusyId !== null) return
     signalInFlightRef.current = true
     const existingIds = new Set(picked.bindings.map((b) => b.id))
-    let bindingId = transport.defaultBindingId
-    let n = 2
-    while (existingIds.has(bindingId)) {
-      bindingId = `${transport.defaultBindingId}-${n}`
-      n += 1
-    }
+    const bindingId = uniqueWebhookName(transport.defaultBindingId, existingIds, '-')
     const identity = picked.bindings[0]?.identity ?? { kind: 'installation' as const }
     const gen = ++signalGenRef.current
     setSignalBusyId(transport.id)
@@ -449,7 +439,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
           protocol: 'masc_v1',
           secretName: `${bindingId}_key`,
         },
-      })
+      }, picked.sourceRevision)
     } finally {
       if (signalGenRef.current === gen) {
         signalInFlightRef.current = false
@@ -461,11 +451,10 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
   const handleQuickPokeSignal = async (bindingId: string, kind: SignalTriggerKind) => {
     if (picked === null || signalInFlightRef.current || signalBusyId !== null || !picked.enabled || !picked.operatorAuthority) return
     signalInFlightRef.current = true
-    const targetPath = picked.sourcePath
     const startEpoch = currentSessionEpoch()
     const gen = ++signalGenRef.current
     const stillActive = () =>
-      mountedRef.current && signalGenRef.current === gen && isEpochCurrent(startEpoch) && activeSourcePathRef.current === targetPath
+      mountedRef.current && signalGenRef.current === gen && isEpochCurrent(startEpoch) && activeSelectionRef.current === webhookSelectionKey(picked)
     setSignalBusyId(`poke:${bindingId}`)
     setEditError(null)
     try {

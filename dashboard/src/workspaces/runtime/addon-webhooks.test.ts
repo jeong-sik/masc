@@ -366,7 +366,7 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
     await act(async () => {
       fireEvent.click(view.getByTestId('addon-webhook-enable-authority'))
     })
-    expect(onEdit).toHaveBeenCalledWith({ kind: 'set_operator_authority', operatorAuthority: true })
+    expect(onEdit).toHaveBeenCalledWith({ kind: 'set_operator_authority', operatorAuthority: true }, sampleInventory().sourceRevision)
     expect(onRefresh).toHaveBeenCalledTimes(1)
   })
 
@@ -493,7 +493,7 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
     await vi.waitFor(() => expect(calls).toContain('POST /api/v1/keepers/maker/webhook-credentials'))
   })
 
-  it('KeeperWebhooksCard clears stale data on keeper switch, ignores stale key submits, and refreshes on 409', async () => {
+  it.each([false, true])('KeeperWebhooksCard binds the key to the approved revision after 409, replacement %s', async replaced => {
     const calls: string[] = []
     let resolveAlicePost!: (response: Response) => void
     let bobPostCount = 0
@@ -526,7 +526,9 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
         return jsonResponse({ keeper: 'alice', complete: true, connections: [makeConn('alice', 'alice-in')] })
       }
       if (url === '/api/v1/keepers/bob/webhooks') {
-        return jsonResponse({ keeper: 'bob', complete: true, connections: [makeConn('bob', 'bob-in')] })
+        const conn = makeConn('bob', 'bob-in')
+        if (replaced && bobPostCount > 0) conn.source_revision = 'c'.repeat(64)
+        return jsonResponse({ keeper: 'bob', complete: true, connections: [conn] })
       }
       if (url === '/api/v1/keepers/alice/webhook-credentials' && method === 'POST') {
         return new Promise<Response>((resolve) => { resolveAlicePost = resolve })
@@ -578,7 +580,11 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
       expect(calls.filter((c) => c === 'GET /api/v1/keepers/bob/webhooks').length).toBeGreaterThan(bobGetsBeforeConflict),
     )
     expect(bobPostCount).toBe(1)
-    expect(view.getByRole('alert').textContent).toContain('webhook declaration changed')
+    if (replaced) {
+      await vi.waitFor(() => expect(view.queryByTestId('keeper-webhook-form-webhook-bob:bob-in')).toBeNull())
+      fireEvent.click(view.getByTestId('keeper-webhook-approve-webhook-bob:bob-in'))
+      expect((view.getByLabelText('bob-in 서명 키') as HTMLInputElement).value).toBe('')
+    } else expect(view.getByRole('alert').textContent).toContain('webhook declaration changed')
   })
 
   it('AddonWebhooksPanel locks sibling buttons during keyBusy, refreshes on 409, and clears drawer on authority loss', async () => {
@@ -679,7 +685,7 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
     expect(edit).not.toHaveBeenCalled()
   })
 
-  it('AddonDeclarationCard rejects stale replace/remove via optimistic CAS and marks missing/incomplete inventory as error', async () => {
+  it.each(['remove', 'enable'])('AddonDeclarationCard rejects a stale %s and marks missing inventory as an error', async action => {
     const rev1 = 'a'.repeat(64)
     const rev2 = 'b'.repeat(64)
     let declarationRev = rev1
@@ -691,7 +697,7 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
       source_path: '/cfg/lane-addons/webhook.toml',
       source_revision: rev1,
       enabled: true,
-      operator_authority: true,
+      operator_authority: action !== 'enable',
       forbids_binding_sources: true,
       forbids_binding_records: true,
       available_outputs: ['received'],
@@ -763,17 +769,18 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
     await vi.waitFor(() => expect(view.getByTestId('webhook-remove-btn-incoming')).not.toBeNull())
 
     expect(calls.filter(url => url.startsWith('GET /api/v1/lane-addons/webhooks'))).toHaveLength(1)
-    // Simulate concurrent edit changing declaration revision before remove confirm.
+    // Simulate concurrent replacement of the selected file.
     declarationRev = rev2
     inventoryDeclarations = []
-    await act(async () => {
-      fireEvent.click(view.getByTestId('webhook-remove-btn-incoming'))
-    })
-    await act(async () => {
-      fireEvent.click(view.getByTestId('webhook-remove-confirm-incoming'))
-    })
-
-    await vi.waitFor(() => expect(view.getAllByRole('alert').some((el) => el.textContent?.includes('파일이 그사이 바뀌어서 Webhook incoming'))).toBe(true))
+    if (action === 'enable') {
+      await act(async () => { fireEvent.click(view.getByTestId('addon-webhook-enable-authority')) })
+    } else {
+      await act(async () => { fireEvent.click(view.getByTestId('webhook-remove-btn-incoming')) })
+      await act(async () => { fireEvent.click(view.getByTestId('webhook-remove-confirm-incoming')) })
+    }
+    const label = action === 'enable' ? '권한' : 'incoming'
+    await vi.waitFor(() => expect(view.getAllByRole('alert').some(el =>
+      el.textContent?.includes('파일이 그사이 바뀌어서 Webhook ' + label))).toBe(true))
     expect(calls.some((c) => c.startsWith('POST /api/v1/lane-addons/declaration'))).toBe(false)
 
     // After refresh with empty declarations (matched === null), error alert shows and add button is disabled.

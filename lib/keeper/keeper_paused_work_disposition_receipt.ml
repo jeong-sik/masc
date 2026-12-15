@@ -106,6 +106,9 @@ let validate receipt =
   then Error "paused-work disposition operation ID must not be empty"
   else if not (Float.is_finite receipt.requested_at)
   then Error "paused-work disposition request time must be finite"
+  else if not (Option.fold ~none:true ~some:Keeper_event_queue_time.finite
+                 (source_of_operation receipt.operation))
+  then Error "paused-work disposition source timestamps must be finite"
   else
     match receipt.operation with
     | Resume_owner -> Ok ()

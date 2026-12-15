@@ -110,6 +110,49 @@ let paused base_path =
   check string "preflight leaves the original" bytes
     (In_channel.with_open_bin path In_channel.input_all)
 
+let paused_source_clocks base_path =
+  let trace = ok (Keeper_id.Trace_id.of_string "current") in
+  let receipt operation : R.t =
+    {keeper_name; operator_operation_id="operation"; operation
+    ; requested_at=1.; expected_trace_id=trace} in
+  let transfer due_at =
+    let source : Q.stimulus =
+      {post_id=occurrence_id; arrived_at=1.; urgency=Normal
+      ; payload=Schedule_due
+          {occurrence_id; schedule_instance_id="instance"; schedule_id="schedule"
+          ; due_at; title=None; message="due"; payload_digest="digest"; result_delivery=None}}
+    in
+    receipt (Transfer_owner
+      {from_keeper=keeper_name; to_keeper="other"; target_trace_id=trace
+      ; source; source_incarnation=1L; continuation_binding=No_channel})
+  in
+  let ack arrived_at =
+    let result : Q.hitl_resolution =
+      {approval_id="one"; decision=Hitl_approved
+      ; channel=Keeper_continuation_channel.unrouted "audit"} in
+    let source : Q.stimulus =
+      {post_id="hitl-approval:one"; arrived_at; urgency=Normal; payload=Hitl_resolved result}
+    in
+    receipt (Ack_source_terminal
+      {source; source_incarnation=1L; source_receipt=Hitl_terminal result})
+  in
+  let path = paused_path base_path keeper_name "operation" in
+  let write_receipt row =
+    write path (R.to_yojson row |> Yojson.Safe.pretty_to_string)
+  in
+  List.iter (fun make ->
+    let valid = make (-0.) in
+    check bool "finite source round trips" true
+      (R.equal valid (ok (R.of_yojson (R.to_yojson valid))));
+    write_receipt valid;
+    counted base_path D.Id.Disposition_receipts 1 0;
+    let damaged = make infinity in
+    write_receipt damaged;
+    counted base_path D.Id.Disposition_receipts 1 1;
+    check bool "nonfinite source refused" true
+      (Result.is_error (R.of_yojson (R.to_yojson damaged))))
+    [transfer; ack]
+
 let unsafe_directory target store base_path =
   let path = target base_path in
   write (Filename.dirname path) "not a directory";
@@ -153,7 +196,8 @@ let () =
   run "Queue receipt preflight"
     [ "readers",
       [ test_case "retired schedule receipts" `Quick (workspace schedule)
-      ; test_case "paused operation and Keeper identity" `Quick (workspace paused) ]
+      ; test_case "paused operation and Keeper identity" `Quick (workspace paused)
+      ; test_case "paused source clocks" `Quick (workspace paused_source_clocks) ]
     ; "discovery",
       [ test_case "known owner beside ordinary files" `Quick (workspace registered_keeper)
       ; test_case "a directory is not a metadata file" `Quick (workspace metadata_directory)

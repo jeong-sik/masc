@@ -238,6 +238,7 @@ let patch : Patchbay_toml.patch_doc =
     enabled = true;
     operator_authority = false;
     archetype = None;
+    walks = [];
     cover = None;
     mounted = [];
     bays = [];

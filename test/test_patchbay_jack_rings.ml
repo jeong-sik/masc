@@ -44,6 +44,7 @@ let patch_doc ?(enabled = true) ?(operator_authority = false)
       enabled;
       operator_authority;
       archetype = None;
+      walks = [];
       cover = None;
       mounted = [];
       bays = [];

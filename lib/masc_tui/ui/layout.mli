@@ -24,12 +24,6 @@ type constraint_ =
   | Min_max of { min : int; max : int; weight : int }
   | Flex of int
 
-type 'a card_slot = {
-  id : 'a;
-  is_empty : bool;
-  constraint_ : constraint_;
-}
-
 val equal_breakpoint : breakpoint -> breakpoint -> bool
 
 val equal_density : density -> density -> bool
@@ -148,8 +142,3 @@ val adaptive_split_2 :
     stacks vertically with {!card_gap_y} on narrow viewports. Defaults:
     [stack_on_compact = true], [left_ratio = 0.48], [top_ratio = 0.46]. *)
 
-val collapse_empty_cards :
-  ?gap:int -> Rect.t -> 'a card_slot list -> ('a * Rect.t) list * 'a list
-(** Empty-state non-eviction helper: removes slots with [is_empty = true],
-    returns their IDs in the second list so callers can surface them as compact
-    top-rail badges, and redistributes 100% of [rect] across active cards. *)

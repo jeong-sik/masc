@@ -241,31 +241,17 @@ module For_testing : sig
       for every other stop. Reads the runtime table and the rest stores at
       [now]. *)
 
-  val stop_cause_label : stop_cause -> string
-  (** The constructor name with the payload an operator filters on, e.g.
-      [Infrastructure_unavailable{stage=review_preparation}] or
-      [Not_reviewed{gate=evaluator_unavailable,slot=ollama_cloud.deepseek}]. *)
-
-  val stall_log_line
-    :  task_id:string
-    -> verification_id:string
-    -> cause:stop_cause
-    -> disposition:Verification_protocol.stall_disposition
-    -> string
-  (** The one WARN a review without a verdict writes, chosen by the
-      disposition. [Retry_scheduled]
-      says "will retry" and how soon ([in_sec=<seconds>] for a timer this
-      stall armed, [in=shared_timer] for one it joined); [No_retry_armed]
-      says "stopped: <label>; producer or operator must act". Neither says
-      "deferred" alone. *)
-
   val announce_stall
     :  task_id:string
     -> verification_id:string
     -> cause:stop_cause
     -> disposition:Verification_protocol.stall_disposition
     -> unit
-  (** Writes [stall_log_line] at WARN. *)
+  (** The one WARN a review without a verdict writes, chosen by the
+      disposition. [Retry_scheduled] says "will retry" and how soon
+      ([in_sec=<seconds>] for a timer this stall armed, [in=shared_timer] for
+      one it joined); [No_retry_armed] says "stopped: <label>; producer or
+      operator must act". Neither says "deferred" alone. *)
 
   val stall_disposition_of_scheduling
     :  retry_interval_sec:float

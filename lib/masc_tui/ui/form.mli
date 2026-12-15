@@ -87,10 +87,6 @@ val equal_provenance : provenance -> provenance -> bool
 val equal_reload_scope : reload_scope -> reload_scope -> bool
 val equal_field_value : field_value -> field_value -> bool
 
-val strip_key_prefix : prefix:string -> string -> string
-(** Strip a dotted [prefix] (e.g. ["providers.acme_api."]) from a
-    canonical TOML key to produce a clean short leaf key. *)
-
 val make_field :
   key:string ->
   label:Say.t ->

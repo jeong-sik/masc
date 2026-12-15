@@ -46,9 +46,6 @@ module Gradient : sig
     | Ai_flow
     | Semantic_fixed of Theme.status_token
 
-  val violet : t
-  (** Alias for {!Ai_flow} (Violet Oklab gradient for Candle decay & AI metrics). *)
-
   val sample_rgb : Theme.t -> t -> float -> Theme.rgb
 end
 

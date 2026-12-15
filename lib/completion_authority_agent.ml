@@ -2209,8 +2209,6 @@ module For_testing = struct
   let retry_request_of_stop_cause = retry_request_of_stop_cause
   let retry_delay_sec = retry_delay_sec
   let stall_disposition_of_scheduling = stall_disposition_of_scheduling
-  let stop_cause_label = stop_cause_label
-  let stall_log_line = stall_log_line
   let announce_stall = announce_stall
 
   type nonrec review_key = review_key =

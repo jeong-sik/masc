@@ -1513,10 +1513,6 @@ let footer_hints ~scope_chain ~max_width ~lang =
     in
     pack [] 0 sorted
 
-let format_footer_line hints =
-  String.concat footer_separator
-    (List.map (fun (h : footer_hint) -> h.key_display ^ " " ^ h.label) hints)
-
 let contextual_help_entries ~lang =
   [
     {

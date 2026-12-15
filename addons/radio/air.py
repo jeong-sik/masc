@@ -1368,12 +1368,11 @@ class AirEngine:
         # without holding the station's clips during the reading.
         if show is not None and show.format is SlotFormat.READING:
             return False
-        # A passive entry may yield the gap to station programmes. It
-        # still needs a presenter. Queued replies remain protected in the
-        # store, and an active script has its own reservation below.
+        # Recording a reply reserves an earlier request for this presenter.
+        # Only passive requests yield to the optional station fill window.
+        if self._rendering_request(ch, now):
+            return True
         if for_fill and (hold := self.config.station.request_hold_seconds):
-            if self._rendering_request(ch, now):
-                return True
             start = self._request_start(start, now, hold)
         if not show or self.store.has_pending_listener_request(ch.id, since=start):
             return True

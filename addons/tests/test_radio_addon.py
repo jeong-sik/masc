@@ -5638,6 +5638,44 @@ models = ["runtime", "eleven_flash_v2_5"]
         await self.air.tick()
         self.assertEqual(self.store.current_segment(ch.id)["title"], "Campaign")
 
+    async def test_request_hold_carryover_recording_owns_the_cut_even_without_a_limit(self):
+        self.now = _kst_ts(16, 30) - 8
+        self._with_campaign()
+        ch = self.config.station.channel("main")
+        _, start, _ = ch.current_show(self.now, self.config.station.tz())
+        request = self.store.add_listener_request(channel=ch.id, listener_name="L",
+                                                  query_text="Last show", now=start - 1)
+        await self.air.tick()
+        self.assertEqual(self.air.breaks.upcoming[ch.id].clip.title, "Campaign")
+        synthesize = self.voice.synthesize
+
+        async def during_speech(*args, **kwargs):
+            await self.finish_current()
+            self.assertIsNone(self.store.last_station_slot(ch.id))
+            return await synthesize(*args, **kwargs)
+
+        self.voice.synthesize = during_speech
+        result = await self.air.speak(actor="host-a", consent=True, text="About that song.",
+                                      request_id=request["id"])
+        self.assertEqual((await self.finish_current())["id"], result["voice_segment"]["id"])
+
+    async def test_request_hold_carryover_recording_holds_both_priority_checks(self):
+        self._request_wait(90)
+        ch = self.config.station.channel("main")
+        _, start, _ = ch.current_show(self.now, self.config.station.tz())
+        request = self.store.add_listener_request(channel=ch.id, listener_name="L",
+                                                  query_text="Last show", now=start - 1)
+        self.assertFalse(self.air.listener_has_priority(ch, self.now))
+        synthesize = self.voice.synthesize
+
+        async def during_speech(*args, **kwargs):
+            self.assertTrue(self.air.listener_has_priority(ch, self.now, for_fill=True))
+            self.assertTrue(self.air.listener_has_priority(ch, self.now))
+            return await synthesize(*args, **kwargs)
+
+        self.voice.synthesize = during_speech
+        await self.air.speak(actor="host-a", consent=True, text="A reply.", request_id=request["id"])
+
     async def test_request_hold_protects_a_live_answer_at_the_cut_during_synthesis(self):
         self.now = _kst_ts(16, 30) - 8
         self._request_wait(90)

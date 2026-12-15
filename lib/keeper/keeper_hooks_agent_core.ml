@@ -139,7 +139,7 @@ include Keeper_hooks_agent_core_response_metrics
    The include is hoisted to the top of this module — see the comment
    near the keeper deny-list definition. *)
 
-(* cost_source_unmetered_provider / cost_source_computed / agent_core_reported_cost
+(* cost_source_reported_zero / cost_source_computed
    moved to Keeper_hooks_agent_core_types (intra-library file split, 2026-05-16). *)
 
 (* type tool_execution_summary + builder moved to Keeper_hooks_agent_core_types
@@ -149,14 +149,15 @@ include Keeper_hooks_agent_core_response_metrics
     ledger entry is self-describing.  Pre-fix [costs.jsonl] showed
     100% [cost_usd=0] across 1697 entries with no way to tell
     "usage was missing" apart from "pricing catalog miss" or a
-    structurally free runtime. Each silent path collapsed
+    usage record that carried a cost of zero. Each silent path collapsed
     to the same [0.0] field and the operator could only see
     "tracking is broken" without the next concrete action.
 
     Bounded source values:
     - [computed]              — a non-zero cost was reported by AGENT_CORE.
     - [missing_usage]         — no usage payload from the provider.
-    - [unmetered_provider]    — AGENT_CORE/runtime explicitly marks the call free.
+    - [reported_zero]         — the usage record carried a cost of zero (a free
+                                model, or a subscription call inside its limits).
     - [agent_core_cost_unreported]   — AGENT_CORE returned usage but no cost. *)
 include Keeper_hooks_agent_core_cost_events
 
@@ -251,7 +252,7 @@ let emit_client_usage_report
       ?runtime_attempt
       ~input_tokens:usage.input_tokens
       ~output_tokens:usage.output_tokens
-      ~cost_usd:(agent_core_reported_cost usage)
+      ~cost_usd:usage.cost_usd
       ~usage_missing:(usage_missing_of_usage (Some usage))
       ?cache_creation_input_tokens
       ?cache_read_input_tokens
@@ -452,11 +453,8 @@ let make_hooks
         in
         let input_tok, output_tok, turn_cost_usd =
           match response.usage with
-          | Some u ->
-              ( u.input_tokens,
-                u.output_tokens,
-                agent_core_reported_cost u )
-          | None -> (0, 0, 0.0)
+          | Some u -> (u.input_tokens, u.output_tokens, u.cost_usd)
+          | None -> (0, 0, None)
         in
         let usage_missing = usage_missing_of_usage response.usage in
         (* An Agent Core response is one provider request, and the turn's

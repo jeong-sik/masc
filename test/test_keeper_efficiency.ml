@@ -162,6 +162,26 @@ let month_tests =
           check int "quiet-fixture deferred" 1 quiet.KE.deferred;
           check int "fleet turns_total" 3 view.KE.fleet.KE.turns_total;
           near "fleet calls_per_turn" (4.0 /. 3.0) view.KE.fleet.KE.calls_per_turn) )
+  ; ( "a cost of zero that the row names as reported is complete; an unreported one is not"
+    , `Quick
+    , fun () ->
+      with_masc_root (fun root ->
+          let costs = costs_store root in
+          Dated_jsonl.append costs
+            (CL.to_json
+               ~extra_fields:[ "cost_status_reason", `String "agent_core_reported_cost" ]
+               (cost_row ~agent:"free-keeper" ~turn:1 ~input_tokens:100
+                  ~output_tokens:10 ~cost_usd:0.0 Resolved));
+          Dated_jsonl.append costs
+            (CL.to_json
+               ~extra_fields:[ "cost_status_reason", `String "agent_core_cost_unreported" ]
+               (cost_row ~agent:"silent-keeper" ~turn:1 ~input_tokens:100
+                  ~output_tokens:10 ~cost_usd:0.0 Resolved));
+          let view = KE.read_month ~masc_root:root ~month:(today_month ()) |> Result.get_ok in
+          check bool "reported zero cost is complete" true
+            (keeper_row view "free-keeper" |> Option.get).KE.cost_complete;
+          check bool "unreported cost is incomplete" false
+            (keeper_row view "silent-keeper" |> Option.get).KE.cost_complete))
   ; ( "appended rows count once across calls; a shrunk day file rebuilds"
     , `Quick
     , fun () ->

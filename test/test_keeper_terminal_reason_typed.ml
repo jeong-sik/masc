@@ -1583,7 +1583,7 @@ max-concurrent = 1
                Masc.Keeper_hooks_agent_core.emit_cost_event ~masc_root ~agent_name:meta.name
                  ~task_id:None ~trace_id:("trace-" ^ name) ~keeper_turn_id
                  ~agent_core_turn_ordinal:1 ~model:"test-model" ~input_tokens:50
-                 ~output_tokens:5 ~cost_usd:0.0
+                 ~output_tokens:5 ~cost_usd:None
                  ~usage_projection:(Cost_ledger.Raw_observation Runtime_usage_scope.Per_request)
                  ~spend_observation:
                    (Masc.Keeper_spend_observation.Agent_core_response

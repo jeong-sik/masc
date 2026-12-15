@@ -65,9 +65,9 @@ val sample_to_json : sample -> Yojson.Safe.t
 val sample_of_json : Yojson.Safe.t -> (sample, string) result
 
 (** The cost the runtime reported with [sample], as the plain float that
-    running totals and cost-ledger rows hold. A sample with no reported cost
-    adds 0.0: the totals sum reported costs, and a ledger row with usage but
-    a zero cost names the missing report in its [cost_usd_source]. *)
+    running totals hold. A sample with no reported cost adds 0.0: the totals
+    sum reported costs. A cost-ledger row does not take this float; it takes
+    [sample.cost_usd], so a row can tell a cost reported as zero from none. *)
 val reported_cost_usd : sample -> float
 
 val cursor_to_json : cursor -> Yojson.Safe.t

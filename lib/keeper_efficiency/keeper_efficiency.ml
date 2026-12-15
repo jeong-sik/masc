@@ -196,10 +196,8 @@ let cost_reporting_of_json json =
   | Some (`String "computed") -> Cost_complete
   | Some _ | None ->
     (match field "cost_status_reason" with
-     | Some (`String
-         ( "agent_core_reported_cost"
-         | "known_structurally_unmetered_or_zero_price"
-         | "no_billable_tokens" )) -> Cost_complete
+     | Some (`String ( "agent_core_reported_cost" | "no_billable_tokens" )) ->
+       Cost_complete
      | Some _ -> Cost_incomplete
      | None ->
        (match field "cost_usd" with

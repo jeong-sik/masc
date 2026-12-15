@@ -40,7 +40,7 @@ let write ~masc_root ~agent_name ~trace_id ~keeper_turn_id resolved =
            ~model:reading.model
            ~input_tokens:delta.input_tokens
            ~output_tokens:delta.output_tokens
-           ~cost_usd:(Keeper_usage_resolution.reported_cost_usd delta)
+           ~cost_usd:delta.cost_usd
            ~usage_projection:
              (Cost_ledger.Resolved_attempt_delta
                 { routing_run_id = resolved.routing_run_id

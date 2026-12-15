@@ -100,7 +100,7 @@ let payload
 
 let test_untrusted_tokens_positive_cost_is_accounted () =
   let p =
-    payload ~input_tokens:(-1) ~cost_usd:0.0123 ~usage_trust:invalid_tokens ()
+    payload ~input_tokens:(-1) ~cost_usd:(Some 0.0123) ~usage_trust:invalid_tokens ()
   in
   check (float 1e-9) "positive cost_usd is accounted, not masked to 0.0" 0.0123
     (float_field p "cost_usd");
@@ -113,7 +113,7 @@ let test_untrusted_tokens_still_surface_trust () =
   (* Token-trust visibility is preserved: decoupling cost does NOT silence the
      usage_trust signal that operators alert on. *)
   let p =
-    payload ~input_tokens:(-1) ~cost_usd:0.0123 ~usage_trust:invalid_tokens ()
+    payload ~input_tokens:(-1) ~cost_usd:(Some 0.0123) ~usage_trust:invalid_tokens ()
   in
   check string "usage_trust still surfaces untrusted" "untrusted"
     (string_field p "usage_trust")
@@ -122,7 +122,7 @@ let test_untrusted_tokens_still_surface_trust () =
 
 let test_untrusted_tokens_zero_cost_stays_zero () =
   let p =
-    payload ~input_tokens:(-1) ~cost_usd:0.0 ~usage_trust:invalid_tokens ()
+    payload ~input_tokens:(-1) ~cost_usd:None ~usage_trust:invalid_tokens ()
   in
   check (float 1e-9) "zero cost stays 0.0" 0.0 (float_field p "cost_usd");
   check string "cost source is independent of token validity"
@@ -131,13 +131,73 @@ let test_untrusted_tokens_zero_cost_stays_zero () =
     (string_field p "usage_trust");
   check int "negative input remains visible" (-1) (int_field p "input_tokens")
 
+(* --- a cost reported as zero is not a cost that was not reported -------- *)
+
+let test_reported_zero_cost_is_reported () =
+  (* A free model and a subscription call inside its limits answer with
+     [usage.cost = 0]. The row says the usage carried that cost. *)
+  let p =
+    payload ~input_tokens:100 ~output_tokens:50 ~cost_usd:(Some 0.0)
+      ~usage_trust:Trust.Usage_trusted ()
+  in
+  check (float 1e-9) "reported zero is written as 0.0" 0.0
+    (float_field p "cost_usd");
+  check string "reported zero is a reported cost" "reported"
+    (string_field p "cost_status");
+  check string "reported zero names the usage's cost"
+    "agent_core_reported_cost" (string_field p "cost_status_reason");
+  check string "reported zero has its own source" "reported_zero"
+    (string_field p "cost_usd_source")
+
+let test_absent_cost_is_unreported () =
+  let p =
+    payload ~input_tokens:100 ~output_tokens:50 ~cost_usd:None
+      ~usage_trust:Trust.Usage_trusted ()
+  in
+  check (float 1e-9) "absent cost is written as 0.0" 0.0
+    (float_field p "cost_usd");
+  check string "absent cost is unreported" "agent_core_cost_unreported"
+    (string_field p "cost_status");
+  check string "absent cost keeps the unreported source"
+    "agent_core_cost_unreported" (string_field p "cost_usd_source")
+
+let test_cache_only_usage_distinguishes_zero_from_missing_cost () =
+  List.iter
+    (fun (cache_creation_input_tokens, cache_read_input_tokens) ->
+      let row cost_usd =
+        payload ~cache_creation_input_tokens ~cache_read_input_tokens ~cost_usd
+          ~usage_trust:Trust.Usage_trusted ()
+      in
+      let missing = row None and free = row (Some 0.0) in
+      check string "cache-only usage without cost is unpriced"
+        "agent_core_cost_unreported" (string_field missing "cost_status_reason");
+      check string "cache-only usage with zero cost is reported"
+        "reported" (string_field free "cost_status");
+      check string "the zero remains explicit"
+        "reported_zero" (string_field free "cost_usd_source"))
+    [ 33, 0; 0, 33 ]
+
+let test_zero_tokens_with_reported_zero_is_no_tokens () =
+  let p =
+    payload ~input_tokens:0 ~output_tokens:0 ~cost_usd:(Some 0.0)
+      ~usage_trust:Trust.Usage_trusted ()
+  in
+  check string "no tokens is not a billable call" "no_tokens"
+    (string_field p "cost_status");
+  let absent =
+    payload ~input_tokens:0 ~output_tokens:0 ~cost_usd:None
+      ~usage_trust:Trust.Usage_trusted ()
+  in
+  check string "no tokens and no cost field is no_tokens too" "no_tokens"
+    (string_field absent "cost_status")
+
 let test_trusted_tokens_positive_cost_unchanged () =
   (* Regression guard: the always-trusted path is unaffected. *)
   let p =
     H.cost_event_payload ~agent_name:"test_agent" ~task_id:None
       ~trace_id:"test-trace" ~keeper_turn_id:1 ~agent_core_turn_ordinal:0
       ~model:"test-model" ~usage_projection:(Cost_ledger.Raw_observation Runtime_usage_scope.Per_request)
-      ~input_tokens:100 ~output_tokens:50 ~cost_usd:0.0042
+      ~input_tokens:100 ~output_tokens:50 ~cost_usd:(Some 0.0042)
       ~usage_trust:Trust.Usage_trusted ()
   in
   check (float 1e-9) "trusted positive cost accounted" 0.0042
@@ -156,7 +216,7 @@ let test_trusted_tokens_include_cache_delta () =
       ~output_tokens:50
       ~cache_creation_input_tokens:10
       ~cache_read_input_tokens:20
-      ~cost_usd:0.0042
+      ~cost_usd:(Some 0.0042)
       ~usage_trust:Trust.Usage_trusted
       ()
   in
@@ -174,7 +234,7 @@ let test_invalid_tokens_retain_cache_delta () =
       ~output_tokens:50
       ~cache_creation_input_tokens:10
       ~cache_read_input_tokens:20
-      ~cost_usd:0.0
+      ~cost_usd:None
       ~usage_trust:invalid_tokens
       ()
   in
@@ -187,13 +247,13 @@ let test_invalid_tokens_retain_cache_delta () =
 
 let test_zero_and_large_counts_are_retained () =
   let zero =
-    payload ~input_tokens:0 ~output_tokens:0 ~cost_usd:0.0
+    payload ~input_tokens:0 ~output_tokens:0 ~cost_usd:None
       ~usage_trust:Trust.Usage_trusted ()
   in
   check int "zero input retained" 0 (int_field zero "input_tokens");
   check int "zero output retained" 0 (int_field zero "output_tokens");
   let large =
-    payload ~input_tokens:2_000_000 ~output_tokens:3_000_000 ~cost_usd:0.0
+    payload ~input_tokens:2_000_000 ~output_tokens:3_000_000 ~cost_usd:None
       ~usage_trust:Trust.Usage_trusted ()
   in
   check int "large input retained" 2_000_000 (int_field large "input_tokens");
@@ -201,7 +261,7 @@ let test_zero_and_large_counts_are_retained () =
 
 let test_missing_usage_is_explicit_null () =
   let missing =
-    payload ~input_tokens:123 ~output_tokens:456 ~cost_usd:7.89
+    payload ~input_tokens:123 ~output_tokens:456 ~cost_usd:(Some 7.89)
       ~usage_missing:true ~usage_trust:Trust.Usage_missing ()
   in
   check_null_field missing "input_tokens";
@@ -308,7 +368,7 @@ let test_native_decode_rate_uses_current_field_only () =
       ~usage_projection:(Cost_ledger.Raw_observation Runtime_usage_scope.Per_request)
       ~input_tokens:10
       ~output_tokens:5
-      ~cost_usd:0.0
+      ~cost_usd:None
       ~telemetry
       ()
   in
@@ -372,7 +432,7 @@ let test_timings_cache_fields_land_on_payload () =
       ~usage_projection:(Cost_ledger.Raw_observation Runtime_usage_scope.Per_request)
       ~input_tokens:26
       ~output_tokens:512
-      ~cost_usd:0.0
+      ~cost_usd:None
       ~telemetry
       ()
   in
@@ -390,7 +450,7 @@ let test_a_request_row_names_its_cache_lifetime () =
   let row ?telemetry usage_projection =
     H.cost_event_payload ~agent_name:"keeper" ~task_id:None ~trace_id:"trace"
       ~keeper_turn_id:1 ~agent_core_turn_ordinal:0 ~model:"model"
-      ~usage_projection ~input_tokens:10 ~output_tokens:1 ~cost_usd:0.0
+      ~usage_projection ~input_tokens:10 ~output_tokens:1 ~cost_usd:None
       ?telemetry ()
   in
   let request = Cost_ledger.Raw_observation Runtime_usage_scope.Per_request in
@@ -411,7 +471,7 @@ let test_upstream_provider_lands_on_request_rows_only () =
   let row ?telemetry usage_projection =
     H.cost_event_payload ~agent_name:"keeper" ~task_id:None ~trace_id:"trace"
       ~keeper_turn_id:1 ~agent_core_turn_ordinal:0 ~model:"model"
-      ~usage_projection ~input_tokens:10 ~output_tokens:1 ~cost_usd:0.0
+      ~usage_projection ~input_tokens:10 ~output_tokens:1 ~cost_usd:None
       ?telemetry ()
   in
   let request = Cost_ledger.Raw_observation Runtime_usage_scope.Per_request in
@@ -449,7 +509,7 @@ let test_request_cache_fields_read_back_as_written () =
     H.cost_event_payload ~agent_name:"keeper" ~task_id:None ~trace_id:"trace"
       ~keeper_turn_id:1 ~agent_core_turn_ordinal:0 ~model:"model"
       ~usage_projection ~runtime_attempt:("routing-run", "runtime-a", 0)
-      ~input_tokens:100 ~output_tokens:1 ~cost_usd:0.0
+      ~input_tokens:100 ~output_tokens:1 ~cost_usd:None
       ~cache_creation_input_tokens:30 ~cache_read_input_tokens:60 ~telemetry ()
   in
   let request_row () =
@@ -494,7 +554,7 @@ let test_response_and_settlement_accounting () =
       ~keeper_turn_id:7 ~agent_core_turn_ordinal:2 ~model:"model"
       ~response_id:id ~usage_projection:projection
       ~runtime_attempt:("routing-run", "runtime-a", 1)
-      ~input_tokens:input ~output_tokens:12 ~cost_usd:0.0
+      ~input_tokens:input ~output_tokens:12 ~cost_usd:None
       ~cache_creation_input_tokens:creation ~cache_read_input_tokens:read
       ~usage_missing:missing ()
   in
@@ -729,7 +789,7 @@ let test_unreported_wire_cache_is_null_not_zero () =
       ~usage_projection:(Cost_ledger.Raw_observation Runtime_usage_scope.Per_request)
       ~input_tokens:ollama_usage.input_tokens
       ~output_tokens:ollama_usage.output_tokens
-      ~cost_usd:0.0
+      ~cost_usd:None
       ?cache_creation_input_tokens:
         (Agent_core.Types.reported_cache_creation_input_tokens ollama_resp)
       ?cache_read_input_tokens:
@@ -754,7 +814,7 @@ let test_unreported_wire_cache_is_null_not_zero () =
       ~usage_projection:Cost_ledger.Resolved_delta
       ~input_tokens:ollama_usage.input_tokens
       ~output_tokens:ollama_usage.output_tokens
-      ~cost_usd:0.0
+      ~cost_usd:None
       ~cache_creation_input_tokens:ollama_usage.cache_creation_input_tokens
       ~cache_read_input_tokens:ollama_usage.cache_read_input_tokens
       ?telemetry:ollama_resp.telemetry
@@ -784,7 +844,7 @@ let test_unreported_wire_cache_is_null_not_zero () =
       ~usage_projection:(Cost_ledger.Raw_observation Runtime_usage_scope.Per_request)
       ~input_tokens:openai_zero_usage.input_tokens
       ~output_tokens:openai_zero_usage.output_tokens
-      ~cost_usd:0.0
+      ~cost_usd:None
       ?cache_creation_input_tokens:
         (Agent_core.Types.reported_cache_creation_input_tokens openai_zero_resp)
       ?cache_read_input_tokens:
@@ -830,7 +890,7 @@ let test_unreported_wire_cache_is_null_not_zero () =
       ~usage_projection:(Cost_ledger.Raw_observation Runtime_usage_scope.Turn_total)
       ~input_tokens:claude_unreported_usage.input_tokens
       ~output_tokens:claude_unreported_usage.output_tokens
-      ~cost_usd:0.0
+      ~cost_usd:None
       ?cache_creation_input_tokens:
         (Agent_core.Types.reported_cache_creation_input_tokens claude_unreported_resp)
       ?cache_read_input_tokens:
@@ -855,7 +915,7 @@ let test_unreported_wire_cache_is_null_not_zero () =
       ~usage_projection:(Cost_ledger.Raw_observation Runtime_usage_scope.Turn_total)
       ~input_tokens:claude_zero_usage.input_tokens
       ~output_tokens:claude_zero_usage.output_tokens
-      ~cost_usd:0.0
+      ~cost_usd:None
       ?cache_creation_input_tokens:
         (Agent_core.Types.reported_cache_creation_input_tokens claude_zero_resp)
       ?cache_read_input_tokens:
@@ -886,7 +946,7 @@ let test_unreported_wire_cache_is_null_not_zero () =
       ~usage_projection:(Cost_ledger.Raw_observation Runtime_usage_scope.Turn_total)
       ~input_tokens:claude_positive_usage.input_tokens
       ~output_tokens:claude_positive_usage.output_tokens
-      ~cost_usd:0.0
+      ~cost_usd:None
       ?cache_creation_input_tokens:
         (Agent_core.Types.reported_cache_creation_input_tokens claude_positive_resp)
       ?cache_read_input_tokens:
@@ -918,6 +978,14 @@ let () =
         [
           test_case "untrusted tokens + zero cost stays 0.0/untrusted" `Quick
             test_untrusted_tokens_zero_cost_stays_zero;
+          test_case "reported zero cost is a reported cost" `Quick
+            test_reported_zero_cost_is_reported;
+          test_case "absent cost is unreported" `Quick
+            test_absent_cost_is_unreported;
+          test_case "cache-only usage distinguishes zero from missing cost" `Quick
+            test_cache_only_usage_distinguishes_zero_from_missing_cost;
+          test_case "zero tokens with reported zero is no_tokens" `Quick
+            test_zero_tokens_with_reported_zero_is_no_tokens;
           test_case "trusted tokens + positive cost unchanged" `Quick
             test_trusted_tokens_positive_cost_unchanged;
         ] );

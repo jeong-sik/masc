@@ -571,11 +571,16 @@ module For_testing : sig
   type deferred_lane_slot
 
   (** What an assignment walks now, as the restore check sees it. Production
-      reads {!Runtime.resolve_assignment}. *)
+      reads {!current_deferred_lane}. *)
   type deferred_lane_now =
     | Lane_candidates of string list
     | Lane_missing
     | Lane_unavailable
+
+  (** The [lane_now] production passes for [keeper_name]: the candidates that
+      Keeper's walk of the assignment calls, spare candidates included for an
+      operator Keeper. *)
+  val current_deferred_lane : keeper_name:string -> string -> deferred_lane_now
 
   (** Load the durable hint for [keeper_name] under [keepers_dir]. A missing file is no hint; a
       store error is logged with its path and also yields no hint, leaving the

@@ -598,11 +598,11 @@ let test_lanes_accessor_returns_declared_lanes () =
    단계 1). [reserve] repeats [own_b], which the walk calls once, and holds
    [spare_d], whose window is smaller than the smallest of [mine]'s, which the
    walk never calls. *)
-let runtime_toml_spare_lane =
+let spare_lane_toml ~spare =
   {|
 [runtime]
 default = "own_a.wide_model"
-spare = "reserve"
+|} ^ spare ^ {|
 
 [runtime.lanes.mine]
 candidates = [ "own_a.wide_model", "own_b.wide_model" ]
@@ -652,13 +652,15 @@ is-default = true
 [spare_d.narrow_model]
 |}
 
+let runtime_toml_spare_lane = spare_lane_toml ~spare:{|spare = "reserve"|}
+
 let spare_lane_ids = [ "own_a.wide_model"; "own_b.wide_model"; "spare_c.wide_model"; "spare_d.narrow_model" ]
 
 let spare_lane_candidate id =
   (Option.get (Runtime.get_runtime_by_id id)).Runtime_instance.candidate_backpressure
 
-let with_spare_lane f =
-  with_runtime_config runtime_toml_spare_lane (fun () ->
+let with_spare_lane ?(toml = runtime_toml_spare_lane) f =
+  with_runtime_config toml (fun () ->
     let reset () =
       Runtime_quota_window.reset_for_testing ();
       List.iter
@@ -948,6 +950,46 @@ let test_an_image_turn_does_not_lead_with_a_spare_behind_an_own_candidate () =
   Alcotest.(check bool) "a spare behind an own candidate may not" false (leads [ "a"; "c"; "b"; "d" ] "c");
   Alcotest.(check bool) "a spare ahead of every own candidate may" true (leads [ "c"; "d"; "a"; "b" ] "d");
   Alcotest.(check bool) "a spare after an own candidate may not" false (leads [ "c"; "a"; "d"; "b" ] "d")
+
+(* The dispatch snapshot holds the spare candidates of an operator Keeper's
+   walk, so an edit of the spare wakes a Keeper waiting on that snapshot. *)
+let test_the_dispatch_snapshot_holds_the_spare_candidates () =
+  with_spare_lane (fun () ->
+    let keeper_name = "failover-test" in
+    let before = Runtime.keeper_dispatch_snapshot ~keeper_name in
+    reload_runtime_config runtime_toml_spare_lane;
+    Alcotest.(check bool) "an unchanged reload keeps the snapshot" true
+      (Runtime.same_keeper_dispatch before (Runtime.keeper_dispatch_snapshot ~keeper_name));
+    reload_runtime_config (spare_lane_toml ~spare:"");
+    Alcotest.(check bool) "dropping the spare changes the snapshot" false
+      (Runtime.same_keeper_dispatch before (Runtime.keeper_dispatch_snapshot ~keeper_name)))
+
+(* A direct retry saved by an operator Keeper's walk may name a spare
+   candidate; a restart keeps it while the walk still calls that candidate. *)
+let test_a_restored_direct_retry_keeps_its_spare_candidate () =
+  let assigned = runtime_toml_spare_lane ^ "\n[runtime.assignments]\n\"failover-test\" = \"mine\"\n" in
+  with_spare_lane ~toml:assigned (fun () ->
+    let module Semantic = Keeper_semantic_execution in
+    let checkpoint =
+      Keeper_checkpoint_ref.of_persisted
+        ~trace_id:(Keeper_id.Trace_id.of_string "spare-retry-trace" |> Result.get_ok)
+        ~turn_count:1 ~sha256:(Keeper_checkpoint_ref.sha256_of_canonical_bytes "owned effects")
+      |> Result.get_ok
+    in
+    let retry =
+      Semantic.runtime_retry ~not_before:None ~checkpoint ~assignment_id:"mine"
+        ~failed_runtime_id:"own_b.wide_model" ~next_runtime_id:"spare_c.wide_model"
+        ~later_runtime_ids:[]
+      |> Result.get_ok
+    in
+    match
+      Masc.Keeper_direct_runtime_continuation.For_testing.restore_retry ~keeper_name:"failover-test"
+        retry
+    with
+    | Ok restored ->
+      Alcotest.(check string) "the spare candidate stays next" "spare_c.wide_model"
+        restored.next_runtime_id
+    | Error reason -> Alcotest.failf "the restart dropped the spare candidate: %s" reason)
 
 (* The order the forecast shows is the order the walk takes: the declared
    order, demoted only by quota and backpressure. Nothing is remembered from
@@ -11094,6 +11136,31 @@ let test_restored_suffix_yields_to_edited_lane () =
       (Option.is_none (Loop.deferred_lane_for_assignment ~assignment_id:"lane.edited" (restore unchanged_lane))))
 ;;
 
+(* A suffix an operator Keeper's walk recorded may name spare candidates; the
+   restart check reads the same walk, so it keeps them. *)
+let test_a_restored_suffix_keeps_its_spare_candidates () =
+  with_spare_lane (fun () ->
+    with_deferred_store (fun base_path ->
+      let module Loop = Masc.Keeper_heartbeat_loop.For_testing in
+      let keepers_dir = workspace_keepers_dir base_path in
+      let restore () =
+        Loop.restore_deferred_lane_slot
+          ~lane_now:(Loop.current_deferred_lane ~keeper_name:"backend")
+          ~base_path ~keepers_dir ~keeper_name:"backend"
+      in
+      let hint =
+        Driver.For_testing.make_deferred_runtime_lane ~assignment_id:"mine"
+          ~failed_runtime_id:"own_b.wide_model" ~next_runtime_id:"spare_c.wide_model"
+          ~later_runtime_ids:[] ~failure:(retryable_network_error "own_b failed")
+      in
+      Loop.record_deferred_lane (restore ()) hint;
+      Alcotest.(check (option string)) "the suffix naming a spare candidate survives the restart"
+        (Some "spare_c.wide_model")
+        (Option.map
+           (fun (restored : Driver.deferred_runtime_lane) -> restored.next_runtime_id)
+           (Loop.deferred_lane_for_assignment ~assignment_id:"mine" (restore ())))))
+;;
+
 let test_deferred_store_rejects_unknown_schema_without_fallback () =
   with_deferred_store (fun base_path ->
     let path = Deferred_store.path_for ~keepers_dir:(workspace_keepers_dir base_path) ~keeper_name:"backend" in
@@ -12219,6 +12286,12 @@ let () =
             `Quick test_a_resumed_operator_walk_reaches_the_failed_runtime_after_the_spare
         ; Alcotest.test_case "an image turn does not lead with a spare behind an own candidate"
             `Quick test_an_image_turn_does_not_lead_with_a_spare_behind_an_own_candidate
+        ; Alcotest.test_case "the dispatch snapshot holds the spare candidates" `Quick
+            test_the_dispatch_snapshot_holds_the_spare_candidates
+        ; Alcotest.test_case "a restored direct retry keeps its spare candidate" `Quick
+            test_a_restored_direct_retry_keeps_its_spare_candidate
+        ; Alcotest.test_case "a restored suffix keeps its spare candidates" `Quick
+            test_a_restored_suffix_keeps_its_spare_candidates
         ] );
       ( "message_operation_input_limit_rollover"
       , [ Alcotest.test_case "past_input_limit_of_deferral enables rollover for heartbeat and message ops" `Quick

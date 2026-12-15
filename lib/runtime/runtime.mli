@@ -682,7 +682,8 @@ val dashboard_runtime_resolved_snapshot : unit -> dashboard_runtime_resolved_sna
 (** All routing fields and assignment resolution from one loaded-state read. *)
 
 type keeper_dispatch_snapshot
-(** Effective route, ordered candidates and their frozen dispatch identities
+(** Effective route, the candidates the Keeper's walk calls (spare ones
+    included for an operator Keeper) and their frozen dispatch identities
     from one loaded-state read. Unrelated config edits do not change it. *)
 
 val keeper_dispatch_snapshot : keeper_name:string -> keeper_dispatch_snapshot

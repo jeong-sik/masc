@@ -1537,12 +1537,13 @@ let spent_route_what spent =
     ((if has quota then [ "한도 소진" ] else []) @ if has payment then [ "결제 거절" ] else [])
 ;;
 
-(* The route's candidates when every one of them has spent its quota window
+(* The candidates the Keeper's walk of the route calls, spare ones included
+   for an operator Keeper, when every one of them has spent its quota window
    (RFC-0484 §3.1), else [None]. Only the quota window counts: a 429 rest
    and a failed-attempt mark end by themselves, so a route resting on them is
    not one the operator has to change. A candidate the runtime table does not
    resolve says nothing about a quota, so it keeps the route out. *)
-let spent_route_candidates ~now route =
+let spent_route_candidates ~now ~keeper_name route =
   match Runtime.resolve_assignment route with
   | `Unavailable _ | `Missing -> None
   | `Lane lane ->
@@ -1557,7 +1558,10 @@ let spent_route_candidates ~now route =
             | Some spent -> all_spent ({ runtime_id; spent } :: acc) rest
             | None -> None))
     in
-    (match Runtime_lane.ordered_candidates lane with
+    (match
+       Runtime_lane.walk_ids
+         (Runtime.lane_walk ~keeper_name ~spill:(Runtime.spill_of_keeper ~keeper_name) lane)
+     with
      | [] -> None
      | candidates -> all_spent [] candidates)
 ;;
@@ -1589,7 +1593,7 @@ let runtime_quota_spent_rows ~now ~base_path keeper_name =
     match Keeper_meta_contract.runtime_route_of_keeper_name keeper_name with
     | None -> []
     | Some route ->
-      (match spent_route_candidates ~now route with
+      (match spent_route_candidates ~now ~keeper_name route with
        | None -> []
        | Some spent ->
          [ { keeper_name = Some keeper_name

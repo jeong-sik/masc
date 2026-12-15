@@ -942,10 +942,18 @@ class TrackSearcher:
         if want_yt:
             fetch_plan.append(("youtube", _fetch_yt()))
 
+        pending_uploads: dict[str, dict] = {}
         if fetch_plan:
             fetched = await asyncio.gather(*(coro for _, coro in fetch_plan))
             for (kind, _), cands in zip(fetch_plan, fetched):
                 if not cands:
+                    continue
+                if mixed and kind == "youtube":
+                    # Ranking needs the whole batch, but refreshing an unseen
+                    # upload could invalidate a script on a different channel.
+                    for cand in cands:
+                        pending_uploads[cand["id"]] = cand
+                        by_id[cand["id"]] = {**cand, "source": TrackSource.YOUTUBE}
                     continue
                 if kind == "spotify":
                     committed = self._commit_spotify_candidates(cands, actor)
@@ -985,7 +993,18 @@ class TrackSearcher:
                 rows = [tr for tr in annotated if tr["recently_played"] == played]
                 out.extend(_interleave([tr for tr in rows if _matches_label(norm_q, tr)]))
                 out.extend(_interleave([tr for tr in rows if not _matches_label(norm_q, tr)]))
-            return out[:lim]
+            selected = out[:lim]
+            uploads = [pending_uploads[t["id"]] for t in selected if t["id"] in pending_uploads]
+            if not uploads:
+                return selected
+            saved = {t["id"]: t for t in self._commit_youtube_candidates(uploads, actor)}
+            result = []
+            for tr in selected:
+                if tr["id"] not in pending_uploads:
+                    result.append(tr)
+                elif stored := saved.get(tr["id"]):
+                    result.append({**stored, "recently_played": tr["recently_played"]})
+            return result
 
         annotated.sort(key=lambda tr: (bool(tr["recently_played"]),))
         return annotated[:lim]

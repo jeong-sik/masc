@@ -1577,6 +1577,24 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(result["code"], code)
                 self.assertNotIn("tracks", result)
 
+    async def test_unselected_upload_cannot_cancel_another_channels_script(self):
+        ref = await self.draft()
+        first = self.event(ref)
+        self.worker.search = TrackSearcher(self.store, yt_dlp="yt-dlp", allow_live_network=False)
+        batch = [
+            {"id": "ytLabel0001", "title": "아침", "channel": "하늘 - Topic", "duration": 184},
+            {"id": self.track["id"], "title": "먼 바다", "channel": "하늘 - Topic", "duration": 182},
+        ]
+        with patch("search.asyncio.create_subprocess_exec") as spawn:
+            spawn.return_value.returncode = 0
+            spawn.return_value.communicate.return_value = ("\n".join(map(json.dumps, batch)).encode(), b"")
+            songs = await self.call("host-b", "radio_search", query="하늘 - 아침", channel="cinema", limit=1)
+        self.assertEqual([song["id"] for song in songs["tracks"]], ["ytLabel0001"])
+        await self.air.tick()
+        self.assertEqual(self.store.get_track(self.track["id"])["seconds"], 181)
+        self.assertEqual(self.air.scripts._get(ref["script_id"])["state"], "in_review")
+        self.assertEqual(self.event(ref), first)
+
     async def test_provider_return_respects_a_changed_queue_revision(self):
         revision = self.air.queue_revision("host-a", "main", self.now)
         async def changed(*args, **kwargs):

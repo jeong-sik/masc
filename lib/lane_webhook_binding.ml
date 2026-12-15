@@ -262,17 +262,17 @@ let mac (value:outbound) ~message = raw_mac ~key:value.key ~message
 let hex_mac (value:outbound) ~message = hex_hmac ~key:value.key ~message
 let bearer_headers (value:outbound) = match value.connection.protocol with
   | C.Bearer_v1 -> Ok ["Authorization", "Bearer " ^ value.key; "X-Webhook-Token", value.key]
-  | Standard_v1 | Masc_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1 | Linear_v1 | Vercel_v1 | Hmac_sha256_v1 ->
+  | Standard_v1 | Masc_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1 | Linear_v1 | Vercel_v1 | Cloudevents_v1 | Cloudevents_hmac_v1 | Hmac_sha256_v1 ->
       Error Protocol_mismatch
 let authenticate (value:inbound) ~body ~signature =
   let expected = "sha256=" ^ hex_hmac ~key:value.key ~message:body in
   match value.connection.protocol with
   | C.Masc_v1 -> if Eqaf.equal expected signature then Ok () else Error Invalid_signature
-  | Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1 | Linear_v1 | Vercel_v1 | Hmac_sha256_v1 | Bearer_v1 ->
+  | Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1 | Linear_v1 | Vercel_v1 | Cloudevents_v1 | Cloudevents_hmac_v1 | Hmac_sha256_v1 | Bearer_v1 ->
       Error Protocol_mismatch
 let sign (value:outbound) ~body = match value.connection.protocol with
   | C.Masc_v1 -> Ok ("sha256=" ^ hex_hmac ~key:value.key ~message:body)
-  | Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1 | Linear_v1 | Vercel_v1 | Hmac_sha256_v1 | Bearer_v1 ->
+  | Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1 | Linear_v1 | Vercel_v1 | Cloudevents_v1 | Cloudevents_hmac_v1 | Hmac_sha256_v1 | Bearer_v1 ->
       Error Protocol_mismatch
 module For_testing = struct
   let read_secret = read_secret

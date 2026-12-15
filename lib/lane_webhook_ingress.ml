@@ -90,7 +90,8 @@ let accept_resolved_http ~allow_challenge ~resolve ~after_commit ~config ~now ~h
             binding_id=connection.binding_id;output_id=B.output_id selected;identity=connection.identity;
             protocol=connection.protocol;principal_fingerprint=connection.principal_fingerprint;authority_revision=connection.authority_revision;
             configuration_revision=connection.configuration_revision} in
-          let* row,acceptance = S.admit ~config ~origin ~observed_at:now ~delivery_id:authenticated.delivery_id ~body
+          let* row,acceptance = S.admit ~config ~origin ~observed_at:now ~delivery_id:authenticated.delivery_id
+              ~cloud_event:authenticated.cloud_event ~body
             |> Result.map_error (function
               | S.Conflicting_delivery ->
                   record_rejection ~base_path ~connection ~now ~http_status:409
@@ -146,10 +147,23 @@ let poke ~config ~installation_id ~binding_id ~can_trigger_keeper ~payload =
     match connection.protocol with
     | Lane_webhook_config.Discord_v1 -> Error Authentication_failed
     | Masc_v1 -> Ok (`Assoc ["delivery_id", `String delivery_id; "payload", payload])
+    | Cloudevents_v1 | Cloudevents_hmac_v1 ->
+        Ok (`Assoc ["specversion",`String "1.0";"id",`String delivery_id;
+                    "source",`String "urn:masc:operator";"type",`String "masc.webhook.test";"data",payload])
     | Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Linear_v1 | Vercel_v1 | Hmac_sha256_v1 | Bearer_v1 ->
         Ok payload
   in
   let body = Yojson.Safe.to_string wire_json in
+  let* delivery_id, cloud_event = match connection.protocol with
+    | Cloudevents_v1 | Cloudevents_hmac_v1 ->
+        Lane_webhook_cloudevent.decode ~allow_binary:false
+          ~headers:["Content-Type","application/cloudevents+json"] ~body
+        |> Result.map (fun (context,_) -> Lane_webhook_cloudevent.delivery_id context, Some context)
+        |> Result.map_error (fun reason -> Invalid_payload reason)
+    | Masc_v1 | Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1
+    | Linear_v1 | Hmac_sha256_v1 | Vercel_v1 | Bearer_v1 ->
+        Ok (delivery_id, None)
+  in
   let now = Time_compat.now () in
   if not (String.is_valid_utf_8 body) then begin
     record_rejection ~base_path ~connection ~now ~http_status:400
@@ -177,7 +191,7 @@ let poke ~config ~installation_id ~binding_id ~can_trigger_keeper ~payload =
       configuration_revision = connection.configuration_revision;
     } in
     let* row, acceptance =
-      S.admit ~config ~origin ~observed_at:now ~delivery_id ~body
+      S.admit ~config ~origin ~observed_at:now ~delivery_id ~cloud_event ~body
       |> Result.map_error (function
         | S.Conflicting_delivery ->
             record_rejection ~base_path ~connection ~now ~http_status:409

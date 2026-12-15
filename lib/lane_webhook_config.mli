@@ -11,7 +11,10 @@ type protocol =
   | Hmac_sha256_v1
   | Vercel_v1
   | Bearer_v1
+  | Cloudevents_v1
+  | Cloudevents_hmac_v1
 val protocol_to_string : protocol -> string
+val inbound_only : protocol -> bool
 val protocol_of_string : string -> (protocol, string) result
 val is_dynamic_port_package : string -> bool
 (** True for host-owned webhook/signal packages ([webhook], [signal-triggers])

@@ -7,16 +7,19 @@ type origin = {
   principal_fingerprint : string; authority_revision : string; configuration_revision : string;
 }
 type row = private {
+  cloud_event : Lane_webhook_cloudevent.t option;
   origin : origin; delivery_id : string; event_id : string; body_digest : string;
   revision : string; previous : string option; receipt : string; observed_at : float;
 }
 type acceptance = Retained | Already_retained
 type error = Conflicting_delivery | Storage_error of string
 val error_to_string : error -> string
-val admit : config:Workspace.config -> origin:origin -> observed_at:float -> delivery_id:string -> body:string ->
+val admit : config:Workspace.config -> origin:origin -> observed_at:float -> delivery_id:string ->
+  cloud_event:Lane_webhook_cloudevent.t option -> body:string ->
   ((row * acceptance), error) result
 (** The verifier supplies the signed delivery ID for this specific protocol and raw body. A repeated
-    scoped delivery names the first row. Different bytes or authority conflict. *)
+    scoped delivery names the first row and records an attempt without
+    publishing work. Different bytes, context or authority conflict. *)
 val envelope : row -> (Patchbay_signal.trigger_envelope, string) result
 val drain : config:Workspace.config -> accept:(row -> (unit, string) result) -> (unit, string) result
 (** Offer the oldest pending row outside its writer transaction. Its chain

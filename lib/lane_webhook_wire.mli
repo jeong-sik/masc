@@ -1,7 +1,11 @@
 (** Wire protocols on a declared webhook connection. The direction, signing key
     and permitted protocol come from the installation. Only the signed event
     identity and application payload cross into the source journal. *)
-type accepted = { delivery_id : string; payload : Yojson.Safe.t }
+type accepted = {
+  delivery_id : string;
+  payload : Yojson.Safe.t;
+  cloud_event : Lane_webhook_cloudevent.t option;
+}
 type request = Slack_ssl_check | Delivery of accepted
 type error = Invalid_authentication | Invalid_payload of string
 type message = { body : string; headers : (string * string) list }
@@ -17,7 +21,8 @@ val authenticate :
 (** Pass all request headers, including repetitions, and the unmodified body. *)
 
 val payload : protocol:Lane_webhook_config.protocol -> body:string -> (Yojson.Safe.t, string) result
-(** Decode the body of a previously authenticated, retained delivery. *)
+(** Decode a body-only protocol after authentication. A CloudEvents
+    delivery requires the retained context in the source journal. *)
 
 val slack_form : protocol:Lane_webhook_config.protocol -> body:string -> bool
 (** Slack commands and actions carry credentials in form fields. Keep

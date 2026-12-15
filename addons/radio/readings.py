@@ -65,6 +65,8 @@ class RefusalReason(StrEnum):
     MISSING_SOURCE = "missing_source"
     PIECE_TOO_LONG = "piece_too_long"
     AUDIO_MISMATCH = "audio_mismatch"
+    # The length could not be read this time. The worker measures again; no edit is needed.
+    UNMEASURED = "unmeasured"
 
 
 class BookRefused(ValueError):
@@ -243,9 +245,11 @@ def _measured(master_dir: Path, audio_dir: Path, raw: object, *, max_chars: int,
     length = (measurements or {}).get(piece.filename)
     if not isinstance(length, float) or abs(length - piece.seconds) > DURATION_TOLERANCE_SECONDS:
         length = probe_audio_duration(ffmpeg or shutil.which("ffmpeg") or "ffmpeg", target)
-    if length is not None and length > PIECE_MAX_SECONDS:
+    if length is None:
+        raise BookRefused(RefusalReason.UNMEASURED, f"recording {digest} could not be measured")
+    if length > PIECE_MAX_SECONDS:
         raise BookRefused(RefusalReason.PIECE_TOO_LONG, f"recording {digest} exceeds {PIECE_MAX_SECONDS:.0f}s")
-    if (length is None or not math.isfinite(length) or length <= 0
+    if (not math.isfinite(length) or length <= 0
             or abs(length - piece.seconds) > DURATION_TOLERANCE_SECONDS):
         raise BookRefused(RefusalReason.AUDIO_MISMATCH, f"recording {digest} is not {piece.seconds:.2f}s long")
     return Piece(digest, float(length), text)

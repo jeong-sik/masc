@@ -836,6 +836,7 @@ python3 scripts/prepare-radio-breaks.py --data-dir "$RADIO_HOME" \
 읽을 책은 데이터 폴더의 `readings.json`과 `readings/` 폴더의 녹음 원본입니다.
 `scripts/prepare-radio-readings.py`로 녹음하면 `readings.next.json`이 생깁니다. 들어 보고 `readings.json`으로 이름을 바꾸세요.
 워커는 3초마다 목록을 확인합니다. 저작권이 끝나지 않았거나 출처가 없는 책은 빠지고, 빠진 이유가 로그에 남습니다.
+녹음 길이를 재지 못한 책은 목록을 고치지 않아도 30초마다 다시 잽니다. 길이 기록을 읽다 DB 오류가 나면 지금 목록을 그대로 두고 30초 뒤 다시 읽습니다.
 
 방송국은 책 소개나 이어 읽기 안내 뒤에 조각 하나를 읽습니다.
 그 시간이 끝나기 전, 그리고 매시 정해진 분에 나가는 광고 전에 다 읽을 수 있을 때만 시작합니다. 남는 시간은 짧은 방송국 안내가 채웁니다.

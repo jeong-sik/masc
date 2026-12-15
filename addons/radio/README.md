@@ -270,7 +270,10 @@ Create an owner-only directory (`chmod 700 /path/to/radio-data`) containing:
   books a reading programme reads. `scripts/prepare-radio-readings.py` writes
   `readings.next.json`; listen to it, then rename it to `readings.json`. The
   worker checks for a replacement every three seconds. A book that breaks the
-  rights, source or length rules is refused and the others still load.
+  rights, source or length rules is refused and the others still load. A
+  recording whose length could not be read, or a database error while reading
+  the cached lengths, is retried every 30 seconds without an edit; the list on
+  air stays through a database error.
 - `library.json` (`chmod 600`, optional): Initial seed tracks across YouTube,
   Spotify, Apple Music, and SoundCloud imported into the shared catalog.
 - `agent-clients.json` (`chmod 600`, optional): HMAC-SHA256 credentials for

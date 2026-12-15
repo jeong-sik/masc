@@ -150,7 +150,7 @@ let test_old_approval () =
   check bool "no context rewrite" true
     (ok (Context.read ~keepers_dir ~keeper_id:keeper_name) = Some saved)
 
-let test_superseded_rejection () =
+let with_rejection f =
   with_workspace @@ fun ~base_path ~keepers_dir config ->
   let task_id = "task-001" and verification_id = "old-review" in
   let reason = "need a new revision" in
@@ -170,6 +170,19 @@ let test_superseded_rejection () =
     {payload=Completion_authority_rejected rejection; arrived_at=1.; urgency=Immediate;
      post_id=Q.completion_authority_rejection_post_id rejection} in
   enqueue ~base_path source;
+  let resubmit () =
+    ignore (checked (Workspace.transition_task_r config ~agent_name:keeper_name ~task_id
+      ~action:D.Submit_for_verification
+      ~prepare_verification_request:(fun ~task ~assignee ~verification_id ~claim:_ ->
+        Verification.create_request ~base_path ~request_id:verification_id
+          ~task_id:task.D.id ~output:(`Assoc []) ~criteria:[] ~worker:assignee ()
+        |> Result.map (fun _ -> ()))
+      ~notes:"note:review the revised evidence" ()))
+  in
+  f ~base_path ~keepers_dir ~source ~resubmit config
+
+let test_superseded_rejection () =
+  with_rejection @@ fun ~base_path ~keepers_dir ~source ~resubmit config ->
   let before = preview config in
   let round = Keeper_arrived_stimuli.next_round ~run_started_at:0. ~shown:[] before in
   check bool "a current human rejection can steer the run" true
@@ -191,19 +204,59 @@ let test_superseded_rejection () =
      damaged.sources = [] && (Option.get damaged.previous).pockets = []);
   ok (Fs_compat.save_file_atomic path bytes);
   check (list string) "repair restores the exact source" [source.post_id] (ids (preview config));
-  ignore (checked (Workspace.transition_task_r config ~agent_name:keeper_name ~task_id
-    ~action:D.Submit_for_verification
-    ~prepare_verification_request:(fun ~task ~assignee ~verification_id ~claim:_ ->
-      Verification.create_request ~base_path ~request_id:verification_id
-        ~task_id:task.D.id ~output:(`Assoc []) ~criteria:[] ~worker:assignee ()
-      |> Result.map (fun _ -> ()))
-    ~notes:"note:review the revised evidence" ()));
+  resubmit ();
   check (list string) "superseded rejection cannot steer" [] (ids (preview config));
   check bool "retired source leaves recall" true ((fst (shown ())).pockets = []);
   let retired = capture () in
   check bool "a known withdrawal permits context progress" true
     (retired.sources=[] && retired.unavailable=initial.unavailable && retired.withheld<>[]);
   check bool "the heartbeat still owns settlement" true (pending ~base_path = before)
+
+let test_acknowledged_mixed_rejection () =
+  let module Outbox = Workspace_task_rejection_outbox in
+  let module Pass = Keeper_working_context_pass in
+  with_rejection @@ fun ~base_path ~keepers_dir ~source ~resubmit config ->
+  let other = approval "task-unrelated" keeper_name in
+  enqueue ~base_path other;
+  let queue = pending ~base_path in
+  let capture () = Keeper_librarian_context_io.capture ~base_path ~keepers_dir ~keeper_name in
+  let references (input : Context.input) =
+    List.map (fun (s : Context.source) -> s.reference) input.sources |> List.sort String.compare in
+  let initial = capture () in
+  check int "current rejection and independent outcome" 2 (List.length initial.sources);
+  let commit = Context.commit ~keepers_dir ~keeper_id:keeper_name in
+  let saved = ok (commit ~expected_version:None ~sources:initial.sources
+    [pocket "both" initial.sources]) in
+  let version = Context.version saved in
+  let item = match ok (Outbox.pending config) with
+    | [item] -> item
+    | _ -> fail "one rejection must be pending publication" in
+  check bool "the queued rejection moves to delivered" true
+    (ok (Outbox.acknowledge config ~item ~delivery:Queued) = Acknowledged);
+  let delivered = capture () in
+  check (list string) "moving the relation preserves both sources"
+    (references initial) (references delivered);
+  check int "the same mixed pocket remains current" 1
+    (List.length (Option.get delivered.previous).pockets);
+  let needed = Pass.needed ~keepers_dir ~keeper_name in
+  check bool "the receipt alone starts no new pass" false (needed delivered);
+  resubmit ();
+  let retired = capture () in
+  let survivor = List.find (fun (s : S.pending_selection) -> s.source.post_id = other.post_id)
+    queue |> Context.source_of_event in
+  check (list string) "only the unrelated result remains" [survivor.reference]
+    (references retired);
+  let previous = Option.get retired.previous in
+  check bool "no mixed summary can survive supersession" true (previous.pockets = []);
+  check bool "no version change can explain this loss" true (version = Context.version previous);
+  Pass.remember ~keepers_dir ~keeper_name retired version;
+  check bool "the gap alone needs a fresh pass" true (needed (capture ()));
+  let repaired = ok (commit ~expected_version:(Some version) ~sources:retired.sources
+    [pocket "independent" retired.sources]) in
+  Pass.remember ~keepers_dir ~keeper_name retired (Context.version repaired);
+  check bool "rebuilt coverage is quiet" false (needed (capture ()));
+  check bool "the rejected event was never taken by the reader" true
+    (List.mem source.post_id (ids queue) && pending ~base_path = queue)
 
 let () =
   run "verdict readership"
@@ -213,4 +266,5 @@ let () =
      ;test_case "negative infinity" `Quick (test_clock Float.neg_infinity)
      ;test_case "Board edit and attention timestamps" `Quick test_board_times
      ;test_case "original spelling and transfer" `Quick test_old_approval
-     ;test_case "current, unavailable and superseded rejection" `Quick test_superseded_rejection]]
+     ;test_case "current, unavailable and superseded rejection" `Quick test_superseded_rejection
+     ;test_case "a queued receipt survives until supersession" `Quick test_acknowledged_mixed_rejection]]

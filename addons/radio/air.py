@@ -985,6 +985,8 @@ class AirEngine:
         if turn is not None and turn.preparing_track is not None:
             expand = self.scripts.song_ids if self.config.station.one_play_per_day else self.scripts.recording_ids
             reserved.update(expand({turn.preparing_track}))
+        # Exclude only the upload. Another edition of this recording can play.
+        reserved.update(self.config.station.unavailable_youtube_embeds)
         return reserved
 
     def _buffer(self, channel: str) -> Standby:

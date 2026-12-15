@@ -727,6 +727,57 @@ console.log(JSON.stringify({sources: [...sources], fallback: next.substitute ? "
         self.assertNotIn("alternatives", (await self.on_air())["track"])
         self.assertEqual((await self.client.get(url)).status, 404)
 
+    @unittest.skipUnless(shutil.which("node"), "requires the browser player")
+    async def test_unavailable_primary_keeps_original_link_without_an_automatic_retry(self):
+        self.store.finish_segment(self.seg["id"], SegmentStatus.CANCELLED, self.now)
+        self.store.enqueue_segment(kind=SegmentKind.TRACK, track_id="ABCDEFGHIJK", duration=190, now=self.now)
+        await self.air.tick()
+        excluded = MULTI_CHANNEL_TOML.replace(
+            "[station]", '[station]\nstation_music = false\nunavailable_youtube_embeds = ["ABCDEFGHIJK"]', 1,
+        )
+        self.config_file.write_text(excluded.replace("station_music = false", "station_music = true")
+                                    + '\n[[recordings]]\ntracks = ["ABCDEFGHIJK", "ZYXWVUTSRQP"]\n')
+        with_link = await self.on_air()
+        self.config_file.write_text(excluded)
+        without_link = await self.on_air()
+        for item in (with_link, without_link):
+            self.assertEqual(item["id"], with_link["id"])
+            self.assertEqual(item["track"]["id"], "ABCDEFGHIJK")
+            self.assertEqual(item["track"]["url"], "https://www.youtube.com/watch?v=ABCDEFGHIJK")
+            self.assertIsNone(item["track"]["video"])
+        choose = """
+global.window = {};
+global.document = {getElementById: () => null};
+require(process.argv[1]);
+const player = window.RadioListening, start = JSON.parse(process.argv[2]), end = JSON.parse(process.argv[3]);
+function video(song) { return player.choose(song, {apple:false, soloist:false})?.track.video ?? null; }
+const first = video(start);
+const retry = player.failed();
+const next = player.choose(start, {apple:false, soloist:false});
+console.log(JSON.stringify([first, retry, next?.substitute, video(end)]));
+"""
+        player = Path(__file__).resolve().parents[1] / "radio/site/listening.js"
+        result = await asyncio.to_thread(subprocess.check_output,
+                                         ["node", "-e", choose, player, json.dumps(with_link),
+                                          json.dumps(without_link)], timeout=10)
+        self.assertEqual(json.loads(result), ["ZYXWVUTSRQP", True, True, None])
+        self.config_file.write_text(MULTI_CHANNEL_TOML)
+        self.assertEqual((await self.on_air())["track"]["video"], "ABCDEFGHIJK")
+
+    async def test_unavailable_stage_video_keeps_the_link_without_reopening_an_embed(self):
+        self.config_file.write_text(MULTI_CHANNEL_TOML.replace(
+            "[station]", '[station]\nunavailable_youtube_embeds = ["ABCDEFGHIJK"]', 1,
+        ) + RECORDINGS)
+        self.hub.stage.cue("host-a", {"channel": "main", "mode": "video", "title": "무대",
+                                      "duration": 90, "video_url": "ABCDEFGHIJK"})
+        data = await (await self.client.get("/on-air?ch=main")).json()
+        stage = data["stage"]
+        self.assertEqual(stage["video"], "ABCDEFGHIJK")
+        self.assertFalse(stage["show_video"])
+        self.assertIsNone(stage["track"]["video"])
+        self.assertIn(LOCAL, [t["id"] for t in stage["track"]["alternatives"]])
+        self.assertFalse((await (await self.client.get("/stage?ch=main")).json())["stage"]["show_video"])
+
     async def test_withdrawn_embed_leaves_other_approved_sources_and_primary_intact(self):
         await self.air.tick()
         first = await self.on_air()

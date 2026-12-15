@@ -229,6 +229,19 @@ class StandbyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.voice.calls, [])
         self.assertEqual(self.store.queued_segments(), [])
 
+    async def test_auto_dj_rechecks_one_excluded_upload_before_the_cut(self):
+        self.write("spots.json", "[]")
+        first = self.track()
+        self.cue()
+        await self.tick()
+        self.assertEqual(self.air._standby["main"].alternate["id"], first)
+        second = self.store.upsert_track(track_id="ZYXWVUTSRQP", source=TrackSource.YOUTUBE,
+                                         artist="House", title="Track", seconds=180, now=self.now)
+        self.write("station.toml", self.station.replace(
+            "[station]", f'[station]\nunavailable_youtube_embeds = ["{first}"]', 1,
+        ) + f'\n[[recordings]]\ntracks = ["{first}", "{second["id"]}"]\n')
+        self.assertEqual((await self.tick(10))["track_id"], second["id"])
+
     async def test_missing_local_file_gives_way_to_a_valid_alternate(self):
         self.write("spots.json", "[]")
         self.air.local.music_dir = self.root

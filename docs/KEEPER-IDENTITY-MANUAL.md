@@ -333,6 +333,9 @@ the Keepers they may read. Members see their own Keepers.
 | Did a Webhook arrive? | Expand **Webhook** for latest receipts, confirmed deliveries and problems. You can inspect them without replaying an event. |
 | Which MCP account responds? | In **MCP 서비스**, select a Keeper and search by service. Choose **계정별 점검** and press **목록 점검** on one account. The browser remembers an explicit Keeper filter per workspace and signed-in account. |
 
+Administrators with write access can check operator Keepers and their own
+Person Keepers. A Person Keeper shared by someone else for reading is excluded.
+
 **켜짐** means the service is enabled. A check compares the saved tool names
 at the time of the check with the complete list the server returns. Counts
 can match even when the names differ. The check leaves credentials and the

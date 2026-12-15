@@ -17,7 +17,7 @@ describe('Keepers & KeeperTurns Relay GraphQL contract', () => {
 
   it('keeps all 4 Keepers/Turns GET query URLs under 7,500B with zero bare id selections', () => {
     const queries = [
-      { name: 'KeeperRosterNamesQuery', text: keeperRosterNamesArtifact.params.text ?? '', vars: {} },
+      { name: 'KeeperRosterNamesQuery', text: keeperRosterNamesArtifact.params.text ?? '', vars: { withOwnership: true } },
       { name: 'PulseDataKeepersQuery', text: pulseDataKeepersArtifact.params.text ?? '', vars: {} },
       {
         name: 'KeepersApiRosterQuery',

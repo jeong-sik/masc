@@ -665,7 +665,7 @@ function parseJsonStringOrNull(raw: string | null | undefined): unknown {
   }
 }
 
-function mapRelayOwnership(
+export function mapRelayOwnership(
   raw: { readonly kind: 'OPERATOR' | 'PERSON' | 'UNKNOWN' | '%future added value'; readonly ownerAccountId: string | null | undefined },
 ): Result<KeeperOwnership, ApiError> {
   switch (raw.kind) {

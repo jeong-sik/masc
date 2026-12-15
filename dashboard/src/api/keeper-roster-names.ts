@@ -10,18 +10,26 @@ import { err, ok, type Result } from '../lib/result'
 import { isRecord } from '../lib/type-guards'
 
 const keeperRosterNamesQuery = graphql`
-  query KeeperRosterNamesQuery {
+  query KeeperRosterNamesQuery($withOwnership: Boolean!) {
     keepers {
       keepers {
         __typename
         ... on KeeperRosterReady {
           name
+          ownership @include(if: $withOwnership) {
+            kind
+            ownerAccountId
+          }
         }
         ... on KeeperRosterDeclared {
           name
         }
         ... on KeeperRosterUnreadable {
           name
+          ownership @include(if: $withOwnership) {
+            kind
+            ownerAccountId
+          }
         }
       }
     }
@@ -79,17 +87,20 @@ export function mapRelayKeeperRosterNames(
   return ok(names)
 }
 
-export async function fetchKeeperRosterNamesGql(
-  opts?: { readonly signal?: AbortSignal; readonly timeoutMs?: number },
-): Promise<Result<readonly string[], ApiError>> {
-  const res = await fetchRelaySnapshot<KeeperRosterNamesQuery>(
+type RosterOptions = { readonly signal?: AbortSignal; readonly timeoutMs?: number }
+
+export function fetchKeeperRosterRowsGql(opts?: RosterOptions & { readonly withOwnership?: boolean }) {
+  return fetchRelaySnapshot<KeeperRosterNamesQuery>(
     keeperRosterNamesQuery,
-    {},
+    { withOwnership: opts?.withOwnership ?? false },
     {
       signal: opts?.signal,
       timeoutMs: opts?.timeoutMs ?? DEFAULT_GET_TIMEOUT_MS,
     },
   )
-  if (!res.ok) return res
-  return mapRelayKeeperRosterNames(res.value.keepers)
+}
+
+export async function fetchKeeperRosterNamesGql(opts?: RosterOptions): Promise<Result<readonly string[], ApiError>> {
+  const res = await fetchKeeperRosterRowsGql(opts)
+  return res.ok ? mapRelayKeeperRosterNames(res.value.keepers) : res
 }

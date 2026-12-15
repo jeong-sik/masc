@@ -493,7 +493,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
         return jsonResponse(gqlGateConnectorsEnvelope(SAMPLE_CONNECTORS))
       }
       if (isKeepersRosterGqlUrl(url)) {
-        return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [{ name: 'sangsu' }, { name: 'luna' }, { name: 'sol' }] }))
+        return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [{ name: 'sangsu', owner_kind: 'operator' }, { name: 'luna' }, { name: 'sol' }] }))
       }
       if (url.startsWith('/api/v1/gate/connector/status')) {
         const parsed = new URL(url, 'http://localhost')
@@ -1345,15 +1345,21 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(shellToasts.peek()).toEqual(notices)
   })
 
-  it('displays fleet-wide Google Workspace & OAuth MCP connectors under Settings -> Connectors', async () => {
-    authSession.value = makeSignedInSession({ role: 'admin' })
+  it('includes only operator and personally owned Keepers in MCP settings', async () => {
+    const admin = makeSignedInSession({ role: 'admin' })
+    authSession.value = admin
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (isGateConnectorsRead(url)) {
         return jsonResponse(gqlGateConnectorsEnvelope(SAMPLE_CONNECTORS))
       }
       if (isKeepersRosterGqlUrl(url)) {
-        return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [{ name: 'jeongsik-docs' }, { name: 'sangsu' }] }))
+        return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [
+          { name: 'jeongsik-docs', owner_kind: 'operator' },
+          { name: 'sangsu', ownership: { kind: 'person', owner_account_id: admin.accountId } },
+          { name: 'shared-owner', ownership: { kind: 'person', owner_account_id: 'other' } },
+          { name: 'owner-unknown' },
+        ] }))
       }
       if (isGateConnectorNamesRead(url)) {
         const req = parseGateConnectorsGraphqlRequest(input, init)
@@ -1403,6 +1409,10 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     await waitFor(() => expect(summary.textContent).toContain('Google Workspace 3/9'))
     expect(summary.textContent).toContain('Google Drive')
     expect(summary.textContent).toContain('켜짐 2명')
+    const identityRead = vi.mocked(globalThis.fetch).mock.calls
+      .map(([request, init]) => parseGateConnectorsGraphqlRequest(request, init))
+      .find(item => item?.op === 'KeeperIdentityConnectionsQuery')
+    expect(identityRead?.vars.keepers).toEqual(['jeongsik-docs', 'sangsu'])
     expect(summary.textContent).toContain('Google Docs')
     expect(summary.textContent).toContain('Gmail')
     expect(summary.textContent).toContain('일시 중지 1')

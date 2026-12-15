@@ -893,8 +893,6 @@ let test_permission_set_narrowing_denies_reads () =
       , "{ goalCandle(goalId: \"g1\", expectedBasePath: \"/tmp\", expectedMascRoot: \"/tmp/.masc\") { __typename } }" )
     ; ("dashboardTools", "{ dashboardTools { __typename } }")
     ; ("providerUsageHistory", "{ providerUsageHistory { __typename } }")
-    ; ("fusionRuns", "{ fusionRuns { generatedAt count } }")
-    ; ("fusionRun", "{ fusionRun(runId: \"r1\") { __typename } }")
     ; ("dashboardLogs", "{ dashboardLogs { returned } }")
     ; ("keeperSandboxLogs", "{ keeperSandboxLogs(keeper: \"alpha\") { __typename } }")
     ; ("keeperMemoryFacts", "{ keeperMemoryFacts(keeper: \"alpha\") { keeper } }")
@@ -999,8 +997,6 @@ let test_permission_set_narrowing_denies_reads () =
     ; "keeperSandbox"
     ; "candleLedger"
     ; "dashboardTools"
-    ; "fusionRuns"
-    ; "fusionRun"
     ; "keeperSandboxLogs"
     ; "keeperMemoryOsInternals"
     ; "keeperPersonalMemory"
@@ -4371,8 +4367,6 @@ let test_runtime_defaults_query () =
       , "{ goalCandle(goalId: \"g1\", expectedBasePath: \"/tmp\", expectedMascRoot: \"/tmp/.masc\") { __typename } }" )
     ; ("dashboardTools", "{ dashboardTools { __typename } }")
     ; ("providerUsageHistory", "{ providerUsageHistory { __typename } }")
-    ; ("fusionRuns", "{ fusionRuns { generatedAt count } }")
-    ; ("fusionRun", "{ fusionRun(runId: \"r1\") { __typename } }")
     ; ("dashboardLogs", "{ dashboardLogs { returned } }")
     ; ("keeperSandboxLogs", "{ keeperSandboxLogs(keeper: \"alpha\") { __typename } }")
     ; ("keeperMemoryFacts", "{ keeperMemoryFacts(keeper: \"alpha\") { keeper } }")

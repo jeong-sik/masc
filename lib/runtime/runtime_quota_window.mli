@@ -87,15 +87,18 @@ val note_observed_exhausted_at : now:float -> scope:scope -> source:refusal -> u
     The wall clock is the default moment, not the only one: it dates the
     rest and tells whether a held entry has passed, so a caller that already
     holds the moment (a test, a replay of a captured answer) should not be
-    forced to re-read it.  Real provider paths keep calling
-    {!note_observed_exhausted}; this entry point exists so a fixture can be
-    dated deterministically. *)
+    forced to re-read it. A delayed refusal cannot replace a newer observation. *)
 
 val note_succeeded : scope:scope -> unit
 (** A call on [scope] got through, so an observation recorded by
     {!note_observed_exhausted} no longer holds and is dropped.  A stated
     window is left alone: one call succeeding inside it does not make the
     provider's answer about a time untrue. *)
+
+val note_succeeded_at : answered_at:float -> scope:scope -> unit
+(** As {!note_succeeded}, preserving any observation newer than the answer.
+    A finite answer fences delayed undated refusals through its time across
+    all live rows sharing the same scope. A stated reset still applies. *)
 
 type payment_observation
 

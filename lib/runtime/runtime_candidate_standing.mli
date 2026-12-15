@@ -124,6 +124,12 @@ val observe :
     refusal noted on the scope. No ownerless failed-attempt is created.
     [None] means the attempt did not retain that identity, not a live lookup. *)
 
+val observe_at :
+  now:float -> candidate:Runtime_candidate_backpressure.candidate option ->
+  quota_scope:Runtime_quota_window.scope option -> observation -> unit
+(** As {!observe}, using the finite Unix time the result was received.
+    Reporting, usage reads and other callbacks can finish much later. *)
+
 val observe_http_error :
   now:float -> candidate:Runtime_candidate_backpressure.candidate ->
   quota_scope:Runtime_quota_window.scope ->

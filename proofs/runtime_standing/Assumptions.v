@@ -49,3 +49,7 @@ Print Assumptions Composition.Return.wait_projection.
 Print Assumptions Composition.Return.overlapping_deadlines.
 Print Assumptions Waits.mixed_wait.
 Print Assumptions Composition.Return.mixed_deadlines.
+Print Assumptions Composition.Scope.remember_later.
+Print Assumptions Composition.Scope.delayed_refusal.
+Print Assumptions Composition.Scope.answer_and_refusal.
+Print Assumptions Composition.Scope.two_stores.

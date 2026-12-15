@@ -279,6 +279,89 @@ let test_publish_after_answer () =
       [base +. 20.; base +. 30.; base +. 40.])
     [None; Some (base +. 5.)]
 
+let test_result_clock_across_publications () =
+  let module Q = Runtime_quota_window in
+  let module R = Runtime_credential_refusal in
+  let candidate = B.create_candidate ~binding:(B.Http_binding_unavailable "result") in
+  let scope = Q.scope_of_provider_row ~provider_id:"result" in
+  let publish now = Standing.observe_at ~now ~candidate:(Some candidate) ~quota_scope:(Some scope) in
+  let last () =
+    let _, answered = B.standing_evidence ~candidate ~now:35. in
+    Option.map (fun (a : B.answered) -> a.at) answered in
+  let refusal at = publish at (Standing.Credential_refused { noted_at = at }) in
+  let hard at = publish at (Standing.Hard_quota { source = Q.Payment_refused; resets_at = None }) in
+  hard 30.; refusal 30.;
+  let until = Q.rest ~scope ~now:30. in
+  check bool "a refusal rests this account" true (Option.is_some until);
+  hard 5.; refusal 5.;
+  publish 20. (Standing.Answered { started_at = Some 10. });
+  publish 15. (Standing.Answered { started_at = None });
+  check (option (float 0.)) "newer credential refusal remains" (Some 30.) (R.refused_at ~scope);
+  check bool "the observed rest is unchanged" true (Q.rest ~scope ~now:30. = until);
+  check (option (float 0.)) "a late unstarted answer is older" (Some 20.) (last ());
+  publish 35. (Standing.Answered { started_at = None });
+  check bool "new answer retires an observed rest" true (Option.is_none (Q.rest ~scope ~now:35.));
+  check bool "new answer retires an older refusal" true (Option.is_none (R.refused_at ~scope));
+  let sibling = Q.scope_of_provider_row ~provider_id:"result" in
+  publish 32. (Standing.Answered { started_at = Some 31. });
+  R.note_refused ~scope:sibling ~at:34. R.Credential_rejected;
+  Q.note_observed_exhausted_at ~scope:sibling ~now:34. ~source:Q.Payment_refused;
+  check bool "a delayed refusal on the same account cannot reappear" true
+    (Option.is_none (R.refused_at ~scope));
+  check bool "a delayed undated refusal cannot reappear" true
+    (Option.is_none (Q.rest ~scope ~now:35.));
+  hard 35.; refusal 35.;
+  check bool "the account answer wins an exact tie" true
+    (Option.is_none (Q.rest ~scope ~now:35.) && Option.is_none (R.refused_at ~scope));
+  check (option (float 0.)) "older answer cannot become the last answer" (Some 35.) (last ());
+  let limit now =
+    Standing.observe_http_error ~now ~candidate ~quota_scope:scope
+      (Llm_provider.Http_client.HttpError
+         { code = 429; body = Llm_provider.Http_client.Received "{}"; retry_after_header = Some 90. })
+  in
+  limit 29.;
+  check bool "a delayed HTTP refusal cannot reinstate the hold" true
+    (Option.is_none (B.candidate_backpressure ~now:35. ~candidate));
+  limit 31.;
+  check (option (float 0.)) "a same-start refusal uses the original clock" (Some 121.)
+    (Standing.stated_until ~now:35. ~quota_scope_of:(fun () -> Some scope)
+       ~candidate_backpressure_of:(fun () -> Some candidate) ())
+
+let test_scope_lifetime () =
+  let module Q = Runtime_quota_window in
+  let module R = Runtime_credential_refusal in
+  let materialize () = Q.scope_of_key_file "/fixtures/two-rows" in
+  let sibling = materialize () in
+  let answer () =
+    let scope = materialize () in
+    R.note_answered_at ~scope ~answered_at:40.;
+    Q.note_succeeded_at ~scope ~answered_at:40.
+  in
+  answer ();
+  Gc.full_major ();
+  let scope = sibling in
+  let note now =
+    R.note_refused ~scope ~at:now R.Credential_rejected;
+    Q.note_observed_exhausted_at ~scope ~now ~source:Q.Payment_refused
+  in
+  note 39.;
+  check bool "a live sibling retains both boundaries" true
+    (Option.is_none (R.refused ~scope) && Option.is_none (Q.rest ~scope ~now:40.));
+  let saved = R.For_testing.snapshot () in
+  R.note_answered_at ~scope ~answered_at:60.;
+  R.For_testing.restore saved;
+  note 41.;
+  check (option (float 0.)) "restoring the clock admits the next refusal"
+    (Some 41.) (R.refused_at ~scope);
+  check bool "a genuinely newer refusal rests the scope" true
+    (Option.is_some (Q.rest ~scope ~now:41.));
+  Q.note_exhausted ~scope ~source:Q.Payment_refused ~resets_at:100.;
+  Q.note_succeeded_at ~scope ~answered_at:50.;
+  check (option (float 0.)) "a provider reset survives the answer"
+    (Some 100.) (Q.active_until ~scope ~now:51.);
+  R.note_answered ~scope;
+  ignore (Q.rest ~scope ~now:100.)
+
 let test_the_last_answer_is_kept () =
   let cell =
     L.empty_cell
@@ -305,6 +388,8 @@ let () =
         ; test_case "ignore unusable observation times" `Quick test_bad_stamp_cannot_block
         ; test_case "a delayed failure cannot undo the clearing boundary"
             `Quick test_publish_after_answer
+        ; test_case "a delayed outcome keeps the original clock" `Quick test_result_clock_across_publications
+        ; test_case "an active sibling keeps the shared clock" `Quick test_scope_lifetime
         ; test_case "the last answer is kept" `Quick test_the_last_answer_is_kept
         ] )
     ]

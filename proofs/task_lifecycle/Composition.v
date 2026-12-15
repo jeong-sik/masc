@@ -200,3 +200,101 @@ Proof.
     as (pre & mid & post & X).
   destruct pre as [|h [|i tail]]; discriminate.
 Qed.
+
+(** Reads may be separated by other writers. Each held owner excludes
+    conflicting commits only since its own read. This is a contract on
+    the storage adapter, not a proof of the filesystem primitives. *)
+Module Membership.
+Inductive source := Goals | Backlog | Index.
+Definition writes ev :=
+  match ev with
+  | Goal _ | Revise => Goals
+  | Work _ => Backlog
+  | Attach => Index
+  end.
+Definition held src := Forall (fun e => writes e <> src).
+
+Section Acquisition.
+Context {actor task_id stamp verification text : Type}.
+Local Notation path := (@run actor task_id stamp verification text).
+
+Lemma concatenate g t b first h u c rest i v d :
+  path g t b first h u c -> path h u c rest i v d ->
+  path g t b (first ++ rest) i v d.
+Proof.
+  intros First. induction First; simpl; intro Later; eauto using run.
+Qed.
+
+Theorem stable g t b es h u c :
+  path g t b es h u c ->
+  (held Goals es -> g = h) /\ (held Backlog es -> t = u) /\
+  (held Index es -> b = c).
+Proof.
+  intro History. induction History; unfold held in *;
+    repeat split; intro Kept; inversion Kept; subst; simpl in *; intuition.
+Qed.
+
+(** Only the old Goal, the later Task and the last membership are
+    checked at read time. No condition is imposed on Task commits
+    before the backlog read or link commits before the index read. *)
+Theorem serialized_attachment
+    g t b first h u c second i v last j w d suffix k x f :
+  path g t b first h u c ->
+  path h u c second i v false ->
+  path i v false last j w d ->
+  held Goals (first ++ second ++ last) ->
+  held Backlog (second ++ last) -> held Index last ->
+  G.accepts_task g = true -> ~ T.terminal actor stamp verification text u ->
+  path j w true suffix k x f ->
+  path g t b (first ++ second ++ last ++ Attach :: suffix) k x f.
+Proof.
+  intros A B C Gok Tok Iok Allows Open Later.
+  pose proof (concatenate _ _ _ _ _ _ _ _ _ _ _ B C) as BC.
+  pose proof (concatenate _ _ _ _ _ _ _ _ _ _ _ A BC) as ABC.
+  pose proof (proj1 (stable _ _ _ _ _ _ _ ABC) Gok) as GoalRead.
+  pose proof (proj1 (proj2 (stable _ _ _ _ _ _ _ BC)) Tok) as TaskRead.
+  pose proof (proj2 (proj2 (stable _ _ _ _ _ _ _ C)) Iok) as LinkRead.
+  subst j w d. eapply concatenate; [exact A|].
+  eapply concatenate; [exact B|]. eapply concatenate; [exact C|].
+  now apply Link.
+Qed.
+End Acquisition.
+
+Theorem missing_goal_check_control :
+  example_run G.Executing T.Todo false [Goal G.Drop] G.Dropped T.Todo false /\
+  G.accepts_task G.Executing = true /\
+  held Backlog [Goal G.Drop] /\ held Index [Goal G.Drop] /\
+  ~ held Goals [Goal G.Drop] /\
+  ~ example_run G.Dropped T.Todo false [Attach] G.Dropped T.Todo true.
+Proof.
+  split.
+  - eapply Advance with (h := G.Dropped); [apply G.Step_move; reflexivity|constructor].
+  - repeat split.
+    + constructor; [discriminate|constructor].
+    + constructor; [discriminate|constructor].
+    + intros Held. inversion Held; simpl in *; auto.
+    + apply closed_refuses_link. auto.
+Qed.
+(** Claiming in the first window is permitted even though the Goal has
+    already been read. The later backlog observation sees that claim. *)
+Theorem claim_between_reads :
+  example_run G.Executing T.Todo false [Work (T.Ev_agent T.Claim); Attach]
+    G.Executing (T.Claimed 1 2) true.
+Proof.
+  refine (serialized_attachment G.Executing T.Todo false [Work (T.Ev_agent T.Claim)]
+    G.Executing (T.Claimed 1 2) false [] G.Executing (T.Claimed 1 2)
+    [] G.Executing (T.Claimed 1 2) false [] G.Executing (T.Claimed 1 2) true
+    _ _ _ _ _ _ _ _ _).
+  - eapply Progress with (u := T.Claimed 1 2); [|constructor].
+    exact (T.Step_agent nat nat nat nat nat (fun _ => 7) (Nat.eqb 1) 1 0 2 None T.Claim
+      T.Todo (T.Build_decision (T.Claimed 1 2) (Some 0)) eq_refl).
+  - constructor.
+  - constructor.
+  - constructor; [discriminate|constructor].
+  - constructor.
+  - constructor.
+  - reflexivity.
+  - simpl. auto.
+  - constructor.
+Qed.
+End Membership.

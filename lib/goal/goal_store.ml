@@ -23,10 +23,8 @@ type rollup = {
 }
 [@@deriving yojson]
 
-let goals_filename = "goals.json"
-
-let goals_path config =
-  Filename.concat (Workspace_utils.masc_dir config) goals_filename
+let goals_filename = Workspace_goal_membership.goals_filename
+let goals_path = Workspace_goal_membership.goals_path
 
 let goals_recovery_path config =
   goals_path config ^ Common.recovery_mirror_suffix
@@ -366,7 +364,7 @@ let projection_source_changed config =
   Goal_projection_generation.advance ();
   notify_projection_change config
 
-let write_state_with_effect ?(after_primary_commit=Fun.id) ~projection_effect config state =
+let publish_state ~after_primary_commit ~projection_effect config state =
   ensure_dirs config;
   let path = goals_path config in
   clear_goals_cache_for path;
@@ -395,6 +393,15 @@ let write_state_with_effect ?(after_primary_commit=Fun.id) ~projection_effect co
        (goals_recovery_path config)
        msg);
   Ok ()
+
+(* A verifier or an assignment may have yielded long enough for a
+   different writer to take over. Validate ownership under the same
+   fence as the primary replacement and the recovery copy. *)
+let write_state_with_effect ?(after_primary_commit=Fun.id) ~projection_effect config state =
+  match Workspace_utils.commit_under_held_lease config (goals_path config)
+          (fun () -> publish_state ~after_primary_commit ~projection_effect config state) with
+  | Ok result -> result
+  | Error refusal -> Error (Workspace_utils.lease_commit_refusal_to_string refusal)
 
 let write_state_result config state =
   write_state_with_effect ~projection_effect:Projection_changed config state

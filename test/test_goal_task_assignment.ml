@@ -290,6 +290,116 @@ let test_verdict_preserves_suspended_goal () =
     [Goal_phase.Paused Resume_executing; Goal_phase.Blocked Resume_awaiting_confirmation]
 ;;
 
+(* Pause after the original snapshot is decoded. The takeover uses
+   another fiber and the normal lease duration. No wall clock delays
+   select the interleaving. *)
+let race_publication stale takeover =
+  let read, release_read = Eio.Promise.create () in
+  let done_, release_done = Eio.Promise.create () in
+  let suspend () =
+    Eio.Promise.resolve release_read ();
+    Eio.Promise.await done_
+  in
+  let result, () = Eio.Fiber.pair
+    (fun () ->
+      let value = stale suspend in
+      if not (Eio.Promise.is_resolved read) then fail "stale writer missed the read barrier";
+      value)
+    (fun () ->
+      Eio.Promise.await read;
+      takeover ();
+      Eio.Promise.resolve release_done ())
+  in
+  result
+;;
+
+let after_backlog_read config suspend f =
+  Workspace_backlog.invalidate_backlog_cache config;
+  let hook = Workspace_backlog.before_backlog_cache_registration_hook in
+  let saved = Atomic.get hook in
+  Fun.protect ~finally:(fun () -> Atomic.set hook saved) (fun () ->
+    Atomic.set hook (fun () -> Atomic.set hook saved; suspend ());
+    f { config with Workspace_utils.lock_expiry_minutes = 0 })
+;;
+
+let drop_goal config goal_id =
+  match Goal_store.transact_goal config ~goal_id
+          (fun goal -> Ok ({goal with phase = Goal_phase.Dropped}, ())) with
+  | Ok _ -> ()
+  | Error error -> fail (Goal_store.write_error_to_string error)
+;;
+
+let test_link_after_takeover close_goal () =
+  with_test_env (fun config ->
+    let goal_id = "goal-a" in
+    make_goal config ~id:goal_id;
+    let task_id = make_unassigned_task config ~title:"work" in
+    let result = race_publication
+      (fun suspend -> after_backlog_read config suspend (fun stale ->
+         Goal_assignment.set_task_goal stale ~goal_id ~task_id))
+      (fun () ->
+        if close_goal then drop_goal config goal_id
+        else match Workspace.cancel_task_as_operator_r config ~operator_id:"operator"
+                     ~task_id ~reason:"work withdrawn" () with
+          | Ok _ -> ()
+          | Error e -> fail (Masc_domain.masc_error_to_string e))
+    in
+    check bool "no stale link" false
+      (goal_has_task (Workspace_goal_index.read_goal_task_links config) ~goal_id ~task_id);
+    match result with
+    | Error (Goal_assignment.Link_write_failed _) -> ()
+    | Error other -> fail (err_to_string other)
+    | Ok () -> fail "stale assignment reported success")
+;;
+
+let test_goal_after_takeover () =
+  with_test_env (fun config ->
+    let goal_id = "goal-a" in
+    make_goal config ~id:goal_id;
+    let stale = { config with Workspace_utils.lock_expiry_minutes = 0 } in
+    let result = race_publication
+      (fun suspend -> Goal_store.transact_goal stale ~goal_id (fun goal ->
+        suspend (); Ok ({goal with phase = Goal_phase.Verifying}, ())))
+      (fun () -> drop_goal config goal_id)
+    in
+    check bool "no update from stale Goal" true (Result.is_error result);
+    match Goal_store.find_goal config ~goal_id with
+    | Goal_found {phase = Goal_phase.Dropped; _} -> ()
+    | _ -> fail "takeover did not retain its Goal")
+;;
+
+let test_index_after_takeover () =
+  with_test_env (fun config ->
+    let stale = { config with Workspace_utils.lock_expiry_minutes = 0 } in
+    let path = Workspace_goal_membership.goal_task_links_lock_path config in
+    let first, ready = Eio.Promise.create () in
+    let second, took_over = Eio.Promise.create () in
+    let done_, finish = Eio.Promise.create () in
+    let result, () = Eio.Fiber.pair
+      (fun () -> Workspace_utils.with_file_lock stale path (fun () ->
+        Eio.Promise.resolve ready ();
+        Eio.Promise.await second;
+        let result = Workspace_goal_index.write_goal_task_links_result stale ["old", ["task-1"]] in
+        Eio.Promise.resolve finish ();
+        result))
+      (fun () ->
+        Eio.Promise.await first;
+        Workspace_utils.with_file_lock config path (fun () ->
+          match Workspace_goal_index.write_goal_task_links_result config ["new", ["task-2"]] with
+          | Error msg -> fail msg
+          | Ok () ->
+            Eio.Promise.resolve took_over ();
+            Eio.Promise.await done_))
+    in
+    check bool "no update from stale index" true (Result.is_error result);
+    check (list (pair string (list string))) "takeover retained"
+      ["new", ["task-2"]] (Workspace_goal_index.read_goal_task_links config);
+    let primary = Workspace_goal_index.goal_task_links_path config in
+    check bool "recovery matches the current owner" true
+      (Yojson.Safe.equal (Yojson.Safe.from_file primary)
+         (Yojson.Safe.from_file (primary ^ ".last-good"))))
+;;
+
 let finished_statuses =
   [ ( "done"
     , Done { assignee = "claude"; completed_at = "2026-09-01T00:00:00Z"; notes = None } )
@@ -878,6 +988,10 @@ let () =
         ; test_case "ambiguous task rows cannot authorize assignment" `Quick test_assignment_rejects_ambiguous_task_rows
         ; test_case "current Goal phase gates assignment" `Quick test_assignment_checks_goal_phase_at_link_write
         ; test_case "Task approval preserves a suspended Goal" `Quick test_verdict_preserves_suspended_goal
+        ; test_case "assignment loses the Goal lease" `Quick (test_link_after_takeover true)
+        ; test_case "assignment loses the backlog lease" `Quick (test_link_after_takeover false)
+        ; test_case "delayed Goal update loses the lease" `Quick test_goal_after_takeover
+        ; test_case "delayed index update loses the lease" `Quick test_index_after_takeover
         ; test_case "goalless task links to goal" `Quick test_links_goalless_task
         ; test_case "whitespace-padded ids are trimmed before lookup" `Quick
             test_whitespace_padded_ids_are_trimmed_before_lookup

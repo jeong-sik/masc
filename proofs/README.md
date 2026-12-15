@@ -49,7 +49,7 @@ module paths are excluded from the run.
 | --- | --- | --- | --- | --- |
 | `goal_phase` | `proofs/goal_phase/GoalPhaseLaws.v` | `lib/goal/goal_phase_laws.{ml,mli}` | `lib/goal/goal_phase.ml` | 13 |
 | `sandbox_profile` | `proofs/sandbox_profile/SandboxProfileLaws.v` | `lib/keeper_types_profile_sandbox/keeper_sandbox_profile_laws.{ml,mli}` | `lib/keeper_types_profile_sandbox/keeper_types_profile_sandbox.ml` | 19 |
-| `task_lifecycle` | `proofs/task_lifecycle/TaskLifecycleLaws.v` | `lib/workspace/workspace_task_lifecycle_laws.{ml,mli}` | `lib/workspace/workspace_task_lifecycle.ml`, `lib/workspace/workspace_task_approval_outbox.ml`, `lib/workspace/workspace_task_rejection_outbox.ml` | 64 |
+| `task_lifecycle` | `proofs/task_lifecycle/TaskLifecycleLaws.v` | `lib/workspace/workspace_task_lifecycle_laws.{ml,mli}` | `lib/workspace/workspace_task_lifecycle.ml`, `lib/workspace/workspace_task_approval_outbox.ml`, `lib/workspace/workspace_task_rejection_outbox.ml` | 68 |
 | `turn_fsm` | `proofs/turn_fsm/TurnFsmLaws.v` | `lib/turn_fsm/turn_fsm_laws.{ml,mli}` | `lib/turn_fsm/turn_fsm.ml` | 15 |
 | `agent_lifecycle` | `proofs/agent_lifecycle/AgentLifecycleLaws.v` | `lib/agent_lifecycle_laws/agent_lifecycle_laws.{ml,mli}` | [Agent Core lifecycle](#agent-core-lifecycle) through `Agent_lifecycle`, `Agent_invocation`, `Agent_input_checkpoint`, `Agent_checkpoint_sink` and the turn pipeline, durable replay in `Execution_prompt` | 86 |
 | `receipt_wait_state` | `proofs/receipt_wait_state/ReceiptWaitStateLaws.v` | `lib/keeper_chat_operations/keeper_receipt_wait_state_laws.{ml,mli}` | `lib/keeper_chat_operations/keeper_receipt_wait_state.ml` | 42 |
@@ -920,10 +920,23 @@ the claim, submission and approval order for the Task and a separate
 proof and confirmation in the Goal's final criterion. The witness
 `revision_and_completion` runs both protocols. `stale_proof_control`
 excludes counting a prior proof and a later Task approval as a new proof.
+The Goal trace records applied actions. The adapter in `workspace_goals.ml`
+compares the criterion, request and verifier run, and handles results
+recorded during suspension. These identity checks are outside the trace.
+
+`Membership.serialized_attachment` accounts for three separate reads.
+It assumes each owner excludes conflicting commits from its own read
+until publication. `claim_between_reads` permits a Task claim before
+the backlog read. `missing_goal_check_control` exhibits a drop that
+passes both other checks but invalidates the Goal snapshot.
 
 The model records successful link creations and state transitions
 in commit order. It assumes a unique live pair, authoritative reads,
 serialized membership writes and valid decoding by the adapters.
+For Eio filesystem assignments, `Workspace_goal_membership.commit`
+rechecks the held Goal, backlog and index leases in order around the
+primary and recovery writes. `test_goal_task_assignment.ml` exercises
+takeover of each lease.
 Repeated writes of the same link have no new link event. Deletion
 ends this history. It does not model all concurrent store operations.
 

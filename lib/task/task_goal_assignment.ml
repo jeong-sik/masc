@@ -73,6 +73,8 @@ let set_task_goal config ~task_id ~goal_id : (unit, set_task_goal_error) result 
              let open Result.Syntax in
              let* () = Workspace_patchbay_task_outbox.freeze_links config prepared.backlog ~task_id
                |> Result.map_error (fun message -> Link_write_failed message) in
+             (* The index acquires its own lease before revalidating the
+                held Goal, backlog and index leases at publication. *)
              (match Workspace_goal_index.link_goalless_task_to_goal config ~goal_id ~task_id with
               | Ok () -> Ok ()
               | Error (Workspace_goal_index.Already_linked_to_goals existing_goal_ids) ->

@@ -56,6 +56,7 @@
   workspace_verification_operator_evidence
   event_kind
   workspace_resilience
+  workspace_goal_membership
   workspace_goal_index
   nickname)
  (libraries

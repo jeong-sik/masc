@@ -42,7 +42,7 @@ masc 는 작업 폴더(base path)를 네 군데에서 찾습니다.
 
 ## 계약
 
-1. **고르는 순서**: 작업 폴더는 `--base-path` → 현재 폴더의 `.masc/config` → 기록 파일 순서로만 고릅니다. 환경 변수는 읽지 않습니다. 시험 실행 파일(`test_` 로 시작)은 지금처럼 기록 파일을 읽지 않습니다.
+1. **작업 폴더**는 `--base-path` → 현재 폴더의 `.masc/config` → 기록 파일 순서로만 고릅니다. 환경 변수는 읽지 않습니다. 3층부터 시험 실행 파일(`test_` 로 시작)은 작업 폴더를 고를 때 기록 파일을 후보에서 뺍니다.
 2. **프로세스 안 값 하나**: 고른 작업 폴더는 이 값 하나에만 둡니다.
    - `Workspace_root.adopt`: 진입점이 부릅니다. 프로세스가 끝날 때까지 쓸 값을 정합니다. 지금의 `putenv`·resolver reset·캐시 세 호출이 이것 하나로 바뀝니다.
    - `Workspace_root.with_adopted`: 시험이 부릅니다. 함수 하나가 도는 동안만 값을 정하고, 끝나면 앞 값(없음 포함)으로 되돌립니다.
@@ -62,7 +62,7 @@ masc 는 작업 폴더(base path)를 네 군데에서 찾습니다.
 
 - **거절하지 않는 까닭**: 거절하려면 이름을 코드에 남겨야 합니다(헌법 `legacy_residue`).
 - **대신 하는 일**: 저장소 안의 호출자를 모두 플래그로 바꿉니다. scripts, 시험, `start-masc.sh`, `quickstart.sh`, `mk/build.mk`, launchd 템플릿, 문서가 대상입니다.
-- **시험 실행 파일**: 기록 파일을 읽지 않습니다. 그래서 바꾸지 못한 시험이 남아도 운영 작업 폴더로 가지 않습니다.
+- 지금은 **시험 실행 파일**이 `HOME` 아래의 기록만 건너뜁니다. `HOME` 밖의 `XDG_CONFIG_HOME` 에 둔 기록은 읽습니다(`test/test_persisted_default_base_path.ml`). 기록 파일을 후보에서 빼도 현재 폴더에 `.masc/config` 가 있으면 그 폴더가 선택될 수 있습니다. 시험에서는 `with_adopted` 로 작업 폴더를 정합니다.
 
 ## 왜 프로세스 안 값인가
 
@@ -90,12 +90,12 @@ masc 는 작업 폴더(base path)를 네 군데에서 찾습니다.
 
 ## 층
 
-층마다 main 에서 짧은 native stack 을 쌓고, 맨 위 PR 로 한 번에 병합합니다. 층 1·2 는 동작을 바꾸지 않으므로 먼저 따로 병합해도 main 이 깨지지 않습니다.
+층마다 main 에서 짧은 native stack 을 쌓고, 맨 위 PR 로 한 번에 병합합니다. 스크립트의 경로 선택은 1층에서, masc 실행 파일의 경로 선택은 3층에서 바뀝니다.
 
 1. **호출자가 플래그로 넘깁니다.**
    - 대상: scripts, 파이썬 시험, 자식 환경 배열을 쓰는 OCaml 시험, `start-masc.sh`, `quickstart.sh`, `mk/build.mk`, launchd 템플릿
    - `scripts/lib/masc_base_path.py` 는 플래그만 읽습니다.
-   - 지금도 플래그가 변수보다 앞이라 동작은 그대로입니다.
+   - 경로 플래그를 준 호출은 지금도 그 값을 씁니다. 이 도우미를 쓰는 스크립트에 `MASC_BASE_PATH` 만 주던 호출자는 1층부터 해당 스크립트의 경로 플래그를 줘야 합니다. 예를 들어 `scripts/measure-keeper-denial-streaks.py` 는 `--base <dir>` 를 받습니다.
 2. **시험이 도우미로 작업 폴더를 정합니다.**
    - `test/deps/masc_test_deps.ml` 에 `with_workspace` 를 더합니다.
    - 이 층에서는 도우미가 아직 변수를 씁니다.

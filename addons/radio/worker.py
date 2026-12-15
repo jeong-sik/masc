@@ -962,7 +962,7 @@ class RadioWorker:
                 and channel_break["state"] in (BreakState.AT_MIC, BreakState.LISTENER_REQUEST)
                 and slot_end - now > HANDOVER_SECONDS
                 and not (self.air.stage_active_fn and self.air.stage_active_fn(ch.id, now))
-                and self.air.scripts.can_offer_panel_intro(ch, actor, exchange["thread_id"], now)):
+                and self.air.scripts.can_offer_panel_intro(ch, actor, exchange, now)):
             channel_break["panel_song_intro"] = {
                 "suggested_call": {
                     "tool": "radio_speak", "channel": ch.id,

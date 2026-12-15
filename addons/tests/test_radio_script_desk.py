@@ -2311,12 +2311,46 @@ frequency = "FM 98.7"
         await self.aired_panel_pair()
         self.assertIsNone(await self.panel_song_cue())
 
+    async def test_panel_song_intro_cannot_use_the_previous_answer_after_the_clock_moves_back(self):
+        self.music_review_show()
+        await self.aired_panel_pair()
+        self.assertTrue(await self.panel_song_cue())
+        self.now -= 60
+        await self.aired_panel_pair(finish=False)
+        self.assertIsNone(await self.panel_song_cue())
+        self.now = self.store.current_segment()["ends_at"]
+        await self.air.tick()
+        self.assertIsNone(await self.panel_song_cue())
+
+    async def test_panel_song_intro_requires_the_current_answer_even_in_the_same_thread(self):
+        self.music_review_show()
+        speech, _, _ = await self.aired_panel_pair()
+        self.now -= 60
+        q = await self.call("host-a", "radio_speak", thread_id=speech["thread_id"], consent=True,
+                            ask_guest="guest-c", text="몇 걸음이나 걸어야 했나요?", delivery="ad_lib")
+        await self.call("guest-c", "radio_panel_reply", ask_id=q["panel_ask"]["ask_id"],
+                        decision="accept", consent=True, text="딱 세 걸음이었어요.")
+        for _ in range(2):
+            self.now = self.store.current_segment()["ends_at"]
+            await self.air.tick()
+        self.assertIsNone(await self.panel_song_cue())
+
+    async def test_panel_song_intro_respects_the_spoken_end_time_after_a_clock_correction(self):
+        self.music_review_show()
+        await self.aired_panel_pair()
+        self.now -= 3
+        self.assertIsNone(await self.panel_song_cue())
+        self.now += 3
+        self.assertTrue(await self.panel_song_cue())
+
     async def test_panel_song_intro_requires_the_return_wire_and_a_free_desk(self):
         self.music_review_show()
         speech, _, _ = await self.aired_panel_pair()
         self.air.wired_outputs.remove("script-host-a")
         self.assertIsNone(await self.panel_song_cue())
         self.air.wired_outputs.add("script-host-a")
+        with patch.object(self.air, "wired_outputs", set()):
+            self.assertIsNone(await self.panel_song_cue())
         self.assertTrue(await self.panel_song_cue())
         ref = await self.draft(text="그날 누가 계단을 올랐나요?", track_id=None,
                                thread_id=speech["thread_id"], ask_guest="guest-c")

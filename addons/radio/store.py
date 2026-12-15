@@ -2215,6 +2215,18 @@ class RadioStore:
         row = self.db.execute("SELECT * FROM panel_asks WHERE id = ?", (ask_id,)).fetchone()
         return dict(row) if row else None
 
+    def completed_panel_return(self, channel: str, ask_id: str, thread: str, now: float) -> bool:
+        """Only the exact guest reply holding the floor can prompt an introduction."""
+        ask = self.get_panel_ask(ask_id)
+        if not ask or ask["channel"] != channel or ask["thread_id"] != thread:
+            return False
+        reply = self.get_meta(f"panel_pickup:{channel}")
+        if not reply or reply != ask["reply_segment_id"]:
+            return False
+        segment = self.get_segment(reply)
+        return bool(segment and segment["status"] == SegmentStatus.FINISHED
+                    and segment["ends_at"] is not None and segment["ends_at"] <= now)
+
     def pending_reply_for(self, channel: str, question_id: str, host: str) -> bool:
         return self.db.execute(
             "SELECT 1 FROM panel_asks WHERE channel = ? AND ask_segment_id = ? AND host = ? AND state = ? LIMIT 1",

@@ -128,6 +128,35 @@ describe('connector timeline Gate decisions', () => {
     expect(args.getByText('#release')).toBeTruthy()
   })
 
+  it('previews a pending Slack post with inert links and retains every masked argument for inspection', async () => {
+    const input = JSON.stringify({ provider_id: 'slack', remote_name: 'post_message', arguments: {
+      channel: '#release', text: '*배포* · <https://github.com/team/repo|변경 내용>\n<!here> 확인해 주세요. <@U1|민수> <@U2|민수> <#C77|배포>',
+      secret: 'not-for-display', thread_ts: '912345678901234567.123',
+    } })
+    const view = mountCards({ queue: [identityRequest], input, identity: [operation] })
+    const preview = await view.findByTestId('ct-tool-args')
+    expect(preview.querySelector('dd strong')?.textContent).toBe('배포')
+    expect([...preview.querySelectorAll('dd mark')].map(node => node.textContent)).toEqual([
+      '@here', '@민수 (U1)', '@민수 (U2)', '#배포 (C77)',
+    ])
+    expect(preview.querySelector('a')).toBeNull()
+    expect(preview.querySelector('dl')?.textContent).toContain('https://github.com/team/repo')
+    expect(preview.querySelector('dl')?.textContent).toContain('912345678901234567.123')
+    expect(preview.textContent).not.toContain('not-for-display')
+    expect(preview.querySelector('pre')?.textContent).toBe(input.replace('not-for-display', '[REDACTED]'))
+  })
+
+  it('keeps fallback text literal when Slack blocks define the actual message', async () => {
+    const input = JSON.stringify({ provider_id: 'slack', remote_name: 'post_message', arguments: {
+      channel: '#release', text: '*fallback*', blocks: [{ type: 'section', text: { type: 'plain_text', text: 'actual' } }],
+    } })
+    const view = mountCards({ queue: [identityRequest], input, identity: [operation] })
+    const preview = await view.findByTestId('ct-tool-args')
+    expect(preview.querySelector('dl')?.textContent).toContain('*fallback*')
+    expect(preview.querySelector('dl')?.textContent).toContain('actual')
+    expect(preview.querySelector('dd strong')).toBeNull()
+  })
+
   it.each([
     ['repeated fields', '"arguments":{"channel":"#one","channel":"#two"}', [operation]],
     ['unknown envelope fields', '"arguments":{"channel":"#one"},"extra":"#two"', [operation]],

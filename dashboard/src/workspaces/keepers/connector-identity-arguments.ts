@@ -1,5 +1,7 @@
 import { parseTree, type Node, type ParseError } from 'jsonc-parser'
 import { html } from '../../lib/html'
+import { ConnectorSlackBody } from './connector-slack-body'
+import { isSlackPost, slackApprovalText } from './connector-slack-text'
 
 const labels = new Map([
   ['channel', '채널'], ['channel_id', '채널 ID'], ['text', '내용'], ['thread_ts', '스레드'],
@@ -44,14 +46,28 @@ export function formatIdentityArguments(masked: string) {
       && raw.slice(1, -1) === node.value && !/^(?:null|true|false|-?\d|\[|\{)/u.test(node.value)) return node.value
     return raw
   }
-  return html`<div className="ct-gate-args">
+  // Slack uses text as a fallback for blocks. Only format it as the message
+  // when it is the actual body. Keep links inert and mention IDs visible.
+  const text = args.get('text')
+  const channel = args.get('channel') ?? args.get('channel_id')
+  const post = isSlackPost(provider.value, name.value)
+    && !args.has('blocks') && !args.has('attachments') && !(args.has('channel') && args.has('channel_id'))
+    && channel?.type === 'string' && channel.value.trim() !== '' && text?.type === 'string' && text.value.trim() !== ''
+    && text.value !== '[REDACTED]' && channel.value !== '[REDACTED]' && input.get('read_only')?.value !== true
+  const message = post && text && !args.has('parse') && !args.has('link_names')
+    && (!args.has('mrkdwn') || args.get('mrkdwn')?.value === true)
+    ? slackApprovalText(text.value) : undefined
+  return html`<div className="ct-gate-args" data-preview=${post ? 'slack' : undefined}>
     <div className="ct-gate-args-target">
-      <bdi>${provider.value} / ${name.value}</bdi>
+      ${post ? html`<strong>전송 전 미리보기</strong>` : html`<bdi>${provider.value} / ${name.value}</bdi>`}
       ${account && html`<span>연결 계정 <bdi>${value(account)}</bdi></span>`}
     </div>
-    <dl>${[...args].map(([key, node]) => html`<div key=${key}>
+    <dl>${[...args].map(([key, node]) => html`<div key=${key} data-field=${key}>
       <dt>${labels.get(key)}<code>${key}</code></dt>
-      <dd><bdi>${value(node)}</bdi></dd>
+      <dd>${post && node === text
+        ? message?.length ? html`<${ConnectorSlackBody} blocks=${message} />` : html`<bdi>${text.value}</bdi>`
+        : html`<bdi>${value(node)}</bdi>`}</dd>
     </div>`)}</dl>
+    ${post && html`<small className="ct-gate-method"><bdi>${provider.value} / ${name.value}</bdi></small>`}
   </div>`
 }

@@ -4,6 +4,7 @@ import { recordedToolOutcome, type RecordedToolOutcome } from '../../lib/recorde
 import { canAccessKeeperPrivateContent } from './keeper-access'
 import type { IdentityConnection } from './keeper-identity-connections'
 import { argumentScopes, callScopes, receiptScopes, type ActivityScope } from './connector-timeline-scope'
+import { isSlackPost } from './connector-slack-text'
 import { connectorOperation, connectorTemplate } from './connector-results'
 import { ACTIVITY_DETAIL_LABELS, providerAliases, providers, type Receipt } from './external-activity'
 import type { KeeperRosterItem, KeeperToolCallEntry } from './types'
@@ -98,6 +99,7 @@ export interface TimelinePatch {
 // The original object is the write guard for the current decision snapshot.
 type DisplayDecision = TimelineDecision & {
   readonly request?: TimelineDecision
+  readonly operationLabel?: string
   readonly operationKey?: string
   readonly toolName?: string
 }
@@ -222,8 +224,9 @@ export function groupDecisions(rows: readonly TimelineDecision[], sources: reado
     const { providerId, providerLabel } = service
     const alias = Object.hasOwn(providerAliases, providerId)
       ? providerAliases[providerId as keyof typeof providerAliases] : ''
-    return { ...row, request: row, operation, connection: { providerId, providerLabel },
-      search: row.search + normalizeActivity([providerId, providerLabel, alias, operation].join(' ')) }
+    const operationLabel = identity && isSlackPost(providerId, identity.name) ? '메시지 보내기' : undefined
+    return { ...row, request: row, operation, operationLabel, connection: { providerId, providerLabel },
+      search: row.search + normalizeActivity([providerId, providerLabel, alias, operation, operationLabel].join(' ')) }
   })
 }
 

@@ -97,7 +97,11 @@ function Ask({ row, controls, ask }: Props & { ask: TimelineAsk }) {
   return html`<fieldset disabled=${!controls.fresh(row) || controls.sending !== null}>
     ${body}
     ${writable && html`<div className="ct-submit">
-      <span>${answers.length} / ${ask.questions.length} 응답</span>
+      <span>
+        ${ask.questions.length > 1 && html`<progress className="ct-progress" aria-label="질문 응답 진행률"
+          max=${ask.questions.length} value=${answers.length} />`}
+        ${answers.length} / ${ask.questions.length} 응답
+      </span>
       <button type="button" data-action="send" disabled=${answers.length !== ask.questions.length}
         onClick=${() => void controls.submit(row, { kind: 'ask', answers })}>
         <${Send} size=${14} aria-hidden="true" />${controls.sending === row.id ? '기록 중…' : '답변 보내기'}

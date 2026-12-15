@@ -206,7 +206,7 @@ export function TimelineColumns({ rows, all, mode, scale, accounts, render, mark
                 title="이 열의 첫 응답 대기 건으로 이동"
                 onClick=${() => goToPending(col.position)}>대기 ${col.waiting}</button>`}
               <small title=${col.count < col.total ? '표시한 기록 / 필터에 맞는 기록' : undefined}>
-                ${col.count.toLocaleString()}${col.count < col.total ? '/' + col.total.toLocaleString() : ''}
+                ${col.count.toLocaleString()}${col.count < col.total ? '/' + col.total.toLocaleString() : '건'}
               </small>
             </div>`)}
           </div>

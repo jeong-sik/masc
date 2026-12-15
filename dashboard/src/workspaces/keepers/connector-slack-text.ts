@@ -46,8 +46,10 @@ function link(target: string, label: string | undefined, active: boolean): Slack
   return { text, href: href ?? undefined }
 }
 
+type SlackMode = 'linked' | 'transcript' | 'approval'
+
 // Only recognize Slack delimiters, never pass a message to an HTML parser.
-function inline(text: string, active: boolean): SlackRun[] {
+function inline(text: string, mode: SlackMode): SlackRun[] {
   const result: SlackRun[] = []
   const tokens = /`([^`\n]+)`|<(https:\/\/[^\s<>|]+)(?:\|([^<>\n]+))?>|<([#@])[\w-]+\|([^<>\n]+)>|<!((?:here|channel|everyone))>|(?<![\p{L}\p{N}_])([*_~])([^\s*_~\n](?:[^*_~\n]*?[^\s*_~\n])?)\7(?:(?![\p{L}\p{N}_])|(?=\p{Script=Hangul}))|:([+\w-]+):/gu
   let offset = 0
@@ -55,9 +57,13 @@ function inline(text: string, active: boolean): SlackRun[] {
     if (offset < match.index) result.push({ text: unescapeSlack(text.slice(offset, match.index)) })
     const [token, code, url, label, prefix, name, broadcast, marker, marked, emoji] = match
     if (code) result.push({ text: unescapeSlack(code), code: true })
-    else if (url) result.push(link(unescapeSlack(url), label && unescapeSlack(label), active))
-    else if (name) result.push({ text: prefix + unescapeSlack(name), mention: true })
-    else if (broadcast) result.push({ text: '@' + broadcast, mention: true })
+    else if (url) result.push(link(unescapeSlack(url), label && unescapeSlack(label), mode === 'linked'))
+    else if (name) {
+      // Display names are supplied by the caller. Show the actual destination
+      // alongside its label for an operator about to approve the message.
+      const id = mode === 'approval' ? ' (' + token.slice(2, token.indexOf('|')) + ')' : ''
+      result.push({ text: prefix + unescapeSlack(name) + id, mention: true })
+    } else if (broadcast) result.push({ text: '@' + broadcast, mention: true })
     else if (marked) result.push({
       text: unescapeSlack(marked), bold: marker === '*', italic: marker === '_', strike: marker === '~',
     })
@@ -68,14 +74,14 @@ function inline(text: string, active: boolean): SlackRun[] {
   return result
 }
 
-function mrkdwn(text: string, active: boolean) {
+function mrkdwn(text: string, mode: SlackMode) {
   const blocks: MessageBlock[] = []
   const prose = (source: string) => {
     let lines: string[] = []
     let quote = false
     function flush() {
       const value = lines.join('\n')
-      if (value.trim()) blocks.push({ type: quote ? 'quote' : 'section', runs: inline(value, active) })
+      if (value.trim()) blocks.push({ type: quote ? 'quote' : 'section', runs: inline(value, mode) })
       lines = []
     }
     for (const line of source.split('\n')) {
@@ -102,6 +108,15 @@ function mrkdwn(text: string, active: boolean) {
     if (text[offset] === '\n') offset++
   }
   return blocks
+}
+
+const slackPosts = new Set(['post_message', 'send_message', 'chat.postMessage', 'slack_post_message', 'slack_send_message'])
+export function isSlackPost(provider: string, name: string) {
+  return provider === 'slack' && slackPosts.has(name)
+}
+
+export function slackApprovalText(text: string) {
+  return mrkdwn(text, 'approval')
 }
 
 function richRuns(raw: unknown, preformatted = false) {
@@ -136,7 +151,7 @@ function richBlocks(raw: unknown) {
       const section = asRecord(block.text)
       if (!section || hasError(section) || typeof section.text !== 'string') return
       if (section.type === 'plain_text') blocks.push({ type: 'section', runs: [{ text: unescapeSlack(section.text) }] })
-      else if (section.type === 'mrkdwn') blocks.push(...mrkdwn(section.text, true))
+      else if (section.type === 'mrkdwn') blocks.push(...mrkdwn(section.text, 'linked'))
       else return
       continue
     }
@@ -194,7 +209,7 @@ export function slackText(row: Row, transcript: boolean) {
   const rich = richBlocks(row.blocks)
   const text = rich?.length && plain(rich)
   if (text && text.trim()) return { excerpt: text, message: rich }
-  const blocks = original && row.mrkdwn !== false ? mrkdwn(original, !transcript) : undefined
+  const blocks = original && row.mrkdwn !== false ? mrkdwn(original, transcript ? 'transcript' : 'linked') : undefined
   const excerpt = blocks?.length ? plain(blocks) || original : original
   return { excerpt, message: blocks?.length ? blocks : undefined }
 }

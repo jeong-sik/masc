@@ -192,7 +192,9 @@ outside this view.
 
 1. Open **작업별 보기**. Pick **작업**, **Goal** or **패치** and select a row to
    see its activity and pending decisions. **미연결** collects unlinked events.
-   Patch activity is available in the server view.
+   Patch activity is available in the server view. On larger screens, the work list
+   shows icons for the services in the filtered events. Counts appear for repeated
+   services. Hover over the icons for the full breakdown.
 2. Follow a related Task or Goal. A recorded Goal takes priority.
    **현재 작업 연결 기준** counts events grouped using the Task’s current
    Goal when the event had none. From a Task or Goal link, select **내 보기로**
@@ -221,9 +223,11 @@ outside this view.
 - Review the request arguments before approving a tool. For a verified
   connector request, check the destination and individual fields. Expand
   **요청 원문** to inspect the full masked input, including the tool schema.
-  Only authorized admins
-  with the full input available can act on a Gate request. Rejection requires
-  a reason. Check the tool call separately to verify execution.
+  Only authorized admins with the full input can act on a Gate request. Rejection
+  requires a reason. **전송 전 미리보기** for a Slack post shows the channel, message and
+  explicit connection account if present. Named mentions keep their destination
+  IDs. For blocks or attachments, review all the arguments.
+  Check the tool call separately to verify execution.
 - Open **조회 범위 보기** to check the Gate history window and omissions.
   Tool decision history starts when recording is enabled. A full queue or a
   failed write can leave gaps. Select **이전 도구 결정 더 보기** for an older page.

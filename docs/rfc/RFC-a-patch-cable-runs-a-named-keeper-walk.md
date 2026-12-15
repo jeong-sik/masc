@@ -1,0 +1,314 @@
+---
+rfc: "a-patch-cable-runs-a-named-keeper-walk"
+title: "패치 케이블이 이름 붙은 Keeper walk 를 부른다"
+status: Draft
+created: 2026-12-15
+updated: 2026-12-15
+author: claude
+related: ["a-patch-cable-connects-named-jacks-across-modules", "patchbay-stages-first-class-modules-across-bays", "a-keeper-answers-its-slack-guests"]
+---
+
+# RFC: 패치 케이블이 이름 붙은 Keeper walk 를 부른다
+
+Slack 손님 RFC 의 남은 항목(§5 의 5~9)을 설계하다 보니 손님 전용 장치가 계속 늘었다.
+도구 고르기 기록, 기억 스위치, 도구마다 「사적 기록을 읽는가」 칸, 대기열 도구 금지 규칙, 검열 단계가 그렇다.
+모두 같은 질문의 답이다. 「이 사건으로 도는 실행은 어떤 도구와 프롬프트와 기억을 받는가」.
+
+이 RFC 는 그 답을 패치에 적게 한다.
+패치가 이름 붙은 walk 를 선언한다. walk 는 운영 Keeper 하나의 페르소나와 런타임을 빌려, 정해진 도구와 지시문과 기억으로 한 번 돈다.
+같은 사건으로 같은 walk 를 여러 번 깨워도 영수증은 하나다. 무엇이 깨웠는지가 정해지면 도구와 프롬프트도 정해진다.
+
+- 사용자 결정(12-15)
+  - 「결정론적 wake 대상에 따라 Tools 를 조정 가능하게, 특수 프롬프팅이 추가되게(캐시 효율을 따지며) 패치베이 랙에 설정할 것이 더 있어야 한다. 이런 제약이나 흐름은 패치베이다.」
+  - 처음에는 손님에게 필요한 칸만 둔다(도구, 지시문, 기억, 검토). 나머지는 쓸 곳이 생길 때 더한다.
+  - 「닫힌 구현이어야 한다」, 「Rocq 로도 설명되는지」: walk 를 정하는 결정은 Rocq 로 증명하고 OCaml 로 뽑아 쓴다(§3.11).
+  - 첫 버전의 walk 도구는 읽기 전용이면서 Keeper 사적 기록을 읽지 않는 것만 받는다(§3.2).
+  - Slack 손님 대화는 손님 한 사람과 스레드 하나로 묶는다. 같은 스레드의 다른 손님 말은 그 손님의 walk 에 넣지 않는다(§6 0층).
+- 검토: Codex(gpt-6.3-astra, 추론 high)와 새 맥락의 리뷰어가 코드를 읽고 판정했다. 지적은 이 판에 반영했다.
+- 근거 기준: 코드는 main `b19c512d695` 에서 읽었다.
+
+## 0. 요약
+
+- 패치에 `[[walks]]` 를 선언한다. 칸은 `id`, `keeper`, `tools`, `instructions`, `memory`, `review` 다.
+- 잭은 `walk:<id>.in.run`(입력), `walk:<id>.out.answered`·`out.blocked`·`out.failed`(출력)다.
+- 케이블이 `in.run` 에 사건을 꽂으면 그 사건의 영수증 하나로 walk 를 시작한다. 결과를 저장하기 전에 중단된 실행은 §3.5 에 따라 다시 시작할 수 있다. 세션이 없는 일회용 실행이다. Keeper 의 대화, 큐, 세션, 도구 기록은 건드리지 않는다.
+- walk 가 조회에 쓰는 도구는 닫힌 합 `walk_tool` 의 값만 받는다. 도구 하나를 더하는 일은 코드와 증명을 고치는 일이다. 첫 버전은 `Web_search` 하나다.
+- walk 의 도구는 walk 전용 디스패처가 부른다. Keeper 신원을 쓰지 않고, Keeper 도구 기록과 Patchbay 도구 사건을 내지 않는다.
+- 정책(도구, 지시문, 페르소나, 기억판)은 walk 를 가져갈 때 한 번 정해 영수증에 적는다.
+- `review` 는 같은 패치의 다른 walk 를 검토자로 지정한다. 검토를 지정한 경우에는 검토자가 통과시킨 답만 `out.answered` 로 나간다.
+- Slack 손님 말에서 시작한 walk 는 검토가 반드시 있고, 답은 같은 앱의 손님 답장 잭으로만 간다. 저장할 때 막는다.
+
+## 1. 용어
+
+- **보통 턴**: Keeper 가 자기 큐의 줄로 여는 턴. 세션을 이어 가고, Keeper 마다 고정된 도구를 받는다.
+- **walk**: 운영 Keeper 의 페르소나와 런타임을 빌려 한 번 도는 실행. 세션 기록이 없다.
+- **walk 선언**: 패치의 `[[walks]]` 한 항목.
+- **손님 walk**: Slack 손님 말 출력 잭에서 케이블로 깨어나는 walk(§3.9).
+
+## 2. 지금 모양
+
+### 2.1 케이블이 Keeper 를 깨우는 길
+
+- 엔진은 `Wake_keeper { keeper_name; wake; envelope; patch_id; cable_id; … }` 를 낸다(`patchbay_engine.ml:37-47`).
+- 큐에 들어가는 줄은 `Patchbay_event { pe_event_id; pe_sentence; pe_outcome; pe_operator_authority; pe_cue }` 다(`keeper_event_queue.mli:356-389`). 줄은 케이블 id 를 적지 않는다.
+- 여러 케이블이 같은 사건을 보내면 `(keeper, event_id)` 로 한 줄이 된다(`patchbay_engine.ml:229-277`).
+- 한 턴은 여러 출처의 줄을 함께 받는다. 한도는 `runtime.toml` 의 `admission_max_events` 다(`keeper_heartbeat_stimulus_intake.ml:923-938, 1041, 1352`). 출처끼리 섞을지 정하는 자리는 있다(`:894-938`).
+
+### 2.2 도구 목록은 Keeper 마다 고정이다
+
+- 턴의 도구는 Keeper 단위 설정에서 온다: `keeper.tools.native`, `masc_enabled`, `attached_allow`, `deny`, `mcp_servers`(`keeper_types_profile_toml_parser.ml:22-63`).
+- 도구 배열은 제공자가 캐시하는 앞부분이라, 실행 종류에 따라 바꾸지 않는다. 턴을 시작할 때 정해진다(`keeper_run_tools_setup.ml:329-371`).
+- Claude Code 는 도구를 `--tools` 로 띄울 때 정한다. 도구 목록 해시가 바뀌면 세션을 새로 연다(`keeper_official_client_session_store.mli:252-262`).
+- Keeper 신원을 쓰는 도구와 ACP pool 은 Keeper 이름에 묶인다. pool 은 Keeper 이름으로 호스트를 찾고 내쫓는다(`keeper_acp_pool.ml:3-10, 176-182`).
+- 도구 호출 기록(`Keeper_tool_call_log`)은 서버 전체에 하나다(`keeper_tool_call_log.mli:248-251`). `Tool_dispatch` 를 지나는 호출은 Patchbay 의 전역 observer 가 `tool` 사건으로 낸다(`patchbay_runtime.ml:2256-2280, 2543`).
+
+### 2.3 실행마다 도구가 다른 길
+
+- 손님 walk: 도구가 없다(`agent_core_tools:[]`, `keeper_slack_guest_walk.ml:278`). 일회용 Keeper 이름으로 돈다(`:295`).
+- 완료 검토: 프로그램이 만든 closure 로 도구를 부른다(`workspace_metric_hooks.ml:383-409`, `keeper_turn_driver_wrappers.ml:42-63`). Keeper 페르소나는 빌리지 않는다(`workspace_metric_hooks.ml:336-349`). 판정은 판정 도구로 받는다(`:405`).
+- Fusion 패널: `web_tools` 로 `masc_web_search`·`masc_web_fetch` 를 넣는다(`fusion_panel.mli:7`).
+- 셋 모두 Keeper 의 도구 표면을 쓰지 않는다. 실행마다 도구를 바꾸는 길은 closure 로 따로 쥐여 주는 것이다.
+
+### 2.4 이름으로 부르는 선례
+
+- Fusion 심의는 케이블이 `fusion:<preset>.in.deliberate` 로 부르고, 정의는 `runtime.toml` `[fusion.presets.<name>]` 에서 찾는다(`patchbay_fusion_wiring.ml:11-31`).
+- Fusion 은 증거를 먼저 저장하고, 끝 신호를 낸 뒤 영수증을 닫는다. 서버가 다시 켜지면 저장된 증거로 신호를 다시 낸다(`patchbay_fusion_receipt.mli:150-205, 230-243`). 영수증 키에는 케이블이 들어간다(`:122-130`).
+- 케이블은 본문이 아니라 저장된 기록의 ref 를 싣는다(`patchbay_first_class.mli:131-138`).
+
+## 3. 설계
+
+### 3.1 패치의 `[[walks]]`
+
+```toml
+[[walks]]
+id = "imp-guest"
+keeper = "imp"
+tools = []
+memory = "digest"
+review = "imp-guest-check"
+instructions = """
+손님에게 답한다. 주인과 다른 손님 이야기는 하지 않는다.
+"""
+
+[[walks]]
+id = "imp-guest-check"
+keeper = "imp"
+tools = []
+memory = "digest"
+instructions = """
+초안이 사적 기록, 다른 사람 이야기, 비밀값, 내부 id 를 담으면 막는다. 판정 도구로 답한다.
+"""
+```
+
+- `id`: 패치 안에서 유일한 slug. walk 주소는 선언한 패치 안에서만 풀린다.
+- `keeper`: 페르소나, 런타임, 계정, 기억을 빌릴 운영 Keeper. 첫 버전은 개인 Keeper 를 받지 않는다(§3.4).
+- `tools` 에는 §3.2 의 조회 도구 이름을 나열한다. 예시의 두 walk 는 모두 조회 도구가 없다. 검토자는 §3.7 의 판정만 제출할 수 있다.
+- `memory`: `"none"` 또는 `"digest"`(§3.8).
+- `instructions`: walk 의 지시문. 비워도 된다.
+- `review`: 검토자 walk 의 `id`(§3.7). 없으면 검토하지 않는다.
+- 모르는 칸은 케이블처럼 거절한다(`patchbay_toml.ml:740-846`).
+- 정의를 패치에 두는 까닭: 흐름과 제약을 한 파일에서 읽게 하려는 것이 사용자 결정이다. Fusion 프리셋은 여러 패치가 함께 쓰는 모델 조합이고, walk 는 한 흐름의 부품이다.
+
+### 3.2 walk 도구는 닫힌 합이다
+
+```ocaml
+type walk_tool = Web_search
+
+val sends_outside : walk_tool -> bool       (* Web_search -> true *)
+val handler : walk_tool -> walk_tool_handler (* masc_web_search 의 처리기 *)
+```
+
+- walk 가 받을 수 있는 조회 도구는 이 합의 값뿐이다. 이름은 저장할 때 이 합으로 바꾸고, 바뀌지 않는 이름은 거절한다.
+- 값을 더하는 조건: 읽기 전용이고, Keeper 사적 기록을 읽지 않고, Keeper 신원 없이 돈다. 값을 더하는 PR 이 그 근거를 적는다. 도구 목록 칸에서 자동으로 고르지 않는다. 칸의 분류가 바뀌어도 walk 가 받는 도구는 바뀌지 않는다.
+- 「읽기 전용」을 도구 목록 칸에 맡기지 않는 까닭: `masc_web_search` 하나도 두 곳의 표시가 다르다(`tool_misc.ml:540` 은 false, `keeper_tool_descriptor.ml:889-891` 은 true).
+- `sends_outside` 가 참인 도구는 walk 가 만든 글을 masc 밖으로 보낸다. 검토는 답만 보고, 도구 호출은 답보다 먼저 일어난다. 그래서 `memory = "digest"` 인 walk 는 `sends_outside` 도구를 받지 않는다(§3.10). 기억의 사실이 검색어에 실려 나가는 길을 막는다.
+- 메시지 보내기, 위임, 예약 만들기, 기억 검색은 합에 없다. 손님이 대기열 도구로 Keeper 의 보통 턴을 열어 검토를 우회하는 길이 없다.
+
+### 3.3 walk 전용 디스패처
+
+- walk 의 도구는 완료 검토처럼 closure 로 쥐여 준다. `Tool_dispatch` 를 지나지 않는다.
+- 실행 신원은 walk 다. Keeper 이름을 쓰지 않는다. 그래서 Keeper 만 보는 기록(이름을 지정한 보드 글 같은 것)에 닿지 않는다.
+- 도구가 읽는 base 는 워크스페이스 base 다. Keeper 폴더가 아니다.
+- 도구 호출은 walk 영수증 옆의 walk 기록에만 쓴다. `Keeper_tool_call_log` 에 쓰지 않는다. 그 기록은 Keeper 의 다음 보통 턴 프롬프트에 들어간다(`keeper_own_recent_actions.ml:379`).
+- `Tool_dispatch` 를 지나지 않으므로 Patchbay `tool` 사건이 나지 않는다. walk 가 내는 사건은 출력 잭 셋뿐이다.
+- 디스패처는 선언된 조회 도구만 실행한다. 검토 단계의 판정 제출은 §3.7 의 별도 처리기가 받는다.
+- `Web_search` 의 처리기는 지금 Keeper 이름으로 검색 계정을 고르고(`keeper_tool_in_process_runtime.ml:403-407`), 네트워크 읽기 gate 를 지난다(`:395-398`). walk 디스패처는 검색 계정만 host Keeper 의 것을 쓴다. gate 가 승인을 물으면 walk 에는 답할 사람이 없으므로, 그 처리는 1층에서 정한다(§9).
+- `masc_web_fetch` 는 읽기 전용이어도 `Tool_blob_store` 에 쓴다(`keeper_tool_descriptor.ml:906-911`). 그래서 첫 버전 `walk_tool` 에 넣지 않았다.
+
+### 3.4 walk 한 번
+
+- `Keeper_turn_driver.run_named` 로 돈다. walk owner 는 새 갈래 `Patch_walk { patch_id; walk_id; host }` 다. `host` 는 풀어 둔 운영 호스트다. 개인 호스트와 운영 호스트를 가르는 판정과 계정 판정을 그대로 탄다(`keeper_turn_driver.ml:258-271, 313-336`).
+- 요청 출처는 `Sessionless Patch_walk` 를 새로 둔다. 일회용 Keeper 이름으로 돈다. ACP pool 의 Keeper 호스트를 가져가거나 내쫓지 않는다.
+- 런타임 자체 도구는 끈다(`Native_none`). 손님 walk 와 같이, 세션을 서버 HOME 에 두는 클라이언트(Kimi Code, Mistral Vibe)와 `Native_none` 을 거절하는 Codex 는 그 후보를 건너뛰고 레인의 다음 후보가 돈다(`keeper_turn_driver.ml:894-911, 921-930`, `runtime_acp_client.ml:46-61`). 후보가 다 거절하면 `out.failed`(`runtime_refused`)다.
+- 계정 자리를 기다리는 동작은 지금 `run_named` 그대로다.
+- 임시 base 는 워크스페이스의 walk 폴더 아래에 둔다. Keeper 폴더가 아니다. 끝나면 지운다.
+- 한 번에 도는 walk 수는 `runtime.toml` `[patch_walks] max_concurrent` 로 묶는다. 다 차면 가져가기를 기다린다. 실패로 끝내지 않는다.
+
+### 3.5 영수증과 답 저장
+
+- 키는 `(patch id, walk id, event id)` 다. 같은 사건을 꽂는 케이블이 여럿이어도 영수증을 하나만 만든다. 그래서 Fusion 과 달리 케이블은 키에 넣지 않는다.
+- 단계: `Claimed { policy; input_rev }` → `Settled of result` → `Emitted`.
+  - `policy`: walk 선언 해시, 정해진 도구 목록, 기억판(digest revision).
+  - `result` 는 `Answered of answer_ref | Blocked of block_reason | Failed of failure` 중 하나다.
+  - `answer_ref` 는 검토를 지정하지 않은 일반 답과 `Reviewed_answer` 를 구별한다. 검토를 통과한 답에는 사건 ID, 받는 사람, 초안 판본과 그 판본의 `Pass` 를 함께 저장한다. 재시작 뒤에도 이 조합을 확인한다.
+- 답 본문은 walk 답 저장소에 먼저 쓰고, 그 ref 로 `Settled` 를 적는다. `out.answered` 는 그 ref 를 싣는다. 저장소는 워크스페이스의 walk 폴더이고, 보관 일수는 TOML 에 둔다.
+- 서버가 다시 켜지면 영수증 키와 입력·정책 판본이 일치하는 저장 결과부터 확인한다.
+  - `Claimed` 단계에서 저장을 마친 결과가 있으면 그 결과로 `Settled` 를 복구한다. 검토가 필요한데 초안만 저장됐다면 결과가 미완성이다. 완성된 결과가 없는 경우에만 다시 실행할 수 있다.
+  - `Settled` 인데 `Emitted` 가 아니면 저장된 결과와 같은 출력 사건 ID 로 전달을 다시 시도한다. walk 나 검토를 다시 실행하지 않는다.
+- 출력 사건 ID 는 영수증 키에서 정한다. `Settled` 에 수신처 목록과 배선 판본을 함께 남긴다. 수신처는 같은 ID 의 수락과 처리 항목을 함께 저장한다. 전송을 다시 시도해도 처리 항목은 수신처마다 최대 한 건이다.
+- 수신처별로 수락, 기존 수락 확인, 재시도 대기, 최종 미전달을 구분한다. 재시도는 대기 중인 원래 수신처에만 한다. 배선에서 빠졌거나 허락이 철회된 수신처는 미전달로 끝낸다. 새 수신처에 과거 답을 보내지 않는다.
+- 재시도할 대상이 없을 때 `Emitted` 를 기록하고 수신처별 결과를 남긴다. 빈 경로와 최종 미전달은 수락 건수에 넣지 않는다. 전달 대기 중인 답은 보관 기한에 따른 파일 정리에서 제외한다.
+- 수신처의 수락을 확인한 뒤 `Emitted` 를 기록하기 전에 서버가 멈추면 전송은 두 번 일어날 수 있다. Fusion 도 출력 뒤에 완료를 기록한다(`patchbay_fusion_host.ml:169-202`). 현재 호스트는 영구 거절도 처리 완료로 돌려줄 수 있으므로 수신처별 수락 여부는 별도로 확인해야 한다(`patchbay_runtime.ml:1461-1497`). 외부 서비스의 실제 발송 건수는 서비스의 수신 확인과 중복 처리 정책에 달려 있다.
+
+### 3.6 프롬프트와 캐시
+
+- System 은 고정된 순서로 만든다. 바뀌는 빈도가 낮은 것을 앞에 둔다.
+  1. walk 지시문(`instructions`)
+  2. `<persona>` Keeper 지시문
+  3. `<keeper_memory>` 기억 요약(§3.8), 가져갈 때 정한 판
+- 검토자 walk 도 같은 순서다. 자기 지시문, 같은 Keeper 페르소나, 자기 `memory` 칸이 정한 기억이다.
+- 조회 도구는 `tools` 순서를 정렬해 고정한다. 검토자에게만 판정 도구를 맨 앞에 붙인다. 사건 내용과 초안은 사용자 메시지로만 들어간다.
+- 같은 walk 의 실행들은 앞부분이 같다. 제공자의 프롬프트 캐시가 앞부분 내용으로 맞는다면 세션이 없어도 맞는다. 이것은 가설이고 §8 에서 잰다.
+- `run_named` 의 System 캐시는 기본으로 꺼져 있다(`keeper_turn_driver.ml:2411`). walk 는 `~cache_system_prompt:true` 로 부른다(`workspace_metric_hooks.ml:401`).
+- Keeper 의 보통 턴은 건드리지 않는다.
+
+### 3.7 검토
+
+- `review` 가 있으면, walk 의 답이 나온 뒤 검토자 walk 가 한 번 돈다. 사용자 메시지로 사건 내용과 초안을 받는다.
+- 검토 실행기가 판정 도구 하나를 제공한다(`workspace_metric_hooks.ml:402-406`). 이 도구는 현재 초안에 대한 판정만 기록한다. `walk_tool` 과 TOML 의 `tools` 로는 지정할 수 없다. 일반 실행에는 제공하지 않는다.
+  - 판정: `Pass | Block of block_reason`.
+  - `block_reason` 은 닫힌 합이다: `Private_record | Another_person | Secret | Internal_id | Off_instructions`.
+  - 검토를 마칠 때 유효한 판정이 하나 있어야 한다. `Block` 이면 `out.blocked` 에 사유만 싣는다.
+  - 판정 누락은 `out.failed`(`review_no_verdict`)다. 판정이 두 번 이상이면 완료 검토의 처리 방식(`workspace_metric_hooks.ml:420-430`)에 따라 검토 전체를 실패로 끝낸다. 첫 판정이 `Pass` 여도 답을 보내지 않는다.
+- 검토를 지정하지 않은 일반 walk 는 답을 저장한 뒤 `out.answered` 로 내보낸다. 이 답에는 검토 통과 표시가 없으며 §3.9 의 손님 답장 잭은 받을 수 없다.
+- `Pass` 는 그 사건, 그 받는 사람, 그 초안에만 붙는다. 통과한 답은 `Reviewed_answer` 라는 따로 된 타입으로만 만들어진다. 이 타입은 `Pass` 판정에서만 만들 수 있다.
+- 검토자는 답을 고쳐 쓰지 않는다. 고친 글은 다시 검토해야 해서 길이 하나 더 생긴다.
+- 검토자 walk 에는 `review` 를 둘 수 없고, 케이블이 그 `in.run` 을 꽂을 수 없다. 검토자는 다른 walk 안의 한 단계로만 돈다.
+
+### 3.8 기억
+
+- `memory = "none"`: 기억 블록이 없다.
+- `memory = "digest"`: Librarian 이 커밋한 사실의 요약을 넣는다. 8 KiB, escape 전 크기다.
+  - 보통 턴의 길(`load_or_compile`)은 Keeper 폴더에 캐시를 쓴다(`keeper_memory_digest.mli:63-70`). walk 는 캐시를 쓰지 않고 읽기만 하는 길을 쓴다.
+  - 줄마다 붙는 `memory_id`(`keeper_memory_digest.ml:178`)는 빼고 사실 문장만 넣는다. walk 에는 그 id 를 받는 도구가 없다.
+  - 넘친 사실은 빠진 개수만 적는다. 기억 검색 도구를 가리키지 않는다.
+  - 판은 가져갈 때 정해 영수증에 적는다.
+- 요약에는 주인 대화에서 나온 사실도 있다. 운영자가 `digest` 를 고르면 그 사실이 답에 섞일 수 있다는 것을 받아들인 것이다. 검토자가 막는 대상이고, 대시보드 walk 카드가 경고를 보여 준다.
+- World Memory 는 넣지 않는다.
+
+### 3.9 Slack 손님 walk 의 배선
+
+손님 말은 masc 계정이 없는 사람의 말이고, 답은 masc 밖으로 나간다. 그래서 배선을 닫는다.
+
+- `slack:<app>.out.guest_message` 는 `walk:<id>.in.run` 에만 꽂는다. 켜진 패치 전체에서 케이블 하나뿐이다. 사이에 Gate, Switch, 다른 단계를 두지 않는다.
+  - Keeper `in.inbox` 같은 다른 입력에 꽂으면 손님 말이 보통 턴으로 들어간다. 손님 RFC §2.5 가 막은 길이다.
+  - 케이블이 둘이면 한 손님 말에 답이 둘 나간다.
+- 그 walk 는 `review` 가 있다.
+- 그 walk 의 `out.answered` 는 같은 앱의 `slack:<app>.in.reply` 에만 꽂는다. `in.inbox`, 웹훅 `in.act:send`, 다른 walk 에 꽂지 않는다.
+  - `in.inbox` 에 꽂으면 Librarian 이 그 줄을 읽고(`keeper_librarian_context_io.ml:39-47`), 그 사실이 기억 요약으로 다른 손님의 walk 에 들어간다.
+- `out.blocked` 와 `out.failed` 는 닫힌 코드만 실으므로 어디에 꽂아도 된다.
+- `slack:<app>.in.reply` 는 `Reviewed_answer` 만 받는다. 보내기 직전에 손님 허락을 다시 본다(손님 RFC §3.2).
+- 한 손님 대화의 말은 도착 순서대로 하나씩 돈다. 손님 받은편지함의 가져가기·답하기 줄이 이 순서를 지킨다(손님 RFC §3.2).
+
+### 3.10 저장할 때 보는 것
+
+패치를 저장할 때 아래 중 하나라도 맞지 않으면 저장을 거절한다. 거절 사유는 닫힌 합이다.
+
+- `keeper` 가 등록된 운영 Keeper 다.
+- `tools` 의 이름이 모두 `walk_tool` 로 바뀐다.
+- `memory = "digest"` 이면 `tools` 에 `sends_outside` 도구가 없다.
+- `review` 를 지정했다면 같은 패치의 walk 이고 §3.7 조건을 맞는다. 손님 walk 에는 반드시 지정한다.
+- §3.9 배선 규칙을 맞는다.
+- walk 출력에서 출발해 같은 walk 의 `in.run` 으로 돌아오는 고리가 없다. 지금 루프 검사는 켜진 패치 전체를 함께 본다(`patchbay_toml.ml:1658-1696`). walk 를 일(work)의 한 종류로 더한다.
+- 권한: `walk:` 입력 잭을 `requires_operator_authority_in_port` 에 더한다(`patchbay_first_class.mli:154`). `[[walks]]` 가 있는 패치의 쓰기와 지우기는 지금 `authorize_write`·`authorize_delete` 길로 운영자 권한을 본다(`patchbay_toml.mli:61-110`).
+
+### 3.11 닫힌 결정과 Rocq 증명
+
+walk 를 정하는 결정은 모두 닫힌 합과 전체 함수로 쓴다. 문자열로 가르는 곳이 없다.
+그 결정은 Rocq suite `patch_walk` 에서 증명하고 `ExtrOcamlBasic` 으로 뽑는다(`proofs/README.md`).
+
+- 뽑아 쓰는 것(`lib/patch_walk_laws/patch_walk_laws.{ml,mli}`)
+  - `walk_tool` 과 `sends_outside`.
+  - 저장 검사: walk 선언과 배선 → `Ok` 또는 닫힌 거절 사유(§3.9, §3.10).
+  - 가져갈 때의 정책: 선언과 Keeper 상태 → 정해진 도구, 기억판.
+  - 영수증 전이: `Claimed → Settled → Emitted` 와 재시작 규칙(§3.5).
+  - 출력 결정은 검토를 지정하지 않은 경우와 지정한 경우를 나눈다. 지정한 경우에는 `Pass`, `Block`, 판정 누락, 중복 판정에 따라 출력 잭과 내용을 정한다.
+- 증명하는 법칙
+  - 실행한 조회 도구는 선언한 도구의 부분집합이고, 모두 `walk_tool` 이다. 판정 제출은 검토 단계에서만 가능하다.
+  - `memory = digest` 인 walk 의 실행 도구에는 `sends_outside` 가 없다.
+  - 손님 walk 의 입력은 그 손님의 대화, 사건 기록, 가져갈 때 정한 기억판의 함수다. 다른 손님의 대화와 Keeper 큐는 입력에 없다.
+  - 손님 walk 의 답은 같은 앱의 손님 답장 잭으로만 가고, 그 사건·받는 사람·초안에 대한 `Pass` 가 반드시 있다.
+  - `out.blocked` 와 `out.failed` 는 초안을 싣지 않는다.
+  - 같은 영수증 키에는 같은 저장 결과와 출력 사건 ID 가 대응한다. 수신처별로 같은 ID 를 두 번 수락하지 않는다. 중복 도착, 동시 가져가기, 재시작, 재전송을 모두 포함한다.
+  - walk 가 다시 도는 경우는 재시작 때 결과가 없던 것뿐이다.
+  - walk 선언이 바뀐 뒤 새로 가져가는 walk 는 새 정책으로만 돈다. 손님 허락을 거둔 뒤에는 답이 나가지 않는다.
+- 반박하는 잘못(버그 행동). 각각 법칙을 깨는 상태에 닿는 것을 보인다.
+  - 검토 없이 손님에게 답하기, 막힌 초안 싣기, 한 수신처가 같은 출력을 두 번 수락하기, 기억을 켜고 밖으로 보내는 도구 쓰기, 손님 말을 `in.inbox` 로 보내기, 검토가 필요한 답을 판정 없이 내보내기.
+- Rocq 가 보장하는 것은 위 결정 함수의 법칙과, 뽑은 OCaml 이 커밋된 파일과 같다는 것까지다(`proofs/README.md` 의 다섯 검사).
+- Rocq 밖에 남는 것. 시험과 실측으로 본다.
+  - TOML 읽기, 이름을 `walk_tool` 로 바꾸기.
+  - `walk_tool` 의 각 값이 실제로 읽기 전용이고 사적 기록을 읽지 않는지.
+  - 영수증과 답 저장소 쓰기의 원자성, 수신처의 중복 제거와 수락 기록, 런타임 실행과 임시 base 격리, 파일 정리. 수락 직후 `Emitted` 기록 전에 재시작해 같은 ID 의 두 번째 전송이 새 처리 항목을 만들지 않는지 확인한다.
+  - 검토 모델이 실제로 좋은 판정을 하는지. 모델의 답 자체는 증명하지 않는다.
+
+## 4. 왜 보통 턴이 아니라 walk 인가
+
+| | 보통 턴에 프로필을 붙인다 | 따로 도는 walk (고름) |
+|---|---|---|
+| 바꿀 곳 | 큐 줄에 프로필 칸, 받아들이기에서 프로필별로 턴을 나눔, 세션·ACP 키를 (Keeper, 프로필)로 나눔 | 패치 문법, 잭, walk 디스패처, `run_named` 의 새 walk owner |
+| 결정론 | 받아들이기를 프로필별로 나누면 만들 수 있다(`keeper_heartbeat_stimulus_intake.ml:894-938`) | 같은 사건과 walk 의 결과는 영수증 하나로 정한다 |
+| 격리 | 같은 프로필의 사건끼리 세션과 Keeper 저장소를 함께 쓴다. Librarian 은 Keeper 큐를 읽고(`keeper_librarian_context_io.ml:39-47`), 보통 턴에는 워크스페이스 기억과 위키가 붙는다(`keeper_turn.ml:749, 814-815`). 떼려면 저장소마다 나눠야 한다 | Keeper 의 대화, 큐, 기억, 도구 기록에 쓰지 않는다. 입력은 사건 기록과 정해 둔 기억판뿐이다 |
+| 캐시 | 프로필이 바뀔 때마다 세션이 갈리거나 새로 열린다 | walk 마다 앞부분 고정, 보통 턴 캐시는 그대로 |
+| 선례 | 없음. 손님 RFC §2.5 가 같은 이유로 버림 | 손님 walk, 완료 검토의 closure 디스패치 |
+
+- 프로필 방식도 결정론은 만들 수 있다. walk 를 고른 까닭은 격리 비용과 실행의 뜻이다. 보통 턴은 Keeper 의 삶을 이어 가는 실행이고, walk 는 사건 하나에 답하는 실행이다.
+- `patch_walk` suite 는 증명만 하는 모델로 지금 받아들이기 규칙을 적고, 「턴의 도구 = 깨운 케이블의 도구」가 함수가 되지 않는 반례를 둔다. 다른 suite 의 증명 전용 모델과 같은 자리다.
+- walk 가 받는 정책(도구, 지시문, 기억판)은 순수 함수로 따로 둔다. 나중에 세션을 이어야 하는 흐름이 생기면 같은 정책을 보통 턴 프로필에 붙일 수 있다.
+- walk 의 결과는 Keeper 의 대화에도 기억에도 남지 않는다. 손님 walk 가 아닌 walk 는 `out.answered` 를 Keeper `in.inbox` 에 꽂아 남길 수 있다. 손님 walk 는 §3.9 가 막는다.
+
+## 5. 하지 않는 것
+
+- 보통 턴의 도구나 프롬프트를 케이블마다 바꾸는 일(§4).
+- walk 가 세션을 이어 가는 일. walk 의 결과를 Keeper 기억에 쓰는 일.
+- 도구 목록 칸에서 walk 도구를 자동으로 고르는 일(§3.2).
+- 효과를 내는 도구를 walk 에 주는 일. 검토는 답만 막고 도구 효과는 막지 못한다. 효과 도구는 승인 경계를 따로 설계하는 RFC 에서 연다.
+- 개인 Keeper 의 walk. 패치는 운영자가 저장하므로, 운영자가 남의 개인 Keeper 를 돌리는 길이 된다.
+- 검토자가 답을 고쳐 쓰는 일.
+- 페르소나를 손님에게 숨기는 일. Keeper 지시문은 walk 에 들어가므로 답에 드러날 수 있다. 손님을 받는 운영 Keeper 의 지시문에는 비밀을 두지 않는다. 안내서와 walk 카드가 이것을 알린다.
+
+## 6. 순서
+
+각 층은 시험과 함께 들어간다. 1~2층을 native stack 하나로 올린다.
+
+0. **손님 대화 키에 손님 넣기**: 손님 대화 키(`keeper_slack_guest_conversation.ml:7-12`)는 `engine_name`, `team_id`, `channel_id`, `thread` 뿐이다. 같은 스레드의 다른 손님과 나눈 말이 다음 손님의 walk 에 들어간다. 키에 손님의 `(team_id, user_id)` 를 더한다. 이 대화 저장은 아직 어느 릴리스에도 없으므로 옛 기록을 바꾸는 코드는 만들지 않는다. 답은 지금처럼 스레드에 보낸다. 스레드는 Slack 에서 모두에게 보이고, 이 고침은 모델이 보는 맥락만 나눈다. walk 층과 상관없이 먼저 들어간다.
+1. **walk 선언과 실행**: Rocq suite `patch_walk` 와 뽑은 결정(§3.11), `patchbay_loop` 에 walk 더하기, `[[walks]]` 파서와 저장 검사(§3.10), 잭(§3.5), `walk_tool` 과 walk 디스패처(§3.2, §3.3), `Patch_walk` walk owner 와 실행·정리(§3.4), 영수증과 답 저장소(§3.5), 프롬프트 순서(§3.6), passage 기록. 기억은 `none` 만, 검토는 아직 없음.
+2. **기억과 검토**: `memory = "digest"`(§3.8), `review`(§3.7).
+3. **Slack 손님을 walk 로**: Slack 앱에 `slack:<app>.out.guest_message` 출력 잭과 `slack:<app>.in.reply` 입력 잭, §3.9 배선 검사. 손님 대화는 0층의 키로 저장하고, 사건 기록에 그 손님의 대화만 싣는다. 받은편지함의 가져가기·답하기 줄은 그대로 두고, walk 를 고르는 일만 패치로 옮긴다. `[slack_guests] max_concurrent_walks` 는 `[patch_walks] max_concurrent` 로 합친다. 손님 RFC 를 같은 층에서 고친다.
+4. **대시보드**: 패치 편집기에 walk 카드. 도구, 기억과 그 경고, 검토자, 저장 거절 사유를 보여 준다.
+
+## 7. 손님 RFC 와의 관계
+
+손님 RFC §5 의 남은 항목을 이렇게 바꾼다.
+
+- 손님 설정 기록(도구 목록, 기억 스위치): 만들지 않는다. 패치의 walk 선언이 정한다.
+- 손님 walk 가 기억을 읽는 일: §3.8 의 `memory = "digest"` 가 된다.
+- 검열: §3.7 검토가 된다.
+- 도구마다 「사적 기록을 읽는가」 칸: 만들지 않는다. walk 도구는 닫힌 합이다(§3.2).
+- 손님 도구 묶음과 대기열 도구 금지: §3.2, §3.9 가 된다.
+- 대시보드 손님 카드: 6절 4층의 walk 카드가 된다.
+- 안내서의 손님 절: 그대로 쓴다.
+
+## 8. 잴 것
+
+- 같은 walk 를 연달아 돌렸을 때 두 번째 실행의 캐시 적중. 런타임마다 잰다(Claude Code, API 레인). 세션이 없는 Claude Code 실행이 캐시를 쓰는지는 아직 모른다.
+- walk 한 번의 시간과 비용. 검토자가 있을 때와 없을 때.
+- 보통 턴의 캐시 적중이 walk 를 켜기 전과 같은지.
+
+## 9. 열린 질문
+
+- walk 의 입력을 읽는 함수를 Fusion 심의와 함께 쓸 수 있는가. 1층에서 확인한다.
+- `Web_search` 가 지나는 네트워크 읽기 gate 가 승인을 물을 때 walk 는 어떻게 하는가. 거절로 끝낼지, walk 를 저장한 운영자 권한을 승인으로 볼지 1층에서 정한다.
+- 개인 Keeper 의 손님은 지금처럼 도구도 기억도 없는 손님 walk 로 둔다. 3층에서 이 길을 walk 로 옮길지, 그대로 둘지 정한다.
+- `walk_tool` 에 다음으로 더할 값. 워크스페이스 위키 읽기처럼 Keeper 신원 없이 공용 기록을 읽는 도구가 후보다.
+- 효과를 내는 도구의 승인 경계. 이 RFC 밖이다.
+- 손님에게 보여도 되는 페르소나를 따로 둘 칸이 필요한가. 쓰면서 본다.

@@ -197,8 +197,9 @@ TOOL_SPECS = {
     "radio_speak": (
         "Scripted copy goes to Patchbay before air. Use delivery=ad_lib for live improvisation. "
         "Invite a guest with ask_guest and ask the full question in text. Usually omit question "
-        "(optional private prompt, never spoken). Continue with thread_id and no track_id for follow-ups. "
-        "After the guest answers, introduce a verified track "
+        "(optional private prompt, never spoken). EVERY follow-up needs both thread_id and ask_guest, without track_id. "
+        "thread_id alone sends no invitation. For a solo comment or closing line in the thread set no_reply=true. "
+        "Follow an unexpected detail in the answer. When the conversation ends, introduce a verified track "
         "(track_id + optional listen_for). A guest reply ready when the question ends plays before the track. "
         "Include the reason for this pick in the spoken text. listen_for is shown separately. "
         "If next_break.song_reserved is true, wait for that song to start before selecting another. "
@@ -218,6 +219,7 @@ TOOL_SPECS = {
             "listen_for": {**STR, "maxLength": 180},
             "break_note": BREAK_NOTE,
             "ask_guest": STR,
+            "no_reply": BOOL,
             "question": {**STR, "maxLength": 240},
             "thread_id": STR,
             "request_id": STR,
@@ -968,6 +970,7 @@ class RadioWorker:
                 "one_play_per_day": st.one_play_per_day,
                 "prefer_auto_sources": st.prefer_auto_sources,
                 "review_repeated_questions": st.review_repeated_questions,
+                "explicit_panel_turns": st.explicit_panel_turns,
                 "active_shift": active_shift,
                 "next_break": channel_break,
                 "station_breaks_ready": calendar["ready"],
@@ -1044,7 +1047,8 @@ class RadioWorker:
         focus = {k: status["channel"][k] for k in (
             "id", "active_host", "show", "available_panelists", "panel_opening", "panel_recap",
             "panel_thread", "prepared_panel_decisions", "pending_panel_callout", "open_panel_asks",
-            "script_delivery", "prefer_auto_sources", "review_repeated_questions", "next_break", "pending_request_count", "now_playing",
+            "script_delivery", "prefer_auto_sources", "review_repeated_questions", "explicit_panel_turns",
+            "next_break", "pending_request_count", "now_playing",
             "remaining_track_seconds", "queued", "queued_count", "next_queue_offset",
         )}
         focus["preparable_panelists"] = (
@@ -1786,6 +1790,7 @@ class RadioWorker:
                 "config_error": self.config.last_error,
                 "script_delivery": st.script_delivery.value,
                 "review_repeated_questions": st.review_repeated_questions,
+                "explicit_panel_turns": st.explicit_panel_turns,
                 "prefer_auto_sources": st.prefer_auto_sources,
                 "channels": [
                     {
@@ -2067,6 +2072,7 @@ class RadioWorker:
                     actor=actor, text=text, consent=consent, channel=ch_id,
                     delivery=Delivery(require_enum(args["delivery"], "delivery", set(Delivery))) if "delivery" in args else None,
                     track_id=track_id, listen_for=listen_for, ask_guest=ask_guest,
+                    no_reply=require_bool(args.get("no_reply", False), "no_reply"),
                     question=question, thread_id=thread_id, request_id=request_id,
                     break_note=break_note,
                     queue_revision=revision,

@@ -79,7 +79,8 @@ let check_forbidden label json =
   Alcotest.(check string) label "FORBIDDEN"
     (only_error json |> member "extensions" |> member "code" |> to_string)
 
-let auth_session_caller ~trusted ~(fx : Masc_test_rbac_fixture.t) cookie =
+let auth_session_caller ?(access = Route_access.Read_auth) ~trusted
+    ~(fx : Masc_test_rbac_fixture.t) cookie =
   let req : Auth_gate.request =
     { credentials =
         { authorization = []
@@ -92,7 +93,7 @@ let auth_session_caller ~trusted ~(fx : Masc_test_rbac_fixture.t) cookie =
     ; csrf = None
     }
   in
-  match Auth_gate.decide trusted ~now_ms:(fx.now_ms ()) Route_access.Read_auth req with
+  match Auth_gate.decide trusted ~now_ms:(fx.now_ms ()) access req with
   | Ok (Auth_gate.Authenticated caller) -> caller
   | Ok (Auth_gate.Anonymous | Auth_gate.Judged_by_route) | Error _ ->
       Alcotest.fail "fixture session cookie refused by Auth_gate"
@@ -163,7 +164,10 @@ let test_permissions_and_keeper_access_policy () =
   let authz_state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
   let admin_session = auth_session_caller ~trusted ~fx fx.admin_session in
   let worker_session = auth_session_caller ~trusted ~fx fx.worker_session in
-  let player_session = auth_session_caller ~trusted ~fx fx.player_session in
+  let player_session =
+    auth_session_caller ~access:(Route_access.Permission Masc_domain.CanPlayMachine)
+      ~trusted ~fx fx.player_session
+  in
   let admin_pat = auth_pat_caller ~trusted ~fx fx.admin_pat in
   let worker_pat = auth_pat_caller ~trusted ~fx fx.worker_pat in
   let read_only_worker_pat =

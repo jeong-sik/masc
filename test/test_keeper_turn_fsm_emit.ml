@@ -148,7 +148,8 @@ module M = Keeper_runtime_manifest
 
 type cut = Preparing | In_driver | After_receipt | After_finish
 
-let test_manifest_cut point () =
+let test_manifest_cut ?(cause = Keeper_registry_types.Operator_interrupt)
+    ?(expected_code = `String "external_cancel") point () =
   let root = Filename.temp_dir "keeper-cut-turn" "" in
   let rec remove path =
     if (Unix.lstat path).st_kind = Unix.S_DIR then (
@@ -161,7 +162,6 @@ let test_manifest_cut point () =
     let keeper_name = "cut" and trace_id = "interrupted" and keeper_turn_id = 17 in
     let path = M.path_for_trace config ~keeper_name ~trace_id in
     let receipt_path = M.execution_receipt_path_for_today config ~keeper_name in
-    let cause = Keeper_registry_types.Operator_interrupt in
     let cut () = raise cause in
     run_eio (fun () ->
       match Finish.with_run ~config ~keeper_name ~trace_id ~keeper_turn_id (fun state ->
@@ -177,7 +177,7 @@ let test_manifest_cut point () =
             ~runtime_id:"settled" ~receipt_path ~status:"ok" ()
           |> M.append_best_effort config);
         cut ()) with
-      | () -> Alcotest.fail "operator interrupt swallowed"
+      | () -> Alcotest.fail "interruption swallowed"
       | exception exn ->
         Alcotest.(check bool) "same exception object" true (exn == cause));
     let row = match In_channel.with_open_text path In_channel.input_lines with
@@ -198,6 +198,15 @@ let test_manifest_cut point () =
     Alcotest.(check (option string)) "a candidate does not answer a turn"
       (if confirmed then Some "settled" else None) row.runtime_id;
     if point <> After_finish then (
+      let public_reason record =
+        let open Yojson.Safe.Util in
+        M.public_to_json record |> member "decision" |> to_assoc |> List.assoc_opt "terminal_reason_code"
+      in
+      Alcotest.(check bool) "public cancellation retains the observed reason" true
+        (public_reason row = Some expected_code);
+      let unexpected = `Assoc ["interrupted_stage", `String "driver"; "terminal_reason_code", `String "private"] in
+      Alcotest.(check bool) "unknown details stay private" true
+        (public_reason { row with decision = unexpected } = None);
       let field name = Yojson.Safe.Util.member name row.decision in
       Alcotest.(check bool) "an unobserved append remains unknown" true
         (field "receipt_append_ok" = (if confirmed then `Bool true else `Null));
@@ -276,6 +285,11 @@ let () =
       ; Alcotest.test_case "unpaired tool keeps audit incomplete" `Quick (test_success_tail 1)
       ; Alcotest.test_case "preparation interrupted" `Quick (test_manifest_cut Preparing)
       ; Alcotest.test_case "driver interrupted" `Quick (test_manifest_cut In_driver)
+      ; Alcotest.test_case "driver stopped by supervisor" `Quick
+          (test_manifest_cut ~cause:Keeper_owner_signals.Stop_active_child
+             ~expected_code:(`String "supervisor_stop") In_driver)
+      ; Alcotest.test_case "driver cancelled without a known cause" `Quick
+          (test_manifest_cut ~cause:(Eio.Cancel.Cancelled Exit) ~expected_code:`Null In_driver)
       ; Alcotest.test_case "receipt already confirmed" `Quick (test_manifest_cut After_receipt)
       ; Alcotest.test_case "finish already recorded" `Quick (test_manifest_cut After_finish)
       ; Alcotest.test_case "rejected transitions preserve phase dwell" `Quick

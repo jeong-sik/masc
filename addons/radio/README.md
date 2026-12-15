@@ -1348,12 +1348,16 @@ writes to the programme queue.
    playback. **검수 기록** shows drafts and feedback, paged with `before_review`.
    Stop withdraws a pending submission. Clear removes the take and review history together.
 6. After invitations settle, load earlier entries and assign any missing voice profiles for
-   this audition. **대화 합성** renders the consented lines. It uses the first available route
+   this audition. **합성할 발언** selects which consented lines to synthesize. Deselecting
+   a line removes its own reaction and any reaction timed over it before any voice request.
+   The transcript is preserved. **대화 합성** uses the first available route
    in each saved plan, asks before using potentially paid routes and stops on failure.
    Each clip uses the current rehearsal revision and turn ID. A submitted call can still cost
    money if the operator stops or the reaction is too long to fit. A transient read failure
    can retry the approved preview ID without resending the line. **청음 믹서** adjusts levels
-   and individual reactions locally. When two lines meet at digital silence, **발언 사이 무음**
+   and individual reactions locally. **현재 녹음에 남길 발언** joins or restores lines already
+   synthesized without a new request. **다음 합성에 포함할 발언** changes the next synthesis,
+   which can incur new costs. When two lines meet at digital silence, **발언 사이 무음**
    caps that gap in milliseconds. Apply the mix to hear it. Moving the slider all the way right
    restores the original gaps. Pauses inside each line and overlapping reactions stay intact.
    Save the WAV before closing the panel. **이번 기획 지우기**

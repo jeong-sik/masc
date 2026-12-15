@@ -14,6 +14,19 @@ type Stem = {
 }
 export type MixPlan = { stems: Stem[]; missing: string[] }
 
+// An overlap belongs both to its speaker's response and to the original
+// preceding line. Removing either must not move the reaction to a new host.
+export function selectedSpeech(turns: readonly StudioTurn[], excluded: ReadonlySet<number>) {
+  const selected: StudioTurn[] = []
+  for (const [index, turn] of turns.entries()) {
+    if (turn.decision !== 'speak' || excluded.has(turn.id)) continue
+    const before = turns[index - 1]
+    const keepCue = before?.decision === 'speak' && !excluded.has(before.id)
+    selected.push(turn.backchannel && !keepCue ? { ...turn, backchannel: null } : turn)
+  }
+  return selected
+}
+
 export function planMix(turns: readonly StudioTurn[], voices: RadioVoices,
                         cast: ReadonlyMap<string, string>, includeCues = true): MixPlan {
   const stems: Stem[] = []
@@ -152,6 +165,27 @@ export async function renderMix(options: RenderOptions): Promise<Tape | null> {
   if (!current()) return null
   if (!length) throw new Error('소리로 만들 발언이 없습니다.')
   return { length, tracks, omitted, ...measurePauses(tracks) }
+}
+
+// Always start from the original recording. Closing a gap shifts surviving
+// tracks together and keeps each reaction at its offset in the same line.
+export function selectRecording(tape: Tape, excluded: ReadonlySet<number>): Tape {
+  if (!excluded.size) return tape
+  const tracks: Track[] = []
+  let removed = 0
+  let priorExcluded = false
+  for (const track of tape.tracks) {
+    const skip = excluded.has(track.stem.turn)
+    if (track.stem.at === null) {
+      priorExcluded = skip
+      if (skip) {
+        removed += track.samples.length
+        continue
+      }
+    } else if (skip || priorExcluded) continue
+    tracks.push({ ...track, offset: track.offset - removed })
+  }
+  return { length: tape.length - removed, tracks, omitted: tape.omitted, ...measurePauses(tracks) }
 }
 
 // Adjust only the locally decoded tracks. No further speech requests or edits to the take.

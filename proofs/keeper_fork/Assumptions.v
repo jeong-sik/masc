@@ -1,0 +1,33 @@
+From MascKeeperFork Require Import KeeperForkLaws.
+
+Print Assumptions pick_first.
+Print Assumptions within_capacity.
+Print Assumptions no_conflict.
+Print Assumptions no_idle_slot.
+Print Assumptions preserves_unique.
+Print Assumptions same_key_fifo.
+Print Assumptions current_iff.
+Print Assumptions dispatch_iff.
+Print Assumptions applied_iff.
+Print Assumptions join_iff.
+Print Assumptions failed_delivery_keeps_evidence.
+Print Assumptions cancellation_holds_slot.
+Print Assumptions stop_cannot_erase_effect.
+Print Assumptions exited_writer.
+Print Assumptions joined_fixed.
+Print Assumptions result_immutable.
+Print Assumptions eventually_joined.
+Print Assumptions decrease.
+Print Assumptions join_at_most_once.
+Print Assumptions effect_at_most_once.
+Print Assumptions no_replay.
+Print Assumptions preserves_prefix.
+Print Assumptions frozen_origin.
+Print Assumptions replay_idempotent.
+Print Assumptions independent_join.
+Print Assumptions stale_writer_rejected.
+Print Assumptions exact_transition.
+Print Assumptions unknown_keeps_key.
+Print Assumptions held_key_excluded.
+Print Assumptions no_head_of_line_blocking.
+Print Assumptions replay_requires_receipt.

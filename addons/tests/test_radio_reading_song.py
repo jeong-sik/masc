@@ -548,6 +548,12 @@ class ReadingSongAirTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(song["track_id"], "songaaaaaa2")
         self.assertEqual(self.fills(song), (0, 1))
         self.assertEqual(present(await self.reboot(song["started_at"] + 1))["id"], song["id"])
+        from airplay import selections
+        key = song["track_id"]
+        context = selections(self.station.store, self.station.config.station, "main",
+                             self.station.clock.now, [{"id": key}], review=True)[key]
+        self.assertEqual(context["last_play"]["spoken_intro"], intro["text"])
+        self.assertEqual(context["last_play"]["track_id"], key)
         self.assertEqual([(await self.next())["text"] for _ in range(2)], ["unsu resume", "D"])
         self.assertEqual(len(self.voice.calls), 1)
 
@@ -557,6 +563,9 @@ class ReadingSongAirTest(unittest.IsolatedAsyncioTestCase):
         intro = await self.next()
         after = present(await self.reboot(intro["ends_at"] + 1))
         self.assertNotEqual(after["kind"], SegmentKind.TRACK)
+        self.assertIsNone(self.station.store.db.execute(
+            "SELECT 1 FROM track_intros WHERE intro_segment_id=?", (intro["id"],),
+        ).fetchone())
 
     async def test_a_paused_introduction_does_not_lead_into_its_song(self):
         self.aired("songaaaaaa1", kst(DAY - 1, 19))

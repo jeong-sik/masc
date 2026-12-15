@@ -887,7 +887,7 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
                                         artist="바람", title="등대", seconds=168)
         alias = self.store.upsert_track(track_id="apple:1440857781", source=TrackSource.APPLE_MUSIC,
                                         artist=self.track["artist"], title=self.track["title"], seconds=178)
-        ref = await self.draft(listen_for="처음 바다 소리", break_note="해변 이야기")
+        ref = await self.draft(text=REVISION, listen_for="처음 바다 소리", break_note="해변 이야기")
         old = self.event(ref)
         await self.review(EDITOR, **ref, decision="reselect", rejected=True)
         feedback = "이어진 밤의 편지 얘기는 어제 들었습니다. 이번엔 기다리는 사람 쪽은 어때요?"
@@ -897,6 +897,9 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         edit = dict(text="불이 켜질 때까지 기다리는 사람에게, 바람의 등대를 띄웁니다.",
                     consent=True, break_note="기다리는 쪽으로 건너갑니다.", **ref)
         await self.call("host-a", "radio_script_revise", rejected=True, **edit)
+        await self.call("host-a", "radio_script_revise", rejected=True,
+                        replacement_track_id=other["id"], **{**edit, "text": "  " + REVISION})
+        self.assertIsNone(self.store.next_queued())
         for track_id in (self.track["id"], alias["id"], "unknown"):
             await self.call("host-a", "radio_script_revise", rejected=True,
                             replacement_track_id=track_id, **edit)
@@ -935,6 +938,22 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(after["songs"][0]["starts"], 1)
         newest = await self.call("host-a", "radio_status", channel="main", airplay_offset=0)
         self.assertEqual(newest["songs"][0]["starts"], 2)
+
+    async def test_airplay_without_channel_after_handover_keeps_the_original_station(self):
+        for n in range(21):
+            when = self.now - (21 - n) * 20
+            row = self.store.enqueue_segment(channel="cinema", kind=SegmentKind.TRACK,
+                                             duration=10, title=f"song {n}", track_id=self.track["id"], now=when)
+            self.store.start_segment(row["id"], when)
+            self.store.finish_segment(row["id"], now=when + 10)
+        first = await self.call("host-b", "radio_status", airplay_offset=0)
+        self.assertEqual(first["channel"], "cinema")
+        self.assertEqual(first["next_offset"], 20)
+        self.now = _kst_ts(19)
+        self.assertEqual(self.air.default_channel("host-b", self.now).id, "main")
+        last = await self.call("host-b", "radio_status", airplay_at=first["now"], airplay_offset=20)
+        self.assertEqual(last["channel"], "cinema")
+        self.assertEqual([song["aired_title"] for song in last["songs"]], ["song 0"])
 
     async def test_airplay_only_counts_station_music_from_the_audible_downbeat(self):
         self.daily_request_reel()

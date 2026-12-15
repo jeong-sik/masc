@@ -852,6 +852,8 @@ class ScriptDesk:
                 cue = spoken(listen_for, 180) if listen_for is not None else copy["listen_for"]
             replacing = Verdict(row["decision"]) == Verdict.RESELECT
             if replacing:
+                if words == copy["text"]:
+                    raise ValueError("Write a new spoken introduction for the replacement song")
                 if not replacement_track_id or not break_note:
                     raise ValueError("Choose a new song and explain the replacement in a new break_note")
                 channel = row["channel"]
@@ -881,7 +883,7 @@ class ScriptDesk:
                 # The previous revision keeps its full proposal. A new review
                 # covers the changed intent even when the closing words fit.
                 copy["ask_guest"] = copy["question"] = None
-            elif not replacing and (words, cue, note) == (copy["text"], copy["listen_for"], copy.get("break_note")):
+            elif (words, cue, note) == (copy["text"], copy["listen_for"], copy.get("break_note")):
                 raise ValueError("Submit changed wording for the revision")
             if note is not None:
                 copy["break_note"] = note

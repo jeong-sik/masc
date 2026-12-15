@@ -245,7 +245,7 @@ TOOL_SPECS = {
         "For revise keep the song. Omit listen_for to keep the cue or supply a replacement. "
         "To remove an existing cue, set drop_listen_for=true and omit listen_for. "
         "You can also revise the private break_note. For reselect submit replacement_track_id, fresh "
-        "spoken copy and break_note for another song. Only a new cue carries over to the next review.",
+        "spoken copy and break_note for another song. Only an explicitly supplied cue goes to the next review.",
         closed({**SCRIPT_REF, "text": {**STR, "maxLength": 600}, "consent": BOOL,
                 "listen_for": {**STR, "maxLength": 180}, "drop_listen_for": BOOL,
                 "break_note": BREAK_NOTE, "drop_invitation": BOOL, "replacement_track_id": STR},
@@ -2176,7 +2176,10 @@ class RadioWorker:
                     if "queue_offset" in args or "discussion" in args or ("airplay_offset" in args and "chart" in args):
                         raise ValueError("Choose just one report")
                     at = float(self.air.clock())
-                    channel = st.channel(ch_id) if ch_id else self.air.default_channel(actor, at)
+                    as_of = args.get("airplay_at", at)
+                    if type(as_of) not in (float, int) or not 0 < as_of <= at:
+                        raise ValueError("Use a valid airplay_at from the first page")
+                    channel = st.channel(ch_id) if ch_id else self.air.default_channel(actor, as_of)
                     if not channel.enabled:
                         raise Refusal("channel_disabled", "The channel is disabled")
                     if "chart" in args:
@@ -2184,8 +2187,7 @@ class RadioWorker:
                         return await asyncio.to_thread(airplay.apple_chart, st.country)
                     page = require_int(args["airplay_offset"], "airplay_offset", minimum=0, maximum=2**63 - 1)
                     # Keep the same month and ranking while new songs go on air.
-                    as_of = args.get("airplay_at", at)
-                    if (page and "airplay_at" not in args) or type(as_of) not in (float, int) or not 0 < as_of <= at:
+                    if page and "airplay_at" not in args:
                         raise ValueError("Continue with airplay_at set to the first page's now")
                     return airplay.overview(self.store, st, channel.id, as_of, page, 20)
                 offset = require_int(args.get("queue_offset", 0), "queue_offset", minimum=0)

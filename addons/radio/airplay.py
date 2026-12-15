@@ -119,7 +119,8 @@ def _review_context(store, station, params, matched, tid):
         matched + """
             SELECT p.track_id,p.title AS aired_title,p.started_at,s.status,
                    CASE WHEN s.kind='spot' THEN s.text
-                        WHEN a.kind='voice' AND a.status='finished' AND a.channel=s.channel
+                        WHEN (a.kind='voice' OR (a.kind='spot' AND a.speaker='station'))
+                         AND a.status='finished' AND a.channel=s.channel
                          AND a.speaker=s.speaker AND a.started_at IS NOT NULL
                          AND a.ends_at>=a.started_at+a.duration AND a.ends_at<=s.started_at
                         THEN a.text END AS spoken_intro

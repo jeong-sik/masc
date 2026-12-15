@@ -14,6 +14,7 @@ from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 import inspect
+import json
 import logging
 import math
 import os
@@ -1759,12 +1760,17 @@ class AirEngine:
                      and (not ch.shows or earliest + first["duration"] <= end)
                      and self._voice_ready(first)
                      and self.scripts.can_queue(first["id"], now, start_at=earliest))
+        awaiting_review = bool(ready and not self._answer_ready(
+            first, ch, self._programme_key(ch, now), now, earliest, end,
+        ))
+        if awaiting_review:
+            ready = False
         if ready and (news := self.store.segment_news(first["id"])):
             ready = self._news_fits(news, earliest, first["duration"], end if ch.shows else None)
         next_cue_at = None
         if not active:
             state = BreakState.OFF_DUTY
-        elif self._has_live_question(ch.id, now):
+        elif awaiting_review or self._has_live_question(ch.id, now):
             state = BreakState.AWAITING_PANEL
         elif self.store.count_pending_requests(ch.id):
             state = BreakState.LISTENER_REQUEST
@@ -1936,8 +1942,29 @@ class AirEngine:
                 return 0
         return left if replies == {s["id"] for s in queue if s["is_panel"]} else 0
 
+    def _answer_ready(self, question: dict, ch: ChannelConfig, key: str | None, now: float,
+                      at: float, end: int) -> bool:
+        if not question["thread_id"] or question["is_panel"]:
+            return True
+        ask = self.store.question_for_segment(question["id"])
+        if not ask or not ask["reply_review_id"]:
+            return True
+        if ask["state"] != AskState.ANSWERED or not ask["reply_segment_id"]:
+            return False
+        reply = self.store.get_segment(ask["reply_segment_id"])
+        if (not reply or reply["status"] != SegmentStatus.QUEUED or not self._voice_ready(reply)
+                or not self._matches_programme(reply, ch, key, now) or not self.scripts.approved_reply(ask, reply)):
+            return False
+        # The store places an approved answer immediately after its question.
+        # Both turns need their actual airtime even if this tick arrived late.
+        start = at + question["duration"]
+        finish = start + AIR_TICK_SECONDS + reply["duration"]
+        return ((not ch.shows or finish + AIR_TICK_SECONDS < end)
+                and not self._scheduled_conflict(ask["guest"], ch.id, int(start), math.ceil(finish)))
+
     def _next_air(self, ch: ChannelConfig, key: str | None, now: float, end: int,
-                  host: str | None, start: int) -> dict | None:
+                  host: str | None, start: int) -> tuple[dict | None, bool]:
+        missed_answer = False
         with self.store.transaction():
             # A host can reclaim a station break directly between clock ticks.
             self.expire_queue(now)
@@ -1977,6 +2004,13 @@ class AirEngine:
                         or (seg["speaker"] == "station" and self.reserve.expired(self, ch, seg, now))):
                     self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
                     continue
+                # The normal panel lead has elapsed. Never air an unanswered
+                # prepared question or turn it into a live invitation by accident.
+                if not self._answer_ready(seg, ch, key, now, now, end):
+                    self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
+                    self.scripts.cancel_unplayed(seg["id"], "reply_not_ready", now)
+                    missed_answer = True
+                    continue
                 started = self.scripts.start_item(seg, now, until=end if ch.shows else None)
                 if not started and self.store.get_segment(seg["id"])["status"] == SegmentStatus.CANCELLED:
                     continue
@@ -1987,8 +2021,8 @@ class AirEngine:
                     ask = self.store.question_for_segment(started["id"])
                     if ask and self.question_live(ask, now):
                         self._invite_panel(ask, now)
-                return started
-        return None
+                return started, False
+        return None, missed_answer
 
     async def _tick_channel(self, ch: ChannelConfig, st: StationConfig, now: float) -> tuple[str, dict | None] | None:
         local_action: tuple[str, dict | None] | None = None
@@ -2076,13 +2110,14 @@ class AirEngine:
             cur = self._start_station_break(ch, st, now, key, slot_end, timed_only=True)
             if cur and ch.id == self.local_channel:
                 local_action = ("play", cur)
+        missed_answer = False
         if cur is None and (head := self.store.next_queued(ch.id)) is not None:
             if key and active_host:
                 lead = self._panel_lead(ch, st, head, active_host, key, now, slot_end)
                 if lead > 0:
                     cur = self._start_station_break(ch, st, now, key, slot_end, panel_lead=lead)
             if cur is None:
-                cur = self._next_air(ch, key, now, slot_end, active_host, slot_start)
+                cur, missed_answer = self._next_air(ch, key, now, slot_end, active_host, slot_start)
             if cur is not None:
                 self.notify_change(ch.id, "segment_start")
                 self._queued_start(cur, active_host, slot_start, now)
@@ -2263,7 +2298,10 @@ class AirEngine:
                 if ch.id == self.local_channel:
                     local_action = ("play", cur)
         if self.uses_station_breaks and not has_queued and cur is None and not stop_grace:
-            cur = self._start_station_break(ch, st, now, key, slot_end, ended=ended, reading=bool(books))
+            if missed_answer and not books and not has_open_panel:
+                cur = self._start_station_break(ch, st, now, key, slot_end, music_only=True)
+            if cur is None:
+                cur = self._start_station_break(ch, st, now, key, slot_end, ended=ended, reading=bool(books))
             if cur:
                 buffer.clear()
             elif not has_open_panel:
@@ -2787,12 +2825,15 @@ class AirEngine:
                               now: float, slot_end: int, queued: dict | None, *,
                               programme: str, pending_request: bool, timed_only: bool = False,
                               playing_id: str | None = None,
-                              preferred: StationClip | None = None, reading: bool = False) -> StationClip | None:
+                              preferred: StationClip | None = None, reading: bool = False,
+                              music_only: bool = False) -> StationClip | None:
         left = slot_end - now if ch.shows else None
         tz = st.tz()
+        # A late follow-up may use one announced song while the host still
+        # owes a response. A different open invitation always keeps priority.
         asking = self.store.count_open_panel_asks(ch.id)
-        if asking or self.store.panel_pickup_pending(ch.id, programme):
-            if timed_only:
+        if asking or (not music_only and self.store.panel_pickup_pending(ch.id, programme)):
+            if timed_only or music_only:
                 return None
             if (not asking and not queued and not pending_request and not reel.suspended and not reading
                     and self._late_panel_report(ch, programme, now)):
@@ -2801,7 +2842,7 @@ class AirEngine:
             return reel.select(ch.id, music=False, remaining=left, now=now, tz=tz, preferred=preferred,
                                recent_notices=self._recent_notices(ch, st, now))
         opening = None
-        if not pending_request and not (queued and self.store.has_queued_news(ch.id)):
+        if not music_only and not pending_request and not (queued and self.store.has_queued_news(ch.id)):
             space = left - self.store.reserved_seconds(ch.id) if left is not None and queued else left
             last_slot = self.store.last_station_slot(ch.id)
             recent = self.store.recent_timed_starts(ch.id, now - TIMED_REST_SECONDS)
@@ -2844,7 +2885,7 @@ class AirEngine:
             # rotation (including deliberate rests) rather than add dead air.
             windows = (opening, None) if opening else (None,)
             for window in windows:
-                for music in (after_notice, not after_notice):
+                for music in ((True,) if music_only else (after_notice, not after_notice)):
                     played = held = None
                     if music and st.one_play_per_day:
                         played = used_today(self.store, st, reel, ch.id, now).originals
@@ -2866,7 +2907,7 @@ class AirEngine:
     def _start_station_break(self, ch: ChannelConfig, st: StationConfig, now: float,
                              key: str, slot_end: int, *, timed_only: bool = False,
                              ended: dict | None = None, panel_lead: float = 0,
-                             reading: bool = False) -> dict | None:
+                             reading: bool = False, music_only: bool = False) -> dict | None:
         reel = self.breaks
         if reel is None:
             return None
@@ -2905,7 +2946,8 @@ class AirEngine:
         else:
             clip = self._select_station_break(reel, ch, st, now, slot_end, queued, programme=key, timed_only=timed_only,
                                               pending_request=self.listener_has_priority(ch, now),
-                                              preferred=plan.clip if plan else None, reading=reading)
+                                              preferred=plan.clip if plan else None, reading=reading,
+                                              music_only=music_only)
             if clip and clip.rotation.kind == "reserve":
                 sid = plan.segment_id if plan and plan.clip == clip else None
                 try:
@@ -3467,11 +3509,15 @@ class AirEngine:
                     raise ValueError("Not enough airtime to ask a question before handover")
                 if approval is not None:
                     self.scripts.commit(approval, voice_seg, track_seg, post_ts)
+                review_reply = bool(approval and clean_guest and st_post.review_prepared_replies)
+                if review_reply and not self._preparation_wired(clean_guest):
+                    raise ValueError("A prepared answer requires the guest's direct panel output and --prepare-panel")
                 if approval is None or (clean_guest and self._preparation_wired(clean_guest)):
-                    created_ask = self._announce(voice_seg, clean_guest, clean_prompt, post_ts)
+                    created_ask = self._announce(voice_seg, clean_guest, clean_prompt, post_ts,
+                                                 review_before_air=review_reply)
                 if req_row:
                     self.store.attach_listener_request(req_row["id"], track_seg or voice_seg)
-                takeover = self._reclaim_fill(ch_post, turn, post_ts)
+                takeover = None if review_reply else self._reclaim_fill(ch_post, turn, post_ts)
         except BaseException:
             if audio_file:
                 _safe_unlink(self.store.audio_dir / audio_file)
@@ -3513,7 +3559,7 @@ class AirEngine:
         status = SegmentStatus.FINISHED if current["ends_at"] <= now else SegmentStatus.SKIPPED
         self.store.finish_segment(turn.fill_id, status, now)
         host, _, start, end = self.effective_host(ch, now, self.config.station.tz())
-        started = self._next_air(ch, self._programme_key(ch, now), now, end, host, start)
+        started, _ = self._next_air(ch, self._programme_key(ch, now), now, end, host, start)
         if not started:
             raise ValueError("The new item cannot take over the live channel")
         return started
@@ -3565,13 +3611,14 @@ class AirEngine:
         )
 
     def _announce(self, voice_seg: dict, clean_guest: str | None,
-                  clean_prompt: str | None, post_ts: float) -> dict | None:
+                  clean_prompt: str | None, post_ts: float, *, review_before_air: bool = False) -> dict | None:
         created_ask = None
         if clean_guest is not None:
             created_ask = self.store.create_panel_ask(
                 guest=clean_guest,
                 prompt=clean_prompt or voice_seg["text"],
                 ask_segment_id=voice_seg["id"],
+                review_before_air=review_before_air,
                 now=post_ts,
             )
             if self.question_preparing(created_ask, post_ts):
@@ -3687,6 +3734,8 @@ class AirEngine:
         callout_guest: str | None = None,
         backchannel: dict | None = None,
         share_for_review: bool = False,
+        submit_for_review: bool = False,
+        approval: Approval | None = None,
         now: float | None = None,
         mark_effect=None,
     ) -> dict:
@@ -3713,6 +3762,8 @@ class AirEngine:
         preparing = actor == ask["guest"] and self.question_preparing(ask, ts)
         if not preparing and not self.question_live(ask, ts):
             raise ValueError("The question is not on air or its reply window has closed")
+        if submit_for_review and (decision != ReplyDecision.ACCEPT or not ask["reply_review_id"]):
+            raise ValueError("Submit for review only when accepting a prepared question that requires it")
         if share_for_review and (decision != ReplyDecision.ACCEPT or actor != ask["guest"]):
             raise ValueError("Only the invited guest may share an accepted reply for review")
         if decision == ReplyDecision.DECLINE:
@@ -3788,6 +3839,27 @@ class AirEngine:
         if preparing and ask["turn_index"] > 1:
             sources = tuple(s["id"] for s in self.inbox_history(ask, ts, preparing=True)
                             if s["is_panel"] and s["started_at"] is None)
+        # The invitation, not a later change of station settings or clock phase,
+        # decides whether a guest may go directly to recording.
+        if review_id := ask["reply_review_id"]:
+            if not preparing:
+                raise ValueError("The review window for this prepared question has closed")
+            if approval is None:
+                if not submit_for_review:
+                    raise ValueError("Send submit_for_review=true to share this draft with the editor, or decline")
+                draft = self.scripts.submit_reply(
+                    ask, words, ts, callout_guest=clean_callout, backchannel=backchannel,
+                    share_for_review=share_for_review, sources=sources,
+                )
+                if mark_effect is not None:
+                    mark_effect()
+                return draft
+            if approval.script_id != review_id:
+                raise ValueError("The review is for a different invitation")
+            reviewed = self.scripts.check_approval(approval, ts)
+            sources = tuple(json.loads(reviewed["copy_json"])["panel_reply"]["sources"])
+        elif approval is not None:
+            raise ValueError("This question has no pending review")
         timing = None
         if renderer := self.speaker_voice(speaker, dialogue=True):
             adjacent = (
@@ -3805,6 +3877,8 @@ class AirEngine:
 
         def eligible():
             check = float(self.clock()) if now is None else now
+            if approval is not None:
+                self.scripts.check_approval(approval, check)
             self.store.check_prepared_sources(sources, check)
             check_callout(self.config.station, check)
             current = self.store.get_panel_ask(aid)
@@ -3853,6 +3927,8 @@ class AirEngine:
                     thread_id=ask["thread_id"],
                     now=post_ts,
                 )
+                if approval is not None:
+                    self.scripts.commit(approval, seg, None, post_ts)
                 ok = self.store.resolve_panel_ask(
                     aid, AskState.ANSWERED, reply_segment_id=seg["id"], callout_guest=clean_callout,
                     share_for_review=share_for_review and preparing, now=post_ts,

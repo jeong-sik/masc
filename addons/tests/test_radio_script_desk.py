@@ -5131,6 +5131,188 @@ frequency = "FM 98.7"
         ask, = self.store.open_panel_asks(channel="cinema")
         self.assertEqual(ask["ask_segment_id"], second["voice_segment_id"])
 
+    async def review_invitation(self, *, ad_lib=False):
+        self.cfg.write_text(STATION.replace("[station]", "[station]\nreview_prepared_replies = true"))
+        self.cfg_live.reload_strict()
+        self.air.prepare_panel = True
+        self.air.wired_outputs.add("mic-host-a")
+        await self.air.play_track(actor="host-a", track_id=self.track["id"])
+        question = dict(text="저녁의 같은 북소리는 왜 다르게 들릴까요?", ask_guest="guest-c",
+                        question="Private direction")
+        if ad_lib:
+            await self.call("host-a", "radio_speak", **question, consent=True, delivery="ad_lib")
+        else:
+            ref = await self.draft(track_id=None, **question)
+            await self.review(EDITOR, decision="approve", **ref)
+        ask, = (await self.call("guest-c", "radio_inbox"))["questions"]
+        self.assertEqual(ask["reply_review_required"], not ad_lib)
+        self.assertEqual(ask["phase"], "preparing")
+        return ask
+
+    async def answer_draft(self, ask, text="피곤하니까요.", **extra):
+        result = await self.call("guest-c", "radio_panel_reply", ask_id=ask["ask_id"], decision="accept",
+                                 consent=True, submit_for_review=True, text=text, **extra)
+        self.assertEqual(result["state"], "in_review")
+        return {k: result[k] for k in ("script_id", "revision")}
+
+    async def test_prepared_answer_returns_for_edits_until_the_exact_revision_is_approved(self):
+        ask = await self.review_invitation()
+        before = len(self.voice.calls)
+        await self.call("guest-c", "radio_panel_reply", ask_id=ask["ask_id"], decision="accept",
+                        consent=True, text="피곤하니까요.", rejected=True)
+        ref = await self.answer_draft(ask)
+        self.assertEqual(await self.answer_draft(ask), ref)
+        self.assertFalse(self.air.scripts.pending_host_script("main", "host-a", self.now))
+        self.assertEqual(self.store.get_panel_ask(ask["ask_id"])["state"], "open")
+        self.assertNotIn("피곤하니까요.", str(self.store.due_signals(self.now, prepare_panel=True)))
+        await self.call("host-a", "radio_scripts", script_id=ref["script_id"], rejected=True)
+        detail = await self.call(EDITOR, "radio_scripts", grant=self.event(ref))
+        self.assertEqual(detail["panel_question"]["text"], ask["host_text"])
+        self.assertNotIn("Private direction", str(detail))
+        await self.review(EDITOR, decision="approve", rejected=True, **ref)
+        await self.review("guest-c", decision="approve", feedback="스스로 승인", rejected=True, **ref)
+        for wording in ("회사 문을 나설 때가 달라요.", "정시 퇴근한 날엔 그 북이 출발 신호처럼 들려요."):
+            old = self.event(ref)
+            changed = await self.review(EDITOR, decision="revise", feedback="어떤 날인지 들려주세요.",
+                                        suggestion="다른 예시", **ref)
+            self.assertEqual(changed["state"], "changes_requested")
+            grant = event_id("radio", "panel-guest-c", changed["delivery"]["delivery_id"])
+            result = await self.call("guest-c", "radio_scripts", grant=grant)
+            self.assertEqual(result["history"][0]["suggestion"], "다른 예시")
+            await self.call("guest-c", "radio_script_revise", **ref, text=wording, consent=False, rejected=True)
+            await self.call("guest-c", "radio_script_revise", **ref, text=wording, consent=True)
+            await self.call(EDITOR, "radio_script_review", **ref, decision="approve", grant=old,
+                            feedback="이전 원고", rejected=True)
+            ref["revision"] += 1
+        self.assertEqual(len(self.voice.calls), before)
+        result = await self.review(EDITOR, decision="approve", feedback="귀에 들리는 차이가 분명합니다.", **ref)
+        self.assertEqual(result["state"], "queued")
+        self.assertEqual(len(self.voice.calls), before + 1)
+        question = await self.next_daily_item()
+        self.assertEqual(question["text"], ask["host_text"])
+        reply = await self.next_daily_item()
+        self.assertEqual(reply["text"], wording)
+        self.assertEqual(reply["id"], result["voice_segment_id"])
+        await self.call("guest-c", "radio_panel_withdraw", ask_id=ask["ask_id"])
+        self.assertIsNone(self.store.get_segment(reply["id"])["text"])
+        archive = await self.call("guest-c", "radio_scripts", script_id=ref["script_id"])
+        for private in (wording, "다른 예시", "피곤하니까요."):
+            self.assertNotIn(private, str(archive))
+
+    def review_music(self):
+        clips = [StationClip("Notice", "Station", "station-notice.mp3", 8, None),
+                 StationClip("Theme", "Short music", "station-theme.mp3", 37, 6, Rotation("original"))]
+        for clip in clips:
+            (self.store.audio_dir / clip.filename).write_bytes(b"ID3TEST")
+        self.air.breaks = StationBreaks(self.store.audio_dir, clips)
+
+    async def test_prepared_answer_persists_across_restart_and_pause_without_an_authority_change(self):
+        ask = await self.review_invitation()
+        ref = await self.answer_draft(ask)
+        await self.review(EDITOR, decision="revise", feedback="그 소리가 무슨 뜻으로 들리나요?", **ref)
+        self.store.set_mode(PlaybackMode.OFF, now=self.now)
+        self.air.scripts.reconcile("main", self.now)
+        await self.air.shutdown()
+        self.open_worker()
+        self.air.scripts.reconcile("main", self.now)
+        self.air.prepare_panel = True
+        self.air.wired_outputs.add("mic-host-a")
+        self.store.set_mode(PlaybackMode.LIVE, now=self.now)
+        self.cfg.write_text(STATION)
+        self.cfg_live.reload_strict()
+        await self.call("guest-c", "radio_panel_reply", ask_id=ask["ask_id"], decision="accept",
+                        text="검수를 건너뛸 수 없어요.", consent=True, rejected=True)
+        next_ref = await self.call("guest-c", "radio_script_revise", **ref,
+                                   text="출근할 땐 초침 소리 같아 조바심이 나요.", consent=True)
+        self.assertEqual(next_ref["revision"], 2)
+        await self.review(EDITOR, script_id=ref["script_id"], revision=2, decision="approve",
+                          feedback="초침의 비유로 새로운 긴장을 들려줍니다.")
+        self.assertEqual((await self.next_daily_item())["text"], ask["host_text"])
+        self.assertEqual((await self.next_daily_item())["speaker"], "guest-c")
+
+    async def test_reviewed_question_needs_an_answer_and_a_complete_air_window_for_both(self):
+        ask = await self.review_invitation()
+        ref = await self.answer_draft(ask)
+        ch = self.cfg_live.station.channel("main")
+        self.assertFalse(self.air.next_break(ch, self.now)["script_ready"])
+        await self.review(EDITOR, **ref, decision="approve", feedback="간결한 새 답변입니다.")
+        self.assertTrue(self.air.next_break(ch, self.now)["script_ready"])
+        # At admission both clips fit. Simulate a late tick at a real show cut.
+        question, reply = self.store.queued_segments("main")
+        end = ch.current_show(self.now, self.cfg_live.station.tz())[2]
+        self.now = end - question["duration"] - reply["duration"] / 2
+        for seg in (question, reply):
+            self.store.db.execute("UPDATE segments SET created_at=? WHERE id=?", (self.now, seg["id"]))
+        await self.air.tick()
+        for seg in (question, reply):
+            self.assertIsNone(self.store.get_segment(seg["id"])["started_at"])
+        self.assertNotEqual(self.store.get_panel_ask(ask["ask_id"])["state"], "open")
+
+    async def test_prepared_answer_is_not_announced_when_the_guest_is_needed_during_the_reply(self):
+        ask = await self.review_invitation()
+        ref = await self.answer_draft(ask)
+        await self.review(EDITOR, **ref, decision="approve", feedback="소개와 다른 의견입니다.")
+        question, reply = self.store.queued_segments("main")
+        shift = self.store.current_segment("main")["ends_at"] + question["duration"]
+        with patch.object(self.air, "_scheduled_conflict", side_effect=lambda who, ch, a, b:
+                          who == "guest-c" and a <= shift < b):
+            await self.next_daily_item()
+        for seg in (question, reply):
+            self.assertIsNone(self.store.get_segment(seg["id"])["started_at"])
+
+    async def test_stage_keeps_priority_over_music_when_answer_review_is_late(self):
+        ask = await self.review_invitation()
+        await self.answer_draft(ask)
+        self.review_music()
+        self.air.stage_active_fn = lambda channel, _: channel == "main"
+        await self.next_daily_item()
+        self.assertIsNone(self.store.current_segment("main"))
+
+    async def test_incomplete_followup_can_use_music_even_after_an_aired_panel_answer(self):
+        ask = await self.review_invitation()
+        ref = await self.answer_draft(ask)
+        await self.review(EDITOR, **ref, decision="approve", feedback="퇴근길의 피로가 드러납니다.")
+        await self.next_daily_item()
+        answer = await self.next_daily_item()
+        self.review_music()
+        more = await self.draft(track_id=None, text="쉬는 날이면 어떤가요?",
+                                thread_id=ask["thread_id"], ask_guest="guest-c")
+        await self.review(EDITOR, decision="approve", **more)
+        followup, = (await self.call("guest-c", "radio_inbox"))["questions"]
+        await self.answer_draft(followup)
+        self.assertTrue(self.store.panel_pickup_pending("main", answer["programme_key"]))
+        self.assertEqual((await self.next_daily_item())["audio_file"], "station-theme.mp3")
+
+    async def test_guest_withdrawal_during_approval_rolls_back_the_recording(self):
+        ask = await self.review_invitation()
+        ref = await self.answer_draft(ask)
+        self.voice.on_before_finish = lambda: self.store.resolve_panel_ask(
+            ask["ask_id"], AskState.WITHDRAWN, now=self.now)
+        await self.review(EDITOR, **ref, decision="approve", feedback="말에 새로운 장면이 있습니다.", rejected=True)
+        self.assertFalse(any(s["is_panel"] for s in self.store.queued_segments("main")))
+        self.assertFalse(self.air.scripts.pending_channels())
+
+    async def test_unfinished_review_at_the_cut_skips_the_question_and_plays_announced_music(self):
+        ask = await self.review_invitation()
+        ref = await self.answer_draft(ask)
+        grant = self.event(ref)
+        self.review_music()
+        next_item = await self.next_daily_item()
+        self.assertEqual(next_item["audio_file"], "station-theme.mp3")
+        self.assertEqual(self.store.get_panel_ask(ask["ask_id"])["state"], "withdrawn")
+        await self.call(EDITOR, "radio_script_review", **ref, decision="approve", grant=grant,
+                        feedback="이미 늦은 검수", rejected=True)
+        self.assertFalse(self.store.queued_segments("main"))
+        self.assertNotIn("피곤하니까요.", str(await self.call("guest-c", "radio_scripts", script_id=ref["script_id"])))
+
+    async def test_ad_lib_answer_stays_live_when_prepared_answer_review_is_on(self):
+        ask = await self.review_invitation(ad_lib=True)
+        result = await self.call("guest-c", "radio_panel_reply", ask_id=ask["ask_id"], decision="accept",
+                                 consent=True, text="지금 들은 소리예요.")
+        self.assertEqual(result["state"], "answered")
+        await self.next_daily_item()
+        self.assertEqual((await self.next_daily_item())["text"], "지금 들은 소리예요.")
+
     async def test_only_reviewed_words_can_start_preparation_and_airtime_reuses_the_invitation(self):
         self.air.prepare_panel = True
         await self.air.play_track(actor="host-a", track_id=self.track["id"])

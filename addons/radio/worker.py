@@ -191,7 +191,8 @@ TOOL_SPECS = {
     "radio_script_review": (
         "An independent Patchbay recipient can approve the exact revision and recording or request changes "
         "with feedback. If the last answer would also settle this question, identify one missing detail "
-        "or suggest a close. Check the revision against that feedback. Approval queues the reviewed copy.",
+        "or suggest a close. For prepared exchanges explain what the question opens or the answer adds. "
+        "Check the revision against that feedback. Approval queues only this revision.",
         closed({**SCRIPT_REF, "webhook_event_id": STR, "decision": {"type": "string", "enum": list(Verdict)},
                 "feedback": {**STR, "maxLength": 600}, "suggestion": {**STR, "maxLength": 600}},
                ("script_id", "revision", "decision", "webhook_event_id")),
@@ -318,6 +319,8 @@ TOOL_SPECS = {
         "Your perspective, the show and what you just heard inform the answer. You may pass the mic via "
         "callout_guest. Normally omit backchannel and listen. Only if offered and something specific moves "
         "you to speak over the host, choose your own short reaction and at_ms from the question start. "
+        "If reply_review_required, accept with submit_for_review=true to send this answer to the desk. "
+        "Only the approved revision can air. For edits read radio_scripts and use radio_script_revise. "
         "Set share_for_review=true only if you agree to let the assigned editor of a follow-up "
         "question to you read this reply before air.",
         closed({
@@ -325,6 +328,7 @@ TOOL_SPECS = {
             "decision": {"type": "string", "enum": ["accept", "decline"]},
             "consent": BOOL,
             "share_for_review": BOOL,
+            "submit_for_review": BOOL,
             "text": {**STR, "maxLength": 480},
             "reason": {**STR, "maxLength": 160},
             "callout_guest": {**STR, "maxLength": 63},
@@ -1265,6 +1269,7 @@ class RadioWorker:
                 "host_text": source["text"],
                 "question": ask["prompt"],
                 "phase": "preparing" if preparing else "live",
+                "reply_review_required": ask["reply_review_id"] is not None,
                 "my_speech": st.speech[actor].directions() if actor in st.speech else {},
                 "show": show_info,
                 "co_panelists": co_panelists,
@@ -2216,6 +2221,7 @@ class RadioWorker:
                 return await self.air.panel_reply(
                     actor=actor, ask_id=ask_id, decision=decision, consent=consent,
                     share_for_review=require_bool(args.get("share_for_review", False), "share_for_review"),
+                    submit_for_review=require_bool(args.get("submit_for_review", False), "submit_for_review"),
                     text=text, reason=reason, callout_guest=callout_guest, backchannel=cue, mark_effect=mark_effect,
                 )
 

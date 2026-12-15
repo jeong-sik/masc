@@ -209,3 +209,87 @@ let alert_json = function
 let to_json ~instance_id alerts =
   `Assoc [ "instance_id", `String instance_id; "alerts", `List (List.map alert_json alerts) ]
 ;;
+
+type change =
+  | Open_at_start of alert list
+  | Raised of alert
+  | Cleared of alert
+
+(* What an alert is about. An alert whose cause, release time or Keepers moved
+   is still the alert it was. *)
+type subject =
+  | Account of string
+  | Assignment of string
+
+let subject = function
+  | Account_needs_person { scope_id; cause = (_ : account_cause) } -> Account scope_id
+  | No_callable_candidate
+      { assignment_id
+      ; release_at = (_ : float)
+      ; release_runtime_id = (_ : string)
+      ; keepers = (_ : string list)
+      } -> Assignment assignment_id
+;;
+
+let same_subject left right =
+  match subject left, subject right with
+  | Account left, Account right | Assignment left, Assignment right -> String.equal left right
+  | Account _, Assignment _ | Assignment _, Account _ -> false
+;;
+
+let changes ~before ~after =
+  let lacks alerts alert = not (List.exists (same_subject alert) alerts) in
+  List.filter_map (fun alert -> if lacks before alert then Some (Raised alert) else None) after
+  @ List.filter_map (fun alert -> if lacks after alert then Some (Cleared alert) else None) before
+;;
+
+let headline alert =
+  match subject alert with
+  | Account (_ : string) -> "An account needs a person"
+  | Assignment (_ : string) -> "No candidate can be called"
+;;
+
+let cause_text = function
+  | Credential_rejected -> "the provider refused its credential"
+  | Every_request_refused -> "the provider refused even the smallest request"
+  | Key_unreadable -> "its key cannot be read"
+;;
+
+(* The server's local time: the notice is posted on the server's host. *)
+let clock_text at =
+  let tm = Unix.localtime at in
+  Printf.sprintf "%02d-%02d %02d:%02d" (tm.Unix.tm_mon + 1) tm.Unix.tm_mday tm.Unix.tm_hour
+    tm.Unix.tm_min
+;;
+
+let describe = function
+  | Account_needs_person { scope_id; cause } -> Printf.sprintf "%s: %s" scope_id (cause_text cause)
+  | No_callable_candidate { assignment_id; release_at; release_runtime_id; keepers } ->
+    Printf.sprintf "%s (%s): every candidate rests; %s is back at %s" assignment_id
+      (String.concat ", " keepers) release_runtime_id (clock_text release_at)
+;;
+
+(* One notice slot per subject, so the notice that an alert cleared takes the
+   place of the notice that raised it. *)
+let group alert =
+  let tag =
+    match subject alert with
+    | Account scope_id -> "account\000" ^ scope_id
+    | Assignment assignment_id -> "assignment\000" ^ assignment_id
+  in
+  "masc-runtime-" ^ Digest.to_hex (Digest.string tag)
+;;
+
+let tell_operator = function
+  | Open_at_start alerts ->
+    Notify.notify_operator ~group:"masc-runtime-start"
+      ~subtitle:(Printf.sprintf "Runtime alerts open at server start: %d" (List.length alerts))
+      ~message:(String.concat "; " (List.map describe alerts))
+      ~sound:true
+  | Raised alert ->
+    Notify.notify_operator ~group:(group alert) ~subtitle:(headline alert)
+      ~message:(describe alert) ~sound:true
+  | Cleared alert ->
+    Notify.notify_operator ~group:(group alert) ~subtitle:("Cleared: " ^ headline alert)
+      ~message:(describe alert) ~sound:false
+;;

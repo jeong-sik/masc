@@ -1,5 +1,5 @@
-(** macOS notification for a keeper mention, posted through
-    terminal-notifier or, without it, osascript. See notify.mli. *)
+(** macOS notifications for a keeper mention and for the operator, posted
+    through terminal-notifier or, without it, osascript. See notify.mli. *)
 
 (** Focus payload for click actions *)
 type focus_payload = {
@@ -167,14 +167,15 @@ let sanitize_notification_text s =
 let agent_emoji name =
   if String.equal name "system" then "⚙️" else "🤖"
 
-(** Send notification via terminal-notifier (preferred) *)
-let send_via_terminal_notifier ~title ~subtitle ~message ~sound ~focus_cmd =
+(** Send notification via terminal-notifier (preferred). A later post with
+    the same [group] replaces this one. *)
+let send_via_terminal_notifier ~group ~title ~subtitle ~message ~sound ~focus_cmd =
   let argv =
     ["terminal-notifier";
      "-title"; title;
      "-subtitle"; subtitle;
      "-message"; message;
-     "-group"; "masc"]
+     "-group"; group]
     |> fun base -> if sound then base @ ["-sound"; "default"] else base
     |> fun base ->
     match focus_cmd with
@@ -201,11 +202,11 @@ let send_via_osascript ~title ~subtitle ~message =
     ]
 
 (** Post the notification through whichever notifier this host has. *)
-let send_notification ~sound ~focus_cmd ~title ~subtitle ~message =
+let send_notification ~group ~sound ~focus_cmd ~title ~subtitle ~message =
   match available_notifier () with
   | None -> ()
   | Some Terminal_notifier ->
-    send_via_terminal_notifier ~title ~subtitle ~message ~sound ~focus_cmd
+    send_via_terminal_notifier ~group ~title ~subtitle ~message ~sound ~focus_cmd
   | Some Osascript ->
     (* The osascript path takes no focus_cmd: it can hold an operator's
        shell snippet, which would need `sh -c`. terminal-notifier runs click
@@ -218,9 +219,13 @@ let notify_mention ?target_agent ~from_agent ~message () =
     build_focus_command { target_agent; from_agent = Some from_agent; task_id = None }
   in
   send_notification
+    ~group:"masc"
     ~title:(Printf.sprintf "%s MASC" emoji)
     ~subtitle:(Printf.sprintf "@%s mentioned you" from_agent)
     ~message
     ~focus_cmd
     ~sound:true
+
+let notify_operator ~group ~subtitle ~message ~sound =
+  send_notification ~group ~sound ~focus_cmd:None ~title:"MASC" ~subtitle ~message
 

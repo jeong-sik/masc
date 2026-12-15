@@ -7,6 +7,7 @@ type t = {
   instructions : string;
   goals : string list;
   required_identities : string list;
+  checks : Keeper_group_check.t list;
 }
 
 type read_error =
@@ -67,7 +68,7 @@ let expect_string ~field = function
     | Otoml.TomlTableArray _ ) as other ->
       Error
         (Invalid_schema
-           (Printf.sprintf "[group].%s must be a string, got %s" field
+           (Printf.sprintf "%s must be a string, got %s" field
               (toml_value_kind other)))
 
 (* One list of ids, such as [[group].goals]: each entry trimmed, non-blank and
@@ -183,6 +184,79 @@ let parse_requires_table entries =
   in
   walk None entries
 
+(* The words of one [[check.<name>]] table. Each value is read for its TOML
+   type here; what the values may be is {!Keeper_group_check.make}'s rule,
+   which a write through the GraphQL API applies too. *)
+let parse_check_fields ~name entries =
+  let table = Printf.sprintf "[check.%s]" name in
+  let strings ~key value =
+    expect_id_list ~field:(table ^ "." ^ key) ~validate:Result.ok value
+  in
+  let duplicate key = Error (Invalid_schema (Printf.sprintf "duplicate key %s.%s" table key)) in
+  let rec walk image harness argv steps = function
+    | [] -> (
+        match (image, argv, steps) with
+        | None, _, _ -> Error (Invalid_schema (Printf.sprintf "missing required key %s.image" table))
+        | _, None, _ -> Error (Invalid_schema (Printf.sprintf "missing required key %s.argv" table))
+        | _, _, None -> Error (Invalid_schema (Printf.sprintf "missing required key %s.steps" table))
+        | Some image, Some argv, Some steps -> (
+            match Keeper_group_check.make ~name ~image ~harness_sha256:harness ~argv ~steps with
+            | Ok check -> Ok check
+            | Error reason -> Error (Invalid_schema reason)))
+    | (key, value) :: rest -> (
+        match key with
+        | "image" -> (
+            match image with
+            | Some _ -> duplicate key
+            | None -> (
+                match expect_string ~field:(table ^ ".image") value with
+                | Ok v -> walk (Some v) harness argv steps rest
+                | Error _ as err -> err))
+        | "harness_sha256" -> (
+            match harness with
+            | Some _ -> duplicate key
+            | None -> (
+                match expect_string ~field:(table ^ ".harness_sha256") value with
+                | Ok v -> walk image (Some v) argv steps rest
+                | Error _ as err -> err))
+        | "argv" -> (
+            match argv with
+            | Some _ -> duplicate key
+            | None -> (
+                match strings ~key value with
+                | Ok v -> walk image harness (Some v) steps rest
+                | Error _ as err -> err))
+        | "steps" -> (
+            match steps with
+            | Some _ -> duplicate key
+            | None -> (
+                match strings ~key value with
+                | Ok v -> walk image harness argv (Some v) rest
+                | Error _ as err -> err))
+        | unknown ->
+            Error (Invalid_schema (Printf.sprintf "unknown key '%s' in %s" unknown table)))
+  in
+  walk None None None None entries
+
+(* RFC production-template D3: [[check.<name>]] tables, kept in file order.
+   TOML itself refuses a table written twice; {!Keeper_group_check.validate_list}
+   is the same rule for a list a write passes. *)
+let parse_check_tables entries =
+  let rec walk acc = function
+    | [] -> (
+        match Keeper_group_check.validate_list (List.rev acc) with
+        | Ok checks -> Ok checks
+        | Error reason -> Error (Invalid_schema reason))
+    | (name, value) :: rest -> (
+        match expect_table ~what:(Printf.sprintf "[check.%s]" name) value with
+        | Error _ as err -> err
+        | Ok fields -> (
+            match parse_check_fields ~name fields with
+            | Error _ as err -> err
+            | Ok check -> walk (check :: acc) rest))
+  in
+  walk [] entries
+
 let parse_group_table ~id entries =
   let rec walk name description instructions goals = function
     | [] -> (
@@ -201,6 +275,7 @@ let parse_group_table ~id entries =
                   instructions = Option.value instructions ~default:"";
                   goals = Option.value goals ~default:[];
                   required_identities = [];
+                  checks = [];
                 })
     | (key, value) :: rest -> (
         match key with
@@ -212,7 +287,7 @@ let parse_group_table ~id entries =
             match name with
             | Some _ -> Error (Invalid_schema "duplicate key [group].name")
             | None -> (
-                match expect_string ~field:"name" value with
+                match expect_string ~field:"[group].name" value with
                 | Ok v -> walk (Some v) description instructions goals rest
                 | Error _ as err -> err))
         | "description" -> (
@@ -220,7 +295,7 @@ let parse_group_table ~id entries =
             | Some _ ->
                 Error (Invalid_schema "duplicate key [group].description")
             | None -> (
-                match expect_string ~field:"description" value with
+                match expect_string ~field:"[group].description" value with
                 | Ok v -> walk name (Some v) instructions goals rest
                 | Error _ as err -> err))
         | "instructions" -> (
@@ -228,7 +303,7 @@ let parse_group_table ~id entries =
             | Some _ ->
                 Error (Invalid_schema "duplicate key [group].instructions")
             | None -> (
-                match expect_string ~field:"instructions" value with
+                match expect_string ~field:"[group].instructions" value with
                 | Ok v -> walk name description (Some v) goals rest
                 | Error _ as err -> err))
         | "goals" -> (
@@ -252,33 +327,48 @@ let parse_toml ~id content =
   match Otoml_strings.parse content with
   | Error msg -> Error (Invalid_toml msg)
   | Ok (Otoml.TomlTable pairs) -> (
-      let rec split group requires = function
-        | [] -> Ok (group, requires)
+      let rec split group requires check = function
+        | [] -> Ok (group, requires, check)
         | ("group", value) :: rest -> (
             match group with
             | Some _ -> Error (Invalid_schema "duplicate [group] table")
-            | None -> split (Some value) requires rest)
+            | None -> split (Some value) requires check rest)
         | ("requires", value) :: rest -> (
             match requires with
             | Some _ -> Error (Invalid_schema "duplicate [requires] table")
-            | None -> split group (Some value) rest)
+            | None -> split group (Some value) check rest)
+        | ("check", value) :: rest -> (
+            match check with
+            | Some _ -> Error (Invalid_schema "duplicate [check] table")
+            | None -> split group requires (Some value) rest)
         | (unexpected, _) :: _ ->
             Error
               (Invalid_schema
                  (Printf.sprintf
-                    "unexpected top-level key '%s'; only [group] and [requires] are allowed"
+                    "unexpected top-level key '%s'; only [group], [requires] and [check.<name>] are allowed"
                     unexpected))
       in
-      match split None None pairs with
+      let checks_of = function
+        | None -> Ok []
+        | Some value -> (
+            match expect_table ~what:"[check]" value with
+            | Error _ as err -> err
+            | Ok entries -> parse_check_tables entries)
+      in
+      match split None None None pairs with
       | Error _ as err -> err
-      | Ok (None, _) -> Error (Invalid_schema "missing required [group] table")
-      | Ok (Some group_value, requires_value) -> (
+      | Ok (None, _, _) -> Error (Invalid_schema "missing required [group] table")
+      | Ok (Some group_value, requires_value, check_value) -> (
           match expect_table ~what:"[group]" group_value with
           | Error _ as err -> err
           | Ok entries -> (
               match parse_group_table ~id entries with
               | Error _ as err -> err
               | Ok group -> (
+                  match checks_of check_value with
+                  | Error _ as err -> err
+                  | Ok checks ->
+                  let group = { group with checks } in
                   match requires_value with
                   | None -> Ok group
                   | Some value -> (
@@ -331,8 +421,26 @@ let quote_toml_string s =
 
 let render_id_list ids = ids |> List.map quote_toml_string |> String.concat ", "
 
-(* [[requires]] is written only when it asks for something, so a group that
-   asks for nothing keeps the file it had before the table existed. *)
+(* A definition with no harness has no [harness_sha256] line, so it reads
+   back as one with no harness. The name is quoted: a name may be shaped like
+   a date ([2024-12-15]), and the TOML reader takes a bare key of that shape
+   for a date and refuses the header. *)
+let render_check (check : Keeper_group_check.t) =
+  let harness =
+    match check.harness_sha256 with
+    | None -> ""
+    | Some digest -> Printf.sprintf "harness_sha256 = %s\n" (quote_toml_string digest)
+  in
+  Printf.sprintf "\n[check.%s]\nimage = %s\n%sargv = [%s]\nsteps = [%s]\n"
+    (quote_toml_string (FC.slug_to_string check.name))
+    (quote_toml_string check.image)
+    harness
+    (render_id_list check.argv)
+    (render_id_list check.steps)
+
+(* [[requires]] and [[check.<name>]] are written only when they hold
+   something, so a group with neither keeps the file it had before the
+   tables existed. *)
 let to_toml_string (group : t) =
   let requires_rendered =
     match group.required_identities with
@@ -340,12 +448,13 @@ let to_toml_string (group : t) =
     | ids -> Printf.sprintf "\n[requires]\nidentity = [%s]\n" (render_id_list ids)
   in
   Printf.sprintf
-    "[group]\nname = %s\ndescription = %s\ninstructions = %s\ngoals = [%s]\n%s"
+    "[group]\nname = %s\ndescription = %s\ninstructions = %s\ngoals = [%s]\n%s%s"
     (quote_toml_string group.name)
     (quote_toml_string group.description)
     (quote_toml_string group.instructions)
     (render_id_list group.goals)
     requires_rendered
+    (String.concat "" (List.map render_check group.checks))
 
 let groups_dir ~config_root = Filename.concat config_root "groups"
 
@@ -616,6 +725,9 @@ let prepare_group_file ~config_root (group : t) =
       match validate_required_identities group.required_identities with
       | Error _ as err -> err
       | Ok normalized_identities -> (
+      match Keeper_group_check.validate_list group.checks with
+      | Error _ as err -> err
+      | Ok _ -> (
         let dir = groups_dir ~config_root in
         match Fs_compat.mkdir_p dir with
         | exception Unix.Unix_error (code, _, _) ->
@@ -632,7 +744,7 @@ let prepare_group_file ~config_root (group : t) =
               }
             in
             let path = group_file_path ~config_root ~id:group.id in
-            Ok (path, to_toml_string normalized)))
+            Ok (path, to_toml_string normalized))))
 
 let save_atomic ~config_root group =
   match prepare_group_file ~config_root group with

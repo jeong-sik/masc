@@ -78,6 +78,7 @@ let group ?(name = "Builders") instructions : Keeper_group_config.t =
     instructions;
     goals = [];
     required_identities = [];
+    checks = [];
   }
 
 let profile_defaults =

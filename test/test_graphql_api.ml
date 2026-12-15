@@ -8396,6 +8396,106 @@ let test_patchbay_save_keeper_group_requires_identities () =
     "an empty list is accepted" "SaveKeeperGroupSuccess" (typename (save (Some [])));
   Alcotest.(check (list string)) "an empty list clears it" [] (stored ())
 
+(* 16d. RFC a-production-template-brings-qualified-desks-and-typed-checks D3:
+        a group's named checks are stored as [check.<name>] tables. A save
+        that passes no list keeps them, so an edit of the instructions does
+        not erase them; [] clears them; a definition the group file rule
+        refuses is refused here too. *)
+let test_patchbay_save_keeper_group_checks () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
+  let save_group_mut =
+    {|mutation SaveGroup($id: String!, $name: String!, $description: String!,
+                         $instructions: String!, $goals: [String!]!,
+                         $checks: [PatchbayGroupCheckInput!]) {
+        saveKeeperGroup(id: $id, name: $name, description: $description,
+                        instructions: $instructions, goals: $goals,
+                        checks: $checks) {
+          __typename
+          ... on SaveKeeperGroupSuccess { group { id checks { name } } }
+          ... on KeeperGroupValidationFailure { reason }
+        }
+      }|}
+  in
+  let harness = String.make 64 'b' in
+  let check ?(name = "page") ?(steps = [ "schema"; "render" ]) ?(harness = Some harness) () =
+    `Assoc
+      [ ("name", `String name)
+      ; ("image", `String "base")
+      ; ("harnessSha256", match harness with Some h -> `String h | None -> `Null)
+      ; ("argv", `List [ `String "sh"; `String "harness/check.sh" ])
+      ; ("steps", `List (List.map (fun s -> `String s) steps))
+      ]
+  in
+  let save ?(instructions = "") checks =
+    exec_ok ~config ~caller:admin
+      ~variables_json:
+        (`Assoc
+          [ ("id", `String "page-desk")
+          ; ("name", `String "Page desk")
+          ; ("description", `String "")
+          ; ("instructions", `String instructions)
+          ; ("goals", `List [])
+          ; ("checks", match checks with None -> `Null | Some l -> `List l)
+          ])
+      save_group_mut
+    |> gql_member "data" |> gql_member "saveKeeperGroup"
+  in
+  let stored () =
+    exec_ok ~config ~caller:admin
+      "{ patchbay { groups { id checks { name image harnessSha256 argv steps } } } }"
+    |> gql_member "data" |> gql_member "patchbay" |> gql_member "groups"
+    |> gql_list
+    |> List.find (fun g -> gql_string (gql_member "id" g) = "page-desk")
+    |> gql_member "checks" |> gql_list
+    |> List.map (fun c ->
+           ( gql_string (gql_member "name" c),
+             ( gql_string (gql_member "image" c),
+               ( (match gql_member "harnessSha256" c with
+                  | `Null -> None
+                  | digest -> Some (gql_string digest)),
+                 ( List.map gql_string (gql_list (gql_member "argv" c)),
+                   List.map gql_string (gql_list (gql_member "steps" c)) ) ) ) ))
+  in
+  let definitions =
+    Alcotest.(
+      list
+        (pair string
+           (pair string (pair (option string) (pair (list string) (list string))))))
+  in
+  let page =
+    ("page", ("base", (Some harness, ([ "sh"; "harness/check.sh" ], [ "schema"; "render" ]))))
+  in
+  let links = ("links", ("base", (None, ([ "sh"; "harness/check.sh" ], [ "links" ])))) in
+  let typename result = gql_string (gql_member "__typename" result) in
+  Alcotest.(check string)
+    "two definitions are accepted" "SaveKeeperGroupSuccess"
+    (typename
+       (save (Some [ check (); check ~name:"links" ~steps:[ "links" ] ~harness:None () ])));
+  Alcotest.check definitions
+    "the group reads back both in order, the one with no harness as null" [ page; links ]
+    (stored ());
+  let refused = save (Some [ check ~steps:[] () ]) in
+  Alcotest.(check string)
+    "a definition with no steps is refused" "KeeperGroupValidationFailure"
+    (typename refused);
+  Alcotest.(check string)
+    "the refusal names the table" "[check.page].steps must name at least one step"
+    (gql_string (gql_member "reason" refused));
+  Alcotest.(check string)
+    "a check named twice is refused" "[check.page] is defined twice"
+    (gql_string (gql_member "reason" (save (Some [ check (); check () ]))));
+  Alcotest.check definitions "the refused saves leave the stored checks" [ page; links ]
+    (stored ());
+  Alcotest.(check string)
+    "an edit that passes no checks is accepted" "SaveKeeperGroupSuccess"
+    (typename (save ~instructions:"Check before you submit." None));
+  Alcotest.check definitions "an edit that passes no checks keeps them" [ page; links ]
+    (stored ());
+  Alcotest.(check string)
+    "an empty list is accepted" "SaveKeeperGroupSuccess" (typename (save (Some [])));
+  Alcotest.check definitions "an empty list clears them" [] (stored ())
+
 (* 17. Patchbay field_permissions, RBAC narrowing, and GET mutation rejection. *)
 let test_patchbay_rbac_and_get_mutation_rejection () =
   with_workspace @@ fun ~base_path:_ ~config ->
@@ -11299,6 +11399,8 @@ let () =
             `Quick test_patchbay_save_keeper_group_refuses_unknown_goal
         ; test_case "saveKeeperGroup stores, refuses, keeps and clears requires"
             `Quick test_patchbay_save_keeper_group_requires_identities
+        ; test_case "saveKeeperGroup stores, refuses, keeps and clears checks"
+            `Quick test_patchbay_save_keeper_group_checks
         ; test_case "patchbay field_permissions, RBAC narrowing, GET mutation rejection"
             `Quick test_patchbay_rbac_and_get_mutation_rejection
         ; test_case "configuredKeeperNames, setKeeperGroup"

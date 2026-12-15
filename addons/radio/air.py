@@ -13,7 +13,6 @@ from collections.abc import Callable
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
-from functools import cache
 import inspect
 import json
 import logging
@@ -70,7 +69,7 @@ from models import (
 )
 from script_desk import Approval, ScriptDesk
 from studio_desk import StudioDesk
-from song_rotation import expand, used_in_rotation
+from song_rotation import expand, original_history, used_in_rotation
 from panel_mix import Backchannel, PanelMix
 from reading_clock import (
     BlockBody, PreparedReading, ReadingCue, ReadingEnd, ReadingRole, SongAnnounced, SongMissing, SongPick, SongPlan,
@@ -375,7 +374,7 @@ class AirEngine:
         self._notice_miss: dict[str, float] = {}
         self._standby: dict[str, Standby] = {}
         self._next_boundary: float | None = None
-        self._station_intros: dict[str, str] = {}
+        self._station_intros: dict[str, tuple[str, str | None]] = {}
         self._last_break_key: dict[str, str] = {}
         self._last_idle_call: dict[str, tuple[str, str]] = {}
         self._last_shift_start_key: dict[str, str] = {}
@@ -1042,7 +1041,7 @@ class AirEngine:
             current = self.store.current_segment(ch.id)
             if current:
                 if current["kind"] == SegmentKind.SPOT and self.store.music_offset(current) is not None:
-                    self._station_intros[ch.id] = current["id"]
+                    self._station_intros[ch.id] = current["id"], None
                 elif current["kind"] == SegmentKind.SPOT and playing_at(current, ts):
                     self._resume_reading_song(current)
             else:
@@ -1741,12 +1740,31 @@ class AirEngine:
         ) else None)
         return programme_identity(ch.id, show.title if show else None, start, end, host, booking)
 
+    def _permitted_interlude(self, ch: ChannelConfig, seg: dict, now: float) -> bool:
+        st = self.config.station
+        if not self.breaks or not self.breaks.permits_playing(seg, st.tz()):
+            return False
+        intro = self._station_intros.get(ch.id)
+        if not intro or intro[0] != seg["id"] or intro[1] == st.revision:
+            return True
+        # The approved edition can change while an older introduction airs.
+        # Recheck only the original first note and master recorded on admission.
+        if st.limits_song_repeats and (issued := self.store.issued_music(seg["id"])):
+            onset, master = issued
+            if now < onset:
+                history = used_in_rotation(self.store, st, self.breaks, ch.id, onset, heard_through=now)
+                if seg["audio_file"] in history.originals or master in history.originals:
+                    self.store.cut_before_music(seg["id"], now)
+                    return False
+        self._station_intros[ch.id] = seg["id"], st.revision
+        return True
+
     def _belongs_to_programme(self, seg: dict, ch: ChannelConfig, key: str | None, now: float) -> bool:
         if key is None:
             return False
         if (seg["kind"] == SegmentKind.SPOT and seg["status"] == SegmentStatus.PLAYING
                 and (seg.get("audio_file") or "").startswith("station-")):
-            if not self.breaks or not self.breaks.permits_playing(seg, self.config.station.tz()):
+            if not self._permitted_interlude(ch, seg, now):
                 return False
         if seg["programme_key"] is not None:
             return seg["programme_key"] == key
@@ -2275,10 +2293,12 @@ class AirEngine:
             ended_song = elapsed and cur["kind"] == SegmentKind.TRACK and cur["programme_key"] == key
             missing = cur["started_at"] is None or cur["ends_at"] is None or not self._audio_ready(cur)
             if elapsed or missing or not self._matches_programme(cur, ch, key, now):
-                ended = cur if elapsed and not missing else None
+                cut = (elapsed and cur["kind"] == SegmentKind.SPOT
+                       and self.store.interlude_cut_before_music(cur["id"]))
+                ended = cur if elapsed and not missing and not cut else None
                 buffer.at_boundary = True
                 status = (SegmentStatus.FAILED if missing else
-                          SegmentStatus.FINISHED if elapsed else SegmentStatus.SKIPPED)
+                          SegmentStatus.FINISHED if elapsed and not cut else SegmentStatus.SKIPPED)
                 self.store.finish_segment(cur["id"], status, now)
                 self._pre_break_sent.pop(ch.id, None)
                 self.notify_change(ch.id, "segment_end")
@@ -3174,7 +3194,7 @@ class AirEngine:
         # Recheck the chosen file without scanning the entire library per tick.
         if (same_slot and ch.id not in self._updated_reports
                 and plan.pending_request == pending and plan.timezone == st.timezone
-                and plan.repeat_break_music == st.repeat_break_music
+                and plan.station_revision == st.revision and plan.repeat_break_music == st.repeat_break_music
                 and plan.notice_repeat_seconds == st.notice_repeat_seconds
                 and (self._report_current(ch.id, plan) if plan.clip.rotation.kind in {"weather", "traffic", "reserve"}
                      else reel.available(plan.clip.filename))):
@@ -3192,10 +3212,11 @@ class AirEngine:
         if same_slot and clip == plan.clip:
             reel.upcoming[ch.id] = replace(plan, pending_request=pending, timezone=st.timezone,
                                            repeat_break_music=st.repeat_break_music,
-                                           notice_repeat_seconds=st.notice_repeat_seconds)
+                                           notice_repeat_seconds=st.notice_repeat_seconds, station_revision=st.revision)
             return
         reel.upcoming[ch.id] = PreparedBreak(current["id"], boundary, key, clip, st.timezone, pending,
-                                             st.repeat_break_music, st.notice_repeat_seconds, reading=reading)
+                                             st.repeat_break_music, st.notice_repeat_seconds, reading=reading,
+                                             station_revision=st.revision)
 
     def _recent_notices(self, ch: ChannelConfig, st: StationConfig, now: float) -> set[str] | None:
         if st.notice_repeat_seconds:
@@ -3327,16 +3348,14 @@ class AirEngine:
                 music_first = False
             # If no lawful short route exists, preserve the station's normal
             # rotation (including deliberate rests) rather than add dead air.
-            @cache
-            def played_at(onset: float) -> frozenset[str]:
-                return used_in_rotation(self.store, st, reel, ch.id, onset).originals
-
+            played_at = None
             windows = (opening, None) if opening else (None,)
             for window in windows:
                 for music in (music_first, not music_first):
-                    history = held = None
+                    held = None
                     if music and st.limits_song_repeats:
-                        history = played_at
+                        if played_at is None:
+                            played_at = original_history(self.store, st, reel, ch.id, now)
                         pending = self.scripts.pending_tracks(ch.id, now)
                         turn = self._host_turns.get(ch.id)
                         if turn and turn.preparing_track:
@@ -3344,7 +3363,7 @@ class AirEngine:
                         held = expand(self.store, st, pending, set()).originals
                     clip = reel.select(ch.id, music=music, remaining=left, now=now, tz=tz, preferred=preferred,
                                        recent_notices=None if music else self._recent_notices(ch, st, now),
-                                       played_at=history, held=held, opening=window)
+                                       played_at=played_at, held=held, opening=window)
                     if clip:
                         return clip
                     if not music and self._notice_on_hold(ch, st, now, slot_end, opening=window):
@@ -3368,7 +3387,7 @@ class AirEngine:
         intro = self._station_intros.pop(ch.id, None)
         if intro is not None:
             try:
-                if self.store.interlude_cut_before_music(intro):
+                if self.store.interlude_cut_before_music(intro[0]):
                     reel.recent[ch.id, True] = self.store.recent_station_starts(ch.id, music=True)
             except sqlite3.Error:
                 LOG.warning("Could not refresh interrupted rotation on %s", ch.id)
@@ -3438,7 +3457,7 @@ class AirEngine:
             if clip.music_after is not None:
                 self.store.record_interlude(seg["id"], now + clip.music_after)
         if clip.music_after is not None:
-            self._station_intros[ch.id] = started["id"]
+            self._station_intros[ch.id] = started["id"], st.revision
         if clip.rotation.kind != "handover":
             reel.started(ch.id, clip)
             self._spot_streak[ch.id] = 1 if clip.music_after is None else 0
@@ -4955,7 +4974,7 @@ class AirEngine:
             plan = self.breaks.upcoming.get(ch.id) if self.breaks else None
             if (not plan or plan.after != current["id"] or plan.boundary != boundary
                     or self.breaks.suspended or plan.programme != self._programme_key(ch, now)
-                    or plan.notice_repeat_seconds != st.notice_repeat_seconds
+                    or plan.station_revision != st.revision or plan.notice_repeat_seconds != st.notice_repeat_seconds
                     or self.store.count_open_panel_asks(ch.id)
                     or (self.stage_active_fn and self.stage_active_fn(ch.id, now))):
                 return None

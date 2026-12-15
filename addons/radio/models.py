@@ -984,7 +984,7 @@ class StationConfig:
     def limits_song_repeats(self) -> bool:
         return self.one_play_per_day or self.song_cooldown_hours > 0
 
-    def song_history_window(self, now: float, *, include_today: bool = False) -> tuple[float, int]:
+    def song_history_window(self, now: float, *, include_today: bool = False) -> tuple[float, float]:
         """Keep programme dates independent from each channel's elapsed-time rule."""
         midnight, end = self.broadcast_day(now)
         if not self.song_cooldown_hours:
@@ -994,7 +994,9 @@ class StationConfig:
         since = math.nextafter(now - self.song_cooldown_hours * 3600, math.inf)
         if self.one_play_per_day or include_today:
             since = min(midnight, since)
-        return since, end
+        # A clock correction can move the station back across midnight.
+        # Already-started rows stay in the history until the clock catches up.
+        return since, math.inf
 
     def participant_credit(self, name: str | None) -> str:
         if not name:

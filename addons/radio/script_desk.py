@@ -205,7 +205,10 @@ class ScriptDesk:
                 return
             if row["state"] == State.REVIEW and row["review_event_id"] is None:
                 self._signal(row, SignalKind.SCRIPT_REVIEW, now)
-            self._retire_calls(self._first_host_copy(row["channel"], programme=programme), now)
+            if self._retire_calls(self._first_host_copy(row["channel"], programme=programme), now):
+                # The editor may receive this new invitation before the next
+                # station tick. Forget the previous revision's mic call now.
+                self.air._clear_host_deadlines(row["channel"])
 
     def _current(self, row: dict, now: float) -> bool:
         try:

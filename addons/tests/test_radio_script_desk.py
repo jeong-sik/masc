@@ -575,6 +575,29 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         await self.check_boundary(reminder)
         await self.assert_no_more_presenter_calls()
 
+    async def test_station_reminder_waits_for_the_end_of_a_scheduled_ad(self):
+        from station_breaks import Rotation, StationBreaks, StationClip
+
+        call = await self.start_unanswered_fill(reminder=20)
+        self.store.mark_signal_delivered(call["id"], "webhook:first", self.now)
+        ad = StationClip("Ad", "Ad", "station-ad.mp3", 10, None, Rotation("ad", minute=13))
+        (self.store.audio_dir / ad.filename).write_bytes(b"ID3EXAMPLE")
+        self.air.breaks = StationBreaks(self.store.audio_dir, [ad, *self.air.breaks.music])
+        reminder, = await self.next_station_clip()
+        self.now = self.store.current_segment("main")["ends_at"] - 2
+        with patch("worker.deliver", return_value=(None, False)):
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        await self.next_station_clip()
+        self.assertEqual(self.store.current_segment("main")["audio_file"], ad.filename)
+        with patch("worker.deliver", return_value=("webhook:received", False)) as send:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+            self.assertNotIn(reminder["id"], [c.args[4] for c in send.call_args_list])
+            self.assertTrue(self.store.signal_pending(reminder["id"]))
+            await self.next_station_clip()
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        self.assertIn(reminder["id"], [c.args[4] for c in send.call_args_list])
+        await self.assert_no_more_presenter_calls()
+
     async def test_unconfirmed_initial_call_keeps_its_wire_on_a_late_tick(self):
         call = await self.start_unanswered_fill(reminder=20)
         self.now = self.store.current_segment("main")["ends_at"] - 2
@@ -605,6 +628,20 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.store.fail_signal(retry["delivery"]["delivery_id"], self.now, terminal="rejected_or_unconfigured")
         await self.air.tick()
         await self.assert_no_more_presenter_calls()
+
+    async def test_a_fast_receipt_for_promoted_copy_starts_its_own_presenter_call(self):
+        call = await self.start_unanswered_fill(reminder=20)
+        self.store.mark_signal_delivered(call["id"], "webhook:first", self.now)
+        next_copy = await self.draft(track_id=None, text="다음 소식도 들어 볼게요.")
+        await self.call("host-a", "radio_script_cancel", **self.fill_ref)
+        # Patchbay can retain the promoted revision before the next clock tick.
+        self.retain_review(next_copy)
+        await self.air.tick()
+        fresh = self.host_call()
+        self.assertNotEqual(fresh["id"], call["id"])
+        self.store.mark_signal_delivered(fresh["id"], "webhook:next", self.now)
+        reminder, = await self.next_station_clip()
+        self.assertEqual(json.loads(reminder["payload_json"])["fill_call_id"], fresh["id"])
 
     async def test_late_fill_receipt_cannot_send_another_reminder_on_the_next_clip(self):
         call = await self.start_unanswered_fill(reminder=20)

@@ -711,8 +711,7 @@ class AirEngine:
             return False
         key = self._programme_key(ch, now)
         cur = self.store.current_segment(ch.id)
-        if (not key or key != payload.get("programme_key") or not cur or not cur["is_fill"]
-                or (shift and cur["kind"] == SegmentKind.TRACK)
+        if (not key or key != payload.get("programme_key") or not cur
                 or not self._audio_ready(cur) or not self._matches_programme(cur, ch, key, now)
                 or self.store.next_queued(ch.id) or self._covered_handover(ch, shift, cur, now)
                 or (self.stage_active_fn and self.stage_active_fn(ch.id, now))
@@ -724,6 +723,10 @@ class AirEngine:
         notice = self.store.uncovered_fill_call(call[1], ch.id, host, key)
         if not notice or notice["binding"] != sig["binding"]:
             return False
+        # Only station material can intervene in the same call above. A
+        # scheduled spot or an automatic song has its own clock and cues.
+        if not cur["is_fill"] or (shift and cur["kind"] == SegmentKind.TRACK):
+            return None
         # The outbox may run after the end but before the clock advances.
         # Preserve an outstanding receipt or reminder until the next tick.
         if not playing_at(cur, now):

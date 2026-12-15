@@ -2309,7 +2309,7 @@ class AirEngine:
         # its invitation when the recorded voice actually starts.
         if self.store.awaiting_panel_answer(ch.id, programme, cutoff, can_queue=can_queue) or any(
             line["channel"] == ch.id and not self.store.question_for_segment(line["id"])
-            and not self.store.has_queued_song_after(ch.id, line["id"]) and can_queue(line)
+            and self.store.queued_song_after(ch.id, line["id"]) is None and can_queue(line)
             for _, line in self.scripts.queued_questions()
         ):
             raise ValueError("A guest has the next turn. Wait for their decision before introducing music.")

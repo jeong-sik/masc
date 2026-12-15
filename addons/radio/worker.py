@@ -77,7 +77,7 @@ from patchbay_signal import NotSent, deliver
 from protocol import INPUT_SCHEMA, OUTPUT_SCHEMA, InvalidInput, stable_id, validate_json
 from radio_mcp import closed, requests, tool_description, tool_result
 from script_desk import Verdict
-from studio_desk import Decision as StudioDecision, Operation as StudioOperation
+from studio_desk import Decision as StudioDecision, MAX_WIRE_INT, Operation as StudioOperation
 from shift_log import previous_relief, report as shift_report
 from search import AutomaticFiles, TrackSearcher, _probe_duration_sync
 from spotify_bridge import Soloist, SpotifySync
@@ -131,7 +131,7 @@ def _export_tool(name: str, desc: str, schema: dict):
     return tool_description(name, desc, schema, name in READ_TOOLS)
 
 
-STUDIO_CURSOR = {"type": "integer", "minimum": 1, "maximum": 2**63 - 1}
+STUDIO_CURSOR = {"type": "integer", "minimum": 1, "maximum": MAX_WIRE_INT}
 STUDIO_WORDS = {**STR, "maxLength": 80}  # private radio_voices preview limit
 
 TOOL_SPECS = {
@@ -156,7 +156,7 @@ TOOL_SPECS = {
         "previous speaker's line, at_ms from its start. This never queues a broadcast or calls TTS.",
         closed({"webhook_event_id": STR, "decision": {"type": "string", "enum": list(StudioDecision)},
                 "consent": BOOL, "text": {**STR, "maxLength": 600}, "next_role": STR, "backchannel": closed({
-                    "text": STUDIO_WORDS, "at_ms": {"type": "integer", "minimum": 0, "maximum": 2**53 - 1},
+                    "text": STUDIO_WORDS, "at_ms": {"type": "integer", "minimum": 0, "maximum": MAX_WIRE_INT},
                 }, ("text", "at_ms"))}, ("webhook_event_id", "decision")),
     ),
     "radio_scripts": (

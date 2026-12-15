@@ -296,6 +296,16 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.voice.calls)
         self.assertFalse(self.store.due_signals(self.air.clock()))
 
+    async def test_history_cursor_fits_the_keeper_and_browser_integer_range(self):
+        from worker import TOOL_SPECS
+        await self.start()
+        current = self.event("window")
+        upper = 2**53 - 1
+        for name in ("radio_studio", "radio_studio_cue"):
+            self.assertEqual(TOOL_SPECS[name][1]["properties"]["before"]["maximum"], upper)
+        await self.run_tool("keeper", tool="radio_studio_cue", grant=current, before=upper)
+        await self.run_tool("keeper", tool="radio_studio_cue", grant=current, before=upper + 1, reject=True)
+
     async def test_group_recipient_name_is_not_a_broadcast_profile(self):
         await self.start(handoff=True)
         first = self.event("window")

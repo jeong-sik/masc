@@ -16,6 +16,10 @@ if TYPE_CHECKING:
     from air import AirEngine
 
 
+# This limit travels through the Keeper schema validator and JSON in the browser.
+MAX_WIRE_INT = 2**53 - 1
+
+
 class Decision(StrEnum):
     SPEAK = "speak"
     NOTE = "note"
@@ -92,7 +96,7 @@ class StudioDesk:
         return {"role": row["role"], "delivery_id": delivery, "state": state}
 
     def _history(self, args):
-        before = require_int(args["before"], "before", minimum=1, maximum=2**63 - 1) if "before" in args else None
+        before = require_int(args["before"], "before", minimum=1, maximum=MAX_WIRE_INT) if "before" in args else None
         rows = self.db.execute(
             """SELECT id,role,actor,decision,text,backchannel,next_role FROM radio_studio_turns
                WHERE (? IS NULL OR id<?) ORDER BY id DESC LIMIT ?""",
@@ -238,7 +242,7 @@ class StudioDesk:
                         raise Refusal("studio_no_overlap", "A reaction needs another speaker's preceding line")
                     raw = fields(args["backchannel"], ("text", "at_ms"))
                     cue = {"text": spoken(raw["text"], 80), "at_ms": require_int(
-                        raw["at_ms"], "at_ms", minimum=0, maximum=2**53 - 1)}
+                        raw["at_ms"], "at_ms", minimum=0, maximum=MAX_WIRE_INT)}
 
             self._retire(row)
             self.db.execute(

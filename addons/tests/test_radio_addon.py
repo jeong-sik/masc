@@ -107,8 +107,10 @@ class FakeVoice(VoiceSynthesizer):
         self.timings: list[SpeechTiming] = []
         self.on_before_finish = on_before_finish
 
-    async def synthesize(self, speaker: str, words: str, *, key: str = "", language: str = "ko",
+    async def synthesize(self, speaker: str, words: str, *, key: str = "", language: str = "ko", eligible=None,
                          timing: SpeechTiming = SpeechTiming.NORMAL) -> tuple[str | None, float]:
+        if eligible is not None and not eligible():
+            return None, 0.0
         self.calls.append((speaker, words))
         self.timings.append(timing)
         fname = f"fake_{len(self.calls)}_{os.urandom(4).hex()}.mp3"
@@ -7124,6 +7126,100 @@ models = ["runtime", "eleven_flash_v2_5"]
     async def ask_without_track(self):
         return await self.air.speak(actor="host-a", channel="main", text="What happened there?",
                                     ask_guest="guest-c", consent=True)
+
+    async def _traffic_desk(self):
+        path = self.data_dir / "traffic.json"
+        path.write_text('{"version":1,"source":"seoul_topis","interval_minutes":15,"channels":["main"]}')
+        path.chmod(0o600)
+        await self.air.traffic.refresh(self.air, self.data_dir, fetch=self._traffic_reading)
+
+    async def _traffic_reading(self, clock):
+        from traffic import Report, Speed
+        return Report(clock(), Speed(172, "서행"), Speed(115, "정체"))
+
+    async def test_panel_report_before_first_question_stays_inside_its_preparation_window(self):
+        self._buffer_discussion(160)
+        await self._traffic_desk()
+        turn = await self.ask_without_track()
+        self.assertNotIn("main", self.air.traffic.demand)
+        self.now += self.config.station.break_reminder_seconds
+        await self.air.tick()
+        self.assertIn("main", self.air.traffic.demand)
+        await self._traffic_desk()
+        report = await self.finish_current()
+        self.assertEqual(report["audio_file"], self.air.traffic.latest.filename)
+        self.assertIsNone(self.store.get_segment(turn["voice_segment"]["id"])["started_at"])
+        answer = await self.answer_panel(turn)
+        close = await self.air.speak(actor="host-a", channel="main", consent=True, text="Now I hear it.",
+                                     thread_id=turn["panel_ask"]["thread_id"], no_reply=True)
+        for item in (turn["voice_segment"], answer, close["voice_segment"]):
+            self.assertEqual((await self.finish_current())["id"], item["id"])
+
+    async def test_panel_report_after_a_finished_reply_leaves_the_microphone_with_the_host(self):
+        self._add_breaks()
+        await self._traffic_desk()
+        turn = await self.ask_without_track()
+        reply = await self.answer_panel(turn)
+        self.assertEqual((await self.finish_current())["id"], reply["id"])
+        self.assertEqual((await self.finish_current())["audio_file"], "station-notice.mp3")
+        self.assertNotIn("main", self.air.traffic.demand)
+        self.now += self.config.station.break_reminder_seconds
+        await self.air.tick()
+        self.assertIn("main", self.air.traffic.demand)
+        await self._traffic_desk()
+        report = await self.finish_current()
+        self.assertEqual(report["audio_file"], self.air.traffic.latest.filename)
+        self.assertTrue(self.store.panel_pickup_pending("main", report["programme_key"]))
+        self.assertEqual((await self.finish_current())["audio_file"], "station-notice.mp3")
+        self.assertTrue(self.store.panel_pickup_pending("main", report["programme_key"]))
+        close = await self.air.speak(actor="host-a", channel="main", consent=True, text="Now I hear it.",
+                                     thread_id=turn["panel_ask"]["thread_id"], no_reply=True)
+        self.assertEqual((await self.finish_current())["id"], close["voice_segment"]["id"])
+        self.assertFalse(self.store.panel_pickup_pending("main", report["programme_key"]))
+
+    async def test_panel_report_cannot_replace_a_live_guests_turn_after_a_long_wait(self):
+        self._add_breaks()
+        await self._traffic_desk()
+        turn = await self.ask_without_track()
+        await self.finish_current()
+        self.now += self.config.station.break_reminder_seconds
+        await self.air.tick()
+        self.assertNotIn("main", self.air.traffic.demand)
+        answer = await self.answer_panel(turn)
+        self.assertEqual((await self.finish_current())["id"], answer["id"])
+
+    async def test_panel_report_cannot_extend_preparation_when_the_clip_no_longer_fits(self):
+        self._buffer_discussion(88)
+        await self._traffic_desk()
+        turn = await self.ask_without_track()
+        self.now += 75
+        await self.air.tick()
+        await self._traffic_desk()
+        self.assertIsNotNone(self.air.traffic.latest)
+        self.assertEqual((await self.finish_current())["id"], turn["voice_segment"]["id"])
+        self.assertFalse(self.store.traffic_since("main", self.now - 100))
+
+    async def test_panel_report_demand_expires_when_the_guest_answers(self):
+        self._buffer_discussion(160)
+        await self._traffic_desk()
+        turn = await self.ask_without_track()
+        self.now += self.config.station.break_reminder_seconds
+        await self.air.tick()
+        self.assertIn("main", self.air.traffic.demand)
+        await self.answer_panel(turn)
+        with patch.object(self, "_traffic_reading") as fetch:
+            await self._traffic_desk()
+        fetch.assert_not_awaited()
+
+    async def test_panel_report_respects_listener_priority_even_during_preparation(self):
+        self._buffer_discussion(160)
+        await self._traffic_desk()
+        await self.ask_without_track()
+        self.store.add_listener_request(channel="main", listener_name="A", query_text="Next track",
+                                        now=self.now)
+        self.now += self.config.station.break_reminder_seconds
+        await self.air.tick()
+        self.assertNotIn("main", self.air.traffic.demand)
 
     def disable_auto_dj(self):
         self.cfg_path.write_text(self.cfg_path.read_text().replace(

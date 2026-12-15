@@ -2262,16 +2262,19 @@ class RadioStore:
             (f"panel_pickup:{channel}", channel, programme),
         )
 
-    def panel_pickup_pending(self, channel: str, programme: str) -> bool:
-        """An aired guest has handed the microphone back, with no presenter line yet."""
+    def panel_pickup(self, channel: str, programme: str) -> sqlite3.Row | None:
+        """The guest currently holding the mic or waiting for the presenter's return."""
         return self.db.execute(
-            """SELECT 1 FROM meta m JOIN segments r ON r.id=m.value
+            """SELECT r.status, r.ends_at FROM meta m JOIN segments r ON r.id=m.value
                JOIN panel_asks a ON a.reply_segment_id=r.id AND a.state='answered'
                  AND a.channel=r.channel AND a.thread_id=r.thread_id AND a.guest=r.speaker
                WHERE m.key=? AND r.channel=? AND r.programme_key=?
                  AND r.is_panel=1 AND r.status IN ('playing','finished')""",
             (f"panel_pickup:{channel}", channel, programme),
-        ).fetchone() is not None
+        ).fetchone()
+
+    def panel_pickup_pending(self, channel: str, programme: str) -> bool:
+        return self.panel_pickup(channel, programme) is not None
 
     def awaiting_panel_answer(
         self, channel: str, programme: str, cutoff: float, *, can_queue: Callable[[dict], bool],

@@ -15,6 +15,7 @@ from models import (
 )
 from news_wire import selected_article
 from patchbay_signal import event_id
+from shift_log import aired_dialogue
 from song_rotation import expand, used_today
 
 if TYPE_CHECKING:
@@ -353,7 +354,7 @@ class ScriptDesk:
         now = float(self.air.clock())
         show, start, end = ch.current_show(now, station.tz())
         if show and show.review_music_breaks and (key := self.air._programme_key(ch, now)):
-            return self.store.aired_dialogue(ch.id, start, end, key, row["author"], copy.get("thread_id"), now)
+            return aired_dialogue(self.store, ch.id, start, end, key, row["author"], copy.get("thread_id"), now)
         return None
 
     def list(self, actor: str | None, *, script_id: str | None, channel: str | None,

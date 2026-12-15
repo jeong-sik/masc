@@ -3088,7 +3088,8 @@ class RadioStore:
         return self.db.execute(
             """
             SELECT a.id, a.ask_segment_id, a.thread_id, a.turn_index, a.host, a.guest, a.state, a.updated_at AS decision_at,
-                   q.text AS question, q.status AS question_status, q.started_at AS asked_at, q.ends_at, q.rowid AS question_order,
+                   q.text AS question, q.status AS question_status, q.started_at AS asked_at, q.ends_at,
+                   q.rowid AS question_order,
                    r.text AS answer, r.status AS reply_status, r.started_at AS replied_at, r.ends_at AS reply_ended_at
             FROM panel_asks a
             JOIN segments q ON q.id = a.ask_segment_id AND q.channel = a.channel
@@ -3119,44 +3120,6 @@ class RadioStore:
             """,
             params,
         )
-
-    def aired_dialogue(self, channel: str, start: int, end: int, programme: str,
-                       host: str, thread: str | None, now: float) -> dict | None:
-        """The first and latest completed exchange, read afresh for a live review."""
-        def completed(turn):
-            return (turn["host"] == host and turn["state"] == AskState.ANSWERED
-                    and turn["question_status"] == turn["reply_status"] == SegmentStatus.FINISHED
-                    and turn["reply_ended_at"] is not None and turn["reply_ended_at"] <= now)
-
-        def spoken(turn):
-            return {k: turn[k] for k in ("turn_index", "host", "guest", "question", "answer")}
-
-        turns = [t for t in self.panel_turns(channel, start, end, airtime_key=programme)
-                 if start <= t["asked_at"] <= now and (not thread or t["thread_id"] == thread)]
-        # A song introduction need not have a thread. Select the latest question
-        # before checking completion, so a refusal cannot resurrect an old topic.
-        latest = max(turns, key=lambda t: (t["asked_at"], t["question_order"]), default=None)
-        if not latest or not completed(latest):
-            return None
-        music = self.db.execute(
-            """SELECT 1 FROM segments
-               WHERE channel=?1 AND kind='track' AND started_at BETWEEN ?2 AND ?3 AND started_at<ends_at
-               UNION ALL
-               SELECT 1 FROM interludes i JOIN segments s ON s.id=i.segment_id
-               WHERE i.music_at BETWEEN ?2 AND ?3 AND s.channel=?1 AND s.started_at IS NOT NULL
-                 AND i.music_at<s.ends_at LIMIT 1""",
-            (channel, latest["reply_ended_at"], now),
-        ).fetchone()
-        result = {
-            "thread_id": latest["thread_id"],
-            "latest": spoken(latest),
-            "music_since_reply": music is not None,
-        }
-        if latest["turn_index"] > 1:
-            opening = next((t for t in turns if t["thread_id"] == latest["thread_id"] and t["turn_index"] == 1), None)
-            if opening and completed(opening):
-                result["opening"] = spoken(opening)
-        return result
 
     def panel_recap(self, channel: str, start: int, end: int) -> dict | None:
         """Summarize the channel's aired exchanges, even after many intervening spots."""

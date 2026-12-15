@@ -1801,8 +1801,9 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         event = self.event(ref)
         song = self._second_cinema_song()
         for channel in ("cinema", "main"):
+            key = self.air._programme_key(self.cfg_live.station.channel(channel), self.now)
             track = self.store.enqueue_segment(channel=channel, kind=SegmentKind.TRACK, duration=180,
-                                               track_id=song, now=self.now)
+                                               track_id=song, programme_key=key, now=self.now)
             view = await self.call(EDITOR, "radio_scripts", grant=event)
             self.assertFalse(view["aired_dialogue"]["music_since_reply"])
             self.store.start_segment(track["id"], self.now)
@@ -1815,7 +1816,9 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         ref = await self.draft(track_id=None, text="누구 발소리였을까요?", ask_guest="guest-c",
                                thread_id=speech["thread_id"])
         event = self.event(ref)
-        spot = self.store.enqueue_segment(kind=SegmentKind.SPOT, duration=15, audio_file="station.mp3", now=self.now)
+        key = self.air._programme_key(self.cfg_live.station.channel("main"), self.now)
+        spot = self.store.enqueue_segment(kind=SegmentKind.SPOT, duration=15, audio_file="station.mp3",
+                                          programme_key=key, now=self.now)
         self.store.start_segment(spot["id"], self.now)
         self.store.record_interlude(spot["id"], self.now + 4)
         view = await self.call(EDITOR, "radio_scripts", grant=event)
@@ -1875,6 +1878,42 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         view = await self.call(EDITOR, "radio_scripts", grant=self.event(ref))
         self.assertNotIn("aired_dialogue", view)
         self.assertNotIn(answer, str(view))
+
+    async def test_review_does_not_revive_a_closed_channels_answer_on_reopening(self):
+        self.music_review_show()
+        _, _, answer = await self.aired_panel_pair()
+        await self.air.close_channel_runtime("main")
+        ref = await self.draft(text=REVISION, break_note="다시 방송합니다.")
+        view = await self.call(EDITOR, "radio_scripts", grant=self.event(ref))
+        self.assertNotIn("aired_dialogue", view)
+        self.assertNotIn(answer, str(view))
+        await self.call("host-a", "radio_script_cancel", **ref)
+        current, _, _ = await self.aired_panel_pair()
+        new = await self.draft(text=REVISION, break_note="새 대담을 마칩니다.")
+        view = await self.call(EDITOR, "radio_scripts", grant=self.event(new))
+        self.assertEqual(view["aired_dialogue"]["thread_id"], current["thread_id"])
+
+    async def test_review_omits_a_displaced_exchange_when_the_presenter_returns(self):
+        self.music_review_show()
+        _, _, answer = await self.aired_panel_pair()
+        other = self.store.enqueue_segment(kind=SegmentKind.VOICE, speaker="host-b",
+                                           duration=5, programme_key="other", now=self.now)
+        self.store.start_segment(other["id"], self.now)
+        self.now += 5
+        self.store.finish_segment(other["id"], now=self.now)
+        ref = await self.draft(text=REVISION, break_note="다시 방송합니다.")
+        view = await self.call(EDITOR, "radio_scripts", grant=self.event(ref))
+        self.assertNotIn("aired_dialogue", view)
+        self.assertNotIn(answer, str(view))
+
+    async def test_review_excludes_completed_turns_before_an_explicit_stop(self):
+        self.music_review_show()
+        await self.aired_panel_pair()
+        await self.call("host-a", "radio_control", channel="main", command="stop")
+        await self.presenter_holds_floor()
+        ref = await self.draft(text=REVISION, break_note="새로 시작했습니다.")
+        view = await self.call(EDITOR, "radio_scripts", grant=self.event(ref))
+        self.assertNotIn("aired_dialogue", view)
 
     async def test_panel_break_survives_an_operator_schedule_edit_and_restart(self):
         slot = {"start_hour": 0, "end_hour": 24, "title": "저녁 대담", "panelists": ["guest-c"], "host": "host-a"}

@@ -37,6 +37,8 @@ Read the actual exchange before a follow-up. A host reads `channel.panel_thread`
 
 ## 원고를 보내고 다시 읽는 방법
 
+`channel.show.review_music_breaks`가 켜져 있으면 진행자가 질문과 곡을 분리합니다. 덜 풀린 대목은 먼저 되묻습니다. 음악으로 넘어갈 때는 `break_note`에 대화에서 무엇이 달라졌고 무엇이 남았는지, 지금 곡이 필요한 이유를 씁니다. 검수자는 `history[0].copy.break_note`를 실제 대화와 비교하고 빈틈을 짚어 주세요. 이 제작 메모는 읽어 주지 않습니다. 검수 통과 알림을 받았으면 예약을 확인하고 다음 대담을 준비하세요.
+
 준비한 원고는 `delivery="scripted"`로 검수에 보냅니다. 기본값은 `channel.script_delivery`에 있습니다. 즉흥 대화에는 `delivery="ad_lib"`을 쓸 수 있습니다. 반려된 원고는 수정한 뒤 다시 검수받습니다.
 
 - 진행자는 확인한 녹음의 `track_id`와 소개를 함께 제출합니다. 초안부터 가수·곡명과 녹음을 구별하는 버전을 방송 언어로 자연스럽게 씁니다. 카탈로그 표기를 그대로 읽을 때는 `{song}`을 사용합니다. 감상 포인트 `listen_for`는 `radio_speak`에서 받습니다. `radio_play`는 소개를 `intro`로 받습니다.

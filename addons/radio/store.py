@@ -112,6 +112,7 @@ CREATE TABLE IF NOT EXISTS channel_slots (
     topic TEXT NOT NULL DEFAULT '',
     sound TEXT NOT NULL DEFAULT '',
     panelists_json TEXT NOT NULL DEFAULT '[]',
+    review_music_breaks INTEGER NOT NULL DEFAULT 0,
     updated_at REAL NOT NULL,
     PRIMARY KEY (channel_id, start_hour)
 );
@@ -517,6 +518,9 @@ class RadioStore:
         self.db.executescript(SCHEMA)
         self._migrate_schema()
         with self.transaction():
+            slots = {row["name"] for row in self.db.execute("PRAGMA table_info(channel_slots)")}
+            if "review_music_breaks" not in slots:
+                self.db.execute("ALTER TABLE channel_slots ADD COLUMN review_music_breaks INTEGER NOT NULL DEFAULT 0")
             holds = {row["name"] for row in self.db.execute("PRAGMA table_info(news_initial_conflicts)")}
             if "sources_json" not in holds:
                 self.db.execute("ALTER TABLE news_initial_conflicts ADD COLUMN sources_json TEXT")
@@ -864,6 +868,8 @@ class RadioStore:
                 entry["topic"] = row["topic"]
             if row["sound"]:
                 entry["sound"] = row["sound"]
+            if row["review_music_breaks"]:
+                entry["review_music_breaks"] = True
             grouped.setdefault(row["channel_id"], []).append(entry)
         return grouped
 
@@ -878,12 +884,13 @@ class RadioStore:
                     """
                     INSERT INTO channel_slots(
                         channel_id, slot_index, start_hour, end_hour, title, host, credit,
-                        concept, topic, sound, panelists_json, updated_at
-                    ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        concept, topic, sound, panelists_json, review_music_breaks, updated_at
+                    ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         cid, s.index, s.start_hour, s.end_hour, s.title, s.host, s.credit,
-                        s.concept, s.topic, s.sound, json.dumps(list(s.panelists), ensure_ascii=False), ts,
+                        s.concept, s.topic, s.sound, json.dumps(list(s.panelists), ensure_ascii=False),
+                        int(s.review_music_breaks), ts,
                     ),
                 )
         return self.list_channel_slots(cid).get(cid, [])

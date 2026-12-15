@@ -1373,6 +1373,18 @@ authorize a review. No editor name or group membership belongs in station data.
    A channel stop cancels outstanding copy. Old-show decisions cannot air
    in another show.
 
+For a conversation-led show, wire the reviewer and presenter returns first,
+then set `review_music_breaks = true` on that `[[channels.shows]]` entry
+or the corresponding slot in `radio_configure` with `set_schedule`.
+Presenters ask questions without a song. Submit a separate scripted introduction
+with a private `break_note` explaining what changed, what remains open or why
+the guest is unavailable. The reviewer reads `history[0].copy.break_note`.
+Revising the note alone requires the full spoken text and fresh consent. Keep
+the note out of the spoken text. An existing track under review or queued for
+this presenter and occurrence holds the next music break until it starts or is
+cancelled. The option governs new presenter submissions. Operator overrides,
+relief and automatic playout keep their own rules.
+
 Use `radio_scripts(script_id=...)` to see the submission, feedback, reviewer,
 revisions and separate voice and track states. The latest `delivery` includes
 its `delivery_id`, kind, pending/retained/failed/withdrawn status, attempts and any failure

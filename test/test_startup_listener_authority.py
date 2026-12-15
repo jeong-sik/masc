@@ -101,7 +101,7 @@ class StartupListenerAuthority(unittest.TestCase):
             env = {k: v for k, v in os.environ.items()
                    if k in ('PATH', 'LANG', 'LC_ALL', 'USER', 'SHELL', 'CAML_LD_LIBRARY_PATH')}
             env.update(HOME=str(home), XDG_CONFIG_HOME=str(xdg), TMPDIR=str(run),
-                       MASC_BASE_PATH=str(base), MASC_BASE_PATH_LEASE_DIR=str(lease),
+                       MASC_BASE_PATH_LEASE_DIR=str(lease),
                        MASC_ASSETS_DIR=str(root / 'assets'),
                        MASC_KEEPER_AUTONOMOUS_ENABLED='false')
             yield root, base, run, env

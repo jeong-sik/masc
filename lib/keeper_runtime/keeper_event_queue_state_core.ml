@@ -608,15 +608,10 @@ let mark_transition_projected ~transition_id ~retain_previous state =
   in
   match matching with
   | [ entry ] ->
-    (* #38527: the retiring projection is the only moment the prior receipt
-       can be judged. A standing asker -- today, a durable paused-work
-       disposition receipt keyed by the same operation id, which re-asks by
-       [prior_disposition_by_operation_id] -- says the receipt stays; every
-       receipt nobody can re-ask (each turn-completion ack, each
-       superseded-occurrence cancellation) is dropped here instead of
-       accumulating, because the reaction ledger is where its delivery stays
-       answerable. The newest receipt still lives in [last_transition], which
-       the [projected_dispositions] reader folds in. *)
+    (* The caller checks retention when a receipt leaves the full slot.
+       An HTTP operator or a paused operation can still replay a compact
+       receipt by id. Automated events with no such caller stay answerable
+       through their reaction ledger. *)
     let open Result.Syntax in
     let* retain =
       match state.last_transition with

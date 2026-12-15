@@ -156,7 +156,9 @@ Agent Core 응답 하나는 usage 토큰이 있으면 `Raw_observation Per_reque
 - 파서: `usage.opencode`가 있음, 없음, 필드가 모두 무효, 모르는 `billing_source`, 음수 값. 스트림(stop 청크에 실린 usage와 `choices`가 빈 청크)과 비스트림 각각.
 - `overlay_delta_usage`: gateway 값만 담은 delta가 버려지지 않는다.
 - 장부: `Per_request` 행에는 값이 있고 `Resolved_*`·`Usage_scope_unavailable` 행은 `null`. AfterTurn에서 행까지 한 번 통과하는 시험을 하나 둔다.
-- 합계: 같은 턴의 `Resolved_delta`·`Resolved_attempt_delta` 행이 있어도 `allowance`가 두 번 더해지지 않는다. `billing_source`가 `null`인 행은 "allowance 없음"에 세지 않는다.
+- 같은 턴에 `Resolved_delta`·`Resolved_attempt_delta` 행이 있어도 `allowance`는 한 번만 더해진다.
+- `Per_request` 행에 `gateway_list_cost_usd`만 있으면 `billing_source`가 `null`인 묶음에서 `requests`만 1 늘어난다. 이 요청 한 건은 "allowance 없음"에 포함된다.
+- `gateway_allowance_usd`가 0이면 `requests`와 `requests_with_allowance`가 각각 1 늘어난다. 세 필드가 모두 없거나 `null`인 행은 집계에서 빠진다.
 
 ## 정한 것
 

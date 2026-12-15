@@ -316,7 +316,7 @@ let test_pending_queue_and_unavailable () =
   let submitted =
     match
       Keeper_approval_queue.submit_pending
-        ~keeper_name:"sangsu"
+        ~keeper_name:"gate-fixture-keeper"
         ~tool_name:"masc_git_push"
         ~input:(`Assoc [ "branch", `String "feat/x"; "token", `String synthetic_token ])
         ~call_summary:(Some "Push branch feat/x")
@@ -406,7 +406,7 @@ let test_pending_queue_and_unavailable () =
     "approvalId"
     submitted.Keeper_approval_queue_result.approval_id
     (item |> member "approvalId" |> to_string);
-  Alcotest.(check string) "keeperName" "sangsu" (item |> member "keeperName" |> to_string);
+  Alcotest.(check string) "keeperName" "gate-fixture-keeper" (item |> member "keeperName" |> to_string);
   Alcotest.(check string) "toolName" "masc_git_push" (item |> member "toolName" |> to_string);
   Alcotest.(check int) "sequence" 1 (item |> member "sequence" |> to_int);
   Alcotest.(check int) "turnId" 5 (item |> member "turnId" |> to_int);
@@ -470,7 +470,7 @@ let test_approval_rules_and_unavailable () =
   (match
      Rules.upsert_rule
        ~base_path
-       ~keeper_name:"sangsu"
+       ~keeper_name:"gate-fixture-keeper"
        ~tool_name:"tool_a"
        ~input:(`Assoc [ "k", `String "v1" ])
        ~created_by:"admin-1"
@@ -484,7 +484,7 @@ let test_approval_rules_and_unavailable () =
   (match
      Rules.upsert_rule
        ~base_path
-       ~keeper_name:"sangsu"
+       ~keeper_name:"gate-fixture-keeper"
        ~tool_name:"tool_b"
        ~input:(`Assoc [ "k", `String "v2" ])
        ~created_by:"admin-2"
@@ -567,7 +567,7 @@ let test_recent_resolved_paging_and_clamping () =
          ~attempt:Audit.First_resolved_append
          ~resolved_at:(now -. offset)
          ~id
-         ~keeper_name:"sangsu"
+         ~keeper_name:"gate-fixture-keeper"
          ~tool_name:"masc_deploy"
          ~turn_id:10
          ~task_id:"task-9"
@@ -742,7 +742,7 @@ let test_warm_cache_hit_force_and_invalidation () =
        ~attempt:Audit.First_resolved_append
        ~resolved_at:now
        ~id:"ap-live-write"
-       ~keeper_name:"sangsu"
+       ~keeper_name:"gate-fixture-keeper"
        ~tool_name:"masc_write"
        ~decision_source:Rules_types.Human_operator
        ~decision:Rules_types.Decision.Approve

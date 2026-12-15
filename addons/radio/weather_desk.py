@@ -78,7 +78,9 @@ class WeatherDesk:
         self.home: Path | None = None
         self.channels = frozenset()
         self.latest: Edition | None = None
-        self.previous: Edition | None = None
+        # Adjacent observation hours overlap. A national-only cut can
+        # already be playing on another channel when the closing arrives.
+        self.cuts: dict[str, Edition] = {}
         self.next_check = 0.0
 
     def configure(self, channels: frozenset[str]):
@@ -86,7 +88,8 @@ class WeatherDesk:
             self.channels = channels
             self.next_check = 0.0
             if not channels:
-                self.latest = self.previous = None
+                self.latest = None
+                self.cuts.clear()
 
     def _reconcile(self):
         if self.home is not None:
@@ -106,10 +109,9 @@ class WeatherDesk:
     def playing(self, segment: dict, now: float) -> Edition | None:
         if segment["channel"] not in self.channels:
             return None
-        for edition in (self.latest, self.previous):
-            if (edition and segment.get("audio_file") == edition.audio.clip.filename
-                    and edition.current(now)):
-                return edition
+        edition = self.cuts.get(segment.get("audio_file"))
+        if edition and edition.current(now):
+            return edition
         return None
 
     def fill(self, store, channel: str, now: float, remaining: float | None):
@@ -135,8 +137,7 @@ class WeatherDesk:
     async def refresh(self, air, home: Path, *, fetch=fetch_observations, render=None):
         self.home = home
         now = air.clock()
-        if self.previous and not self.previous.current(now):
-            self.previous = None
+        self.cuts = {name: cut for name, cut in self.cuts.items() if cut.current(now)}
         self._reconcile()
         if now < self.next_check or not self.channels or air.store.mode() != PlaybackMode.LIVE:
             return
@@ -167,9 +168,8 @@ class WeatherDesk:
                     and self.latest.audio.clip.filename == audio.clip.filename)
             if same and self.latest.audio.endings.keys() >= audio.endings.keys():
                 return
-            if not same:
-                self.previous = self.latest
             self.latest = Edition.build(report, audio)
+            self.cuts[audio.clip.filename] = self.latest
             self.next_check = report.observed + 3600
             for channel in self.channels:
                 if same:

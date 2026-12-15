@@ -162,7 +162,34 @@ class WeatherTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first["ends_at"], second["ends_at"])
         self.assertIn("159", second["weather"]["endings"])
         self.assertIsNone(self.desk.fill(self.db, "main", self.now, None))
-        self.assertIsNone(self.desk.previous)
+
+    async def test_slow_closing_keeps_both_earlier_audio_cuts_until_they_expire(self):
+        await self.update()
+        self.now = AT + 3658
+        await self.air.tick()
+        current = self.air.public_on_air("main")["playing"]
+        self.fetch.return_value = table(15)
+        self.now += 2
+        short = {"channel": "main", "audio_file": "weather-national.mp3"}
+
+        async def stalled(voice, report, eligible, *, publish):
+            audio = self.make_voice(voice, report, eligible)
+            first = replace(audio.clip, filename=short["audio_file"], duration=13)
+            publish(replace(audio, clip=first, endings={}))
+            self.now += 8
+            return audio
+
+        with patch("weather_desk.prepare", stalled):
+            await self.desk.refresh(self.air, self.home, fetch=self.fetch)
+        still = self.air.public_on_air("main")["playing"]
+        self.assertEqual(still["id"], current["id"])
+        self.assertEqual(still["weather"], current["weather"])
+        self.assertEqual(self.desk.playing(short, self.now).on_air()["endings"], {})
+        self.assertEqual(self.desk.catalog("main", self.now)["observed_at"], AT + 3600)
+        self.assertIsNone(self.desk.playing(short, AT + 3600 + VALID_FOR))
+        self.desk.configure(frozenset())
+        self.desk.configure(frozenset({"main"}))
+        self.assertIsNone(self.desk.playing(short, self.now))
 
     async def test_disabled_weather_cannot_reappear_when_a_late_region_finishes(self):
         async def withdrawn(voice, report, eligible, *, publish):

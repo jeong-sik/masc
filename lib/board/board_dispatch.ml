@@ -730,12 +730,6 @@ let read_post_for_evidence ~reader ~post_id =
 let get_post ~reader ~post_id =
   read_post ~reader ~post_id |> Result.map_error Board.board_error_of_read_error
 
-let list_posts_by_run_origin_unchecked () =
-  let store = backend () in Board.list_posts_by_run_origin store
-
-let list_posts_by_run_origin ~reader () =
-  list_posts_by_run_origin_unchecked () |> List.filter (Board_access.can_read ~reader)
-
 let find_post_by_run_id_unchecked ~run_id =
   let store = backend () in Board.find_post_by_run_id store ~run_id
 

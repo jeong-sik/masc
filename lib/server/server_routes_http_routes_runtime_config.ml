@@ -506,43 +506,6 @@ let add_routes router =
              Keeper_api_types.respond_error
                ~status:(runtime_config_path_error_status msg)
                ~request:req reqd msg)
-  (* Typed read of the active fusion config for the settings
-     editor. [Fusion_config_loader.load] returns [Ok disabled] when runtime.toml
-     or its [fusion] section is absent, and [Error] only when an existing section
-     fails to parse/validate (a broken on-disk config), which surfaces as 500. *)
-  |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/runtime/config/fusion" (fun state _agent_name req reqd ->
-           let base_path = (Mcp_server.workspace_config state).base_path in
-           let runtime_config_path = Fusion_config_loader.runtime_toml_path ~base_path in
-           (* The config and its revision come from one read, so the revision a
-              client sends back names exactly the text it was shown. *)
-           match Runtime.load_config_observation ~runtime_config_path () with
-           | Error msg ->
-             Keeper_api_types.respond_error
-               ~status:(runtime_config_path_error_status msg)
-               ~request:req reqd msg
-           | Ok observation ->
-             (match Otoml.Parser.from_string observation.source_text with
-              | exception Otoml.Parse_error (_, msg) ->
-                Keeper_api_types.respond_error ~status:`Internal_server_error ~request:req reqd
-                  ("runtime.toml parse error: " ^ msg)
-              | toml ->
-                (match Fusion_config.of_toml toml with
-                 | Ok config ->
-                   Http.Response.json_value ~compress:true ~request:req
-                     (`Assoc
-                       [ ("generated_at", `String (Masc_domain.now_iso ()))
-                       ; ( "source_revision"
-                         , `String
-                             (Runtime.config_source_revision_to_string
-                                observation.source_revision) )
-                       ; ("config", Fusion_config_json.to_yojson config)
-                       ])
-                     reqd
-                 | Error errors ->
-                   Keeper_api_types.respond_error ~status:`Internal_server_error ~request:req reqd
-                     ("fusion config invalid: "
-                      ^ String.concat "; "
-                          (List.map Fusion_config.config_error_message errors)))))
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/runtime/config/fusion" (fun state agent_name req reqd ->
            Http.Request.read_body_async reqd (fun body_str ->
              match parse_fusion_edit_body body_str with

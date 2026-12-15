@@ -451,13 +451,8 @@ let terminal_of_delivery_failure failure ~content =
    Eio 구조적 취소(Cancelled)는 재전파한다(record_recovery_stimulus_turn_started 패턴).
    Paused 키퍼는 강제 재개하지 않는다(board wake와 동일 보수적 기본값, wakeup_keeper가
    Running 항목만 깨움) — 결과는 board/chat 영속으로 남는다. *)
-(* Push the registry delta to the dashboard fusion-runs
-   panel so a [Running] card flips to completed/failed live (no polling). Reads
-   the canonical run back from the registry and serializes it through the shared
-   [Fusion_run_registry.run_to_yojson] so the SSE payload matches the HTTP list
-   endpoint exactly. Like wake, this is best-effort: a broadcast failure must not
-   abort the fusion sink, so every non-cancel exception is swallowed + logged
-   (mirrors Keeper_chat_broadcast). An unknown run_id is a no-op. *)
+(* The event and the run detail endpoint share the registry serializer.
+   Add-ons also receive a hint for changes to the global registry. *)
 let broadcast_run_status ~registry ~run_id =
   try
     match Fusion_run_registry.get registry ~run_id with

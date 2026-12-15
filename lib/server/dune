@@ -98,7 +98,7 @@
   masc.native_file_change
   masc.rocq_registry
   masc.dashboard_rocq
-  ;; GET /api/v1/dashboard/fusion-runs names
+  ;; GET /api/v1/dashboard/fusion-runs/:run_id names
   ;; Fusion_run_registry directly; dune does not re-export it through the masc
   ;; dep, so masc_server lists masc.fusion_core explicitly.
   masc.fusion_core

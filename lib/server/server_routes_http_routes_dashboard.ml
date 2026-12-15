@@ -27,14 +27,6 @@ let exact_lane_run_page_default = Retained_lane_runs.page_default
 let exact_lane_run_page_max = Retained_lane_runs.page_max
 let exact_lane_run_detail_prefix = "/api/v1/dashboard/exact-lane-runs/"
 
-let fusion_run_list_response ~reader ~reads_keeper ~registry =
-  Server_dashboard_fusion_run_projection.list_response
-    ~reader
-    ~reads_keeper
-    ~generated_at:(Masc_domain.now_iso ())
-    ~registry
-;;
-
 let fusion_run_detail_response ~reader ~reads_keeper ~registry ~path =
   Server_dashboard_fusion_run_projection.detail_response
     ~reader
@@ -193,7 +185,6 @@ module For_testing = struct
   let exact_lane_run_permission = exact_lane_run_permission
   let runtime_probe_read_permission = runtime_probe_read_permission
   let fusion_run_detail_response = fusion_run_detail_response
-  let fusion_run_list_response = fusion_run_list_response
 end
 
 (* The tool-quality read index could not be read; carries the index's detail
@@ -313,21 +304,7 @@ let add_routes ~sw ~clock router =
            in
            Http.Response.json_value ~compress:true ~request:req ~extra_headers:(Server_timing.extra_header timing) json reqd
        )
-  (* read-only snapshot of the in-memory fusion run registry
-     (in-progress + recently completed). The fusion panel fetches this on load and
-     re-fetches on the [fusion_run_status] SSE event. Registry reads are O(runs)
-     in-memory, so no Dashboard_cache layer; each run serializes through the shared
-     Fusion_run_registry.run_to_yojson so the shape matches the SSE delta. *)
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/fusion-runs" (fun state req reqd ->
-         Server_auth.with_board_access (fun reader _actor ->
-         let json =
-           fusion_run_list_response
-             ~reader
-             ~reads_keeper:(Server_auth_context.current_private_reader ())
-             ~registry:(Fusion_run_registry.global ())
-         in
-         Http.Response.json_value ~compress:true ~request:req json reqd
-       ))
+  (* Add-ons export an individual run with its original Board evidence. *)
   |> Server_route.prefix_get Server_route.Ready_read_signed_in
        Server_dashboard_fusion_run_projection.detail_prefix
        (fun state req reqd ->

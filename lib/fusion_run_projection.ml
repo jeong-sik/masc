@@ -25,8 +25,6 @@ type historical_reference =
   ; created_at : float
   }
 
-module Run_ids = Set.Make (String)
-
 let has_exact_fusion_origin ~run_id (post : Board.post) =
   match post.origin with
   | Some { source = Some source; fusion_run_id = Some origin_run_id; _ } ->
@@ -48,23 +46,6 @@ let evidence_of_run ~post (run : Fusion_run_registry.run) =
     | None, Fusion_run_registry.Completed _ -> Absent
   in
   { status; post }
-
-let readable_runs ~reads_keeper runs =
-  List.filter (fun (run : Fusion_run_registry.run) -> reads_keeper run.keeper) runs
-
-let historical_evidence_from_posts ~runs ~posts =
-  let retained =
-    Run_ids.of_list
-      (List.map (fun (run : Fusion_run_registry.run) -> run.run_id) runs)
-  in
-  List.filter_map
-    (fun (post : Board.post) ->
-      match post.origin with
-      | Some { source = Some "fusion"; fusion_run_id = Some run_id; _ }
-        when not (Run_ids.mem run_id retained) ->
-          Some (historical_reference_of_post ~run_id post)
-      | Some _ | None -> None)
-    posts
 
 let lookup_run ~reads_keeper ~find_run ~find_post ~run_id =
   match find_run ~run_id with

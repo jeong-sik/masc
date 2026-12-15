@@ -1,6 +1,4 @@
-(** Read-only helpers for the Fusion run registry and its Board evidence.
-    The REST list and detail projections share the same Keeper visibility
-    rules and require an exact Board origin. *)
+(** Match a retained Fusion run or an exact Board reference for a detail request. *)
 
 type evidence_status =
   | Recorded
@@ -45,20 +43,6 @@ val evidence_of_run :
 (** Classify [post] against [run.status]:
     [Some _] -> {!Recorded}; [None, Running] -> {!Pending};
     [None, Completed _] -> {!Absent}. *)
-
-val readable_runs :
-  reads_keeper:(string -> bool) ->
-  Fusion_run_registry.run list ->
-  Fusion_run_registry.run list
-(** Keep only runs whose Keeper [reads_keeper] admits (RFC D6). *)
-
-val historical_evidence_from_posts :
-  runs:Fusion_run_registry.run list ->
-  posts:Board.post list ->
-  historical_reference list
-(** Project Board posts carrying an exact fusion origin whose [run_id] is NOT
-    among [runs]. Callers must pass every retained run (not only readable runs)
-    so retained runs of hidden Keepers are never leaked as historical evidence. *)
 
 val lookup_run :
   reads_keeper:(string -> bool) ->

@@ -7,14 +7,12 @@
 val install :
   Agent_types.t -> Agent_input_request.pending -> (unit, Error.t) result
 
-type acceptance = Accepted | Replaced
-
 (** Accept this turn's optional hook message. A current wait and its
-    observation commit together. [Replaced] leaves a newer owner untouched
-    and suppresses the stale observation. *)
+    observation commit together. If a reply already cleared the wait, append
+    the hook output after that reply. A new owner stops preparation. *)
 val accept :
   Agent_types.t -> Agent_input_request.pending option -> message:Types.message option ->
-  (acceptance, Error.t) result
+  (unit, Error.t) result
 
 val respond :
   Agent_types.t -> Agent_input_request.pending ->

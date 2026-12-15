@@ -194,15 +194,25 @@ module Input =
 
   (** val accept :
       ('a1 option -> 'a1 -> ('a1, 'a2) result) -> 'a1 option -> 'a1 option ->
-      (unit -> 'a3) -> ('a3 -> (unit, 'a4) result) -> ('a3, 'a4) acceptance **)
+      bool -> (unit -> 'a3) -> ('a3 -> (unit, 'a4) result) -> ('a3, 'a4)
+      acceptance **)
 
-  let accept claim prior current build write =
+  let accept claim prior current output build write =
     match prior with
     | Some expected ->
-      (match commit (fun _ -> build ()) write (claim current expected) with
-       | Refused _ -> Superseded
-       | Unwritten err -> Blocked err
-       | Stored next -> Applied next)
+      (match current with
+       | Some _ ->
+         (match commit (fun _ -> build ()) write (claim current expected) with
+          | Refused _ -> Superseded
+          | Unwritten err -> Blocked err
+          | Stored next -> Applied next)
+       | None ->
+         let next = build () in
+         if output
+         then (match write next with
+               | Ok _ -> Applied next
+               | Error err -> Blocked err)
+         else Applied next)
     | None ->
       (match current with
        | Some _ -> Superseded

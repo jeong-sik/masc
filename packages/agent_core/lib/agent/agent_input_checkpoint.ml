@@ -40,20 +40,19 @@ let apply agent next =
   agent.pending_input <- None
 ;;
 
-type acceptance = Accepted | Replaced
-
 let accept agent expected ~message =
   match expected, message with
-  | None, None -> Ok Accepted
+  | None, None -> Ok ()
   | _ ->
     with_agent_lock agent (fun () ->
       let build () =
         match message with None -> agent.state | Some msg -> append agent.state msg in
-      match Input.accept claim expected agent.pending_input build
+      match Input.accept claim expected agent.pending_input (Option.is_some message) build
               (persist agent ~pending_input:None) with
-      | Superseded -> Ok Replaced
+      | Superseded ->
+        Error (Error.Internal "input owner changed during turn preparation")
       | Blocked error -> Error error
-      | Applied next -> apply agent next; Ok Accepted)
+      | Applied next -> apply agent next; Ok ())
 ;;
 
 let respond agent supplied ~message =

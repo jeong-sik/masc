@@ -83,7 +83,8 @@ module Input :
 
   val accept :
     ('a1 option -> 'a1 -> ('a1, 'a2) result) -> 'a1 option -> 'a1 option ->
-    (unit -> 'a3) -> ('a3 -> (unit, 'a4) result) -> ('a3, 'a4) acceptance
+    bool -> (unit -> 'a3) -> ('a3 -> (unit, 'a4) result) -> ('a3, 'a4)
+    acceptance
  end
 
 module Slot :

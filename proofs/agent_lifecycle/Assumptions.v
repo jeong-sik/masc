@@ -58,6 +58,8 @@ Print Assumptions Input.no_previous_wait.
 Print Assumptions Input.replacement_untouched.
 Print Assumptions Input.acceptance_iff.
 Print Assumptions Input.failure_blocks.
+Print Assumptions Input.answered_during_hook.
+Print Assumptions Input.answered_without_output.
 Print Assumptions Slot.refused_preserves.
 Print Assumptions Slot.enter_iff.
 Print Assumptions Slot.no_reentry.

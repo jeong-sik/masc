@@ -550,14 +550,21 @@ Inductive acceptance :=
     wait it needs no extra checkpoint. Otherwise save that output and the
     removal of the original wait in one operation. *)
 Definition accept (claim : option P -> P -> result P R) (prior current : option P)
-    (build : unit -> State) (write : State -> result unit E) :=
-  match prior with
-  | None =>
-    match current with
-    | None => Applied (build tt)
-    | Some _ => Superseded
-    end
-  | Some expected =>
+    (output : bool) (build : unit -> State) (write : State -> result unit E) :=
+  match prior, current with
+  | None, None => Applied (build tt)
+  | None, Some _ => Superseded
+  | Some _, None =>
+    (* A reply arrived while the hook ran. Its message is already part of
+       [build]. Persist only if the hook has another observation to add. *)
+    let next := build tt in
+    if output then
+      match write next with
+      | Success _ => Applied next
+      | Failure err => Blocked err
+      end
+    else Applied next
+  | Some expected, Some _ =>
     match commit (fun _ => build tt) write (claim current expected) with
     | Refused _ => Superseded
     | Unwritten err => Blocked err
@@ -565,42 +572,48 @@ Definition accept (claim : option P -> P -> result P R) (prior current : option 
     end
   end.
 
-Theorem no_previous_wait build write :
-  accept settle None None build write = Applied (build tt).
+Theorem no_previous_wait output build write :
+  accept settle None None output build write = Applied (build tt).
 Proof. reflexivity. Qed.
 
-Theorem replacement_untouched prior p build write :
+Theorem replacement_untouched prior p output build write :
   (forall expected, prior = Some expected -> key p <> key expected) ->
-  accept settle prior (Some p) build write = Superseded.
+  accept settle prior (Some p) output build write = Superseded.
 Proof.
   intro H. destruct prior as [old|]; [|reflexivity].
   unfold accept. rewrite (stale_refused p old (H old eq_refl)). reflexivity.
 Qed.
 
-Theorem acceptance_iff previous current build write next :
-  accept settle (Some previous) current build write = Applied next <->
-  (exists owned, current = Some owned /\ key owned = key previous) /\
-  next = build tt /\ write next = Success tt.
+Theorem acceptance_iff previous current output build write next :
+  accept settle (Some previous) (Some current) output build write = Applied next <->
+  key current = key previous /\ next = build tt /\ write next = Success tt.
 Proof.
   unfold accept.
-  destruct (settle current previous) as [p|r] eqn:H; cbn [commit].
-  - apply settle_iff in H as [Owner Key].
-    destruct (write (build tt)) as [[]|e] eqn:S.
-    + split.
-      * intro K. inversion K; subst. split; [eauto|auto].
-      * intros [_ [-> _]]. reflexivity.
-    + split; [discriminate|]. intros [_ [-> K]]. congruence.
-  - split; [discriminate|]. intros [[p [-> Eq]] _].
+  destruct (settle (Some current) previous) as [p|r] eqn:H; cbn [commit].
+  - apply settle_iff in H as [Owner Key]. inversion Owner; subst.
+    destruct (write (build tt)) as [[]|e] eqn:S; intuition congruence.
+  - split; [discriminate|]. intros [Eq _].
     rewrite (canonical_only _ _ Eq) in H. discriminate.
 Qed.
 
-Theorem failure_blocks p build write err :
+Theorem failure_blocks p output build write err :
   write (build tt) = Failure err ->
-  accept settle (Some p) (Some p) build write = Blocked err.
+  accept settle (Some p) (Some p) output build write = Blocked err.
 Proof.
   intro H. unfold accept. rewrite (canonical_only p p eq_refl).
   cbn [commit]. now rewrite H.
 Qed.
+
+Theorem answered_during_hook p build write next :
+  accept settle (Some p) None true build write = Applied next <->
+  next = build tt /\ write next = Success tt.
+Proof.
+  unfold accept. destruct (write (build tt)) as [[]|e] eqn:S; intuition congruence.
+Qed.
+
+Theorem answered_without_output p build write :
+  accept settle (Some p) None false build write = Applied (build tt).
+Proof. reflexivity. Qed.
 End Prepare.
 End Owner.
 End Input.

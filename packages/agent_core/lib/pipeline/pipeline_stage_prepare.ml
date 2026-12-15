@@ -31,8 +31,8 @@ let stage_input ?raw_trace_run ?clock ~turn agent =
   (* The callback answers the new question. If this turn resumes a wait,
      persist the answer and consumption together before publishing. *)
   let accept ?message ?(after = Fun.id) () =
-    let* result = Agent_input_checkpoint.accept agent previous_pending ~message in
-    (match result with Accepted -> after () | Replaced -> ());
+    let* () = Agent_input_checkpoint.accept agent previous_pending ~message in
+    after ();
     Ok ()
   in
   match before_decision with

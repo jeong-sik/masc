@@ -480,6 +480,52 @@ let test_restored_owner_while_saving () =
      saved.messages = (Agent.state restored).messages)
 ;;
 
+let test_wait_answered_inside_hook ?(refuse=false) ~nudge () =
+  with_input_checkpoint @@ fun path ->
+  Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
+  let old : Hooks.elicitation_request = {question="previous";schema=None;timeout_s=None} in
+  let next = {old with question="next"} in
+  let during = ref None and prepared = ref false in
+  let options = {Agent.default_options with hooks={Hooks.empty with
+    before_turn=Some (fun _ -> Hooks.ElicitInput old)}} in
+  let waiting = Agent.create ~media_store:(History.Memory_store.create ()) ~net:env#net
+      ~config:(Types.default_config ~model:"input-only") ~options () in
+  ignore (Agent.run ~sw waiting "initial");
+  let pending = Option.get (Agent.pending_input waiting) in
+  let answer () =
+    let result = Agent.provide_input (Option.get !during) pending Hooks.Declined in
+    Alcotest.(check bool) "first wait answered" true (result = Ok ()) in
+  let options = {Agent.default_options with
+    hooks={Hooks.empty with
+      before_turn=Some (fun _ ->
+        if nudge then (answer (); Hooks.Nudge "later") else Hooks.ElicitInput next);
+      before_turn_params=Some (fun _ ->
+        prepared := true;
+        failwith "stop before dispatch")};
+    elicitation=Some (fun _ -> answer (); Hooks.Answer (`String "yes"))} in
+  let attempts = ref 0 in
+  let sink snapshot =
+    incr attempts;
+    if refuse && !attempts = 2 then Error "second save refused"
+    else save_input_checkpoint path snapshot in
+  let agent = Agent.resume ~media_store:(History.Memory_store.create ()) ~net:env#net
+      ~checkpoint:(Agent.checkpoint waiting) ~options
+      ~checkpoint_sink:sink () |> Result.get_ok in
+  during := Some agent;
+  ignore (Agent.run_turn_stream ~sw agent ~on_event:ignore);
+  let last = if nudge then { (Types.user_msg "later") with origin=Types.Recovery_instruction }
+    else Types.user_msg "[User input] next: \"yes\"" in
+  let answered = [Types.user_msg "initial"; Types.user_msg "[Input declined] previous"] in
+  let expected = if refuse then answered else answered @ [last] in
+  Alcotest.(check int) "reply and hook each save once" 2 !attempts;
+  Alcotest.(check bool) "preparation requires both observations" (not refuse) !prepared;
+  Alcotest.(check bool) "keep just the committed messages" true
+    ((Agent.state agent).messages = expected && Agent.pending_input agent = None);
+  let saved = read_input_checkpoint path in
+  Alcotest.(check bool) "new hook output follows the prior answer durably" true
+    (saved.pending_input=None && saved.messages=expected)
+;;
+
 let test_prepare_retries ~nudge () =
   with_input_checkpoint @@ fun path ->
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
@@ -512,7 +558,7 @@ let test_prepare_retries ~nudge () =
         else Hooks.ElicitInput {old with question="new"});
       before_turn_params=Some (fun _ ->
         incr prepared;
-        Hooks.HookFailed {stage=Hooks.Before_turn_params; detail="stop after commit"})};
+        failwith "stop after commit")};
     elicitation=Some (fun _ -> if !reject then Hooks.Declined else Hooks.Answer (`String "yes"))} in
   let resumed = Agent.resume ~media_store:(History.Memory_store.create ()) ~net:env#net
       ~checkpoint:prior ~options ~checkpoint_sink:sink () |> Result.get_ok in
@@ -754,7 +800,11 @@ let () =
   run
     "Elicitation"
     [ ( "prepare"
-      , [ test_case "answer and completion follow a successful save" `Quick
+      , [ test_case "prior wait answered inside callback" `Quick (test_wait_answered_inside_hook ~nudge:false)
+        ; test_case "prior reply retained when the next answer cannot be saved" `Quick
+            (test_wait_answered_inside_hook ~refuse:true ~nudge:false)
+        ; test_case "prior wait answered before nudge" `Quick (test_wait_answered_inside_hook ~nudge:true)
+        ; test_case "answer and completion follow a successful save" `Quick
             (test_prepare_retries ~nudge:false)
         ; test_case "nudge follows a successful save" `Quick (test_prepare_retries ~nudge:true)
         ] )

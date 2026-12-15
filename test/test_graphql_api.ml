@@ -2818,12 +2818,12 @@ let test_world_memory_query () =
   ignore
     (unwrap_store "upsert f1"
        (Masc.World_memory_store.upsert_fact ~base_path ~now:100.
-          ~actor:"sangsu" ~fact_id:f1 ~claim:claim1
+          ~actor:"wm-fixture-keeper" ~fact_id:f1 ~claim:claim1
           ~category:Masc.Keeper_memory_os_types.Fact
           ~facets:[ "ops"; "runtime" ] ~scope:scope_str
           ~provenance:
             (Masc.World_memory_types.Proposed_by
-               { keeper_id = "sangsu"; source_fact_ids = [ "local-secret-1" ] })
+               { keeper_id = "wm-fixture-keeper"; source_fact_ids = [ "local-secret-1" ] })
           ~lifecycle:Masc.World_memory_types.Canonical));
   let claim2 = "Primary port is 8935 with TLS" in
   let f2 = Masc.World_memory_types.fact_id_of_claim ~scope ~claim:claim2 in
@@ -2845,14 +2845,14 @@ let test_world_memory_query () =
   ignore
     (unwrap_store "upsert index"
        (Masc.World_memory_store.upsert_index_entry ~base_path ~now:103.
-          ~actor:"sangsu" ~entry_id:"wiki:ops"
+          ~actor:"wm-fixture-keeper" ~entry_id:"wiki:ops"
           ~kind:Masc.World_memory_types.Wiki_page
           ~title:"Ops Guide" ~uri:"wiki://ops"
           ~summary:"Port configuration" ~facets:[ "ops" ] ~sha256:None));
   ignore
     (unwrap_store "commit digest"
        (Masc.World_memory_store.commit_digest ~base_path ~now:104.
-          ~actor:"sangsu" ()));
+          ~actor:"wm-fixture-keeper" ()));
   let wm = run_wm () in
   Alcotest.(check string) "available state" "AVAILABLE"
     (wm |> member "state" |> to_string);
@@ -2890,7 +2890,7 @@ let test_world_memory_query () =
   in
   Alcotest.(check (list (pair string (list string))))
     "proposals preserve keeperId and scrub Keeper-local sourceFactIds"
-    [ ("sangsu", []) ] proposals;
+    [ ("wm-fixture-keeper", []) ] proposals;
   let edges = wm |> member "edges" |> to_list in
   (match edges with
    | [ edge ] ->

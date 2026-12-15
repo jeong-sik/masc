@@ -1536,6 +1536,35 @@ test("tab returns never renew a pending or exhausted YouTube retry", async () =>
   }
 });
 
+test("tab return still recovers a YouTube replacement that had played and then stopped", async () => {
+  for (const [data, late] of [[-1, false], [-1, true], [5, false], [5, true]]) {
+    const r = videoReceiver();
+    const song = track("live", { video: "A".repeat(11) });
+    const at = elapsed => ({ ...song, playing: { ...song.playing, elapsed } });
+    r.radio.sync(song);
+    await flush();
+    r.playing(2);
+    r.failed();
+    r.radio.sync(at(20));
+    await flush();
+    r.playing(20);
+    if (!late) r.events.onStateChange({ data });
+    r.radio.onVisible();
+    if (late) r.events.onStateChange({ data });
+    r.radio.sync(at(40));
+    await flush();
+    assert.deepEqual(r.loads, [2, 20, 40]);
+    r.playing(40);
+    r.failed();
+    r.radio.onVisible();
+    r.radio.sync(at(45));
+    await flush();
+    assert.equal(r.radio.youtubePlayback(), "retry");
+    assert.deepEqual(r.loads, [2, 20, 40]);
+    r.radio.stop();
+  }
+});
+
 test("a failed YouTube replacement waits through mute for a new choice or a live retry", async () => {
   for (const click of ["hear", "choose"]) {
     const r = videoReceiver();

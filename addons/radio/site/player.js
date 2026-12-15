@@ -1633,11 +1633,14 @@
     if (activeSource === "spotify") return Boolean(spotifyRequest || spSoloist) && !spPlaying && !spSoloist?.pending;
     // Keep a mid-song stall on its own clock through refocus. Reloading
     // the same video would replace that watch with a startup timeout.
-    // A replacement already loading the song, or waiting for a click,
-    // must not get another automatic attempt on every tab return.
-    if (activeSource === "youtube") return !ytPlaying && !ytBufferWatch && ytBufferPause?.seq !== seq
-      && !(currentYouTubeRetry()?.replace && (ytLoadSeq === seq || gestureSeq === seq))
-      && (!ytLastSeek?.pending || gestureSeq === seq);
+    if (activeSource === "youtube") {
+      // Keep the replacement's first start and any explicit retry prompt.
+      // Once it plays, ordinary tab recovery applies again.
+      const starting = ytLoadSeq === seq && ytPlayedSeq !== seq;
+      if (currentYouTubeRetry()?.replace && (starting || gestureSeq === seq)) return false;
+      return !ytPlaying && !ytBufferWatch && ytBufferPause?.seq !== seq
+        && (!ytLastSeek?.pending || gestureSeq === seq);
+    }
     if (activeSource === "apple_music") {
       return Boolean(mkInitPromise) || (mkOwner !== null && (!mkPlaying || mkInstance?.isPlaying === false));
     }

@@ -602,6 +602,11 @@
   }
 
   function stopDirectAudio() {
+    // A missed poll or a channel switch can retire the deck before its
+    // queued ended event runs. The old segment still owns this completion.
+    if (directAnnounced?.once && directAudioPlaying && directAudio.ended) {
+      listening?.completeFallback(directAnnounced.channel, directAnnounced.id);
+    }
     const wasActive = directAudioActive || signalTones.length > 0;
     stopSignal();
     refreshInterval = null;
@@ -2447,6 +2452,7 @@
     directAudioActive = true;
     if (repeat && Number.isFinite(musicAfter) && musicAfter > 0) {
       directAnnounced = route.resume ?? { id: activeSegId, channel: activeChannelId, key: activeRoute, at: 0 };
+      directAnnounced.once = route.once;
       directAnnounced.withinSlot = () => Number.isFinite(clock.end) && clock.position() < clock.end;
     }
     function clearStartup() {

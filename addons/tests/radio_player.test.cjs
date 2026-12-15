@@ -7956,3 +7956,41 @@ test("ordinary fallback waits for real music before replacing a blocked player",
     assert.deepEqual(r.audio.plays, usable ? [0] : []);
   }
 });
+
+test("ordinary fallback survives a missed poll or channel change before the ended event", async t => {
+  for (const reason of ["missed poll", "new channel", "paused"]) {
+    const r = receiver();
+    t.after(() => r.radio.stop());
+    const song = (channel, remaining) => {
+      const state = ordinary(remaining, { id: "slot-" + channel });
+      state.channel = { id: channel };
+      state.playing.station_fallback.seconds = 38;
+      return state;
+    };
+    r.audio.duration = 38;
+    r.radio.sync(song("main", 100));
+    await flush();
+    // The HTML media element reaches EOF before the browser dispatches ended.
+    const ended = r.audio.onended;
+    r.audio.ended = reason !== "paused";
+    r.audio.currentTime = r.audio.ended ? 38 : 2;
+    r.advance(r.audio.currentTime);
+    r.audio.paused = true;
+    if (reason === "new channel") {
+      r.radio.sync(song("cinema", 100));
+      await flush();
+    } else {
+      assert.equal(r.radio.keepStationAudio(), false);
+      r.radio.stop();
+    }
+    r.audio.ended = false;
+    r.audio.paused = false;
+    ended();
+    r.radio.sync(song("main", reason === "paused" ? 96 : 60));
+    await flush();
+    assert.deepEqual(r.audio.plays, reason === "missed poll" ? [0] : [0, 0], reason);
+    r.radio.sync(song("next", 90));
+    await flush();
+    assert.equal(r.audio.plays.length, reason === "missed poll" ? 2 : 3, reason);
+  }
+});

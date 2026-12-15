@@ -667,6 +667,7 @@ export function LanesTab(props: WorkspaceViewProps) {
     setLaneEditor(null)
     setLaneDeleteConfirm(null)
     setLaneCasConflict(null)
+    setSpareLaneDraft(null)
     return () => {
       sourceRead.current?.abort()
       previewRequest.current?.abort()
@@ -684,6 +685,7 @@ export function LanesTab(props: WorkspaceViewProps) {
     setLaneEditor(null)
     setLaneDeleteConfirm(null)
     setLaneCasConflict(null)
+    setSpareLaneDraft(null)
   }, [canAdminLocalConfig])
 
   useEffect(() => {
@@ -742,6 +744,9 @@ export function LanesTab(props: WorkspaceViewProps) {
 
   const resolvedData = resolvedObs.kind === 'value' ? resolvedObs.data : null
   const spareLaneInput = spareLaneDraft ?? resolvedData?.spare_lane ?? ''
+  // Only an explicit edit can remove a lane. A missing read also looks blank.
+  const canSaveSpareLane = canAdminLocalConfig && busy === null && spareLaneDraft !== null
+    && resolvedObs.kind === 'value' && !resolvedObs.stale
   const probeData = probeObs.kind === 'value' ? probeObs.data : null
   // The probe list opens on the runtimes the lanes use: those are the ones a
   // Keeper calls, and the others are one click away. Which runtimes the lanes
@@ -1158,12 +1163,13 @@ export function LanesTab(props: WorkspaceViewProps) {
 
   const handleSaveSpareLane = async (ev: SyntheticEvent) => {
     ev.preventDefault()
-    const targetLane = spareLaneInput.trim()
+    if (!canSaveSpareLane) return
+    const targetLane = spareLaneDraft.trim()
     await runConfigWrite('routing', (options) => patchRuntimeSpare(targetLane === '' ? null : targetLane, options),
       targetLane === ''
         ? '예비 레인을 runtime.toml에서 지웠습니다.'
         : `예비 레인 ${targetLane}를 runtime.toml에 저장했습니다.`,
-      () => setSpareLaneDraft(null))
+      () => setSpareLaneDraft(current => current === spareLaneDraft ? null : current))
   }
 
   const handleSaveApiConcurrency = async (event: SyntheticEvent) => {
@@ -1540,11 +1546,12 @@ export function LanesTab(props: WorkspaceViewProps) {
                         list=${SPARE_LANE_SUGGESTIONS_ID}
                         aria-label="예비 레인 ID"
                         value=${spareLaneInput}
+                        disabled=${resolvedData === null}
                         onInput=${(e: SyntheticEvent) => setSpareLaneDraft((e.target as HTMLInputElement).value)}
                         placeholder="비우면 예비 레인 없음"
                         style=${{ flex: 1, minWidth: 0, minHeight: 'var(--btn-h, 32px)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
                       />
-                      <button type="submit" className="btn-primary" disabled=${busy === 'routing'}>적용</button>
+                      <button type="submit" className="btn-primary" disabled=${!canSaveSpareLane}>적용</button>
                     </div>
                     <span>운영자 Keeper 턴은 자기 후보 다음에 이 레인 후보를 부릅니다. 창이 자기 후보보다 작은 런타임과 사람의 런타임은 빠집니다.</span>
                   </form>

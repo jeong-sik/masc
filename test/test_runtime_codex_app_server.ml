@@ -447,7 +447,7 @@ let fixture_account ?account_home () =
   | Error detail -> failwith detail
 ;;
 
-let run_fixture ?account_home ?(worker_pool = false) ?isolated_home ?(dynamic_tools = []) ?model ?reasoning_effort
+let run_fixture ?on_protocol_result ?account_home ?(worker_pool = false) ?isolated_home ?(dynamic_tools = []) ?model ?reasoning_effort
     ?(thread = Runtime_codex_app_server.Persistent Runtime_codex_app_server.Start) ?(history = [])
     ?(developer_context = []) ?developer_instructions ?context_window ?(cwd = "/tmp")
     ?(admission_timeout_s = 2.0)
@@ -499,6 +499,7 @@ let run_fixture ?account_home ?(worker_pool = false) ?isolated_home ?(dynamic_to
         on_turn_started_delay_s
     in
     Runtime_codex_app_server.run_turn
+      ?on_protocol_result
       ~mgr:(Eio.Stdenv.process_mgr env)
       ~clock
       ~cwd:Eio.Path.(Eio.Stdenv.fs env / cwd)
@@ -526,6 +527,25 @@ let run_fixture ?account_home ?(worker_pool = false) ?isolated_home ?(dynamic_to
   match !observer_failure with
   | None -> result
   | Some (exn, backtrace) -> Printexc.raise_with_backtrace exn backtrace
+;;
+
+let test_protocol_eof_after_turn_write () =
+  with_fixture ~stall_after_final_line_s:0.
+    [init_result; account_chatgpt; thread_result] (fun path ->
+      let started = ref false and observations = ref [] in
+      let accepted = function
+        | Error (Runtime_codex_app_server.Process_exited { turn_accepted; _ }) -> turn_accepted
+        | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+        | Ok _ -> fail "expected EOF before turn acknowledgement" in
+      let result = run_fixture path
+        ~on_context_submission:(function
+          | Runtime_codex_app_server.Turn_start -> started := true
+          | Thread_start | Thread_resume | Thread_inject_items | Dynamic_tool_response -> ())
+        ~on_protocol_result:(fun result -> observations := result :: !observations) in
+      check bool "the complete request was sent" true !started;
+      check bool "the returned error prevents replay" true (accepted result);
+      check (list bool) "one protocol observation with the same fence"
+        [true] (List.map accepted !observations))
 ;;
 
 let dispatch_request index step =
@@ -9536,6 +9556,8 @@ let () =
             "worker rejects invalid developer instructions before writing"
             `Quick
             test_worker_rejects_invalid_developer_instructions
+        ; test_case "protocol EOF after a complete turn/start write" `Quick
+            test_protocol_eof_after_turn_write
         ; test_case
             "handshake is bounded by admission"
             `Quick

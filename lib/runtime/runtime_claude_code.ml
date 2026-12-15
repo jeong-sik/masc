@@ -3600,7 +3600,7 @@ let with_system_prompt_file prompt use = match prompt with
         use (Some absolute_path))
 ;;
 
-let run_spawned ?on_spawned ~mgr ~clock ~cwd ~account config ~dynamic_tools
+let run_spawned ~on_protocol_result ?on_spawned ~mgr ~clock ~cwd ~account config ~dynamic_tools
     ~reasoning_effort ~session_mode ~session_id ~subscription ~prompt ~images
     ~on_session_ready ~on_turn_starting ~on_terminal_received ~on_turn_started ~on_prompt_sent
     ~on_stream_event ~on_input_observation =
@@ -3701,7 +3701,10 @@ let run_spawned ?on_spawned ~mgr ~clock ~cwd ~account config ~dynamic_tools
           ~on_prompt_sent
           ~on_stream_event
           ~on_input_observation
-          ~turn_admitted)))
+          ~turn_admitted
+        |> fun result ->
+          on_protocol_result result;
+          result)))
   with
   | Idle_timeout seconds -> Error (Timeout (Runtime_timeout_payload.of_seconds seconds))
   | Eio.Time.Timeout as exn -> raise exn
@@ -3907,7 +3910,7 @@ let purge_project ~mgr ~clock ~cwd ~account ~cli_path ~timeout_s ~project =
   | exn -> Project_not_purged (with_stderr (Printexc.to_string exn))
 ;;
 
-let run_turn ?(dynamic_tools = []) ?reasoning_effort ?(session_mode = Start)
+let run_turn ?(on_protocol_result = ignore) ?(dynamic_tools = []) ?reasoning_effort ?(session_mode = Start)
     ?admitted_subscription ?on_spawned ?(on_prompt_sent = fun () -> ()) ~mgr ~clock ~cwd
     ?(on_session_ready = fun ~session_id:_ -> Ok ())
     ?(on_turn_starting = fun ~session_id:_ -> Ok ())
@@ -3940,6 +3943,7 @@ let run_turn ?(dynamic_tools = []) ?reasoning_effort ?(session_mode = Start)
       (authentication_to_string subscription.authentication);
     try
       run_spawned
+        ~on_protocol_result
         ?on_spawned
         ~mgr
         ~clock

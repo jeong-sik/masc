@@ -699,6 +699,11 @@ val command :
     [prompt_notations] is an environment variable, set at the spawn. *)
 
 val run_turn :
+  ?on_protocol_result:((turn_result, error) result -> unit) ->
+  (* Called at most once, when the protocol returns a typed result,
+     before closing stdin and reaping the child. Local admission and
+     exceptions can bypass this callback. Cleanup can still interrupt
+     the call. This observer runs synchronously. *)
   ?dynamic_tools:dynamic_tool list ->
   ?reasoning_effort:Llm_provider.Reasoning_effort.t ->
   ?session_mode:session_mode ->

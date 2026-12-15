@@ -527,6 +527,11 @@ val decode_image_generation_item_for_tests : Yojson.Safe.t -> media_output optio
 (** Pure decoder for a Codex [imageGeneration] item (exposed for unit tests). *)
 
 val run_turn :
+  ?on_protocol_result:((turn_result, error) result -> unit) ->
+  (* Called at most once, when the protocol returns a typed result,
+     before closing stdin and reaping the child. Local admission and
+     exceptions can bypass this callback. Cleanup can still interrupt
+     the call. This observer runs synchronously. *)
   ?dynamic_tools:dynamic_tool list ->
   ?on_undelivered_tool_result:(undelivered_tool_result -> (unit, string) result) ->
   (* Persist before returning the ended turn. A persistence failure fails the

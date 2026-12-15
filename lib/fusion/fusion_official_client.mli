@@ -222,9 +222,10 @@ val run_with_images
 (** Stateless official-client turn using the same admission, quota accounting,
     deadlines and output-schema channels as [run_panelist]. Candidate and quota
     observations belong to the supplied runtime object, including across
-    catalog reloads. An answer clears
-    candidate evidence and undated quota before final
-    usage callbacks and caller validation; dated provider resets survive. Typed
+    catalog reloads. Codex and Claude publish the typed protocol result
+    before subprocess cleanup. An answer clears candidate evidence and
+    undated quota before final usage callbacks and caller validation.
+    Dated provider resets survive. Typed
     Codex rate refusals mark only this candidate, never sibling quota or a new
     Fleet failure recorder. Codex and Claude
     execute the admitted runtime snapshot and carry the supplied image bytes
@@ -233,6 +234,9 @@ val run_with_images
     ({!Antigravity_input_frame}); a missing frame label asset is a
     [Setup_failure]. [caller] decides whether an ACP host may start
     ({!caller}); a refusal is a [Setup_failure] and starts no process.
+    Claude reports its terminal spend to [on_usage] once, after recording
+    the typed answer or refusal. An unsuccessful turn without a measured
+    model contributes no usage callback. Codex can stream interim counts.
     [on_usage] observes reported counts before terminal failure is projected;
     counts are snapshots, not additive deltas. [model] is the transport's
     response identity. [usage] carries reported token counts; absent counts are

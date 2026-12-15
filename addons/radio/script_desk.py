@@ -10,10 +10,12 @@ from typing import TYPE_CHECKING, Callable
 
 from inputs import Refusal
 from models import (
-    AIR_TICK_SECONDS, NewsroomKind, NewsroomStatus, PlaybackMode, RequestStatus, SegmentKind, SegmentStatus, SignalKind,
+    AIR_TICK_SECONDS, AskState, NewsroomKind, NewsroomStatus, PlaybackMode, ReplyDecision, RequestStatus,
+    SegmentKind, SegmentStatus, SignalKind,
     binding_id, identity, plain, spoken, token,
 )
 from news_wire import selected_article
+from panel_mix import Backchannel
 from patchbay_signal import event_id
 from shift_log import aired_dialogue
 from song_rotation import expand, used_today
@@ -131,6 +133,7 @@ class ScriptDesk:
             """SELECT s.*, v.copy_json, v.submitted_at FROM radio_scripts s
                JOIN radio_script_versions v USING(script_id, revision)
                WHERE s.channel=? AND s.state IN (?, ?) AND json_type(v.copy_json, '$.newsroom') IS NULL
+                 AND json_type(v.copy_json, '$.panel_reply') IS NULL
                  AND (? IS NULL OR s.programme=?) AND (? IS NULL OR s.author=?)
                ORDER BY s.rowid""", (channel, State.REVIEW, State.CHANGES, programme, programme, host, host),
         )
@@ -167,6 +170,7 @@ class ScriptDesk:
             """SELECT s.script_id, s.revision FROM radio_scripts s
                JOIN radio_script_versions v USING(script_id, revision)
                WHERE s.channel=? AND s.author=? AND json_type(v.copy_json, '$.newsroom') IS NULL
+                 AND json_type(v.copy_json, '$.panel_reply') IS NULL
                ORDER BY v.rowid DESC LIMIT 1""", (channel, host),
         ).fetchone()
         return f"{key}:{row['script_id']}:{row['revision']}" if row else key
@@ -199,7 +203,10 @@ class ScriptDesk:
 
     def _signal(self, row: dict, kind: SignalKind, now: float, *, replaces: str | None = None):
         review = kind == SignalKind.SCRIPT_REVIEW
-        binding = "script_review" if review else binding_id("script", row["author"])
+        # A guest already has a dedicated private invitation line. A panel-only
+        # Keeper need not be declared as a presenter to receive an edit.
+        author_line = "panel" if "panel_reply" in json.loads(row["copy_json"]) else "script"
+        binding = "script_review" if review else binding_id(author_line, row["author"])
         key = f"{row['script_id']}:{row['revision']}"
         if replaces is not None:
             key = identity(key, replaces)
@@ -238,8 +245,25 @@ class ScriptDesk:
 
     def _current(self, row: dict, now: float) -> bool:
         try:
-            current, _ = self._programme(row["channel"], row["author"], now,
-                                         bool(json.loads(row["copy_json"]).get("newsroom")))
+            copy = json.loads(row["copy_json"])
+            if reply := copy.get("panel_reply"):
+                ask = self.store.get_panel_ask(reply["ask_id"])
+                if (not ask or ask["reply_review_id"] != row["script_id"]
+                        or ask["guest"] != row["author"] or ask["channel"] != row["channel"]):
+                    return False
+                if row["state"] == State.QUEUED:
+                    if (ask["state"] != AskState.ANSWERED or ask["reply_segment_id"] != row["voice_segment_id"]):
+                        return False
+                elif ask["state"] != AskState.OPEN:
+                    return False
+                else:
+                    ch = self.air.config.station.channel(row["channel"])
+                    line = self.air._check_guest_duty(self.air.config.station, ch, ask, now)
+                    if line["status"] != SegmentStatus.QUEUED or not self.air._question_can_air(ch, line, now):
+                        return False
+                current, _ = self._reply_programme(ask, now)
+            else:
+                current, _ = self._programme(row["channel"], row["author"], now, "newsroom" in copy)
         except ValueError:
             return False
         return current == row["programme"]
@@ -298,6 +322,8 @@ class ScriptDesk:
         out["delivery"] = self._delivery(row)
         copy = json.loads(row["copy_json"])
         out["track_id"] = copy["track_id"]
+        if reply := copy.get("panel_reply"):
+            out["panel_ask_id"] = reply["ask_id"]
         if "repeat_of_ask_id" in copy:
             out["repeat_of_ask_id"] = copy["repeat_of_ask_id"]
         if "newsroom" in copy:
@@ -318,32 +344,44 @@ class ScriptDesk:
                 out[f"{name}_status"] = seg["status"]
         return out
 
-    def _aired_dialogue(self, row: dict, copy: dict) -> dict | None:
+    def reply_revision(self, ask: dict, actor: str | None) -> dict | None:
+        """Let a guest resume the existing draft without disclosing its words in the inbox."""
+        if not ask["reply_review_id"] or actor != ask["guest"]:
+            return None
+        row = self.db.execute(
+            """SELECT script_id, revision, state FROM radio_scripts
+               WHERE script_id=? AND author=? AND state IN (?,?)""",
+            (ask["reply_review_id"], actor, State.REVIEW, State.CHANGES),
+        ).fetchone()
+        return dict(row) if row else None
+
+    def _aired_dialogue(self, row: dict, copy: dict, host: str) -> dict | None:
         if not (copy.get("thread_id") or copy.get("break_note")):
             return None
         station = self.air.config.station
         ch = station.channel(row["channel"])
         now = float(self.air.clock())
         show, start, end = ch.current_show(now, station.tz())
-        if show and show.review_music_breaks and (key := self.air._programme_key(ch, now)):
-            return aired_dialogue(self.store, ch.id, start, end, key, row["author"], copy.get("thread_id"), now)
+        if (show and (show.review_music_breaks or "panel_reply" in copy)
+                and (key := self.air._programme_key(ch, now))):
+            return aired_dialogue(self.store, ch.id, start, end, key, host, copy.get("thread_id"), now)
         return None
 
     def _author_result(self, actor: str | None, grant: str) -> str | None:
         """Locate the author's own copy. A result notification never grants review access."""
         if actor is None or not self.air.config.station.is_participant(actor):
             return None
-        binding = binding_id("script", actor)
+        bindings = (binding_id("script", actor), binding_id("panel", actor))
         # A verified Patchbay wake can arrive before the outbox records the
         # receipt. Also check that bounded set of still-pending deliveries.
         rows = self.db.execute(
-            """SELECT id, kind, payload_json FROM signals
-               WHERE binding=? AND kind IN (?, ?) AND terminal_error IS NULL
+            """SELECT id, binding, kind, payload_json FROM signals
+               WHERE binding IN (?, ?) AND kind IN (?, ?) AND terminal_error IS NULL
                  AND (receipt_id=? OR (delivered_at IS NULL AND receipt_id IS NULL))""",
-            (binding, SignalKind.SCRIPT_CHANGES, SignalKind.SCRIPT_QUEUED, grant),
+            (*bindings, SignalKind.SCRIPT_CHANGES, SignalKind.SCRIPT_QUEUED, grant),
         )
         for signal in rows:
-            if event_id(self.installation, binding, signal["id"]) != grant:
+            if event_id(self.installation, signal["binding"], signal["id"]) != grant:
                 continue
             ref = json.loads(signal["payload_json"])
             current = self._get(ref["script_id"])
@@ -454,6 +492,14 @@ class ScriptDesk:
             # Show the current options beside the submitted recording. A
             # change to station permissions must never rewrite the review.
             copy = json.loads(row["copy_json"])
+            host = row["author"]
+            if reply := copy.get("panel_reply"):
+                ask = self.store.get_panel_ask(reply["ask_id"])
+                if ask and row["state"] != State.CANCELLED:
+                    host = ask["host"]
+                    question = self.store.get_segment(ask["ask_segment_id"])
+                    if question:
+                        detail["panel_question"] = {"host": ask["host"], "text": question["text"]}
             if grant and actor and actor != row["author"] and before_revision is None:
                 if answer := self._prepared_answer(row, copy, station):
                     detail["prepared_answer"] = answer
@@ -465,7 +511,7 @@ class ScriptDesk:
                     if track and _recording(track) == song and copy["track_id"] == song["id"] else []
                 )
             if grant and actor and actor != row["author"] and before_revision is None:
-                if dialogue := self._aired_dialogue(row, copy):
+                if dialogue := self._aired_dialogue(row, copy, host):
                     detail["aired_dialogue"] = dialogue
             return detail
         if before_revision is not None:
@@ -620,6 +666,55 @@ class ScriptDesk:
             host=author, guest=copy["ask_guest"], prompt=copy["question"] or copy["text"], words=copy["text"],
         )
 
+    def approved_reply(self, ask: dict, segment: dict) -> bool:
+        """At the question's air cut, check the exact recorded answer and review."""
+        row = self.db.execute(
+            """SELECT v.copy_json FROM radio_scripts s JOIN radio_script_versions v USING(script_id,revision)
+               WHERE s.script_id=? AND s.author=? AND s.voice_segment_id=? AND s.channel=?
+                 AND s.state=? AND v.decision=? AND v.reviewer<>s.author""",
+            (ask["reply_review_id"], ask["guest"], segment["id"], ask["channel"], State.QUEUED, Verdict.APPROVE),
+        ).fetchone()
+        if not row:
+            return False
+        copy = json.loads(row["copy_json"])
+        return (copy["panel_reply"]["ask_id"] == ask["id"] and copy.get("text") == segment["text"]
+                and segment["is_panel"] and segment["speaker"] == ask["guest"]
+                and segment["thread_id"] == ask["thread_id"] and segment["channel"] == ask["channel"])
+
+    def _reply_programme(self, ask: dict, now: float) -> tuple[str, dict]:
+        programme, context = self._programme(ask["channel"], ask["host"], now)
+        # An answer belongs to exactly one invitation. Do not make a later
+        # host draft or a scheduled bulletin wait in the same review queue.
+        return identity("radio-reply", programme, ask["id"]), context
+
+    def submit_reply(self, ask: dict, words: str, now: float, *, callout_guest: str | None,
+                     backchannel: dict | None, share_for_review: bool, sources: tuple[str, ...]) -> dict:
+        script_id = ask["reply_review_id"]
+        programme, context = self._reply_programme(ask, now)
+        copy = {
+            "text": words, "track_id": None, "recording": None, "listen_for": None,
+            "ask_guest": None, "request_id": None, "thread_id": ask["thread_id"],
+            "panel_reply": {
+                "ask_id": ask["id"], "callout_guest": callout_guest, "backchannel": backchannel,
+                "share_for_review": share_for_review, "sources": list(sources),
+            },
+        }
+        with self.store.transaction():
+            if self.db.execute("SELECT 1 FROM radio_scripts WHERE script_id=?", (script_id,)).fetchone():
+                row = self._get(script_id)
+                if row["state"] == State.REVIEW and json.loads(row["copy_json"]) == copy:
+                    return self._summary(row)
+                raise ValueError("This answer already has a draft. Read radio_scripts and revise the current copy.")
+            self.db.execute(
+                """INSERT INTO radio_scripts(script_id, channel, author, programme, context_json,
+                   revision, state) VALUES(?, ?, ?, ?, ?, 1, ?)""",
+                (script_id, ask["channel"], ask["guest"], programme, json.dumps(context), State.REVIEW),
+            )
+            self._version(script_id, 1, copy, now)
+            row = self._get(script_id)
+            self._signal(row, SignalKind.SCRIPT_REVIEW, now)
+            return self._summary(row)
+
     def submit(self, author: str | None, channel: str, copy: dict, track: dict | None, now: float) -> dict:
         if author is None:
             raise ValueError("Scripted speech requires a Keeper author")
@@ -708,7 +803,15 @@ class ScriptDesk:
             if actor != row["author"]:
                 raise ValueError("Only the author may revise a script")
             copy = json.loads(row["copy_json"])
-            words = spoken(text, 480 if "newsroom" in copy else 600)
+            words = spoken(text, 480 if "newsroom" in copy or "panel_reply" in copy else 600)
+            if reply := copy.get("panel_reply"):
+                if reply["backchannel"] is not None:
+                    Backchannel.parse(reply["backchannel"], words)
+                # A prior answer can arrive while the author is rewriting.
+                # Keep both the earlier and newly available dependencies.
+                ask = self.store.get_panel_ask(reply["ask_id"])
+                sources = self.air.private_reply_sources(ask, now)
+                reply["sources"] = list(dict.fromkeys([*reply["sources"], *sources]))
             if "{song}" in words or "{previous_song}" in words:
                 raise ValueError("Write out the spoken artist and title in the revision")
             cue = spoken(listen_for, 180) if listen_for is not None else copy["listen_for"]
@@ -736,9 +839,10 @@ class ScriptDesk:
                             (State.REVIEW, revision + 1, script_id))
             updated = self._get(script_id)
             self._signal(updated, SignalKind.SCRIPT_REVIEW, now)
-            self._retire_calls(updated, now)
+            if "panel_reply" not in copy:
+                self._retire_calls(updated, now)
             result = self._summary(updated)
-        if "newsroom" not in copy:
+        if "newsroom" not in copy and "panel_reply" not in copy:
             self.air.host_copy_submitted(row["channel"], row["author"], now)
         return result
 
@@ -754,6 +858,9 @@ class ScriptDesk:
             return self._summary(self._get(script_id))
 
     def _withdraw(self, row: dict, reason: str = "withdrawn"):
+        copy = row if "copy_json" in row.keys() else self._get(row["script_id"])
+        if reply := json.loads(copy["copy_json"]).get("panel_reply"):
+            self.store._withdraw_question(reply["ask_id"], reason, float(self.air.clock()))
         self.db.execute("UPDATE radio_scripts SET state=?, cancellation_reason=? WHERE script_id=?",
                         (State.CANCELLED, reason, row["script_id"]))
         self.db.execute(
@@ -868,7 +975,7 @@ class ScriptDesk:
             copy = json.loads(row["copy_json"])
             if reason := self._stale_reason(row, copy, now):
                 stale.append((row, reason))
-            elif first is None and "newsroom" not in copy:
+            elif first is None and "newsroom" not in copy and "panel_reply" not in copy:
                 first = row
         if stale:
             with self.store.transaction():
@@ -905,7 +1012,7 @@ class ScriptDesk:
                     or (first and first["id"] != admitted_voice)):
                 return "previous_song_changed"
         # thread_current may itself inspect queued scripts.
-        if pending and copy.get("thread_id"):
+        if pending and copy.get("thread_id") and "panel_reply" not in copy:
             ch = self.air.config.station.channel(row["channel"])
             if not self.air.thread_current(copy["thread_id"], ch, now):
                 return "panel_context_changed"
@@ -1122,22 +1229,29 @@ class ScriptDesk:
             )
         return started
 
+    def _check_panel_feedback(self, copy: dict, note: str | None):
+        if not note and ("panel_reply" in copy or (copy.get("ask_guest") and self.air.config.station.review_prepared_replies)):
+            raise ValueError("Explain what the question opens, what the answer adds, or what needs rewriting.")
+
     async def review(self, actor: str | None, script_id: str, revision: int, verdict: Verdict,
                      feedback: str | None, suggestion: str | None, grant: str | None, mark_effect) -> dict:
         now = float(self.air.clock())
         with self.store.transaction():
             row = self._pending(script_id, revision, State.REVIEW, now)
-            source = json.loads(row["copy_json"]).get("newsroom")
+            submitted = json.loads(row["copy_json"])
+            source = submitted.get("newsroom")
+            reply = submitted.get("panel_reply")
             if source and not self._news_item(source, script_id):
                 raise ValueError("This newsroom item is already closed")
             if (not actor or actor == row["author"] or (source and actor == source["author"])
                     or not grant or grant != row["review_event_id"]):
                 raise ValueError("Only an independent Patchbay recipient for this revision can review it")
             note = plain(feedback, 600) if feedback is not None else None
+            self._check_panel_feedback(submitted, note)
             if verdict == Verdict.REVISE:
                 if not note:
-                    raise ValueError("Give the host a specific reason for the rewrite")
-                example = spoken(suggestion, 480 if source else 600) if suggestion is not None else None
+                    raise ValueError("Give the author a specific reason for the rewrite")
+                example = spoken(suggestion, 480 if source or reply else 600) if suggestion is not None else None
                 self.db.execute(
                     """UPDATE radio_script_versions SET reviewer=?, decision=?, feedback=?, suggestion=?, reviewed_at=?
                        WHERE script_id=? AND revision=?""", (actor, verdict, note, example, now, script_id, revision),
@@ -1163,7 +1277,14 @@ class ScriptDesk:
         if copy["request_id"]:
             self._check_request(copy["request_id"])
         approval = Approval(script_id, revision, actor, grant, note)
-        if source:
+        if reply:
+            result = await self.air.panel_reply(
+                actor=row["author"], ask_id=reply["ask_id"], decision=ReplyDecision.ACCEPT,
+                consent=True, text=copy["text"], callout_guest=reply["callout_guest"],
+                backchannel=reply["backchannel"], share_for_review=reply["share_for_review"],
+                approval=approval, mark_effect=mark_effect,
+            )
+        elif source:
             async with self.air._host_turn(row["channel"], None) as turn:
                 item = self._news_item(source, script_id)
                 if not item:
@@ -1196,6 +1317,8 @@ class ScriptDesk:
     def commit(self, approval: Approval, voice: dict, track: dict | None, now: float):
         row = self.check_approval(approval, now, admitted_voice=voice["id"])
         copy = json.loads(row["copy_json"])
+        # The station can enable review while the presenter is recording.
+        self._check_panel_feedback(copy, approval.feedback)
         if (voice["speaker"] != row["author"] or voice["channel"] != row["channel"]
                 or voice["text"] != copy["text"] or _recording(track["track"] if track else None) != copy["recording"]
                 or (track["text"] if track else None) != copy["listen_for"]):

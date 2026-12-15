@@ -240,6 +240,7 @@ CREATE TABLE IF NOT EXISTS panel_asks (
     reply_segment_id TEXT REFERENCES segments(id) ON DELETE SET NULL,
     callout_guest TEXT,
     share_for_review INTEGER NOT NULL DEFAULT 0,
+    reply_review_id TEXT,
     state TEXT NOT NULL DEFAULT 'open',
     decline_reason TEXT,
     created_at REAL NOT NULL,
@@ -586,6 +587,23 @@ class RadioStore:
                 self.db.execute("ALTER TABLE panel_asks ADD COLUMN callout_guest TEXT")
             if "share_for_review" not in columns:
                 self.db.execute("ALTER TABLE panel_asks ADD COLUMN share_for_review INTEGER NOT NULL DEFAULT 0")
+            if "reply_review_id" not in columns:
+                self.db.execute("ALTER TABLE panel_asks ADD COLUMN reply_review_id TEXT")
+            # A withdrawn answer must also disappear from its unpublished revisions.
+            # Cover every close path, including a clock recovery or a channel shutdown.
+            self.db.execute("""
+                CREATE TRIGGER IF NOT EXISTS close_reply_review AFTER UPDATE OF state ON panel_asks
+                WHEN NEW.reply_review_id IS NOT NULL AND NEW.state IN ('withdrawn','declined','expired')
+                BEGIN
+                    UPDATE radio_scripts SET state='cancelled', cancellation_reason=NEW.state
+                     WHERE script_id=NEW.reply_review_id;
+                    UPDATE radio_script_versions SET feedback=NULL, suggestion=NULL,
+                        copy_json=json_remove(copy_json,'$.text','$.panel_reply.backchannel')
+                     WHERE script_id=NEW.reply_review_id;
+                    UPDATE signals SET delivered_at=NEW.updated_at, receipt_id='superseded'
+                     WHERE coalesce_key='script:'||NEW.reply_review_id
+                       AND delivered_at IS NULL AND terminal_error IS NULL;
+                END""")
             if "original_sha256" not in {r["name"] for r in self.db.execute("PRAGMA table_info(station_plays)")}:
                 self.db.execute("ALTER TABLE station_plays ADD COLUMN original_sha256 TEXT")
             segment_columns = {c["name"] for c in self.db.execute("PRAGMA table_info(segments)")}
@@ -1549,7 +1567,11 @@ class RadioStore:
                        ON CONFLICT(key) DO UPDATE SET value = value + 1""",
                     (f"interval_rotation:{row['channel']}",),
                 )
-            self.db.execute("DELETE FROM meta WHERE key = ?", (f"stopped_at:{row['channel']}",))
+            # Any actual start consumes the previous clip's handoff.
+            self.db.execute(
+                "DELETE FROM meta WHERE key IN (?, ?)",
+                (f"stopped_at:{row['channel']}", f"missed_answer:{row['channel']}"),
+            )
             # Only the previous segment has a final cut. Carry its decision
             # with this actual start, atomically with the playout tail.
             self.db.execute(
@@ -1793,8 +1815,12 @@ class RadioStore:
         ).fetchone()
 
     def break_music_due(self, channel: str, programme_key: str, *, repeat: bool,
-                        playing_id: str | None = None) -> bool:
+                        playing_id: str | None = None, missed_answer: bool = False) -> bool:
         row = self._last_start(channel)
+        if missed_answer:
+            # A missing reply can skip the opening notice, but a theme
+            # already heard in this gap still counts against rotation.
+            return repeat or not self._theme_played(channel, programme_key, row)
         if not row or row["started_at"] is None or row["ends_at"] is None:
             return False
         if row["programme_key"] != programme_key or row["category"] not in ("bumper", "promo", "ad", "campaign"):
@@ -2144,6 +2170,7 @@ class RadioStore:
         ask_segment_id: str,
         guest: str,
         prompt: str,
+        review_before_air: bool = False,
         now: float | None = None,
     ) -> dict:
         ts = time.time() if now is None else now
@@ -2166,12 +2193,13 @@ class RadioStore:
                 """
                 INSERT INTO panel_asks(
                     id, channel, thread_id, host, guest, prompt, turn_index,
-                    ask_segment_id, state, created_at, updated_at
-                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ask_segment_id, state, created_at, updated_at, reply_review_id
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     ask_id, cid, tid, host, guest, prompt, turn_index,
                     ask_segment_id, AskState.OPEN.value, ts, ts,
+                    identity("panel-reply-review", ask_id) if review_before_air else None,
                 ),
             )
             # An invitation takes priority over an unanswered relief offer,

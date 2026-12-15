@@ -24,6 +24,7 @@ import {
   POKE_ARMED_LABEL,
   pokeInboundWebhook,
   pokeReceiptLabel,
+  webhookSelectionKey,
   signalTransportForBinding,
   protocolShortLabel,
   signalTransportLabelForPort,
@@ -872,7 +873,18 @@ export function PatchbayRack(input: PatchbayRackProps) {
 
   const [canvasPokeBusyKey, setCanvasPokeBusyKey] = useState<string | null>(null)
   // The poke button one more press sends. See pressCanvasPoke.
-  const [canvasPokeArmedKey, setCanvasPokeArmedKey] = useState<string | null>(null)
+  const [armedPoke, setArmedPoke] = useState<{
+    key: string
+    source: string
+    button: HTMLButtonElement
+  } | null>(null)
+  const canvasPokeArmedKey = armedPoke?.key ?? null
+  // Removing a focused control need not fire blur. A refresh can also
+  // reuse that control for a different output under the same binding ID.
+  useLayoutEffect(() => {
+    if (armedPoke && (!armedPoke.button.isConnected || armedPoke.button.disabled
+      || !webhookDecls.some(decl => webhookSelectionKey(decl) === armedPoke.source))) setArmedPoke(null)
+  })
   const canvasPokeGenRef = useRef(0)
   const canvasPokeInFlightRef = useRef(false)
 
@@ -887,7 +899,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       canvasPokeGenRef.current += 1
       canvasPokeInFlightRef.current = false
       setCanvasPokeBusyKey(null)
-      setCanvasPokeArmedKey(null)
+      setArmedPoke(null)
       setWebhookDrawerOpen(false)
       if (props.initialWebhookDeclarations === undefined) {
         setWebhookInventory({ declarations: [], complete: false, id: 0 })
@@ -902,7 +914,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       canvasPokeGenRef.current += 1
       canvasPokeInFlightRef.current = false
       setCanvasPokeBusyKey(null)
-      setCanvasPokeArmedKey(null)
+      setArmedPoke(null)
       setWebhookDrawerOpen(false)
     }
   }, [canMutateWebhooks])
@@ -914,7 +926,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       canvasPokeGenRef.current += 1
       canvasPokeInFlightRef.current = false
       setCanvasPokeBusyKey(null)
-      setCanvasPokeArmedKey(null)
+      setArmedPoke(null)
       setWebhookDrawerOpen(false)
       if (props.initialWebhookDeclarations === undefined) {
         setWebhookInventory({ declarations: [], complete: false, id: 0 })
@@ -1302,19 +1314,21 @@ export function PatchbayRack(input: PatchbayRackProps) {
     decl: WebhookDeclarationInventory,
     binding: WebhookBindingInventory,
     clickCount: number,
+    button: HTMLButtonElement,
   ) => {
     if (clickCount > 1) return
     const pokeKey = `${decl.installationId}:${binding.id}`
-    if (canvasPokeArmedKey !== pokeKey) {
-      setCanvasPokeArmedKey(pokeKey)
+    const source = webhookSelectionKey(decl)
+    if (armedPoke?.key !== pokeKey || armedPoke.source !== source || armedPoke.button !== button) {
+      setArmedPoke({ key: pokeKey, source, button })
       return
     }
-    setCanvasPokeArmedKey(null)
+    setArmedPoke(null)
     void handleCanvasPoke(decl, binding)
-  }, [canvasPokeArmedKey, handleCanvasPoke])
+  }, [armedPoke, handleCanvasPoke])
 
   const disarmCanvasPoke = useCallback((pokeKey: string) => {
-    setCanvasPokeArmedKey((armed) => (armed === pokeKey ? null : armed))
+    setArmedPoke(armed => armed?.key === pokeKey ? null : armed)
   }, [])
 
   useEffect(() => {
@@ -3934,7 +3948,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                       onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => {
                         e.stopPropagation()
                         e.currentTarget.focus({ preventScroll: true })
-                        pressCanvasPoke(webhookDecl, readyBinding, e.detail)
+                        pressCanvasPoke(webhookDecl, readyBinding, e.detail, e.currentTarget)
                       }}
                       onKeyDown=${preventRepeatedEnter}
                       onBlur=${() => disarmCanvasPoke(pokeKey)}

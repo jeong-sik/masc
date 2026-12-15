@@ -11,7 +11,7 @@ import type { ApiError } from '../../core/transport'
 import { patchbayPath, patchbayTriggerSetupPath, patchbayTriggersOf, patchbayTriggersPath } from '../../routes/paths'
 import { WEBHOOK_PROTOCOLS, WEBHOOK_PROTOCOL_INFO, WEBHOOK_QUICK_PRESETS, type WebhookDeclarationInventory } from '../runtime/addon-webhooks'
 import type { PatchbaySnapshot } from './patchbay-model'
-import type { PatchbayTransport } from './patchbay-relay'
+import { defaultPatchbayTransport, type PatchbayTransport } from './patchbay-relay'
 import { shippedPresetTemplates } from './patchbay-server-presets.test-fixture'
 import { PatchbayRack } from './patchbay-rack'
 import { PULSE_HOP_DURATION_MS } from './patchbay-signal-flow'
@@ -121,15 +121,15 @@ const snapshotWithWebhook: PatchbaySnapshot = {
 
 // A successful declaration save is followed by a real inventory refresh.
 // Returning the default 404 here tells the rack the installation is gone.
-function savedUdpInventory(revision: string) {
+function savedUdpInventory(revision: string, port = 'udp') {
   return jsonResponse({ complete: true, declarations: [{
     installation_id: 'webhook', run_id: 'ops', package_id: 'webhook', file_name: 'webhook.toml',
     source_path: multiPortWebhookDecl.sourcePath, source_revision: revision, enabled: true,
     operator_authority: true, forbids_binding_sources: true, forbids_binding_records: true,
-    available_outputs: ['udp'], available_actions: [], bindings: [{
-      id: 'udp-in', direction: 'inbound', port: 'udp', identity: { kind: 'installation' },
+    available_outputs: [port], available_actions: [], bindings: [{
+      id: 'udp-in', direction: 'inbound', port, identity: { kind: 'installation' },
       protocol: 'masc_v1', destination: null, endpoint_path: '/api/v1/lane-webhooks/webhook/udp-in',
-      patchbay_jack: 'addon:ops/webhook.out.udp', secret_name: 'udp-in_key',
+      patchbay_jack: 'addon:ops/webhook.out.' + port, secret_name: 'udp-in_key',
       timestamp_tolerance_seconds: null, credential_status: 'ready', can_provision: true,
     }],
   }] })
@@ -539,6 +539,57 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
       const manifestInput = view.getByTestId('pb-wh-create-form').querySelectorAll('input')[2] as HTMLInputElement
       expect(manifestInput.value).toBe('/auto/packages/webhook-0.1.0/lane.toml')
     })
+  })
+
+  it.each(['replace', 'remove', 'unchanged'])('confirms only the binding still shown after an inventory refresh (%s)', async mode => {
+    const calls: Record<string, unknown>[] = []
+    let revision = 'a'.repeat(64)
+    let port = 'udp'
+    let present = true
+    let reads = 0
+    vi.spyOn(defaultPatchbayTransport, 'loadSnapshot').mockResolvedValue(ok(snapshotWithWebhook))
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/lane-addons/webhooks')) {
+        reads++
+        return present ? savedUdpInventory(revision, port) : jsonResponse({ complete: true, declarations: [] })
+      }
+      if (url === '/api/v1/lane-addons/webhook-poke' && init?.method === 'POST') {
+        calls.push(JSON.parse(String(init.body)) as Record<string, unknown>)
+        return jsonResponse({ event_id: 'example', delivery_id: 'mock', state: 'retained' }, 202)
+      }
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+    const rack = (token: number) => html`<${PatchbayRack} isAdmin=${true} canWrite=${true}
+      initialSnapshot=${snapshotWithWebhook} refreshToken=${token} />`
+    const view = render(rack(1))
+    const id = 'pb-canvas-poke-webhook-udp-in'
+    const initial = await view.findByTestId(id)
+    const press = async (button: HTMLElement) => act(async () => { fireEvent.click(button, { detail: 1 }) })
+    await press(initial)
+    expect(calls).toHaveLength(0)
+    expect(document.activeElement).toBe(initial)
+    if (mode === 'remove') {
+      present = false
+      await act(async () => view.rerender(rack(2)))
+      await vi.waitFor(() => expect(view.queryByTestId(id)).toBeNull())
+      present = true
+    }
+    if (mode === 'replace') {
+      revision = 'b'.repeat(64)
+      port = 'midi'
+    }
+    await act(async () => view.rerender(rack(3)))
+    await vi.waitFor(() => expect(reads).toBe(mode === 'remove' ? 3 : 2))
+    const current = await view.findByTestId(id)
+    expect(current.title).toContain('out.' + port)
+    await press(current)
+    if (mode !== 'unchanged') {
+      expect(calls).toHaveLength(0)
+      await press(current)
+    }
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toMatchObject({ expected_source_revision: revision })
   })
 
   it('pokes a ready inbound webhook from the Patchbay canvas strip card on the second press', async () => {
@@ -2992,6 +3043,9 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
         />
       `)
 
+      // Removing the shelf need not dispatch blur. Its first press cannot
+      // confirm a new button for the same binding in the stage view.
+      await act(async () => { fireEvent.click(view.getByTestId('pb-canvas-poke-webhook-gh-pr')) })
       // Switch to Stage view (`신호 단`). Initial load must NOT invent a false pulse.
       const stageBtn = Array.from(view.container.querySelectorAll('button')).find(
         (btn) => btn.textContent?.trim() === '신호 단',
@@ -3024,6 +3078,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
       try {
         const stagePoke = () => view.getByTestId('pb-stage-poke-webhook-gh-pr')
         await act(async () => { fireEvent.click(stagePoke()) })
+        expect(stagePokes).toBe(0)
         await act(async () => { fireEvent.blur(stagePoke()) })
         await act(async () => { fireEvent.click(stagePoke()) })
         expect(stagePokes).toBe(0)

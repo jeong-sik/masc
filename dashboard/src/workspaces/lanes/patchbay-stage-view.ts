@@ -107,6 +107,7 @@ export interface PatchbayStageViewProps {
     decl: WebhookDeclarationInventory,
     binding: WebhookBindingInventory,
     clickCount: number,
+    button: HTMLButtonElement,
   ) => void | Promise<void>
   /** Active `installationId:bindingId` currently being poked from the canvas. */
   readonly pokingWebhookKey?: string | null
@@ -534,7 +535,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
                       }}
                       onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => {
                         e.currentTarget.focus({ preventScroll: true })
-                        void props.onPokeWebhook?.(webhookDecl, readyBinding, e.detail)
+                        void props.onPokeWebhook?.(webhookDecl, readyBinding, e.detail, e.currentTarget)
                       }}
                       onKeyDown=${preventRepeatedEnter}
                       onBlur=${() => props.onPokeWebhookBlur?.(pokeKey)}

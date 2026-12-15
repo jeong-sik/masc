@@ -47,7 +47,7 @@
   let vaultVideoMuteOverride = false;
   let vaultLoadedHandler = null;
   let vaultPlaying = false;
-  let directLoadedHandler = null;
+  let cancelDirectLoad = null;
   let directInput = null;
   let directBus = "music";
   let directAudioPlaying = false;
@@ -143,7 +143,8 @@
   const spotifyStage = document.getElementById("spotify-stage");
   const spotifySync = document.getElementById("spotify-sync-btn");
   const embedStage = document.getElementById("embed-stage");
-  const directAudio = document.getElementById("direct-audio");
+  const directElement = document.getElementById("direct-audio");
+  let directAudio = directElement;
   const vaultVideo = document.getElementById("vault-video");
   const hearBtn = document.getElementById("hear");
 
@@ -593,13 +594,13 @@
     if (audioCtx.state !== "running") {
       audioCtx.resume().catch(() => {});
     }
-    if (directAudio && !directInput && typeof audioCtx.createMediaElementSource === "function") {
+    if (directElement && !directInput && typeof audioCtx.createMediaElementSource === "function") {
       try {
-        const mediaNode = audioCtx.createMediaElementSource(directAudio);
+        const mediaNode = audioCtx.createMediaElementSource(directElement);
         mediaNode.connect(inputFor(directBus));
         directInput = mediaNode;
-        directAudio.muted = false;
-        directAudio.volume = 1;
+        directElement.muted = false;
+        directElement.volume = 1;
       } catch (_) {}
     }
     return audioCtx;
@@ -652,6 +653,23 @@
     signalTones = [];
   }
 
+  function releaseDirectMedia() {
+    cancelDirectLoad?.();
+    if (directAudio !== directElement) {
+      directAudio.dispose();
+      directAudio = directElement;
+    } else if (directElement) {
+      directElement.loop = false;
+      directElement.onended = null;
+      directElement.onerror = null;
+      try {
+        directElement.pause();
+        directElement.removeAttribute("src");
+        directElement.load?.();
+      } catch (_) {}
+    }
+  }
+
   function stopDirectAudio() {
     // A missed poll or a channel switch can retire the deck before its
     // queued ended event runs. The old segment still owns this completion.
@@ -668,20 +686,7 @@
     if (intervalTimer) window.clearTimeout(intervalTimer);
     intervalTimer = null;
     directAudioPlaying = false;
-    if (directAudio) {
-      directAudio.loop = false;
-      directAudio.onended = null;
-      directAudio.onerror = null;
-      if (directLoadedHandler) {
-        try { directAudio.removeEventListener("loadedmetadata", directLoadedHandler); } catch (_) {}
-        directLoadedHandler = null;
-      }
-      try {
-        directAudio.pause();
-        directAudio.removeAttribute("src");
-        if (typeof directAudio.load === "function") directAudio.load();
-      } catch (_) {}
-    }
+    releaseDirectMedia();
     if (wasActive) refreshVisibleMeter();
   }
 
@@ -942,6 +947,7 @@
   function retireExpiredTrack(onAir) {
     // A user gesture can wake the tab before the interval's timer fires.
     const pendingCut = intervalTimer !== null;
+    rememberIntervalCut();
     retireAudio(awaitingHandoff(onAir, true));
     if (pendingCut) onTrackEndedCb?.();
   }
@@ -1871,7 +1877,7 @@
   }
 
   function applyDirectVolume() {
-    if (directAudio) {
+    if (directAudio && directAudio === directElement) {
       try {
         if (directInput) {
           directAudio.volume = 1;
@@ -1931,6 +1937,7 @@
   }
 
   function directStalled() {
+    if (directAudio !== directElement) return directAudio.paused || audioCtx.state !== "running";
     return directAudioActive && (mediaStalled(directAudio, directAudioPlaying)
       || (directInput && audioCtx && audioCtx.state !== "running"));
   }
@@ -2442,6 +2449,27 @@
     }
   }
 
+  function rememberIntervalCut() {
+    // The timer or ended event can win the race with a real extension.
+    // Keep only the interrupted cursor. The next card must offer the
+    // same channel, slot and recording, and pass the prior clock check.
+    if (hasIntervalPosition() && (directAudio !== directElement || !directAudioPlaying)
+        && !directAudio.ended && directAnnounced?.once && !directAnnounced.withinSlot()) {
+      pausedInterval = intervalPosition();
+    }
+  }
+
+  function syncIntervalCut() {
+    if (!tuned || !directAudioActive || directAudio === directElement || !directAnnounced?.once) return;
+    // A suspended context stops the audio clock while the station keeps
+    // advancing. Timers and the next on-air poll may still be queued.
+    const clock = directAnnounced.clock();
+    const left = clock.end - clock.position();
+    if (left > 0) return directAudio.cutAfter(left);
+    if (lastSyncOnAir) expiredSongCards.add(lastSyncOnAir);
+    retireExpiredTrack(lastSyncOnAir);
+  }
+
   function playStationSignal(clock, mySeq, once) {
     stopVoice();
     stopTrackDecks();
@@ -2509,6 +2537,87 @@
     }, sound);
   }
 
+  // Chromium can defer the first media element load until the tab is
+  // visible again. The listener already started the station's Web Audio
+  // context. Use that context only for bounded, one-play station files.
+  class StationInterval {
+    constructor(ctx, bus) {
+      this.ctx = ctx;
+      this.bus = bus;
+      this.controller = new AbortController();
+      this.source = null;
+      this.offset = 0;
+      this.endNotified = false;
+      this.until = Infinity;
+      this.onState = () => {
+        if (directAudio === this && ctx.state === "running") syncIntervalCut();
+      };
+    }
+
+    async load(url) {
+      const { signal } = this.controller;
+      const response = await fetch(url, { credentials: "same-origin", cache: "no-store", redirect: "error", signal });
+      if (!response.ok) throw new Error("Station interval unavailable");
+      const size = Number(response.headers?.get("Content-Length"));
+      if (!(size > 0 && size <= 8 * 1024 * 1024)) {
+        this.controller.abort();
+        return false;
+      }
+      const bytes = await response.arrayBuffer();
+      if (signal.aborted) return false;
+      if (bytes.byteLength !== size) throw new Error("Incomplete station interval");
+      this.buffer = await decodeAudioCompat(this.ctx, bytes);
+      return !signal.aborted && this.buffer.duration <= 300;
+    }
+
+    get duration() { return this.buffer.duration; }
+    // The render clock and the ended callback can each arrive first.
+    // Compare absolute times so a cut exactly at EOF counts as completion.
+    get paused() {
+      return !this.source || this.endNotified || this.ctx.currentTime >= Math.min(this.until, this.started + this.duration);
+    }
+    get ended() { return Boolean(this.source && this.paused && this.until >= this.started + this.duration); }
+    get cutReached() { return this.source && this.paused && !this.ended; }
+    get currentTime() {
+      if (!this.source) return this.offset;
+      if (this.ended) return this.duration;
+      return (this.cutReached ? this.until : this.ctx.currentTime) - this.started;
+    }
+    set currentTime(offset) { this.offset = offset; }
+
+    play() {
+      const node = this.ctx.createBufferSource();
+      this.source = node;
+      node.buffer = this.buffer;
+      node.connect(inputFor(this.bus));
+      node.onended = () => {
+        if (node !== this.source) return;
+        this.endNotified = true;
+        this.onended?.();
+      };
+      this.started = this.ctx.currentTime - this.offset;
+      node.start(0, this.offset);
+      this.ctx.addEventListener?.("statechange", this.onState);
+    }
+
+    cutAfter(seconds) {
+      // The audio clock can retire the file even if tab timers are late.
+      if (this.paused) return;
+      this.until = this.ctx.currentTime + Math.max(0, seconds);
+      this.source.stop(this.until);
+    }
+
+    dispose() {
+      this.controller.abort();
+      if (!this.source) return;
+      this.ctx.removeEventListener?.("statechange", this.onState);
+      this.source.onended = null;
+      try { this.source.stop(); } catch (_) {}
+      this.source.disconnect();
+      this.source = null;
+    }
+  }
+
   function playDirectAudio(url, clock, mySeq, route) {
     const musicAfter = route?.promo ? route.track.seconds : route?.substitute ? route.track.music_after : null;
     const repeat = INTERVAL_PATH_RE.test(url);
@@ -2544,6 +2653,7 @@
     function finishInterval() {
       if (mySeq !== seq || !tuned || !directAudioActive) return;
       if (!lastSyncOnAir) return retireExpiredTrack(null);
+      rememberIntervalCut();
       stopDirectAudio();
       activeDeckKey = null;
       if (gestureSeq === mySeq) {
@@ -2572,23 +2682,32 @@
       if (repeat && clock.position() >= clock.end) return finishInterval();
       clearStartup();
       directAudioPlaying = false;
+      if (directAudio !== directElement) releaseDirectMedia();
       // Autoplay permission says nothing about the recording. Keep it for the next gesture.
       if (error?.name === "NotAllowedError" || !retryPlayer(mySeq)) requestGesture();
     }
     if (route?.hasNext || route?.startupVideo) directStartup = window.setTimeout(failed, PROVIDER_READY_MS);
-    directAudio.loop = repeat && !directAnnounced;
-    directAudio.src = url;
-    if (repeat) scheduleCut(clock, finishInterval, updated => { clock = updated; });
+    if (repeat) scheduleCut(clock, finishInterval, updated => {
+      clock = updated;
+      if (directAudio !== directElement) directAudio.cutAfter(clock.end - clock.position());
+    });
     const startPlay = async () => {
-      if (directLoadedHandler === startPlay) directLoadedHandler = null;
       if (mySeq !== seq || !tuned || !directAudioActive) return;
+      const starting = directAudio;
+      // The buffer is already decoded. A pending resume needs a listener
+      // gesture, not a different file. Keep the station cut armed.
+      if (starting !== directElement) clearStartup();
       if (directInput && ctx && ctx.state !== "running" && typeof ctx.resume === "function") {
         await Promise.race([
           ctx.resume().catch(() => {}),
           new Promise((resolve) => window.setTimeout(resolve, 1200)),
         ]);
-        if (mySeq !== seq || !tuned || !directAudioActive) return;
-        if (ctx.state !== "running") requestGesture();
+        if (mySeq !== seq || !tuned || !directAudioActive || starting !== directAudio) return;
+        if (repeat && clock.position() >= clock.end) return finishInterval();
+        if (ctx.state !== "running") {
+          requestGesture();
+          if (starting !== directElement) return;
+        }
       }
       if (repeat && clock.position() >= clock.end) return finishInterval();
       // An announced interlude belongs to this listener. Always start with
@@ -2608,7 +2727,11 @@
         return;
       }
       try {
-        await directAudio.play();
+        if (directAudio === directElement) await directAudio.play();
+        else {
+          directAudio.play();
+          directAudio.cutAfter(clock.end - clock.position());
+        }
         if (mySeq !== seq || !tuned || !directAudioActive) return;
         clearStartup();
         const remaining = clock.end - clock.position();
@@ -2629,10 +2752,13 @@
       }
       refreshVisibleMeter();
     };
-    directAudio.onended = () => {
+    const onEnded = () => {
       if (mySeq !== seq || !tuned || !directAudioActive) return;
       const remaining = clock.end - clock.position();
       if (repeat && remaining <= 0) return finishInterval();
+      // An audio cut can precede the station timer. Keep the interrupted
+      // position for the timer or an extension instead of completing the file.
+      if (directAudio !== directElement && directAudio.cutReached) return;
       directAudioPlaying = false;
       clearStartup();
       if (directAnnounced && route.once) {
@@ -2658,13 +2784,61 @@
         try { onTrackEndedCb(); } catch (_) {}
       }
     };
-    directAudio.onerror = failed;
-    if (directAudio.readyState >= 1) {
-      startPlay();
-    } else {
-      directLoadedHandler = startPlay;
-      directAudio.addEventListener("loadedmetadata", startPlay, { once: true });
+    const canBuffer = directAnnounced?.once && directInput
+      && route.track.seconds > 0 && route.track.seconds <= 300;
+    function bufferInterval() {
+      const interval = new StationInterval(ctx, bus);
+      directAudio = interval;
+      interval.onended = onEnded;
+      interval.load(url).then(loaded => {
+        if (directAudio !== interval || mySeq !== seq || !tuned) return;
+        if (loaded) startPlay();
+        else {
+          releaseDirectMedia();
+          stream(false);
+        }
+      }, error => {
+        if (directAudio === interval) failed(error);
+      });
     }
+    // While waiting for metadata the listener might put the tab behind
+    // another window. Never switch an element that has already started.
+    function stream(watchVisibility) {
+      directElement.loop = repeat && !directAnnounced;
+      directElement.src = url;
+      directElement.onended = onEnded;
+      directElement.onerror = failed;
+      if (directElement.readyState >= 1) return startPlay();
+      function ready() {
+        if (cancelDirectLoad !== cancel) return;
+        cancel();
+        startPlay();
+      }
+      function hidden() {
+        if (cancelDirectLoad !== cancel || document.visibilityState !== "hidden"
+            || directElement.readyState >= 1 || ctx.state !== "running") return;
+        if (clock.position() >= clock.end) return finishInterval();
+        releaseDirectMedia();
+        bufferInterval();
+      }
+      function cancel() {
+        directElement.removeEventListener("loadedmetadata", ready);
+        if (watchVisibility) {
+          document.removeEventListener?.("visibilitychange", hidden);
+          ctx.removeEventListener?.("statechange", hidden);
+        }
+        cancelDirectLoad = null;
+      }
+      cancelDirectLoad = cancel;
+      directElement.addEventListener("loadedmetadata", ready, { once: true });
+      if (watchVisibility) {
+        // The user's resume can settle after the only visibility change.
+        document.addEventListener?.("visibilitychange", hidden);
+        ctx.addEventListener?.("statechange", hidden);
+      }
+    }
+    if (canBuffer && document.visibilityState === "hidden" && ctx.state === "running") bufferInterval();
+    else stream(canBuffer);
   }
 
   async function playYouTube(videoId, clock, mySeq) {
@@ -2798,7 +2972,8 @@
     if (!ctx2d) return;
 
     let rms = null;
-    const direct = meterActive(directAudio, directAudioPlaying);
+    const direct = directAudio === directElement ? meterActive(directAudio, directAudioPlaying)
+      : directAudioPlaying && !directAudio.paused;
     const measured = tuned && audioCtx && audioCtx.state === "running"
       && (voiceSource || signalTones.length || (direct && directInput)) && analyser && voiceData;
     if (measured) {
@@ -3065,6 +3240,7 @@
     },
     rememberListening,
     onVisible() {
+      syncIntervalCut();
       songCut = null;
       if (!tuned) return;
       expireOfflineInterval();
@@ -3137,7 +3313,9 @@
       if (options?.interrupted) {
         // The browser can pause a buffer without delivering an error event.
         const cursor = pausedInterval || (hasIntervalPosition() && !directAudio.ended && intervalPosition());
-        if (cursor?.once && cursor.withinSlot()) resume = cursor;
+        // A dropped poll can coincide with a scheduled cut. The cursor
+        // alone cannot reopen it. A fresh offer and later cut are needed.
+        if (cursor?.once && (cursor.withinSlot() || cursor.at > 0)) resume = cursor;
       }
       stopAll();
       pausedInterval = resume;
@@ -3299,7 +3477,7 @@
       let checkDirect = offlineInterval;
       if (fresh && directAnnounced?.once && !onAir?.continuity && !directAudio.ended
           && (offlineInterval || lastSyncOnAir?.continuity || directAnnounced.checkBuffer)) {
-        directAnnounced.checkBuffer = directAudio.readyState < 2 && !directAudio.paused
+        directAnnounced.checkBuffer = directAudio === directElement && directAudio.readyState < 2 && !directAudio.paused
           && !directAudio.error && directAudio.currentTime > directAnnounced.at;
         checkDirect = !directAnnounced.checkBuffer;
       }
@@ -3369,7 +3547,10 @@
       }
       // A pause event may race the visibility change. Recheck on the first
       // response as well, without interrupting a deck that stayed healthy.
-      const restartDirect = (restoring || checkDirect) && (directStalled() || Boolean(directAudio?.error));
+      // An extension after a scheduled stop needs a new buffer source at
+      // the cut. Calling stop(later) cannot revive the previous source.
+      const restartDirect = (directAudio !== directElement && directAudio.cutReached)
+        || ((restoring || checkDirect) && (directStalled() || Boolean(directAudio?.error)));
       const restartProvider = restoring && !outputSilent()
         && ((resumeProvider && providerNeedsStart()) || providerStalled());
       if (restoring) {
@@ -3444,7 +3625,8 @@
         announced.retryOnReturn = null;
         announced.startingApple = route?.provider === "apple_music" && route.connected && !mkPlaying ? route.key : null;
       }
-      pausedInterval = route?.checking || announced?.startingApple ? announced : null;
+      const waitingForOrigin = relay && route?.waiting && announced?.once && announced.at > 0;
+      pausedInterval = route?.checking || announced?.startingApple || waitingForOrigin ? announced : null;
       // Keep legacy tracks without a selector match, but never revive an
       // already failed original just because its substitute no longer fits.
       const tr = seg?.kind === "track" && !listening?.exhausted ? route?.track || seg.track : null;
@@ -3589,6 +3771,7 @@
       const onceClock = joining || (priorClock ? playbackClock(seg, lastSyncAt, lastSyncExtraDrift, priorClock) : null);
       if (expiredTrack(seg, lastSyncExtraDrift) || (onceClock && onceClock.position() >= onceClock.end)) {
         // A forced resync may use a stale response while the next poll is pending.
+        if (announced?.once && announced.at > 0) pausedInterval = announced;
         retireExpiredTrack(onAir);
         return;
       }
@@ -3610,7 +3793,11 @@
       const sameApplePlayer = route?.provider === "apple_music" && route.connected && mkOwner === seq;
       const retryDirect = retryNetwork && directAudioActive && Boolean(directAudio?.error);
       const retrySoloist = route?.retrySoloist && sameSoloistExit(`seg:${seg.id}`, `spotify:track:${spId}`);
-      if (!retrySoloist && !retryDirect && (!force || continuing || paused || keepStation)
+      // A poll for the old cut can arrive after the audio stops but before
+      // the timer. Only a longer slot needs a new source on this route.
+      const waitingForCut = directAudio !== directElement && directAudio.cutReached
+        && priorClock && onceClock && onceClock.deadline <= priorClock.deadline;
+      if (!retrySoloist && !retryDirect && (!force || continuing || paused || keepStation || waitingForCut)
           && (!directAnnounced || directAnnounced.channel === activeChannelId)
           && sameSong && stageYtKey === activeStageYtId
           && desiredDeckKey === activeDeckKey && (activeRoute === (route?.key || null) || sameApplePlayer)) {

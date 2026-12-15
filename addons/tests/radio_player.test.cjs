@@ -7670,6 +7670,580 @@ function withPromos(remaining = 78, extra = {}) {
   return data;
 }
 
+function hiddenStation(t, fetcher) {
+  const requests = [];
+  const r = timedReceiver({
+    fetch: async (url, options) => {
+      requests.push({ url, ...options });
+      if (fetcher) return fetcher(url, options);
+      return { ok: true, headers: { get: () => "24" }, arrayBuffer: async () => new ArrayBuffer(24) };
+    },
+  });
+  r.browser.document.visibilityState = "hidden";
+  r.audio.readyState = 0;
+  t.after(() => r.radio.stop());
+  return { ...r, requests };
+}
+
+test("hidden station starts a credited file before native metadata and keeps its place on return", async t => {
+  const r = hiddenStation(t);
+  r.radio.sync(withPromos(90));
+  await flush();
+  assert.equal(r.requests[0].url, original.audio_url);
+  assert.equal(r.requests[0].cache, "no-store");
+  assert.equal(r.requests[0].redirect, "error");
+  assert.equal(r.audio.src, undefined);
+  r.advance(2);
+  r.decodes.shift()(speech(180));
+  await flush();
+  const [{ offset, source }] = r.starts;
+  assert.equal(offset, 0);
+  assert.equal(source.to, r.mixer.input("music"));
+  assert.equal(source.until, 90);
+  r.advance(11);
+  r.browser.document.visibilityState = "visible";
+  r.radio.onVisible();
+  r.radio.sync(withPromos(77));
+  await flush();
+  assert.equal(r.starts.length, 1);
+  assert.equal(r.requests.length, 1);
+  assert.equal(source.until, 90);
+  assert.ok(!source.disconnected);
+  assert.equal(r.radio.keepStationAudio(), true);
+  r.radio.stop();
+  assert.ok(source.stopped && source.disconnected);
+});
+
+test("hidden station follows the end of each feature and switches to the next approved file once", async t => {
+  const r = hiddenStation(t);
+  const slot = withPromos(69, { station_fallback: null });
+  const [first, second] = slot.playing.station_promos;
+  r.radio.sync(slot);
+  await flush();
+  assert.equal(r.requests[0].url, first.audio_url);
+  r.decodes.shift()(speech(first.seconds));
+  await flush();
+  const node = r.starts[0].source;
+  assert.equal(node.to, r.mixer.input("station"));
+  r.advance(first.seconds);
+  const ended = node.onended;
+  ended();
+  await flush();
+  assert.equal(r.requests[1].url, second.audio_url);
+  r.decodes.shift()(speech(second.seconds));
+  await flush();
+  ended();
+  await flush();
+  assert.equal(r.starts.length, 2);
+  assert.equal(r.requests.length, 2);
+  assert.ok(node.disconnected);
+  assert.equal(r.starts[1].source.until, 69);
+});
+
+test("hidden station cancels outstanding downloads and ignores decoded audio after untuning", async t => {
+  const r = hiddenStation(t);
+  r.radio.sync(withPromos());
+  await flush();
+  const decode = r.decodes.shift();
+  r.radio.toggleTune();
+  assert.equal(r.requests[0].signal.aborted, true);
+  decode(speech(180));
+  await flush();
+  assert.deepEqual(r.starts, []);
+  assert.deepEqual(r.audio.plays, []);
+});
+
+test("hidden station never starts a feature that no longer fits after decoding", async t => {
+  const r = hiddenStation(t);
+  const item = withPromos(26, { station_fallback: null });
+  r.radio.sync(item);
+  await flush();
+  r.advance(4);
+  r.decodes.shift()(speech(24));
+  await flush();
+  assert.deepEqual(r.starts, []);
+});
+
+test("hidden station keeps long files and unknown response sizes on the streaming path", async t => {
+  for (const bytes of [null, String(9 * 1024 * 1024), "NaN"]) {
+    const r = hiddenStation(t, async () => ({ ok: true, headers: { get: () => bytes } }));
+    r.radio.sync(withPromos(90));
+    await flush();
+    assert.equal(r.requests[0].signal.aborted, true);
+    assert.equal(r.audio.src, original.audio_url);
+    assert.deepEqual(r.decodes, []);
+  }
+  const long = hiddenStation(t);
+  const song = withPromos();
+  song.playing.station_fallback.seconds = 301;
+  long.radio.sync(song);
+  await flush();
+  assert.equal(long.audio.src, original.audio_url);
+  assert.equal(long.requests.length, 0);
+});
+
+test("hidden station keeps a connected original and a legacy interval on their regular players", async t => {
+  const r = hiddenStation(t);
+  const url = "/track/local:sample01";
+  const song = withPromos();
+  song.playing.track = { audio_url: url };
+  r.radio.sync(song);
+  await flush();
+  assert.equal(r.audio.src, url);
+  r.radio.stop();
+  r.radio.sync(announcedSong(60));
+  await flush();
+  assert.equal(r.audio.src, original.audio_url);
+  assert.equal(r.requests.length, 0);
+});
+
+test("hidden station can take over a deferred load but leaves an already playing element alone", async t => {
+  for (const pending of [true, false]) {
+    const r = hiddenStation(t);
+    const doc = r.browser.document;
+    doc.visibilityState = "visible";
+    let change;
+    doc.addEventListener = (name, fn) => { if (name === "visibilitychange") change = fn; };
+    doc.removeEventListener = (name, fn) => { if (fn === change) change = null; };
+    r.radio.sync(withPromos());
+    const late = r.audio.loadedmetadata;
+    if (!pending) {
+      r.audio.readyState = 4;
+      late();
+      await flush();
+    }
+    doc.visibilityState = "hidden";
+    change?.();
+    await flush();
+    assert.equal(change, null);
+    if (pending) {
+      late();
+      r.decodes.shift()(speech(180));
+      await flush();
+      assert.equal(r.starts.length, 1);
+      assert.deepEqual(r.audio.plays, []);
+    } else {
+      assert.deepEqual(r.audio.plays, [0]);
+      assert.equal(r.requests.length, 0);
+    }
+  }
+});
+
+test("hidden station starts when context resume follows hiding and cancels pending listeners", async t => {
+  for (const mode of ["hidden", "hide first", "metadata", "stopped", "expired", "withdrawn"]) {
+    const r = hiddenStation(t);
+    const doc = r.browser.document;
+    const states = new Set();
+    const views = new Set();
+    doc.visibilityState = mode === "hidden" ? "hidden" : "visible";
+    doc.addEventListener = (name, fn) => { if (name === "visibilitychange") views.add(fn); };
+    doc.removeEventListener = (name, fn) => views.delete(fn);
+    r.context.addEventListener = (name, fn) => { if (name === "statechange") states.add(fn); };
+    r.context.removeEventListener = (name, fn) => states.delete(fn);
+    r.context.state = "suspended";
+    let wake;
+    r.context.resume = () => new Promise(resolve => { wake = resolve; });
+    r.radio.sync(withPromos(90, { station_promos: [] }));
+    await flush();
+    const state = [...states][0];
+    const change = [...views][0];
+    const ready = r.audio.loadedmetadata;
+    if (mode === "metadata") {
+      r.audio.readyState = 4;
+      ready();
+    }
+    r.advance(.04);
+    doc.visibilityState = "hidden";
+    if (mode !== "hidden") change();
+    assert.equal(r.requests.length, 0);
+    if (mode === "stopped") r.radio.stop();
+    if (mode === "withdrawn") r.radio.sync(withPromos(89, { station_promos: [], station_fallback: null }));
+    r.advance(mode === "expired" ? 91 : .02);
+    r.context.state = "running";
+    state?.();
+    wake?.();
+    await flush();
+    ready();
+    change();
+    state?.();
+    await flush();
+    assert.equal(views.size, 0, mode);
+    assert.equal(states.size, 0, mode);
+    if (mode === "hidden" || mode === "hide first") {
+      assert.equal(r.requests.length, 1, mode);
+      r.decodes.shift()(speech(180));
+      await flush();
+      assert.equal(r.starts.length, 1);
+      assert.equal(r.starts[0].offset, 0);
+    } else {
+      assert.equal(r.requests.length, 0, mode);
+      assert.equal(r.audio.plays.length, mode === "metadata" ? 1 : 0, mode);
+    }
+    r.radio.stop();
+    assert.equal(states.size, 0);
+  }
+});
+
+test("hidden station stops a withdrawn feature and rejects the late response on a new channel", async t => {
+  const r = hiddenStation(t);
+  const data = withPromos(110, { station_fallback: null });
+  r.radio.sync(data);
+  await flush();
+  r.decodes.shift()(speech(24));
+  await flush();
+  const node = r.starts[0].source;
+  const next = withPromos(106, { station_fallback: null });
+  next.playing.station_promos.shift();
+  r.advance(4);
+  r.radio.sync(next);
+  await flush();
+  assert.ok(node.disconnected && node.stopped);
+  assert.equal(r.requests[1].url, next.playing.station_promos[0].audio_url);
+  const delayed = r.decodes.shift();
+  const other = withPromos(95);
+  other.channel.id = "cinema";
+  r.radio.sync(other);
+  await flush();
+  assert.ok(r.requests[1].signal.aborted);
+  delayed(speech(23));
+  await flush();
+  assert.equal(r.starts.length, 1);
+  r.decodes.shift()(speech(180));
+  await flush();
+  assert.equal(r.starts.length, 2);
+  assert.equal(r.starts[1].source.to, r.mixer.input("music"));
+});
+
+test("hidden station preserves a paused interval position and follows the new cutoff", async t => {
+  const r = hiddenStation(t);
+  r.radio.sync(withPromos(80));
+  await flush();
+  r.decodes.shift()(speech(180));
+  await flush();
+  r.advance(17);
+  r.radio.stop({ interrupted: true });
+  assert.ok(r.starts[0].source.stopped);
+  r.advance(3);
+  r.radio.sync(withPromos(60));
+  await flush();
+  r.decodes.shift()(speech(180));
+  await flush();
+  const { offset, source } = r.starts.at(-1);
+  assert.equal(offset, 17);
+  assert.equal(source.until, 80);
+  r.advance(10);
+  const shorter = withPromos(40, { elapsed: 70, duration: 110 });
+  r.radio.sync(shorter);
+  await flush();
+  assert.equal(source.until, 70);
+  assert.equal(r.starts.length, 2);
+});
+
+test("hidden station tries another permitted item on refusal and retires a timed out decode", async t => {
+  for (const fault of ["revoked", "decode timeout"]) {
+    const r = hiddenStation(t, async url => {
+      if (url === original.audio_url && fault === "revoked") return { ok: false, status: 403 };
+      return { ok: true, headers: { get: () => "25" }, arrayBuffer: async () => new ArrayBuffer(25) };
+    });
+    const item = withPromos();
+    r.radio.sync(item);
+    await flush();
+    if (fault === "decode timeout") {
+      const stale = r.decodes.shift();
+      r.advance(8);
+      r.fire(8000);
+      stale(speech(180));
+      await flush();
+    }
+    assert.ok(r.requests[0].signal.aborted);
+    assert.equal(r.requests[1].url, item.playing.station_promos[0].audio_url);
+    r.decodes.shift()(speech(24));
+    await flush();
+    assert.equal(r.starts.length, 1);
+    assert.equal(r.starts[0].source.to, r.mixer.input("station"));
+  }
+});
+
+test("hidden station abandons a pending decode on return and rechecks the current item", async t => {
+  const r = hiddenStation(t);
+  r.radio.sync(withPromos());
+  await flush();
+  const late = r.decodes.shift();
+  r.advance(4);
+  r.browser.document.visibilityState = "visible";
+  r.audio.readyState = 4;
+  r.radio.onVisible();
+  r.radio.sync(withPromos(74));
+  await flush();
+  late(speech(180));
+  await flush();
+  assert.equal(r.requests[0].signal.aborted, true);
+  assert.equal(r.audio.src, original.audio_url);
+  assert.deepEqual(r.audio.plays, [0]);
+  assert.equal(r.starts.length, 0);
+});
+
+test("hidden station resumes only the unheard tail when a cut is extended after the audio clock stopped", async t => {
+  const slot = (elapsed, duration) => withPromos(duration - elapsed, {
+    station_fallback: { ...original, seconds: 38, manual_only: false, music_after: 6 },
+    elapsed, duration, started_at: 10, ends_at: 10 + duration,
+  });
+  for (const elapsed of [29, 30, 31, 39]) {
+    const r = hiddenStation(t);
+    r.radio.sync(slot(0, 30));
+    await flush();
+    r.decodes.shift()(speech(38));
+    await flush();
+    const node = r.starts[0].source;
+    const delayed = node.onended;
+    assert.equal(node.until, 30);
+    r.advance(elapsed);
+    r.radio.sync(slot(elapsed, 90));
+    await flush();
+    if (elapsed < 30) {
+      assert.equal(r.requests.length, 1);
+      assert.equal(node.until, 90);
+      continue;
+    }
+    assert.ok(node.disconnected, String(elapsed));
+    assert.equal(r.requests[1].url, original.audio_url);
+    r.decodes.shift()(speech(38));
+    await flush();
+    delayed();
+    await flush();
+    assert.equal(r.starts.length, 2);
+    assert.equal(r.starts[1].offset, 30);
+    assert.equal(r.starts[1].source.until, 90);
+    assert.equal(r.requests.length, 2);
+  }
+});
+
+test("hidden station remembers the cut even if expiry is delivered before an extension", async t => {
+  const slot = (elapsed, duration = 90, extra = {}) => withPromos(duration - elapsed, {
+    station_fallback: { ...original, seconds: 38, manual_only: false, music_after: 6 },
+    elapsed, duration, started_at: 10, ends_at: 10 + duration, ...extra,
+  });
+  const resume = ["timer", "ended", "return", "context", "same cut", "offline", "offline first", "relay"];
+  for (const event of [...resume, "new channel", "new file", "new notice", "new song", "stop"]) {
+    const r = hiddenStation(t);
+    let onState;
+    r.context.addEventListener = (name, fn) => { if (name === "statechange") onState = fn; };
+    r.radio.sync(slot(0, 30));
+    await flush();
+    r.decodes.shift()(speech(38));
+    await flush();
+    const node = r.starts[0].source;
+    r.advance(30);
+    if (event === "timer") r.fire(30000);
+    else if (event === "context") onState();
+    else if (event === "return") {
+      r.browser.document.visibilityState = "visible";
+      r.audio.readyState = 4;
+      r.radio.onVisible();
+    } else if (event !== "offline first") node.onended();
+    if (event.startsWith("offline")) {
+      assert.equal(r.radio.keepStationAudio({ grace: false }), false);
+      r.radio.stop({ interrupted: true });
+    }
+    r.advance(1);
+    assert.ok(node.disconnected, event);
+    if (event === "stop") { r.radio.toggleTune(); r.radio.toggleTune(); }
+    if (event === "same cut") {
+      r.radio.sync(slot(29, 30));
+      await flush();
+      assert.equal(r.requests.length, 1);
+    }
+    if (event === "relay") {
+      const relay = slot(31);
+      delete relay.playing.station_fallback;
+      delete relay.playing.station_promos;
+      relay.continuity = true;
+      r.radio.sync(relay);
+      await flush();
+      assert.equal(r.requests.length, 1);
+      r.advance(1);
+    }
+    const next = slot(event === "relay" ? 32 : 31);
+    if (event === "new notice") next.playing.station_fallback.music_after = 9;
+    if (event === "new channel") next.channel.id = "cinema";
+    if (event === "new file") next.playing.station_fallback.audio_url = "/interval/" + "9".repeat(64) + ".mp3";
+    if (event === "new song") next.playing.id = "successor";
+    r.radio.sync(next, 0, { force: event.startsWith("offline") });
+    await flush();
+    if (event === "return") {
+      assert.deepEqual(r.audio.plays, [30]);
+      continue;
+    }
+    assert.equal(r.requests.at(-1).url, next.playing.station_fallback.audio_url);
+    r.decodes.shift()(speech(38));
+    await flush();
+    assert.equal(r.starts[1].offset, resume.includes(event) ? 30 : 0, event);
+    assert.equal(r.starts[1].source.until, 90);
+  }
+});
+
+test("hidden station distinguishes a scheduled stop from natural EOF before the station timer", async t => {
+  const slot = (elapsed, duration) => withPromos(duration - elapsed, {
+    station_fallback: { ...original, seconds: 38, manual_only: false, music_after: 2 },
+    elapsed, duration, started_at: 10, ends_at: 10 + duration,
+  });
+  for (const [length, event, drift] of [
+    [38, "ended", 0.0002], [38, "ended", -0.0002], [38, "return", 0.0002],
+    [38, "poll", 0.0002], [38, "visible poll", 0.0002],
+    [12, "ended", 0.0002], [11.999, "ended", 0.0002],
+  ]) {
+    const r = hiddenStation(t);
+    // A nonzero audio clock exercises a cut exactly at the recording's end.
+    r.advance(4.016);
+    r.radio.sync(slot(0, 12));
+    await flush();
+    r.decodes.shift()(speech(length));
+    await flush();
+    const node = r.starts[0].source;
+    const ended = node.onended;
+    r.advance(11.9984);
+    r.context.currentTime = node.until + drift;
+    if (event === "return") r.radio.onVisible();
+    else ended();
+    await flush();
+    const visible = event === "visible poll";
+    if (visible) {
+      r.browser.document.visibilityState = "visible";
+      r.radio.onVisible();
+    }
+    const poll = event === "poll" || visible;
+    if (poll) {
+      r.radio.sync(slot(11.9984, 12));
+      await flush();
+      assert.equal(r.requests.length, 1);
+      r.advance(0.005);
+      r.fire(2);
+    }
+    if (visible) r.audio.readyState = 4;
+    const next = slot(poll ? 12.0034 : 11.9984, 90);
+    r.radio.sync(next);
+    await flush();
+    if (visible) {
+      assert.equal(r.audio.plays.length, 1);
+      assert.ok(Math.abs(r.audio.plays[0] - 12) < 1e-9);
+    } else if (length <= 12) {
+      assert.equal(r.requests.at(-1).url, next.playing.station_promos[0].audio_url);
+    } else {
+      assert.equal(r.requests.length, 2);
+      assert.equal(r.requests[1].url, original.audio_url);
+      r.decodes.shift()(speech(length));
+      await flush();
+      if (event === "return") ended();
+      await flush();
+      assert.equal(r.starts.length, 2);
+      assert.ok(Math.abs(r.starts[1].offset - 12) < 1e-9);
+      assert.equal(r.requests.length, 2);
+    }
+  }
+});
+
+test("hidden station counts a finished feature before its queued ended event on a channel switch", async t => {
+  for (const mode of ["switch", "retune", "partial"]) {
+    const r = hiddenStation(t);
+    const slot = left => withPromos(left, { station_fallback: null });
+    const data = slot(90);
+    const [first, second] = data.playing.station_promos;
+    r.radio.sync(data);
+    await flush();
+    r.decodes.shift()(speech(first.seconds));
+    await flush();
+    const late = r.starts[0].source.onended;
+    const elapsed = mode === "partial" ? 6 : first.seconds + .125;
+    r.advance(elapsed);
+    if (mode === "switch") {
+      const other = slot(60);
+      other.channel.id = "cinema";
+      r.radio.sync(other);
+      await flush();
+    } else {
+      r.radio.toggleTune();
+      r.radio.toggleTune();
+    }
+    late();
+    r.radio.sync(slot(90 - elapsed));
+    await flush();
+    assert.equal(r.requests.at(-1).url, (mode === "partial" ? first : second).audio_url, mode);
+  }
+});
+
+test("hidden station rechecks wall time on context recovery before the next poll or timer", async t => {
+  for (const wake of ["context", "visible", "both"]) {
+    for (const asleep of [12, 25]) {
+      const r = hiddenStation(t);
+      let onState;
+      r.context.addEventListener = (name, fn) => { if (name === "statechange") onState = fn; };
+      r.context.removeEventListener = (name, fn) => { if (onState === fn) onState = null; };
+      let ended = 0;
+      r.radio.setOnTrackEnded(() => ended++);
+      const card = withPromos(30);
+      r.radio.sync(card);
+      await flush();
+      r.decodes.shift()(speech(180));
+      await flush();
+      const source = r.starts[0].source;
+      assert.equal(source.until, 30);
+      r.advance(9);
+      r.context.state = "suspended";
+      r.advance(asleep);
+      r.context.state = "running";
+      if (wake !== "visible") onState?.();
+      if (wake !== "context") r.radio.onVisible();
+      if (asleep === 12) {
+        assert.equal(source.until, 18, wake);
+        assert.equal(ended, 0);
+        assert.ok(!source.stopped);
+      } else {
+        assert.ok(source.stopped && source.disconnected, wake);
+        assert.equal(ended, 1);
+        assert.equal(onState, null);
+        r.radio.sync(card);
+        await flush();
+        assert.equal(r.requests.length, 1);
+      }
+    }
+  }
+});
+
+test("hidden station keeps the same master when the context needs a gesture during decode", async t => {
+  for (const blocked of ["refused", "pending"]) {
+    const r = hiddenStation(t);
+    const song = withPromos(90);
+    r.radio.sync(song);
+    await flush();
+    r.advance(7);
+    r.context.state = "suspended";
+    r.context.resume = () => blocked === "refused"
+      ? Promise.reject({ name: "NotAllowedError" }) : new Promise(() => {});
+    r.decodes.shift()(speech(180));
+    await flush();
+    if (blocked === "pending") {
+      assert.equal([...r.timers.values()].includes(8000), false);
+      r.advance(1.2);
+      r.fire(1200);
+      await flush();
+    }
+    assert.equal(r.elements.hear.hidden, false);
+    assert.equal([...r.timers.values()].includes(8000), false);
+    assert.equal([...r.timers.values()].includes(90000), true);
+    r.advance(8);
+    r.context.resume = async () => { r.context.state = "running"; };
+    r.radio.unmuteNow();
+    await flush();
+    assert.equal(r.requests.at(-1).url, original.audio_url);
+    if (r.decodes.length) r.decodes.shift()(speech(180));
+    await flush();
+    assert.equal(r.starts.length, 1);
+    assert.equal(r.starts[0].offset, 0);
+    assert.equal(r.starts[0].source.to, r.mixer.input("music"));
+    assert.ok(r.elements.hear.hidden);
+  }
+});
+
 test("listener promos fill a short master once, preserve the live clock and give the mic back", async t => {
   const r = receiver();
   t.after(() => r.radio.stop());

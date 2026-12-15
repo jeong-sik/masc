@@ -1854,10 +1854,22 @@ option separately from the Lane installer.
 ```
 
 For a source checkout, set `PACKAGE` to the release's `addons/radio`
-directory. On upgrades point both supervisors at the same release.
-An older receiver can forward the current player during normal service
-but serve an older page or omit a new script when the worker disconnects.
-Keep the previous release available until both services have switched.
+directory. By default the connected receiver forwards the station's page.
+Use the same release on both sides to keep the player consistent on disconnect.
+
+For a listener update compatible with the station's existing public API, add
+`--serve-site` to the **receiver** command. It loads its own page and assets
+at startup and refuses to start if a required file is absent or empty.
+The same files serve listeners online and during a disconnect. While online,
+the station still supplies the page's music provider policy. Audio, live
+status, events and requests follow their usual routes. This option does not
+upgrade the station, controller or Keeper tools.
+
+Test on a separate loopback port first. Check for `X-Radio-Receiver: site`
+on `/` and `/player.js` and `X-Radio-Receiver: origin` on `/on-air` during
+live service. Verify playback after a reload. To resume forwarding the
+station's page, remove the option and restart only the receiver. Keep the
+previous release available for rollback.
 
 1. Leave the existing tunnel in place during staging. Check the
    new loopback port using the station's public Host header. Compare

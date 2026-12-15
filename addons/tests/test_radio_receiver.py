@@ -134,6 +134,15 @@ class PublicReceiverTests(unittest.IsolatedAsyncioTestCase):
                 return web.json_response({"accepted": True}, status=201)
             if req.path == "/voice/live.mp3":
                 return web.Response(body=b"bc", status=206, headers={"Content-Range": "bytes 1-2/4"})
+            if req.path in ("/", "/index.html"):
+                if req.query.get("closed"):
+                    raise web.HTTPForbidden()
+                return web.Response(text="station page", headers={
+                    "Content-Security-Policy": "script-src 'self' https://js-cdn.music.apple.com",
+                    "ETag": '"station-copy"',
+                })
+            if req.path == "/player.js":
+                return web.Response(text="station player")
             raise web.HTTPNotFound()
 
         application.router.add_route("*", "/{tail:.*}", reply)
@@ -141,6 +150,53 @@ class PublicReceiverTests(unittest.IsolatedAsyncioTestCase):
 
     async def get(self, path="/on-air", **headers):
         return await self.client.get(path, headers={**self.address, **headers})
+
+    async def test_receiver_site_keeps_one_player_while_the_station_supplies_live_audio(self):
+        self.assertEqual(await (await self.get("/player.js")).text(), "station player")
+        app = build_receiver(origin="https://radio.example", port=self.port, data=self.home,
+                             clock=lambda: self.now, serve_site=True)
+        here = ADDONS / "radio" / "site"
+        async with TestClient(TestServer(app)) as client:
+            await self.ready(app)
+
+            async def fetch(path):
+                return await client.get(path, headers=self.address)
+
+            self.assertEqual((await client.get("/player.js", headers={"Host": "other.example"})).status, 403)
+            self.assertEqual((await fetch("/?closed=1")).status, 403)
+            page = await fetch("/?ch=main")
+            html = (here / "index.html").read_bytes()
+            self.assertEqual(await page.read(), html)
+            self.assertEqual(page.headers["X-Radio-Receiver"], "site")
+            self.assertEqual(page.headers["Content-Security-Policy"],
+                             "script-src 'self' https://js-cdn.music.apple.com")
+            self.assertNotIn("ETag", page.headers)
+            head = await client.head("/index.html", headers=self.address)
+            self.assertEqual((head.content_length, await head.read()), (len(html), b""))
+            self.assertEqual(head.headers["Content-Security-Policy"], page.headers["Content-Security-Policy"])
+            self.assertEqual((await fetch("/unlisted.js")).status, 404)
+            self.assertEqual((await fetch("/on-air")).headers["X-Radio-Receiver"], "origin")
+            self.assertEqual(await (await fetch("/voice/live.mp3")).read(), b"bc")
+            for path in ("/player.js", "/listening.js"):
+                expected = (here / path[1:]).read_bytes()
+                response = await fetch(path)
+                self.assertEqual(response.headers["X-Radio-Receiver"], "site")
+                self.assertEqual(await response.read(), expected)
+                meta = await client.head(path, headers=self.address)
+                self.assertEqual((meta.content_length, await meta.read()), (len(expected), b""))
+            await self.origin.close()
+            baseline = await self.get("/")
+            self.assertEqual((baseline.status, await baseline.read()), (200, html))
+            with patch("public_receiver._read_static_safe", return_value=None):
+                offline = await fetch("/index.html")
+                self.assertEqual(await offline.read(), html)
+                self.assertEqual(offline.headers["Content-Security-Policy"], baseline.headers["Content-Security-Policy"])
+                self.assertEqual(await (await fetch("/player.js")).read(), (here / "player.js").read_bytes())
+
+    async def test_receiver_rejects_an_incomplete_site_before_listening(self):
+        with patch("public_receiver._read_static_safe", side_effect=lambda f: None if f == "player.js" else b"ok"):
+            with self.assertRaises(ValueError):
+                build_receiver(origin="https://radio.example", port=self.port, data=self.home, serve_site=True)
 
     async def test_request_integrity_and_live_stream(self):
         resp = await self.get("/voice/live.mp3", Range="bytes=1-2")
@@ -799,9 +855,11 @@ class PublicReceiverTests(unittest.IsolatedAsyncioTestCase):
                 "--public-port", "19424",
                 "--listen-port", "19426",
                 "--data-dir", str(self.home),
+                "--serve-site",
                 "--ffmpeg", "/opt/homebrew/bin/ffmpeg",
             ])
         self.assertEqual(captured["ffmpeg"], "/opt/homebrew/bin/ffmpeg")
+        self.assertTrue(captured["serve_site"])
         self.assertEqual(public_receiver.CONNECTOR_LIMIT, 64)
         self.assertEqual(public_receiver.BODY_READ_TIMEOUT, 5.0)
         self.assertEqual(public_receiver.STREAM_WRITE_TIMEOUT, 15.0)

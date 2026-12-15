@@ -85,7 +85,7 @@ let invoke_hook_with_trace agent ?raw_trace_run ~turn ~hook_name hook_opt event 
 let execute_tools_with_trace agent active_run ~turn ?before_tool_execution tool_uses =
   let correlation_id = Option.bind agent.options.raw_trace Raw_trace.session_id in
   let run_id = Option.map Raw_trace.active_run_id active_run in
-  let tools = Tool_set.to_list agent.tools in
+  let tools = Tool_set.to_list (Agent_types.tools agent) in
   let on_tool_execution_started =
     match active_run with
     | None -> None

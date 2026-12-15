@@ -785,6 +785,9 @@ val provide_input
 
 (** {1 Handoff} *)
 
+(** Run on the caller's continuation. Handoff targets are available only
+    to this invocation. They cannot replace an eager or deferred tool.
+    Input waits, execution history and lifecycle remain on the caller. *)
 val run_with_handoffs
   :  sw:Eio.Switch.t
   -> ?clock:_ Eio.Time.clock

@@ -506,6 +506,13 @@ let with_run_lifecycle_events agent f =
     f
 ;;
 
+let run_validated_blocks ~sw ?clock ?on_yield ?on_resume ?execution_store
+    ~input_metadata agent user_blocks =
+  with_periodic_callbacks ~sw ?clock agent (fun ~sw ->
+    run_loop_detailed ~sw ?clock ~api_strategy:Sync ?on_yield ?on_resume
+      ?execution_store ~input_metadata agent user_blocks)
+;;
+
 let run_blocks_detailed
       ~sw
       ?clock
@@ -523,17 +530,8 @@ let run_blocks_detailed
       (match Agent_lifecycle_events.validate_run_callbacks ~on_yield ~on_resume with
        | Error error -> Error (detailed_error_of_core_error error)
        | Ok () ->
-         with_periodic_callbacks ~sw ?clock agent (fun ~sw ->
-           run_loop_detailed
-             ~sw
-             ?clock
-             ~api_strategy:Sync
-             ?on_yield
-             ?on_resume
-             ?execution_store
-             ~input_metadata
-             agent
-             user_blocks)))
+         run_validated_blocks ~sw ?clock ?on_yield ?on_resume ?execution_store
+           ~input_metadata agent user_blocks))
 ;;
 
 let run_blocks ~sw ?clock ?on_yield ?on_resume ?execution_store ?input_metadata agent
@@ -662,41 +660,6 @@ let run_stream
   |> project_detailed_error
 ;;
 
-let validate_handoff_targets agent (targets : Handoff.handoff_target list) =
-  let rec loop seen (remaining : Handoff.handoff_target list) =
-    match remaining with
-    | [] -> Ok ()
-    | (target : Handoff.handoff_target) :: rest ->
-      if target.name = ""
-      then
-        Error
-          (Error.Config
-             (Error.InvalidConfig
-                { field = "handoff targets"; detail = "target name must not be empty" }))
-      else if List.mem target.name seen
-      then
-        Error
-          (Error.Config
-             (Error.InvalidConfig
-                { field = "handoff targets"
-                ; detail = Printf.sprintf "duplicate target name: %s" target.name
-                }))
-      else if Tool_set.mem target.name agent.tools
-      then
-        Error
-          (Error.Config
-             (Error.InvalidConfig
-                { field = "handoff targets"
-                ; detail =
-                    Printf.sprintf
-                      "target name conflicts with an existing tool: %s"
-                      target.name
-                }))
-      else loop (target.name :: seen) rest
-  in
-  loop [] targets
-;;
-
 let publish_handoff_requested agent (target : Handoff.handoff_target) prompt =
   match agent.options.event_bus with
   | None -> None
@@ -788,23 +751,15 @@ let run_with_handoffs_blocks_detailed
       ~targets
       user_blocks
   =
-  match validate_user_input_blocks user_blocks with
+  with_run_lifecycle_events agent @@ fun () ->
+  match validate_user_input ~input_metadata:[] user_blocks with
   | Error error -> Error (detailed_error_of_core_error error)
   | Ok () ->
-    (match validate_handoff_targets agent targets with
-     | Error error -> Error (detailed_error_of_core_error error)
-     | Ok () ->
-       let handoff_tools =
-         List.map
-           (fun target ->
-              Handoff.make_handoff_tool
-                ~delegate:(run_handoff_target ~sw ?clock agent target)
-                target)
-           targets
-       in
-       let all_tools = Tool_set.merge agent.tools (Tool_set.of_list handoff_tools) in
-       let agent_with_handoffs = { agent with tools = all_tools } in
-       run_blocks_detailed ~sw ?clock ?execution_store agent_with_handoffs user_blocks)
+    let delegate = run_handoff_target ~sw ?clock agent in
+    match Agent_invocation.install_handoffs agent targets ~delegate with
+    | Error error -> Error (detailed_error_of_core_error error)
+    | Ok () ->
+      run_validated_blocks ~sw ?clock ?execution_store ~input_metadata:[] agent user_blocks
 ;;
 
 let run_with_handoffs_detailed ~sw ?clock ?execution_store agent ~targets user_prompt =

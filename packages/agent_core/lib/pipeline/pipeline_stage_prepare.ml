@@ -153,12 +153,12 @@ let prepare_turn_for_agent agent ~turn_params =
   in
   Agent_turn.prepare_turn
     ~media_store:agent.media_store
-    ~tools:agent.tools
+    ~tools:(Agent_types.tools agent)
     ~deferred_tools:agent.Agent_types.options.deferred_tools
     ~defer_loading
     ~messages:agent.state.messages
     ~turn_params
-    ~eager_tools:agent.eager_tools
+    ~eager_tools:(Agent_types.eager_tools agent)
     ?model_input_projection:agent.model_input_projection
     ()
 ;;

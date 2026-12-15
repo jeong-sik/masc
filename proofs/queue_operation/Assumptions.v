@@ -1,4 +1,5 @@
 From MascQueueOperation Require Import QueueOperationLaws.
+From MascQueueOperation Require Composition.
 
 Print Assumptions accepts_iff.
 Print Assumptions turn_iff.
@@ -32,3 +33,10 @@ Print Assumptions Snapshot.invalid_never_authorizes.
 Print Assumptions Snapshot.damaged_sibling_preserved.
 Print Assumptions Snapshot.exact_address.
 Print Assumptions Snapshot.signed_zero_control.
+Print Assumptions Composition.Operator.inserts_iff.
+Print Assumptions Composition.Operator.occupied_or_unreadable.
+Print Assumptions Composition.Operator.absent_iff.
+Print Assumptions Composition.Operator.no_second_claim.
+Print Assumptions Composition.Cancellation.projected_retry.
+Print Assumptions Composition.Cancellation.changed_clock.
+Print Assumptions Composition.Cancellation.digest_collision_control.

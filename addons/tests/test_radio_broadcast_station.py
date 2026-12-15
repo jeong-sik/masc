@@ -9,7 +9,7 @@ Covers:
 - External Agent HMAC-SHA256 authenticated intake (timestamp skew, scopes, rate limits, untrusted fencing)
 - HTTP endpoints (/media/{id} Range + SVG sandbox CSP, /stage, /on-air stage projection, /apple-token,
   loopback-only /spotify/sync & /spotify/stop returning 404 on public origins, /agent/request)
-- Installer & operator CLI extensions + shipped preset-broadcast-station.toml validation
+- Installer & operator CLI extensions + shipped preset-broadcast-station/patch.toml validation
 """
 
 from __future__ import annotations
@@ -1573,7 +1573,7 @@ vm.runInNewContext(APP_JS, sandbox);
             installer.install_radio(args)
 
         # Shipped preset TOML parses cleanly and matches expected structure
-        preset_path = REPO_ROOT / "config" / "patch-templates" / "preset-broadcast-station.toml"
+        preset_path = REPO_ROOT / "config" / "patch-templates" / "preset-broadcast-station" / "patch.toml"
         preset = tomllib.loads(preset_path.read_text(encoding="utf-8"))
         self.assertFalse(preset["patch"]["enabled"])
         self.assertFalse(preset["patch"]["operator_authority"])

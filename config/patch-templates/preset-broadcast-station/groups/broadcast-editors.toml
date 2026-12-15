@@ -1,0 +1,4 @@
+[group]
+name = "방송 원고 검수"
+description = "한국어 말맛과 선곡 확인"
+instructions = "받은 webhook_event_id로 radio_scripts를 호출해 원고와 선곡을 확인하세요. 귀로 듣기 어색한 표현은 이유와 대안을 담아 radio_script_review로 돌려보내고, 방송할 수 있는 버전만 승인하세요."

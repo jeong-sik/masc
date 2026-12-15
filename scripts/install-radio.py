@@ -1018,7 +1018,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main():
     os.umask(0o077)
     if "--print-preset" in sys.argv[1:]:
-        preset_path = REPO_ROOT / "config" / "patch-templates" / "preset-broadcast-station.toml"
+        preset_path = REPO_ROOT / "config" / "patch-templates" / "preset-broadcast-station" / "patch.toml"
         print(preset_path.read_text(encoding="utf-8"), end="")
         return
     args = build_parser().parse_args()

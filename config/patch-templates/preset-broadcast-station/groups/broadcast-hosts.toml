@@ -1,0 +1,4 @@
+[group]
+name = "진행자 (DJ)"
+description = "라이브 멘트·영상/음원 진행"
+instructions = "준비한 원고와 곡은 delivery=\"scripted\"로 함께 제출하고, 수정 요청은 radio_script_revise로 반영하세요. 즉석에서 답할 때는 delivery=\"ad_lib\"을 사용하세요."

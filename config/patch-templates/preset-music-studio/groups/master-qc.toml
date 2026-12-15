@@ -1,0 +1,4 @@
+[group]
+name = "마스터링 QC"
+description = "2인 합동 검수"
+instructions = "LUFS/헤드룸 2인 합동 마스터링 검수"

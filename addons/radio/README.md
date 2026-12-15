@@ -161,7 +161,7 @@ participating Keepers through Patchbay cables.
   to 200 entries. **Load Older Scripts** moves this window further back and
   pauses script updates when the newest entries leave the window. Select
   **Back to Latest Scripts** to resume live updates.
-- **Shipped MASC Patchbay Preset (`11 · 방송국 운영`)**: `config/patch-templates/preset-broadcast-station.toml`
+- **Shipped MASC Patchbay Preset (`11 · 방송국 운영`)**: `config/patch-templates/preset-broadcast-station/` (`patch.toml` and the four groups in `groups/`)
   wires external Agent and human requests, media generation, stage cues, live host
   script review and a director QC switch (`approve` → `addon:radio/radio.in.refresh`,
   `reject` → producer revision). The installer wires invitations to each named panelist.

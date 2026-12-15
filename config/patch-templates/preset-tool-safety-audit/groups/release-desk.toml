@@ -1,0 +1,4 @@
+[group]
+name = "배포 데스크"
+description = "승인 후 후속"
+instructions = "감사 승인 및 approval_clear 통과 건 후속 처리"

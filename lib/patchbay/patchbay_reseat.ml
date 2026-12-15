@@ -187,6 +187,36 @@ let rewrite swap (doc : Patchbay_toml.patch_doc) =
     }
   , List.concat in_utilities @ List.concat in_cables )
 
+(* The groups [rewrite] would visit. A place [rewrite] learns to swap is a
+   place listed here too. *)
+let named_groups (doc : Patchbay_toml.patch_doc) =
+  let of_addr a = group_slug (name_of a) |> Option.to_list in
+  let rec of_gate = function
+    | Patchbay_signal.Gate_group_has_idle slug -> [ slug ]
+    | Patchbay_signal.Gate_all gates -> List.concat_map of_gate gates
+    | Patchbay_signal.Gate_not inner -> of_gate inner
+    | Patchbay_signal.Gate_goal_phase_is _ | Patchbay_signal.Gate_const _
+    | Patchbay_signal.Gate_approval_clear ->
+        []
+  in
+  let of_utility (_, (spec : Patchbay_signal.utility_spec)) =
+    match spec with
+    | `Gate condition -> of_gate condition
+    | `Switch _ | `Fusion_seat _ -> []
+  in
+  let of_cable (cable : Patchbay_signal.cable) =
+    of_addr cable.from_jack.owner
+    @ of_addr cable.to_jack.target
+    @ Option.fold ~none:[] ~some:of_gate cable.gate
+  in
+  List.concat_map of_cable doc.cables
+  @ List.concat_map of_addr doc.mounted
+  @ List.concat_map
+      (fun (bay : Patchbay_bay_layout.bay_pin) -> List.concat_map of_addr bay.modules)
+      doc.bays
+  @ List.concat_map of_utility doc.utilities
+  |> List.sort_uniq FC.compare_slug
+
 let reseat ~seat ~occupant (doc : Patchbay_toml.patch_doc) =
   if FC.equal_module_addr seat occupant then Ok doc
   else

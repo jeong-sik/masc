@@ -1,0 +1,4 @@
+[group]
+name = "배포 그룹"
+description = "릴리스 대응"
+instructions = "릴리스 게이트 통과 후 배포"

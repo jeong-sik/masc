@@ -1,0 +1,4 @@
+[group]
+name = "구현 그룹"
+description = "작업 구현·제출"
+instructions = "자율적으로 도구를 선택해 작업을 구현하고 검증에 제출"

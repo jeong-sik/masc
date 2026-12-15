@@ -1,0 +1,4 @@
+[group]
+name = "리뷰 그룹"
+description = "교차 검토"
+instructions = "작성자 본인을 제외하고 제출된 작업을 교차 검토"

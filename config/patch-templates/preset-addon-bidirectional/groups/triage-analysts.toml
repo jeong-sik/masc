@@ -1,0 +1,4 @@
+[group]
+name = "관측 분석 그룹"
+description = "이상 원인 판정"
+instructions = "metrics-probe 이상 출력 검토 후 승인/반려 판정"

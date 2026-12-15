@@ -1,0 +1,4 @@
+[group]
+name = "코드 리뷰 그룹"
+description = "교차 검수"
+instructions = "자기 PR 제외 work-stealing 리뷰 및 판정"

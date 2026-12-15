@@ -1,0 +1,4 @@
+[group]
+name = "목표 리더 그룹"
+description = "마일스톤 확인"
+instructions = "작업이 검증을 통과하면 최종 목표 진행 확인"

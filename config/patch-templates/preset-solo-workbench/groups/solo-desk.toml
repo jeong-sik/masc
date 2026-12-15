@@ -1,0 +1,4 @@
+[group]
+name = "전담 작업대"
+description = "단독 처리"
+instructions = "도메인 작업 제출과 검증 반려 신호를 순서대로 단독 처리"

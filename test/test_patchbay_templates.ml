@@ -13,6 +13,12 @@ module Patchbay_templates = Masc.Patchbay_templates
 
 let shipped = Patchbay_templates.shipped ()
 
+let shipped_patches =
+  List.map (fun (t : Patchbay_templates.template) -> t.patch) shipped.templates
+
+let template_ids (scan : Patchbay_templates.scan_result) =
+  List.map (fun (t : Patchbay_templates.template) -> t.patch.id) scan.templates
+
 let refusal_to_string (r : Patchbay_toml.refused_patch) =
   Printf.sprintf "%s (%s): %s" r.id_or_file
     (Patchbay_toml.refused_reason_to_string r.reason)
@@ -22,12 +28,20 @@ let refusal_to_string (r : Patchbay_toml.refused_patch) =
 let refusal_key : Patchbay_templates.refusal -> string = function
   | Patchbay_templates.Invalid_file_name { file; detail = _ } ->
       "file " ^ file
-  | Patchbay_templates.Unreadable { template_id } ->
+  | Patchbay_templates.Unreadable { template_id; file = _ } ->
       "unreadable " ^ FC.slug_to_string template_id
   | Patchbay_templates.Unparsable { template_id; error } ->
       Printf.sprintf "%s %s"
         (Patchbay_toml.refused_reason_to_string
            (Patchbay_toml.refused_reason_of_parse_error error))
+        (FC.slug_to_string template_id)
+  | Patchbay_templates.Two_forms { template_id } ->
+      "two forms " ^ FC.slug_to_string template_id
+  | Patchbay_templates.Group_refused { template_id; group_id; error = _ } ->
+      Printf.sprintf "group %s of %s" (FC.slug_to_string group_id)
+        (FC.slug_to_string template_id)
+  | Patchbay_templates.Group_not_carried { template_id; group_id } ->
+      Printf.sprintf "not carried %s of %s" (FC.slug_to_string group_id)
         (FC.slug_to_string template_id)
 
 let rec rm_rf path =
@@ -102,7 +116,7 @@ let test_every_template_reads () =
         (refusal_to_string (Patchbay_templates.to_refused_patch r)))
     shipped.refused;
   Alcotest.(check bool)
-    "this build ships a template" true (shipped.templates <> [])
+    "this build ships a template" true (shipped_patches <> [])
 
 (* Saving runs the checks a patch gets before it lands: id, name, authority,
    graph and a canonical round trip. The saved file reads back as the
@@ -136,7 +150,7 @@ let test_every_template_saves_as_a_patch () =
             Alcotest.failf "%s reads back as:\n%s" template.id
               (String.concat "\n"
                  (List.map Patchbay_toml.to_toml_string scan.active_patches))))
-    shipped.templates
+    shipped_patches
 
 (* Every cable starts from a jack a producer rings. *)
 let test_every_cable_starts_from_a_ringing_jack () =
@@ -154,14 +168,14 @@ let test_every_cable_starts_from_a_ringing_jack () =
                   FC.equal_module_addr cable.from_jack.owner (FC.Mod_utility id))
                   template.utilities))
         template.cables)
-    shipped.templates
+    shipped_patches
 
 (* A template names roles, not the modules of a workspace. *)
 let test_every_template_ships_turned_off () =
   List.iter
     (fun (template : Patchbay_toml.patch_doc) ->
       Alcotest.(check bool) (template.id ^ " is enabled") false template.enabled)
-    shipped.templates
+    shipped_patches
 
 (* A copy seeded into a workspace's config root would sit where nothing reads
    it. *)
@@ -169,15 +183,19 @@ let test_templates_are_read_in_place () =
   Alcotest.(check bool)
     "the directory is not seeded" false
     (Common.seeds_into_fresh_config_root Common.patch_templates_dirname);
+  let under =
+    List.filter
+      (String.starts_with ~prefix:(Common.patch_templates_dirname ^ "/"))
+      Embedded_config.file_list
+  in
+  Alcotest.(check bool) "a group file is shipped" true
+    (List.exists (fun rel -> Filename.basename (Filename.dirname rel) = "groups") under);
   List.iter
-    (fun (template : Patchbay_toml.patch_doc) ->
-      let rel =
-        Printf.sprintf "%s/%s.toml" Common.patch_templates_dirname template.id
-      in
+    (fun rel ->
       Alcotest.(check bool)
         (rel ^ " is not seeded") false
         (Common.seeds_into_fresh_config_root rel))
-    shipped.templates
+    under
 
 let test_scan_reports_what_it_cannot_offer () =
   let cable_a target =
@@ -208,7 +226,7 @@ let test_scan_reports_what_it_cannot_offer () =
   in
   Alcotest.(check (list string))
     "offered" [ "ok" ]
-    (List.map (fun (d : Patchbay_toml.patch_doc) -> d.id) scan.templates);
+    (template_ids scan);
   Alcotest.(check (list string))
     "refused"
     [
@@ -243,7 +261,7 @@ let test_scan_reports_what_it_cannot_offer () =
       ("graph", "invalid_graph", parse_detail "graph" graph);
       ( "patch-templates/nested/deep.toml",
         "invalid_filename",
-        id_detail "nested/deep" );
+        "a template folder holds patch.toml and groups/<group>.toml" );
       ("patch-templates/notes.md", "invalid_filename", "a patch template is a .toml file");
     ]
     (List.map
@@ -276,7 +294,102 @@ let test_scan_sorts_templates_by_id () =
   in
   Alcotest.(check (list string))
     "offered" [ "a"; "a-b"; "b" ]
-    (List.map (fun (d : Patchbay_toml.patch_doc) -> d.id) scan.templates)
+    (template_ids scan)
+
+(* A folder template carries its patch and the groups it names. *)
+let test_scan_reads_folder_templates () =
+  let patch_to group =
+    Printf.sprintf
+      "[patch]\nname = \"desk\"\n\n[[cables]]\nid = \"a\"\n\
+       from = \"domain:tasks.out.task_submitted\"\n\
+       to = \"group:%s.in.dispatch_one\"\nwake = \"now\"\nwhen = \"any\"\n\
+       exclude_actor = false\n"
+      group
+  in
+  let group name =
+    Printf.sprintf
+      "[group]\nname = \"%s\"\ninstructions = \"write\"\n\n\
+       [requires]\nidentity = [\"cloudflare\"]\n"
+      name
+  in
+  let contents =
+    [
+      ("patch-templates/desk/patch.toml", patch_to "writers");
+      ("patch-templates/desk/groups/writers.toml", group "Writers");
+      ("patch-templates/desk/groups/spare.toml", group "Spare");
+      ("patch-templates/both.toml", "[patch]\nname = \"both\"\n");
+      ("patch-templates/both/patch.toml", "[patch]\nname = \"both\"\n");
+      ("patch-templates/headless/groups/writers.toml", group "Writers");
+      ("patch-templates/broken-group/patch.toml", patch_to "writers");
+      ("patch-templates/broken-group/groups/writers.toml", "[group]\n");
+      ("patch-templates/missing/patch.toml", patch_to "editors");
+      ("patch-templates/missing/groups/writers.toml", group "Writers");
+      ("patch-templates/desk/notes.md", "stray");
+      ("patch-templates/desk/groups/Bad.toml", group "Bad");
+      ("patch-templates/desk/groups/writers-b.toml", group "Writers B");
+      (* A bay pin and a gate name a group no cable end names. *)
+      ( "patch-templates/pinned/patch.toml",
+        patch_to "writers"
+        ^ "\n[[bays]]\nid = \"desk\"\ntitle = \"desk\"\nmodules = [\"group:editors\"]\n" );
+      ("patch-templates/pinned/groups/writers.toml", group "Writers");
+      ( "patch-templates/gated/patch.toml",
+        "[patch]\nname = \"gated\"\n\n[[cables]]\nid = \"a\"\n\
+         from = \"domain:tasks.out.task_submitted\"\n\
+         to = \"keeper:coordinator.in.inbox\"\nwake = \"now\"\nwhen = \"any\"\n\
+         gate = \"group_has_idle:editors\"\nexclude_actor = false\n" );
+    ]
+  in
+  let scan =
+    Patchbay_templates.scan ~files:(List.map fst contents)
+      ~read:(fun rel -> List.assoc_opt rel contents)
+  in
+  Alcotest.(check (list string)) "offered" [ "desk" ] (template_ids scan);
+  (match scan.templates with
+  | [ desk ] ->
+      Alcotest.(check (list (pair string (list string))))
+        "carried groups, sorted by id, with their tables"
+        [
+          ("spare", [ "cloudflare" ]);
+          ("writers", [ "cloudflare" ]);
+          ("writers-b", [ "cloudflare" ]);
+        ]
+        (List.map
+           (fun (g : Keeper_group_config.t) ->
+             (FC.slug_to_string g.id, g.required_identities))
+           desk.groups)
+  | _ -> Alcotest.fail "one template is offered");
+  Alcotest.(check (list string))
+    "refused"
+    [
+      "two forms both";
+      "group writers of broken-group";
+      "file patch-templates/desk/groups/Bad.toml";
+      "file patch-templates/desk/notes.md";
+      "not carried editors of gated";
+      "unreadable headless";
+      "not carried editors of missing";
+      "not carried editors of pinned";
+    ]
+    (List.map refusal_key scan.refused);
+  Alcotest.(check (list (pair string string)))
+    "listed as"
+    [
+      ("both", "duplicate_id");
+      ("broken-group", "invalid_schema");
+      ("patch-templates/desk/groups/Bad.toml", "invalid_filename");
+      ("patch-templates/desk/notes.md", "invalid_filename");
+      ("gated", "invalid_graph");
+      ("headless", "io_error");
+      ("missing", "invalid_graph");
+      ("pinned", "invalid_graph");
+    ]
+    (List.map
+       (fun refusal ->
+         let (r : Patchbay_toml.refused_patch) =
+           Patchbay_templates.to_refused_patch refusal
+         in
+         (r.id_or_file, Patchbay_toml.refused_reason_to_string r.reason))
+       scan.refused)
 
 (* make-and-review, run under the role names it ships with. *)
 
@@ -291,7 +404,7 @@ let make_and_review () =
   match
     List.find_opt
       (fun (d : Patchbay_toml.patch_doc) -> String.equal d.id "make-and-review")
-      shipped.templates
+      shipped_patches
   with
   | Some doc -> { doc with Patchbay_toml.enabled = true }
   | None -> Alcotest.fail "make-and-review is not shipped"
@@ -409,8 +522,9 @@ let test_query_offers_the_shipped_templates () =
         Masc.Graphql_api.handle_query ~config
           ~caller:(Masc_test_deps.operator_caller ())
           ~query:
-            "{ patchbay { templates { templateId patch { id cables { id } } } \
-             refusedTemplates { idOrFile } } }"
+            "{ patchbay { templates { templateId patch { id cables { id } } \
+             groups { id name description instructions goals \
+             requiredIdentities } } refusedTemplates { idOrFile } } }"
           ()
       in
       let unexpected what =
@@ -442,15 +556,38 @@ let test_query_offers_the_shipped_templates () =
         (List.map
            (fun (d : Patchbay_toml.patch_doc) ->
              (d.id, d.id, List.map (fun (c : S.cable) -> c.id) d.cables))
-           shipped.templates)
+           shipped_patches)
         offered;
+      let texts value = value |> items |> List.map text in
+      Alcotest.(check (list (pair string (list (list string)))))
+        "groups"
+        (List.map
+           (fun (t : Patchbay_templates.template) ->
+             ( t.patch.id,
+               List.map
+                 (fun (g : Keeper_group_config.t) ->
+                   [ FC.slug_to_string g.id; g.name; g.description; g.instructions ]
+                   @ ("goals" :: g.goals)
+                   @ ("requires" :: g.required_identities))
+                 t.groups ))
+           shipped.templates)
+        (patchbay |> field "templates" |> items
+        |> List.map (fun row ->
+               ( text (field "templateId" row),
+                 field "groups" row |> items
+                 |> List.map (fun group ->
+                        List.map
+                          (fun key -> text (field key group))
+                          [ "id"; "name"; "description"; "instructions" ]
+                        @ ("goals" :: texts (field "goals" group))
+                        @ ("requires" :: texts (field "requiredIdentities" group))) )));
       Alcotest.(check int)
         "refusedTemplates" 0
         (List.length (patchbay |> field "refusedTemplates" |> items)))
 
 (* Imported preset workflows use the producer's real subject/attribution. *)
 let preset id =
-  match List.find_opt (fun (doc : Patchbay_toml.patch_doc) -> String.equal doc.id id) shipped.templates with
+  match List.find_opt (fun (doc : Patchbay_toml.patch_doc) -> String.equal doc.id id) shipped_patches with
   | Some doc -> {doc with enabled = true}
   | None -> Alcotest.failf "missing shipped preset %s" id
 
@@ -665,6 +802,8 @@ let () =
             test_scan_reports_what_it_cannot_offer;
           Alcotest.test_case "sorts templates by id" `Quick
             test_scan_sorts_templates_by_id;
+          Alcotest.test_case "reads folder templates" `Quick
+            test_scan_reads_folder_templates;
         ] );
       ( "make-and-review",
         [

@@ -133,6 +133,14 @@ let visibility_clause prefix = function
 
 let webhook_clause = visibility_clause " AND "
 
+(* This is an additional access path on the same v3 rows. Keep the
+   on-disk format readable by the timeline during a rolling update. *)
+let outcome_key = "(service||':'||kind||':'||state)"
+
+let latest_index =
+  "CREATE INDEX IF NOT EXISTS by_scope_outcome ON activity(scope,"
+  ^ outcome_key ^ ",at DESC,id DESC);"
+
 let indexes_v3 =
   let index name view =
     Printf.sprintf "CREATE INDEX IF NOT EXISTS %s ON activity(scope, at DESC, id DESC)%s;\n"
@@ -140,7 +148,7 @@ let indexes_v3 =
   index "by_scope" All
   ^ index "by_scope_problems" Problems
   ^ index "by_scope_hidden" Hidden
-  ^ "PRAGMA user_version=3;"
+  ^ latest_index ^ "PRAGMA user_version=3;"
 
 let migrate_v0_to_v3 =
   "ALTER TABLE activity RENAME TO activity_v0;\n"
@@ -181,7 +189,7 @@ let ensure_schema db =
   let run () =
     let* version = Sql.scalar ~error:storage_failure ~on_cleanup:cleanup db "PRAGMA user_version" in
     match Sqlite3.Data.to_int64 version with
-    | Some 3L -> Ok ()
+    | Some 3L -> exec db ~operation:"index latest outcomes" latest_index
     | Some 2L -> exec db ~operation:"index activity views" indexes_v3
     | Some 1L ->
         exec db ~operation:"add activity tenant"
@@ -389,13 +397,14 @@ let gate_identities ~base_path requests =
     | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
     | exception _ -> Log.Keeper.warn "Gate service labels unavailable"; []
 
-type view = Receipts of webhook_visibility | Decisions
+type view = Receipts of webhook_visibility | Decisions | Latest
 
-let table = function Receipts _ -> "activity" | Decisions -> "tool_decisions"
-let clause = function Receipts mode -> webhook_clause mode | Decisions -> ""
+let table = function Receipts _ | Latest -> "activity" | Decisions -> "tool_decisions"
+let clause = function Receipts mode -> webhook_clause mode | Decisions | Latest -> ""
 let schema_name = function
   | Receipts _ -> "masc.external_activity.v1"
   | Decisions -> "masc.tool_decisions.v1"
+  | Latest -> "masc.external_activity.latest.v1"
 
 let settlement_json scopes st =
   let col = Sqlite3.column_text st in
@@ -468,7 +477,7 @@ let details ~view ~schema db scopes page =
     | V1 -> "receipt_id,detail,NULL"
     | V2 -> "receipt_id,detail,tenant_id" in
   let sql, decode = match view with
-    | Receipts _ ->
+    | Receipts _ | Latest ->
       ("SELECT id,scope,at,service,kind,state,label,installation,http,"
        ^ extra ^ " FROM activity WHERE id=?"), row_json
     | Decisions ->
@@ -521,9 +530,58 @@ let window ~schema ~view db scopes before =
     let+ entries = details ~view ~schema db scopes page in
     response view entries next)
 
+module Outcomes = Map.Make (String)
+
+(* All three fields have closed alphabets without ':'. A single expression
+   lets SQLite seek strictly past an outcome. A tuple > (?,?,?) can start
+   at the first equal tuple and visit every row of a very busy outcome. *)
+let latest_window ~schema db scopes =
+  let operation = "latest external activity" in
+  let* index = Sql.scalar ~error:storage_failure ~on_cleanup:cleanup db
+    "SELECT count(*) FROM sqlite_master WHERE type='index' AND tbl_name='activity' AND name='by_scope_outcome'" in
+  let* indexed = match Sqlite3.Data.to_int64 index with
+    | Some 1L -> Ok true
+    | Some 0L -> Ok false
+    | Some _ | None -> Error Unavailable in
+  (* Older installations have no outcome index until the first write.
+     Stream each allowed scope once then, without sorting or migrating it. *)
+  let query = "SELECT " ^ outcome_key ^ ",at,id FROM activity WHERE scope=?"
+    ^ (if indexed then " AND " ^ outcome_key ^ ">? ORDER BY " ^ outcome_key ^ ",at DESC,id DESC LIMIT 1"
+       else "") in
+  statement db ~operation query (fun st ->
+    let reset () =
+      let rc = Sqlite3.reset st in
+      if Sqlite3.Rc.is_success rc then Ok ()
+      else Error (Sql.failure ~error:storage_failure db ~operation rc) in
+    let rec seek key after found =
+      let cursor = if indexed then [text after] else [] in
+      let* () = bind db st (text key :: cursor) in
+      collect key found
+    and collect key found =
+      match Sql.step st with
+      | Failed rc -> Error (Sql.failure ~error:storage_failure db ~operation rc)
+      | Done -> let+ () = reset () in found
+      | Row ->
+          let outcome = Sqlite3.column_text st 0 in
+          let entry = {at = Sqlite3.column_double st 1; id = Sqlite3.column_text st 2} in
+          let keep = function
+            | Some prior when newest prior entry <= 0 -> Some prior
+            | Some _ | None -> Some entry in
+          let found = Outcomes.update outcome keep found in
+          if not indexed then collect key found
+          else let* () = reset () in seek key outcome found
+    in
+    let add key _ acc =
+      let* found = acc in
+      seek key "" found in
+    let* found = Scopes.fold add scopes (Ok Outcomes.empty) in
+    let rows = Outcomes.bindings found |> List.map snd |> List.sort newest in
+    let+ entries = details ~view:Latest ~schema db scopes rows in
+    response Latest entries None)
+
 let read_page ~view ~base_path ~readers ~before =
   let readers = match view with
-    | Receipts (All | Problems) -> readers
+    | Receipts (All | Problems) | Latest -> readers
     | Decisions | Receipts Hidden -> List.filter (function Installation -> false | Keeper _ -> true) readers in
   let scopes = List.fold_left (fun m owner -> Scopes.add (scope owner) owner m) Scopes.empty readers in
   let empty = match before with None -> Ok (response view [] None) | Some _ -> Error Invalid_cursor in
@@ -533,20 +591,23 @@ let read_page ~view ~base_path ~readers ~before =
       let* () = exec db ~operation:"begin page" "BEGIN" in
       let read_result =
         let* version = Sql.scalar ~error:storage_failure ~on_cleanup:cleanup db "PRAGMA user_version" in
+        let load schema = match view with
+          | Latest -> latest_window ~schema db scopes
+          | Decisions | Receipts _ -> window ~view ~schema db scopes before in
         match view, Sqlite3.Data.to_int64 version with
         | Decisions, Some (0L | 1L | 2L | 3L) ->
             let* exists = Sql.scalar ~error:storage_failure ~on_cleanup:cleanup db
               "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='tool_decisions'" in
             (match Sqlite3.Data.to_int64 exists with
              | Some 0L -> empty
-             | Some 1L -> window ~view ~schema:V2 db scopes before
+             | Some 1L -> load V2
              | Some _ | None -> Error Unavailable)
-        | Receipts _, Some (2L | 3L) -> window ~view ~schema:V2 db scopes before
-        | Receipts _, Some 1L -> window ~view ~schema:V1 db scopes before
-        | Receipts _, Some 0L ->
+        | (Receipts _ | Latest), Some (2L | 3L) -> load V2
+        | (Receipts _ | Latest), Some 1L -> load V1
+        | (Receipts _ | Latest), Some 0L ->
             let* exists = table_exists db in
-            if not exists then empty else window ~view ~schema:V0 db scopes before
-        | (Decisions | Receipts _), (Some _ | None) -> Error Unavailable
+            if not exists then empty else load V0
+        | (Decisions | Receipts _ | Latest), (Some _ | None) -> Error Unavailable
       in
       let* () = exec db ~operation:"end page" "COMMIT" in
       read_result)
@@ -554,3 +615,4 @@ let read_page ~view ~base_path ~readers ~before =
 let page_with_visibility ~webhooks = read_page ~view:(Receipts webhooks)
 let page = page_with_visibility ~webhooks:All
 let settlements = read_page ~view:Decisions
+let latest ~base_path ~readers = read_page ~view:Latest ~base_path ~readers ~before:None

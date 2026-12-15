@@ -26,6 +26,47 @@ let read ~base_path ~readers before =
   | Error Invalid_cursor -> fail "cursor refused"
   | Error Unavailable -> fail "store unavailable"
 
+let latest ~base_path readers =
+  match A.latest ~base_path ~readers with
+  | Error _ -> fail "could not read latest receipts"
+  | Ok view ->
+      check string "distinct read contract" "masc.external_activity.latest.v1" (field "schema" view);
+      check (option string) "no paging" None (next view);
+      entries view
+
+let latest_channels () =
+  in_workspace @@ fun base_path directory ->
+  let another = A.Keeper { name = "gallery"; principal = "gallery-owner" } in
+  let read_latest = latest ~base_path in
+  check int "unused connector" 0 (List.length (read_latest [keeper]));
+  check int "does not create storage" 0 (Array.length (Sys.readdir directory));
+  let put owner key at event = A.observe ~base_path ~owner ~key ~at event in
+  put keeper "before" 1. (chat Message);
+  put another "studio" 2. (chat Message);
+  put another "reply" 3. (chat (Reply Confirmed));
+  put keeper "post" 4. (chat (Post Confirmed));
+  put keeper "pending" 5. (chat (Reply Unconfirmed));
+  put keeper "refused" 6. (chat (Reply Not_sent));
+  put keeper "observed" 7. (chat Ambient);
+  put keeper "thread" 8. (Chat {channel=Discord {guild_id=Some "G"};room=None;interaction=Message});
+  put another "tie-a" 9. (chat (Reply Confirmed));
+  put keeper "tie-b" 9. (chat (Reply Confirmed));
+  put other "former-owner" 10. (chat Message);
+  put other "former-owner-only" 11. (Chat {channel=Imessage;room=None;interaction=Message});
+  let readers = [keeper; another; keeper] in
+  let rows = read_latest readers in
+  let identify row = field "service" row, field "kind" row, field "state" row in
+  let events = entries (read ~base_path ~readers None) in
+  let expected = List.filter (fun event ->
+    List.find (fun row -> identify row = identify event) events = event) events in
+  check bool "same winner as timeline, even for ties across principals" true (expected = rows);
+  check int "message, observation, post, three reply outcomes and another service" 7 (List.length rows);
+  check int "nothing for revoked readers" 0 (List.length (read_latest []));
+  check (list string) "same name does not inherit the prior principal"
+    ["imessage"; "slack"] (List.map (field "service") (read_latest [other]));
+  Unix.chmod (Filename.concat directory "external-activity.sqlite3") 0o644;
+  check bool "unreadable is not an unused connector" true (A.latest ~base_path ~readers = Error A.Unavailable)
+
 let webhook_visibility () =
   in_workspace @@ fun base_path _ ->
   let readers = [keeper; A.Installation] in
@@ -47,6 +88,11 @@ let webhook_visibility () =
   let ordinary = page All None in
   check bool "unfiltered first page contains only Webhooks" true
     (List.for_all (fun row -> field "service" row = "webhook") (entries ordinary));
+  let last_outcomes = latest ~base_path readers in
+  check (list string) "bursts do not hide older failures or the last chat"
+    ["confirmed"; "received"; "unconfirmed"; "not_sent"; "rejected"; "received"]
+    (List.map (field "state") last_outcomes);
+  check string "scoped last chat" "slack" (field "service" (List.nth last_outcomes 5));
   let hidden = page Hidden None in
   check int "chat fills the first page" 100 (List.length (entries hidden));
   check bool "only visible chat" true
@@ -244,9 +290,19 @@ let visibility_upgrade () =
   add "chat" 1. (chat ~team_id:"T1" Message);
   add "issue" 2. (webhook (Rejected 401));
   add "delivery" 3. (webhook Received);
+  add "older-delivery" 0.5 (webhook Received);
+  let index () = values "SELECT name FROM pragma_index_list('activity') WHERE name='by_scope_outcome'" in
+  let expected = latest ~base_path [keeper] in
+  sql "DROP INDEX by_scope_outcome";
+  check bool "pre-index v3 reads the same latest outcomes" true
+    (latest ~base_path [keeper] = expected);
+  check (list (option string)) "v3 read stays read-only" [] (index ());
+  add "delivery" 3. (webhook Received);
+  check (list (option string)) "v3 write installs the access path" [Some "by_scope_outcome"] (index ());
   (* v2 has exactly the same rows and only the unfiltered scope index. *)
-  sql "DROP INDEX IF EXISTS by_scope_problems; DROP INDEX IF EXISTS by_scope_hidden; PRAGMA user_version=2;";
+  sql "DROP INDEX by_scope_outcome; DROP INDEX IF EXISTS by_scope_problems; DROP INDEX IF EXISTS by_scope_hidden; PRAGMA user_version=2;";
   let previous = read ~base_path ~readers:[keeper] None in
+  check bool "v2 reads the same latest outcomes" true (latest ~base_path [keeper] = expected);
   check (list (option string)) "read keeps v2 unchanged" [Some "2"] (values "PRAGMA user_version");
   check (list (option string)) "no index created on read" []
     (values "SELECT name FROM pragma_index_list('activity') WHERE partial=1");
@@ -283,6 +339,8 @@ let tenant_upgrade () =
     if not (Sqlite3.Rc.is_success rc) then fail (Sqlite3.errmsg db));
   let all () = entries (read ~base_path ~readers:[Installation; keeper] None) in
   let old = List.hd (all ()) in
+  check bool "latest can read the previous format without upgrading" true
+    (latest ~base_path [Installation; keeper] = [old]);
   check string "v1 detail" "signature_invalid" (field "detail" old);
   check bool "no invented tenant" true (Yojson.Safe.Util.member "tenant_id" old = `Null);
   use_db (fun db ->
@@ -351,7 +409,8 @@ let identity_history () = in_workspace @@ fun base_path _ ->
 
 let () =
   run "external activity" [
-    "timeline", [test_case "private Gate identity" `Quick identity_history;
+    "timeline", [test_case "latest visible outcomes" `Quick latest_channels;
+                 test_case "private Gate identity" `Quick identity_history;
                  test_case "tool decision history" `Quick decision_history;
                  test_case "scoped receipts" `Quick reception_and_dispatch;
                  test_case "Webhook visibility before pagination" `Quick webhook_visibility;

@@ -60,7 +60,7 @@ let read state _caller request reqd =
         ~headers:["cache-control","no-store";"x-content-type-options","nosniff"] body reqd
     | Ok (Some (row,body)) ->
         (match Lane_webhook_ingress_store.evidence_json ~decode:Lane_webhook_wire.payload row body with
-         | Ok value -> reply request reqd `OK value
+         | Ok value -> reply request reqd `OK (Lane_webhook_activity.enrich_receipt ~config ~row value)
          | Error _ -> failure request reqd `Service_unavailable "webhook evidence unavailable")
     | Ok None -> failure request reqd `Not_found "webhook receipt unavailable"
     | Error _ -> failure request reqd `Service_unavailable "webhook evidence unavailable" in
@@ -101,9 +101,13 @@ let activity scope kind state _actor request reqd =
             Lane_webhook_grant.subject_in ~state:authz name
             |> Option.map (fun principal -> A.Keeper { name; principal })) in
         let readers = match scope with Workspace -> A.Installation :: readers | Personal -> readers in
-        let base_path = (Mcp_server.workspace_config state).base_path in
+        let config = Mcp_server.workspace_config state in
+        let base_path = config.base_path in
         let page = match kind with
-          | Traffic -> A.page_with_visibility ~webhooks ~base_path ~readers ~before
+          | Traffic ->
+              let operator = Server_auth.request_credential_standing () = Server_auth.Operator_credential in
+              A.page_with_visibility ~webhooks ~base_path ~readers ~before
+              |> Result.map (Lane_webhook_activity.enrich_page ~config ~operator ~readers)
           | Tool_decisions -> A.settlements ~base_path ~readers ~before in
         match page with
         | Ok json -> reply request reqd `OK json

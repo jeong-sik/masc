@@ -51,6 +51,9 @@ val observe :
 type error = Invalid_cursor | Unavailable
 type webhook_visibility = All | Problems | Hidden
 
+val page_size : int
+(** Maximum number of records in an activity page. *)
+
 val page_with_visibility :
   webhooks:webhook_visibility -> base_path:string -> readers:owner list -> before:string option ->
   (Yojson.Safe.t, error) result

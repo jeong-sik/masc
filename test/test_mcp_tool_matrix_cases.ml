@@ -996,23 +996,11 @@ let call_tool_json fixture (schema : Masc_domain.tool_schema) arguments =
 let run_case sw ~proc_mgr ~fs ~net ~mono_clock clock
     (schema : Masc_domain.tool_schema) =
   let saved_home = Sys.getenv_opt "HOME" in
-	  let saved_env =
-	    [
-	      ("MASC_BASE_PATH", Sys.getenv_opt "MASC_BASE_PATH");
-	    ]
-	  in
 	  let base_path = temp_dir "mcp-tool-matrix-" in
-  Unix.putenv "MASC_BASE_PATH" base_path;
   let result =
+    Masc_test_deps.with_workspace base_path @@ fun () ->
     Fun.protect
       ~finally:(fun () ->
-        List.iter
-          (fun (name, value) ->
-            match value with
-            | Some raw -> Unix.putenv name raw
-            | None -> Unix.putenv name "")
-          saved_env;
-        Config_dir_resolver.reset ();
         match saved_home with
         | Some home -> Unix.putenv "HOME" home
         | None -> Unix.putenv "HOME" "")

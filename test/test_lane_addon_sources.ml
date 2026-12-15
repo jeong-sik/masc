@@ -3,7 +3,6 @@ open Alcotest
 module Sources = Masc.Lane_addon_sources
 module Store = Masc.Lane_addon_store
 module Types = Masc.Lane_addon_types
-external unsetenv : string -> unit = "masc_test_unsetenv"
 let require = function Ok value -> value | Error error -> fail error
 let member = Yojson.Safe.Util.member
 let text json = Yojson.Safe.Util.to_string json
@@ -716,16 +715,12 @@ let test_built_in_lanes_offer_what_parse_accepts () =
 
 let test_fusion_capture_retains_exact_state_across_terminal_change () =
   with_store (fun dir store ->
-    let old_base = Sys.getenv_opt "MASC_BASE_PATH" in
     let reset () =
       Masc.Board_dispatch.reset_for_test ();
       Masc.Board.reset_global_for_test () in
-    Fun.protect ~finally:(fun () ->
-      reset ();
-      match old_base with Some value -> Unix.putenv "MASC_BASE_PATH" value
-      | None -> unsetenv "MASC_BASE_PATH")
+    Masc_test_deps.with_workspace dir @@ fun () ->
+    Fun.protect ~finally:reset
       (fun () ->
-        Unix.putenv "MASC_BASE_PATH" dir;
         reset ();
         let registry = Fusion_run_registry.create ~path:(Filename.concat dir "fusion-runs.jsonl") () in
         (match Fusion_run_registry.install_global registry with
@@ -908,16 +903,12 @@ let test_fusion_binding_targets_only_exact_run () =
 
 let test_fusion_envelope_overflow_does_not_retain_or_remove_blobs () =
   with_store (fun dir store ->
-    let old_base = Sys.getenv_opt "MASC_BASE_PATH" in
     let reset () =
       Masc.Board_dispatch.reset_for_test ();
       Masc.Board.reset_global_for_test () in
-    Fun.protect ~finally:(fun () ->
-      reset ();
-      match old_base with Some value -> Unix.putenv "MASC_BASE_PATH" value
-      | None -> unsetenv "MASC_BASE_PATH")
+    Masc_test_deps.with_workspace dir @@ fun () ->
+    Fun.protect ~finally:reset
       (fun () ->
-        Unix.putenv "MASC_BASE_PATH" dir;
         reset ();
         let registry = Fusion_run_registry.global () in
         let run_id = "fusion-envelope-" ^ Store.digest dir in

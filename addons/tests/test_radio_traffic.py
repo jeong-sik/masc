@@ -41,6 +41,15 @@ class Source(unittest.TestCase):
             self.assertIn(words, report.words())
         self.assertNotIn("관측", report.words())
 
+    def test_traffic_check_distinguishes_exact_noon_and_midnight_from_later_minutes(self):
+        for hour, minute, spoken in (
+            (0, 0, "자정"), (0, 1, "밤 열두 시 일 분"),
+            (12, 0, "정오"), (12, 15, "낮 열두 시 십오 분"),
+        ):
+            with self.subTest(hour=hour, minute=minute):
+                checked = datetime(2026, 12, 15, hour, minute, tzinfo=KST).timestamp()
+                self.assertTrue(current(checked).words().startswith(spoken + "에 "))
+
     def test_never_reads_upstream_text_or_a_placeholder(self):
         stamp = formatdate(AT, usegmt=True)
         good = parse(response(val1="23", val2="23.0", trfClsCd1="1", trfClsCd2="1",

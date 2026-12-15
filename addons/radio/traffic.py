@@ -68,8 +68,12 @@ class Report:
     def words(self):
         # The response has no measurement timestamp. State the time of our check.
         t = datetime.fromtimestamp(self.checked, KST)
-        minute = f" {number(t.minute)} 분" if t.minute else ""
-        intro = f"{clock_word(self.checked)}{minute}에 서울시 교통정보센터에서 확인한 평균 통행 속도입니다."
+        checked = clock_word(self.checked)
+        if t.minute:
+            if t.hour in (0, 12):
+                checked = "밤 열두 시" if t.hour == 0 else "낮 열두 시"
+            checked += f" {number(t.minute)} 분"
+        intro = f"{checked}에 서울시 교통정보센터에서 확인한 평균 통행 속도입니다."
         if self.city.condition == self.centre.condition:
             times = f"서울 전체는 {self.city.spoken()}, 도심은 {self.centre.spoken()}입니다."
             return f"{intro} {times} 두 곳 모두 {self.city.condition}입니다."

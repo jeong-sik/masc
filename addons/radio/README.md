@@ -105,6 +105,13 @@ participating Keepers through Patchbay cables.
   `question` is a private prompt and defaults to that line. Listeners
   hear only `text`. The prompt in `open_panel_asks` is visible to its host,
   guest and the operator. Assigned editors can also read submitted copy.
+  A panelist accepting a private cue may set `share_for_review=true` on
+  `radio_panel_reply` to share that answer with the assigned editor of a
+  follow-up to the same guest in that thread. Broadcast consent alone leaves
+  this off. With the current Patchbay receipt, `radio_scripts` can show
+  `prepared_answer` (guest and spoken text) beside the current version while
+  both prior lines are still queued. It disappears on withdrawal or playout.
+  The answer is never copied into revision history or notification payloads.
   A line marked `preparing` remains private until aired. Prepare the question
   during the current song. For an extended exchange, send `track_id` with the
   wrap-up. For a question and song in one call, a consented reply ready by

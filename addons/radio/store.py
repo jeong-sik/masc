@@ -221,6 +221,7 @@ CREATE TABLE IF NOT EXISTS panel_asks (
     ask_segment_id TEXT REFERENCES segments(id) ON DELETE SET NULL,
     reply_segment_id TEXT REFERENCES segments(id) ON DELETE SET NULL,
     callout_guest TEXT,
+    share_for_review INTEGER NOT NULL DEFAULT 0,
     state TEXT NOT NULL DEFAULT 'open',
     decline_reason TEXT,
     created_at REAL NOT NULL,
@@ -536,6 +537,8 @@ class RadioStore:
             columns = {row["name"] for row in self.db.execute("PRAGMA table_info(panel_asks)")}
             if "callout_guest" not in columns:
                 self.db.execute("ALTER TABLE panel_asks ADD COLUMN callout_guest TEXT")
+            if "share_for_review" not in columns:
+                self.db.execute("ALTER TABLE panel_asks ADD COLUMN share_for_review INTEGER NOT NULL DEFAULT 0")
             if "original_sha256" not in {r["name"] for r in self.db.execute("PRAGMA table_info(station_plays)")}:
                 self.db.execute("ALTER TABLE station_plays ADD COLUMN original_sha256 TEXT")
             segment_columns = {c["name"] for c in self.db.execute("PRAGMA table_info(segments)")}
@@ -2187,6 +2190,7 @@ class RadioStore:
         reply_segment_id: str | None = None,
         decline_reason: str | None = None,
         callout_guest: str | None = None,
+        share_for_review: bool = False,
         now: float | None = None,
     ) -> bool:
         """Atomically transition an OPEN panel ask to a terminal state. Returns True iff updated."""
@@ -2198,10 +2202,11 @@ class RadioStore:
                 SET state = ?, reply_segment_id = COALESCE(?, reply_segment_id),
                     decline_reason = COALESCE(?, decline_reason),
                     callout_guest = COALESCE(?, callout_guest),
-                    updated_at = ?
+                    share_for_review = ?, updated_at = ?
                 WHERE id = ? AND state = ?
                 """,
-                (state.value, reply_segment_id, decline_reason, callout_guest, ts, ask_id, AskState.OPEN.value),
+                (state.value, reply_segment_id, decline_reason, callout_guest, int(share_for_review), ts,
+                 ask_id, AskState.OPEN.value),
             )
             return cur.rowcount == 1
 

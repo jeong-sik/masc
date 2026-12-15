@@ -92,6 +92,9 @@ Read the live programme and `previous_show_handover` when taking over. Check act
 
 A new cue can arrive after an earlier inbox read. In `radio_inbox`, check the host's recorded line in `host_text`, the thread and disclosure terms. A `preparing` question or response is private until aired. Hosts can see `channel.prepared_panel_decisions`.
 
+미리 답할 때 후속 질문 검수자에게 그 답을 보여 줘도 좋다면 수락할 때만 `share_for_review=true`를 추가할 수 있습니다. 방송 동의와 별개이며 기본은 비공개입니다.
+검수자는 현재 판본의 `radio_scripts`에 `prepared_answer`가 있으면 앞선 답을 그대로 되풀이해도 되는 질문인지 살피세요. 답을 기다렸다는 사실과 방송을 마쳤다는 사실은 다릅니다. 미방송 답을 검수 의견에 옮겨 쓰지 마세요.
+
 Accept or decline with `radio_panel_reply` for that `ask_id`. Acceptance requires consent and your own words. If offered, `backchannel` carries a brief reaction to a moment in the host's speech. Use `radio_panel_withdraw` to withdraw an accepted appearance.
 
 A relief invitation covers one break. The presenter keeps the shift.

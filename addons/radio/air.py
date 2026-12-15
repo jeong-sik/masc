@@ -3366,6 +3366,7 @@ class AirEngine:
         reason: str | None = None,
         callout_guest: str | None = None,
         backchannel: dict | None = None,
+        share_for_review: bool = False,
         now: float | None = None,
         mark_effect=None,
     ) -> dict:
@@ -3392,6 +3393,8 @@ class AirEngine:
         preparing = actor == ask["guest"] and self.question_preparing(ask, ts)
         if not preparing and not self.question_live(ask, ts):
             raise ValueError("The question is not on air or its reply window has closed")
+        if share_for_review and (decision != ReplyDecision.ACCEPT or actor != ask["guest"]):
+            raise ValueError("Only the invited guest may share an accepted reply for review")
         if decision == ReplyDecision.DECLINE:
             if consent is True or text is not None or callout_guest is not None or backchannel is not None:
                 raise ValueError("Declining a panel ask must not include consent=true, spoken text, or callout_guest")
@@ -3531,7 +3534,8 @@ class AirEngine:
                     now=post_ts,
                 )
                 ok = self.store.resolve_panel_ask(
-                    aid, AskState.ANSWERED, reply_segment_id=seg["id"], callout_guest=clean_callout, now=post_ts
+                    aid, AskState.ANSWERED, reply_segment_id=seg["id"], callout_guest=clean_callout,
+                    share_for_review=share_for_review and preparing, now=post_ts,
                 )
                 if not ok:
                     raise ValueError("Panel ask was withdrawn or closed while synthesizing")

@@ -21,6 +21,7 @@ from song_rotation import expand, used_today
 if TYPE_CHECKING:
     from sqlite3 import Row
     from air import AirEngine
+    from models import StationConfig
 
 
 class Verdict(StrEnum):
@@ -358,6 +359,30 @@ class ScriptDesk:
             raise ValueError("The delivery does not identify a current script revision")
         return author_copy
 
+    def _prepared_answer(self, row: dict, copy: dict, station: StationConfig) -> dict | None:
+        """Only the last guest turn can be the source for a follow-up in this thread."""
+        if not copy.get("thread_id") or not copy.get("ask_guest"):
+            return None
+        # Do not look past a newer refusal, withdrawal or unshared answer.
+        latest = self.db.execute(
+            """SELECT id, guest, state, updated_at, share_for_review, reply_segment_id
+               FROM panel_asks WHERE channel=? AND thread_id=? AND host=?
+               ORDER BY turn_index DESC, rowid DESC LIMIT 1""",
+            (row["channel"], copy["thread_id"], row["author"]),
+        ).fetchone()
+        if (not latest or latest["guest"] != copy["ask_guest"] or latest["state"] != "answered"
+                or latest["share_for_review"] != 1 or latest["updated_at"] > row["submitted_at"]):
+            return None
+        # Apply the same programme, withdrawal, expiry and queue boundaries as the host.
+        decisions = self.air.prepared_panel_decisions(station.channel(row["channel"]), row["author"],
+                                                       float(self.air.clock()))
+        if not any(d["ask_id"] == latest["id"] for d in decisions):
+            return None
+        segment = self.store.get_segment(latest["reply_segment_id"])
+        if segment and segment["is_panel"] and segment["text"]:
+            return {"guest": latest["guest"], "text": segment["text"]}
+        return None
+
     def list(self, actor: str | None, *, script_id: str | None, channel: str | None,
              file_ready: Callable[[dict, str | None], bool],
              before_revision: int | None = None, include_closed: bool = False,
@@ -399,6 +424,9 @@ class ScriptDesk:
             # Show the current options beside the submitted recording. A
             # change to station permissions must never rewrite the review.
             copy = json.loads(row["copy_json"])
+            if grant and actor and actor != row["author"] and before_revision is None:
+                if answer := self._prepared_answer(row, copy, station):
+                    detail["prepared_answer"] = answer
             if song := copy.get("recording"):
                 track = self.store.get_track(song["id"])
                 detail["auto_sources"] = (

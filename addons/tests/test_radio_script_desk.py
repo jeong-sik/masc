@@ -2185,6 +2185,104 @@ frequency = "FM 98.7"
         self.assertTrue(live["panel_ask"]["ask_id"])
         await self.call("host-b", "radio_play", track_id=self.track["id"], channel="cinema")
 
+    async def prepared_followup(self, *, share=None):
+        self.music_review_show()
+        self.air.prepare_panel = True
+        self.air.wired_outputs.add("mic-host-a")
+        await self.air.play_track(actor=None, channel="main", track_id=self._second_cinema_song())
+        opening = await self.call("host-a", "radio_speak", text="둘 중 어디에 앉겠어요?",
+                                  question="창문 쪽인지 안쪽인지 알려 주세요.", consent=True,
+                                  delivery="ad_lib", ask_guest="guest-c")
+        invitation = opening["panel_ask"]
+        answer = "창가요. 정류장에 버스가 몇 대나 지나갔는지 세거든요."
+        kwargs = {} if share is None else {"share_for_review": share}
+        await self.call("guest-c", "radio_panel_reply", ask_id=invitation["ask_id"],
+                        decision="accept", text=answer, consent=True, **kwargs)
+        follow = await self.draft(text="버스가 안 다니는 밤이면 어때요?", track_id=None,
+                                  ask_guest="guest-c", thread_id=invitation["thread_id"])
+        return invitation, answer, follow
+
+    async def test_followup_editor_sees_only_the_answer_explicitly_shared_for_review(self):
+        invitation, answer, ref = await self.prepared_followup(share=True)
+        receipt = self.event(ref)
+        detail = await self.call(EDITOR, "radio_scripts", grant=receipt)
+        self.assertEqual(detail["prepared_answer"], {"guest": "guest-c", "text": answer})
+        self.assertNotIn("창문 쪽인지", str(detail))
+        self.assertNotIn(answer, str(detail["history"]))
+        self.assertNotIn(answer, str(self.store.due_signals(self.now)))
+        await self.call(EDITOR, "radio_scripts", script_id=ref["script_id"], rejected=True)
+        author = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+        self.assertNotIn("prepared_answer", author)
+        await self.review(EDITOR, **ref, decision="revise", feedback="밤에도 창가를 고를지 물어봐요.")
+        await self.call(EDITOR, "radio_scripts", grant=receipt, rejected=True)
+        await self.call("host-a", "radio_script_revise", **ref, text="한밤중에도 창가에 앉겠어요?",
+                        consent=True)
+        revised = {**ref, "revision": 2}
+        edit = self.event(revised)
+        updated = await self.call(EDITOR, "radio_scripts", grant=edit)
+        self.assertEqual(updated["prepared_answer"]["text"], answer)
+        older = await self.call(EDITOR, "radio_scripts", grant=edit, before_revision=2)
+        self.assertNotIn("prepared_answer", older)
+        await self.call("guest-c", "radio_panel_withdraw", ask_id=invitation["ask_id"])
+        await self.call(EDITOR, "radio_scripts", grant=edit, rejected=True)
+
+    async def test_followup_editor_gets_no_unshared_answer_or_previous_grant(self):
+        _, answer, ref = await self.prepared_followup()
+        detail = await self.call(EDITOR, "radio_scripts", grant=self.event(ref))
+        self.assertNotIn(answer, str(detail))
+        self.assertNotIn("prepared_answer", detail)
+
+    async def test_only_an_accepting_guest_can_offer_a_prepared_answer_to_the_editor(self):
+        self.music_review_show()
+        self.air.prepare_panel = True
+        await self.air.play_track(actor=None, channel="main", track_id=self._second_cinema_song())
+        opening = await self.call("host-a", "radio_speak", text="어느 자리가 편하세요?",
+                                  consent=True, delivery="ad_lib", ask_guest="guest-c")
+        ask_id = opening["panel_ask"]["ask_id"]
+        await self.call("guest-c", "radio_panel_reply", ask_id=ask_id, decision="decline",
+                        share_for_review=True, rejected=True)
+        for actor, share in [(None, True), ("host-a", True), ("guest-c", 1)]:
+            await self.call(actor, "radio_panel_reply", ask_id=ask_id, decision="accept",
+                            text="창가요.", consent=True, share_for_review=share, rejected=True)
+        self.assertEqual(self.store.get_panel_ask(ask_id)["state"], "open")
+        self.assertFalse(self.store.get_panel_ask(ask_id)["share_for_review"])
+
+    async def test_followup_review_does_not_fall_back_to_an_earlier_guests_permission(self):
+        invitation, earlier, ref = await self.prepared_followup(share=True)
+        await self.review(EDITOR, **ref, decision="approve")
+        question, = (await self.call("guest-c", "radio_inbox"))["questions"]
+        later = "그땐 안쪽에 앉아요. 밖이 어두우면 유리창에 제 얼굴만 보여요."
+        await self.call("guest-c", "radio_panel_reply", ask_id=question["ask_id"], decision="accept",
+                        text=later, consent=True)
+        another = await self.draft(text="창가에 불이 환하면 달라지겠어요?", track_id=None,
+                                   ask_guest="guest-c", thread_id=invitation["thread_id"])
+        view = await self.call(EDITOR, "radio_scripts", grant=self.event(another))
+        for withheld in (earlier, later):
+            self.assertNotIn(withheld, str(view))
+
+    async def test_old_panel_replies_remain_private_after_migration(self):
+        _, answer, ref = await self.prepared_followup()
+        grant = self.event(ref)
+        self.store.db.execute("ALTER TABLE panel_asks DROP COLUMN share_for_review")
+        self.store.db.commit()
+        await self.air.shutdown()
+        self.store.close()
+        self.open_worker()
+        self.air.prepare_panel = True
+        self.air.wired_outputs.add("mic-host-a")
+        view = await self.call(EDITOR, "radio_scripts", grant=grant)
+        self.assertNotIn(answer, str(view))
+        self.assertNotIn("prepared_answer", view)
+
+    async def test_followup_editor_loses_the_private_answer_when_the_question_starts(self):
+        _, answer, ref = await self.prepared_followup(share=True)
+        grant = self.event(ref)
+        self.now = self.store.current_segment()["ends_at"]
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["kind"], "voice")
+        detail = await self.call(EDITOR, "radio_scripts", grant=grant)
+        self.assertNotIn(answer, str(detail))
+
     async def test_reviewed_invitation_allows_another_question_to_the_same_guest_after_the_reply(self):
         self.music_review_show()
         self.air.prepare_panel = True

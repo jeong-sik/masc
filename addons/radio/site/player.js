@@ -94,6 +94,7 @@
   let ytBufferWatch = null;
   let ytBufferPause = null;
   let ytPlayedSeq = null;
+  let ytBufferedSeq = null;
   let ytRetry = null;
 
   let spApiPromise = null;
@@ -987,9 +988,10 @@
       return;
     }
     if (!musicSilent() && !retried) {
-      // A mid-play HTML5 failure can leave the iframe unusable. Let the
-      // next station snapshot replace it at the live clock, once per slot.
-      const replace = errorCode === 5 && ytPlayedSeq === mySeq;
+      // An HTML5 failure can leave the iframe unusable even before the
+      // first PLAYING. BUFFERING may have reverted to UNSTARTED and its
+      // timer may have expired. Keep the same one-retry budget per song.
+      const replace = errorCode === 5 && (ytPlayedSeq === mySeq || ytBufferedSeq === mySeq);
       ytRetry = { channel: activeChannelId, id: activeSegId, replace };
       if (replace) ytLoadKey = null;
       activeDeckKey = null;
@@ -1168,6 +1170,7 @@
             }
             // UNSTARTED and BUFFERING may alternate. State changes alone
             // neither cancel the watch nor buy the player a fresh interval.
+            if (ev.data === YT.PlayerState.BUFFERING) ytBufferedSeq = ytLoadSeq;
             const waiting = youtubeWaiting(ev.data);
             if (waiting) {
               if (!ytBufferWatch && (ytPlaying || ytLastSeek)) {

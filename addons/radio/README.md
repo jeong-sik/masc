@@ -262,8 +262,9 @@ If a playing YouTube video buffers at the same position for eight seconds,
 the receiver tries the next available source. Pausing the video cancels
 this switch. If no backup is available, use **Retry at live position**.
 
-If YouTube reports an HTML5 playback error during a song and no other
-source is available, the next live update can open a fresh YouTube player
+If YouTube reports an HTML5 playback error after buffering has begun, even
+before the first sound, and no other source is available, the next live
+update can open a fresh YouTube player
 once at the current broadcast position. If this fails, use **Retry at
 live position**. The next station announcement keeps its original time.
 

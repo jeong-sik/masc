@@ -20,6 +20,7 @@ import {
 } from '../../core/auth'
 import { canAccessKeeperSandbox, keeperOwnershipKey } from './keeper-access'
 import type { KeeperOwnership } from './types'
+import { transientReadStatus } from '../../lib/http-read'
 import { isSseResponse, readSse } from '../../lib/sse-reader'
 import { apiGet } from '../../core/transport'
 import { parseAnsiSgr, stripAnsi, type AnsiSpan } from '../../lib/ansi-sgr'
@@ -524,7 +525,7 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
           setConnStatus('disconnected')
           setConnDetail(`HTTP ${res.status}`)
           // Reconnect only on transient failures (408/429/5xx).
-          if (res.status === 408 || res.status === 429 || res.status >= 500) {
+          if (transientReadStatus(res.status)) {
             reconnectTimerRef.current = setTimeout(() => {
               if (!disposed && isEpochCurrent(startEpoch)) {
                 setReconnectToken((n) => n + 1)

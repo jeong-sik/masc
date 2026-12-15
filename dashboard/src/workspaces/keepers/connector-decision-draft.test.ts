@@ -41,6 +41,7 @@ it('retains a Gate rejection draft across layouts, filters and ambiguous sends, 
   const submissions: unknown[] = []
   vi.stubGlobal('fetch', vi.fn(async (path: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(path instanceof Request ? path.url : String(path), 'http://localhost')
+    if (url.pathname === '/api/v1/connector-inputs') return Response.json({ pending: [] })
     if (url.pathname === '/api/v1/external-activity/gate') return Response.json({
       approval_queue: [pending], approval_queue_state: { state: 'ready' },
       recent_resolved: [], recent_resolved_state: { state: 'ready' },

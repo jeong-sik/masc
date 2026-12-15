@@ -31,8 +31,8 @@ function fieldNote(field: InputField) {
 // accessible labels, even for empty, whitespace-only or bidi choices.
 function choiceText(value: string) {
   if (value && !/^\s|\s$|\s\s|["\\]|[^\S ]|[\p{Cc}\p{Cf}]/u.test(value)) return value
-  return formatDisplayJson(value).replace(/[ \p{Z}\p{Cf}]/gu, ch =>
-    '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'))
+  return formatDisplayJson(value).replace(/[ \p{Z}\p{Cc}\p{Cf}]/gu, ch =>
+    ch.split('').map(unit => '\\u' + unit.charCodeAt(0).toString(16).padStart(4, '0')).join(''))
 }
 
 function Field({ field, value, edit, update }: {

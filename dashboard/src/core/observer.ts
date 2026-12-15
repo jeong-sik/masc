@@ -21,6 +21,7 @@ import {
   sessionEpoch,
   type AuthSession,
 } from './auth'
+import { transientReadStatus } from '../lib/http-read'
 import { isSseResponse, readSse, scheduleSseRetry } from '../lib/sse-reader'
 import { OBSERVER_INSTANCE_HEADER, readObserverIdleTimeout, readObserverHandshake } from '../lib/observer-protocol'
 import { resourceCache } from './resource-cache'
@@ -473,10 +474,7 @@ export async function startObserverStream(
         })
         // Retry only transient server/network failures (408/429/5xx or empty 200 body); skip permanent 4xx.
         shouldReconnect =
-          response.status === 408
-          || response.status === 429
-          || response.status >= 500
-          || (response.status === 200 && !response.body)
+          transientReadStatus(response.status) || (response.status === 200 && !response.body)
       } else {
         const handshake = readObserverHandshake(response.headers, cursor)
         const idleTimeoutMs = readObserverIdleTimeout(response.headers)

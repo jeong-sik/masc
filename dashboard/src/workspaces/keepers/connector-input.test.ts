@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { DEFAULT_GET_TIMEOUT_MS, DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { observerFrame, resetObserverStateForTests, type ObserverFrame } from '../../core/observer'
 import { html } from '../../lib/html'
@@ -10,7 +11,7 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import { decisionPage, inputRow } from './connector-decision-model'
 import { DecisionPanel } from './connector-decision-panel'
 import { useTimelineDecisions, type DecisionControls } from './connector-decision-read'
-import { answerInput, parseInputRequests, type InputField } from './connector-input'
+import { answerInput, loadInputRequests, parseInputRequests, type InputField } from './connector-input'
 import { formatProblem } from './connector-input-format'
 import { emptyForm, formAnswer, validateField } from './connector-input-draft'
 import { groupDecisions, timelineOptions } from './connector-timeline-model'
@@ -148,6 +149,7 @@ describe('live MCP answers', () => {
   afterEach(() => {
     cleanup()
     vi.unstubAllGlobals()
+    vi.useRealTimers()
     vi.restoreAllMocks()
     resetObserverStateForTests()
     resetAuthStateForTests()
@@ -188,12 +190,12 @@ describe('live MCP answers', () => {
     expect(localStorage.length).toBe(0)
   })
 
-  it('never submits during a temporary failure, restores the same question and drops edits on lost access', async () => {
+  it.each([408, 429, 503])('hides drafts during HTTP %i, restores the same question and drops edits on lost access', async status => {
     const { view, data, controls, type, refresh } = dashboard()
     await refresh()
     type('private draft')
     const original = controls()
-    data.status = 503
+    data.status = status
     await changed('studio')
     await refresh()
     expect(view.queryAllByRole('textbox')).toHaveLength(0)
@@ -210,6 +212,24 @@ describe('live MCP answers', () => {
     await changed('studio')
     await refresh()
     expect(view.queryByDisplayValue('private draft')).toBeNull()
+  })
+
+  it('releases a stalled read for the next invalidation and sends an ambiguous POST only once', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const never = () => new Promise<Response>(() => {})
+    const fetch = vi.fn(never).mockImplementationOnce(never)
+      .mockResolvedValueOnce(Response.json({ pending: [request] }))
+    vi.stubGlobal('fetch', fetch)
+    const signal = new AbortController().signal
+    const hung = loadInputRequests(signal)
+    await vi.advanceTimersByTimeAsync(DEFAULT_GET_TIMEOUT_MS)
+    expect(await hung).toBeNull()
+    const item = (await loadInputRequests(signal))?.[0]!
+    expect(item.id).toBe(request.id)
+    const submit = answerInput(item, 'stop')
+    await vi.advanceTimersByTimeAsync(DEFAULT_POST_TIMEOUT_MS)
+    expect((await submit).ok).toBe(false)
+    expect(fetch).toHaveBeenCalledTimes(3)
   })
 
   it('does not reattach a draft that expired while the service was unreachable', async () => {
@@ -247,6 +267,20 @@ describe('live MCP answers', () => {
     fireEvent.click(button('응답 보내기'))
     await view.findByRole('status')
     expect(data.posts).toEqual([{ id: request.id, response: [{ action: 'accept', content: { choice: 'A  B', site: 'https://site.example' } }] }])
+  })
+
+  it('renders supplementary format characters without colliding or changing their submitted value', async () => {
+    const options = ['\u{e0061}', '\u{e0062}'].map(value => ({ value, title: value }))
+    const prompt = { kind: 'forms', forms: [{ message: 'Tags', fields: [
+      { name: 'tag', required: true, type: 'string', options },
+    ] }] }
+    const { view, data, button, refresh } = dashboard([{ ...request, prompt }])
+    await refresh()
+    expect(button('"\\udb40\\udc61"')).toBeTruthy()
+    fireEvent.click(button('"\\udb40\\udc62"'))
+    fireEvent.click(button('응답 보내기'))
+    await view.findByRole('status')
+    expect(data.posts).toEqual([{ id: request.id, response: [{ action: 'accept', content: { tag: '\u{e0062}' } }] }])
   })
 
   it('invalidates the stale submit handler and drops the draft after a binding change', async () => {

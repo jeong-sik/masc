@@ -1,4 +1,6 @@
 import { isSecretJsonKey, isSecretJsonValue, redactJsonValue } from '../../components/primitives/structured-payload'
+import { DEFAULT_GET_TIMEOUT_MS, DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
+import { transientReadStatus } from '../../lib/http-read'
 import { apiGet, apiMutate } from '../../core/transport'
 import { formatDisplayJson, parseDisplayJson } from '../../lib/display-json'
 import { isRecord } from '../../lib/type-guards'
@@ -136,19 +138,22 @@ export function inputRevision({ expires: _expires, ...request }: InputRequest) {
 export async function loadInputRequests(signal: AbortSignal) {
   const started = performance.now()
   const response = await apiGet(path, {
-    signal, cache: 'no-store', bodyFormat: 'text',
+    signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS, cache: 'no-store', bodyFormat: 'text',
     decode: raw => parseInputRequests(raw, started),
   })
   if (response.ok) return response.value
   // Older hosts have no interactive client. They cannot be holding a form.
   if (response.error.status === 404) return []
-  if (response.error.retryable) return null
+  if (response.error.retryable || transientReadStatus(response.error.status)) return null
   throw new Error('연결 입력을 불러오지 못했습니다.')
 }
 
 export async function answerInput(item: InputRequest, response: InputResponse) {
-  if (performance.now() >= item.expires) return { ok: false, message: '입력 시간이 지났습니다.' }
-  const result = await apiMutate<unknown>('POST', path, { id: item.id, response })
+  const remaining = Math.ceil(item.expires - performance.now())
+  if (remaining <= 0) return { ok: false, discardDraft: true, message: '입력 시간이 지났습니다.' }
+  const result = await apiMutate<unknown>('POST', path, { id: item.id, response }, {
+    timeoutMs: Math.min(remaining, DEFAULT_POST_TIMEOUT_MS),
+  })
   if (result.ok && isRecord(result.value) && result.value.id === item.id && result.value.state === 'recorded') {
     return { ok: true, message: response === 'stop' ? '요청을 중단했습니다.'
       : '응답을 접수했습니다. 도구의 실행 결과는 별도로 표시됩니다.' }

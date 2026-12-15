@@ -45,6 +45,7 @@ from models import (
     NewsroomStatus,
     PlaybackMode,
     ReplyDecision,
+    RequestStatus,
     SegmentKind,
     SegmentStatus,
     ShiftStatus,
@@ -289,6 +290,7 @@ class LocalPlayback:
 class _Booth:
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     preparing_track: str | None = None
+    preparing_request: tuple[str, str] | None = None
     fill_id: str | None = None
 
 
@@ -1340,6 +1342,22 @@ class AirEngine:
                 busy.add(speaker)
         return busy
 
+    @staticmethod
+    def _request_start(start: float, now: float, hold: int) -> float:
+        # Both inbox queries use an inclusive lower bound. Keep the start
+        # of the programme inclusive but release the exact expiry instant.
+        return max(start, math.nextafter(now - hold, math.inf)) if hold else start
+
+    def _rendering_request(self, ch: ChannelConfig, now: float) -> bool:
+        turn = self._host_turns.get(ch.id)
+        if not turn or not turn.preparing_request:
+            return False
+        programme, request_id = turn.preparing_request
+        if programme != self._programme_key(ch, now):
+            return False
+        request = self.store.get_listener_request(request_id)
+        return bool(request and request["channel"] == ch.id and request["status"] == RequestStatus.PENDING)
+
     def listener_has_priority(self, ch: ChannelConfig, now: float, *, for_fill: bool = False) -> bool:
         """Keep the whole inbox visible. Only active work can hold this show's airtime."""
         pending = self.store.has_pending_listener_request(ch.id)
@@ -1354,7 +1372,9 @@ class AirEngine:
         # still needs a presenter. Queued replies remain protected in the
         # store, and an active script has its own reservation below.
         if for_fill and (hold := self.config.station.request_hold_seconds):
-            start = max(start, now - hold)
+            if self._rendering_request(ch, now):
+                return True
+            start = self._request_start(start, now, hold)
         if not show or self.store.has_pending_listener_request(ch.id, since=start):
             return True
         # The host may take an earlier request into review before any
@@ -1512,9 +1532,8 @@ class AirEngine:
             cue["check_requests"] = True
             # The host should check old requests even when the panel can
             # prepare again. Neither cue changes the request or takes airtime.
-            if st.request_hold_seconds:
-                start = max(start, now - st.request_hold_seconds)
-            if self.store.count_pending_requests(ch.id, since=start):
+            start = self._request_start(start, now, st.request_hold_seconds)
+            if self._rendering_request(ch, now) or self.store.count_pending_requests(ch.id, since=start):
                 return cue
         if not self.scripts.pending_host_script(ch.id, host, now) and self.preparable_panelists(ch, host, now):
             cue["prepare_panel"] = True
@@ -3722,6 +3741,7 @@ class AirEngine:
                 yield turn
             finally:
                 turn.preparing_track = None
+                turn.preparing_request = None
                 turn.fill_id = None
 
     def _check_turn(self, channel: str, turn: _Booth):
@@ -4064,6 +4084,8 @@ class AirEngine:
             )
 
         check_inputs(ch, ts)
+        if req_row:
+            turn.preparing_request = (issued, req_row["id"])
         # Only the broadcast clock schedules lookups for committed segments.
         audio_key = f"speak:{ch.id}:{speaker}:{ts}:{os.urandom(6).hex()}"
         renderer = self.speaker_voice(speaker, dialogue=effective_thread_id is not None)

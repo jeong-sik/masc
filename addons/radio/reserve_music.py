@@ -184,8 +184,11 @@ class MusicReserve:
 
     @staticmethod
     def _held(air, channel, now):
+        reserved = air.scripts.pending_tracks(channel, now)
+        if air.config.station.request_hold_seconds:
+            reserved = reserved | air.store.pending_request_tracks(channel)
         return used_in_rotation(air.store, air.config.station, air.breaks, channel, now,
-                                reserved=air.scripts.pending_tracks(channel, now), include_today=True).catalog
+                                reserved=reserved, include_today=True).catalog
 
     @staticmethod
     def _playable(air, ids):

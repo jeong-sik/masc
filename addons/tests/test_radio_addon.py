@@ -5624,6 +5624,65 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertEqual(self.store.get_listener_request(request["id"])["status"], "pending")
         self.assertEqual((await self.finish_current())["text"], "Checking that version.")
 
+    async def test_request_hold_expires_at_the_cut_and_keeps_the_check_request_cue(self):
+        self.now = _kst_ts(16, 30)
+        self._request_wait(90)
+        self._with_campaign()
+        self.air.prepare_panel = True
+        ch = self.config.station.channel("main")
+        self.store.add_listener_request(channel=ch.id, listener_name="L", query_text="Earlier", now=self.now - 90)
+        self.assertTrue(self.air.listener_has_priority(ch, self.now - .01, for_fill=True))
+        self.assertFalse(self.air.listener_has_priority(ch, self.now, for_fill=True))
+        self.assertEqual(self.air._panel_cue(ch, "host-a", self.now, self.now),
+                         {"check_requests": True, "prepare_panel": True})
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment(ch.id)["title"], "Campaign")
+
+    async def test_request_hold_protects_a_live_answer_at_the_cut_during_synthesis(self):
+        self.now = _kst_ts(16, 30) - 8
+        self._request_wait(90)
+        self._with_campaign()
+        await self.air.tick()
+        self.now += 5
+        request = self.store.add_listener_request(channel="main", listener_name="L",
+                                                  query_text="At the desk", now=self.now - 89)
+        synthesize = self.voice.synthesize
+
+        async def during_speech(*args, **kwargs):
+            await self.finish_current()
+            self.assertIsNone(self.store.last_station_slot("main"))
+            return await synthesize(*args, **kwargs)
+
+        self.voice.synthesize = during_speech
+        result = await self.air.speak(actor="host-a", consent=True, text="Let's talk about it.",
+                                      request_id=request["id"])
+        self.assertEqual((await self.finish_current())["id"], result["voice_segment"]["id"])
+
+    async def test_request_hold_releases_the_booth_when_live_synthesis_is_cancelled(self):
+        self._request_wait(90)
+        self._add_breaks()
+        await self.air.tick()
+        request = self.store.add_listener_request(channel="main", listener_name="L",
+                                                  query_text="At the desk", now=self.now - 98)
+        ch = self.config.station.channel("main")
+        started = asyncio.Event()
+
+        async def during_speech(*args, **kwargs):
+            started.set()
+            await asyncio.Future()
+
+        self.voice.synthesize = during_speech
+        task = asyncio.create_task(self.air.speak(actor="host-a", consent=True, text="Let's talk about it.",
+                                                  request_id=request["id"]))
+        try:
+            await asyncio.wait_for(started.wait(), 5)
+            self.assertTrue(self.air.listener_has_priority(ch, self.now, for_fill=True))
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        self.assertFalse(self.air.listener_has_priority(ch, self.now, for_fill=True))
+        self.assertEqual(self.store.get_listener_request(request["id"])["status"], "pending")
+
     def test_request_hold_is_opt_in_for_scheduled_programmes(self):
         from dataclasses import replace
         ch = self.config.station.channel("main")

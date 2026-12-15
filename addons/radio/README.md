@@ -1091,8 +1091,10 @@ wait. Zero keeps the current programme's priority for the whole slot. The
 maximum is 3600 seconds. Channels without a schedule keep their usual priority.
 The request remains pending and visible to its presenter, even when the
 panel preparation and request reminders appear together. Replies in review,
-revision or the queue still take priority over station filler. Reserve
-music does not answer or close a request.
+revision, live synthesis or the queue still take priority over station filler.
+With a positive hold, reserve music skips recordings explicitly selected in
+pending requests, including known equivalents. The presenter still handles
+free-text requests. Reserve music never marks a request as answered.
 
 ### National and local weather
 

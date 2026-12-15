@@ -345,6 +345,19 @@ sha256="{digest}"
         self.assertEqual((await self.boundary())["track_id"], self.track["id"])
         self.assertEqual(self.store.get_listener_request(request["id"]), request)
 
+    async def test_request_hold_leaves_the_requested_recording_for_the_presenter(self):
+        await self.history()
+        path = self.home / "station.toml"
+        path.write_text(path.read_text().replace("[station]", "[station]\nrequest_hold_seconds = 45"))
+        self.config.reload_strict()
+        other = self.store.upsert_track(track_id="apple:123456789", source=TrackSource.APPLE_MUSIC,
+                                        artist=self.track["artist"], title=self.track["title"], seconds=221)
+        self.store.add_listener_request(channel="main", listener_name="L", query_text="그 곡",
+                                        track_id=other["id"], now=self.now - 60)
+        await self.gap()
+        self.assertNotIn("main", self.air.reserve.prepared)
+        self.assertEqual(self.store.count_pending_requests("main"), 1)
+
     async def test_new_request_before_the_cut_defers_the_station(self):
         await self.history()
         await self.gap()

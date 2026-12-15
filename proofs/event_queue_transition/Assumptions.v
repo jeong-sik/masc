@@ -2,6 +2,7 @@
     line per theorem below: none of them may depend on any axiom. *)
 
 From MascEventQueueTransition Require Import EventQueueTransitionLaws.
+From MascEventQueueTransition Require Composition.
 
 Print Assumptions replay_none_is_fresh.
 Print Assumptions replay_exact_is_already.
@@ -142,3 +143,12 @@ Print Assumptions VerdictProducer.exact_iff.
 Print Assumptions VerdictProducer.deliver_iff.
 Print Assumptions VerdictProducer.approval_iff.
 Print Assumptions VerdictProducer.approved_projection.
+Print Assumptions Composition.Approval.publication_iff.
+Print Assumptions Composition.Approval.finish_iff.
+Print Assumptions Composition.Approval.replacement_survives.
+Print Assumptions Composition.Approval.cannot_ack_twice.
+Print Assumptions Composition.Approval.after_consumption.
+Print Assumptions Composition.Approval.rejection_retained.
+Print Assumptions Composition.Approval.done_twice.
+Print Assumptions Composition.Approval.failed_digest_sync_control.
+Print Assumptions Composition.Approval.same_post_changed_payload_control.

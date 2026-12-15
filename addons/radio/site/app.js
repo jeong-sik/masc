@@ -718,21 +718,23 @@
       window.clearTimeout(handoverTimer);
       handoverTimer = null;
     }
-    const remSec = (data.state === "live" && data.playing && typeof data.playing.remaining === "number")
+    const remSec = (data.state === "live" && data.playing && Number.isFinite(data.playing.remaining))
       ? Math.max(0, data.playing.remaining - (handoffDrift || 0))
       : null;
     const tunedWaiting = data.state === "waiting"
       && window.RadioPlayer
       && typeof window.RadioPlayer.isTuned === "function"
       && window.RadioPlayer.isTuned();
-    const waitingForHandover = (remSec !== null && remSec <= 12.0)
+    // A push can go missing while the event stream still appears connected.
+    // Arm the actual cut on every live snapshot, even before a voice is queued.
+    const waitingForHandover = remSec !== null
       || (data.state === "live" && !data.playing && Array.isArray(data.up_next) && data.up_next.length > 0)
       // The next station spot can begin between polls without a queued item.
       || (data.state === "waiting" && !data.playing && lastPlayingSegId !== null)
       || tunedWaiting;
     if (waitingForHandover) {
       const waitMs = (remSec !== null && remSec > 0)
-        ? Math.max(120, Math.ceil(remSec * 1000) + 180)
+        ? Math.min(0x7fffffff, Math.ceil(remSec * 1000) + 180)
         : (tunedWaiting && lastPlayingSegId === null ? 1000 : 220);
       const scheduledChannel = channelSeq;
       handoverTimer = window.setTimeout(() => {

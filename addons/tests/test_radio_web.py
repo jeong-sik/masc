@@ -1203,7 +1203,7 @@ const fs = require("fs");
 const vm = require("vm");
 const assert = require("assert");
 
-async function run(tuned) {
+async function run(tuned, missedCue = false) {
   const els = new Map();
   const makeEl = (id) => {
     const classes = new Set();
@@ -1361,12 +1361,31 @@ async function run(tuned) {
   assert.strictEqual(chBtn.children[3].textContent, "OFF HRS");
   assert.ok(chBtn.children[2].children[1].textContent.includes("Next 16:00-18:00"));
 
-  // Trigger onTrackEnded -> fetches Poll 2 (remaining=1.2s) -> schedules handoverTimer at 1380ms
+  // No push or periodic snapshot arrives during the entire short introduction.
+  const heard = [];
+  if (missedCue) {
+    Object.assign(onAirResponses[1].playing, { elapsed: 164, remaining: 16 });
+    onAirResponses[1].up_next = [];
+    onAirResponses[2].playing = {
+      id: "brief", kind: "voice", title: "DJ", speaker: "DJ", duration: 3.9, elapsed: 0.2, remaining: 3.7,
+    };
+    ctx.RadioPlayer.sync = data => { heard.push(data.playing?.id); };
+  }
+  // Simulate a provider yielding control to the live clock.
   assert.strictEqual(typeof onTrackEnded, "function");
   onTrackEnded();
   await new Promise((r) => setTimeout(r, 20));
   assert.strictEqual(onAirCalls, 2);
   const t1 = scheduledTimeouts[scheduledTimeouts.length - 1];
+  if (missedCue) {
+    assert.ok(t1, "a live track needs a boundary read even before the next voice is announced");
+    const cut = onAirResponses[1].playing.remaining;
+    assert.ok(t1.ms >= cut * 1000 && t1.ms < (cut + onAirResponses[2].playing.duration) * 1000);
+    t1.fn();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepStrictEqual(heard, ["seg-t1", "brief"]);
+    return;
+  }
   assert.strictEqual(t1.ms, 1380, `expected 1380ms handoverTimer, got ${t1.ms}`);
 
   // Fire handoverTimer -> fetches Poll 3 (remaining=0.0s) -> schedules 220ms retry timer
@@ -1393,7 +1412,8 @@ async function run(tuned) {
   }
 }
 
-run(true).then(() => run(false)).then(() => console.log("OFF_SCHEDULE_APP_OK")).catch((e) => { console.error(e); process.exit(1); });
+run(true).then(() => run(false)).then(() => run(true, true))
+  .then(() => console.log("OFF_SCHEDULE_APP_OK")).catch((e) => { console.error(e); process.exit(1); });
 """
         proc_a = subprocess.run(
             [node, "-e", app_harness, str(RADIO_DIR / "site" / "app.js")],

@@ -1,6 +1,6 @@
 import { graphql } from 'relay-runtime'
 import { authSession, canAccessMemberWorkspace } from '../core/auth'
-import { fetchRelayQuery, fetchRelaySnapshot } from '../core/relay-environment'
+import { fetchRelaySnapshot } from '../core/relay-environment'
 import { apiMutate, type ApiError } from '../core/transport'
 import type { PublishedArtifactDetailQuery } from '../__generated__/PublishedArtifactDetailQuery.graphql'
 import type { PublishedArtifactsListQuery } from '../__generated__/PublishedArtifactsListQuery.graphql'
@@ -370,7 +370,9 @@ function mapDocumentToWire(doc: RelayPublishedArtifactDocument) {
 export async function fetchPublishedArtifactsGql(
   signal?: AbortSignal,
 ): Promise<Result<Extract<PublishedArtifactsListQuery['response']['publishedArtifacts'], { readonly __typename: 'PublishedArtifactsListing' }>, ApiError>> {
-  const res = await fetchRelayQuery<PublishedArtifactsListQuery>(publishedArtifactsListQuery, {}, { signal })
+  // Let the transport share reads within a publication generation. Another
+  // consumer may still be waiting for a pre-publication Relay request.
+  const res = await fetchRelaySnapshot<PublishedArtifactsListQuery>(publishedArtifactsListQuery, {}, { signal })
   if (!res.ok) return res
   const result = res.value.publishedArtifacts
   if (!result) {
@@ -413,7 +415,6 @@ export async function fetchPublishedArtifactGql(
     readonly signal?: AbortSignal
     readonly workspace?: ArtifactWorkspace
     readonly timeoutMs?: number
-    readonly snapshot?: boolean
   } = {},
 ): Promise<Result<RelayPublishedArtifactDocument, ApiError>> {
   const parsedRev = parseRevisionVariable(revision)
@@ -428,9 +429,7 @@ export async function fetchPublishedArtifactGql(
     signal: opts.signal,
     ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
   }
-  const res = opts.snapshot
-    ? await fetchRelaySnapshot<PublishedArtifactDetailQuery>(publishedArtifactDetailQuery, variables, fetchOpts)
-    : await fetchRelayQuery<PublishedArtifactDetailQuery>(publishedArtifactDetailQuery, variables, fetchOpts)
+  const res = await fetchRelaySnapshot<PublishedArtifactDetailQuery>(publishedArtifactDetailQuery, variables, fetchOpts)
   if (!res.ok) return res
   const result = res.value.publishedArtifact
   if (!result) {
@@ -536,7 +535,6 @@ export async function fetchWorkspacePublishedArtifact(id: string, revision: stri
       signal,
       workspace,
       timeoutMs: DEFAULT_GET_TIMEOUT_MS,
-      snapshot: true,
     }),
   )
   const document = decodeArtifactDocument(id, revision, mapDocumentToWire(doc))

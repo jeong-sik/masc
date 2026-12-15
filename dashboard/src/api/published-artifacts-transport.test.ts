@@ -1,5 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { fetchPublicArtifact, fetchPublishedArtifact, fetchWorkspacePublishedArtifact, publishArtifact, setPublishedArtifactShared } from './published-artifacts'
+import { authSession } from '../core/auth'
+import { makeSignedInSession } from '../test-support/auth-session'
+import { makePublishedArtifactDocumentGqlEnvelope, makePublishedArtifactsListingGqlEnvelope } from '../test-support/published-artifacts-graphql'
+import { fetchPublicArtifact, fetchPublishedArtifact, fetchPublishedArtifacts, fetchWorkspacePublishedArtifact, publishArtifact, setPublishedArtifactShared } from './published-artifacts'
 import { ApiRequestError } from './core'
 
 const workspace = { basePath: '/workspace', mascRoot: '/runtime' }
@@ -114,4 +117,44 @@ it('keeps caller cancellation connected to a normal artifact read body', async (
   controller.abort()
   await expect(request).rejects.toMatchObject({ name: 'AbortError' })
   expect(fetchMock).toHaveBeenCalledTimes(1)
+})
+
+it.each(['document', 'catalog'] as const)('reads the new %s after publication despite an older open read', async (view) => {
+  const { id } = operation
+  const previousSession = authSession.peek()
+  authSession.value = makeSignedInSession({ role: 'admin' })
+  const row = (revision: number) => ({
+    id, revision, url: '/report', title: 'Report', summary: '', format: 'markdown', author: 'editor',
+    created_at: '2026-12-15T00:00:00Z', task_id: null, goal_id: null,
+    body: { _blob: { sha256: String(revision).repeat(64) } },
+  })
+  const readRevision = async () => view === 'document'
+    ? (await fetchPublishedArtifact(id, undefined)).artifact.revision
+    : (await fetchPublishedArtifacts()).artifacts[0]!.revision
+  let release!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  let reads = 0
+  let revision = 1
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (_input, init) => {
+    if (init?.method === 'POST') {
+      revision = 2
+      return Response.json({ schema: 'masc.published_artifact.v1', artifact: row(2), revision_url: '/report?revision=2' })
+    }
+    const artifact = row(revision)
+    if (++reads === 1) await held
+    return Response.json(view === 'document'
+      ? makePublishedArtifactDocumentGqlEnvelope({ artifact, content: 'report' })
+      : makePublishedArtifactsListingGqlEnvelope({ artifacts: [artifact] }))
+  }))
+  try {
+    const before = readRevision()
+    await vi.waitFor(() => expect(reads).toBe(1))
+    await publishArtifact({ id, expected_revision: 1, title: 'Report', summary: '', format: 'markdown', content: 'report' }, workspace)
+    const after = readRevision()
+    release()
+    expect(await Promise.all([before, after])).toEqual([1, 2])
+  } finally {
+    release()
+    authSession.value = previousSession
+  }
 })

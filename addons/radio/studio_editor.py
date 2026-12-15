@@ -10,6 +10,10 @@ from inputs import Refusal, fields, require_enum, require_int
 from models import plain, slug
 
 
+# Keeper schema validation and browser JSON both require exact wire integers.
+MAX_WIRE_INT = 2**53 - 1
+
+
 class Verdict(StrEnum):
     APPROVE = "approve"
     REVISE = "revise"
@@ -20,23 +24,26 @@ class Verdict(StrEnum):
 @dataclass(frozen=True)
 class Review:
     verdict: Verdict
-    feedback: str | None
+    feedback: str
     redirect_role: str | None
+    redirect_turn_id: int | None
 
     @classmethod
     def read(cls, proposal_id, args):
         verdict = Verdict(require_enum(args.get("verdict"), "verdict", set(Verdict)))
-        required = ("webhook_event_id", "proposal_id", "verdict")
+        required = ("webhook_event_id", "proposal_id", "verdict", "feedback")
         if verdict == Verdict.REDIRECT:
-            required += ("redirect_role",)
-        fields(args, required, ("feedback",))
+            fields(args, (*required, "redirect_role"), ("redirect_turn_id",))
+        else:
+            fields(args, required)
         if require_int(args["proposal_id"], "proposal_id", minimum=1) != proposal_id:
             raise Refusal("studio_review_changed", "Read the current proposal before reviewing it")
-        feedback = plain(args["feedback"], 600) if "feedback" in args else None
-        if verdict != Verdict.APPROVE and not feedback:
-            raise Refusal("studio_feedback", "Explain the editorial decision or give the new role its question")
+        feedback = plain(args["feedback"], 600)
         target = slug(args["redirect_role"], "redirect_role") if verdict == Verdict.REDIRECT else None
-        return cls(verdict, feedback, target)
+        turn = None
+        if "redirect_turn_id" in args:
+            turn = require_int(args["redirect_turn_id"], "redirect_turn_id", minimum=1, maximum=MAX_WIRE_INT)
+        return cls(verdict, feedback, target, turn)
 
 
 class ReviewMode(StrEnum):
@@ -96,6 +103,7 @@ class StudioEditor:
             "id": row["id"], "previous_id": row["previous_id"], **json.loads(row["submission"]),
             "reviewer": row["reviewer"], "verdict": row["verdict"], "feedback": row["feedback"],
             "turn_id": row["turn_id"], "redirect_role": row["redirect_role"],
+            "redirect_turn_id": row["redirect_turn_id"],
         }
 
     def log(self, before, page_size):
@@ -130,12 +138,27 @@ class StudioEditor:
         self.db.execute("UPDATE radio_studio_plan SET active_id=? WHERE desk=1", (candidate,))
         return candidate
 
-    def previous_feedback(self, proposal):
+    def request(self, topic, turn_id):
+        # Only already shared material may travel from an editor to another panelist.
+        if turn_id is None:
+            return {"source": "topic", "text": topic}
+        turn = self.db.execute(
+            "SELECT id,role,actor,text FROM radio_studio_turns WHERE id=? AND decision='speak'", (turn_id,)
+        ).fetchone()
+        if turn is None:
+            raise Refusal("studio_redirect", "Select an accepted spoken turn or use the topic")
+        return {"source": "turn", **dict(turn)}
+
+    def review_context(self, topic, proposal):
         if proposal["previous_id"] is None:
-            return None
-        return self.db.execute(
-            "SELECT feedback FROM radio_studio_proposals WHERE id=?", (proposal["previous_id"],)
-        ).fetchone()["feedback"]
+            return None, None
+        row = self.db.execute(
+            "SELECT verdict,feedback,redirect_turn_id FROM radio_studio_proposals WHERE id=?",
+            (proposal["previous_id"],),
+        ).fetchone()
+        if row["verdict"] == Verdict.REDIRECT:
+            return None, self.request(topic, row["redirect_turn_id"])
+        return row["feedback"], None
 
     @staticmethod
     def independent(actor, proposal):
@@ -144,9 +167,9 @@ class StudioEditor:
 
     def record(self, actor, proposal_id, review: Review, turn_id):
         self.db.execute(
-            """UPDATE radio_studio_proposals SET reviewer=?,verdict=?,feedback=?,redirect_role=?,turn_id=?
-               WHERE id=?""",
-            (actor, review.verdict, review.feedback, review.redirect_role, turn_id, proposal_id),
+            """UPDATE radio_studio_proposals SET reviewer=?,verdict=?,feedback=?,redirect_role=?,
+               redirect_turn_id=?,turn_id=? WHERE id=?""",
+            (actor, review.verdict, review.feedback, review.redirect_role, review.redirect_turn_id, turn_id, proposal_id),
         )
         if review.verdict in (Verdict.APPROVE, Verdict.HOLD):
             self.db.execute("UPDATE radio_studio_plan SET active_id=NULL WHERE desk=1")

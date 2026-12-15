@@ -548,7 +548,9 @@ CREATE TABLE IF NOT EXISTS radio_studio_proposals (
     verdict TEXT CHECK(verdict IN ('approve','revise','redirect','hold','withdrawn')),
     feedback TEXT,
     redirect_role TEXT,
+    redirect_turn_id INTEGER REFERENCES radio_studio_turns(id),
     turn_id INTEGER UNIQUE REFERENCES radio_studio_turns(id),
+    CHECK (redirect_turn_id IS NULL OR verdict IS 'redirect'),
     CHECK ((redirect_role IS NOT NULL) = (verdict IS 'redirect')),
     CHECK ((turn_id IS NOT NULL) = (verdict IS 'approve'))
 );

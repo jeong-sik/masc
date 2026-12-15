@@ -11,14 +11,10 @@ from typing import TYPE_CHECKING
 from inputs import Refusal, fields, require_bool, require_enum, require_int
 from models import SignalKind, identity, plain, slug, spoken, token
 from patchbay_signal import event_id
-from studio_editor import Assignment, Review, StudioEditor, Verdict
+from studio_editor import MAX_WIRE_INT, Assignment, Review, StudioEditor, Verdict
 
 if TYPE_CHECKING:
     from air import AirEngine
-
-
-# This limit travels through the Keeper schema validator and JSON in the browser.
-MAX_WIRE_INT = 2**53 - 1
 
 
 def _copies_direction(text: str, directions: tuple[str | None, ...]) -> bool:
@@ -256,17 +252,32 @@ class StudioDesk:
         ).fetchone()
         return bool(previous and previous["decision"] == Decision.SPEAK and previous["actor"] != actor)
 
+    def _listen(self, proposal):
+        """Show the editor what listeners would hear in sequence, including across silent notes."""
+        previous = self.db.execute(
+            "SELECT role,actor,text FROM radio_studio_turns WHERE decision=? ORDER BY id DESC LIMIT 1",
+            (Decision.SPEAK,),
+        ).fetchone()
+
+        def line(item):
+            port = self._ports().get(item["role"])
+            return {"actor": item["actor"], "role": item["role"], "label": port.label if port else None,
+                    "text": item["text"]}
+
+        return {"last_accepted_speech": line(previous) if previous else None,
+                "proposed_speech": line(proposal) if Decision(proposal["decision"]) == Decision.SPEAK else None}
+
     def cue(self, actor, grant, args):
         row = self._authorize(grant)
         port = self._port(row["role"])
         assignment, proposal = self.editor.current()
         review_role = self.editor.role()
+        previous_feedback = editor_request = None
         if assignment == Assignment.REVIEW:
             self.editor.independent(actor, proposal)
-        editor_request = None
-        if assignment == Assignment.REDIRECT:
-            # A new role gets the editor's question, never the rejected draft.
-            editor_request = proposal["feedback"]
+            previous_feedback, editor_request = self.editor.review_context(row["topic"], proposal)
+        elif assignment == Assignment.REDIRECT:
+            editor_request = self.editor.request(row["topic"], proposal["redirect_turn_id"])
             proposal = None
         if proposal is not None:
             target = proposal["next_role"]
@@ -275,7 +286,7 @@ class StudioDesk:
         speech = self.air.config.station.speech.get(actor) if assignment != Assignment.REVIEW else None
         return {
             "task": assignment, "proposal": proposal, "editor_request": editor_request,
-            "previous_feedback": self.editor.previous_feedback(proposal) if assignment == Assignment.REVIEW else None,
+            "previous_feedback": previous_feedback,
             "topic": row["topic"], "role": row["role"], "label": port.label,
             "actor": actor, "can_backchannel": assignment != Assignment.REVIEW and self._can_backchannel(actor),
             "direction": port.direction, "my_speech": speech.directions() if speech else {},
@@ -286,6 +297,7 @@ class StudioDesk:
                            if row["handoff"] and name != review_role and target.binding in self.air.wired_outputs
                            and (assignment != Assignment.REVIEW or name != proposal["role"])],
             **self._history(args),
+            "listening_order": self._listen(proposal) if assignment == Assignment.REVIEW else None,
         }
 
     def _check_private(self, row, actor, text, cue=None):
@@ -375,14 +387,14 @@ class StudioDesk:
                 raise Refusal("studio_not_review", "Only an active editorial invitation can review a proposal")
             self.editor.independent(actor, proposal)
             review = Review.read(proposal["id"], args)
-            if review.feedback:
-                self._check_private(row, actor, review.feedback)
+            self._check_private(row, actor, review.feedback)
             if review.verdict == Verdict.REVISE and Decision(proposal["decision"]) == Decision.PASS:
                 raise Refusal("studio_declined", "A pass is final for its author. Approve, redirect or hold.")
             if review.verdict == Verdict.REDIRECT:
                 if not row["handoff"] or review.redirect_role in (row["role"], proposal["role"]):
                     raise Refusal("studio_redirect", "Choose an available different role or hold for the operator")
                 self._port(review.redirect_role)
+                self.editor.request(row["topic"], review.redirect_turn_id)
             self._retire(row)
             turn_id = self._accept(proposal) if review.verdict == Verdict.APPROVE else None
             self.editor.record(actor, proposal["id"], review, turn_id)

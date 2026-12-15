@@ -209,8 +209,9 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         proposal_id = initial["awaiting_review"]
         self.assertEqual(self.event("fact-check"), event)
         await self.run_tool("host", tool="radio_studio_cue", grant=event, reject=True)
-        await self.run_tool("host", tool="radio_studio_review", grant=event, proposal_id=proposal_id,
-                            verdict="approve", reject=True)
+        refused = await self.run_tool("host", tool="radio_studio_review", grant=event, proposal_id=proposal_id,
+                                      verdict="approve", feedback="진행자 본인 의견", reject=True)
+        self.assertEqual(refused["code"], "studio_self_review")
         await self.run_tool("editor", tool="radio_studio_turn", grant=event, decision="pass",
                             continuation="finish", reject=True)
         review = await self.run_tool("editor", tool="radio_studio_cue", grant=event)
@@ -220,10 +221,14 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(review["proposal"]["continuation"], "finish")
         self.assertIsNone(review["proposal"]["next_role_label"])
         self.assertNotIn(cue["direction"], str(review))
-        for args in ({"proposal_id": proposal_id + 1, "verdict": "approve"},
-                     {"proposal_id": proposal_id, "verdict": "revise"},
-                     {"proposal_id": proposal_id, "verdict": "approve", "text": "편집자 대사"}):
+        self.assertIsNone(review["listening_order"]["last_accepted_speech"])
+        for args in ({"proposal_id": proposal_id + 1, "verdict": "approve", "feedback": "시작 질문"},
+                     {"proposal_id": proposal_id, "verdict": "approve"},
+                     {"proposal_id": proposal_id, "verdict": "revise"}):
             await self.run_tool("editor", tool="radio_studio_review", grant=event, reject=True, **args)
+        refused = await self.run_tool("editor", tool="radio_studio_review", grant=event, proposal_id=proposal_id,
+                                      verdict="approve", feedback="첫 질문", text="편집자 대사", reject=True)
+        self.assertEqual(refused["code"], "invalid_fields")
         self.assertEqual(await self.status(), waiting)
 
         reason = "수집가 본인의 기준을 듣고 싶다는 사연입니다. 누가 답하나요?"
@@ -240,8 +245,9 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         fresh = self.event("fact-check")
         self.assertNotEqual(fresh, event)
         self.assertNotEqual(fixed["awaiting_review"], proposal_id)
-        await self.run_tool("editor", tool="radio_studio_review", grant=event, proposal_id=proposal_id,
-                            verdict="approve", reject=True)
+        refused = await self.run_tool("editor", tool="radio_studio_review", grant=event, proposal_id=proposal_id,
+                                      verdict="approve", feedback="예전 초대", reject=True)
+        self.assertEqual(refused["code"], "studio_invitation_closed")
         same = await self.run_tool("editor", tool="radio_studio_cue", grant=fresh)
         self.assertEqual(same["proposal"]["previous_id"], proposal_id)
         self.assertEqual(same["previous_feedback"], reason)
@@ -250,7 +256,7 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(same["proposal"]["next_role_label"], "음반 수집가")
         self.assertEqual([r["role"] for r in same["next_roles"]], ["old-records"])
         await self.run_tool("editor", tool="radio_studio_review", grant=fresh, proposal_id=fixed["awaiting_review"],
-                            verdict="approve")
+                            verdict="approve", feedback="당사자에게 직접 물어볼 수 있는 질문입니다.")
         panel = self.event("old-records")
         answer = await self.run_tool("guest", tool="radio_studio_cue", grant=panel)
         self.assertNotIn(reason, str(answer))
@@ -262,6 +268,11 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         event = self.event("fact-check")
         review = await self.run_tool("editor", tool="radio_studio_cue", grant=event)
         self.assertEqual(review["turns"][0]["text"], review["proposal"]["text"])
+        heard = review["listening_order"]
+        self.assertEqual(heard["last_accepted_speech"]["actor"], "host")
+        self.assertEqual(heard["proposed_speech"]["actor"], "guest")
+        self.assertEqual(heard["proposed_speech"]["label"], "음반 수집가")
+        self.assertEqual(heard["proposed_speech"]["text"], heard["last_accepted_speech"]["text"])
         self.assertEqual(review["proposal"]["backchannel"]["text"], "잠깐")
         await self.run_tool("editor", tool="radio_studio_review", grant=event, proposal_id=echo["awaiting_review"],
                             verdict="revise", feedback="질문을 되풀이했어요. 소장하는 기준을 직접 말해 주세요.")
@@ -269,7 +280,7 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         revised = await self.run_tool("guest", tool="radio_studio_turn", grant=self.event("old-records"),
                                       decision="speak", text=reply, consent=True, continuation="finish")
         await self.run_tool("editor", tool="radio_studio_review", grant=self.event("fact-check"),
-                            proposal_id=revised["awaiting_review"], verdict="approve")
+                            proposal_id=revised["awaiting_review"], verdict="approve", feedback="본인의 기준이 나왔습니다.")
         settled = await self.status()
         self.assertIsNone(settled["pending"])
         self.assertEqual([(t["text"], t["backchannel"]) for t in settled["turns"]],
@@ -306,14 +317,17 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         next_cue = await self.run_tool("panel", tool="radio_studio_cue", grant=redirect)
         self.assertEqual(next_cue["task"], "redirect")
         self.assertIsNone(next_cue["proposal"])
-        self.assertEqual(next_cue["editor_request"], question)
+        self.assertEqual(next_cue["editor_request"], {"source": "topic", "text": next_cue["topic"]})
+        self.assertNotIn(question, str(next_cue))
         self.assertEqual(next_cue["turns"], [])
         await self.run_tool("panel", tool="radio_studio_turn", grant=redirect, decision="speak",
                             text="제 생각에는 칠판 긁는 소리 같았어요.", consent=True, continuation="invite",
                             next_role="window")
         next_event = self.event("fact-check")
         review = await self.run_tool("editor", tool="radio_studio_cue", grant=next_event)
-        self.assertEqual(review["previous_feedback"], question)
+        self.assertIsNone(review["previous_feedback"])
+        self.assertEqual(review["editor_request"], next_cue["editor_request"])
+        self.assertNotIn(question, str(review))
         await self.run_tool("editor", tool="radio_studio_review", grant=next_event, verdict="hold",
                             proposal_id=review["proposal"]["id"], feedback="확인이 필요합니다.")
         state = await self.status()
@@ -324,6 +338,51 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.store.due_signals(self.air.clock()))
         await self.run_tool(action="invite", role="window", revision=state["revision"])
         self.assertEqual((await self.status())["pending"]["task"], "contribute")
+
+    async def test_redirect_points_only_to_accepted_speech_across_silent_notes(self):
+        await self.start(handoff=True, reviewer="fact-check")
+
+        async def accept(actor, choice, text):
+            args = {"consent": True} if choice == "speak" else {}
+            receipt = await self.run_tool(actor, tool="radio_studio_turn", grant=self.event("window"),
+                                          decision=choice, text=text, continuation="invite", next_role="window", **args)
+            await self.run_tool("editor", tool="radio_studio_review", grant=self.event("fact-check"),
+                                proposal_id=receipt["awaiting_review"], verdict="approve", feedback="채택합니다.")
+
+        await accept("first", "speak", "누구 목소리가 제일 먼저 들리나요?")
+        await accept("second", "note", "이번에는 마이크를 옮겨 봅시다.")
+        spoken_turn, note = (await self.status())["turns"]
+        rejected = "공개하지 말아 주세요."
+        item = await self.run_tool("host", tool="radio_studio_turn", grant=self.event("window"),
+                                   decision="note", text=rejected, continuation="finish")
+        event = self.event("fact-check")
+        cue = await self.run_tool("editor", tool="radio_studio_cue", grant=event)
+        self.assertEqual(cue["listening_order"]["last_accepted_speech"]["actor"], "first")
+        self.assertIsNone(cue["listening_order"]["proposed_speech"])
+        args = {"proposal_id": item["awaiting_review"], "feedback": f"기각한 원고는 {rejected}",
+                "verdict": "redirect", "redirect_role": "old-records"}
+        for invalid in (note["id"], item["awaiting_review"]):
+            error = await self.run_tool("editor", tool="radio_studio_review", grant=event,
+                                        redirect_turn_id=invalid, reject=True, **args)
+            self.assertEqual(error["code"], "studio_redirect")
+            self.assertEqual(self.event("fact-check"), event)
+        await self.run_tool("editor", tool="radio_studio_review", grant=event,
+                            redirect_turn_id=spoken_turn["id"], **args)
+        await self.shutdown()
+        self.boot()
+        grant = self.event("old-records")
+        panel = await self.run_tool("panel", tool="radio_studio_cue", grant=grant)
+        self.assertEqual(panel["editor_request"]["source"], "turn")
+        self.assertEqual(panel["editor_request"]["text"], spoken_turn["text"])
+        self.assertNotIn(rejected, str(panel))
+        self.assertIsNone(panel["proposal"])
+        await self.run_tool("panel", tool="radio_studio_turn", grant=grant, decision="pass", continuation="finish")
+        review = await self.run_tool("other-editor", tool="radio_studio_cue", grant=self.event("fact-check"))
+        self.assertNotIn(rejected, str(review))
+        self.assertEqual(review["editor_request"], panel["editor_request"])
+        status = await self.status()
+        self.assertEqual(status["reviews"][1]["redirect_turn_id"], spoken_turn["id"])
+        self.assertEqual(status["reviews"][1]["feedback"], args["feedback"])
 
     async def test_redirect_cannot_leak_a_rejected_line_or_override_a_manual_take(self):
         await self.start(reviewer="fact-check")
@@ -413,8 +472,9 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         stopped = await self.run_tool(action="stop", studio_id=take["studio_id"])
         self.assertEqual(stopped["reviews"][0]["verdict"], "withdrawn")
         self.assertEqual(stopped["turns"], [])
-        await self.run_tool("editor", tool="radio_studio_review", grant=old, proposal_id=pending["awaiting_review"],
-                            verdict="approve", reject=True)
+        refused = await self.run_tool("editor", tool="radio_studio_review", grant=old, verdict="approve",
+                                      proposal_id=pending["awaiting_review"], feedback="중단 뒤", reject=True)
+        self.assertEqual(refused["code"], "studio_invitation_closed")
         await self.run_tool(action="invite", role="fact-check", revision=stopped["revision"], reject=True)
         await self.run_tool(action="invite", role="window", review={"mode": "direct"},
                             revision=stopped["revision"], reject=True)
@@ -422,7 +482,7 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         receipt = await self.run_tool("author", tool="radio_studio_turn", grant=self.event("window"),
                                       decision="pass", continuation="finish")
         await self.run_tool("editor", tool="radio_studio_review", grant=self.event("fact-check"),
-                            proposal_id=receipt["awaiting_review"], verdict="approve")
+                            proposal_id=receipt["awaiting_review"], verdict="approve", feedback="사양 의사를 존중합니다.")
         self.assertEqual([t["decision"] for t in (await self.status())["turns"]], ["pass"])
 
     async def test_verbatim_direction_is_not_a_turn_or_a_handoff(self):

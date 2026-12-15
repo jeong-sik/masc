@@ -78,10 +78,10 @@ from patchbay_signal import NotSent, deliver
 from protocol import INPUT_SCHEMA, OUTPUT_SCHEMA, InvalidInput, stable_id, validate_json
 from radio_mcp import closed, requests, tool_description, tool_result
 from script_desk import Verdict
+from studio_editor import MAX_WIRE_INT, ReviewMode, Verdict as StudioVerdict
 from studio_desk import (
-    MAX_WIRE_INT, Continuation as StudioContinuation, Decision as StudioDecision, Operation as StudioOperation,
+    Continuation as StudioContinuation, Decision as StudioDecision, Operation as StudioOperation,
 )
-from studio_editor import ReviewMode, Verdict as StudioVerdict
 from shift_log import on_air_today, report as shift_report, standby_history
 from search import AutomaticFiles, TrackSearcher, _probe_duration_sync
 from spotify_bridge import Soloist, SpotifySync
@@ -158,17 +158,21 @@ TOOL_SPECS = {
         closed({"webhook_event_id": STR, "before": STUDIO_CURSOR, "after_role": STR}, ("webhook_event_id",)),
     ),
     "radio_studio_review": (
-        "Only for a review cue. Read proposal.id, the brief, accepted turns and previous feedback. "
+        "Only for a review cue. Compare the named speakers in listening_order. What would be lost "
+        "if the proposed line were removed? Consider the brief, accepted turns and previous feedback. "
         "An invite is mid-conversation. The named role can only answer after approval. "
         "For finish, check whether the brief is resolved. Approve the whole proposal, revise with feedback "
         "to the author, redirect an unanswered question to a different offered role, or hold for the operator. "
         "A pass cannot be revised. Only approval accepts the proposal. Do not write dialogue.",
         closed({"webhook_event_id": STR, "proposal_id": STUDIO_CURSOR,
+                "feedback": {**STR, "maxLength": 600, "description": (
+                    "For approval explain what this turn adds or why it should be silent. For revise or hold "
+                    "give a reason. For redirect explain the handoff privately. Only the selected source is shared.")},
                 "verdict": {**STR, "enum": list(StudioVerdict)},
                 "redirect_role": {**STR, "description": "Only for redirect. Use a role from next_roles."},
-                "feedback": {**STR, "maxLength": 600, "description": (
-                    "Required except on approval. On redirect only this question is shared with the new role.")}},
-               ("webhook_event_id", "proposal_id", "verdict")),
+                "redirect_turn_id": {**STUDIO_CURSOR, "description": (
+                    "Only for redirect. Select an accepted speak turn ID. Omit to ask about the original topic.")}},
+               ("webhook_event_id", "proposal_id", "feedback", "verdict")),
     ),
     "radio_studio_turn": (
         "Answer a contribution once. On revise, read proposal.feedback. On redirect, read editor_request. "

@@ -37,6 +37,7 @@
   keeper_event_queue_cancellation_replay
   keeper_event_queue_operation_id
   keeper_event_queue_operation_owner
+  keeper_queue_receipt_store
   keeper_schedule_generation
   keeper_event_queue_transition_reference
   keeper_event_queue_state_core

@@ -138,18 +138,14 @@ let validate receipt =
         else Error "paused-work source-terminal receipt does not match source"
 ;;
 
-let sha256 value = Agent_core_sha256.(digest_string value |> to_hex)
-
 let keeper_dir config keeper_name =
-  let root = Workspace.masc_dir config in
-  Filename.concat
-    (Filename.concat root store_dirname)
-    ("keeper-" ^ sha256 keeper_name)
+  let root = Filename.concat (Workspace.masc_dir config) store_dirname in
+  Keeper_queue_receipt_store.paused_directory ~root ~keeper_name
 ;;
 
 let receipt_path config ~keeper_name ~operator_operation_id =
-  Filename.concat (keeper_dir config keeper_name)
-    ("operation-" ^ sha256 operator_operation_id ^ ".json")
+  Keeper_queue_receipt_store.paused_path
+    ~directory:(keeper_dir config keeper_name) ~operator_operation_id
 ;;
 
 let continuation_binding_to_yojson = function

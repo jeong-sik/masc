@@ -189,6 +189,46 @@ The files are `.masc/traces/<trace>/history.jsonl` and
 `history.internal.jsonl`. The first refusal names the file and line. The pair
 is the trace's conversation history and the Librarian's named-turn input.
 
+### Keeper queue operations
+
+Run `validate-stores` with writers stopped before upgrading. The snapshot
+and transition journal retain their wire formats. The reader now checks
+the issuer of each operation and the original event more strictly.
+No conversion runs. Records that still satisfy the checks stay in place.
+
+Two operation IDs belong to the queue. The digest is 64 lowercase hex
+digits and the revision is a canonical nonnegative decimal int64.
+
+- `turn-attempt-terminal:<revision>:<source digest>` records a completed turn.
+- `schedule-cancel:<keeper>:<source digest>:<revision>` withdraws a scheduled wake for that Keeper.
+
+Use a distinct operation ID for a new operator action. A historical
+operator ID that occupies an automatic address can be refused. If the
+old request and the automatic action have identical evidence, the
+reader cannot recover who chose the ID. It treats the address as
+automatic and rejects an external retry.
+
+| Audit result | Files under `.masc/` | Consequence |
+| --- | --- | --- |
+| `keeper event queue` | `keepers/<keeper>/event-queue-v19.json` and `event-queue-transitions-v13.jsonl` in the same directory | A refusal blocks boot under the queue policy. A running Keeper cannot select from an unreadable queue. |
+| `paused-work disposition receipts` | `paused-work-dispositions-v9/keeper-<digest>/operation-<digest>.json` | Preflight checks the Keeper and operation against the path. An unreadable or mismatched file blocks that operation. |
+| `keeper reaction ledger` | The ledger below and `keepers/<keeper>/consumed-schedule-occurrences-v1/occurrence-<digest>.json` | The full audit counts the separate receipts too. An invalid receipt prevents confirmation of that scheduled occurrence. |
+
+The last two checks run in the full preflight. A successful boot alone
+does not cover them. The audit can validate only the rows it finds. It
+cannot recover missing receipts or check a compact cancellation's original
+reason. The HTTP retry supplies that reason and must match the recorded
+fingerprints. An incompatible request receives a conflict.
+
+Keep the refused files and the writer logs together for diagnosis. Recover
+a consistent backup or choose a fresh base path if abandoning that work is
+acceptable. Removing just a snapshot or journal can change what replays.
+Resetting an owner's queue loses its pending work, transfers and local
+replay history. Resetting paused receipts loses the accepted requests
+needed to confirm unfinished transitions. Losing the separate occurrence
+receipts can allow a consumed wake to be delivered again. Confirm both
+sides of outstanding transfers before retiring a workspace.
+
 ### Keeper reaction ledgers
 
 Files live under

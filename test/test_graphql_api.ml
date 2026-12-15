@@ -859,6 +859,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; ("runtimeDefaults", "{ runtimeDefaults { generatedAt } }")
     ; ("runtimeResolved", "{ runtimeResolved { generatedAt } }")
     ; ("presets", "{ presets { presets { name } } }")
+    ; ("preset", "{ preset(name: \"default\") { __typename } }")
     ; ("skills", "{ skills { __typename } }")
     ; ("runtimeMetrics", "{ runtimeMetrics { __typename } }")
     ; ("gateConnectors", "{ gateConnectors { connectorId } }")
@@ -885,6 +886,8 @@ let test_permission_set_narrowing_denies_reads () =
     ; ("publishedArtifactChecks", "{ publishedArtifactChecks { __typename } }")
     ; ("runtimeParams", "{ runtimeParams { key } }")
     ; ("laneRuns", "{ laneRuns { runId } }")
+    ; ("laneRunsPage", "{ laneRunsPage { count } }")
+    ; ("laneRun", "{ laneRun(runId: \"run-1\") { __typename } }")
     ; ( "keeperMetrics"
       , "{ keeperMetrics(keeper: \"alpha\") { keeper } }" )
     ; ("taskLoop", "{ taskLoop(window: WEEK) { __typename } }")
@@ -959,6 +962,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; "runtimeDefaults"
     ; "runtimeResolved"
     ; "presets"
+    ; "preset"
     ; "skills"
     ; "runtimeParams"
     ; "taskLoop"
@@ -4223,6 +4227,7 @@ let test_runtime_defaults_query () =
     ; ("runtimeDefaults", "{ runtimeDefaults { generatedAt } }")
     ; ("runtimeResolved", "{ runtimeResolved { generatedAt } }")
     ; ("presets", "{ presets { presets { name } } }")
+    ; ("preset", "{ preset(name: \"default\") { __typename } }")
     ; ("skills", "{ skills { __typename } }")
     ; ("runtimeMetrics", "{ runtimeMetrics { __typename } }")
     ; ("gateConnectors", "{ gateConnectors { connectorId } }")
@@ -4243,6 +4248,8 @@ let test_runtime_defaults_query () =
     ; ( "keeperCheckpoints"
       , "{ keeperCheckpoints(keeper: \"alpha\") { keeper } }" )
     ; ("laneRuns", "{ laneRuns { runId } }")
+    ; ("laneRunsPage", "{ laneRunsPage { count } }")
+    ; ("laneRun", "{ laneRun(runId: \"run-1\") { __typename } }")
     ; ( "keeperMetrics"
       , "{ keeperMetrics(keeper: \"alpha\") { keeper } }" )
     ; ( "keeperPromptCaptures"
@@ -10124,6 +10131,15 @@ let test_forbidden_extensions_code_and_non_permission_failures () =
     (check_forbidden "worker on CanAdmin runtimeAccounts" ~caller:worker
        "{ runtimeAccounts { label } }");
   ignore
+    (check_forbidden "worker on CanAdmin laneRunsPage" ~caller:worker
+       "{ laneRunsPage { count } }");
+  ignore
+    (check_forbidden "worker on CanAdmin laneRun" ~caller:worker
+       "{ laneRun(runId: \"run-1\") { __typename } }");
+  ignore
+    (check_forbidden "player on CanReadState preset" ~caller:player
+       "{ preset(name: \"default\") { __typename } }");
+  ignore
     (check_forbidden "player on cached planning" ~allow_mutations:false
        ~caller:player "{ planning { __typename } }");
   ignore
@@ -10172,7 +10188,607 @@ let test_forbidden_extensions_code_and_non_permission_failures () =
     ~reads_keeper:(fun _ -> true) ~caller:operator
     "{ keeperCheckpoints(keeper: \"missing-keeper\") { keeper } }";
   check_failed_no_extensions "input validation blank connector" ~caller:operator
-    "{ gateConnectorNames(connector: \"\", scope: CHANNEL) { connectorId } }"
+    "{ gateConnectorNames(connector: \"\", scope: CHANNEL) { connectorId } }";
+  check_failed_no_extensions "input validation blank preset name" ~caller:operator
+    "{ preset(name: \"   \") { __typename } }";
+  check_failed_no_extensions "input validation invalid preset name" ~caller:operator
+    "{ preset(name: \"../escape\") { __typename } }";
+  check_failed_no_extensions "input validation unknown laneId" ~caller:operator
+    "{ laneRuns(laneId: \"not_a_real_lane\") { runId } }";
+  check_failed_no_extensions "input validation invalid laneRuns cursor" ~caller:operator
+    "{ laneRuns(cursor: \"not-base64-cursor\") { runId } }";
+  check_failed_no_extensions "input validation blank laneRun runId" ~caller:operator
+    "{ laneRun(runId: \"  \") { __typename } }"
+
+let test_gate_connectors_parity_and_names_cursor_pagination () =
+  let open Yojson.Safe.Util in
+  with_workspace @@ fun ~base_path ~config ->
+  let module Slack_stub : Channel_gate_connector.S = struct
+    let connector_id = "w2d-slack-stub"
+    let display_name = "W2D Slack Stub"
+    let channel = "slack"
+    let snapshot ?(audit_limit = 10) () : Channel_gate_connector.snapshot =
+      ignore audit_limit;
+      { available = true
+      ; connected = true
+      ; stale = false
+      ; enabled = true
+      ; error = ""
+      ; binding_read = Ok []
+      ; target_rows =
+          Channel_gate_connector.Channel_and_direct_messages_rows
+            (Ok [ { Channel_gate_connector.dm_team_id = "T123"
+                  ; dm_keeper_name = "k-alpha"
+                  } ])
+      ; binding_store_path = ""
+      ; audit_path = ""
+      ; recent_audit = []
+      ; updated_at = "2026-12-15T00:00:00Z"
+      ; bot_token_present = Some true
+      ; credential_source = Some Channel_gate_connector.Credential_file
+      ; workspace_id = Some "T123"
+      ; imessage = None
+      ; imessage_config = None
+      ; gateway =
+          Some
+            { Channel_gate_connector.state = Channel_gate_connector.Gateway_connected
+            ; bot_token_present = true
+            ; app_token_present = Some true
+            ; enabled = true
+            ; config_state = Channel_gate_connector.Config_enabled
+            ; trigger_policy = "mention_only"
+            ; last_ready_at = Some "2026-12-15T00:00:00Z"
+            ; directory = None
+            ; slack_apps = None
+            }
+      ; details = []
+      ; descriptor_details = []
+      }
+    let status_json ?audit_limit () =
+      Channel_gate_connector.snapshot_status_json ~channel
+        (snapshot ?audit_limit ())
+    let connector_json ?audit_limit () =
+      Channel_gate_connector.snapshot_connector_json ~connector_id ~display_name
+        ~channel (snapshot ?audit_limit ())
+    let bind ~channel_id:_ ~keeper_name:_ ~actor_name:_ = Ok (`Assoc [])
+    let unbind ~channel_id:_ ~actor_name:_ = Ok (`Assoc [])
+    let unbind_if_keeper ~channel_id:_ ~expected_keeper_name:_ ~actor_name:_ =
+      Ok (`Assoc [])
+    let bound_channels ~keeper_name:_ = Ok []
+    let connected () = true
+  end in
+  let module Imessage_stub : Channel_gate_connector.S = struct
+    let connector_id = "w2d-imessage-stub"
+    let display_name = "W2D iMessage Stub"
+    let channel = "imessage"
+    let snapshot ?(audit_limit = 10) () : Channel_gate_connector.snapshot =
+      ignore audit_limit;
+      { available = false
+      ; connected = false
+      ; stale = false
+      ; enabled = false
+      ; error = "disabled"
+      ; binding_read = Ok []
+      ; target_rows = Channel_gate_connector.Channel_rows
+      ; binding_store_path = ""
+      ; audit_path = ""
+      ; recent_audit = []
+      ; updated_at = "2026-12-15T00:00:00Z"
+      ; bot_token_present = None
+      ; credential_source = None
+      ; workspace_id = None
+      ; imessage =
+          Some
+            { Channel_gate_connector.poll_state =
+                Channel_gate_connector.Imessage_polling
+            ; reply_mode = Channel_gate_connector.Imessage_self_chat
+            ; self_chat_guid = "iMessage;-;***1234"
+            ; cursor_rowid = 42
+            ; chat_db_readable = true
+            }
+      ; imessage_config =
+          Some
+            { Channel_gate_connector.reply_mode = "self-chat"
+            ; poll_interval_sec = 2.5
+            ; chat_db_path = "/tmp/chat.db"
+            ; self_chat_guid = "iMessage;-;***1234"
+            ; self_chat_guid_configured = true
+            ; cursor_path = "/tmp/cursor"
+            }
+      ; gateway = None
+      ; details = []
+      ; descriptor_details = []
+      }
+    let status_json ?audit_limit () =
+      Channel_gate_connector.snapshot_status_json ~channel
+        (snapshot ?audit_limit ())
+    let connector_json ?audit_limit () =
+      Channel_gate_connector.snapshot_connector_json ~connector_id ~display_name
+        ~channel (snapshot ?audit_limit ())
+    let bind ~channel_id:_ ~keeper_name:_ ~actor_name:_ = Ok (`Assoc [])
+    let unbind ~channel_id:_ ~actor_name:_ = Ok (`Assoc [])
+    let unbind_if_keeper ~channel_id:_ ~expected_keeper_name:_ ~actor_name:_ =
+      Ok (`Assoc [])
+    let bound_channels ~keeper_name:_ = Ok []
+    let connected () = false
+  end in
+  Channel_gate_connector.register (module Slack_stub);
+  Channel_gate_connector.register (module Imessage_stub);
+  let res =
+    exec_ok ~config
+      {|{
+          gateConnectors {
+            connectorId
+            displayName
+            channel
+            connected
+            enabled
+            botTokenPresent
+            credentialSource
+            bindingShape
+            directMessages {
+              workspaceId
+              rows {
+                __typename
+                ... on GateConnectorDirectMessagesRead {
+                  rows { teamId keeperName }
+                }
+              }
+            }
+            gateway { enabled }
+            imessageConfig { replyMode pollIntervalSec selfChatGuidConfigured }
+            imessage { pollState replyMode cursorRowid chatDbReadable }
+          }
+        }|}
+  in
+  let connectors = res |> member "data" |> member "gateConnectors" |> to_list in
+  let find_conn id =
+    List.find (fun c -> c |> member "connectorId" |> to_string = id) connectors
+  in
+  let slack = find_conn "w2d-slack-stub" in
+  Alcotest.(check string) "slack channel" "slack" (slack |> member "channel" |> to_string);
+  Alcotest.(check bool) "slack connected" true (slack |> member "connected" |> to_bool);
+  Alcotest.(check bool) "slack enabled" true (slack |> member "enabled" |> to_bool);
+  Alcotest.(check bool) "slack botTokenPresent" true (slack |> member "botTokenPresent" |> to_bool);
+  Alcotest.(check string) "slack credentialSource" "FILE" (slack |> member "credentialSource" |> to_string);
+  Alcotest.(check string) "slack bindingShape" "CHANNEL_AND_DIRECT_MESSAGES"
+    (slack |> member "bindingShape" |> to_string);
+  Alcotest.(check bool) "slack gateway.enabled" true
+    (slack |> member "gateway" |> member "enabled" |> to_bool);
+  let dm = slack |> member "directMessages" in
+  Alcotest.(check string) "slack dm workspaceId" "T123"
+    (dm |> member "workspaceId" |> to_string);
+  Alcotest.(check string) "slack dm union typename" "GateConnectorDirectMessagesRead"
+    (dm |> member "rows" |> member "__typename" |> to_string);
+  let imsg = find_conn "w2d-imessage-stub" in
+  Alcotest.(check string) "imessage channel" "imessage" (imsg |> member "channel" |> to_string);
+  Alcotest.(check bool) "imessage enabled" false (imsg |> member "enabled" |> to_bool);
+  Alcotest.(check string) "imessage bindingShape" "CHANNEL_ONLY"
+    (imsg |> member "bindingShape" |> to_string);
+  Alcotest.(check bool) "imessage chatDbReadable" true
+    (imsg |> member "imessage" |> member "chatDbReadable" |> to_bool);
+  Alcotest.(check int) "imessage cursorRowid" 42
+    (imsg |> member "imessage" |> member "cursorRowid" |> to_int);
+  Alcotest.(check bool) "imessageConfig selfChatGuidConfigured" true
+    (imsg |> member "imessageConfig" |> member "selfChatGuidConfigured" |> to_bool);
+  (* Cursor pagination on gateConnectorNames *)
+  Masc.Keeper_connector_names.remember_many ~base_dir:base_path
+    ~connector:"w2d-slack-stub" ~scope:Masc.Keeper_connector_names.Channel
+    [ ("C01", "general"); ("C02", "ops"); ("C03", "random") ];
+  let p1 =
+    exec_ok ~config
+      {|{
+          gateConnectorNames(connector: "w2d-slack-stub", scope: CHANNEL, limit: 2) {
+            connectorId
+            scope
+            total
+            hasMore
+            afterId
+            nextAfterId
+            mappings { id name }
+          }
+        }|}
+    |> member "data" |> member "gateConnectorNames"
+  in
+  Alcotest.(check string) "page1 scope" "CHANNEL" (p1 |> member "scope" |> to_string);
+  Alcotest.(check int) "page1 total" 3 (p1 |> member "total" |> to_int);
+  Alcotest.(check bool) "page1 hasMore" true (p1 |> member "hasMore" |> to_bool);
+  Alcotest.(check bool) "page1 afterId is null" true (p1 |> member "afterId" = `Null);
+  let next_id = p1 |> member "nextAfterId" |> to_string in
+  Alcotest.(check string) "page1 nextAfterId" "C02" next_id;
+  let p2 =
+    exec_ok ~config
+      ~variables_json:(`Assoc [ ("afterId", `String next_id) ])
+      {|query NextNames($afterId: String) {
+          gateConnectorNames(connector: "w2d-slack-stub", scope: CHANNEL, afterId: $afterId, limit: 2) {
+            total
+            hasMore
+            afterId
+            nextAfterId
+            mappings { id name }
+          }
+        }|}
+    |> member "data" |> member "gateConnectorNames"
+  in
+  Alcotest.(check bool) "page2 hasMore" false (p2 |> member "hasMore" |> to_bool);
+  Alcotest.(check string) "page2 echoes afterId" "C02" (p2 |> member "afterId" |> to_string);
+  let p2_ids =
+    p2 |> member "mappings" |> to_list
+    |> List.map (fun m -> m |> member "id" |> to_string)
+  in
+  Alcotest.(check (list string)) "page2 remaining ids" [ "C03" ] p2_ids
+
+let test_preset_detail_query_union_and_cache () =
+  let open Yojson.Safe.Util in
+  with_workspace @@ fun ~base_path ~config ->
+  let query =
+    {|query PresetDetail($name: String!) {
+        preset(name: $name) {
+          __typename
+          ... on PresetDetailFound {
+            directory
+            savedSettings { status reason }
+            defaultPrompts { status changes { key } }
+            promptFiles { key path source }
+            preset {
+              name
+              description
+              createdAt
+              preservedLaneSettings { lane setting }
+              skippedLanes { lane reason }
+              promptOverrides { key value bytes authoredAgainst templateVariables }
+              instructions { keeperFile bytes text }
+              assignments { keeper runtime }
+              lanes {
+                laneId
+                available
+                enabled
+                slots
+                cliSlots
+                maxOutputTokens { state value }
+                thinking { state value }
+              }
+            }
+          }
+          ... on PresetDetailNotFound { name }
+          ... on PresetDetailUnavailable { name reason }
+        }
+      }|}
+  in
+  (* A file in place of the preset store is a failed lookup, not a missing preset. *)
+  let blocked_base = Filename.concat base_path "blocked-preset-base" in
+  Unix.mkdir blocked_base 0o755;
+  let workspace = Filename.concat blocked_base ".masc" in
+  Unix.mkdir workspace 0o755;
+  let blocked_root = Filename.concat workspace Masc.Prompt_preset.presets_dirname in
+  Out_channel.with_open_text blocked_root (fun out -> output_string out "unavailable");
+  (match Masc.Prompt_preset.load_detail ~base_path:blocked_base "night-shift" with
+   | Masc.Prompt_preset.Preset_unavailable { reason; _ } ->
+     Alcotest.(check bool) "preset lookup failure has a reason" true (String.length reason > 0)
+   | Masc.Prompt_preset.Preset_loaded _
+   | Masc.Prompt_preset.Preset_not_found _
+   | Masc.Prompt_preset.Preset_invalid_name _ ->
+     Alcotest.fail "failed preset store lookup must be unavailable");
+  (* 1. Absent preset -> PresetDetailNotFound *)
+  let not_found =
+    exec_ok ~config ~variables_json:(`Assoc [ ("name", `String "missing-preset") ]) query
+    |> member "data" |> member "preset"
+  in
+  Alcotest.(check string) "missing preset typename" "PresetDetailNotFound"
+    (not_found |> member "__typename" |> to_string);
+  Alcotest.(check string) "missing preset name" "missing-preset"
+    (not_found |> member "name" |> to_string);
+  (* 2. Corrupt preset directory (missing manifest.json) -> PresetDetailUnavailable *)
+  let presets_root =
+    Filename.concat (Filename.concat base_path ".masc") Masc.Prompt_preset.presets_dirname
+  in
+  if not (Sys.file_exists presets_root) then Unix.mkdir presets_root 0o755;
+  let corrupt_dir = Filename.concat presets_root "corrupt-preset" in
+  Unix.mkdir corrupt_dir 0o755;
+  let unavail =
+    exec_ok ~config ~variables_json:(`Assoc [ ("name", `String "corrupt-preset") ]) query
+    |> member "data" |> member "preset"
+  in
+  Alcotest.(check string) "corrupt preset typename" "PresetDetailUnavailable"
+    (unavail |> member "__typename" |> to_string);
+  Alcotest.(check bool) "corrupt preset has non-empty reason" true
+    (String.length (unavail |> member "reason" |> to_string) > 0);
+  (* 3. Valid saved preset exercising tri-state saved_setting and cache invalidation *)
+  let make_snapshot description : Masc.Prompt_preset.snapshot =
+    { name = "night-shift"
+    ; description
+    ; created_at = "2026-12-15T00:00:00Z"
+    ; default_revisions = None
+    ; prompt_overrides =
+        [ { Prompt_override_persistence.key = "keeper.system"
+          ; value = "Be concise."
+          ; authored_against = "abc123"
+          ; template_variables = [ "agent" ]
+          }
+        ]
+    ; instructions = [ ("alpha.toml", "Focus on tests.") ]
+    ; assignments = [ ("alpha", "default-runtime") ]
+    ; lanes =
+        [ { owner = Masc.Prompt_preset.Current_lane (Runtime_schema.Builtin Standalone_lane.Librarian)
+          ; enabled = true
+          ; slots = [ "slot-a" ]
+          ; cli_slots = []
+          ; max_output_tokens = Masc.Prompt_preset.Recorded (Some 2048)
+          ; thinking = Masc.Prompt_preset.Recorded None
+          }
+        ; { owner = Masc.Prompt_preset.Unavailable_lane "retired_lane"
+          ; enabled = false
+          ; slots = []
+          ; cli_slots = []
+          ; max_output_tokens = Masc.Prompt_preset.Unrecorded
+          ; thinking = Masc.Prompt_preset.Unrecorded
+          }
+        ]
+    }
+  in
+  ok_or_fail "save preset v1"
+    (Masc.Prompt_preset.save ~base_path (make_snapshot "v1 description"));
+  let found_v1 =
+    exec_ok ~config ~variables_json:(`Assoc [ ("name", `String "night-shift") ]) query
+    |> member "data" |> member "preset"
+  in
+  Alcotest.(check string) "found preset typename" "PresetDetailFound"
+    (found_v1 |> member "__typename" |> to_string);
+  let snap_v1 = found_v1 |> member "preset" in
+  Alcotest.(check string) "v1 description" "v1 description"
+    (snap_v1 |> member "description" |> to_string);
+  let lanes = snap_v1 |> member "lanes" |> to_list in
+  Alcotest.(check int) "2 lanes" 2 (List.length lanes);
+  let l0 = List.nth lanes 0 in
+  let l1 = List.nth lanes 1 in
+  Alcotest.(check bool) "l0 available" true (l0 |> member "available" |> to_bool);
+  Alcotest.(check string) "l0 maxOutputTokens state" "VALUE"
+    (l0 |> member "maxOutputTokens" |> member "state" |> to_string);
+  Alcotest.(check int) "l0 maxOutputTokens value" 2048
+    (l0 |> member "maxOutputTokens" |> member "value" |> to_int);
+  Alcotest.(check string) "l0 thinking state" "CLEARED"
+    (l0 |> member "thinking" |> member "state" |> to_string);
+  Alcotest.(check bool) "l1 available" false (l1 |> member "available" |> to_bool);
+  Alcotest.(check string) "l1 laneId" "retired_lane" (l1 |> member "laneId" |> to_string);
+  Alcotest.(check string) "l1 maxOutputTokens state" "UNRECORDED"
+    (l1 |> member "maxOutputTokens" |> member "state" |> to_string);
+  Alcotest.(check int) "skippedLanes count" 1
+    (List.length (snap_v1 |> member "skippedLanes" |> to_list));
+  Alcotest.(check int) "preservedLaneSettings count" 2
+    (List.length (snap_v1 |> member "preservedLaneSettings" |> to_list));
+  (* Overwriting preset invalidates detail cache *)
+  ok_or_fail "save preset v2"
+    (Masc.Prompt_preset.save ~base_path (make_snapshot "v2 updated"));
+  let found_v2 =
+    exec_ok ~config ~variables_json:(`Assoc [ ("name", `String "night-shift") ]) query
+    |> member "data" |> member "preset"
+  in
+  Alcotest.(check string) "v2 description after cache invalidation" "v2 updated"
+    (found_v2 |> member "preset" |> member "description" |> to_string)
+
+let test_lane_runs_filters_page_and_detail () =
+  let open Yojson.Safe.Util in
+  with_workspace @@ fun ~base_path:_ ~config ->
+  List.iter
+    (fun field_name ->
+      Alcotest.(check bool)
+        ("field_permissions declares Query." ^ field_name ^ " as CanAdmin")
+        true
+        (List.exists
+           (fun (parent, field, perm) ->
+             parent = "Query"
+             && field = field_name
+             && perm = Graphql_api.Holds Masc_domain.CanAdmin)
+           Graphql_api.field_permissions))
+    [ "laneRuns"; "laneRunsPage"; "laneRun" ];
+  let reg = Masc.Exact_lane_run_registry.global () in
+  let base_ts = Unix.gettimeofday () +. 10_000.0 in
+  let run_done = "w2d-gql-exact-done" in
+  let run_running = "w2d-gql-exact-running" in
+  Masc.Exact_lane_run_registry.register_running reg ~run_id:run_done
+    ~lane:Masc.Exact_lane_run_registry.Librarian ~actor:"w2d-actor"
+    ~started_at:base_ts
+    ~input:(Masc.Exact_lane_run_registry.Exact_input (`Assoc [ ("q", `String "first") ]));
+  ignore
+    (Masc.Exact_lane_run_registry.mark_completed reg ~run_id:run_done
+       ~outcome:Masc.Exact_lane_run_registry.Succeeded ~elapsed_s:1.25
+       ~selected_slot:(Some "slot-1")
+       ~usage:
+         { input_tokens = 120
+         ; output_tokens = 30
+         ; cache_creation_input_tokens = 10
+         ; cache_read_input_tokens = 5
+         ; cost_usd = Some 0.002
+         }
+       ~output:(`Assoc [ ("ok", `Bool true) ]) ());
+  Masc.Exact_lane_run_registry.register_running reg ~run_id:run_running
+    ~lane:Masc.Exact_lane_run_registry.Librarian ~actor:"w2d-actor-2"
+    ~started_at:(base_ts +. 100.0)
+    ~input:(Masc.Exact_lane_run_registry.Exact_input (`Assoc [ ("q", `String "second") ]));
+  let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
+  let loads = ref [] in
+  let together =
+    Graphql_api.For_testing.with_memo_load_observer
+      (fun label -> loads := label :: !loads)
+      (fun () ->
+        exec_ok ~config ~caller:admin
+          {|{
+              laneRuns(limit: 1, runKind: EXACT_OUTPUT) { runId }
+              page: laneRunsPage(limit: 1, runKind: EXACT_OUTPUT) {
+                runs { runId }
+                generatedAt
+              }
+              other: laneRunsPage(status: RUNNING) { generatedAt }
+              detail: laneRun(runId: "w2d-gql-exact-running") {
+                ... on LaneRunDetailFound { generatedAt run { runId } }
+              }
+            }|})
+    |> member "data"
+  in
+  let page = member "page" together in
+  Alcotest.(check bool) "list and page select the same rows" true
+    (member "laneRuns" together = member "runs" page);
+  Alcotest.(check string) "aliases share their observation time"
+    (member "generatedAt" page |> to_string)
+    (member "other" together |> member "generatedAt" |> to_string);
+  let detail = member "detail" together in
+  Alcotest.(check string) "detail shares the same observation"
+    (member "generatedAt" page |> to_string)
+    (member "generatedAt" detail |> to_string);
+  List.iter (fun key ->
+    Alcotest.(check int) ("one request snapshot for " ^ key) 1
+      (List.length (List.filter (String.equal key) !loads)))
+    [ "lane_runs"; "verification_runs"; "goal_verification_runs" ];
+  (* 1. Filter by status=RUNNING + laneId + runKind *)
+  let running_only =
+    exec_ok ~config ~caller:admin
+      {|{
+          laneRuns(laneId: "librarian_exact", runKind: EXACT_OUTPUT, status: RUNNING) {
+            runId
+            actor
+            status
+            cursor
+            elapsedSeconds
+            selectedSlot
+            slotObservations { state }
+          }
+        }|}
+    |> member "data" |> member "laneRuns" |> to_list
+  in
+  Alcotest.(check bool) "running run present" true
+    (List.exists (fun r -> r |> member "runId" |> to_string = run_running) running_only);
+  Alcotest.(check bool) "completed run excluded by status=RUNNING" false
+    (List.exists (fun r -> r |> member "runId" |> to_string = run_done) running_only);
+  (* 2. Paged query + cursor progression *)
+  let page1 =
+    exec_ok ~config ~caller:admin
+      {|{
+          laneRunsPage(laneId: "librarian_exact", runKind: EXACT_OUTPUT, limit: 1) {
+            count
+            total
+            hasMore
+            nextCursor
+            generatedAt
+            runs { runId cursor }
+          }
+        }|}
+    |> member "data" |> member "laneRunsPage"
+  in
+  Alcotest.(check int) "page1 count" 1 (page1 |> member "count" |> to_int);
+  Alcotest.(check bool) "page1 total >= 2" true (page1 |> member "total" |> to_int >= 2);
+  Alcotest.(check bool) "page1 hasMore" true (page1 |> member "hasMore" |> to_bool);
+  let next_cursor = page1 |> member "nextCursor" |> to_string in
+  let page2 =
+    exec_ok ~config ~caller:admin
+      ~variables_json:(`Assoc [ ("cursor", `String next_cursor) ])
+      {|query NextLanePage($cursor: String) {
+          laneRunsPage(laneId: "librarian_exact", runKind: EXACT_OUTPUT, limit: 1, cursor: $cursor) {
+            runs {
+              runId
+              actor
+              elapsedSeconds
+              selectedSlot
+              completionOrigin
+              usage { inputTokens outputTokens cacheCreationInputTokens cacheReadInputTokens costUsd }
+            }
+          }
+        }|}
+    |> member "data" |> member "laneRunsPage" |> member "runs" |> to_list
+  in
+  Alcotest.(check int) "page2 returns 1 row" 1 (List.length page2);
+  let r_done = List.hd page2 in
+  Alcotest.(check string) "page2 runId is older completed run" run_done
+    (r_done |> member "runId" |> to_string);
+  Alcotest.(check string) "page2 completionOrigin" "PRODUCER"
+    (r_done |> member "completionOrigin" |> to_string);
+  Alcotest.(check string) "page2 selectedSlot" "slot-1"
+    (r_done |> member "selectedSlot" |> to_string);
+  Alcotest.(check int) "page2 usage inputTokens" 120
+    (r_done |> member "usage" |> member "inputTokens" |> to_int);
+  (* 3. Single-run detail query: Found and NotFound *)
+  let detail_query =
+    {|query RunDetail($runId: String!) {
+        laneRun(runId: $runId) {
+          __typename
+          ... on LaneRunDetailFound {
+            generatedAt
+            inputJson
+            outputJson
+            inputAvailability { state }
+            outputAvailability { state }
+            skillEvidenceState
+            run { runId actor status selectedSlot }
+          }
+          ... on LaneRunDetailNotFound { runId }
+        }
+      }|}
+  in
+  let found =
+    exec_ok ~config ~caller:admin
+      ~variables_json:(`Assoc [ ("runId", `String run_done) ]) detail_query
+    |> member "data" |> member "laneRun"
+  in
+  Alcotest.(check string) "laneRun found typename" "LaneRunDetailFound"
+    (found |> member "__typename" |> to_string);
+  Alcotest.(check string) "laneRun inputAvailability" "AVAILABLE"
+    (found |> member "inputAvailability" |> member "state" |> to_string);
+  Alcotest.(check string) "laneRun outputAvailability" "AVAILABLE"
+    (found |> member "outputAvailability" |> member "state" |> to_string);
+  Alcotest.(check string) "laneRun skillEvidenceState" "NO_KEEPER_SKILLS"
+    (found |> member "skillEvidenceState" |> to_string);
+  Alcotest.(check bool) "laneRun outputJson present" true
+    (found |> member "outputJson" <> `Null);
+  let missing =
+    exec_ok ~config ~caller:admin
+      ~variables_json:(`Assoc [ ("runId", `String "w2d-nonexistent-run") ]) detail_query
+    |> member "data" |> member "laneRun"
+  in
+  Alcotest.(check string) "laneRun missing typename" "LaneRunDetailNotFound"
+    (missing |> member "__typename" |> to_string);
+  Alcotest.(check string) "laneRun missing runId" "w2d-nonexistent-run"
+    (missing |> member "runId" |> to_string);
+  (* Complete the exact run after its list is captured but before detail hydration. *)
+  let completed = ref false in
+  let complete_after_list label =
+    if String.equal label "verification_runs" && not !completed then (
+      completed := true;
+      match Masc.Exact_lane_run_registry.mark_completed reg ~run_id:run_running
+              ~outcome:Masc.Exact_lane_run_registry.Succeeded ~elapsed_s:1.
+              ~selected_slot:(Some "slot-1") ~output:(`String "finished") () with
+      | Ok () -> ()
+      | Error _ -> Alcotest.fail "fixture could not complete the selected run")
+  in
+  let observed =
+    Graphql_api.For_testing.with_memo_load_observer complete_after_list (fun () ->
+      exec_ok ~config ~caller:admin
+        {|{
+            laneRunsPage(status: RUNNING, runKind: EXACT_OUTPUT, limit: 1) {
+              runs { runId status }
+            }
+            laneRun(runId: "w2d-gql-exact-running") {
+              ... on LaneRunDetailFound {
+                run { runId status }
+                inputAvailability { error { code } }
+                outputJson
+              }
+            }
+          }|})
+    |> member "data"
+  in
+  let detail = member "laneRun" observed in
+  Alcotest.(check bool) "a completion does not split one observation" true
+    (member "run" detail = (member "laneRunsPage" observed |> member "runs" |> to_list |> List.hd));
+  Alcotest.(check string) "the result has moved since selection" "SNAPSHOT_CHANGED"
+    (member "inputAvailability" detail |> member "error" |> member "code" |> to_string);
+  Alcotest.(check bool) "no late result on the running row" true
+    (member "outputJson" detail = `Null);
+  let fresh =
+    exec_ok ~config ~caller:admin
+      ~variables_json:(`Assoc [ ("runId", `String run_running) ]) detail_query
+    |> member "data" |> member "laneRun"
+  in
+  Alcotest.(check string) "a new request sees the completion" "SUCCEEDED"
+    (member "run" fresh |> member "status" |> to_string)
 
 let () =
   let open Alcotest in
@@ -10309,6 +10925,14 @@ let () =
     ; ( "gateToolEvents"
       , [ test_case "window default and clamp, readable queue member" `Quick
             test_gate_tool_events_query
+        ] )
+    ; ( "connectorsLanesPreset"
+      , [ test_case "GateConnector parity fields and gateConnectorNames cursor pagination"
+            `Quick test_gate_connectors_parity_and_names_cursor_pagination
+        ; test_case "Query.preset detail union (Found/NotFound/Unavailable) and cache invalidation"
+            `Quick test_preset_detail_query_union_and_cache
+        ; test_case "Query.laneRuns filters, laneRunsPage cursor pagination, and laneRun detail"
+            `Quick test_lane_runs_filters_page_and_detail
         ] )
     ; ( "auth"
       , [ test_case "permission set narrowing denies planning, goals, keeperGroups, and node"

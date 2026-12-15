@@ -90,12 +90,6 @@ type poll_state =
   | Polling
   | Degraded of string
 
-let poll_state_to_string = function
-  | Not_started -> "not_started"
-  | Polling -> "polling"
-  | Degraded _ -> "degraded"
-;;
-
 let poll_state_ref : poll_state Atomic.t = Atomic.make Not_started
 let cursor_rowid_ref : int Atomic.t = Atomic.make 0
 let self_chat_guid_ref : string Atomic.t = Atomic.make ""
@@ -198,7 +192,7 @@ type status =
   ; updated_at : string
   }
 
-let imessage_config_json () =
+let imessage_config_value () : Channel_gate_connector.imessage_config =
   let poll_interval_sec =
     match Env_config_imessage.poll_interval_sec_opt () with
     | Some raw ->
@@ -214,17 +208,27 @@ let imessage_config_json () =
     | Some guid -> Imessage_chat_db.redact_chat_guid guid
     | None -> ""
   in
-  `Assoc
-    [ ( "reply_mode"
-      , `String (Option.value ~default:"" (Env_config_imessage.reply_mode_opt ())) )
-    ; "poll_interval_sec", `Float poll_interval_sec
-    ; ( "chat_db_path"
-      , `String (Option.value ~default:"" (Env_config_imessage.chat_db_path_opt ())) )
-    ; "self_chat_guid", `String masked_self_chat_guid
-    ; "self_chat_guid_configured", `Bool (Option.is_some self_chat_guid_opt)
-    ; ( "cursor_path"
-      , `String (Option.value ~default:"" (Env_config_imessage.cursor_path_opt ())) )
-    ]
+  { Channel_gate_connector.reply_mode =
+      Option.value ~default:"" (Env_config_imessage.reply_mode_opt ())
+  ; poll_interval_sec
+  ; chat_db_path = Option.value ~default:"" (Env_config_imessage.chat_db_path_opt ())
+  ; self_chat_guid = masked_self_chat_guid
+  ; self_chat_guid_configured = Option.is_some self_chat_guid_opt
+  ; cursor_path = Option.value ~default:"" (Env_config_imessage.cursor_path_opt ())
+  }
+;;
+
+let imessage_poll_state_of : poll_state -> Channel_gate_connector.imessage_poll_state =
+  function
+  | Not_started -> Imessage_not_started
+  | Polling -> Imessage_polling
+  | Degraded _ -> Imessage_degraded
+;;
+
+let imessage_reply_mode_of : reply_mode -> Channel_gate_connector.imessage_reply_mode =
+  function
+  | Self_chat -> Imessage_self_chat
+  | Source_chat -> Imessage_source_chat
 ;;
 
 let read_status ~audit_limit =
@@ -304,6 +308,7 @@ let snapshot_of_status (status : status) : Channel_gate_connector.snapshot =
   { available = status.available
   ; connected = status.enabled && poll_state_connected status.poll_state
   ; stale = false
+  ; enabled = status.enabled
   ; error = status.error
   ; binding_read = status.binding_read
   ; target_rows = Channel_gate_connector.Channel_rows
@@ -311,18 +316,23 @@ let snapshot_of_status (status : status) : Channel_gate_connector.snapshot =
   ; audit_path = status.audit_path
   ; recent_audit = status.recent_audit
   ; updated_at = status.updated_at
+  ; bot_token_present = None
+  ; credential_source = None
+  ; workspace_id = None
+  ; imessage =
+      Some
+        { Channel_gate_connector.poll_state = imessage_poll_state_of status.poll_state
+        ; reply_mode = imessage_reply_mode_of status.reply_mode
+        ; self_chat_guid = Imessage_chat_db.redact_chat_guid status.self_chat_guid
+        ; cursor_rowid = status.cursor_rowid
+        ; chat_db_readable = status.chat_db_readable
+        }
+  ; imessage_config = Some (imessage_config_value ())
   ; gateway = None
   ; details =
       [ "capabilities", Channel_gate_connector_capability.all_json
       ; "status_source", `String "in_process_gateway"
-      ; "enabled", `Bool status.enabled
-      ; "poll_state", `String (poll_state_to_string status.poll_state)
-      ; "reply_mode", `String (reply_mode_to_string status.reply_mode)
-      ; "self_chat_guid", `String (Imessage_chat_db.redact_chat_guid status.self_chat_guid)
-      ; "cursor_rowid", `Int status.cursor_rowid
       ; "chat_db_path", `String status.chat_db_path
-      ; "chat_db_readable", `Bool status.chat_db_readable
-      ; "imessage_config", imessage_config_json ()
       ]
   ; descriptor_details = []
   }

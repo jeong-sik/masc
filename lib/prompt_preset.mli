@@ -129,7 +129,19 @@ val create : base_path:string -> snapshot -> (unit, create_error) result
 
 val create_error_to_string : create_error -> string
 
+type load_detail =
+  | Preset_loaded of snapshot
+  | Preset_invalid_name of string
+  | Preset_not_found of string
+  | Preset_unavailable of { name : string; reason : string }
+
 val load : base_path:string -> string -> (snapshot, string) result
+val load_detail : base_path:string -> string -> load_detail
+(** Stat-validated cached load for detail surfaces (GraphQL [Query.preset]).
+    Separates an invalid name, an absent preset directory ([Preset_not_found]),
+    and a present but unreadable preset directory ([Preset_unavailable]).
+    Reuses the list-cache generation so any save/create/delete/restore
+    invalidates cached entries. *)
 val list : base_path:string -> listing
 
 val restore : base_path:string -> string -> (restore_report, string) result
@@ -208,6 +220,9 @@ val runtime_of_text : string -> ((string * string) list * lane list, string) res
 
 val manifest_of_snapshot : snapshot -> manifest
 val manifest_to_json : manifest -> Yojson.Safe.t
+
+val preserved_lane_settings : lane list -> (string * string) list
+val skipped_lanes : lane list -> (string * string) list
 
 val snapshot_to_json : snapshot -> Yojson.Safe.t
 (** Everything a preset would change, named rather than counted.

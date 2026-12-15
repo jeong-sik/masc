@@ -456,10 +456,18 @@ let read_status ~audit_limit =
     slack_apps;
   }
 
+let credential_source_of :
+    Env_config_slack.credential_source -> Channel_gate_connector.credential_source =
+  function
+  | `File -> Credential_file
+  | `Env -> Credential_env
+  | `None -> Credential_none
+
 let snapshot_of_status (status : status) : Channel_gate_connector.snapshot =
   { available = status.available
   ; connected = status.connected
   ; stale = false
+  ; enabled = status.enabled
   ; error = status.error
   ; binding_read = status.binding_read
   ; target_rows =
@@ -468,6 +476,11 @@ let snapshot_of_status (status : status) : Channel_gate_connector.snapshot =
   ; audit_path = status.audit_path
   ; recent_audit = status.recent_audit
   ; updated_at = status.updated_at
+  ; bot_token_present = Some status.bot_token_present
+  ; credential_source = Some (credential_source_of status.credential_source)
+  ; workspace_id = status.workspace_id
+  ; imessage = None
+  ; imessage_config = None
   ; gateway =
       Some
         { state = gateway_state_of status.gateway_state
@@ -487,14 +500,7 @@ let snapshot_of_status (status : status) : Channel_gate_connector.snapshot =
   ; details =
       [ "capabilities", Channel_gate_connector_capability.all_json
       ; "status_source", `String "in_process_gateway"
-      ; ( "credential_source"
-        , `String
-            (Env_config_slack.credential_source_to_string status.credential_source) )
       ; "bot_user_id", `String (match status.last_ready with Some r -> r.ready_bot_user_id | None -> "")
-        (* The workspace a direct-messages row would name, so a bind form can
-           offer it; [null] until [auth.test] or an event has named one. *)
-      ; ( "workspace_id"
-        , match status.workspace_id with Some id -> `String id | None -> `Null )
       ; "pid", `Int (if status.available then Unix.getpid () else 0)
       ]
   ; descriptor_details = []

@@ -34,6 +34,13 @@ let record_poll_ok ~bot_user_id ~next_offset = publish (Polling {bot_user_id;nex
 let connected () =
   Env_config_telegram.is_enabled ()
   && match Atomic.get state with Polling _ -> true | Not_configured | Starting | Degraded _ -> false
+let credential_source_of :
+    Env_config_telegram.credential_source -> Channel_gate_connector.credential_source =
+  function
+  | `File -> Credential_file
+  | `Env -> Credential_env
+  | `None -> Credential_none
+
 let snapshot ?(audit_limit = 10) () : Channel_gate_connector.snapshot =
   let binding_read =
     Store.read_bindings_result store
@@ -82,6 +89,7 @@ let snapshot ?(audit_limit = 10) () : Channel_gate_connector.snapshot =
   { available
   ; connected
   ; stale = false
+  ; enabled
   ; error
   ; binding_read
   ; target_rows = Channel_gate_connector.Channel_rows
@@ -89,14 +97,15 @@ let snapshot ?(audit_limit = 10) () : Channel_gate_connector.snapshot =
   ; audit_path = binding_audit_path ()
   ; recent_audit = Store.read_recent_audit store ~limit:audit_limit
   ; updated_at = Gate_time_util.iso8601_of_unix (Unix.gettimeofday ())
+  ; bot_token_present = Some configured
+  ; credential_source = Some (credential_source_of credential_source)
+  ; workspace_id = None
+  ; imessage = None
+  ; imessage_config = None
   ; gateway = None
   ; details =
       [ "capabilities", Channel_gate_connector_capability.all_json
       ; "status_source", `String "in_process_gateway"
-      ; "enabled", `Bool enabled
-      ; "bot_token_present", `Bool configured
-      ; ( "credential_source"
-        , `String (Env_config_telegram.credential_source_to_string credential_source) )
       ; "bot_user_id", bot_user_id
       ; "next_offset", next_offset
       ]

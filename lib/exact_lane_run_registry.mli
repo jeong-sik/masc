@@ -106,6 +106,8 @@ type payload_availability =
   | Unavailable of payload_read_error
 
 val payload_read_error_to_string : payload_read_error -> string
+val input_to_yojson : run_input -> Yojson.Safe.t
+val slot_observations_to_json : Exact_lane_slot_observation.t list -> Yojson.Safe.t
 val availability_to_yojson : payload_availability -> Yojson.Safe.t
 val availability_of_yojson : Yojson.Safe.t -> (payload_availability, string) result
 (** Availability is independent of payload content: JSON [null] is an available

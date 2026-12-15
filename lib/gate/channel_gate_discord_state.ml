@@ -430,10 +430,18 @@ let targets_of_rows = function
   | Ok rows -> List.map target_of_row rows
   | Error _ -> []
 
+let credential_source_of :
+    Env_config_discord.credential_source -> Channel_gate_connector.credential_source =
+  function
+  | `File -> Credential_file
+  | `Env -> Credential_env
+  | `None -> Credential_none
+
 let snapshot_of_status (status : status) : Channel_gate_connector.snapshot =
   { available = status.available
   ; connected = status_connected status
   ; stale = false
+  ; enabled = status.enabled
   ; error = status.error
   ; binding_read = status.binding_read
   ; target_rows = Channel_gate_connector.Stanced_rows (targets_of_rows status.binding_rows)
@@ -441,6 +449,11 @@ let snapshot_of_status (status : status) : Channel_gate_connector.snapshot =
   ; audit_path = status.audit_path
   ; recent_audit = status.recent_audit
   ; updated_at = status.updated_at
+  ; bot_token_present = Some status.token_present
+  ; credential_source = Some (credential_source_of status.credential_source)
+  ; workspace_id = None
+  ; imessage = None
+  ; imessage_config = None
   ; gateway =
       Some
         { state = gateway_state_of status.gateway_state
@@ -468,9 +481,6 @@ let snapshot_of_status (status : status) : Channel_gate_connector.snapshot =
         }
   ; details =
       [ "status_source", `String "in_process_gateway"
-      ; ( "credential_source"
-        , `String
-            (Env_config_discord.credential_source_to_string status.credential_source) )
       ; "bot_user_id", `String (bot_user_id status)
       ; "gate_base_url", `String "in-process"
       ; "gate_healthy", gate_healthy_json status

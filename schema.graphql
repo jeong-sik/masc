@@ -1036,6 +1036,21 @@ type GateConnector {
   error: String
   bindings: GateConnectorBindings!
   gateway: GateConnectorGateway
+  channel: String!
+  connected: Boolean!
+  enabled: Boolean!
+  botTokenPresent: Boolean
+  credentialSource: GateConnectorCredentialSource
+  bindingShape: GateConnectorBindingShape!
+  directMessages: GateConnectorDirectMessages
+  imessageConfig: GateConnectorImessageConfig
+  imessage: GateConnectorImessageStatus
+}
+
+enum GateConnectorBindingShape {
+  CHANNEL_ONLY
+  STANCED_TARGETS
+  CHANNEL_AND_DIRECT_MESSAGES
 }
 
 union GateConnectorBindings = GateConnectorBindingsRead | GateConnectorBindingsUnreadable
@@ -1067,6 +1082,32 @@ enum GateConnectorConnection {
   STALE
 }
 
+enum GateConnectorCredentialSource {
+  FILE
+  ENV
+  NONE
+}
+
+type GateConnectorDirectMessages {
+  workspaceId: String
+  rows: GateConnectorDirectMessagesRows!
+}
+
+type GateConnectorDirectMessagesRead {
+  rows: [GateConnectorDirectMessagesRow!]!
+}
+
+type GateConnectorDirectMessagesRow {
+  teamId: String!
+  keeperName: String!
+}
+
+union GateConnectorDirectMessagesRows = GateConnectorDirectMessagesRead | GateConnectorDirectMessagesUnreadable
+
+type GateConnectorDirectMessagesUnreadable {
+  reason: String!
+}
+
 type GateConnectorDirectory {
   phase: GateConnectorDirectoryPhase!
   botUserName: String
@@ -1092,6 +1133,7 @@ type GateConnectorGateway {
   lastReadyAt: String
   directory: GateConnectorDirectory
   slackApps: GateConnectorSlackApps
+  enabled: Boolean!
 }
 
 enum GateConnectorGatewayState {
@@ -1102,6 +1144,34 @@ enum GateConnectorGatewayState {
   CONNECTED
   RECONNECT_PENDING
   FAILED
+}
+
+type GateConnectorImessageConfig {
+  replyMode: String!
+  pollIntervalSec: Float!
+  chatDbPath: String!
+  selfChatGuid: String!
+  selfChatGuidConfigured: Boolean!
+  cursorPath: String!
+}
+
+enum GateConnectorImessagePollState {
+  NOT_STARTED
+  POLLING
+  DEGRADED
+}
+
+enum GateConnectorImessageReplyMode {
+  SELF_CHAT
+  SOURCE_CHAT
+}
+
+type GateConnectorImessageStatus {
+  pollState: GateConnectorImessagePollState!
+  replyMode: GateConnectorImessageReplyMode!
+  selfChatGuid: String!
+  cursorRowid: Int!
+  chatDbReadable: Boolean!
 }
 
 type GateConnectorNameMapping {
@@ -1120,6 +1190,9 @@ type GateConnectorNames {
   total: Int!
   hasMore: Boolean!
   mappings: [GateConnectorNameMapping!]!
+  scope: GateConnectorNameScope!
+  afterId: String
+  nextAfterId: String
 }
 
 type GateConnectorSlackApp {
@@ -2692,17 +2765,118 @@ type LaneRun {
   status: LaneRunStatus!
   failure: LaneRunFailure
   startedAt: Float!
+  actor: String!
+  cursor: String!
+  elapsedSeconds: Float
+  selectedSlot: String
+  completionOrigin: LaneRunCompletionOrigin
+  usage: LaneRunUsage
+  persistenceFailure: LaneRunPersistenceFailure
+  slotObservations: LaneRunSlotObservations
 }
+
+enum LaneRunCompletionOrigin {
+  PRODUCER
+  RESTART_REPLAY
+}
+
+type LaneRunDetailAmbiguous {
+  runId: String!
+  reason: String!
+}
+
+type LaneRunDetailFound {
+  generatedAt: String!
+  run: LaneRun!
+  inputJson: String!
+  outputJson: String
+  inputAvailability: LaneRunPayloadAvailability!
+  outputAvailability: LaneRunPayloadAvailability
+  skillEvidenceState: LaneRunSkillEvidenceState!
+}
+
+type LaneRunDetailNotFound {
+  runId: String!
+}
+
+union LaneRunDetailResult = LaneRunDetailAmbiguous | LaneRunDetailFound | LaneRunDetailNotFound
 
 type LaneRunFailure {
   code: String!
   detail: String!
 }
 
+enum LaneRunIntendedStatus {
+  SUCCEEDED
+  CANCELLED
+  FAILED
+}
+
 enum LaneRunKind {
   EXACT_OUTPUT
   TASK_VERIFICATION
   GOAL_VERIFICATION
+}
+
+type LaneRunPage {
+  runs: [LaneRun!]!
+  count: Int!
+  total: Int!
+  hasMore: Boolean!
+  nextCursor: String
+  generatedAt: String!
+}
+
+type LaneRunPayloadAvailability {
+  state: LaneRunPayloadAvailabilityState!
+  error: LaneRunPayloadError
+}
+
+enum LaneRunPayloadAvailabilityState {
+  AVAILABLE
+  NOT_LOADED
+  UNAVAILABLE
+}
+
+type LaneRunPayloadError {
+  code: LaneRunPayloadErrorCode!
+  message: String!
+}
+
+enum LaneRunPayloadErrorCode {
+  SOURCE_UNAVAILABLE
+  MISSING_REGISTRATION
+  MISSING_COMPLETION
+  INVALID_PAYLOAD
+  SNAPSHOT_CHANGED
+}
+
+type LaneRunPersistenceFailure {
+  intendedStatus: LaneRunIntendedStatus!
+  intendedFailure: LaneRunFailure
+  error: String!
+  state: LaneRunPersistenceState!
+}
+
+enum LaneRunPersistenceState {
+  NOT_PERSISTED
+  DURABILITY_UNKNOWN
+}
+
+enum LaneRunSkillEvidenceState {
+  NO_KEEPER_SKILLS
+}
+
+enum LaneRunSlotObservationState {
+  UNOBSERVED
+  UNAVAILABLE
+  AVAILABLE
+}
+
+type LaneRunSlotObservations {
+  state: LaneRunSlotObservationState!
+  detail: String
+  observationsJson: String
 }
 
 enum LaneRunStatus {
@@ -2726,6 +2900,18 @@ enum LaneRunStatus {
   COMMITTED
   SUPERSEDED
   DEFERRED
+}
+
+enum LaneRunStatusFilter {
+  RUNNING
+}
+
+type LaneRunUsage {
+  inputTokens: Int!
+  outputTokens: Int!
+  cacheCreationInputTokens: Int!
+  cacheReadInputTokens: Int!
+  costUsd: Float
 }
 
 type McpClient implements Node {
@@ -3470,6 +3656,73 @@ type PlanningSnapshot {
   taskBacklog: TaskBacklogCounts!
 }
 
+type PresetAssignment {
+  keeper: String!
+  runtime: String!
+}
+
+type PresetBoolSetting {
+  state: PresetSavedSettingState!
+  value: Boolean
+}
+
+type PresetDefaultPromptChange {
+  key: String!
+  savedSha256: String
+  currentSha256: String
+}
+
+type PresetDefaultPrompts {
+  status: PresetDefaultPromptsStatus!
+  changes: [PresetDefaultPromptChange!]!
+}
+
+enum PresetDefaultPromptsStatus {
+  UNKNOWN
+  MATCHES
+  DIFFERS
+}
+
+type PresetDetailFound {
+  preset: PresetSnapshot!
+  directory: String!
+  savedSettings: PresetSavedSettings!
+  promptFiles: [PresetPromptFile!]!
+  defaultPrompts: PresetDefaultPrompts!
+}
+
+type PresetDetailNotFound {
+  name: String!
+}
+
+union PresetDetailResult = PresetDetailFound | PresetDetailNotFound | PresetDetailUnavailable
+
+type PresetDetailUnavailable {
+  name: String!
+  reason: String!
+}
+
+type PresetInstruction {
+  keeperFile: String!
+  bytes: Int!
+  text: String!
+}
+
+type PresetIntSetting {
+  state: PresetSavedSettingState!
+  value: Int
+}
+
+type PresetLane {
+  laneId: String!
+  available: Boolean!
+  enabled: Boolean!
+  slots: [String!]!
+  cliSlots: [String!]!
+  maxOutputTokens: PresetIntSetting!
+  thinking: PresetBoolSetting!
+}
+
 type PresetManifest {
   name: String!
   description: String!
@@ -3479,6 +3732,59 @@ type PresetManifest {
   keepers: [String!]!
   assignmentCount: Int!
   laneCount: Int!
+}
+
+type PresetPreservedLaneSetting {
+  lane: String!
+  setting: String!
+}
+
+type PresetPromptFile {
+  key: String!
+  path: String
+  source: PromptSource!
+}
+
+type PresetPromptOverride {
+  key: String!
+  value: String!
+  bytes: Int!
+  authoredAgainst: String!
+  templateVariables: [String!]!
+}
+
+enum PresetSavedSettingState {
+  UNRECORDED
+  CLEARED
+  VALUE
+}
+
+type PresetSavedSettings {
+  status: PresetSavedSettingsStatus!
+  reason: String
+}
+
+enum PresetSavedSettingsStatus {
+  MATCHES
+  DIFFERS
+  UNAVAILABLE
+}
+
+type PresetSkippedLane {
+  lane: String!
+  reason: String!
+}
+
+type PresetSnapshot {
+  name: String!
+  description: String!
+  createdAt: String!
+  preservedLaneSettings: [PresetPreservedLaneSetting!]!
+  skippedLanes: [PresetSkippedLane!]!
+  promptOverrides: [PresetPromptOverride!]!
+  instructions: [PresetInstruction!]!
+  assignments: [PresetAssignment!]!
+  lanes: [PresetLane!]!
 }
 
 type PresetUnreadable {
@@ -3858,7 +4164,9 @@ type Query {
   verificationSummary: VerificationSummaryResult!
   verificationRequests(limit: Int, offset: Int, taskId: String, view: VerificationRequestsView!): VerificationRequestsResult!
   goalVerificationRuns: GoalVerificationRunsSnapshot!
-  laneRuns(limit: Int): [LaneRun!]!
+  laneRuns(cursor: String, laneId: String, limit: Int, runKind: LaneRunKind, status: LaneRunStatusFilter): [LaneRun!]!
+  laneRunsPage(cursor: String, laneId: String, limit: Int, runKind: LaneRunKind, status: LaneRunStatusFilter): LaneRunPage!
+  laneRun(runId: String!): LaneRunDetailResult!
   runtimeObservables: RuntimeObservablesSnapshot!
   repositories: [Repository!]!
   mcpClients: McpClientsSnapshot!
@@ -3877,10 +4185,11 @@ type Query {
   providerAccounts: ProviderAccounts!
   runtimeAccounts: [RuntimeAccount!]!
   presets: PresetsListing!
+  preset(name: String!): PresetDetailResult!
   skills: SkillCatalog!
   runtimeMetrics: RuntimeMetricsObservation!
   gateConnectors: [GateConnector!]!
-  gateConnectorNames(connector: String!, scope: GateConnectorNameScope!): GateConnectorNames!
+  gateConnectorNames(afterId: String, connector: String!, limit: Int, scope: GateConnectorNameScope!): GateConnectorNames!
   keeperBoardAttention(keeper: String!): KeeperBoardAttention!
   keeperWaitingInventory(keeper: String!): KeeperWaitingInventory!
   keeperToolStats(keeper: String!, windowHours: Int): KeeperToolStats!

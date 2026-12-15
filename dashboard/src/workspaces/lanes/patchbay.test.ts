@@ -147,6 +147,7 @@ function makeFixtureSnapshot(overrides?: { readonly operatorAuthority?: boolean 
     enabled: true,
     operatorAuthority: overrides?.operatorAuthority ?? false,
     toml: '',
+    walks: [],
     utilities: makeUtilities(),
     cables: [
       {
@@ -518,6 +519,7 @@ describe('patchbay-model', () => {
       enabled: true,
       operatorAuthority: false,
       toml: '',
+      walks: [],
       utilities: [{ id: 'review-gate', kind: 'GATE', gate: 'true', branches: [] }],
       cables: [
         {
@@ -597,6 +599,7 @@ describe('patchbay-model', () => {
       enabled: true,
       operatorAuthority: false, // Promoted to true: a cable targets in.act.
       toml: '',
+      walks: [],
       utilities: [
         { id: 'g1', kind: 'GATE', gate: 'approval_clear', branches: [] },
         { id: 's1', kind: 'SWITCH', gate: null, branches: ['ok=verdict:approved'] },
@@ -643,6 +646,24 @@ describe('patchbay-model', () => {
     const refreshOnly: PatchbayPatch = { ...patch, cables: [patch.cables[0]!] }
     expect(patchRequiresOperatorAuthority(refreshOnly)).toBe(false)
     expect(renderPatchToml(refreshOnly)).toContain('operator_authority = false')
+  })
+
+  it('writes back the walks it read, since the editor does not edit them', () => {
+    const patch: PatchbayPatch = {
+      id: 'with-walk',
+      name: 'With walk',
+      description: '',
+      enabled: false,
+      operatorAuthority: false,
+      toml: '',
+      utilities: [],
+      walks: [{ id: 'imp-guest', keeper: 'imp', tools: ['masc_web_search'], instructions: 'Answer "briefly"' }],
+      cables: [],
+    }
+    expect(renderPatchToml(patch)).toContain(
+      '\n[[walks]]\nid = "imp-guest"\nkeeper = "imp"\ntools = ["masc_web_search"]\ninstructions = "Answer \\"briefly\\""\n',
+    )
+    expect(renderPatchToml({ ...patch, walks: [] })).not.toContain('[[walks]]')
   })
 
   it('derives concise plain-Korean flow summary chips collapsing 1-to-1 GATE passthroughs', () => {
@@ -1298,6 +1319,7 @@ describe('PatchbayRack DOM integration', () => {
         enabled: true,
         operatorAuthority: false,
         toml: '',
+        walks: [],
         utilities: [],
         cables: [],
       }],
@@ -1759,6 +1781,7 @@ describe('PatchbayRack DOM integration', () => {
       enabled: true,
       operatorAuthority: false,
       toml: '',
+      walks: [],
       utilities: [],
       cables: [],
     }],
@@ -3104,6 +3127,7 @@ describe('PatchbayRack DOM integration', () => {
       archetype: 'pipeline',
       cover: null,
       toml: '# the server\'s own text\n[patch]\n',
+      walks: [],
       utilities: [],
       cables: [{
         id: 'approved-to-coordinator',
@@ -5513,6 +5537,7 @@ describe('PatchbayRack DOM integration', () => {
             enabled: true,
             operatorAuthority: false,
             toml: '',
+            walks: [],
             utilities: [],
             cables: [toKeeper('c1', 'wkbl-data'), toKeeper('c2', 'wkbl-front'), toKeeper('c3', 'wkbl-web-leader')],
           },
@@ -7015,6 +7040,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                       branches: [{ branch: 'ok', whenFilter: 'verdict:approved' }],
                     },
                   ],
+                  walks: [{ id: 'imp-guest', keeper: 'imp', tools: ['masc_web_search'], instructions: 'Answer briefly' }],
                   cables: [
                     {
                       id: 'shared-c',
@@ -7049,6 +7075,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                       branches: [],
                     },
                   ],
+                  walks: [],
                   cables: [
                     {
                       id: 'shared-c',
@@ -7081,6 +7108,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                     layout: null,
                     toml: '[patch]\nname = "만들고 검수하기"\n',
                     utilities: [],
+                    walks: [],
                     cables: [
                       {
                         id: 'approved-to-coordinator',
@@ -7153,6 +7181,11 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
     expect(res.value.patches.map((p) => [p.mounted, p.bays])).toEqual([
       [['keeper:b-1'], [{ bayId: 'intake', title: 'Intake', modules: ['keeper:b-1'] }]],
       [[], []],
+    ])
+    // The editor does not edit walks either; it reads them to write them back.
+    expect(res.value.patches.map((p) => p.walks)).toEqual([
+      [{ id: 'imp-guest', keeper: 'imp', tools: ['masc_web_search'], instructions: 'Answer briefly' }],
+      [],
     ])
     expect(res.value.patches[0]?.layout).toEqual({
       bays: [
@@ -7344,6 +7377,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                   },
                   toml: '[patch]\nname = "Draft 1"\n',
                   utilities: [],
+                  walks: [],
                   cables: [],
                 },
               },
@@ -7434,6 +7468,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
           },
           toml: '[patch]\nname = "Draft 1"\n',
           utilities: [],
+          walks: [],
           cables: [],
         },
       },
@@ -7538,6 +7573,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
       archetype: 'goal',
       cover: 'goal-campaign',
       toml: '',
+      walks: [],
       utilities: [],
       cables: [],
     }
@@ -7583,6 +7619,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
         { bayId: 'review', title: 'Review', modules: ['utility:hold'] },
       ],
       toml: '',
+      walks: [],
       utilities: [{ id: 'hold', kind: 'GATE', gate: 'true', branches: [] }],
       cables: [],
     }
@@ -7617,6 +7654,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
         { bayId: 'review', title: 'Review', modules: ['utility:hold'] },
       ],
       toml: '',
+      walks: [],
       utilities: [
         { id: 'hold', kind: 'GATE', gate: 'true', branches: [] },
         { id: 'holder', kind: 'GATE', gate: 'true', branches: [] },
@@ -7670,6 +7708,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
       enabled: true,
       operatorAuthority: false,
       toml: '',
+      walks: [],
       utilities: [{ id: 'hold', kind: 'GATE', gate: 'goal_phase:g-9=executing', branches: [] }],
       cables: [
         { id: 'a', fromJack: 'addon:run1/wkbl.out.summary', toJack: 'group:builders.in.dispatch_one', wake: 'NOW', whenFilter: 'goal:g-9', excludeActor: false, gate: null },
@@ -8243,6 +8282,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
       archetype: 'solo',
       cover: 'poster-a1f3c2',
       toml: '',
+      walks: [],
       utilities: [],
       cables: [],
     })
@@ -9258,6 +9298,7 @@ function parseCanonicalExamplePatchToml(id: string, raw: string): PatchbayPatch 
     archetype,
     cover,
     toml: raw,
+    walks: [],
     utilities,
     cables,
   }

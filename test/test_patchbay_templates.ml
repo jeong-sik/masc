@@ -129,12 +129,16 @@ let test_every_template_saves_as_a_patch () =
              Patchbay_toml.save_atomic ~config_root
                ~caller:Patchbay_toml.Operator ~existing:None
                ~group_members:(fun (_ : FC.slug) -> [])
+               ~is_operator_keeper:(fun (_ : string) -> false)
                template
            with
           | Ok () -> ()
           | Error (Patchbay_toml.Save_rejected detail)
           | Error (Patchbay_toml.Save_storage_failed { detail; step = _ }) ->
               Alcotest.failf "%s does not save: %s" template.id detail
+          | Error (Patchbay_toml.Save_walk_refused refusals) ->
+              Alcotest.failf "unexpected walk refusal: %s"
+                (String.concat "; " (List.map Patchbay_walks.refusal_to_string refusals))
           | Error (Patchbay_toml.Save_unproduced_cables errs) ->
               Alcotest.failf "%s has unproduced cables: %s" template.id
                 (errs

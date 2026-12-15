@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<d9c9c67bcd3f10476bcc84e1f8e63e15>>
+ * @generated SignedSource<<b72be5d239868eb164b31ff9742f8fa0>>
  * @lightSyntaxTransform
  */
 
@@ -360,6 +360,39 @@ v11 = [
   {
     "alias": null,
     "args": null,
+    "concreteType": "PatchbayWalk",
+    "kind": "LinkedField",
+    "name": "walks",
+    "plural": true,
+    "selections": [
+      (v3/*:: as any*/),
+      {
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "keeper",
+        "storageKey": null
+      },
+      {
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "tools",
+        "storageKey": null
+      },
+      {
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "instructions",
+        "storageKey": null
+      }
+    ],
+    "storageKey": null
+  },
+  {
+    "alias": null,
+    "args": null,
     "concreteType": "PatchbayCable",
     "kind": "LinkedField",
     "name": "cables",
@@ -598,12 +631,12 @@ return {
     ]
   },
   "params": {
-    "cacheID": "78adc43d98b566f6e42f1535dbef13ce",
+    "cacheID": "8ce60bb07815f22a9028d1d12ae4a3ff",
     "id": null,
     "metadata": {},
     "name": "PatchbayRelayDraftQuery",
     "operationKind": "query",
-    "text": "query PatchbayRelayDraftQuery(\n  $patchId: String!\n  $toml: String!\n) {\n  patchbayDraft(patchId: $patchId, toml: $toml) {\n    __typename\n    ... on PatchbayDraftView {\n      patch {\n        ...PatchbayRelayPatch_patch\n      }\n    }\n    ... on PatchValidationFailure {\n      reason\n    }\n  }\n}\n\nfragment PatchbayRelayPatch_patch on PatchbayPatch {\n  id\n  name\n  description\n  enabled\n  operatorAuthority\n  archetype\n  cover\n  mounted\n  bays {\n    bayId\n    title\n    modules\n  }\n  layout {\n    bays {\n      index\n      bayId\n      title\n      pinned\n      modules {\n        address\n        kind\n        slotIndex\n      }\n    }\n    cables {\n      cableId\n      geometry\n      fromBay\n      fromSlot\n      toBay\n      toSlot\n    }\n  }\n  toml\n  utilities {\n    id\n    kind\n    fusionPreset\n    fusionMember\n    gate\n    branches {\n      branch\n      whenFilter\n    }\n  }\n  cables {\n    id\n    fromJack\n    fromJackProduced\n    toJack\n    wake\n    whenFilter\n    excludeActor\n    gate\n    lastSubjectKey\n    lastFiredAt\n    passage {\n      undelivered {\n        reason\n        lastAt\n      }\n      waiting {\n        rowCount\n        oldestAt\n      }\n    }\n  }\n  selfRunningLoop {\n    patchId\n    cableId\n    keeperName\n  }\n}\n"
+    "text": "query PatchbayRelayDraftQuery(\n  $patchId: String!\n  $toml: String!\n) {\n  patchbayDraft(patchId: $patchId, toml: $toml) {\n    __typename\n    ... on PatchbayDraftView {\n      patch {\n        ...PatchbayRelayPatch_patch\n      }\n    }\n    ... on PatchValidationFailure {\n      reason\n    }\n  }\n}\n\nfragment PatchbayRelayPatch_patch on PatchbayPatch {\n  id\n  name\n  description\n  enabled\n  operatorAuthority\n  archetype\n  cover\n  mounted\n  bays {\n    bayId\n    title\n    modules\n  }\n  layout {\n    bays {\n      index\n      bayId\n      title\n      pinned\n      modules {\n        address\n        kind\n        slotIndex\n      }\n    }\n    cables {\n      cableId\n      geometry\n      fromBay\n      fromSlot\n      toBay\n      toSlot\n    }\n  }\n  toml\n  utilities {\n    id\n    kind\n    fusionPreset\n    fusionMember\n    gate\n    branches {\n      branch\n      whenFilter\n    }\n  }\n  walks {\n    id\n    keeper\n    tools\n    instructions\n  }\n  cables {\n    id\n    fromJack\n    fromJackProduced\n    toJack\n    wake\n    whenFilter\n    excludeActor\n    gate\n    lastSubjectKey\n    lastFiredAt\n    passage {\n      undelivered {\n        reason\n        lastAt\n      }\n      waiting {\n        rowCount\n        oldestAt\n      }\n    }\n  }\n  selfRunningLoop {\n    patchId\n    cableId\n    keeperName\n  }\n}\n"
   }
 };
 })();

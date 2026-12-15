@@ -512,9 +512,10 @@ let candidate_out_options ~(for_splice : bool) (ctx : patch_context)
           List.map
             (fun br -> opt (FC.Out_switch_branch br) ("분기: " ^ br))
             branches)
-  (* No patch declares a walk until [[walks]] lands (RFC
-     a-patch-cable-runs-a-named-keeper-walk §6 layer 1), so a walk card
-     offers no output, as an undeclared utility does. *)
+  (* Placeholder: nothing rings a walk's outputs until the walk owner lands
+     (RFC a-patch-cable-runs-a-named-keeper-walk §6 layer 1), and a save
+     refuses a cable from one as unproduced. So a walk card offers no
+     output. *)
   | FC.Mod_walk _ -> []
 
 type in_candidates_result =
@@ -612,8 +613,9 @@ let candidate_in_options (ctx : patch_context) (addr : FC.module_addr) =
               has_operator_option = false;
               is_group = false;
             })
-  (* Placeholder until [[walks]] (RFC a-patch-cable-runs-a-named-keeper-walk
-     §6 layer 1): no walk is declared, so its card takes no input. *)
+  (* Placeholder until the walk owner (RFC a-patch-cable-runs-a-named-keeper-walk
+     §6 layer 1): a cable into a walk's in.run is refused as
+     [Walk_not_running], so its card takes no input. *)
   | FC.Mod_walk _ -> In_empty
   | FC.Mod_goal _
   | FC.Mod_tasks
@@ -684,7 +686,8 @@ let concrete_card_in_jacks (ctx : patch_context) (dst_addr : FC.module_addr) :
       | Some { kind = FC.Util_gate | FC.Util_switch _ | FC.Util_fusion_seat; _ } ->
           Card_in_finite
             [ { FC.target = dst_addr; FC.port = FC.In_utility_trigger } ])
-  (* Placeholder until [[walks]] (RFC §6 layer 1): no declared walk. *)
+  (* Placeholder until the walk owner (RFC §6 layer 1): no walk takes a
+     cable yet. *)
   | FC.Mod_walk _ -> Card_in_finite []
   | FC.Mod_goal _
   | FC.Mod_tasks

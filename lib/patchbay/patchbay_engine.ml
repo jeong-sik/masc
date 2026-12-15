@@ -877,8 +877,8 @@ let step_trigger ~patches ~rosters ~owner_of_subject ~eval_gate
             [])
     (* Placeholder: a walk delivers nothing until the walk owner and its
        receipt store land (RFC a-patch-cable-runs-a-named-keeper-walk §6
-       layer 1). No patch declares a walk yet, so [validate_in_jack] refuses
-       a cable into one. *)
+       layer 1). Until then [Patchbay_signal.validate_graph] refuses a cable
+       into a walk's in.run as [Walk_not_running]. *)
     | Patchbay_first_class.Mod_walk _ -> []
     (* Output-only modules: [validate_in_jack] refuses a cable into them. *)
     | Patchbay_first_class.Mod_goal _

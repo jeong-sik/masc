@@ -28,6 +28,7 @@ let with_temp_dir fn =
 let save_atomic =
   Patchbay_toml.save_atomic
     ~group_members:(fun (_ : Patchbay_first_class.slug) -> [])
+    ~is_operator_keeper:(fun (_ : string) -> false)
 
 let test_group_id_validation () =
   let valid = [ "a"; "reviewers"; "build-group-1"; "x0-y1-z2"; String.make 64 'a' ] in
@@ -640,7 +641,7 @@ let test_signal_allows_group_feedback_cycle () =
           (Patchbay_signal.Filter_verdict Patchbay_signal.Verdict_rejected) ();
     ]
   in
-  match Patchbay_signal.validate_graph ~patch_id:"p" ~utilities:[] ~cables with
+  match Patchbay_signal.validate_graph ~patch_id:"p" ~utilities:[] ~walks:[] ~cables with
   | Ok () -> ()
   | Error errs ->
       let msg =
@@ -670,7 +671,7 @@ let test_signal_rejects_utility_combinational_cycle () =
         ~to_port:Patchbay_first_class.In_utility_trigger ();
     ]
   in
-  match Patchbay_signal.validate_graph ~patch_id:"p" ~utilities ~cables with
+  match Patchbay_signal.validate_graph ~patch_id:"p" ~utilities ~walks:[] ~cables with
   | Ok () -> Alcotest.fail "expected combinational cycle to be rejected"
   | Error errs ->
       let has_cycle =
@@ -717,7 +718,7 @@ let test_signal_rejects_bad_branches_quorum_and_refs () =
         ~filter:(Patchbay_signal.Filter_has_ref Patchbay_first_class.Task_ref) ();
     ]
   in
-  match Patchbay_signal.validate_graph ~patch_id:"p" ~utilities ~cables with
+  match Patchbay_signal.validate_graph ~patch_id:"p" ~utilities ~walks:[] ~cables with
   | Ok () -> Alcotest.fail "expected validation errors"
   | Error errs ->
       let exists_err pred = List.exists pred errs in
@@ -763,7 +764,7 @@ let test_signal_rejects_a_filter_ref_the_source_never_produces () =
         ~filter:(Patchbay_signal.Filter_has_ref Patchbay_first_class.Task_ref) ();
     ]
   in
-  match Patchbay_signal.validate_graph ~patch_id:"p" ~utilities:[] ~cables with
+  match Patchbay_signal.validate_graph ~patch_id:"p" ~utilities:[] ~walks:[] ~cables with
   | Ok () -> Alcotest.fail "expected validation errors"
   | Error errs ->
       Alcotest.(check bool)
@@ -929,7 +930,7 @@ let test_signal_tool_and_bidirectional_addon_jacks () =
     ]
   in
   (match
-     Patchbay_signal.validate_graph ~patch_id:"p" ~utilities:[] ~cables:turnless_addon_cables
+     Patchbay_signal.validate_graph ~patch_id:"p" ~utilities:[] ~walks:[] ~cables:turnless_addon_cables
    with
   | Ok () -> Alcotest.fail "expected turnless addon -> addon cycle to fail"
   | Error errs ->
@@ -961,7 +962,7 @@ let test_signal_tool_and_bidirectional_addon_jacks () =
         ~to_port:(Patchbay_first_class.In_addon_act "publish_card") ();
     ]
   in
-  (match Patchbay_signal.validate_graph ~patch_id:"p" ~utilities:[] ~cables:valid_cables with
+  (match Patchbay_signal.validate_graph ~patch_id:"p" ~utilities:[] ~walks:[] ~cables:valid_cables with
   | Ok () -> ()
   | Error errs ->
       let msg =
@@ -1012,7 +1013,7 @@ let test_signal_tool_and_bidirectional_addon_jacks () =
         ~filter:(Patchbay_signal.Filter_tool_name "other_tool") ();
     ]
   in
-  (match Patchbay_signal.validate_graph ~patch_id:"p" ~utilities:[] ~cables:invalid_cables with
+  (match Patchbay_signal.validate_graph ~patch_id:"p" ~utilities:[] ~walks:[] ~cables:invalid_cables with
   | Ok () -> Alcotest.fail "expected invalid tool/addon cables to fail"
   | Error errs ->
       let has pred = List.exists pred errs in
@@ -1125,7 +1126,7 @@ let test_signal_tool_and_bidirectional_addon_jacks () =
         ~filter:(Patchbay_signal.Filter_goal_id "g-1") ();
     ]
   in
-  (match Patchbay_signal.validate_graph ~patch_id:"p" ~utilities:[] ~cables:goal_cables with
+  (match Patchbay_signal.validate_graph ~patch_id:"p" ~utilities:[] ~walks:[] ~cables:goal_cables with
   | Ok () -> ()
   | Error errs ->
       Alcotest.failf "expected goal-scoped cables valid, got: %s"
@@ -1310,7 +1311,7 @@ let test_signal_union_tarjan_scc () =
       edge "m4" "loop" "shared";
     ]
   in
-  match Patchbay_signal.validate_graph ~patch_id:"p" ~utilities:[] ~cables:mb_cables with
+  match Patchbay_signal.validate_graph ~patch_id:"p" ~utilities:[] ~walks:[] ~cables:mb_cables with
   | Ok () -> Alcotest.fail "expected multi-branch cycle to be rejected"
   | Error errs ->
       Alcotest.(check bool)
@@ -1347,6 +1348,7 @@ let test_patchbay_toml_round_trip () =
       enabled = true;
       operator_authority = true;
       archetype = None;
+      walks = [];
       cover = None;
       mounted =
         [
@@ -1484,8 +1486,7 @@ let test_patchbay_toml_strict_rejections () =
     "[patch]\nname = \"x\"\n[[bays]]\nid = \"b1\"\nmodules = [\"keeper:a\"]\n[[bays]]\nid = \"b2\"\nmodules = [\"keeper:a\"]\n";
   expect_schema "bays is a plain table"
     "[patch]\nname = \"x\"\n[bays]\nid = \"b\"\n";
-  (* No patch declares a walk until [[walks]] lands, so a walk card and a
-     walk cable are both refused. *)
+  (* A walk card and a walk cable name a walk the patch declares. *)
   expect_schema "a mounted walk the patch does not declare"
     "[patch]\nname = \"x\"\nmounted = [\"walk:imp-guest\"]\n";
   expect_schema "a bay walk the patch does not declare"
@@ -1533,6 +1534,8 @@ let test_patchbay_toml_strict_rejections () =
 (* The text of a refused save, for a failure message. *)
 let save_error_text = function
   | Patchbay_toml.Save_rejected msg -> msg
+  | Patchbay_toml.Save_walk_refused refusals ->
+      String.concat "; " (List.map Patchbay_walks.refusal_to_string refusals)
   | Patchbay_toml.Save_unproduced_cables errs ->
       errs
       |> List.map Patchbay_toml.unproduced_cable_to_string
@@ -1548,6 +1551,7 @@ let test_patchbay_two_tier_authority () =
       enabled = true;
       operator_authority = false;
       archetype = None;
+      walks = [];
       cover = None;
       mounted = [];
       bays = [];
@@ -1616,10 +1620,10 @@ let test_patchbay_two_tier_authority () =
   in
   Alcotest.(check bool)
     "base doc has no addon act cable" false
-    (Patchbay_toml.has_operator_authority_cable base_doc);
+    (Patchbay_toml.needs_operator_authority base_doc);
   Alcotest.(check bool)
     "act doc has addon act cable" true
-    (Patchbay_toml.has_operator_authority_cable auth_act_doc);
+    (Patchbay_toml.needs_operator_authority auth_act_doc);
   (match
      Patchbay_toml.authorize_write ~caller:keeper ~existing:None
        ~candidate:unauth_act_doc
@@ -1989,8 +1993,8 @@ exclude_actor = true
     (Patchbay_toml.to_toml_string reparsed);
   Alcotest.(check int) "5 cables parsed" 5 (List.length reparsed.cables);
   Alcotest.(check bool)
-    "has_operator_authority_cable true" true
-    (Patchbay_toml.has_operator_authority_cable reparsed);
+    "needs_operator_authority true" true
+    (Patchbay_toml.needs_operator_authority reparsed);
   (* Reject tool: as to_jack.target (output-only module) *)
   (match
      Patchbay_toml.parse_toml ~id:"bad-tool-target"
@@ -2302,6 +2306,7 @@ exclude_actor = false
       enabled = true;
       operator_authority = false;
       archetype = None;
+      walks = [];
       cover = None;
       mounted = [];
       bays = [];
@@ -2373,6 +2378,7 @@ wake = "now"
           enabled = true;
           operator_authority = false;
           archetype = None;
+          walks = [];
           cover = Some "https://evil.example/x.png";
           mounted = [];
           bays = [];
@@ -2397,6 +2403,9 @@ wake = "now"
           Alcotest.(check bool)
             "patches dir not created on rejected save" false
             (Sys.file_exists (Patchbay_toml.patches_dir ~config_root))
+      | Error (Patchbay_toml.Save_walk_refused refusals) ->
+          Alcotest.failf "unexpected walk refusal: %s"
+            (String.concat "; " (List.map Patchbay_walks.refusal_to_string refusals))
       | Error (Patchbay_toml.Save_unproduced_cables errs) ->
           Alcotest.failf "an external cover came back as unproduced cables: %s"
             (errs
@@ -2428,6 +2437,7 @@ let test_save_atomic_storage_failure_is_not_a_rejection () =
           enabled = true;
           operator_authority = false;
           archetype = None;
+          walks = [];
           cover = None;
           mounted = [];
           bays = [];
@@ -2455,6 +2465,9 @@ let test_save_atomic_storage_failure_is_not_a_rejection () =
               Alcotest.failf
                 "enabled=%b: a disk failure came back as a rejection: %s"
                 enabled msg
+          | Error (Patchbay_toml.Save_walk_refused refusals) ->
+              Alcotest.failf "unexpected walk refusal: %s"
+                (String.concat "; " (List.map Patchbay_walks.refusal_to_string refusals))
           | Error (Patchbay_toml.Save_unproduced_cables errs) ->
               Alcotest.failf
                 "enabled=%b: a disk failure came back as unproduced cables: %s"
@@ -2485,6 +2498,7 @@ let test_save_atomic_write_failure_names_the_write_step () =
           enabled = false;
           operator_authority = false;
           archetype = None;
+          walks = [];
           cover = None;
           mounted = [];
           bays = [];
@@ -2507,6 +2521,9 @@ let test_save_atomic_write_failure_names_the_write_step () =
           Alcotest.failf "the failure should name the write step: %s" detail
       | Error (Patchbay_toml.Save_rejected msg) ->
           Alcotest.failf "a failed write came back as a rejection: %s" msg
+      | Error (Patchbay_toml.Save_walk_refused refusals) ->
+          Alcotest.failf "unexpected walk refusal: %s"
+            (String.concat "; " (List.map Patchbay_walks.refusal_to_string refusals))
       | Error (Patchbay_toml.Save_unproduced_cables errs) ->
           Alcotest.failf "a failed write came back as unproduced cables: %s"
             (errs
@@ -2537,6 +2554,7 @@ let test_cross_patch_union_save_scan_and_engine () =
       enabled = true;
       operator_authority = false;
       archetype = None;
+      walks = [];
       cover = None;
       mounted = [];
       bays = [];
@@ -2557,6 +2575,7 @@ let test_cross_patch_union_save_scan_and_engine () =
       enabled = true;
       operator_authority = false;
       archetype = None;
+      walks = [];
       cover = None;
       mounted = [];
       bays = [];
@@ -2577,6 +2596,7 @@ let test_cross_patch_union_save_scan_and_engine () =
       enabled = true;
       operator_authority = false;
       archetype = None;
+      walks = [];
       cover = None;
       mounted = [];
       bays = [];
@@ -2608,6 +2628,9 @@ let test_cross_patch_union_save_scan_and_engine () =
       | Error (Patchbay_toml.Save_storage_failed { detail = msg; step = _ }) ->
           Alcotest.failf "a cross-patch cycle is a rejection, not a disk failure: %s"
             msg
+      | Error (Patchbay_toml.Save_walk_refused refusals) ->
+          Alcotest.failf "unexpected walk refusal: %s"
+            (String.concat "; " (List.map Patchbay_walks.refusal_to_string refusals))
       | Error (Patchbay_toml.Save_unproduced_cables errs) ->
           Alcotest.failf
             "a cross-patch cycle came back as unproduced cables: %s"
@@ -2639,6 +2662,9 @@ let test_cross_patch_union_save_scan_and_engine () =
       | Error (Patchbay_toml.Save_storage_failed { detail = msg; step = _ }) ->
           Alcotest.failf "a cross-patch cycle is a rejection, not a disk failure: %s"
             msg
+      | Error (Patchbay_toml.Save_walk_refused refusals) ->
+          Alcotest.failf "unexpected walk refusal: %s"
+            (String.concat "; " (List.map Patchbay_walks.refusal_to_string refusals))
       | Error (Patchbay_toml.Save_unproduced_cables errs) ->
           Alcotest.failf
             "re-enable cross-patch cycle came back as unproduced cables: %s"
@@ -2954,7 +2980,7 @@ let test_first_class_modules_parse_and_route () =
   Alcotest.(check int) "3 cables parsed" 3 (List.length patch.cables);
   Alcotest.(check bool)
     "in.deliberate needs operator authority" true
-    (Patchbay_toml.has_operator_authority_cable patch);
+    (Patchbay_toml.needs_operator_authority patch);
   let rendered = Patchbay_toml.to_toml_string patch in
   Alcotest.(check string)
     "canonical toml stable" rendered
@@ -3490,6 +3516,7 @@ let test_save_atomic_refuses_unproduced_cables () =
       enabled = true;
       operator_authority;
       archetype = None;
+      walks = [];
       cover = None;
       mounted = [];
       bays = [];
@@ -3523,6 +3550,9 @@ let test_save_atomic_refuses_unproduced_cables () =
   in
   let expect_unproduced ~label expected_pairs result =
     match result with
+    | Error (Patchbay_toml.Save_walk_refused refusals) ->
+        Alcotest.failf "unexpected walk refusal: %s"
+          (String.concat "; " (List.map Patchbay_walks.refusal_to_string refusals))
     | Error (Patchbay_toml.Save_unproduced_cables errs) ->
         let actual =
           List.map
@@ -3566,6 +3596,9 @@ let test_save_atomic_refuses_unproduced_cables () =
            ~caller:(Patchbay_toml.Keeper "alice") ~existing:None unauth_act_dead
        with
       | Error (Patchbay_toml.Save_rejected _) -> ()
+      | Error (Patchbay_toml.Save_walk_refused refusals) ->
+          Alcotest.failf "unexpected walk refusal: %s"
+            (String.concat "; " (List.map Patchbay_walks.refusal_to_string refusals))
       | Error (Patchbay_toml.Save_unproduced_cables errs) ->
           Alcotest.failf
             "authority refusal should precede unproduced-cable check, got: %s"
@@ -3733,6 +3766,7 @@ let test_save_atomic_sees_enabled_peers_in_quarantine () =
       enabled = true;
       operator_authority = false;
       archetype = None;
+      walks = [];
       cover = None;
       mounted = [];
       bays = [];
@@ -3782,6 +3816,9 @@ let test_save_atomic_sees_enabled_peers_in_quarantine () =
             (Printf.sprintf "the refusal names p1 and p4: %s" msg)
             true
             (names "'p1'" msg && names "'p4'" msg)
+      | Error (Patchbay_toml.Save_walk_refused refusals) ->
+          Alcotest.failf "unexpected walk refusal: %s"
+            (String.concat "; " (List.map Patchbay_walks.refusal_to_string refusals))
       | Error (Patchbay_toml.Save_unproduced_cables errs) ->
           Alcotest.failf "p4's cycle came back as unproduced cables: %s"
             (errs
@@ -3818,6 +3855,9 @@ let test_save_atomic_sees_enabled_peers_in_quarantine () =
       | Error (Patchbay_toml.Save_rejected msg) ->
           Alcotest.failf
             "an enabled patch off the p1-p2 cycle was refused: %s" msg
+      | Error (Patchbay_toml.Save_walk_refused refusals) ->
+          Alcotest.failf "unexpected walk refusal: %s"
+            (String.concat "; " (List.map Patchbay_walks.refusal_to_string refusals))
       | Error (Patchbay_toml.Save_unproduced_cables errs) ->
           Alcotest.failf
             "an enabled patch off the p1-p2 cycle came back as unproduced \
@@ -3942,6 +3982,411 @@ let test_every_fact_constructor_has_a_sample () =
     (List.init fact_constructor_count Fun.id)
     (List.sort_uniq Int.compare (List.map fact_constructor_rank fact_samples))
 
+(* --- Walk declarations (RFC a-patch-cable-runs-a-named-keeper-walk §6
+   layer 1): a patch declares walks, and a save runs the walk laws on them.
+   No walk runs yet. --- *)
+
+let walk_slug raw =
+  match Patchbay_first_class.validate_slug raw with
+  | Ok slug -> slug
+  | Error msg -> Alcotest.failf "walk id %S: %s" raw msg
+
+let guest_walk = "[[walks]]\nid = \"imp-guest\"\nkeeper = \"imp\"\n"
+
+(* A patch that declares a walk is an Operator's and says so. *)
+let walk_head = "[patch]\nname = \"x\"\noperator_authority = true\n"
+
+let test_walks_round_trip () =
+  let toml =
+    walk_head ^ "mounted = [\"walk:imp-guest\"]\n\
+     [[walks]]\nid = \"imp-guest\"\nkeeper = \"imp\"\n\
+     tools = [\"masc_web_search\"]\n\
+     instructions = \"Answer \\\"briefly\\\".\\nCite the page.\"\n\
+     [[walks]]\nid = \"quiet\"\nkeeper = \"imp\"\n"
+  in
+  let expected : Patchbay_walks.walk list =
+    [
+      {
+        id = walk_slug "imp-guest";
+        keeper = "imp";
+        tools = [ Patch_walk_laws.Web_search ];
+        instructions = "Answer \"briefly\".\nCite the page.";
+      };
+      { id = walk_slug "quiet"; keeper = "imp"; tools = []; instructions = "" };
+    ]
+  in
+  let doc = must_parse_patch ~id:"p1" toml in
+  Alcotest.(check bool) "the walks as declared, with defaults filled in" true
+    (doc.walks = expected);
+  let rendered = Patchbay_toml.to_toml_string doc in
+  let again = must_parse_patch ~id:"p1" rendered in
+  Alcotest.(check bool) "the rendered walks read back the same" true
+    (again.walks = expected);
+  Alcotest.(check string) "the rendering is canonical" rendered
+    (Patchbay_toml.to_toml_string again)
+
+let test_a_walk_table_refuses_what_it_does_not_take () =
+  let s v = Otoml.TomlString v in
+  let base = [ ("id", s "imp-guest"); ("keeper", s "imp") ] in
+  let expect label entries expected =
+    match Patchbay_walks.parse_walk entries with
+    | Error err ->
+        Alcotest.(check bool)
+          (Printf.sprintf "%s (%s)" label
+             (Patchbay_walks.parse_error_to_string err))
+          true (err = expected)
+    | Ok _ -> Alcotest.failf "%s: the walk was accepted" label
+  in
+  expect "memory is not read yet"
+    (base @ [ ("memory", s "digest") ])
+    (Patchbay_walks.Unknown_key "memory");
+  expect "review is not read yet"
+    (base @ [ ("review", s "checker") ])
+    (Patchbay_walks.Unknown_key "review");
+  expect "a key no walk has"
+    (base @ [ ("model", s "x") ])
+    (Patchbay_walks.Unknown_key "model");
+  expect "a tool no walk is given"
+    (base @ [ ("tools", Otoml.TomlArray [ s "masc_web_fetch" ]) ])
+    (Patchbay_walks.Unknown_tool "masc_web_fetch");
+  expect "a tool listed twice"
+    (base
+    @ [ ("tools", Otoml.TomlArray [ s "masc_web_search"; s "masc_web_search" ]) ])
+    (Patchbay_walks.Duplicate_tool "masc_web_search");
+  expect "a tool that is not a string"
+    (base @ [ ("tools", Otoml.TomlArray [ Otoml.TomlInteger 1 ]) ])
+    (Patchbay_walks.Not_a_string { key = "tools[0]"; got = "integer" });
+  expect "no id" [ ("keeper", s "imp") ] Patchbay_walks.Missing_id;
+  expect "no keeper" [ ("id", s "imp-guest") ] Patchbay_walks.Missing_keeper;
+  (match
+     Patchbay_walks.parse_walk [ ("id", s "imp-guest"); ("keeper", s "a b") ]
+   with
+  | Error (Patchbay_walks.Invalid_keeper _) -> ()
+  | Error other ->
+      Alcotest.failf "a Keeper name an address refuses: got %s"
+        (Patchbay_walks.parse_error_to_string other)
+  | Ok _ -> Alcotest.fail "a Keeper name an address refuses was accepted");
+  (* The patch reads the table the same way. *)
+  match
+    Patchbay_toml.parse_toml ~id:"p1"
+      (walk_head ^ guest_walk ^ "memory = \"digest\"\n")
+  with
+  | Error (Patchbay_toml.Invalid_schema _) -> ()
+  | Error other ->
+      Alcotest.failf "a patch walk with memory: got %s"
+        (Patchbay_toml.parse_error_to_string other)
+  | Ok _ -> Alcotest.fail "a patch walk with memory was accepted"
+
+let test_a_declared_walk_is_placed () =
+  let mounted =
+    must_parse_patch ~id:"p1"
+      (walk_head ^ "mounted = [\"walk:imp-guest\"]\n" ^ guest_walk)
+  in
+  Alcotest.(check (list string)) "a mounted walk the patch declares"
+    [ "walk:imp-guest" ]
+    (List.map Patchbay_first_class.module_addr_to_string mounted.mounted);
+  let pinned =
+    must_parse_patch ~id:"p1"
+      (walk_head ^ "[[bays]]\nid = \"b\"\nmodules = [\"walk:imp-guest\"]\n"
+     ^ guest_walk)
+  in
+  Alcotest.(check int) "a bay walk the patch declares" 1
+    (List.length pinned.bays);
+  match
+    Patchbay_toml.parse_toml ~id:"p1"
+      (walk_head ^ "mounted = [\"walk:other\"]\n" ^ guest_walk)
+  with
+  | Error (Patchbay_toml.Invalid_schema _) -> ()
+  | Error other ->
+      Alcotest.failf "a mounted walk the patch does not declare: got %s"
+        (Patchbay_toml.parse_error_to_string other)
+  | Ok _ -> Alcotest.fail "a mounted walk the patch does not declare was accepted"
+
+(* No walk runs yet, so a cable into a declared walk's in.run would drop its
+   events. It is refused where a patch is read and where it is saved. *)
+let test_a_cable_into_a_declared_walk_is_refused () =
+  let head = walk_head ^ guest_walk in
+  let walk_not_running =
+    Patchbay_toml.parse_error_to_string
+      (Patchbay_toml.Invalid_graph
+         [ Patchbay_signal.Walk_not_running { cable_id = "c"; walk_id = "imp-guest" } ])
+  in
+  let toml =
+    head
+    ^ "[[cables]]\nid = \"c\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
+       to = \"walk:imp-guest.in.run\"\n"
+  in
+  (match Patchbay_toml.parse_toml ~id:"p1" toml with
+  | Error (Patchbay_toml.Invalid_graph errs) ->
+      Alcotest.(check bool) "the cable is refused as a walk that does not run"
+        true
+        (errs
+        = [ Patchbay_signal.Walk_not_running { cable_id = "c"; walk_id = "imp-guest" } ])
+  | Error other ->
+      Alcotest.failf "a cable into a declared walk: got %s"
+        (Patchbay_toml.parse_error_to_string other)
+  | Ok _ -> Alcotest.fail "a cable into a declared walk was read");
+  with_temp_dir (fun config_root ->
+      Fs_compat.mkdir_p (Patchbay_toml.patches_dir ~config_root);
+      Out_channel.with_open_bin
+        (Patchbay_toml.patch_file_path ~config_root ~id:"p1")
+        (fun file -> output_string file toml);
+      let scan = Patchbay_toml.scan_dir ~config_root in
+      Alcotest.(check (list string)) "the file on disk is not loaded" []
+        (List.map (fun (patch : Patchbay_toml.patch_doc) -> patch.id)
+           scan.active_patches);
+      Alcotest.(check (list (pair string string)))
+        "the file on disk is quarantined as a walk that does not run"
+        [ ("p1", walk_not_running) ]
+        (List.map
+           (fun (row : Patchbay_toml.refused_patch) ->
+             Alcotest.(check bool) "a graph refusal" true
+               (row.reason = Patchbay_toml.Refused_invalid_graph);
+             (row.id_or_file, row.detail))
+           scan.refused_patches);
+      let doc =
+        {
+          (must_parse_patch ~id:"p2" head) with
+          cables =
+            [
+              make_cable ~id:"c" ~from_owner:Patchbay_first_class.Mod_tasks
+                ~from_port:Patchbay_first_class.Out_task_submitted
+                ~to_target:(Patchbay_first_class.Mod_walk (walk_slug "imp-guest"))
+                ~to_port:Patchbay_first_class.In_walk_run ();
+            ];
+        }
+      in
+      match
+        save_atomic ~config_root ~caller:Patchbay_toml.Operator ~existing:None doc
+      with
+      | Error (Patchbay_toml.Save_rejected reason) ->
+          Alcotest.(check string) "the save is refused as a walk that does not run"
+            walk_not_running reason;
+          Alcotest.(check bool) "the refused patch is not written" false
+            (Sys.file_exists (Patchbay_toml.patch_file_path ~config_root ~id:"p2"))
+      | Error (Patchbay_toml.Save_unproduced_cables errs) ->
+          Alcotest.failf "a walk-run cable came back as unproduced cables: %s"
+            (String.concat "; "
+               (List.map Patchbay_toml.unproduced_cable_to_string errs))
+      | Error (Patchbay_toml.Save_walk_refused refusals) ->
+          Alcotest.failf "a walk-run cable came back as a walk refusal: %s"
+            (String.concat "; " (List.map Patchbay_walks.refusal_to_string refusals))
+      | Error (Patchbay_toml.Save_storage_failed { detail; step = _ }) ->
+          Alcotest.failf "a walk-run cable came back as a storage failure: %s" detail
+      | Ok () -> Alcotest.fail "a cable into a declared walk was saved")
+
+(* The walk laws refuse an enabled patch's walk. Each walk is the law's as
+   (patch id, walk id), so a peer's walk of the same id is another walk, and
+   a peer's refused walk does not refuse this save. *)
+let test_saving_runs_the_walk_laws () =
+  with_temp_dir (fun config_root ->
+      let save ?(enabled = true) ~id walks =
+        let doc =
+          must_parse_patch ~id
+            (Printf.sprintf
+               "[patch]\nname = \"walks\"\nenabled = %b\noperator_authority = true\n%s"
+               enabled walks)
+        in
+        match
+          Patchbay_toml.save_atomic ~config_root ~caller:Patchbay_toml.Operator
+            ~existing:None
+            ~group_members:(fun (_ : Patchbay_first_class.slug) -> [])
+            ~is_operator_keeper:(String.equal "imp") doc
+        with
+        | Ok () -> []
+        | Error (Patchbay_toml.Save_walk_refused refusals) -> refusals
+        | Error other ->
+            Alcotest.failf "%s: expected a save or a walk refusal, got %s" id
+              (save_error_text other)
+      in
+      let walk keeper =
+        Printf.sprintf "[[walks]]\nid = \"imp-guest\"\nkeeper = %S\n" keeper
+      in
+      let guest = walk_slug "imp-guest" in
+      Alcotest.(check bool) "an Operator Keeper's walk saves" true
+        (save ~id:"hosted" (walk "imp") = []);
+      Alcotest.(check bool) "a walk that borrows a Keeper that is no Operator Keeper"
+        true
+        (save ~id:"borrowed" (walk "pat")
+        = [ Patch_walk_laws.Host_not_operator ("borrowed", guest) ]);
+      Alcotest.(check bool) "the refused patch is not written" false
+        (Sys.file_exists
+           (Patchbay_toml.patch_file_path ~config_root ~id:"borrowed"));
+      Alcotest.(check bool) "two walks of one id" true
+        (save ~id:"twice" (walk "imp" ^ walk "imp")
+        = [ Patch_walk_laws.Duplicate_walk ("twice", guest) ]);
+      Alcotest.(check bool) "a peer's walk of the same id is another walk" true
+        (save ~id:"second" (walk "imp") = []);
+      (* The laws read enabled patches, as the loop check does. *)
+      Alcotest.(check bool) "a patch that is off is not read by the laws" true
+        (save ~enabled:false ~id:"off" (walk "pat") = []);
+      Out_channel.with_open_bin
+        (Patchbay_toml.patch_file_path ~config_root ~id:"peer")
+        (fun file ->
+          output_string file
+            ("[patch]\nname = \"peer\"\nenabled = true\noperator_authority = true\n"
+            ^ walk "pat"));
+      Alcotest.(check bool) "a peer's refused walk does not refuse this save" true
+        (save ~id:"third" (walk "imp") = []))
+
+(* A walk runs a Keeper's persona and runtime (RFC §3.10), so a patch that
+   declares one is written and deleted with Operator authority, as a patch
+   with an in.act cable is. *)
+let test_a_patch_with_walks_is_an_operators () =
+  let walk_doc = must_parse_patch ~id:"p" (walk_head ^ guest_walk) in
+  let unflagged = { walk_doc with operator_authority = false } in
+  let plain = must_parse_patch ~id:"p" "[patch]\nname = \"x\"\n" in
+  let keeper = Patchbay_toml.Keeper "alice" in
+  let expect_authority_required label result =
+    match result with
+    | Error (Patchbay_toml.Operator_authority_required (_ : string)) -> ()
+    | Error (Patchbay_toml.Protected_patch_immutable_by_keeper id) ->
+        Alcotest.failf "%s: refused as the protected patch %s" label id
+    | Ok () -> Alcotest.failf "%s: accepted" label
+  in
+  let expect_protected label result =
+    match result with
+    | Error (Patchbay_toml.Protected_patch_immutable_by_keeper id) ->
+        Alcotest.(check string) label "p" id
+    | Error (Patchbay_toml.Operator_authority_required reason) ->
+        Alcotest.failf "%s: refused as %s, not as a protected patch" label reason
+    | Ok () -> Alcotest.failf "%s: accepted" label
+  in
+  let expect_allowed label result =
+    match result with
+    | Ok () -> ()
+    | Error err ->
+        Alcotest.failf "%s: %s" label (Patchbay_toml.auth_error_to_string err)
+  in
+  Alcotest.(check bool) "a patch with a walk needs operator authority" true
+    (Patchbay_toml.needs_operator_authority walk_doc);
+  Alcotest.(check bool) "a patch with no walk and no operator cable does not"
+    false
+    (Patchbay_toml.needs_operator_authority plain);
+  (* A Keeper declares no walk, with the flag or without it. *)
+  expect_authority_required "a Keeper saves a walk with operator_authority"
+    (Patchbay_toml.authorize_write ~caller:keeper ~existing:None
+       ~candidate:walk_doc);
+  expect_authority_required "a Keeper saves a walk without operator_authority"
+    (Patchbay_toml.authorize_write ~caller:keeper ~existing:None
+       ~candidate:unflagged);
+  (* An Operator declares a walk only in a patch that says it is an
+     Operator's. *)
+  expect_authority_required "an Operator saves a walk without operator_authority"
+    (Patchbay_toml.authorize_write ~caller:Patchbay_toml.Operator ~existing:None
+       ~candidate:unflagged);
+  expect_allowed "an Operator saves a walk with operator_authority"
+    (Patchbay_toml.authorize_write ~caller:Patchbay_toml.Operator ~existing:None
+       ~candidate:walk_doc);
+  (match
+     Patchbay_toml.parse_toml ~id:"p" ("[patch]\nname = \"x\"\n" ^ guest_walk)
+   with
+  | Error (Patchbay_toml.Invalid_schema _) -> ()
+  | Error ((Patchbay_toml.Invalid_toml _ | Patchbay_toml.Invalid_graph _) as other)
+    ->
+      Alcotest.failf "a walk patch without operator_authority: got %s"
+        (Patchbay_toml.parse_error_to_string other)
+  | Ok _ -> Alcotest.fail "a walk patch without operator_authority was read");
+  (* A Keeper changes or deletes no patch with a walk, a hand-made one whose
+     flag is off included. *)
+  expect_protected "a Keeper overwrites an Operator's walk patch"
+    (Patchbay_toml.authorize_write ~caller:keeper ~existing:(Some walk_doc)
+       ~candidate:plain);
+  expect_protected "a Keeper overwrites a walk patch whose flag is off"
+    (Patchbay_toml.authorize_write ~caller:keeper ~existing:(Some unflagged)
+       ~candidate:plain);
+  expect_protected "a Keeper deletes an Operator's walk patch"
+    (Patchbay_toml.authorize_delete ~caller:keeper ~existing:walk_doc);
+  expect_protected "a Keeper deletes a walk patch whose flag is off"
+    (Patchbay_toml.authorize_delete ~caller:keeper ~existing:unflagged);
+  expect_allowed "a Keeper deletes a patch with no walk"
+    (Patchbay_toml.authorize_delete ~caller:keeper ~existing:plain);
+  expect_allowed "an Operator deletes a walk patch"
+    (Patchbay_toml.authorize_delete ~caller:Patchbay_toml.Operator
+       ~existing:walk_doc);
+  (* The save asks the same question and writes nothing. *)
+  let expected =
+    match
+      Patchbay_toml.authorize_write ~caller:keeper ~existing:None
+        ~candidate:walk_doc
+    with
+    | Error err -> Patchbay_toml.auth_error_to_string err
+    | Ok () -> Alcotest.fail "a Keeper's walk passed authorize_write"
+  in
+  with_temp_dir (fun config_root ->
+      match save_atomic ~config_root ~caller:keeper ~existing:None walk_doc with
+      | Error (Patchbay_toml.Save_rejected reason) ->
+          Alcotest.(check string) "a Keeper's walk save is an authority refusal"
+            expected reason;
+          Alcotest.(check bool) "the refused patch is not written" false
+            (Sys.file_exists (Patchbay_toml.patch_file_path ~config_root ~id:"p"))
+      | Error (Patchbay_toml.Save_unproduced_cables errs) ->
+          Alcotest.failf "a Keeper's walk came back as unproduced cables: %s"
+            (String.concat "; "
+               (List.map Patchbay_toml.unproduced_cable_to_string errs))
+      | Error (Patchbay_toml.Save_walk_refused refusals) ->
+          Alcotest.failf "a Keeper's walk came back as a walk refusal: %s"
+            (String.concat "; " (List.map Patchbay_walks.refusal_to_string refusals))
+      | Error (Patchbay_toml.Save_storage_failed { detail; step = _ }) ->
+          Alcotest.failf "a Keeper's walk came back as a storage failure: %s"
+            detail
+      | Ok () -> Alcotest.fail "a Keeper saved a patch with a walk")
+
+(* The law sees a cable by its walk ends: an answer into the inbox of the
+   walk's own Keeper is [To_host_inbox]; any other inbox is [To_other]. *)
+let test_a_cable_as_the_walk_law_reads_it () =
+  let guest = walk_slug "imp-guest" in
+  let other = walk_slug "other" in
+  let walks : Patchbay_walks.walk list =
+    [ { id = guest; keeper = "imp"; tools = []; instructions = "" } ]
+  in
+  let read ~from_owner ~from_port ~to_target ~to_port =
+    Patchbay_walks.law_cable ~patch_id:"p" ~walks
+      (make_cable ~id:"c" ~from_owner ~from_port ~to_target ~to_port ())
+  in
+  let expect label cable_from cable_to actual =
+    Alcotest.(check bool) label true
+      (actual = { Patch_walk_laws.cable_from; cable_to })
+  in
+  let walk_addr = Patchbay_first_class.Mod_walk guest in
+  expect "an answer into the walk's own Keeper's inbox"
+    (Patch_walk_laws.From_walk (("p", guest), Patch_walk_laws.Walk_answered))
+    Patch_walk_laws.To_host_inbox
+    (read ~from_owner:walk_addr ~from_port:Patchbay_first_class.Out_walk_answered
+       ~to_target:(Patchbay_first_class.Mod_keeper "imp")
+       ~to_port:Patchbay_first_class.In_keeper_inbox);
+  expect "an answer into another Keeper's inbox"
+    (Patch_walk_laws.From_walk (("p", guest), Patch_walk_laws.Walk_answered))
+    Patch_walk_laws.To_other
+    (read ~from_owner:walk_addr ~from_port:Patchbay_first_class.Out_walk_answered
+       ~to_target:(Patchbay_first_class.Mod_keeper "pat")
+       ~to_port:Patchbay_first_class.In_keeper_inbox);
+  expect "a blocked walk into its own Keeper's inbox"
+    (Patch_walk_laws.From_walk (("p", guest), Patch_walk_laws.Walk_blocked))
+    Patch_walk_laws.To_host_inbox
+    (read ~from_owner:walk_addr ~from_port:Patchbay_first_class.Out_walk_blocked
+       ~to_target:(Patchbay_first_class.Mod_keeper "imp")
+       ~to_port:Patchbay_first_class.In_keeper_inbox);
+  expect "a failed walk into another walk's run"
+    (Patch_walk_laws.From_walk (("p", guest), Patch_walk_laws.Walk_failed))
+    (Patch_walk_laws.To_walk_run ("p", other))
+    (read ~from_owner:walk_addr ~from_port:Patchbay_first_class.Out_walk_failed
+       ~to_target:(Patchbay_first_class.Mod_walk other)
+       ~to_port:Patchbay_first_class.In_walk_run);
+  expect "a walk the patch does not declare has no Keeper here"
+    (Patch_walk_laws.From_walk (("p", other), Patch_walk_laws.Walk_answered))
+    Patch_walk_laws.To_other
+    (read ~from_owner:(Patchbay_first_class.Mod_walk other)
+       ~from_port:Patchbay_first_class.Out_walk_answered
+       ~to_target:(Patchbay_first_class.Mod_keeper "imp")
+       ~to_port:Patchbay_first_class.In_keeper_inbox);
+  expect "a Keeper's turn into its own inbox is no walk's"
+    Patch_walk_laws.From_other Patch_walk_laws.To_other
+    (read ~from_owner:(Patchbay_first_class.Mod_keeper "imp")
+       ~from_port:Patchbay_first_class.Out_turn_closed
+       ~to_target:(Patchbay_first_class.Mod_keeper "imp")
+       ~to_port:Patchbay_first_class.In_keeper_inbox)
+
 let () =
   Alcotest.run "patchbay_core"
     [
@@ -4036,6 +4481,22 @@ let () =
         [
           Alcotest.test_case "every fact constructor has a sample" `Quick
             test_every_fact_constructor_has_a_sample;
+        ] );
+      ( "patchbay_walks",
+        [
+          Alcotest.test_case "[[walks]] round trip" `Quick test_walks_round_trip;
+          Alcotest.test_case "a walk table refuses what it does not take"
+            `Quick test_a_walk_table_refuses_what_it_does_not_take;
+          Alcotest.test_case "a declared walk is placed" `Quick
+            test_a_declared_walk_is_placed;
+          Alcotest.test_case "a cable into a declared walk is refused" `Quick
+            test_a_cable_into_a_declared_walk_is_refused;
+          Alcotest.test_case "saving runs the walk laws" `Quick
+            test_saving_runs_the_walk_laws;
+          Alcotest.test_case "a patch with walks is an Operator's" `Quick
+            test_a_patch_with_walks_is_an_operators;
+          Alcotest.test_case "a cable as the walk law reads it" `Quick
+            test_a_cable_as_the_walk_law_reads_it;
         ] );
       ( "patchbay_toml_dead_values",
         [

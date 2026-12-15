@@ -105,6 +105,8 @@ let keeper_component name =
   then Error "invalid Keeper name"
   else Ok name
 
+let validate_keeper_name = keeper_component
+
 let goal_component id =
   match Goal_id_rule.validate id with
   | Ok () -> Ok id

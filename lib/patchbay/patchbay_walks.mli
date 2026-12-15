@@ -1,0 +1,96 @@
+(** The walks a patch declares in [[[walks]]] (RFC
+    a-patch-cable-runs-a-named-keeper-walk §3.1) and the save check that runs
+    the Rocq-extracted {!Patch_walk_laws.check} on them (§3.10, §3.11).
+
+    This piece declares walks only. No walk runs: a cable into a walk's
+    [in.run] is refused by {!Patchbay_signal.validate_graph}, and a cable
+    from a walk's out jack by the producer check of
+    {!Patchbay_toml.save_atomic}. [memory] and [review] are not read yet
+    (§6 layer 2): every walk has no memory and no reviewer. *)
+
+type walk = {
+  id : Patchbay_first_class.slug;
+      (** A [walk:<id>] address resolves only in the patch that declares
+          it. Two walks of one id in one patch are refused at save by the
+          law's [Duplicate_walk]. *)
+  keeper : string;
+      (** The Operator Keeper whose persona and runtime the walk borrows,
+          held to the rule a [keeper:<name>] address takes. *)
+  tools : Patch_walk_laws.walk_tool list;  (** In the order declared, each once. *)
+  instructions : string;
+}
+
+val walk_tool_name : Patch_walk_laws.walk_tool -> string
+(** The name a [tools] entry gives the tool. *)
+
+val walk_tool_of_name : string -> Patch_walk_laws.walk_tool option
+(** The tool {!walk_tool_name} gives this name; [None] for every other name. *)
+
+(** Why one [[[walks]]] table was refused. *)
+type parse_error =
+  | Unknown_key of string
+      (** Not [id], [keeper], [tools] or [instructions]. [memory] and
+          [review] are unknown here: their runtime does not exist yet, and a
+          walk that read them would send answers nobody reviewed. *)
+  | Duplicate_key of string
+  | Missing_id
+  | Missing_keeper
+  | Not_a_string of { key : string; got : string }
+      (** [key] is [tools[<i>]] for an entry of [tools]. [got] is the kind of
+          TOML value found. *)
+  | Not_a_string_array of { key : string; got : string }
+  | Invalid_id of string  (** {!Patchbay_first_class.validate_slug}'s reason. *)
+  | Invalid_keeper of string
+      (** {!Patchbay_first_class.validate_keeper_name}'s reason. *)
+  | Unknown_tool of string  (** A name {!walk_tool_of_name} does not know. *)
+  | Duplicate_tool of string
+
+val parse_error_to_string : parse_error -> string
+
+val parse_walk : (string * Otoml.t) list -> (walk, parse_error) result
+(** One [[[walks]]] table, from the key-value pairs of the table. [id] and
+    [keeper] are required; [tools] defaults to none and [instructions] to
+    the empty string. *)
+
+val to_toml : quote:(string -> string) -> walk -> string
+(** One [[[walks]]] table with every key, led by a blank line. [quote] makes
+    a TOML basic string of its argument. {!parse_walk} reads the table back
+    to the same walk. *)
+
+(** A Slack guest app as the law names one. Guest jacks land in §6 layer 3;
+    until then no cable names a guest app, and this type has no value. *)
+type guest_app = |
+
+type law_walk = string * Patchbay_first_class.slug
+(** A walk as the law names it: the id of the patch that declares it, and its
+    id there. *)
+
+type refusal = (law_walk, guest_app) Patch_walk_laws.refusal
+
+val law_cable :
+  patch_id:string ->
+  walks:walk list ->
+  Patchbay_signal.cable ->
+  (law_walk, guest_app) Patch_walk_laws.cable
+(** A cable of the patch [patch_id], whose walks are [walks], as the law
+    reads it.
+    - From [walk:<w>.out.answered], [out.blocked] or [out.failed]:
+      [From_walk ((patch_id, w), _)]. Every other source: [From_other].
+    - To [walk:<w>.in.run]: [To_walk_run (patch_id, w)].
+    - To [keeper:<k>.in.inbox] from a walk of [walks] whose [keeper] is
+      [k]: [To_host_inbox]. The inbox of any other Keeper, and every other
+      target: [To_other]. *)
+
+val check :
+  is_operator_keeper:(string -> bool) ->
+  (string * walk list * Patchbay_signal.cable list) list ->
+  refusal list
+(** {!Patch_walk_laws.check} over every given patch at once: each entry is a
+    patch id with its walks and cables. A walk's host is an operator when
+    [is_operator_keeper] holds for its [keeper]. *)
+
+val refused_patch : refusal -> string
+(** The id of the patch whose walk the refusal names. Every refusal names a
+    walk or a guest app, and no guest app exists. *)
+
+val refusal_to_string : refusal -> string

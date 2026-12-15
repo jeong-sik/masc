@@ -595,6 +595,7 @@ function clonePatch(patch: PatchbayPatch): PatchbayPatch {
     mounted: [...(patch.mounted ?? [])],
     bays: (patch.bays ?? []).map((bay) => ({ ...bay, modules: [...bay.modules] })),
     utilities: patch.utilities.map((u) => ({ ...u, branches: [...u.branches] })),
+    walks: patch.walks.map((w) => ({ ...w, tools: [...w.tools] })),
     cables: patch.cables.map((c) => ({ ...c })),
   }
 }

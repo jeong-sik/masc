@@ -264,16 +264,21 @@ type validation_error =
       filter_tool : string;
     }
   | Turnless_cycle of Patchbay_first_class.cycle_error
+  | Walk_not_running of { cable_id : string; walk_id : string }
+      (** The cable plugs into [walk:<walk_id>.in.run] of a walk the patch
+          declares. No walk runs yet, so nothing would deliver its events
+          (RFC a-patch-cable-runs-a-named-keeper-walk §6 layer 1). *)
 
 val validation_error_to_string : validation_error -> string
 
 val validate_graph :
   patch_id:string ->
   utilities:(Patchbay_first_class.slug * utility_spec) list ->
+  walks:Patchbay_first_class.slug list ->
   cables:cable list ->
   (unit, validation_error list) result
 (** Validate the patch [patch_id]: utility declarations, each cable's jacks against its
-    module and the declared utilities, the payload references the receiving
+    module and the declared utilities and [walks], the payload references the receiving
     port and the cable filter need, [Mod_tool] against [Filter_tool_name], and
     turnless cycles inside the patch. Jack, payload and cycle rules are
     {!Patchbay_first_class}'s; this function adds the cable id and the filter.

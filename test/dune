@@ -5773,7 +5773,15 @@
 (test
  (name test_patchbay_core)
  (modules test_patchbay_core)
- (libraries alcotest yojson masc.patchbay masc.patchbay_stage fs_compat unix))
+ (libraries
+  alcotest
+  yojson
+  otoml
+  masc.patchbay
+  masc.patchbay_stage
+  masc.patch_walk_laws
+  fs_compat
+  unix))
 
 (test
  (name test_keeper_group_instructions_prompt)

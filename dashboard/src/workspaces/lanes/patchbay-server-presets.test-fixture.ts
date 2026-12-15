@@ -19,6 +19,8 @@ for template_id, path in sorted(files):
     for utility in data.get('utilities', []):
         utilities.append(dict(id=utility['id'], kind=utility['kind'].upper(),
             gate=utility.get('gate'), branches=utility.get('branches', [])))
+    walks = [dict(id=w['id'], keeper=w['keeper'], tools=w.get('tools', []),
+        instructions=w.get('instructions', '')) for w in data.get('walks', [])]
     cables = [dict(id=c['id'], fromJack=c['from'], toJack=c['to'],
         wake=c.get('wake','now').upper(), whenFilter=c.get('when','any'),
         excludeActor=c.get('exclude_actor',False), gate=c.get('gate'))
@@ -26,7 +28,7 @@ for template_id, path in sorted(files):
     patch = dict(id=template_id, name=header['name'], description=header.get('description',''),
         enabled=header.get('enabled',True), operatorAuthority=header.get('operator_authority',False),
         archetype=header.get('archetype'), cover=header.get('cover'), toml=path.read_text(),
-        utilities=utilities,cables=cables)
+        utilities=utilities,walks=walks,cables=cables)
     groups = []
     if path.name == 'patch.toml':
         for group_path in sorted((path.parent / 'groups').glob('*.toml')):

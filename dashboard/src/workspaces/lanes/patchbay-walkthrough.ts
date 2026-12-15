@@ -315,6 +315,7 @@ export function createWalkthroughSandboxPatch(
     archetype: track.archetype,
     cover: track.cover,
     toml: '',
+    walks: [],
     utilities: [],
     cables: [],
   }

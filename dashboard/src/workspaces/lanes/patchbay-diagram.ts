@@ -58,6 +58,8 @@ function nodeShape(kind: PatchbayModuleKind, utility: PatchbayUtility | undefine
       return `[${text}]`
     case 'FUSION':
       return `{{${text}}}`
+    case 'WALK':
+      return `[/${text}/]`
     case 'UTILITY':
       if (utility === undefined) return `[${text}]`
       switch (utility.kind) {

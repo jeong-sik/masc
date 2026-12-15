@@ -14,6 +14,7 @@
   patchbay_signal
   patchbay_producer
   patchbay_jack_rings
+  patchbay_walks
   patchbay_toml
   patchbay_dock
   patchbay_reseat
@@ -30,6 +31,7 @@
   masc.patchbay_heard_at_laws
   ; Which deliveries follow one another with no Keeper choosing it.
   masc.patchbay_loop_laws
+  ; What a patch may declare as a walk and wire to it.
   masc.patch_walk_laws
   masc.patchbay_task_input
   masc.masc_board

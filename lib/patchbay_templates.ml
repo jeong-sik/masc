@@ -341,7 +341,7 @@ let fusion_template id validated =
      enabled=false;operator_authority=true;archetype=Some Patchbay_toml.Archetype_pipeline;
      cover=None;mounted=[FC.Mod_fusion slug];bays=[];
      utilities=List.map (fun (key, seat) -> key, `Fusion_seat seat) seats;
-     cables=ingress :: edges} in
+     walks=[]; cables=ingress :: edges} in
   Result.map_error Patchbay_toml.parse_error_to_string
     (Patchbay_toml.parse_toml ~id (Patchbay_toml.to_toml_string doc))
 

@@ -168,6 +168,8 @@ export function stageKindLabel(kind: PatchbayModuleKind): string {
       return '도구'
     case 'UTILITY':
       return '제어'
+    case 'WALK':
+      return 'walk'
   }
 }
 
@@ -218,6 +220,7 @@ export function stageCardName(
     case 'FUSION':
     case 'BOARD':
     case 'TOOL':
+    case 'WALK':
       return { title: name, sub: null }
   }
 }

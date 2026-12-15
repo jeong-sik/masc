@@ -1,0 +1,372 @@
+module FC = Patchbay_first_class
+module Laws = Patch_walk_laws
+
+type walk = {
+  id : FC.slug;
+  keeper : string;
+  tools : Laws.walk_tool list;
+  instructions : string;
+}
+
+(* The walk dispatcher binds each tool to its handler under this name
+   (RFC a-patch-cable-runs-a-named-keeper-walk §3.2). *)
+let walk_tool_name = function
+  | Laws.Web_search -> "masc_web_search"
+
+let walk_tool_of_name name =
+  List.find_opt
+    (fun tool -> String.equal (walk_tool_name tool) name)
+    Laws.all_walk_tools
+
+type parse_error =
+  | Unknown_key of string
+  | Duplicate_key of string
+  | Missing_id
+  | Missing_keeper
+  | Not_a_string of { key : string; got : string }
+  | Not_a_string_array of { key : string; got : string }
+  | Invalid_id of string
+  | Invalid_keeper of string
+  | Unknown_tool of string
+  | Duplicate_tool of string
+
+let parse_error_to_string = function
+  | Unknown_key key -> Printf.sprintf "unknown key '%s'" key
+  | Duplicate_key key -> Printf.sprintf "duplicate key '%s'" key
+  | Missing_id -> "missing required 'id'"
+  | Missing_keeper -> "missing required 'keeper'"
+  | Not_a_string { key; got } -> Printf.sprintf "%s must be a string, got %s" key got
+  | Not_a_string_array { key; got } ->
+      Printf.sprintf "%s must be an array of strings, got %s" key got
+  | Invalid_id reason -> "id: " ^ reason
+  | Invalid_keeper reason -> "keeper: " ^ reason
+  | Unknown_tool name ->
+      Printf.sprintf "tools: unknown walk tool '%s' (expected one of: %s)" name
+        (String.concat ", " (List.map walk_tool_name Laws.all_walk_tools))
+  | Duplicate_tool name -> Printf.sprintf "tools: '%s' is listed twice" name
+
+let value_kind = function
+  | Otoml.TomlString _ -> "string"
+  | Otoml.TomlInteger _ -> "integer"
+  | Otoml.TomlFloat _ -> "float"
+  | Otoml.TomlBoolean _ -> "boolean"
+  | Otoml.TomlOffsetDateTime _ -> "offset datetime"
+  | Otoml.TomlLocalDateTime _ -> "local datetime"
+  | Otoml.TomlLocalDate _ -> "local date"
+  | Otoml.TomlLocalTime _ -> "local time"
+  | Otoml.TomlArray _ -> "array"
+  | Otoml.TomlTable _ -> "table"
+  | Otoml.TomlInlineTable _ -> "inline table"
+  | Otoml.TomlTableArray _ -> "array of tables"
+
+let expect_string ~key = function
+  | Otoml.TomlString s -> Ok s
+  | ( Otoml.TomlInteger _
+    | Otoml.TomlFloat _
+    | Otoml.TomlBoolean _
+    | Otoml.TomlOffsetDateTime _
+    | Otoml.TomlLocalDateTime _
+    | Otoml.TomlLocalDate _
+    | Otoml.TomlLocalTime _
+    | Otoml.TomlArray _
+    | Otoml.TomlTable _
+    | Otoml.TomlInlineTable _
+    | Otoml.TomlTableArray _ ) as other ->
+      Error (Not_a_string { key; got = value_kind other })
+
+let expect_strings ~key = function
+  | Otoml.TomlArray items ->
+      let rec loop idx acc = function
+        | [] -> Ok (List.rev acc)
+        | item :: rest -> (
+            match expect_string ~key:(Printf.sprintf "%s[%d]" key idx) item with
+            | Ok s -> loop (idx + 1) (s :: acc) rest
+            | Error err -> Error err)
+      in
+      loop 0 [] items
+  | ( Otoml.TomlString _
+    | Otoml.TomlInteger _
+    | Otoml.TomlFloat _
+    | Otoml.TomlBoolean _
+    | Otoml.TomlOffsetDateTime _
+    | Otoml.TomlLocalDateTime _
+    | Otoml.TomlLocalDate _
+    | Otoml.TomlLocalTime _
+    | Otoml.TomlTable _
+    | Otoml.TomlInlineTable _
+    | Otoml.TomlTableArray _ ) as other ->
+      Error (Not_a_string_array { key; got = value_kind other })
+
+let tools_of_names names =
+  let rec loop acc = function
+    | [] -> Ok (List.rev acc)
+    | name :: rest -> (
+        match walk_tool_of_name name with
+        | None -> Error (Unknown_tool name)
+        | Some tool ->
+            if List.exists (Laws.walk_tool_eqb tool) acc then
+              Error (Duplicate_tool name)
+            else loop (tool :: acc) rest)
+  in
+  loop [] names
+
+let parse_walk entries =
+  let ( let* ) = Result.bind in
+  let rec read id keeper tools instructions = function
+    | [] -> (
+        match (id, keeper) with
+        | None, (None | Some _) -> Error Missing_id
+        | Some (_ : string), None -> Error Missing_keeper
+        | Some raw_id, Some raw_keeper ->
+            let* id =
+              Result.map_error (fun reason -> Invalid_id reason)
+                (FC.validate_slug raw_id)
+            in
+            let* keeper =
+              Result.map_error (fun reason -> Invalid_keeper reason)
+                (FC.validate_keeper_name raw_keeper)
+            in
+            let* tools = tools_of_names (Option.value tools ~default:[]) in
+            Ok
+              {
+                id;
+                keeper;
+                tools;
+                instructions = Option.value instructions ~default:"";
+              })
+    | (key, value) :: rest -> (
+        match key with
+        | "id" ->
+            if Option.is_some id then Error (Duplicate_key key)
+            else
+              let* v = expect_string ~key value in
+              read (Some v) keeper tools instructions rest
+        | "keeper" ->
+            if Option.is_some keeper then Error (Duplicate_key key)
+            else
+              let* v = expect_string ~key value in
+              read id (Some v) tools instructions rest
+        | "tools" ->
+            if Option.is_some tools then Error (Duplicate_key key)
+            else
+              let* v = expect_strings ~key value in
+              read id keeper (Some v) instructions rest
+        | "instructions" ->
+            if Option.is_some instructions then Error (Duplicate_key key)
+            else
+              let* v = expect_string ~key value in
+              read id keeper tools (Some v) rest
+        | unknown -> Error (Unknown_key unknown))
+  in
+  read None None None None entries
+
+let to_toml ~quote walk =
+  Printf.sprintf "\n[[walks]]\nid = %s\nkeeper = %s\ntools = [%s]\ninstructions = %s\n"
+    (quote (FC.slug_to_string walk.id))
+    (quote walk.keeper)
+    (String.concat ", "
+       (List.map (fun tool -> quote (walk_tool_name tool)) walk.tools))
+    (quote walk.instructions)
+
+type guest_app = |
+
+type law_walk = string * FC.slug
+
+type refusal = (law_walk, guest_app) Laws.refusal
+
+let equal_law_walk ((patch_a, walk_a) : law_walk) ((patch_b, walk_b) : law_walk) =
+  String.equal patch_a patch_b && FC.equal_slug walk_a walk_b
+
+let equal_guest_app (app : guest_app) (_ : guest_app) : bool =
+  match app with _ -> .
+
+(* Memory and review are read in §6 layer 2. Until then a walk keeps no
+   memory and has no reviewer, so the law sees exactly that. *)
+let law_decl ~is_operator_keeper ~patch_id walk : law_walk Laws.walk_decl =
+  {
+    Laws.wd_id = (patch_id, walk.id);
+    wd_host_is_operator = is_operator_keeper walk.keeper;
+    wd_tools = walk.tools;
+    wd_memory = Laws.Memory_none;
+    wd_review = None;
+  }
+
+let walk_end_of_port = function
+  | FC.Out_walk_answered -> Some Laws.Walk_answered
+  | FC.Out_walk_blocked -> Some Laws.Walk_blocked
+  | FC.Out_walk_failed -> Some Laws.Walk_failed
+  | FC.Out_all
+  | FC.Out_turn_closed
+  | FC.Out_approval_requested
+  | FC.Out_approval_approved
+  | FC.Out_approval_rejected
+  | FC.Out_task_submitted
+  | FC.Out_task_created
+  | FC.Out_task_claimed
+  | FC.Out_task_started
+  | FC.Out_task_done
+  | FC.Out_task_cancelled
+  | FC.Out_verdict_approved
+  | FC.Out_verdict_rejected
+  | FC.Out_group_all_idle
+  | FC.Out_goal_phase_changed
+  | FC.Out_goal_executing
+  | FC.Out_goal_verifying
+  | FC.Out_goal_awaiting_confirmation
+  | FC.Out_goal_completed
+  | FC.Out_goal_blocked
+  | FC.Out_goal_paused
+  | FC.Out_goal_dropped
+  | FC.Out_goal_criterion_reviewed
+  | FC.Out_fusion_settled
+  | FC.Out_fusion_degraded
+  | FC.Out_board_post_published
+  | FC.Out_board_comment_published
+  | FC.Out_board_upvoted
+  | FC.Out_schedule_tick
+  | FC.Out_addon_output _
+  | FC.Out_addon_action_completed _
+  | FC.Out_tool_called
+  | FC.Out_tool_succeeded
+  | FC.Out_tool_failed
+  | FC.Out_utility_fire
+  | FC.Out_switch_branch _ ->
+      None
+
+(* A walk port on another module, or another port on a walk, is refused by
+   the jack grammar before the law reads the cable. *)
+let law_source ~patch_id (jack : FC.out_jack) : (law_walk, guest_app) Laws.cable_source =
+  match jack.owner with
+  | FC.Mod_walk walk_id -> (
+      match walk_end_of_port jack.port with
+      | Some walk_end -> Laws.From_walk ((patch_id, walk_id), walk_end)
+      | None -> Laws.From_other)
+  | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
+  | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _
+  | FC.Mod_addon _ | FC.Mod_tool _ | FC.Mod_utility _ ->
+      Laws.From_other
+
+(* The Keeper whose inbox the source walk may answer into: the walk's own
+   host. The source walk is a walk of this patch, as every walk address
+   resolves only in the patch that declares it. *)
+let leaves_walk_hosted_by ~walks ~keeper
+    (source : (law_walk, guest_app) Laws.cable_source) =
+  match source with
+  | Laws.From_walk ((_, walk_id), (_ : Laws.walk_out)) ->
+      List.exists
+        (fun walk -> FC.equal_slug walk.id walk_id && String.equal walk.keeper keeper)
+        walks
+  | Laws.From_guest_message (_ : guest_app) -> .
+  | Laws.From_other -> false
+
+let law_target ~patch_id ~walks ~source (jack : FC.in_jack) :
+    (law_walk, guest_app) Laws.cable_target =
+  match jack.target with
+  | FC.Mod_walk walk_id -> (
+      match jack.port with
+      | FC.In_walk_run -> Laws.To_walk_run (patch_id, walk_id)
+      | FC.In_keeper_inbox | FC.In_group_dispatch_one | FC.In_group_route_owner
+      | FC.In_group_broadcast | FC.In_group_quorum _ | FC.In_fusion_deliberate
+      | FC.In_addon_refresh | FC.In_addon_act _ | FC.In_utility_trigger ->
+          Laws.To_other)
+  | FC.Mod_keeper keeper -> (
+      match jack.port with
+      | FC.In_keeper_inbox ->
+          if leaves_walk_hosted_by ~walks ~keeper source then Laws.To_host_inbox
+          else Laws.To_other
+      | FC.In_group_dispatch_one | FC.In_group_route_owner | FC.In_group_broadcast
+      | FC.In_group_quorum _ | FC.In_fusion_deliberate | FC.In_addon_refresh
+      | FC.In_addon_act _ | FC.In_utility_trigger | FC.In_walk_run ->
+          Laws.To_other)
+  | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks | FC.Mod_verifier
+  | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_addon _
+  | FC.Mod_tool _ | FC.Mod_utility _ ->
+      Laws.To_other
+
+let law_cable ~patch_id ~walks (cable : Patchbay_signal.cable) =
+  let source = law_source ~patch_id cable.from_jack in
+  {
+    Laws.cable_from = source;
+    cable_to = law_target ~patch_id ~walks ~source cable.to_jack;
+  }
+
+let check ~is_operator_keeper patches =
+  let decls =
+    List.concat_map
+      (fun (patch_id, walks, (_ : Patchbay_signal.cable list)) ->
+        List.map (law_decl ~is_operator_keeper ~patch_id) walks)
+      patches
+  in
+  let cables =
+    List.concat_map
+      (fun (patch_id, walks, cables) ->
+        List.map (law_cable ~patch_id ~walks) cables)
+      patches
+  in
+  Laws.check equal_law_walk equal_guest_app decls cables
+
+let refused_walk : refusal -> law_walk = function
+  | Laws.Duplicate_walk w
+  | Laws.Host_not_operator w
+  | Laws.Digest_sends_outside w
+  | Laws.Digest_answer_elsewhere w
+  | Laws.Review_missing w
+  | Laws.Reviewer_has_review w
+  | Laws.Reviewer_sends_outside w
+  | Laws.Reviewer_wired w
+  | Laws.Unknown_walk w
+  | Laws.Guest_walk_unreviewed w
+  | Laws.Guest_walk_other_input w
+  | Laws.Guest_answer_twice w
+  | Laws.Guest_answer_elsewhere w ->
+      w
+  | Laws.Guest_message_not_to_walk (_ : guest_app) -> .
+  | Laws.Guest_message_twice (_ : guest_app) -> .
+  | Laws.Reply_not_from_guest_walk (_ : guest_app) -> .
+
+let refused_patch refusal = fst (refused_walk refusal)
+
+let refusal_to_string (refusal : refusal) =
+  let patch_id, walk_id = refused_walk refusal in
+  let walk = Printf.sprintf "walk:%s of patch '%s'" (FC.slug_to_string walk_id) patch_id in
+  match refusal with
+  | Laws.Duplicate_walk _ -> Printf.sprintf "%s is declared more than once" walk
+  | Laws.Host_not_operator _ ->
+      Printf.sprintf "%s borrows a Keeper that is not a registered Operator Keeper"
+        walk
+  | Laws.Digest_sends_outside _ ->
+      Printf.sprintf
+        "%s reads the memory digest and holds a tool that sends text outside masc"
+        walk
+  | Laws.Digest_answer_elsewhere _ ->
+      Printf.sprintf
+        "%s reads the memory digest, and its out.answered goes somewhere other \
+         than its own Keeper's inbox"
+        walk
+  | Laws.Review_missing _ ->
+      Printf.sprintf "%s names a reviewer the patch does not declare" walk
+  | Laws.Reviewer_has_review _ ->
+      Printf.sprintf "%s reviews another walk and names a reviewer of its own" walk
+  | Laws.Reviewer_sends_outside _ ->
+      Printf.sprintf
+        "%s reviews another walk and holds a tool that sends text outside masc"
+        walk
+  | Laws.Reviewer_wired _ ->
+      Printf.sprintf "%s reviews another walk, and a cable plugs into its jacks" walk
+  | Laws.Unknown_walk _ ->
+      Printf.sprintf "a cable names %s, which the patch does not declare" walk
+  | Laws.Guest_walk_unreviewed _ ->
+      Printf.sprintf "%s answers Slack guests and names no reviewer" walk
+  | Laws.Guest_walk_other_input _ ->
+      Printf.sprintf
+        "%s answers Slack guests, and another cable plugs into its in.run" walk
+  | Laws.Guest_answer_twice _ ->
+      Printf.sprintf "%s answers Slack guests on more than one cable" walk
+  | Laws.Guest_answer_elsewhere _ ->
+      Printf.sprintf
+        "%s answers Slack guests, and its out.answered goes somewhere other than \
+         its guest's reply jack"
+        walk
+  | Laws.Guest_message_not_to_walk (_ : guest_app) -> .
+  | Laws.Guest_message_twice (_ : guest_app) -> .
+  | Laws.Reply_not_from_guest_walk (_ : guest_app) -> .

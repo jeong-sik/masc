@@ -32,8 +32,12 @@ type patch_doc = {
   mounted : Patchbay_first_class.module_addr list;
   bays : Patchbay_bay_layout.bay_pin list;
   utilities : (Patchbay_first_class.slug * Patchbay_signal.utility_spec) list;
+  walks : Patchbay_walks.walk list;
   cables : Patchbay_signal.cable list;
 }
+
+let walk_ids (walks : Patchbay_walks.walk list) =
+  List.map (fun (walk : Patchbay_walks.walk) -> walk.id) walks
 
 let is_cover_path_char = function
   | 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '.' | '_' | '/' | '-' -> true
@@ -845,6 +849,14 @@ let parse_cable idx entries =
   in
   walk None None None None None None None entries
 
+let parse_walk idx entries =
+  Result.map_error
+    (fun err ->
+      Invalid_schema
+        (Printf.sprintf "[[walks]][%d]: %s" idx
+           (Patchbay_walks.parse_error_to_string err)))
+    (Patchbay_walks.parse_walk entries)
+
 let map_indexed_result fn items =
   let rec loop idx acc = function
     | [] -> Ok (List.rev acc)
@@ -855,16 +867,21 @@ let map_indexed_result fn items =
   in
   loop 0 [] items
 
-let needs_operator_authority cables =
-  List.exists
-    (fun (cable : Patchbay_signal.cable) ->
-      Patchbay_first_class.requires_operator_authority_in_port cable.to_jack.port)
-    cables
+(* What only an Operator declares (RFC a-patch-cable-runs-a-named-keeper-walk
+   §3.10): a walk, which runs a Keeper's persona and runtime, and a cable into
+   a port that acts on an event or runs on it. *)
+let declares_operator_parts ~(walks : Patchbay_walks.walk list) ~cables =
+  (not (List.is_empty walks))
+  || List.exists
+       (fun (cable : Patchbay_signal.cable) ->
+         Patchbay_first_class.requires_operator_authority_in_port cable.to_jack.port)
+       cables
 
-let has_operator_authority_cable (doc : patch_doc) =
-  needs_operator_authority doc.cables
+let needs_operator_authority (doc : patch_doc) =
+  declares_operator_parts ~walks:doc.walks ~cables:doc.cables
 
-let operator_cable_ports = "in.act:<action_id>, in.deliberate or in.run"
+let operator_parts =
+  "[[walks]] or in.act:<action_id>, in.deliberate or in.run cables"
 
 (* A card placed by [patch].mounted or [[bays]] for a utility or a walk the
    patch does not declare has no kind to draw and no jacks to wire. *)
@@ -938,13 +955,10 @@ let check_placed_utilities ~utilities ~mounted ~bays =
               where
               (Patchbay_first_class.slug_to_string slug)))
 
-(* No patch declares a walk until [[walks]] lands (RFC
-   a-patch-cable-runs-a-named-keeper-walk §6 layer 1), so every placed walk
-   card is refused. *)
-let check_placed_walks ~mounted ~bays =
+let check_placed_walks ~walks ~mounted ~bays =
+  let declared slug = List.exists (Patchbay_first_class.equal_slug slug) (walk_ids walks) in
   match
-    first_undeclared_placement ~slug_of_addr:walk_slug_of_addr
-      ~declared:(fun (_ : Patchbay_first_class.slug) -> false)
+    first_undeclared_placement ~slug_of_addr:walk_slug_of_addr ~declared
       ~mounted ~bays
   with
   | None -> Ok ()
@@ -962,7 +976,7 @@ let parse_toml ~id content =
       match Otoml_strings.parse content with
       | Error msg -> Error (Invalid_toml msg)
       | Ok (Otoml.TomlTable pairs) ->
-          let rec walk header utilities cables bays = function
+          let rec walk header utilities walks cables bays = function
             | [] -> (
                 match header with
                 | None ->
@@ -976,22 +990,24 @@ let parse_toml ~id content =
                       cover,
                       mounted ) -> (
                     let utilities = Option.value utilities ~default:[] in
+                    let walks = Option.value walks ~default:[] in
                     let cables = Option.value cables ~default:[] in
                     let bays = Option.value bays ~default:[] in
                     if Patchbay_fusion_wiring.presets ~utilities <> [] && not operator_authority then
                       Error (Invalid_schema "Fusion seats require [patch].operator_authority = true")
                     else if
-                      needs_operator_authority cables && not operator_authority
+                      declares_operator_parts ~walks ~cables
+                      && not operator_authority
                     then
                       Error
                         (Invalid_schema
                            (Printf.sprintf
-                              "patches declaring %s cables must set [patch].operator_authority = true"
-                              operator_cable_ports))
+                              "patches declaring %s must set [patch].operator_authority = true"
+                              operator_parts))
                     else
                       match
                         Result.bind (check_placed_utilities ~utilities ~mounted ~bays) (fun () ->
-                          Result.bind (check_placed_walks ~mounted ~bays) (fun () ->
+                          Result.bind (check_placed_walks ~walks ~mounted ~bays) (fun () ->
                             Result.map_error (fun msg -> Invalid_schema msg)
                               (Patchbay_fusion_wiring.check ~utilities ~cables)))
                       with
@@ -999,7 +1015,7 @@ let parse_toml ~id content =
                       | Ok () -> (
                           match
                             Patchbay_signal.validate_graph ~patch_id:valid_id
-                              ~utilities ~cables
+                              ~utilities ~walks:(walk_ids walks) ~cables
                           with
                           | Error errs -> Error (Invalid_graph errs)
                           | Ok () ->
@@ -1015,6 +1031,7 @@ let parse_toml ~id content =
                                   mounted;
                                   bays;
                                   utilities;
+                                  walks;
                                   cables;
                                 })))
             | (key, value) :: rest -> (
@@ -1026,7 +1043,7 @@ let parse_toml ~id content =
                       match value with
                       | Otoml.TomlTable entries ->
                           Result.bind (parse_header entries) (fun h ->
-                              walk (Some h) utilities cables bays rest)
+                              walk (Some h) utilities walks cables bays rest)
                       | ( Otoml.TomlString _
                         | Otoml.TomlInteger _
                         | Otoml.TomlFloat _
@@ -1052,7 +1069,16 @@ let parse_toml ~id content =
                         (fun tbls ->
                           Result.bind (map_indexed_result parse_utility tbls)
                             (fun us ->
-                              walk header (Some us) cables bays rest))
+                              walk header (Some us) walks cables bays rest))
+                | "walks" ->
+                    if Option.is_some walks then
+                      Error (Invalid_schema "duplicate [[walks]] section")
+                    else
+                      Result.bind (expect_table_array ~ctx:"[[walks]]" value)
+                        (fun tbls ->
+                          Result.bind (map_indexed_result parse_walk tbls)
+                            (fun ws ->
+                              walk header utilities (Some ws) cables bays rest))
                 | "cables" ->
                     if Option.is_some cables then
                       Error (Invalid_schema "duplicate [[cables]] section")
@@ -1061,7 +1087,7 @@ let parse_toml ~id content =
                         (fun tbls ->
                           Result.bind (map_indexed_result parse_cable tbls)
                             (fun cs ->
-                              walk header utilities (Some cs) bays rest))
+                              walk header utilities walks (Some cs) bays rest))
                 | "bays" ->
                     if Option.is_some bays then
                       Error (Invalid_schema "duplicate [[bays]] section")
@@ -1069,7 +1095,7 @@ let parse_toml ~id content =
                       Result.bind
                         (map_layout_err (Patchbay_bay_layout.bays_of_toml value))
                         (fun pins ->
-                          walk header utilities cables (Some pins) rest)
+                          walk header utilities walks cables (Some pins) rest)
                 | unknown ->
                     Error
                       (Invalid_schema
@@ -1077,7 +1103,7 @@ let parse_toml ~id content =
                             "unexpected top-level key '%s' in patch TOML"
                             unknown)))
           in
-          walk None None None None pairs
+          walk None None None None None pairs
       | Ok
           (( Otoml.TomlString _
            | Otoml.TomlInteger _
@@ -1179,6 +1205,10 @@ let to_toml_string (doc : patch_doc) =
                (render_string_array rendered)))
     doc.utilities;
   List.iter
+    (fun walk ->
+      Buffer.add_string buf (Patchbay_walks.to_toml ~quote:quote_toml_string walk))
+    doc.walks;
+  List.iter
     (fun (cable : Patchbay_signal.cable) ->
       Buffer.add_string buf
         (Printf.sprintf
@@ -1214,22 +1244,26 @@ let auth_error_to_string = function
         "protected_patch_immutable_by_keeper: patch '%s' requires Operator authority"
         id
 
+let operator_parts_need_operator =
+  Operator_authority_required
+    (Printf.sprintf "declaring %s requires Operator (CanAdmin)" operator_parts)
+
 let is_protected (doc : patch_doc) =
   doc.operator_authority || Patchbay_fusion_wiring.presets ~utilities:doc.utilities <> []
-  || needs_operator_authority doc.cables
+  || needs_operator_authority doc
 
 let authorize_write ~caller ~existing ~(candidate : patch_doc) =
   if Patchbay_fusion_wiring.presets ~utilities:candidate.utilities <> [] && not candidate.operator_authority then
     Error (Operator_authority_required "Fusion seats require operator_authority = true")
   else if
-    needs_operator_authority candidate.cables
+    needs_operator_authority candidate
     && not candidate.operator_authority
   then
     Error
       (Operator_authority_required
          (Printf.sprintf
-            "patches declaring %s cables must set operator_authority = true"
-            operator_cable_ports))
+            "patches declaring %s must set operator_authority = true"
+            operator_parts))
   else
     match caller with
     | Operator -> Ok ()
@@ -1242,11 +1276,8 @@ let authorize_write ~caller ~existing ~(candidate : patch_doc) =
               Error
                 (Operator_authority_required
                    "setting operator_authority = true requires Operator (CanAdmin)")
-            else if needs_operator_authority candidate.cables then
-              Error
-                (Operator_authority_required
-                   (Printf.sprintf "wiring %s cables requires Operator (CanAdmin)"
-                      operator_cable_ports))
+            else if needs_operator_authority candidate then
+              Error operator_parts_need_operator
             else
               Ok ())
 
@@ -1637,17 +1668,18 @@ let validate_produced_cables (doc : patch_doc) =
   | [] -> Ok ()
   | _ :: _ as errs -> Error errs
 
-(* Why a save did not write. [Save_rejected] and [Save_unproduced_cables] are
-   about the patch the caller sent; [Save_storage_failed] is about the disk
-   under the patches directory. *)
+(* Why a save did not write. [Save_rejected], [Save_unproduced_cables] and
+   [Save_walk_refused] are about the patch the caller sent;
+   [Save_storage_failed] is about the disk under the patches directory. *)
 type storage_step = Read_patches_dir | Make_patches_dir | Write_patch_file
 
 type save_error =
   | Save_rejected of string
   | Save_unproduced_cables of unproduced_cable list
+  | Save_walk_refused of Patchbay_walks.refusal list
   | Save_storage_failed of { step : storage_step; detail : string }
 
-let save_atomic ~config_root ~caller ~existing ~group_members
+let save_atomic ~config_root ~caller ~existing ~group_members ~is_operator_keeper
     (doc : patch_doc) =
   match validate_patch_id doc.id with
   | Error msg -> Error (Save_rejected msg)
@@ -1661,7 +1693,8 @@ let save_atomic ~config_root ~caller ~existing ~group_members
         | Ok () -> (
             match
               Patchbay_signal.validate_graph ~patch_id:valid_id
-                ~utilities:doc.utilities ~cables:doc.cables
+                ~utilities:doc.utilities ~walks:(walk_ids doc.walks)
+                ~cables:doc.cables
             with
             | Error errs ->
                 Error
@@ -1734,14 +1767,37 @@ let save_atomic ~config_root ~caller ~existing ~group_members
                                         (Save_rejected
                                            (Patchbay_loop.loop_to_string steps))
                                 in
+                                (* The walk laws over the same patches. Only
+                                   a refusal naming a walk of this patch
+                                   refuses the save. *)
+                                let walk_laws () =
+                                  match
+                                    List.filter
+                                      (fun refusal ->
+                                        String.equal
+                                          (Patchbay_walks.refused_patch refusal)
+                                          valid_id)
+                                      (Patchbay_walks.check ~is_operator_keeper
+                                         (List.map
+                                            (fun (p : patch_doc) ->
+                                              (p.id, p.walks, p.cables))
+                                            (normalized :: peer_enabled)))
+                                  with
+                                  | [] -> Ok ()
+                                  | _ :: _ as refusals ->
+                                      Error (Save_walk_refused refusals)
+                                in
+                                let after_cycles () =
+                                  Result.bind (no_loop ()) walk_laws
+                                in
                                 match
                                   Patchbay_first_class.validate_turnless_cycles
                                     union_edges
                                 with
-                                | Ok () -> no_loop ()
+                                | Ok () -> after_cycles ()
                                 | Error cycles -> (
                                     match cycles_naming ~patch_id:valid_id cycles with
-                                    | [] -> no_loop ()
+                                    | [] -> after_cycles ()
                                     | _ :: _ as own ->
                                         Error (Save_rejected (cycles_to_string own))))
                         in

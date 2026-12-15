@@ -477,7 +477,8 @@ let test_saving_refuses_the_patch_that_closes_a_loop () =
   with_temp_dir (fun config_root ->
       let save doc =
         Patchbay_toml.save_atomic ~config_root ~caller:Patchbay_toml.Operator
-          ~existing:None ~group_members:apart doc
+          ~existing:None ~group_members:apart
+          ~is_operator_keeper:(fun (_ : string) -> false) doc
       in
       let there =
         read_patch ~id:"there"
@@ -493,6 +494,9 @@ let test_saving_refuses_the_patch_that_closes_a_loop () =
            Alcotest.failf "the first patch closes nothing: %s" reason
        | Error (Patchbay_toml.Save_storage_failed { detail; step = _ }) ->
            Alcotest.failf "the first patch was not written: %s" detail
+       | Error (Patchbay_toml.Save_walk_refused refusals) ->
+           Alcotest.failf "unexpected walk refusal: %s"
+             (String.concat "; " (List.map Patchbay_walks.refusal_to_string refusals))
        | Error (Patchbay_toml.Save_unproduced_cables cables) ->
            Alcotest.failf "the first patch names a jack no event rings: %s"
              (String.concat "; " (List.map Patchbay_toml.unproduced_cable_to_string cables)));
@@ -513,6 +517,9 @@ let test_saving_refuses_the_patch_that_closes_a_loop () =
              ]
        | Error (Patchbay_toml.Save_storage_failed { detail; step = _ }) ->
            Alcotest.failf "the second patch was not read: %s" detail
+       | Error (Patchbay_toml.Save_walk_refused refusals) ->
+           Alcotest.failf "unexpected walk refusal: %s"
+             (String.concat "; " (List.map Patchbay_walks.refusal_to_string refusals))
        | Error (Patchbay_toml.Save_unproduced_cables cables) ->
            Alcotest.failf "the second patch names a jack no event rings: %s"
              (String.concat "; " (List.map Patchbay_toml.unproduced_cable_to_string cables))
@@ -523,6 +530,9 @@ let test_saving_refuses_the_patch_that_closes_a_loop () =
           Alcotest.failf "a carry cable is no step of a loop: %s" reason
       | Error (Patchbay_toml.Save_storage_failed { detail; step = _ }) ->
           Alcotest.failf "the carry patch was not written: %s" detail
+      | Error (Patchbay_toml.Save_walk_refused refusals) ->
+          Alcotest.failf "unexpected walk refusal: %s"
+            (String.concat "; " (List.map Patchbay_walks.refusal_to_string refusals))
       | Error (Patchbay_toml.Save_unproduced_cables cables) ->
           Alcotest.failf "the carry patch names a jack no event rings: %s"
             (String.concat "; " (List.map Patchbay_toml.unproduced_cable_to_string cables)))

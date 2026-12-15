@@ -584,6 +584,10 @@ class ShowSlot:
 
     def to_public(self, start_ts: int, end_ts: int, credits: dict[str, str]) -> dict:
         credit = self.credit or (credits.get(self.host, self.host) if self.host else None)
+        # A hosted programme leaves `format` out. The script desk hashes this
+        # projection into its programme identity, so a new key would cancel
+        # every draft written before the upgrade.
+        shape = {"format": self.format.value} if self.format is SlotFormat.READING else {}
         return {
             "index": self.index,
             "start": start_ts,
@@ -597,7 +601,7 @@ class ShowSlot:
             "aim": self.aim,
             "sound": self.sound,
             "panelist_credits": [credits.get(p, p) for p in self.panelists],
-            "format": self.format.value,
+            **shape,
         }
 
     def to_keeper(self, start_ts: int, end_ts: int, credits: dict[str, str]) -> dict:

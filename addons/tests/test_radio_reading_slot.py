@@ -11,7 +11,9 @@ from datetime import datetime
 import json
 import os
 from pathlib import Path
+import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -25,9 +27,11 @@ for p in (str(RADIO_DIR), str(ADDONS_DIR)):
         sys.path.insert(0, p)
 
 from air import AirEngine
-from models import LiveConfig, ShiftStatus, SignalKind, SlotFormat, StationConfig
+from models import LiveConfig, ShiftStatus, ShowSlot, SignalKind, SlotFormat, StationConfig
 from search import TrackSearcher
+from station_breaks import Rotation, StationBreaks, StationClip
 from store import RadioStore
+import voice_buffer
 from worker import TOOL_SPECS, RadioWorker
 
 try:
@@ -185,6 +189,24 @@ class ReadingSlotParseTest(unittest.TestCase):
             with self.subTest(extra=extra), self.assertRaises(ValueError):
                 StationConfig.parse_show_slots([{**base, **extra}], default_host=None)
 
+    def test_a_slot_cannot_be_built_as_a_reading_with_a_host(self):
+        with self.assertRaises(ValueError):
+            ShowSlot(index=0, start_hour=0, end_hour=2, title="Books", host="host-a", format=SlotFormat.READING)
+        with self.assertRaises(ValueError):
+            ShowSlot(index=0, start_hour=0, end_hour=2, title="Books", panelists=("guest-c",),
+                     format=SlotFormat.READING)
+
+    def test_a_hosted_programme_keeps_its_public_shape(self):
+        # The script desk hashes this projection into its programme identity.
+        # A new key would cancel every draft written before the upgrade.
+        [show] = StationConfig.parse_show_slots(
+            [{"start_hour": 18, "end_hour": 20, "title": "Talk", "host": "host-a"}], default_host=None,
+        )
+        self.assertEqual(set(show.to_public(0, 1, {})), {
+            "index", "start", "end", "start_hour", "end_hour", "title", "credit",
+            "concept", "topic", "aim", "sound", "panelist_credits",
+        })
+
     def test_an_empty_panel_list_is_not_a_panel(self):
         slots = StationConfig.parse_show_slots(
             [{"start_hour": 0, "end_hour": 2, "title": "Books", "format": "reading", "panelists": []}],
@@ -254,6 +276,32 @@ class ReadingSlotOnAirTest(unittest.IsolatedAsyncioTestCase):
         row = station.store.get_shift_by_id(booked["structuredContent"]["shift"]["id"])
         assert row is not None
         self.assertEqual(row["status"], ShiftStatus.SUPERSEDED.value)
+        station.clock.now = kst(14, 1, 58)
+        await station.air.tick()
+        for kind in (SignalKind.SHIFT_START, SignalKind.SHIFT_CLOSING, SignalKind.BREAK_DUE,
+                     SignalKind.BREAK_REMINDER):
+            self.assertFalse(station.signals(kind), kind)
+
+    async def test_a_runtime_switch_to_a_reading_also_drops_the_booking(self):
+        station = Station(self, None, kst(13, 22))
+        invited = await station.keeper("host-a", "radio_shifts", {
+            "action": "book", "channel": "main", "slot_index": 0, "host": "host-b", "date": NIGHT,
+        })
+        shift_id = invited["structuredContent"]["shift"]["id"]
+        await station.keeper("host-b", "radio_shifts", {"action": "accept", "shift_id": shift_id})
+        switched = await station.operator("radio_configure", {
+            "action": "set_schedule", "channel_id": "main",
+            "slots": [
+                {"index": 0, "start_hour": 0, "end_hour": 2, "title": "Books at Night", "format": "reading"},
+                {"index": 1, "start_hour": 18, "end_hour": 20, "title": "Evening Talk", "host": "host-a"},
+            ],
+        })
+        self.assertEqual(switched["structuredContent"]["status"], "confirmed", switched)
+        station.clock.now = kst(14, 0, 10)
+        await station.air.tick()
+        row = station.store.get_shift_by_id(shift_id)
+        assert row is not None
+        self.assertEqual(row["status"], ShiftStatus.SUPERSEDED.value)
         self.assertFalse(station.signals(SignalKind.SHIFT_START))
 
     async def test_an_invitation_made_before_the_hour_became_a_reading_cannot_be_accepted(self):
@@ -294,7 +342,7 @@ class ReadingSlotOnAirTest(unittest.IsolatedAsyncioTestCase):
         night = next(row for row in rows if row["start_hour"] == 0)
         self.assertEqual((night["format"], night["credit"]), ("reading", STATION_NAME))
         day = next(row for row in rows if row["start_hour"] == 18)
-        self.assertEqual(day["format"], "hosted")
+        self.assertNotIn("format", day)
         self.assertNotEqual(day["credit"], STATION_NAME)
 
 
@@ -314,6 +362,20 @@ class ReadingSlotStoreTest(unittest.IsolatedAsyncioTestCase):
         show, _, _ = station.main().current_show(station.clock(), station.config.station.tz())
         assert show is not None
         self.assertEqual((show.format, show.host), (SlotFormat.READING, None))
+
+    async def test_clearing_the_runtime_schedule_restores_the_station_toml_slot(self):
+        station = Station(self, "reading", kst(14, 0, 10))
+        await station.operator("radio_configure", {
+            "action": "set_schedule", "channel_id": "main",
+            "slots": [{"index": 0, "start_hour": 0, "end_hour": 2, "title": "Night Talk"}],
+        })
+        tz = station.config.station.tz()
+        self.assertEqual(station.main().active_host(station.clock(), tz), "host-a")
+        await station.operator("radio_configure", {"action": "clear_schedule", "channel_id": "main"})
+        show, _, _ = station.main().current_show(station.clock(), tz)
+        assert show is not None
+        self.assertEqual((show.title, show.format), ("Books at Night", SlotFormat.READING))
+        self.assertIsNone(station.main().active_host(station.clock(), tz))
 
     def test_the_configure_tool_offers_the_format(self):
         _, schema = TOOL_SPECS["radio_configure"]
@@ -386,12 +448,150 @@ class ReadingSlotHttpTest(unittest.IsolatedAsyncioTestCase):
         status, _ = await self.request()
         self.assertEqual(status, 201)
 
+    @unittest.skipUnless(voice_buffer.AESGCM, "cryptography is optional")
+    async def test_a_request_left_from_the_last_programme_does_not_hold_back_timed_clips(self):
+        self.station.clock.now = kst(14, 0, 29) + 51
+        day = (kst(14, 0), kst(15, 0))
+        clips = [
+            StationClip("Station ID", "Station ID", "station-id.mp3", 9, None),
+            StationClip("Our music", "Station original", "station-music.mp3", 34, 5, Rotation("original")),
+            StationClip("Top of half-hour ad", "Sponsor message", "station-ad.mp3", 12, None,
+                        Rotation("ad", start=day[0], end=day[1], minute=30)),
+        ]
+        for clip in clips:
+            (self.station.store.audio_dir / clip.filename).write_bytes(b"ID3" + clip.filename.encode())
+        self.station.air.breaks = StationBreaks(self.station.store.audio_dir, clips)
+        # Accepted at 23:58 in the hosted hour. It waits for the 02:00 presenter.
+        self.station.store.add_listener_request(
+            channel="main", listener_name="Min", query_text="Ryuichi Sakamoto", now=kst(13, 23, 58),
+        )
+        await self.station.air.tick()
+        first = await (await self.client.get("/on-air?ch=main", headers=LOCAL)).json()
+        self.assertEqual(first["playing"]["title"], "Station ID")
+        # Receivers prefetch the ad itself, not a substitute.
+        self.assertEqual(self.station.air.breaks.upcoming["main"].clip.filename, "station-ad.mp3")
+        self.assertIn("next_voice_id", first)
+        self.station.clock.now = first["playing"]["ends_at"]
+        await self.station.air.tick()
+        then = await (await self.client.get("/on-air?ch=main", headers=LOCAL)).json()
+        self.assertEqual(then["playing"]["title"], "Top of half-hour ad")
+        self.assertTrue(self.station.store.has_pending_listener_request("main"))
+
     async def test_the_receiver_names_the_station_and_the_format(self):
         on_air = await (await self.client.get("/on-air?ch=main", headers=LOCAL)).json()
         self.assertEqual((on_air["show"]["format"], on_air["show"]["credit"]), ("reading", STATION_NAME))
         station = await (await self.client.get("/station", headers=LOCAL)).json()
         main = next(ch for ch in station["channels"] if ch["id"] == "main")
         self.assertEqual(main["credit"], STATION_NAME)
+
+
+FORM_HARNESS = r"""
+const fs = require("fs");
+const vm = require("vm");
+const assert = require("assert");
+
+async function main() {
+  const els = new Map();
+  const makeEl = (id) => {
+    const el = {
+      id, hidden: false, disabled: false, value: "", textContent: "", className: "",
+      href: "", type: "", dataset: {}, style: {}, children: [], listeners: {},
+      classList: { toggle() {}, add() {}, remove() {}, contains() { return false; } },
+      addEventListener(ev, fn) { (this.listeners[ev] ||= []).push(fn); },
+      appendChild(c) { this.children.push(c); return c; },
+      setAttribute() {}, getAttribute() { return null; }, removeAttribute() {}, focus() {},
+    };
+    if (id) els.set(id, el);
+    return el;
+  };
+  ["request-form", "request-submit", "req-feedback", "req-query", "req-listener", "req-note",
+   "req-track-id", "req-video", "discover-results", "discover-status"].forEach(makeEl);
+  const polls = [];
+  let reading = false;
+  let answer = () => Promise.resolve({ ok: true, status: 201, json: async () => ({ accepted: true }) });
+  const ctx = {
+    window: null,
+    document: {
+      title: "", getElementById: (id) => els.get(id) || makeEl(id),
+      querySelectorAll: () => [], createElement: () => makeEl(""),
+    },
+    location: { search: "", href: "http://127.0.0.1:19425/" },
+    history: { replaceState() {} },
+    navigator: { language: "en-US" },
+    URL, URLSearchParams, AbortController, Date, Math, Number, String, Array, Set, JSON, Promise, Error,
+    encodeURIComponent,
+    setTimeout: () => 1, clearTimeout: () => {},
+    setInterval: (fn, ms) => { if (ms === 3000) polls.push(fn); return 1; },
+    RadioPlayer: { sync() {}, stop() {} },
+    fetch: (path) => {
+      if (path === "/request") return answer();
+      if (path.startsWith("/station")) {
+        return Promise.resolve({ ok: true, status: 200, json: async () => ({
+          station: { name: "FM", motto: "", language: "ko" }, selected_channel: "main", channels: [], schedule: [] }) });
+      }
+      if (path.startsWith("/on-air")) {
+        return Promise.resolve({ ok: true, status: 200, json: async () => ({
+          channel: { id: "main", name: "Main", frequency: "FM" }, state: "live",
+          show: reading ? { title: "Books", start: 100, format: "reading" } : { title: "Talk", start: 100 },
+          up_next: [], reactions: {} }) });
+      }
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({ items: [], next_before: null }) });
+    },
+  };
+  ctx.window = ctx;
+  vm.runInNewContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
+  const settle = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r)); };
+  const poll = async () => { polls.forEach((fn) => fn()); await settle(); };
+  const submit = () => els.get("request-form").listeners.submit[0]({ preventDefault() {} });
+  const button = els.get("request-submit");
+  const notice = els.get("req-feedback");
+  const query = els.get("req-query");
+  const closed = "낭독 시간에는 신청을 받지 않습니다.";
+  await settle();
+  assert.deepStrictEqual([button.disabled, notice.textContent], [false, ""], "hosted");
+
+  reading = true; await poll();
+  assert.deepStrictEqual([button.disabled, notice.textContent], [true, closed], "reading began");
+  query.value = "Sakamoto";
+  query.listeners.input[0]({});
+  assert.strictEqual(notice.textContent, closed, "typing keeps the notice");
+
+  reading = false; await poll();
+  assert.deepStrictEqual([button.disabled, notice.textContent], [false, ""], "reading ended");
+
+  // A page that has not seen the reading begin.
+  answer = () => Promise.resolve({ ok: false, status: 409,
+    json: async () => ({ error: "closed", reason: "reading_programme" }) });
+  await submit();
+  assert.deepStrictEqual([button.disabled, notice.textContent], [true, closed], "409 closes the form");
+
+  await poll();
+  assert.strictEqual(button.disabled, false, "the next hosted snapshot reopens it");
+  let release;
+  answer = () => new Promise((r) => { release = r; });
+  query.value = "Sakamoto";
+  const sending = submit();
+  reading = true; await poll();
+  reading = false; await poll();
+  assert.strictEqual(button.disabled, true, "a request in flight keeps Send disabled");
+  release({ ok: true, status: 201, json: async () => ({ accepted: true }) });
+  await sending;
+  assert.strictEqual(button.disabled, false, "Send returns after the answer");
+  console.log("READING_FORM_OK");
+}
+main().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class ReadingRequestFormTest(unittest.TestCase):
+    def test_the_request_form_stays_closed_through_the_reading(self):
+        node = shutil.which("node")
+        assert node is not None
+        done = subprocess.run([node, "-e", FORM_HARNESS, str(RADIO_DIR / "site" / "app.js")],
+                              capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("READING_FORM_OK", done.stdout)
 
 
 if __name__ == "__main__":

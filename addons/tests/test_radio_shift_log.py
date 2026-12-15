@@ -78,8 +78,7 @@ class ShiftLogTests(unittest.IsolatedAsyncioTestCase):
                  decision_delay=6):
         q = self.piece(at, text="Aired question", thread="one")
         ask = self.store.create_panel_ask(
-            channel="cinema", host="host-b", guest="guest-c", ask_segment_id=q, prompt="private prompt",
-            thread_id="one", now=self.start,
+            guest="guest-c", ask_segment_id=q, prompt="private prompt", now=self.start,
         )
         reply = None
         if state == AskState.ANSWERED:

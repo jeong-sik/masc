@@ -626,31 +626,30 @@ class AirEngine:
                 return False
             if kind == SignalKind.PANEL_ASK:
                 guest = ask["guest"]
-                if payload.get("prepare") is not True:
-                    # A new private output must not retire the live cue already
-                    # selected at playout. Its receipt may still be in flight.
-                    if sig["binding"] == "cue":
-                        if not source or not self.question_live(ask, now):
-                            return False
-                        return True if "cue" in self.wired_outputs else None
-                    if sig["binding"] != binding_id("panel", guest) or not self.question_live(ask, now):
-                        return False
-                elif (not source or ask["state"] != AskState.OPEN or self.store.mode() != PlaybackMode.LIVE
-                      or source["speaker"] != ask["host"] or payload.get("guest") != guest
-                      or sig["binding"] != binding_id("panel", guest)):
+                if (ask["state"] != AskState.OPEN or self.store.mode() != PlaybackMode.LIVE
+                        or payload.get("guest") != guest):
                     return False
-                elif source["started_at"] is None:
+                if sig["binding"] == "cue":
+                    # Keep a live cue on its assigned output even if a private
+                    # output appears while the receipt is in flight.
+                    if source["started_at"] is None or payload.get("prepare") or sig.get("return_binding"):
+                        return False
+                    return True if "cue" in self.wired_outputs else None
+                if sig["binding"] != binding_id("panel", guest):
+                    return False
+                if source["started_at"] is None:
+                    if payload.get("prepare") is not True:
+                        return False
                     if not self._preparation_wired(guest):
                         return None
-                    return self.question_preparing(ask, now)
+                    return self._question_can_air(ch, source, now)
                 # On air the committed return can still reach this guest even
                 # when a reinstall has removed the original panel output.
                 target = sig.get("return_binding") or sig["binding"]
                 if sig.get("return_binding") and target != binding_id("return", guest):
                     return False
                 return True if target in self.wired_outputs else None
-            # An older booth may have retired a never-aired reply without
-            # retiring its notice. Keep both declines and actual appearances.
+            # A cancelled recording cannot announce a guest appearance.
             if ask["state"] == AskState.ANSWERED and ask["reply_segment_id"]:
                 reply = self.store.get_segment(ask["reply_segment_id"])
                 if payload.get("prepared") and (not reply or (reply["started_at"] is None
@@ -1044,7 +1043,7 @@ class AirEngine:
                 origin = self._check_guest_duty(st, ch, ask, now)
             except ValueError:
                 return False
-            return not origin or origin["status"] != SegmentStatus.QUEUED or self._question_can_air(ch, origin, now)
+            return origin["status"] != SegmentStatus.QUEUED or self._question_can_air(ch, origin, now)
 
         invited = self.store.open_panel_guests(
             set(enabled), now - st.panel_ask_timeout_seconds, current=current,
@@ -1107,9 +1106,8 @@ class AirEngine:
             line = self._check_guest_duty(st, ch, ask, now)
         except ValueError:
             return False
-        return bool(ch.enabled and line and line["status"] == SegmentStatus.QUEUED
-                    and line["started_at"] is None and line["channel"] == ch.id
-                    and line["speaker"] == ask["host"] and line["thread_id"] == ask["thread_id"]
+        return bool(ch.enabled and line["status"] == SegmentStatus.QUEUED
+                    and line["started_at"] is None
                     and self._question_can_air(ch, line, now))
 
     def inbox_history(self, ask: dict, now: float, *, preparing: bool,
@@ -1143,25 +1141,30 @@ class AirEngine:
             source = self._check_guest_duty(st, ch, ask, now)
         except ValueError:
             return False
-        return ch.enabled and (not source or source["started_at"] is not None)
+        return ch.enabled and source["started_at"] is not None
 
-    def _check_guest_duty(self, st: StationConfig, ch: ChannelConfig, ask: dict, now: float) -> dict | None:
+    def _check_guest_duty(self, st: StationConfig, ch: ChannelConfig, ask: dict, now: float) -> dict:
         host, _, start, _ = self.effective_host(ch, now, st.tz())
-        origin = self.store.get_segment(ask["ask_segment_id"]) if ask.get("ask_segment_id") else None
+        origin = self.store.get_segment(ask["ask_segment_id"])
+        if (not origin or origin["kind"] != SegmentKind.VOICE or origin["is_panel"]
+                or origin["channel"] != ch.id or origin["speaker"] != ask["host"]
+                or origin["thread_id"] != ask["thread_id"]):
+            raise ValueError("The panel question no longer belongs to this conversation")
+        if origin["status"] != SegmentStatus.QUEUED and origin["started_at"] is None:
+            raise ValueError("The panel question did not air")
         if ask["state"] == AskState.OPEN:
             # A recorded decision belongs to its presenter even after the guest leaves.
             if not st.panel_allowed(ch, now, ask["guest"]):
                 raise ValueError("The guest is no longer on the panel roster")
             if ask["guest"] in self.busy_hosts(st, now, ch.id):
                 raise ValueError("The guest is now hosting another channel")
-            started = origin["started_at"] if origin else ask["created_at"]
+            started = origin["started_at"]
             if started is not None and started + st.panel_ask_timeout_seconds <= now:
                 raise ValueError("The panel reply deadline has passed")
         if ((ch.shows and ask["created_at"] < start) or (host and host != ask["host"])
                 or (ch.shows and not host)
-                or (origin and (origin["status"] in (SegmentStatus.CANCELLED, SegmentStatus.FAILED,
-                                                     SegmentStatus.SKIPPED)
-                               or not self._matches_programme(origin, ch, self._programme_key(ch, now), now)))):
+                or origin["status"] in (SegmentStatus.CANCELLED, SegmentStatus.FAILED, SegmentStatus.SKIPPED)
+                or not self._matches_programme(origin, ch, self._programme_key(ch, now), now)):
             raise ValueError("The inviting host's programme has ended")
         return origin
 
@@ -1783,8 +1786,6 @@ class AirEngine:
         def belongs_to_presenter(ask: dict) -> bool:
             if ask["host"] != active_host or (ch.shows and ask["created_at"] < slot_start):
                 return False
-            if not ask.get("ask_segment_id"):
-                return True
             source = self.store.get_segment(ask["ask_segment_id"])
             return source is not None and self._belongs_to_programme(source, ch, key, now)
 
@@ -2714,19 +2715,12 @@ class AirEngine:
 
     def _announce(self, voice_seg: dict, clean_guest: str | None,
                   clean_prompt: str | None, post_ts: float) -> dict | None:
-        channel = voice_seg["channel"]
-        speaker = voice_seg["speaker"]
-        words = voice_seg["text"]
-        effective_thread_id = voice_seg["thread_id"]
         created_ask = None
         if clean_guest is not None:
             created_ask = self.store.create_panel_ask(
-                channel=channel,
-                host=speaker,
                 guest=clean_guest,
-                prompt=clean_prompt or words,
+                prompt=clean_prompt or voice_seg["text"],
                 ask_segment_id=voice_seg["id"],
-                thread_id=effective_thread_id,
                 now=post_ts,
             )
             if self.question_preparing(created_ask, post_ts):
@@ -2854,7 +2848,7 @@ class AirEngine:
 
         if self.store.mode() == PlaybackMode.REHEARSAL:
             raise ValueError("Live panel replies cannot be recorded in rehearsal")
-        if not self.store.panel_reply_allowed(aid, ts - st.panel_ask_timeout_seconds):
+        if not self.store.panel_reply_allowed(aid, ask["ask_segment_id"], ts - st.panel_ask_timeout_seconds):
             raise ValueError("Panel ask expired")
         preparing = actor == ask["guest"] and self.question_preparing(ask, ts)
         if not preparing and not self.question_live(ask, ts):
@@ -2898,7 +2892,7 @@ class AirEngine:
         if not text:
             raise ValueError("Accepted panel reply requires spoken text")
         words = spoken(text, 480)
-        self._check_guest_duty(st, ch, ask, ts)
+        question = self._check_guest_duty(st, ch, ask, ts)
         cue = None
         if backchannel is not None:
             if actor != ask["guest"] or not self.panel_mix.available(ask):
@@ -2934,12 +2928,11 @@ class AirEngine:
                             if s["is_panel"] and s["started_at"] is None)
         timing = None
         if renderer := self.speaker_voice(speaker, dialogue=True):
-            question = self.store.get_segment(ask["ask_segment_id"]) if ask.get("ask_segment_id") else None
-            adjacent = question and (
+            adjacent = (
                 question["status"] == SegmentStatus.QUEUED
                 or (question["status"] == SegmentStatus.PLAYING and (question["ends_at"] or 0) > ts)
             )
-            if question and not adjacent and self.dialogue_chime:
+            if not adjacent and self.dialogue_chime:
                 playing = self.store.current_segment(ch_id)
                 adjacent = bool(playing and playing["kind"] == SegmentKind.SPOT
                                 and playing["audio_file"] == self.dialogue_chime.filename(question["id"])
@@ -2953,7 +2946,7 @@ class AirEngine:
             self.store.check_prepared_sources(sources, check)
             check_callout(self.config.station, check)
             current = self.store.get_panel_ask(aid)
-            return bool(current and current["guest"] == speaker and
+            return bool(current and current["guest"] == speaker and current["ask_segment_id"] == question["id"] and
                         (self.question_live(current, check) or
                          (preparing and self.question_preparing(current, check))))
 
@@ -2970,7 +2963,7 @@ class AirEngine:
             st_post = self.config.station
             ch_post = st_post.channel(ch_id)
             origin = self._check_guest_duty(st_post, ch_post, ask, post_ts)
-            if origin and origin["status"] == SegmentStatus.QUEUED and (
+            if origin["status"] == SegmentStatus.QUEUED and (
                     not preparing or not self.question_preparing(ask, post_ts)):
                 raise ValueError("The queued panel question is no longer available")
             if issued is None or self._programme_key(ch_post, post_ts) != issued:
@@ -2984,8 +2977,8 @@ class AirEngine:
                 raise ValueError("Panel audio unavailable. Please retry the open invitation.")
             with self.store.transaction():
                 self.store.check_prepared_sources(sources, post_ts)
-                if not self.store.panel_reply_allowed(aid, post_ts - st_post.panel_ask_timeout_seconds):
-                    raise ValueError("Panel ask expired or closed while synthesizing")
+                if not self.store.panel_reply_allowed(aid, question["id"], post_ts - st_post.panel_ask_timeout_seconds):
+                    raise ValueError("Panel ask changed, expired or closed while synthesizing")
                 seg = self.store.enqueue_segment(
                     channel=ch_id,
                     programme_key=issued,
@@ -3016,7 +3009,7 @@ class AirEngine:
                     "reply_segment_id": seg["id"],
                     "tools": ["radio_status", "radio_speak"],
                 }
-                if origin and origin["status"] == SegmentStatus.QUEUED:
+                if origin["status"] == SegmentStatus.QUEUED:
                     reply_payload["prepared"] = True
                 if clean_callout is not None:
                     reply_payload.update({

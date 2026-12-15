@@ -49,12 +49,12 @@ class StandbyTests(unittest.IsolatedAsyncioTestCase):
             seconds=seconds, now=self.now,
         )["id"]
 
-    def cue(self, duration=10, channel="main"):
+    def cue(self, duration=10, channel="main", *, thread=None):
         name = "voice_" + channel + ".mp3"
         (self.store.audio_dir / name).write_bytes(b"ID3sample")
         return self.store.enqueue_segment(
             channel=channel, kind=SegmentKind.VOICE, duration=duration, audio_file=name,
-            speaker="host-a" if channel == "main" else "host-b", text="Host", now=self.now,
+            speaker="host-a" if channel == "main" else "host-b", text="Host", thread_id=thread, now=self.now,
         )
 
     async def tick(self, advance=0, channel="main"):
@@ -166,12 +166,12 @@ class StandbyTests(unittest.IsolatedAsyncioTestCase):
     async def test_panel_and_disabled_channel_invalidate_their_own_buffer(self):
         self.now = _kst_ts(16, 10)
         self.track()
-        self.cue()
+        question = self.cue(thread="guest")
         self.cue(channel="cinema")
         await self.tick()
         await self.rendered()
         await self.rendered("cinema")
-        self.store.create_panel_ask(host="host-a", guest="guest-c", prompt="Join?", now=self.now)
+        self.store.create_panel_ask(ask_segment_id=question["id"], guest="guest-c", prompt="Join?", now=self.now)
         self.assertIsNone(await self.tick(10))
         self.assertEqual(self.store.current_segment("cinema")["kind"], "spot")
         self.write("station.toml", self.station.replace('id = "cinema"', 'id = "cinema"\nenabled = false'))
@@ -273,8 +273,9 @@ class StandbyTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.store.next_queued())
 
     async def test_closing_stage_and_expired_panel_cover_immediately(self):
-        self.track()
-        self.cue()
+        # The question must still be live when the automatic song ends.
+        self.track(seconds=self.config.station.panel_ask_timeout_seconds // 2)
+        question = self.cue(thread="guest")
         await self.tick()
         stage = True
         self.air.stage_active_fn = lambda channel, now: stage
@@ -283,7 +284,7 @@ class StandbyTests(unittest.IsolatedAsyncioTestCase):
         started = await self.tick(1)
         self.assertEqual(started["started_at"], self.now)
         self.now = started["ends_at"] - 1
-        self.store.create_panel_ask(host="host-a", guest="guest-c", prompt="Join?", now=self.now)
+        self.store.create_panel_ask(ask_segment_id=question["id"], guest="guest-c", prompt="Join?", now=self.now)
         self.assertIsNone(await self.tick(1))
         following = await self.tick(self.config.station.panel_ask_timeout_seconds)
         self.assertEqual(following["started_at"], self.now)

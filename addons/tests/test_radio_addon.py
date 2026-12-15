@@ -1353,8 +1353,9 @@ id = "cinema" """))
         tomorrow = (await self._call_op("radio_shifts", book))["structuredContent"]["result"]["shift"]
         await self.air.tick(self.now)
         for channel in ("main", "cinema", "retired"):
-            self.store.enqueue_segment(channel=channel, kind=SegmentKind.VOICE, duration=5, now=self.now)
-            self.store.create_panel_ask(channel=channel, host="host-b", guest="guest-c", prompt="Hello?", now=self.now)
+            line = self.store.enqueue_segment(channel=channel, kind=SegmentKind.VOICE, duration=5,
+                                              speaker="host-b", thread_id=channel, now=self.now)
+            self.store.create_panel_ask(ask_segment_id=line["id"], guest="guest-c", prompt="Hello?", now=self.now)
         self.cfg_path.write_text(MULTI_CHANNEL_TOML.replace('id = "cinema"', 'id = "cinema"\nenabled = false'))
         self.config.reload_strict()
         await self.air.tick(self.now)
@@ -2343,6 +2344,55 @@ models = ["runtime", "eleven_flash_v2_5"]
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
         self.assertEqual([c.args[3] for c in send.await_args_list if c.args[5] == SignalKind.PANEL_ASK],
                          ["panel-guest-c"])
+
+    async def test_unlinked_panel_question_cannot_wake_or_accept_a_reply(self):
+        turn = await self.ask_before_music()
+        aid = turn["panel_ask"]["ask_id"]
+        self.store.db.execute("UPDATE panel_asks SET ask_segment_id=NULL WHERE id=?", (aid,))
+        self.assertEqual(await self._pump_invitations(), [])
+        inbox = await self._call_keeper("guest-c", "radio_inbox", {"channel": "main"})
+        self.assertEqual(inbox["structuredContent"]["questions"], [])
+        calls = len(self.voice.calls)
+        reply = await self._call_keeper("guest-c", "radio_panel_reply", {
+            "ask_id": aid, "decision": "accept", "consent": True, "text": "들렸어요."})
+        self.assertTrue(reply["isError"])
+        self.assertEqual(len(self.voice.calls), calls)
+        await self.air.tick()
+        self.assertEqual(self.store.get_panel_ask(aid)["state"], AskState.WITHDRAWN)
+
+    async def test_unlinked_panel_answer_never_plays_or_appears_in_preview(self):
+        turn = await self.ask_before_music()
+        reply = await self.answer_panel(turn)
+        self.store.db.execute("UPDATE panel_asks SET ask_segment_id=NULL WHERE id=?",
+                              (turn["panel_ask"]["ask_id"],))
+        self.assertNotIn(reply["id"], [s["id"] for s in self.air.public_on_air("main")["up_next"]])
+        self.assertEqual((await self.finish_current())["id"], turn["track_segment"]["id"])
+        self.assertIsNone(self.store.get_segment(reply["id"])["started_at"])
+
+    async def test_changing_question_during_render_does_not_commit_the_wrong_answer(self):
+        first = await self.ask_before_music()
+        other = await self._question_during_music()
+        aid = first["panel_ask"]["ask_id"]
+        self.voice.on_before_finish = lambda: self.store.db.execute(
+            "UPDATE panel_asks SET ask_segment_id=? WHERE id=?", (other["voice_segment"]["id"], aid))
+        result = await self._call_keeper("guest-c", "radio_panel_reply", {
+            "ask_id": aid, "decision": "accept", "consent": True, "text": "첫 질문에 대한 답이에요."})
+        self.assertTrue(result["isError"])
+        self.assertIsNone(self.store.get_panel_ask(aid)["reply_segment_id"])
+        self.assertFalse(any(s["is_panel"] for s in self.store.queued_segments("main")))
+
+    async def test_question_attached_to_another_thread_cannot_be_read_or_answered(self):
+        first = await self.ask_before_music()
+        second = await self._question_during_music()
+        aid = second["panel_ask"]["ask_id"]
+        self.store.db.execute("UPDATE panel_asks SET ask_segment_id=? WHERE id=?",
+                              (first["voice_segment"]["id"], aid))
+        inbox = await self._call_keeper("guest-c", "radio_inbox", {"channel": "main"})
+        self.assertEqual([q["ask_id"] for q in inbox["structuredContent"]["questions"]],
+                         [first["panel_ask"]["ask_id"]])
+        reply = await self._call_keeper("guest-c", "radio_panel_reply", {
+            "ask_id": aid, "decision": "accept", "consent": True, "text": "다른 질문이에요."})
+        self.assertTrue(reply["isError"])
 
     async def _live_panel_during_backoff(self, first_error):
         await self.air.speak(actor="host-a", text="첫 음이 뭔가요?", consent=True, ask_guest="guest-c")
@@ -5047,9 +5097,12 @@ models = ["runtime", "eleven_flash_v2_5"]
 
         # Even past idle_spot_delay_seconds, an open panel ask blocks fallback station-id.
         self.now += st.idle_spot_delay_seconds + 5
+        line = self.store.enqueue_segment(kind=SegmentKind.VOICE, duration=1, speaker="host-a",
+                                          thread_id="ready", now=self.now - 1)
+        self.store.start_segment(line["id"], self.now - 1)
+        self.store.finish_segment(line["id"], now=self.now)
         ask = self.store.create_panel_ask(
-            channel="main",
-            host="host-a",
+            ask_segment_id=line["id"],
             guest="guest-c",
             prompt="Ready?",
             now=self.now,
@@ -5399,22 +5452,25 @@ models = ["runtime", "eleven_flash_v2_5"]
                          [first["panel_ask"]["ask_id"]])
         self.assertEqual(self.store.get_panel_ask(first["panel_ask"]["ask_id"])["state"], AskState.EXPIRED)
 
-    async def test_expiry_of_started_cancelled_and_legacy_questions(self):
-        def ask(segment=None):
+    async def test_only_aired_questions_can_time_out(self):
+        def ask(segment):
             return self.store.create_panel_ask(
-                channel="main", host="host-a", guest="guest-c", prompt="Any thoughts?",
-                ask_segment_id=segment["id"] if segment else None, now=self.now,
+                guest="guest-c", prompt="Any thoughts?", ask_segment_id=segment["id"], now=self.now,
             )["id"]
 
-        first = self.store.enqueue_segment(kind=SegmentKind.VOICE, duration=6, now=self.now)
-        second = self.store.enqueue_segment(kind=SegmentKind.VOICE, duration=6, now=self.now)
-        spoken, cancelled, legacy = ask(first), ask(second), ask()
+        first = self.store.enqueue_segment(kind=SegmentKind.VOICE, duration=6, speaker="host-a",
+                                           thread_id="first", now=self.now)
+        second = self.store.enqueue_segment(kind=SegmentKind.VOICE, duration=6, speaker="host-a",
+                                            thread_id="second", now=self.now)
+        spoken, cancelled = ask(first), ask(second)
         self.store.start_segment(first["id"], self.now + 20)
         self.store.cancel_queued("main")
         expired = self.store.expire_stale_panel_asks("main", self.now, now=self.now + 120)
-        self.assertEqual({a["id"] for a in expired}, {cancelled, legacy})
+        self.assertEqual(expired, [])
         expired = self.store.expire_stale_panel_asks("main", self.now + 20, now=self.now + 140)
         self.assertEqual([a["id"] for a in expired], [spoken])
+        await self.air.tick()
+        self.assertEqual(self.store.get_panel_ask(cancelled)["state"], AskState.WITHDRAWN)
 
     async def test_dialogue_voice_follows_thread_and_requires_consent(self):
         dialogue = FakeVoice(self.store.audio_dir)

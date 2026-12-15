@@ -336,10 +336,9 @@ let reading_account_request walk_owner ~keeper_name ~runtime_id =
     Runtime_account_access.keeper_tool_request ~keeper_name:host_keeper_name
   | One_shot_walk -> Runtime_account_access.Operator_call
 
-(* How long a rate observation holds its path back: the provider's usable
-   wait, or the throttle floor (RFC-provider-path-rest §3.3). The walk order
-   and the path's release read this one rule, so a path rejoins its declared
-   place at the moment its rest ends, whether or not it answered since. *)
+(* A failed turn's retry interval. The path can become callable sooner
+   when a subsecond provider deadline expires. The single-path retry
+   keeps its minimum until expiry or an actual recovery. *)
 let rate_limit_rest_sec ~retry_after =
   Keeper_runtime_failure_route.path_rest_sec
     ~cap_sec:(Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec ())
@@ -458,6 +457,11 @@ type walk_rest =
 type wait_basis =
   | Failure_response
   | Observed_path_rest
+  | Retry_floor of
+      { candidate : Runtime_candidate_backpressure.candidate
+      ; noted_at : float
+      ; floor : float
+      }
   | Stated_walk_wait
 
 type next_dispatch =
@@ -483,12 +487,14 @@ let path_rest_parts ~now (runtime : Runtime_instance.t) =
   let rate_limit_rest =
     Runtime_candidate_backpressure.rate_limits ~now ~candidate:runtime.candidate_backpressure
     |> List.map (fun (Runtime_candidate_backpressure.Unknown_scope_rate_limit { noted_at; retry_after }) ->
-      let set_by =
+      (* A short hint expires at the provider time. The retry minimum
+         belongs to the failed turn, not to unrelated walks. *)
+      let seconds, set_by =
         match retry_after with
-        | Some _ -> Stated_by_provider
-        | None -> Bounded_by_masc
+        | Some hint -> hint, Stated_by_provider
+        | None -> rate_limit_rest_sec ~retry_after, Bounded_by_masc
       in
-      { ends_at = noted_at +. rate_limit_rest_sec ~retry_after; set_by })
+      { ends_at = noted_at +. seconds; set_by })
   in
   let quota_rest =
     match
@@ -673,8 +679,12 @@ let response_deadline ~observed_at ~retry_class ~retry_after =
 
 let failure_deadline ~observed_at = function
   | Keeper_runtime_failure_route.Retry_after_observed
-      { retry_class = (Rate_limited | Hard_quota _) as retry_class; retry_after } ->
-    Some (response_deadline ~observed_at ~retry_class ~retry_after)
+      { retry_class = Hard_quota _ as retry_class; retry_after } ->
+    Some (match Keeper_runtime_failure_route.usable_retry_after retry_after with
+      | Some seconds -> observed_at +. seconds
+      | None -> response_deadline ~observed_at ~retry_class ~retry_after)
+  | Retry_after_observed { retry_class = Rate_limited; retry_after } ->
+    Some (response_deadline ~observed_at ~retry_class:Rate_limited ~retry_after)
   | Retry_after_observed
       { retry_class = (Provider_capacity | Server_error | Empty_completion _
                        | Network_transient | Connection_not_opened
@@ -730,7 +740,8 @@ let next_dispatch_after_failure ?keeper_name ?failure_release_at ~now ~route ~as
   | ( Route.Retry_after_observed
         { retry_class = (Route.Rate_limited | Route.Hard_quota _) as retry_class; retry_after }
     , None ) ->
-    (match assignment_walk_order ~now ~walk:Every_mark_demotes assignment_id with
+    let walk = assignment_walk_order ~now ~walk:Every_mark_demotes assignment_id in
+    (match walk with
      | Ok { order = _ :: _ :: _; _ } ->
        (* The refusal names the last failed candidate, not every path in the
           lane. Other candidates may already serve again after a transient
@@ -751,6 +762,23 @@ let next_dispatch_after_failure ?keeper_name ?failure_release_at ~now ~route ~as
        let release_at =
          Runtime_standing_laws.Publication.release (fun a b -> Float.compare a b < 0)
            now fallback failure_release_at path in
+       let basis =
+         match walk, failure_release_at, retry_class, Route.usable_retry_after retry_after with
+         | Ok { order = [id]; _ }, Some floor, Route.Rate_limited, Some hint
+           when Float.compare hint 1. < 0 ->
+           (match Runtime.get_runtime_by_id id with
+            | Some runtime ->
+              (* The latest dispatch time is measured from the instant
+                 the response arrived, before any reporting delay. *)
+              let noted_at = floor -. rate_limit_rest_sec ~retry_after in
+              Retry_floor { candidate = runtime.candidate_backpressure; noted_at; floor }
+            | None -> basis)
+         | (Ok _ | Error _), (Some _ | None),
+           (Route.Rate_limited | Route.Hard_quota _ | Route.Provider_capacity
+           | Route.Server_error | Route.Empty_completion _ | Route.Network_transient
+           | Route.Connection_not_opened | Route.Provider_timeout | Route.Local_admission_timeout),
+           (Some _ | None) -> basis
+       in
        Some (Wait_until { release_at; waiting_on; basis }))
   | ( ( Route.Retry_after_observed
           { retry_class =

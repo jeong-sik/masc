@@ -341,10 +341,8 @@ type assignment_refusal =
 val assignment_refusal_to_string : assignment_refusal -> string
 
 val rate_limit_rest_sec : retry_after:float option -> float
-(** How long a rate observation holds its path back in a Keeper walk: the
-    provider's usable wait, or the throttle floor. The Quotas standing reads
-    the same rule, so the time it shows is the moment the walk stops holding
-    the runtime back. *)
+(** The Keeper retry interval after a rate refusal. The path itself
+    becomes callable at a shorter provider deadline. *)
 
 val assignment_walk_order :
   now:float -> walk:walk_start -> string -> (walk_order, assignment_refusal) result
@@ -382,13 +380,20 @@ val assignment_next_dated_release : now:float -> string -> float option
 type wait_basis =
   | Failure_response
   | Observed_path_rest
+  | Retry_floor of
+      { candidate : Runtime_candidate_backpressure.candidate
+      ; noted_at : float
+      ; floor : float
+      }
   | Stated_walk_wait
 (** Whether a wait has only the failed response as evidence, a path rest
     observed while choosing the next dispatch, or a walk whose every candidate
     was inside a provider-stated wait so no provider call was made
     (RFC-provider-path-rest §6.1, K3). [Observed_path_rest] can be invalidated
-    by another execution succeeding before sleep starts; [Failure_response] and
-    [Stated_walk_wait] break sleep only when the dispatch snapshot changes. *)
+    by another execution succeeding before sleep starts. [Retry_floor]
+    additionally distinguishes a shorter hint expiring from a successful
+    recovery. [Failure_response] and [Stated_walk_wait] break sleep only
+    when the dispatch snapshot changes. *)
 
 type next_dispatch =
   | Dispatch_now of { runtime_id : string }

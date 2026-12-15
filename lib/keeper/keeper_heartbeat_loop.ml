@@ -553,6 +553,10 @@ let provider_wait_interrupt
     | Some lane -> Keeper_turn_driver.deferred_lane_rest ~keeper_name ~now lane
     | None -> Keeper_turn_driver.assignment_walk_rest ~keeper_name ~now assignment_id
   in
+  let serving now =
+    match walk_rest ~now with
+    | Keeper_turn_driver.Walk_head_serving _ -> true
+    | Keeper_turn_driver.Walk_waits_until _ -> false in
   fun ~now ->
     not
       (Runtime.same_keeper_dispatch dispatch_snapshot
@@ -560,10 +564,10 @@ let provider_wait_interrupt
     || (match basis with
         | Keeper_turn_driver.Failure_response
         | Keeper_turn_driver.Stated_walk_wait -> false
-        | Keeper_turn_driver.Observed_path_rest ->
-          match walk_rest ~now with
-          | Keeper_turn_driver.Walk_head_serving _ -> true
-          | Keeper_turn_driver.Walk_waits_until _ -> false)
+        | Keeper_turn_driver.Observed_path_rest -> serving now
+        | Keeper_turn_driver.Retry_floor { candidate; noted_at; floor } ->
+          Runtime_candidate_backpressure.retry_floor_released ~now ~candidate ~noted_at ~floor
+          && serving now)
 ;;
 
 

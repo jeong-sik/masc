@@ -94,6 +94,12 @@ val note_failed_attempt_at :
 val mark_attempt_started : unit -> float
 (** Capture host wall time before executing a candidate attempt. *)
 
+val retry_floor_released :
+  now:float -> floor:float -> noted_at:float -> candidate:candidate -> bool
+(** Whether the retry minimum has elapsed or a successful attempt
+    started strictly after [noted_at]. A shorter provider wait can
+    expire without either fact becoming true. *)
+
 val note_candidate_success : candidate:candidate -> started_at:float -> unit
 (** Clear rate-limit and failed-attempt evidence that predates the answering
     attempt. An in-flight answer leaves newer and same-time evidence intact.

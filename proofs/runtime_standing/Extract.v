@@ -39,5 +39,5 @@ Extraction "runtime_standing_laws.ml"
   account_standing
   earlier
   next_change
-  Publication.eligible Publication.extend Publication.latest Publication.release
+  Publication.eligible Publication.extend Publication.latest Publication.release Publication.floor_released
   Waits.add Waits.active Waits.clear Waits.project Waits.display.

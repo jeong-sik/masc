@@ -59,3 +59,7 @@ Print Assumptions Publication.release_extends.
 Print Assumptions Composition.Finalize.release_inside_wait.
 Print Assumptions Composition.Finalize.release_at_deadline.
 Print Assumptions Composition.Finalize.between_deadlines.
+Print Assumptions Publication.floor_pending.
+Print Assumptions Publication.floor_ended.
+Print Assumptions Composition.Finalize.retry_pending_iff.
+Print Assumptions Composition.Finalize.answer_releases_floor.

@@ -6600,7 +6600,7 @@ let test_a_fenced_failure_waits_for_the_rest_its_attempt_recorded () =
       Alcotest.(check bool) "the wait is the walk's observed rest" true
         (match rotated with
          | Some (Driver.Wait_until { basis = Driver.Observed_path_rest; _ }) -> true
-         | Some (Driver.Wait_until { basis = Driver.Failure_response | Driver.Stated_walk_wait; _ })
+         | Some (Driver.Wait_until { basis = Driver.Failure_response | Driver.Retry_floor _ | Driver.Stated_walk_wait; _ })
          | Some (Driver.Dispatch_now _) | None -> false);
       Alcotest.(check string) "the stated reset ends the wait"
         "no provider wait" (decide ~now:(now +. 88442.0))))
@@ -6685,6 +6685,7 @@ let test_a_dated_quota_refusal_is_a_rest () =
         (match basis with
          | Driver.Failure_response -> "failure response"
          | Driver.Observed_path_rest -> "observed rest"
+         | Driver.Retry_floor _ -> "minimum retry interval"
          | Driver.Stated_walk_wait -> "stated walk wait")
   in
   with_runtime_config (runtime_toml_quota_lane_of [ "other.test_model" ]) (fun () ->
@@ -6796,7 +6797,7 @@ let test_seat_contention_rest_of_failure_is_non_fault_backoff () =
    | Some { Driver.release_at; waiting_on; basis = Driver.Failure_response } ->
      Alcotest.(check bool) "rest releases strictly in the future" true (release_at > now);
      Alcotest.(check string) "waiting_on identifies contended account" "acct-seat-1" waiting_on
-   | Some { Driver.basis = Driver.Observed_path_rest | Driver.Stated_walk_wait; _ } | None ->
+   | Some { Driver.basis = Driver.Observed_path_rest | Driver.Retry_floor _ | Driver.Stated_walk_wait; _ } | None ->
      Alcotest.fail "expected non-fault contention rest for Account_busy without deferred suffix");
   let deferred =
     Driver.For_testing.make_deferred_runtime_lane
@@ -7242,6 +7243,45 @@ let test_direct_retry_retains_turn_entry_dispatch_witness () =
     reload_runtime_config (config ["shared_b.test_model"]);
     Alcotest.(check bool) "empty saved suffix cannot restart the full lane" true
       (Result.is_error (restore ())))
+;;
+
+let test_retry_floor_distinguishes_expiry_from_recovery () =
+  let module B = Runtime_candidate_backpressure in
+  let module Loop = Masc.Keeper_heartbeat_loop in
+  let module Route = Keeper_runtime_failure_route in
+  let keeper_name = "short-hint" and assignment_id = "other.test_model" in
+  let config = runtime_toml_quota_lane
+    ^ Printf.sprintf "\n[runtime.assignments]\n%S = %S\n" keeper_name assignment_id in
+  with_runtime_config config (fun () ->
+    reset_quota_lane_rests ();
+    Fun.protect ~finally:reset_quota_lane_rests (fun () ->
+      let candidate = quota_lane_candidate assignment_id in
+      let dispatch_snapshot = Runtime.keeper_dispatch_snapshot ~keeper_name in
+      let route = Route.Retry_after_observed
+          { retry_class = Rate_limited; retry_after = Some 0.25 } in
+      let interrupt_at now =
+        match Driver.next_dispatch_after_failure ~now ~failure_release_at:101.
+                ~route ~assignment_id None with
+        | Some (Driver.Wait_until { basis; release_at; _ }) ->
+          Alcotest.(check (float 0.)) "the retry minimum" 101. release_at;
+          Loop.For_testing.provider_wait_interrupt ~keeper_name ~dispatch_snapshot
+            ~assignment_id ~deferred_runtime_lane:None ~basis
+        | None | Some (Driver.Dispatch_now _) -> Alcotest.fail "no retry floor" in
+      B.note_rate_limit_at ~candidate ~noted_at:100. ~retry_after:(Some 0.25);
+      Alcotest.(check (option (float 0.))) "path release is the provider's own deadline"
+        (Some 100.25) (Driver.assignment_next_dated_release ~now:100.1 assignment_id);
+      let before = interrupt_at 100.1 in
+      Alcotest.(check bool) "a clock tick does not prove recovery" false (before ~now:100.3);
+      let after = interrupt_at 100.3 in
+      Alcotest.(check bool) "late reporting sees the same floor" false (after ~now:100.4);
+      B.note_candidate_success_at ~candidate ~started_at:100. ~answered_at:100.5;
+      Alcotest.(check bool) "a simultaneous start is insufficient" false (before ~now:100.5);
+      B.note_candidate_success_at ~candidate ~started_at:100.3 ~answered_at:100.6;
+      B.note_unstarted_answer_at ~candidate ~answered_at:100.7;
+      Alcotest.(check bool) "a later successful attempt releases both decisions" true
+        (before ~now:100.7 && after ~now:100.7);
+      B.note_rate_limit_at ~candidate ~noted_at:100.8 ~retry_after:(Some 30.);
+      Alcotest.(check bool) "a newer wait remains authoritative" false (before ~now:100.9)))
 ;;
 
 let test_provider_wait_follows_dispatch_changes_and_path_recovery () =
@@ -9028,7 +9068,7 @@ let test_k3_walk_whose_every_candidate_waits_calls_nothing () =
        | Some { Driver.release_at = r; waiting_on; basis = Driver.Stated_walk_wait } ->
          Alcotest.(check (float 0.01)) "rest release matches K3" release_at r;
          Alcotest.(check string) "rest names earliest candidate" "other.test_model" waiting_on
-       | Some { Driver.basis = Driver.Failure_response | Driver.Observed_path_rest; _ }
+       | Some { Driver.basis = Driver.Failure_response | Driver.Retry_floor _ | Driver.Observed_path_rest; _ }
        | None -> Alcotest.fail "K3 route must yield Stated_walk_wait provider rest");
       Alcotest.(check bool) "expired Wait_for_stated_release yields no rest" true
         (Option.is_none
@@ -9219,7 +9259,7 @@ let test_issue_58306_k3_stated_wait_and_k4_undated_budget_fallback () =
           Alcotest.(check string) "K3 rest names waiting runtime" "other.test_model" waiting_on;
           Alcotest.(check (float 0.5)) "K3 rest matches stated reset" (now +. 1800.0) release_at;
           release_at, Driver.Stated_walk_wait
-        | Some { Driver.basis = Driver.Failure_response | Driver.Observed_path_rest; _ } | None ->
+        | Some { Driver.basis = Driver.Failure_response | Driver.Retry_floor _ | Driver.Observed_path_rest; _ } | None ->
           Alcotest.fail "K3 route must produce Stated_walk_wait rest"
       in
       let interrupt =
@@ -9297,7 +9337,7 @@ let test_issue_58306_k3_stated_wait_and_k4_undated_budget_fallback () =
       | Some (Driver.Wait_until { release_at; waiting_on = _; basis = Driver.Observed_path_rest }) ->
         Alcotest.(check bool) "after refusal, heartbeat sleeps until fallback cap" true
           (Float.compare release_at (now +. 59.0) > 0)
-      | Some (Driver.Wait_until { basis = Driver.Failure_response | Driver.Stated_walk_wait; _ })
+      | Some (Driver.Wait_until { basis = Driver.Failure_response | Driver.Retry_floor _ | Driver.Stated_walk_wait; _ })
       | Some (Driver.Dispatch_now _) | None ->
         Alcotest.fail "undated PaymentRequired must schedule Observed_path_rest wait"));
   (* (c) Multi-candidate lane: budget-exhausted primary skips straight to
@@ -12195,6 +12235,8 @@ let () =
             (test_direct_retry_resumes_after_another_operation ~remove_candidate:true);
           Alcotest.test_case "direct retry owner follows recovery and reassignment" `Quick
             test_direct_retry_owner_revalidates_recovery_and_reassignment;
+          Alcotest.test_case "a short hint can expire before the retry minimum" `Quick
+            test_retry_floor_distinguishes_expiry_from_recovery;
           Alcotest.test_case "provider wait follows dispatch changes and recovery" `Quick
             test_provider_wait_follows_dispatch_changes_and_path_recovery;
           Alcotest.test_case "reassignment releases an actual provider sleep" `Quick

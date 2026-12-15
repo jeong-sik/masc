@@ -471,6 +471,12 @@ module Publication =
       | None -> base
     in
     if lt now deadline then deadline else now
+
+  (** val floor_released :
+      ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 -> 'a1 -> 'a1 option -> bool **)
+
+  let floor_released lt now floor noted cleared =
+    negb ((&&) (lt now floor) (eligible lt cleared noted))
  end
 
 module Waits =

@@ -1188,6 +1188,21 @@ Definition release (now fallback : T) (captured path : option T) :=
                   end in
   if lt now deadline then deadline else now.
 
+(** For a subsecond provider wait only, the raw observation can
+    expire before the retry floor. A newer started success can retire
+    both. A natural expiry or an answer of unknown start cannot. *)
+Definition floor_released (now floor noted : T) (cleared : option T) :=
+  negb (lt now floor && eligible cleared noted).
+
+Theorem floor_pending now floor noted start :
+  lt now floor = true -> eligible start noted = true ->
+  floor_released now floor noted start = false.
+Proof. intros Before Held. unfold floor_released. rewrite Before, Held. reflexivity. Qed.
+
+Theorem floor_ended now floor noted start :
+  lt now floor = false -> floor_released now floor noted start = true.
+Proof. intros Ended. unfold floor_released. rewrite Ended. reflexivity. Qed.
+
 Theorem release_keeps_clock now fallback later original path :
   release now fallback (Some original) path = release now later (Some original) path.
 Proof. reflexivity. Qed.

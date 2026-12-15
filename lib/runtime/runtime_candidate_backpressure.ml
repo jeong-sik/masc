@@ -146,6 +146,10 @@ let note_failed_attempt ~candidate ~failure ~recorded_by =
 
 let mark_attempt_started = now
 
+let retry_floor_released ~now ~floor ~noted_at ~candidate =
+  let current = Atomic.get candidate.observation in
+  Publication.floor_released lt now floor noted_at current.cleared_before
+
 let note_candidate_success_at ~answered_at ~candidate ~started_at =
   let answer = { started_at = Some started_at; at = answered_at } in
   ignore

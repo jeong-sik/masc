@@ -5,9 +5,14 @@ type principal = Keeper of string | Authenticated_agent of string | Host_actor o
 (** [Host_actor] is identity admitted by a host HTTP authorization boundary,
     including explicitly allowed token-less local attribution. It conveys no
     Keeper-private installation access. *)
+type host_refusal = Rejected of string | Unavailable of string
+  | Activity_disabled of string | Activity_unobserved of string
+type dispatch_check = unit -> (unit, host_refusal) result
+
 type admission =
   | Controller of Machine_controller_contract.admission
   | Webhook_recipient of string
+  | Checked_webhook_recipient of {event_id:string; recheck:dispatch_check}
 
 type t = private { tool : string; arguments : Yojson.Safe.t; principal : principal;
   controller : Machine_controller_contract.admission option;
@@ -19,7 +24,10 @@ val tool_name : string
 val to_json_with_admission : admission:admission option ->
   tool:string -> arguments:Yojson.Safe.t -> principal:principal -> Yojson.Safe.t
 (** [Webhook_recipient event_id] is the host's attestation of delivery to this
-    Keeper. A tool argument with the same spelling has no such authority. *)
+    Keeper. A tool argument with the same spelling has no such authority.
+    A checked recipient carries a host-local guard through mediation.
+    It has the same envelope. The transport must run the guard after
+    acquiring the worker mutex and before marking a dispatch. *)
 val to_json_with_controller : controller:Machine_controller_contract.admission option ->
   tool:string -> arguments:Yojson.Safe.t -> principal:principal -> Yojson.Safe.t
 val to_json : tool:string -> arguments:Yojson.Safe.t -> principal:principal -> Yojson.Safe.t
@@ -63,8 +71,6 @@ val effects_of_json : listed:string list -> Yojson.Safe.t ->
     [listed] (the worker's own tools/list), a tool named twice or any other
     shape is an [Error]. A tool left out is not in the result. *)
 
-type host_refusal = Rejected of string | Unavailable of string
-  | Activity_disabled of string | Activity_unobserved of string
 type invocation_error = Host_refusal of host_refusal | Transport_error of string
 
 (** Host mediation obtains credential admission before any worker RPC mutex.

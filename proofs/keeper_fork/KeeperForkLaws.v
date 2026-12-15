@@ -115,6 +115,7 @@ Arguments Cancelled {draft receipt problem}.
 Arguments Uncertain {draft receipt problem}.
 
 Inductive phase (draft receipt problem : Type) :=
+| Awaiting_snapshot
 | Waiting
 | Running
 | Stopping
@@ -122,6 +123,7 @@ Inductive phase (draft receipt problem : Type) :=
 | Ready (o : outcome draft receipt problem)
 | Joined (o : outcome draft receipt problem).
 
+Arguments Awaiting_snapshot {draft receipt problem}.
 Arguments Waiting {draft receipt problem}.
 Arguments Running {draft receipt problem}.
 Arguments Stopping {draft receipt problem}.
@@ -130,6 +132,7 @@ Arguments Ready {draft receipt problem}.
 Arguments Joined {draft receipt problem}.
 
 Inductive action (draft receipt problem : Type) :=
+| Seal (auth : clearance)
 | Start
 | Stop
 | Stopped
@@ -141,6 +144,7 @@ Inductive action (draft receipt problem : Type) :=
 | Recover (p : problem)
 | Join (ack : delivery).
 
+Arguments Seal {draft receipt problem}.
 Arguments Start {draft receipt problem}.
 Arguments Stop {draft receipt problem}.
 Arguments Stopped {draft receipt problem}.
@@ -161,13 +165,13 @@ Local Notation result := (outcome D R P).
 Definition occupied (s : state) :=
   match s with
   | Running | Stopping | Dispatching _ => true
-  | Waiting | Ready _ | Joined _ => false
+  | Awaiting_snapshot | Waiting | Ready _ | Joined _ => false
   end.
 
 Definition settled (s : state) : option result :=
   match s with
   | Ready o | Joined o => Some o
-  | Waiting | Running | Stopping | Dispatching _ => None
+  | Awaiting_snapshot | Waiting | Running | Stopping | Dispatching _ => None
   end.
 
 (** [Recover] is for an exited writer. Only a model run, with no effect
@@ -175,6 +179,10 @@ Definition settled (s : state) : option result :=
     the destination refused before its effect. *)
 Definition step (mode : scope) (s : state) (a : event) : option state :=
   match s, a with
+  | Awaiting_snapshot, Seal Authorized =>
+      match mode with Scoped => Some Waiting | Private => None end
+  | Awaiting_snapshot, Stop => Some (Ready Cancelled)
+  | Awaiting_snapshot, Reject p => Some (Ready (Failed p))
   | Waiting, Start => Some Running
   | Waiting, Stop => Some (Ready Cancelled)
   | Running, Stop => Some Stopping
@@ -190,6 +198,25 @@ Definition step (mode : scope) (s : state) (a : event) : option state :=
   | Ready o, Join Accepted | Ready o, Join Already_accepted => Some (Joined o)
   | _, _ => None
   end.
+
+(** An authenticated delivery precedes its (possibly delayed) question.
+    An inbox observation is not a grant to start a model or to write. *)
+Theorem seal_iff mode a :
+  step mode Awaiting_snapshot a = Some Waiting <->
+  mode = Scoped /\ a = Seal Authorized.
+Proof.
+  destruct mode, a; try destruct auth; simpl; intuition congruence.
+Qed.
+
+Theorem waiting_for_source_is_idle mode :
+  occupied Awaiting_snapshot = false /\ settled Awaiting_snapshot = None /\
+  step mode Awaiting_snapshot Start = None /\
+  forall d auth, step mode Awaiting_snapshot (Dispatch d auth) = None.
+Proof. auto. Qed.
+
+Theorem no_unsealing mode s a :
+  step mode s a <> Some Awaiting_snapshot.
+Proof. destruct s, a, mode; try destruct auth; try destruct ack; simpl; discriminate. Qed.
 
 Theorem dispatch_iff mode s a d :
   step mode s a = Some (Dispatching d) <->
@@ -277,7 +304,7 @@ Definition can_emit (s : state) : nat :=
   match s with Joined _ => 0 | _ => 1 end.
 
 Definition can_send (s : state) : nat :=
-  match s with Waiting | Running => 1 | _ => 0 end.
+  match s with Awaiting_snapshot | Waiting | Running => 1 | _ => 0 end.
 
 Fixpoint count (mark : state -> state -> nat) mode (s : state) (events : list event) :=
   match events with
@@ -291,6 +318,19 @@ Lemma decrease mark credit mode :
 Proof.
   intros H events. induction events as [|a events IH]; simpl; intros s; [lia|].
   specialize (H s a). specialize (IH (apply mode s a)). lia.
+Qed.
+
+Definition seals (s t : state) : nat :=
+  match s,t with Awaiting_snapshot, Waiting => 1 | _,_ => 0 end.
+
+Definition can_seal (s : state) : nat :=
+  match s with Awaiting_snapshot => 1 | _ => 0 end.
+
+Theorem snapshot_at_most_once mode events s :
+  count seals mode s events <= can_seal s.
+Proof.
+  apply decrease. intros t a. destruct t, a, mode; try destruct ack;
+    try destruct auth; simpl; lia.
 Qed.
 
 Theorem join_at_most_once mode events s :
@@ -309,6 +349,23 @@ Qed.
 
 Theorem no_replay mode d events : count sends mode (Dispatching d) events = 0.
 Proof. pose proof (effect_at_most_once mode events (Dispatching d)). simpl in *. lia. Qed.
+
+Theorem unsealed_cannot_run mode events :
+  count seals mode Awaiting_snapshot events = 0 ->
+  occupied (run mode Awaiting_snapshot events) = false /\
+  count sends mode Awaiting_snapshot events = 0.
+Proof.
+  induction events as [|a events IH]; [simpl; auto|].
+  assert (Closed : forall o : result,
+    occupied (run mode (Ready o) events) = false /\
+    count sends mode (Ready o) events = 0).
+  { intros o. split.
+    - pose proof (result_immutable mode (Ready o) o events eq_refl) as S.
+      destruct (run mode (Ready o) events); simpl in *; congruence.
+    - pose proof (effect_at_most_once mode events (Ready o)). simpl in *. lia. }
+  destruct a; try destruct auth; destruct mode; simpl;
+    try apply IH; try (intros; apply Closed); try discriminate.
+Qed.
 
 End Life.
 
@@ -381,6 +438,25 @@ Theorem exact_transition mode current expected s a next :
 Proof.
   unfold transition. destruct (equal current expected); intuition congruence.
 Qed.
+(** A decision waiting on an external writer must recheck both the
+    original reservation and the authorization after it wakes. *)
+Definition issue_allowed (mode : scope) (current expected : version)
+    (s : phase D R P) (auth : clearance) : bool :=
+  match mode, s, auth with
+  | Scoped, Dispatching _, Authorized => equal current expected
+  | _, _, _ => false
+  end.
+
+Theorem issue_allowed_iff mode current expected s auth :
+  issue_allowed mode current expected s auth = true <->
+  mode = Scoped /\ equal current expected = true /\ auth = Authorized /\
+  exists d, s = Dispatching d.
+Proof.
+  destruct mode, s, auth; simpl; split; intros H;
+    repeat match goal with H : _ /\ _ |- _ => destruct H as [? H] end;
+    try discriminate; try (destruct H; discriminate); eauto 7.
+Qed.
+
 End Fence.
 
 (** A remote write may outlive its local writer. Never charge the stopped

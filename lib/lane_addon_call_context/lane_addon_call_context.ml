@@ -1,7 +1,12 @@
 type principal = Keeper of string | Authenticated_agent of string | Host_actor of string | Operator | Anonymous
+type host_refusal = Rejected of string | Unavailable of string
+  | Activity_disabled of string | Activity_unobserved of string
+type dispatch_check = unit -> (unit, host_refusal) result
+
 type admission =
   | Controller of Machine_controller_contract.admission
   | Webhook_recipient of string
+  | Checked_webhook_recipient of {event_id:string; recheck:dispatch_check}
 
 type t = { tool : string; arguments : Yojson.Safe.t; principal : principal;
   controller : Machine_controller_contract.admission option;
@@ -26,7 +31,7 @@ let to_json_with_admission ~admission ~tool ~arguments ~principal =
   let private_fields = match admission with
     | None -> []
     | Some (Controller value) -> ["controller", Machine_controller_contract.admission_to_json value]
-    | Some (Webhook_recipient event_id) -> ["webhook_event_id", `String event_id] in
+    | Some (Webhook_recipient event_id | Checked_webhook_recipient {event_id;_}) -> ["webhook_event_id", `String event_id] in
   `Assoc (["tool", `String tool; "arguments", arguments; "caller", principal_to_json principal]
     @ private_fields)
 let to_json_with_controller ~controller =
@@ -141,8 +146,6 @@ let effects_of_json ~listed = function
       read Effect_names.empty [] declared
   | _ -> Error "invalid observation effect declaration"
 
-type host_refusal = Rejected of string | Unavailable of string
-  | Activity_disabled of string | Activity_unobserved of string
 type invocation_error = Host_refusal of host_refusal | Transport_error of string
 
 (** Host mediation obtains credential admission before any worker RPC mutex.

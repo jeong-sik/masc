@@ -72,7 +72,7 @@ the product.
 | `tool_dispatch` | `proofs/tool_dispatch/ToolDispatchLaws.v` | `lib/tool_dispatch_laws/tool_dispatch_laws.{ml,mli}` | `lib/tool/dispatch_outcome.ml`, `lib/tool/tool_dispatch.ml` | 28 |
 | `runtime_concurrency` | `proofs/runtime_concurrency/RuntimeConcurrencyLaws.v` | `lib/runtime_concurrency_laws/runtime_concurrency_laws.{ml,mli}` | `lib/eio_context/eio_context.ml`, `lib/dashboard/dashboard_cache.ml` | 48 |
 | `keeper_scheduling` | `proofs/keeper_scheduling/KeeperSchedulingLaws.v` | `lib/keeper_scheduling_laws/keeper_scheduling_laws.{ml,mli}` | `lib/keeper/keeper_owner.ml`, `keeper_official_client_retained_results.ml`, `keeper_client_tool_outbox.ml` | 35 |
-| `keeper_fork` | `proofs/keeper_fork/KeeperForkLaws.v` | `lib/keeper_scheduling_laws/keeper_fork_laws.{ml,mli}` | [Fork admission, effect and join](#keeper-fork) | 31 |
+| `keeper_fork` | `proofs/keeper_fork/KeeperForkLaws.v` | `lib/keeper_scheduling_laws/keeper_fork_laws.{ml,mli}` | [Fork admission, effect and join](#keeper-fork) | 37 |
 | `writer_recovery` | `proofs/writer_recovery/WriterRecoveryLaws.v` | `lib/librarian/librarian_recovery_laws.{ml,mli}` | `librarian_store.ml`, `librarian_log_store.ml`, `librarian_machine.ml` and `keeper_memory_snapshot_file.ml` | 126 |
 | `writer_questions` | `proofs/writer_questions/WriterQuestionLaws.v` | `lib/librarian/librarian_question_laws.{ml,mli}` | `lib/librarian/librarian_machine.ml` and `librarian_plan.ml` | 58 |
 | `writer_registry` | `proofs/writer_registry/WriterRegistryLaws.v` | `lib/librarian/librarian_registry_laws.{ml,mli}` | `lib/librarian/librarian_writers.ml`, `librarian_writer.ml`, `librarian_store.ml`, `librarian_machine.ml`, `lib/keeper/keeper_tool_memory_validation.ml` | 49 |
@@ -99,6 +99,11 @@ the product.
 | `patch_walk` | `proofs/patch_walk/PatchWalkLaws.v` | `lib/patch_walk_laws/patch_walk_laws.{ml,mli}` | `lib/patchbay/patchbay_loop.ml` scopes walk outputs by patch | 67 |
 
 ### Keeper fork
+
+An authenticated radio delivery starts in `Awaiting_snapshot`. It can
+obtain its question once. Until that succeeds it cannot take a model
+slot or issue a decision. `issue_allowed` requires fresh authorization
+and the same dispatch reservation after waiting for the station writer.
 
 `schedule` excludes keys held by unresolved remote writes, then `pick`
 chooses the oldest waiting ticket whose key is free while the Keeper has

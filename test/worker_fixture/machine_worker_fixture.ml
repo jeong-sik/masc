@@ -67,9 +67,14 @@ let with_worker ?other_backend ~machine ~create ~clock ~sw ~base_path f =
             call_exported_tool=(fun ~on_result ~on_dispatch ~authorize ~principal ~name ~arguments ->
               Masc.Lane_addon_worker_invocation.run ~invocation:package.tool_invocation
                 ~authorize ~principal ~name ~arguments
-                ~call:(fun ~name ~arguments -> Eio.Mutex.use_ro mutex (fun () ->
-                  on_dispatch ();
-                  rpc ~name ~arguments |> Result.map (fun result -> on_result result;result))));
+                ~call:(fun ~check ~name ~arguments -> Eio.Mutex.use_ro mutex (fun () ->
+                  match Option.fold ~none:(Ok ()) ~some:(fun recheck -> recheck ()) check with
+                  | Error why -> Error (Lane_addon_call_context.Host_refusal why)
+                  | Ok () ->
+                    on_dispatch ();
+                    rpc ~name ~arguments
+                    |> Result.map_error (fun detail -> Lane_addon_call_context.Transport_error detail)
+                    |> Result.map (fun result -> on_result result;result))));
             observe=(fun ~binding ~sources -> Eio.Mutex.use_ro mutex (fun () ->
               let open Result.Syntax in
               let* result = rpc ~name:"lane_observe" ~arguments:(`Assoc ["binding",binding;"sources",sources]) in

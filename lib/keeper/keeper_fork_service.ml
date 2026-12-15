@@ -6,6 +6,7 @@ module Policy = Keeper_fork_policy
 
 type panel =
   { invitation : keeper:string -> event:string -> (Keeper_fork.input option, string) result
+  ; capture : Store.row -> Runner.capture
   ; prepare : Store.row -> compute:(unit -> (Keeper_fork.draft, string) result) -> Runner.plan
   ; observe : Store.row -> string option
   }
@@ -61,12 +62,12 @@ let prepare ~base_path ~(panel : panel) (row : Store.row) =
     | Thought _ ->
       (match compute () with Ok draft -> Runner.Proposal draft | Error why -> Runner.Failed why)
     | Panel _ -> panel.prepare row ~compute
+    | Panel_delivery _ -> Runner.Failed "the station has not sealed a question"
 ;;
 
-(* The only call allowed inside intake is a local ownership check and
-   the journal transaction. Preflight may read a station, but cannot
-   enqueue, start a worker, or post an answer. Failure before any write
-   leaves the event on the ordinary path. *)
+(* Intake reads only local authority and the retained delivery. A slow
+   station cannot hold the ordered webhook stream or the queue lock.
+   Only the supervisor reads the question, after recording the event. *)
 let offer ~base_path ~(panel : panel) ~runner ~keeper ~event =
   let ordinary () = Ok None in
   let resume detail =
@@ -79,16 +80,16 @@ let offer ~base_path ~(panel : panel) ~runner ~keeper ~event =
   | exception _ -> resume "invitation preflight failed"
   | Ok (Some input) ->
     match input.source with
-    | Panel invite when String.equal input.keeper keeper && String.equal invite.event event ->
+    | Panel_delivery invite when String.equal input.keeper keeper && String.equal invite.event event ->
       let now = Time_compat.now () in
       (fun () ->
-         match Keeper_fork_workspace.find ~base_path, Access.current_trace ~base_path ~keeper with
-         | Some live, Ok trace when live == runner && String.equal trace input.trace ->
-           let* _ = Store.submit (Runner.store runner) ~now input
-             |> Result.map_error Store.describe in
+         match Keeper_fork_workspace.find ~base_path, Access.recheck ~base_path input with
+         | Some live, Ok _ when live == runner ->
+           let* _ = Eio_guard.run_in_systhread ~label:"keeper-fork-delivery" (fun () ->
+             Store.submit (Runner.store runner) ~now input) |> Result.map_error Store.describe in
            Ok (Some runner)
          | (None | Some _), (Ok _ | Error _) -> ordinary ())
-    | Thought _ | Panel _ -> resume "invitation owner mismatch"
+    | Thought _ | Panel _ | Panel_delivery _ -> resume "invitation owner mismatch"
 ;;
 
 let start ~sw ~base_path ~(panel : panel) =
@@ -103,7 +104,7 @@ let start ~sw ~base_path ~(panel : panel) =
   let active_trace ~keeper =
     Access.current_trace ~base_path ~keeper |> Result.to_option in
   let hooks : Runner.hooks =
-    { now=Time_compat.now; io; slots; active_trace; prepare=prepare ~base_path ~panel
+    { now=Time_compat.now; io; slots; active_trace; capture=panel.capture; prepare=prepare ~base_path ~panel
     ; deliver=deliver ~base_path; observe=panel.observe; error } in
   let prepare () =
     let* store = io.run (fun () ->

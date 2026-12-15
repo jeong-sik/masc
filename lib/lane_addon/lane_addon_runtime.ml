@@ -2445,6 +2445,18 @@ let tool_export_snapshot ~config ~access ~reserved = Eio_context.run_on_owner_do
   let isolated = Lane_addon_tool_export.isolate ~reserved (reading_exports reading) in
   ({ exports = isolated.exports; conflicts = isolated.conflicts; unready = reading.unready } : export_snapshot))
 
+let directed_exports reading ~reserved ~route =
+  Lane_addon_tool_export.for_webhook route ~reserved (reading_exports reading)
+
+let webhook_exports ~config ~access ~reserved ~route =
+  Eio_context.run_on_owner_domain (fun () ->
+    directed_exports (current_reading ~config ~access) ~reserved ~route)
+
+let webhook_availability ~config ~access ~reserved ~route =
+  Eio_context.run_on_owner_domain (fun () ->
+    Lane_addon_tool_export.webhook_availability route ~reserved
+      (reading_exports (current_reading ~config ~access)))
+
 type tool_execution = {
   export : tool_export;
   installation_id : string option;
@@ -2984,13 +2996,18 @@ let capture_tool_request_owner ~config ~access ~reserved ~export ~scope ~request
           Host_refusal (Lane_addon_call_context.Rejected (Lane_addon_tool_request_owner.error_to_string error))) in
     Ok value)
 
-let call_exported_tool_on_owner ~on_complete ~on_result ~authorize ~principal ~config ~access ~reserved ~(export : tool_export) ~arguments =
+let call_exported_tool_on_owner ~webhook ~on_complete ~on_result ~authorize ~principal ~config ~access ~reserved ~(export : tool_export) ~arguments =
     Fun.protect ~finally:on_complete (fun () ->
     let root = store_directory config in
     let* m = match Hashtbl.find_opt managers root with
       | Some m -> Ok m | None -> Error (Unavailable "Add-on owner is unavailable") in
     let reading = live_reading m access in
-    let* () = if export_current ~reserved reading export then Ok ()
+    let current = match webhook with
+      | None -> export_current ~reserved reading export
+      | Some route ->
+        List.exists (fun candidate -> candidate == export)
+          (directed_exports reading ~reserved ~route).exports in
+    let* () = if current then Ok ()
       else Error (ended_export ~ended:installation_ended reading export) in
     let* e, original = match Hashtbl.find_opt m.entries export.instance_id with
       | Some ({connection=Some connection; _} as e)
@@ -3076,9 +3093,15 @@ let call_exported_tool_on_owner ~on_complete ~on_result ~authorize ~principal ~c
         | Lane_addon_call_context.May_change -> wake_after_return := true);
       raise exn))
 
+let call_checked_webhook ~route ~on_complete ~on_result ~authorize ~principal
+    ~config ~access ~reserved ~export ~arguments =
+  with_tool_call_owner (fun () -> call_exported_tool_on_owner ~webhook:(Some route)
+    ~on_complete ~on_result ~authorize:(Some authorize) ~principal:(Some principal)
+    ~config ~access ~reserved ~export ~arguments)
+
 let call_exported_tool_with_authority ~on_complete ~on_result ~authorize ~principal
     ~config ~access ~reserved ~export ~arguments =
-  with_tool_call_owner (fun () -> call_exported_tool_on_owner ~on_complete ~on_result
+  with_tool_call_owner (fun () -> call_exported_tool_on_owner ~webhook:None ~on_complete ~on_result
     ~authorize ~principal ~config ~access ~reserved ~export ~arguments)
 
 let call_captured_tool_request ~config ~access ~reserved ~export ~installation_id
@@ -3104,7 +3127,7 @@ let call_captured_tool_request ~config ~access ~reserved ~export ~installation_i
             Unavailable (Lane_addon_tool_request_owner.error_to_string error)) in
         offload (fun () -> prepare_arguments ~max_reply_bytes:destination.max_reply_bytes)
         |> Result.map_error (fun detail -> Host_refusal (Lane_addon_call_context.Rejected detail)))
-      ~use:(fun arguments -> call_exported_tool_on_owner ~on_complete:(fun () -> ()) ~on_result:(fun _ -> ())
+      ~use:(fun arguments -> call_exported_tool_on_owner ~webhook:None ~on_complete:(fun () -> ()) ~on_result:(fun _ -> ())
           ~authorize:None ~principal:(Some Lane_addon_call_context.Operator)
           ~config ~access ~reserved ~export ~arguments))
 

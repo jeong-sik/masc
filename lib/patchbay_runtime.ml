@@ -822,7 +822,7 @@ let deliver_to_keeper_classified ~(config : Workspace.config) ~now ?happened_at
         in
         match answer with
         | Claimed runner ->
-            Keeper_fork_runner.pulse runner;
+            Keeper_fork_runner.signal runner;
             answered (Delivery_delivered { row_id = Some stimulus.post_id })
         | Ordinary Stimulus_enqueued ->
             Log.Keeper.debug

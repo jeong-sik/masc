@@ -9,6 +9,10 @@ val wire :
 
 val inbox : wire -> Yojson.Safe.t
 
+val inbox_unavailable : Yojson.Safe.t option -> bool
+(** Only for a failed read. Recognize the worker's structured error,
+    never prose or fields from a possibly completed mutation. *)
+
 type snapshot = private
   { invitation : Keeper_fork.invitation
   ; context : string
@@ -25,7 +29,7 @@ val prepare :
   wire -> Keeper_fork_store.row ->
   read:(unit -> (Yojson.Safe.t, string) result) ->
   compute:(unit -> (Keeper_fork.draft, string) result) ->
-  send:(Yojson.Safe.t -> (Yojson.Safe.t, rejection) result) ->
+  send:(Keeper_fork_store.row -> Yojson.Safe.t -> (Yojson.Safe.t, rejection) result) ->
   Keeper_fork_runner.plan
 (** Recheck the invitation before using the isolated model. Only a
     well-formed decision can produce an effect closure. [send] must

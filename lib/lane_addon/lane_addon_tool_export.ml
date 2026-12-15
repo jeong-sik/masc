@@ -81,6 +81,34 @@ let isolate ~reserved exports =
   {exports=List.filter (fun (export : t) ->
      not (List.exists (fun conflict -> String.equal conflict.name export.tool.name) conflicts)) exports;
    conflicts}
+type webhook_route =
+  { webhook_run : string
+  ; webhook_installation : string
+  ; webhook_package : string
+  }
+let for_webhook route ~reserved exports =
+  List.filter (fun (e : t) ->
+    belongs_to e.owner ~run_id:route.webhook_run ~installation_id:route.webhook_installation
+      ~package_id:route.webhook_package) exports
+  |> isolate ~reserved
+
+type webhook_availability = Serving of snapshot | Unavailable | Replaced
+
+let webhook_availability route ~reserved exports =
+  let original = for_webhook route ~reserved exports in
+  match original with
+  | { exports = []; conflicts = [] } ->
+    let replacement (export : t) =
+      match export.owner.installation with
+      | None -> false
+      | Some i ->
+        String.equal i.installation_id route.webhook_installation
+        && String.equal i.package_id route.webhook_package
+        && not (String.equal i.run_id route.webhook_run)
+    in
+    if List.exists replacement exports then Replaced else Unavailable
+  | { exports = _; conflicts = _ } -> Serving original
+
 let conflict_to_string conflict =
   Printf.sprintf "%s: %s (instances: %s)" conflict.name
     (match conflict.reason with Reserved_host_name -> "reserved host tool name"

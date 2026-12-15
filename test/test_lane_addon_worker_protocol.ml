@@ -378,6 +378,105 @@ let private_recipient_context () =
       ignore (require (run (`Int 1)));
       check string "only the validated call reaches the private envelope" "lane_call\n" (calls ()))
 
+let overlapping_webhooks () =
+  let module T = Lane_addon_types in
+  let module Export = Lane_addon_tool_export in
+  with_finalizer_fixture ~mode:"recipient" ~hooks:[T.Validate_input] ~invocation:T.Host_context
+    (fun protocol _ ->
+      let tool = List.find (fun (t : Mcp_protocol.Mcp_types.tool) -> t.name = "increment")
+          (Protocol.exported_tools protocol) in
+      let package : T.package =
+        { id="studio";revision="1";title="Studio";ui_category=None;contributions=[T.Observe]
+        ; command=["unused"];directory="/nonexistent";skills_directory=None;action_tool=None
+        ; state_storage=T.Ephemeral;tool_invocation=T.Host_context;tool_hooks=[T.Validate_input]
+        ; replacement_check=Some {read_tool="read";scope_field="channel";
+                                   revision_field="revision";checked_tools=[tool.name]}
+        ; worker_service=T.Mcp_tools;exported_tools=["read";tool.name];outputs=[]
+        ; refresh_policy=T.Every_hint;model_access=T.Model_disabled;exact_outputs=[]
+        ; operator_asks=false;web_search=false;shared_storage=false;host_request_listing=T.One_answer
+        ; binding_schema=None;presentation=Lane_addon_presentation.empty
+        ; execution=T.Container {runtime=T.Docker;image="unused";image_label=None;
+            resources={cpus=0.5;memory_bytes=134217728L;pids=Some 16;max_reply_bytes=65536}} } in
+      let station ?(run_id = "current") installation_id =
+        let owner = Export.configured_owner ~owner:(Export.create_owner ~instance_id:installation_id)
+            ~observation_effect:(fun _ -> Lane_addon_call_context.Reads_only)
+            ~installation_id ~run_id ~source_path:"local" ~package ~binding:(`Assoc []) in
+        Export.create ~owner ~tool in
+      let one = station "one" and two = station "two" in
+      let route : Export.webhook_route =
+        {webhook_run="current";webhook_installation="two";webhook_package=package.id} in
+      let visible ?(reserved=[]) route entries = (Export.for_webhook route ~reserved entries).exports in
+      check bool "the shared name remains unavailable to ordinary calls" true
+        ((Export.isolate ~reserved:[] [one;two]).exports = []);
+      check bool "delivery selects the original worker" true
+        (match visible route [one;two] with [selected] -> selected == two | _ -> false);
+      check bool "reserved name still refused" true (visible ~reserved:[tool.name] route [two] = []);
+      check bool "duplicate within origin still refused" true (visible route [two;station "two"] = []);
+      check bool "different run" true (visible {route with webhook_run="old"} [two] = []);
+      check bool "different package" true (visible {route with webhook_package="other"} [two] = []);
+      let availability route entries = Export.webhook_availability route ~reserved:[] entries in
+      let old = {route with webhook_run="old"} in
+      check bool "same installation and package can replace an absent run" true
+        (availability old [two] = Export.Replaced);
+      check bool "another installation leaves the original run pending" true
+        (availability old [one] = Export.Unavailable);
+      check bool "an empty inventory leaves the original run pending" true
+        (availability old [] = Export.Unavailable);
+      check bool "another package leaves the original run pending" true
+        (availability {old with webhook_package="other"} [two] = Export.Unavailable);
+      let returned = station ~run_id:"old" "two" in
+      check bool "a returning original run takes precedence" true
+        (match availability old [two;returned] with
+         | Export.Serving {exports=[selected];conflicts=[]} -> selected == returned
+         | Export.Serving _ | Export.Unavailable | Export.Replaced -> false))
+
+let queued_webhook_revocation () =
+  with_finalizer_fixture ~mode:"recipient" ~hooks:[Lane_addon_types.Validate_input]
+    ~invocation:Lane_addon_types.Host_context (fun protocol calls ->
+      let module C = Lane_addon_call_context in
+      let event_id = "webhook:" ^ String.make 64 'a' in
+      let holding,hold = Eio.Promise.create () and released,release = Eio.Promise.create () in
+      let waiting,wait = Eio.Promise.create () in
+      let live = ref true and dispatched = ref 0 and checks = ref 0 in
+      let arguments = `Assoc ["value",`Int 1; "webhook_event_id",`String event_id] in
+      let principal = C.Keeper "receipt-finalizer" in
+      let on_dispatch () = incr dispatched in
+      let recheck () =
+        incr checks;
+        if !live then Ok () else Error (C.Rejected "the original Keeper left") in
+      let checked : C.mediation = fun ~release_controller:_ ~snapshot:_ ~invoke ->
+        ignore (Eio.Promise.try_resolve wait () : bool);
+        invoke (Some (C.Checked_webhook_recipient {event_id;recheck})) in
+      let run ?on_result () =
+        Protocol.call_exported_tool ~authorize:checked ?on_result ~on_dispatch
+          ~principal protocol ~name:"increment" ~arguments in
+      Eio.Switch.run (fun sw ->
+        let first = Eio.Fiber.fork_promise ~sw (fun () ->
+          let authorize : C.mediation = fun ~release_controller:_ ~snapshot:_ ~invoke ->
+            invoke (Some (C.Webhook_recipient event_id)) in
+          Protocol.call_exported_tool ~authorize ~principal ~on_dispatch
+            ~on_result:(fun _ -> Eio.Promise.resolve hold (); Eio.Promise.await released)
+            protocol ~name:"increment" ~arguments) in
+        Eio.Promise.await holding;
+        let second = Eio.Fiber.fork_promise ~sw (fun () -> run ()) in
+        Eio.Promise.await waiting;
+        check int "admission waits until the RPC can write" 0 !checks;
+        live := false;
+        Eio.Promise.resolve release ();
+        ignore (require (Eio.Promise.await_exn first));
+        (match Eio.Promise.await_exn second with
+         | Error (Protocol.Host_refusal (C.Rejected _)) -> ()
+         | Ok _ | Error _ -> fail "revoked call was not refused before dispatch");
+        check int "no dispatch receipt on rejection" 1 !dispatched;
+        check int "checked exactly once" 1 !checks;
+        check string "only the first call reached the worker" "lane_call\n" (calls ());
+        check bool "guard refusal kept worker available" false (Protocol.revoked protocol);
+        live := true;
+        ignore (require (run ()));
+        check int "fresh dispatch" 2 !dispatched;
+        check string "freshly authorized call can proceed" "lane_call\nlane_call\n" (calls ())))
+;;
+
 let direct_recipient_refusal () =
   with_finalizer_fixture ~hooks:[] ~invocation:Lane_addon_types.Direct (fun protocol calls ->
     let authorize : Lane_addon_call_context.mediation =
@@ -534,6 +633,8 @@ let () = run "Addon engine-independent MCP admission"
     test_case "a legacy export takes precedence over the effect port" `Quick (legacy_effect_name "legacy-export");
     test_case "an export role takes precedence over an effect marker" `Quick (legacy_effect_name "legacy-export-marked");
     test_case "private operator port never enters model exports or error detail" `Quick private_operator;
+    test_case "host-directed webhook shares a tool name" `Quick overlapping_webhooks;
+    test_case "webhook revoked while waiting to dispatch" `Quick queued_webhook_revocation;
     test_case "verified webhook context preserves the input hook" `Quick private_recipient_context;
     test_case "private receipt on a direct port refuses before dispatch" `Quick direct_recipient_refusal;
     test_case "host finalization retains original context and allows another RPC" `Quick finalized_receipt;

@@ -20,6 +20,7 @@ from air import AirEngine
 from models import LiveConfig, SignalKind, TrackSource
 from search import TrackSearcher
 import station_service
+import radio_mcp
 from station_service import bind_socket, bridge, identity, relay, run_published
 from store import RadioStore
 from voice import VoiceSynthesizer
@@ -225,7 +226,27 @@ default_host = "host-a"
                 blocked = await invoke(new, request("radio_speak", text="Another line", consent=True))
                 self.assertEqual(blocked["status"], "failed_before_effect")
                 self.assertEqual(blocked["result"]["code"], "controller_busy")
-                release.set()
+                event = "webhook:" + "a" * 64
+                reader = {"name": "lane_call", "arguments": {
+                    "caller": {"kind": "keeper", "name": "host-a"},
+                    "tool": "radio_inbox", "webhook_event_id": event,
+                    "arguments": {"webhook_event_id": event}
+                }}
+                frame = (json.dumps(dict(jsonrpc="2.0", id=2, method="tools/call", params=reader)) + "\n").encode()
+                arrived = asyncio.Event()
+                respond = radio_mcp.response
+
+                async def observe_frame(controller, raw, *args, **kwargs):
+                    if raw == frame:
+                        arrived.set()
+                    return await respond(controller, raw, *args, **kwargs)
+
+                with patch.object(radio_mcp, "response", observe_frame):
+                    inquiry = asyncio.create_task(invoke(new, frame))
+                    await asyncio.wait_for(arrived.wait(), 5)
+                    self.assertFalse(inquiry.done())
+                    release.set()
+                    self.assertEqual((await inquiry)["code"], "unknown_invitation")
                 original = json.loads(await asyncio.wait_for(old[0].readline(), 5))
                 self.assertEqual(original["result"]["structuredContent"]["status"], "confirmed")
                 self.assertEqual(await asyncio.wait_for(old[0].read(), 5), b"")

@@ -20,6 +20,9 @@ val panel_claimed : base_path:string -> keeper:string -> event:string -> (bool, 
 (** Blocking event ownership read. Safe before server installation and
     after shutdown, including when the route is currently disabled. *)
 
+val owner_changed : base_path:string -> unit
+(** Non-yielding readiness hint. Takes the registry's canonical base path. *)
+
 val find : base_path:string -> Keeper_fork_runner.t option
 (** Tools and queue readers borrow the installed scheduler. They cannot
     create another SQLite writer or initiate crash recovery. *)

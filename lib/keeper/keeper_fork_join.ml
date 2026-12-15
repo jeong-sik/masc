@@ -8,7 +8,7 @@ let channel (input : Keeper_fork.input) =
   match input.source with
   | Thought { channel = Some json; _ } -> Channel.of_yojson json
   | Thought { channel = None; _ } -> Ok (Channel.unrouted "private fork")
-  | Panel _ -> Ok (Channel.unrouted "radio invitation")
+  | Panel _ | Panel_delivery _ -> Ok (Channel.unrouted "radio invitation")
 ;;
 
 let stimulus (row : Store.row) ~receipt =

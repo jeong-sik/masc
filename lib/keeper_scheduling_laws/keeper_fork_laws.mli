@@ -55,6 +55,7 @@ type ('draft, 'receipt, 'problem) outcome =
 | Uncertain of 'draft * 'problem
 
 type ('draft, 'receipt, 'problem) phase =
+| Awaiting_snapshot
 | Waiting
 | Running
 | Stopping
@@ -63,6 +64,7 @@ type ('draft, 'receipt, 'problem) phase =
 | Joined of ('draft, 'receipt, 'problem) outcome
 
 type ('draft, 'receipt, 'problem) action =
+| Seal of clearance
 | Start
 | Stop
 | Stopped
@@ -85,6 +87,10 @@ val step :
 val transition :
   ('a4 -> 'a4 -> bool) -> scope -> 'a4 -> 'a4 -> ('a1, 'a2, 'a3) phase ->
   ('a1, 'a2, 'a3) action -> ('a1, 'a2, 'a3) phase option
+
+val issue_allowed :
+  ('a4 -> 'a4 -> bool) -> scope -> 'a4 -> 'a4 -> ('a1, 'a2, 'a3) phase ->
+  clearance -> bool
 
 type observation =
 | Unresolved

@@ -15,6 +15,7 @@ type row =
   { database : t
   ; id : string
   ; ticket : int64
+  ; admission_digest : string
   ; input : Fork.input
   ; created : float
   ; revision : int64
@@ -29,6 +30,7 @@ type row =
 type admission = Created of row | Existing of row
 
 type change =
+  | Capture of Fork.invitation * string
   | Cancel
   | Worker_stopped
   | Propose of Fork.draft
@@ -64,7 +66,7 @@ let ready_in_order rows =
     (fun row ->
        match row.phase, row.settled with
        | Ready _, Some (sequence, _) -> Some (sequence, row)
-       | (Waiting | Running | Stopping | Dispatching _ | Ready _ | Joined _), _ -> None)
+       | (Awaiting_snapshot | Waiting | Running | Stopping | Dispatching _ | Ready _ | Joined _), _ -> None)
     rows
   |> List.sort (fun (a, _) (b, _) -> Int64.compare a b)
   |> List.map snd
@@ -85,6 +87,9 @@ let event_json = function
   | Claim -> `List [`String "claim"]
   | Update c ->
     match c with
+    | Capture (p,context) ->
+      let snapshot = `List [Fork.invitation_to_json p; `String context] in
+      `List [`String "capture";snapshot;`String (Fork.digest snapshot)]
     | Cancel -> `List [`String "cancel"]
     | Worker_stopped -> `List [`String "stopped"]
     | Propose d -> `List [`String "proposal"; Fork.draft_to_json d]
@@ -104,6 +109,9 @@ let event_json = function
 
 let event_of_json = function
   | `List [`String "claim"] -> Ok Claim
+  | `List [`String "capture"; (`List [data;`String context] as snapshot); `String checksum]
+    when String.trim context <> "" && String.equal checksum (Fork.digest snapshot) ->
+    let* p = Fork.invitation_of_json data in Ok (Update (Capture (p,context)))
   | `List [`String "cancel"] -> Ok (Update Cancel)
   | `List [`String "stopped"] -> Ok (Update Worker_stopped)
   | `List [`String "proposal"; d] ->
@@ -131,15 +139,15 @@ let evolve r ~expected ~sequence ~now event =
         let started =
           match phase with
           | Running -> Some now
-          | Waiting | Stopping | Dispatching _ | Ready _ | Joined _ -> r.started in
+          | Awaiting_snapshot | Waiting | Stopping | Dispatching _ | Ready _ | Joined _ -> r.started in
         let settled =
           match phase with
           | Ready _ -> Some (sequence, now)
-          | Waiting | Running | Stopping | Dispatching _ | Joined _ -> r.settled in
+          | Awaiting_snapshot | Waiting | Running | Stopping | Dispatching _ | Joined _ -> r.settled in
         let joined =
           match phase with
           | Joined _ -> Some now
-          | Waiting | Running | Stopping | Dispatching _ | Ready _ -> r.joined in
+          | Awaiting_snapshot | Waiting | Running | Stopping | Dispatching _ | Ready _ -> r.joined in
         Ok { r with phase; revision = sequence; started; settled; joined }
   in
   if not (Int64.equal r.revision expected) then Error Stale_revision
@@ -150,6 +158,14 @@ let evolve r ~expected ~sequence ~now event =
     | Claim -> step Start
     | Update c ->
       match c with
+      | Capture (p, context) ->
+        (match r.input.source with
+         | Panel_delivery initial when String.equal initial.event p.event
+                                       && String.equal initial.output p.output
+                                       && String.equal initial.installation p.installation ->
+           let* sealed = step (Seal Authorized) in
+           Ok {sealed with input={r.input with source=Panel p;context}}
+         | Panel_delivery _ | Thought _ | Panel _ -> Error Invalid_transition)
       | Cancel -> step Stop
       | Worker_stopped -> step Stopped
       | Propose d -> step (Return d)
@@ -170,7 +186,7 @@ let evolve r ~expected ~sequence ~now event =
         (match r.phase with
          | Ready _ ->
            Ok { r with revision = sequence; last_delivery_failure = Some (now, detail) }
-         | Waiting | Running | Stopping | Dispatching _ | Joined _ -> Error Invalid_transition)
+         | Awaiting_snapshot | Waiting | Running | Stopping | Dispatching _ | Joined _ -> Error Invalid_transition)
       | Destination_closed proof ->
         if held r then Ok { r with revision = sequence; resolution = Some proof }
         else Error Invalid_transition
@@ -371,8 +387,10 @@ let row_of_columns database db cells =
           && String.equal checksum (Fork.digest json) && Float.is_finite created)
   then Error (Corrupt "fork source changed")
   else
+    let phase : Fork.phase = match input.source with
+      | Panel_delivery _ -> Awaiting_snapshot | Thought _ | Panel _ -> Waiting in
     let initial =
-      { database; id; ticket; input; created; revision = 0L; phase = Waiting; started = None;
+      { database; id; ticket; input; admission_digest=checksum; created; revision = 0L; phase; started = None;
         settled = None; joined = None; last_delivery_failure = None; resolution = None } in
     let* events = query db
         "SELECT sequence,previous,at,event FROM fork_events WHERE ticket=? ORDER BY sequence"
@@ -412,7 +430,8 @@ let panel_claimed installed ~directory ~keeper ~event =
     match row with
     | None -> Ok false
     | Some { input = { source = Panel p; _ }; _ } when String.equal p.event event -> Ok true
-    | Some { input = { source = (Panel _ | Thought _); _ }; _ } ->
+    | Some { input = { source = Panel_delivery p; _ }; _ } when String.equal p.event event -> Ok true
+    | Some { input = { source = (Panel _ | Panel_delivery _ | Thought _); _ }; _ } ->
       Error (Corrupt "fork source does not match the invitation")
   in
   match installed with
@@ -477,7 +496,7 @@ let submit t ~now i =
       let* existing = lookup t db ~keeper ~id in
       match existing with
       | Some r ->
-        if Yojson.Safe.equal json (Fork.input_to_json r.input)
+        if String.equal r.admission_digest (Fork.digest json)
         then Ok (Existing r) else Error Input_conflict
       | None ->
         let* () = execute db
@@ -519,34 +538,51 @@ let append db ~now ~expected r event =
     Ok next
 ;;
 
-let with_current t observed f =
+let with_current t observed ~same_input f =
   if observed.database.device <> t.device || observed.database.inode <> t.inode
      || not (String.equal observed.database.path t.path) then Error Stale_revision
   else write t (fun db ->
     let* current = lookup t db ~keeper:observed.input.keeper ~id:observed.id in
     match current with
     | Some r when Int64.equal observed.ticket r.ticket
-                  && Yojson.Safe.equal (Fork.input_to_json observed.input) (Fork.input_to_json r.input) ->
+                  && String.equal observed.admission_digest r.admission_digest
+                  && (not same_input
+                      || Yojson.Safe.equal (Fork.input_to_json observed.input) (Fork.input_to_json r.input)) ->
       f db r
     | None | Some _ -> Error Stale_revision)
 ;;
 
 let change t ~now observed update =
-  with_current t observed (fun db r ->
+  with_current t observed ~same_input:true (fun db r ->
     append db ~now ~expected:observed.revision r (Update update))
 ;;
 
 let request_cancel t ~now observed =
-  with_current t observed (fun db r ->
+  (* Cancellation targets the original admission even if a station
+     supplied the question or a writer acquired a slot in the meantime. *)
+  with_current t observed ~same_input:false (fun db r ->
     match r.phase with
     | Stopping | Ready Cancelled | Joined Cancelled -> Ok r
-    | Waiting | Running | Dispatching _
+    | Awaiting_snapshot | Waiting | Running | Dispatching _
     | Ready (Proposed _ | Applied _ | Failed _ | Uncertain _)
     | Joined (Proposed _ | Applied _ | Failed _ | Uncertain _) ->
       append db ~now ~expected:r.revision r (Update Cancel))
 ;;
 
-let claim t ~keeper ~trace ~slots ~now =
+let can_issue t (intent : row) clearance =
+  if intent.database.device <> t.device || intent.database.inode <> t.inode
+     || not (String.equal intent.database.path t.path) then Error Stale_revision
+  else
+    let* found = get t ~keeper:intent.input.keeper ~id:intent.id in
+    match found with
+    | Some actual when Int64.equal actual.ticket intent.ticket
+                       && actual.input = intent.input && actual.phase = intent.phase ->
+      Ok (Laws.issue_allowed Int64.equal (Fork.scope actual.input)
+            actual.revision intent.revision actual.phase clearance)
+    | Some _ | None -> Ok false
+;;
+
+let claim ?(blocked=[]) t ~keeper ~trace ~slots ~now =
   if slots < 1 then Error (Invalid "fork capacity must be positive")
   else
     write t (fun db ->
@@ -558,8 +594,9 @@ let claim t ~keeper ~trace ~slots ~now =
           let holds = if held r then key :: holds else holds in
           match r.phase with
           | Waiting when String.equal r.input.trace trace -> busy, holds, ((key, r) :: reverse)
-          | Waiting | Running | Stopping | Dispatching _ | Ready _ | Joined _ -> busy, holds, reverse)
-          ([], [], []) work
+          | Awaiting_snapshot | Waiting | Running | Stopping | Dispatching _ | Ready _ | Joined _ ->
+            busy, holds, reverse)
+          ([], blocked, []) work
       in
       match Laws.schedule Fork.same_resource slots busy holds (List.rev reverse) with
       | None -> Ok None

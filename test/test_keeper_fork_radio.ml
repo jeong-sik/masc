@@ -69,6 +69,18 @@ let admit db payload =
 
 let draft text : F.draft = {text;runtime="fixture";input_tokens=Some 100;output_tokens=Some 12}
 
+let test_binding () =
+  let body = {|{"delivery_id":"source","payload":{"kind":"radio_panel_ask"}}|} in
+  let bound keeper output = Option.is_some
+      (Station.wire ~keeper ~event:"evt" ~installation:"fm-two" ~output ~body) in
+  check bool "shared cue remains ordinary" false (bound keeper "cue");
+  check bool "different guest" false (bound keeper "panel-reporter");
+  check bool "return guest" true (bound keeper "return-panelist");
+  check bool "folded handle" true (bound "Guest.Name" "panel-guest-name-fb961f483a");
+  check bool "truncated handle" true (bound (String.make 61 'a')
+      ("return-" ^ String.make 45 'a' ^ "-701a51e138"))
+;;
+
 let test_address () =
   check bool "not every return is a panel question" true
     (Option.is_none (wire {|{"delivery_id":"source","payload":{"kind":"radio_panel_reply"}}|}));
@@ -90,7 +102,7 @@ let test_refusals db =
   let row = admit db (current ()) in
   let refused plan =
     match plan with R.Failed _ -> () | _ -> fail "expected refusal before any effect" in
-  let send _ = fail "unauthorized dispatch" in
+  let send _ _ = fail "unauthorized dispatch" in
   refused (Station.prepare invitation row ~read:(fun () -> Ok (current ~revision:"changed" ()))
     ~compute:(fun () -> fail "changed question reached the model") ~send);
   List.iter (fun choice ->
@@ -111,7 +123,10 @@ let test_effect review_required model reply expected db =
   let row = admit db payload in
   let delivery, resolve = Eio.Promise.create () in
   let writes = ref [] in
-  let send arguments =
+  let send intent arguments =
+    check bool "current dispatch is authorized" true (stored (S.can_issue db intent Authorized));
+    check bool "old request lacks the dispatch reservation" false (stored (S.can_issue db row Authorized));
+    check bool "revocation during queue wait" false (stored (S.can_issue db intent Revoked));
     writes := arguments :: !writes;
     let observed = stored (S.get db ~keeper ~id:row.id) |> Option.get in
     check string "intent durable before posting" "dispatching" (F.phase_name observed.phase);
@@ -122,7 +137,8 @@ let test_effect review_required model reply expected db =
   let deliver (row : S.row) ~receipt = Eio.Promise.resolve resolve row; Ok receipt in
   let hooks : R.hooks = {
     now=Unix.gettimeofday; io={run=(fun f -> f ())}; slots=(fun ~keeper:_ -> 2);
-    active_trace=(fun ~keeper:_ -> Some "life"); prepare; deliver;
+    active_trace=(fun ~keeper:_ -> Some "life"); capture=(fun _ -> fail "unexpected capture");
+    prepare; deliver;
     observe=(fun _ -> None); error=(fun ~keeper:_ detail -> fail detail)} in
   let completed = Eio_main.run (fun env ->
     Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5. (fun () ->
@@ -186,11 +202,25 @@ let test_lost_review state db =
   check string "the next invitation can run" (F.id next) (Option.get (claim ())).id
 ;;
 
+let test_availability () =
+  let code s = "code", `String s in
+  let failed pairs = Some (`Assoc ["structuredContent", `Assoc pairs]) in
+  List.iter (fun s -> check bool "transient" true (Station.inbox_unavailable (failed [code s])))
+    ["controller_busy"; "unavailable"];
+  List.iter (fun reply -> check bool "no inferred retry" false (Station.inbox_unavailable reply))
+    [None; failed [code "refused"]; failed ["message",`String "controller_busy"];
+     failed [code "unavailable"; code "refused"];
+     Some (`Assoc ["structuredContent", `Assoc [code "controller_busy"];
+                   "structuredContent", `Assoc []])]
+;;
+
 let () =
   let case name f = test_case name `Quick (with_store f) in
   let declined = `Assoc (coordinates @ ["panel_delivery",original; "state",`String "declined"]) in
   run "forked panel guest"
-    ["invitation", [test_case "exact recipient and question" `Quick test_address;
+    ["invitation", [test_case "installation guest bindings" `Quick test_binding;
+                    test_case "transient inbox responses only" `Quick test_availability;
+                    test_case "exact recipient and question" `Quick test_address;
                     case "drift, consent and destination" test_refusals];
      "acknowledgement", [
        case "review commit survived response loss" (test_lost_review "in_review");

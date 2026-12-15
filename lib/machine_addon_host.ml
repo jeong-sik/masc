@@ -96,7 +96,7 @@ let require_activity machine =
       else Error (Lane_addon_call_context.Host_refusal (Activity_disabled
         ("machines." ^ Machine_lane.to_wire machine ^ " is off; enable it before new machine work")))
 
-let call_with_participation ~principal ~config ~participation ~access ~reserved ~(export : Lane_addon_tool_export.t) ~arguments =
+let call_with_participation ~webhook_check ~principal ~config ~participation ~access ~reserved ~(export : Lane_addon_tool_export.t) ~arguments =
   let name = export.tool.name in
   let operation = Tool_schemas_misc.misc_operation_of_tool_name name in
   let authorize = match operation with
@@ -116,24 +116,61 @@ let call_with_participation ~principal ~config ~participation ~access ~reserved 
         | None -> guarded None
         | Some authorize -> authorize ~release_controller ~snapshot ~invoke:guarded) in
   let open Result.Syntax in
-  let* authorize = match authorize with
-    | Some _ -> Ok authorize
-    | None ->
-        let* admission =
-          Lane_webhook_ingress_store.recipient_admission ~config ~principal
-            ~input_schema:export.tool.input_schema ~arguments
-          |> Result.map_error (fun refusal -> Lane_addon_runtime.Host_refusal refusal) in
-        Ok (Option.map (fun verified ~release_controller:_ ~snapshot:_ ~invoke ->
-          invoke (Some verified)) admission) in
+  let module Call = Lane_addon_call_context in
+  let require_recipient () =
+    Lane_webhook_ingress_store.recipient_delivery ~config ~principal
+      ~input_schema:export.tool.input_schema ~arguments in
+  let refused () = Call.Rejected "checked delivery requires the original webhook recipient" in
+  let host result = Result.map_error (fun why -> Lane_addon_runtime.Host_refusal why) result in
+  let mediate verified ~release_controller:_ ~snapshot:_ ~invoke = invoke (Some verified) in
+  let* dispatch = match authorize, webhook_check with
+    | Some authorize, None -> Ok (`Ordinary (Some authorize))
+    | Some _, Some _ -> Error (Lane_addon_runtime.Host_refusal (refused ()))
+    | None, None ->
+        let* admission = host (Lane_webhook_ingress_store.recipient_admission ~config ~principal
+          ~input_schema:export.tool.input_schema ~arguments) in
+        Ok (`Ordinary (Option.map mediate admission))
+    | None, Some ((route : Lane_addon_tool_export.webhook_route),verify) ->
+        let recipient () =
+          let* found = require_recipient () in
+          match found, principal, access with
+          | Some row, Call.Keeper caller, Lane_addon_sources.Keeper reader
+            when String.equal caller reader
+              && String.equal row.origin.run_id route.webhook_run
+              && String.equal row.origin.installation_id route.webhook_installation ->
+            Ok row.event_id
+          | None, _, _
+          | Some _, (Call.Authenticated_agent _ | Host_actor _ | Operator | Anonymous), _
+          | Some _, Call.Keeper _, (Lane_addon_sources.Keeper _ | Operator_configuration | Unauthenticated) ->
+            Error (refused ()) in
+        let* event_id = host (recipient ()) in
+        let recheck () =
+          let* id = recipient () in
+          if not (String.equal event_id id) then Error (refused ())
+          else
+            let* () = verify () in
+            (* Local inventory only. Never call another worker while
+               holding its RPC mutex. *)
+            let inventory = Lane_addon_runtime.webhook_exports ~config ~access ~reserved ~route in
+            if List.exists (fun candidate -> candidate == export) inventory.exports
+            then Ok () else Error (Call.Unavailable "webhook worker was replaced") in
+        Ok (`Directed (route,mediate (Call.Checked_webhook_recipient {event_id;recheck}))) in
   let events = event_batch ~principal ~name in
   let on_result result = Option.iter (fun batch -> Machine_addon_events.record batch result) events in
   let on_complete () = Option.iter Machine_addon_events.ready events in
-  let result = Lane_addon_runtime.call_exported_tool_with_authority ~on_complete ~on_result ~authorize
-    ~principal:(Some principal) ~config ~access ~reserved ~export ~arguments in
+  let result = match dispatch with
+    | `Ordinary authorize ->
+        Lane_addon_runtime.call_exported_tool_with_authority ~on_complete ~on_result ~authorize
+          ~principal:(Some principal) ~config ~access ~reserved ~export ~arguments
+    | `Directed (route,authorize) ->
+        Lane_addon_runtime.call_checked_webhook ~route ~on_complete ~on_result ~authorize
+          ~principal ~config ~access ~reserved ~export ~arguments in
   Machine_addon_events.drain ();
   result
 
-let call = call_with_participation ~participation:Authority.Unverified_caller
+let call = call_with_participation ~webhook_check:None ~participation:Authority.Unverified_caller
+let call_checked_webhook ~route ~recheck =
+  call_with_participation ~webhook_check:(Some (route,recheck)) ~participation:Authority.Unverified_caller
 
 (* Every host tool name: an Add-on export under one of them is never served. *)
 let host_tool_names () = List.map (fun (schema : Masc_domain.tool_schema) -> schema.name)
@@ -154,7 +191,7 @@ let call_shared_with_participation ~principal ~config ~participation ~name ~argu
            | Some reason -> reason
            | None -> "No attached shared Add-on provides " ^ name))
       | Some export ->
-          call_with_participation ~principal ~config ~participation
+          call_with_participation ~webhook_check:None ~principal ~config ~participation
             ~access ~reserved ~export ~arguments
 
 let call_shared =

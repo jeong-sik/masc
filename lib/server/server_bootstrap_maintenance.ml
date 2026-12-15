@@ -474,7 +474,7 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
     | Some runner -> Keeper_fork_runner.pulse runner
     | None ->
       let start () =
-        let panel = Server_keeper_fork_radio.panel ~config in
+        let panel = Server_keeper_fork_radio.panel ~sw ~config in
         match Keeper_fork_service.start ~sw ~base_path ~panel with
         | Ok _ -> ()
         | Error why -> failed why in

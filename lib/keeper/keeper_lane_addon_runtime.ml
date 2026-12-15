@@ -241,3 +241,20 @@ let call_admitted ~config ~keeper_name ~surface ~(export:Lane_addon_tool_export.
                      export.tool.name reader.tool.name)))
   | (Ok _ | Error (Lane_addon_runtime.Unavailable _ | Host_refusal _ | Outcome_unknown _)) as result ->
       finish result
+
+let call_checked_webhook ~route ~recheck ~config ~keeper_name ~surface
+    ~(export:Lane_addon_tool_export.t) ~arguments =
+  let start_time = Tool_timing.start () in
+  let admitted =
+    Option.bind (Keeper_capability_surface.find_descriptor_by_name surface export.tool.name)
+      (fun d -> Keeper_tool_descriptor.lane_addon_export d.runtime_handler) in
+  if not (Option.exists (fun held -> held == export) admitted) then
+    Error (Lane_addon_runtime.Host_refusal
+      (Lane_addon_call_context.Rejected "webhook tool is outside the frozen capability surface"))
+  else
+    Machine_addon_host.call_checked_webhook ~route ~recheck
+      ~principal:(Lane_addon_call_context.Keeper keeper_name) ~config
+      ~access:(Lane_addon_sources.Keeper keeper_name)
+      ~reserved:(Unified_tool_registry.reserved_tool_names ()) ~export ~arguments
+    |> Result.map (fun result -> complete ~config ~keeper_name
+          ~tool_name:export.tool.name ~start_time (Ok result))

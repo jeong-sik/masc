@@ -45,13 +45,51 @@ let text pairs key =
 
 let object_at pairs name = let* value = field pairs name in fields value
 
+let inbox_unavailable data =
+  let result =
+    let* envelope = Option.to_result ~none:"absent" data in
+    let* outer = fields envelope in
+    let* inner = object_at outer "structuredContent" in
+    text inner "code" in
+  match result with
+  | Ok ("controller_busy" | "unavailable") -> true
+  | Ok _ | Error _ -> false
+;;
+
 let matches pairs expected =
   let ok (k,v) = List.assoc_opt k pairs = Some (`String v) in
   check (List.for_all ok expected) "radio delivery does not match this invitation"
 ;;
 
+(* Same public binding contract as addons/radio/models.py. A shared
+   cue can carry the same payload kind but grants no guest invitation. *)
+let guest_output ~keeper ~output =
+  let first = function 'a'..'z' | 'A'..'Z' | '0'..'9' -> true | _ -> false in
+  let separator c = c = '-' || c = '_' || c = '.' in
+  let direct_or_folded prefix =
+    let direct = prefix ^ "-" ^ keeper in
+    if String.length direct <= 63 && String.equal direct (String.lowercase_ascii direct)
+       && not (String.contains direct '.') then String.equal direct output
+    else
+      let rec length i = if separator keeper.[i-1] then length (i-1) else i in
+      let suffix = Fork.digest (`List [`String "radio-binding-v1";`String prefix;`String keeper])
+          |> fun s -> String.sub s 0 10 in
+      let head = String.sub keeper 0 (min (length (String.length keeper)) (63 - String.length prefix - 12))
+          |> String.map (function '.' -> '-' | c -> Char.lowercase_ascii c) in
+      String.equal output (prefix ^ "-" ^ head ^ "-" ^ suffix)
+  in
+  let rec valid_dots i =
+    i >= String.length keeper ||
+    ((keeper.[i-1] <> '.' || keeper.[i] <> '.') && valid_dots (i+1)) in
+  String.length keeper > 0 && String.length keeper <= 63 && first keeper.[0]
+  && String.for_all (fun c -> first c || separator c) keeper
+  && valid_dots 1
+  && (direct_or_folded "panel" || direct_or_folded "return")
+;;
+
 let wire ~keeper ~installation ~output ~event ~body =
   let parse () =
+    let* () = check (guest_output ~keeper ~output) "not a guest output" in
     let* body = json body in
     let* delivery = fields body in
     let* _ = text delivery "delivery_id" in
@@ -155,8 +193,8 @@ let confirmation w {invitation=p; review; _} choice payload =
     evidence p "recorded" ["segment_id",`String id]
 ;;
 
-let issue w snapshot choice send () =
-  match send (arguments snapshot choice) with
+let issue w snapshot choice send intent =
+  match send intent (arguments snapshot choice) with
   | Error (Before_effect why) -> Runner.Not_applied why
   | Error (Unknown why) -> Runner.Unconfirmed why
   | Ok reply ->
@@ -170,7 +208,7 @@ let original w (row : Store.row) =
   | Panel p when String.equal row.input.keeper w.keeper && String.equal p.event w.event
                  && String.equal p.output w.output && String.equal p.installation w.installation ->
     Ok p
-  | Thought _ | Panel _ -> Error "wrong invitation owner"
+  | Thought _ | Panel_delivery _ | Panel _ -> Error "wrong invitation owner"
 ;;
 
 let prepare w row ~read ~compute ~send =

@@ -93,6 +93,7 @@ type ('draft, 'receipt, 'problem) outcome =
 | Uncertain of 'draft * 'problem
 
 type ('draft, 'receipt, 'problem) phase =
+| Awaiting_snapshot
 | Waiting
 | Running
 | Stopping
@@ -101,6 +102,7 @@ type ('draft, 'receipt, 'problem) phase =
 | Joined of ('draft, 'receipt, 'problem) outcome
 
 type ('draft, 'receipt, 'problem) action =
+| Seal of clearance
 | Start
 | Stop
 | Stopped
@@ -115,6 +117,7 @@ type ('draft, 'receipt, 'problem) action =
 (** val occupied : ('a1, 'a2, 'a3) phase -> bool **)
 
 let occupied = function
+| Awaiting_snapshot -> false
 | Waiting -> false
 | Running -> true
 | Stopping -> true
@@ -125,6 +128,7 @@ let occupied = function
 (** val settled : ('a1, 'a2, 'a3) phase -> ('a1, 'a2, 'a3) outcome option **)
 
 let settled = function
+| Awaiting_snapshot -> None
 | Waiting -> None
 | Running -> None
 | Stopping -> None
@@ -138,8 +142,30 @@ let settled = function
 
 let step mode s a =
   match s with
+  | Awaiting_snapshot ->
+    (match a with
+     | Seal auth ->
+       (match auth with
+        | Authorized ->
+          (match mode with
+           | Private -> None
+           | Scoped -> Some Waiting)
+        | Revoked -> None
+        | Stale -> None
+        | Unreadable -> None)
+     | Start -> None
+     | Stop -> Some (Ready Cancelled)
+     | Stopped -> None
+     | Return _ -> None
+     | Dispatch (_, _) -> None
+     | Confirm _ -> None
+     | Reject p -> Some (Ready (Failed p))
+     | Unknown _ -> None
+     | Recover _ -> None
+     | Join _ -> None)
   | Waiting ->
     (match a with
+     | Seal _ -> None
      | Start -> Some Running
      | Stop -> Some (Ready Cancelled)
      | Stopped -> None
@@ -152,6 +178,7 @@ let step mode s a =
      | Join _ -> None)
   | Running ->
     (match a with
+     | Seal _ -> None
      | Start -> None
      | Stop -> Some Stopping
      | Stopped -> None
@@ -172,6 +199,7 @@ let step mode s a =
      | Join _ -> None)
   | Stopping ->
     (match a with
+     | Seal _ -> None
      | Start -> None
      | Stop -> None
      | Stopped -> Some (Ready Cancelled)
@@ -184,6 +212,7 @@ let step mode s a =
      | Join _ -> None)
   | Dispatching d ->
     (match a with
+     | Seal _ -> None
      | Start -> None
      | Stop -> None
      | Stopped -> None
@@ -196,6 +225,7 @@ let step mode s a =
      | Join _ -> None)
   | Ready o ->
     (match a with
+     | Seal _ -> None
      | Start -> None
      | Stop -> None
      | Stopped -> None
@@ -218,6 +248,28 @@ let step mode s a =
 
 let transition equal mode current expected s a =
   if equal current expected then step mode s a else None
+
+(** val issue_allowed :
+    ('a4 -> 'a4 -> bool) -> scope -> 'a4 -> 'a4 -> ('a1, 'a2, 'a3) phase ->
+    clearance -> bool **)
+
+let issue_allowed equal mode current expected s auth =
+  match mode with
+  | Private -> false
+  | Scoped ->
+    (match s with
+     | Awaiting_snapshot -> false
+     | Waiting -> false
+     | Running -> false
+     | Stopping -> false
+     | Dispatching _ ->
+       (match auth with
+        | Authorized -> equal current expected
+        | Revoked -> false
+        | Stale -> false
+        | Unreadable -> false)
+     | Ready _ -> false
+     | Joined _ -> false)
 
 type observation =
 | Unresolved

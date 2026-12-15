@@ -517,7 +517,8 @@ let enqueue_or_claim_once_durable_result ~not_before ~base_path name ~claim stim
       | None -> Ok false
       | Some source when not (Patchbay_signal.is_webhook_event_id source.pe_event_id) -> Ok false
       | Some source ->
-        Keeper_fork_workspace.panel_claimed ~base_path ~keeper:name ~event:source.pe_event_id
+        Eio_guard.run_in_systhread ~label:"keeper-panel-ownership" (fun () ->
+          Keeper_fork_workspace.panel_claimed ~base_path ~keeper:name ~event:source.pe_event_id)
     in
     if held then Ok true
     else

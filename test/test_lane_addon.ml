@@ -2481,7 +2481,7 @@ let test_machine_export_host_admission () = with_fixture (fun env _sw config dir
       (match !(state.admissions) with
        | [Some (Lane_addon_call_context.Controller {observed_holder=Some "revoked-player";
                 release=Some No_credential; handoff_target=None})] -> true
-       | [Some (Lane_addon_call_context.Controller _ | Webhook_recipient _)]
+       | [Some (Lane_addon_call_context.Controller _ | Webhook_recipient _ | Checked_webhook_recipient _)]
        | [None] | [] | _ :: _ :: _ -> false);
     detach config id; await_phase clock config id "detached"))
 

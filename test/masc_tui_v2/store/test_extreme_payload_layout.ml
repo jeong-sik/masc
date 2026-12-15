@@ -836,26 +836,6 @@ let test_skill_and_exact_run_and_file_and_verification_inspectors () =
                ];
            };
          }
-    |> Work_store.apply_verification_tlc_results ~observed_at:t0
-         {
-           updated_at = "2026-12-01T12:00:00Z";
-           results_dir = Some ("/tlc/out/" ^ String.make 80 'o');
-           entries =
-             [
-               {
-                 spec_name = "ExtremeSpec";
-                 cfg_name = "clean_extreme_config_0123456789";
-                 category = "safety";
-                 status = "FAILED";
-                 states_explored = Some 100000;
-                 distinct_states = Some 50000;
-                 diameter = None;
-                 violation = Some ("Invariant broken: " ^ String.make 140 'v');
-                 last_run_at = None;
-                 log_path = None;
-               };
-             ];
-         }
   in
   List.iter
     (fun tab ->
@@ -876,7 +856,6 @@ let test_skill_and_exact_run_and_file_and_verification_inspectors () =
       Work_store.Verif_tab_evidence;
       Work_store.Verif_tab_summary;
       Work_store.Verif_tab_specs;
-      Work_store.Verif_tab_tlc;
     ]
 
 let test_workspace_detail_wrap_and_fold () =

@@ -38,7 +38,6 @@ val verification_evidence_path :
   task_id:string -> verification_id:string -> string
 val verification_summary_path : string
 val verification_specs_path : string
-val verification_tlc_results_path : string
 
 (** {1 Goals (Strict [goal_phase], Legacy [status] Forbidden)} *)
 
@@ -805,7 +804,7 @@ type candle_ledger = {
 
 val decode_candle_ledger : Yojson.Safe.t -> (candle_ledger, string) result
 
-(** {1 Wave 3: Harness Health & Verification Evidence / Summary / Specs / TLC} *)
+(** {1 Wave 3: Harness Health & Verification Evidence / Summary / Rocq} *)
 
 type harness_verdict_decision =
   | Harness_approve
@@ -950,25 +949,6 @@ type verification_specs = {
   external_specs : external_specs;
 }
 
-type tlc_result_entry = {
-  spec_name : string;
-  cfg_name : string;
-  category : string;
-  status : string;
-  states_explored : int option;
-  distinct_states : int option;
-  diameter : int option;
-  last_run_at : string option;
-  violation : string option;
-  log_path : string option;
-}
-
-type verification_tlc_results = {
-  updated_at : string;
-  results_dir : string option;
-  entries : tlc_result_entry list;
-}
-
 val decode_verification_evidence :
   Yojson.Safe.t -> (verification_evidence_bundle, string) result
 val decode_verification_summary :
@@ -978,9 +958,6 @@ val decode_verification_summary :
     A legacy reply with no Rocq field still needs valid external data. *)
 val decode_verification_specs :
   Yojson.Safe.t -> (verification_specs, string) result
-
-val decode_verification_tlc_results :
-  Yojson.Safe.t -> (verification_tlc_results, string) result
 
 (** {1 Wave 4 Layer 2: HITL Gate Policy, Rules CRUD, Modes, Retry & Recovery} *)
 

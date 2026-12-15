@@ -93,7 +93,7 @@ All shortcuts come from `lib/masc_tui/keymap/keymap.ml`; VT100 control aliases
 | `Tab` / `Shift+Tab` | Unfocused / Overlay | Cycle active focus panes on multi-pane views (including `Goal_dive` Linked Tasks ↔ Verifier Runs and `Task_dive` Description ↔ Verification; omitted on single-pane views and narrow layouts; cycles tabs in Queue/Context, questions in multi-question Ask modal, selection in Palette, or Tree / Inspector in Settings) |
 | `Enter` | Unfocused | Open the **Ask Answer Modal** on pending Asks (`Pulse` / `Work → Inbox`), toggle OAuth on `Keeper → Identity`, 1-hop Dive into selected entity (Keeper, Goal, Task, Verification, Board Thread, Wiki, Artifact, Memory Diff, Fusion Run, Tool Detail, Lane, Sandbox, Runtime Trace, Log Detail), dive from `Goal_dive` Linked Tasks / Verifier Runs directly into `Task_dive` / `Verification_dive` (or from `Task_dive` Verification into `Verification_dive`), or expand/open files, catalog packages, Facts Tree categories, Provider Input Parts, and Tool Results |
 | `Space` | Unfocused / Overlay | Strictly safe local view/expand/selection toggle — **never sends a network POST** (Work > Goals phase filter All/Active/Verifying/Held/Closed, Board succession chain expand/collapse, Tasks status chip, Addons & Browser Clients/Tabs subfocus, Failover external probes, log level filter, Keeper Chat turn details, Keeper Trace Context **Prompt Blocks** 4-mode cycle `Block Text` / `Block Diff` / `System Prompt` / `Assembled`, File Peek wrapped source toggle on text formats, multi-select Ask choice toggle, local bool toggle in Settings/Keeper Config; dry-run diff is explicit `d`, Keeper Identity OAuth toggle is `a` / `Enter`) |
-| `v` | Unfocused | Cycle view mode (Artifacts Doc vs Raw, Verification Dive Evidence/Summary/Specs/TLC, Knowledge Memory Diff/Health & Ledger/Context, Keeper Memory Diff/Health/Facts Tree/Journal, Keeper Trace Context 6 sub-tabs including Prompt Blocks, Keeper Logs Metrics vs Sandbox Logs, Runtime Tools Usage/Catalog/Skills, Work Pipeline verification filter) |
+| `v` | Unfocused | Cycle view mode (Artifacts Doc vs Raw, Verification Dive Evidence/Summary/Rocq, Knowledge Memory Diff/Health & Ledger/Context, Keeper Memory Diff/Health/Facts Tree/Journal, Keeper Trace Context 6 sub-tabs including Prompt Blocks, Keeper Logs Metrics vs Sandbox Logs, Runtime Tools Usage/Catalog/Skills, Work Pipeline verification filter) |
 | `/` | Unfocused / Settings / Incidents | Focus inline filter box or in-document search inside Artifact Dive (`n`/`N` step matches; `↑`/`↓` move selection live, `Enter`/`Tab` apply & blur, `Esc` clear & blur; on views without a filter bar such as Pulse or Keeper Chat, focuses the composer with `/`) |
 | `z` | Unfocused | Focus the current Keeper detail tab by hiding the menu and secondary status badges. Press `z` again to restore the layout or `b` to open the menu. On the Keepers and Knowledge workspaces, toggle the preview pane zoom. |
 | `r` | Unfocused | Refresh the active view. Runtime Quotas and Failover request a probe refresh and show the latest available result. |
@@ -300,9 +300,9 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
      harness overrule modal (auto-fills a linked 64-hex `notes_hash` and places
      the cursor on `reason`, or warns if no valid verdict is linked). Inside
      **Verification Dive**, press `v` to switch between **Evidence**
-     (GraphQL `Query.verificationEvidence`, which needs `CanAdmin`), **Summary** (GraphQL `Query.verificationSummary`), **Specs**
-     (GraphQL `Query.verificationSpecs`), and **TLC Results**
-     (GraphQL `Query.verificationTlcResults`).
+     (GraphQL `Query.verificationEvidence`, which needs `CanAdmin`), **Summary**
+     (GraphQL `Query.verificationSummary`), and **Rocq**
+     (GraphQL `Query.verificationSpecs`).
 2. **Tasks**: workspace task backlog (`Space` cycles the status chip
    All → Active → AwaitingVerify → Todo → Unlinked → Done, `/` narrows by title
    or id within the chip, `Enter` dives into Task detail, `n` opens new

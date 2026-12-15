@@ -6832,14 +6832,14 @@ let verification_dive_tab_lines ~width (m : Model.t)
       | Rbac.Denied reason ->
           push_kv ~tone:Line_warn ~prefix:"[Access denied] "
             (Say.resolve m.lang (Rbac.deny_reason_say reason));
-          push_wrap "Switch tabs with [v] for Summary / Rocq / TLC.";
+          push_wrap "Switch tabs with [v] for Summary / Rocq.";
           List.rev !lines
       | Rbac.Allowed ->
           if m.work.verification_evidence_auth_denied then (
             push_wrap ~tone:Line_warn
               "[CanAdmin required] verification evidence read returned 401/403";
             push_wrap
-              "Configure an admin token or switch tabs with [v] for Summary / Rocq / TLC.")
+              "Configure an admin token or switch tabs with [v] for Summary / Rocq.")
           else (
             match m.work.verification_evidence with
             | Observed.Failed { reason; _ } ->
@@ -7003,44 +7003,6 @@ let verification_dive_tab_lines ~width (m : Model.t)
                       (if e.has_buggy_cfg then "y" else "n")
                       e.path))
                entries));
-      List.rev !lines
-  | Work_store.Verif_tab_tlc ->
-      (match m.work.verification_tlc_results with
-      | Observed.Loading _ -> push_wrap "(loading TLC results...)"
-      | Observed.Failed { reason; _ } ->
-          push_kv ~tone:Line_error ~prefix:"Error loading TLC results: " reason
-      | Observed.Absent ->
-          push_wrap ~tone:Line_warn "(TLC results endpoint absent / 404)"
-      | Observed.Unreported ->
-          push_wrap "(TLC results not yet reported — press [r] to refresh)"
-      | Observed.Value { data = tlc; _ } when List.is_empty tlc.entries ->
-          push_wrap
-            (Say.resolve m.lang (Say.make
-              ~ko:"외부 TLC 기록이 없습니다. [v]로 Rocq 탭을 선택하세요."
-              ~en:"No external TLC results. Use [v] to select Rocq."))
-      | Observed.Value { data = tlc; _ } ->
-          push_wrap
-            (Printf.sprintf "Updated: %s · Dir: %s · Results: %d" tlc.updated_at
-               (Option.value ~default:"-" tlc.results_dir)
-               (List.length tlc.entries));
-          List.iter
-            (fun (e : Wire_work.tlc_result_entry) ->
-              let st_s =
-                match e.states_explored, e.distinct_states with
-                | Some tot, Some dist ->
-                    Printf.sprintf " states=%d(%d)" tot dist
-                | Some tot, None -> Printf.sprintf " states=%d" tot
-                | _ -> ""
-              in
-              push_kv
-                ~prefix:(Printf.sprintf "  [%s] " e.status)
-                (Printf.sprintf "%s/%s (%s)%s" e.spec_name e.cfg_name e.category
-                   st_s);
-              Option.iter
-                (fun viol ->
-                  push_kv ~tone:Line_warn ~prefix:"    violation: " viol)
-                e.violation)
-            tlc.entries);
       List.rev !lines
 
 let tool_inspector_lines ~width ~theme (m : Model.t) ~tool_name :

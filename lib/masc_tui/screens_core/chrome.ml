@@ -965,7 +965,6 @@ let render_sub_tab_bar grid ~(rect : Rect.t) ~(theme : Theme.t)
             | Work_store.Verif_tab_summary ->
                 " [" ^ Say.resolve lang (Say.make ~ko:"요약" ~en:"Summary") ^ "]"
             | Work_store.Verif_tab_specs -> " [Rocq]"
-            | Work_store.Verif_tab_tlc -> " [TLC]"
           in
           let root = Say.resolve lang (Nav.workspace_label Nav.Work) in
           let seg =

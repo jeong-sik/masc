@@ -729,8 +729,6 @@ type http_reply =
       generation : int;
       result : (Wire_work.verification_specs, http_error) result;
     }
-  | Reply_verification_tlc_results of
-      (Wire_work.verification_tlc_results, http_error) result
   | Reply_activity_events of
       (Wire_infra.activity_event_item list * int, http_error) result
   | Reply_keeper_runtime_trace of {

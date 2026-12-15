@@ -631,30 +631,6 @@ let verification_specs ~now ~generation
                })))
         ~source:Health.Source_client_http ~ko:request.ko ~en:request.en err m
 
-let verification_tlc_results ~now
-    (result : (Wire_work.verification_tlc_results, Msg.http_error) result)
-    (m : Model.t) =
-  match result with
-  | Ok tlc ->
-      ( {
-          m with
-          work =
-            Work_store.apply_verification_tlc_results ~observed_at:now tlc m.work;
-        }
-      , [] )
-  | Error err ->
-      Update_reply_failure.read_err_reply ~now
-        ~fail:
-          (fun { settle_failed_read } ->
-            (on_work (fun (x : Work_store.t) ->
-               {
-                 x with
-                 verification_tlc_results =
-                   settle_failed_read x.verification_tlc_results;
-               })))
-        ~source:Health.Source_client_http ~ko:"TLC 결과 조회"
-        ~en:"TLC results fetch" err m
-
 let gate_snapshot ~now
     (result : (Wire_work.gate_snapshot, Msg.http_error) result)
     (m : Model.t) =

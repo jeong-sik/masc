@@ -1,6 +1,6 @@
 (** Branches of [Update_http.apply_http_reply] for the work replies: planning
     goals, snapshot and backlog, verifications with one verification's
-    evidence, the summary, specs and TLC results, schedules with their page
+    evidence, the summary and Rocq reports, schedules with their page
     and run history, asks, held tool approvals and one approval's decision,
     approval modes and late approval attempts, shop receipts and Keeper items,
     the candle ledger, work mutations, harness health and its start, the gate
@@ -148,12 +148,6 @@ val verification_specs :
 (** Settle only the outstanding source read for this epoch and generation.
     A notice while the request is out keeps its reply stale. Workspace
     mismatch is a session incident regardless of the request generation. *)
-
-val verification_tlc_results :
-  now:Clock.Mono.t ->
-  (Wire_work.verification_tlc_results, Msg.http_error) result ->
-  Model.t ->
-  Model.t * Cmd.t list
 
 val gate_snapshot :
   now:Clock.Mono.t ->

@@ -1,5 +1,5 @@
 (** Depth-1 inspector view for [Verification_inspector]: evidence refs
-    ([✓]/[✕]), structured rejection diff ([Diff.draw]), summary/specs/TLC tabs,
+    ([✓]/[✕]), structured rejection diff ([Diff.draw]), summary and Rocq tabs,
     and opt-in [[Space]] [Json_tree] inspector. *)
 
 val render :

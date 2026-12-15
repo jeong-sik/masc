@@ -3040,10 +3040,18 @@
       }
       return tuned;
     },
-    stop() {
+    stop(options) {
+      // Repeated failed polls can retire all media without losing the
+      // cursor. A refusal, explicit stop or channel change still clears it.
+      const resume = options?.interrupted && pausedInterval?.once && pausedInterval.withinSlot()
+        ? pausedInterval : null;
       stopAll();
+      pausedInterval = resume;
     },
-    keepStationAudio() {
+    keepStationAudio(options) {
+      // A range request can fail between the first two missed polls.
+      // Detach a one-play file early. Other decks keep the normal grace.
+      if (options?.grace && !directAnnounced?.once) return false;
       // Only the already-started, credited file has its own broadcast cut.
       // Forget the poll so a gesture cannot launch another source from it.
       if (!tuned || !directAnnounced?.withinSlot() || intervalTimer === null ||

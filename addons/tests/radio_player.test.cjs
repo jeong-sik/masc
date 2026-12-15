@@ -8114,3 +8114,38 @@ test("ordinary fallback rechecks a failed relay read before resuming the same fi
     assert.equal(r.embed.children.length, 0);
   }
 });
+
+test("ordinary fallback keeps a failed file position across successive missed polls only", async t => {
+  for (const condition of ["single", "repeat", "refused", "switched"]) {
+    const r = receiver();
+    t.after(() => r.radio.stop());
+    r.radio.sync(ordinary(90));
+    await flush();
+    r.advance(9);
+    r.audio.currentTime = 9;
+    assert.equal(r.radio.keepStationAudio({ grace: true }), true);
+    r.audio.onerror();
+    await flush();
+    if (condition !== "single") {
+      for (let i = 0; i < 2; i++) {
+        assert.equal(r.radio.keepStationAudio(), false);
+        r.radio.stop({ interrupted: true });
+      }
+    }
+    if (condition === "refused") r.radio.stop({ interrupted: false });
+    if (condition === "switched") r.radio.stop();
+    r.radio.sync(ordinary(79), 0, condition === "single" ? { retryNetwork: true } : { force: true });
+    await flush();
+    const resumes = condition === "single" || condition === "repeat";
+    assert.deepEqual(r.audio.plays, resumes ? [0, 9] : [0, 0], condition);
+  }
+});
+
+test("a single missed poll leaves other station audio alone", async t => {
+  const r = receiver();
+  t.after(() => r.radio.stop());
+  r.radio.sync(announcedSong(90));
+  await flush();
+  assert.equal(r.radio.keepStationAudio({ grace: true }), false);
+  assert.equal(r.radio.keepStationAudio(), true);
+});

@@ -7839,3 +7839,120 @@ test("ordinary fallback releases an unavailable Apple grant once, without a sign
     assert.equal(r.embed.children.length, 0);
   }
 });
+
+test("ordinary fallback cannot replay when the same song returns after an offline ending", async t => {
+  const r = receiver();
+  t.after(() => r.radio.stop());
+  const state = ordinary(90);
+  r.audio.readyState = 4;
+  r.audio.duration = state.playing.station_fallback.seconds = 40;
+  r.radio.sync(state);
+  await flush();
+  r.advance(12);
+  r.audio.currentTime = 12;
+  assert.equal(r.radio.keepStationAudio(), true);
+  r.advance(28);
+  r.audio.currentTime = 40;
+  r.audio.onended();
+  await flush();
+  r.radio.sync(ordinary(48));
+  await flush();
+  assert.deepEqual(r.audio.plays, [0]);
+});
+
+test("ordinary fallback keeps a recoverable YouTube player when there is no usable station route", async t => {
+  for (const outcome of ["blocked", "short", "second-error", "refused"]) {
+    const r = videoReceiver();
+    t.after(() => r.radio.stop());
+    const state = ordinary(outcome === "short" ? 4 : 90, { track: { source: "youtube", video: "X".repeat(11) } });
+    if (outcome !== "short") state.playing.station_fallback = null;
+    r.radio.sync(state);
+    await flush();
+    if (outcome === "second-error") {
+      r.playing(30);
+      r.failed(5);
+      r.radio.sync({ ...state, playing: { ...state.playing, elapsed: 31, remaining: 89 } });
+      await flush();
+      r.playing(31);
+      r.failed(5);
+    } else if (outcome === "refused") {
+      r.failed(150);
+    } else {
+      r.blocked();
+    }
+    await flush();
+    assert.deepEqual(r.audio.plays, []);
+    assert.equal(r.elements.hear.hidden, outcome === "refused", outcome);
+    if (outcome === "refused") assert.ok(r.listening.choose(state.playing, { announced: null }).waiting);
+  }
+});
+
+test("ordinary fallback remembers separate channel endings", async t => {
+  const r = receiver();
+  t.after(() => r.radio.stop());
+  const programme = (name, remaining) => {
+    const next = ordinary(remaining, { id: "song-" + name });
+    next.channel = { id: name };
+    return next;
+  };
+  for (const channel of ["main", "cinema"]) {
+    const state = programme(channel, 90);
+    r.audio.duration = state.playing.station_fallback.seconds = 20;
+    r.radio.sync(state);
+    await flush();
+    r.advance(20);
+    r.audio.currentTime = 20;
+    r.audio.onended();
+    await flush();
+  }
+  r.radio.sync(programme("main", 45));
+  await flush();
+  assert.deepEqual(r.audio.plays, [0, 0]);
+});
+
+test("ordinary fallback can start authorized Apple Music during a cold catalog check", async t => {
+  const plays = [];
+  const r = receiver({
+    fetch: async () => ({ ok: true, json: async () => ({ token: "fixture" }) }),
+    MusicKit: { configure: async () => ({
+      isAuthorized: true, setQueue({ song }) { plays.push(song); },
+      async play() {}, async seekToTime() {}, stop() {},
+    }) },
+  });
+  t.after(() => r.radio.stop());
+  r.radio.setCapabilities({ apple_music: true });
+  const pending = ordinary(90);
+  delete pending.playing.station_fallback;
+  pending.playing.station_fallback_pending = true;
+  r.radio.sync(pending);
+  await flush();
+  await flush();
+  assert.deepEqual(plays, ["111"]);
+  assert.deepEqual(r.audio.plays, []);
+  r.radio.sync(ordinary(87));
+  await flush();
+  assert.deepEqual(plays, ["111"]);
+  assert.deepEqual(r.audio.plays, []);
+});
+
+test("ordinary fallback waits for real music before replacing a blocked player", async t => {
+  for (const usable of [false, true]) {
+    const r = videoReceiver();
+    t.after(() => r.radio.stop());
+    const video = { source: "youtube", video: "X".repeat(11) };
+    const pending = ordinary(98, { track: video });
+    delete pending.playing.station_fallback;
+    pending.playing.station_fallback_pending = true;
+    r.radio.sync(pending);
+    await flush();
+    r.blocked();
+    await flush();
+    assert.equal(r.elements.hear.hidden, false);
+    const result = ordinary(95, { track: video });
+    if (!usable) result.playing.station_fallback = null;
+    r.radio.sync(result);
+    await flush();
+    assert.equal(r.elements.hear.hidden, usable);
+    assert.deepEqual(r.audio.plays, usable ? [0] : []);
+  }
+});

@@ -16,7 +16,8 @@
   let preferred = "auto";
   let pendingSelection = null;
   let segmentId = null;
-  let completedFallback = null;
+  const completedFallback = new Map();
+  let awaitingBackup = null;
   let selected = null;
   let unavailable = new Set();
 
@@ -216,6 +217,7 @@
     preferred = value;
     // A player choice can precede the first fresh poll after tab return.
     pendingSelection = { retry: null, retrySoloist: value === "spotify" };
+    awaitingBackup = null;
     unavailable.clear();
     updateChoice();
     try { window.localStorage.setItem(key, preferred); } catch (_) {}
@@ -287,6 +289,8 @@
     // A provider-specific preference also allows its own official embed.
     // Automatic selection avoids sending an unconnected listener to a sign-in screen.
     const favorites = originals.filter(item => item.provider === preferred);
+    const checkApple = once && ready.checkApple && originals.some(item => item.provider === "apple_music");
+    const probe = { key: "station:apple", provider: "station", checking: true, checkApple: true, track: {} };
     const fallback = [];
     const appleHandoff = preferred === "apple_music" && ready.apple && Boolean(ready.announced);
     if (pending || (!station && seg.station_music_pending === true &&
@@ -299,11 +303,13 @@
       const usable = !once && preferred === "station" ? favorites
         : [...favorites, ...pool.filter(item => item.provider !== preferred)];
       const choices = active ? [active, ...usable.filter(item => item !== active)] : usable;
-      return [...choices.filter(item => !unavailable.has(item.key)),
-        { key: "station:checking", provider: "station", checking: true, track: {} }];
+      const available = choices.filter(item => !unavailable.has(item.key));
+      if (!available.length && checkApple && !ready.announced) return [probe];
+      return [...available, { key: "station:checking", provider: "station", checking: true,
+        pendingFallback: pending, track: {} }];
     }
     if (/^\/interval\/[a-f0-9]{64}\.mp3$/.test(station?.audio_url) &&
-        (!once || (station.manual_only === false && completedFallback !== seg.id))) {
+        (!once || (station.manual_only === false && completedFallback.get(ready.channel) !== seg.id))) {
       const after = station.music_after;
       const legacy = !introduced && after === undefined && station.manual_only === undefined;
       const key = legacy ? station.audio_url : station.audio_url + ":" + after;
@@ -341,9 +347,7 @@
       const permitted = fallback.filter(item => !unavailable.has(item.key));
       const wait = { key: "station:waiting", provider: "station", waiting: true, track: {} };
       if (keep) return [...permitted, ...available, wait];
-      if (!available.length && ready.checkApple && originals.some(item => item.provider === "apple_music")) {
-        return [{ key: "station:apple", provider: "station", checking: true, checkApple: true, track: {} }];
-      }
+      if (!available.length && checkApple) return [probe];
       return [...available, ...permitted, wait];
     }
     const ordered = keep ? [...fallback, ...favorites, ...pool, ...originals]
@@ -367,7 +371,7 @@
     if (segmentId !== seg.id) {
       if (pendingSelection?.retry) pendingSelection = null;
       segmentId = seg.id;
-      completedFallback = null;
+      awaitingBackup = null;
       unavailable.clear();
     }
     // A stalled tab can lose the selector before the station confirms this
@@ -382,7 +386,13 @@
       // Automatic playback still honors a station announcement in progress.
       if (!current || preferred === "auto") pendingSelection = null;
     }
-    const choices = options(seg, ready);
+    let choices = options(seg, ready);
+    if (awaitingBackup && ready.playingRoute === awaitingBackup) awaitingBackup = null;
+    if (awaitingBackup && choices.some(c => c.key !== awaitingBackup && !c.checking && !c.waiting)) {
+      unavailable.add(awaitingBackup);
+      choices = choices.filter(c => c.key !== awaitingBackup);
+      awaitingBackup = null;
+    }
     // A delayed provider grant can reorder the same song. Keep the paused
     // player while still available, unless the listener chose another one.
     const paused = !pendingSelection && ready.pausedRoute && choices.find(c => c.key === ready.pausedRoute);
@@ -392,8 +402,11 @@
     }
     pendingSelection = null;
     if (selected) {
-      const backups = choices.filter(c => c.key !== selected.key);
+      const others = choices.filter(c => c.key !== selected.key);
+      const backups = others.filter(c => !c.waiting && !c.pendingFallback);
       selected.hasNext = backups.length > 0;
+      selected.canWait = others.some(c => c.waiting || c.pendingFallback);
+      selected.pendingBackup = others.some(c => c.pendingFallback);
       // A MusicKit attempt has not yet replaced the last audible file.
       // Only the part of that file's notice still unheard must fit.
       const attemptingApple = selected.provider === "apple_music" && selected.connected;
@@ -405,8 +418,15 @@
     return selected;
   }
 
-  function failed(remaining = Infinity, appleSong = null) {
-    if (!selected?.hasNext || remaining <= selected.required) return false;
+  function failed(remaining = Infinity, appleSong = null, terminal = false) {
+    if (!selected) return false;
+    // A waiting message cannot play a song. Retain an actionable retry
+    // until there is a real backup, a firm refusal or the end of the file.
+    if ((!selected.hasNext || remaining <= selected.required) &&
+        !(selected.canWait && (terminal || selected.once))) {
+      if (selected.pendingBackup) awaitingBackup = selected.key;
+      return false;
+    }
     // Authorization may have completed after choose() selected an embed.
     // Retire the MusicKit route that actually failed.
     unavailable.add(appleSong ? providerKey("apple_music", appleSong, true) : selected.key);
@@ -510,8 +530,10 @@
   configure(window.navigator?.language || document.documentElement?.lang, false);
   window.RadioListening = {
     slot, choose, failed, reset, render, configure, select, tuneLabel, bindControls, closePanel,
-    completeFallback(id) {
-      if (segmentId === id && selected?.once) completedFallback = id;
+    completeFallback(channel, id) {
+      // Losing the live feed clears the selector, not a completed recording.
+      // A new scheduled segment has a distinct ID.
+      completedFallback.set(channel, id);
     },
     cancelPendingSelection() { pendingSelection = null; },
     holdOnPause(data) {

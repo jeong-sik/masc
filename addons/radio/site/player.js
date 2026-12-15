@@ -480,12 +480,12 @@
     }
   }
 
-  function retryPlayer(mySeq, appleSong = null) {
+  function retryPlayer(mySeq, appleSong = null, terminal = false) {
     const seg = listening?.slot(lastSyncOnAir);
     if (!tuned || mySeq !== seq || activeKind !== "track" || !seg || seg.id !== activeSegId) return false;
     const drift = (performance.now() - lastSyncAt) / 1000 + lastSyncExtraDrift;
     const remaining = Number.isFinite(seg.remaining) ? seg.remaining : seg.duration - seg.elapsed;
-    if (drift >= remaining || !listening.failed(remaining - drift, appleSong)) return false;
+    if (drift >= remaining || !listening.failed(remaining - drift, appleSong, terminal)) return false;
     changeAfterFailure(seg, activeFallbackMeta, drift);
     return true;
   }
@@ -1037,7 +1037,8 @@
     // embed refusal can go straight to the other routes for this recording.
     const retryOriginal = errorCode === 5 && !retried && !musicSilent() && slot?.id === activeSegId
       && (Object.hasOwn(slot, "station_fallback") || slot.station_fallback_pending);
-    if (!retryOriginal && retryPlayer(mySeq)) return;
+    const refused = errorCode === 100 || errorCode === 101 || errorCode === 150;
+    if (!retryOriginal && retryPlayer(mySeq, null, refused)) return;
     if (!listening && activeFallbackMeta && (errorCode === 101 || errorCode === 150 || retried)) {
       useOriginalTrack(mySeq);
       return;
@@ -2499,7 +2500,7 @@
       // the disclosure, even if a failed provider used up part of the song.
       if (directAnnounced) {
         if (route.once && directAnnounced.at >= directAudio.duration) {
-          listening?.completeFallback(activeSegId);
+          listening?.completeFallback(activeChannelId, activeSegId);
           if (!retryPlayer(mySeq)) finishInterval();
           return;
         }
@@ -2539,7 +2540,7 @@
       directAudioPlaying = false;
       clearStartup();
       if (directAnnounced && route.once) {
-        listening?.completeFallback(activeSegId);
+        listening?.completeFallback(activeChannelId, activeSegId);
         if (!lastSyncOnAir || !retryPlayer(mySeq)) finishInterval();
         return;
       }
@@ -3287,6 +3288,7 @@
       const keepStation = (seg?.station_music_pending || seg?.station_fallback_pending)
         && (signalTones.length || continuing);
       const route = listening?.choose(seg, {
+        channel: activeChannelId,
         drift: lastSyncExtraDrift,
         announced,
         playingRoute: sameSong && ((playing && !force) || keepStation) ? activeRoute : null,

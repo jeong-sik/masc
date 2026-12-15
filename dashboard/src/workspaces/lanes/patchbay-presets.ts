@@ -155,6 +155,15 @@ const RADIO_STUDIO_PRESET: PatchbayPresetMetadata = {
   outputBinding: 'radio-studio',
 }
 
+const TABLE_TOP_GAME_PRESET: PatchbayPresetMetadata = {
+  id: 'preset-trpg-table',
+  code: '13',
+  category: 'pipeline',
+  shortLabel: 'TRPG 탁자',
+  name: 'TRPG 탁자 · 파티·겜마',
+  summary: '장면이 나오면 파티 그룹 전원이 깨어 각자 행동을 선언합니다. 파티가 모두 놀면 겜마 그룹이 깨어 라운드를 닫고 다음 장면을 부릅니다. 주사위는 탁자 Add-on이 굴립니다.',
+}
+
 export const PATCHBAY_PRESET_CATALOG: readonly PatchbayPresetMetadata[] = [
   STARTER_HANDOFF_PRESET,
   SOLO_WORKBENCH_PRESET,
@@ -168,6 +177,7 @@ export const PATCHBAY_PRESET_CATALOG: readonly PatchbayPresetMetadata[] = [
   AUDIO_PRESET,
   BROADCAST_STATION_PRESET,
   RADIO_STUDIO_PRESET,
+  TABLE_TOP_GAME_PRESET,
 ]
 
 /** Resolve display metadata against the server's authoritative patch document. */

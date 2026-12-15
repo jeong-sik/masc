@@ -250,6 +250,58 @@ name = "Other"
     async def test_leave_one_playout_tick_for_the_next_start(self):
         await self.check_two_cuts(18, 0.1)
 
+    async def test_the_regular_order_can_land_on_the_slot(self):
+        self.add_ad(15, lead=15)
+        self.variation(7, 8)
+        await self.prepare()
+        for elapsed, title in [(0, "bumper"), (7, "original"), (8, "ad")]:
+            self.now += elapsed
+            await self.air.tick()
+            self.assertEqual(self.store.current_segment("main")["title"], title)
+
+    def variation(self, bumper_seconds, music_seconds):
+        reel = self.air.breaks
+        self.air.breaks = StationBreaks(self.store.audio_dir, [
+            StationClip("bumper", "notice", reel.short[0].filename, bumper_seconds, None, Rotation("bumper")),
+            StationClip("original", "notice", reel.music[0].filename, music_seconds, 2, Rotation("original")),
+            reel.short[-1],
+        ])
+
+    async def test_a_long_original_cannot_use_the_last_opening(self):
+        self.add_ad(15, lead=15)
+        self.variation(5, 34)
+        await self.prepare()
+        for elapsed in (0, 5, 5, 5):
+            self.now += elapsed
+            await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["title"], "ad")
+
+    def hold_repeated_notices(self):
+        station = self.home / "station.toml"
+        station.write_text(station.read_text().replace("[station]", "[station]\nnotice_repeat_seconds = 120"))
+        self.air.config.reload_strict()
+
+    async def test_a_long_bumper_is_not_a_cooldown(self):
+        self.hold_repeated_notices()
+        self.add_ad(15, lead=7)
+        self.variation(34, 8)
+        await self.prepare()
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["title"], "original")
+        self.now += 8
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["title"], "ad")
+
+    async def test_no_short_route_keeps_the_existing_playable_rotation(self):
+        self.hold_repeated_notices()
+        self.add_ad(15, lead=15)
+        self.variation(5, 34)
+        await self.prepare()
+        await self.air.tick()
+        self.now += 5
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["title"], "original")
+
     async def test_ad_rest_ends_at_the_upcoming_slot(self):
         self.add_ad(20, hours=4)
         now = self.now

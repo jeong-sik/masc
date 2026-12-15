@@ -69,7 +69,7 @@ from script_desk import Approval, ScriptDesk
 from song_rotation import expand, used_today
 from panel_mix import Backchannel, PanelMix
 from standby import Standby
-from station_breaks import PreparedBreak, StationBreaks, StationClip
+from station_breaks import PreparedBreak, StationBreaks, StationClip, TimedOpening
 from news_wire import PublisherPreviews, retire_news, selected_article
 from store import RadioStore
 from voice import DialogueChime, DialogueVoices, SpeechTiming, VoiceSynthesizer, voice_stamp
@@ -2521,12 +2521,13 @@ class AirEngine:
             return self.store.recent_notices(ch.id, now - st.notice_repeat_seconds)
         return None
 
-    def _notice_on_hold(self, ch: ChannelConfig, st: StationConfig, now: float, end: int) -> bool:
+    def _notice_on_hold(self, ch: ChannelConfig, st: StationConfig, now: float, end: int, *,
+                        opening: TimedOpening | None = None) -> bool:
         # A working reel taking a deliberate pause is not an emergency.
         # An unavailable reel must still be able to use the standby ID.
         reel = self.breaks
         return bool(st.notice_repeat_seconds and reel and not reel.suspended and reel.select(
-            ch.id, music=False, remaining=end - now if ch.shows else None, now=now, tz=st.tz(),
+            ch.id, music=False, remaining=end - now if ch.shows else None, now=now, tz=st.tz(), opening=opening,
         ))
 
     def _waiting_for_notice(self, ch: ChannelConfig, now: float) -> bool | None:
@@ -2558,6 +2559,7 @@ class AirEngine:
                 return None
             return reel.select(ch.id, music=False, remaining=left, now=now, tz=tz, preferred=preferred,
                                recent_notices=self._recent_notices(ch, st, now))
+        opening = None
         if not pending_request and not (queued and self.store.has_queued_news(ch.id)):
             space = left - self.store.reserved_seconds(ch.id) if left is not None and queued else left
             last_slot = self.store.last_station_slot(ch.id)
@@ -2571,12 +2573,11 @@ class AirEngine:
                 report = (self.weather.fill(self.store, ch.id, now, left)
                           or self.traffic.fill(self.store, ch.id, now, left))
                 if report:
-                    protected = reel.protect_timed(
-                        report, channel=ch.id, now=now, tz=tz, remaining=left, preferred=preferred,
-                        last_slot=last_slot, recent_timed=recent, recent_notices=self._recent_notices(ch, st, now),
+                    opening = reel.missed_opening(
+                        report, channel=ch.id, now=now, tz=tz, remaining=left, last_slot=last_slot, recent_timed=recent,
                     )
-                    if protected:
-                        return protected
+                    if opening is None:
+                        return report
         if not timed_only:
             # Check actual starts, including after restart or an interrupted
             # announcement. Keep music as a last resort if no notice can air.
@@ -2589,23 +2590,27 @@ class AirEngine:
             except sqlite3.Error:
                 LOG.warning("No station history available on %s", ch.id)
                 after_notice = False
-            for music in (after_notice, not after_notice):
-                played = held = None
-                if music and st.one_play_per_day:
-                    played = used_today(self.store, st, reel, ch.id, now).originals
-                    pending = self.scripts.pending_tracks(ch.id, now)
-                    turn = self._host_turns.get(ch.id)
-                    if turn and turn.preparing_track:
-                        pending.add(turn.preparing_track)
-                    held = expand(self.store, st, pending, set()).originals
-                clip = reel.select(ch.id, music=music, remaining=left, now=now, tz=tz, preferred=preferred,
-                                   recent_notices=None if music else self._recent_notices(ch, st, now),
-                                   played=played, held=held)
-                if clip:
-                    return clip
-                if not music and self._notice_on_hold(ch, st, now, slot_end):
-                    # The interval alone cannot authorize a fallback song.
-                    return None
+            # If no lawful short route exists, preserve the station's normal
+            # rotation (including deliberate rests) rather than add dead air.
+            windows = (opening, None) if opening else (None,)
+            for window in windows:
+                for music in (after_notice, not after_notice):
+                    played = held = None
+                    if music and st.one_play_per_day:
+                        played = used_today(self.store, st, reel, ch.id, now).originals
+                        pending = self.scripts.pending_tracks(ch.id, now)
+                        turn = self._host_turns.get(ch.id)
+                        if turn and turn.preparing_track:
+                            pending.add(turn.preparing_track)
+                        held = expand(self.store, st, pending, set()).originals
+                    clip = reel.select(ch.id, music=music, remaining=left, now=now, tz=tz, preferred=preferred,
+                                       recent_notices=None if music else self._recent_notices(ch, st, now),
+                                       played=played, held=held, opening=window)
+                    if clip:
+                        return clip
+                    if not music and self._notice_on_hold(ch, st, now, slot_end, opening=window):
+                        # The interval alone cannot authorize a fallback song.
+                        break
         return None
 
     def _start_station_break(self, ch: ChannelConfig, st: StationConfig, now: float,

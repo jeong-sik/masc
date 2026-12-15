@@ -682,8 +682,11 @@ invalid. Keep one unrestricted ID in the plan for a short cut to the next
 programme. The clock can shorten that ID at handover.
 
 Within eight minutes of a scheduled minute the desk can use an idle boundary
-or a completed song before a host line. A live conversation, an outstanding
-listener request or too little time left defers the insert. Missed slots expire.
+or a completed song before a host line. A live conversation, a request from
+the current programme or too little time left defers the insert. Earlier
+requests stay in the inbox and take priority again during review or when a
+reply is queued. This also applies to weather reports. Without scheduled
+handovers, every pending request takes priority. Missed slots expire.
 The ledger prevents double delivery in the same slot across worker restarts.
 The same ad or campaign recording has a four-hour rest between slots per
 channel. Spot selection cannot fix the presenter's choice of the next song.

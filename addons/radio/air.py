@@ -1123,6 +1123,22 @@ class AirEngine:
                 busy.add(speaker)
         return busy
 
+    def listener_has_priority(self, ch: ChannelConfig, now: float) -> bool:
+        """Keep the whole inbox visible. Only active work can hold this show's airtime."""
+        pending = self.store.has_pending_listener_request(ch.id)
+        if not pending or not ch.shows:
+            return pending
+        show, start, _ = ch.current_show(now, self.config.station.tz())
+        # A reading has no presenter. Its audience can reach the next host
+        # without holding the station's clips during the reading.
+        if show is not None and show.format is SlotFormat.READING:
+            return False
+        if not show or self.store.has_pending_listener_request(ch.id, since=start):
+            return True
+        # The host may take an earlier request into review before any
+        # reply segment exists. The reservation ends with its programme.
+        return self.scripts.has_reserved_request(ch.id, now)
+
     def _covered_handover(self, ch, row, current, now):
         """A host who has spoken in the closing window can leave the remaining cut to the station."""
         return bool(ch.shows and row and row["status"] == ShiftStatus.ON_AIR
@@ -1133,7 +1149,7 @@ class AirEngine:
                         row, current["programme_key"] if current else self._programme_key(ch, now),
                         since=row["slot_end"] - HANDOVER_SECONDS, now=now,
                     )
-                    and not self.store.count_pending_requests(ch.id)
+                    and not self.listener_has_priority(ch, now)
                     and not self._has_live_question(ch.id, now))
 
     def _relief_fits(self, ch: ChannelConfig, current: dict | None, now: float, end: int, *,
@@ -2298,7 +2314,7 @@ class AirEngine:
         if (ch.shows and active_host and slot_end - now <= HANDOVER_SECONDS
                 and not (started_fill or has_queued or has_open_panel)
                 and ch.id not in self._host_silent_since and cur and self._idle_notice(cur)
-                and self.store.count_pending_requests(ch.id)):
+                and self.listener_has_priority(ch, now)):
             self._host_silent_since[ch.id] = (active_host, key, now)
         # A review receipt can arrive while the station clip is still playing,
         # including across a worker restart. Keep its on-air identity.
@@ -2442,17 +2458,6 @@ class AirEngine:
                     )
         return local_action
 
-    def _request_holds_clips(self, ch: ChannelConfig, now: float) -> bool:
-        """A waiting request keeps timed clips off air so its presenter can answer first.
-
-        Nobody answers during a reading. A request left from the previous
-        programme waits for the next presenter without holding the reading's clips.
-        """
-        show, _, _ = ch.current_show(now, self.config.station.tz())
-        if show is not None and show.format is SlotFormat.READING:
-            return False
-        return self.store.has_pending_listener_request(ch.id)
-
     def _prepare_station_break(self, ch: ChannelConfig, st: StationConfig, current: dict,
                                now: float, key: str, slot_end: int) -> None:
         """Choose off-queue, without consuming rotation history or reserving airtime."""
@@ -2468,7 +2473,7 @@ class AirEngine:
             return
         plan = reel.upcoming.get(ch.id)
         same_slot = bool(plan and (plan.after, plan.boundary, plan.programme) == (current["id"], boundary, key))
-        pending = self._request_holds_clips(ch, now)
+        pending = self.listener_has_priority(ch, now)
         # This reel owns its hints. The projected airtime, programme and
         # rotation history cannot advance while the same recording plays.
         # Recheck the chosen file without scanning the entire library per tick.
@@ -2612,7 +2617,7 @@ class AirEngine:
                 return None
         else:
             clip = self._select_station_break(reel, ch, st, now, slot_end, queued, programme=key, timed_only=timed_only,
-                                              pending_request=self._request_holds_clips(ch, now),
+                                              pending_request=self.listener_has_priority(ch, now),
                                               preferred=plan.clip if plan else None)
         if clip is None:
             return None
@@ -4088,7 +4093,8 @@ class AirEngine:
                     or self.breaks.suspended or plan.programme != self._programme_key(ch, now)
                     or plan.notice_repeat_seconds != st.notice_repeat_seconds
                     or self.store.count_open_panel_asks(ch.id)
-                    or (plan.clip.rotation.minute is not None and self._request_holds_clips(ch, now))
+                    or ((plan.clip.rotation.minute is not None or plan.clip.rotation.kind == "weather")
+                        and self.listener_has_priority(ch, now))
                     or (self.stage_active_fn and self.stage_active_fn(ch.id, now))):
                 return None
             return plan.segment_id, plan.clip.filename

@@ -5191,6 +5191,58 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertIsNotNone(self.store.current_segment("main"))
         self.assertNotEqual(second, self.air.queue_revision("host-a", "main", self.now))
 
+    async def test_carryover_stays_in_the_inbox_while_the_new_show_airs_a_campaign(self):
+        self.now = _kst_ts(16, 30) - 8
+        self._with_campaign()
+        ch = self.config.station.channel("main")
+        _, start, _ = ch.current_show(self.now, self.config.station.tz())
+        old = self.store.add_listener_request(channel=ch.id, listener_name="L", query_text="Yesterday",
+                                              now=start - 1)
+        self.store.add_listener_request(channel="cinema", listener_name="L", query_text="Other channel", now=start)
+        await self.air.tick(self.now)
+        planned = self.air.breaks.upcoming[ch.id]
+        self.assertEqual(planned.clip.title, "Campaign")
+        self.now = self.store.current_segment(ch.id)["ends_at"]
+        await self.air.tick(self.now)
+        self.assertEqual(self.store.current_segment(ch.id)["id"], planned.segment_id)
+        self.assertEqual(self.store.get_listener_request(old["id"]), old)
+        self.assertEqual(self.store.count_pending_requests(ch.id), 1)
+        self.assertEqual(self.air.next_break(ch, self.now)["state"], "listener_request")
+
+    async def test_carryover_does_not_hide_a_new_request_at_the_handover(self):
+        self.now = _kst_ts(16, 30) - 8
+        self._with_campaign()
+        st = self.config.station
+        ch = st.channel("main")
+        _, start, _ = ch.current_show(self.now, st.tz())
+        self.store.add_listener_request(channel=ch.id, listener_name="L", query_text="Prior", now=start - 1)
+        await self.air.tick(self.now)
+        current = self.store.current_segment("main")
+        self.assertEqual(self.air.breaks.upcoming[ch.id].clip.title, "Campaign")
+        self.store.add_listener_request(channel=ch.id, listener_name="L", query_text="Handover", now=start)
+        self.assertIsNone(self.air.next_station_voice(ch, st, self.now, current))
+        self.now = current["ends_at"]
+        await self.air.tick(self.now)
+        self.assertIsNone(self.store.last_station_slot(ch.id))
+        self.assertEqual(self.store.count_pending_requests(ch.id), 2)
+
+    async def test_carryover_keeps_its_place_when_a_reply_is_queued(self):
+        ch = self.config.station.channel("main")
+        _, start, _ = ch.current_show(self.now, self.config.station.tz())
+        earlier = self.store.add_listener_request(channel=ch.id, listener_name="L", query_text="Prior", now=start - 1)
+        await self.air.play_track(actor="host-a", track_id=self.track["id"])
+        self.assertFalse(self.air.listener_has_priority(ch, self.now))
+        await self.air.speak(actor="host-a", text="This one came in last night.", consent=True,
+                             request_id=earlier["id"])
+        self.assertEqual(self.store.count_pending_requests(ch.id), 0)
+        self.assertTrue(self.air.listener_has_priority(ch, self.now))
+
+    def test_carryover_keeps_priority_without_a_scheduled_handover(self):
+        from dataclasses import replace
+        ch = replace(self.config.station.channel("main"), shows=())
+        self.store.add_listener_request(channel=ch.id, listener_name="L", query_text="Overnight", now=self.now - 86400)
+        self.assertTrue(self.air.listener_has_priority(ch, self.now))
+
     async def test_empty_opening_ends_at_a_scheduled_campaign(self):
         self.now = _kst_ts(16, 30) - 8
         self._with_campaign()

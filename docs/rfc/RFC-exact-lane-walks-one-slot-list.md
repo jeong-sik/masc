@@ -188,8 +188,8 @@ resting slot =
 ```
 
 - scope 는 `Runtime_instance.quota_scope_of_runtime` 가 종류마다 알려 준다. HTTP 는 credential, Claude·Codex 는 client home, Antigravity 는 credential 파일이다.
-- CLI 도 429 칸에 써야 판정이 정직하다. 지금 one-shot 경로는 quota window 에만 쓰고 이 칸에는 쓰지 않는다. 이 칸에 쓰는 곳은 Keeper 턴 드라이버와 Add-on sampling 뿐이다.
-- 그래서 walker 는 CLI 방문이 속도 제한으로 거절되면(`Keeper_lane_cli_oneshot.refused_for_binding_rest`) 그 runtime 의 칸에 쓴다. HTTP 는 지금처럼 `observe` 가 쓴다.
+- 공식 CLI의 `Fusion_official_client`가 응답을 받으면 계정의 할당량과 후보별 속도 제한을 구분해 한 번 기록한다. 클라이언트 종료를 기다리는 사이 다른 요청이 성공해도 앞선 거절이 다시 나타나지 않는다.
+- 별도 실행기를 주입한 경우에는 `Exact_lane_slots`가 성공과 후보별 제한을 기록한다. `Keeper_lane_cli_oneshot.refused_for_binding_rest`는 방문한 모든 슬롯이 대기 중인지 판단할 때도 사용한다.
 
 **정렬.**
 1. 적힌 순서에서 시작한다.

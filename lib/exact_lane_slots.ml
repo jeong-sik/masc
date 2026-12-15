@@ -48,11 +48,9 @@ let quota_scope_of = function
     Option.map Runtime_instance.quota_scope_of_runtime runtime
 ;;
 
-(* Both kinds keep their rest on this cell, and the next order reads it
-   (RFC section 3.5). An HTTP visit writes it through
-   [Runtime_exact_lane_backpressure.observe]; a CLI visit writes it through
-   [note_rate_limit] and [note_candidate_success]. A change to one writer
-   changes when a slot of the other kind rests, so the two change together. *)
+(* HTTP visits publish through Runtime_exact_lane_backpressure. The
+   official client owns its own typed result, including the distinction
+   between an account quota and a candidate rate limit. *)
 let candidate_backpressure_of = function
   | Http_slot (slot : Registry.selected_slot) ->
     Option.map
@@ -286,25 +284,27 @@ let visit_cli
                ~prompt
                ()
           in
-          let observed_at = Time_compat.now () in
+          (* The default runner already owns the result and its time.
+             Only an injected runner needs a
+             writer here. It does not own the shared usage window. *)
+          Option.iter (fun _ ->
+            let candidate = runtime.candidate_backpressure in
+            let at = Time_compat.now () in
+            match result with
+            | Error failure ->
+              if Oneshot.refused_for_binding_rest failure then
+                Runtime_candidate_backpressure.note_rate_limit_at
+                  ~noted_at:at ~candidate ~retry_after:None
+            | Ok _ ->
+              Runtime_candidate_backpressure.note_candidate_success_at
+                ~answered_at:at ~candidate ~started_at;
+              Runtime_credential_refusal.note_answered_at ~answered_at:at
+                ~scope:(Runtime_instance.quota_scope_of_runtime runtime))
+            runner;
           (match result with
            | Error failure ->
-             (* RFC section 3.5: the client's refusal for its account's
-                standing goes in the same cell an HTTP 429 writes. *)
-             if Oneshot.refused_for_binding_rest failure
-             then
-               Runtime_candidate_backpressure.note_rate_limit_at
-                 ~noted_at:observed_at ~candidate:runtime.candidate_backpressure
-                 ~retry_after:None;
              Exact_lane_walk.Advance (Cli_failed { runtime_id; failure })
            | Ok json ->
-             Runtime_candidate_backpressure.note_candidate_success_at ~answered_at:observed_at
-               ~candidate:runtime.candidate_backpressure ~started_at;
-             (* The client answered, so its account accepted the credential
-                (RFC quotas D4). The usage window the walks read is left as
-                it was. *)
-             Runtime_credential_refusal.note_answered_at ~answered_at:observed_at
-               ~scope:(Runtime_instance.quota_scope_of_runtime runtime);
              (match validate json with
               | Ok accepted ->
                 Exact_lane_slot_capture.cli_outcome ~slot_id:runtime_id Exact_lane_slot_observation.Accepted;

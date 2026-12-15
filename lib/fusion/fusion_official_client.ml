@@ -369,14 +369,17 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~call
      runtime catalog reload may change the credential alias under this id. *)
   let execution = runtime.Runtime_instance.execution in
   let quota_scope = Runtime_instance.quota_scope_of_runtime runtime in
-  let observe observation =
-    Runtime_candidate_standing.observe
+  let observe_at ~now observation =
+    Runtime_candidate_standing.observe_at ~now
       ~candidate:(Some runtime.candidate_backpressure)
       ~quota_scope:(Some quota_scope) observation
   in
+  let observe observation = observe_at ~now:(Time_compat.now ()) observation in
   let started_at = Runtime_candidate_backpressure.mark_attempt_started () in
+  let answered () =
+    observe (Runtime_candidate_standing.Answered { started_at = Some started_at })
+  in
   let succeeded (text : response) =
-    observe (Runtime_candidate_standing.Answered { started_at = Some started_at });
     on_usage text.usage;
     Ok text
   in
@@ -517,7 +520,9 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~call
             ~prompt
             ~images
         with
-        | Ok (result : Runtime_claude_code.turn_result) -> succeeded { text = result.text; model = result.model; usage = optional_usage claude_usage result.usage.turn_total; media_outputs = [] }
+        | Ok (result : Runtime_claude_code.turn_result) ->
+          answered ();
+          succeeded { text = result.text; model = result.model; usage = optional_usage claude_usage result.usage.turn_total; media_outputs = [] }
         | Error error -> claude_failed ~admission:false error)))
   | Runtime_execution.Codex_app_server execution ->
     (* A panelist is a call of the operator, so its
@@ -576,6 +581,7 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~call
          | Runtime_codex_app_server.Turn_finished _ | Usage_reported {frame=Counted _; _ } -> ())
        ~mgr ~clock ~cwd ~account config ~prompt ~images with
      | Ok (result : Runtime_codex_app_server.turn_result) ->
+       answered ();
        let media_outputs =
          List.map
            (fun (m : Runtime_codex_app_server.media_output) ->
@@ -588,7 +594,8 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~call
      | Error error -> codex_failed error))
   | Runtime_execution.Acp execution ->
     let acp_failed err =
-      Option.iter observe (acp_standing_of_error ~now:(Time_compat.now ()) err);
+      let now = Time_compat.now () in
+      Option.iter (observe_at ~now) (acp_standing_of_error ~now err);
       Error (Acp_failure err)
     in
     let* () =
@@ -705,6 +712,11 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~call
                     with
                     | Error err -> acp_failed err
                     | Ok res ->
+                      (* Closing the session may wait for another RPC. The
+                         account answered before that wait and final usage. *)
+                      answered ();
+                      let usage = acp_usage ~driver:execution.driver res.usage in
+                      on_usage usage;
                       if caps.close_session && Runtime_acp_client.is_alive client
                       then
                         ignore
@@ -713,8 +725,6 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~call
                              client
                              ~session_id:session.session_id
                            : (unit, Runtime_acp_client.error) result);
-                      let usage = acp_usage ~driver:execution.driver res.usage in
-                      on_usage usage;
                       let observed_model =
                         match session.current_model_id with
                         | Some m when String.trim m <> "" -> m
@@ -729,7 +739,7 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~call
                              { mime_type = m.mime_type; data_bytes = m.data_bytes })
                           res.media_outputs
                       in
-                      succeeded { text = res.final_message; model = observed_model; usage; media_outputs }))))
+                      Ok { text = res.final_message; model = observed_model; usage; media_outputs }))))
 ;;
 
 let run_panelist ~base_dir ~runtime_id ~system_prompt ?timeout_s ?output_schema ~prompt () =

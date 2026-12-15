@@ -3313,7 +3313,7 @@ class AirEngine:
         last = self.store.last_presenter_output(ch.id, slot_start)
         quiet_since = slot_start if last is None else last
         if (now - quiet_since < st.reading_after_silence_seconds or self.listener_has_priority(ch, now)
-                or self.store.panel_pickup_pending(ch.id, key)):
+                or self.pickup_holds_floor(ch.id, key, now)):
             return ()
         return self.readings.books
 

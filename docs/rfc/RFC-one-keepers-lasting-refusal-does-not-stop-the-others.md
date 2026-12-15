@@ -349,6 +349,7 @@ related: ["patchbay-stages-first-class-modules-across-bays"]
    - 다른 저장소의 `Delivered` 줄로 가르지 않는다. 영역 판정을 못 읽어도 Task outbox 는 계속 보내기 때문이다(2장).
 5. 줄 없는 막힘: 3분 넘게 늦은 사건이 있는데 그 앞에 1 의 선 머리가 없으면 따로 센다.
    - 웹훅·Goal 은 3 처럼 도착 시각으로 찾는다. Task 는 재지 않는다.
+   - 첫 줄이 늦은 사건이 나중에 1 의 선 머리가 되기도 한다. 이때 첫 줄까지의 기다림은 5 에서, 첫 줄부터 마지막 줄까지의 거절은 1 에서 센다.
    - 웹훅 저장소에서 아직 받지 않은 가장 오래된 행의 나이도 낸다. 스크립트를 돌리는 때에 서 있는 머리다.
    - 서버 재시작, 패치를 못 읽음(`patchbay_runtime.ml:1508-1518`), 계획 예외, 깨진 머리 행(`lane_webhook_ingress_store.ml:152-166`)이 여기에 든다.
    - 회차 하나가 몇 분 걸리는 느린 머리도 여기에 든다. H 의 줄이 한 번뿐이라 1 이 못 잡는다. 예를 들면 받는 Keeper 의 넣기 잠금을 기다리거나(`keeper_shutdown_intake_fence.ml:186-189`), 큰 큐를 통째로 다시 쓰는 경우다(`keeper_event_queue_persistence.ml:243-260`).

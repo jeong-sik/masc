@@ -26,7 +26,8 @@ head. The thresholds are for the person reading the report, not a gate.
 
 --since and --until take a UTC day (2026-12-16) or a time with its zone
 (2026-12-16T09:30:00+09:00). Exit 1 means a passage line, a day file or a store
-could not be read, so the report is partial.
+could not be read, so the report is partial. Exit 2 means no passage records
+in the selected window or invalid arguments.
 
 Usage:
     python3 scripts/measure-patchbay-head-stalls.py --base /srv/masc --until 2026-12-16T09:30:00+09:00
@@ -67,8 +68,8 @@ GOAL_SOURCE_PREFIX = "goal:"
 JACK = "cable_end"
 RECEIVER_NAME_FIELDS: Mapping[str, tuple[str, ...]] = {
     "keeper": ("name",),
-    "addon_refresh": ("installation_id",),
-    "addon_act": ("installation_id", "action_id"),
+    "addon_refresh": ("run_id", "installation_id"),
+    "addon_act": ("run_id", "installation_id", "action_id"),
     "fusion": ("preset",),
     JACK: ("jack",),
 }
@@ -245,7 +246,10 @@ def parse_line(raw: str) -> Line | str:
     result = outcome_of(outcome) if outcome is not None else None
     if event_id is None or source is None or cable_id is None or to is None or result is None:
         return "an event, cable, receiver or outcome this script does not know"
-    return Line(float(at), event_id, source, cable_id, to[0], to[1], result[0], result[1])
+    # Cable IDs are local to a patch. Keep a bare ID on older lines without a patch.
+    patch = as_text(line, "patch_id")
+    cable = f"{patch}/{cable_id}" if patch is not None else cable_id
+    return Line(float(at), event_id, source, cable, to[0], to[1], result[0], result[1])
 
 
 def store_of(line: Line) -> Store | None:
@@ -327,7 +331,6 @@ def measure(
         if not found:
             repeated.append(event)
             continue
-        covered.add(event.event_id)
         rows = arrivals.get(event.store)
         if rows is None:
             heads.append(Head(event, found, TASK_NOT_TIMED if event.store is Store.TASKS else STORE_UNREAD))
@@ -338,6 +341,7 @@ def measure(
             heads.append(Head(event, found, HEAD_NOT_PLACED))
             continue
         heads.append(Head(event, found, placed[0]))
+        # Only an earlier row can explain the wait before this event's first pass.
         covered |= placed[1]
         late_ids.update(item.event_id for item in placed[0])
     late: list[tuple[Event, Arrival, float]] = []
@@ -358,6 +362,10 @@ def measure(
     return Report(tuple(heads), tuple(repeated), len(late_ids), tuple(late), unplaced, dict(unlinked))
 
 
+def midnight(day: date) -> float:
+    return datetime(day.year, day.month, day.day, tzinfo=timezone.utc).timestamp()
+
+
 def moment(raw: str) -> float:
     """A UTC day (2026-12-16) or a time with its zone (2026-12-16T09:30:00+09:00), in Unix seconds."""
     try:
@@ -365,7 +373,7 @@ def moment(raw: str) -> float:
     except ValueError:
         day = None
     if day is not None:
-        return datetime(day.year, day.month, day.day, tzinfo=timezone.utc).timestamp()
+        return midnight(day)
     parsed = datetime.fromisoformat(raw)  # a ValueError here: argparse calls the value invalid
     if parsed.tzinfo is None:
         raise argparse.ArgumentTypeError(f"{raw!r} has no zone: write it like 2026-12-16T09:30:00+09:00")
@@ -376,7 +384,7 @@ def utc_day(seconds: float) -> date:
     return datetime.fromtimestamp(seconds, timezone.utc).date()
 
 
-def passage_days(root: Path, first: date | None, last: date | None) -> tuple[list[tuple[date, Path]], list[str]]:
+def passage_days(root: Path, first: date | None, until: float | None) -> tuple[list[tuple[date, Path]], list[str]]:
     days: list[tuple[date, Path]] = []
     unread: list[str] = []
     for path in sorted(root.glob("[0-9][0-9][0-9][0-9]-[0-9][0-9]/[0-9][0-9].jsonl")):
@@ -385,7 +393,7 @@ def passage_days(root: Path, first: date | None, last: date | None) -> tuple[lis
         except ValueError:
             unread.append(f"{path}: not a calendar day")
             continue
-        if (first is None or day >= first) and (last is None or day <= last):
+        if (first is None or day >= first) and (until is None or midnight(day) < until):
             days.append((day, path))
     return days, unread
 
@@ -521,15 +529,15 @@ def main() -> int:
     root = masc / "patchbay-passages"
     window = (f"{iso(since) if since is not None else 'the first day kept'}"
               f" .. {iso(until) if until is not None else 'the last line'}")
-    days, bad_days = passage_days(root, utc_day(since) if since is not None else None,
-                                  utc_day(until) if until is not None else None)
+    days, bad_days = passage_days(root, utc_day(since) if since is not None else None, until)
     if not days:
         print(f"no passage records under {root} for {window}", file=sys.stderr)
         return EXIT_NO_RECORDS
-    first = days[0][0]
-    window_start = (since if since is not None
-                    else datetime(first.year, first.month, first.day, tzinfo=timezone.utc).timestamp())
+    window_start = since if since is not None else midnight(days[0][0])
     passages = read_passages((path for _, path in days), window_start, until if until is not None else math.inf)
+    if not passages.read and not (bad_days or passages.unread):
+        print(f"no passage records under {root} for {window}", file=sys.stderr)
+        return EXIT_NO_RECORDS
     webhook = read_webhook_rows(masc / "lane-webhook-inbound.sqlite3")
     goals = read_goal_rows(masc / "goal_events.jsonl")
     arrivals: dict[Store, Mapping[str, Arrival]] = {Store.GOALS: goals.rows}

@@ -1696,6 +1696,18 @@ id = "lounge"''',
             "offer_id": offer["id"], "decision": "accept", "consent": True, "text": "곁에 계시죠?",
         })
         self.assertFalse(ok["isError"], ok)
+        # This invitation crossed the hour, but the entire line aired in the new slot.
+        spoken = self.store.current_segment("main")
+        self.clock.now = spoken["ends_at"]
+        await self.air.tick()
+        self.clock.advance(self.config.station.standby_failover_seconds)
+        await self.air.tick()
+        again = await self._keeper("relief-e", "radio_inbox", {"channel": "main"})
+        repeat, = again["structuredContent"]["standby_offers"]
+        self.assertEqual(repeat["slot_start"], spoken["started_at"])
+        self.assertEqual(repeat.get("previous_relief"), {
+            "text": spoken["text"], "ended_at": spoken["ends_at"], "primary_spoke_since": False,
+        })
 
     async def _closing_relief(self, remaining):
         self._editor_reel()

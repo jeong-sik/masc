@@ -47,6 +47,7 @@ def previous_relief(store, offer: dict, now: float) -> dict | None:
     # The report window is half-open. Include interruptions at the exact inbox read time.
     end = math.nextafter(now, math.inf)
     after = _last_other_start(store.db, offer["channel"], end, end, offer["programme_key"])
+    # On continuous channels an invitation can precede the hour the cover actually aired.
     row = store.db.execute(
         """SELECT s.text, s.ends_at AS ended_at, EXISTS (
                SELECT 1 FROM segments h
@@ -57,7 +58,7 @@ def previous_relief(store, offer: dict, now: float) -> dict | None:
            ) AS spoke
            FROM segments s JOIN standby_offers o INDEXED BY idx_standby_seg ON o.accepted_segment_id=s.id
            WHERE s.channel=:channel AND s.programme_key=:programme_key AND s.speaker=:relief_host
-             AND o.channel=s.channel AND o.programme_key=s.programme_key AND o.slot_start=:slot_start
+             AND o.channel=s.channel AND o.programme_key=s.programme_key
              AND o.relief_host=s.speaker AND o.primary_host=:primary_host AND o.state='accepted'
              AND s.kind='voice' AND s.is_panel=0 AND s.status='finished'
              AND s.started_at>=:slot_start AND s.started_at<:now AND s.ends_at>s.started_at AND s.ends_at<=:now

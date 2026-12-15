@@ -134,14 +134,16 @@ def load_mlx(driver: Driver):
     from mlx_audio.tts.utils import load
 
     config = json.loads((driver.weights / "config.json").read_text())
-    expected = {"qwen3": "qwen3_tts", "zonos": "zonos3", "voxcpm2": "voxcpm2"}
-    if config.get("model_type") != expected[driver.backend]:
+    expected = {"qwen3": {"qwen3_tts"}, "zonos": {"zonos3", "zonos3_mini"}, "voxcpm2": {"voxcpm2"}}
+    if (config.get("model_type") or config.get("architecture")) not in expected[driver.backend]:
         raise ValueError("Local MLX weights do not match the selected backend")
     if driver.backend == "qwen3":
         if config.get("tts_model_type") != "custom_voice":
             raise ValueError("Qwen3 requires a CustomVoice checkpoint")
         if config.get("tts_model_size") != "1b7" and any(p.style for p in driver.presets.values()):
             raise ValueError("Use Qwen3 1.7B CustomVoice for style instructions")
+        if not any(p.is_file() for p in (driver.weights / "speech_tokenizer").glob("*.safetensors")):
+            raise ValueError("Install the Qwen3 speech tokenizer weights")
         vocab = config["talker_config"]["spk_id"]
         languages = config["talker_config"]["codec_language_id"]
         if not isinstance(languages, dict) or not languages or not isinstance(vocab, dict) or not vocab:
@@ -158,6 +160,8 @@ def load_mlx(driver: Driver):
     if vocab is not None and any(p.speaker not in vocab for p in driver.presets.values()):
         raise ValueError("A selected speaker is absent from the local checkpoint")
     model = load(driver.weights)
+    if driver.backend == "qwen3" and (model.tokenizer is None or model.speech_tokenizer is None):
+        raise ValueError("The Qwen3 text and speech tokenizers must both load")
 
     def render(preset, text, lang):
         if driver.backend == "qwen3":

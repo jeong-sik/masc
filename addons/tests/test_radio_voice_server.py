@@ -18,6 +18,8 @@ class DriverTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.settings = self.root / "models.toml"
+        (self.root / "speech_tokenizer").mkdir()
+        (self.root / "speech_tokenizer/model.safetensors").touch()
         self.registration = LocalVoiceEngine("라디오", {"night": "심야", "day": "주간"}, "v2", 30)
         self.toml = """
 [local]
@@ -80,6 +82,16 @@ style = "경쾌하게"
                 with self.assertRaises(ValueError):
                     load_driver(self.driver())
         load.assert_not_called()
+
+    def test_incomplete_qwen_bundles_cannot_advertise_a_voice(self):
+        load = Mock(return_value=SimpleNamespace(tokenizer=object(), speech_tokenizer=None))
+        with patch.dict(sys.modules, {"mlx_audio.tts.utils": SimpleNamespace(load=load)}):
+            with self.assertRaisesRegex(ValueError, "tokenizers"):
+                load_driver(self.driver())
+            (self.root / "speech_tokenizer/model.safetensors").unlink()
+            with self.assertRaisesRegex(ValueError, "weights"):
+                load_driver(self.driver())
+        load.assert_called_once()
 
     def test_the_zonos_voice_must_actually_be_installed(self):
         self.settings.write_text('[local]\nversion="v2"\nbackend="zonos"\nweights="."\n')

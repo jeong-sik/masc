@@ -56,6 +56,7 @@ format = "command"
         details.open = true
         fireEvent(details, new Event('toggle'))
       })
+      fireEvent.change(ui.getByRole('combobox'), { target: { value: 'claude' } })
       fireEvent.click(ui.getByRole('button', { name: 'Figma Claude Code 설정 복사' }))
       expect(writeText).toHaveBeenCalledWith(`claude mcp add --transport http figma ${url}`)
       fireEvent.change(ui.getByRole('combobox'), { target: { value: 'codex' } })

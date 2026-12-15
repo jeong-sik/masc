@@ -30,7 +30,7 @@ const client = Schema.Union(
 const decode = Schema.decodeUnknownSync(Schema.Struct({
   clients: Schema.NonEmptyArray(client).pipe(Schema.filter(rows =>
     new Set(rows.map(row => row.id)).size === rows.length || 'Duplicate MCP client id')),
-}), { onExcessProperty: 'error' })
+}), { onExcessProperty: 'error', errors: 'all' })
 
 export function parseRemoteMcp(source: string) {
   return decode(parse(source))

@@ -1568,6 +1568,86 @@ id = "lounge"''',
         self.store.record_channel_closure("main", self.clock())
         self.assertFalse((await discussion())["panel_thread"])
 
+    async def test_reopened_exchange_survives_a_clock_correction(self):
+        async def exchange():
+            invitation = await self._panel_conversation()
+            for _ in range(2):
+                self.clock.now = self.store.current_segment("main")["ends_at"]
+                await self.air.tick()
+            return invitation["thread_id"]
+
+        old = await exchange()
+        closed_at = self.clock()
+        await self.air.close_channel_runtime("main")
+        self.clock.advance(-25)
+        new = await exchange()
+        self.clock.now = closed_at + 1
+        status = await self._keeper("host-a", "radio_status", {"channel": "main", "discussion": True})
+        channel = status["structuredContent"]["channel"]
+        self.assertEqual(channel["panel_recap"]["answers_started"], 2)
+        self.assertIsNotNone(channel["panel_opening"])
+        self.assertEqual(channel["panel_opening"]["thread_id"], new)
+        for thread in (old, new):
+            response = await self._keeper("host-a", "radio_speak", {
+                "channel": "main", "thread_id": thread, "ask_guest": "guest-c",
+                "text": "What next?", "consent": True,
+            })
+            self.assertEqual(response["isError"], thread == old, response)
+
+    async def test_relief_follows_the_last_aired_line_after_a_clock_correction(self):
+        for words in ("Original topic.", "A new topic."):
+            await self._keeper("host-a", "radio_speak", {"channel": "main", "text": words, "consent": True})
+            item = self.store.current_segment("main")
+            self.clock.now = item["ends_at"]
+            await self.air.tick()
+            if words == "Original topic.":
+                self.clock.advance(-12)
+        self.clock.advance(90)
+        self._cover_song()
+        result = await self._keeper("relief-e", "radio_inbox", {"channel": "main"})
+        offer, = result["structuredContent"]["standby_offers"]
+        self.assertEqual(offer["last_host_line"], {"text": "A new topic.", "ended_at": item["ends_at"]})
+
+    async def test_reopened_host_line_is_current_even_before_the_old_close_time(self):
+        async def say(text):
+            await self._keeper("host-a", "radio_speak", {"channel": "main", "text": text, "consent": True})
+            self.clock.now = self.store.current_segment("main")["ends_at"]
+            await self.air.tick()
+
+        await say("Previous programme.")
+        self.clock.advance(120)
+        await self.air.close_channel_runtime("main")
+        self.clock.advance(-25)
+        await self.air.tick()
+        offer = self._cover_song()
+        response = await self._keeper("relief-e", "radio_inbox", {"channel": "main"})
+        self.assertNotIn("last_host_line", response["structuredContent"]["standby_offers"][0])
+        self.store.resolve_standby_offer(offer["offer_id"], StandbyState.DECLINED, now=self.clock())
+        await say("The new programme.")
+        self.clock.advance(25)
+        self._cover_song()
+        response = await self._keeper("relief-e", "radio_inbox", {"channel": "main"})
+        self.assertEqual(response["structuredContent"]["standby_offers"][0]["last_host_line"]["text"],
+                         "The new programme.")
+
+    async def test_relief_uses_playout_order_for_earlier_admissions(self):
+        await self.air.tick()
+        ch = self.config.station.channel("main")
+        key = self.air._programme_key(ch, self.clock())
+        _, slot, _ = ch.current_show(self.clock(), self.config.station.tz())
+        lines = [self.store.enqueue_segment(channel="main", kind=SegmentKind.VOICE, programme_key=key,
+                                            speaker="host-a", text=text, audio_file="voice.mp3", duration=5,
+                                            now=self.clock()) for text in ("Last on air.", "First on air.")]
+        for item in reversed(lines):
+            self.store.start_segment(item["id"], self.clock())
+            self.store.record_shift_break("main", slot, self.clock(), segment_id=item["id"])
+            self.clock.advance(5)
+            self.store.finish_segment(item["id"], now=self.clock())
+        self._cover_song()
+        response = await self._keeper("relief-e", "radio_inbox", {"channel": "main"})
+        self.assertEqual(response["structuredContent"]["standby_offers"][0]["last_host_line"]["text"],
+                         "Last on air.")
+
     async def test_a_stopped_conversation_cannot_suggest_an_old_guest_callout(self):
         ask = await self._panel_conversation(answer=False)
         reply = await self._keeper("guest-c", "radio_panel_reply", {

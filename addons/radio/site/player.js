@@ -39,6 +39,7 @@
   let activeFallbackMeta = null;
   let hadLiveSegment = false;
   let onTrackEndedCb = null;
+  let onProviderRetryCb = null;
   let onPendingFlushedCb = null;
   let activeStageVideo = null;
   let activeStageYtId = null;
@@ -485,7 +486,8 @@
     if (!tuned || mySeq !== seq || activeKind !== "track" || !seg || seg.id !== activeSegId) return false;
     const drift = (performance.now() - lastSyncAt) / 1000 + lastSyncExtraDrift;
     const remaining = Number.isFinite(seg.remaining) ? seg.remaining : seg.duration - seg.elapsed;
-    if (drift >= remaining || !listening.failed(remaining - drift, appleSong, terminal)) return false;
+    if (drift >= remaining ||
+        !listening.failed(remaining - drift, appleSong, terminal, currentYouTubeRetry()?.deferred)) return false;
     changeAfterFailure(seg, activeFallbackMeta, drift);
     return true;
   }
@@ -973,7 +975,9 @@
 
   function refreshYouTubeClock(source, restoring) {
     if (activeSource !== "youtube") return;
-    ytClock = playbackClock(source);
+    // A delayed poll of this song cannot extend its scheduled cut.
+    const previous = !restoring && Number.isFinite(source.ends_at) ? ytClock : null;
+    ytClock = playbackClock(source, lastSyncAt, lastSyncExtraDrift, previous);
     if (restoring) {
       ytJoining = true;
       catchUpYouTube();
@@ -1044,12 +1048,15 @@
     if (!canRecoverYouTube(mySeq) || !activeSegId || keepYouTubePause()) return;
     const retried = currentYouTubeRetry();
     const slot = listening?.slot(lastSyncOnAir);
-    // Preserve the live-position retry for an HTML5 interruption. A confirmed
-    // embed refusal can go straight to the other routes for this recording.
+    // If playback never began, Automatic can take the next usable route
+    // immediately. Keep the live-position retry for a song already heard.
     const retryOriginal = errorCode === 5 && !retried && !musicSilent() && slot?.id === activeSegId
       && (Object.hasOwn(slot, "station_fallback") || slot.station_fallback_pending);
+    const defer = retryOriginal && ytPlayedSeq !== mySeq && !awaitingFirstSnapshot
+      && document.visibilityState !== "hidden" && listening.canSwitchAutomatically?.(ytClock.end - ytClock.position());
+    if (defer) ytRetry = { channel: activeChannelId, id: activeSegId, replace: true, deferred: activeRoute };
     const refused = errorCode === 100 || errorCode === 101 || errorCode === 150;
-    if (!retryOriginal && retryPlayer(mySeq, null, refused)) return;
+    if ((!retryOriginal || defer) && retryPlayer(mySeq, null, refused)) return;
     if (!listening && activeFallbackMeta && (errorCode === 101 || errorCode === 150 || retried)) {
       useOriginalTrack(mySeq);
       return;
@@ -1065,6 +1072,11 @@
       activeSegId = null;
       activeKind = null;
       activeSource = null;
+      // The next observation may be a different song or a presenter.
+      // Ask now instead of leaving a dead frame until the periodic poll.
+      if (errorCode === 5 && !awaitingFirstSnapshot && document.visibilityState !== "hidden") {
+        onProviderRetryCb?.();
+      }
     } else {
       requestGesture();
     }
@@ -2500,7 +2512,7 @@
       // Autoplay permission says nothing about the recording. Keep it for the next gesture.
       if (error?.name === "NotAllowedError" || !retryPlayer(mySeq)) requestGesture();
     }
-    if (route?.hasNext) directStartup = window.setTimeout(failed, PROVIDER_READY_MS);
+    if (route?.hasNext || route?.startupVideo) directStartup = window.setTimeout(failed, PROVIDER_READY_MS);
     directAudio.loop = repeat && !directAnnounced;
     directAudio.src = url;
     if (repeat) scheduleCut(clock, finishInterval, updated => { clock = updated; });
@@ -2547,6 +2559,7 @@
           return;
         }
         directAudioPlaying = true;
+        if (ytRetry?.deferred) ytRetry = null;
       } catch (error) {
         if (directAudioActive) failed(error);
         return;
@@ -2938,6 +2951,9 @@
     },
     setOnTrackEnded(fn) {
       onTrackEndedCb = typeof fn === "function" ? fn : null;
+    },
+    setOnProviderRetry(fn) {
+      onProviderRetryCb = typeof fn === "function" ? fn : null;
     },
     setOnPendingFlushed(fn) {
       onPendingFlushedCb = typeof fn === "function" ? fn : null;
@@ -3339,6 +3355,7 @@
         && (signalTones.length || continuing);
       const route = listening?.choose(seg, {
         channel: activeChannelId,
+        deferredVideo: sameSong && currentYouTubeRetry()?.deferred,
         continuity: onAir.continuity === true,
         relayFallback,
         drift: lastSyncExtraDrift,
@@ -3495,7 +3512,9 @@
       if (segHasVoice && seg.id === activeSegId && activeChannelId === previous?.channel
           && (voiceSource || continuousVoice || completedVoiceSeq === seq)) return;
       // Preserve the cut across delayed polls and a new start for the same slot.
-      const onceClock = announced?.once ? playbackClock(seg, lastSyncAt, lastSyncExtraDrift, announced.clock()) : null;
+      const priorClock = announced?.once ? announced.clock()
+        : sameSong && !restoring && Number.isFinite(seg.ends_at) && ytRetry?.deferred ? ytClock : null;
+      const onceClock = priorClock ? playbackClock(seg, lastSyncAt, lastSyncExtraDrift, priorClock) : null;
       if (expiredTrack(seg, lastSyncExtraDrift) || (onceClock && onceClock.position() >= onceClock.end)) {
         // A forced resync may use a stale response while the next poll is pending.
         retireExpiredTrack(onAir);
@@ -3594,6 +3613,10 @@
         playDirectAudio(directUrl, clock, mySeq, route);
       } else if (segHasYouTube) {
         activeSource = "youtube";
+        if (ytRetry?.deferred) {
+          if (ytRetry.deferred === activeRoute) delete ytRetry.deferred;
+          else ytRetry = null;
+        }
         if (route?.fallbackVideo) activeFallbackMeta = { segId: seg.id, videoId: tr.video, appleSong: route.appleSong };
         playYouTube(tr.video, clock, mySeq).catch(() => youtubeFailed(mySeq));
         if (route?.appleSong && capabilities.apple_music && !mkInstance) {

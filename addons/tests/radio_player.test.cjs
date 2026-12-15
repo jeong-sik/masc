@@ -7773,6 +7773,288 @@ test("ordinary fallback tries each playable original in order without an extra g
   r.radio.stop();
 });
 
+test("automatic playback moves past a YouTube startup error without reopening a silent frame", async t => {
+  const r = videoReceiver();
+  t.after(() => r.radio.stop());
+  const state = ordinary(118, { track: { source: "youtube", video: "X".repeat(11) } });
+  r.radio.sync(state);
+  await flush();
+  const first = r.events;
+  r.buffer();
+  r.loaded(0.25);
+  r.unstarted();
+  r.advance(7);
+  r.failed(5);
+  await flush();
+  assert.equal(r.audio.src, original.audio_url);
+  assert.deepEqual(r.audio.plays, [0]);
+  first.onError({ data: 5 });
+  r.radio.sync(state, 9);
+  await flush();
+  assert.deepEqual(r.loads, [2]);
+  assert.deepEqual(r.audio.plays, [0]);
+  assert.equal(r.elements.hear.hidden, true);
+});
+
+test("a YouTube startup error still tries an available copy of the scheduled recording first", async t => {
+  const r = videoReceiver();
+  t.after(() => r.radio.stop());
+  const copy = { audio_url: "/track/local:alternate" };
+  const track = { source: "youtube", video: "X".repeat(11), alternatives: [copy] };
+  r.radio.sync(ordinary(100, { track }));
+  await flush();
+  r.advance(2);
+  r.failed(5);
+  await flush();
+  assert.equal(r.audio.src, copy.audio_url);
+  assert.deepEqual(r.audio.plays, [22]);
+  r.audio.onerror();
+  await flush();
+  assert.equal(r.audio.src, original.audio_url);
+  assert.deepEqual(r.audio.plays, [22, 0]);
+});
+
+test("a YouTube startup error keeps its retry for a chosen service or an unusable substitute", async t => {
+  for (const mode of ["chosen", "pending", "absent", "late", "manual", "hidden", "returning"]) {
+    const r = videoReceiver({ visibility: mode === "hidden" ? "hidden" : "visible" });
+    t.after(() => r.radio.stop());
+    if (mode === "chosen") r.listening.select("youtube");
+    const state = ordinary(12, { track: { source: "youtube", video: "X".repeat(11) } });
+    if (mode === "pending") {
+      delete state.playing.station_fallback;
+      state.playing.station_fallback_pending = true;
+    }
+    if (mode === "absent") state.playing.station_fallback = null;
+    if (mode === "manual") state.playing.station_fallback.manual_only = true;
+    r.radio.sync(state);
+    await flush();
+    r.buffer();
+    const drift = mode === "late" ? 6 : 1;
+    r.advance(drift);
+    if (mode === "returning") r.radio.onVisible();
+    r.failed(5);
+    assert.deepEqual(r.audio.plays, [], mode);
+    r.radio.sync({ ...state }, drift);
+    await flush();
+    assert.deepEqual(r.loads, [108, 108 + drift], mode);
+    assert.deepEqual(r.audio.plays, [], mode);
+  }
+});
+
+test("a paused or ended YouTube startup cannot spend an approved station recording", async t => {
+  for (const mode of ["pause", "cut", "stop"]) {
+    const r = videoReceiver();
+    t.after(() => r.radio.stop());
+    const state = ordinary(12, { track: { source: "youtube", video: "X".repeat(11) } });
+    r.radio.sync(state);
+    await flush();
+    r.buffer();
+    if (mode === "pause") r.pause();
+    if (mode === "cut") r.advance(12);
+    if (mode === "stop") r.radio.toggleTune();
+    r.failed(5);
+    await flush();
+    assert.deepEqual(r.loads, [108], mode);
+    assert.deepEqual(r.audio.plays, [], mode);
+  }
+});
+
+test("a substitute lost before playback leaves exactly one live retry of the same video", async t => {
+  for (const failure of ["error", "withdrawn", "rejected"]) {
+    const r = videoReceiver();
+    t.after(() => r.radio.stop());
+    const video = { source: "youtube", video: "X".repeat(11) };
+    const state = ordinary(118, { track: video });
+    r.radio.sync(state);
+    await flush();
+    r.audio.readyState = 0;
+    r.buffer();
+    r.failed(5);
+    await flush();
+    assert.equal(r.audio.src, original.audio_url);
+    const stale = r.audio.onerror;
+    r.advance(4);
+    const later = ordinary(114, { track: video });
+    if (failure === "withdrawn") {
+      later.playing.station_fallback = null;
+      r.radio.sync(later);
+    } else if (failure === "error") r.audio.onerror();
+    else {
+      r.audio.play = () => Promise.reject(new Error("unavailable"));
+      r.audio.loadedmetadata();
+    }
+    await flush();
+    assert.deepEqual(r.loads, [2, 6], failure);
+    stale();
+    r.buffer();
+    r.failed(5);
+    r.radio.sync(later, 2);
+    await flush();
+    assert.deepEqual(r.loads, [2, 6], failure);
+    assert.deepEqual(r.audio.plays, [], failure);
+  }
+});
+
+test("hearing the substitute or losing the video cancels the unused YouTube retry", async t => {
+  for (const change of ["heard", "finished", "removed", "next"]) {
+    const r = videoReceiver();
+    t.after(() => r.radio.stop());
+    const video = { source: "youtube", video: "X".repeat(11) };
+    const state = ordinary(118, { track: video });
+    r.radio.sync(state);
+    await flush();
+    if (change === "removed" || change === "next") r.audio.readyState = 0;
+    r.failed(5);
+    await flush();
+    const stale = r.audio.onerror;
+    if (change === "heard") r.audio.onerror();
+    if (change === "finished") r.audio.onended();
+    const next = ordinary(110, { track: change === "removed" ? { source: "youtube" } : video });
+    next.playing.station_fallback = null;
+    r.radio.sync(change === "next" ? { state: "live", playing: voice(12, 1) } : next);
+    stale();
+    await flush();
+    assert.deepEqual(r.loads, [2], change);
+  }
+});
+
+test("the last copy failing or stalling before playback can still return to the original video once", async t => {
+  for (const fault of ["error", "stalled copy", "stalled notice", "verification", "pending"]) {
+    const timers = new Map();
+    const r = videoReceiver({ timers: {
+      setTimeout(fn, ms) { timers.set(fn, ms); return fn; },
+      clearTimeout(fn) { timers.delete(fn); },
+    } });
+    t.after(() => r.radio.stop());
+    const copy = { audio_url: "/track/local:alternate" };
+    const track = { source: "youtube", video: "X".repeat(11) };
+    const state = ordinary(118, { track });
+    if (fault !== "stalled notice") {
+      track.alternatives = [copy];
+      state.playing.station_fallback = null;
+    }
+    if (fault === "verification" || fault === "pending") {
+      delete state.playing.station_fallback;
+      state.playing.station_fallback_pending = true;
+    }
+    r.radio.sync(state);
+    await flush();
+    r.audio.readyState = 0;
+    r.failed(5);
+    await flush();
+    assert.equal(r.audio.src, fault === "stalled notice" ? original.audio_url : copy.audio_url);
+    if (fault === "verification") {
+      r.radio.sync({ ...state, playing: { ...state.playing, station_fallback_pending: false, station_fallback: null } });
+      await flush();
+    }
+    const delay = fault === "error" ? 2 : 8;
+    r.advance(delay);
+    if (fault === "error") r.audio.onerror();
+    else {
+      const watchdog = [...timers.keys()].find(fn => timers.get(fn) === 8000);
+      assert.ok(watchdog, fault);
+      timers.delete(watchdog);
+      watchdog();
+    }
+    await flush();
+    assert.deepEqual(r.loads, [2, 2 + delay], fault);
+    r.failed(5);
+    r.radio.sync({ ...state }, delay + 1);
+    await flush();
+    assert.deepEqual(r.loads, [2, 2 + delay], fault);
+    assert.deepEqual(r.audio.plays, []);
+  }
+});
+
+test("a delayed poll cannot buy more announcement time after a YouTube startup error", async t => {
+  for (const [change, cut, available] of [["late", 120, false], ["extended", 125, true], ["shortened", 119, false]]) {
+    const r = videoReceiver();
+    t.after(() => r.radio.stop());
+    const video = { source: "youtube", video: "X".repeat(11) };
+    r.radio.sync(ordinary(12, { track: video, ends_at: 120 }));
+    await flush();
+    r.buffer();
+    r.advance(7);
+    r.radio.sync(ordinary(8 + cut - 120, { track: video, ends_at: cut }));
+    r.failed(5);
+    await flush();
+    assert.deepEqual(r.audio.plays, available ? [0] : [], change);
+  }
+});
+
+test("withdrawing a video while its copy loads leaves retry on that copy", async t => {
+  const r = videoReceiver();
+  t.after(() => r.radio.stop());
+  const copy = { audio_url: "/track/local:alternate" };
+  const track = { source: "youtube", video: "X".repeat(11), alternatives: [copy] };
+  r.radio.sync(ordinary(118, { track }));
+  await flush();
+  r.audio.readyState = 0;
+  r.failed(5);
+  await flush();
+  const latest = ordinary(114, { track: { source: "youtube", alternatives: [copy] } });
+  latest.playing.station_fallback = null;
+  r.radio.sync(latest);
+  await flush();
+  r.audio.onerror();
+  await flush();
+  assert.deepEqual(r.loads, [2]);
+  assert.equal(r.elements.hear.hidden, false);
+});
+
+test("a copy that started keeps manual retry when no other recording still fits", async t => {
+  for (const remaining of [5, 40]) {
+    const r = videoReceiver();
+    t.after(() => r.radio.stop());
+    const copy = { audio_url: "/track/local:alternate" };
+    const track = { source: "youtube", video: "X".repeat(11), alternatives: [copy] };
+    const state = ordinary(42, { track });
+    if (remaining === 40) state.playing.station_fallback = null;
+    r.radio.sync(state);
+    await flush();
+    r.failed(5);
+    await flush();
+    assert.deepEqual(r.audio.plays, [78]);
+    r.advance(42 - remaining);
+    r.audio.onerror();
+    await flush();
+    assert.equal(r.elements.hear.hidden, false);
+    assert.deepEqual(r.loads, [78]);
+    assert.deepEqual(r.audio.plays, [78]);
+  }
+});
+
+test("YouTube recovery asks for the current position immediately and follows a new cut", async t => {
+  for (const outcome of ["retry", "cut", "stop", "hidden", "switch"]) {
+    const r = videoReceiver({ visibility: outcome === "hidden" ? "hidden" : "visible" });
+    t.after(() => r.radio.stop());
+    const track = { source: "youtube", video: "X".repeat(11) };
+    const state = ordinary(118, { track });
+    let requests = 0;
+    r.radio.setOnProviderRetry(() => { requests += 1; });
+    r.radio.sync(state);
+    await flush();
+    if (outcome !== "switch") r.playing(2);
+    r.advance(3);
+    r.buffer();
+    r.failed(5);
+    r.failed(5);
+    await flush();
+    assert.equal(requests, ["hidden", "switch"].includes(outcome) ? 0 : 1, outcome);
+    if (outcome === "stop") r.radio.toggleTune();
+    if (outcome === "cut") r.radio.sync({ state: "live", playing: voice(12, 1) });
+    else if (outcome !== "hidden") r.radio.sync(ordinary(114, { track }));
+    await flush();
+    assert.deepEqual(r.loads, outcome === "retry" ? [2, 6] : [2], outcome);
+    if (outcome === "retry") {
+      r.failed(5);
+      await flush();
+      assert.equal(requests, 1);
+      assert.deepEqual(r.audio.plays, [0]);
+    }
+  }
+});
+
 test("ordinary fallback retries a mid-song YouTube error once, then starts with the station credit", async t => {
   const r = videoReceiver();
   t.after(() => r.radio.stop());

@@ -289,6 +289,11 @@
     const introduced = once ? seg.station_fallback : seg.announced_interval;
     const station = once ? introduced : introduced ?? seg.station_music;
     const pool = originals.filter(item => item.connected);
+    // A copy can start while the station is still verifying a substitute.
+    // Keep the original as its last resort from the first load onward.
+    const retry = once && ready.deferredVideo && preferred === "auto" && !pendingSelection
+      && !completed && !ready.continuity && unavailable.has(ready.deferredVideo)
+      && pool.find(item => item.key === ready.deferredVideo);
     // A provider-specific preference also allows its own official embed.
     // Automatic selection avoids sending an unconnected listener to a sign-in screen.
     const favorites = originals.filter(item => item.provider === preferred);
@@ -308,8 +313,9 @@
       const choices = active ? [active, ...usable.filter(item => item !== active)] : usable;
       const available = choices.filter(item => !unavailable.has(item.key));
       if (!available.length && checkApple && !ready.announced) return [probe];
-      return [...available, { key: "station:checking", provider: "station", checking: true,
-        pendingFallback: pending, track: {} }];
+      const checking = { key: "station:checking", provider: "station", checking: true,
+        pendingFallback: pending, track: {} };
+      return retry ? [...available, retry, checking] : [...available, checking];
     }
     if (/^\/interval\/[a-f0-9]{64}\.mp3$/.test(station?.audio_url) &&
         (!once || (station.manual_only === false && !completed))) {
@@ -349,9 +355,10 @@
         .filter(item => !unavailable.has(item.key));
       const permitted = fallback.filter(item => !unavailable.has(item.key));
       const wait = { key: "station:waiting", provider: "station", waiting: true, track: {} };
-      if (keep) return [...permitted, ...available, wait];
+      const tail = retry ? [retry, wait] : [wait];
+      if (keep) return [...permitted, ...available, ...tail];
       if (!available.length && checkApple) return [probe];
-      return [...available, ...permitted, wait];
+      return [...available, ...permitted, ...tail];
     }
     const ordered = keep ? [...fallback, ...favorites, ...pool, ...originals]
       : preferred === "station" ? [...favorites, ...fallback, ...pool, ...originals]
@@ -405,8 +412,12 @@
     }
     pendingSelection = null;
     if (selected) {
+      if (selected.key === ready.deferredVideo) unavailable.delete(selected.key);
       const others = choices.filter(c => c.key !== selected.key);
-      const backups = others.filter(c => !c.waiting && !c.pendingFallback);
+      // A successful local start consumes the deferred retry before the
+      // next poll. It cannot make a later, too-long notice fit.
+      const backups = others.filter(c => !c.waiting && !c.pendingFallback && c.key !== ready.deferredVideo);
+      selected.startupVideo = others.find(c => c.key === ready.deferredVideo)?.key;
       selected.hasNext = backups.length > 0;
       selected.canWait = others.some(c => c.waiting || c.pendingFallback);
       selected.pendingBackup = others.some(c => c.pendingFallback);
@@ -421,12 +432,17 @@
     return selected;
   }
 
-  function failed(remaining = Infinity, appleSong = null, terminal = false) {
+  function hasBackup(remaining) {
+    return Boolean(selected?.hasNext && remaining > selected.required);
+  }
+
+  function failed(remaining = Infinity, appleSong = null, terminal = false, deferredVideo = null) {
     if (!selected) return false;
+    // A later poll can withdraw the video while the same file is loading.
+    const retry = deferredVideo && selected.startupVideo === deferredVideo;
     // A waiting message cannot play a song. Retain an actionable retry
     // until there is a real backup, a firm refusal or the end of the file.
-    if ((!selected.hasNext || remaining <= selected.required) &&
-        !(selected.canWait && (terminal || selected.once))) {
+    if (!hasBackup(remaining) && !retry && !(selected.canWait && (terminal || selected.once))) {
       if (selected.pendingBackup) awaitingBackup = selected.key;
       return false;
     }
@@ -533,6 +549,9 @@
   configure(window.navigator?.language || document.documentElement?.lang, false);
   window.RadioListening = {
     slot, choose, failed, reset, render, configure, select, tuneLabel, bindControls, closePanel,
+    canSwitchAutomatically(remaining) {
+      return preferred === "auto" && !pendingSelection && hasBackup(remaining);
+    },
     completeFallback(channel, id) {
       // Losing the live feed clears the selector, not a completed recording.
       // A new scheduled segment has a distinct ID.

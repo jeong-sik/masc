@@ -496,6 +496,65 @@ let test_upstream_provider_lands_on_request_rows_only () =
   check_null_field (H.inference_telemetry_to_runtime_json telemetry) "upstream_provider"
 ;;
 
+(* A gateway's own spend belongs to the row that observes one request. A turn
+   total, a conversation total or a resolved delta that repeated it would be
+   counted again by a reader that adds the request rows. *)
+let test_gateway_spend_lands_on_request_rows_only () =
+  let module T = Agent_core.Types in
+  let telemetry =
+    { T.default_inference_telemetry with
+      T.reported_gateway_spend =
+        Some
+          { T.billing_source = Some T.Gateway_billing_source.Go_plus
+          ; list_cost_usd = Some 3.03e-05
+          ; allowance_usd = Some 3.636e-05
+          }
+    }
+  in
+  let row ?(usage_missing = false) ?telemetry usage_projection =
+    H.cost_event_payload ~agent_name:"keeper" ~task_id:None ~trace_id:"trace"
+      ~keeper_turn_id:1 ~agent_core_turn_ordinal:0 ~model:"model"
+      ~usage_projection ~input_tokens:10 ~output_tokens:1 ~cost_usd:None
+      ~usage_missing ?telemetry ()
+  in
+  let request = Cost_ledger.Raw_observation Runtime_usage_scope.Per_request in
+  let attempt =
+    Cost_ledger.Resolved_attempt_delta
+      { routing_run_id = "run-1"
+      ; lane_attempt_index = 0
+      ; runtime_id = "runtime-1"
+      ; reading_index = 0
+      }
+  in
+  let read json =
+    match Gateway_spend_fields.of_json json with
+    | Ok reported -> reported
+    | Error detail -> Alcotest.failf "the row did not read back: %s" detail
+  in
+  (match read (row ~telemetry request) with
+   | Some
+       { Gateway_spend_fields.billing_source = Some "go-plus"
+       ; list_cost_usd = Some list_cost
+       ; allowance_usd = Some allowance
+       } ->
+     check (float 0.0) "list cost reads back" 3.03e-05 list_cost;
+     check (float 0.0) "allowance reads back" 3.636e-05 allowance
+   | Some _ | None -> Alcotest.fail "the request row did not carry the gateway spend");
+  let carries_nothing label json =
+    check bool label true (Option.is_none (read json))
+  in
+  carries_nothing "a request that reported no gateway spend" (row request);
+  carries_nothing "a turn total" (row ~telemetry (Cost_ledger.Raw_observation Runtime_usage_scope.Turn_total));
+  carries_nothing "a conversation total"
+    (row ~telemetry (Cost_ledger.Raw_observation Runtime_usage_scope.Conversation_cumulative));
+  carries_nothing "a resolved delta" (row ~telemetry Cost_ledger.Resolved_delta);
+  carries_nothing "a resolved attempt delta" (row ~telemetry attempt);
+  carries_nothing "a request whose usage is missing" (row ~usage_missing:true ~telemetry request);
+  (* The keys are on every row, null when there is nothing to say. *)
+  check_null_field (row ~telemetry Cost_ledger.Resolved_delta) Gateway_spend_fields.allowance_usd_key;
+  check_null_field (row request) Gateway_spend_fields.billing_source_key
+;;
+
 (* What a request row writes about its cache reads back as written. A row from
    before rows recorded the lifetime reads as unrecorded, not as a default. *)
 let test_request_cache_fields_read_back_as_written () =
@@ -1011,6 +1070,8 @@ let () =
             test_a_request_row_names_its_cache_lifetime;
           test_case "upstream provider lands on request rows only and redacts in runtime json" `Quick
             test_upstream_provider_lands_on_request_rows_only;
+          test_case "gateway spend lands on request rows only" `Quick
+            test_gateway_spend_lands_on_request_rows_only;
           test_case "request cache fields read back as written" `Quick
             test_request_cache_fields_read_back_as_written;
           test_case "turn complete carries both cache counts" `Quick

@@ -36,7 +36,9 @@ val wiki_log_path : limit:int -> string
 val wiki_search_path : query:string -> limit:int -> string
 val wiki_lint_path : string
 val published_artifacts_path : string
+(** [GET /graphql] path of [Query.publishedArtifacts]. *)
 val published_artifact_detail_path : id:string -> ?revision:int -> unit -> string
+(** [GET /graphql] path of [Query.publishedArtifact]. *)
 val published_artifact_checks_path : string
 val published_artifact_checks_read_path : string
 val published_artifact_shares_path : string
@@ -521,9 +523,22 @@ type published_artifact_detail = {
 }
 
 val artifact_extension : artifact_format -> string
+type 'a artifact_read = Artifact_loaded of 'a | Artifact_store_unavailable of string
+
+(** Keep a temporary store outage distinct from an invalid response so the
+    next visit can retry the read. *)
+val decode_artifacts_list_read :
+  Yojson.Safe.t -> (artifact_entry list artifact_read, string) result
+val decode_published_artifact_detail_read :
+  Yojson.Safe.t -> (published_artifact_detail artifact_read, string) result
+
 val decode_artifacts_list : Yojson.Safe.t -> (artifact_entry list, string) result
+(** Decode a GraphQL [Query.publishedArtifacts] response via
+    {!Planning_graphql_normalize} and {!Published_artifacts_graphql_j}. *)
 val decode_published_artifact_detail :
   Yojson.Safe.t -> (published_artifact_detail, string) result
+(** Decode a GraphQL [Query.publishedArtifact] response via
+    {!Planning_graphql_normalize} and {!Published_artifact_graphql_j}. *)
 
 type artifact_check = {
   id : string;

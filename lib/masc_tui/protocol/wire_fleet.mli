@@ -7,6 +7,7 @@ val dashboard_shell_path : string
 (** [GET /graphql] path of [Query.dashboardShell]. *)
 val dashboard_keepers_path : string
 val keepers_turns_path : string
+(** [GET /graphql] path of [Query.keeperTurns]. *)
 val fleet_stream_path : string
 val keeper_chat_stream_path : string
 val keeper_turn_interrupt_path : string
@@ -614,6 +615,12 @@ val turn_record_context_fill : turn_record_row -> float option
     one, and input not above that window. [None] for every other record. *)
 
 val decode_keeper_turns : Yojson.Safe.t -> (keeper_turn_row list, string) result
+(** Decode a GraphQL [Query.keeperTurns] response via
+    {!Planning_graphql_normalize} and {!Keeper_turns_graphql_j}. *)
+
+val keeper_turns_observer_instance_id : Yojson.Safe.t -> string option
+(** Workspace observer instance ID from a GraphQL [Query.keeperTurns] response.
+    [None] when the response is malformed or the field is blank. *)
 
 val decode_daily_scorecard :
   observed_at:Clock.Mono.t -> Yojson.Safe.t -> (daily_scorecard, string) result

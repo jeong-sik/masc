@@ -4115,6 +4115,7 @@
 (include stanzas/test_tui_graphql_board.inc)
 
 (include stanzas/test_tui_graphql_gate_shell.inc)
+(include stanzas/test_tui_graphql_keepers_gate_artifacts.inc)
 
 (include stanzas/test_tui_graphql_verification_tlc_results.inc)
 (include stanzas/test_tui_graphql_rocq.inc)

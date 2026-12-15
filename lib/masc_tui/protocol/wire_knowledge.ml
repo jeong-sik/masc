@@ -60,13 +60,15 @@ let wiki_search_path ~query ~limit =
   Wiki_search_graphql_query.get_path ~limit:(max 1 limit) ~query
 
 let wiki_lint_path = Wiki_lint_graphql_query.get_path
-let published_artifacts_path = "/api/v1/published-artifacts"
+let published_artifacts_path = Published_artifacts_graphql_query.get_path
 
 let published_artifact_detail_path ~id ?revision () =
-  let base = "/api/v1/published-artifacts/" ^ percent_encode id in
-  match revision with
-  | Some r when r > 0 -> Printf.sprintf "%s?revision=%d" base r
-  | Some _ | None -> base
+  let revision =
+    match revision with
+    | Some r when r > 0 -> Some r
+    | Some _ | None -> None
+  in
+  Published_artifact_graphql_query.get_path ~artifact_id:id ~revision
 
 let published_artifact_checks_path = "/api/v1/published-artifact-checks"
 let published_artifact_checks_read_path =
@@ -1765,127 +1767,161 @@ let artifact_extension = function
   | `Html -> ".html"
   | `Markdown -> ".md"
 
-let decode_artifact_format ~mime_type json =
-  match optional_nonblank_string json "format" with
-  | Error _ as err -> err
-  | Ok (Some raw) -> (
-      match String.lowercase_ascii (String.trim raw) with
-      | "html" -> Ok `Html
-      | "markdown" | "md" -> Ok `Markdown
-      | other -> Error ("unknown artifact format: " ^ other))
-  | Ok None -> Ok (artifact_format_of_mime mime_type)
+let gql_artifact_nonblank_opt raw =
+  let trimmed = String.trim raw in
+  if String.equal trimmed "" then None else Some trimmed
 
-let decode_optional_text_field json key =
-  match member key json with
-  | `Null -> Ok None
-  | `String s -> Ok (Some s)
-  | bad -> field_type_error key "a string or null" bad
+let gql_artifact_require_nonblank ~field raw =
+  match gql_artifact_nonblank_opt raw with
+  | Some v -> Ok v
+  | None -> Error (Printf.sprintf "field %S must not be blank" field)
 
-let decode_artifact_created_at json =
-  let* ts_primary = decode_optional_timestamp_unix json "created_at" in
-  match ts_primary with
-  | Some _ as hit -> Ok hit
-  | None -> decode_optional_timestamp_unix json "created_at_unix"
-
-(* A row is [Published_artifact.summary_to_json]: the latest revision of one
-   artifact, its body a content-addressed [_blob] reference. *)
-let decode_artifact_body json =
-  let* blob = required_object_field json "_blob" in
-  let* sha256 = required_nonblank_string blob "sha256" in
-  let* bytes = required_nonnegative_int_field blob "bytes" in
-  let* mime = required_nonblank_string blob "mime" in
-  Ok ({ sha256; bytes; mime } : artifact_body)
-
-let decode_artifact_entry json =
-  let* id = required_nonblank_string json "id" in
-  let* revision = required_int_field json "revision" in
+let decode_gql_artifact_summary ~id ~revision ~title ~summary ~author
+    ~created_at ~sha256 ~bytes ~mime =
+  let* id = gql_artifact_require_nonblank ~field:"artifactId" id in
   let* () =
     if revision >= 1 then Ok ()
     else Error (Printf.sprintf "field \"revision\" must be >= 1, got %d" revision)
   in
-  let* title = required_nonblank_string json "title" in
-  let* summary = required_nonblank_string json "summary" in
-  let* author = required_nonblank_string json "author" in
-  let* created_at_unix = decode_timestamp_unix json "created_at" in
-  let* body_obj = required_object_field json "body" in
-  let* body = decode_artifact_body body_obj in
+  let* title = gql_artifact_require_nonblank ~field:"title" title in
+  let* summary = gql_artifact_require_nonblank ~field:"summary" summary in
+  let* author = gql_artifact_require_nonblank ~field:"author" author in
+  let* created_at_unix = parse_rfc3339_unix created_at in
+  let* sha256 = gql_artifact_require_nonblank ~field:"body.sha256" sha256 in
+  let* () =
+    if bytes >= 0 then Ok ()
+    else Error (Printf.sprintf "field \"body.bytes\" must be >= 0, got %d" bytes)
+  in
+  let* mime = gql_artifact_require_nonblank ~field:"body.mime" mime in
   Ok
-    ({ id; revision; title; summary; author; created_at_unix; body }
+    ({ id; revision; title; summary; author; created_at_unix; body = { sha256; bytes; mime } }
       : artifact_entry)
 
-let decode_artifact_revision_summary json =
-  let* revision = required_int_field json "revision" in
-  let* title_opt = optional_nonblank_string json "title" in
-  let title = Option.value ~default:"" title_opt in
-  let* summary_opt = optional_string_field json "summary" in
-  let summary = Option.value ~default:"" summary_opt in
-  let* author_opt = optional_nonblank_string json "author" in
-  let author = Option.value ~default:"" author_opt in
-  let* created_at_unix = decode_artifact_created_at json in
-  let* body_opt = optional_object_field json "body" in
-  let* src =
-    match body_opt with
-    | None -> Ok json
-    | Some body_obj ->
-        let* blob_opt = optional_object_field body_obj "_blob" in
-        Ok (Option.value ~default:body_obj blob_opt)
+let decode_gql_artifacts_list_item
+    (row : Published_artifacts_graphql_t.published_artifact_summary) =
+  decode_gql_artifact_summary ~id:row.artifact_id ~revision:row.revision
+    ~title:row.title ~summary:row.summary ~author:row.author
+    ~created_at:row.created_at ~sha256:row.body.sha256 ~bytes:row.body.bytes
+    ~mime:row.body.mime
+
+let decode_gql_artifact_detail_summary
+    (row : Published_artifact_graphql_t.published_artifact_summary) =
+  decode_gql_artifact_summary ~id:row.artifact_id ~revision:row.sum_revision
+    ~title:row.sum_title ~summary:row.sum_summary ~author:row.sum_author
+    ~created_at:row.sum_created_at ~sha256:row.sum_body.sum_sha256
+    ~bytes:row.sum_body.sum_bytes ~mime:row.sum_body.sum_mime
+
+let decode_gql_artifact_revision
+    (row : Published_artifact_graphql_t.published_artifact_revision) =
+  let* created_at_unix =
+    match gql_artifact_nonblank_opt row.rev_created_at with
+    | None -> Ok None
+    | Some raw ->
+        let* ts = parse_rfc3339_unix raw in
+        Ok (Some ts)
   in
-  let* sha256 = required_nonblank_string src "sha256" in
-  let* bytes = required_nonnegative_int_field src "bytes" in
-  let* mime_opt = optional_nonblank_string src "mime" in
-  let* mime_type =
-    match mime_opt with
-    | Some m -> Ok m
-    | None -> (
-        match optional_nonblank_string src "mime_type" with
-        | Ok (Some m) -> Ok m
-        | Ok None -> Ok "text/plain"
-        | Error _ as err -> err)
+  let* sha256 =
+    gql_artifact_require_nonblank ~field:"revisions[].body.sha256"
+      row.rev_body.sha256
   in
-  let* preview = decode_optional_text_field src "preview" in
-  let* format = decode_artifact_format ~mime_type json in
-  let* task_id = optional_nonblank_string json "task_id" in
-  let* goal_id = optional_nonblank_string json "goal_id" in
+  let* () =
+    if row.rev_body.bytes >= 0 then Ok ()
+    else
+      Error
+        (Printf.sprintf "field \"revisions[].body.bytes\" must be >= 0, got %d"
+           row.rev_body.bytes)
+  in
+  let mime_type =
+    Option.value (gql_artifact_nonblank_opt row.rev_body.mime)
+      ~default:"text/plain"
+  in
+  let format =
+    match row.rev_format with
+    | Published_artifact_graphql_t.Format_html -> `Html
+    | Published_artifact_graphql_t.Format_markdown -> `Markdown
+  in
   Ok
     {
-      revision;
-      title;
-      summary;
+      revision = row.rev_revision;
+      title = Option.value (gql_artifact_nonblank_opt row.rev_title) ~default:"";
+      summary = row.rev_summary;
       format;
-      author;
+      author =
+        Option.value (gql_artifact_nonblank_opt row.rev_author) ~default:"";
       created_at_unix;
       sha256;
-      bytes;
+      bytes = row.rev_body.bytes;
       mime_type;
-      preview;
-      task_id;
-      goal_id;
+      preview = Some row.rev_body.preview;
+      task_id = Option.bind row.task_id gql_artifact_nonblank_opt;
+      goal_id = Option.bind row.goal_id gql_artifact_nonblank_opt;
     }
 
-let decode_artifacts_list json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* items = required_list_field body "artifacts" in
-  decode_list "artifacts" decode_artifact_entry items
+type 'a artifact_read = Artifact_loaded of 'a | Artifact_store_unavailable of string
+
+let artifact_value = function
+  | Artifact_loaded value -> Ok value
+  | Artifact_store_unavailable message -> Error message
+
+let decode_artifacts_list_read json =
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Published_artifacts_graphql_t.query_root) =
+    try
+      Ok
+        (Published_artifacts_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("publishedArtifacts GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("publishedArtifacts GraphQL JSON error: " ^ msg)
+  in
+  match root.Published_artifacts_graphql_t.published_artifacts with
+  | Published_artifacts_graphql_t.PublishedArtifactsListing listing ->
+      let* rows =
+        decode_list "publishedArtifacts.artifacts"
+          decode_gql_artifacts_list_item listing.artifacts
+      in
+      Ok (Artifact_loaded rows)
+  | Published_artifacts_graphql_t.PublishedArtifactsUnavailable unavail ->
+      Ok (Artifact_store_unavailable ("publishedArtifacts unavailable: " ^ unavail.message))
+
+let decode_artifacts_list json = Result.bind (decode_artifacts_list_read json) artifact_value
+
+let decode_published_artifact_detail_read json =
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Published_artifact_graphql_t.query_root) =
+    try
+      Ok
+        (Published_artifact_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("publishedArtifact GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("publishedArtifact GraphQL JSON error: " ^ msg)
+  in
+  match root.Published_artifact_graphql_t.published_artifact with
+  | Published_artifact_graphql_t.PublishedArtifactDocument doc ->
+      let* artifact = decode_gql_artifact_detail_summary doc.artifact in
+      let* revisions =
+        decode_list "publishedArtifact.revisions" decode_gql_artifact_revision
+          doc.revisions
+      in
+      let sharing = Some { shared = doc.shared; version = doc.share_version } in
+      Ok (Artifact_loaded { artifact; content = doc.content; revisions; sharing })
+  | Published_artifact_graphql_t.PublishedArtifactNotFound nf ->
+      Error
+        (Printf.sprintf "publishedArtifact %S not found" nf.missing_artifact_id)
+  | Published_artifact_graphql_t.PublishedArtifactInvalidRequest inv ->
+      Error ("publishedArtifact invalid request: " ^ inv.invalid_message)
+  | Published_artifact_graphql_t.PublishedArtifactWorkspaceMismatch mm ->
+      Error ("publishedArtifact workspace mismatch: " ^ mm.mismatch_message)
+  | Published_artifact_graphql_t.PublishedArtifactUnavailable unavail ->
+      Ok (Artifact_store_unavailable ("publishedArtifact unavailable: " ^ unavail.unavail_message))
 
 let decode_published_artifact_detail json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* artifact_json = required_object_field body "artifact" in
-  let* artifact = decode_artifact_entry artifact_json in
-  let* content = required_string_field body "content" in
-  let* rev_items = optional_list_field body "revisions" in
-  let* revisions =
-    decode_list "revisions" decode_artifact_revision_summary rev_items
-  in
-  let* shared = optional_bool_field body "shared" in
-  let* version = optional_int_field body "share_version" in
-  let* sharing =
-    match (shared, version) with
-    | None, None -> Ok None
-    | Some shared, Some version -> Ok (Some { shared; version })
-    | None, Some _ | Some _, None ->
-        Error "artifact sharing requires both shared and share_version"
-  in
-  Ok { artifact; content; revisions; sharing }
+  Result.bind (decode_published_artifact_detail_read json) artifact_value
 
 type board_hearth_entry = {
   name : string;

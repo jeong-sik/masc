@@ -2587,6 +2587,36 @@ let test_rocq_refresh_keeps_the_request_generation () =
   Eio.Promise.resolve finish ();
   Alcotest.(check int) "queued refresh carries its own generation" 2 (received ())
 
+let test_artifact_store_outages_are_retryable () =
+  let answer = ref (`Null : Yojson.Safe.t) in
+  with_loopback_executor ~respond:(fun ~meth:_ ~path:_ -> 200, !answer)
+  @@ fun clock bus exec ->
+  let rec next_error () =
+    match Ui_bus.drain bus with
+    | [] -> Eio.Time.sleep clock 0.001; next_error ()
+    | [ Ui_bus.Snapshot (_, Msg.Http_reply { reply = Msg.Reply_artifacts { result = Error e; _ }; _ }) ]
+    | [ Ui_bus.Snapshot (_, Msg.Http_reply { reply = Msg.Reply_artifact_detail { result = Error e; _ }; _ }) ] ->
+        e
+    | _ -> Alcotest.fail "expected an artifact read error"
+  in
+  let check label req body retry =
+    answer := Yojson.Safe.from_string body;
+    Cmd_executor.execute exec (Cmd.Http_get { epoch = Epoch.initial; req });
+    Alcotest.(check bool) label retry (Msg.http_error_retryable (next_error ()))
+  in
+  let list = Cmd.Get_artifacts { generation = 0 } in
+  let detail = Cmd.Get_artifact_detail { id = "report"; revision = Some 1 } in
+  check "unavailable list" list
+    {|{"data":{"publishedArtifacts":{"__typename":"PublishedArtifactsUnavailable","message":"busy"}}}|} true;
+  check "unavailable detail" detail
+    {|{"data":{"publishedArtifact":{"__typename":"PublishedArtifactUnavailable","message":"busy"}}}|} true;
+  check "missing revision" detail
+    {|{"data":{"publishedArtifact":{"__typename":"PublishedArtifactNotFound","artifactId":"report"}}}|} false;
+  check "malformed list" list
+    {|{"data":{"publishedArtifacts":{"__typename":"PublishedArtifactsUnavailable"}}}|} false;
+  check "forbidden" detail
+    {|{"errors":[{"message":"denied","extensions":{"code":"FORBIDDEN"}}]}|} false
+
 let test_artifact_list_respects_invalidation_during_read () =
   let module Wire = Masc_tui_protocol.Wire_knowledge in
   let first, first_started = Eio.Promise.create () in
@@ -2604,8 +2634,10 @@ let test_artifact_list_respects_invalidation_during_read () =
     | 2 -> Eio.Promise.resolve second_started (); Eio.Promise.await release_second
     | _ -> Alcotest.fail "unexpected additional artifact list read");
     200, Yojson.Safe.from_string (Printf.sprintf
-      {|{"artifacts":[{"id":"report","revision":%d,"title":"Report","summary":"Draft",
-         "author":"test","created_at":1,"body":{"_blob":{"sha256":"abc","bytes":3,"mime":"text/plain"}}}]}|}
+      {|{"data":{"publishedArtifacts":{"__typename":"PublishedArtifactsListing",
+         "artifacts":[{"artifactId":"report","revision":%d,"title":"Report","summary":"Draft",
+         "author":"test","createdAt":"1970-01-01T00:00:01Z",
+         "body":{"sha256":"abc","bytes":3,"mime":"text/plain"}}]}}}|}
       revision)
   in
   with_loopback_executor ~respond @@ fun clock bus exec ->
@@ -5834,6 +5866,8 @@ let () =
             `Quick test_fleet_sandbox_current_denial_survives_late_reply;
           Alcotest.test_case "Rocq revalidation keeps both request generations"
             `Quick test_rocq_refresh_keeps_the_request_generation;
+          Alcotest.test_case "Artifact reads retain the store outage retry policy"
+            `Quick test_artifact_store_outages_are_retryable;
           Alcotest.test_case "Artifact list keeps invalidations during an admitted GET"
             `Quick test_artifact_list_respects_invalidation_during_read;
           Alcotest.test_case "queue drawer follows HTTP keysets across overlapping refreshes"

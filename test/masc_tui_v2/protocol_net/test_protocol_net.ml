@@ -438,61 +438,88 @@ let test_wire_fleet () =
   | Wire_fleet.Fleet_snapshot _ | Wire_fleet.Fleet_changed _
   | Wire_fleet.Fleet_unavailable_snapshot _ | Wire_fleet.Fleet_degraded _ ->
       Alcotest.fail "expected Fleet_unavailable_snapshot");
-  (* /api/v1/keepers/turns with real chat_operation and maintenance lanes *)
+  (* Query.keeperTurns with real CHAT_OPERATION and MAINTENANCE lanes *)
   let turns_json =
     parse_json
       {|{
-        "keepers": [
-          {
-            "keeper_name": "k1",
-            "status": "ok",
-            "turn": { "lane": "chat_operation", "started_at_unix": 1795252000.0, "interrupt_token": "itok-1" }
-          },
-          {
-            "keeper_name": "k2",
-            "status": "ok",
-            "turn": { "lane": "maintenance", "started_at_unix": 1795252010.0, "interrupt_token": "itok-2" }
+        "data": {
+          "keeperTurns": {
+            "observerInstanceId": "obs-1",
+            "keepers": [
+              {
+                "__typename": "KeeperTurnReady",
+                "keeperName": "k1",
+                "chatControlToken": "",
+                "turn": {
+                  "lane": "CHAT_OPERATION",
+                  "turnRef": null,
+                  "startedAtUnix": 1795252000.0,
+                  "interruptToken": "itok-1",
+                  "previewObservedThrough": 0,
+                  "preview": null
+                }
+              },
+              {
+                "__typename": "KeeperTurnReady",
+                "keeperName": "k2",
+                "chatControlToken": "",
+                "turn": {
+                  "lane": "MAINTENANCE",
+                  "turnRef": null,
+                  "startedAtUnix": 1795252010.0,
+                  "interruptToken": "itok-2",
+                  "previewObservedThrough": 0,
+                  "preview": null
+                }
+              }
+            ]
           }
-        ]
+        }
       }|}
   in
   let turns = expect_ok "keeper turns" (Wire_fleet.decode_keeper_turns turns_json) in
   Alcotest.(check int) "2 turn rows" 2 (List.length turns);
-  (* /api/v1/keepers/turns with live server turn.preview & turn_ref *)
+  Alcotest.(check (option string)) "keeperTurns observerInstanceId" (Some "obs-1")
+    (Wire_fleet.keeper_turns_observer_instance_id turns_json);
+  (* Query.keeperTurns with live server turn.preview & turnRef *)
   let turns_with_preview_json =
     parse_json
       {|{
-        "keepers": [
-          {
-            "keeper_name": "e-masc-the-leader",
-            "chat_control_token": "ctrl-9",
-            "status": "ok",
-            "turn": {
-              "lane": "autonomous",
-              "turn_ref": "trace-1#15206",
-              "started_at_unix": 1795503055.0,
-              "interrupt_token": "itok-auto-1",
-              "preview": {
-                "status_text": "ollama · waiting for provider response · last observed tool: Execute",
-                "activity": "waiting",
-                "text_tail": "Checking test fixtures\nnext line",
-                "text_position": { "generation": 2, "start_byte": 0 },
-                "last_tool": "Execute",
-                "updated_at_unix": 1795503086.0,
-                "preparation": {
-                  "phase": "prompt",
-                  "turn_ref": "trace-1#15206",
-                  "started_at_unix": 1795503056.0,
-                  "state": "active",
-                  "finished_at_unix": null,
-                  "elapsed_ns": null
-                },
-                "preparation_timeline": null,
-                "execution_scope": null
+        "data": {
+          "keeperTurns": {
+            "observerInstanceId": "obs-2",
+            "keepers": [
+              {
+                "__typename": "KeeperTurnReady",
+                "keeperName": "e-masc-the-leader",
+                "chatControlToken": "ctrl-9",
+                "turn": {
+                  "lane": "AUTONOMOUS",
+                  "turnRef": "trace-1#15206",
+                  "startedAtUnix": 1795503055.0,
+                  "interruptToken": "itok-auto-1",
+                  "previewObservedThrough": 3,
+                  "preview": {
+                    "statusText": "ollama · waiting for provider response · last observed tool: Execute",
+                    "activity": "AWAITING_RESPONSE",
+                    "openActivities": [],
+                    "textTail": "Checking test fixtures\nnext line",
+                    "lastTool": "Execute",
+                    "lastFailure": null,
+                    "updatedAtUnix": 1795503086.0,
+                    "revision": 3,
+                    "preparation": {
+                      "phase": "PROMPT",
+                      "startedAtUnix": 1795503056.0,
+                      "state": "ACTIVE"
+                    },
+                    "workContext": null
+                  }
+                }
               }
-            }
+            ]
           }
-        ]
+        }
       }|}
   in
   (match
@@ -534,25 +561,37 @@ let test_wire_fleet () =
   let bad_activity_json =
     parse_json
       {|{
-        "keepers": [
-          {
-            "keeper_name": "k-bad",
-            "status": "ok",
-            "turn": {
-              "lane": "autonomous",
-              "started_at_unix": 1795503055.0,
-              "interrupt_token": "itok-bad",
-              "preview": {
-                "status_text": "bad",
-                "activity": "invented_activity",
-                "text_tail": "",
-                "last_tool": null,
-                "updated_at_unix": 1795503086.0,
-                "preparation": null
+        "data": {
+          "keeperTurns": {
+            "observerInstanceId": "obs-bad",
+            "keepers": [
+              {
+                "__typename": "KeeperTurnReady",
+                "keeperName": "k-bad",
+                "chatControlToken": "",
+                "turn": {
+                  "lane": "AUTONOMOUS",
+                  "turnRef": null,
+                  "startedAtUnix": 1795503055.0,
+                  "interruptToken": "itok-bad",
+                  "previewObservedThrough": 1,
+                  "preview": {
+                    "statusText": "bad",
+                    "activity": "INVENTED_ACTIVITY",
+                    "openActivities": [],
+                    "textTail": "",
+                    "lastTool": null,
+                    "lastFailure": null,
+                    "updatedAtUnix": 1795503086.0,
+                    "revision": 1,
+                    "preparation": null,
+                    "workContext": null
+                  }
+                }
               }
-            }
+            ]
           }
-        ]
+        }
       }|}
   in
   Alcotest.(check bool) "unknown preview activity fails decode" true
@@ -560,29 +599,41 @@ let test_wire_fleet () =
   let bad_prep_json =
     parse_json
       {|{
-        "keepers": [
-          {
-            "keeper_name": "k-bad-prep",
-            "status": "ok",
-            "turn": {
-              "lane": "autonomous",
-              "started_at_unix": 1795503055.0,
-              "interrupt_token": "itok-bad-prep",
-              "preview": {
-                "status_text": "bad",
-                "activity": "preparing",
-                "text_tail": "",
-                "last_tool": null,
-                "updated_at_unix": 1795503086.0,
-                "preparation": {
-                  "phase": "unknown_phase",
-                  "state": "active",
-                  "started_at_unix": 1795503056.0
+        "data": {
+          "keeperTurns": {
+            "observerInstanceId": "obs-bad-prep",
+            "keepers": [
+              {
+                "__typename": "KeeperTurnReady",
+                "keeperName": "k-bad-prep",
+                "chatControlToken": "",
+                "turn": {
+                  "lane": "AUTONOMOUS",
+                  "turnRef": null,
+                  "startedAtUnix": 1795503055.0,
+                  "interruptToken": "itok-bad-prep",
+                  "previewObservedThrough": 1,
+                  "preview": {
+                    "statusText": "bad",
+                    "activity": "PREPARING",
+                    "openActivities": [],
+                    "textTail": "",
+                    "lastTool": null,
+                    "lastFailure": null,
+                    "updatedAtUnix": 1795503086.0,
+                    "revision": 1,
+                    "preparation": {
+                      "phase": "UNKNOWN_PHASE",
+                      "startedAtUnix": 1795503056.0,
+                      "state": "ACTIVE"
+                    },
+                    "workContext": null
+                  }
                 }
               }
-            }
+            ]
           }
-        ]
+        }
       }|}
   in
   Alcotest.(check bool) "unknown preparation phase fails decode" true
@@ -3053,24 +3104,50 @@ let test_round2_wire_regressions () =
   Alcotest.(check bool) "current_value leak error mentions secret redaction" true
     (String.length err_cur > 0);
 
-  (* /api/v1/dashboard/gate: approval_queue is read through
-     approval_queue_state (ready or unavailable). *)
+  (* Query.dashboardGate: approvalQueue is a typed GraphQL union (ready or unavailable). *)
+  let default_gate_tail =
+    {|"approvalRules": { "__typename": "DashboardGateApprovalRulesReady", "rules": [] },
+      "recentResolved": {
+        "__typename": "DashboardGateRecentResolvedReady",
+        "items": [],
+        "page": { "truncated": false, "scanExhausted": false }
+      },
+      "hitl": {
+        "gateMode": { "__typename": "DashboardGateModeReady", "mode": "MANUAL", "configured": false },
+        "externalGateMode": { "__typename": "DashboardGateModeReady", "mode": "MANUAL", "configured": false },
+        "judgeLane": { "__typename": "DashboardGateJudgeLaneUnavailable", "laneId": "exact/hitl_summary", "reason": "not configured" }
+      }|}
+  in
   let live_gate_json =
     parse_json
-      {|{
-        "generated_at": "2026-11-22T06:00:00Z",
-        "approval_queue": [
-          {
-            "id": "gate-42",
-            "keeper_name": "wkbl-growth",
-            "tool_name": "masc_shell",
-            "input_preview": "git status",
-            "waiting_s": 14.5,
-            "phase": "human_required"
-          }
-        ],
-        "approval_queue_state": { "state": "ready" }
-      }|}
+      (Printf.sprintf
+         {|{
+           "data": {
+             "dashboardGate": {
+               "generatedAt": "2026-11-22T06:00:00Z",
+               "approvalQueue": {
+                 "__typename": "DashboardGateApprovalQueueReady",
+                 "items": [
+                   {
+                     "approvalId": "gate-42",
+                     "keeperName": "wkbl-growth",
+                     "toolName": "masc_shell",
+                     "inputHash": "h42",
+                     "sequence": 1,
+                     "waitingSec": 14.5,
+                     "inputPreview": "git status",
+                     "phase": "HUMAN_REQUIRED",
+                     "summaryStatus": { "__typename": "DashboardGateSummaryPending", "pending": true },
+                     "exactAttempt": { "__typename": "DashboardGateExactAttemptUnbound", "unbound": true },
+                     "summaryAttemptDisposition": { "__typename": "DashboardGateDispositionReady", "ready": true }
+                   }
+                 ]
+               },
+               %s
+             }
+           }
+         }|}
+         default_gate_tail)
   in
   let live_gate =
     expect_ok "live gate approval_queue" (Wire_work.decode_gate_snapshot live_gate_json)
@@ -3085,7 +3162,12 @@ let test_round2_wire_regressions () =
     expect_ok "live gate empty approval_queue"
       (Wire_work.decode_gate_snapshot
          (parse_json
-            {|{ "approval_queue": [], "approval_queue_state": { "state": "ready" } }|}))
+            (Printf.sprintf
+               {|{ "data": { "dashboardGate": {
+                   "generatedAt": "2026-11-22T06:00:00Z",
+                   "approvalQueue": { "__typename": "DashboardGateApprovalQueueReady", "items": [] },
+                   %s } } }|}
+               default_gate_tail)))
   in
   Alcotest.(check int) "0 live gates" 0 (List.length empty_gate.pending);
   Alcotest.(check (option string)) "an empty readable queue has no error"
@@ -3094,10 +3176,16 @@ let test_round2_wire_regressions () =
     expect_ok "gate snapshot with an unavailable queue"
       (Wire_work.decode_gate_snapshot
          (parse_json
-            {|{ "approval_queue": null,
-                "approval_queue_state": { "state": "unavailable", "code": "reset_required",
-                  "title": "Approval queue unavailable", "operator_detail": "queue file corrupt",
-                  "severity": "critical", "icon": "alert" } }|}))
+            (Printf.sprintf
+               {|{ "data": { "dashboardGate": {
+                   "generatedAt": "2026-11-22T06:00:00Z",
+                   "approvalQueue": {
+                     "__typename": "DashboardGateApprovalQueueUnavailable",
+                     "title": "Approval queue unavailable",
+                     "operatorDetail": "queue file corrupt"
+                   },
+                   %s } } }|}
+               default_gate_tail)))
   in
   Alcotest.(check (option string)) "unavailable queue is a partial snapshot failure"
     (Some "Approval queue unavailable: queue file corrupt") unreadable_gate.pending_error;
@@ -6314,49 +6402,45 @@ let test_account_cost_state_credit_and_quota () =
     (r1.credential_state = Some Wire_runtime.Credential_not_required)
 
 let test_feature_wave1_wire_decoders () =
-  (* 1. Live GET /api/v1/published-artifacts native body._blob + detail *)
+  (* 1. Live GraphQL Query.publishedArtifacts & Query.publishedArtifact *)
   let live_artifacts =
-    expect_ok "live published-artifacts native body._blob"
+    expect_ok "live publishedArtifacts GraphQL"
       (Wire_knowledge.decode_artifacts_list
          (parse_json
             {|{
-              "artifacts": [
-                {
-                  "id": "artifact-0123456789abcdef0123456789abcdef",
-                  "url": "/api/v1/published-artifacts/artifact-0123456789abcdef0123456789abcdef",
-                  "revision": 3,
-                  "title": "Weekly HTML Brief",
-                  "summary": "Executive summary",
-                  "format": "html",
-                  "author": "alpha-leader",
-                  "created_at": 1795254000.0,
-                  "body": {
-                    "_blob": {
-                      "sha256": "abc123def456",
-                      "bytes": 2048,
-                      "mime": "text/html",
-                      "preview": "<!doctype html><h1>Weekly</h1>"
+              "data": {
+                "publishedArtifacts": {
+                  "__typename": "PublishedArtifactsListing",
+                  "artifacts": [
+                    {
+                      "artifactId": "artifact-0123456789abcdef0123456789abcdef",
+                      "revision": 3,
+                      "title": "Weekly HTML Brief",
+                      "summary": "Executive summary",
+                      "author": "alpha-leader",
+                      "createdAt": "2026-11-21T09:40:00Z",
+                      "body": {
+                        "sha256": "abc123def456",
+                        "bytes": 2048,
+                        "mime": "text/html"
+                      }
+                    },
+                    {
+                      "artifactId": "art-direct-body",
+                      "revision": 1,
+                      "title": "Direct Body Note",
+                      "summary": "Direct summary",
+                      "author": "artifact-author",
+                      "createdAt": "2026-11-21T09:40:01Z",
+                      "body": {
+                        "sha256": "direct777",
+                        "bytes": 128,
+                        "mime": "text/markdown"
+                      }
                     }
-                  }
-                },
-                {
-                  "id": "art-direct-body",
-                  "url": "/api/v1/published-artifacts/art-direct-body",
-                  "revision": 1,
-                  "title": "Direct Body Note",
-                  "summary": "Direct summary",
-                  "format": "markdown",
-                  "author": "artifact-author",
-                  "created_at": 1795254001.0,
-                  "body": {
-                    "_blob": {
-                      "sha256": "direct777",
-                      "bytes": 128,
-                      "mime": "text/markdown"
-                    }
-                  }
+                  ]
                 }
-              ]
+              }
             }|}))
   in
   Alcotest.(check int) "2 artifacts decoded" 2 (List.length live_artifacts);
@@ -6366,51 +6450,57 @@ let test_feature_wave1_wire_decoders () =
   Alcotest.(check int) "live revision" 3 a0.revision;
   Alcotest.(check bool) "live format = Html" true
     (Wire_knowledge.artifact_format_of_entry a0 = `Html);
-  Alcotest.(check string) "live _blob sha256" "abc123def456" a0.body.sha256;
-  Alcotest.(check int) "live _blob bytes" 2048 a0.body.bytes;
-  Alcotest.(check string) "live _blob mime" "text/html" a0.body.mime;
+  Alcotest.(check string) "live body sha256" "abc123def456" a0.body.sha256;
+  Alcotest.(check int) "live body bytes" 2048 a0.body.bytes;
+  Alcotest.(check string) "live body mime" "text/html" a0.body.mime;
   Alcotest.(check string) "second artifact sha" "direct777" a1.body.sha256;
   Alcotest.(check bool) "second artifact format = Markdown" true
     (Wire_knowledge.artifact_format_of_entry a1 = `Markdown);
-  Alcotest.(check string) "detail path with revision"
-    "/api/v1/published-artifacts/art-weekly-01?revision=3"
+  Alcotest.(check string) "detail path with revision uses GraphQL GET"
+    (Masc_tui_protocol.Published_artifact_graphql_query.get_path
+       ~artifact_id:"art-weekly-01" ~revision:(Some 3))
     (Wire_knowledge.published_artifact_detail_path ~id:"art-weekly-01" ~revision:3 ());
   let detail =
-    expect_ok "published artifact detail with native body._blob"
+    expect_ok "published artifact detail GraphQL"
       (Wire_knowledge.decode_published_artifact_detail
          (parse_json
             {|{
-              "artifact": {
-                "id": "artifact-0123456789abcdef0123456789abcdef",
-                "url": "/api/v1/published-artifacts/artifact-0123456789abcdef0123456789abcdef",
-                "revision": 3,
-                "title": "Weekly HTML Brief",
-                "summary": "Executive summary",
-                "format": "html",
-                "author": "alpha-leader",
-                "created_at": 1795254000.0,
-                "body": { "_blob": { "sha256": "abc123def456", "bytes": 42, "mime": "text/html" } }
-              },
-              "content": "<!doctype html><h1>Weekly Full HTML</h1>",
-              "revisions": [
-                {
-                  "revision": 2,
-                  "title": "Weekly HTML Brief",
-                  "summary": "Rev 2",
-                  "format": "html",
-                  "author": "alpha-leader",
-                  "created_at_unix": 1795250000.0,
-                  "body": { "_blob": { "sha256": "prevsha", "bytes": 30, "mime": "text/html" } }
+              "data": {
+                "publishedArtifact": {
+                  "__typename": "PublishedArtifactDocument",
+                  "artifact": {
+                    "artifactId": "artifact-0123456789abcdef0123456789abcdef",
+                    "revision": 3,
+                    "title": "Weekly HTML Brief",
+                    "summary": "Executive summary",
+                    "author": "alpha-leader",
+                    "createdAt": "2026-11-21T09:40:00Z",
+                    "body": { "sha256": "abc123def456", "bytes": 42, "mime": "text/html" }
+                  },
+                  "content": "<!doctype html><h1>Weekly Full HTML</h1>",
+                  "revisions": [
+                    {
+                      "revision": 2,
+                      "title": "Weekly HTML Brief",
+                      "summary": "Rev 2",
+                      "format": "HTML",
+                      "author": "alpha-leader",
+                      "createdAt": "2026-11-21T08:33:20Z",
+                      "body": { "sha256": "prevsha", "bytes": 30, "mime": "text/html", "preview": "<h1>Rev 2</h1>" },
+                      "taskId": null,
+                      "goalId": null
+                    }
+                  ],
+                  "shared": true,
+                  "shareVersion": 2
                 }
-              ],
-              "shared": true,
-              "share_version": 2
+              }
             }|}))
   in
   Alcotest.(check string) "detail content"
     "<!doctype html><h1>Weekly Full HTML</h1>" detail.content;
   Alcotest.(check int) "detail revisions" 1 (List.length detail.revisions);
-  Alcotest.(check string) "detail revision _blob sha" "prevsha"
+  Alcotest.(check string) "detail revision body sha" "prevsha"
     (List.hd detail.revisions).sha256;
   Alcotest.(check (option (pair bool int))) "detail sharing includes its version"
     (Some (true, 2))
@@ -9293,69 +9383,84 @@ let test_keeper_waiting_inventory_wire () =
   | Ok _ -> Alcotest.fail "an answer with errors and no data must fail to decode"
 
 let test_wave4_layer2_wire_codecs () =
-  (* 1. Full Gate snapshot: pending + retry_meta + rules + recent_resolved (server ts/keeper/tool) + hitl *)
+  (* 1. Full GraphQL Query.dashboardGate snapshot: pending + retry_meta + rules + recent_resolved + hitl *)
   let snap =
     expect_ok "decode_gate_snapshot full"
       (Wire_work.decode_gate_snapshot
          (parse_json
             {|{
-              "generated_at": "2026-11-24T09:00:00Z",
-              "approval_queue_state": { "state": "ready" },
-              "approval_queue": [
-                {
-                  "id": "appr-1",
-                  "keeper_name": "alpha",
-                  "tool_name": "Bash",
-                  "input_hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-                  "sequence": 3,
-                  "requested_at": 1795250000.0,
-                  "waiting_s": 12.5,
-                  "input_preview": "{\"cmd\":\"git push\"}",
-                  "phase": "blocked",
-                  "exact_attempt": { "state": "unbound" },
-                  "summary_attempt_disposition": { "code": "identity_unbound", "operator_detail": "No prior attempt" },
-                  "summary_status": {
-                    "status": "available",
-                    "summary": {
-                      "context_summary": "Pushes feature branch",
-                      "judgment": "require_human"
-                    }
+              "data": {
+                "dashboardGate": {
+                  "generatedAt": "2026-11-24T09:00:00Z",
+                  "approvalQueue": {
+                    "__typename": "DashboardGateApprovalQueueReady",
+                    "items": [
+                      {
+                        "approvalId": "appr-1",
+                        "keeperName": "alpha",
+                        "toolName": "Bash",
+                        "inputHash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                        "sequence": 3,
+                        "waitingSec": 12.5,
+                        "inputPreview": "{\"cmd\":\"git push\"}",
+                        "phase": "BLOCKED",
+                        "exactAttempt": {
+                          "__typename": "DashboardGateExactAttemptUnbound",
+                          "unbound": true
+                        },
+                        "summaryAttemptDisposition": {
+                          "__typename": "DashboardGateDispositionIdentityUnbound",
+                          "operatorDetail": "No prior attempt"
+                        },
+                        "summaryStatus": {
+                          "__typename": "DashboardGateSummaryAvailable",
+                          "summary": {
+                            "contextSummary": "Pushes feature branch",
+                            "judgment": "REQUIRE_HUMAN"
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  "approvalRules": {
+                    "__typename": "DashboardGateApprovalRulesReady",
+                    "rules": [
+                      {
+                        "ruleId": "rule-1",
+                        "keeperName": "alpha",
+                        "toolName": "Bash",
+                        "requestFingerprint": "fp-abc",
+                        "createdAt": 1795240000.0,
+                        "createdBy": "admin",
+                        "sourceApprovalId": "appr-0",
+                        "expiresAt": null
+                      }
+                    ]
+                  },
+                  "recentResolved": {
+                    "__typename": "DashboardGateRecentResolvedReady",
+                    "items": [
+                      {
+                        "approvalId": "appr-0",
+                        "event": "resolved",
+                        "keeperName": "alpha",
+                        "toolName": "Bash",
+                        "decision": "approve",
+                        "decisionKind": "APPROVE",
+                        "decisionReason": null,
+                        "resolvedAt": 1795249000.0,
+                        "actor": "admin",
+                        "decisionSource": "HUMAN_OPERATOR"
+                      }
+                    ],
+                    "page": { "truncated": false, "scanExhausted": false }
+                  },
+                  "hitl": {
+                    "gateMode": { "__typename": "DashboardGateModeReady", "mode": "AUTO_JUDGE", "configured": true },
+                    "externalGateMode": { "__typename": "DashboardGateModeReady", "mode": "MANUAL", "configured": false },
+                    "judgeLane": { "__typename": "DashboardGateJudgeLaneAvailable", "laneId": "exact/hitl_summary", "slots": ["slot-a"] }
                   }
                 }
-              ],
-              "approval_rules_state": { "state": "ready" },
-              "approval_rules": [
-                {
-                  "id": "rule-1",
-                  "keeper_name": "alpha",
-                  "tool_name": "Bash",
-                  "request_fingerprint": "fp-abc",
-                  "created_at": 1795240000.0,
-                  "created_by": "admin",
-                  "source_approval_id": "appr-0",
-                  "expires_at": null
-                }
-              ],
-              "recent_resolved_state": { "state": "ready" },
-              "recent_resolved": [
-                {
-                  "ts": 1795249000.0,
-                  "event": "resolved",
-                  "id": "appr-0",
-                  "keeper": "alpha",
-                  "tool": "Bash",
-                  "decision": "approve",
-                  "decision_kind": "approve",
-                  "decision_reason": null,
-                  "decision_source": "human_operator",
-                  "authorization_source": "one_shot_resolution",
-                  "actor": "admin"
-                }
-              ],
-              "hitl": {
-                "gate_mode": { "mode": "auto_judge", "configured": true, "state": "ready" },
-                "external_gate_mode": { "mode": "manual", "configured": false, "state": "ready" },
-                "judge_lane": { "status": "available", "lane_id": "exact/hitl_summary", "slots": ["slot-a"] }
               }
             }|}))
   in
@@ -9368,16 +9473,43 @@ let test_wave4_layer2_wire_codecs () =
       (Wire_work.decode_gate_snapshot
          (parse_json
             {|{
-              "approval_queue_state": {
-                "state": "unavailable", "title": "Queue unavailable", "operator_detail": "read failed"
-              },
-              "approval_queue": null,
-              "recent_resolved_state": { "state": "ready" },
-              "recent_resolved_page": { "truncated": false, "scan_exhausted": true },
-              "recent_resolved": [{
-                "id": "appr-0", "event": "resolved", "keeper_name": "alpha",
-                "tool_name": "Bash", "decision": "approve", "resolved_at": 1795249000.0
-              }]
+              "data": {
+                "dashboardGate": {
+                  "generatedAt": "2026-11-24T09:00:00Z",
+                  "approvalQueue": {
+                    "__typename": "DashboardGateApprovalQueueUnavailable",
+                    "title": "Queue unavailable",
+                    "operatorDetail": "read failed"
+                  },
+                  "approvalRules": {
+                    "__typename": "DashboardGateApprovalRulesReady",
+                    "rules": []
+                  },
+                  "recentResolved": {
+                    "__typename": "DashboardGateRecentResolvedReady",
+                    "items": [
+                      {
+                        "approvalId": "appr-0",
+                        "event": "resolved",
+                        "keeperName": "alpha",
+                        "toolName": "Bash",
+                        "decision": "approve",
+                        "decisionKind": "APPROVE",
+                        "decisionReason": null,
+                        "resolvedAt": 1795249000.0,
+                        "actor": null,
+                        "decisionSource": "HUMAN_OPERATOR"
+                      }
+                    ],
+                    "page": { "truncated": false, "scanExhausted": true }
+                  },
+                  "hitl": {
+                    "gateMode": { "__typename": "DashboardGateModeReady", "mode": "MANUAL", "configured": false },
+                    "externalGateMode": { "__typename": "DashboardGateModeReady", "mode": "MANUAL", "configured": false },
+                    "judgeLane": { "__typename": "DashboardGateJudgeLaneUnavailable", "laneId": "exact/hitl_summary", "reason": "off" }
+                  }
+                }
+              }
             }|}))
   in
   Alcotest.(check (option string)) "queue error retained"

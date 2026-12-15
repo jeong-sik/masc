@@ -244,18 +244,31 @@ let valid_producer_relative_path path =
            || String.equal segment "..")))
 
 type host_tree = Agent_bundle | Docker_mount
+type producer_host = { producer : string; root : string }
 
-let producer_host_reader ~base_path ~producer tree =
-  let relative_root = match tree with
-    | Agent_bundle -> Playground_paths.bundle_root producer
-    | Docker_mount -> Keeper_sandbox_config.host_root_rel_of_profile Docker producer in
-  let ownership_root =
-    Filename.concat (project_root_of_base_path base_path) relative_root
-    |> Env_config_core.strip_trailing_slashes in
-  fun ~worker ~relative ->
-    if String.equal worker producer && valid_producer_relative_path relative then
-      read_host_artifact ~ownership_root (Filename.concat ownership_root relative)
-    else Error Evidence_outside_worker_playground
+let exact_host_key tree producer =
+  String.equal producer (Playground_paths.sanitize_keeper_name producer)
+  && match tree with
+     | Agent_bundle -> not (String.equal "docker" (String.lowercase_ascii producer))
+     | Docker_mount -> true
+
+let bind_producer_host ~base_path ~producer tree =
+  if not (exact_host_key tree producer) then Error "producer has no distinct host playground"
+  else
+    let relative_root = match tree with
+      | Agent_bundle -> Playground_paths.bundle_root producer
+      | Docker_mount -> Keeper_sandbox_config.host_root_rel_of_profile Docker producer in
+    let root =
+      Filename.concat (project_root_of_base_path base_path) relative_root
+      |> Env_config_core.strip_trailing_slashes in
+    Ok { producer; root }
+
+let bound_host_root host = host.root
+
+let producer_host_reader {producer; root} ~worker ~relative =
+  if String.equal worker producer && valid_producer_relative_path relative then
+    read_host_artifact ~ownership_root:root (Filename.concat root relative)
+  else Error Evidence_outside_worker_playground
 
 (* A producer-relative artifact path resolves against the producer's sandbox
    root and nowhere else.
@@ -458,8 +471,14 @@ let inspect_producer_relative_artifact ?artifact_read ?request_id ?index ~base_p
       producer_host_root ~base_path ~producer:worker
       |> Env_config_core.strip_trailing_slashes
     in
-    let target = Filename.concat ownership_root relative_path in
-    match read_host_artifact ~ownership_root target with
+    let mount = Filename.concat (project_root_of_base_path base_path)
+        (Keeper_sandbox_config.host_root_rel_of_profile Docker worker)
+        |> Env_config_core.strip_trailing_slashes in
+    let tree = if String.equal ownership_root mount then Docker_mount else Agent_bundle in
+    match bind_producer_host ~base_path ~producer:worker tree with
+    | Error _ -> Evidence_artifact_unreadable {reference; reason = Evidence_outside_worker_playground}
+    | Ok host ->
+    match producer_host_reader host ~worker ~relative:relative_path with
     | Ok (Text_payload { content; bytes }) ->
       store_text_artifact ~base_path ~reference ~content ~bytes
     | Ok (Binary_payload { data; bytes; sha256; format }) ->

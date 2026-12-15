@@ -126,9 +126,9 @@ val project_root_of_base_path : string -> string
     it. *)
 
 val producer_host_root : base_path:string -> producer:string -> string
-(** Shared host evidence root for direct submission snapshots and review
-    producers without live Keeper metadata. Uses the selected Keeper
-    declaration, with the workspace producer bundle for an absent declaration. *)
+(** Path projection for the selected declaration or an agent bundle.
+    Submission and live review resolve the producer before binding a reader.
+    This path alone gives no evidence of the producer's execution location. *)
 
 (** The reference shapes this store can read, decided without touching the
     filesystem. *)
@@ -181,13 +181,18 @@ type artifact_read_result = (artifact_payload, evidence_read_failure) result
     {!text_artifact_max_bytes} and answers [Too_large] past it. *)
 
 type host_tree = Agent_bundle | Docker_mount
+type producer_host
 
+val bind_producer_host :
+  base_path:string -> producer:string -> host_tree -> (producer_host, string) result
+(** Bind an exact producer key and its selected host root for one request.
+    A shared mount's parent cannot itself be an agent's bundle. *)
+
+val bound_host_root : producer_host -> string
 val producer_host_reader :
-  base_path:string -> producer:string -> host_tree ->
-  worker:string -> relative:string -> artifact_read_result
-(** Bind one producer and root for the whole request. A later profile
-    edit cannot redirect the next reference to a bookkeeping bundle.
-    The worker and relative path are checked on every read. *)
+  producer_host -> worker:string -> relative:string -> artifact_read_result
+(** A later profile edit cannot redirect the next reference to a bookkeeping
+    bundle. Each read checks the worker and relative path. *)
 
 type utf8_scan =
   | Utf8_valid

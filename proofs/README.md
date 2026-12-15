@@ -447,6 +447,16 @@ by `Workspace_metric_hooks`. `Verification_protocol.create_submit_request`
 uses [Evidence.select](sandbox_profile/SandboxProfileLaws.v) before
 capturing the current handoff.
 
+`Verification_producer.resolve` supplies inputs for both submission
+and the authority's live read. Each visit resolves the declaration index
+again. The two visits can observe different files. Host routes require
+an exact playground key. Names rewritten by the path sanitizer cannot
+borrow the rewritten root, and an ordinary agent cannot name the
+reserved Docker mount parent. A duplicate Keeper declaration blocks
+both routes. The proof assumes the selected namespace belongs to the
+producer. It does not attest the origin of pre-existing bytes or repair
+files from an older aliased namespace.
+
 The host cases are an undeclared agent's bundle and a Docker mount.
 A microVM or SSH producer needs a matching snapshot and its endpoint
 reader. A mismatched or undecodable snapshot never selects a host

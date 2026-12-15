@@ -264,12 +264,16 @@ let rec resolve_tools = function
 
 let create ~config ~producer ~submitted_evidence =
   let open Result.Syntax in
-  let* producer_scope =
-    match Keeper_meta_store.read_effective_meta config producer with
-    | Error message ->
-      Error (Printf.sprintf "producer %s meta unreadable: %s" producer message)
-    | Ok None -> Ok Workspace_producer
-    | Ok (Some producer_meta) -> Ok (Keeper_producer producer_meta)
+  let* source = Verification_producer.resolve ~config ~producer in
+  let producer_scope, ownership_root =
+    match source with
+    | Verification_producer.Host (host, meta) ->
+      let scope = match meta with
+        | None -> Workspace_producer
+        | Some m -> Keeper_producer m in
+      scope, Workspace_verification_store.bound_host_root host
+    | Endpoint meta ->
+      Keeper_producer meta, Keeper_sandbox.host_root_abs_of_meta ~config meta
   in
   (* The artifact reader follows the web fetch: a long page comes back as a
      window around a marker, and the marker's full_text_sha256 is what the
@@ -280,19 +284,6 @@ let create ~config ~producer ~submitted_evidence =
         | Keeper_producer _ -> [Read_file; Search_files; Web_fetch; Artifact_source]
         | Workspace_producer -> [Read_file; Web_fetch; Artifact_source])
        @ source_tools submitted_evidence)
-  in
-  let* ownership_root =
-    match producer_scope with
-    | Keeper_producer producer_meta ->
-      Ok (Keeper_sandbox.host_root_abs_of_meta ~config producer_meta)
-    (* A workspace agent is not a Keeper and declares no sandbox profile. Its
-       root comes from the resolver the submit-time snapshot used for it
-       ([Workspace_verification_store.snapshot_submitted_evidence_json]), so
-       the judge reads where the submitter's artifacts were captured. *)
-    | Workspace_producer ->
-      Ok
-        (Workspace_verification_store.producer_host_root
-           ~base_path:config.base_path ~producer)
   in
   let ownership_root =
     Env_config_core.strip_trailing_slashes ownership_root

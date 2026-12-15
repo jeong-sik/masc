@@ -1861,14 +1861,14 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       .toBe(kept ? 'ready' : undefined)
   })
 
-  it.each(['first', 'continuation'])('retains the mounted Keeper chat and draft on a retryable %s page failure', async page => {
+  it.each(['first', 'continuation', 'first GraphQL', 'continuation GraphQL'])('retains the mounted Keeper chat and draft on a retryable %s page failure', async page => {
     const keeper = makeRosterKeeper()
     let status = 200
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (isKeepersRosterGqlUrl(url, init)) {
         const vars = parseKeepersGqlVariables(url, init)
-        if (page === 'continuation') {
+        if (page.startsWith('continuation')) {
           const scope = { observer_instance_id: 'draft', roster_revision: 'same', total: 2, limit: 1 }
           if (vars.offset !== 1) return Response.json(makeKeepersRosterGqlEnvelope({
             ...scope, offset: 0, next_offset: 1, truncated: true, keepers: [keeper],
@@ -1877,12 +1877,18 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
             ...scope, offset: 1, truncated: false, keepers: [makeRosterKeeper({ name: 'studio' })],
           }))
         }
+        if (status === 503 && page.endsWith('GraphQL')) {
+          return Response.json({
+            data: null,
+            errors: [{ message: 'directory unavailable', path: ['keepers'], extensions: { code: 'KEEPER_ROSTER_UNAVAILABLE' } }],
+          })
+        }
         return status === 200 ? Response.json(makeKeepersRosterGqlEnvelope({ keepers: [keeper] }))
           : Response.json({ error: 'roster unavailable' }, { status })
       }
       if (isKeepersTurnsGqlUrl(url, init)) {
         return Response.json(makeKeepersTurnsGqlEnvelope({
-          ...(page === 'continuation' ? { observer_instance_id: 'draft' } : {}),
+          ...(page.startsWith('continuation') ? { observer_instance_id: 'draft' } : {}),
           keepers: [],
         }))
       }

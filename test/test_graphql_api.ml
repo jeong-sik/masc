@@ -10162,7 +10162,10 @@ let test_forbidden_extensions_code_and_non_permission_failures () =
     (check_forbidden "admin denied on unshared Keeper keeperAsks"
        ~reads_keeper:deny_all_keepers ~caller:operator
        "{ keeperAsks(keeper: \"unshared-keeper\") { __typename } }");
-  (* 3. Server misconfiguration, input validation, and store errors omit extensions. *)
+  (* 3. Misconfiguration, input validation and ordinary store errors omit
+     extensions. Only a typed Keeper roster read failure has a separate code. *)
+  check_failed_no_extensions "input validation invalid Keeper roster offset"
+    ~caller:operator "{ keepers(offset: -1) { total } }";
   check_failed_no_extensions "unconfigured cacheStats reader" ~caller:operator
     "{ cacheStats { entries } }";
   check_failed_no_extensions "unconfigured reads_keeper judge" ~caller:operator

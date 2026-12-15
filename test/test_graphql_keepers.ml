@@ -258,6 +258,34 @@ let test_field_permissions_and_denied_callers () =
   Alcotest.(check bool) "a missing policy omits permission extensions" true
     (Yojson.Safe.Util.member "extensions" (only_error no_policy) = `Null)
 
+let test_keeper_roster_read_error () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let open Yojson.Safe.Util in
+  let read () = exec_ok ~config "{ keepers { total } }" in
+  let only_error json =
+    match json |> member "errors" |> to_list with
+    | [ error ] -> error
+    | _ -> Alcotest.fail "expected one roster error"
+  in
+  Alcotest.(check (list string)) "initial roster" [] (error_messages (read ()));
+  let path = Workspace.keepers_runtime_dir config in
+  let saved = path ^ ".fixture-retained" in
+  Unix.rename path saved;
+  Fun.protect
+    ~finally:(fun () ->
+      if Sys.file_exists path then Sys.remove path;
+      Unix.rename saved path)
+    (fun () ->
+      Out_channel.with_open_bin path (fun out -> output_string out "not a directory");
+      let unavailable = read () in
+      let error = only_error unavailable in
+      Alcotest.(check bool) "no roster payload" true (member "data" unavailable = `Null);
+      Alcotest.(check (list string)) "root field" [ "keepers" ]
+        (error |> member "path" |> to_list |> List.map to_string);
+      Alcotest.(check string) "typed census failure" "KEEPER_ROSTER_UNAVAILABLE"
+        (error |> member "extensions" |> member "code" |> to_string));
+  Alcotest.(check (list string)) "roster recovers" [] (error_messages (read ()))
+
 let test_keepers_roster_rows_ownership_pagination_and_admin_candle_gate () =
   with_workspace @@ fun ~base_path ~config ->
   Masc_test_rbac_fixture.with_fixture ~base_path ~operator_keepers:[ "alpha" ]
@@ -861,6 +889,8 @@ let () =
     [ ( "keepers"
       , [ Alcotest.test_case "field_permissions, narrowing, and missing reads_keeper"
             `Quick test_field_permissions_and_denied_callers
+        ; Alcotest.test_case "only census errors mark the roster unavailable"
+            `Quick test_keeper_roster_read_error
         ; Alcotest.test_case
             "Query.keepers roster rows, ownership, pagination, and admin Candle gate"
             `Quick test_keepers_roster_rows_ownership_pagination_and_admin_candle_gate

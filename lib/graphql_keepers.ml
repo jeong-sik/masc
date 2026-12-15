@@ -785,7 +785,9 @@ let read_keepers_page ~(auth : authorized) ~fresh ~limit ~name ~offset =
     match name with
     | None -> Ok None
     | Some raw ->
-        Result.map Option.some (Keeper_id.Keeper_name.of_string (String.trim raw))
+        Keeper_id.Keeper_name.of_string (String.trim raw)
+        |> Result.map Option.some
+        |> Result.map_error Gql_field_error.failed
   in
   let* parsed_offset =
     match offset with
@@ -793,11 +795,13 @@ let read_keepers_page ~(auth : authorized) ~fresh ~limit ~name ~offset =
     | Some n ->
         if n < 0 || Option.is_some named then
           Error
-            "offset must be one nonnegative decimal integer for a detailed \
-             roster without name"
+            (Gql_field_error.Failed
+               "offset must be one nonnegative decimal integer for a detailed \
+                roster without name")
         else
           Keeper_roster_page.parse_offset ~detailed:true ~named:false
             [ ("offset", [ string_of_int n ]) ]
+          |> Result.map_error Gql_field_error.failed
   in
   let limit =
     Option.value ~default:keeper_list_max_limit limit
@@ -828,7 +832,13 @@ let read_keepers_page ~(auth : authorized) ~fresh ~limit ~name ~offset =
       Keeper_tool_surface.observer_list ?candle:candle_lazy ?offset:parsed_offset
         ~instance ~config:auth.config args
     in
-    if not (Tool_result.is_success result) then Error (Tool_result.message result)
+    if not (Tool_result.is_success result) then
+      let message = Tool_result.message result in
+      match Tool_result.failure_class result with
+      | Some Tool_result.Runtime_failure ->
+          Error (Gql_field_error.Keeper_roster_unavailable message)
+      | Some (Dependency_unavailable | Policy_rejection | Workflow_rejection | Operator_cancelled)
+      | None -> Error (Gql_field_error.Failed message)
     else
       match Tool_result.data result with
       | `Assoc fields ->
@@ -878,7 +888,7 @@ let read_keepers_page ~(auth : authorized) ~fresh ~limit ~name ~offset =
       | `Float _
       | `String _
       | `List _ ->
-          Error "keeper roster returned non-object payload")
+          Error (Gql_field_error.Failed "keeper roster returned non-object payload"))
 
 (* ------------------------------------------------------------------------- *)
 (* Projection helpers for Query.keeperTurns                                  *)
@@ -2351,8 +2361,7 @@ let make_fields ~authorize =
           ]
       ~resolve:(fun info () limit offset name fresh ->
         let* auth = authorize info.ctx ~parent:"Query" ~field:"keepers" in
-        read_keepers_page ~auth ~fresh ~limit ~name ~offset
-        |> Result.map_error Gql_field_error.failed)
+        read_keepers_page ~auth ~fresh ~limit ~name ~offset)
   ; Schema.io_field "keeperTurns"
       ~typ:(Schema.non_null turns_snapshot_typ)
       ~args:Arg.[ Arg.arg "preparationDetailsFor" ~typ:Arg.string ]

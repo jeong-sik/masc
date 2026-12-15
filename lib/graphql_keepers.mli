@@ -22,7 +22,8 @@ val make_fields :
       authorized [CanBroadcast] callers, tagging each row with its ownership
       from [authz_state] and restricting Candle wallet, supply, and decay
       observations strictly to active Admin browser sessions
-      ({!Keeper_access.is_admin_session}).
+      ({!Keeper_access.is_admin_session}). If the roster tool reports a
+      runtime failure, [extensions.code] is [KEEPER_ROSTER_UNAVAILABLE].
     - [Query.keeperTurns] exposes live Owner turn and waiting rows
       ([/api/v1/keepers/turns]) filtered through [reads_keeper]; it fails
       closed when [reads_keeper] is [None] or the Keeper name census fails. *)

@@ -23,7 +23,9 @@ let with_scope (agent : Agent_types.t) ~busy f =
       (fun () ->
         (* Validation can return before a trace opens. Only this owner can
            retire the preceding snapshot. The pending input is independent. *)
-        Eio.Mutex.use_rw ~protect:true agent.mu (fun () -> agent.lifecycle <- None);
+        Eio.Mutex.use_rw ~protect:true agent.mu (fun () ->
+          agent.lifecycle <- None;
+          Atomic.set agent.completed_trace None);
         f (fun () -> Atomic.get token.worker_run))
 ;;
 

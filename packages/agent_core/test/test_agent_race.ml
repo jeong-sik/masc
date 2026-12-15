@@ -239,6 +239,50 @@ let test_owner_reentry ~nested () =
     (Option.is_some (Agent.pending_input agent) && Agent.pending_input clone = Agent.pending_input agent)
 ;;
 
+let test_clone_trace_history () =
+  let path = Filename.temp_file "shared-trace" ".jsonl" in
+  Fun.protect ~finally:(fun () -> Sys.remove path) @@ fun () ->
+  Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
+  let raw_trace = Raw_trace.create ~path () |> Result.get_ok in
+  let agent = pausing_agent env ~raw_trace () in
+  check_pause (Agent.run ~sw agent "original");
+  let worker a = (Option.get (Agent.last_raw_trace_run a)).worker_run_id in
+  let first = worker agent in
+  let clone = Agent.clone agent in
+  check_pause (Agent.run ~sw clone "clone");
+  let second = worker clone in
+  Alcotest.(check bool) "different workers" false (String.equal first second);
+  Alcotest.(check string) "shared sink advanced" second
+    (Option.get (Raw_trace.last_run raw_trace)).worker_run_id;
+  Alcotest.(check string) "original retains its own completed evidence" first (worker agent);
+  check_pause (Agent.run ~sw agent "again");
+  Alcotest.(check string) "clone retains its own evidence" second (worker clone)
+;;
+
+let test_clone_in_input_sink () =
+  Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
+  let copy = ref (fun () -> ()) in
+  let request : Hooks.elicitation_request = {question="pending";schema=None;timeout_s=None} in
+  let options = {Agent.default_options with hooks={Hooks.empty with
+    before_turn=Some (fun _ -> Hooks.ElicitInput request)}} in
+  let agent = Agent.create ~media_store:(History.Memory_store.create ()) ~net:env#net
+      ~config:(Types.default_config ~model:"input-only") ~options
+      ~checkpoint_sink:(fun _ -> !copy (); Ok ()) () in
+  check_pause (Agent.run ~sw agent "first");
+  let pending = Option.get (Agent.pending_input agent) in
+  let messages = (Agent.state agent).messages in
+  let captured = ref None in
+  copy := (fun () -> captured := Some (Agent.clone agent));
+  Alcotest.(check bool) "the response commits" true
+    (Agent.provide_input agent pending Hooks.Declined = Ok ());
+  let clone = Option.get !captured in
+  Alcotest.(check bool) "clone observed the complete pre-save state" true
+    (Agent.pending_input clone = Some pending && (Agent.state clone).messages = messages);
+  let later = Agent.clone agent in
+  Alcotest.(check bool) "a later clone sees the committed state" true
+    (Agent.pending_input later = None && (Agent.state later).messages = (Agent.state agent).messages)
+;;
+
 let target name : Handoff.handoff_target =
   { name; description="delegate"; config=Types.default_config ~model:"input-only"; tools=[] }
 ;;
@@ -358,7 +402,11 @@ let test_concurrent_calls () =
 let () =
   Alcotest.run
     "Agent race condition"
-    [ ( "handoff"
+    [ ( "fork"
+      , [ Alcotest.test_case "shared trace sink" `Quick test_clone_trace_history
+        ; Alcotest.test_case "copy during input save" `Quick test_clone_in_input_sink
+        ] )
+    ; ( "handoff"
       , [ Alcotest.test_case "validation retires the old trace" `Quick test_handoff_rejection
         ; Alcotest.test_case "reserved target names" `Quick test_handoff_reserved_names
         ; Alcotest.test_case "the caller owns the new wait" `Quick test_handoff_pause

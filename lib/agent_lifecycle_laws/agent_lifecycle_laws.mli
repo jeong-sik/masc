@@ -102,3 +102,12 @@ module Handoff :
   val validate :
     ('a1 -> 'a1 -> bool) -> 'a1 -> ('a1 -> bool) -> 'a1 list -> 'a1 decision
  end
+
+module Fork :
+ sig
+  val evidence :
+    ('a1 -> 'a2) -> ('a2 -> 'a2 -> bool) -> 'a2 option -> 'a1 option -> 'a1
+    option
+
+  val view : 'a1 option -> (unit -> 'a1) -> 'a1
+ end

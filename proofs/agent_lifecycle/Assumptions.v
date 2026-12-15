@@ -64,3 +64,7 @@ Print Assumptions Handoff.admissible_cons.
 Print Assumptions Handoff.check_iff.
 Print Assumptions Handoff.available_iff.
 Print Assumptions Handoff.reserved_excluded.
+Print Assumptions Fork.fresh.
+Print Assumptions Fork.evidence_iff.
+Print Assumptions Fork.during_save.
+Print Assumptions Fork.after_save.

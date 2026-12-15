@@ -273,6 +273,9 @@ type invocation =
   ; handoffs : Tool_set.t Atomic.t
   }
 
+type fork_state =
+  Types.agent_state * Agent_input_request.pending option * Tool_set.t * Tool_set.t
+
 (** Mutable agent record — library-internal only.
     External code must use [Agent.t] (abstract) and its accessors.
 
@@ -283,6 +286,8 @@ type invocation =
 type t =
   { mu : Eio.Mutex.t
   ; invocation : invocation option Atomic.t
+  ; completed_trace : Raw_trace.run_ref option Atomic.t
+  ; saving_input : fork_state option Atomic.t
   ; mutable state : Types.agent_state
   ; mutable lifecycle : lifecycle_snapshot option
   ; mutable pending_input : Agent_input_request.pending option
@@ -356,6 +361,9 @@ val create
   -> ?checkpoint_sink:checkpoint_sink
   -> unit
   -> t
+
+(** Capture under [mu] before calling the input checkpoint sink. *)
+val fork_state : t -> fork_state
 
 val clone : ?copy_context:bool -> t -> t
 

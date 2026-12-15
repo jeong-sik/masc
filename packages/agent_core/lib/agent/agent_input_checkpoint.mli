@@ -1,7 +1,8 @@
 (** Input transitions commit to the configured checkpoint sink before becoming
     visible in the Agent. With no sink these are in-memory transitions only.
     The Agent lock serializes the exact owner check, sink and mutation. A sink
-    must not re-enter the same Agent's mutating, cloning or checkpoint APIs. *)
+    must not re-enter the same Agent's mutating or checkpoint APIs.
+    A clone taken by the sink sees the complete pre-save continuation. *)
 
 val install :
   Agent_types.t -> Agent_input_request.pending -> (unit, Error.t) result

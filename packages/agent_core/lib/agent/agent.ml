@@ -823,6 +823,8 @@ let resume
    | Replay_disabled_by_caller -> ());
   Ok { mu = Eio.Mutex.create ()
   ; invocation = Atomic.make None
+  ; completed_trace = Atomic.make None
+  ; saving_input = Atomic.make None
   ; state
   ; lifecycle = None
   ; pending_input = checkpoint.pending_input

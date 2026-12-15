@@ -13,8 +13,14 @@ let with_agent_lock agent f =
 ;;
 
 let persist agent ~pending_input state =
-  Agent_checkpoint_sink.persist_for_state
-    agent After_input_wait_changed ~pending_input state
+  (* The sink can clone the pre-commit continuation. Its caller still
+     holds [mu], so the clone must not block trying to acquire it again. *)
+  Atomic.set agent.saving_input (Some (fork_state agent));
+  Fun.protect
+    ~finally:(fun () -> Atomic.set agent.saving_input None)
+    (fun () ->
+      Agent_checkpoint_sink.persist_for_state
+        agent After_input_wait_changed ~pending_input state)
 ;;
 
 let install agent pending =

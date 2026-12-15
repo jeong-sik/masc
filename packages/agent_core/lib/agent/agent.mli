@@ -205,8 +205,9 @@ val create
   -> t
 
 (** Copy the conversation, including any pending input. The clone starts
-    without a lifecycle or worker trace. The caller coordinates any shared
-    checkpoint sink. *)
+    without a lifecycle or worker trace. A clone taken from an input
+    checkpoint callback sees the conversation before that write. The caller
+    coordinates any shared checkpoint sink. *)
 val clone : ?copy_context:bool -> t -> t
 
 (** {1 Agent Card} *)
@@ -855,6 +856,7 @@ val checkpoint : ?session_id:string -> ?working_context:Yojson.Safe.t -> t -> Ch
 
 val last_raw_trace_run : t -> Raw_trace.run_ref option
 (** Completed raw-trace evidence for this agent's current lifecycle run ID.
+    Other agents finishing on the same sink do not replace this reference.
     [None] when this execution has no completed trace; a previous run from a
     reused sink is never substituted. Historical traces remain available
     through [Raw_trace_query]. *)

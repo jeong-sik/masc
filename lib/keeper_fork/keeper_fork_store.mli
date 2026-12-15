@@ -38,6 +38,11 @@ type admission = Created of row | Existing of row
 val submit : t -> now:float -> Fork.input -> (admission, error) result
 val get : t -> keeper:string -> id:string -> (row option, error) result
 (** None for an absent occurrence or another Keeper's occurrence. *)
+val panel_claimed :
+  t option -> directory:string -> keeper:string -> event:string -> (bool, error) result
+(** Read even when no supervisor is installed. Never creates a database.
+    A settled source stays claimed across Keeper and server restarts. *)
+
 val owners : t -> (string list, error) result
 val pending_for : t -> keeper:string -> (row list, error) result
 (** Read a single scheduling partition. Both active indexes must agree with

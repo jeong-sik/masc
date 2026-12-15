@@ -273,9 +273,11 @@ let use t ~write f =
         f db))
 ;;
 
+let store_path directory = Filename.concat directory "keeper-forks.sqlite3"
+
 let open_store ~directory =
   guard (fun () ->
-    let path = Filename.concat directory "keeper-forks.sqlite3" in
+    let path = store_path directory in
     let fresh =
       match Unix.openfile path Unix.[O_WRONLY; O_CREAT; O_EXCL; O_CLOEXEC] 0o600 with
       | fd -> Unix.close fd; true
@@ -363,6 +365,26 @@ let lookup t db ~keeper ~id =
 ;;
 
 let get t ~keeper ~id = read t (fun db -> lookup t db ~keeper ~id)
+
+let panel_claimed installed ~directory ~keeper ~event =
+  let id = Fork.panel_id ~keeper ~event in
+  let inspect store =
+    let* row = get store ~keeper ~id in
+    match row with
+    | None -> Ok false
+    | Some { input = { source = Panel p; _ }; _ } when String.equal p.event event -> Ok true
+    | Some { input = { source = (Panel _ | Thought _); _ }; _ } ->
+      Error (Corrupt "fork source does not match the invitation")
+  in
+  match installed with
+  | Some store -> inspect store
+  | None ->
+    guard (fun () ->
+      let path = store_path directory in
+      match Unix.lstat path with
+      | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok false
+      | stat -> inspect { path; device = stat.st_dev; inode = stat.st_ino })
+;;
 
 (* Neither a lost entry in the working set nor an incorrect retirement bit
    may give a second writer the first one's slot. Both indexes cover only

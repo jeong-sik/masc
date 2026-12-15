@@ -11,7 +11,6 @@ type invitation =
   { installation : string
   ; output : string
   ; event : string
-  ; arrival : int64
   ; channel_id : string
   ; thread : string
   ; ask : string
@@ -62,13 +61,13 @@ let digest json =
   Agent_core_sha256.(to_hex (digest_string (Yojson.Safe.to_string json)))
 ;;
 
+let panel_id ~keeper ~event = digest (`List [`String keeper; `String "panel"; `String event])
+
 let id i =
-  let identity =
-    match i.source with
-    | Thought r -> [ `String "turn"; `String r.turn; `String r.call ]
-    | Panel p -> [ `String "panel"; `String p.event ]
-  in
-  digest (`List (`String i.keeper :: `String i.trace :: identity))
+  match i.source with
+  | Thought r ->
+    digest (`List [`String i.keeper; `String i.trace; `String "turn"; `String r.turn; `String r.call])
+  | Panel p -> panel_id ~keeper:i.keeper ~event:p.event
 ;;
 
 let resource i =
@@ -96,7 +95,7 @@ let source_to_json = function
             map_option Fun.id r.channel ]
   | Panel p ->
     `List [ str "panel"; str p.installation; str p.output; str p.event;
-            str (Int64.to_string p.arrival); str p.channel_id; str p.thread; str p.ask;
+            str p.channel_id; str p.thread; str p.ask;
             str p.revision ]
 ;;
 
@@ -112,14 +111,10 @@ let source_of_json = function
     in
     Ok (Thought { turn; call; resource; channel })
   | `List [ `String "panel"; `String installation; `String output; `String event;
-            `String occurrence; `String channel_id; `String thread; `String ask;
+            `String channel_id; `String thread; `String ask;
             `String revision ]
     when List.for_all nonblank [installation; output; event; channel_id; thread; ask; revision] ->
-    (match Int64.of_string_opt occurrence with
-     | Some arrival when Int64.compare arrival 0L >= 0
-                         && String.equal (Int64.to_string arrival) occurrence ->
-       Ok (Panel { installation; output; event; arrival; channel_id; thread; ask; revision })
-     | Some _ | None -> Error "invalid fork arrival")
+    Ok (Panel { installation; output; event; channel_id; thread; ask; revision })
   | _ -> Error "invalid fork source"
 ;;
 

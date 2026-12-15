@@ -17,7 +17,7 @@ let input ?(owner = keeper) ?resource call : F.input =
 let invitation thread ask : F.input =
   { (input ask) with
     source = Panel { installation = "studio"; output = "panel-editor"; event = "event:" ^ ask;
-                     arrival = 3L; channel_id = "main"; thread; ask; revision = "context" } }
+                     channel_id = "main"; thread; ask; revision = "context" } }
 ;;
 
 let draft text : F.draft =
@@ -44,6 +44,21 @@ let claim ?(slots = 1) db = ok (S.claim db ~keeper ~slots ~now:101.)
 let step db row change = ok (S.change db ~now:102. row change)
 let ack db r = step db r (S.Acknowledge (some (S.receipt r)))
 let find db id = some (ok (S.get db ~keeper ~id))
+
+let panel_replay db _ path =
+  let directory = Filename.dirname path in
+  let claimed store = ok (S.panel_claimed store ~directory ~keeper ~event:"event:one") in
+  check "no occurrence" (not (claimed None));
+  let input = invitation "episode" "one" in
+  let pending = create db input in
+  check "held while live" (claimed (Some db));
+  ignore (ack db (step db pending Cancel));
+  check "held on cold replay after join" (claimed None);
+  check "another lifetime cannot claim the same source"
+    (S.submit db ~now:105. {input with trace="new"} = Error Input_conflict);
+  check "recipient owns the occurrence"
+    (not (ok (S.panel_claimed None ~directory ~keeper:"another" ~event:"event:one")))
+;;
 
 let concurrent db _ _ =
   let count = 8 in
@@ -355,7 +370,8 @@ let () =
     "supervisor", [case "parallel hold and serial dependency" parallel;
                    case "cancel with worker cleanup" worker_cancel;
                    case "lost delivery acknowledgement" lost_ack];
-    "journal", [case "racing claims and origin ownership" concurrent;
+    "journal", [case "panel source across lifetimes" panel_replay;
+                case "racing claims and origin ownership" concurrent;
                 case "reverse completion and durable pockets" ordering;
                 case "uncertain remote effect after restart" recovery;
                 case "cancellation and late worker" cancellation;

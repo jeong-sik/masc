@@ -44,6 +44,14 @@ def slug(value: str, label: str) -> str:
     return value
 
 
+def player_name(value: str) -> str:
+    """A Keeper identity follows Keeper_id.Keeper_name, including dots in Patchbay addresses."""
+    reserved = {".", "..", "tool_usage", ".shutdown-operations", ".configuration-removals"}
+    if not re.fullmatch(r"[a-z0-9._-]{1,128}", value) or value in reserved:
+        raise ValueError(f"Invalid Keeper name for --player: {value!r}")
+    return value
+
+
 def config_dir(base_path: Path, workspace: Path, explicit: Path | None) -> Path:
     if explicit is not None:
         return explicit.expanduser().resolve()
@@ -174,7 +182,7 @@ def install(args: argparse.Namespace, addons: Path) -> int:
     files = package.package_files(addons)
     manifest = packages / package.digest_of(files) / "lane.toml"
     # A Keeper named twice gets one cable: the host refuses a patch with a duplicate cable id.
-    players = list(dict.fromkeys(slug(player, "--player") for player in args.player))
+    players = list(dict.fromkeys(player_name(player) for player in args.player))
     run_id = INSTALLATION if args.run_id is None else slug(args.run_id, "--run-id")
     refused: list[str] = []
     if existing is None:
@@ -194,7 +202,11 @@ def install(args: argparse.Namespace, addons: Path) -> int:
         declaration = rewrite_manifest_path(text, parsed, manifest, path)
 
     old_patch = None
-    if patch_path.is_symlink():
+    if players and patch_path.parent.is_symlink():
+        refused.append(f"Refusing symlinked patch directory: {patch_path.parent}")
+    elif players and patch_path.parent.exists() and not patch_path.parent.is_dir():
+        refused.append(f"Expected a patch directory at {patch_path.parent}")
+    elif patch_path.is_symlink():
         refused.append(f"Refusing symlinked patch file: {patch_path}")
     elif patch_path.exists() and not patch_path.is_file():
         refused.append(f"Refusing non-regular patch file: {patch_path}")
@@ -214,6 +226,11 @@ def install(args: argparse.Namespace, addons: Path) -> int:
         refused.append(f"No Keeper declaration for {', '.join(missing)} under {config / 'keepers'}")
 
     if not (args.write or args.update_existing):
+        if manifest.parent.exists() or manifest.parent.is_symlink():
+            try:
+                package.check_published(manifest.parent, files)
+            except ValueError as error:
+                refused.append(str(error))
         print(f"# Plan for {workspace}. Nothing is written without --write or --update-existing.")
         print(f"# {len(files)} files -> {manifest.parent}")
         for line in refused:

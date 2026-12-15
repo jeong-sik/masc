@@ -11,6 +11,31 @@ from trpg_table_install_case import InstallCase, digest_of, package_files
 
 
 class Install(InstallCase):
+    def test_unavailable_patch_directory_blocks_the_plan_before_publication(self):
+        self.keeper("brin")
+        occupied = self.config / "patches"
+        occupied.write_text("previous layout", encoding="utf-8")
+        for mode in ((), ("--write",)):
+            with self.subTest(mode=mode):
+                result = self.run_script("--player", "brin", *mode)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(str(occupied), result.stderr if mode else result.stdout)
+                self.assertFalse((self.workspace / "packages").exists())
+                self.assertFalse((self.config / "lane-addons").exists())
+        self.assertEqual(occupied.read_text(encoding="utf-8"), "previous layout")
+
+    def test_the_plan_reports_a_package_that_publication_would_refuse(self):
+        self.assertEqual(self.run_script("--write").returncode, 0)
+        prompt = Path(str(self.declaration()[1]["manifest_path"])).parent / "prompts" / "narrate.md"
+        prompt.write_text("Local revision", encoding="utf-8")
+        refused = self.run_script("--write")
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("does not match its revision", refused.stderr)
+        plan = self.run_script()
+        self.assertEqual((plan.returncode, plan.stderr), (1, ""))
+        self.assertIn(f"Would be refused: {refused.stderr.strip()}", plan.stdout)
+        self.assertEqual(prompt.read_text(encoding="utf-8"), "Local revision")
+
     def test_without_a_mode_nothing_is_written_and_the_plan_is_printed(self):
         undeclared = self.run_script("--player", "brin", "--player", "kiri")
         self.assertEqual((undeclared.returncode, undeclared.stderr), (1, ""))

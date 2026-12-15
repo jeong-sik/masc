@@ -7,6 +7,24 @@ from trpg_table_install_case import InstallCase
 
 
 class Install(InstallCase):
+    def test_player_is_a_keeper_name_and_need_not_be_a_slug(self):
+        players = ["owner.with.internal.dots", "table_player", "game.in.progress", "r" * 128]
+        for name in players:
+            self.keeper(name)
+        arguments = [arg for name in players for arg in ("--player", name)]
+        result = self.run_script("--write", *arguments)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        patch = tomllib.loads((self.config / "patches" / "trpg-table.toml").read_text(encoding="utf-8"))
+        self.assertEqual([cable["to"] for cable in patch["cables"]], [f"keeper:{n}.in.inbox" for n in players])
+
+    def test_invalid_or_reserved_player_never_creates_a_patch(self):
+        for name in ("Upper", ".", "..", "tool_usage", ".shutdown-operations", ".configuration-removals", "r" * 129):
+            with self.subTest(name=name):
+                result = self.run_script("--write", "--player", name)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("Invalid Keeper name", result.stderr)
+        self.assertFalse((self.config / "patches").exists())
+
     def test_write_without_a_player_says_that_no_patch_was_written(self):
         result = self.run_script("--write")
         self.assertEqual(result.returncode, 0)

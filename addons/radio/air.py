@@ -2740,6 +2740,40 @@ class AirEngine:
             return None
         return True
 
+    def _late_panel_report(self, ch: ChannelConfig, key: str, now: float, *, preparing=None) -> bool:
+        # A report is never the presenter's response. Measure the wait from
+        # the actual guest sign-off or an unplayed question's original budget.
+        delay = self.config.station.break_reminder_seconds
+        if not delay:
+            return False
+        if preparing:
+            return (now - preparing["created_at"] >= delay
+                    and bool(self.store.count_open_panel_asks(ch.id)))
+        pickup = self.store.panel_pickup(ch.id, key)
+        return bool(pickup and pickup["status"] == SegmentStatus.FINISHED
+                    and pickup["ends_at"] is not None and now - pickup["ends_at"] >= delay)
+
+    def report_gap(self, ch: ChannelConfig, now: float) -> bool:
+        """Recheck eligibility before fetching or voicing a requested traffic report."""
+        key = self._programme_key(ch, now)
+        if (not key or self.listener_has_priority(ch, now)
+                or (self.stage_active_fn and self.stage_active_fn(ch.id, now))):
+            return False
+        queued = self.store.next_queued(ch.id)
+        if queued:
+            if not self._late_panel_report(ch, key, now, preparing=queued):
+                return False
+            st = self.config.station
+            host, _, _, end = self.effective_host(ch, now, st.tz())
+            return bool(host and self._panel_lead(ch, st, queued, host, key, now, end) > 0)
+        return (not self.store.count_open_panel_asks(ch.id)
+                and (not self.store.panel_pickup_pending(ch.id, key)
+                     or self._late_panel_report(ch, key, now)))
+
+    def _report(self, ch: ChannelConfig, now: float, remaining: float | None):
+        return (self.weather.fill(self.store, ch.id, now, remaining)
+                or self.traffic.fill(self.store, ch.id, now, remaining))
+
     def _select_station_break(self, reel: StationBreaks, ch: ChannelConfig, st: StationConfig,
                               now: float, slot_end: int, queued: dict | None, *,
                               programme: str, pending_request: bool, timed_only: bool = False,
@@ -2747,10 +2781,14 @@ class AirEngine:
                               preferred: StationClip | None = None, reading: bool = False) -> StationClip | None:
         left = slot_end - now if ch.shows else None
         tz = st.tz()
-        if (self.store.count_open_panel_asks(ch.id)
-                or self.store.panel_pickup_pending(ch.id, programme)):
+        asking = self.store.count_open_panel_asks(ch.id)
+        if asking or self.store.panel_pickup_pending(ch.id, programme):
             if timed_only:
                 return None
+            if (not asking and not queued and not pending_request and not reel.suspended and not reading
+                    and self._late_panel_report(ch, programme, now)):
+                if report := self._report(ch, now, left):
+                    return report
             return reel.select(ch.id, music=False, remaining=left, now=now, tz=tz, preferred=preferred,
                                recent_notices=self._recent_notices(ch, st, now))
         opening = None
@@ -2764,8 +2802,7 @@ class AirEngine:
                 return timed
             # Only offer reports in unclaimed airtime.
             if not timed_only and not reading and queued is None and not reel.suspended:
-                report = (self.weather.fill(self.store, ch.id, now, left)
-                          or self.traffic.fill(self.store, ch.id, now, left))
+                report = self._report(ch, now, left)
                 if report:
                     opening = reel.missed_opening(
                         report, channel=ch.id, now=now, tz=tz, remaining=left, last_slot=last_slot, recent_timed=recent,
@@ -2841,9 +2878,15 @@ class AirEngine:
             return None
         # Recheck the actual time, programme and rotation rules at the boundary.
         if panel_lead:
-            # Only a complete, untimed station notice can precede the opening.
-            clip = reel.select(ch.id, music=False, remaining=panel_lead, now=now, tz=tz,
-                               recent_notices=self._recent_notices(ch, st, now))
+            # The remaining preparation time already excludes the reserved
+            # exchange and handover. Never renew it to accommodate a report.
+            clip = None
+            if (queued and not reading and not reel.suspended and not self.listener_has_priority(ch, now)
+                    and self._late_panel_report(ch, key, now, preparing=queued)):
+                clip = self._report(ch, now, panel_lead)
+            if not clip:
+                clip = reel.select(ch.id, music=False, remaining=panel_lead, now=now, tz=tz,
+                                   recent_notices=self._recent_notices(ch, st, now))
             if not clip or clip.duration > panel_lead:
                 return None
         else:

@@ -177,12 +177,7 @@ class TrafficDesk:
             at = air.clock()
             return any(c.enabled and c.id in plan.channels and at < self.demand.get(c.id, 0)
                        and not air.store.traffic_since(c.id, at - plan.interval)
-                       and not air.store.next_queued(c.id)
-                       and not air.listener_has_priority(c, at)
-                       and not air.store.count_open_panel_asks(c.id)
-                       and not (air.stage_active_fn and air.stage_active_fn(c.id, at))
-                       and (key := air._programme_key(c, at)) is not None
-                       and not air.store.panel_pickup_pending(c.id, key)
+                       and air.report_gap(c, at)
                        for c in air.config.station.channels)
 
         if not needed():

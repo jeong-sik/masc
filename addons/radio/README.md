@@ -1412,10 +1412,17 @@ unpaired question, let each guest reply and follow up in the same thread.
 A final presenter line without an invitation releases the sequence at
 the next boundary. The budget starts when the opening enters the queue,
 includes time spent behind a song and survives restarts. It never renews
-on a follow-up. Only an untimed notice that fits may precede the opening.
+on a follow-up. An untimed notice or a fresh report must fit in the time left.
 When time runs out, a route disappears, other programming joins the
 queue or handover approaches, normal live rules apply. Guest consent and
 the live response deadline still apply.
+
+When preparation is waiting for a guest, or the presenter has yet to
+respond to a finished guest turn, enabled channels can use current weather
+and traffic before another station ID after `break_reminder_seconds`.
+Zero disables reports during these waits. Listener requests and the answer
+to a question already on air keep their priority. The presenter retains the
+turn after a report.
 
 Send the opening question with `ask_guest`. Repeat `ask_guest` alongside the
 returned `thread_id` for every follow-up. Include the question in `text`.

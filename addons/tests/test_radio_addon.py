@@ -3507,6 +3507,27 @@ models = ["runtime", "eleven_flash_v2_5"]
             self.assertEqual(self.store.receipt_mismatches_pending(), 0)
         self.assertEqual([r.levelname for r in logs.records], ["WARNING"] * 3 + ["INFO"] * 2)
 
+    def test_receipt_mismatch_follows_a_reinstated_incoming_presenter(self):
+        def prepare(name):
+            self.store.prepare_incoming_shift(
+                {"host": name, "channel": "main", "slot_start": int(self.now) + 90,
+                 "slot_end": int(self.now) + 7290}, self.now,
+            )
+            sig, = [s for s in self.store.due_signals(self.now) if s["kind"] == SignalKind.SHIFT_PREPARE]
+            return sig["id"]
+
+        with self.assertLogs("radio.store", level="INFO") as logs:
+            original = prepare("host-b")
+            self.store.note_receipt_mismatch(original)
+            replacement = prepare("host-a")
+            self.assertEqual(self.store.receipt_mismatches_pending(), 0)
+            self.store.note_receipt_mismatch(replacement)
+            self.assertEqual(prepare("host-b"), original)
+            self.assertEqual(self.store.receipt_mismatches_pending(), 1)
+            self.store.mark_signal_delivered(original, "accepted", self.now)
+            self.assertEqual(self.store.receipt_mismatches_pending(), 0)
+        self.assertEqual([r.levelname for r in logs.records], ["WARNING", "WARNING", "INFO"])
+
     async def _withdraw_while_waiting_for_receipt(self, *, matches):
         import patchbay_signal
         from worker import deliver_signal

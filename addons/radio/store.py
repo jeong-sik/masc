@@ -4518,7 +4518,7 @@ class RadioStore:
         if not ids:
             return {}
         # A prepared invitation can exhaust its first budget before going
-        # live. Review dispatch and editorial refresh can also pause a call.
+        # live. Review, editorial or presenter changes can also pause a call.
         # A panel withdrawal takes effect even while the HTTP reply is in flight.
         rows = self.db.execute(
             """SELECT id, terminal_error IS NULL AS pending FROM signals
@@ -4527,12 +4527,13 @@ class RadioStore:
                      SELECT 1 FROM panel_asks a
                      WHERE a.id=json_extract(signals.payload_json,'$.ask_id') AND a.state='open'))
                  AND (terminal_error IS NULL OR (kind IN (?,?) AND terminal_error='primary_returned')
-                      OR (kind=? AND terminal_error='superseded')
+                      OR (kind IN (?,?) AND terminal_error='superseded')
                       OR (kind=? AND live_retry_base IS NULL
                           AND terminal_error IN ('superseded','max_attempts')
                           AND json_type(payload_json,'$.prepare')='true'))""",
             (json.dumps(list(ids)), SignalKind.PANEL_ASK, SignalKind.BREAK_DUE,
-             SignalKind.BREAK_REMINDER, SignalKind.NEWSROOM_BRIEF, SignalKind.PANEL_ASK),
+             SignalKind.BREAK_REMINDER, SignalKind.NEWSROOM_BRIEF, SignalKind.SHIFT_PREPARE,
+             SignalKind.PANEL_ASK),
         )
         return {row["id"]: bool(row["pending"]) for row in rows}
 

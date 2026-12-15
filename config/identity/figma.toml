@@ -1,7 +1,9 @@
 # Figma's remote MCP server.
 #
-# Figma's registration endpoint answers 403 to everyone, so this needs an
-# app made by hand: create a Figma app, then POST its client id and secret to
+# Figma's registration endpoint answered 403 to the client name masc
+# (measured 2026-08-27), and Figma's documentation lists the clients it
+# admits. Until a name is admitted, this needs an app made by hand: create a
+# Figma app, then POST its client id and secret to
 # /api/v1/keepers/oauth/client.
 #
 # Measured 2026-08-27: the MCP endpoint refuses an initialize with 401, its
@@ -9,9 +11,13 @@
 # authorization server offers S256 and asks for the secret in the form body.
 #
 # Not measured: a completed exchange.
+#
+# client_name below is the name to register under once Figma admits it. It
+# names this client truthfully and does not claim to be another one.
 
 id = "figma"
 label = "Figma"
+client_name = "masc system"
 mcp_url = "https://mcp.figma.com/mcp"
 
 access_token_env = "FIGMA_ACCESS_TOKEN"

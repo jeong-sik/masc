@@ -666,6 +666,7 @@ Drop a TOML into `config/identity/` and rebuild. No OCaml. The file name and
 | `refresh_token_file` | absolute container path for the refresh token |
 | `renew_before_sec` | how far before expiry to exchange again |
 | `client_group` | which app to share; defaults to `id` |
+| `client_name` | the name sent at dynamic registration; defaults to `masc` |
 | `callback` | `"loopback"` for a service that accepts only an RFC 8252 redirect (`http://127.0.0.1:<port>/api/v1/keepers/oauth/callback`); `"https"` for a service that refuses plain `http://` loopback redirects and requires an `https://` callback (via `MASC_HTTP_BASE_URL` or an `https://` request, e.g. Slack and Calendly); absent follows the address the request arrived on (falling back to `MASC_HTTP_BASE_URL` or the bound loopback address). Measure `"loopback"` or `"https"` before writing it. |
 | `[authorize_params]` | anything the service asks for beyond the specs |
 | `[client_setup]` | for a service whose app you make yourself: `url` is the https page that makes it, `limits` what an app made there cannot do. What to do on that page goes in `[[client_setup.steps]]`, in order. `look` is `type_in` (a text field: `value` or `value_from = "callback_url"`, and an optional `button`), `tick` (a checkbox), `press` (a button) or `copy_back` (`fields` brought back to masc); `field` is the page's own label and `say` the instruction. The dashboard's app form draws each step as that control |

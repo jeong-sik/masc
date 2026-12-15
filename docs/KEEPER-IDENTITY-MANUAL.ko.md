@@ -606,6 +606,7 @@ admin 토큰으로 `POST /api/v1/keepers/oauth/disconnect` 를 보냅니다. 본
 | `refresh_token_file` | refresh token 이 들어갈 컨테이너 절대 경로 |
 | `renew_before_sec` | 만료 몇 초 전에 갱신할지 |
 | `client_group` | 앱을 나눠 쓸 이름. 안 적으면 `id` |
+| `client_name` | 동적 등록 때 서버에 알리는 클라이언트 이름. 안 적으면 `masc` |
 | `callback` | RFC 8252 redirect(`http://127.0.0.1:<port>/api/v1/keepers/oauth/callback`)만 받는 서비스면 `"loopback"`, 평문 `http://` loopback 을 거절하고 `https://` 콜백(`MASC_HTTP_BASE_URL` 또는 `https://` 요청 주소)이 필요한 서비스면 `"https"`(예: Slack·Calendly). 없으면 요청이 들어온 주소(없으면 `MASC_HTTP_BASE_URL` 또는 바인딩 loopback)를 씁니다. 적기 전에 직접 재 보세요. |
 | `[authorize_params]` | 그 서비스가 추가로 요구하는 항목 |
 | `[client_setup]` | 앱을 직접 만들어야 하는 서비스의 안내. `url` 은 앱을 만드는 https 페이지, `limits` 는 그렇게 만든 앱이 못 하는 일입니다. 그 페이지에서 할 일은 `[[client_setup.steps]]` 에 순서대로 적습니다. `look` 은 `type_in`(입력칸, `value` 나 `value_from = "callback_url"` 중 하나, 선택 `button`)·`tick`(체크박스)·`press`(버튼)·`copy_back`(`fields` 를 masc 로 가져옴) 중 하나이고, `field` 는 그 페이지에 적힌 이름, `say` 는 할 일입니다. 대시보드 `앱 설정` 창이 단계마다 그 칸 모양을 그려 보여 줍니다 |

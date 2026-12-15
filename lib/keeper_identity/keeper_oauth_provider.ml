@@ -52,6 +52,7 @@ type t = {
   id : string;
   client_group : string;
   label : string;
+  client_name : string option;
   keywords : string list;
   mcp_url : string;
   access_token_env : string;
@@ -312,6 +313,7 @@ let load ~file_name ~contents =
         Error (Wrong_type { field = "client_group"; expected = "one path component" })
     in
     let* label = string_field pairs "label" in
+    let* client_name = optional_string_field pairs "client_name" in
     let* keywords = string_list_field pairs "keywords" in
     let* mcp_url = https_field pairs "mcp_url" in
     let* authorize_params = string_table_field pairs "authorize_params" in
@@ -358,6 +360,7 @@ let load ~file_name ~contents =
         { id
         ; client_group
         ; label
+        ; client_name
         ; keywords
         ; mcp_url
         ; access_token_env

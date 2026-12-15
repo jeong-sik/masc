@@ -905,6 +905,55 @@ let test_a_login_names_the_callback_its_provider_accepts () =
     [ loopback; public; local_request_cb; public ] (List.rev !registered_for)
 ;;
 
+(* Registration names the client the provider's file names, and masc's own
+   name for a file that names none. Sending masc's name every time, or the
+   file's name every time, fails here. *)
+let test_a_login_registers_under_the_name_its_provider_declares () =
+  with_disconnect_router
+  @@ fun ~base_path:_ ~clock ~router:_ ~headers:_ ->
+  with_env "MASC_HTTP_BASE_URL" "https://masc.example.org" @@ fun () ->
+  with_env "MASC_HOST" "127.0.0.1" @@ fun () ->
+  with_env "MASC_HTTP_PORT" "55137" @@ fun () ->
+  let registered_as = ref [] in
+  let register ~registration_url:_ ~client_name ~redirect_uri:_ =
+    registered_as := client_name :: !registered_as;
+    Ok
+      { Keeper_oauth_registration.client_id = "client-for-test"
+      ; client_secret = None
+      ; secret_expires_at = None
+      ; issued_at = 0.
+      }
+  in
+  let transports =
+    { Masc.Keeper_identity_tools.mcp_post =
+        { Mcp_client.deadline_s = 60.
+        ; send =
+            (fun ~deadline:_ ~url:_ ~headers:_ ~body:_ ->
+              Alcotest.fail "a login start reached the MCP server")
+        }
+    ; endpoint_post = (fun _ -> Alcotest.fail "reached a Remote_ssh endpoint")
+    ; token_post = (fun ~url:_ ~headers:_ ~body:_ -> Alcotest.fail "a login start redeemed a token")
+    ; discover = Fake_provider.discover
+    }
+  in
+  let registered_name provider_id =
+    registered_as := [];
+    match
+      Server_keeper_oauth.start ~account:Keeper_oauth_account.default ~transports ~register ~clock
+        ~config:(workspace_config ()) ~keeper ~provider_id ~now:0. ()
+    with
+    | Error message -> Alcotest.failf "%s start failed: %s" provider_id message
+    | Ok _ ->
+      (match !registered_as with
+       | [ name ] -> name
+       | names ->
+         Alcotest.failf "%s registered %d times, want once" provider_id (List.length names))
+  in
+  check string "figma registers under the name its file declares" "masc system"
+    (registered_name "figma");
+  check string "a provider that names none registers as masc" "masc" (registered_name "linear")
+;;
+
 (* The consent window is also given as the seconds left, so a reader on
    another clock waits it out without comparing clocks; once it has passed,
    the attempt reads as expired. *)
@@ -1314,6 +1363,8 @@ let () =
             `Quick test_logins_survive_a_moved_callback_and_each_keeper_renews;
           Alcotest.test_case "a login names the callback its provider accepts" `Quick
             test_a_login_names_the_callback_its_provider_accepts;
+          Alcotest.test_case "a login registers under the name its provider declares" `Quick
+            test_a_login_registers_under_the_name_its_provider_declares;
           Alcotest.test_case "a login gives the seconds left to consent" `Quick
             test_a_login_gives_the_seconds_left_to_consent;
           Alcotest.test_case "a login starts with the app filed for its account" `Quick

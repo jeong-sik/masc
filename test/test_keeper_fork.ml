@@ -194,6 +194,43 @@ let retired_waiter db _ _ =
   check "old work is still durable" ((find db older.id).phase = Waiting)
 ;;
 
+let retired_hold db _ _ =
+  ignore (create db (invitation "episode" "one"));
+  let r = some (claim db) in
+  let intent = step db r (Begin_effect (draft "private answer", Authorized)) in
+  let old = step db intent (Outcome_unknown "receipt lost") in
+  let new_input thread question = { (invitation thread question) with trace="next" } in
+  let next = create db (new_input "episode" "two") in
+  let independent = create db (new_input "another" "three") in
+  let free, release = Promise.create () and done_, finish = Promise.create () in
+  let started = ref [] and returned = ref [] in
+  let prepare (row : S.row) =
+    started := row.id :: !started;
+    if row.id = independent.id then Promise.resolve release ();
+    Runner.Proposal (draft row.id)
+  in
+  let observe (row : S.row) =
+    check "the original occurrence" (row.id = old.id);
+    Promise.await free;
+    Some "the exact invitation is now closed"
+  in
+  let deliver (row : S.row) ~receipt =
+    returned := row.id :: !returned;
+    if row.id = next.id then Promise.resolve finish ();
+    Ok receipt
+  in
+  Eio_main.run (fun _ ->
+    Eio.Switch.run (fun sw ->
+      ignore (Runner.start ~sw db { (hooks ~slots:2 ~prepare ~deliver) with
+        active_trace=(fun ~keeper:_ -> Some "next"); observe });
+      Promise.await done_));
+  check "only new work was prepared" (List.rev !started = [independent.id; next.id]);
+  check "only current results delivered" (not (List.mem old.id !returned));
+  let settled = find db old.id in
+  check "evidence releases resource and preserves the uncertain outcome"
+    (settled.phase = old.phase && not (S.held settled))
+;;
+
 let retired_trace db _ _ =
   let retired = create db { (input "earlier") with trace="retired" } in
   let current = create db (input "current") in
@@ -397,7 +434,8 @@ let () =
                   case "unresolved retirement must match journal" damaged_observation;
                   case "hook local cancellation" cancellation_isolation;
                   case "workspace incidence" workspace];
-    "supervisor", [case "retired waiting branch" retired_waiter;
+    "supervisor", [case "retired unresolved conversation" retired_hold;
+                   case "retired waiting branch" retired_waiter;
                    case "retired lifetime does not block the current owner" retired_trace;
                    case "parallel hold and serial dependency" parallel;
                    case "cancel with worker cleanup" worker_cancel;

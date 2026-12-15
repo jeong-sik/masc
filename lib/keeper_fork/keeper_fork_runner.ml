@@ -150,8 +150,8 @@ let deliver t (r : Store.row) =
        false)
 ;;
 
-let observe t r =
-  if not (current t r) then false
+let observe t (r : Store.row) =
+  if Option.is_none (t.hooks.active_trace ~keeper:r.input.keeper) then false
   else match t.hooks.observe r with
   | None -> false
   | Some evidence -> finish t r (Destination_closed evidence)
@@ -201,7 +201,7 @@ let reconcile t ~sw live (r : Store.row) =
        if finish t r (Writer_exited "writer exited before settlement") then pulse t)
   | Ready _ | Joined _ ->
     if Store.held r && not (Hashtbl.mem live.observing r.id)
-       && Option.equal String.equal (t.hooks.active_trace ~keeper) (Some r.input.trace)
+       && Option.is_some (t.hooks.active_trace ~keeper)
     then launch t ~sw ~keeper live.observing r.id () (fun () -> observe t r)
   | Waiting -> ()
 ;;
@@ -220,7 +220,8 @@ let discover_keeper t ~sw live keeper =
      | r :: _ ->
        if not (Hashtbl.mem live.delivering keeper) then
          launch t ~sw ~keeper live.delivering keeper () (fun () -> deliver t r));
-    if List.exists (fun (r : Store.row) -> r.phase = Waiting) rows then fill t ~sw live keeper
+    if List.exists (fun (r : Store.row) -> visible r && r.phase = Waiting) rows then
+      fill t ~sw live keeper
 ;;
 
 let discover t ~sw live =

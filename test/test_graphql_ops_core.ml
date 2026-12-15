@@ -404,6 +404,28 @@ let test_task_history_page_and_inspection () =
   in
   Alcotest.(check string) "bad cursor typename" "TaskHistoryInvalidCursor"
     (bad_cursor |> member "data" |> member "taskHistoryPage" |> member "__typename" |> to_string);
+  (* A task audit event carries its dated store name, "events", on the wire.
+     Exercise a populated page so the row source agrees with its file. *)
+  let file = Filename.concat (Workspace.masc_dir config) "events/2026-11/05.jsonl" in
+  Fs_compat.mkdir_p (Filename.dirname file);
+  Out_channel.with_open_gen [ Open_creat; Open_append; Open_binary ] 0o600 file
+    (fun ch ->
+      output_string ch "{\"task_id\":\"audit-fixture\",\"seq\":1}\n";
+      output_string ch "{\"task_id\":\"audit-fixture\",\"seq\":2}\n");
+  let page =
+    exec_api ~config ~caller:worker
+      "{ taskHistoryPage(taskId: \"audit-fixture\", limit: 1) { ... on TaskHistoryPage { events { source file eventJson } nextCursor } } }"
+    |> member "data" |> member "taskHistoryPage"
+  in
+  (match page |> member "events" |> to_list with
+   | [ event ] ->
+     Alcotest.(check string) "audit store" "events/2026-11/05.jsonl" (event |> member "file" |> to_string);
+     Alcotest.(check string) "audit source" "AUDIT" (event |> member "source" |> to_string);
+     Alcotest.(check int) "newest row first" 2
+       (event |> member "eventJson" |> to_string |> Yojson.Safe.from_string |> member "seq" |> to_int)
+   | _ -> Alcotest.fail "expected exactly one audit event");
+  Alcotest.(check bool) "a second audit row is available" true
+    (page |> member "nextCursor" |> to_string <> "");
   (* Task inspection: blank -> InvalidRequest, missing -> NotObserved *)
   let blank_ti =
     exec_api ~config ~caller:worker

@@ -557,8 +557,10 @@ let decode_task_history_event (raw : Yojson.Safe.t) : task_history_event_view =
   | `Assoc fields ->
     let the_source =
       match List.assoc_opt "source" fields with
-      | Some (`String "audit") -> Task.History_page.Audit
-      | Some (`String "activity") | Some _ | None -> Task.History_page.Activity
+      (* History_page uses the dated store path as the wire source. *)
+      | Some (`String name) when String.equal name (Dated_jsonl.Store.Root.relative_path Events) ->
+        Task.History_page.Audit
+      | Some _ | None -> Task.History_page.Activity
     in
     let the_file =
       match List.assoc_opt "file" fields with

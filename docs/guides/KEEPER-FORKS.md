@@ -34,14 +34,15 @@ For private work, pass a nonempty `subject` and `context` to `keeper_fork`.
 The parent chooses the relevant material. Another call with the same
 `resource` waits behind the first call on that key. **Ordering does not
 create a data dependency.** If B needs A's conclusion, submit B after
-reading A and include that conclusion explicitly. Share the source and
+reading A and include that conclusion explicitly. Use a parent turn that
+has fork tools. An unaddressed completion by itself does not establish a
+new reply route. Share the source and
 date of factual claims in the snapshot. A fork cannot fetch new evidence.
 
 Use `keeper_fork_status` with no fields for overall slot usage and the
 private proposals visible in this conversation. For a single such proposal
 supply its `fork_id`. Its `started_at` is the last claim time.
-`keeper_fork_cancel` takes the same ID. These tools cannot look up or
-cancel an individual invitation. These tools belong
+`keeper_fork_cancel` takes the same ID. They cannot look up or cancel an individual invitation. They belong
 to an authorized Keeper turn. A new tool call creates new work. Replaying
 the original tool invocation retains the original basis. A different input
 under the same identity is a conflict. The parent continues working after
@@ -94,7 +95,8 @@ radio = ["panel-music-sensei", "return-music-sensei"]
 the ordinary queue while paused. A previously claimed invitation stays
 claimed and may run on resume if still valid. To withdraw an open question,
 the host or invited guest can call `radio_panel_withdraw` with its original
-`ask_id`. Only the guest can retract an accepted answer through that tool.
+`ask_id`. Among participating Keepers, only the invited guest can retract an
+accepted answer. The station operator has separate authority.
 Check the station response and playout log. Already aired words remain part
 of the broadcast.
 

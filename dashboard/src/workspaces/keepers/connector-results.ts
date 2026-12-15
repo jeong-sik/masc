@@ -96,7 +96,7 @@ export function connectorResult(name: string, content: string | Row, input?: unk
     return null
   }
   const view = template.documentSource === 'embedded' && output.documents
-    ? embeddedDocument(output.documents)
+    ? embeddedDocument(output.documents, template.service === 'github')
     : template.decode(masked, asRecord(masked), selected.input, output.images)
   if (!view) return null
   // Rovo can return the continuation beside data. Prefer the nested page's

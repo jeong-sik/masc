@@ -9,7 +9,7 @@ import { html } from '../../lib/html'
 import { ConnectorGallery } from './connector-gallery'
 import { matchesRasterHeader } from './connector-media'
 import type { InlineImage } from './connector-model'
-import type { ToolImage, ToolImagePage } from './tool-result-images'
+import type { ToolImage, ToolPresentationPage } from './tool-result-presentation'
 
 async function readRaster(image: ToolImage, signal: AbortSignal): Promise<Blob> {
   // Only the server-produced content address is used. The artifact route
@@ -34,14 +34,14 @@ async function readRaster(image: ToolImage, signal: AbortSignal): Promise<Blob> 
 }
 
 interface LoadedGallery {
-  readonly page: ToolImagePage
+  readonly page: ToolPresentationPage
   readonly images: readonly InlineImage[]
   readonly loading: boolean
   readonly retry: () => void
 }
 
 export function ToolResultGallery({ gallery, label, inTimeline = false }: {
-  readonly gallery: ToolImagePage
+  readonly gallery: ToolPresentationPage
   readonly label?: ReactNode
   readonly inTimeline?: boolean
 }) {
@@ -80,7 +80,7 @@ export function ToolResultGallery({ gallery, label, inTimeline = false }: {
 }
 
 function GalleryImages({ gallery, onOpenChange }: {
-  readonly gallery: ToolImagePage
+  readonly gallery: ToolPresentationPage
   readonly onOpenChange?: (open: boolean) => void
 }) {
   const [loaded, setLoaded] = useState<LoadedGallery | null>(null)

@@ -16,8 +16,8 @@ import { canAccessKeeperPrivateContent, keeperOwnershipKey } from './keeper-acce
 import { prettyFormatPayload, toolResultMarkdownPreview } from './chat-blocks'
 import { ConnectorOutput } from './connector-result-cards'
 import type { ReadTimelinePage } from './connector-timeline-read'
-import { imagesForExecution } from './tool-result-images'
-import { connectorResult, connectorTemplate } from './connector-results'
+import { connectorPresentation } from './connector-recorded'
+import { connectorTemplate } from './connector-results'
 import { fetchKeeperToolResultApi, recordedToolOutcomeTone } from './keepers-api'
 import {
   TOOL_RESULT_MAX_PAGES_PER_BURST,
@@ -237,11 +237,11 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
   // Keep an original object distinct from a textual projection, even
   // when the latter looks like a serialized SDK envelope.
   const cardOutput = hydratedLoaded ? effectiveOutput : asRecord(entry.output) ?? effectiveOutput
-  const cards = useMemo(() => allowCards ? connectorResult(entry.tool, cardOutput, entry.input) : null,
-    [allowCards, entry.tool, cardOutput, entry.input])
-  const gallery = allowCards && canAccessAdmin(session) && !resultState?.isError
-    ? imagesForExecution(resultState?.gallery, keeperName, executionId, sessionEpoch.value)
-    : undefined
+  const epoch = sessionEpoch.value
+  const presentation = useMemo(() => allowCards
+    ? connectorPresentation(entry.tool, entry.input, cardOutput, resultState ?? undefined,
+      keeperName, executionId, epoch, canAccessAdmin(session))
+    : undefined, [allowCards, entry.tool, entry.input, cardOutput, resultState, keeperName, executionId, epoch, session])
   const markdown = !timelineRead && completeOutput ? toolResultMarkdownPreview(effectiveOutput) : null
   const rawOutput = html`
     <${StructuredPayloadView}
@@ -262,8 +262,8 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
 
   if (timelineRead) {
     if (!canInspectResult || !canAccessAdmin(session) || entry.keeper !== keeperName) return null
-    if (cards || gallery) {
-      return html`<${ConnectorOutput} inTimeline=${true} result=${cards} gallery=${gallery} originalLabel=${reference}>${rawOutput}<//>`
+    if (presentation) {
+      return html`<${ConnectorOutput} inTimeline=${true} ...${presentation} originalLabel=${reference}>${rawOutput}<//>`
     }
     const failed = resultState?.status === 'error' || resultState?.status === 'unavailable'
     const pending = resultState?.status === 'pending'
@@ -435,8 +435,8 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
           </div>
         `}
 
-        ${cards || gallery ? html`
-          <${ConnectorOutput} result=${cards} gallery=${gallery} template=${connectorTemplate(entry.tool)} originalLabel=${reference}>${rawOutput}<//>
+        ${presentation ? html`
+          <${ConnectorOutput} ...${presentation} template=${connectorTemplate(entry.tool)} originalLabel=${reference}>${rawOutput}<//>
         ` : effectiveOutput
           ? markdown === null ? rawOutput : html`
               <${MarkdownContent} text=${markdown} />

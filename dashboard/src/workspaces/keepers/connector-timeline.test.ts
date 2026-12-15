@@ -36,6 +36,16 @@ describe('Workspace connector activity', () => {
     expect(calls.map(r => r.operation)).toEqual(['compare_branches', 'PR 조회'])
   })
 
+  it('counts an indexed original without letting the summary choose a service or renderer', () => {
+    const tool = 'github_custom_table'
+    const rows = connectorCalls(source, [
+      call(1, { tool, output: { mcp_view: { parts: [['structured', 0, 1]] } } }),
+      call(2, { tool, hasMcpView: true }), call(3, { tool, execution_id: 'e', hasMcpView: true }),
+    ])
+    expect(rows.map(row => row.operationKey)).toEqual([undefined, undefined, tool])
+    expect(rows[2]?.operation).toBe('custom_table')
+  })
+
   it('combines one call per record in order, retaining ties, unknown timestamps and unsucceeded calls', () => {
     const rows = connectorCalls(source, [
       call(0), call(4, { execution_id: 'same', disposition: 'failed' }), call(5),

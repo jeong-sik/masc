@@ -436,12 +436,16 @@ describe('Private native images in the original tool result', () => {
   }
   const fetchImage = () => new Response(Uint8Array.from(atob(base64), c => c.charCodeAt(0)))
   function server(response: unknown, bytes: (signal?: AbortSignal | null) => Response | Promise<Response> = fetchImage,
-    group?: 'turn' | 'activity') {
+    group?: 'turn' | 'activity' | 'inline') {
     const calls: string[] = []
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url.includes('/chat/history/page')) return jsonResponse({
-        messages: group === 'activity' ? [
+        messages: group === 'inline' ? [
+          { id: 'frame', role: 'assistant', ts: 1, content: 'Done', tool_calls: [
+            { name: tool, execution_id: executionId, result: 'inline preview' },
+          ] },
+        ] : group === 'activity' ? [
           { id: 'frame', role: 'tool', ts: 1, tool_call_name: tool, execution_id: executionId, content: '{}' },
           { id: 'other', role: 'tool', ts: 2, tool_call_name: 'Read', content: '{}' },
         ] : [{ id: 'frame', role: 'assistant', ts: 1, content: 'Captured', blocks: [
@@ -510,6 +514,68 @@ describe('Private native images in the original tool result', () => {
     await chat.findByText(/저장 참조.*80\.0 KB/)
     expect(chat.getByTestId('tool-section-bar').textContent).not.toContain(formatByteSize(marker.length))
     expect(calls).toEqual(['original', 'original'])
+  })
+
+  it.each(['inspector', 'chat', 'inline'])('preserves a recorded 64-bit number in the original in %s', async surface => {
+    const writeText = vi.fn(async (_text: string) => undefined)
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    const body = '{"items":[{"ticket":9223372036854775807,"note":"9223372036854775807","api_key":"[REDACTED]"}]}'
+    const total = new TextEncoder().encode(body).length
+    const calls = server({ ...page, mcp_images: undefined, recorded_bytes: total,
+      mcp_view: { version: 1, schema_check: 'validated', content_digest: page.body_sha256, parts: [['structured', 0, total]] },
+      page: { ...page.page, total_bytes: total, next_offset: total, content: body } },
+    fetchImage, surface === 'inline' ? 'inline' : undefined)
+    const view = surface === 'inspector' ? inspector()
+      : render(html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    if (surface !== 'inspector') {
+      const card = await view.findByTestId('chat-tool-card') as HTMLDetailsElement
+      card.open = true
+      fireEvent(card, new Event('toggle'))
+    }
+    expect(await view.findByText('출력 스키마 일치')).toBeTruthy()
+    const original = view.container.querySelector('.connector-original') as HTMLDetailsElement
+    original.open = true
+    fireEvent(original, new Event('toggle'))
+    expect(original.textContent).toContain('"ticket": 9223372036854775807')
+    expect(original.textContent).toContain('"note": "9223372036854775807"')
+    expect(original.textContent).toContain('"api_key": "[REDACTED]"')
+    expect(original.textContent).not.toContain('9223372036854776000')
+    const btn = surface === 'inspector'
+      ? original.querySelector('[data-testid="tool-call-inspector-output-view"] [data-testid="spv-copy-btn"]')
+      : [...original.querySelectorAll('[data-testid="tool-section-bar"]')].filter(b => b.textContent.includes('Result'))
+        .flatMap(b => [...b.querySelectorAll('button')]).find(btn => btn.textContent.trim() === '복사')
+    expect(btn).toBeTruthy()
+    fireEvent.click(btn!)
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1))
+    const copied = writeText.mock.calls[0]![0]
+    expect(copied).toContain('"ticket": 9223372036854775807')
+    expect(copied).toContain('"note": "9223372036854775807"')
+    expect(copied).toContain('"api_key": "[REDACTED]"')
+    expect(calls).toEqual(['original'])
+  })
+
+  it.each(['inspector', 'chat', 'inline'])('renders a schema-bound table without opening its MCP app in %s', async surface => {
+    const body = JSON.stringify({ items: [{ project: '여름', items: 3 }] })
+    const total = new TextEncoder().encode(body).length
+    const calls = server({ ...page, mcp_images: undefined, recorded_bytes: total,
+      mcp_view: { version: 1, schema_check: 'validated', app_resource: 'ui://team/season',
+        content_digest: page.body_sha256, parts: [['structured', 0, total]] },
+      page: { ...page.page, total_bytes: total, next_offset: total, content: body } },
+    fetchImage, surface === 'inline' ? 'inline' : undefined)
+    const view = surface === 'inspector' ? inspector()
+      : render(html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    if (surface !== 'inspector') {
+      const card = await view.findByTestId('chat-tool-card') as HTMLDetailsElement
+      expect(calls).toEqual([])
+      card.open = true
+      fireEvent(card, new Event('toggle'))
+    }
+    expect(await view.findByText('여름')).toBeTruthy()
+    expect(view.getByText('출력 스키마 일치')).toBeTruthy()
+    expect(view.getByText('ui://team/season').closest('a, button, iframe')).toBeNull()
+    expect(view.container.querySelector('iframe')).toBeNull()
+    expect(view.container.querySelector('.connector-original')).toBeTruthy()
+    expect(calls).toEqual(['original'])
   })
 
   it.each(['admin', 'worker'] as const)('opens a recorded screenshot for an unregistered tool on demand (%s)', async role => {
@@ -812,6 +878,39 @@ describe('Streaming <details> Stability & Tools: full Bounded Auto-Hydration', (
     expect(view.queryByRole('link', { name: 'Example' })).toBeNull()
   })
 
+  it('never promotes inline structured labels before or instead of the execution page', async () => {
+    const text = 'structuredContent: {"issues":[]}'
+    const digest = 'c'.repeat(64)
+    const requests: string[] = []
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/chat/history/page')) return jsonResponse({
+        messages: [{ id: 'direct', role: 'assistant', ts: 100, content: 'Read', tool_calls: [
+          { name: 'github_search_issues', execution_id: 'actual', status: 'ok', result: text },
+        ] }], has_more: false, next_cursor: null,
+      })
+      if (url.includes('/tool-result')) {
+        requests.push(url)
+        return jsonResponse({ keeper: 'code-reviewer-sister', execution_id: 'actual', state: 'page',
+          recorded_bytes: text.length, source_id: 'e'.repeat(64), body_sha256: digest, is_error: false,
+          mcp_view: { version: 1, content_digest: digest, schema_check: 'undeclared', parts: [], omitted: true },
+          page: { ok: true, offset: 0, next_offset: text.length, total_bytes: text.length, encoding: 'utf-8',
+            eof: true, content: text, sha256: digest } })
+      }
+      return jsonResponse({ operations: [] })
+    })
+    const view = render(html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    const card = await view.findByTestId('chat-tool-card') as HTMLDetailsElement
+    expect(card.open).toBe(false)
+    expect(card.querySelector('.connector-results')).toBeNull()
+    expect(requests).toEqual([])
+    card.open = true
+    fireEvent(card, new Event('toggle'))
+    await waitFor(() => expect(requests).toHaveLength(1))
+    await waitFor(() => expect(card.textContent).toContain('structuredContent:'))
+    expect(card.querySelector('.connector-results')).toBeNull()
+  })
+
   it('leaves failed and unrecognized connector results collapsed in summary mode', async () => {
     vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
       if (String(input).includes('/chat/history/page')) return jsonResponse({
@@ -842,6 +941,7 @@ describe('Streaming <details> Stability & Tools: full Bounded Auto-Hydration', (
         const frames = [
           { type: 'TOOL_CALL_START', toolCallName: image ? 'example_capture' : 'github_search_issues', metadata: { masc } },
           { type: 'CUSTOM', name: 'masc.KEEPER_TOOL_RESULT_READY', value: { ...masc, executionId: 'issues', isError: false } },
+          ...(image ? [{ type: 'TOOL_CALL_RESULT', content: 'inline preview', metadata: { masc } }] : []),
           { type: 'TOOL_CALL_START', toolCallName: 'Read', metadata: { masc: { ...masc, toolCallBlockIndex: 1 } } },
           { type: 'CUSTOM', name: 'masc.KEEPER_TOOL_RESULT_READY', value: { ...masc, toolCallBlockIndex: 1, executionId: 'read' } },
           { type: 'TEXT_MESSAGE_CONTENT', delta: 'Done' },
@@ -1000,6 +1100,8 @@ describe('Streaming <details> Stability & Tools: full Bounded Auto-Hydration', (
       metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } },
     })
     pushFrame({ type: 'TOOL_CALL_END', metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } } })
+    pushFrame({ type: 'TOOL_CALL_RESULT', toolCallId: 'call_late_id', content: 'inline preview',
+      metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } } })
     pushFrame({
       type: 'CUSTOM',
       name: 'masc.KEEPER_TOOL_RESULT_READY',

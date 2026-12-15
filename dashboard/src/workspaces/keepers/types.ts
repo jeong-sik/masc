@@ -2,7 +2,7 @@ import type { KeeperGroupObservation } from '../../lib/keeper-group'
 import type { OAuthClientSetup } from '../../lib/oauth-client-setup'
 import type { OAuthProviderApp } from '../../lib/oauth-provider-apps'
 import type { DiscordReplyOrigin } from './discord-reply'
-import type { ToolImagePage } from './tool-result-images'
+import type { ToolPresentationPage } from './tool-result-presentation'
 /**
  * Keepers Workspace wire types (#36).
  */
@@ -312,7 +312,7 @@ export type KeeperToolResultResponse =
       readonly executionId: string
       readonly sourceId?: string
       readonly bodySha256?: string
-      readonly imagePage?: ToolImagePage
+      readonly presentationPage?: ToolPresentationPage | null
       readonly offset: number
       readonly nextOffset: number
       readonly encoding: string
@@ -451,6 +451,8 @@ export interface BtwQueryState {
 // ── Turn Records, Tool Calls, Prompt & Provider Input (#36) ──────────────
 
 export interface KeeperToolCallEntry {
+  /** Display filter hint only. Read the execution page for the actual view. */
+  readonly hasMcpView?: boolean
   readonly ts: number
   readonly record_kind: 'tool_call' | 'composition_run' | 'lifecycle_event'
   readonly keeper: string

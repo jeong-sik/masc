@@ -34,12 +34,12 @@ export function textPage(title: string, text: string, mime: string, byName = fal
   return undefined
 }
 
-export function embeddedDocument(resources: readonly EmbeddedText[]): Presentation | null {
+export function embeddedDocument(resources: readonly EmbeddedText[], byName = false): Presentation | null {
   const pages: DocumentPage[] = []
   for (const resource of resources) {
     // Dropping a text resource would misnumber the following pages.
     if (!resource.mime) return null
-    const item = textPage(resource.title ?? `문서 ${pages.length + 1}`, resource.text, resource.mime)
+    const item = textPage(resource.title ?? `문서 ${pages.length + 1}`, resource.text, resource.mime, byName && !!resource.title)
     if (!item) return null
     pages.push(item)
   }

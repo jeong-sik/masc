@@ -15,7 +15,7 @@ export const serviceName = {
   railway: 'Railway', runpod: 'RunPod', cloudflare: 'Cloudflare', aws: 'AWS', sentry: 'Sentry',
   datadog: 'Datadog', amplitude: 'Amplitude', supabase: 'Supabase',
   spotify: 'Spotify', applemusic: 'Apple Music', youtube: 'YouTube', daw: 'DAW', figma: 'Figma',
-  masc: 'MASC', vscode: 'VS Code', ide: 'IDE', xcode: 'Xcode', adb: 'ADB', playwright: 'Playwright', 'ego-lite': 'ego-lite',
+  mcp: 'MCP', masc: 'MASC', vscode: 'VS Code', ide: 'IDE', xcode: 'Xcode', adb: 'ADB', playwright: 'Playwright', 'ego-lite': 'ego-lite',
   microsoft: 'Microsoft', google: 'Google', googledocs: 'Google Docs', googleslides: 'Google Slides',
   googlechat: 'Google Chat', googlecontacts: 'Google Contacts',
   googlecalendar: 'Google Calendar', dropbox: 'Dropbox', icloud: 'iCloud', ppt: 'PowerPoint', hwp: '한글', docs: 'Docs',

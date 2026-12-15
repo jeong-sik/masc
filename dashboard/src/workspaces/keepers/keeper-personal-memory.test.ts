@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { isKeeperPersonalMemoryGqlUrl, keeperPersonalMemoryFromLegacy } from '../../test-support/keeper-personal-memory-graphql'
 import { resourceCache } from '../../core/resource-cache'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { KeeperPersonalMemory } from './keeper-personal-memory'
@@ -71,9 +72,9 @@ describe('personal memory section', () => {
     const retractions: { plan_id: string; retractions: unknown }[] = []
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url.endsWith('/memory/personal')) {
+      if (isKeeperPersonalMemoryGqlUrl(url)) {
         reads += 1
-        return json(inventory(held))
+        return json(keeperPersonalMemoryFromLegacy(inventory(held)))
       }
       if (url.endsWith('/memory/retractions')) {
         const body = JSON.parse(String(init?.body))
@@ -118,9 +119,9 @@ describe('personal memory section', () => {
     const sent: { plan_id: string }[] = []
     vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url.endsWith('/memory/personal')) {
+      if (isKeeperPersonalMemoryGqlUrl(url)) {
         caches.push(init?.cache)
-        return Promise.resolve(json(inventory([row])))
+        return Promise.resolve(json(keeperPersonalMemoryFromLegacy(inventory([row]))))
       }
       if (url.endsWith('/memory/retractions')) {
         sent.push(JSON.parse(String(init?.body)))
@@ -164,9 +165,9 @@ describe('personal memory section', () => {
       const onRetracted = vi.fn()
       vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input)
-        if (url.endsWith('/memory/personal')) {
+        if (isKeeperPersonalMemoryGqlUrl(url)) {
           reads += 1
-          return json({ ...inventory(revision < 5 ? [row] : []), revision })
+          return json(keeperPersonalMemoryFromLegacy({ ...inventory(revision < 5 ? [row] : []), revision }))
         }
         if (url.endsWith('/memory/retractions')) {
           writes += 1
@@ -228,12 +229,12 @@ describe('personal memory section', () => {
       const onRetracted = vi.fn()
       vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input)
-        if (url.endsWith('/memory/personal')) {
+        if (isKeeperPersonalMemoryGqlUrl(url)) {
           reads += 1
-          if (reads === 1) return json(inventory([row]))
+          if (reads === 1) return json(keeperPersonalMemoryFromLegacy(inventory([row])))
           if (scenario === 'failed reconciliation' && reads === 2) return new Response('', { status: 503 })
           const facts = scenario === 'missing receipt' ? [row] : []
-          return json({ ...inventory(facts), revision: 5 })
+          return json(keeperPersonalMemoryFromLegacy({ ...inventory(facts), revision: 5 }))
         }
         if (url.endsWith('/memory/retractions')) {
           writes += 1
@@ -286,7 +287,7 @@ describe('personal memory section', () => {
     const onRetracted = vi.fn()
     vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.endsWith('/memory/personal')) return Promise.resolve(json(inventory(present ? [row] : [])))
+      if (isKeeperPersonalMemoryGqlUrl(url)) return Promise.resolve(json(keeperPersonalMemoryFromLegacy(inventory(present ? [row] : []))))
       if (url.endsWith('/memory/retractions')) {
         writes += 1
         return new Promise<Response>((resolve) => { answer = resolve })
@@ -334,9 +335,9 @@ describe('personal memory section', () => {
     const onRetracted = vi.fn()
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.endsWith('/memory/personal')) {
+      if (isKeeperPersonalMemoryGqlUrl(url)) {
         reads += 1
-        return json(inventory([row]))
+        return json(keeperPersonalMemoryFromLegacy(inventory([row])))
       }
       if (url.endsWith('/memory/retractions')) {
         return json({ error: { code: 'invalid_request', message: 'invalid cleanup reason' } }, 400)

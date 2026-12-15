@@ -5,6 +5,7 @@ import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../cor
 import { resetRouterForTests } from '../../routes/router'
 import { KeeperMemoryTab } from './keeper-memory-tab'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { isKeeperPersonalMemoryGqlUrl, keeperPersonalMemoryFromLegacy } from '../../test-support/keeper-personal-memory-graphql'
 import { KeeperPersonalMemory } from './keeper-personal-memory'
 import { memoryPostcardsPath } from './keeper-memory-postcards-api'
 import type { KeeperOwnership } from './types'
@@ -38,8 +39,8 @@ function openMemory(ownership: KeeperOwnership = { kind: 'operator' }) {
 function serve(f: (url: string, init?: RequestInit) => Response | Promise<Response>) {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
-    if (url === `/api/v1/keepers/${keeper}/memory/personal`) {
-      return json({ keeper, present: true, revision: 1, facts })
+    if (isKeeperPersonalMemoryGqlUrl(url)) {
+      return json(keeperPersonalMemoryFromLegacy({ keeper, present: true, revision: 1, facts }))
     }
     return f(url, init)
   }))
@@ -170,7 +171,7 @@ describe('memory postcards', () => {
     const expected = `/api/v1/keepers/${keeper}/memory/${encodeURIComponent(second.memory_id)}/postcards`
     expect((await within(secondPanel).findByRole('img')).getAttribute('src')).toBe(`${expected}/${acceptedId}/image`)
     expect(requests.filter(r => r.method === 'POST')).toEqual([{ url: expected, method: 'POST' }])
-    expect(requests.some(r => r.url.includes('/memory/personal'))).toBe(false)
+    expect(requests.some(r => isKeeperPersonalMemoryGqlUrl(r.url))).toBe(false)
   })
 
   it('reuses the version id after a lost response, even after closing the panel', async () => {

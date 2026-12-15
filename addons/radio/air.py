@@ -2205,7 +2205,7 @@ class AirEngine:
         if previous_fill and previous_fill["terminal_error"] != "superseded":
             idle_start = self._idle_since[ch.id]
             if now - idle_start >= st.idle_spot_delay_seconds and self._notice_miss.get(ch.id) != idle_start:
-                self.store.record_shift_miss(ch.id, slot_start, now)
+                self.store.record_shift_miss(ch.id, slot_start, now, after_notice=True)
                 self._notice_miss[ch.id] = idle_start
             reminder_key = f"fill-reminder:{previous_call[1]}"
             if self._reminder_sent_key.get(ch.id) != reminder_key:

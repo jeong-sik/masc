@@ -4651,6 +4651,34 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertEqual(row["missed_breaks"], 1)
         self.assertTrue(self.store.open_standby_offers(channel="main", active_at=self.now))
 
+    async def test_notice_rest_counts_the_same_gap_once_across_restarts(self):
+        original = await self._waiting_for_host_after_notice(0)
+        delay = self.config.station.idle_spot_delay_seconds
+
+        def missed():
+            ch = self.config.station.channel("main")
+            return self.air.effective_host(ch, self.now, self.config.station.tz())[1]["missed_breaks"]
+
+        self.now += delay
+        await self.air.tick()
+        self.assertEqual(missed(), 1)
+        await self._restart_for_panel(connected=True)
+        self._add_breaks()
+        await self.air.tick()
+        self.now += delay
+        await self.air.tick()
+        self.assertEqual(self.air._last_idle_call["main"][1], original["id"])
+        self.assertEqual(missed(), 1)
+
+        # A new start separates this gap from the next one.
+        self.now = original["created_at"] + 300
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["title"], "Station notice")
+        self.assertIsNone(await self._next_break())
+        self.now += delay
+        await self.air.tick()
+        self.assertEqual(missed(), 2)
+
     async def test_notice_rest_keeps_one_deliverable_reminder_for_the_original_call(self):
         original = await self._waiting_for_host_after_notice(60)
         self.now += 20

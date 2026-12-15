@@ -2985,10 +2985,14 @@ class RadioStore:
              max(shift["created_at"], shift["slot_start"]), since, now, shift["id"]),
         ).fetchone() is not None
 
-    def record_shift_miss(self, channel: str, slot_start: int, now: float) -> None:
+    def record_shift_miss(self, channel: str, slot_start: int, now: float, *, after_notice: bool = False) -> None:
         cid = slug(channel, "channel")
         with self.transaction():
-            self.db.execute(
+            # Restarting the clock cannot make a second gap after the same start.
+            last = self._last_start(cid) if after_notice else None
+            if last and self.get_meta(f"notice_miss:{cid}") == last["id"]:
+                return
+            changed = self.db.execute(
                 """
                 UPDATE shifts
                 SET missed_breaks = missed_breaks + 1, updated_at = ?
@@ -2996,6 +3000,8 @@ class RadioStore:
                 """,
                 (now, cid, int(slot_start), ShiftStatus.COMMITTED.value, ShiftStatus.ON_AIR.value),
             )
+            if last and changed.rowcount:
+                self.set_meta(f"notice_miss:{cid}", last["id"])
 
     def panel_turns(self, channel: str, start: int, end: int, *, airtime_key: str | None = None,
                     previous_line: tuple[float, str] | None = None, after_programme: float | None = None) -> sqlite3.Cursor:

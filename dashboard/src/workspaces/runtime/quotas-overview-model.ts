@@ -330,6 +330,8 @@ export type AccountWindowChip =
       readonly observedAt: number
       /** The window gates model calls (`role = gates_model_calls`). */
       readonly gatesCalls: boolean
+      /** The window was drawn as a meter before its reset passed. */
+      readonly metered: boolean
     }
   | {
       readonly kind: 'credit_or_note'
@@ -430,6 +432,20 @@ function roleNoteSuffix(role: ProviderUsageWindow['role']): string {
   }
 }
 
+/** A share window whose blocking is unknown is drawn as a meter under its own
+ *  name, below the row. */
+function isMeteredWindow(window: ProviderUsageWindow): boolean {
+  const unit = window.utilization.unit
+  return window.role === 'unclassified_limit' && (unit === 'fraction' || unit === 'percent')
+}
+
+/** Whether a chip belongs to such a window, so the row draws it in its strip
+ *  and does not repeat its text without the name. */
+export function isMeteredChip(chip: AccountWindowChip): boolean {
+  return (chip.kind === 'credit_or_note' && chip.meter !== undefined)
+    || (chip.kind === 'reset_elapsed' && chip.metered)
+}
+
 function oldestObservation(chips: readonly AccountWindowChip[]): RowObservation | null {
   if (chips.length === 0) return null
   return {
@@ -453,6 +469,7 @@ function noteChip(
       text: RESET_WITHOUT_OBSERVATION,
       observedAt,
       gatesCalls: window.role === 'gates_model_calls',
+      metered: isMeteredWindow(window),
     }
   }
   const u = window.utilization
@@ -467,7 +484,7 @@ function noteChip(
         isCredit: false,
         exhausted: false,
         observedAt,
-        meter: window.role === 'unclassified_limit' && used !== null
+        meter: isMeteredWindow(window) && used !== null
           ? {
               remainingPct: Math.max(0, Math.min(100, 100 - used)),
               resetsAt: windowResetForDisplay(window, nowUnix),
@@ -687,7 +704,7 @@ function buildAccountRow(
     // A metered window is drawn under its own name below the row; its
     // text is not repeated here without one.
     summaryText = windows
-      .map((chip) => ((chip.kind === 'credit_or_note' && !chip.meter) || chip.kind === 'reset_elapsed' ? chip.text : ''))
+      .map((chip) => (!isMeteredChip(chip) && (chip.kind === 'credit_or_note' || chip.kind === 'reset_elapsed') ? chip.text : ''))
       .filter((t) => t.length > 0)
       .join(' · ') || '가용'
     summaryObserved = oldestObservation(windows.filter((chip) => chip.kind === 'credit_or_note'))

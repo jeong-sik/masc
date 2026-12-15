@@ -338,21 +338,26 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
     host.remove()
   })
 
-  it('draws one named meter per percent window and claims no gauge for the row', () => {
-    // The three meters OpenCode Go reports; it does not say whether spending
-    // one blocks calls, so none of them gates the account.
-    const meter = (
-      window: ProviderUsageScope['windows'][number]['window'],
-      value: number,
-    ): ProviderUsageScope['windows'][number] => ({
-      limit_id: null,
-      window,
-      utilization: { unit: 'percent', value },
-      resets_at: NOW + 5 * HOUR,
-      observed_at: NOW - 60,
-      source: 'opencode_go.usage',
-      role: 'unclassified_limit',
-    })
+  // The three meters OpenCode Go reports. It does not say whether spending one
+  // blocks calls, so none of them gates the account.
+  const meter = (
+    window: ProviderUsageScope['windows'][number]['window'],
+    value: number,
+    resetsAt = NOW + 5 * HOUR,
+  ): ProviderUsageScope['windows'][number] => ({
+    limit_id: null,
+    window,
+    utilization: { unit: 'percent', value },
+    resets_at: resetsAt,
+    observed_at: NOW - 60,
+    source: 'opencode_go.usage',
+    role: 'unclassified_limit',
+  })
+
+  const renderRow = (
+    windows: ProviderUsageScope['windows'],
+    standing: ProviderUsageScope['standing'] = UNVERIFIED,
+  ): Element => {
     const scopes: ProviderUsageScope[] = [{
       scope: 'account:1',
       scope_id: 'go-1',
@@ -360,13 +365,9 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
       runtime_ids: ['opencode_go.opencode-go-deepseek-flash'],
       credential_state: 'configured',
       providers: [{ id: 'opencode_go', display_name: 'OpenCode Go' }],
-      standing: UNVERIFIED,
+      standing,
       state: 'reported',
-      windows: [
-        meter({ kind: 'five_hour' }, 30),
-        meter({ kind: 'seven_day' }, 100),
-        meter({ kind: 'provider_label', label: 'monthly' }, 50),
-      ],
+      windows,
     }]
     const runtimes = [runtimeRow('opencode_go.opencode-go-deepseek-flash', 'opencode_go', 'deepseek')]
     const enriched = enrichQuotaScopes({
@@ -378,7 +379,6 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
       history: null,
       nowUnix: NOW,
     })
-
     act(() => {
       render(html`
         <${QuotasLimitsOverview}
@@ -394,7 +394,17 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
       `, { container: host })
     })
 
-    const row = host.querySelector('[data-testid="qo-limit-row"]')!
+    return host.querySelector('[data-testid="qo-limit-row"]')!
+  }
+
+  const gaugeText = (row: Element) => row.querySelector('.qo-provider-gauge')?.textContent?.trim()
+
+  it('draws one named meter per percent window and claims no gauge for the row', () => {
+    const row = renderRow([
+      meter({ kind: 'five_hour' }, 30),
+      meter({ kind: 'seven_day' }, 100),
+      meter({ kind: 'provider_label', label: 'monthly' }, 50),
+    ])
     const chips = Array.from(row.querySelectorAll('.qo-window-strip .qo-wchip'))
     expect(chips).toHaveLength(3)
     expect(row.querySelectorAll('.qo-window-strip .qo-mini-meter')).toHaveLength(3)
@@ -403,6 +413,26 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
     // No window gates, so the row itself draws no remaining-share gauge and
     // repeats no unnamed percent next to it.
     expect(row.querySelector('.qo-provider-gauge .qo-meter')).toBeNull()
-    expect(row.querySelector('.qo-provider-gauge')?.textContent?.trim()).toBe('가용')
+    expect(gaugeText(row)).toBe('가용')
+  })
+
+  it('greys the unspent meters of a held-back account, as gating meters do', () => {
+    const row = renderRow(
+      [meter({ kind: 'five_hour' }, 100), meter({ kind: 'seven_day' }, 60)],
+      standingOf('deferred', 'window', NOW + HOUR),
+    )
+    const fills = Array.from(row.querySelectorAll('.qo-window-strip .qo-meter-fill'))
+    expect(fills.map((fill) => fill.classList.contains('qo-meter-idle'))).toEqual([false, true])
+    expect(row.querySelectorAll('.qo-window-strip .qo-wchip-spent')).toHaveLength(1)
+  })
+
+  it('keeps a window whose reset passed under its own name in the strip', () => {
+    const row = renderRow([
+      meter({ kind: 'five_hour' }, 30, NOW - 1),
+      meter({ kind: 'seven_day' }, 40),
+    ])
+    expect(row.querySelectorAll('.qo-window-strip .qo-wchip')).toHaveLength(2)
+    expect(row.querySelector('.qo-window-strip')?.textContent).toContain('리셋 뒤 관측 없음')
+    expect(gaugeText(row)).toBe('가용')
   })
 })

@@ -705,7 +705,7 @@ let test_all_webhook_protocols_and_dynamic_ports () =
             `Assoc (("protocol", `String proto_str) :: fields @ extra)
         | _ -> fail "connection object" in
       let bindings = List.filter (fun (item : C.t) ->
-        match item.direction with Inbound _ -> true | Outbound _ -> proto <> C.Vercel_v1) d.webhooks in
+        match item.direction with Inbound _ -> true | Outbound _ -> not (C.inbound_only proto)) d.webhooks in
       let webhooks = C.parse (`List (List.map rewrite bindings)) |> ok in
       { d with webhooks }
     in
@@ -736,7 +736,7 @@ let test_all_webhook_protocols_and_dynamic_ports () =
              (Result.is_error (Lane_webhook_wire.authenticate ~inbound ~now
                 ~headers:["Authorization", "Bearer wrong-token"] ~body:encoded.body))
        | C.Masc_v1 | C.Standard_v1 | C.Github_v1 | C.Stripe_v1 | C.Slack_v1
-       | C.Discord_v1 | C.Linear_v1 | C.Vercel_v1 | C.Hmac_sha256_v1 ->
+       | C.Discord_v1 | C.Linear_v1 | C.Vercel_v1 | C.Cloudevents_v1 | C.Cloudevents_hmac_v1 | C.Hmac_sha256_v1 ->
            check bool (C.protocol_to_string proto ^ " rejects tampered body") true
              (Result.is_error (Lane_webhook_wire.authenticate ~inbound ~now ~headers:encoded.headers ~body:(encoded.body ^ " "))))
     in
@@ -830,6 +830,20 @@ let test_all_webhook_protocols_and_dynamic_ports () =
         "identity", `Assoc ["kind", `String "installation"]; "action_id", `String "notify";
         "destination", `String "https://example.org/in"; "secret_name", `String "signing";
       ]])));
+    let inbound proto = input ~base_path ~read_secret:reader (with_protocol proto) |> bound in
+    let cloud = inbound C.Cloudevents_hmac_v1 in
+    let body = {|{"specversion":"1.0","id":"ticket-12","source":"urn:demo","type":"sale","data":false}|} in
+    let signature = "sha256=" ^ Digestif.SHA256.(to_hex (hmac_string ~key:secret body)) in
+    let auth = ["X-Signature-256",signature] in
+    let checked extra body = Lane_webhook_wire.authenticate ~inbound:cloud ~now ~headers:(auth @ extra) ~body in
+    let headers = ["Content-Type","application/cloudevents+json"] in
+    let event = checked headers body |> Result.get_ok in
+    check bool "CloudEvents signs the original structured bytes" true (Option.is_some event.cloud_event);
+    check bool "changed bytes" true (Result.is_error (checked headers (body ^ " ")));
+    check bool "unsigned context cannot replace source" true
+      (Result.is_error (checked (("ce-source","other")::headers) body));
+    check bool "HMAC cannot authenticate binary headers" true
+      (Result.is_error (checked ["ce-specversion","1.0";"ce-source","other";"ce-id","x";"ce-type","image"] body));
     let bearer_decl = with_protocol C.Bearer_v1 in
     let bearer_in = input ~base_path ~read_secret:reader bearer_decl |> bound in
     check bool "bearer_v1 accepts X-Gitlab-Token header" true
@@ -866,4 +880,4 @@ let () = run "lane webhook binding" [
   "wire", [
     test_case "Standard Webhooks v1 accepts an independent sender" `Quick test_standard_webhook_wire;
     test_case "MASC signs both occurrence and payload" `Quick test_masc_webhook_wire;
-    test_case "all 9 webhook protocols and multi-port dynamic jacks" `Quick test_all_webhook_protocols_and_dynamic_ports]]
+    test_case "webhook protocols and multi-port dynamic jacks" `Quick test_all_webhook_protocols_and_dynamic_ports]]

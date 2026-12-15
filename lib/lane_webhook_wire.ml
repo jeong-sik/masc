@@ -4,10 +4,16 @@ module Sha256 = Digestif.SHA256
 
 let ( let* ) = Result.bind
 
-type accepted = { delivery_id : string; payload : Yojson.Safe.t }
+type accepted = {
+  delivery_id : string;
+  payload : Yojson.Safe.t;
+  cloud_event : Lane_webhook_cloudevent.t option;
+}
 type request = Slack_ssl_check | Delivery of accepted
 type error = Invalid_authentication | Invalid_payload of string
 type message = { body : string; headers : (string * string) list }
+
+let accepted delivery_id payload = {delivery_id;payload;cloud_event=None}
 
 let header_values name headers =
   List.filter_map (fun (key, value) ->
@@ -75,7 +81,7 @@ let masc_envelope body =
   | `Assoc fields ->
       (match List.sort (fun (a,_) (b,_) -> String.compare a b) fields with
        | ["delivery_id", `String delivery_id; "payload", payload] when valid_id delivery_id ->
-           Ok {delivery_id; payload}
+           Ok (accepted delivery_id payload)
        | _ -> Error "expected a signed delivery_id and payload")
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
       Error "expected a webhook envelope"
@@ -85,6 +91,7 @@ let slack_form ~protocol ~body =
 
 let payload ~protocol ~body =
   match protocol with
+  | Config.Cloudevents_v1 | Config.Cloudevents_hmac_v1 -> Error "retained CloudEvents context required"
   | Config.Masc_v1 -> Result.map (fun event -> event.payload) (masc_envelope body)
   | Config.Slack_v1 when Lane_webhook_slack.is_form body ->
       let* input = Lane_webhook_slack.decode_form body in
@@ -104,7 +111,8 @@ let slack_challenge ~protocol data =
        | _ -> None)
   | Config.Slack_v1, (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _)
   | (Config.Masc_v1 | Config.Standard_v1 | Config.Github_v1 | Config.Stripe_v1
-     | Config.Discord_v1 | Config.Linear_v1 | Config.Hmac_sha256_v1 | Config.Vercel_v1 | Config.Bearer_v1), _ ->
+     | Config.Discord_v1 | Config.Linear_v1 | Config.Hmac_sha256_v1 | Config.Vercel_v1 | Config.Bearer_v1
+     | Config.Cloudevents_v1 | Config.Cloudevents_hmac_v1), _ ->
       None
 
 let payload_result result = Result.map_error (fun why -> Invalid_payload why) result
@@ -161,7 +169,7 @@ let verify_standard inbound ~now ~tolerance headers body =
            | Ok _ | Error _ -> false)
       | _ -> false in
     if List.exists verifies (String.split_on_char ' ' signatures) then
-      let* data = payload_result (parse_body body) in Ok {delivery_id; payload=data}
+      let* data = payload_result (parse_body body) in Ok (accepted delivery_id data)
     else Error Invalid_authentication
 
 let strip_prefix_ci ~prefix value =
@@ -181,7 +189,7 @@ let verify_github inbound headers body =
         | Some id -> id
         | None -> "github:" ^ body_fingerprint body
       in
-      Ok {delivery_id; payload=data}
+      Ok (accepted delivery_id data)
   | Some _ | None -> Error Invalid_authentication
 
 let verify_stripe inbound ~now ~tolerance headers body =
@@ -209,7 +217,7 @@ let verify_stripe inbound ~now ~tolerance headers body =
           | Some id -> id
           | None -> "stripe:" ^ ts ^ ":" ^ body_fingerprint body
         in
-        Ok {delivery_id; payload=data}
+        Ok (accepted delivery_id data)
       else Error Invalid_authentication
   | [] | [_] | _ :: _ :: _ -> Error Invalid_authentication
 
@@ -223,13 +231,13 @@ let slack_signed_body ~ts headers body =
            (* A retry may carry a newly signed timestamp. An original
               trigger or action time already distinguishes separate clicks. *)
            let prefix = if form.has_occurrence then "slack-form:" else "slack-form:" ^ ts ^ ":" in
-           Ok (Delivery {delivery_id=prefix ^ body_fingerprint body; payload=form.payload}))
+           Ok (Delivery (accepted (prefix ^ body_fingerprint body) form.payload)))
   | [] | [_] ->
       let* data = payload_result (parse_body body) in
       let delivery_id = match json_string_field data "event_id" with
         | Some id -> id
         | None -> "slack:" ^ ts ^ ":" ^ body_fingerprint body in
-      Ok (Delivery {delivery_id; payload=data})
+      Ok (Delivery (accepted delivery_id data))
   | _ -> Error (Invalid_payload "ambiguous Slack content type")
 
 let verify_slack inbound ~now ~tolerance headers body =
@@ -261,7 +269,7 @@ let verify_linear inbound ~now ~tolerance headers body =
       | Some id -> id
       | None -> "linear:" ^ body_fingerprint body
     in
-    Ok {delivery_id; payload=data}
+    Ok (accepted delivery_id data)
 
 (* The Vercel profile signs the raw body. Only the recorded JSON event
    can supply its identity. Older entries without an id use the body digest. *)
@@ -274,21 +282,9 @@ let verify_vercel inbound headers body =
       | Some id -> id
       | None -> "vercel:" ^ body_fingerprint body
     in
-    Ok {delivery_id; payload=data}
+    Ok (accepted delivery_id data)
 
-let verify_hmac_sha256 inbound headers body =
-  let* header, raw_sig =
-    match header_values "sentry-hook-signature" headers, header_values "x-sentry-hook-signature" headers with
-    | _ :: _, _ :: _ -> Error Invalid_authentication
-    | _ :: _, [] | [], _ ->
-        (* Keep the existing custom SHA256 header aliases. Native Vercel
-           deliveries have their own explicitly selected inbound profile. *)
-        first_auth_header
-          ["x-signature-256"; "x-hub-signature-256"; "x-webhook-signature";
-           "x-shopify-hmac-sha256"; "x-vercel-signature"; "sentry-hook-signature";
-           "x-sentry-hook-signature"; "linear-signature"; "x-signature"]
-          headers
-  in
+let verify_body_sha256 inbound body raw_sig =
   let candidate =
     match strip_prefix_ci ~prefix:"sha256=" raw_sig with
     | Some stripped -> stripped
@@ -303,28 +299,42 @@ let verify_hmac_sha256 inbound headers body =
           Binding.verify_mac inbound ~message:body ~mac
       | Ok _ | Error _ -> false
   in
-  if not verified then Error Invalid_authentication
-  else
-    let* data = payload_result (parse_body body) in
-    let delivery_id =
-      match header with
-      | "sentry-hook-signature" | "x-sentry-hook-signature" ->
-          (* A proxy may allocate a fresh request id on every retry. The
-             same issue can also generate several different actions. *)
-          "hmac:" ^ body_fingerprint body
-      | _ ->
-          match first_delivery_id
-            ["idempotency-key"; "x-delivery-id"; "x-github-delivery"; "linear-delivery";
-             "x-shopify-webhook-id"; "x-request-id"; "x-webhook-id"] headers with
-          | Some id -> id
-          | None ->
-              (match json_string_field data "id" with
-               | Some id -> id
-               | None -> "hmac:" ^ body_fingerprint body)
-    in
-    Ok {delivery_id; payload=data}
+  if verified then Ok () else Error Invalid_authentication
 
-let verify_bearer inbound headers body =
+let verify_hmac_sha256 inbound headers body =
+  let* header, raw_sig =
+    match header_values "sentry-hook-signature" headers, header_values "x-sentry-hook-signature" headers with
+    | _ :: _, _ :: _ -> Error Invalid_authentication
+    | _ :: _, [] | [], _ ->
+        (* Keep the existing custom SHA256 header aliases. Native Vercel
+           deliveries have their own explicitly selected inbound profile. *)
+        first_auth_header
+          ["x-signature-256"; "x-hub-signature-256"; "x-webhook-signature";
+           "x-shopify-hmac-sha256"; "x-vercel-signature"; "sentry-hook-signature";
+           "x-sentry-hook-signature"; "linear-signature"; "x-signature"]
+          headers
+  in
+  let* () = verify_body_sha256 inbound body raw_sig in
+  let* data = payload_result (parse_body body) in
+  let delivery_id =
+    match header with
+    | "sentry-hook-signature" | "x-sentry-hook-signature" ->
+        (* A proxy may allocate a fresh request id on every retry. The
+           same issue can also generate several different actions. *)
+        "hmac:" ^ body_fingerprint body
+    | _ ->
+        match first_delivery_id
+          ["idempotency-key"; "x-delivery-id"; "x-github-delivery"; "linear-delivery";
+           "x-shopify-webhook-id"; "x-request-id"; "x-webhook-id"] headers with
+        | Some id -> id
+        | None ->
+            (match json_string_field data "id" with
+             | Some id -> id
+             | None -> "hmac:" ^ body_fingerprint body)
+  in
+  Ok (accepted delivery_id data)
+
+let authenticate_token ~aliases inbound headers =
   let* candidate =
     match header_values "authorization" headers with
     | [raw] ->
@@ -332,22 +342,34 @@ let verify_bearer inbound headers body =
          | Some token when token <> "" -> Ok token
          | Some _ | None -> Error Invalid_authentication)
     | _ :: _ :: _ -> Error Invalid_authentication
+    | [] when not aliases -> Error Invalid_authentication
     | [] ->
         first_auth_header ["x-webhook-token"; "x-gitlab-token"; "x-api-key"] headers |> Result.map snd
   in
-  if not (Binding.verify_token inbound ~candidate) then Error Invalid_authentication
-  else
-    let* data = payload_result (parse_body body) in
-    let delivery_id =
-      match first_delivery_id
-        ["idempotency-key"; "x-gitlab-event-uuid"; "x-delivery-id"; "x-request-id"; "x-webhook-id"] headers with
-      | Some id -> id
-      | None ->
-          (match json_string_field data "id" with
-           | Some id -> id
-           | None -> "bearer:" ^ body_fingerprint body)
-    in
-    Ok {delivery_id; payload=data}
+  if Binding.verify_token inbound ~candidate then Ok () else Error Invalid_authentication
+
+let verify_bearer inbound headers body =
+  let* () = authenticate_token ~aliases:true inbound headers in
+  let* data = payload_result (parse_body body) in
+  let delivery_id =
+    match first_delivery_id
+      ["idempotency-key"; "x-gitlab-event-uuid"; "x-delivery-id"; "x-request-id"; "x-webhook-id"] headers with
+    | Some id -> id
+    | None ->
+        (match json_string_field data "id" with
+         | Some id -> id
+         | None -> "bearer:" ^ body_fingerprint body)
+  in
+  Ok (accepted delivery_id data)
+
+let verify_cloudevent ~allow_binary inbound headers body =
+  let* () =
+    if allow_binary then authenticate_token ~aliases:false inbound headers
+    else
+      let* signature = one_header "x-signature-256" headers in
+      verify_body_sha256 inbound body signature in
+  let* context, payload = payload_result (Lane_webhook_cloudevent.decode ~allow_binary ~headers ~body) in
+  Ok { delivery_id=Lane_webhook_cloudevent.delivery_id context; payload; cloud_event=Some context }
 
 let authenticate_http ~inbound ~now ~headers ~body =
   let delivery result = Result.map (fun accepted -> Delivery accepted) result in
@@ -362,8 +384,11 @@ let authenticate_http ~inbound ~now ~headers ~body =
   | Config.Vercel_v1, None -> delivery (verify_vercel inbound headers body)
   | Config.Hmac_sha256_v1, None -> delivery (verify_hmac_sha256 inbound headers body)
   | Config.Bearer_v1, None -> delivery (verify_bearer inbound headers body)
+  | Config.Cloudevents_v1, None -> delivery (verify_cloudevent ~allow_binary:true inbound headers body)
+  | Config.Cloudevents_hmac_v1, None -> delivery (verify_cloudevent ~allow_binary:false inbound headers body)
   | Config.Discord_v1, (None | Some _)
-  | (Config.Masc_v1 | Config.Github_v1 | Config.Hmac_sha256_v1 | Config.Vercel_v1 | Config.Bearer_v1), Some _
+  | (Config.Masc_v1 | Config.Github_v1 | Config.Hmac_sha256_v1 | Config.Vercel_v1 | Config.Bearer_v1
+     | Config.Cloudevents_v1 | Config.Cloudevents_hmac_v1), Some _
   | (Config.Standard_v1 | Config.Stripe_v1 | Config.Slack_v1), None ->
       Error Invalid_authentication
 
@@ -531,7 +556,8 @@ let encode ~outbound ~now ~delivery_id ~payload =
       let* body = json_body value in
       let sig_hex = Binding.hex_mac outbound ~message:body in
       Ok {body; headers=["Linear-Signature", sig_hex; "Linear-Delivery", delivery_id] @ headers}
-  | Config.Vercel_v1 -> Error "vercel_v1 is inbound-only"
+  | (Config.Cloudevents_v1 | Config.Cloudevents_hmac_v1 | Config.Vercel_v1) as proto ->
+      Error (Config.protocol_to_string proto ^ " is inbound-only")
   | Config.Hmac_sha256_v1 when valid_id delivery_id ->
       let* body = json_body payload in
       let sig_hex = Binding.hex_mac outbound ~message:body in

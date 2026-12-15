@@ -48,7 +48,7 @@ let request ~router ~meth ~path ~headers ~body =
 let with_transport ~protocol ~clock ~router use =
   match protocol with
   | Config.Masc_v1 -> use (request ~router)
-  | Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1 | Linear_v1 | Vercel_v1 | Hmac_sha256_v1 | Bearer_v1 ->
+  | Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1 | Linear_v1 | Vercel_v1 | Cloudevents_v1 | Cloudevents_hmac_v1 | Hmac_sha256_v1 | Bearer_v1 ->
       Eio.Switch.run (fun sw ->
         let net = Eio_context.get_net_opt () |> Option.get in
         let host = "127.0.0.1" in
@@ -103,6 +103,11 @@ let wire protocol ~key ~delivery_id ~body ~timestamp =
   | Linear_v1 ->
       ["Linear-Delivery",delivery_id;
        "Linear-Signature",Digestif.SHA256.(to_hex (hmac_string ~key body))]
+  | Cloudevents_v1 ->
+      ["Content-Type","application/cloudevents+json";"Authorization","Bearer " ^ key]
+  | Cloudevents_hmac_v1 ->
+      ["Content-Type","application/cloudevents+json";
+       "X-Signature-256","sha256=" ^ Digestif.SHA256.(to_hex (hmac_string ~key body))]
   | Vercel_v1 ->
       ["X-Vercel-Signature",Digestif.SHA1.(to_hex (hmac_string ~key body))]
   | Hmac_sha256_v1 ->
@@ -115,7 +120,7 @@ let wire protocol ~key ~delivery_id ~body ~timestamp =
 let body_for protocol id payload =
   match protocol with
   | Config.Masc_v1 -> Printf.sprintf "{ \"delivery_id\" : %S, \"payload\" : %s }" id payload
-  | Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1 | Linear_v1 | Vercel_v1 | Hmac_sha256_v1 | Bearer_v1 -> payload
+  | Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1 | Linear_v1 | Vercel_v1 | Cloudevents_v1 | Cloudevents_hmac_v1 | Hmac_sha256_v1 | Bearer_v1 -> payload
 
 let with_inbox_db config f =
   let module Db = Masc_sqlite3.Sqlite3 in
@@ -328,11 +333,50 @@ let check_gate_scope ~base_path ~(fx : Masc_test_rbac_fixture.t) ~send ~target ~
     check_rows ~inputs:true [target; stranger; admin_keeper] (read dashboard admin);
     check_rows ~inputs:false [target] (read dashboard worker))
 
+let check_cloud ~config ~send ~url ~key ~admin ~await ~queued =
+  let open Yojson.Safe.Util in
+  let body = {|{"tickets":0,"active":false}|} in
+  let post ?(token=key) ?(source="/show") ?(kind="door.opened") ?(delivery="first") body =
+    let headers = ["Authorization","Bearer " ^ token; "Ce-Specversion","1.0"; "Ce-Type",kind;
+      "Ce-Source",source; "Ce-Id","01"; "Ce-Time","2026-04-01T09:00:00%2B09:00";
+      "Content-Type","application/json";"X-Request-Id",delivery] in
+    send ~meth:"POST" ~path:url ~headers ~body in
+  let id reply = Yojson.Safe.from_string reply |> member "event_id" |> to_string in
+  check int "credentials before data" 401 (fst (post ~token:"wrong" "invalid"));
+  check int "malformed authenticated JSON" 400 (fst (post "invalid"));
+  let status,first = post body in
+  check int "binary mode admitted" 202 status;
+  let event_id = id first in
+  let status,second = post ~delivery:"retry" body in
+  check int "same event accepted" 202 status;
+  check string "different request ID still names the same event" event_id (id second);
+  check string "retained once" "already_retained" (Yojson.Safe.from_string second |> member "state" |> to_string);
+  check int "changed header conflicts" 409 (fst (post ~kind:"door.closed" body));
+  check int "changed data conflicts" 409 (fst (post "{}"));
+  let url = "/api/v1/lane-webhook-receipts/" ^ event_id in
+  let get path = send ~meth:"GET" ~path ~headers:admin ~body:"" in
+  let status,original = get (url ^ "/body") in
+  check int "authorized raw body" 200 status;
+  check string "headers do not change retained bytes" body original;
+  let status,evidence = get url in
+  check int "authorized projection" 200 status;
+  let event = Yojson.Safe.from_string evidence |> member "payload" in
+  check string "source" "/show" (event |> member "source" |> to_string);
+  check bool "JSON data" true (Yojson.Safe.equal (member "data" event) (Yojson.Safe.from_string body));
+  await (fun () -> queued () <> []);
+  check (list string) "one trigger despite repeated delivery" [event_id] (List.map (fun (id,_,_) -> id) (queued ()));
+  let status,next = post ~source:"/other" body in
+  check int "same ID in another source" 202 status;
+  check bool "different event" true (id next <> event_id);
+  inbox_sql config ("UPDATE observations SET cloud_event=replace(cloud_event,'door.opened','forged') WHERE event='"^event_id^"'");
+  check bool "context belongs to the retained revision" true
+    (Result.is_error (Store.owned_body ~config ~event_id ~access:Lane_addon_sources.Operator_configuration))
+
 let check_installed ~protocol ~await ~one_live ~reconcile clock config directory base_path =
   let installation,port,protocol_id = match protocol with
     | Config.Masc_v1 -> "relay-fixture","received","masc_v1"
     | Standard_v1 -> "vendor-monitor","incident","standard_v1"
-    | Github_v1 | Stripe_v1 | Slack_v1 | Linear_v1 | Vercel_v1 | Hmac_sha256_v1 | Bearer_v1 ->
+    | Github_v1 | Stripe_v1 | Slack_v1 | Linear_v1 | Vercel_v1 | Cloudevents_v1 | Cloudevents_hmac_v1 | Hmac_sha256_v1 | Bearer_v1 ->
         "vendor-monitor","incident",Config.protocol_to_string protocol
     | Discord_v1 -> fail "discord_v1 is outbound-only" in
   let binding = "incoming" and target = "hook-target" and stranger = "unrelated-reader" in
@@ -365,7 +409,7 @@ all_lanes=true
 |} (installation ^ "-package") port);
     let timing = match protocol with
       | Config.Standard_v1 | Stripe_v1 | Slack_v1 -> "timestamp_tolerance_seconds=300\n"
-      | Masc_v1 | Github_v1 | Discord_v1 | Linear_v1 | Vercel_v1 | Hmac_sha256_v1 | Bearer_v1 -> "" in
+      | Masc_v1 | Github_v1 | Discord_v1 | Linear_v1 | Vercel_v1 | Cloudevents_v1 | Cloudevents_hmac_v1 | Hmac_sha256_v1 | Bearer_v1 -> "" in
     let declaration = Printf.sprintf {|id=%S
 run_id="webhook-world"
 manifest_path=%S
@@ -386,7 +430,7 @@ sources=[]
     let replace_key key =
       write secret (match protocol with
         | Config.Standard_v1 -> "whsec_" ^ Base64.encode_string key
-        | Masc_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1 | Linear_v1 | Vercel_v1 | Hmac_sha256_v1 | Bearer_v1 -> key);
+        | Masc_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1 | Linear_v1 | Vercel_v1 | Cloudevents_v1 | Cloudevents_hmac_v1 | Hmac_sha256_v1 | Bearer_v1 -> key);
       Unix.chmod secret 0o600 in
     let key = "isolated-fixture-key-with-32-bytes" in replace_key key;
     (* One cable hands the connection's output to [target], a person's
@@ -414,7 +458,10 @@ sources=[]
     let id = "stable-provider-id" in
     let body = body_for protocol id payload in
     let now = int_of_float (Time_compat.now ()) in
-    if protocol = Config.Slack_v1 then
+    if protocol = Config.Cloudevents_v1 then
+      check_cloud ~config ~send ~url ~key ~admin:(Masc_test_rbac_fixture.admin_headers fx)
+        ~await:(await clock) ~queued:(fun () -> Masc_test_deps.queued_patchbay_events ~base_path ~keeper_name:target)
+    else if protocol = Config.Slack_v1 then
       check_slack ~config ~send ~url ~key ~now ~admin:(Masc_test_rbac_fixture.admin_headers fx)
         ~await:(await clock) ~queued:(fun () -> Masc_test_deps.queued_patchbay_events ~base_path ~keeper_name:target)
     else

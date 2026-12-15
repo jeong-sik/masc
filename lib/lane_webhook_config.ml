@@ -11,6 +11,8 @@ type protocol =
   | Hmac_sha256_v1
   | Vercel_v1
   | Bearer_v1
+  | Cloudevents_v1
+  | Cloudevents_hmac_v1
 [@@deriving enumerate]
 
 let protocol_to_string = function
@@ -24,6 +26,13 @@ let protocol_to_string = function
   | Hmac_sha256_v1 -> "hmac_sha256_v1"
   | Vercel_v1 -> "vercel_v1"
   | Bearer_v1 -> "bearer_v1"
+  | Cloudevents_v1 -> "cloudevents_v1"
+  | Cloudevents_hmac_v1 -> "cloudevents_hmac_v1"
+
+let inbound_only = function
+  | Vercel_v1 | Cloudevents_v1 | Cloudevents_hmac_v1 -> true
+  | Masc_v1 | Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1
+  | Linear_v1 | Hmac_sha256_v1 | Bearer_v1 -> false
 
 let protocol_of_string raw =
   List.find_opt (fun protocol -> String.equal (protocol_to_string protocol) raw) all_of_protocol
@@ -87,8 +96,8 @@ let parse_one json =
   let* protocol = protocol_of_string raw_protocol in
   let tolerance = List.assoc_opt "timestamp_tolerance_seconds" f in
   let* timestamp_tolerance_seconds = match protocol,direction with
-    | Vercel_v1, Outbound _ ->
-        Error "vercel_v1 is inbound-only"
+    | _, Outbound _ when inbound_only protocol ->
+        Error (protocol_to_string protocol ^ " is inbound-only")
     | Discord_v1, Inbound _ ->
         Error "discord_v1 is outbound-only; choose another protocol for inbound webhooks"
     | (Standard_v1 | Stripe_v1 | Slack_v1), Inbound _ ->
@@ -102,8 +111,8 @@ let parse_one json =
          | Some (`Int seconds) when seconds>0 -> Ok (Some seconds)
          | Some (`Int _ | `Null | `Bool _ | `Intlit _ | `Float _ | `String _ | `List _ | `Assoc _) ->
              Error "linear_v1 inbound timestamp tolerance must be a positive integer")
-    | (Masc_v1 | Github_v1 | Hmac_sha256_v1 | Vercel_v1 | Bearer_v1), Inbound _
-    | (Masc_v1 | Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1 | Linear_v1 | Hmac_sha256_v1 | Bearer_v1), Outbound _ ->
+    | (Masc_v1 | Github_v1 | Hmac_sha256_v1 | Vercel_v1 | Bearer_v1 | Cloudevents_v1 | Cloudevents_hmac_v1), Inbound _
+    | _, Outbound _ ->
         (match tolerance with None -> Ok None | Some _ -> Error "this webhook connection forbids timestamp tolerance") in
   Ok {id;identity;direction;secret_name;protocol;timestamp_tolerance_seconds}
 let keeper_owner items =

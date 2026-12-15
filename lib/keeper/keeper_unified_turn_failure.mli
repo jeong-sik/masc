@@ -13,7 +13,8 @@ type turn_failure_rest =
 (** Whether a failed turn is a rest instead of a failure. A rest leaves the
     turn failure streak, the failure cause and Health as they were. *)
 val rest_of_turn_failure
-  :  now:float
+  :  ?failure_release_at:float
+  -> now:float
   -> assignment_id:string
   -> route:Keeper_runtime_failure_route.route
   -> err:Agent_core.Error.t
@@ -40,7 +41,8 @@ val record_failure_observation
     failure goes through {!record_failure_observation}. The chat lane names
     no failed candidate, so the cause carries no runtime id. *)
 val record_chat_turn_failure
-  :  config:Workspace.config
+  :  ?failure_release_at:float
+  -> config:Workspace.config
   -> meta:Keeper_meta_contract.keeper_meta
   -> deferred_runtime_lane:Keeper_turn_driver.deferred_runtime_lane option
   -> Agent_core.Error.t

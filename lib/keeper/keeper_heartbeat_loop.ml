@@ -454,6 +454,9 @@ let after_failure ?keeper_name ~now ~assignment_id (failure : Keeper_unified_tur
   match
     Keeper_turn_driver.next_dispatch_after_failure
       ?keeper_name
+      ?failure_release_at:(match failure.source_disposition with
+        | Keeper_unified_turn.Follow_failure_route -> None
+        | Response_releases_at at -> Some at)
       ~now
       ~route:failure.route
       ~assignment_id

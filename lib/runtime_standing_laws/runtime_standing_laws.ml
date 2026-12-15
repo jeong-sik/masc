@@ -457,6 +457,20 @@ module Publication =
   let latest lt at_time new0 held = match held with
   | Some old -> if lt (at_time new0) (at_time old) then held else Some new0
   | None -> Some new0
+
+  (** val release :
+      ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 -> 'a1 option -> 'a1 option -> 'a1 **)
+
+  let release lt now fallback captured path =
+    let base = match captured with
+               | Some t -> t
+               | None -> fallback in
+    let deadline =
+      match path with
+      | Some t -> if lt base t then t else base
+      | None -> base
+    in
+    if lt now deadline then deadline else now
  end
 
 module Waits =

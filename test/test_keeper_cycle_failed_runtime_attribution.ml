@@ -262,6 +262,7 @@ let test_terminal_error_origin_can_differ_from_the_last_dispatched () =
         ; origin_attempt = 0
         ; checkpoint_after = None
         ; lane_error = overflow
+        ; failure_release_at = None
         ; last_composed_request = Driver.Not_composed
         ; held = []
         }

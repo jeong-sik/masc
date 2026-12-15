@@ -5160,7 +5160,7 @@ let test_a_403_with_spent_window_promotes_before_report_and_deferral () =
       kimi_usages_body ~five_hour_used:100 ~five_hour_reset:(rfc3339_of_epoch resets_at)
     in
     let fetch ~api_key:_ _url = Ok usages_body in
-    let reported = ref None in
+    let reported = ref None and release = ref None in
     let deferred = ref false in
     let result =
       Driver.For_testing.attempt_runtime_candidates
@@ -5170,6 +5170,7 @@ let test_a_403_with_spent_window_promotes_before_report_and_deferral () =
         ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
         ~quota_scope_of:Runtime.quota_scope_of_runtime_id
         ~read_usage_after_account_refusal:(read_usage_with ~fetch)
+        ~on_lane_terminal_error:(fun t -> release := t.failure_release_at)
         ~on_attempt_error:(fun ~runtime_id:_ ~attempt:_ ~dispatch:_ err ->
           reported := Some err)
         ~tool_results_saved:(fun () -> true)
@@ -5181,6 +5182,7 @@ let test_a_403_with_spent_window_promotes_before_report_and_deferral () =
           attempt_without_effect (Error (kimi_account_refusal ())) None)
         [ refused ]
     in
+    Alcotest.(check (option (float 0.))) "the original usage-read reset" (Some resets_at) !release;
     (match !reported with
      | Some (Agent_core.Error.Provider (Llm_provider.Error.HardQuota { retry_after = Some wait; _ }))
        when wait > 0.0 -> ()
@@ -6610,6 +6612,64 @@ let test_a_fenced_failure_waits_for_the_rest_its_attempt_recorded () =
    the Keeper as failing. [provider_rest_of_failure] answers [Some] only
    for [Hard_quota] with a usable reset whose next dispatch waits, and the
    rest it names is that wait. *)
+let test_delayed_failure_release () =
+  let module Route = Keeper_runtime_failure_route in
+  let module Failure = Masc.Keeper_unified_turn_failure in
+  let module Loop = Masc.Keeper_heartbeat_loop in
+  let module Turn = Masc.Keeper_unified_turn in
+  let id = "other.test_model" and assignment_id = "quota_lane" in
+  with_runtime_config (runtime_toml_quota_lane_of [id]) (fun () ->
+    reset_quota_lane_rests ();
+    Fun.protect ~finally:reset_quota_lane_rests (fun () ->
+      let terminal = ref None in
+      let err = Agent_core.Error.Provider
+          (Llm_provider.Error.HardQuota
+             { provider = id; retry_after = Some 5.; detail = "quota" }) in
+      let result = Driver.For_testing.attempt_runtime_candidates
+          ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+          ~runtime_id:assignment_id ~runtime_id_of:Fun.id
+          ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
+          ~on_lane_terminal_error:(fun t -> terminal := Some t)
+          ~run_attempt:(fun ~idx:_ ~runtime_id:_ _ -> attempt_without_effect (Error err) None)
+          [id] in
+      Alcotest.(check bool) "the refusal is terminal" true (Result.is_error result);
+      let failure_release_at = match !terminal with
+        | Some { Driver.failure_release_at = Some at; _ } -> at
+        | None | Some { failure_release_at = None; _ } -> Alcotest.fail "missing release time" in
+      let scope = Option.get (Runtime.quota_scope_of_runtime_id id) in
+      Alcotest.(check (option (float 0.))) "one deadline for the scope and the result"
+        (Some failure_release_at)
+        (Runtime_quota_window.active_until ~scope ~now:(failure_release_at -. 1.));
+      let route = Route.route_of_error ~boundary:Route.Agent_core_execution err in
+      let rest now expected =
+        match Failure.rest_of_turn_failure ~failure_release_at ~now ~assignment_id ~route ~err None with
+        | Failure.Quota_rest { release_at; _ } ->
+          Alcotest.(check (float 0.)) "original release or zero remaining wait" expected release_at
+        | Failure.Not_a_rest | Failure.Seat_contention_rest _ ->
+          Alcotest.fail "an elapsed dated quota still counts as a rest" in
+      rest (failure_release_at -. 2.) failure_release_at;
+      let later = failure_release_at +. 3. in
+      rest later later;
+      let after expected =
+        let response =
+          { Turn.error = rate_limit_error_from_a_429 ~body:"{}" ~retry_after_header:(Some 5.) ()
+          ; runtime_id = id
+          ; route = Route.Retry_after_observed { retry_class = Rate_limited; retry_after = Some 5. }
+          ; source_disposition = Turn.Response_releases_at failure_release_at
+          ; deferred_runtime_lane = None } in
+        match Loop.For_testing.after_failure ~now:later ~assignment_id response with
+        | Some (Loop.Wait_for_path_release { release_at; _ }) ->
+          Alcotest.(check (float 0.)) "heartbeat never restarts the response timer"
+            expected release_at
+        | Some (Loop.Continue_on_deferred_lane _ | Loop.Turn_stalled _) | None ->
+          Alcotest.fail "expected the response wait" in
+      after later;
+      Runtime_quota_window.note_exhausted ~scope ~source:Provider_quota_refused
+        ~resets_at:(later +. 20.);
+      rest later (later +. 20.);
+      after (later +. 20.)))
+;;
+
 let test_a_dated_quota_refusal_is_a_rest () =
   let hard_quota retry_after =
     Keeper_runtime_failure_route.Retry_after_observed
@@ -8907,6 +8967,7 @@ let test_k3_walk_whose_every_candidate_waits_calls_nothing () =
        | Some
            { Driver.origin_runtime_id
            ; origin_attempt
+           ; failure_release_at
            ; last_composed_request
            ; held
            ; lane_error = _
@@ -8915,6 +8976,8 @@ let test_k3_walk_whose_every_candidate_waits_calls_nothing () =
          Alcotest.(check string) "terminal origin is earliest candidate"
            "other.test_model" origin_runtime_id;
          Alcotest.(check int) "zero attempts were opened" 0 origin_attempt;
+         Alcotest.(check (option (float 0.))) "no failed response deadline"
+           None failure_release_at;
          Alcotest.(check bool) "no request was composed" true
            (last_composed_request = Driver.Not_composed);
          Alcotest.(check (list string)) "every waiting candidate is recorded in held"
@@ -12114,6 +12177,8 @@ let () =
             `Quick test_a_failure_without_a_suffix_waits_until_a_fresh_walk_head_serves;
           Alcotest.test_case "a fenced failure waits for the rest its attempt recorded" `Quick
             test_a_fenced_failure_waits_for_the_rest_its_attempt_recorded;
+          Alcotest.test_case "reporting cannot restart an expired refusal" `Quick
+            test_delayed_failure_release;
           Alcotest.test_case "a dated quota refusal is a rest" `Quick
             test_a_dated_quota_refusal_is_a_rest;
           Alcotest.test_case "a chat retry follows the shared next dispatch" `Quick

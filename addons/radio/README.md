@@ -316,11 +316,17 @@ If a playing YouTube video buffers at the same position for eight seconds,
 the receiver tries the next available source. Pausing the video cancels
 this switch. If no backup is available, use **Retry at live position**.
 
-If YouTube reports an HTML5 playback error after buffering has begun, even
-before the first sound, and no other source is available, the next live
-update can open a fresh YouTube player
-once at the current broadcast position. If this fails, use **Retry at
-live position**. The next station announcement keeps its original time.
+If YouTube reports an HTML5 error before playback starts, **Automatic** can
+try another available source immediately. It looks for the same recording
+first. Only songs approved for substitution can switch to a different
+recording, starting with the station announcement.
+
+With music unmuted, the receiver still retries YouTube once for these songs
+if you picked it explicitly or playback already began. A visible tab asks for
+the current broadcast position right away. It can also retry if the substitute
+disappears before it starts or the announcement would run past the cut.
+If you need to restart, use **Retry at live position**.
+The next station announcement keeps its original time.
 
 The web receiver uses the scheduled recording when it can start it, then
 other station-declared sources for that same recording. Add a group to

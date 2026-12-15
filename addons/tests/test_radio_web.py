@@ -932,6 +932,7 @@ async function runAppTest() {
     setInterval: (fn, ms) => { if (ms === 3000) onAirIntervalFn = fn; return 1; },
     RadioPlayer: {
       setOnTrackEnded(fn) { this.ended = fn; },
+      setOnProviderRetry(fn) { this.retry = fn; },
       sync: (data, drift, opts) => syncCalls.push({ segId: data.playing && data.playing.id, opts }),
       stop: opts => { stopCalls += 1; interruptions.push(opts?.interrupted); },
     },
@@ -1106,6 +1107,19 @@ async function runAppTest() {
     assert.ok(!current.signal.aborted);
     assert.strictEqual(syncCalls.at(-1).segId, "still-here");
   }
+
+  // A provider error needs a fresh position, without cancelling the
+  // in-flight response that may already contain the next speaker.
+  const speech = poll();
+  const count = lagging.length;
+  const retry = ctx.RadioPlayer.retry();
+  assert.strictEqual(lagging.length, count + 1);
+  assert.ok(!speech.signal.aborted);
+  speech.reply("voice-after-song", 211);
+  await speech.done;
+  lagging.at(-1).reply("stale-song", 210);
+  await retry;
+  assert.strictEqual(syncCalls.at(-1).segId, "voice-after-song");
   ctx.fetch = regularFetch;
 
   // Two consecutive /on-air network failures must stop stale playback and show RECONNECTING

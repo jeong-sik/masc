@@ -349,6 +349,13 @@
         .filter(item => !unavailable.has(item.key));
       const permitted = fallback.filter(item => !unavailable.has(item.key));
       const wait = { key: "station:waiting", provider: "station", waiting: true, track: {} };
+      // A file can disappear between its announcement and the first read.
+      // Restore only the failed rendition, and only as the last real option.
+      if (ready.deferredVideo && !completed && !checkApple && !available.length && !permitted.length
+          && preferred === "auto" && !pendingSelection && !ready.continuity) {
+        const retry = pool.find(item => item.key === ready.deferredVideo);
+        if (retry && unavailable.delete(retry.key)) return [retry, wait];
+      }
       if (keep) return [...permitted, ...available, wait];
       if (!available.length && checkApple) return [probe];
       return [...available, ...permitted, wait];
@@ -421,12 +428,15 @@
     return selected;
   }
 
+  function hasBackup(remaining) {
+    return Boolean(selected?.hasNext && remaining > selected.required);
+  }
+
   function failed(remaining = Infinity, appleSong = null, terminal = false) {
     if (!selected) return false;
     // A waiting message cannot play a song. Retain an actionable retry
     // until there is a real backup, a firm refusal or the end of the file.
-    if ((!selected.hasNext || remaining <= selected.required) &&
-        !(selected.canWait && (terminal || selected.once))) {
+    if (!hasBackup(remaining) && !(selected.canWait && (terminal || selected.once))) {
       if (selected.pendingBackup) awaitingBackup = selected.key;
       return false;
     }
@@ -533,6 +543,9 @@
   configure(window.navigator?.language || document.documentElement?.lang, false);
   window.RadioListening = {
     slot, choose, failed, reset, render, configure, select, tuneLabel, bindControls, closePanel,
+    canSwitchAutomatically(remaining) {
+      return preferred === "auto" && !pendingSelection && hasBackup(remaining);
+    },
     completeFallback(channel, id) {
       // Losing the live feed clears the selector, not a completed recording.
       // A new scheduled segment has a distinct ID.

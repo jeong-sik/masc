@@ -1642,6 +1642,7 @@
   });
 
   activeAbort = new AbortController();
+  window.RadioPlayer?.setOnProviderRetry?.(() => refreshOnAir({ scheduled: true, cue: true }));
   if (window.RadioPlayer && typeof window.RadioPlayer.setOnTrackEnded === "function") {
     window.RadioPlayer.setOnTrackEnded((event) => {
       if (!latestSnapshot && onAirFailures >= ON_AIR_FAIL_STOP_THRESHOLD) clearNowPlaying();

@@ -27,6 +27,7 @@ import {
 import {
   gqlDashboardGateData,
   gqlDashboardGatePendingItem,
+  gqlDashboardGateResolvedItem,
   gqlDashboardGateQueueData,
   gqlDashboardGateQueueUnavailableData,
   parseGateGraphqlRequest,
@@ -245,6 +246,62 @@ describe('Query.dashboardGate Relay contract', () => {
       user_id: 'u-1',
       workspace_id: 'ws-1',
       conversation_id: 'conv-1',
+    })
+  })
+})
+
+describe('Gate row isolation', () => {
+  it.each([
+    ['pending null', null, undefined],
+    ['resolved null', undefined, null],
+    ['pending out of range date', gqlDashboardGatePendingItem({ requestedAt: 1e20 }), undefined],
+    ['resolved out of range date', undefined, gqlDashboardGateResolvedItem({ resolvedAt: 1e20 })],
+    ['pending unexpected optional value', gqlDashboardGatePendingItem({
+      continuationChannel: {
+        __typename: 'DashboardGateChannelGate',
+        channel: 'webhook',
+        workspaceId: 123,
+        conversationId: 'conv-1',
+        userId: 'u-1',
+      },
+    }), undefined],
+    ['pending unexpected source', gqlDashboardGatePendingItem({
+      origin: {
+        turnRef: 'trace-1#4',
+        source: { __typename: 'DashboardGateOriginAdmittedSources', sources: [null] },
+      },
+    }), undefined],
+  ] as const)('keeps the valid row alongside %s', async (_, pending, resolved) => {
+    const queue = [gqlDashboardGatePendingItem(), ...(pending === undefined ? [] : [pending])]
+    const history = [gqlDashboardGateResolvedItem(), ...(resolved === undefined ? [] : [resolved])]
+    const data = gqlDashboardGateData({
+      approvalQueue: { __typename: 'DashboardGateApprovalQueueReady', items: queue },
+      recentResolved: {
+        __typename: 'DashboardGateRecentResolvedReady',
+        items: history,
+        page: {
+          returned: history.length,
+          matched: history.length,
+          limit: 20,
+          windowMinutes: 1440,
+          truncated: false,
+          scanExhausted: false,
+        },
+      },
+    })
+    const raw = await readDashboardGateRaw({
+      fetchImpl: vi.fn(async () => jsonResponse({ data })) as unknown as typeof fetch,
+    })
+    expect(raw.ok).toBe(true)
+    if (!raw.ok) return
+    expect(mapRelayDashboardGateResponse(raw.value)).toMatchObject({
+      ok: true,
+      value: {
+        approval_queue: [{ id: 'appr-1' }],
+        recent_resolved: [{ id: 'appr-current' }],
+        approval_queue_violations: pending === undefined ? [] : [{ index: 1 }],
+        recent_resolved_violations: resolved === undefined ? [] : [{ index: 1 }],
+      },
     })
   })
 })

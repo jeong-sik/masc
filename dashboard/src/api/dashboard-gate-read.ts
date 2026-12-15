@@ -774,7 +774,8 @@ function mapRelayApprovalOrigin(
       const sources: Extract<KeeperApprovalOrigin['source'], { kind: 'admitted_sources' }>['sources'] = []
       for (const item of source.sources) {
         if (
-          typeof item.snapshotRef !== 'string'
+          !item
+          || typeof item.snapshotRef !== 'string'
           || !SHA256_RE.test(item.snapshotRef)
           || typeof item.admittedRevision !== 'string'
           || !NON_NEGATIVE_INT_RE.test(item.admittedRevision)
@@ -807,7 +808,7 @@ function mapRelayApprovalOrigin(
 
 function optionalNonBlank(value: string | null | undefined): string | undefined | null {
   if (value === null || value === undefined) return undefined
-  return value.trim() !== '' ? value : null
+  return typeof value === 'string' && value.trim() !== '' ? value : null
 }
 
 function mapRelayContinuationChannel(
@@ -1007,6 +1008,7 @@ function isValidDispositionPair(
 }
 
 function mapRelayPendingApprovalItem(item: RelayPendingItem): KeeperApprovalQueueItem | null {
+  if (!item) return null
   const origin = mapRelayApprovalOrigin(item.origin)
   const continuationChannel = mapRelayContinuationChannel(item.continuationChannel)
   if (origin === null || continuationChannel === null) return null
@@ -1053,6 +1055,8 @@ function mapRelayPendingApprovalItem(item: RelayPendingItem): KeeperApprovalQueu
     return null
   }
 
+  const requestedAt = asNullableIsoTimestamp(asFiniteNumber(item.requestedAt))
+  if (requestedAt === null) return null
   const waitingSec = asFiniteNumber(item.waitingSec)
   const turnId = item.turnId == null ? null : asSafeInt(item.turnId)
   if (item.turnId != null && turnId === null) return null
@@ -1065,7 +1069,7 @@ function mapRelayPendingApprovalItem(item: RelayPendingItem): KeeperApprovalQueu
     tool_name: toolName,
     input_hash: inputHash,
     sequence,
-    requested_at: asNullableIsoTimestamp(item.requestedAt),
+    requested_at: requestedAt,
     waiting_s: waitingSec ?? undefined,
     turn_id: turnId,
     task_id: asNonEmptyString(item.taskId),
@@ -1085,6 +1089,7 @@ type RelayResolvedItem = Extract<
 >['items'][number]
 
 function mapRelayResolvedApprovalItem(item: RelayResolvedItem): KeeperResolvedApprovalItem | null {
+  if (!item) return null
   const id = asNonEmptyString(item.approvalId)
   const keeperName = asNonEmptyString(item.keeperName)
   const toolName = asNonEmptyString(item.toolName)

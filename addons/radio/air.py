@@ -2461,6 +2461,8 @@ class AirEngine:
         # The boundary after this segment belongs to the song break: no piece or clip is hinted for it.
         song_next = bool(books and not has_queued and not has_open_panel and cur is not None
                          and playing_at(cur, now) and self._prepare_song(ch, st, cur, now, key, slot_end, books))
+        if not song_next:
+            self._song_upcoming.pop(ch.id, None)
         planned_reading = bool(books and not song_next and not has_queued and not has_open_panel and cur is not None
                                and playing_at(cur, now) and self._prepare_reading(ch, st, cur, now, key, slot_end, books))
         if not planned_reading:
@@ -2957,9 +2959,11 @@ class AirEngine:
         if plan is None or plan_origin(plan)[1] != current["id"]:
             self._drop_song(ch.id)
             plan = self._pick_song(ch, st, key, current["id"], current["ends_at"], slot_end, now)
-        # A ready introduction fits at this boundary (`_record_song` measured it), but an ad due then goes first.
+        # Hint only an introduction that will air at this boundary. The station's clips may have changed
+        # since it was recorded, and an ad due at the boundary goes first.
         upcoming = (isinstance(plan, SongReady) and plan.pick.boundary - now <= VOICE_LOOKAHEAD_SECONDS
-                    and not self._timed_spot_due(ch, st, plan.pick.boundary, slot_end, key))
+                    and not self._timed_spot_due(ch, st, plan.pick.boundary, slot_end, key)
+                    and self._unit_fits(ch, st, plan.pick.boundary, plan.seconds + plan.pick.seconds, slot_end, key))
         if upcoming:
             self._song_upcoming[ch.id] = current["id"]
         else:
@@ -3015,8 +3019,13 @@ class AirEngine:
         elif self._unit_fits(ch, st, pick.boundary, float(seconds) + pick.seconds, slot_end, pick.programme):
             self._reading_songs[channel] = SongReady(pick, name, float(seconds))
         else:
-            self._pick_song(ch, st, pick.programme, pick.after, pick.boundary, slot_end, float(self.clock()),
-                            pick.passed | {pick.track_id})
+            try:
+                self._pick_song(ch, st, pick.programme, pick.after, pick.boundary, slot_end, float(self.clock()),
+                                pick.passed | {pick.track_id})
+            except (sqlite3.Error, ValueError, OSError) as exc:
+                # Outside the tick nothing else would log this; the block reads on without a song.
+                LOG.warning("Reading song choice failed on %s (%s)", channel, type(exc).__name__)
+                self._reading_songs[channel] = SongMissing(pick.programme, pick.after)
 
     def _prepare_station_break(self, ch: ChannelConfig, st: StationConfig, current: dict,
                                now: float, key: str, slot_end: int, *, reading: bool = False) -> None:

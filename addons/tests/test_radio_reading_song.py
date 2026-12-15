@@ -212,8 +212,13 @@ class ReadingSongAirTest(unittest.IsolatedAsyncioTestCase):
         await self.open(kst(DAY, 2) - 370)
         self.aired("songaaaaaa1", kst(DAY - 1, 19), seconds=177)
         await self.read_block(kst(DAY, 2) - 370)
+        air, st = self.station.air, self.station.config.station
+        c = present(self.station.store.current_segment("main"))
+        # The introduction was ready: receivers were told it comes at C's end.
+        self.assertIsNotNone(air.next_station_voice(st.channel("main"), st, c["ends_at"] - 5, present(
+            await self.at(c["ends_at"] - 5))))
         # Five seconds late, 8 + 177 seconds no longer fit before the programme ends.
-        late = present(await self.at(present(self.station.store.current_segment("main"))["ends_at"] + 5))
+        late = present(await self.at(c["ends_at"] + 5))
         self.assertEqual(late["text"], "D")
 
     async def test_a_late_tick_after_the_introduction_still_plays_its_song(self):
@@ -275,7 +280,11 @@ class ReadingSongAirTest(unittest.IsolatedAsyncioTestCase):
         self.aired("songaaaaaa1", kst(DAY - 1, 19))
         await self.read_block(kst(DAY, 0))
         air, st = self.station.air, self.station.config.station
-        closing = present(await self.at(present(self.station.store.current_segment("main"))["ends_at"] - 5))
+        c = present(self.station.store.current_segment("main"))
+        # Receivers are told only within the lookahead window, as for a reading piece.
+        self.assertIsNone(air.next_station_voice(st.channel("main"), st, c["ends_at"] - 30,
+                                                 present(await self.at(c["ends_at"] - 30))))
+        closing = present(await self.at(c["ends_at"] - 5))
         hint = present(air.next_station_voice(st.channel("main"), st, self.station.clock.now, closing))
         intro = await self.next()
         self.assertEqual(hint, (intro["id"], intro["audio_file"]))

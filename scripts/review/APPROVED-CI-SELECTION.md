@@ -55,9 +55,9 @@ checks; about two minutes illustrates their intended size, not a fixed cap,
 job timeout or pass/fail boundary. Existing runner hang guards are separate
 resource safeguards. Broad release-profile, dashboard, distribution and full
 behavior checks remain in `release-candidate.yml` on a release branch or version
-tag. TLA model checks are explicitly dispatched through `model-check.yml` when
-state-machine specifications change. There is no changed-file heuristic choosing
-work for the leader.
+tag. `rocq-proofs.yml` verifies proof sources and extracted OCaml on matching
+pull requests or manual dispatch. The leader's work selection is independent
+of this workflow.
 
 Once this review reader is integrated into main, the runner rechecks current
 GitHub review records using the integrated main code,

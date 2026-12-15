@@ -180,8 +180,9 @@ the same recipe; cache export failure does not change the verification verdict.
 Cold jobs can still prepare concurrently, and cache visibility follows GitHub's
 branch rules. This is reuse of preparation, not measured RC speedup or reuse of
 another commit's release artifact.
-TLA model checks run explicitly through `model-check.yml` when state-machine
-specifications change; they are not a prerequisite for shipping a binary.
+
+`rocq-proofs.yml` checks proof inputs and OCaml extraction parity on matching
+pull requests and manual dispatch. See [Rocq verification](guides/ROCQ-VERIFICATION.md).
 Specialized host and packaging proofs remain manual.
 
 ### Run behavior locally before submitting a repair

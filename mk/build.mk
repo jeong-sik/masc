@@ -19,10 +19,14 @@ dev-dashboard:
 # Build everything: main masc + React dashboard.
 build-all: build
 
+# Read the literal Make value and quote it once for the recipe shell.
+base_path_arg = $(if $(strip $(value BASE_PATH)),--base-path '$(subst ','"'"',$(value BASE_PATH))')
+
 # Build and install local binaries into ~/.local/bin (or PREFIX).
-# Needs a workspace to check first: MASC_BASE_PATH, or run the script with --base-path.
+# BASE_PATH names the workspace the new build must accept; without it the
+# install checks the workspace masc itself would start on.
 install:
-	bash scripts/install-local-build.sh $(if $(PREFIX),--prefix "$(PREFIX)")
+	bash scripts/install-local-build.sh $(if $(PREFIX),--prefix "$(PREFIX)") $(base_path_arg)
 
 # Generate documentation
 doc:
@@ -43,6 +47,7 @@ dev-setup:
 	$(MAKE) install-deps
 	@echo "Development environment ready!"
 
-# Start the MCP server (local development, standard port 8935)
+# Start the MCP server (local development, standard port 8935) on BASE_PATH,
+# or on the workspace masc itself picks when BASE_PATH is empty.
 run:
-	dune exec --root . masc -- start --port 8935 $(if $(strip $(value MASC_BASE_PATH)),--base-path "$$MASC_BASE_PATH")
+	dune exec --root . masc -- start --port 8935 $(base_path_arg)

@@ -94,8 +94,7 @@ write_mcp_client_env() {
 
   [ -x "$MASC_EXE" ] || die "built MASC binary not found at $MASC_EXE"
   mkdir -p "$(dirname "$env_file")"
-  if ! (umask 077; MASC_BASE_PATH="$BASE_PATH" \
-    "$MASC_EXE" mcp-config \
+  if ! (umask 077; "$MASC_EXE" mcp-config \
       --base-path "$BASE_PATH" \
       --port "$PORT" \
       --client env \
@@ -142,7 +141,7 @@ wait_for_ready() {
 # `masc dashboard` opens the dashboard signed in as the local operator.
 open_browser() {
   [ "$OPEN_BROWSER" -eq 1 ] || return 0
-  MASC_BASE_PATH="$BASE_PATH" "$MASC_EXE" dashboard --base-path "$BASE_PATH" --port "$PORT" \
+  "$MASC_EXE" dashboard --base-path "$BASE_PATH" --port "$PORT" \
     || warn "could not open the dashboard signed in; run the Sign in command above"
 }
 

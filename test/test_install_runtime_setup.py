@@ -2040,8 +2040,9 @@ base_url = "https://voice.fixture.invalid/v1"
         with self.workspace(voice) as (base, runtime):
             env = {key: value for key, value in os.environ.items()
                    if not key.startswith(('MASC_', 'AGENT_CORE_'))}
-            env.update(MASC_BASE_PATH=str(base), MASC_CONFIG_DIR=str(runtime.parent))
-            return subprocess.run([BINARY, 'voice-verify', '--json', '--message', 'check'],
+            env.update(MASC_CONFIG_DIR=str(runtime.parent))
+            return subprocess.run([BINARY, 'voice-verify', '--base-path', str(base),
+                                   '--json', '--message', 'check'],
                                   capture_output=True, text=True, env=env, check=False)
 
     # A configuration whose only speaker is an MCP tool used to be reported as

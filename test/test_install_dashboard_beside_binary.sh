@@ -355,6 +355,23 @@ assert_bundle "$dir/prefix" "$new_commit" selected
 grep -qF "installed the Dashboard built from $new_commit/clean at $dir/prefix/assets/dashboard beside server source $old_commit/clean" "$ERR" ||
     fail "CLI did not warn of the other source: $(cat "$ERR")"
 
+# The caller's workspace is one literal argument, including quotes and dollar signs.
+dir="$FIXTURE_DIR/make-workspace"
+mkdir -p "$dir/scripts"
+cat >"$dir/dune" <<'CAPTURE'
+#!/bin/sh
+while [ "$#" -gt 0 ] && [ "$1" != "--base-path" ]; do shift; done
+[ "$#" -eq 2 ] && [ "$2" = "$EXPECTED_WORKSPACE" ]
+CAPTURE
+chmod +x "$dir/dune"
+cp "$dir/dune" "$dir/scripts/install-local-build.sh"
+workspace="$dir/Artist's \"Studio A\" \$5"
+for target in run install; do
+    (cd "$dir" && PATH="$dir:$PATH" EXPECTED_WORKSPACE="$workspace" \
+        make -s -f "$ROOT_DIR/mk/build.mk" "$target" BASE_PATH="$workspace") ||
+        fail "make $target changed the workspace path"
+done
+
 # Use the real Make target, probe-commit.sh, builder, and installer for a Git
 # checkout. The tool stand-ins only provide the outputs of Dune and Vite.
 dir="$FIXTURE_DIR/source-workflow"

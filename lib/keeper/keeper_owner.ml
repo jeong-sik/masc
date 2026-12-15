@@ -45,6 +45,11 @@ type runtime_retry_revalidation =
 and runtime_retry_wait = now:float -> observed:Keeper_semantic_execution.runtime_retry ->
   (runtime_retry_revalidation, string) result
 
+type retry_witness =
+  { retry : Keeper_semantic_execution.runtime_retry
+  ; revalidate : runtime_retry_wait
+  }
+
 type operation_projection =
   { queued_count : int
   ; oldest_queued_created_at : float option
@@ -1655,44 +1660,68 @@ let start_impl
   let retry_waits = ref [] in
   let cooling_wake : cooling_retry_wake option ref = ref None in
   let revalidate_retry_waits ?claim_at () =
-    let changed_any = ref false in
-    let rec loop retained pending =
-      match pending with
-      | [] ->
-        retry_waits := List.rev retained;
-        Ok !changed_any
-      | ((_, observed, _) as witness) :: rest
-        when (match claim_at, observed.Keeper_semantic_execution.not_before with
-          | Some now, Some deadline -> deadline > now
-          | _ -> false) ->
-        (* Still blocked at this claim. The timer checks for early recovery. *)
-        loop (witness :: retained) rest
-      | ((operation_id, observed, revalidate) as witness) :: rest ->
-        (* Preserve progress on a failed read without rebuilding the list
-           for each future deadline that the claim skips. *)
-        retry_waits := List.rev_append retained pending;
-        let open Result.Syntax in
+    let open Result.Syntax in
+    let module Admission = Keeper_receipt_wait_state_laws.Admission in
+    let now = match claim_at with Some at -> at | None -> t.now () in
+    let future witness =
+      match claim_at, witness.retry.not_before with
+      | Some _, Some deadline -> deadline > now
+      | _ -> false in
+    let rec collect retained updates = function
+      | [] -> Ok (retained, updates)
+      | ((_, prior, None) as entry) :: rest when future prior ->
+        collect (entry :: retained) updates rest
+      | (operation_id, prior, proposed) :: rest ->
+        (* After a lost acknowledgement, read before skipping a future
+           deadline. Compare the whole record including scheduling time. *)
         let* current = run_operation_read t ~label:"read direct retry wait witness"
           (fun () -> Chat_operation_store.direct_runtime_retry t.operation_store ~operation_id) in
-        (match current with
-         | Some current when current = observed ->
-           (match revalidate ~now:(t.now ()) ~observed with
-            | Error detail ->
-              Log.Keeper.warn "keeper_owner: retry wait revalidation failed keeper=%s error=%s"
-                keeper_name detail;
-              loop (witness :: retained) rest
-            | Ok Keep_retry_wait -> loop (witness :: retained) rest
-            | Ok (Update_retry_wait {replacement; next_wait}) ->
-              let* changed, _ = run_operation_command t ~label:"update direct retry dependency wait"
-                (fun () -> Chat_operation_store.update_direct_runtime_retry_wait
-                  t.operation_store ~now:(t.now ()) ~operation_id ~observed ~replacement) in
-              changed_any := !changed_any || changed;
-              let retained = if changed && Option.is_some replacement.Keeper_semantic_execution.not_before
-                then (operation_id, replacement, next_wait) :: retained else retained in
-              loop retained rest)
-         | Some _ | None -> loop retained rest)
+        let chosen =
+          match Admission.witness ( = ) prior.retry
+              (Option.map (fun w -> w.retry) proposed) current with
+          | Discard -> None
+          | Prior -> Some prior
+          | Replacement ->
+            (match proposed with
+             | Some next when Option.is_some next.retry.not_before -> Some next
+             | Some _ | None -> None) in
+        (match chosen with
+         | None -> collect retained updates rest
+         | Some witness ->
+           let keep () = collect ((operation_id, witness, None) :: retained) updates rest in
+           if future witness then keep ()
+           else
+             match witness.revalidate ~now ~observed:witness.retry with
+             | Error detail ->
+               Log.Keeper.warn "keeper_owner: retry wait revalidation failed keeper=%s error=%s"
+                 keeper_name detail;
+               keep ()
+             | Ok Keep_retry_wait -> keep ()
+             | Ok (Update_retry_wait {replacement; next_wait}) ->
+               let next = {retry=replacement; revalidate=next_wait} in
+               collect retained ((operation_id, witness, next) :: updates) rest)
     in
-    loop [] !retry_waits
+    let* retained, updates = collect [] [] !retry_waits in
+    match updates with
+    | [] -> retry_waits := List.rev retained; Ok false
+    | _ ->
+      (* The store orders all releases together with due input restarts.
+         Only keep one old/new pair per operation on an uncertain commit. *)
+      match run_operation_command t ~label:"update direct retry dependency waits"
+        (fun () -> Chat_operation_store.update_direct_runtime_retry_waits
+          t.operation_store ~now
+          (List.map (fun (id, old, next) -> id, old.retry, next.retry) updates)) with
+      | Error error ->
+        retry_waits := List.fold_left (fun acc (id, old, next) ->
+          (id, old, Some next) :: acc) (List.rev retained) updates;
+        Error error
+      | Ok (changed, _) ->
+        let module Changed = Set.Make (String) in
+        let ids = Changed.of_list (List.map Operation_id.to_string changed) in
+        retry_waits := List.fold_left (fun acc (id, _, next) ->
+          if Changed.mem (Operation_id.to_string id) ids && Option.is_some next.retry.not_before
+          then (id, next, None) :: acc else acc) (List.rev retained) updates;
+        Ok (not (Changed.is_empty ids))
   in
   (* Keep the earliest armed wake per owner. Use the existing observation interval
      to recheck live dispatch/rest dependencies while a retry is cooling.
@@ -1750,6 +1779,14 @@ let start_impl
       schedule_cooling_retry_wake
         ~delay:(Float.min (Env_config_keeper.KeeperKeepalive.sleep_chunk_sec ())
           (Float.max 0.0 (not_before -. t.now ())))
+  in
+  let queue_cutoff () =
+    let open Result.Syntax in
+    let* () = recover_operation_availability t in
+    let now = t.now () in
+    let* changed = revalidate_retry_waits ~claim_at:now () in
+    if changed then rearm_cooling_retry_wake ();
+    Ok now
   in
   (* While an availability fence is up, the Owner itself owns its recovery:
      the cooling-retry wake runs [Observe_runtime_retry_waits], which retries
@@ -2987,7 +3024,7 @@ let start_impl
              (match run_operation_read t ~label:"bind direct retry wait witness"
                  (fun () -> Chat_operation_store.direct_runtime_retry t.operation_store ~operation_id) with
               | Ok (Some current) when current = continuation ->
-                retry_waits := (operation_id, continuation, revalidate) ::
+                retry_waits := (operation_id, {retry=continuation; revalidate}, None) ::
                   List.filter (fun (id, _, _) -> not (Operation_id.equal id operation_id)) !retry_waits
               | Ok (Some _) | Ok None | Error _ -> ())
            | Ok _, None | Error _, _ -> ());
@@ -3132,12 +3169,14 @@ let start_impl
           else
           let prioritized = reject_if_shutdown shutdown_operation_id (fun () ->
             reject_if_stopping state (fun () ->
+              let open Result.Syntax in
+              let* now = queue_cutoff () in
               run_operation_command t ~label:"prioritize next Keeper operation" (fun () ->
                 match priority_predecessors with
                 | None -> Chat_operation_store.move_queued_to_front
-                    t.operation_store ~now:(t.now ()) ~operation_id
+                    t.operation_store ~now ~operation_id
                 | Some predecessors -> Chat_operation_store.move_queued_priority_cohort_to_front
-                    t.operation_store ~now:(t.now ()) ~operation_id ~predecessors)
+                    t.operation_store ~now ~operation_id ~predecessors)
                 |> Result.map (fun _ -> ()))) in
           (match prioritized with
            | Error error -> Eio.Promise.resolve resolve (Error error); loop state
@@ -3235,12 +3274,14 @@ let start_impl
         | Command (Move_queued_operation_to_end operation_id, resolve) ->
           let response =
             reject_if_stopping state (fun () ->
+              let open Result.Syntax in
+              let* now = queue_cutoff () in
               run_operation_command
                 t
                 ~label:"move queued Keeper chat operation to end"
                 (fun () ->
                    Chat_operation_store.move_queued_to_end
-                     t.operation_store
+                     t.operation_store ~now
                      ~operation_id)
               |> Result.map fst)
           in
@@ -3268,10 +3309,7 @@ let start_impl
                      Use one cutoff so a retry cannot become due between
                      checking its live wait and selecting the next operation. *)
                   let open Result.Syntax in
-                  let* () = recover_operation_availability t in
-                  let claim_at = t.now () in
-                  let* changed = revalidate_retry_waits ~claim_at () in
-                  if changed then rearm_cooling_retry_wake ();
+                  let* claim_at = queue_cutoff () in
                   run_operation_command
                     t
                     ~label:"claim next Keeper chat operation"

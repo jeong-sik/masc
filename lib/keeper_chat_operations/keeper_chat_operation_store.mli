@@ -352,6 +352,7 @@ val edit_queued
 
 val move_queued_to_end
   :  t
+  -> now:float
   -> operation_id:Operation.Operation_id.t
   -> (Operation.t, error) result
 
@@ -520,6 +521,14 @@ val defer_direct_runtime_retry :
 (** Atomically preserve the original operation input and frozen checkpoint/runtime
     authority in the existing semantic journal, and return the same operation to
     Queued. The caller must already have persisted the canonical checkpoint. *)
+(** Apply one Owner observation of all live retries. Return the ids
+    whose exact witnesses matched. Place their releases and elapsed
+    timers in previous queue order within the same transaction. *)
+val update_direct_runtime_retry_waits :
+  t -> now:float ->
+  (Operation.Operation_id.t * Semantic.runtime_retry * Semantic.runtime_retry) list ->
+  (Operation.Operation_id.t list, error) result
+
 val update_direct_runtime_retry_wait :
   t -> now:float -> operation_id:Operation.Operation_id.t ->
   observed:Semantic.runtime_retry -> replacement:Semantic.runtime_retry -> (bool, error) result

@@ -283,6 +283,182 @@ let test_runtime_retry_yields_to_waiting_input () = with_path (fun path ->
     claim_id 20. third;
     ignore (Store.succeed_running store ~now:21. ~operation_id:third ~outcome_ref:"third" |> ok)))
 
+type release = Retry_clock | Input_clock | Revalidation | Prioritized | Already_due
+
+let test_deadline_releases_once mode () =
+  let second = Operation.Operation_id.of_string "during-wait" |> string_ok in
+  let third = Operation.Operation_id.of_string "after-release" |> string_ok in
+  let released = continuation () in
+  let at = if mode = Already_due then 12. else 100. in
+  let retry = Semantic.runtime_retry ~not_before:(Some at) ~checkpoint:released.checkpoint
+      ~assignment_id:released.assignment_id ~failed_runtime_id:released.failed_runtime_id
+      ~next_runtime_id:released.next_runtime_id ~later_runtime_ids:released.later_runtime_ids |> string_ok in
+  let expect store now id =
+    match Store.claim_next store ~now |> ok with
+    | Some operation ->
+      check string "oldest eligible original" (Operation.Operation_id.to_string id)
+        (Operation.Operation_id.to_string operation.operation_id)
+    | None -> fail "queue unexpectedly empty"
+  in
+  with_path @@ fun path ->
+  with_open path (fun store ->
+    let original = admitted store in
+    (match mode with
+     | Input_clock ->
+       let restart = Semantic.input_restart ~attempt:1 ~earliest_start:at |> string_ok in
+       ignore (Store.defer_direct_input_restart store ~now:12. ~operation_id
+         ~execution_digest:original.execution_digest ~restart |> ok)
+     | Retry_clock | Revalidation | Prioritized | Already_due ->
+       ignore (defer store original retry |> ok));
+    ignore (Store.submit store ~now:20. ~operation_id:second ~source ~input |> ok));
+  with_open path (fun store ->
+    let before = (current store).sequence and recorded = execution store in
+    check bool "read-only eligibility probe" true (Store.has_claimable_queued store ~now:100. |> ok);
+    check bool "read does not consume the deadline" true (execution store = recorded);
+    (match mode with
+     | Revalidation ->
+       check bool "owner clears wait at deadline" true
+         (Store.update_direct_runtime_retry_wait store ~now:100. ~operation_id
+            ~observed:retry ~replacement:released |> ok)
+     | Prioritized -> ignore (Store.move_queued_to_front store ~now:100. ~operation_id |> ok)
+     | Already_due -> ()
+     | Retry_clock | Input_clock ->
+       Store.For_testing.fail_next_commit Fail_before_commit;
+       (match Store.claim_next store ~now:100. with
+        | Error (Store.Store_unavailable _) -> ()
+        | _ -> fail "aborted claim reported as committed");
+       Store.For_testing.clear_commit_fault ();
+       check bool "failed claim keeps the wait" true (execution store = recorded);
+       check int64 "failed claim keeps the position" before (current store).sequence);
+    match mode with
+    | Prioritized | Already_due -> expect store 100. operation_id
+    | Input_clock | Revalidation | Retry_clock ->
+      expect store 100. second;
+      check bool "released behind work queued while waiting" true
+        (Int64.compare (current store).sequence before > 0);
+      ignore (Store.succeed_running store ~now:101. ~operation_id:second ~outcome_ref:"second" |> ok));
+  match mode with
+  | Prioritized | Already_due -> ()
+  | Input_clock | Revalidation | Retry_clock ->
+    with_open path (fun store ->
+      let placed = current store in
+      ignore (Store.submit store ~now:102. ~operation_id:third ~source ~input |> ok);
+      expect store 103. operation_id;
+      check int64 "no second move after restart" placed.sequence (current store).sequence;
+      (match mode with
+       | Input_clock ->
+         check bool "input restart still bound" true
+           (Option.is_some (Store.begin_direct_input_restart store ~now:104. ~operation_id |> ok))
+       | _ -> Store.resume_direct_runtime_retry store ~now:104. ~operation_id ~observed:retry |> ok);
+      ignore (Store.succeed_running store ~now:105. ~operation_id ~outcome_ref:"resumed" |> ok);
+      expect store 106. third)
+;;
+
+let test_same_deadline_keeps_queue_order () = with_path @@ fun path ->
+  let id name = Operation.Operation_id.of_string name |> string_ok in
+  let older = id "z-first" and newer = id "a-second" in
+  let submit store now operation_id =
+    Store.submit store ~now ~operation_id ~source ~input |> ok |> ignore in
+  let take store now wanted =
+    match Store.claim_next store ~now |> ok with
+    | None -> fail "no eligible work"
+    | Some row ->
+      check bool "FIFO by position, not scope" true
+        (Operation.Operation_id.equal wanted row.operation_id);
+      row in
+  with_open path (fun store ->
+    let wait now id =
+      submit store now id;
+      let row = take store (now +. 1.) id in
+      let restart = Semantic.input_restart ~attempt:1 ~earliest_start:100. |> string_ok in
+      Store.defer_direct_input_restart store ~now:(now +. 2.) ~operation_id:id
+        ~execution_digest:row.execution_digest ~restart |> ok |> ignore in
+    wait 10. older;
+    wait 20. newer;
+    submit store 30. operation_id);
+  with_open path (fun store ->
+    ignore (take store 100. operation_id);
+    ignore (Store.succeed_running store ~now:101. ~operation_id ~outcome_ref:"waiting" |> ok);
+    ignore (take store 102. older);
+    ignore (Store.begin_direct_input_restart store ~now:103. ~operation_id:older |> ok);
+    ignore (Store.succeed_running store ~now:104. ~operation_id:older ~outcome_ref:"first" |> ok);
+    ignore (take store 105. newer))
+;;
+
+let test_operator_order_and_live_extension extend () = with_path (fun path ->
+  let waiting = continuation () in
+  let retry at = Semantic.runtime_retry ~not_before:(Some at) ~checkpoint:waiting.checkpoint
+    ~assignment_id:waiting.assignment_id ~failed_runtime_id:waiting.failed_runtime_id
+    ~next_runtime_id:waiting.next_runtime_id ~later_runtime_ids:waiting.later_runtime_ids |> string_ok in
+  let peer = Operation.Operation_id.of_string "manual-peer" |> string_ok in
+  with_open path (fun store ->
+    let first = admitted store in
+    ignore (defer store first (retry 100.) |> ok);
+    ignore (Store.submit store ~now:20. ~operation_id:peer ~source ~input |> ok);
+    if extend then (
+      ignore (Store.move_queued_to_front store ~now:100. ~operation_id:peer |> ok);
+      check bool "moving a peer preserves the exact live witness" true
+        (Store.update_direct_runtime_retry_wait store ~now:101. ~operation_id
+           ~observed:(retry 100.) ~replacement:(retry 200.) |> ok);
+      ignore (Store.claim_next store ~now:102. |> ok);
+      ignore (Store.succeed_running store ~now:103. ~operation_id:peer ~outcome_ref:"peer" |> ok);
+      check bool "extension still blocks" true (Store.claim_next store ~now:199. |> ok = None))
+    else (
+      ignore (Store.move_queued_to_end store ~now:100. ~operation_id:peer |> ok);
+      let first = Store.claim_next store ~now:101. |> ok |> Option.get in
+      check bool "manual last stays last" true (Operation.Operation_id.equal operation_id first.operation_id))))
+;;
+
+let test_mixed_waits_commit_in_sequence () = with_path (fun path ->
+  let id s = Operation.Operation_id.of_string s |> string_ok in
+  let oldest = id "zz-input" and middle = id "z-middle" and newest = id "a-newest" in
+  let submit store now operation_id =
+    Store.submit store ~now ~operation_id ~source ~input |> ok |> ignore in
+  let take store now id =
+    let row = Store.claim_next store ~now |> ok |> Option.get in
+    check bool "expected execution" true (Operation.Operation_id.equal row.operation_id id);
+    row in
+  let updates = with_open path (fun store ->
+    submit store 1. oldest;
+    let claimed = take store 2. oldest in
+    let restart = Semantic.input_restart ~attempt:1 ~earliest_start:100. |> string_ok in
+    Store.defer_direct_input_restart store ~now:3. ~operation_id:oldest
+      ~execution_digest:claimed.execution_digest ~restart |> ok |> ignore;
+    let defer now operation_id =
+      submit store now operation_id;
+      let claimed = take store (now +. 1.) operation_id in
+      let ready = continuation ~bytes:(Operation.Operation_id.to_string operation_id) () in
+      let waiting = Semantic.runtime_retry ~not_before:(Some 100.) ~checkpoint:ready.checkpoint
+        ~assignment_id:ready.assignment_id ~failed_runtime_id:ready.failed_runtime_id
+        ~next_runtime_id:ready.next_runtime_id ~later_runtime_ids:ready.later_runtime_ids |> string_ok in
+      ignore (Store.defer_direct_runtime_retry store ~now:(now +. 2.) ~operation_id
+        ~execution_digest:claimed.execution_digest ~continuation:waiting |> ok);
+      operation_id, waiting, ready in
+    let b = defer 10. middle in
+    let c = defer 20. newest in
+    submit store 30. operation_id;
+    [c;b]) in
+  let sequence store id = (Store.get store id |> ok |> Option.get).sequence in
+  with_open path (fun store ->
+    let positions () = List.map (sequence store) [oldest; middle; newest] in
+    let before = positions () in
+    Store.For_testing.fail_next_commit Fail_before_commit;
+    rejected (Store.update_direct_runtime_retry_waits store ~now:100. updates);
+    Store.For_testing.clear_commit_fault ();
+    check (list int64) "rollback keeps every position" before (positions ());
+    check int "all exact witnesses survive rollback" 2
+      (List.length (Store.update_direct_runtime_retry_waits store ~now:100. updates |> ok));
+    let release = positions () in
+    check int "repeat observation is stale" 0
+      (List.length (Store.update_direct_runtime_retry_waits store ~now:101. updates |> ok));
+    check (list int64) "stale batch cannot move originals again" release (positions ()));
+  with_open path (fun store ->
+    let order = List.map (sequence store) [operation_id; oldest; middle; newest] in
+    check (list int64) "release follows queue order, not callback or scope order"
+      (List.sort_uniq Int64.compare order) order;
+    ignore (take store 102. operation_id)))
+;;
+
 let test_runtime_dependency_release_takes_a_new_place () = with_path (fun path ->
   with_open path (fun store ->
     let first = admitted store in
@@ -521,6 +697,15 @@ let test_official_checkpoint_retains_session_input_and_cancel_boundary () = with
     check bool "cancel removes resume authority" true (Store.direct_checkpoint store ~operation_id |> ok = None)))
 
 let () = run "Keeper direct runtime continuation" ["durable owner journal", [
+  test_case "move to end takes effect after release" `Quick (test_operator_order_and_live_extension false);
+  test_case "priority cannot invalidate the live recheck" `Quick (test_operator_order_and_live_extension true);
+  test_case "revalidation and timer releases share a transaction" `Quick test_mixed_waits_commit_in_sequence;
+  test_case "simultaneous timers retain queue order" `Quick test_same_deadline_keeps_queue_order;
+  test_case "retry deadline releases once across reopen" `Quick (test_deadline_releases_once Retry_clock);
+  test_case "input deadline releases once across reopen" `Quick (test_deadline_releases_once Input_clock);
+  test_case "owner revalidates a due retry before claim" `Quick (test_deadline_releases_once Revalidation);
+  test_case "manual priority survives expiry" `Quick (test_deadline_releases_once Prioritized);
+  test_case "an already due requeue moves only once" `Quick (test_deadline_releases_once Already_due);
   test_case "runtime retry yields once to waiting input" `Quick test_runtime_retry_yields_to_waiting_input;
   test_case "runtime dependency release takes a new place once" `Quick test_runtime_dependency_release_takes_a_new_place;
   test_case "official checkpoint preserves original conversation without native replay" `Quick test_official_checkpoint_retains_session_input_and_cancel_boundary;

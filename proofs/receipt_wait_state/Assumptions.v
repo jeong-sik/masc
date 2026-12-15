@@ -48,3 +48,9 @@ Print Assumptions Episode.undelivered_notice_counterexample.
 Print Assumptions Admission.claimable_iff.
 Print Assumptions Admission.retain_iff.
 Print Assumptions Admission.release_once.
+Print Assumptions Admission.tail_iff.
+Print Assumptions Admission.durable_release.
+Print Assumptions Admission.revalidated_control.
+Print Assumptions Admission.timed_iff.
+Print Assumptions Admission.observed_once.
+Print Assumptions Admission.witness_iff.

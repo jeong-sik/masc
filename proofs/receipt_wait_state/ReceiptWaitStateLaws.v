@@ -2186,4 +2186,102 @@ Theorem release_once was now :
   (release_at_tail was now = true <-> was = false /\ now = true) /\
   release_at_tail now now = false.
 Proof. destruct was, now; cbv; intuition congruence. Qed.
+(** One cutoff for the stored deadline and the last committed revision.
+    Moving a released row records the observation without altering the
+    deadline that the Owner's exact witness compares. *)
+Definition observe {T : Type} (lt : T -> T -> bool) (phase_of : bool -> phase)
+    (placed_at now deadline : T) :=
+  (phase_of (lt now deadline), lt placed_at deadline).
+
+(** A persisted timer distinguishes a newly eligible row from one
+    already assigned its final place. *)
+Inductive placement := Blocked | In_place | Join_tail.
+
+Definition place aw p (scheduled : bool) :=
+  if claimable aw p then
+    if scheduled then Join_tail else In_place
+  else Blocked.
+
+Definition move before after :=
+  release_at_tail
+    (match before with In_place => true | Blocked | Join_tail => false end)
+    (match after with Blocked => false | In_place | Join_tail => true end).
+
+Theorem tail_iff obs p scheduled :
+  place (derive_awaiting obs) p scheduled = Join_tail <->
+  ~ In Obs_pending obs /\ open_phase p = true /\ scheduled = true.
+Proof.
+  rewrite <- and_assoc, <- claimable_iff.
+  unfold place. destruct (claimable (derive_awaiting obs) p), scheduled;
+    intuition congruence.
+Qed.
+
+Theorem durable_release aw p :
+  claimable aw p = true ->
+  place aw p true = Join_tail /\
+  place aw p false = In_place /\
+  move (place aw p true) (place aw p false) = true /\
+  move (place aw p false) (place aw p false) = false.
+Proof. intro H. unfold place. rewrite H. repeat split. Qed.
+
+Theorem revalidated_control :
+  release_at_tail (claimable Aw_no_receipts (Retry false))
+                  (claimable Aw_no_receipts Plain) = false /\
+  move (place Aw_no_receipts (Retry false) true)
+       (place Aw_no_receipts Plain false) = true /\
+  move (place Aw_receipt_pending (Retry false) true)
+       (place Aw_receipt_pending Plain false) = false.
+Proof. repeat split. Qed.
+Theorem timed_iff {T : Type} (lt : T -> T -> bool) placed_at now deadline mk obs :
+  (mk = Retry \/ mk = Restart_input) ->
+  let '(p, scheduled) := observe lt mk placed_at now deadline in
+  place (derive_awaiting obs) p scheduled = Join_tail <->
+    ~ In Obs_pending obs /\ lt placed_at deadline = true /\ lt now deadline = false.
+Proof.
+  intros [-> | ->]; unfold observe; rewrite tail_iff; cbn [open_phase];
+    rewrite negb_true_iff; tauto.
+Qed.
+
+Theorem observed_once {T : Type} (lt : T -> T -> bool) now deadline mk obs :
+  (mk = Retry \/ mk = Restart_input) ->
+  let '(p, scheduled) := observe lt mk now now deadline in
+  place (derive_awaiting obs) p scheduled <> Join_tail.
+Proof.
+  intro Shape. pose proof (timed_iff lt now now deadline mk obs Shape) as H.
+  unfold observe in *. intro E. apply H in E. intuition congruence.
+Qed.
+(** After an uncertain commit the durable retry, including its deadline,
+    selects the callback. An unchanged replacement has the same durable
+    authority as success. Prefer the new callback and invoke only one. *)
+Inductive choice := Discard | Prior | Replacement.
+Definition witness {T : Type} (eqb : T -> T -> bool)
+    (old : T) (proposed current : option T) :=
+  match current with
+  | None => Discard
+  | Some x =>
+    let prior := if eqb x old then Prior else Discard in
+    match proposed with
+    | None => prior
+    | Some y => if eqb x y then Replacement else prior
+    end
+  end.
+
+Theorem witness_iff {T : Type} (eqb : T -> T -> bool)
+    (exact : forall x y, eqb x y = true <-> x = y) old proposed current :
+  (witness eqb old proposed current = Replacement <->
+     current = proposed /\ current <> None) /\
+  (witness eqb old proposed current = Prior <->
+     current = Some old /\ proposed <> Some old) /\
+  (witness eqb old proposed current = Discard <->
+     current = None \/ (current <> Some old /\ current <> proposed)).
+Proof.
+  assert (diff : forall x y, eqb x y = false -> x <> y)
+      by (intros x y H E; apply (proj2 (exact _ _)) in E; congruence).
+  unfold witness. destruct current as [c|]; [|intuition congruence].
+  destruct (eqb c old) eqn:Old;
+    [apply (proj1 (exact _ _)) in Old|apply diff in Old];
+    destruct proposed as [p|]; try solve [intuition congruence].
+  all: destruct (eqb c p) eqn:New;
+    [apply (proj1 (exact _ _)) in New|apply diff in New]; intuition congruence.
+Qed.
 End Admission.

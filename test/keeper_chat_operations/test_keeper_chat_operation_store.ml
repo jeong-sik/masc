@@ -225,7 +225,7 @@ let test_fifo_edit_move_cancel () =
     (String.equal second.admission_digest edited.admission_digest);
   check bool "execution digest changes after edit" false
     (String.equal second.execution_digest edited.execution_digest);
-  let moved = store_ok (Store.move_queued_to_end store ~operation_id:first_id) in
+  let moved = store_ok (Store.move_queued_to_end store ~now:3.5 ~operation_id:first_id) in
   check bool "move allocates a later sequence" true
     (Int64.compare moved.sequence first.sequence > 0);
   let cancelled = store_ok (Store.cancel_queued store ~now:4.0 ~operation_id:third_id) in
@@ -658,7 +658,7 @@ let test_direct_request_history_pages_original_admissions () =
     | Some cursor -> cursor
     | None -> fail "the older same-time request was lost"
   in
-  ignore (store_ok (Store.move_queued_to_end store ~operation_id:lead) : Operation.t);
+  ignore (store_ok (Store.move_queued_to_end store ~now:5. ~operation_id:lead) : Operation.t);
   let second = read ~before:next ~limit:1 () in
   check rows "queue reorder leaves the cursor stable"
     ["request-a", "Queued", None] (entries second);
@@ -744,7 +744,7 @@ let test_indexed_request_history_catches_up_across_reorder_and_admission () =
       fail "one sequence slice was incorrectly presented as a complete history"
   in
   check_behind index ~sender:"peer";
-  ignore (store_ok (Store.move_queued_to_end store ~operation_id:(id "original-z")) : Operation.t);
+  ignore (store_ok (Store.move_queued_to_end store ~now:10. ~operation_id:(id "original-z")) : Operation.t);
   submit store ~now:6. ~sender:"peer" "late-and-backdated";
   let rows = list (triple string string (option (float 0.))) in
   let index = settle_index 10 index ~scan_limit:1 in

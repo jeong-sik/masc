@@ -2047,7 +2047,7 @@ let test_cooling_retry_readiness_refreshes_on_wake () =
     (Chat_operation.Operation_id.equal operation_id resumed.operation_id)
 ;;
 
-let test_claim_observes_extended_retry_before_timer () =
+let test_claim_observes_extended_retry_before_timer ?(priority = `Normal) () =
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
   let clock = Eio_mock.Clock.make () in
   Eio_context.with_test_env ~sw ~net:env#net
@@ -2083,6 +2083,10 @@ let test_claim_observes_extended_retry_before_timer () =
   now := 100.;
   let other = operation_id "kmsg-other-ready" in
   submit other;
+  (match priority with
+   | `Normal -> ()
+   | `End -> ignore (Owner.move_queued_operation_to_end owner other |> owner_ok)
+   | `Next -> ignore (Owner.run_next_operation owner ~operation_id:other ~observed:None |> owner_ok));
   check bool "the independent message is claimed first" true
     (Chat_operation.Operation_id.equal (claim ()).operation_id other);
   let pending = Owner.direct_runtime_retry owner ~operation_id:original |> owner_ok |> Option.get in
@@ -2094,6 +2098,126 @@ let test_claim_observes_extended_retry_before_timer () =
   now := 200.;
   check bool "the original becomes claimable at the new deadline" true
     (Chat_operation.Operation_id.equal (claim ()).operation_id original)
+;;
+
+let test_mixed_retry_release_order () =
+  Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
+  let clock = Eio_mock.Clock.make () in
+  Eio_context.with_test_env ~sw ~net:env#net
+    ~clock:(clock :> float Eio.Time.clock_ty Eio.Resource.t)
+    ~mono_clock:env#mono_clock @@ fun () ->
+  let now = ref 42. in
+  let owner = start_owner_with_executor_ready ~now:(fun () -> !now)
+      ~operation_ready:(fun ~keeper_name:_ -> true) ~sw
+      ~store:{replace=(fun _ -> Ok ()); remove=(fun _ -> Ok ())}
+      ~operation_executor:None ~keeper_name:"retry-mixed-order"
+      ~initial_meta:(Some (make_meta "retry-mixed-order")) () |> owner_ok in
+  let submit id =
+    Owner.submit_operation owner ~operation_id:id ~source:operation_source
+      ~input:(operation_input "shared deadline") |> owner_ok |> ignore in
+  let take id =
+    let claimed = Owner.claim_next_operation owner |> owner_ok |> Option.get in
+    check string "previous queue order" (Chat_operation.Operation_id.to_string id)
+      (Chat_operation.Operation_id.to_string claimed.operation_id);
+    claimed.execution_digest in
+  let input = operation_id "kmsg-z-stall" in
+  submit input;
+  let restart = Keeper_semantic_execution.input_restart ~attempt:1 ~earliest_start:100.
+    |> Result.get_ok in
+  Owner.defer_direct_input_restart owner ~operation_id:input ~execution_digest:(take input)
+    ~restart |> owner_ok |> ignore;
+  let defer name =
+    let id = operation_id name in
+    submit id;
+    let checkpoint = Keeper_checkpoint_ref.of_persisted
+        ~trace_id:(Keeper_id.Trace_id.of_string "retry-mixed-order" |> Result.get_ok)
+        ~turn_count:1 ~sha256:(Keeper_checkpoint_ref.sha256_of_canonical_bytes name) |> Result.get_ok in
+    let retry not_before = Keeper_semantic_execution.runtime_retry ~not_before
+        ~checkpoint ~assignment_id:"lane" ~failed_runtime_id:"one"
+        ~next_runtime_id:"two" ~later_runtime_ids:[] |> Result.get_ok in
+    let rec retry_wait ~now ~observed:_ =
+      if now < 100. then Ok Owner.Keep_retry_wait
+      else Ok (Owner.Update_retry_wait {replacement=retry None; next_wait=retry_wait}) in
+    Owner.defer_direct_runtime_retry ~retry_wait owner ~operation_id:id
+      ~execution_digest:(take id) ~continuation:(retry (Some 100.)) |> owner_ok |> ignore;
+    id, retry None in
+  let b, saved = defer "kmsg-b-older" in
+  let a, _ = defer "kmsg-a-newer" in
+  let fresh = operation_id "kmsg-fresh" in
+  submit fresh;
+  let finish id = ignore (Owner.succeed_running_operation owner ~operation_id:id
+      ~outcome_ref:"ok" |> owner_ok) in
+  now := 100.;
+  ignore (take fresh); finish fresh;
+  ignore (take input);
+  ignore (Owner.begin_direct_input_restart owner ~operation_id:input |> owner_ok);
+  finish input;
+  ignore (take b);
+  Owner.resume_direct_runtime_retry owner ~operation_id:b ~observed:saved |> owner_ok;
+  finish b;
+  ignore (take a)
+;;
+
+let test_batch_commit_recovery after_commit () =
+  Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
+  let clock = Eio_mock.Clock.make () in
+  Eio_context.with_test_env ~sw ~net:env#net
+    ~clock:(clock :> float Eio.Time.clock_ty Eio.Resource.t)
+    ~mono_clock:env#mono_clock @@ fun () ->
+  let now = ref 42. in
+  let owner = start_owner_with_executor_ready ~now:(fun () -> !now)
+      ~operation_ready:(fun ~keeper_name:_ -> true) ~sw
+      ~store:{replace=(fun _ -> Ok ()); remove=(fun _ -> Ok ())}
+      ~operation_executor:None ~keeper_name:"retry-recovery"
+      ~initial_meta:(Some (make_meta "retry-recovery")) () |> owner_ok in
+  let defer id extend =
+    Owner.submit_operation owner ~operation_id:id ~source:operation_source
+      ~input:(operation_input "retry after an uncertain transaction") |> owner_ok |> ignore;
+    let row = Owner.claim_next_operation owner |> owner_ok |> Option.get in
+    let checkpoint = Keeper_checkpoint_ref.of_persisted
+        ~trace_id:(Keeper_id.Trace_id.of_string "retry-recovery" |> Result.get_ok)
+        ~turn_count:1 ~sha256:(Keeper_checkpoint_ref.sha256_of_canonical_bytes
+          (Chat_operation.Operation_id.to_string id)) |> Result.get_ok in
+    let retry not_before = Keeper_semantic_execution.runtime_retry ~not_before
+        ~checkpoint ~assignment_id:"lane" ~failed_runtime_id:"one"
+        ~next_runtime_id:"two" ~later_runtime_ids:[] |> Result.get_ok in
+    let keep ~now:_ ~observed:_ = Ok Owner.Keep_retry_wait in
+    let wait ~now ~observed:_ =
+      if now < 100. then Ok Owner.Keep_retry_wait
+      else
+        let next_wait ~now ~observed:_ =
+          if now < 200. then Ok Owner.Keep_retry_wait
+          else Ok (Owner.Update_retry_wait {replacement=retry (Some 300.); next_wait=keep})
+        in
+        Ok (Owner.Update_retry_wait
+          {replacement=retry (if extend then Some 200. else None); next_wait})
+    in
+    Owner.defer_direct_runtime_retry ~retry_wait:wait owner ~operation_id:id
+      ~execution_digest:row.execution_digest ~continuation:(retry (Some 100.)) |> owner_ok |> ignore in
+  let a = operation_id "kmsg-recover-a" and b = operation_id "kmsg-recover-b" in
+  defer a true; defer b false;
+  now := 100.;
+  let module Fault = Keeper_chat_operation_store.For_testing in
+  Fun.protect ~finally:Fault.clear_commit_fault (fun () ->
+    Fault.fail_next_commit (if after_commit then Fail_after_commit else Fail_before_commit);
+    match Owner.claim_next_operation owner with
+    | Error _ -> ()
+    | Ok _ -> fail "uncertain claim reported success");
+  now := 101.;
+  let claimed = Owner.claim_next_operation owner |> owner_ok |> Option.get in
+  check bool "the released peer wins" true (Chat_operation.Operation_id.equal b claimed.operation_id);
+  let observed = Owner.direct_runtime_retry owner ~operation_id:b |> owner_ok |> Option.get in
+  Owner.resume_direct_runtime_retry owner ~operation_id:b ~observed |> owner_ok;
+  ignore (Owner.succeed_running_operation owner ~operation_id:b ~outcome_ref:"peer" |> owner_ok);
+  now := 200.;
+  check bool "recovered callback extends the wait a second time" true
+    (Owner.claim_next_operation owner |> owner_ok = None);
+  check (option (float 0.)) "the second extension is durable" (Some 300.)
+    (Owner.operation_projection owner).next_runtime_retry_wake;
+  now := 300.;
+  let resumed = Owner.claim_next_operation owner |> owner_ok |> Option.get in
+  check bool "original runs after the second deadline" true
+    (Chat_operation.Operation_id.equal resumed.operation_id a)
 ;;
 
 let test_retry_read_failure_recovers_and_rearms_after_deadline () =
@@ -9059,7 +9183,15 @@ let () =
         ; test_case "cooling retry publishes readiness on wake" `Quick
             test_cooling_retry_readiness_refreshes_on_wake
         ; test_case "claim respects a later retry before the timer fires" `Quick
-            test_claim_observes_extended_retry_before_timer
+            (test_claim_observes_extended_retry_before_timer ~priority:`Normal)
+        ; test_case "retry observers survive rollback" `Quick (test_batch_commit_recovery false)
+        ; test_case "retry observers survive lost acknowledgement" `Quick (test_batch_commit_recovery true)
+        ; test_case "mixed owner releases keep original order" `Quick
+            test_mixed_retry_release_order
+        ; test_case "move to end observes a retry extension" `Quick
+            (test_claim_observes_extended_retry_before_timer ~priority:`End)
+        ; test_case "run next observes a retry extension" `Quick
+            (test_claim_observes_extended_retry_before_timer ~priority:`Next)
         ; test_case
             "an interrupt ends a turn waiting on its own owner"
             `Quick

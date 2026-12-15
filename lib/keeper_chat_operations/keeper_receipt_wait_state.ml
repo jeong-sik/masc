@@ -43,35 +43,40 @@ module Semantic = Keeper_semantic_execution
 
 (* The recovery origin determines which evidence matters. Project times
    here, so equality with the deadline is already eligible. *)
-let admission_phase ~now (phase : Semantic.phase) =
+let admission_phase ~now ~placed_at (phase : Semantic.phase) =
+  let observe f = Admission.observe (fun a b -> Float.compare a b < 0) f placed_at now in
   match phase with
-  | Preparation_wait _ -> Admission.Preparing
-  | Suspended _ -> Admission.Saved
+  | Preparation_wait _ -> Admission.Preparing, false
+  | Suspended _ -> Admission.Saved, false
   | Recovering {origin; _} ->
     (match origin with
-     | Checkpointed _ | Official_checkpointed _ -> Admission.Saved
-     | Gate_binding _ -> Admission.Binding
-     | Input_wait _ -> Admission.Await_input
-     | Gate_wait gate -> Admission.Gate (Option.is_some gate.resolution)
-     | Runtime_retry retry ->
-       Admission.Retry (Option.fold ~none:false ~some:(fun at -> at > now) retry.not_before)
-     | Input_restart restart -> Admission.Restart_input (restart.earliest_start > now)
-     | Unconfirmed_sources | Confirmed_undispatched | Interrupted_execution -> Admission.Plain)
+     | Checkpointed _ | Official_checkpointed _ -> Admission.Saved, false
+     | Gate_binding _ -> Admission.Binding, false
+     | Input_wait _ -> Admission.Await_input, false
+     | Gate_wait gate -> Admission.Gate (Option.is_some gate.resolution), false
+     | Runtime_retry {not_before=None; _} -> Admission.Retry false, false
+     | Runtime_retry {not_before=Some at; _} -> observe (fun early -> Admission.Retry early) at
+     | Input_restart restart ->
+       observe (fun early -> Admission.Restart_input early) restart.earliest_start
+     | Unconfirmed_sources | Confirmed_undispatched | Interrupted_execution -> Admission.Plain, false)
   | Preparing | Ready | Running | Preparing_checkpoint _ | Resuming_runtime_retry _
-  | Resuming_gate _ | Settled _ -> Admission.Plain
+  | Resuming_gate _ | Settled _ -> Admission.Plain, false
 ;;
 
-let claimable ~now (execution : Semantic.t) =
+type placement = Admission.placement = Blocked | In_place | Join_tail
+
+let placement ~now (execution : Semantic.t) =
+  let phase, scheduled = admission_phase ~now ~placed_at:execution.updated_at execution.phase in
   let receipts = List.map obligation_to_laws execution.receipt_obligations in
-  Admission.claimable (Laws.derive_awaiting receipts) (admission_phase ~now execution.phase)
+  Admission.place (Laws.derive_awaiting receipts) phase scheduled
 ;;
 
-let release_at_tail ~before ~after = Admission.release_at_tail before after
+let release_at_tail ~before ~after = Admission.move before after
 
 let requeue_on_restart ~now (execution : Semantic.t option) =
   match execution with
   | None -> false
-  | Some row -> Admission.retain (admission_phase ~now row.phase)
+  | Some row -> Admission.retain (fst (admission_phase ~now ~placed_at:row.updated_at row.phase))
 ;;
 
 type task =

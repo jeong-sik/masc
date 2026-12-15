@@ -183,3 +183,80 @@ Theorem queue_only_control :
   select false [make 4 C.Role_batch_member A.Plain []] = None.
 Proof. repeat split; reflexivity. Qed.
 End Claim.
+
+(** One read of the clock and one ordered snapshot of queued originals.
+    The bit is present for a stored retry deadline or nonzero input
+    restart time. [clear] models the successful CAS in the transaction.
+    A second scan at this same time must leave the order unchanged. *)
+From Coq Require Import Sorting.Permutation.
+Module Clock.
+Definition item := (Claim.row * bool)%type.
+Definition due (i : item) :=
+  let x := fst i in
+  match A.place (R.derive_awaiting (Claim.ledger x)) (Claim.phase x) (snd i) with
+  | A.Join_tail => true
+  | A.Blocked | A.In_place => false
+  end.
+Definition clear (i : item) : item := (fst i, false).
+Definition keep i := negb (due i).
+Definition settle rows := filter keep rows ++ map clear (filter due rows).
+Definition heads rows := map fst (settle rows).
+
+Theorem clearing i :
+  due i = true ->
+  let x := fst i in
+  ~ In R.Obs_pending (Claim.ledger x) /\ A.open_phase (Claim.phase x) = true /\
+  (Claim.role x <> C.Role_batch_member -> Claim.eligible x = true) /\
+  due (clear i) = false.
+Proof.
+  unfold due. set (x := fst i).
+  destruct (A.place _ _ _) eqn:E; try discriminate.
+  apply A.tail_iff in E. intros _. destruct E as (P & O & _).
+  split; [exact P|]. split; [exact O|]. split.
+  - intro H. apply Claim.eligible_iff. auto.
+  - unfold clear. simpl. unfold A.place.
+    destruct (A.claimable _ _); reflexivity.
+Qed.
+
+Theorem preserves_rows rows :
+  Permutation.Permutation (heads rows) (map fst rows).
+Proof.
+  unfold heads, settle. rewrite map_app, map_map.
+  induction rows as [|i tail IH]; simpl; [constructor|].
+  unfold keep in *. destruct (due i); simpl.
+  - rewrite <- Permutation.Permutation_middle. constructor. exact IH.
+  - constructor. exact IH.
+Qed.
+
+Theorem stable rows :
+  Forall (fun i => due i = false) (settle rows).
+Proof.
+  apply Forall_app. split; apply Forall_forall; intros i H.
+  - apply filter_In in H. destruct H as [_ H]. apply negb_true_iff in H; exact H.
+  - apply in_map_iff in H. destruct H as (old & <- & Was).
+    apply filter_In in Was. destruct (clearing _ (proj2 Was)) as (_ & _ & _ & No). exact No.
+Qed.
+
+Theorem never_moves_twice rows :
+  settle (settle rows) = settle rows.
+Proof.
+  assert (Fixed : forall xs, Forall (fun i => due i = false) xs -> settle xs = xs).
+  { intros xs H. unfold settle, keep. induction H; simpl; [reflexivity|].
+    rewrite H; simpl. rewrite IHForall. reflexivity. }
+  apply Fixed. apply stable.
+Qed.
+
+Theorem late_scan retry peer later :
+  due retry = true -> due peer = false -> due later = false ->
+  Claim.eligible (fst peer) = true -> Claim.eligible (fst retry) = true ->
+  settle [retry;peer] = [peer; clear retry] /\
+  Claim.first (heads [retry;peer]) = Some (fst peer) /\
+  Claim.first (heads [clear retry;later]) = Some (fst retry) /\
+  Claim.first (map fst [retry;peer]) = Some (fst retry).
+Proof.
+  intros T P L Choose Resume.
+  unfold heads, settle, keep; simpl; rewrite T, P, L;
+    destruct (clearing _ T) as (_ & _ & _ & Cleared);
+    rewrite Cleared; simpl; rewrite Choose, Resume; intuition congruence.
+Qed.
+End Clock.

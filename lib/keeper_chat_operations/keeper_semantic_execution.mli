@@ -210,6 +210,10 @@ type error =
           record. *)
   | Revision_exhausted
 
+(** Consume an elapsed timer on a queued continuation, preserving the
+    admitted identity and checkpoint. Commit with its new queue sequence. *)
+val consume_due_wait : now:float -> t -> (t, error) result
+
 type action =
   | Confirm_sources
   | Begin_execution

@@ -117,7 +117,9 @@ val scan_dir : config_root:string -> directory_scan
 
 val save_atomic : config_root:string -> t -> (unit, string) result
 (** Validate non-blank [name], unique non-blank [goals] and
-    [required_identities], and check names given once, ensure
+    [required_identities], and check names given once. Then read the text
+    about to be written with {!parse_toml}, and refuse it when it does not
+    read, such as a value holding bytes that are not UTF-8. Only then ensure
     [<config_root>/groups] exists, and write via [Fs_compat.save_file_atomic]. *)
 
 type create_error =

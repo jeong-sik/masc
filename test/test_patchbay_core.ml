@@ -272,8 +272,11 @@ let test_group_toml_check_tables () =
                     true
                     (String.starts_with ~prefix:"the group file would not read back" reason);
                   Alcotest.(check bool)
-                    (label ^ " leaves no file") false
-                    (Sys.file_exists (Keeper_group_config.group_file_path ~config_root ~id))))
+                    (label ^ " is told in a reason that is UTF-8 text") true
+                    (String.is_valid_utf_8 reason);
+                  Alcotest.(check bool)
+                    (label ^ " leaves nothing on disk") false
+                    (Sys.file_exists (Keeper_group_config.groups_dir ~config_root))))
         [ ("an argv word that is not UTF-8", { group with checks = [ raw_word ] });
           ("a group name that is not UTF-8", { group with name = "Page " ^ not_utf8 }) ]);
   let expect_schema_toml label toml =

@@ -33,7 +33,7 @@ related: ["the-radio-station-reads-a-book-for-fifteen-minutes-then-plays-one-son
 
 - 수신기 페이지(`addons/radio/site/app.js`)는 `/events` SSE 와 `/on-air` 로 지금 나오는 구간을 받는다.
 - `/on-air` 의 `up_next` 는 아직 나가지 않은 구간의 id·종류·제목을 공개한다(`air.py` 의 `public_on_air`).
-- 멘트·안내 기록(`script_history`)은 `started_at IS NOT NULL AND TRIM(COALESCE(text, '')) != ''` 를 본다. 곡 목록(`playlist`)은 일반 곡의 `started_at` 과 방송국 안내 뒤 실제 연주가 시작된 시각(`interludes.music_at`)을 구분한다.
+- 멘트·안내 기록(`script_history`)은 `started_at IS NOT NULL AND TRIM(COALESCE(text, '')) != ''` 를 본다. 곡 목록(`playlist`)은 일반 곡의 `started_at` 과 방송국 안내 뒤 연주가 시작되도록 미리 정한 시각(`interludes.music_at`)을 구분한다.
 - 곡 구간의 `text` 는 진행자가 들을 대목(`listen_for`)을 줄 때만 채워진다. 대기 채움·Auto-DJ·곡만 트는 경로의 곡은 `text` 가 비어 있다.
 - 곡 행(`store.py` 의 `tracks`)에는 `artist` 와 `title` 이 자유 문자열로만 있다. MusicBrainz ID 같은 식별자는 없다.
 - 멘트는 `segments.text` 에 있다. 원고(`scripted`)는 검수를 거쳐, 즉흥 발화(`ad_lib`)는 검수 없이 `queued` 로 들어간다. 앞 구간이 끝나면 `playing` 이 된다. 그래서 멘트 글은 방송 전에 이미 있다.

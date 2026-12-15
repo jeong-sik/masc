@@ -1639,6 +1639,8 @@ class StationConfig:
             snapshot.pop("require_station_music_choice")
         if not cooldown:
             snapshot.pop("song_cooldown_hours")
+        if not pickup_hold:
+            snapshot.pop("panel_pickup_hold_seconds")
         if excerpt_hours is None:
             snapshot.pop("fallback_excerpt_cooldown_hours")
         if not cfg.studio:

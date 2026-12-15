@@ -12,7 +12,7 @@ ADDONS = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ADDONS / "radio"), str(ADDONS)]
 
 from air import AirEngine
-from models import LiveConfig, PlaybackMode
+from models import LiveConfig, PlaybackMode, SegmentStatus
 from station_breaks import Rotation, StationBreaks, StationClip
 from store import RadioStore
 from traffic import KST, LIFETIME, TrafficDesk, parse, read_plan
@@ -400,7 +400,8 @@ title = "Afternoon"
         self.air.stage_active_fn = lambda *_: True
         await self.refresh()
         self.air.stage_active_fn = None
-        with patch.object(self.store, "panel_pickup_pending", return_value=True):
+        with patch.object(self.store, "panel_pickup",
+                          return_value={"status": SegmentStatus.PLAYING, "ends_at": None}):
             await self.refresh()
         self.fetch.assert_not_awaited()
 

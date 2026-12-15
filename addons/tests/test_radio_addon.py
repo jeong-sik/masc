@@ -8495,6 +8495,18 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertEqual(self.store.current_segment("main")["kind"], SegmentKind.TRACK)
         self.assertFalse(self.store.panel_pickup_pending("main", reply["programme_key"]))
 
+    async def test_pickup_hold_limit_opens_the_report_gate_before_the_late_report_delay(self):
+        limit = 30
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML.replace(
+            "[station]", f"[station]\npanel_pickup_hold_seconds = {limit}\nbreak_reminder_seconds = 300", 1,
+        ))
+        self.config.reload_strict()
+        self._add_breaks()
+        _, signoff, _ = await self._signed_off_reply()
+        channel = self.config.station.channel("main")
+        self.assertFalse(self.air.report_gap(channel, signoff + limit - 1))
+        self.assertTrue(self.air.report_gap(channel, signoff + limit))
+
     async def test_pickup_hold_without_a_limit_waits_for_the_presenter_however_long_it_takes(self):
         self._add_breaks()
         reply, _, current = await self._signed_off_reply()

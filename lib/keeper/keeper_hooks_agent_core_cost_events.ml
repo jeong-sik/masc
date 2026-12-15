@@ -50,10 +50,7 @@ let cache_write_lifetime_field = "cache_write_lifetime"
    The label is the gateway's own, written as it arrived. *)
 let gateway_spend_fields_value (spend : Agent_core.Types.reported_gateway_spend)
   : Gateway_spend_fields.t =
-  { Gateway_spend_fields.billing_source =
-      Option.map
-        Agent_core.Types.Gateway_billing_source.to_string
-        spend.Agent_core.Types.billing_source
+  { Gateway_spend_fields.billing_source = spend.Agent_core.Types.billing_source
   ; list_cost_usd = spend.Agent_core.Types.list_cost_usd
   ; allowance_usd = spend.Agent_core.Types.allowance_usd
   }

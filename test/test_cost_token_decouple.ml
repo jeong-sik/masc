@@ -505,7 +505,7 @@ let test_gateway_spend_lands_on_request_rows_only () =
     { T.default_inference_telemetry with
       T.reported_gateway_spend =
         Some
-          { T.billing_source = Some T.Gateway_billing_source.Go_plus
+          { T.billing_source = Some "go-plus"
           ; list_cost_usd = Some 3.03e-05
           ; allowance_usd = Some 3.636e-05
           }

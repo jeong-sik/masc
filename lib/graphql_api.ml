@@ -117,11 +117,14 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "keeperBoardAttention", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperWaitingInventory", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperToolStats", Holds Masc_domain.CanReadState)
-  ; ("Query", "keeperToolCalls", Holds Masc_domain.CanAdmin)
-  ; ("Query", "keeperToolCallsByExecutionIds", Holds Masc_domain.CanAdmin)
+  (* Reads of one Keeper's records: the resolver's per-Keeper read judge
+     decides which Keepers the caller sees, as for the REST read of the same
+     record. *)
+  ; ("Query", "keeperToolCalls", Holds Masc_domain.CanReadState)
+  ; ("Query", "keeperToolCallsByExecutionIds", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperTurnRecords", Holds Masc_domain.CanReadState)
-  ; ("Query", "keeperCheckpoints", Holds Masc_domain.CanAdmin)
-  ; ("Query", "keeperPromptCaptures", Holds Masc_domain.CanAdmin)
+  ; ("Query", "keeperCheckpoints", Holds Masc_domain.CanReadState)
+  ; ("Query", "keeperPromptCaptures", Holds Masc_domain.CanReadState)
   ; ("Query", "runtimeConfigRaw", Holds Masc_domain.CanAdmin)
   ; ("Query", "runtimeParams", Holds Masc_domain.CanReadState)
   ; ("Query", "laneRuns", Holds Masc_domain.CanAdmin)
@@ -10301,8 +10304,9 @@ let keeper_checkpoints_typ =
 (* The lightweight index of a Keeper's captured prompts: which turns were
    captured and the size of each block, never the text. The route
    [GET /api/v1/keepers/<name>/prompt-captures] reads the same
-   [Keeper_prompt_capture.list_recent]. Both answer to [CanAdmin], because the
-   index names the memory facts that went into a prompt. *)
+   [Keeper_prompt_capture.list_recent]. Both answer to the caller's private
+   read of the Keeper, because the index names the memory facts that went into
+   a prompt. *)
 let prompt_block_destination_name = function
   | Keeper_prompt_capture.System_prompt -> "SYSTEM_PROMPT"
   | Keeper_prompt_capture.Extra_context -> "EXTRA_CONTEXT"

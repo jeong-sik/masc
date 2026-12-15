@@ -3212,9 +3212,10 @@ describe('PatchbayRack DOM integration', () => {
     expect(panel.getByText(/\[studio\.floor\]/)).toBeTruthy()
     selectStation()
     expect(panel.getAllByRole('combobox')).toHaveLength(3)
-    expect((q('pb-preset-keeper-r-2') as HTMLSelectElement).disabled).toBe(true)
+    await act(async () => { fireEvent.click(q('pb-preset-step-studio-editors')!) })
+    expect((q('pb-preset-seat-studio-editors-r-2') as HTMLInputElement).disabled).toBe(true)
     expect((panel.getByLabelText('studio-check') as HTMLSelectElement).value).toBe('studio-editors')
-    fireEvent.change(q('pb-preset-keeper-r-1')!, { target: { value: 'studio-editors' } })
+    await toggleSeat(container, 'studio-editors', 'r-1')
     expect(q('pb-preset-sheet-skip')).toBeTruthy()
     fireEvent.change(panel.getByLabelText('studio-check'), { target: { value: '' } })
     expect(submit().disabled).toBe(true)
@@ -3245,7 +3246,7 @@ describe('PatchbayRack DOM integration', () => {
   it('keeps an editor assigned when a second studio output joins a different group', async () => {
     const { submit, selectStation, panel, transport, saved } = await mountStudioSheet()
     selectStation()
-    fireEvent.change(q('pb-preset-keeper-r-1')!, { target: { value: 'studio-editors' } })
+    await toggleSeat(container, 'studio-editors', 'r-1')
     fireEvent.change(panel.getByLabelText('studio-outdoors'), { target: { value: 'studio-panel' } })
     await act(async () => { fireEvent.click(submit()) })
     expect(transport.saveGroup).toHaveBeenCalledTimes(2)
@@ -3257,10 +3258,11 @@ describe('PatchbayRack DOM integration', () => {
   it('forgets an assignment once the last output to its group is removed', async () => {
     const { submit, selectStation, panel, transport } = await mountStudioSheet()
     selectStation()
-    fireEvent.change(q('pb-preset-keeper-r-1')!, { target: { value: 'studio-editors' } })
+    await toggleSeat(container, 'studio-editors', 'r-1')
     fireEvent.change(panel.getByLabelText('studio-outdoors'), { target: { value: 'studio-editors' } })
     fireEvent.change(panel.getByLabelText('studio-check'), { target: { value: '' } })
-    expect((q('pb-preset-keeper-r-1') as HTMLSelectElement).value).toBe('studio-editors')
+    // The editors keep a step while one output still goes to them, and the Keeper keeps the seat.
+    expect((q('pb-preset-seat-studio-editors-r-1') as HTMLInputElement).checked).toBe(true)
     fireEvent.change(panel.getByLabelText('studio-outdoors'), { target: { value: 'studio-panel' } })
     fireEvent.change(panel.getByLabelText('studio-check'), { target: { value: 'studio-editors' } })
     await act(async () => { fireEvent.click(submit()) })
@@ -3272,7 +3274,7 @@ describe('PatchbayRack DOM integration', () => {
   it.each(['group', 'assignment'])('stops a studio apply if the worker changes during the %s write', async step => {
     const { submit, selectStation, publish, inventory, transport } = await mountStudioSheet()
     selectStation()
-    fireEvent.change(q('pb-preset-keeper-r-1')!, { target: { value: 'studio-editors' } })
+    await toggleSeat(container, 'studio-editors', 'r-1')
     const replace = () => publish({ ...inventory, instances: [{ ...inventory.instances[0]!, incarnation: 'replacement' }] })
     if (step === 'group') {
       vi.mocked(transport.saveGroup).mockImplementationOnce(async input => {

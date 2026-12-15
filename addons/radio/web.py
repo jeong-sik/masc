@@ -896,9 +896,10 @@ def build_app(
                 data = await asyncio.to_thread(read_slice, first, last)
                 if data is None or len(data) != last - first + 1 or not authorized():
                     return None
-                if on_first_read and request.method == "GET" and first == start and not on_first_read():
-                    return None
-                return data
+            # Never hold a streaming permit during a listener catalog scan.
+            if on_first_read and request.method == "GET" and first == start and not await on_first_read():
+                return None
+            return data
 
         range_hdr = request.headers.get("Range")
         if range_hdr:
@@ -1019,23 +1020,31 @@ def build_app(
                 continue
             def current():
                 if not permits_interval(window):
-                    return False
+                    return None
                 for slot, _ in active_music():
                     if slot == window:
-                        return True
+                        return slot
                     # Another listener may have pinned this master or the
                     # studio may have reserved a different recording mid-read.
                     if (window.fallback and slot.fallback and replace(slot, fallback=window.fallback) == window
-                            and slot.fallback.still_accepts(window.fallback, interval.original, interval.digest)):
-                        return True
-                return False
+                            and slot.fallback.accepts(interval.original, interval.digest)):
+                        return slot
+                return None
 
-            def issue():
+            async def issue():
+                checked = current()
+                if not checked:
+                    return False
+                if interval.original in checked.fallback.after_excerpt:
+                    checked = await checks.confirm_fallback(config.data_dir, interval, current)
                 with store.transaction():
-                    if not current():
+                    latest = current()
+                    if not latest:
                         return False
                     previous = store.listener_interval(window.id)
                     if previous and previous != (interval.original, interval.digest):
+                        return False
+                    if not previous and latest != checked:
                         return False
                     now = float(air.clock())
                     if now + interval.music_after >= window.end:

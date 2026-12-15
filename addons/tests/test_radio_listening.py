@@ -566,6 +566,30 @@ console.log(JSON.stringify({sources: [...sources], fallback: next.substitute ? "
         self.assertIsNone(self.store.listener_interval(self.seg["id"]))
         self.assertEqual((await self.on_air())["station_fallback"]["title"], fresh["title"])
 
+    async def test_fresh_file_restored_during_the_first_bytes_wins_before_issue(self):
+        fresh, file = self.two_fallbacks()
+        good = file.read_bytes()
+        file.write_bytes(b"unavailable")
+        alt = (await self.on_air())["station_fallback"]
+        self.assertEqual(alt["title"], self.approved["title"])
+        result = await self.change_during_range(alt["audio_url"], lambda: file.write_bytes(good))
+        self.assertEqual(result.status, 404)
+        self.assertIsNone(self.store.listener_interval(self.seg["id"]))
+        self.assertEqual((await self.on_air())["station_fallback"]["title"], fresh["title"])
+
+    async def test_cancelling_an_unrelated_booking_does_not_revoke_the_only_playable_choice(self):
+        _, file = self.two_fallbacks()
+        file.write_bytes(b"unavailable")
+        other = "vault:" + "d" * 64
+        self.store.upsert_track(track_id=other, source=TrackSource.VAULT, artist="나무", title="여름", seconds=20)
+        booked = self.store.enqueue_segment(kind=SegmentKind.TRACK, track_id=other, duration=20, now=self.now)
+        alt = (await self.on_air())["station_fallback"]
+        result = await self.change_during_range(
+            alt["audio_url"], lambda: self.store.finish_segment(booked["id"], SegmentStatus.CANCELLED, self.now))
+        self.assertEqual(result.status, 206)
+        self.assertEqual(await result.read(), self.body[:128])
+        self.assertEqual(self.store.listener_interval(self.seg["id"]), (self.source, self.digest))
+
     async def test_listener_fallback_keeps_the_same_master_out_of_both_days_during_a_midnight_notice(self):
         self.selective()
         _, midnight = self.live.station.broadcast_day(self.now)

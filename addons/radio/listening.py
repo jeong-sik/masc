@@ -97,16 +97,6 @@ class ListenerFallback:
             return self.issued == (original, digest)
         return original not in self.excluded
 
-    def still_accepts(self, previous: ListenerFallback, original: str, digest: str) -> bool:
-        if not self.accepts(original, digest):
-            return False
-        if self.issued or original not in self.after_excerpt:
-            return True
-        # An unrelated new booking cannot invalidate a read. Releasing one
-        # can make a first choice playable while a second choice is in flight.
-        return (original in previous.after_excerpt
-                and (previous.excluded | previous.after_excerpt) <= (self.excluded | self.after_excerpt))
-
 
 @dataclass(frozen=True)
 class MusicSlot:
@@ -342,14 +332,13 @@ class IntervalChecks:
             notify()
 
     async def select(self, folder: Path, slot: MusicSlot, *, refresh=None, is_current=None) -> Interval | None:
-        # A previously missing first choice can return under the same approval.
-        # Keep the media request's full rescan separate from /on-air polls:
-        # neither may borrow the other's work or block it on the catalog lock.
         choice = self._choice(folder, slot)
         if refresh is None and choice and slot.fallback and choice.original in slot.fallback.after_excerpt:
-            choice = None
+            # The range reader checks the file and approval. Priority must
+            # be confirmed after those bytes arrive, independently of polls.
+            return choice
         # Share a file check only with readers of that exact approved file.
-        # None identifies a catalog scan, including priority checks on GET.
+        # None identifies a catalog scan.
         key = folder, slot, choice
         task = self._pending.get(key)
         if task is None or task.done():
@@ -374,6 +363,21 @@ class IntervalChecks:
             # the snapshot was still reading the first byte of the old file.
             return self._choice(folder, slot)
         return result
+
+    async def confirm_fallback(self, folder: Path, expected: Interval, current) -> MusicSlot | None:
+        """Resolve a provisional choice after the first range read, before issuing any bytes."""
+        async with self._lock:
+            # A studio booking may change while we scan. Give the replacement
+            # one scan of its own without holding the lock through repeated edits.
+            for _ in range(2):
+                slot = current()
+                if not slot or not slot.fallback or expected.original not in slot.fallback.after_excerpt:
+                    return slot
+                choice = await asyncio.to_thread(station_interval, folder, slot)
+                if current() == slot:
+                    self._choices[slot.channel] = folder, slot, choice
+                    return slot if choice == expected else None
+        return None
 
     async def close(self):
         self._refresh.clear()

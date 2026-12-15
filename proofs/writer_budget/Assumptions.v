@@ -84,3 +84,5 @@ Print Assumptions Composition.Growth.interrupted_ordinary.
 Print Assumptions Composition.Growth.joined_recheck.
 Print Assumptions Composition.Growth.missed_confirmation_mutant.
 Print Assumptions Composition.Growth.unstable_threshold.
+Print Assumptions Composition.Growth.saved_iff.
+Print Assumptions Composition.Growth.observer_reentry.

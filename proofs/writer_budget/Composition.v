@@ -20,15 +20,17 @@ Definition needed (read : option nat) (g : M.measurement) :=
 (** The two stores publish under separate locks. The source only
     requests work after the rename. A quiet proposal may need a second
     sample of ordinary memory. *)
-Definition source {Fault} limit soft before total (unavailable : unit -> option Fault)
+Definition after_save {Fault} soft before total (v : B.verdict Fault)
     (read : unit -> option nat) :=
-  match B.classify limit soft before total unavailable with
+  match v with
   | B.Refuse _ _ => None
   | B.Wake => Some (notice total soft)
   | B.Quiet =>
     B.Crossing.confirm soft before total
       (fun _ => option_map (fun n => (n, notice n soft)) (read tt))
   end.
+Definition source {Fault} limit soft before total (unavailable : unit -> option Fault) :=
+  after_save soft before total (B.classify limit soft before total unavailable).
 Definition ordinary {Fault} limit soft before total (unavailable : unit -> option Fault) :=
   match B.classify limit soft before total unavailable with
   | B.Quiet => None
@@ -52,7 +54,7 @@ Theorem source_iff {Fault} limit soft before total (unavailable : unit -> option
   (before < total <= soft /\ exists n, read tt = Some n /\ soft < n /\ h = notice n soft).
 Proof.
   pose proof (B.quiet_exactly limit soft before total unavailable) as Quiet.
-  unfold source. destruct (B.classify _ _ _ _ _) as [| |n reason] eqn:C.
+  unfold source, after_save. destruct (B.classify _ _ _ _ _) as [| |n reason] eqn:C.
   - rewrite B.Crossing.exactly. destruct (read tt) as [n|]; simpl.
     + split.
       * intros [Bound [m [E Over]]]. inversion E; subst. right. split; eauto.
@@ -68,6 +70,38 @@ Proof.
     intros [[E _]|[Bound _]]; [discriminate|].
     assert (B.Refuse n reason = B.Quiet) by (apply Quiet; lia). discriminate.
 Qed.
+
+Module Pub := B.Publication.
+(** Only a confirmed rename installs a revision with its budget outcome.
+    Reading the receipt consumes it before any observer can reenter. *)
+Definition commit {Revision Fault} (renamed : option Revision) (v : B.verdict Fault) :=
+  match renamed, v with
+  | None, _ | _, B.Refuse _ _ => Pub.Not_written
+  | Some revision, _ => Pub.Saved (revision, v)
+  end.
+
+Definition published {Revision Fault} soft before total read
+    (stage : @Pub.boundary (Revision * B.verdict Fault)) :=
+  match snd (Pub.publish stage) with
+  | None => None
+  | Some (_, v) => after_save soft before total v read
+  end.
+
+Theorem saved_iff {Revision Fault} (rename : option Revision) limit soft before total
+    (unavailable : unit -> option Fault) read h :
+  let v := B.classify limit soft before total unavailable in
+  published soft before total read (commit rename v) = Some h <->
+    (exists revision, rename = Some revision) /\
+    source limit soft before total unavailable read = Some h.
+Proof.
+  intros v. unfold source. fold v. destruct rename, v; cbn [published after_save commit
+    Pub.publish snd]; split; intros H; try discriminate; intuition eauto; firstorder congruence.
+Qed.
+
+Theorem observer_reentry {Revision Fault} soft before total read
+    (stage : @Pub.boundary (Revision * B.verdict Fault)) :
+  published soft before total read (fst (Pub.publish stage)) = None.
+Proof. unfold published. now rewrite Pub.at_most_once. Qed.
 
 (** A fixed threshold during coalescing is required for this implication.
     The trigger carries an actual measurement. The writer retests it with
@@ -149,18 +183,26 @@ Proof.
       as [[n [_ Launch]]|[g [_ [_ [_ Launch]]]]]; eauto.
 Qed.
 
-Theorem committed_source {Fault} limit soft before total (unavailable : unit -> option Fault)
+(** No intervening take or discharge before the seal. Boot takes the
+    inherited batch with no lane. The declaration schedules it later. *)
+Theorem committed_source {Revision Fault} (rename : option Revision) limit soft before total (unavailable : unit -> option Fault)
     read incoming queued pending next wake (lane : Lane) :
-  source limit soft before total unavailable read = Some incoming ->
+  published soft before total read
+    (commit rename (B.classify limit soft before total unavailable)) = Some incoming ->
   stable soft queued -> stable soft pending ->
   H.send (H.Receiving queued) incoming = Some (next,wake) ->
   let handed := H.carry (H.seal pending next) in
+  let received := snd (H.take (fst (H.seed handed))) in
+  (exists revision, rename = Some revision) /\
   exists bytes, incoming = notice bytes soft /\ soft < bytes /\
     snd (H.seed handed) = true /\
     (forall measured, B.Payload.retained soft measured = true ->
-       exists why, S.schedule (needed measured) (Some lane) handed = S.Launch lane why).
+       exists why, S.schedule (needed measured) (Some lane)
+         (M.join M.bottom received) = S.Launch lane why).
 Proof.
-  intros Published Q D Sent handed.
+  intros Published Q D Sent handed received.
+  apply saved_iff in Published as [Saved Published].
+  split; [exact Saved|]. rewrite M.unit_left.
   assert (Measured : exists bytes, incoming = notice bytes soft /\ soft < bytes).
   { apply source_iff in Published. destruct Published as [[Wake Same]|[_ [n [_ [Over Same]]]]].
     - exists total. split; [exact Same|].

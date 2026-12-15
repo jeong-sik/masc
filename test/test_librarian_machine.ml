@@ -2948,33 +2948,46 @@ let test_commit_through_mailbox_handover () =
     | _ -> fail "the committed growth must be pending" in
   let prior, initial = Box.create Batch.bottom in
   check bool "an empty writer needs no wake" false initial;
-  check (option bool) "the first notice wakes the writer" (Some true) (Box.send prior growth);
-  check (option bool) "a repeated notice shares that wake" (Some false) (Box.send prior growth);
   let epoch = Masc.Librarian_lifecycle.Compaction_epoch_advanced { epoch_id = 7 } in
-  check (option bool) "an epoch joins the same batch" (Some false) (Box.send prior epoch);
+  check (option bool) "the first epoch wakes the writer" (Some true) (Box.send prior epoch);
+  check (option bool) "the same epoch shares the wake" (Some false) (Box.send prior epoch);
   Box.seal prior ~pending:held.pending_molt;
   check (option bool) "the retired mailbox cannot accept work" None (Box.send prior growth);
   let successor, wake = Box.create (Box.carry prior) in
   check bool "the successor receives a wake" true wake;
   let taken = Box.take successor in
   check bool "one wake drains the mailbox" true (Batch.is_bottom (Box.take successor));
-  let before = booted ~lane:(declared [fast]) place ~at:202. in
-  let published = Machine.decide place before ~at:203. (Molts_requested taken) in
+  let both = Batch.latch held.pending_molt epoch in
+  check bool "growth from the writer and epoch from the mailbox" true (Batch.equal both taken);
+  let boot = booted place ~at:202. in
+  let newer = Masc.Librarian_lifecycle.Compaction_epoch_advanced { epoch_id = 3 } in
+  check (option bool) "a later offer owns a separate wake" (Some true)
+    (Box.send successor newer);
+  let before = Machine.decide place boot ~at:203. (Molts_requested taken) in
+  check bool "no request starts on an undeclared lane" true
+    (match before.state with Idle _ -> true | _ -> false);
+  check bool "the initial wake has no lane yet" true (Batch.equal both before.pending_molt);
+  let declare = Machine.Declaration_changed (Some (declared [fast])) in
+  let published = Machine.decide place before ~at:204. declare in
   (match published.state with
    | Asking { asking = { asked = Room { molt_trigger = Some actual; _ }; _ }; _ } ->
      check bool "the epoch names the consolidation" true (actual = epoch)
    | _ -> fail "the successor must start a room request");
   let interrupted phase =
-    (Machine.interrupted phase ~before ~taken ~published Store.Store_unwritable).pending_molt
+    (Machine.interrupted phase ~before ~taken:Batch.bottom ~published Store.Store_unwritable).pending_molt
   in
   let restored = interrupted Before_follow in
   check bool "a pre-dispatch failure recovers both growth and epoch" true
-    (Batch.equal (Batch.latch held.pending_molt epoch) restored);
-  check bool "a post-dispatch failure cannot replay the batch" true
-    (Batch.is_bottom (interrupted Followed));
-  let retried = Machine.decide place before ~at:204. (Molts_requested restored) in
+    (Batch.equal both restored);
+  let followed = interrupted Followed in
+  check bool "a post-dispatch failure cannot replay the batch" true (Batch.is_bottom followed);
+  Box.seal successor ~pending:followed;
+  check bool "only the later offer survives dispatch and another seal" true
+    (Batch.equal (Batch.latch Batch.bottom newer) (Box.carry successor));
+  let recovered = Machine.decide place boot ~at:205. (Molts_requested restored) in
+  let retried = Machine.decide place recovered ~at:206. declare in
   check bool "the recovered batch can launch" true
-    (match Machine.fiber_change ~before ~after:retried with Start _ -> true | _ -> false)
+    (match Machine.fiber_change ~before:recovered ~after:retried with Start _ -> true | _ -> false)
 ;;
 
 let test_dispatch_after_read_growth () =

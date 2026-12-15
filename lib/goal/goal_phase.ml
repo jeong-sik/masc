@@ -113,6 +113,7 @@ let all : t list = Goal_phase_laws.all_phases
 let admits_self_directed_progress : t -> bool =
   Goal_phase_laws.admits_self_directed_progress
 
+let accepts_task : t -> bool = Goal_phase_laws.accepts_task
 let criterion_changed : t -> t = Goal_phase_laws.criterion_changed
 
 type action = Goal_phase_laws.action =

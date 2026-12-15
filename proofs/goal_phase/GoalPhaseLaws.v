@@ -139,6 +139,18 @@ Definition admits_self_directed_progress (p : phase) : bool :=
   | Blocked _ => false
   end.
 
+(** The Goal lock protects a distinct question from self-directed
+    progress. Pausing a Goal does not close membership to a Task. *)
+Definition accepts_task (p : phase) :=
+  match p with
+  | Completed | Dropped => false
+  | Executing | Verifying | Awaiting_confirmation | Paused _ | Blocked _ => true
+  end.
+
+Theorem accepts_task_iff p :
+  accepts_task p = true <-> p <> Completed /\ p <> Dropped.
+Proof. destruct p; simpl; intuition discriminate. Qed.
+
 Definition criterion_changed (p : phase) : phase :=
   match p with
   | Executing => Executing

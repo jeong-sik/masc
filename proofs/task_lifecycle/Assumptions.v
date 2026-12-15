@@ -2,6 +2,7 @@
     line per theorem below: none of them may depend on any axiom. *)
 
 From MascTaskLifecycle Require Import TaskLifecycleLaws.
+From MascTaskLifecycle Require Composition.
 
 Print Assumptions no_agent_action_enters_done.
 Print Assumptions done_only_via_approved_verdict.
@@ -58,3 +59,12 @@ Print Assumptions Rejection.replacement_survives.
 Print Assumptions Rejection.unconfirmed.
 Print Assumptions Rejection.no_overwrite.
 Print Assumptions Rejection.single_receipt.
+Print Assumptions Composition.task_projection.
+Print Assumptions Composition.goal_projection.
+Print Assumptions Composition.one_link.
+Print Assumptions Composition.closed_refuses_link.
+Print Assumptions Composition.current_proof_and_confirmation.
+Print Assumptions Composition.both_complete.
+Print Assumptions Composition.approved_while_paused.
+Print Assumptions Composition.stale_proof_control.
+Print Assumptions Composition.revision_and_completion.

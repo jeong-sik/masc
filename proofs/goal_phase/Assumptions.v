@@ -7,6 +7,7 @@ Print Assumptions already_is_current_phase.
 Print Assumptions move_to_changes_phase.
 Print Assumptions moves_goal_iff_move_to.
 Print Assumptions completed_entry_unique.
+Print Assumptions accepts_task_iff.
 Print Assumptions awaiting_entry_from_unsuspended.
 Print Assumptions no_public_action_enters_completed.
 Print Assumptions no_public_action_forges_proof.

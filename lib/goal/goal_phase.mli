@@ -57,6 +57,10 @@ val of_fields : Yojson.Safe.t -> (t, string) result
 val criterion_changed : t -> t
 (** Invalidate proof progress while preserving suspension or abandonment. *)
 
+val accepts_task : t -> bool
+(** A Task can join any Goal other than Completed or Dropped, including
+    a suspended Goal. The store checks membership under its lock. *)
+
 val admits_self_directed_progress : t -> bool
 (** Whether a keeper waking on this goal can make progress on it. [Verifying]
     admits continued progress on the linked tasks while the completion proof

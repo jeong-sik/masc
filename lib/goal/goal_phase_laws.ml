@@ -131,6 +131,17 @@ let admits_self_directed_progress = function
 | Paused _ -> false
 | Blocked _ -> false
 
+(** val accepts_task : phase -> bool **)
+
+let accepts_task = function
+| Executing -> true
+| Verifying -> true
+| Awaiting_confirmation -> true
+| Completed -> false
+| Dropped -> false
+| Paused _ -> true
+| Blocked _ -> true
+
 (** val criterion_changed : phase -> phase **)
 
 let criterion_changed = function

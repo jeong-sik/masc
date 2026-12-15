@@ -74,6 +74,8 @@ val all_actions : action list
 
 val admits_self_directed_progress : phase -> bool
 
+val accepts_task : phase -> bool
+
 val criterion_changed : phase -> phase
 
 val decide_transition : phase -> action -> outcome option

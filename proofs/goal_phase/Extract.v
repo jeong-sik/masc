@@ -19,6 +19,7 @@ Extraction "goal_phase_laws.ml"
   restore
   resume_phase
   admits_self_directed_progress
+  accepts_task
   criterion_changed
   decide_transition
   moves_goal

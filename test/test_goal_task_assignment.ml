@@ -247,6 +247,49 @@ let test_assignment_checks_goal_phase_at_link_write () =
     Goal_phase.all
 ;;
 
+let test_verdict_preserves_suspended_goal () =
+  let goal_id = "goal-a" and agent_name = "claude" in
+  let ok = function
+    | Ok result -> result
+    | Error error -> fail (Masc_domain.masc_error_to_string error)
+  in
+  List.iter (fun phase ->
+    with_test_env (fun config ->
+      make_goal config ~id:goal_id;
+      let task_id = make_unassigned_task config ~title:"linked work" in
+      replace_goal_rows config (List.map (fun (goal : Goal_store.goal) -> { goal with phase }));
+      (match Goal_assignment.set_task_goal config ~task_id ~goal_id with
+       | Error err -> fail (err_to_string err)
+       | Ok () -> ());
+      ignore (ok (Workspace.claim_task_r config ~agent_name ~task_id ()));
+      ignore (ok (Workspace.transition_task_r config ~agent_name ~task_id
+        ~action:Submit_for_verification ~notes:"note:review the linked Task"
+        ~prepare_verification_request:(fun ~task ~assignee ~verification_id ~claim:_ ->
+          Masc.Verification.create_request ~base_path:config.base_path ~request_id:verification_id
+            ~task_id:task.id ~output:(`Assoc []) ~criteria:[] ~worker:assignee ()
+          |> Result.map (fun _ -> ())) ()));
+      let status () =
+        match Workspace.get_tasks_safe config with
+        | [task] when String.equal task.id task_id -> task.task_status
+        | _ -> fail "expected the linked Task"
+      in
+      let verification_id = match status () with
+        | AwaitingVerification { verification_id; _ } -> verification_id
+        | _ -> fail "expected a pending verification"
+      in
+      ignore (ok (Workspace.commit_verdict_r config ~task_id ~verification_id
+        ~authority:(Human_operator { operator_id = "reviewer" }) ~verdict:Verdict_approved ()));
+      (match status () with
+       | Done { assignee; _ } -> check string "approved producer" agent_name assignee
+       | _ -> fail "Task was not approved");
+      check bool "membership retained" true
+        (goal_has_task (Workspace_goal_index.read_goal_task_links config) ~goal_id ~task_id);
+      match Goal_store.find_goal config ~goal_id with
+      | Goal_found goal -> check bool "suspension and resume target retained" true (goal.phase = phase)
+      | Goal_absent | Store_unavailable _ -> fail "Goal could not be read after Task approval"))
+    [Goal_phase.Paused Resume_executing; Goal_phase.Blocked Resume_awaiting_confirmation]
+;;
+
 let finished_statuses =
   [ ( "done"
     , Done { assignee = "claude"; completed_at = "2026-09-01T00:00:00Z"; notes = None } )
@@ -834,6 +877,7 @@ let () =
         ; test_case "ambiguous Goal rows cannot authorize assignment" `Quick test_assignment_rejects_ambiguous_goal_rows
         ; test_case "ambiguous task rows cannot authorize assignment" `Quick test_assignment_rejects_ambiguous_task_rows
         ; test_case "current Goal phase gates assignment" `Quick test_assignment_checks_goal_phase_at_link_write
+        ; test_case "Task approval preserves a suspended Goal" `Quick test_verdict_preserves_suspended_goal
         ; test_case "goalless task links to goal" `Quick test_links_goalless_task
         ; test_case "whitespace-padded ids are trimmed before lookup" `Quick
             test_whitespace_padded_ids_are_trimmed_before_lookup

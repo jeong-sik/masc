@@ -117,6 +117,7 @@
   let mkApiPromise = null;
   let mkInitPromise = null;
   let mkInstance = null;
+  let appleCheckedFor = null;
   let mkPlaying = false;
   let mkQueueChange = null;
   let mkOwner = null;
@@ -1029,8 +1030,14 @@
 
   function youtubeFailed(mySeq, errorCode) {
     // A provider error can invalidate a recording even when the listener muted it.
-    if (!canRecoverYouTube(mySeq) || !activeSegId || keepYouTubePause() || retryPlayer(mySeq)) return;
+    if (!canRecoverYouTube(mySeq) || !activeSegId || keepYouTubePause()) return;
     const retried = currentYouTubeRetry();
+    const slot = listening?.slot(lastSyncOnAir);
+    // Preserve the live-position retry for an HTML5 interruption. A confirmed
+    // embed refusal can go straight to the other routes for this recording.
+    const retryOriginal = errorCode === 5 && !retried && !musicSilent() && slot?.id === activeSegId
+      && (Object.hasOwn(slot, "station_fallback") || slot.station_fallback_pending);
+    if (!retryOriginal && retryPlayer(mySeq)) return;
     if (!listening && activeFallbackMeta && (errorCode === 101 || errorCode === 150 || retried)) {
       useOriginalTrack(mySeq);
       return;
@@ -2491,6 +2498,11 @@
       // An announced interlude belongs to this listener. Always start with
       // the disclosure, even if a failed provider used up part of the song.
       if (directAnnounced) {
+        if (route.once && directAnnounced.at >= directAudio.duration) {
+          listening?.completeFallback(activeSegId);
+          if (!retryPlayer(mySeq)) finishInterval();
+          return;
+        }
         const start = directAnnounced.at >= directAudio.duration ? musicAfter : directAnnounced.at;
         if (clock.end - clock.position() <= Math.max(0, musicAfter - start)) return missedNotice();
         if (directAudio.duration <= musicAfter) return failed();
@@ -2526,6 +2538,11 @@
       if (repeat && remaining <= 0) return finishInterval();
       directAudioPlaying = false;
       clearStartup();
+      if (directAnnounced && route.once) {
+        listening?.completeFallback(activeSegId);
+        if (!lastSyncOnAir || !retryPlayer(mySeq)) finishInterval();
+        return;
+      }
       // A long slot may need another pass, but the spoken notice belongs
       // only at the start. A truncated file must not trigger a tight loop.
       if (directAnnounced && directAudio.currentTime >= directAudio.duration - 0.1
@@ -3267,13 +3284,15 @@
       const paused = sameSong && ytBufferPause?.seq === seq;
       const playing = ytPlaying || spPlaying || mkPlaying || scPlaying || directAudioPlaying;
       const continuing = !restartDirect && directAnnounced && directAudioPlaying && !directAudio.paused && !directAudio.ended;
-      const keepStation = seg?.station_music_pending && (signalTones.length || continuing);
+      const keepStation = (seg?.station_music_pending || seg?.station_fallback_pending)
+        && (signalTones.length || continuing);
       const route = listening?.choose(seg, {
         drift: lastSyncExtraDrift,
         announced,
         playingRoute: sameSong && ((playing && !force) || keepStation) ? activeRoute : null,
         pausedRoute: paused ? activeRoute : null,
         apple: Boolean(capabilities.apple_music && mkInstance?.isAuthorized),
+        checkApple: Boolean(capabilities.apple_music && !mkInstance && (mkInitPromise || appleCheckedFor !== seg?.id)),
         soloist: canUseDesktop(),
       });
       // Keep the cursor until the provider reaches the live position. Only
@@ -3300,7 +3319,7 @@
       const useAppleFallbackYt = Boolean(apId && fallbackYt
         && (!isAppleMusicReady() || appleUnavailable(apId)));
       const segHasAudio = Boolean(
-        segHasVoice || segHasYouTube || spId || apId || scUrl || directUrl || route?.signal || route?.checking
+        segHasVoice || segHasYouTube || spId || apId || scUrl || directUrl || route?.signal || route?.checking || route?.waiting
       );
       const segHasEmbed = Boolean(segHasYouTube || spId || apId || scUrl);
       const stageAudioUrl = (!seg && stage && stage.audio_url && MEDIA_PATH_RE.test(stage.audio_url))
@@ -3500,6 +3519,17 @@
         }).catch(() => {
           if (mySeq === seq && !finishHandoff(continuousVoice)) clearOnError();
         });
+      } else if (route?.checkApple) {
+        // An existing MusicKit grant may need restoring on a fresh page.
+        // Configuration checks consent but never requests it.
+        activeSource = null;
+        stopVoice();
+        stopTrackDecks();
+        appleCheckedFor = seg.id;
+        const resume = () => {
+          if (seq === mySeq && tuned && activeSegId === seg.id) window.RadioPlayer.reselect();
+        };
+        ensureMusicKitConfigured().then(resume, resume);
       } else if (route?.signal) {
         activeSource = "station";
         playStationSignal(clock, mySeq);

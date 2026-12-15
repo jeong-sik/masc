@@ -7653,3 +7653,189 @@ test("the guide uses the station's local voice, honors volume and yields to tuni
   assert.equal(el["listen-guide"].hidden, true);
   radio.stop();
 });
+function ordinary(remaining = 90, extra = {}) {
+  const item = announcedSong(remaining, extra);
+  item.playing.station_fallback = item.playing.announced_interval;
+  delete item.playing.announced_interval;
+  return item;
+}
+
+test("ordinary fallback exhausts connected original routes before the announced master", async t => {
+  const r = receiver();
+  t.after(() => r.radio.stop());
+  const alt = { audio_url: "/track/local:alternate" };
+  const state = ordinary(90, { track: { spotify_id: "A".repeat(22), alternatives: [alt] } });
+  r.radio.sync(state);
+  await flush();
+  assert.equal(r.audio.src, alt.audio_url);
+  r.audio.onerror();
+  await flush();
+  assert.equal(r.audio.src, original.audio_url);
+  assert.deepEqual(r.audio.plays, [30, 0]);
+  assert.equal(r.elements.hear.hidden, true);
+  assert.equal(r.embed.children.length, 0);
+});
+
+test("ordinary fallback starts at the notice and never loops the music before the next cut", async t => {
+  const r = receiver();
+  t.after(() => r.radio.stop());
+  const state = ordinary();
+  r.audio.duration = state.playing.station_fallback.seconds = 40;
+  r.radio.sync(state);
+  await flush();
+  assert.deepEqual(r.audio.plays, [0]);
+  assert.equal(r.audio.loop, false);
+  r.advance(40);
+  r.audio.currentTime = 40;
+  r.audio.onended();
+  await flush();
+  r.radio.sync(ordinary(48));
+  await flush();
+  assert.deepEqual(r.audio.plays, [0]);
+  assert.equal(r.embed.children.length, 0);
+  r.radio.sync(ordinary(100, { id: "another" }));
+  await flush();
+  assert.deepEqual(r.audio.plays, [0, 0]);
+});
+
+test("ordinary fallback preserves an existing Apple Music grant without asking for another click", async t => {
+  const plays = [];
+  const r = receiver({
+    fetch: async () => ({ ok: true, json: async () => ({ token: "fixture" }) }),
+    MusicKit: { configure: async () => ({
+      isAuthorized: true, setQueue({ song }) { plays.push(song); },
+      async play() {}, async seekToTime() {}, stop() {},
+    }) },
+  });
+  t.after(() => r.radio.stop());
+  r.radio.setCapabilities({ apple_music: true });
+  r.radio.sync(ordinary(90));
+  await flush();
+  await flush();
+  assert.deepEqual(plays, ["111"]);
+  assert.deepEqual(r.audio.plays, []);
+  assert.equal(r.embed.children.length, 0);
+});
+
+test("ordinary fallback never opens an unconnected card or a notice that cannot fit", async t => {
+  const r = receiver();
+  t.after(() => r.radio.stop());
+  r.radio.sync(ordinary(4));
+  await flush();
+  assert.equal(r.embed.children.length, 0);
+  assert.deepEqual(r.audio.plays, []);
+  const next = ordinary(65, { id: "unused" });
+  next.playing.station_fallback = null;
+  r.radio.sync(next);
+  await flush();
+  assert.equal(r.embed.children.length, 0);
+  assert.deepEqual(r.audio.plays, []);
+  assert.equal(r.elements.hear.hidden, true);
+});
+
+test("ordinary fallback keeps the same audio through verification but stops on withdrawal", async t => {
+  const r = receiver();
+  t.after(() => r.radio.stop());
+  r.radio.sync(ordinary(80));
+  await flush();
+  assert.deepEqual(r.audio.plays, [0]);
+  r.advance(3);
+  r.audio.currentTime = 3;
+  const checking = ordinary(77);
+  delete checking.playing.station_fallback;
+  checking.playing.station_fallback_pending = true;
+  r.radio.sync(checking);
+  r.radio.sync(ordinary(76));
+  await flush();
+  assert.equal(r.audio.currentTime, 3);
+  assert.deepEqual(r.audio.plays, [0]);
+  const withdrawn = ordinary(70);
+  withdrawn.playing.station_fallback = null;
+  r.radio.sync(withdrawn);
+  assert.equal(r.audio.onended, null);
+  assert.equal(r.embed.children.length, 0);
+});
+
+test("ordinary fallback tries each playable original in order without an extra gesture", () => {
+  const r = receiver();
+  const seg = ordinary(118, { track: {
+    source: "youtube", video: "ABCDEFGHIJK",
+    alternatives: [{ audio_url: "/track/local:other123" }, { apple_song: "111" }],
+  } }).playing;
+  const ready = { announced: null, apple: false, soloist: false };
+  assert.equal(r.listening.choose(seg, ready).provider, "youtube");
+  assert.ok(r.listening.failed(110));
+  assert.equal(r.listening.choose(seg, ready).track.audio_url, "/track/local:other123");
+  assert.ok(r.listening.failed(105));
+  assert.equal(r.listening.choose(seg, ready).track.audio_url, original.audio_url);
+  assert.ok(r.listening.failed(95));
+  assert.ok(r.listening.choose(seg, ready).waiting);
+  r.radio.stop();
+});
+
+test("ordinary fallback retries a mid-song YouTube error once, then starts with the station credit", async t => {
+  const r = videoReceiver();
+  t.after(() => r.radio.stop());
+  const video = { source: "youtube", video: "X".repeat(11) };
+  r.radio.sync(ordinary(118, { track: video }));
+  await flush();
+  r.playing(2);
+  r.advance(42);
+  r.position(44);
+  r.buffer();
+  r.failed(5);
+  r.radio.sync(ordinary(75, { track: video }));
+  await flush();
+  assert.deepEqual(r.loads, [2, 45]);
+  assert.deepEqual(r.audio.plays, []);
+  r.playing(45);
+  r.failed(5);
+  r.radio.sync(ordinary(70, { track: video }));
+  await flush();
+  assert.deepEqual(r.loads, [2, 45]);
+  assert.deepEqual(r.audio.plays, [0]);
+  assert.equal(r.elements.hear.hidden, true);
+});
+
+test("ordinary fallback ignores a late Apple setup and keeps the new song", async t => {
+  let finish;
+  const r = receiver({
+    fetch: async () => ({ ok: true, json: async () => ({ token: "fixture" }) }),
+    MusicKit: { configure: () => new Promise(resolve => { finish = resolve; }) },
+  });
+  t.after(() => r.radio.stop());
+  r.radio.setCapabilities({ apple_music: true });
+  r.radio.sync(ordinary());
+  await flush();
+  assert.deepEqual(r.audio.plays, []);
+  r.radio.sync(ordinary(100, { id: "new", track: { audio_url: "/track/local:goodname" } }));
+  await flush();
+  finish({ isAuthorized: false });
+  await flush();
+  assert.deepEqual(r.audio.plays, [20]);
+  assert.equal(r.audio.src, "/track/local:goodname");
+});
+
+test("ordinary fallback releases an unavailable Apple grant once, without a sign-in card", async t => {
+  for (const reason of ["denied", "network"]) {
+    let attempts = 0;
+    const r = receiver({
+      fetch: async () => ({ ok: true, json: async () => ({ token: "fixture" }) }),
+      MusicKit: { configure: async () => {
+        attempts++;
+        if (reason === "network") throw Error("offline");
+        return { isAuthorized: false };
+      } },
+    });
+    t.after(() => r.radio.stop());
+    r.radio.setCapabilities({ apple_music: true });
+    r.radio.sync(ordinary(90));
+    await flush();
+    await flush();
+    r.radio.sync(ordinary(89));
+    await flush();
+    assert.equal(attempts, 1);
+    assert.deepEqual(r.audio.plays, [0]);
+    assert.equal(r.embed.children.length, 0);
+  }
+});

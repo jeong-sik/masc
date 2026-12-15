@@ -1,4 +1,4 @@
-/* Per-receiver playback choices. The station schedule and song history do not change. */
+/* Per-receiver playback choices share the station clock and preserve the scheduled recording. */
 (function () {
   "use strict";
 
@@ -16,6 +16,7 @@
   let preferred = "auto";
   let pendingSelection = null;
   let segmentId = null;
+  let completedFallback = null;
   let selected = null;
   let unavailable = new Set();
 
@@ -276,27 +277,33 @@
       }
       originals.push(other);
     }
-    const introduced = seg.announced_interval;
-    const station = introduced ?? seg.station_music;
+    // Only reviewed ordinary slots carry this field. A null choice means
+    // the pool is exhausted. A pending check can still supply a recording.
+    const pending = seg.station_fallback_pending === true;
+    const once = pending || Object.hasOwn(seg, "station_fallback");
+    const introduced = once ? seg.station_fallback : seg.announced_interval;
+    const station = once ? introduced : introduced ?? seg.station_music;
     const pool = originals.filter(item => item.connected);
     // A provider-specific preference also allows its own official embed.
     // Automatic selection avoids sending an unconnected listener to a sign-in screen.
     const favorites = originals.filter(item => item.provider === preferred);
     const fallback = [];
     const appleHandoff = preferred === "apple_music" && ready.apple && Boolean(ready.announced);
-    if (!station && seg.station_music_pending === true && (preferred === "station" || preferred === "auto" || appleHandoff)) {
+    if (pending || (!station && seg.station_music_pending === true &&
+        (preferred === "station" || preferred === "auto" || appleHandoff))) {
       // A cold check can span several polls. Keep an active deck in place
       // while waiting, and never start an embed just to replace it.
       const current = !pendingSelection && (ready.pausedRoute || ready.playingRoute);
       const active = current && (originals.find(item => item.key === current) ||
         (selected?.key === current && (selected.substitute || selected.signal) && selected));
-      const usable = preferred === "station" ? favorites
+      const usable = !once && preferred === "station" ? favorites
         : [...favorites, ...pool.filter(item => item.provider !== preferred)];
       const choices = active ? [active, ...usable.filter(item => item !== active)] : usable;
       return [...choices.filter(item => !unavailable.has(item.key)),
         { key: "station:checking", provider: "station", checking: true, track: {} }];
     }
-    if (/^\/interval\/[a-f0-9]{64}\.mp3$/.test(station?.audio_url)) {
+    if (/^\/interval\/[a-f0-9]{64}\.mp3$/.test(station?.audio_url) &&
+        (!once || (station.manual_only === false && completedFallback !== seg.id))) {
       const after = station.music_after;
       const legacy = !introduced && after === undefined && station.manual_only === undefined;
       const key = legacy ? station.audio_url : station.audio_url + ":" + after;
@@ -306,9 +313,9 @@
         && Number.isFinite(after) && after > 0 && after < station.seconds
         && typeof station.manual_only === "boolean" && (!station.manual_only || preferred === "station");
       const left = remaining - (ready.drift || 0);
-      const stationFirst = preferred === "station";
+      const stationFirst = !once && preferred === "station";
       if (legacy || (announced && left > noticeRemaining(after, resume))) {
-        fallback.push({ key, provider: "station", track: station, substitute: true, resume });
+        fallback.push({ key, provider: "station", track: station, substitute: true, resume, once });
       } else if (announced && stationFirst && left > 0) {
         // Keep an equivalent local master ahead of the signal. Never start
         // a provider or skip the spoken credit to fill these last seconds.
@@ -326,6 +333,19 @@
     const starting = appleHandoff && favorites.some(item =>
       item.key === ready.announced.startingApple && !unavailable.has(item.key));
     const keep = fallback[0]?.resume && !pendingSelection && !starting;
+    if (once) {
+      // Honour an explicit service choice and try every connected rendition
+      // before the substitution. Never fall through to a login card in Auto.
+      const available = [...favorites, ...pool.filter(item => item.provider !== preferred)]
+        .filter(item => !unavailable.has(item.key));
+      const permitted = fallback.filter(item => !unavailable.has(item.key));
+      const wait = { key: "station:waiting", provider: "station", waiting: true, track: {} };
+      if (keep) return [...permitted, ...available, wait];
+      if (!available.length && ready.checkApple && originals.some(item => item.provider === "apple_music")) {
+        return [{ key: "station:apple", provider: "station", checking: true, checkApple: true, track: {} }];
+      }
+      return [...available, ...permitted, wait];
+    }
     const ordered = keep ? [...fallback, ...favorites, ...pool, ...originals]
       : preferred === "station" ? [...favorites, ...fallback, ...pool, ...originals]
       : [...favorites, ...pool, ...fallback, ...originals];
@@ -347,6 +367,7 @@
     if (segmentId !== seg.id) {
       if (pendingSelection?.retry) pendingSelection = null;
       segmentId = seg.id;
+      completedFallback = null;
       unavailable.clear();
     }
     // A stalled tab can lose the selector before the station confirms this
@@ -440,7 +461,13 @@
     const planned = seg.title || [seg.track.artist, seg.track.title].filter(Boolean).join(" – ");
     const name = labels[route.provider][language];
     let note;
-    if (route.checking) {
+    if (route.waiting) {
+      badge.textContent = language ? "방송국 안내" : "STATION";
+      title.textContent = language ? "방송 준비 중" : "Waiting for the next segment";
+      cue.hidden = true;
+      note = language ? `지금 선곡은 ‘${planned}’입니다. 다음 순서가 자동으로 이어집니다.`
+        : `Scheduled song: ${planned}. The next segment will start automatically.`;
+    } else if (route.checking) {
       badge.textContent = language ? "방송국 음원" : "STATION AUDIO";
       note = language ? "방송국 음원을 확인하고 있어요." : "Checking station audio.";
     } else if (route.signal) {
@@ -483,6 +510,9 @@
   configure(window.navigator?.language || document.documentElement?.lang, false);
   window.RadioListening = {
     slot, choose, failed, reset, render, configure, select, tuneLabel, bindControls, closePanel,
+    completeFallback(id) {
+      if (segmentId === id && selected?.once) completedFallback = id;
+    },
     cancelPendingSelection() { pendingSelection = null; },
     holdOnPause(data) {
       return Boolean(pendingSelection || preferred === "station" || appleKey(slot(data)));

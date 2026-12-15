@@ -77,7 +77,7 @@ from protocol import INPUT_SCHEMA, OUTPUT_SCHEMA, InvalidInput, stable_id, valid
 from radio_mcp import closed, requests, tool_description, tool_result
 from script_desk import Verdict
 from shift_log import previous_relief, report as shift_report
-from search import TrackSearcher, _probe_duration_sync
+from search import AutomaticFiles, TrackSearcher, _probe_duration_sync
 from spotify_bridge import Soloist, SpotifySync
 from stage import CUE_MODES
 from station_breaks import load_breaks
@@ -757,13 +757,13 @@ class RadioWorker:
             "coverage": [],
         }
 
-    def _song_choices(self, tracks: list[dict], station: StationConfig) -> dict[str, dict]:
+    def _song_choices(self, tracks: list[dict], station: StationConfig, files: AutomaticFiles) -> dict[str, dict]:
         groups = () if self.config.last_error else station.recordings
-        sources = self.store.auto_sources(tracks, groups)
+        sources = self.store.auto_sources(tracks, groups, file_ready=files.ready)
         return {t["id"]: {**keeper_track(t), "auto_sources": sources[t["id"]]} for t in tracks}
 
     def _status_payload(self, actor: str | None, channel_id: str | None, st: StationConfig, offset: int,
-                        *, discussion: bool = False) -> dict:
+                        *, files: AutomaticFiles, discussion: bool = False) -> dict:
         now = float(self.air.clock())
         tz = st.tz()
         ch = st.channel(channel_id) if channel_id else self.air.default_channel(actor, now)
@@ -886,7 +886,7 @@ class RadioWorker:
             {**tr, "recently_played": False}
             for tr in self.store.list_tracks(limit=8, exclude=recently)
         ]
-        suggestions = list(self._song_choices(fresh, st).values())
+        suggestions = list(self._song_choices(fresh, st, files).values())
         if st.prefer_auto_sources:
             suggestions.sort(key=lambda tr: not tr["auto_sources"])
 
@@ -1903,6 +1903,17 @@ class RadioWorker:
         raise Refusal("invalid_action", f"Unsupported configure action: {action}")
 
     async def dispatch(self, actor: str | None, tool: str, args: dict, mark_effect, *, grant: str | None = None) -> dict:
+        files = AutomaticFiles(self.search.music_dir, lambda: self.hub.vault)
+        result = await self._dispatch(actor, tool, args, mark_effect, grant=grant, files=files)
+        if tool in ("radio_status", "radio_scripts", "radio_requests") and files.pending:
+            # These views are pure reads. Rebuild under current roster, queue and
+            # review authority after I/O, without replaying a search or a command.
+            await files.verify()
+            return await self._dispatch(actor, tool, args, mark_effect, grant=grant, files=files)
+        return result
+
+    async def _dispatch(self, actor: str | None, tool: str, args: dict, mark_effect, *,
+                        grant: str | None, files: AutomaticFiles) -> dict:
         if tool not in TOOL_SPECS:
             raise Refusal("unknown_tool", "Unknown radio tool")
         if tool in OPERATOR_ONLY_TOOLS and actor is not None:
@@ -1925,7 +1936,7 @@ class RadioWorker:
 
         if tool == "radio_scripts":
             return self.air.scripts.list(
-                actor, grant=grant,
+                actor, grant=grant, file_ready=files.ready,
                 script_id=token(args["script_id"]) if "script_id" in args else None,
                 channel=slug(args["channel"], "channel") if "channel" in args else None,
                 include_closed=require_bool(args.get("include_closed", False), "include_closed"),
@@ -1964,7 +1975,7 @@ class RadioWorker:
                 ch_id = slug(require_str(args["channel"], "channel", max_len=64), "channel") if "channel" in args else None
                 offset = require_int(args.get("queue_offset", 0), "queue_offset", minimum=0)
                 discussion = require_bool(args.get("discussion", False), "discussion")
-                return self._status_payload(actor, ch_id, st, offset, discussion=discussion)
+                return self._status_payload(actor, ch_id, st, offset, discussion=discussion, files=files)
 
             case "radio_search":
                 q = plain(require_str(args["query"], "query", max_len=1024), 1024)
@@ -1991,14 +2002,25 @@ class RadioWorker:
                     station = self.config.station
                     if not station.prefer_auto_sources:
                         return None
-                    sources = self.store.auto_sources(rows, () if self.config.last_error else station.recordings)
+                    sources = self.store.auto_sources(rows, self.config.approved_recordings,
+                                                      file_ready=files.ready, ranking=True)
                     return {tid for tid, options in sources.items() if options}
+
+                async def check_files(rows: list[dict], shortlist: bool) -> set[str]:
+                    files.reset()
+                    groups = self.config.approved_recordings
+                    if groups or shortlist:
+                        self.store.auto_sources(rows, groups, file_ready=files.ready, ranking=not shortlist)
+                    return await files.verify()
 
                 tracks = await self.search.search(
                     q, source=src, limit=lim, actor=actor or "operator", channel=ch_id, country=st.country,
                     vault=self.hub.vault if src == "all" else None,
-                    rotation=rotation, prefer_auto=prefer_auto,
+                    rotation=rotation, prefer_auto=prefer_auto, check_files=check_files,
                 )
+                # Explicit searches and direct IDs can skip the mixed shortlist.
+                self.store.auto_sources(tracks, self.config.approved_recordings, file_ready=files.ready)
+                await files.verify()
                 # A provider lookup can outlive the caller's place on the roster.
                 # Only disclose current recording choices to a current participant.
                 station = self.config.station
@@ -2007,7 +2029,7 @@ class RadioWorker:
                 if not station.channel(ch_id).enabled:
                     raise Refusal("channel_disabled", "The channel is disabled")
                 self.air.check_queue(actor, ch_id, float(self.air.clock()), revision)
-                choices = self._song_choices(tracks, station)
+                choices = self._song_choices(tracks, station, files)
                 return {
                     "query": q,
                     "channel": ch_id,
@@ -2121,7 +2143,7 @@ class RadioWorker:
                     channel=ch_id, status=status_filter, limit=lim, priority_since=priority_since,
                     reserved=self.air.scripts.reserved_requests(ch_id, now) if priority_since is not None else None,
                 )
-                choices = self._song_choices([row["track"] for row in rows if row.get("track")], st)
+                choices = self._song_choices([row["track"] for row in rows if row.get("track")], st, files)
                 return {
                     "channel": ch_id,
                     "untrusted_listener_data": True,

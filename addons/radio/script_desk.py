@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 import json
 import secrets
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Callable
 
 from inputs import Refusal
 from models import (
@@ -294,6 +294,7 @@ class ScriptDesk:
         return out
 
     def list(self, actor: str | None, *, script_id: str | None, channel: str | None,
+             file_ready: Callable[[dict, str | None], bool],
              before_revision: int | None = None, include_closed: bool = False,
              before: str | None = None, grant: str | None = None) -> dict:
         station = self.air.config.station
@@ -338,9 +339,11 @@ class ScriptDesk:
             # change to station permissions must never rewrite the review.
             copy = json.loads(row["copy_json"])
             if song := copy.get("recording"):
+                track = self.store.get_track(song["id"])
                 detail["auto_sources"] = (
-                    self.store.auto_sources([song], self.air.config.approved_recordings)[song["id"]]
-                    if self._track(copy) == song else []
+                    self.store.auto_sources([track], self.air.config.approved_recordings,
+                                            file_ready=file_ready)[song["id"]]
+                    if track and _recording(track) == song and copy["track_id"] == song["id"] else []
                 )
             return detail
         if before_revision is not None:

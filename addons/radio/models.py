@@ -704,6 +704,11 @@ class Recording:
     local_sha256: dict[str, str]
 
 
+def local_recording_pins(groups: tuple[Recording, ...]) -> dict[str, str]:
+    """A declared local ID names the same file whether selected directly or as an alternative."""
+    return {tid: pin for group in groups for tid, pin in group.local_sha256.items()}
+
+
 def _recordings(groups: list) -> tuple[Recording, ...]:
     """Only an explicit station declaration can equate catalog recordings."""
     if not isinstance(groups, list):

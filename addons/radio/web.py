@@ -39,6 +39,7 @@ from models import (
     SignalKind,
     TrackSource,
     apple_song_id,
+    local_recording_pins,
     plain,
     public_track,
     read_private_file,
@@ -625,8 +626,9 @@ def build_app(
                     yield music_slot(ch.id, cue), tr
 
     def active_recordings():
+        pins = local_recording_pins(config.approved_recordings)
         for _, track in active_music():
-            yield track, None
+            yield track, pins.get(track["id"])
             yield from other_recordings(track)
 
     async def selected_interval(slot: MusicSlot, *, snapshot=False):

@@ -725,6 +725,106 @@ class BroadcastStationCoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result["isError"], result)
         return result["structuredContent"]["track"]["id"]
 
+    def _automatic_file_pair(self, file_id, pin=None):
+        self.search.allow_live_network = False
+        self.store.upsert_track(
+            track_id="ytRecord001", source=TrackSource.YOUTUBE,
+            seconds=184, artist="North Quartet", title="Last Train",
+        )
+        self.store.upsert_track(
+            track_id="apple:112244", source=TrackSource.APPLE_MUSIC,
+            seconds=184, artist="North Quartet", title="Last Train",
+        )
+        cfg = SAMPLE_STATION_TOML.replace("[station]", "[station]\nprefer_auto_sources = true")
+        cfg += f'\n[[recordings]]\ntracks = ["apple:112244", "{file_id}"]\n'
+        if pin:
+            cfg += f'[recordings.local_sha256]\n"{file_id}" = "{pin}"\n'
+        (self.data_dir / "station.toml").write_text(cfg)
+        self.config.reload_strict()
+
+    async def _first_automatic_file(self):
+        result = await self._keeper("host-a", "radio_search", {
+            "query": "North Quartet - Last Train", "limit": 1,
+        })
+        self.assertFalse(result["isError"], result)
+        return result["structuredContent"]["tracks"][0]
+
+    async def test_automatic_file_checks_local_pin_and_music_directory(self):
+        path = self.media_dir / "original.mp3"
+        path.write_bytes(b"original")
+        path.chmod(0o600)
+        tid = "local:" + "a" * 64
+        self.store.upsert_track(track_id=tid, source=TrackSource.LOCAL, local_path=str(path),
+                                seconds=184, artist="Station", title="Master")
+        self._automatic_file_pair(tid, hashlib.sha256(path.read_bytes()).hexdigest())
+        self.assertEqual((await self._first_automatic_file())["id"], "ytRecord001")
+        self.search.music_dir = self.media_dir
+        chosen = await self._first_automatic_file()
+        self.assertEqual((chosen["id"], chosen["auto_sources"]), ("apple:112244", ["local"]))
+        path.write_bytes(b"replaced")
+        self.assertEqual((await self._first_automatic_file())["id"], "ytRecord001")
+        exact = await self._keeper("host-a", "radio_search", {"query": "apple:112244"})
+        row, = exact["structuredContent"]["tracks"]
+        self.assertEqual((row["id"], row["auto_sources"]), ("apple:112244", []))
+        path.unlink()
+        result = await self._keeper("host-a", "radio_status", {"channel": "main"})
+        tracks = result["structuredContent"]["channel"]["suggested_tracks"]
+        self.assertEqual(tracks[0]["id"], "ytRecord001")
+        self.assertFalse(any(t["auto_sources"] for t in tracks if t["id"] in (tid, "apple:112244")))
+
+    async def test_automatic_file_checks_vault_content_for_declared_recordings(self):
+        tid = await self._station_audio("Station", "Master")
+        self._automatic_file_pair(tid)
+        chosen = await self._first_automatic_file()
+        self.assertEqual((chosen["id"], chosen["auto_sources"]), ("apple:112244", ["vault"]))
+        path = await self.hub.vault.file_path_async(tid.removeprefix("vault:"))
+        path.write_bytes(b"x" * path.stat().st_size)
+        self.assertEqual((await self._first_automatic_file())["id"], "ytRecord001")
+        path.unlink()
+        self.assertEqual((await self._first_automatic_file())["id"], "ytRecord001")
+        health = await self._keeper("host-a", "radio_status", {"channel": "main"})
+        songs = health["structuredContent"]["channel"]["suggested_tracks"]
+        self.assertFalse(any(t["auto_sources"] for t in songs if t["id"] in (tid, "apple:112244")))
+
+    async def test_automatic_file_rechecks_direct_and_equivalent_after_catalog_wait(self):
+        path = self.media_dir / "same.mp3"
+        path.write_bytes(b"original")
+        path.chmod(0o600)
+        self.search.music_dir = self.media_dir
+        tid = "local:" + "a" * 64
+        self.store.upsert_track(track_id=tid, source=TrackSource.LOCAL, local_path=str(path),
+                                seconds=184, artist="North Quartet", title="Last Train")
+        self._automatic_file_pair(tid, hashlib.sha256(path.read_bytes()).hexdigest())
+        self.assertEqual((await self._first_automatic_file())["id"], tid)
+        catalog = self.search._mixed_catalog
+
+        async def replace(*args, **kw):
+            rows = await catalog(*args, **kw)
+            path.write_bytes(b"replaced")
+            return rows
+
+        with patch.object(self.search, "_mixed_catalog", side_effect=replace):
+            self.assertEqual((await self._first_automatic_file())["id"], "ytRecord001")
+        self.assertEqual((await self._first_automatic_file())["id"], "ytRecord001")
+
+    async def test_automatic_file_rechecks_deleted_direct_file_without_a_group(self):
+        tid = await self._station_audio()
+        path = await self.hub.vault.file_path_async(tid.removeprefix("vault:"))
+        self.store.upsert_track(track_id="ytRecord001", source=TrackSource.YOUTUBE,
+                                seconds=184, artist="North Quartet", title="Last Train")
+        (self.data_dir / "station.toml").write_text(
+            SAMPLE_STATION_TOML.replace("[station]", "[station]\nprefer_auto_sources = true"))
+        self.search.allow_live_network = True
+
+        def remove(*args):
+            path.unlink()
+            return []
+
+        with patch.object(self.search, "_search_spotify_api_sync", side_effect=remove), \
+                patch.object(self.search, "_discover_itunes_sync", return_value=[]):
+            self.assertEqual((await self._first_automatic_file())["id"], "ytRecord001")
+        self.assertFalse(path.exists())
+
     async def test_mixed_search_skips_missing_or_changed_vault_audio_before_ranking(self):
         async def first():
             result = await self._keeper("host-a", "radio_search", {

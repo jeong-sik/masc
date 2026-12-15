@@ -1,6 +1,7 @@
 """Exercise script review via the installed radio tools and their signed outbox."""
 
 import asyncio
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -2368,6 +2369,40 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.cfg.write_text(cfg.replace("prefer_auto_sources = true", "prefer_auto_sources = 1"))
         with self.assertRaisesRegex(ValueError, "prefer_auto_sources"):
             self.cfg_live.reload_strict()
+
+    async def test_automatic_file_is_live_in_requests_and_review_without_rewriting_copy(self):
+        self.worker.search = TrackSearcher(self.store, music_dir=self.root, allow_live_network=False)
+        master = self.root / "take.mp3"
+        master.write_bytes(b"the original recording")
+        master.chmod(0o600)
+        pin = hashlib.sha256(master.read_bytes()).hexdigest()
+        tid = "local:" + "b" * 64
+        self.store.upsert_track(track_id=tid, source=TrackSource.LOCAL, local_path=str(master),
+                                artist="하늘", title="먼 바다", seconds=181)
+        song = self.store.upsert_track(track_id="spotify:track:" + "A" * 22, source=TrackSource.SPOTIFY,
+                                       artist="하늘", title="먼 바다", seconds=181)
+        self.cfg.write_text(STATION + f'\n[[recordings]]\ntracks = ["{song["id"]}", "{tid}"]\n'
+                            f'[recordings.local_sha256]\n"{tid}" = "{pin}"\n')
+        rid = self.store.add_listener_request(listener_name="listener", query_text="바다",
+                                              track_id=song["id"], now=self.now)["id"]
+        ref = await self.draft(track_id=song["id"], request_id=rid)
+        grant = self.event(ref)
+
+        async def read(options):
+            copy = await self.call(EDITOR, "radio_scripts", grant=grant)
+            requests = await self.call("host-a", "radio_requests", channel="main")
+            row, = requests["requests"]
+            self.assertEqual((row["track"]["id"], row["track"]["auto_sources"]), (song["id"], options))
+            self.assertEqual((copy["track_id"], copy["auto_sources"]), (song["id"], options))
+            self.assertNotIn(str(master), json.dumps([copy, requests]))
+            return copy["history"]
+
+        history = await read(["local"])
+        master.write_bytes(b"an unrelated recording")
+        self.assertEqual(await read([]), history)
+        master.unlink()
+        self.assertEqual(await read([]), history)
+        self.assertFalse(self.store.queued_segments())
 
     async def test_search_and_review_report_original_auto_sources_without_switching_a_request(self):
         self.worker.search = TrackSearcher(self.store, allow_youtube=False, allow_live_network=False)

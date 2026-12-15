@@ -227,6 +227,16 @@ console.log(JSON.stringify({sources: [...sources], fallback: next.substitute ? "
                                              ["node", "-e", choose, player, json.dumps(current)], timeout=10)
             self.assertEqual(json.loads(result), {"sources": expected, "fallback": fallback})
 
+    async def test_direct_local_playback_honors_the_declared_file_digest(self):
+        self.store.finish_segment(self.seg["id"], SegmentStatus.CANCELLED, self.now)
+        self.store.enqueue_segment(kind=SegmentKind.TRACK, track_id=LOCAL, duration=190, now=self.now)
+        await self.air.tick()
+        self.assertEqual((await self.on_air())["track"]["id"], LOCAL)
+        url = "/track/" + LOCAL
+        self.assertEqual((await self.client.get(url)).status, 200)
+        self.local.write_bytes(b"other-audio")
+        self.assertEqual((await self.client.get(url)).status, 404)
+
     async def test_only_the_live_song_opens_declared_renditions_and_one_original(self):
         local_url = "/track/" + LOCAL
         self.assertEqual((await self.client.get(self.url)).status, 404)

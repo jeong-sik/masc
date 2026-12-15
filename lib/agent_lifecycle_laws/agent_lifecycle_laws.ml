@@ -179,3 +179,25 @@ module Input =
      | Error error -> Unwritten error)
   | Error reason -> Refused reason
  end
+
+module Slot =
+ struct
+  type 'token command =
+  | Enter of 'token
+  | Leave of 'token
+
+  (** val change :
+      ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 command -> 'a1 option * bool **)
+
+  let change same prior request =
+    match prior with
+    | Some owner0 ->
+      (match request with
+       | Enter _ -> (prior, false)
+       | Leave caller ->
+         if same owner0 caller then (None, true) else (prior, false))
+    | None ->
+      (match request with
+       | Enter caller -> ((Some caller), true)
+       | Leave _ -> (prior, false))
+ end

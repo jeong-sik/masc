@@ -74,3 +74,13 @@ module Input :
     ('a1 -> 'a3) -> ('a3 -> (unit, 'a4) result) -> ('a1, 'a2) result -> ('a2,
     'a3, 'a4) settlement
  end
+
+module Slot :
+ sig
+  type 'token command =
+  | Enter of 'token
+  | Leave of 'token
+
+  val change :
+    ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 command -> 'a1 option * bool
+ end

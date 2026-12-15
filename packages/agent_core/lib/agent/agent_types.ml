@@ -153,8 +153,13 @@ let default_options =
   }
 ;;
 
+(* A fresh token for one run. The worker ID becomes available only after
+   the trace sink has accepted its start. *)
+type invocation = { worker_run : string option Atomic.t }
+
 type t =
   { mu : Eio.Mutex.t
+  ; invocation : invocation option Atomic.t
   ; mutable state : agent_state
   ; mutable lifecycle : lifecycle_snapshot option
   ; mutable pending_input : Agent_input_request.pending option
@@ -437,6 +442,7 @@ let create
     | None -> Context.create ()
   in
   { mu = Eio.Mutex.create ()
+  ; invocation = Atomic.make None
   ; state
   ; lifecycle = None
   ; pending_input = None
@@ -456,19 +462,19 @@ let create
 
 let clone ?(copy_context = false) agent =
   let ctx = if copy_context then Context.copy agent.context else Context.create () in
-  let state =
-    { provider_binding = agent.state.provider_binding; config = agent.state.config
-    ; messages = agent.state.messages
-    ; turn_count = agent.state.turn_count
-    ; usage = agent.state.usage
-    }
+  (* A checkpoint and a fork must observe the same pairing of messages
+     and input owner, even while a response is being persisted. *)
+  let state, pending_input, tools, eager_tools =
+    Eio.Mutex.use_ro agent.mu (fun () ->
+      agent.state, agent.pending_input, agent.tools, agent.eager_tools)
   in
   { mu = Eio.Mutex.create ()
+  ; invocation = Atomic.make None
   ; state
-  ; lifecycle = agent.lifecycle
-  ; pending_input = agent.pending_input
-  ; tools = agent.tools
-  ; eager_tools = agent.eager_tools
+  ; lifecycle = None
+  ; pending_input
+  ; tools
+  ; eager_tools
   ; net = agent.net
   ; context = ctx
   ; options = agent.options

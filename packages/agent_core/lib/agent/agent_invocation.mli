@@ -1,6 +1,6 @@
 (** One public invocation. The pending input belongs to the continuation
     and is independent of the per-invocation lifecycle and trace. *)
-val with_scope : Agent_types.t -> ((unit -> string option) -> 'a) -> 'a
+val with_scope : Agent_types.t -> busy:(unit -> 'a) -> ((unit -> string option) -> 'a) -> 'a
 
 (** Associate a trace only after a successful start in this invocation. *)
 val record_trace : Agent_types.t -> string -> unit

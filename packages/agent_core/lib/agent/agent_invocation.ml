@@ -1,31 +1,40 @@
 module Law = Agent_lifecycle_laws.Invocation
 
-type scope =
-  { agent : Agent_types.t
-  ; worker_run : string option Atomic.t
-  }
+module Slot = Agent_lifecycle_laws.Slot
 
-let key : scope Eio.Fiber.key = Eio.Fiber.create_key ()
-
-let with_scope agent f =
-  let scope = {agent; worker_run=Atomic.make None} in
-  (* Validation can return before a trace opens. Retire the prior lifecycle
-     here so that its ID cannot be returned by [last_raw_trace_run]. *)
-  Eio.Mutex.use_rw ~protect:true agent.mu (fun () -> agent.lifecycle <- None);
-  Eio.Fiber.with_binding key scope (fun () -> f (fun () -> Atomic.get scope.worker_run))
+(* A failed CAS means the decision belonged to a different observation.
+   A refusal can be linearized at the read without writing anything. *)
+let rec change cell command =
+  let prior = Atomic.get cell in
+  let next, accepted = Slot.change ( == ) prior command in
+  if not accepted then false
+  else if Atomic.compare_and_set cell prior next then true
+  else change cell command
 ;;
 
-let record_trace agent id =
-  match Eio.Fiber.get key with
-  | Some scope when scope.agent == agent -> Atomic.set scope.worker_run (Some id)
-  | Some _ | None -> ()
+let with_scope (agent : Agent_types.t) ~busy f =
+  let token : Agent_types.invocation = { worker_run = Atomic.make None } in
+  if not (change agent.invocation (Enter token)) then busy ()
+  else
+    Fun.protect
+      ~finally:(fun () -> ignore (change agent.invocation (Leave token)))
+      (fun () ->
+        (* Validation can return before a trace opens. Only this owner can
+           retire the preceding snapshot. The pending input is independent. *)
+        Eio.Mutex.use_rw ~protect:true agent.mu (fun () -> agent.lifecycle <- None);
+        f (fun () -> Atomic.get token.worker_run))
 ;;
 
-let trace_id agent =
+let record_trace (agent : Agent_types.t) id =
+  match Atomic.get agent.invocation with
+  | Some token -> Atomic.set token.worker_run (Some id)
+  | None -> ()
+;;
+
+let trace_id (agent : Agent_types.t) =
   let scope =
-    match Eio.Fiber.get key with
-    | Some scope when scope.agent == agent -> Some (Atomic.get scope.worker_run)
-    | Some _ | None -> None
+    Option.map (fun (token : Agent_types.invocation) -> Atomic.get token.worker_run)
+      (Atomic.get agent.invocation)
   in
   Law.current_trace scope (fun () ->
     Option.bind (Agent_types.lifecycle_snapshot agent) (fun s -> s.current_run_id))

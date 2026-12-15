@@ -186,12 +186,109 @@ let test_invalid_lifecycle_transition_is_structured_log () =
     (has_log_message "invalid lifecycle transition" (get_records ()))
 ;;
 
+let pausing_agent env ?raw_trace ?on_run_complete ?(on_pause = ignore) () =
+  let question : Hooks.elicitation_request = {question="input";schema=None;timeout_s=None} in
+  let before_turn _ = on_pause (); Hooks.ElicitInput question in
+  let options = {Agent.default_options with
+    raw_trace; on_run_complete; hooks={Hooks.empty with before_turn=Some before_turn}} in
+  Agent.create ~media_store:(History.Memory_store.create ()) ~net:env#net
+    ~config:(Types.default_config ~model:"input-only") ~options ()
+;;
+
+let check_pause = function
+  | Error (Error.Agent (Error.InputRequired _)) -> ()
+  | Error e -> Alcotest.fail (Error.to_string e)
+  | Ok _ -> Alcotest.fail "expected a pause"
+;;
+
+let test_owner_reentry ~nested () =
+  let path = Filename.temp_file "agent-ownership" ".jsonl" in
+  Fun.protect ~finally:(fun () -> Sys.remove path) @@ fun () ->
+  Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
+  let trace = Result.get_ok (Raw_trace.create ~path ()) in
+  let reenter = ref (fun () -> ()) in
+  let callbacks = ref 0 in
+  let on_run_complete _ = incr callbacks; if !callbacks = 1 then !reenter () in
+  let agent = pausing_agent env ~raw_trace:trace ~on_run_complete () in
+  let rejected = ref false and preserved = ref false in
+  let attempt () =
+    let before = Agent.lifecycle agent in
+    rejected :=
+      (match Agent.run ~sw ~on_yield:ignore agent "invalid" with
+       | Error (Error.Config (Error.InvalidConfig _)) -> true
+       | _ -> false);
+    preserved := Option.is_some before && before = Agent.lifecycle agent in
+  reenter := (fun () ->
+    if nested then (
+      let other = pausing_agent env ~on_pause:attempt () in
+      check_pause (Agent.run ~sw other "child"))
+    else attempt ());
+  check_pause (Agent.run ~sw agent "outer");
+  Alcotest.(check bool) "invalid call was refused" true !rejected;
+  Alcotest.(check bool) "outer snapshot survived" true !preserved;
+  Alcotest.(check int) "only outer completion" 1 !callbacks;
+  Alcotest.(check bool) "failure preserves original worker and acceptance" true
+    (match Agent.lifecycle agent, Agent.last_raw_trace_run agent with
+     | Some {status=Failed; current_run_id=Some id; accepted_at=Some _; _}, Some run ->
+       String.equal id run.worker_run_id
+     | _ -> false);
+  let clone = Agent.clone agent in
+  Alcotest.(check bool) "a clone does not own another invocation's trace" true
+    (Agent.lifecycle clone = None && Agent.last_raw_trace_run clone = None);
+  Alcotest.(check bool) "cloned conversation includes its input wait" true
+    (Option.is_some (Agent.pending_input agent) && Agent.pending_input clone = Agent.pending_input agent)
+;;
+
+let test_release_after_callback_cancellation () =
+  Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
+  let calls = ref 0 in
+  let on_run_complete _ =
+    incr calls;
+    if !calls = 1 then raise (Eio.Cancel.Cancelled Exit) in
+  let agent = pausing_agent env ~on_run_complete () in
+  (match Agent.run ~sw agent "first" with
+   | exception Eio.Cancel.Cancelled Exit -> ()
+   | Ok _ | Error _ -> Alcotest.fail "cancellation must propagate");
+  check_pause (Agent.run ~sw agent "after cancellation");
+  Alcotest.(check int) "the next call can finish" 2 !calls
+;;
+
+let test_concurrent_calls () =
+  Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
+  let entered, start = Eio.Promise.create () in
+  let blocked, release = Eio.Promise.create () in
+  let pauses = ref 0 in
+  let on_pause () =
+    incr pauses;
+    if !pauses = 1 then (Eio.Promise.resolve start (); Eio.Promise.await blocked) in
+  let agent = pausing_agent env ~on_pause () in
+  let first, competing = Eio.Fiber.pair
+      (fun () -> Agent.run ~sw agent "first")
+      (fun () ->
+        Eio.Promise.await entered;
+        Fun.protect ~finally:(fun () -> Eio.Promise.resolve release ()) (fun () ->
+          Agent.run_turn_stream ~sw ~on_event:ignore agent)) in
+  check_pause first;
+  Alcotest.(check bool) "second run cannot enter while the first holds the agent" true
+    (match competing with Error (Error.Config (Error.InvalidConfig _)) -> true | _ -> false);
+  Alcotest.(check int) "only one turn could start" 1 !pauses;
+  check_pause (Agent.run_turn_stream ~sw ~on_event:ignore agent);
+  Alcotest.(check int) "next turn can enter after release" 2 !pauses
+;;
+
 (* ── Runner ───────────────────────────────────────────────── *)
 
 let () =
   Alcotest.run
     "Agent race condition"
-    [ ( "mutex protection"
+    [ ( "invocation"
+      , [ Alcotest.test_case "same-agent reentry" `Quick (test_owner_reentry ~nested:false)
+        ; Alcotest.test_case "reentry via a second agent" `Quick (test_owner_reentry ~nested:true)
+        ; Alcotest.test_case "release after a callback cancellation" `Quick
+            test_release_after_callback_cancellation
+        ; Alcotest.test_case "two fibers on the same agent" `Quick test_concurrent_calls
+        ] )
+    ; ( "mutex protection"
       , [ Alcotest.test_case
             "concurrent set_lifecycle"
             `Quick

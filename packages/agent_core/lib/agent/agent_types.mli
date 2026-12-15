@@ -266,6 +266,10 @@ type lifecycle_snapshot = Agent_lifecycle.lifecycle_snapshot =
 
 (** {1 Agent state} *)
 
+(* A fresh token for one run. The worker ID becomes available only after
+   the trace sink has accepted its start. *)
+type invocation = { worker_run : string option Atomic.t }
+
 (** Mutable agent record — library-internal only.
     External code must use [Agent.t] (abstract) and its accessors.
 
@@ -275,6 +279,7 @@ type lifecycle_snapshot = Agent_lifecycle.lifecycle_snapshot =
     periodic callbacks. *)
 type t =
   { mu : Eio.Mutex.t
+  ; invocation : invocation option Atomic.t
   ; mutable state : Types.agent_state
   ; mutable lifecycle : lifecycle_snapshot option
   ; mutable pending_input : Agent_input_request.pending option

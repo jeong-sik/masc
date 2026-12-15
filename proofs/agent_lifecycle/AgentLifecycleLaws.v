@@ -498,3 +498,79 @@ Qed.
 End Save.
 End Owner.
 End Input.
+
+Module Slot.
+Section Ownership.
+Context {Token : Type}.
+Variable same : Token -> Token -> bool.
+
+Inductive command := Enter (caller : Token) | Leave (caller : Token).
+
+(** One atomic observation. A successful caller must install the proposed
+    value by compare-and-set or retry on the actual observed value. *)
+Definition change (prior : option Token) (request : command) : option Token * bool :=
+  match prior, request with
+  | None, Enter caller => (Some caller, true)
+  | Some owner, Leave caller =>
+    if same owner caller then (None, true) else (prior, false)
+  | None, Leave _ | Some _, Enter _ => (prior, false)
+  end.
+
+Theorem refused_preserves prior request :
+  snd (change prior request) = false -> fst (change prior request) = prior.
+Proof.
+  destruct prior as [owner|], request as [c|c]; simpl; try reflexivity; try discriminate.
+  destruct (same owner c); simpl; intuition discriminate.
+Qed.
+
+Theorem enter_iff prior caller :
+  snd (change prior (Enter caller)) = true <-> prior = None.
+Proof. destruct prior; simpl; intuition discriminate. Qed.
+
+Theorem no_reentry owner caller :
+  change (Some owner) (Enter caller) = (Some owner, false).
+Proof. reflexivity. Qed.
+
+Hypothesis eq_spec : forall x y, same x y = true <-> x = y.
+
+Theorem leave_iff prior caller :
+  snd (change prior (Leave caller)) = true <-> prior = Some caller.
+Proof.
+  destruct prior as [owner|]; simpl; [|intuition discriminate].
+  destruct (same owner caller) eqn:H; simpl.
+  - apply eq_spec in H. intuition congruence.
+  - split; [discriminate|]. intro K. inversion K; subst.
+    rewrite (proj2 (eq_spec caller caller) eq_refl) in H. discriminate.
+Qed.
+
+Theorem exact_release owner :
+  change (Some owner) (Leave owner) = (None, true).
+Proof. simpl. rewrite (proj2 (eq_spec owner owner) eq_refl). reflexivity. Qed.
+
+Fixpoint history prior requests :=
+  match requests with
+  | [] => prior
+  | request :: rest => history (fst (change prior request)) rest
+  end.
+
+Theorem held_until_release owner requests :
+  ~ In (Leave owner) requests ->
+  history (Some owner) requests = Some owner.
+Proof.
+  induction requests as [|request rest IH]; [reflexivity|].
+  intro Absent. cbn [history].
+  assert (K : snd (change (Some owner) request) = false).
+  { destruct request as [c|c]; [reflexivity|].
+    destruct (snd (change (Some owner) (Leave c))) eqn:H; [|reflexivity].
+    apply leave_iff in H. inversion H; subst. exfalso. apply Absent. now left. }
+  rewrite (refused_preserves _ _ K). apply IH. intro H. apply Absent. now right.
+Qed.
+
+Theorem next_call_after_release owner calls next :
+  ~ In (Leave owner) calls ->
+  change (fst (change (history (Some owner) calls) (Leave owner))) (Enter next) =
+  (Some next, true).
+Proof. intro H. rewrite (held_until_release owner calls H), exact_release. reflexivity. Qed.
+
+End Ownership.
+End Slot.

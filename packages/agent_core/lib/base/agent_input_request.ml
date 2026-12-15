@@ -10,14 +10,12 @@ type t =
 type pending = { run_id : string; request : t }
 type settlement_error = No_pending_request | Request_not_current
 
+let key pending = pending.run_id, pending.request.request_id
+
 let settle ~current supplied =
-  match current with
-  | None -> Error No_pending_request
-  | Some owned ->
-    if String.equal owned.run_id supplied.run_id
-       && String.equal owned.request.request_id supplied.request.request_id
-    then Ok owned
-    else Error Request_not_current
+  Agent_lifecycle_laws.Input.settle
+    key String.equal No_pending_request Request_not_current current supplied
+;;
 
 let pending_to_json pending =
   let request = pending.request in

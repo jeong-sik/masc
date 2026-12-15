@@ -24,26 +24,31 @@ let install agent pending =
     | Ok () -> agent.pending_input <- Some pending; Ok ())
 ;;
 
+(* The caller holds [agent.mu]. Neither the message builder nor the sink
+   runs for a stale claim. The sink receives the same state we install. *)
+let close_wait agent supplied ~prepare =
+  let claim = Agent_input_request.settle ~current:agent.pending_input supplied in
+  match Agent_lifecycle_laws.Input.commit prepare (persist agent ~pending_input:None) claim with
+  | Refused error -> Error (Input_not_current error)
+  | Unwritten error -> Error (Input_checkpoint_failed error)
+  | Stored state ->
+    agent.state <- state;
+    agent.pending_input <- None;
+    Ok ()
+;;
+
 let consume agent expected =
   match expected with
   | None -> Ok ()
   | Some expected ->
     with_agent_lock agent (fun () ->
-      match Agent_input_request.settle ~current:agent.pending_input expected with
-      | Error (Agent_input_request.No_pending_request | Request_not_current) -> Ok ()
-      | Ok _ ->
-        (match persist agent ~pending_input:None agent.state with
-         | Error _ as error -> error
-         | Ok () -> agent.pending_input <- None; Ok ()))
+      match close_wait agent expected ~prepare:(fun _ -> agent.state) with
+      | Error (Input_not_current _) | Ok () -> Ok ()
+      | Error (Input_checkpoint_failed error) -> Error error)
 ;;
 
 let respond agent supplied ~message =
   with_agent_lock agent (fun () ->
-    match Agent_input_request.settle ~current:agent.pending_input supplied with
-    | Error error -> Error (Input_not_current error)
-    | Ok owned ->
-      let state = {agent.state with messages=Util.snoc agent.state.messages (message owned)} in
-      match persist agent ~pending_input:None state with
-      | Error error -> Error (Input_checkpoint_failed error)
-      | Ok () -> agent.state <- state; agent.pending_input <- None; Ok ())
+    close_wait agent supplied ~prepare:(fun owned ->
+      { agent.state with messages = Util.snoc agent.state.messages (message owned) }))
 ;;

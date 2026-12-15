@@ -5,6 +5,7 @@
  (public_name masc.agent_core.base)
  (wrapped true)
  (libraries
+  agent_lifecycle_laws
   agent_core_strings
   llm_provider
   masc.agent_core.digest

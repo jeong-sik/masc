@@ -51,7 +51,7 @@ module paths are excluded from the run.
 | `sandbox_profile` | `proofs/sandbox_profile/SandboxProfileLaws.v` | `lib/keeper_types_profile_sandbox/keeper_sandbox_profile_laws.{ml,mli}` | `lib/keeper_types_profile_sandbox/keeper_types_profile_sandbox.ml` | 19 |
 | `task_lifecycle` | `proofs/task_lifecycle/TaskLifecycleLaws.v` | `lib/workspace/workspace_task_lifecycle_laws.{ml,mli}` | `lib/workspace/workspace_task_lifecycle.ml`, `lib/workspace/workspace_task_approval_outbox.ml`, `lib/workspace/workspace_task_rejection_outbox.ml` | 55 |
 | `turn_fsm` | `proofs/turn_fsm/TurnFsmLaws.v` | `lib/turn_fsm/turn_fsm_laws.{ml,mli}` | `lib/turn_fsm/turn_fsm.ml` | 15 |
-| `agent_lifecycle` | `proofs/agent_lifecycle/AgentLifecycleLaws.v` | `lib/agent_lifecycle_laws/agent_lifecycle_laws.{ml,mli}` | `packages/agent_core/lib/agent/agent_lifecycle.ml` through `Agent_types.set_lifecycle` and `packages/agent_core/lib/pipeline/pipeline_execution_resume.ml`, invocation outcome and trace in `Agent_invocation`, `Agent_trace`, `Agent_lifecycle_events` and `Pipeline_common` | 41 |
+| `agent_lifecycle` | `proofs/agent_lifecycle/AgentLifecycleLaws.v` | `lib/agent_lifecycle_laws/agent_lifecycle_laws.{ml,mli}` | `packages/agent_core/lib/agent/agent_lifecycle.ml` through `Agent_types.set_lifecycle` and `packages/agent_core/lib/pipeline/pipeline_execution_resume.ml`, invocation outcome and trace in `Agent_invocation`, `Agent_trace`, `Agent_lifecycle_events` and `Pipeline_common`, input through `Agent_input_request` and `Agent_input_checkpoint` | 52 |
 | `receipt_wait_state` | `proofs/receipt_wait_state/ReceiptWaitStateLaws.v` | `lib/keeper_chat_operations/keeper_receipt_wait_state_laws.{ml,mli}` | `lib/keeper_chat_operations/keeper_receipt_wait_state.ml` | 42 |
 | `keeper_state_machine` | `proofs/keeper_state_machine/KeeperStateMachineLaws.v` | `lib/keeper_registry/keeper_state_machine_laws.{ml,mli}` | `lib/keeper_registry/keeper_state_machine.ml` | 13 |
 | `turn_log` | `proofs/turn_log/TurnLogLaws.v` | `lib/keeper/keeper_turn_log_laws.{ml,mli}` | `lib/keeper/keeper_turn_log_writer.ml` | 105 |
@@ -132,6 +132,7 @@ an accepted transition out of `Running`. Reports after either terminal
 status leave the state unchanged. The public entry point retires the old
 snapshot before validation. Pending input is owned by the continuation.
 It survives this reset.
+
 `Recovery.route` enters the replay of an active or settled turn
 after checking its ordinal. It emits only the missing steps to reach
 `Running`. Neither step records provider progress. `replay_outcomes`
@@ -157,6 +158,20 @@ progress observation. The caller serializes updates, supplies the prior
 snapshot for the same invocation and clears it on a fresh run. The
 theorems do not establish lock discipline, clock order or eventual
 completion.
+
+`Input.settle` matches both the original invocation and request ID.
+`Input.commit` builds the response from the owned question and returns
+the candidate state only after the sink reports success. A stale reply
+or a failed save leaves the owner in memory. `once_only` covers retries
+until a new wait is installed. `latest_survives_stale_prefix` covers a
+current reply after any sequence of stale ones. The accepted low-level
+resume path consumes an unchanged wait without adding a response message.
+
+These laws apply to one serialized continuation. Reopening a stale
+checkpoint in a second process or forking a continuation creates a
+distinct owner in memory. The host serializes access to its durable
+copy and reconciles an uncertain sink result before a retry. An absent
+sink provides only the in-memory transition.
 
 ### Turn log
 

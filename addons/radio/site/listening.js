@@ -344,11 +344,12 @@
     // A provider-specific preference also allows its own official embed.
     // Automatic selection avoids sending an unconnected listener to a sign-in screen.
     const favorites = originals.filter(item => item.provider === preferred);
-    const canCheckApple = once && ready.checkApple && originals.some(item => item.provider === "apple_music");
+    const canCheckApple = ready.checkApple && originals.some(item => item.provider === "apple_music");
     // A hidden video cannot take over from an existing MusicKit grant.
     // Probe before offering a substitute, including during verification.
-    const checkApple = available => canCheckApple && (!available.length ||
-      (available.every(item => item.provider === "youtube") && skipVideo(ready)));
+    const checkApple = available => canCheckApple && (available.length
+      ? available.every(item => item.provider === "youtube") && skipVideo(ready)
+      : once);
     const probe = { key: "station:apple", provider: "station", checking: true, checkApple: true, track: {} };
     const fallback = [];
     const appleHandoff = preferred === "apple_music" && ready.apple && Boolean(ready.announced);
@@ -411,6 +412,11 @@
       if (keep) return [...permitted, ...available, ...tail];
       if (checkApple(available)) return [probe];
       return [...available, ...permitted, ...tail];
+    }
+    // An original-only request may declare the same recording on Apple.
+    // Restore that grant without converting the request into a station slot.
+    if (canCheckApple && !ready.announced && checkApple(pool.filter(item => !unavailable.has(item.key)))) {
+      return [probe];
     }
     const ordered = keep ? [...fallback, ...favorites, ...pool, ...originals]
       : preferred === "station" ? [...favorites, ...fallback, ...pool, ...originals]

@@ -2472,12 +2472,12 @@ test("video visibility stops even if the page hides again during a foreground re
 });
 
 test("video visibility restores a prior Apple grant before a hidden video masks it", async t => {
-  for (const mode of ["hidden", "pending", "offscreen", "denied", "equivalent"]) {
+  for (const mode of ["hidden", "pending", "offscreen", "denied", "equivalent", "request", "no-grant"]) {
     const calls = [];
     const r = viewReceiver(t, { timers: {
       fetch: async () => ({ ok: true, json: async () => ({ token: "fixture" }) }),
       MusicKit: { configure: async () => ({
-        isAuthorized: mode !== "denied", authorize() { calls.push("unexpected prompt"); },
+        isAuthorized: !["denied", "no-grant"].includes(mode), authorize() { calls.push("unexpected prompt"); },
         setQueue({ song }) { calls.push(song); }, async play() {},
         async seekToTime(at) { calls.push(at); }, stop() {},
       }) },
@@ -2491,12 +2491,15 @@ test("video visibility restores a prior Apple grant before a hidden video masks 
       state.playing.station_fallback_pending = true;
     }
     const apple = { source: "apple_music", apple_song: "111" };
-    state.playing.track = mode === "equivalent" ? { ...onScreenSong(), alternatives: [apple] }
+    const requested = mode === "request" || mode === "no-grant";
+    if (requested) delete state.playing.station_fallback;
+    state.playing.track = requested || mode === "equivalent" ? { ...onScreenSong(), alternatives: [apple] }
       : { ...apple, alternatives: [onScreenSong()] };
     r.radio.sync(state);
     await flush();
     await flush();
-    assert.deepEqual(calls, mode === "denied" ? [] : ["111", 42], mode);
+    assert.deepEqual(calls, ["denied", "no-grant"].includes(mode) ? [] : ["111", 42], mode);
+    assert.equal(r.embed.children.length, 0, mode);
     assert.deepEqual(r.audio.plays, mode === "denied" ? [0] : [], mode);
     assert.deepEqual(r.loads, [], mode);
   }

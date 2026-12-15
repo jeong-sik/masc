@@ -276,24 +276,46 @@ let host_token ~config ~keeper_name ~hostname =
    meta that says Remote_ssh sends it elsewhere, and then the token stays on
    the endpoint: a request that needs it is sent from there. A meta that
    exists and cannot be read is not absence, so it is its own refusal. *)
-let credential ~config ~keeper_name ~hostname =
+let credential_route ~config ~keeper_name =
   match Keeper_meta_store.read_effective_meta config keeper_name with
   | Error message -> Error (Keeper_meta_unreadable message)
-  | Ok None -> host_token ~config ~keeper_name ~hostname
+  | Ok None -> Ok None
   | Ok (Some meta) ->
     (match
        (meta.Keeper_meta_contract.sandbox_profile
          : Keeper_types_profile_sandbox.sandbox_profile)
      with
-     | Keeper_types_profile_sandbox.Docker | Keeper_types_profile_sandbox.Micro_vm ->
-       host_token ~config ~keeper_name ~hostname
+     | Keeper_types_profile_sandbox.Docker | Keeper_types_profile_sandbox.Micro_vm -> Ok None
      | Keeper_types_profile_sandbox.Remote_ssh ->
-       (match resolve ~config ~keeper_name with
-        | Error message -> Error (Endpoint_unresolved message)
-        | Ok remote ->
-          Ok
-            (Endpoint_login
-               { remote; base_path = config.Workspace.base_path; keeper_name; hostname })))
+       resolve ~config ~keeper_name
+       |> Result.map Option.some
+       |> Result.map_error (fun message -> Endpoint_unresolved message))
+;;
+
+let credential ~config ~keeper_name ~hostname =
+  let* route = credential_route ~config ~keeper_name in
+  match route with
+  | None -> host_token ~config ~keeper_name ~hostname
+  | Some remote ->
+    Ok (Endpoint_login { remote; base_path = config.Workspace.base_path; keeper_name; hostname })
+;;
+
+(* A remote observation may yield while the operator replaces the endpoint.
+   Resolve the local route on both sides. Never read the token off its host. *)
+let watch_endpoint_login ~config endpoint =
+  let { remote; base_path; keeper_name; hostname } = endpoint in
+  let same_route () =
+    match credential_route ~config ~keeper_name with
+    | Ok (Some current) -> Keeper_sandbox_remote.same_endpoint remote current
+    | Ok None | Error _ -> false in
+  let observe () =
+    if not (same_route ()) then None
+    else match remote_observation ~base_path ~keeper_name ~hostname remote with
+      | Ok { effective = { authenticated=true; login=Some login; scopes; _ }; _ }
+        when String.trim login <> "" && same_route () ->
+          Some (login, Option.map (List.sort_uniq String.compare) scopes)
+      | Ok _ | Error _ -> None in
+  Option.map (fun initial () -> observe () = Some initial) (observe ())
 ;;
 
 let endpoint_post endpoint ~deadline_s =

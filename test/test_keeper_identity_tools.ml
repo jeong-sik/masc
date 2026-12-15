@@ -1745,6 +1745,152 @@ let test_a_401_is_cleared_by_one_reactive_refresh () =
 let test_reactive_refresh_uses_the_proactive_credential_revision () =
   check_a_401_is_cleared_by_one_reactive_refresh ~proactive:true ()
 
+let test_check_one_catalog_without_publishing () =
+  let base_path = temp_base () and keeper_name = "probe-fixture" in
+  let config = switch_config base_path and provider = provider () in
+  let provider_id = provider.Provider.id in
+  let account = Result.get_ok (Keeper_oauth_account.of_string "work") in
+  let pending = Keeper_oauth_pending.for_base_path base_path in
+  let attachment = Keeper_oauth_pending.capture_attachment pending ~keeper:keeper_name ~provider_id ~account in
+  let probe ?(admitted=fun () -> true) post =
+    Identity_tools.check_catalog ~attachment ~transports:(transports_of_post post)
+      ~config ~provider ~admitted ~now:(fun () -> 1000.) () in
+  (* A catalog and credential exist under the default name only. *)
+  write_catalog ~base_path ~keeper_name [tool "defaultOnly"];
+  let set_token name value =
+    match Projection.set_env_entry ~base_path ~keeper_name ~scope:Projection.Keeper_secret ~name ~value with
+    | Ok () -> () | Error problem -> Alcotest.fail problem in
+  set_token provider.access_token_env "default-fixture";
+  check Alcotest.bool "no fallback to default" true (probe never_post = Error Identity_tools.Check_unattached);
+  let saved : Identity_tools.catalog = {
+    provider_id; provider_label = provider.label; discovered_at = 100.;
+    tools = [tool "common"; tool "old"] } in
+  let publication = Option.get (Keeper_oauth_pending.begin_catalog attachment) in
+  check Alcotest.bool "fixture publication" true
+    (Identity_tools.save ~publication saved = Keeper_oauth_pending.Published ());
+  check Alcotest.bool "no fallback to default credential" true
+    (probe never_post = Error Identity_tools.Check_credential);
+  let places = Provider.places provider ~account in
+  set_token places.token_env "named-fixture";
+  set_token places.expiry_env "1000";
+  check Alcotest.bool "no request or renewal for an expired account" true
+    (probe never_post = Error Identity_tools.Check_expired);
+  set_token places.expiry_env "2000";
+  let version = Keeper_oauth_pending.observe_catalog attachment in
+  let post, lists, calls = catalog_listing_transport ["common";"new"] in
+  let selected ~url ~headers ~body =
+    check (Alcotest.option str) "selected projected account" (Some "Bearer named-fixture")
+      (List.assoc_opt "authorization" (List.map (fun (k,v) -> String.lowercase_ascii k,v) headers));
+    post ~url ~headers ~body in
+  let result = Result.get_ok (probe selected) in
+  check str "reports negotiated protocol" Mcp_transport_protocol.default_protocol_version result.protocol;
+  check (Alcotest.list Alcotest.int) "same count can hide different tools" [2;2;1;1]
+    [result.stored; result.live; result.added; result.removed];
+  check Alcotest.int "one tools/list" 1 !lists;
+  check Alcotest.int "no tools/call" 0 !calls;
+  check Alcotest.bool "does not supersede a concurrent reader" true
+    (Option.is_some (Keeper_oauth_pending.begin_catalog_if_unchanged version));
+  let read () = Identity_tools.load ~base_path ~keeper_name ~provider_id ~account in
+  check Alcotest.bool "saved snapshot unchanged" true (read () = Ok (Some saved));
+  let sent = ref [] in
+  let modern ~url:_ ~headers:_ ~body =
+    let request = Yojson.Safe.from_string body in
+    let meth = Yojson.Safe.Util.member "method" request in
+    sent := meth :: !sent;
+    let result = match meth with
+      | `String "server/discover" ->
+          ["supportedVersions", `List [`String Mcp_transport_protocol.protocol_version_2026_07_28];
+           "capabilities", `Assoc ["tools", `Assoc []]]
+      | `String "tools/list" ->
+          let cursor = Yojson.Safe.Util.(member "params" request |> member "cursor") in
+          (match cursor with
+           | `Null -> ["tools", `List []; "nextCursor", `String "second"]
+           | `String "second" -> ["tools", `List []]
+           | _ -> Alcotest.fail "invalid next page")
+      | _ -> Alcotest.fail "catalog check left discovery" in
+    let answer = `Assoc ["jsonrpc", `String "2.0"; "id", Yojson.Safe.Util.member "id" request;
+                         "result", `Assoc (("resultType", `String "complete") :: result)] in
+    Ok {Masc_http_client.status=200;headers=["content-type","application/json"];
+        body=Yojson.Safe.to_string answer} in
+  let empty = Result.get_ok (probe modern) in
+  check Alcotest.bool "both pages, no call" true
+    (List.rev !sent = [`String "server/discover"; `String "tools/list"; `String "tools/list"]);
+  check Alcotest.int "a complete empty list is reachable" 0 empty.live;
+  check Alcotest.int "tools absent from the live set" 2 empty.removed;
+  let denied ~url:_ ~headers:_ ~body:_ =
+    Ok { Masc_http_client.status=401; headers=[]; body="rejected" } in
+  (match probe denied with
+   | Error (Identity_tools.Check_protocol (Mcp_client.Unauthorized _)) -> ()
+   | _ -> Alcotest.fail "authentication refusal must not renew or use the saved catalog");
+  let off enabled =
+    match Switch.set config ~actor:"switch-test" ~keeper_name ~provider_id ~enabled with
+    | Ok () -> () | Error detail -> Alcotest.fail detail in
+  off false;
+  check Alcotest.bool "operator disabled" true (probe never_post = Error Identity_tools.Check_disabled);
+  off true;
+  let admitted = ref true and sent = ref 0 in
+  let lose_authority ~url ~headers ~body =
+    incr sent; admitted := false; post ~url ~headers ~body in
+  check Alcotest.bool "recheck before next request" true
+    (probe ~admitted:(fun () -> !admitted) lose_authority = Error Identity_tools.Check_changed);
+  check Alcotest.int "handshake stops here" 1 !sent;
+  let replace_on_last_page ~url ~headers ~body =
+    let answer = post ~url ~headers ~body in
+    if Yojson.Safe.Util.member "method" (Yojson.Safe.from_string body) = `String "tools/list" then
+      set_token (Provider.places provider ~account).token_env "replacement-fixture";
+    answer in
+  check Alcotest.bool "late list cannot verify the replacement login" true
+    (probe replace_on_last_page = Error Identity_tools.Check_changed);
+  let listed = ref false in
+  let last_page ~url ~headers ~body =
+    let answer = post ~url ~headers ~body in
+    listed := Yojson.Safe.Util.member "method" (Yojson.Safe.from_string body) = `String "tools/list";
+    answer in
+  let replacement = { saved with tools = [tool "common"; tool "renamed"] } in
+  let admission () =
+    if !listed then (
+      listed := false;
+      let publication = Option.get (Keeper_oauth_pending.begin_catalog attachment) in
+      check Alcotest.bool "concurrent publisher" true
+        (Identity_tools.save ~publication replacement = Keeper_oauth_pending.Published ()));
+    true in
+  check Alcotest.bool "catalog changed during final authority check" true
+    (probe ~admitted:admission last_page = Error Identity_tools.Check_changed);
+  check Alcotest.bool "replacement survives" true
+    (Identity_tools.load ~base_path ~keeper_name ~provider_id ~account = Ok (Some replacement));
+  let revoke ~url ~headers ~body =
+    let answer = post ~url ~headers ~body in
+    if Yojson.Safe.Util.member "method" (Yojson.Safe.from_string body) = `String "tools/list" then
+      ignore (Keeper_oauth_pending.retire_scope pending ~keeper:keeper_name ~provider_id ~account
+        ~local_delete:(fun () -> Ok ()) : (unit, string) result);
+    answer in
+  check Alcotest.bool "disconnected while awaiting answer" true (probe revoke = Error Identity_tools.Check_changed)
+
+let test_check_stops_at_github_relogin () =
+  let base_path = temp_base () and keeper_name = "probe-github" in
+  let config = switch_config base_path and provider = github_provider () in
+  let provider_id = provider.Provider.id in
+  let attachment = Keeper_oauth_pending.capture_attachment (Keeper_oauth_pending.for_base_path base_path)
+      ~keeper:keeper_name ~provider_id ~account:Keeper_oauth_account.default in
+  let publication = Option.get (Keeper_oauth_pending.begin_catalog attachment) in
+  let catalog : Identity_tools.catalog =
+    { provider_id; provider_label=provider.label; discovered_at=11.; tools=[tool "list_issues"] } in
+  check Alcotest.bool "attached GitHub" true
+    (Identity_tools.save ~publication catalog = Keeper_oauth_pending.Published ());
+  write_gh_identity ~base_path ~keeper_name "gho_first";
+  let normal, _, _ = catalog_listing_transport ["list_issues"] and packets = ref 0 in
+  let replace ~url ~headers ~body =
+    incr packets;
+    let response = normal ~url ~headers ~body in
+    write_gh_identity ~base_path ~keeper_name "gho_second";
+    response in
+  let result = Identity_tools.check_catalog ~attachment ~transports:(transports_of_post replace)
+      ~config ~provider ~admitted:(fun () -> true) ~now:(fun () -> 1000.) () in
+  check Alcotest.bool "a CLI relogin is not an OAuth publication" true
+    (Keeper_oauth_pending.attachment_current attachment);
+  check Alcotest.bool "reject a superseded GitHub result" true (result = Error Identity_tools.Check_changed);
+  check Alcotest.int "no next request on the old login" 1 !packets
+
 let test_catalog_discovery_cannot_reattach_after_disconnect () =
   let base_path = temp_base () in
   let keeper_name = "attaching-fixture" in
@@ -2225,6 +2371,9 @@ let () =
             test_an_oauth_provider_ignores_the_gh_credential;
           Alcotest.test_case "the projected token is the one sent" `Quick
             test_the_projected_token_is_the_one_sent;
+          Alcotest.test_case "check only one attached account without publishing" `Quick
+            test_check_one_catalog_without_publishing;
+          Alcotest.test_case "catalog check stops on GitHub relogin" `Quick test_check_stops_at_github_relogin;
           Alcotest.test_case "a still-advertised tool is not retried" `Quick
             test_a_still_advertised_tool_is_not_retried;
           Alcotest.test_case "a removed tool is not called twice" `Quick

@@ -402,6 +402,35 @@ let presented_for ~(config : Workspace.config) ~keeper_name ~(provider : Provide
      | Error error -> Error (Keeper_github_login_lane.credential_error_to_string error))
 ;;
 
+(* Recheck both the publication token and the credential itself. A host
+   GitHub login can change outside the OAuth publication registry. *)
+let bearer_fingerprint value = Agent_core_sha256.(to_hex (digest_string value))
+let current_host_bearer ~config ~keeper_name ~provider ~attachment ~token =
+  let expected = bearer_fingerprint token in
+  fun () ->
+    Keeper_oauth_pending.attachment_current attachment
+    && (match presented_for ~config ~keeper_name ~provider ~account:(account_of attachment) with
+        | Ok (Bearer token) -> Eqaf.equal expected (bearer_fingerprint token)
+        | Ok (Endpoint _) | Error _ -> false)
+    && Keeper_oauth_pending.attachment_current attachment
+
+let stored_expires_at ~base_path ~keeper_name ~(provider : Provider.t) ~account =
+  match
+    projected_env_value ~base_path ~keeper_name
+      ~name:(Provider.places provider ~account).Provider.expiry_env
+  with
+  | Error _ -> None
+  | Ok value -> float_of_string_opt (String.trim value)
+;;
+
+(* A read-only observation has no authority to rotate a token. *)
+let observation_expiry ~base_path ~keeper_name ~(provider : Provider.t) ~account ~now =
+  let expires_at = match provider.credential_source with
+    | Provider.Github_cli _ -> None
+    | Provider.Oauth_exchange -> stored_expires_at ~base_path ~keeper_name ~provider ~account in
+  fun () -> Option.fold ~none:true ~some:(fun expiry -> now () < expiry) expires_at
+;;
+
 let credential_place_of = function
   | Bearer _ -> This_host
   | Endpoint _ -> Keeper_endpoint
@@ -422,6 +451,12 @@ let connect_presented ~transports ~(provider : Provider.t) presented =
     |> Result.map (fun client -> client, post)
 ;;
 
+let remote_catalog ~transports ~provider presented =
+  let* client, post = connect_presented ~transports ~provider presented in
+  let+ tools = Mcp_client.list_tools ~post client in
+  Mcp_client.negotiated_protocol_version client, tools
+;;
+
 let refresh ~attachment ~transports ~(config : Workspace.config) ~keeper_name
       ~(provider : Provider.t) ~now () =
   let base_path = config.Workspace.base_path in
@@ -434,12 +469,8 @@ let refresh ~attachment ~transports ~(config : Workspace.config) ~keeper_name
       | Some publication -> Ok publication
   in
   let* presented = presented_for ~config ~keeper_name ~provider ~account:(account_of attachment) in
-  let* client, post =
-    Result.map_error Mcp_client.error_to_string
-      (connect_presented ~transports ~provider presented)
-  in
-  let* tools =
-    Result.map_error Mcp_client.error_to_string (Mcp_client.list_tools ~post client)
+  let* _, tools =
+    Result.map_error Mcp_client.error_to_string (remote_catalog ~transports ~provider presented)
   in
   let catalog =
     { provider_id = provider.Provider.id
@@ -452,6 +483,91 @@ let refresh ~attachment ~transports ~(config : Workspace.config) ~keeper_name
   | Keeper_oauth_pending.Published () -> Ok catalog
   | Keeper_oauth_pending.Publication_superseded -> Error superseded_operation
   | Keeper_oauth_pending.Publication_failed detail -> Error detail
+;;
+
+type catalog_check_error =
+  | Check_changed
+  | Check_disabled
+  | Check_unattached
+  | Check_storage
+  | Check_credential
+  | Check_expired
+  | Check_protocol of Mcp_client.error
+
+type catalog_check = {
+  protocol : string;
+  stored : int;
+  live : int;
+  added : int;
+  removed : int;
+}
+
+module Tool_names = Set.Make (String)
+
+let check_catalog ~attachment ~transports ~(config : Workspace.config) ~(provider : Provider.t)
+    ~admitted ~now () =
+  let base_path = config.base_path in
+  let scope = Keeper_oauth_pending.attachment_scope attachment in
+  let keeper_name = scope.keeper and account = scope.account and provider_id = provider.id in
+  let enabled () =
+    if not (Keeper_oauth_pending.attachment_current attachment && admitted ()) then Error Check_changed
+    else match Keeper_identity_switch.is_disabled ~base_path ~keeper_name ~provider_id with
+      | Ok false -> Ok ()
+      | Ok true -> Error Check_disabled
+      | Error _ -> Error Check_storage in
+  let* () =
+    if attachment_matches attachment ~base_path ~keeper_name ~provider
+       && Result.is_ok (Provider.accepts_account provider account)
+    then enabled () else Error Check_changed in
+  let* saved =
+    match load ~base_path ~keeper_name ~provider_id ~account with
+    | Ok (Some catalog) when String.equal catalog.provider_id provider_id
+        && Float.is_finite catalog.discovered_at && catalog.discovered_at > 0. -> Ok catalog
+    | Ok None -> Error Check_unattached
+    | Ok (Some _) | Error _ -> Error Check_storage in
+  (* Use the credential already held. Never begin a publication, renew a
+     credential, replace the saved catalog, or invoke a tool. Recheck the
+     grant before each handshake request and each page of tools/list. *)
+  let* presented =
+    presented_for ~config ~keeper_name ~provider ~account |> Result.map_error (fun _ -> Check_credential) in
+  let unexpired = observation_expiry ~base_path ~keeper_name ~provider ~account ~now in
+  let* still_presented =
+    match presented with
+    | Bearer token -> Ok (current_host_bearer ~config ~keeper_name ~provider ~attachment ~token)
+    | Endpoint endpoint ->
+        let* () = enabled () in
+        match Keeper_github_login_lane.watch_endpoint_login ~config endpoint with
+        | None -> Error Check_credential
+        | Some same_login -> Ok same_login in
+  let current () =
+    let* () = enabled () in
+    let* () = if still_presented () then enabled () else Error Check_changed in
+    if unexpired () then Ok () else Error Check_expired in
+  let interrupted = ref None in
+  let guard (post : Mcp_client.post) =
+    { post with send = (fun ~deadline ~url ~headers ~body ->
+        match current () with
+        | Error issue ->
+            interrupted := Some issue;
+            Error (Mcp_client.Unsent superseded_operation)
+        | Ok () -> post.send ~deadline ~url ~headers ~body) } in
+  let bounded = { transports with mcp_post = guard transports.mcp_post;
+    endpoint_post = (fun endpoint -> guard (transports.endpoint_post endpoint)) } in
+  let answer = remote_catalog ~transports:bounded ~provider presented in
+  let* protocol, tools = match !interrupted, answer with
+    | Some problem, _ -> Error problem
+    | None, Error e -> let* () = current () in Error (Check_protocol e)
+    | None, Ok result -> Ok result in
+  let names items = List.map (fun (tool : Mcp_client.tool) -> tool.name) items |> Tool_names.of_list in
+  let local = names saved.tools and remote = names tools in
+  let count = Tool_names.cardinal in
+  let* () = current () in
+  let* () = match load ~base_path ~keeper_name ~provider_id ~account with
+    | Ok (Some latest) when String.equal latest.provider_id provider_id
+        && latest.discovered_at = saved.discovered_at && Tool_names.equal (names latest.tools) local -> Ok ()
+    | Ok (Some _ | None) | Error _ -> Error Check_changed in
+  Ok { protocol; stored = count local; live = count remote;
+       added = count (Tool_names.diff remote local); removed = count (Tool_names.diff local remote) }
 ;;
 
 (* The three refusals that say the written catalog may be behind the service.
@@ -1105,15 +1221,6 @@ let store_tokens ~base_path ~keeper_name ~(provider : Provider.t) ~account
        | Some expires_at -> Printf.sprintf "%.0f" expires_at)
 ;;
 
-let stored_expires_at ~base_path ~keeper_name ~(provider : Provider.t) ~account =
-  match
-    projected_env_value ~base_path ~keeper_name
-      ~name:(Provider.places provider ~account).Provider.expiry_env
-  with
-  | Error _ -> None
-  | Ok value -> float_of_string_opt (String.trim value)
-;;
-
 (* Exchange the refresh token for a new access token when the stored one is
    inside its declared window. Done where the token is read rather than on a
    timer: the only moment it matters is the moment before it is used, and a
@@ -1305,18 +1412,6 @@ let renew_if_needed ~attachment ~token_post ~discover ~base_path ~keeper_name
     then Ok {access_token; attachment}
     else force_refresh ~attachment ~token_post ~discover ~base_path ~keeper_name ~provider ~now ()
 ;;
-
-(* Recheck both the publication token and the credential itself. A host
-   GitHub login can change outside the OAuth publication registry. *)
-let bearer_fingerprint value = Agent_core_sha256.(to_hex (digest_string value))
-let current_host_bearer ~config ~keeper_name ~provider ~attachment ~token =
-  let expected = bearer_fingerprint token in
-  fun () ->
-    Keeper_oauth_pending.attachment_current attachment
-    && (match presented_for ~config ~keeper_name ~provider ~account:(account_of attachment) with
-        | Ok (Bearer token) -> Eqaf.equal expected (bearer_fingerprint token)
-        | Ok (Endpoint _) | Error _ -> false)
-    && Keeper_oauth_pending.attachment_current attachment
 
 (* The operator can answer only for an attachment this host can still
    identify. Rebind after renewal, never by re-capturing the current
@@ -1562,10 +1657,7 @@ let inspect_catalog_watch ~(config : Workspace.config) ~keeper_name
      become the owner of a rotating credential exchange. *)
   let same_bearer = current_host_bearer ~config ~keeper_name ~provider
       ~attachment ~token:stored_token in
-  let expires_at = match provider.credential_source with
-    | Provider.Github_cli _ -> None
-    | Provider.Oauth_exchange -> stored_expires_at ~base_path ~keeper_name ~provider ~account in
-  let unexpired () = Option.fold ~none:true ~some:(fun expiry -> now () < expiry) expires_at in
+  let unexpired = observation_expiry ~base_path ~keeper_name ~provider ~account ~now in
   let* () = if unexpired () then Ok () else Error Watch_login_required in
   let current () =
     if not (enabled ()) then false

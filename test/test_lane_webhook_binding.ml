@@ -851,6 +851,8 @@ let test_all_webhook_protocols_and_dynamic_ports () =
       let id = match request with Some request -> ["X-Request-Id", request] | None -> [] in
       Lane_webhook_wire.authenticate ~inbound:hmac_in ~now ~body
         ~headers:((header, B.hex_mac hmac_out ~message:body) :: id) |> wire_ok in
+    check string "a top-level id identifies a Sentry delivery without an ID header" "delivery-7"
+      (named (receive {|{"id":"delivery-7"}|}));
     let unnamed = receive sentry_body in
     check bool "a Sentry body without an id names no delivery, whatever its bytes" true
       (unnamed.delivery = Lane_webhook_wire.Unnamed);

@@ -17,9 +17,10 @@ val error_to_string : error -> string
 val admit : config:Workspace.config -> origin:origin -> observed_at:float -> delivery_id:string ->
   cloud_event:Lane_webhook_cloudevent.t option -> body:string ->
   ((row * acceptance), error) result
-(** The verifier supplies the signed delivery ID for this specific protocol and raw body. A repeated
-    scoped delivery names the first row and records an attempt without
-    publishing work. Different bytes, context or authority conflict. *)
+(** Ingress supplies the sender's delivery ID or a fresh ID for each unnamed
+    arrival. A repeated scoped delivery names the first row and records an
+    attempt without publishing work. Different bytes, context or authority
+    conflict. *)
 val envelope : row -> (Patchbay_signal.trigger_envelope, string) result
 val drain : config:Workspace.config -> accept:(row -> (unit, string) result) -> (unit, string) result
 (** Offer the oldest pending row outside its writer transaction. Its chain

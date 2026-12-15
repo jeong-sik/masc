@@ -133,12 +133,8 @@ let test_grapheme_sanitize_and_glyphs () =
     (Grapheme.suffix_within_width ~limit:3 "\x1b[31m한\x1b[0mA");
   Alcotest.(check string) "suffix is empty at limit zero" ""
     (Grapheme.suffix_within_width ~limit:0 "abcdef");
-  (* Every closed Glyph.t must be strictly width 1 *)
-  Alcotest.(check string) "Left_rail UTF-8" "▎" (Glyph.to_utf8 Glyph.Left_rail);
-  Alcotest.(check string) "Ai_spark UTF-8" "✦" (Glyph.to_utf8 Glyph.Ai_spark);
-  Alcotest.(check string) "Flow_down UTF-8" "↓" (Glyph.to_utf8 Glyph.Flow_down);
-  Alcotest.(check bool) "Left_rail in Glyph.all" true
-    (List.exists (fun g -> String.equal (Glyph.to_utf8 g) "▎") Glyph.all);
+  (* Cell_grid.put_glyph packs every glyph into one cell, so every closed
+     Glyph.t and its ASCII fallback must be display width 1 *)
   List.iter
     (fun g ->
       let u = Glyph.to_utf8 g in

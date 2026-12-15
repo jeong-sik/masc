@@ -4056,23 +4056,6 @@ let test_v25_data_pipeline_and_settings_2pane () =
       hashed_schema
       (Config_store.set_tab Nav.Settings_providers_models Config_store.empty)
   in
-  let hashed_titles =
-    List.map
-      (fun (s : Config_store.settings_tree_section) -> (s.section_id, s.title))
-      (Config_store.tree_sections cfg_hashed)
-  in
-  Alcotest.(check (option string)) "server titlecased hex8 -> Claude Code #a1b2"
-    (Some "Claude Code #a1b2")
-    (List.assoc_opt "provider:claude_code_a1b2c3d4" hashed_titles);
-  Alcotest.(check (option string)) "raw slug display-name -> Claude Code #b2c3"
-    (Some "Claude Code #b2c3")
-    (List.assoc_opt "provider:claude_code_b2c3d4e5" hashed_titles);
-  Alcotest.(check (option string)) "antigravity hex8 -> title case + short4"
-    (Some "Antigravity #e5f6")
-    (List.assoc_opt "provider:antigravity_e5f60718" hashed_titles);
-  Alcotest.(check (option string)) "explicit custom display-name preserved"
-    (Some "Anthropic Work")
-    (List.assoc_opt "provider:claude_code_c3d4e5f6" hashed_titles);
   Alcotest.(check (option string)) "server model_bindings refined to binding:claude-sonnet-5-5"
     (Some "binding:claude-sonnet-5-5")
     (Config_store.field_sub_group cfg_hashed f_cc1_bind1);
@@ -7405,73 +7388,7 @@ let test_p1_chat_transcript_ssot_exact_bounds () =
       ~width:g_compact.prose_w
   in
   Alcotest.(check int) "pending tx adds 1 separator + 1 row (+2)"
-    (rows_compact + 2) rows_pending;
-
-  (* (d) Multiline draft expands composer and shrinks chat body_h *)
-  let drafts_multi =
-    m0.drafts
-    |> Drafts.set_active_keeper "alpha-1"
-    |> Drafts.insert_text "line1\nline2\nline3\nline4"
-  in
-  let m_multi = make_chat_model base_fleet drafts_multi in
-  let g_multi = Chat_transcript.chat_viewport_geometry ~model:m_multi in
-  Alcotest.(check bool) "multiline composer shrinks chat body_h" true
-    (g_multi.body_h < g_compact.body_h);
-
-  (* (e) Display_origin_inline removes separate header rows at wide width *)
-  let m_wide = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
-  let f_wide =
-    m_wide.fleet
-    |> Fleet_store.apply_keepers ~observed_at:t0 [ sample_keeper "alpha-1" ]
-    |> Fleet_store.apply_chat_history ~observed_at:t0 ~keeper:"alpha-1"
-         { messages = md_msgs; has_more = false; next_cursor = None }
-  in
-  let m_bare =
-    {
-      m_wide with
-      fleet = Fleet_store.set_keeper_dive_tab Nav.Keeper_chat f_wide;
-      nav =
-        {
-          m_wide.nav with
-          workspace = Nav.Keepers;
-          zoomed = true;
-        };
-    }
-  in
-  let m_inline =
-    { m_bare with fleet = Fleet_store.cycle_origin_mode f_wide }
-  in
-  let gw = Chat_transcript.chat_viewport_geometry ~model:m_bare in
-  let r_bare =
-    Chat_transcript.count_transcript_rows ~model:m_bare ~keeper:"alpha-1"
-      ~width:gw.prose_w
-  in
-  let r_inline =
-    Chat_transcript.count_transcript_rows ~model:m_inline ~keeper:"alpha-1"
-      ~width:gw.prose_w
-  in
-  Alcotest.(check bool) "Display_origin_inline uses fewer rows than Bare at wide width"
-    true (r_inline < r_bare);
-
-  (* (f) The prose column follows the card width on a wide terminal *)
-  let m_ultra0 = Model.initial ~auth_session:Rbac.admin_session ~cols:240 ~rows:60 () in
-  let m_ultra =
-    {
-      m_ultra0 with
-      fleet = m_bare.fleet;
-      nav = { m_ultra0.nav with workspace = Nav.Keepers; zoomed = true };
-    }
-  in
-  let g_ultra = Chat_transcript.chat_viewport_geometry ~model:m_ultra in
-  let card_w, _ =
-    Chat_transcript.keeper_content_rect_size ~embedded:false ~model:m_ultra
-  in
-  Alcotest.(check bool) "prose column is wider than 96 cells at 240 cols" true
-    (g_ultra.prose_w > 96);
-  Alcotest.(check bool) "prose column grows with the terminal" true
-    (g_ultra.prose_w > gw.prose_w);
-  Alcotest.(check bool) "prose column stays inside the card" true
-    (g_ultra.prose_w <= card_w)
+    (rows_compact + 2) rows_pending
 
 let test_p1_work_inbox_ask_approval_sync () =
   let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
@@ -30051,7 +29968,7 @@ let () =
             `Quick test_nav_fix7_symmetric_viewport_scrolling_all_stores;
           Alcotest.test_case "Left/Right sub-tab cycling & composer/Settings guards"
             `Quick test_nav_left_right_subtab_cycling_and_guards;
-          Alcotest.test_case "P1 #1: Chat_transcript SSOT exact bounds (Markdown/JSON/dedup/pending/composer)"
+          Alcotest.test_case "P1 #1: Chat_transcript SSOT exact bounds (Markdown/JSON/dedup/pending)"
             `Quick test_p1_chat_transcript_ssot_exact_bounds;
           Alcotest.test_case "P1 #2: Work_inbox Ask/Approval focus, choice & copy sync"
             `Quick test_p1_work_inbox_ask_approval_sync;

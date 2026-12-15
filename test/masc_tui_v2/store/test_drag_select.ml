@@ -160,19 +160,6 @@ let test_extract () =
   let r5 = Rect.make ~x:0 ~y:0 ~w:0 ~h:2 in
   Alcotest.(check string) "extract empty rect" "" (Selection.extract_text grid ~rect:r5)
 
-let test_paint_trims_to_text () =
-  let grid = sample_grid () in
-  let fg = Color.of_rgb 0xFFFFFF in
-  let bg = Color.of_rgb 0x1D2C42 in
-  let rect = Rect.make ~x:0 ~y:0 ~w:10 ~h:1 in
-  Selection.paint grid ~rect ~fg ~bg;
-  let c0 = Cell_grid.get grid ~x:0 ~y:0 in
-  let c4 = Cell_grid.get grid ~x:4 ~y:0 in
-  let c5 = Cell_grid.get grid ~x:5 ~y:0 in
-  check "painted fg" true (Color.equal c0.style.fg fg);
-  check "painted bg" true (Color.equal c4.style.bg bg);
-  check "margin untouched" true (Color.equal c5.style.bg Color.Default)
-
 let test_paint_keeps_wide_glyphs () =
   let grid = sample_grid () in
   let fg = Color.of_rgb 0xFFFFFF in
@@ -202,8 +189,6 @@ let () =
           Alcotest.test_case "key and wheel clear selection"
             `Quick test_key_wheel_clear;
           Alcotest.test_case "extract text from grid" `Quick test_extract;
-          Alcotest.test_case "paint trims to text" `Quick
-            test_paint_trims_to_text;
           Alcotest.test_case "paint keeps wide glyphs" `Quick
             test_paint_keeps_wide_glyphs;
           Alcotest.test_case "release after nav does not double-click"

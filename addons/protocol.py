@@ -129,6 +129,11 @@ def stable_id(*parts: Any) -> str:
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
+def webhook_event_id(installation: str, binding: str, delivery_id: str) -> str:
+    """Match Lane_webhook_ingress_store.named_event_id for a sender's own delivery."""
+    return "webhook:" + stable_id("lane-webhook-named-v1", installation, binding, delivery_id)
+
+
 @dataclass(frozen=True)
 class Source:
     source_id: str

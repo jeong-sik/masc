@@ -11,7 +11,7 @@ import re
 import stat
 import threading
 
-from protocol import stable_id
+from protocol import stable_id, webhook_event_id
 
 
 class ConnectionPort:
@@ -65,9 +65,9 @@ class ConnectionPort:
             if response.status != 202:
                 return False
             data = json.loads(response.read(2049))
-            expected = stable_id("lane-webhook-event-v1", self.installation, self.binding, delivery_id)
+            expected = webhook_event_id(self.installation, self.binding, delivery_id)
             return (isinstance(data, dict) and data.get("state") in ("retained", "already_retained")
-                    and data.get("event_id") == "webhook:" + expected)
+                    and data.get("event_id") == expected)
         finally:
             conn.close()
 

@@ -444,3 +444,11 @@ arrivals that are still waiting. With the server stopped, delete
 past receipts and bodies the Dashboard activity view and Keepers read, and the
 record of which sender delivery IDs already arrived, so a sender that retries a
 delivery from before the upgrade is a new event once.
+
+Update the installed Radio and Camera workers with the host. Both check the
+event ID returned for a named delivery. Radio keeps pending deliveries and
+their retry schedule. Previously retained events cannot open a script through
+the deleted inbox. For an outstanding review, the author or operator reads
+the current delivery ID from `radio_scripts` and explicitly reissues it with
+`radio_script_redispatch`. Authors can still read their own revisions and
+queued work by script ID. Completed decisions and recordings stay in Radio.

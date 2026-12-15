@@ -244,6 +244,11 @@ class ScriptDesk:
             status = DeliveryState.RETAINED if sig["delivered_at"] is not None else DeliveryState.PENDING
         return {**result, "status": status}
 
+    def _prior_review_event(self, delivery: str) -> str:
+        # Identify an outstanding draft across the inbox format cut. Never
+        # issue a new invitation or accept a decision using this prediction.
+        return "webhook:" + identity("lane-webhook-event-v1", self.installation, "script_review", delivery)
+
     def redispatch(self, actor: str | None, script_id: str, revision: int, delivery_id: str) -> dict:
         """Replace an invitation explicitly. A transport retry never changes the review grant."""
         now = float(self.air.clock())
@@ -257,7 +262,8 @@ class ScriptDesk:
             if (current is None or current["kind"] != SignalKind.SCRIPT_REVIEW
                     or current["delivery_id"] != delivery_id
                     or current["status"] not in (DeliveryState.FAILED, DeliveryState.RETAINED)
-                    or row["review_event_id"] != event_id(self.installation, "script_review", delivery_id)):
+                    or row["review_event_id"] not in (
+                        event_id(self.installation, "script_review", delivery_id), self._prior_review_event(delivery_id))):
                 raise ValueError("This review delivery is pending or has changed. Read radio_scripts again.")
             self._signal(row, SignalKind.SCRIPT_REVIEW, now, replaces=delivery_id)
             waiting = self._retire_calls(self._first_host_copy(row["channel"], programme=row["programme"]), now)
@@ -918,9 +924,22 @@ class ScriptDesk:
         if row["started_at"] is None:
             self._withdraw(row, reason)
 
-    def recover_expired_notices(self, now: float):
-        # Older workers cancelled the audio without withdrawing the queued receipt.
+    def recover_notices(self, now: float):
         with self.store.transaction():
+            # Keep the original outbox ID and retry schedule. An undelivered
+            # invitation predicts the current host event before the first wake.
+            pending = self.db.execute(
+                """SELECT id FROM signals WHERE kind=? AND binding='script_review'
+                   AND delivered_at IS NULL AND terminal_error IS NULL""",
+                (SignalKind.SCRIPT_REVIEW,),
+            ).fetchall()
+            for signal in pending:
+                self.db.execute(
+                    """UPDATE radio_script_versions SET review_event_id=?
+                       WHERE review_event_id=? AND decision IS NULL""",
+                    (event_id(self.installation, "script_review", signal["id"]), self._prior_review_event(signal["id"])),
+                )
+            # Older workers cancelled the audio without withdrawing the queued receipt.
             rows = self.db.execute(
                 """SELECT s.*, line.started_at FROM radio_scripts s JOIN segments line ON line.id=s.voice_segment_id
                    WHERE s.state='queued' AND line.status='cancelled'

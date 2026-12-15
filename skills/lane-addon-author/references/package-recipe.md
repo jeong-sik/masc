@@ -2,10 +2,10 @@
 
 Use the current MASC repository `addons/protocol.py` and a small existing package
 as a transport reference; record the revision copied. The protocol is ordinary
-MCP stdio, and [the wire contract](#wire-contract) below states it, with the
-rules the host enforces, without Python. Do not add
-host-side dispatch for your domain. The package owns its
-`observe` implementation, declared output ports and optional action schema.
+MCP stdio. [The wire contract](#wire-contract) below states it without Python,
+with the rules the host enforces. Do not add host-side dispatch for your domain.
+The package owns its `observe` implementation, declared output ports and
+optional action schema.
 
 Package files normally include `lane.toml`, worker source, transport code,
 `Dockerfile` and behavior tests. Keep any package Skills under the directory
@@ -65,9 +65,10 @@ Missing or wrongly typed values must remain unavailable, rather than zero.
 
 ## Wire contract
 
-The host starts the worker as a child process. This section describes what
-`addons/protocol.py` implements for observation and derivation workers, in terms
-any language can follow. A worker that declares Exact outputs, host requests or
+The host starts the worker and talks to it over stdin and stdout. This section
+states what `addons/protocol.py` implements for observation and derivation
+workers, and the rules the host applies to the result, in terms any language can
+follow. A worker that declares Exact outputs, host requests or
 actions also uses the surfaces in
 [TOML installation](../../../docs/guides/lane-addon-toml.md) (`world.exact_protocol`)
 and [the action contract](../../../docs/guides/lane-world-actions.md); they are
@@ -109,10 +110,11 @@ stdin and the worker writes the next line to stdout. Flush after each reply.
 **Input.** `arguments` holds `"binding"` (object) and `"sources"` (array of
 sources). A package that declares an action tool also gets `"context"`. Ignore
 keys you do not know, in `arguments` and in each source. Each source has
-`source_id` and `incarnation` (non-empty strings), `cursor` (non-empty string or
-null), `complete` (boolean), `detail` (non-empty string or null) and
-`observations` (array of objects). The host may add `snapshot_evidence`. The
-fields mean what the [source contract](#source-contract) says. The sources
+`source_id` and `incarnation` (strings), `cursor` (string or null), `complete`
+(boolean), `detail` (string or null) and `observations` (array of objects). The
+host may add `snapshot_evidence`. `protocol.py` rejects an empty `source_id`,
+`incarnation`, `cursor` or `detail`. The fields mean what the
+[source contract](#source-contract) says. The sources
 together can fill `max_reply_bytes`, and the binding and the JSON-RPC wrapper
 come on top, so do not cap the stdin line at `max_reply_bytes`.
 
@@ -139,18 +141,26 @@ package supplies its own summary.
 
 The host also rejects, as a failed observation:
 
-- a row or coverage string that is empty or only whitespace, including `id`,
-  `lane_id`, `title`, `subject_id`, `actor`, `related_ids` entries, evidence
-  `uri` and `sha256`, `cursor` and `detail`;
+- any string in a row or a coverage entry that is empty or only whitespace (the
+  values inside `fields` are not checked);
 - two rows with the same `id` in one result;
-- a row whose `fields` object repeats a key.
+- a row whose `fields` object repeats a key;
+- a row with the `fields` key `input_history`, which the host reserves for
+  machine input history; use another key name.
 
 A row whose `lane_id` is not in the `lanes` of a declared `[world.outputs.<name>]`
 does not appear in that output.
 
 **Reply size.** The manifest's `[resources].max_reply_bytes` bounds each reply
 line, counting the `\n`. The check is mandatory: the host closes the connection
-on a longer line, and the call fails. A manifest can pass the value to the worker
+on a longer line, and the call fails. The host also measures the output again
+after it prefixes every `lane_id` with `<instance>/` and every row `id` and
+`related_ids` entry with `<instance>/<seq>/`, and fails the observation if that
+size is over `max_reply_bytes`. Leave headroom below the line bound.
+`protocol.py` puts two copies of the output in its reply (`content` and
+`structuredContent`); a worker with a short `content` text has more room.
+
+A manifest can pass the value to the worker
 with the `{max_reply_bytes}` placeholder, which must be a whole argument after the
 executable in `command`. To check the size before writing to stdout, pass the
 limit as `max_reply_bytes` to `protocol.py`’s `serve` function. Only then does it
@@ -158,7 +168,8 @@ replace an oversized `tools/call` reply with an `isError` result and other
 oversized replies with error `-32603`. If the error cannot fit, the worker stops.
 
 **Sampling (optional).** Sampling requires a container worker, a configured host
-broker and `model_access = "host_sampling"` under `[interface]`. Check for
+broker and `model_access = "host_sampling"` under `[interface]`, and the binding
+must hold a non-blank `model_route`. Check for
 `capabilities.sampling` in the host's `initialize` request. During a
 `lane_observe` call the worker can send `sampling/createMessage` with a unique
 string `id`, then reads lines until the response with that `id`. `protocol.py`
@@ -169,14 +180,19 @@ each fit the same byte bound; `protocol.py` uses `max_reply_bytes`.
 
 The host refuses sampling outside `lane_observe`. In `params`, send `messages`
 and a positive integer `maxTokens`. Omit `includeContext` or set it to `"none"`.
-A successful result includes request and outcome references in
-`_meta["masc.lane_sampling"]`. On failure, `error.message` may encode JSON with
-`status` and `evidence`. It can also be plain text, even after a model call,
-if the host cannot retain the outcome or fit the response. Treat missing
-evidence as unconfirmed. See `addons/fusion-compute/server.py`.
+Do not ask for stop sequences or tools; the host refuses them. A successful
+result includes request and outcome references in `_meta["masc.lane_sampling"]`.
+The host fails an observation whose row cites a model request recorded for
+different inputs. A failure comes back as a JSON-RPC error with code `-32603`.
+Its `error.message` may encode JSON with `status` (`host_error`,
+`invalid_response` or `outcome_unknown`) and `evidence`. It can also be plain
+text, even after a model call, if the host cannot retain the outcome or fit the
+response. Treat missing evidence as unconfirmed. See
+`addons/fusion-compute/server.py`.
 
-When `addons/protocol.py` and this section disagree, the code is right; fix this
-section.
+For the host's rules, the code under `lib/lane_addon/` decides. For the Python
+helper, `addons/protocol.py` does. Where this section disagrees with either,
+fix this section.
 
 ## Source contract
 

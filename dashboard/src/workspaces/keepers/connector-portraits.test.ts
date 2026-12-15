@@ -151,6 +151,20 @@ describe('Profile pictures in recorded results', () => {
     expect(view.queryByText('Another user')).toBeNull()
   })
 
+  it('uses a generic Slack profile only for a matching user and keeps the identified bot', () => {
+    const unrelated = { display_name: 'Unrelated', image_48: png }
+    const view = render(output('slack_search_messages', { messages: [
+      { user: 'U1', username: 'Hana', profile: unrelated, text: 'Update' },
+      { user: 'U2', profile: { user_id: 'U2', display_name: 'Mira', image_48: png }, text: 'Reply' },
+      { bot_id: 'B1', profile: unrelated, bot_profile: { id: 'B1', name: 'Agent' }, text: 'Ready' },
+    ] }))
+    expect(view.queryByText('Unrelated')).toBeNull()
+    expect(view.getByText('Hana')).toBeTruthy()
+    expect(view.getByText('Mira')).toBeTruthy()
+    expect(view.getByText('Agent')).toBeTruthy()
+    expect(portraits(view.container)).toEqual([png])
+  })
+
   it('withholds photos for unnamed and redacted Asana assignees', () => {
     const view = render(output('asana_search_tasks', { data: [
       { gid: '2', name: 'Booking', assignee: { name: '[REDACTED]', photo: { image_60x60: png } } },

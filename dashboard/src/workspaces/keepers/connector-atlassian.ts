@@ -171,10 +171,10 @@ function identity(field: ConnectorPerson['field'], person: unknown, base: string
   const user = asRecord(person)
   const name = asString(user?.displayName) ?? asString(user?.publicName) ?? asString(person)
   if (!name || name === '[REDACTED]' || hasError(user)) return []
-  const avatars = asRecord(user?.avatarUrls)
+  const avatars = asRecord(user?.avatarUrls) ?? asRecord(user?.avatar_urls)
   const avatar = portraitSource([
     avatars?.['48x48'], avatars?.['32x32'], avatars?.['24x24'], avatars?.['16x16'],
-    asRecord(user?.profilePicture)?.path, user?.avatarUrl,
+    asRecord(user?.profilePicture)?.path, asRecord(user?.profilePicture)?.url, user?.avatarUrl, user?.avatar_url,
   ], value => image(value, base))
   const href = relatedLink(base, user?.webUrl, asRecord(user?._links)?.webui)
   return [{ field, name, avatar, href }]

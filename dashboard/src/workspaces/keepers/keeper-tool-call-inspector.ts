@@ -14,6 +14,7 @@ import { StructuredPayloadView } from '../../components/primitives/structured-pa
 import { authSession, canAccessAdmin, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { canAccessKeeperPrivateContent, keeperOwnershipKey } from './keeper-access'
 import { prettyFormatPayload, toolResultMarkdownPreview } from './chat-blocks'
+import { StructuredPreview } from './connector-structured-preview'
 import { ConnectorOutput } from './connector-result-cards'
 import type { ReadTimelinePage } from './connector-timeline-read'
 import { connectorPresentation } from './connector-recorded'
@@ -270,10 +271,13 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
     const loading = resultState?.status === 'loading'
     return html`<div className="ct-original">
       ${loading && html`<span>저장된 결과 불러오는 중…</span>`}
-      ${(failed || pending) && html`
+      ${(failed || pending) && html`<div className="ct-log-status">
         <span>${pending ? '아직 준비되지 않은 결과입니다.' : '저장된 원본을 확인할 수 없습니다.'}</span>
+        ${entry.result_bytes !== undefined && html`<span className="ct-record-size">
+          ${formatByteSize(entry.result_bytes)}${previewTruncated ? ' · 로그 일부' : ''}
+        </span>`}
         <button type="button" className="btn-ghost" onClick=${() => void loadInitialPage(true)}>다시 확인</button>
-      `}
+      </div>`}
       ${hydratedLoaded && resultState.isError && html`<span>오류로 기록된 결과입니다.</span>`}
       ${canLoadMore && html`
         <span>일부만 불러왔습니다. ${progressText}</span>
@@ -283,6 +287,9 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
           : html`<button type="button" className="btn-ghost" disabled=${resultState?.loadingMore}
               onClick=${() => void loadMorePages(TOOL_RESULT_MAX_PAGES_PER_BURST)}>${resultState?.loadingMore ? '불러오는 중…' : '이어서 불러오기'}</button>`}
       `}
+      ${allowCards && hydratedLoaded && !reference && !connectorTemplate(entry.tool)
+        && resultState.presentation === undefined && !resultState.loadMoreConflict
+        && resultState.rawContent && html`<${StructuredPreview} content=${resultState.rawContent} />`}
       ${effectiveOutput ? html`
         <${ConnectorOutput} key=${logPreview ? 'log' : 'result'} inTimeline=${true} result=${null}
           originalLabel=${reference ?? (logPreview ? '호출 기록 미리보기' : completeOutput ? '결과 원문' : '결과 미리보기')}>

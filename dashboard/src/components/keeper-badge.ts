@@ -27,16 +27,16 @@ export function kSlot(id: string): number {
  * Single-segment IDs take the first 2 alphanumeric characters.
  */
 export function kSigil(id: string): string {
-  const cleaned = String(id).replace(/[^a-z0-9-]/gi, '')
+  const cleaned = String(id).normalize('NFC').replace(/[^\p{L}\p{N}-]/gu, '')
   const parts = cleaned.split('-').filter(Boolean)
   if (parts.length >= 2) {
-    const first = parts[0]!
-    const last = parts[parts.length - 1]!
+    const first = Array.from(parts[0]!)
+    const last = Array.from(parts[parts.length - 1]!)
     if (first[0] && last[0]) {
       return (first[0] + last[0]).toUpperCase()
     }
   }
-  return cleaned.replace(/-/g, '').slice(0, 2).toUpperCase()
+  return Array.from(cleaned.replace(/-/g, '')).slice(0, 2).join('').toUpperCase() || '?'
 }
 
 export function keeperPortraitUrl(id: string, size = 64): string {
@@ -67,8 +67,8 @@ export function KeeperBadge({
   portrait = false,
 }: KeeperBadgeProps): ReactElement {
   const slot = kSlot(id)
-  const sigil = kSigil(id)
   const display = name ?? id
+  const sigil = kSigil(display)
   const [failedSrc, setFailedSrc] = useState<string | null>(null)
 
   const portraitSrc = typeof portrait === 'string'

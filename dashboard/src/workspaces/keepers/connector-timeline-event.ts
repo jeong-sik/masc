@@ -164,7 +164,7 @@ export function TimelineEvent({ row, services, names, state, personal, compact, 
         ` : keeper === null ? html`<span className="ct-scope">공용</span>` : !inKeeperColumn && html`
           <button type="button" className="ct-keeper" aria-label=${keeperLabel + ' Keeper만 보기'}
             onClick=${() => patch({ keepers: [keeper] })}>
-            <${KeeperBadge} id=${keeper} portrait size="sm" variant="sigil" />
+            <${KeeperBadge} id=${keeper} name=${keeperLabel ?? undefined} portrait size="sm" variant="sigil" />
             <bdi>${keeperLabel}</bdi>
           </button>`}
         ${row.flow === 'tool' && state?.kind !== 'on' && html`<small>${state?.kind === 'off' ? '현재 꺼짐' : '연결 상태 미확인'}</small>`}

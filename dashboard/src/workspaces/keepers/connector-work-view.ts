@@ -194,7 +194,7 @@ function WorkSummary({ work, names }: { work: WorkSelection; names?: ReadonlyMap
       ${item.attention > 0 && html`<strong>확인 필요 ${item.attention}</strong>`}
       ${item.keepers.size > 0 && html`<span className="ct-work-people">
         ${[...item.keepers].slice(0, 5).map(keeper => html`<span key=${keeper} title=${names?.get(keeper) ?? keeper}>
-          <${KeeperBadge} id=${keeper} size="sm" variant="sigil" portrait />
+          <${KeeperBadge} id=${keeper} name=${names?.get(keeper)} size="sm" variant="sigil" portrait />
         </span>`)}Keeper ${item.keepers.size}명
       </span>`}
       ${item.fromCurrentTask > 0 && html`<span>${work.stale ? '이전 조회' : '현재'} 작업 연결 기준 ${item.fromCurrentTask}건</span>`}

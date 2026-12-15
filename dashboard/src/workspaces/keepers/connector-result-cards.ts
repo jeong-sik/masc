@@ -343,6 +343,7 @@ function ConnectorResultCards({ result, showLabel = true, attachments, hasGaller
   const view = html`
     <section className="connector-results" data-service=${service} data-view=${result.kind} aria-label=${label}>
       ${showLabel && html`<${ConnectorLabel} service=${service} operation=${operation} />`}
+      ${result.truncated && html`<p className="cr-page-count" role="status">${serviceName[service]}에서 결과의 일부만 반환했습니다.</p>`}
       ${result.kind === 'images' && html`<${ConnectorGallery} images=${result.images} />`}
       ${result.kind === 'attachments' && html`
         ${result.title && html`<strong dir="auto">${result.title}</strong>`}
@@ -365,7 +366,7 @@ function ConnectorResultCards({ result, showLabel = true, attachments, hasGaller
             : result.page.excluded.drafts ? 'Gmail이 정책에 따라 일부 임시 메일을 제외했습니다.' : 'Gmail이 정책에 따라 일부 대화를 제외했습니다.'}
           ${result.page.excluded.reasons?.length ? ' ' + result.page.excluded.reasons.join(' · ') : ''}
         </p>`}
-        ${result.page?.incomplete && html`<p>${result.page.unreadCount
+        ${!result.truncated && result.page?.incomplete && html`<p>${result.page.unreadCount
           ? `일정 ${result.page.unreadCount}건을 읽지 못했습니다.` : '검색이 완료되지 않았습니다.'}</p>`}
         ${result.page?.more && html`<p>다음 페이지가 있습니다.</p>`}
         ${result.items.length > 0 && html`

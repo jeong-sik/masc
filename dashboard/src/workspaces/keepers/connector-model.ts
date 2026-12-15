@@ -13,6 +13,7 @@ export const serviceName = {
   atlassian: 'Atlassian', github: 'GitHub', googledrive: 'Google Drive', googlesheets: 'Google Sheets',
   slack: 'Slack', asana: 'Asana', notion: 'Notion', gmail: 'Gmail', resend: 'Resend',
   railway: 'Railway', runpod: 'RunPod', cloudflare: 'Cloudflare', aws: 'AWS', sentry: 'Sentry',
+  linear: 'Linear', pagerduty: 'PagerDuty', vercel: 'Vercel', zendesk: 'Zendesk',
   datadog: 'Datadog', amplitude: 'Amplitude', supabase: 'Supabase',
   spotify: 'Spotify', applemusic: 'Apple Music', youtube: 'YouTube', daw: 'DAW', figma: 'Figma',
   mcp: 'MCP', masc: 'MASC', vscode: 'VS Code', ide: 'IDE', xcode: 'Xcode', adb: 'ADB', playwright: 'Playwright', 'ego-lite': 'ego-lite',
@@ -252,8 +253,19 @@ export interface Template {
 }
 export type ConnectorResult = Pick<Template, 'service' | 'operation'> & Presentation & {
   readonly supplementalImages?: readonly InlineImage[]
+  readonly truncated?: boolean
 }
 export type Registration = readonly [string, Template]
+
+// Some APIs encode a secret as { name: "password", value: "..." } or
+// the equivalent columns in a table. Masking JSON properties alone misses it.
+const descriptors = new Set(['key', 'name', 'label', 'header', 'field', 'identifier', 'type', 'title'])
+export function secretDescriptor(field: string, value: unknown): boolean {
+  if (!descriptors.has(field.trim().toLowerCase()) || typeof value !== 'string') return false
+  const label = value.trim().replace(/:$/, '').trim()
+  return label === '[REDACTED]' || isSecretJsonValue(label)
+    || isSecretJsonKey(label.replaceAll(/\s+/g, '_')) || isSecretJsonKey(label.replaceAll(/\s+/g, '-'))
+}
 
 // Exact names from Keeper_identity_tools.model_tool_name. Only the host's
 // recorded tool name chooses a renderer. Results cannot nominate one.

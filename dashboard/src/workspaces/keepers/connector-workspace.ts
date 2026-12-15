@@ -23,11 +23,15 @@ function slackSender(row: Row): ConnectorPerson | undefined {
   const user = asRecord(row.user)
   const userId = asString(user?.id) ?? asString(row.user)
   const compatible = (a: unknown, b: unknown) => a == null || b == null || a === b
-  const candidate = asRecord(row.user_profile) ?? asRecord(user?.profile)
+  // A generic profile may belong to another participant, including when
+  // the actual sender is a bot. Only use it with a positive user ID match.
+  const generic = asRecord(row.profile)
+  const matched = userId && userId !== '[REDACTED]' && (generic?.id === userId || generic?.user_id === userId)
+  const candidate = asRecord(row.user_profile) ?? asRecord(user?.profile) ?? (matched ? generic : null)
   const profile = !hasError(user) && !hasError(candidate) && compatible(userId, candidate?.id)
     && compatible(userId, candidate?.user_id) ? candidate : null
   const botProfile = asRecord(row.bot_profile)
-  const bot = !candidate && !hasError(botProfile) && compatible(userId, botProfile?.user_id)
+  const bot = !profile && !hasError(botProfile) && compatible(userId, botProfile?.user_id)
     && compatible(row.bot_id, botProfile?.id) ? botProfile : null
   const name = asString(profile?.display_name) ?? asString(profile?.real_name)
     ?? asString(bot?.name) ?? asString(user?.name) ?? asString(row.username) ?? asString(row.user)
@@ -35,7 +39,7 @@ function slackSender(row: Row): ConnectorPerson | undefined {
   const photos = profile ?? asRecord(bot?.icons)
   const avatar = photos && !hasError(photos) ? portraitSource([
     photos?.image_72, photos?.image_48, photos?.image_64, photos?.image_36, photos?.image_32,
-    photos?.image_24, photos?.image_192, photos?.image_512, photos?.image_original,
+    photos?.image_24, photos?.image_192, photos?.image_512, photos?.image_1024, photos?.image_original,
   ], value => resultImage(value, 'avatars.slack-edge.com', 'a.slack-edge.com')) : undefined
   return { field: 'sender', name, avatar }
 }

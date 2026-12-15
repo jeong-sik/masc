@@ -6,11 +6,11 @@ import './connector-operation-views.css'
 
 export function statusTone(status?: string) {
   switch (status?.toLowerCase()) {
-    case 'success': case 'resolved': case 'active': return 'ok'
-    case 'failed': case 'failure': case 'crashed': case 'error': case 'fatal':
+    case 'ok': case 'ready': case 'success': case 'resolved': case 'active': return 'ok'
+    case 'alert': case 'triggered': case 'failed': case 'failure': case 'crashed': case 'error': case 'fatal':
     case 'critical': case 'timed_out': return 'error'
     case 'queued': case 'pending': case 'in_progress': case 'building': case 'deploying': return 'active'
-    case 'unresolved': case 'warning': case 'warn': case 'action_required': return 'warn'
+    case 'acknowledged': case 'no data': case 'unresolved': case 'warning': case 'warn': case 'action_required': return 'warn'
     case 'cancelled': case 'canceled': case 'skipped': case 'removed': return 'quiet'
   }
   return undefined

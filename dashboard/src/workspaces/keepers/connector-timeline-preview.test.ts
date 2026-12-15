@@ -8,9 +8,9 @@ import { connectorCalls, type TimelineCall, type TimelineSource } from './connec
 import { timelinePageReader } from './connector-timeline-read'
 import { KeeperToolCallInspector } from './keeper-tool-call-inspector'
 
-function openRow(output: unknown, execution = 'first') {
+function openRow(output: unknown, execution = 'first', tool = 'github_get_pr_info') {
   const entry = {
-    record_kind: 'tool_call', keeper: 'demo', tool: 'github_get_pr_info', ts: 1, duration_ms: 1,
+    record_kind: 'tool_call', keeper: 'demo', tool, ts: 1, duration_ms: 1,
     wire_outcome: 'ok', input: null, output, execution_id: execution,
   }
   return render(html`<${KeeperToolCallInspector} entry=${entry} keeperName="demo"
@@ -30,6 +30,29 @@ describe('Timeline output provenance', () => {
     cleanup()
     resetAuthStateForTests()
     vi.unstubAllGlobals()
+  })
+
+  it('shows unindexed service fields only for a complete, unambiguous original', async () => {
+    const content = JSON.stringify({ rows: [{ title: 'Supplier activity', status: 'open' }] })
+    vi.stubGlobal('fetch', () => Promise.resolve(page(content)))
+    const view = openRow(null, 'first', 'vendor_report')
+    expect((await view.findByRole('region', { name: '구조화 결과 미리보기' })).textContent).toContain('Supplier activity')
+  })
+
+  it.each(['invalid', 'omitted', 'duplicate'])('does not recover a table from an %s projection', async kind => {
+    const content = kind === 'duplicate' ? '{"title":"original","title":"superseded"}' : '{"title":"example"}'
+    vi.stubGlobal('fetch', async () => {
+      const value = await page(content).json()
+      if (kind === 'duplicate') return Response.json(value)
+      const digest = 'd'.repeat(64)
+      return Response.json({ ...value, body_sha256: digest, source_id: 'e'.repeat(64), is_error: false,
+        page: { ...value.page, sha256: digest }, mcp_view: { version: 1, omitted: true, parts: [],
+          schema_check: 'undeclared', content_digest: kind === 'invalid' ? 'e'.repeat(64) : digest } })
+    })
+    const view = openRow(null, 'first', 'vendor_report')
+    fireEvent.click(await view.findByText('결과 원문'))
+    await view.findByTestId('tool-call-inspector-output')
+    expect(view.container.querySelector('.ct-structured')).toBeNull()
   })
 
   it('releases folded reads to the requested result and keeps other expanded results alive', async () => {

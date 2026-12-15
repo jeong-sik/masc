@@ -35,6 +35,13 @@ describe('kSlot', () => {
 })
 
 describe('kSigil', () => {
+  it('preserves non-Latin initials and never leaves a missing portrait blank', () => {
+    expect(kSigil('하늘')).toBe('하늘')
+    expect(kSigil('새벽-기록')).toBe('새기')
+    expect(kSigil('𠮷野')).toBe('𠮷野')
+    expect(kSigil('---')).toBe('?')
+  })
+
   it('extracts first + last segment initials for hyphenated ids without family collisions', () => {
     expect(kSigil('foo-bar')).toBe('FB')
     expect(kSigil('code-reviewer-sister')).toBe('CS')

@@ -36,6 +36,9 @@ function serviceHasMore(service: Service, row: Row): boolean {
       || asRecord(asRecord(row.issues)?.pageInfo)?.hasNextPage === true
     case 'spotify': return !!asString(asRecord(row.tracks)?.next ?? row.next)
     case 'applemusic': return !!asString(asRecord(asRecord(row.results)?.songs)?.next ?? row.next)
+    case 'pagerduty': return row.more === true
+    case 'vercel': return isCount(asRecord(row.pagination)?.next)
+    case 'zendesk': return typeof row.next_page === 'string' && !!row.next_page
     case 'datadog':
       return (Array.isArray(row.logs) && !!asString(row.nextLogId))
         || !!asString(asRecord(asRecord(row.meta)?.page)?.after) || !!asString(asRecord(row.links)?.next)

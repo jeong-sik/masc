@@ -501,7 +501,7 @@ let test_operator_task_recovery_reconciles_awaiting_verification_repair () =
       cleanup_dir base_dir;
       Config_dir_resolver.reset ())
     (fun () ->
-      Masc_test_deps.with_process_env Env_config_core.base_path_env_key (Some base_dir) (fun () ->
+      Masc_test_deps.with_workspace base_dir (fun () ->
         Masc_test_deps.with_process_env Env_config_core.config_dir_env_key
           (Some (Filename.concat base_dir ".masc/config")) (fun () ->
             Config_dir_resolver.reset ();

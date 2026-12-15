@@ -246,7 +246,7 @@ let test_a_closed_turn_is_asked_committed_and_shown () =
   in
   (* The environment of a server on this base path. A model catalog or a
      config directory the shell exported would be read in its place. *)
-  Masc_test_deps.with_process_env Env_config_core.base_path_env_key (Some root)
+  Masc_test_deps.with_workspace root
   @@ fun () ->
   Masc_test_deps.with_process_env Env_config_core.config_dir_env_key (Some config_root)
   @@ fun () ->

@@ -4058,7 +4058,7 @@ let test_resolved_rows_carry_their_own_binding () =
   (* [Workspace.default_config] points the process at [dir], and the config
      directory resolver keeps what it found there. Both go back after this
      case, because [dir] is removed. *)
-  Masc_test_deps.with_process_env Env_config_core.base_path_env_key (Some dir)
+  Masc_test_deps.with_workspace dir
   @@ fun () ->
   Fun.protect
     ~finally:(fun () ->

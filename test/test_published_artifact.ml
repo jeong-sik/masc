@@ -575,7 +575,7 @@ let test_publication_discovery () =
 
 let test_keeper_model_publication_receipt () = with_base (fun base_path ->
   let base_path = Unix.realpath base_path in
-  Masc_test_deps.with_process_env "MASC_BASE_PATH" (Some base_path) (fun () ->
+  Masc_test_deps.with_workspace base_path (fun () ->
     Config_dir_resolver.reset ();
     Fun.protect ~finally:Config_dir_resolver.reset (fun () ->
       ignore (Masc_test_deps.init_unified_tool_registry ());

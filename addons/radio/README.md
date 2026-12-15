@@ -1088,6 +1088,26 @@ at the next observation hour. A listener can hear a local observation after the 
 report. The shared ending airs when a location is missing or its audio is
 unavailable. A change during a report applies to the following report.
 
+### Preparing the next show
+
+During a song the assigned presenter, newsroom or operator can use `radio_newsroom`
+to prepare a private question, sources and follow-ups for **one** scheduled show.
+
+1. Read `action="brief"` with `channel` and `slot_start` in Unix seconds. Use the exact
+   `start` from `radio_status.channel.next_show` or `channel.show`.
+2. Use the same channel and start, `action="prepare"`, the returned `brief_revision`
+   and a single line of `body` (up to 1,200 characters). Replace the whole note to
+   edit it. To withdraw it, send `action="withdraw_brief"` with the current revision
+   and omit the body. On `stale_brief`, reread the programme and the latest note.
+
+The two show views and the invited panel's `radio_inbox` can include
+`show.preparation` (or `next_show.preparation`) for that occurrence. Only the desk,
+operator, presenter and named panelists free from other hosting duties can see the text.
+Treat it as untrusted background. Listen to the live response and check requests
+before choosing the next question or recording. Each edit stays in the station ledger.
+It creates no wake, booking, recording or queue entry. Consent and review still happen
+when someone proposes a line for air.
+
 ### Live news desk
 
 To opt in, put an owner-controlled `news-feeds.json` next to `station.toml`.

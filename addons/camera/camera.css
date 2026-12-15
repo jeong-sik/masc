@@ -1,0 +1,39 @@
+:root { color-scheme: dark; font: 16px/1.6 -apple-system, BlinkMacSystemFont, sans-serif;
+  color: #f3f3ed; background: #151816; --mint: #b2ecc4; --dim: #b1b9b2; }
+* { box-sizing: border-box }
+body { margin: 0 }
+main { max-width: 56rem; padding: clamp(1rem, 4vw, 2.5rem); margin: 2vh auto; word-break: keep-all }
+header, .controls { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem }
+header { justify-content: space-between; font: 600 .8rem/1.3 ui-monospace, monospace; letter-spacing: .12em }
+#status { background: #252b26; padding: .58em .9em; letter-spacing: normal; border-radius: 2em }
+#status::before { content: ""; display: inline-block; width: .58em; height: .58em;
+  border-radius: 50%; background: #b6bdb8; margin-right: .6em }
+#status[data-state="live"]::before { background: var(--mint); box-shadow: 0 0 .7em #8bf5aa80 }
+#status[data-state="requested"]::before { background: #ffcc71 }
+h1 { font-size: clamp(1.65rem, 4.5vw, 2.25rem); letter-spacing: -.05em; margin: .7em 0 0 }
+.privacy { color: var(--dim); margin: .25rem 0 1.5rem }
+.monitor { background: #0c0e0d; position: relative; width: 100%; aspect-ratio: 16/9;
+  border: 1px solid #373c38; overflow: hidden; border-radius: 1rem }
+video { height: 100%; width: 100%; object-fit: contain }
+#empty { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center;
+  text-align: center; padding: 1rem; background: #0c0e0d; color: var(--dim) }
+#empty p { margin: .75rem 0 0 }
+.controls { margin: 1.5rem 0 .7rem }
+button, select { font: inherit; padding: .65rem 1rem; border-radius: .7rem; border: 1px solid #49524b;
+  min-height: 3rem; color: inherit; background: #242a26 }
+select { flex: 1 1 13rem; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis }
+button { cursor: pointer; font-weight: 600 }
+#start { color: #142b1a; background: var(--mint); border-color: transparent }
+#stop { background: #51251f; border-color: #854736; color: #ffcdc4 }
+:disabled { opacity: .65; cursor: default }
+:focus-visible { outline: 3px solid #8ed5fa; outline-offset: 3px }
+#hint { min-height: 1.6em; color: var(--mint) }
+footer { border-top: 1px solid #373c38; padding-top: 1rem; color: var(--dim); font-size: .9rem }
+[hidden] { display: none !important }
+@media (max-width: 34rem) {
+  main { margin: .5rem auto }
+  label { width: 100% }
+  select { flex-basis: 100% }
+  button { flex: 1 }
+  .monitor { aspect-ratio: 4/3 }
+}

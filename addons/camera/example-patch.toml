@@ -1,0 +1,23 @@
+# Disabled example. Select an operator-controlled cue and a recipient
+# before enabling. No installation depends on either example endpoint.
+[patch]
+name = "Studio preview"
+description = "Ask for a local preview and notify the producer when the observed state changes"
+enabled = false
+operator_authority = true
+
+[[cables]]
+id = "ask-local-operator"
+from = "addon:webhook-demo/webhook.out.received"
+to = "addon:studio/camera.in.act:request_preview"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "report-connection"
+from = "addon:studio/camera.out.connection"
+to = "keeper:producer.in.inbox"
+wake = "carry"
+when = "any"
+exclude_actor = false

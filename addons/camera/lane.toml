@@ -1,0 +1,34 @@
+id = "camera"
+revision = "0.1.0"
+title = "Camera · 로컬 미리보기"
+ui_category = "voice_media"
+runtime = "host_process"
+contributions = ["observe", "act"]
+command = ["python3", "-B", "server.py", "--port", "19473"]
+
+[world.outputs.connection]
+lanes = ["camera/status"]
+
+[world.actions]
+tool = "request_preview"
+
+[resources]
+max_reply_bytes = 65536
+
+[interface]
+binding_schema = '''{
+  "type":"object","additionalProperties":false,"required":["sources"],
+  "properties":{"sources":{"type":"array","maxItems":0,"items":{"type":"object","properties":{},"additionalProperties":false}}}
+}'''
+presentation = '''{
+  "description": "이 컴퓨터에서 미리보기를 열고 직접 허용하세요. 카메라 영상은 브라우저 안에서만 보입니다.",
+  "readings": [
+    {"lane_id":"camera/status","path":["state"],"label":"연결 상태","format":"text"},
+    {"lane_id":"camera/status","path":["preview_url"],"label":"이 기기에서 열기","format":"text"},
+    {"lane_id":"camera/status","path":["revision"],"label":"변경 순서","format":"number"}
+  ],
+  "actions": [
+    {"lane_id":"camera/status","label":"미리보기 요청","fixed":{"action_id":"request_preview"},"from_row":{}},
+    {"lane_id":"camera/status","label":"연결 해제 요청","fixed":{"action_id":"disconnect"},"from_row":{}}
+  ]
+}'''

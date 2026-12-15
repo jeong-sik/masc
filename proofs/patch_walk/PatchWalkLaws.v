@@ -279,6 +279,34 @@ Inductive walk_out :=
 | Walk_blocked
 | Walk_failed.
 
+(** A named walk is local to its declaring patch. The loop index
+    looks up the module kind and slug first. Scope that bucket before
+    following an emitted event, including an event relayed by a Gate
+    or Switch. A global add-on or Fusion can still link two patches. *)
+Module Fanout.
+Section Bucket.
+Context {Patch Wire : Type}.
+Variable eqb : Patch -> Patch -> bool.
+Hypothesis same : forall p q, eqb p q = true <-> p = q.
+Variable patch : Wire -> Patch.
+
+Definition on_patch owner wires :=
+  filter (fun w => eqb (patch w) owner) wires.
+
+Theorem on_patch_iff owner wires w :
+  In w (on_patch owner wires) <-> In w wires /\ patch w = owner.
+Proof. unfold on_patch. now rewrite filter_In, same. Qed.
+
+Theorem insert_foreign owner prefix suffix w :
+  patch w <> owner ->
+  on_patch owner (prefix ++ w :: suffix) = on_patch owner (prefix ++ suffix).
+Proof.
+  intro Distinct. unfold on_patch. rewrite !filter_app. simpl.
+  destruct (eqb (patch w) owner) eqn:E; [apply same in E; contradiction|reflexivity].
+Qed.
+End Bucket.
+End Fanout.
+
 (** Where a cable starts. [W] names a walk with its patch, [A] a Slack app.
     [From_other] is every other out jack. *)
 Inductive cable_source (W A : Type) :=

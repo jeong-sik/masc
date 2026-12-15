@@ -2,10 +2,10 @@
     ones among them that close a loop.
 
     A delivery starts some work: a Keeper's turn, an add-on's action, an
-    add-on's new reading or a Fusion's deliberation. The end of that work
+    add-on's new reading, a Fusion's deliberation or a named walk. The end of that work
     makes an event nobody chose: the turn's end and the group falling idle,
     the action's completion and the output it committed, the output a new
-    reading changed, the deliberation's end. A cable that hears the event
+    reading changed, the end of a deliberation or walk. A cable that hears the event
     makes the next delivery. When deliveries so follow one another back to
     where they began, the loop turns until somebody breaks it.
 
@@ -48,6 +48,9 @@ type receiver =
   | Refresh of { run_id : string; installation_id : string }
       (** A new reading of this add-on. *)
   | Deliberation of Patchbay_first_class.slug
+  | Walk of { patch_id : string; walk_id : Patchbay_first_class.slug }
+      (** The walk belongs to one patch, including when a Gate or Switch
+          relays its output. Reading this graph grants no execution. *)
 
 (** The event that follows a turn with nobody choosing it. *)
 type turn_end =
@@ -93,7 +96,7 @@ val leads_back :
     whose end leads back, with nobody choosing a step, to the turn that
     ended; for a group that fell idle, to a turn of any of its members.
     [false] when the cable makes no delivery that starts work as it
-    arrives: a [carry] row, or a Fusion, which a turn end cannot ask. *)
+    arrives: a [carry] row, or a Fusion or walk that needs a record reference. *)
 
 (** One delivery of a loop. *)
 type step = {

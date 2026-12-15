@@ -2,6 +2,7 @@
     line per theorem below: none of them may depend on any axiom. *)
 
 From MascPatchWalk Require Import PatchWalkLaws.
+From MascPatchWalk Require Composition.
 
 Print Assumptions run_tools_are_the_declared_tools.
 Print Assumptions run_tools_ignore_declaration_order.
@@ -60,3 +61,13 @@ Print Assumptions bug_an_unreviewed_answer_reaches_a_guest.
 Print Assumptions bug_a_recipient_gets_one_output_twice.
 Print Assumptions bug_a_settled_walk_runs_again.
 Print Assumptions bug_a_receipt_emits_while_a_recipient_waits.
+Print Assumptions Fanout.on_patch_iff.
+Print Assumptions Fanout.insert_foreign.
+Print Assumptions Composition.ReturnPath.filters_exact.
+Print Assumptions Composition.ReturnPath.continues_iff.
+Print Assumptions Composition.ReturnPath.following_iff.
+Print Assumptions Composition.ReturnPath.unrelated_patch.
+Print Assumptions Composition.ReturnPath.withheld_through_walk.
+Print Assumptions Composition.ReturnPath.isolated.
+Print Assumptions Composition.ReturnPath.slug_only_mutant.
+Print Assumptions Composition.ReturnPath.declared_source.

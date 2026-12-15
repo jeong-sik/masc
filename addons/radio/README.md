@@ -2009,7 +2009,9 @@ from that exchange must cover both 60 seconds and the longest gap between
 successive admissions. With 68 seconds of speech and a slowest gap of 35
 seconds, the exchange can start when the current audio finishes. With an
 80-second gap or a new unanswered question before the cut, the existing
-wait rules apply. The presenter and guest can continue once on air.
+wait rules apply. Each answer follows its own question even if the replies
+arrive in reverse order. A due campaign that fits the original window
+keeps its booking. The presenter and guest can continue once on air.
 
 `panel_start_seconds` accepts integers from 0 to 900. Omit it or set it
 to zero to disable this condition. A positive value requires a positive

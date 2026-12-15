@@ -7316,6 +7316,18 @@ models = ["runtime", "eleven_flash_v2_5"]
         await self.answer_panel(again)
         self.assertIsNotNone(await self._discussion_wait())
 
+    async def test_panel_start_respects_a_booking_due_when_the_answer_arrives_during_a_notice(self):
+        again = await self._return_during_song(seconds_left=10, idle=60)
+        self.cfg_path.write_text(self.cfg_path.read_text().replace("[station]", "[station]\npanel_start_seconds = 12"))
+        self.config.reload_strict()
+        self.assertEqual((await self.finish_current())["audio_file"], "station-notice.mp3")
+        self._book_return_campaign()
+        reply = await self.answer_panel(again)
+        self.assertIsNone(await self._discussion_wait())
+        self.assertEqual((await self.finish_current())["title"], "Campaign")
+        self.assertEqual((await self.finish_current())["id"], again["voice_segment"]["id"])
+        self.assertEqual((await self.finish_current())["id"], reply["id"])
+
     async def test_panel_return_can_air_a_booking_with_no_reserve_plan(self):
         again = await self._return_during_song(idle=60)
         await self.answer_panel(again)
@@ -7473,6 +7485,24 @@ models = ["runtime", "eleven_flash_v2_5"]
         challenge = await self._prepared_followup(again, question="그 숫자를 다시 보면 어떨까요?")
         response = await self.answer_panel(challenge)
         for line in (reply, again["voice_segment"], answer, challenge["voice_segment"], response):
+            self.assertEqual((await self.finish_current())["id"], line["id"])
+
+    async def test_panel_start_pairs_two_guests_who_answer_in_reverse_order(self):
+        self.now = _kst_ts(12)
+        self._buffer_discussion(80, idle=40, start=24)
+        first = await self.ask_without_track()
+        self.now += 1
+        second = await self._prepared_followup(first, "host-b", "다른 악기는요?")
+        self.now += 1
+        reply = await self._call_keeper("host-b", "radio_panel_reply", {
+            "ask_id": second["panel_ask"]["ask_id"], "decision": "accept",
+            "consent": True, "text": "저는 건반 소리 쪽이에요."})
+        self.assertFalse(reply["isError"], reply)
+        self.assertIsNotNone(await self._discussion_wait())
+        self.now += 1
+        bass = await self.answer_panel(first)
+        self.assertIsNone(await self._discussion_wait())
+        for line in (first["voice_segment"], bass, second["voice_segment"], reply["structuredContent"]["segment"]):
             self.assertEqual((await self.finish_current())["id"], line["id"])
 
     async def test_panel_start_waits_for_the_slowest_admission_even_after_restart(self):

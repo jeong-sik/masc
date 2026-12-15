@@ -297,6 +297,17 @@ class _Booth:
     fill_id: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class _PanelWindow:
+    """A ready exchange yields only to a timed booking that fits the original window."""
+    seconds: float = 0
+    ready: bool = False
+
+    @property
+    def wait(self) -> float:
+        return 0 if self.ready else self.seconds
+
+
 class AirEngine:
     def __init__(
         self,
@@ -2267,13 +2278,13 @@ class AirEngine:
         if self.store.mode() != PlaybackMode.LIVE or not (head := self.store.next_queued(ch.id)):
             return None
         key = self._programme_key(ch, now)
-        if key and (wait := self._panel_lead(ch, self.config.station, head, host, key, now, end)) > 0:
+        if key and (wait := self._panel_window(ch, self.config.station, head, host, key, now, end).wait) > 0:
             return {"thread_id": head["thread_id"], "hold_limit_at": now + wait}
         return None
 
-    def _panel_lead(self, ch: ChannelConfig, st: StationConfig, first: dict, host: str,
-                    key: str, now: float, end: int) -> float:
-        """Wait for the opening batch or one follow-up's own reply."""
+    def _panel_window(self, ch: ChannelConfig, st: StationConfig, first: dict, host: str,
+                      key: str, now: float, end: int) -> _PanelWindow:
+        """Bound the time available before the exchange has to start."""
         if (not (st.panel_buffer_seconds or st.panel_followup_seconds)
                 or not self.prepare_panel or not self.breaks
                 or first["created_at"] > now or not first["thread_id"]
@@ -2281,10 +2292,10 @@ class AirEngine:
                 or binding_id("mic", host) not in self.wired_outputs
                 or self.scripts.needs_previous_song(first["id"])
                 or (self.stage_active_fn and self.stage_active_fn(ch.id, now))):
-            return 0
+            return _PanelWindow()
         opening = self.store.question_for_segment(first["id"])
         if not opening:
-            return 0
+            return _PanelWindow()
         followup = not self._discussion_opening(st, opening)
         # Time already spent behind a song counts. Never renew the original
         # deadline for a turn recorded before the preceding reply aired.
@@ -2292,7 +2303,7 @@ class AirEngine:
         elapsed = now - first["created_at"]
         if (not budget or elapsed >= max(budget, st.panel_review_seconds)
                 or (ch.shows and end - now <= HANDOVER_SECONDS)):
-            return 0
+            return _PanelWindow()
         queue = self.store.queued_ownership(ch.id)
         ordinary = budget - elapsed
         if not followup and st.panel_idle_seconds:
@@ -2303,10 +2314,10 @@ class AirEngine:
                 ordinary = self._opening_wait(st, queue, now)
         if followup:
             if opening["state"] != AskState.OPEN or len(queue) != 1:
-                return 0
+                return _PanelWindow()
             previous_end = self.store.preceding_reply_end(opening, key, now)
             if previous_end is None:
-                return 0
+                return _PanelWindow()
             if previous_end > first["created_at"]:
                 # A question prepared with the preceding pair gets no new
                 # invitation window. Only its pending review can still qualify.
@@ -2318,13 +2329,13 @@ class AirEngine:
         if needs_reply:
             left = max(left, st.panel_review_seconds - elapsed)
         if left <= 0:
-            return 0
+            return _PanelWindow()
         voice_seconds = self.store.reserved_seconds(ch.id)
         reserved = voice_seconds + (len(queue) + 1) * AIR_TICK_SECONDS
         if ch.shows:
             left = min(left, end - now - reserved, end - now - HANDOVER_SECONDS)
         if left <= 0:
-            return 0
+            return _PanelWindow()
         replies = set()
         guests = set()
         pending = []
@@ -2332,29 +2343,29 @@ class AirEngine:
         for line in queue:
             if (line["thread_id"] != first["thread_id"] or line["kind"] != SegmentKind.VOICE
                     or line["programme_key"] != key or not self._matches_programme(line, ch, key, now)):
-                return 0
+                return _PanelWindow()
             # A spoken reply to a listener can itself be the question.
             # Forcing that question to air before its required answer is
             # ready would cancel both. Keep requested recordings ahead.
             own_comment = needs_reply and line["id"] == first["id"]
             if self.store.has_pending_request(ch.id, line["id"], songs_only=own_comment):
-                return 0
+                return _PanelWindow()
             source = self.store.get_segment(line["id"])
             if not source or not self._voice_ready(source):
-                return 0
+                return _PanelWindow()
             if line["is_panel"]:
                 continue
             ask = self.store.question_for_segment(line["id"])
             # A presenter returning without another invitation is the close.
             if (not ask or not self._preparation_wired(ask["guest"])
                     or ask["state"] not in (AskState.OPEN, AskState.ANSWERED)):
-                return 0
+                return _PanelWindow()
             guests.add(ask["guest"])
             if ask["turn_index"] > latest["turn_index"]:
                 latest = ask
             if ask["state"] == AskState.OPEN:
                 if not self.question_preparing(ask, now):
-                    return 0
+                    return _PanelWindow()
                 pending.append(ask)
             else:
                 replies.add(ask["reply_segment_id"])
@@ -2365,20 +2376,18 @@ class AirEngine:
         if unanswered and ch.shows:
             left = min(left, end - now - reserved - HANDOVER_SECONDS)
             if left <= 0:
-                return 0
+                return _PanelWindow()
         if latest["state"] == AskState.ANSWERED:
             pending.append(latest)
         if replies != {s["id"] for s in queue if s["is_panel"]}:
-            return 0
+            return _PanelWindow()
         # At each cut, a complete exchange can cover another turn if its
         # playable audio spans even the slowest gap between admissions.
         # A new question before the cut puts the answer back in the budget.
-        if (st.panel_start_seconds and not followup and not unanswered
-                and latest["state"] == AskState.ANSWERED and queue
-                and queue[-1]["id"] == latest["reply_segment_id"] and queue[-1]["created_at"] <= now
-                and voice_seconds >= st.panel_start_seconds
-                and all(0 <= b["created_at"] - a["created_at"] <= voice_seconds for a, b in pairwise(queue))):
-            return 0
+        ready = (st.panel_start_seconds > 0 and not followup and not unanswered
+                 and latest["state"] == AskState.ANSWERED and voice_seconds >= st.panel_start_seconds
+                 and queue[-1]["id"] in replies and queue[-1]["created_at"] <= now
+                 and all(0 <= b["created_at"] - a["created_at"] <= voice_seconds for a, b in pairwise(queue)))
 
         def fits(wait: float) -> bool:
             if any(not self.store.preparation_cued(ask, self.wired_outputs, now + wait) for ask in pending):
@@ -2390,9 +2399,11 @@ class AirEngine:
             return True
 
         if left > ordinary and self.scripts.awaiting_reply_review(opening, now, until=now + left) and fits(left):
-            return left
+            return _PanelWindow(left)
         normal_wait = min(left, ordinary)
-        return normal_wait if normal_wait > 0 and fits(normal_wait) else 0
+        if normal_wait > 0 and fits(normal_wait):
+            return _PanelWindow(normal_wait, ready=ready)
+        return _PanelWindow()
 
     def _answer_ready(self, question: dict, ch: ChannelConfig, key: str | None, now: float,
                       at: float, end: int) -> bool:
@@ -2425,11 +2436,13 @@ class AirEngine:
                 # private question at this same cut. Check the surviving head.
                 if hold_panel and key and host and seg["thread_id"] and not seg["is_panel"]:
                     st = self.config.station
-                    lead = self._panel_lead(ch, st, seg, host, key, now, end)
-                    if lead > 0:
-                        if fill := self._start_station_break(ch, st, now, key, end, panel_lead=lead):
+                    window = self._panel_window(ch, st, seg, host, key, now, end)
+                    if window.seconds > 0:
+                        if fill := self._start_station_break(
+                            ch, st, now, key, end, panel_lead=window.seconds, timed_only=window.ready,
+                        ):
                             return fill, False
-                        if self._review_waits_for_notice(ch, st, seg, now, lead):
+                        if not window.ready and self._review_waits_for_notice(ch, st, seg, now, window.wait):
                             return None, missed_answer
                 stale_notice = self._idle_notice(seg) and (
                     (self.stage_active_fn and self.stage_active_fn(ch.id, now))
@@ -2567,7 +2580,7 @@ class AirEngine:
         head = self.store.next_queued(ch.id)
         if head and not self._matches_programme(head, ch, key, now):
             return
-        lead = self._panel_lead(ch, st, head, host, key, now, end) if head and host else 0
+        lead = self._panel_window(ch, st, head, host, key, now, end).wait if head and host else 0
         cut = self.music.next_handoff(cur, now)
         if cut >= cur["ends_at"]:
             return
@@ -3729,7 +3742,7 @@ class AirEngine:
                 return False
             st = self.config.station
             host, _, _, end = self.effective_host(ch, now, st.tz())
-            return bool(host and self._panel_lead(ch, st, queued, host, key, now, end) > 0)
+            return bool(host and self._panel_window(ch, st, queued, host, key, now, end).wait > 0)
         return (not self.store.count_open_panel_asks(ch.id)
                 and (not self.store.panel_pickup_pending(ch.id, key)
                      or self._late_panel_report(ch, key, now)))
@@ -3866,8 +3879,10 @@ class AirEngine:
             if (queued and not reading and not reel.suspended
                     and not self.listener_has_priority(ch, now, for_fill=True)):
                 clip = self.reserve.panel_booking(self, ch, now, panel_lead)
-                if not clip and self._late_panel_report(ch, key, now, preparing=queued):
+                if not timed_only and not clip and self._late_panel_report(ch, key, now, preparing=queued):
                     clip = self._report(ch, now, panel_lead)
+            if timed_only and not clip:
+                return None
             if not clip and not reading and (reserve := self.reserve.hint(self, ch.id, now)):
                 if started := self._take_reserve(ch, key, now, reserve):
                     return started

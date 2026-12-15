@@ -45,7 +45,7 @@ from readings import (
     load_readings_document, split_pieces,
 )
 from spot_mix import probe_audio_duration
-from voice import MAX_MP3_BYTES, VoiceSynthesizer, _atomic_write_mp3
+from voice import MAX_MP3_BYTES, STDERR_TAIL_CHARS, VoiceSynthesizer, _atomic_write_mp3
 
 BOOK_FIELDS = ("id", "title", "author", "author_died", "source_url", "translation")
 PLAN_KEYS = frozenset({*BOOK_FIELDS, "text_file", "intro", "resume"})
@@ -157,35 +157,65 @@ def measured_take(take: Path, text: str, ffmpeg: str) -> tuple[float, tuple[str,
     return seconds, ()
 
 
-def supertonic_fingerprint(model_dir: Path, preset: str, say_live: Path) -> str:
-    """What decides how a preset sounds: the model files, the preset and the settings in say_live.py.
+@dataclass(frozen=True, slots=True)
+class EngineCheck:
+    """What the installed Supertonic said before the first take."""
 
-    A take is reused only while all three are unchanged, so an upgraded model never
-    leaves a book with pieces in two voices.
+    refused: tuple[str, ...]
+    engine: str
+
+
+def supertonic_fingerprint(model_dir: Path, preset: str, say_live: Path, engine: str) -> str:
+    """What decides how a preset sounds: the model files, the preset, say_live.py and the installed Supertonic.
+
+    A take is reused only while all four are unchanged, so an upgrade never leaves a
+    book with pieces in two voices. Hidden files, such as the .DS_Store and ._ copies
+    Finder leaves behind, are not part of the model.
     """
-    files = [(f"model/{f.relative_to(model_dir)}", f)
-             for f in sorted((model_dir / "onnx").rglob("*")) if f.is_file()]
+    onnx = model_dir / "onnx"
+    files = [(f"model/{f.relative_to(model_dir)}", f) for f in sorted(onnx.rglob("*"))
+             if f.is_file() and not any(part.startswith(".") for part in f.relative_to(onnx).parts)]
     files += [(f"preset/{preset}", model_dir / "voice_styles" / f"{preset}.json"), ("say_live", say_live)]
-    digest = hashlib.sha256()
+    digest = hashlib.sha256(b"engine\0" + engine.encode())
     for name, path in files:
-        digest.update(name.encode() + b"\0" + hashlib.sha256(path.read_bytes()).digest())
+        with path.open("rb") as stream:
+            digest.update(name.encode() + b"\0" + hashlib.file_digest(stream, "sha256").digest())
     return digest.hexdigest()
 
 
-def unreadable(voice: VoiceSynthesizer, texts: list[str]) -> list[str]:
-    """Characters Supertonic refuses to read, found before the first take."""
+def check_texts(voice: VoiceSynthesizer, texts: list[str]) -> EngineCheck:
+    """Ask the installed Supertonic which characters it refuses and which version it is."""
     try:
         proc = subprocess.run(
-            [str(voice.voice_python), str(voice.say_live_script), "--model", str(voice.voice_model_dir),
-             "--unsupported"],
+            [str(voice.voice_python), str(voice.say_live_script), "--model", str(voice.voice_model_dir), "--check"],
             input="\n".join(texts).encode("utf-8"), capture_output=True,
             timeout=SUPERTONIC_CHECK_TIMEOUT_SECONDS, check=False)
     except (OSError, subprocess.SubprocessError) as exc:
         raise SystemExit(f"Supertonic could not check the texts: {exc}") from None
     if proc.returncode != 0:
-        reason = proc.stderr.decode("utf-8", "replace").strip()[-500:]
+        reason = proc.stderr.decode("utf-8", "replace").strip()[-STDERR_TAIL_CHARS:]
         raise SystemExit(f"Supertonic could not check the texts: {reason}")
-    return json.loads(proc.stdout)
+    try:
+        answer = json.loads(proc.stdout)
+    except ValueError:
+        answer = None
+    match answer:
+        case {"refused": list() as refused, "supertonic": str() as version} if all(
+                isinstance(c, str) for c in refused):
+            return EngineCheck(tuple(refused), f"supertonic {version}")
+        case _:
+            shown = proc.stdout.decode("utf-8", "replace")[:STDERR_TAIL_CHARS]
+            raise SystemExit(f"Supertonic gave no check result: {shown!r}")
+
+
+def where_refused(books: list[PlannedBook], refused: tuple[str, ...]) -> list[str]:
+    """Name the line or file that holds a refused character, so the operator edits the right one."""
+    def holds(*texts: str) -> bool:
+        return any(c in t for t in texts for c in refused)
+    return [f"{b.row['id']} ({part})" for b in books
+            for part, found in (("intro", holds(b.intro)), ("resume", holds(b.resume)),
+                                (b.row["text_file"], holds(*b.pieces)))
+            if found]
 
 
 def record(voice: VoiceSynthesizer, reader: Reader, text: str, *, takes: Takes, masters: Path, ffmpeg: str,
@@ -307,7 +337,8 @@ def main():
         raise SystemExit("ffmpeg and ffprobe required")
     # The station clock decides the year, as it does on air.
     station = StationConfig.load(root / "station.toml")
-    year = datetime.now(station.tz()).year
+    started = datetime.now(station.tz())
+    year = started.year
     active, staged = root / INDEX_NAME, root / STAGED_INDEX_NAME
     previous, reviewing = review_copy(active), review_copy(staged)
     approved = approved_books(root, previous, year, ffmpeg)
@@ -339,6 +370,9 @@ def main():
             if not voice_id:
                 raise SystemExit(f"voices.json names no voice for {SPEAKER}")
             takes = Takes(takes_dir, voice_id, voice.elevenlabs_model, station.language)
+
+            def same_voice() -> None:
+                return None
         case LocalPreset(preset):
             try:
                 route = VoiceRoute.parse({"model": DialogueModel.SUPERTONIC.value, "voice": preset}, {})
@@ -348,12 +382,23 @@ def main():
                 raise SystemExit(f"{args.voice_model_dir} has no Supertonic preset {preset}")
             voice = VoiceSynthesizer(takes_dir, dialogue_model=route, voice_python=args.voice_python,
                                      voice_model_dir=args.voice_model_dir, ffmpeg=ffmpeg)
-            refused = unreadable(voice, [t for b in books for t in b.texts()])
-            if refused:
-                found = [b.row["id"] for b in books if any(c in t for t in b.texts() for c in refused)]
-                raise SystemExit(f"Supertonic cannot read {' '.join(refused)} in {found}. Edit the texts first.")
-            fingerprint = supertonic_fingerprint(args.voice_model_dir, preset, voice.say_live_script)
+            texts = [t for b in books for t in b.texts()]
+            check = check_texts(voice, texts)
+            if check.refused:
+                raise SystemExit(f"Supertonic cannot read {' '.join(check.refused)} in "
+                                 f"{', '.join(where_refused(books, check.refused))}. Edit the texts first.")
+            fingerprint = supertonic_fingerprint(args.voice_model_dir, preset, voice.say_live_script, check.engine)
             takes = Takes(takes_dir, preset, f"{DialogueModel.SUPERTONIC.value}-{fingerprint}", station.language)
+
+            def same_voice() -> None:
+                # Each take starts say_live.py afresh, so a change during a long
+                # run would store new-voice takes under the old key.
+                now = check_texts(voice, texts).engine
+                if supertonic_fingerprint(args.voice_model_dir, preset, voice.say_live_script, now) != fingerprint:
+                    raise SystemExit(
+                        f"The Supertonic model, preset {preset}, say_live.py or the installed Supertonic changed "
+                        f"during this run. Nothing was published. Takes written to {takes_dir} since "
+                        f"{started:%Y-%m-%d %H:%M} may be in either voice; remove them and run again.")
         case _:
             assert_never(reader)
     counted: set[Path] = set()
@@ -394,6 +439,7 @@ def main():
         entries[entry["id"]] = entry
         print(f"{entry['id']}: recorded {len(entry['pieces'])} pieces", flush=True)
 
+    same_voice()
     merged = [entries.pop(row["id"], row) for row in approved] + list(entries.values())
     candidate = {"version": READINGS_VERSION, "books": merged}
     with tempfile.TemporaryDirectory() as scratch:

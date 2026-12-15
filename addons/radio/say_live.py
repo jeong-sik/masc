@@ -10,7 +10,6 @@ import wave
 
 import numpy as np
 from supertonic import TTS
-from supertonic.loader import load_text_processor
 
 
 def main():
@@ -19,16 +18,20 @@ def main():
     parser.add_argument("--style")
     parser.add_argument("--lang", default="ko")
     parser.add_argument("--threads", type=int)
-    parser.add_argument("--unsupported", action="store_true",
-                        help="Print the characters the model cannot read, as a JSON list, instead of speaking")
+    parser.add_argument("--check", action="store_true",
+                        help="Instead of speaking, print as JSON the characters the model cannot read "
+                             "and the installed Supertonic version")
     args = parser.parse_args()
     words = sys.stdin.buffer.read().decode("utf-8").strip()
     if not words:
         raise SystemExit(2)
-    if args.unsupported:
+    if args.check:
+        # Imported here so a live line never depends on these modules.
+        from importlib.metadata import version
+        from supertonic.loader import load_text_processor
         # The same check synthesize() runs before it refuses a text.
         _, chars = load_text_processor(args.model).validate_text(words)
-        print(json.dumps(chars, ensure_ascii=False))
+        print(json.dumps({"refused": chars, "supertonic": version("supertonic")}, ensure_ascii=False))
         return
     if not args.style:
         parser.error("--style is required to speak")

@@ -1,0 +1,36 @@
+# Public copy examples, in menu order. No OAuth app data belongs here.
+# {provider} and {url} each occupy one argument. Help can use {provider}.
+[[clients]]
+id = "claude"
+label = "Claude Code"
+format = "command"
+argv = ["claude", "mcp", "add", "--transport", "http", "{provider}", "{url}"]
+help = "프로젝트 터미널에서 실행하고 새 Claude Code 세션의 /mcp에서 인증하세요."
+
+[[clients]]
+id = "codex"
+label = "Codex"
+format = "command"
+argv = ["codex", "mcp", "add", "{provider}", "--url", "{url}"]
+help = "터미널에서 실행하세요. 이미 추가했다면 codex mcp login {provider} 명령으로 인증하세요."
+
+[[clients]]
+id = "cursor"
+label = "Cursor"
+format = "json"
+section = "mcpServers"
+help = 'Tools & MCP에서 mcp.json을 여세요. 새 파일에는 JSON 전체를 붙여 넣고, 기존 파일에는 mcpServers 안에 "{provider}" 항목만 추가하세요.'
+
+[[clients]]
+id = "vscode"
+label = "VS Code"
+format = "json"
+section = "servers"
+transport = "http"
+help = '명령 팔레트에서 MCP: Open User Configuration을 실행하세요. 새 파일에는 JSON 전체를 붙여 넣고, 기존 파일에는 servers 안에 "{provider}" 항목만 추가하세요.'
+
+[[clients]]
+id = "url"
+label = "서버 URL"
+format = "url"
+help = "지원되는 클라이언트에서 원격 HTTP 서버 주소로 사용하세요."

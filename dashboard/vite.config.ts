@@ -6,6 +6,7 @@ import { defineConfig, type HtmlTagDescriptor, type Plugin } from 'vite'
 import tailwindcss from '@tailwindcss/vite'
 import { sourceContextPlugin } from './dev/source-context-plugin'
 import { dashboardRelayPlugin } from './dev/relay-plugin'
+import { remoteMcpPlugin } from './dev/remote-mcp'
 import { visualizer } from 'rollup-plugin-visualizer'
 
 const dashboardBasePath = '/dashboard/'
@@ -205,6 +206,7 @@ export default defineConfig(({ command }) => {
     plugins: [
       sourceContextPlugin(),
       dashboardRelayPlugin(),
+      remoteMcpPlugin(),
       tailwindcss(),
       ...reportPlugins,
       dashboardModulePreloadContractPlugin(),

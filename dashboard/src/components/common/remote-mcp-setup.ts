@@ -1,7 +1,23 @@
 import { useState, type ChangeEvent, type SyntheticEvent } from 'react'
+import setup from '../../../config/remote-mcp.toml'
 import { html } from '../../lib/html'
 import { copyToClipboard } from './copyable-code'
 import './remote-mcp-setup.css'
+
+function copyValue(client: typeof setup.clients[number], provider: string, url: string): string {
+  switch (client.format) {
+    case 'command':
+      return client.argv.map(arg => {
+        if (arg === '{provider}') return provider
+        if (arg === '{url}') return url
+        return arg
+      }).join(' ')
+    case 'json':
+      return JSON.stringify({ [client.section]: { [provider]: { type: client.transport, url } } }, null, 2)
+    case 'url':
+      return url
+  }
+}
 
 /** Only plain public endpoints and literal CLI arguments can be copied.
  * These templates never include credentials, callbacks or an active login. */
@@ -13,18 +29,12 @@ export function remoteMcpClients(provider: string, url: string) {
   } catch {
     return []
   }
-  return [
-    { id: 'claude', label: 'Claude Code', value: `claude mcp add --transport http ${provider} ${url}`,
-      help: '프로젝트 터미널에서 실행하고 새 Claude Code 세션의 /mcp에서 인증하세요.' },
-    { id: 'codex', label: 'Codex', value: `codex mcp add ${provider} --url ${url}`,
-      help: `터미널에서 실행하세요. 이미 추가했다면 codex mcp login ${provider} 로 인증하세요.` },
-    { id: 'cursor', label: 'Cursor', value: JSON.stringify({ mcpServers: { [provider]: { url } } }, null, 2),
-      help: `Tools & MCP에서 mcp.json을 여세요. 새 파일에는 JSON 전체를 붙여 넣고, 기존 파일에는 mcpServers 안에 "${provider}" 항목만 추가하세요.` },
-    { id: 'vscode', label: 'VS Code', value: JSON.stringify({ servers: { [provider]: { type: 'http', url } } }, null, 2),
-      help: `명령 팔레트에서 MCP: Open User Configuration을 실행하세요. 새 파일에는 JSON 전체를 붙여 넣고, 기존 파일에는 servers 안에 "${provider}" 항목만 추가하세요.` },
-    { id: 'url', label: '서버 URL', value: url,
-      help: '지원되는 클라이언트에서 원격 HTTP 서버 주소로 사용하세요.' },
-  ]
+  return setup.clients.map(client => ({
+    id: client.id,
+    label: client.label,
+    value: copyValue(client, provider, url),
+    help: client.help.replaceAll('{provider}', provider),
+  }))
 }
 
 export function RemoteMcpSetup({ provider, label, url }: {

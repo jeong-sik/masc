@@ -112,6 +112,21 @@ When diagnosing a connection, check public OAuth metadata, client registration,
 user consent and tool discovery separately. A public metadata response does
 not imply that the application is admitted.
 
+### Edit the examples copied to other apps
+
+The order of `[[clients]]` in the [dashboard configuration](../dashboard/config/remote-mcp.toml)
+sets the menu order. Give each entry a unique `id`, a `label`, a `help` message
+and a copy `format`. Rebuild the dashboard after editing the file.
+
+- For `command`, put the executable and its arguments in `argv`. Include
+  `{provider}` and `{url}` once each as separate arguments.
+- For `json`, set `section` to the object that holds the server entries.
+  Set `transport = "http"` to include `"type": "http"` alongside the URL.
+- For `url`, the clipboard receives the public MCP address alone.
+
+The browser receives these settings. Keep secrets and tokens out of the file.
+The provider declaration below supplies the name Keeper registers.
+
 ### Registration names on remote servers
 
 As in the [Hermes HTTP server guide](https://hermesagent.com/docs/user-guide/features/mcp#http-servers),

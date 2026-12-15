@@ -1387,6 +1387,13 @@ that channel. Use the inbox row's `id` as `offer_id`. Check `show_title`, `topic
 left when you read the inbox. The original `expires_at` still applies during
 speech synthesis. Ignore a notice if the offer has left your inbox.
 
+For a repeat offer in the same slot and assignment, check `previous_relief`.
+It contains your last completed cover (`text` and `ended_at`) and whether the
+presenter has since finished a spoken turn (`primary_spoke_since`). Add something
+new or decline if you have nothing to add. Only the invited Keeper sees this
+record in the inbox. It is omitted without a completed cover or when
+`include_history=false`.
+
 For a short live remark, call `radio_standby_reply` with `offer_id`,
 `decision="accept"`, `consent=true` and your own `text`. No search is needed.
 Include `track_id` only to introduce a verified song. To pass, send `offer_id`

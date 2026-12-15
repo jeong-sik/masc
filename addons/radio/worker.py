@@ -76,7 +76,7 @@ from patchbay_signal import NotSent, deliver
 from protocol import INPUT_SCHEMA, OUTPUT_SCHEMA, InvalidInput, stable_id, validate_json
 from radio_mcp import closed, requests, tool_description, tool_result
 from script_desk import Verdict
-from shift_log import report as shift_report
+from shift_log import previous_relief, report as shift_report
 from search import TrackSearcher, _probe_duration_sync
 from spotify_bridge import Soloist, SpotifySync
 from stage import CUE_MODES
@@ -236,6 +236,7 @@ TOOL_SPECS = {
     ),
     "radio_inbox": (
         "Read standby_offers with remaining_seconds and live or advance panel questions addressed to you. "
+        "For a repeat offer, previous_relief gives your last aired cover and whether the presenter spoke since. "
         "Answer host_text, the presenter's spoken line. The private question prompt may differ. "
         "Use show, your private my_speech and the conversation in thread_history. With history, "
         "previous_exchange recalls your prior answer to these spoken words, when available. "
@@ -1185,14 +1186,18 @@ class RadioWorker:
         for offer in self.air.standby_offers(now, channel=cid, relief_host=actor, limit=10):
             ch = st.channel(offer["channel"])
             show, _, _ = ch.current_show(now, tz)
-            standby_list.append({
+            entry = {
                 **offer,
                 "primary_host_name": st.participant_credit(offer["primary_host"]),
                 "speech_only": self.air.standby_speech_only(ch, offer["programme_key"], now),
                 "show_title": show.title if show else ch.name,
                 "topic": show.topic if show else "",
                 "remaining_seconds": int(offer["expires_at"] - now),
-            })
+            }
+            if include_history and actor is not None and actor == offer["relief_host"]:
+                if previous := previous_relief(self.store, offer, now):
+                    entry["previous_relief"] = previous
+            standby_list.append(entry)
         return {
             "guest": actor,
             "outlet": st.outlet or st.name,

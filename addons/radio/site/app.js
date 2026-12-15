@@ -758,10 +758,11 @@
     plan.handle = window.setTimeout(async () => {
       // Let the cue read replace this plan. If it failed or returned the
       // same old cut, the boundary check is still due.
+      plan.fired = true;
       while (handoverTimer === plan && plan.read) await plan.read;
       if (handoverTimer !== plan) return;
       handoverTimer = null;
-      if (!pageSuspended && plan.channelSeq === channelSeq && !plan.read) refreshOnAir({ scheduled: true });
+      if (!pageSuspended && plan.channelSeq === channelSeq) refreshOnAir({ scheduled: true, cue: true });
     }, waitMs);
   }
 
@@ -1014,8 +1015,9 @@
     // Once a cue owns this cut, follow any read that replaces it. A queue
     // update or a regular poll can also supersede the in-flight request.
     const plan = handoverTimer;
+    const before = onAirSeq;
     const read = readOnAir(options);
-    if (plan && (options.segmentCue || plan.read)) {
+    if (plan && before !== onAirSeq && (options.segmentCue || plan.read)) {
       plan.read = read;
       read.finally(() => {
         if (plan.read === read) plan.read = null;
@@ -1095,6 +1097,9 @@
       cancelAirReads(read.seq);
       onAirFailures += 1;
       if (onAirFailures >= ON_AIR_FAIL_STOP_THRESHOLD) {
+        // Two overlapping failures stop playback, but a boundary that already
+        // fired is still owed one fresh read after these requests settle.
+        if (handoverTimer?.fired) sseAirPending = true;
         forgetPlayback();
         activeDial?.showState("reconnecting");
         if (scriptItems.length) renderScripts();

@@ -572,6 +572,7 @@ def build_app(
                 "motto": st.motto,
                 "timezone": st.timezone,
                 "one_play_per_day": st.one_play_per_day,
+                "song_cooldown_hours": st.song_cooldown_hours,
                 "language": st.language,
                 "outlet": st.outlet,
                 "mode": mode_val,

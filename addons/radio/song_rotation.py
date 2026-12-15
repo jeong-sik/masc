@@ -1,4 +1,4 @@
-"""Station-day song identity for scheduling. Never grants access to a recording."""
+"""Song identity for scheduling. Never grants access to a recording."""
 
 from __future__ import annotations
 
@@ -43,10 +43,10 @@ def expand(store: RadioStore, station: StationConfig, tracks: set[str], original
     return SongUse(frozenset(seen), frozenset(sources))
 
 
-def used_today(store: RadioStore, station: StationConfig, reel: StationBreaks | None,
-               channel: str, now: float, *, reserved: set[str] | None = None,
-               previews: dict[str, dict] | None = None) -> SongUse:
-    start, end = station.broadcast_day(now)
+def used_in_rotation(store: RadioStore, station: StationConfig, reel: StationBreaks | None,
+                     channel: str, now: float, *, reserved: set[str] | None = None,
+                     previews: dict[str, dict] | None = None, include_today: bool = False) -> SongUse:
+    start, end = station.song_history_window(now, include_today=include_today)
     booked = reserved.union(store.scheduled_tracks(channel)) if reserved is not None else set()
     music = store.station_music_since(channel, start, end, now)
     if reserved is not None:

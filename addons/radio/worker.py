@@ -989,7 +989,7 @@ class RadioWorker:
                 "queued_count": count if c.id == ch.id else self.air.queued_air_count(c, now),
             })
 
-        recently = (self.air.scripts.reserved_tracks(ch.id, now) if st.one_play_per_day
+        recently = (self.air.scripts.reserved_tracks(ch.id, now) if st.limits_song_repeats
                     else self.store.recently_played_track_ids(ch.id, now=now))
         fresh = [
             {**tr, "recently_played": False}
@@ -1106,6 +1106,7 @@ class RadioWorker:
                 "adaptive_pre_break_seconds": ch_rt.get("adaptive_pre_break_seconds", float(st.pre_break_seconds)),
                 "script_delivery": st.script_delivery.value,
                 "one_play_per_day": st.one_play_per_day,
+                "song_cooldown_hours": st.song_cooldown_hours,
                 "prefer_auto_sources": st.prefer_auto_sources,
                 "review_repeated_questions": st.review_repeated_questions,
                 "explicit_panel_turns": st.explicit_panel_turns,
@@ -2168,7 +2169,7 @@ class RadioWorker:
                 mark_effect()
 
                 def rotation(previews: dict[str, dict]) -> set[str] | None:
-                    if not self.config.station.one_play_per_day:
+                    if not self.config.station.limits_song_repeats:
                         return None
                     return self.air.scripts.reserved_tracks(ch_id, float(self.air.clock()), previews=previews)
 

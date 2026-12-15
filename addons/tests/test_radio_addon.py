@@ -6065,9 +6065,9 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.now = music["ends_at"]
         await self.air.tick()
         for track in ("vault:" + source, local_id, self.track["id"]):
-            self.assertTrue(self.air.scripts.played_today("main", track, self.now))
+            self.assertTrue(self.air.scripts.played_recently("main", track, self.now))
         self.now = music["started_at"] - 1
-        self.assertTrue(self.air.scripts.played_today("main", "vault:" + source, self.now))
+        self.assertTrue(self.air.scripts.played_recently("main", "vault:" + source, self.now))
 
     async def test_station_notice_and_announced_original_cover_even_an_unassigned_show(self):
         self._add_breaks()

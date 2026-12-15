@@ -69,7 +69,7 @@ from models import (
 )
 from script_desk import Approval, ScriptDesk
 from studio_desk import StudioDesk
-from song_rotation import expand, used_today
+from song_rotation import expand, used_in_rotation
 from panel_mix import Backchannel, PanelMix
 from reading_clock import (
     BlockBody, PreparedReading, ReadingCue, ReadingEnd, ReadingRole, SongAnnounced, SongMissing, SongPick, SongPlan,
@@ -1051,7 +1051,7 @@ class AirEngine:
         reserved = self.scripts.reserved_tracks(channel, now)
         turn = self._host_turns.get(channel)
         if turn is not None and turn.preparing_track is not None:
-            expand = self.scripts.song_ids if self.config.station.one_play_per_day else self.scripts.recording_ids
+            expand = self.scripts.song_ids if self.config.station.limits_song_repeats else self.scripts.recording_ids
             reserved.update(expand({turn.preparing_track}))
         # Exclude only the upload. Another edition of this recording can play.
         reserved.update(self.config.station.unavailable_youtube_embeds)
@@ -3309,8 +3309,8 @@ class AirEngine:
             for window in windows:
                 for music in (music_first, not music_first):
                     played = held = None
-                    if music and st.one_play_per_day:
-                        played = used_today(self.store, st, reel, ch.id, now).originals
+                    if music and st.limits_song_repeats:
+                        played = used_in_rotation(self.store, st, reel, ch.id, now).originals
                         pending = self.scripts.pending_tracks(ch.id, now)
                         turn = self._host_turns.get(ch.id)
                         if turn and turn.preparing_track:

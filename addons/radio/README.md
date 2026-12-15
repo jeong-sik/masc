@@ -488,8 +488,14 @@ to an array of approved `sha256` strings from `station-breaks.json`. Choose
 spoken `promo` entries. Include some short pieces for the last few seconds.
 An empty list or an omitted setting leaves this feature off.
 
-The same permission for the current song applies. An uninterrupted original
-continues normally. If the permitted substitute finishes early or no master
+By default the presenter must allow a substitute for this song. To offer
+speech when the presenter wants only the selected recording, set
+`listener_promos_for_originals = true` in `[station]`. The current approved
+script must explicitly say `allow_station_music = false`. The player can
+then offer the approved features with `station_fallback` set to null.
+This grants no replacement music. Listener requests remain protected.
+
+An uninterrupted original continues normally. If a permitted substitute finishes early or no master
 is available, the player can use the offered features after trying the
 connected recordings. Each completed feature plays once in that song in
 this player. The station fader controls these features. If a full feature

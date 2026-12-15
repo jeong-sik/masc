@@ -160,9 +160,14 @@ type invocation =
   ; handoffs : Tool_set.t Atomic.t
   }
 
+type fork_state =
+  Types.agent_state * Agent_input_request.pending option * Tool_set.t * Tool_set.t
+
 type t =
   { mu : Eio.Mutex.t
   ; invocation : invocation option Atomic.t
+  ; completed_trace : Raw_trace.run_ref option Atomic.t
+  ; saving_input : fork_state option Atomic.t
   ; mutable state : agent_state
   ; mutable lifecycle : lifecycle_snapshot option
   ; mutable pending_input : Agent_input_request.pending option
@@ -467,6 +472,8 @@ let create
   in
   { mu = Eio.Mutex.create ()
   ; invocation = Atomic.make None
+  ; completed_trace = Atomic.make None
+  ; saving_input = Atomic.make None
   ; state
   ; lifecycle = None
   ; pending_input = None
@@ -484,16 +491,22 @@ let create
   }
 ;;
 
+let fork_state agent =
+  agent.state, agent.pending_input, agent.tools, agent.eager_tools
+;;
+
 let clone ?(copy_context = false) agent =
   let ctx = if copy_context then Context.copy agent.context else Context.create () in
   (* A checkpoint and a fork must observe the same pairing of messages
      and input owner, even while a response is being persisted. *)
   let state, pending_input, tools, eager_tools =
-    Eio.Mutex.use_ro agent.mu (fun () ->
-      agent.state, agent.pending_input, agent.tools, agent.eager_tools)
+    Agent_lifecycle_laws.Fork.view (Atomic.get agent.saving_input) (fun () ->
+      Eio.Mutex.use_ro agent.mu (fun () -> fork_state agent))
   in
   { mu = Eio.Mutex.create ()
   ; invocation = Atomic.make None
+  ; completed_trace = Atomic.make None
+  ; saving_input = Atomic.make None
   ; state
   ; lifecycle = None
   ; pending_input
@@ -512,13 +525,10 @@ let clone ?(copy_context = false) agent =
 ;;
 
 let last_raw_trace_run agent =
-  match agent.lifecycle, agent.options.raw_trace with
-  | Some { current_run_id = Some current; _ }, Some sink ->
-    Option.bind (Raw_trace.last_run sink) (fun (run : Raw_trace.run_ref) ->
-      if String.equal current run.worker_run_id then Some run else None)
-  | Some { current_run_id = None; _ }, (Some _ | None)
-  | None, (Some _ | None)
-  | Some { current_run_id = Some _; _ }, None -> None
+  let current = Option.bind agent.lifecycle (fun s -> s.current_run_id) in
+  Agent_lifecycle_laws.Fork.evidence
+    (fun (r : Raw_trace.run_ref) -> r.worker_run_id) String.equal
+    current (Atomic.get agent.completed_trace)
 ;;
 
 let lifecycle_snapshot agent = agent.lifecycle

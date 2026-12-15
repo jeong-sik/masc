@@ -278,7 +278,7 @@ let with_raw_trace_run_classified_result
     | None -> ()
     | Some active ->
       (match Raw_trace.finish_run active ~final_text ~stop_reason ~error with
-       | Ok _ -> ()
+       | Ok run -> Atomic.set agent.completed_trace (Some run)
        | Error trace_error ->
          report_observer_failure Log.error message
            (Log.S ("worker_run_id", Raw_trace.active_run_id active)

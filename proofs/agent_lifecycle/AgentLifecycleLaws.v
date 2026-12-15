@@ -663,3 +663,49 @@ Qed.
 
 End Targets.
 End Handoff.
+
+Module Fork.
+Section Evidence.
+Context {Trace Id : Type}.
+Variable key : Trace -> Id.
+Variable equal : Id -> Id -> bool.
+
+(** The evidence supplied here belongs to this agent's successful finish.
+    Another caller sharing the sink cannot replace it. *)
+Definition evidence (current : option Id) (completed : option Trace) :=
+  match current, completed with
+  | Some id, Some run => if equal id (key run) then Some run else None
+  | _, _ => None
+  end.
+
+Theorem fresh current : evidence current None = None.
+Proof. destruct current; reflexivity. Qed.
+
+Theorem evidence_iff (eq_spec : forall x y, equal x y = true <-> x = y)
+    current completed run :
+  evidence current completed = Some run <->
+  completed = Some run /\ current = Some (key run).
+Proof.
+  destruct current as [id|], completed as [stored|]; simpl; try solve [intuition congruence].
+  destruct (equal id (key stored)) eqn:H.
+  - apply eq_spec in H. intuition congruence.
+  - assert (D : id <> key stored) by (rewrite <- eq_spec; congruence).
+    intuition congruence.
+Qed.
+End Evidence.
+
+Section Copy.
+Context {State : Type}.
+
+(** A callback may fork its own agent before it returns a save result.
+    It observes the frozen, still-current conversation. *)
+Definition view (saving : option State) (read_locked : unit -> State) :=
+  match saving with Some before => before | None => read_locked tt end.
+
+Theorem during_save before read_locked : view (Some before) read_locked = before.
+Proof. reflexivity. Qed.
+
+Theorem after_save read_locked : view None read_locked = read_locked tt.
+Proof. reflexivity. Qed.
+End Copy.
+End Fork.

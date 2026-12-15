@@ -12,4 +12,5 @@ Extraction "agent_lifecycle_laws.ml"
   Invocation.current_trace Invocation.event_id Invocation.settle
   Input.settle Input.commit
   Slot.change
-  Handoff.validate.
+  Handoff.validate
+  Fork.evidence Fork.view.

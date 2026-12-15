@@ -239,3 +239,25 @@ module Handoff =
   let validate equal blank reserved =
     check equal blank reserved []
  end
+
+module Fork =
+ struct
+  (** val evidence :
+      ('a1 -> 'a2) -> ('a2 -> 'a2 -> bool) -> 'a2 option -> 'a1 option -> 'a1
+      option **)
+
+  let evidence key equal current completed =
+    match current with
+    | Some id ->
+      (match completed with
+       | Some run -> if equal id (key run) then Some run else None
+       | None -> None)
+    | None -> None
+
+  (** val view : 'a1 option -> (unit -> 'a1) -> 'a1 **)
+
+  let view saving read_locked =
+    match saving with
+    | Some before -> before
+    | None -> read_locked ()
+ end

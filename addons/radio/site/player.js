@@ -17,6 +17,7 @@
   let intervalTimer = null;
   let refreshInterval = null;
   let signalTones = [];
+  let joinClock = null;
   let pausedInterval = null;
   let directStartup = null;
   let gestureSeq = null;
@@ -622,6 +623,7 @@
   }
 
   function stopSignal() {
+    joinClock = null;
     for (const { tone } of signalTones) {
       tone.stop();
       tone.disconnect();
@@ -2419,7 +2421,7 @@
     }
   }
 
-  function playStationSignal(clock, mySeq) {
+  function playStationSignal(clock, mySeq, once) {
     stopVoice();
     stopTrackDecks();
     const ctx = ensureAudioContext();
@@ -2449,6 +2451,7 @@
       const start = ctx.currentTime;
       const end = start + left;
       if (start >= until) stopSignal();
+      if (once) joinClock = clock;
       if (!signalTones.length) {
         // A quiet G–C–E radio ident on the station fader.
         const notes = [392, 523.25, 659.25];
@@ -3391,16 +3394,19 @@
       const paused = sameSong && ytBufferPause?.seq === seq;
       const playing = ytPlaying || spPlaying || mkPlaying || scPlaying || directAudioPlaying;
       const continuing = !restartDirect && directAnnounced && directAudioPlaying && !directAudio.paused && !directAudio.ended;
-      const relayFallback = onAir.continuity === true && announced?.once
-        && !Object.hasOwn(seg, "station_fallback") && announced.withinSlot();
-      const keepStation = (seg?.station_music_pending || seg?.station_fallback_pending || relayFallback)
-        && (signalTones.length || continuing);
+      const relay = onAir.continuity === true && seg && !Object.hasOwn(seg, "station_fallback");
+      const relayFallback = relay && announced?.once && announced.withinSlot();
+      const joining = sameSong && joinClock && signalTones.length
+        ? playbackClock(seg, lastSyncAt, lastSyncExtraDrift, joinClock) : null;
+      const keepStation = joining || ((seg?.station_music_pending || seg?.station_fallback_pending || relayFallback)
+        && (signalTones.length || continuing));
       const route = listening?.choose(seg, {
         channel: activeChannelId,
         deferredVideo: sameSong && currentYouTubeRetry()?.deferred,
         continuity: onAir.continuity === true,
         relayFallback,
-        drift: lastSyncExtraDrift,
+        relaySignal: relay && joining !== null,
+        drift: joining?.drift ?? lastSyncExtraDrift,
         announced,
         playingRoute: sameSong && ((playing && !force) || keepStation) ? activeRoute : null,
         pausedRoute: paused ? activeRoute : null,
@@ -3556,7 +3562,7 @@
       // Preserve the cut across delayed polls and a new start for the same slot.
       const priorClock = announced?.once ? announced.clock()
         : sameSong && !restoring && Number.isFinite(seg.ends_at) && ytRetry?.deferred ? ytClock : null;
-      const onceClock = priorClock ? playbackClock(seg, lastSyncAt, lastSyncExtraDrift, priorClock) : null;
+      const onceClock = joining || (priorClock ? playbackClock(seg, lastSyncAt, lastSyncExtraDrift, priorClock) : null);
       if (expiredTrack(seg, lastSyncExtraDrift) || (onceClock && onceClock.position() >= onceClock.end)) {
         // A forced resync may use a stale response while the next poll is pending.
         retireExpiredTrack(onAir);
@@ -3649,7 +3655,7 @@
         ensureMusicKitConfigured().then(resume, resume);
       } else if (route?.signal) {
         activeSource = "station";
-        playStationSignal(clock, mySeq);
+        playStationSignal(clock, mySeq, route.once);
       } else if (directUrl) {
         activeSource = route?.substitute ? "station" : tr.source || "local";
         playDirectAudio(directUrl, clock, mySeq, route);

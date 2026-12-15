@@ -7783,6 +7783,81 @@ test("listener promos wait for the origin after a feature ends on a relay withou
   assert.equal(r.audio.src, second.audio_url);
 });
 
+test("listener promos keep the last signal across a delayed relay without extending the cut", async t => {
+  for (const prior of ["none", "master", "promo"]) {
+    const r = timedReceiver();
+    t.after(() => r.radio.stop());
+    const data = left => withPromos(left, { ends_at: 120, ...(prior === "master" ? {} : { station_fallback: null }) });
+    if (prior !== "none") {
+      const first = data(32);
+      r.audio.duration = 24;
+      if (prior === "master") first.playing.station_fallback.seconds = 24;
+      r.radio.sync(first);
+      await flush();
+      r.advance(24);
+      r.audio.currentTime = 24;
+      r.audio.onended();
+    } else r.radio.sync(data(8));
+    await flush();
+    assert.equal(r.signals.length, 3);
+    r.advance(3);
+    r.radio.sync(relaySong(7, { ends_at: 120 }), 0, { force: true });
+    await flush();
+    assert.equal(r.embed.children.length, 0, prior);
+    assert.ok(r.signals.every(tone => !tone.disconnected), prior);
+    assert.deepEqual([...r.timers.values()], [5000]);
+    r.advance(1);
+    r.radio.sync(data(6));
+    await flush();
+    assert.equal(r.signals.length, 3);
+    assert.deepEqual([...r.timers.values()], [4000]);
+    const extended = data(15);
+    extended.playing.ends_at = 131;
+    r.radio.sync(extended);
+    await flush();
+    assert.ok(r.signals.every(tone => tone.disconnected), "a longer window ends the short signal");
+  }
+});
+
+test("listener promos honor automatic selection on a relay even after the only feature failed", async t => {
+  const r = receiver();
+  t.after(() => r.radio.stop());
+  const slot = withPromos(65, { station_fallback: null });
+  slot.playing.station_promos.length = 1;
+  r.audio.duration = 24;
+  r.radio.sync(slot);
+  await flush();
+  r.audio.onerror();
+  await flush();
+  r.advance(10);
+  r.radio.sync(relaySong(55));
+  await flush();
+  assert.equal(r.embed.children.length, 0);
+  assert.equal(r.signals.length, 0);
+  assert.deepEqual(r.audio.plays, [0]);
+});
+
+test("listener promos never take a new file from a relay and stop on explicit withdrawal", async t => {
+  const r = timedReceiver();
+  t.after(() => r.radio.stop());
+  r.radio.sync({ ...withPromos(90), continuity: true });
+  await flush();
+  assert.deepEqual(r.audio.plays, []);
+  const closing = withPromos(8, { station_fallback: null });
+  r.radio.sync(closing);
+  await flush();
+  assert.equal(r.signals.length, 3);
+  r.advance(2);
+  r.radio.sync(relaySong(6));
+  await flush();
+  assert.ok(r.signals.every(tone => !tone.disconnected));
+  r.radio.sync(withPromos(5, { station_fallback: null, station_promos: [] }));
+  await flush();
+  assert.ok(r.signals.every(tone => tone.disconnected));
+  assert.equal(r.embed.children.length, 0);
+  assert.deepEqual(r.audio.plays, []);
+});
+
 test("listener promos wait for connected recordings and continue at their playhead on focus", async t => {
   const r = receiver();
   t.after(() => r.radio.stop());

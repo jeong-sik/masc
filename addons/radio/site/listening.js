@@ -16,8 +16,8 @@
   let preferred = "auto";
   let pendingSelection = null;
   let segmentId = null;
-  const completedFallback = new Map();
-  const completedPromos = new Map();
+  // Remember the last offered slot and its completed keys, never the playlist.
+  const fallbackSlots = new Map();
   const MAX_JOIN_SECONDS = 10;
   let awaitingBackup = null;
   let selected = null;
@@ -266,16 +266,18 @@
     return Math.max(0, (musicAfter ?? 0) - (resume?.at ?? 0));
   }
 
-  function promoCompleted(channel, id, key) {
-    const completed = completedPromos.get(channel);
-    return completed?.id === id && completed.keys.has(key);
+  function fallbackSlot(seg, channel) {
+    const slot = fallbackSlots.get(channel);
+    if (slot && slot.id === seg.id) return slot;
+    if (!Object.hasOwn(seg, "station_fallback") && seg.station_fallback_pending !== true) return null;
+    const fresh = { id: seg.id, completed: false, promos: new Set() };
+    fallbackSlots.set(channel, fresh);
+    return fresh;
   }
 
-  function listenerPromos(seg, ready) {
-    if (!Object.hasOwn(seg, "station_fallback") || !Array.isArray(seg.station_promos)
+  function listenerPromos(seg, ready, slot, left) {
+    if (ready.continuity || !Object.hasOwn(seg, "station_fallback") || !Array.isArray(seg.station_promos)
         || ready.announced === undefined) return [];
-    const remaining = Number.isFinite(seg.remaining) ? seg.remaining : seg.duration - seg.elapsed;
-    const left = remaining - (ready.drift || 0);
     const choices = [];
     const short = [];
     let offered = false;
@@ -284,7 +286,7 @@
           || !Number.isFinite(track.seconds) || track.seconds <= 0 || typeof track.title !== "string") continue;
       offered = true;
       const key = "promo:" + track.audio_url;
-      if (promoCompleted(ready.channel, seg.id, key)) continue;
+      if (slot.promos.has(key)) continue;
       const resume = ready.announced?.key === key ? ready.announced : null;
       if (left > noticeRemaining(track.seconds, resume)) {
         const pool = track.seconds <= MAX_JOIN_SECONDS ? short : choices;
@@ -293,7 +295,7 @@
     }
     // Save shorter features for the tail. A final ident needs no additional recording.
     if (offered && left > 0 && left <= MAX_JOIN_SECONDS) {
-      short.push({ key: "station:join", provider: "station", signal: true, track: {} });
+      short.push({ key: "station:join", provider: "station", signal: true, once: true, track: {} });
     }
     return choices.concat(short);
   }
@@ -315,17 +317,19 @@
     }
     // Only reviewed ordinary slots carry this field. A null choice means
     // the pool is exhausted. A pending check can still supply a recording.
-    const completed = completedFallback.get(ready.channel) === seg.id;
+    const slot = fallbackSlot(seg, ready.channel);
+    const completed = slot?.completed;
+    const remaining = Number.isFinite(seg.remaining) ? seg.remaining : seg.duration - seg.elapsed;
+    const left = remaining - (ready.drift || 0);
     // The relay carries the song clock without a new offer. Like an ongoing
     // check it can keep the playing deck, never issue another file.
     // The master may have finished before the current feature started.
     const promoKey = ready.announced?.promoKey;
-    const deckFinished = promoKey ? promoCompleted(ready.channel, seg.id, promoKey) : completed;
-    const pending = seg.station_fallback_pending === true || (ready.relayFallback && !deckFinished);
-    const heardFeature = completedPromos.get(ready.channel)?.id === seg.id;
-    const once = pending || Object.hasOwn(seg, "station_fallback")
-      || (ready.continuity && (completed || heardFeature));
-    const introduced = once ? seg.station_fallback : seg.announced_interval;
+    const deckFinished = promoKey ? slot?.promos.has(promoKey) : completed;
+    const pending = seg.station_fallback_pending === true || (ready.relayFallback && !deckFinished)
+      || (ready.relaySignal && left > 0 && left <= MAX_JOIN_SECONDS);
+    const once = pending || Object.hasOwn(seg, "station_fallback") || (ready.continuity && slot !== null);
+    const introduced = once ? !ready.continuity && seg.station_fallback : seg.announced_interval;
     const station = once ? introduced : introduced ?? seg.station_music;
     const pool = originals.filter(item => item.connected);
     // A copy can start while the station is still verifying a substitute.
@@ -361,12 +365,10 @@
       const after = station.music_after;
       const legacy = !introduced && after === undefined && station.manual_only === undefined;
       const key = legacy ? station.audio_url : station.audio_url + ":" + after;
-      const remaining = Number.isFinite(seg.remaining) ? seg.remaining : seg.duration - seg.elapsed;
       const resume = ready.announced?.key === key ? ready.announced : null;
       const announced = introduced && ready.announced !== undefined && Number.isFinite(station.seconds)
         && Number.isFinite(after) && after > 0 && after < station.seconds
         && typeof station.manual_only === "boolean" && (!station.manual_only || preferred === "station");
-      const left = remaining - (ready.drift || 0);
       const stationFirst = !once && preferred === "station";
       if (legacy || (announced && left > noticeRemaining(after, resume))) {
         fallback.push({ key, provider: "station", track: station, substitute: true, resume, once });
@@ -393,7 +395,7 @@
       const available = [...favorites, ...pool.filter(item => item.provider !== preferred)]
         .filter(item => !unavailable.has(item.key));
       const permitted = fallback.filter(item => !unavailable.has(item.key));
-      const features = listenerPromos(seg, ready).filter(item => !unavailable.has(item.key));
+      const features = listenerPromos(seg, ready, slot, left).filter(item => !unavailable.has(item.key));
       const airing = !pendingSelection && features.find(item => item.promo && item.resume);
       const wait = { key: "station:waiting", provider: "station", waiting: true, track: {} };
       const tail = retry ? [retry, ...features, wait] : [...features, wait];
@@ -604,12 +606,10 @@
     completeFallback(channel, id, promoKey) {
       // Losing the live feed clears the selector, not a completed recording.
       // A new scheduled segment has a distinct ID.
-      if (promoKey) {
-        if (completedPromos.get(channel)?.id !== id) completedPromos.set(channel, { id, keys: new Set() });
-        completedPromos.get(channel).keys.add(promoKey);
-        return;
-      }
-      completedFallback.set(channel, id);
+      const slot = fallbackSlots.get(channel);
+      if (!slot || slot.id !== id) return;
+      if (promoKey) slot.promos.add(promoKey);
+      else slot.completed = true;
     },
     cancelPendingSelection() { pendingSelection = null; },
     holdOnPause(data) {

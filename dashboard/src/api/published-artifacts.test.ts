@@ -1,10 +1,31 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, registerWorkspaceTargets, resetAuthStateForTests } from '../core/auth'
+import { buildGraphqlGetPath, GRAPHQL_GET_URL_LIMIT, resetRelayEnvironmentForTest } from '../core/relay-environment'
 import { Schema } from '../lib/wire-schema'
 import { makeSignedInSession } from '../test-support/auth-session'
+import {
+  isPublishedArtifactDetailGqlUrl,
+  isPublishedArtifactsListGqlUrl,
+  makePublishedArtifactDocumentGqlEnvelope,
+  makePublishedArtifactsListingGqlEnvelope,
+  parseGqlVariables,
+  toGqlPublishedArtifactSummary,
+} from '../test-support/published-artifacts-graphql'
 import nativeInventory from './fixtures/published-artifacts-native.json'
-import { get, getPublic, getWithResponse, post } from './core'
-import { ArtifactPublicationSchema, captureArtifactWorkspace, fetchPublishedArtifact, fetchWorkspacePublishedArtifact, fetchPublicArtifact, fetchPublishedArtifacts, publishArtifact, setPublishedArtifactShared } from './published-artifacts'
+import { get, getPublic, post } from './core'
+import {
+  ArtifactPublicationSchema,
+  ArtifactWorkspaceReadUnattested,
+  captureArtifactWorkspace,
+  fetchPublicArtifact,
+  fetchPublishedArtifact,
+  fetchPublishedArtifacts,
+  fetchWorkspacePublishedArtifact,
+  publishArtifact,
+  publishedArtifactDetailQuery,
+  publishedArtifactsListQuery,
+  setPublishedArtifactShared,
+} from './published-artifacts'
 import { fetchArtifactChecks, resolveArtifactCheck, setArtifactCheck } from './published-artifact-checks'
 
 vi.mock('./core', async (importOriginal) => {
@@ -14,18 +35,26 @@ vi.mock('./core', async (importOriginal) => {
     DEFAULT_POST_TIMEOUT_MS: 30_000,
     get: vi.fn(),
     getPublic: vi.fn(),
-    getWithResponse: vi.fn(),
     post: vi.fn(),
   }
 })
 beforeEach(() => {
   vi.resetAllMocks()
   resetAuthStateForTests()
+  resetRelayEnvironmentForTest()
 })
 afterEach(() => {
   vi.unstubAllGlobals()
   resetAuthStateForTests()
+  resetRelayEnvironmentForTest()
 })
+
+function gqlJsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  })
+}
 
 // Captured from the matching native server at cc06814, using owned reports.
 // Published_artifact.revision_fields emits normalized_artifact_ref_to_json:
@@ -46,24 +75,46 @@ describe('published artifact native wire contract', () => {
     expect(post).not.toHaveBeenCalled()
   })
 
-  it('admits the real catalog, document history and publication envelope', async () => {
-    vi.mocked(get).mockResolvedValueOnce(nativeInventory)
-    const listing = await fetchPublishedArtifacts()
-    expect(listing.artifacts).toHaveLength(2)
+  it('admits the real catalog, document history and publication envelope via Relay GraphQL', async () => {
     const artifact = nativeInventory.artifacts[0]!
     const history = [artifact, { ...artifact, revision: 1 }]
-    vi.mocked(get).mockResolvedValueOnce({ artifact, content: '# 원본\r\nΩ', revisions: history })
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (isPublishedArtifactsListGqlUrl(url)) {
+        return gqlJsonResponse(makePublishedArtifactsListingGqlEnvelope(nativeInventory))
+      }
+      if (isPublishedArtifactDetailGqlUrl(url)) {
+        expect(parseGqlVariables(url)).toEqual({
+          artifactId: artifact.id,
+          revision: 2,
+          expectedBasePath: null,
+          expectedMascRoot: null,
+        })
+        return gqlJsonResponse(makePublishedArtifactDocumentGqlEnvelope({
+          artifact,
+          content: '# 원본\r\nΩ',
+          media_refs: ['/api/v1/media/abc'],
+          revisions: history,
+          shared: false,
+          share_version: 0,
+        }))
+      }
+      return gqlJsonResponse({}, 404)
+    }))
+    const listing = await fetchPublishedArtifacts()
+    expect(listing.artifacts).toHaveLength(2)
     const document = await fetchPublishedArtifact(artifact.id, '2')
     expect(document.artifact.body._blob.sha256).toBe(artifact.body._blob.sha256)
     expect(document.revisions[1]!.body._blob.sha256).toBe(artifact.body._blob.sha256)
     expect(document.content).toBe('# 원본\r\nΩ')
+    expect(document.media_refs).toEqual(['/api/v1/media/abc'])
     expect(Schema.decodeUnknownSync(ArtifactPublicationSchema)({
       schema: 'masc.published_artifact.v1', artifact, revision_url: `${artifact.url}?revision=2`,
     }).artifact).toEqual(listing.artifacts[0])
   })
 
   it('uses the admitted native digest for shared check resolution and sends same-origin CSRF on check read/mutation', async () => {
-    vi.mocked(get).mockResolvedValueOnce(nativeInventory)
+    vi.stubGlobal('fetch', vi.fn(async () => gqlJsonResponse(makePublishedArtifactsListingGqlEnvelope(nativeInventory))))
     const artifact = (await fetchPublishedArtifacts()).artifacts[0]!
     const check = { id: artifact.id, revision: artifact.revision, body_sha256: artifact.body._blob.sha256,
       checked: true, change_id: `check-${'c'.repeat(32)}`, changed_by: 'second-client', changed_at: '2026-10-21T08:44:18Z' }
@@ -184,8 +235,21 @@ describe('published artifact native wire contract', () => {
         })
         return Response.json({ schema: 'masc.published_artifact.v1', artifact, revision_url: artifact.url })
       }
-      expect(String(input)).toBe(`/ws/work/api/v1/published-artifacts/${artifact.id}?revision=${artifact.revision}`)
-      return Response.json({ artifact, content, revisions: [artifact] })
+      expect(String(input)).toContain('/ws/work/graphql?')
+      expect(isPublishedArtifactDetailGqlUrl(String(input))).toBe(true)
+      expect(parseGqlVariables(String(input))).toEqual({
+        artifactId: artifact.id,
+        revision: artifact.revision,
+        expectedBasePath: null,
+        expectedMascRoot: null,
+      })
+      return gqlJsonResponse(makePublishedArtifactDocumentGqlEnvelope({
+        artifact,
+        content,
+        revisions: [artifact],
+        shared: false,
+        share_version: 0,
+      }))
     })
     vi.stubGlobal('fetch', fetchMock)
     expect((await publishArtifact(draft, workspace)).artifact.goal_id).toBe(draft.goal_id)
@@ -193,21 +257,30 @@ describe('published artifact native wire contract', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 
-  it.each([
-    { sha256: 'a'.repeat(64) },
-    { _blob: { sha256: 'invalid-digest' } },
-  ])('refuses a noncanonical or invalid body reference', async body => {
-    vi.mocked(get).mockResolvedValueOnce({ ...nativeInventory, artifacts: [{ ...nativeInventory.artifacts[0], body }] })
+  it('refuses an invalid body digest in GraphQL listing payload', async () => {
+    const badSummary = {
+      ...toGqlPublishedArtifactSummary(nativeInventory.artifacts[0]!),
+      body: { sha256: 'invalid-digest', bytes: 12 },
+    }
+    vi.stubGlobal('fetch', vi.fn(async () => gqlJsonResponse({
+      data: {
+        publishedArtifacts: {
+          __typename: 'PublishedArtifactsListing',
+          artifacts: [badSummary],
+          diagnostics: [],
+        },
+      },
+    })))
     await expect(fetchPublishedArtifacts()).rejects.toThrow()
   })
 
   it('does not bypass a refused artifact read with a static snapshot', async () => {
     const artifact = nativeInventory.artifacts[0]!
-    const refused = Object.assign(new Error('Unauthorized'), { status: 401 })
-    vi.mocked(get).mockRejectedValueOnce(refused)
-    await expect(fetchPublishedArtifact(artifact.id, '2')).rejects.toBe(refused)
-    expect(get).toHaveBeenCalledTimes(1)
-    expect(get).toHaveBeenCalledWith(`/api/v1/published-artifacts/${artifact.id}?revision=2`, {})
+    const fetchMock = vi.fn<typeof fetch>(async () => gqlJsonResponse({ error: 'Unauthorized' }, 401))
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(fetchPublishedArtifact(artifact.id, '2')).rejects.toMatchObject({ status: 401 })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(isPublishedArtifactDetailGqlUrl(String(fetchMock.mock.calls[0]?.[0]))).toBe(true)
   })
 
   it('uses the explicitly anonymous transport for a public fixed revision', async () => {
@@ -218,26 +291,86 @@ describe('published artifact native wire contract', () => {
     expect(get).not.toHaveBeenCalled()
   })
 
-  it('requires the workspace admission receipt on an observed sharing document', async () => {
+  it('requires workspaceMatched=true attestation on an observed sharing document', async () => {
     const artifact = nativeInventory.artifacts[0]!
     const workspace = { basePath: '/workspace-a', mascRoot: '/runtime-a' }
     const data = { artifact, content: 'body', revisions: [artifact], shared: false, share_version: 0 }
-    vi.mocked(getWithResponse).mockResolvedValueOnce({ data, headers: new Headers({ 'x-masc-workspace-read': 'matched-v1' }) })
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(gqlJsonResponse(makePublishedArtifactDocumentGqlEnvelope({ ...data, workspaceMatched: true })))
+      .mockResolvedValueOnce(gqlJsonResponse(makePublishedArtifactDocumentGqlEnvelope({ ...data, workspaceMatched: false })))
+    vi.stubGlobal('fetch', fetchMock)
+
     expect((await fetchWorkspacePublishedArtifact(artifact.id, '2', workspace)).artifact.id).toBe(artifact.id)
-    expect(getWithResponse).toHaveBeenCalledWith(
-      `/api/v1/published-artifacts/${artifact.id}?revision=2&expected_base_path=%2Fworkspace-a&expected_masc_root=%2Fruntime-a`,
-      { signal: undefined, consumeWithinTimeout: true, extraHeaders: { 'x-masc-expected-base-path': '/workspace-a', 'x-masc-expected-masc-root': '/runtime-a' } },
-    )
-    vi.mocked(getWithResponse).mockResolvedValueOnce({ data, headers: new Headers() })
-    await expect(fetchWorkspacePublishedArtifact(artifact.id, '2', workspace)).rejects.toThrow(/작업 공간 확인 응답/)
+    const firstUrl = String(fetchMock.mock.calls[0]?.[0])
+    expect(isPublishedArtifactDetailGqlUrl(firstUrl)).toBe(true)
+    expect(parseGqlVariables(firstUrl)).toEqual({
+      artifactId: artifact.id,
+      revision: 2,
+      expectedBasePath: '/workspace-a',
+      expectedMascRoot: '/runtime-a',
+    })
+
+    await expect(fetchWorkspacePublishedArtifact(artifact.id, '2', workspace))
+      .rejects.toBeInstanceOf(ArtifactWorkspaceReadUnattested)
+  })
+
+  it('surfaces typed GraphQL union refusals and rejects non-positive revisions before network dispatch', async () => {
+    const artifact = nativeInventory.artifacts[0]!
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(gqlJsonResponse({
+        data: { publishedArtifacts: { __typename: 'PublishedArtifactsUnavailable', message: 'store unavailable' } },
+      }))
+      .mockResolvedValueOnce(gqlJsonResponse({
+        data: { publishedArtifact: { __typename: 'PublishedArtifactNotFound', artifactId: artifact.id } },
+      }))
+      .mockResolvedValueOnce(gqlJsonResponse({
+        data: { publishedArtifact: { __typename: 'PublishedArtifactInvalidRequest', message: 'bad arg' } },
+      }))
+      .mockResolvedValueOnce(gqlJsonResponse({
+        data: { publishedArtifact: { __typename: 'PublishedArtifactWorkspaceMismatch', message: 'wrong workspace' } },
+      }))
+      .mockResolvedValueOnce(gqlJsonResponse({
+        data: { publishedArtifact: { __typename: 'PublishedArtifactUnavailable', message: 'disk error' } },
+      }))
+      .mockResolvedValueOnce(gqlJsonResponse({
+        data: { publishedArtifact: { __typename: 'FutureVariant' } },
+      }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(fetchPublishedArtifacts()).rejects.toMatchObject({ status: 500, errorCode: 'published_artifacts_unavailable', detail: 'store unavailable' })
+    await expect(fetchPublishedArtifact(artifact.id, undefined)).rejects.toMatchObject({ status: 404, errorCode: 'artifact_not_found' })
+    await expect(fetchPublishedArtifact(artifact.id, undefined)).rejects.toMatchObject({ status: 400, errorCode: 'invalid_request', detail: 'bad arg' })
+    await expect(fetchPublishedArtifact(artifact.id, undefined, undefined, { basePath: '/a', mascRoot: '/b' }))
+      .rejects.toMatchObject({ status: 409, errorCode: 'workspace_precondition_failed', detail: 'wrong workspace' })
+    await expect(fetchPublishedArtifact(artifact.id, undefined)).rejects.toMatchObject({ status: 500, errorCode: 'artifact_unavailable', detail: 'disk error' })
+    await expect(fetchPublishedArtifact(artifact.id, undefined)).rejects.toThrow(/알 수 없는 아티팩트 문서 응답 형식/)
+
+    const callsBeforeInvalidRev = fetchMock.mock.calls.length
+    await expect(fetchPublishedArtifact(artifact.id, '0')).rejects.toMatchObject({ status: 400, errorCode: 'invalid_revision' })
+    await expect(fetchPublishedArtifact(artifact.id, 'abc')).rejects.toMatchObject({ status: 400, errorCode: 'invalid_revision' })
+    expect(fetchMock.mock.calls.length).toBe(callsBeforeInvalidRev)
+  })
+
+  it('keeps Relay GET query URLs well under GRAPHQL_GET_URL_LIMIT without bare id fields', () => {
+    const listText = (publishedArtifactsListQuery as { params: { text: string; name: string } }).params.text
+    const detailText = (publishedArtifactDetailQuery as { params: { text: string; name: string } }).params.text
+    expect(buildGraphqlGetPath(listText, {}, 'PublishedArtifactsListQuery').length).toBeLessThanOrEqual(GRAPHQL_GET_URL_LIMIT)
+    expect(buildGraphqlGetPath(detailText, {
+      artifactId: `artifact-${'a'.repeat(32)}`,
+      revision: 1,
+      expectedBasePath: '/workspace',
+      expectedMascRoot: '/workspace/.masc',
+    }, 'PublishedArtifactDetailQuery').length).toBeLessThanOrEqual(GRAPHQL_GET_URL_LIMIT)
+    expect(listText).not.toMatch(/\bid\b/)
+    expect(detailText).not.toMatch(/\bid\b/)
   })
 
   it('keeps cancellation while refusing an unauthenticated static fallback', async () => {
     const artifact = nativeInventory.artifacts[0]!, signal = new AbortController().signal
-    const refused = Object.assign(new Error('Unauthorized'), { status: 401 })
-    vi.mocked(get).mockRejectedValueOnce(refused)
-    await expect(fetchPublishedArtifact(artifact.id, '2', signal, undefined, true)).rejects.toBe(refused)
-    expect(get).toHaveBeenCalledExactlyOnceWith(`/api/v1/published-artifacts/${artifact.id}?revision=2`, { signal, consumeWithinTimeout: true })
+    const fetchMock = vi.fn<typeof fetch>(async () => gqlJsonResponse({ error: 'Unauthorized' }, 401))
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(fetchPublishedArtifact(artifact.id, '2', signal, undefined, true)).rejects.toMatchObject({ status: 401 })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
   it('toggles per-artifact external sharing via /api/v1/published-artifact-shares', async () => {

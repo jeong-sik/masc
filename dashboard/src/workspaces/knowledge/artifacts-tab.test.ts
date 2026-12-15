@@ -8,6 +8,13 @@ import { resourceCache } from '../../core/resource-cache'
 import { clearWorkspaceMediaCache } from '../../lib/workspace-media-cache'
 import { resetRouterForTests } from '../../routes/router'
 import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '../../test-support/auth-session'
+import {
+  isPublishedArtifactDetailGqlUrl,
+  isPublishedArtifactsListGqlUrl,
+  makePublishedArtifactDocumentGqlEnvelope,
+  makePublishedArtifactsListingGqlEnvelope,
+  parseGqlVariables,
+} from '../../test-support/published-artifacts-graphql'
 import { ArtifactsTab } from './artifacts-tab'
 
 const PNG_1X1 = Uint8Array.from(atob(
@@ -65,11 +72,11 @@ describe('ArtifactsTab RBAC access control', () => {
     vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>((input) => {
       const url = String(input)
       seenUrls.push(url)
-      if (url.endsWith('/api/v1/published-artifacts')) {
-        return Promise.resolve(jsonResponse({ artifacts: [makeArtifactSummary(artId, 'Report', 'markdown')], diagnostics: [] }))
+      if (isPublishedArtifactsListGqlUrl(url)) {
+        return Promise.resolve(jsonResponse(makePublishedArtifactsListingGqlEnvelope({ artifacts: [makeArtifactSummary(artId, 'Report', 'markdown')], diagnostics: [] })))
       }
-      if (url.endsWith(`/api/v1/published-artifacts/${artId}`)) {
-        return Promise.resolve(jsonResponse({ artifact: makeArtifactSummary(artId, 'Report', 'markdown'), content: 'Worker readable body', revisions: [] }))
+      if (isPublishedArtifactDetailGqlUrl(url) && parseGqlVariables(url).artifactId === artId) {
+        return Promise.resolve(jsonResponse(makePublishedArtifactDocumentGqlEnvelope({ artifact: makeArtifactSummary(artId, 'Report', 'markdown'), content: 'Worker readable body', revisions: [] })))
       }
       return Promise.resolve(new Response(null, { status: 404 }))
     }))
@@ -103,18 +110,18 @@ describe('ArtifactsTab sandboxed HTML media hydration', () => {
 
     const fetchMock = vi.fn<typeof globalThis.fetch>((input, init) => {
       const url = String(input)
-      if (url.endsWith('/api/v1/published-artifacts')) {
-        return Promise.resolve(jsonResponse({
+      if (isPublishedArtifactsListGqlUrl(url)) {
+        return Promise.resolve(jsonResponse(makePublishedArtifactsListingGqlEnvelope({
           artifacts: [makeArtifactSummary(artId, 'Visual Report', 'html')],
           diagnostics: [],
-        }))
+        })))
       }
-      if (url.endsWith(`/api/v1/published-artifacts/${artId}`)) {
-        return Promise.resolve(jsonResponse({
+      if (isPublishedArtifactDetailGqlUrl(url) && parseGqlVariables(url).artifactId === artId) {
+        return Promise.resolve(jsonResponse(makePublishedArtifactDocumentGqlEnvelope({
           artifact: makeArtifactSummary(artId, 'Visual Report', 'html'),
           content: `<!DOCTYPE html><html><body><h1>Visual</h1><img src="${mediaPath}" alt="Chart"><script>alert(1)</script></body></html>`,
           revisions: [],
-        }))
+        })))
       }
       if (url.endsWith(mediaPath)) {
         mediaInit = init
@@ -156,18 +163,18 @@ describe('ArtifactsTab sandboxed HTML media hydration', () => {
 
     const fetchMock = vi.fn<typeof globalThis.fetch>((input) => {
       const url = String(input)
-      if (url.endsWith('/api/v1/published-artifacts')) {
-        return Promise.resolve(jsonResponse({
+      if (isPublishedArtifactsListGqlUrl(url)) {
+        return Promise.resolve(jsonResponse(makePublishedArtifactsListingGqlEnvelope({
           artifacts: [makeArtifactSummary(artId, 'Broken Img Report', 'html')],
           diagnostics: [],
-        }))
+        })))
       }
-      if (url.endsWith(`/api/v1/published-artifacts/${artId}`)) {
-        return Promise.resolve(jsonResponse({
+      if (isPublishedArtifactDetailGqlUrl(url) && parseGqlVariables(url).artifactId === artId) {
+        return Promise.resolve(jsonResponse(makePublishedArtifactDocumentGqlEnvelope({
           artifact: makeArtifactSummary(artId, 'Broken Img Report', 'html'),
           content: `<html><body><img src="${missingMedia}" alt="Missing"></body></html>`,
           revisions: [],
-        }))
+        })))
       }
       if (url.endsWith(missingMedia)) {
         return Promise.resolve(new Response(null, { status: 404 }))
@@ -196,18 +203,18 @@ describe('ArtifactsTab sandboxed HTML media hydration', () => {
 
     const fetchMock = vi.fn<typeof globalThis.fetch>((input, init) => {
       const url = String(input)
-      if (url.endsWith('/api/v1/published-artifacts')) {
-        return Promise.resolve(jsonResponse({
+      if (isPublishedArtifactsListGqlUrl(url)) {
+        return Promise.resolve(jsonResponse(makePublishedArtifactsListingGqlEnvelope({
           artifacts: [makeArtifactSummary(artId, 'Slow Report', 'html')],
           diagnostics: [],
-        }))
+        })))
       }
-      if (url.endsWith(`/api/v1/published-artifacts/${artId}`)) {
-        return Promise.resolve(jsonResponse({
+      if (isPublishedArtifactDetailGqlUrl(url) && parseGqlVariables(url).artifactId === artId) {
+        return Promise.resolve(jsonResponse(makePublishedArtifactDocumentGqlEnvelope({
           artifact: makeArtifactSummary(artId, 'Slow Report', 'html'),
           content: `<html><body><img src="${mediaPath}"></body></html>`,
           revisions: [],
-        }))
+        })))
       }
       if (url.endsWith(mediaPath)) {
         mediaSignal = init?.signal ?? undefined
@@ -238,18 +245,18 @@ describe('ArtifactsTab check toggle and Markdown collaborative draft entrypoint'
 
     const fetchMock = vi.fn<typeof globalThis.fetch>((input, init) => {
       const url = String(input)
-      if (url.endsWith('/api/v1/published-artifacts')) {
-        return Promise.resolve(jsonResponse({
+      if (isPublishedArtifactsListGqlUrl(url)) {
+        return Promise.resolve(jsonResponse(makePublishedArtifactsListingGqlEnvelope({
           artifacts: [makeArtifactSummary(mdId, 'Markdown Spec', 'markdown')],
           diagnostics: [],
-        }))
+        })))
       }
-      if (url.endsWith(`/api/v1/published-artifacts/${mdId}`)) {
-        return Promise.resolve(jsonResponse({
+      if (isPublishedArtifactDetailGqlUrl(url) && parseGqlVariables(url).artifactId === mdId) {
+        return Promise.resolve(jsonResponse(makePublishedArtifactDocumentGqlEnvelope({
           artifact: makeArtifactSummary(mdId, 'Markdown Spec', 'markdown'),
           content: '# Markdown Spec\n\nBody text\n',
           revisions: [],
-        }))
+        })))
       }
       if (url.startsWith('/graphql') && url.includes('PublishedArtifactChecksQuery')) {
         return Promise.resolve(jsonResponse({
@@ -307,8 +314,8 @@ describe('ArtifactsTab check toggle and Markdown collaborative draft entrypoint'
     const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       const method = (init?.method ?? 'GET').toUpperCase()
-      if (url.endsWith('/api/v1/published-artifacts')) {
-        return Promise.resolve(jsonResponse({
+      if (isPublishedArtifactsListGqlUrl(url)) {
+        return Promise.resolve(jsonResponse(makePublishedArtifactsListingGqlEnvelope({
           artifacts: [
             {
               id: artA,
@@ -334,13 +341,13 @@ describe('ArtifactsTab check toggle and Markdown collaborative draft entrypoint'
             },
           ],
           diagnostics: [],
-        }))
+        })))
       }
       if (url.endsWith('/api/v1/published-artifacts/checks')) {
         return Promise.resolve(jsonResponse({ ok: true, count: 0, checks: [] }))
       }
-      if (url.includes(`/api/v1/published-artifacts/${artA}`)) {
-        return Promise.resolve(jsonResponse({
+      if (isPublishedArtifactDetailGqlUrl(url) && parseGqlVariables(url).artifactId === artA) {
+        return Promise.resolve(jsonResponse(makePublishedArtifactDocumentGqlEnvelope({
           artifact: {
             id: artA,
             revision: 1,
@@ -354,10 +361,10 @@ describe('ArtifactsTab check toggle and Markdown collaborative draft entrypoint'
           },
           content: 'server text A',
           revisions: [{ revision: 1, title: 'Artifact A', created_at: '2026-12-01T00:00:00Z', sha256: 'a'.repeat(64) }],
-        }))
+        })))
       }
-      if (url.includes(`/api/v1/published-artifacts/${artB}`)) {
-        return Promise.resolve(jsonResponse({
+      if (isPublishedArtifactDetailGqlUrl(url) && parseGqlVariables(url).artifactId === artB) {
+        return Promise.resolve(jsonResponse(makePublishedArtifactDocumentGqlEnvelope({
           artifact: {
             id: artB,
             revision: 1,
@@ -371,7 +378,7 @@ describe('ArtifactsTab check toggle and Markdown collaborative draft entrypoint'
           },
           content: 'server text B',
           revisions: [{ revision: 1, title: 'Artifact B', created_at: '2026-12-01T00:00:00Z', sha256: 'b'.repeat(64) }],
-        }))
+        })))
       }
       if (method === 'POST' && url.endsWith('/api/v1/artifact-drafts')) {
         openDraftCalls += 1
@@ -476,18 +483,18 @@ describe('ArtifactsTab RBAC Zero-404 Matrix & Document Import to Draft', () => {
         vi.fn<typeof globalThis.fetch>((input) => {
           const url = String(input)
           requestedUrls.push(url)
-          if (url.endsWith('/api/v1/published-artifacts')) {
-            return Promise.resolve(jsonResponse({
+          if (isPublishedArtifactsListGqlUrl(url)) {
+            return Promise.resolve(jsonResponse(makePublishedArtifactsListingGqlEnvelope({
               artifacts: [makeArtifactSummary(mdId, 'Multi-Account Spec', 'markdown')],
               diagnostics: [],
-            }))
+            })))
           }
-          if (url.endsWith(`/api/v1/published-artifacts/${mdId}`)) {
-            return Promise.resolve(jsonResponse({
+          if (isPublishedArtifactDetailGqlUrl(url) && parseGqlVariables(url).artifactId === mdId) {
+            return Promise.resolve(jsonResponse(makePublishedArtifactDocumentGqlEnvelope({
               artifact: makeArtifactSummary(mdId, 'Multi-Account Spec', 'markdown'),
               content: '# Multi-Account Spec\n\nRead-only view',
               revisions: [],
-            }))
+            })))
           }
           return Promise.resolve(new Response(null, { status: 404 }))
         }),
@@ -550,18 +557,18 @@ describe('ArtifactsTab RBAC Zero-404 Matrix & Document Import to Draft', () => {
       vi.fn<typeof globalThis.fetch>((input, init) => {
         const url = String(input)
         const method = (init?.method ?? 'GET').toUpperCase()
-        if (url.endsWith('/api/v1/published-artifacts')) {
-          return Promise.resolve(jsonResponse({
+        if (isPublishedArtifactsListGqlUrl(url)) {
+          return Promise.resolve(jsonResponse(makePublishedArtifactsListingGqlEnvelope({
             artifacts: [makeArtifactSummary(mdId, 'Editable Spec', 'markdown')],
             diagnostics: [],
-          }))
+          })))
         }
-        if (url.endsWith(`/api/v1/published-artifacts/${mdId}`)) {
-          return Promise.resolve(jsonResponse({
+        if (isPublishedArtifactDetailGqlUrl(url) && parseGqlVariables(url).artifactId === mdId) {
+          return Promise.resolve(jsonResponse(makePublishedArtifactDocumentGqlEnvelope({
             artifact: makeArtifactSummary(mdId, 'Editable Spec', 'markdown'),
             content: 'Draft body',
             revisions: [],
-          }))
+          })))
         }
         if (url.startsWith('/graphql') && url.includes('PublishedArtifactChecksQuery')) {
           return Promise.resolve(jsonResponse({
@@ -628,10 +635,10 @@ describe('ArtifactsTab RBAC Zero-404 Matrix & Document Import to Draft', () => {
       vi.fn<typeof globalThis.fetch>((input, init) => {
         const url = String(input)
         const method = (init?.method ?? 'GET').toUpperCase()
-        if (url.endsWith('/api/v1/published-artifacts')) {
+        if (isPublishedArtifactsListGqlUrl(url)) {
           // The list holds the imported artifact once the import has been asked for, as the server's does.
           const artifacts = importRequests.length > 0 ? [makeArtifactSummary(importedId, '가져온 설계서', 'markdown')] : []
-          return Promise.resolve(jsonResponse({ artifacts, diagnostics: [] }))
+          return Promise.resolve(jsonResponse(makePublishedArtifactsListingGqlEnvelope({ artifacts, diagnostics: [] })))
         }
         if (url.startsWith('/graphql') && url.includes('PublishedArtifactChecksQuery')) {
           return Promise.resolve(jsonResponse({
@@ -673,12 +680,12 @@ describe('ArtifactsTab RBAC Zero-404 Matrix & Document Import to Draft', () => {
             ),
           )
         }
-        if (url.endsWith(`/api/v1/published-artifacts/${importedId}`)) {
-          return Promise.resolve(jsonResponse({
+        if (isPublishedArtifactDetailGqlUrl(url) && parseGqlVariables(url).artifactId === importedId) {
+          return Promise.resolve(jsonResponse(makePublishedArtifactDocumentGqlEnvelope({
             artifact: makeArtifactSummary(importedId, '가져온 설계서', 'markdown'),
             content: 'Imported paragraph',
             revisions: [],
-          }))
+          })))
         }
         return Promise.resolve(new Response(null, { status: 404 }))
       }),
@@ -723,16 +730,16 @@ describe('ArtifactsTab RBAC Zero-404 Matrix & Document Import to Draft', () => {
       if (url.endsWith('/api/v1/artifact-drafts') && init?.method === 'POST') {
         return openDraft(JSON.parse(String(init.body)))
       }
-      if (url.endsWith('/api/v1/published-artifacts')) {
-        return jsonResponse({ artifacts: imports.mock.calls.length > 0 ? [artifact] : [], diagnostics: [] })
+      if (isPublishedArtifactsListGqlUrl(url)) {
+        return jsonResponse(makePublishedArtifactsListingGqlEnvelope({ artifacts: imports.mock.calls.length > 0 ? [artifact] : [], diagnostics: [] }))
       }
       if (url.startsWith('/graphql') && url.includes('PublishedArtifactChecksQuery')) {
         return jsonResponse({
           data: { publishedArtifactChecks: { __typename: 'ArtifactChecksListing', checks: [], diagnostics: [] } },
         })
       }
-      if (url.endsWith(`/api/v1/published-artifacts/${artifactId}`)) {
-        return jsonResponse({ artifact, content: '설계서 본문', revisions: [] })
+      if (isPublishedArtifactDetailGqlUrl(url) && parseGqlVariables(url).artifactId === artifactId) {
+        return jsonResponse(makePublishedArtifactDocumentGqlEnvelope({ artifact, content: '설계서 본문', revisions: [] }))
       }
       return new Response(null, { status: 404 })
     }))
@@ -789,27 +796,27 @@ describe('ArtifactsTab RBAC Zero-404 Matrix & Document Import to Draft', () => {
       vi.fn<typeof globalThis.fetch>((input, init) => {
         const url = String(input)
         const method = (init?.method ?? 'GET').toUpperCase()
-        if (url.endsWith('/api/v1/published-artifacts')) {
-          return Promise.resolve(jsonResponse({ artifacts: artifactsList, diagnostics: [] }))
+        if (isPublishedArtifactsListGqlUrl(url)) {
+          return Promise.resolve(jsonResponse(makePublishedArtifactsListingGqlEnvelope({ artifacts: artifactsList, diagnostics: [] })))
         }
         if (url.startsWith('/graphql') && url.includes('PublishedArtifactChecksQuery')) {
           return Promise.resolve(jsonResponse({
             data: { publishedArtifactChecks: { __typename: 'ArtifactChecksListing', checks: [], diagnostics: [] } },
           }))
         }
-        if (url.endsWith(`/api/v1/published-artifacts/${otherId}`)) {
-          return Promise.resolve(jsonResponse({
+        if (isPublishedArtifactDetailGqlUrl(url) && parseGqlVariables(url).artifactId === otherId) {
+          return Promise.resolve(jsonResponse(makePublishedArtifactDocumentGqlEnvelope({
             artifact: makeArtifactSummary(otherId, 'Other Spec', 'markdown'),
             content: 'Other doc body',
             revisions: [],
-          }))
+          })))
         }
-        if (url.endsWith(`/api/v1/published-artifacts/${importedId}`)) {
-          return Promise.resolve(jsonResponse({
+        if (isPublishedArtifactDetailGqlUrl(url) && parseGqlVariables(url).artifactId === importedId) {
+          return Promise.resolve(jsonResponse(makePublishedArtifactDocumentGqlEnvelope({
             artifact: makeArtifactSummary(importedId, 'Imported Tab Doc', 'markdown'),
             content: serverText,
             revisions: [],
-          }))
+          })))
         }
         if (method === 'POST' && url.endsWith('/api/v1/artifact-drafts/imports')) {
           const summary = makeArtifactSummary(importedId, 'Imported Tab Doc', 'markdown')
@@ -905,26 +912,26 @@ describe('ArtifactsTab links that name a revision', () => {
     vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>((input) => {
       const url = String(input)
       seenUrls.push(url)
-      if (url.endsWith('/api/v1/published-artifacts')) {
-        return Promise.resolve(jsonResponse({ artifacts: [makeArtifactSummary(artId, 'Report', 'markdown')], diagnostics: [] }))
+      if (isPublishedArtifactsListGqlUrl(url)) {
+        return Promise.resolve(jsonResponse(makePublishedArtifactsListingGqlEnvelope({ artifacts: [makeArtifactSummary(artId, 'Report', 'markdown')], diagnostics: [] })))
       }
-      if (url.endsWith('?revision=newest')) {
-        return Promise.resolve(jsonResponse({ error: 'revision must be a positive integer' }, 400))
-      }
-      if (url.includes(`/api/v1/published-artifacts/${artId}`)) {
-        const content = url.endsWith('?revision=2') ? 'second revision body' : 'latest body'
-        return Promise.resolve(jsonResponse({ artifact: makeArtifactSummary(artId, 'Report', 'markdown'), content, revisions: [] }))
+      if (isPublishedArtifactDetailGqlUrl(url)) {
+        const vars = parseGqlVariables(url)
+        if (vars.artifactId === artId) {
+          const content = vars.revision === 2 ? 'second revision body' : 'latest body'
+          return Promise.resolve(jsonResponse(makePublishedArtifactDocumentGqlEnvelope({ artifact: makeArtifactSummary(artId, 'Report', 'markdown'), content, revisions: [] })))
+        }
       }
       return Promise.resolve(new Response(null, { status: 404 }))
     }))
     authSession.value = makeSignedInSession({ role: 'worker', accountId: 'acct-member', displayName: 'member' })
-    const documentUrls = () => seenUrls.filter((url) => url.includes(`/api/v1/published-artifacts/${artId}`))
+    const documentUrls = () => seenUrls.filter((url) => isPublishedArtifactDetailGqlUrl(url) && parseGqlVariables(url).artifactId === artId)
     const tab = () => html`<${ArtifactsTab} subroute="artifacts" entityId=${artId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`
 
     resetRouterForTests(`/knowledge/artifacts/${artId}?revision=2`)
     const fixed = render(tab())
     await waitFor(() => expect(fixed.container.textContent).toContain('second revision body'))
-    expect(documentUrls().filter((url) => !url.endsWith('?revision=2'))).toEqual([])
+    expect(documentUrls().filter((url) => parseGqlVariables(url).revision !== 2)).toEqual([])
 
     cleanup()
     resourceCache.clearAll()
@@ -933,14 +940,13 @@ describe('ArtifactsTab links that name a revision', () => {
     const refused = render(tab())
     await waitFor(() => expect(refused.container.querySelector('[role="alert"]')).not.toBeNull())
     expect(refused.container.textContent).not.toContain('latest body')
-    expect(documentUrls().filter((url) => !url.endsWith('?revision=newest'))).toEqual([])
+    expect(documentUrls()).toEqual([])
     resetRouterForTests('/knowledge/artifacts')
   })
 })
 
 describe('ArtifactsTab external sharing', () => {
   const PATHS = { effective_base_path: '/ws', effective_masc_root: '/ws/.masc' }
-  const workspaceRead = { 'Content-Type': 'application/json', 'x-masc-workspace-read': 'matched-v1' }
   const OLDER_SHA = 'a'.repeat(64)
   const NEWEST_SHA = 'b'.repeat(64)
 
@@ -994,10 +1000,15 @@ describe('ArtifactsTab external sharing', () => {
     const posts: Record<string, unknown>[] = []
     vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async (input, init) => {
       const url = String(input)
-      if (url.endsWith('/api/v1/published-artifacts')) return jsonResponse({ artifacts: [newest], diagnostics: [] })
-      if (url.endsWith(`/api/v1/published-artifacts/${artId}?revision=1`)) return jsonResponse(document(older))
-      if (url.includes(`/api/v1/published-artifacts/${artId}?expected_base_path=`)) {
-        return new Response(JSON.stringify(document(newest)), { status: 200, headers: workspaceRead })
+      if (isPublishedArtifactsListGqlUrl(url)) return jsonResponse(makePublishedArtifactsListingGqlEnvelope({ artifacts: [newest], diagnostics: [] }))
+      if (isPublishedArtifactDetailGqlUrl(url)) {
+        const vars = parseGqlVariables(url)
+        if (vars.artifactId === artId && vars.revision === 1) {
+          return jsonResponse(makePublishedArtifactDocumentGqlEnvelope(document(older)))
+        }
+        if (vars.artifactId === artId && typeof vars.expectedBasePath === 'string') {
+          return jsonResponse(makePublishedArtifactDocumentGqlEnvelope({ ...document(newest), workspaceMatched: true }))
+        }
       }
       if (url.includes('/health?full=1')) return jsonResponse({ paths: PATHS })
       if (url.endsWith('/api/v1/published-artifact-shares')) {
@@ -1037,11 +1048,18 @@ describe('ArtifactsTab external sharing', () => {
     })
     vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async (input, init) => {
       const url = String(input)
-      if (url.endsWith('/api/v1/published-artifacts')) return jsonResponse({ artifacts: [newest], diagnostics: [] })
-      if (url.endsWith(`/api/v1/published-artifacts/${artId}?revision=1`)) return jsonResponse(document(older))
-      if (url.endsWith(`/api/v1/published-artifacts/${artId}?revision=2`)) return jsonResponse(document(newest))
-      if (url.includes(`/api/v1/published-artifacts/${artId}?expected_base_path=`)) {
-        return new Response(JSON.stringify(document(newest)), { status: 200, headers: workspaceRead })
+      if (isPublishedArtifactsListGqlUrl(url)) return jsonResponse(makePublishedArtifactsListingGqlEnvelope({ artifacts: [newest], diagnostics: [] }))
+      if (isPublishedArtifactDetailGqlUrl(url)) {
+        const vars = parseGqlVariables(url)
+        if (vars.artifactId === artId && vars.revision === 1) {
+          return jsonResponse(makePublishedArtifactDocumentGqlEnvelope(document(older)))
+        }
+        if (vars.artifactId === artId && vars.revision === 2) {
+          return jsonResponse(makePublishedArtifactDocumentGqlEnvelope(document(newest)))
+        }
+        if (vars.artifactId === artId && typeof vars.expectedBasePath === 'string') {
+          return jsonResponse(makePublishedArtifactDocumentGqlEnvelope({ ...document(newest), workspaceMatched: true }))
+        }
       }
       if (url.includes('/health?full=1')) return jsonResponse({ paths: PATHS })
       if (url.endsWith('/api/v1/published-artifact-shares')) {
@@ -1082,19 +1100,22 @@ describe('ArtifactsTab external sharing', () => {
     const hold = new Promise<void>((resolve) => { release = resolve })
     vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async (input) => {
       const url = String(input)
-      if (url.endsWith('/api/v1/published-artifacts')) return jsonResponse({ artifacts: [newest, summaryB], diagnostics: [] })
-      if (url.includes(`/api/v1/published-artifacts/${idA}?expected_base_path=`)) {
-        return new Response(JSON.stringify(documentOf(newest, 'body of A', [newest, older])), { status: 200, headers: workspaceRead })
-      }
-      if (url.endsWith(`/api/v1/published-artifacts/${idA}`)) {
-        readsOfA += 1
-        // The first read happened before revision 2 was published. The second, after the click, is held back.
-        if (readsOfA === 1) return jsonResponse(documentOf(older, 'body of A', [older]))
-        await hold
-        return jsonResponse(documentOf(newest, 'body of A', [newest, older]))
-      }
-      if (url.endsWith(`/api/v1/published-artifacts/${idB}`)) {
-        return jsonResponse(documentOf(summaryB, 'body of B', [summaryB]))
+      if (isPublishedArtifactsListGqlUrl(url)) return jsonResponse(makePublishedArtifactsListingGqlEnvelope({ artifacts: [newest, summaryB], diagnostics: [] }))
+      if (isPublishedArtifactDetailGqlUrl(url)) {
+        const vars = parseGqlVariables(url)
+        if (vars.artifactId === idA && typeof vars.expectedBasePath === 'string') {
+          return jsonResponse(makePublishedArtifactDocumentGqlEnvelope({ ...documentOf(newest, 'body of A', [newest, older]), workspaceMatched: true }))
+        }
+        if (vars.artifactId === idA) {
+          readsOfA += 1
+          // The first read happened before revision 2 was published. The second, after the click, is held back.
+          if (readsOfA === 1) return jsonResponse(makePublishedArtifactDocumentGqlEnvelope(documentOf(older, 'body of A', [older])))
+          await hold
+          return jsonResponse(makePublishedArtifactDocumentGqlEnvelope(documentOf(newest, 'body of A', [newest, older])))
+        }
+        if (vars.artifactId === idB) {
+          return jsonResponse(makePublishedArtifactDocumentGqlEnvelope(documentOf(summaryB, 'body of B', [summaryB])))
+        }
       }
       if (url.includes('/health?full=1')) return jsonResponse({ paths: PATHS })
       return new Response(null, { status: 404 })
@@ -1125,16 +1146,19 @@ describe('ArtifactsTab external sharing', () => {
     const hold = new Promise<void>((resolve) => { release = resolve })
     vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async (input, init) => {
       const url = String(input)
-      if (url.endsWith('/api/v1/published-artifacts')) return jsonResponse({ artifacts: [onlyRevision, summaryB], diagnostics: [] })
-      if (url.includes(`/api/v1/published-artifacts/${idA}?expected_base_path=`)) {
-        return new Response(JSON.stringify(documentOf(onlyRevision, 'body of A', [onlyRevision])), { status: 200, headers: workspaceRead })
-      }
-      if (url.endsWith(`/api/v1/published-artifacts/${idA}`)) {
-        readsOfA += 1
-        return jsonResponse(documentOf(onlyRevision, 'body of A', [onlyRevision]))
-      }
-      if (url.endsWith(`/api/v1/published-artifacts/${idB}`)) {
-        return jsonResponse(documentOf(summaryB, 'body of B', [summaryB]))
+      if (isPublishedArtifactsListGqlUrl(url)) return jsonResponse(makePublishedArtifactsListingGqlEnvelope({ artifacts: [onlyRevision, summaryB], diagnostics: [] }))
+      if (isPublishedArtifactDetailGqlUrl(url)) {
+        const vars = parseGqlVariables(url)
+        if (vars.artifactId === idA && typeof vars.expectedBasePath === 'string') {
+          return jsonResponse(makePublishedArtifactDocumentGqlEnvelope({ ...documentOf(onlyRevision, 'body of A', [onlyRevision]), workspaceMatched: true }))
+        }
+        if (vars.artifactId === idA) {
+          readsOfA += 1
+          return jsonResponse(makePublishedArtifactDocumentGqlEnvelope(documentOf(onlyRevision, 'body of A', [onlyRevision])))
+        }
+        if (vars.artifactId === idB) {
+          return jsonResponse(makePublishedArtifactDocumentGqlEnvelope(documentOf(summaryB, 'body of B', [summaryB])))
+        }
       }
       if (url.includes('/health?full=1')) return jsonResponse({ paths: PATHS })
       if (url.endsWith('/api/v1/published-artifact-shares')) {
@@ -1173,19 +1197,22 @@ describe('ArtifactsTab external sharing', () => {
     const hold = new Promise<void>((resolve) => { release = resolve })
     vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async (input) => {
       const url = String(input)
-      if (url.endsWith('/api/v1/published-artifacts')) return jsonResponse({ artifacts: [newest], diagnostics: [] })
-      if (url.includes(`/api/v1/published-artifacts/${artId}?expected_base_path=`)) {
-        return new Response(JSON.stringify(documentOf(newest, 'fresh body', [newest, older])), { status: 200, headers: workspaceRead })
-      }
-      if (url.endsWith(`/api/v1/published-artifacts/${artId}`)) {
-        plainReads += 1
-        // 1: the look before revision 2 was published. 2: held back, and old. 3: answers at once, and new.
-        if (plainReads === 1) return jsonResponse(documentOf(older, 'first body', [older]))
-        if (plainReads === 2) {
-          await hold
-          return jsonResponse(documentOf(older, 'stale body', [older]))
+      if (isPublishedArtifactsListGqlUrl(url)) return jsonResponse(makePublishedArtifactsListingGqlEnvelope({ artifacts: [newest], diagnostics: [] }))
+      if (isPublishedArtifactDetailGqlUrl(url)) {
+        const vars = parseGqlVariables(url)
+        if (vars.artifactId === artId && typeof vars.expectedBasePath === 'string') {
+          return jsonResponse(makePublishedArtifactDocumentGqlEnvelope({ ...documentOf(newest, 'fresh body', [newest, older]), workspaceMatched: true }))
         }
-        return jsonResponse(documentOf(newest, 'fresh body', [newest, older]))
+        if (vars.artifactId === artId) {
+          plainReads += 1
+          // 1: the look before revision 2 was published. 2: held back, and old. 3: answers at once, and new.
+          if (plainReads === 1) return jsonResponse(makePublishedArtifactDocumentGqlEnvelope(documentOf(older, 'first body', [older])))
+          if (plainReads === 2) {
+            await hold
+            return jsonResponse(makePublishedArtifactDocumentGqlEnvelope(documentOf(older, 'stale body', [older])))
+          }
+          return jsonResponse(makePublishedArtifactDocumentGqlEnvelope(documentOf(newest, 'fresh body', [newest, older])))
+        }
       }
       if (url.includes('/health?full=1')) return jsonResponse({ paths: PATHS })
       return new Response(null, { status: 404 })
@@ -1211,9 +1238,9 @@ describe('ArtifactsTab external sharing', () => {
     const withoutHash = { ...makeArtifactSummary(artId, 'Report', 'markdown'), body: { _blob: { sha256: '', bytes: 512 } } }
     vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async (input) => {
       const url = String(input)
-      if (url.endsWith('/api/v1/published-artifacts')) return jsonResponse({ artifacts: [withoutHash], diagnostics: [] })
-      if (url.endsWith(`/api/v1/published-artifacts/${artId}`)) {
-        return jsonResponse(documentOf(withoutHash, 'a body', [withoutHash]))
+      if (isPublishedArtifactsListGqlUrl(url)) return jsonResponse(makePublishedArtifactsListingGqlEnvelope({ artifacts: [withoutHash], diagnostics: [] }))
+      if (isPublishedArtifactDetailGqlUrl(url) && parseGqlVariables(url).artifactId === artId) {
+        return jsonResponse(makePublishedArtifactDocumentGqlEnvelope(documentOf(withoutHash, 'a body', [withoutHash])))
       }
       return new Response(null, { status: 404 })
     }))
@@ -1234,11 +1261,16 @@ describe('ArtifactsTab external sharing', () => {
     let mediaReads = 0
     vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async (input, init) => {
       const url = String(input)
-      if (url.endsWith('/api/v1/published-artifacts')) return jsonResponse({ artifacts: [only], diagnostics: [] })
-      if (url.includes(`/api/v1/published-artifacts/${artId}?expected_base_path=`)) {
-        return new Response(JSON.stringify(documentOf(only, content, [only], share)), { status: 200, headers: workspaceRead })
+      if (isPublishedArtifactsListGqlUrl(url)) return jsonResponse(makePublishedArtifactsListingGqlEnvelope({ artifacts: [only], diagnostics: [] }))
+      if (isPublishedArtifactDetailGqlUrl(url)) {
+        const vars = parseGqlVariables(url)
+        if (vars.artifactId === artId) {
+          return jsonResponse(makePublishedArtifactDocumentGqlEnvelope({
+            ...documentOf(only, content, [only], share),
+            workspaceMatched: typeof vars.expectedBasePath === 'string',
+          }))
+        }
       }
-      if (url.endsWith(`/api/v1/published-artifacts/${artId}`)) return jsonResponse(documentOf(only, content, [only], share))
       if (url.endsWith(mediaPath)) {
         mediaReads += 1
         return new Response(PNG_1X1, { status: 200, headers: { 'Content-Type': 'image/png' } })
@@ -1273,11 +1305,16 @@ describe('ArtifactsTab external sharing', () => {
       const only = revisionOf(artId, 1, OLDER_SHA)
       vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async (input, init) => {
         const url = String(input)
-        if (url.endsWith('/api/v1/published-artifacts')) return jsonResponse({ artifacts: [only], diagnostics: [] })
-        if (url.includes(`/api/v1/published-artifacts/${artId}?expected_base_path=`)) {
-          return new Response(JSON.stringify(documentOf(only, 'a body', [only], share)), { status: 200, headers: workspaceRead })
+        if (isPublishedArtifactsListGqlUrl(url)) return jsonResponse(makePublishedArtifactsListingGqlEnvelope({ artifacts: [only], diagnostics: [] }))
+        if (isPublishedArtifactDetailGqlUrl(url)) {
+          const vars = parseGqlVariables(url)
+          if (vars.artifactId === artId) {
+            return jsonResponse(makePublishedArtifactDocumentGqlEnvelope({
+              ...documentOf(only, 'a body', [only], share),
+              workspaceMatched: typeof vars.expectedBasePath === 'string',
+            }))
+          }
         }
-        if (url.endsWith(`/api/v1/published-artifacts/${artId}`)) return jsonResponse(documentOf(only, 'a body', [only], share))
         if (url.includes('/health?full=1')) return jsonResponse({ paths: PATHS })
         if (url.endsWith('/api/v1/published-artifact-shares')) {
           const sent = JSON.parse(String(init?.body)) as Record<string, unknown>
@@ -1350,13 +1387,21 @@ describe('ArtifactsTab external sharing', () => {
     const artId = `artifact-${'4'.repeat(32)}`
     vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async (input) => {
       const url = String(input)
-      if (url.endsWith('/api/v1/published-artifacts')) {
-        return jsonResponse({ artifacts: [makeArtifactSummary(artId, 'Report', 'markdown')], diagnostics: [] })
+      if (isPublishedArtifactsListGqlUrl(url)) {
+        return jsonResponse(makePublishedArtifactsListingGqlEnvelope({ artifacts: [makeArtifactSummary(artId, 'Report', 'markdown')], diagnostics: [] }))
       }
-      if (url.endsWith(`/api/v1/published-artifacts/${artId}`)) {
-        return jsonResponse({
+      if (isPublishedArtifactDetailGqlUrl(url) && parseGqlVariables(url).artifactId === artId) {
+        const env = makePublishedArtifactDocumentGqlEnvelope({
           artifact: makeArtifactSummary(artId, 'Report', 'markdown'), content: 'a body', revisions: [],
-          shared: true, share_version: 'not a number',
+          shared: true,
+        })
+        return jsonResponse({
+          data: {
+            publishedArtifact: {
+              ...env.data.publishedArtifact,
+              shareVersion: 'not a number',
+            },
+          },
         })
       }
       return new Response(null, { status: 404 })
@@ -1373,14 +1418,14 @@ describe('ArtifactsTab external sharing', () => {
     const artId = `artifact-${'8'.repeat(32)}`
     vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async (input) => {
       const url = String(input)
-      if (url.endsWith('/api/v1/published-artifacts')) {
-        return jsonResponse({ artifacts: [makeArtifactSummary(artId, 'Report', 'markdown')], diagnostics: [] })
+      if (isPublishedArtifactsListGqlUrl(url)) {
+        return jsonResponse(makePublishedArtifactsListingGqlEnvelope({ artifacts: [makeArtifactSummary(artId, 'Report', 'markdown')], diagnostics: [] }))
       }
-      if (url.endsWith(`/api/v1/published-artifacts/${artId}`)) {
-        return jsonResponse({
+      if (isPublishedArtifactDetailGqlUrl(url) && parseGqlVariables(url).artifactId === artId) {
+        return jsonResponse(makePublishedArtifactDocumentGqlEnvelope({
           artifact: makeArtifactSummary(artId, 'Report', 'markdown'), content: 'shared body', revisions: [],
           shared: true, share_version: 1,
-        })
+        }))
       }
       return new Response(null, { status: 404 })
     }))
@@ -1411,18 +1456,18 @@ describe('ArtifactsTab HTML foundation preview and raw content preservation', ()
     vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>((input) => {
       const url = String(input)
       requestedUrls.push(url)
-      if (url.endsWith('/api/v1/published-artifacts')) {
-        return Promise.resolve(jsonResponse({
+      if (isPublishedArtifactsListGqlUrl(url)) {
+        return Promise.resolve(jsonResponse(makePublishedArtifactsListingGqlEnvelope({
           artifacts: [makeArtifactSummary(artId, 'Foundation Report', 'html')],
           diagnostics: [],
-        }))
+        })))
       }
-      if (url.endsWith(`/api/v1/published-artifacts/${artId}`)) {
-        return Promise.resolve(jsonResponse({
+      if (isPublishedArtifactDetailGqlUrl(url) && parseGqlVariables(url).artifactId === artId) {
+        return Promise.resolve(jsonResponse(makePublishedArtifactDocumentGqlEnvelope({
           artifact: makeArtifactSummary(artId, 'Foundation Report', 'html'),
           content: rawHtml,
           revisions: [],
-        }))
+        })))
       }
       if (url.startsWith('/graphql') && url.includes('PublishedArtifactChecksQuery')) {
         return Promise.resolve(jsonResponse({
@@ -1465,7 +1510,15 @@ describe('ArtifactsTab HTML foundation preview and raw content preservation', ()
       })
 
       // Only expected API endpoints were fetched (zero font/subresource fetches)
-      expect(requestedUrls.every((u) => u.includes('/api/v1/published-artifact') || (u.startsWith('/graphql') && u.includes('PublishedArtifactChecksQuery')))).toBe(true)
+      expect(
+        requestedUrls.every(
+          (u) =>
+            u.startsWith('/graphql') &&
+            (u.includes('PublishedArtifactsListQuery') ||
+              u.includes('PublishedArtifactDetailQuery') ||
+              u.includes('PublishedArtifactChecksQuery')),
+        ),
+      ).toBe(true)
 
       // Copy button preserves untouched raw HTML bytes
       fireEvent.click(view.getByRole('button', { name: '본문 복사' }))

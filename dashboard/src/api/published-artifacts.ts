@@ -1,8 +1,112 @@
+import { graphql } from 'relay-runtime'
 import { authSession, canAccessMemberWorkspace } from '../core/auth'
-import { apiGet, apiMutate, type ApiError } from '../core/transport'
-import { isOk, type Result } from '../lib/result'
+import { fetchRelayQuery, fetchRelaySnapshot } from '../core/relay-environment'
+import { apiMutate, type ApiError } from '../core/transport'
+import type { PublishedArtifactDetailQuery } from '../__generated__/PublishedArtifactDetailQuery.graphql'
+import type { PublishedArtifactsListQuery } from '../__generated__/PublishedArtifactsListQuery.graphql'
+import { err, isOk, ok, type Result } from '../lib/result'
 import { Schema } from '../lib/wire-schema'
-import { DEFAULT_GET_TIMEOUT_MS, DEFAULT_POST_TIMEOUT_MS, get, getPublic, getWithResponse, post } from './core'
+import { ApiRequestError, DEFAULT_GET_TIMEOUT_MS, DEFAULT_POST_TIMEOUT_MS, get, getPublic, post } from './core'
+
+export const publishedArtifactsListQuery = graphql`
+  query PublishedArtifactsListQuery {
+    publishedArtifacts {
+      __typename
+      ... on PublishedArtifactsListing {
+        artifacts {
+          artifactId
+          url
+          revision
+          title
+          summary
+          format
+          author
+          createdAt
+          body {
+            sha256
+            bytes
+          }
+          taskId
+          goalId
+        }
+        diagnostics {
+          file
+          error
+        }
+      }
+      ... on PublishedArtifactsUnavailable {
+        message
+      }
+    }
+  }
+`
+
+export const publishedArtifactDetailQuery = graphql`
+  query PublishedArtifactDetailQuery(
+    $artifactId: String!
+    $revision: Int
+    $expectedBasePath: String
+    $expectedMascRoot: String
+  ) {
+    publishedArtifact(
+      artifactId: $artifactId
+      revision: $revision
+      expectedBasePath: $expectedBasePath
+      expectedMascRoot: $expectedMascRoot
+    ) {
+      __typename
+      ... on PublishedArtifactDocument {
+        artifact {
+          artifactId
+          url
+          revision
+          title
+          summary
+          format
+          author
+          createdAt
+          body {
+            sha256
+            bytes
+          }
+          taskId
+          goalId
+        }
+        content
+        mediaRefs
+        revisions {
+          revision
+          title
+          summary
+          format
+          author
+          createdAt
+          body {
+            sha256
+            bytes
+          }
+          taskId
+          goalId
+        }
+        shared
+        shareVersion
+        workspaceMatched
+      }
+      ... on PublishedArtifactNotFound {
+        artifactId
+      }
+      ... on PublishedArtifactInvalidRequest {
+        message
+      }
+      ... on PublishedArtifactWorkspaceMismatch {
+        message
+      }
+      ... on PublishedArtifactUnavailable {
+        message
+      }
+    }
+  }
+`
 
 const revisionFields = {
   revision: Schema.Int.pipe(Schema.positive(), Schema.lessThanOrEqualTo(Number.MAX_SAFE_INTEGER)),
@@ -29,6 +133,7 @@ const ListSchema = Schema.Struct({
 })
 const DocumentSchema = Schema.Struct({
   artifact: PublishedArtifactSchema, content: Schema.String, revisions: Schema.Array(ArtifactRevisionSchema),
+  media_refs: Schema.optional(Schema.Array(Schema.String)),
   shared: Schema.optional(Schema.Boolean),
   share_version: Schema.optional(Schema.Int.pipe(Schema.nonNegative(), Schema.lessThanOrEqualTo(Number.MAX_SAFE_INTEGER))),
 })
@@ -158,8 +263,239 @@ export async function setPublishedArtifactShared(operation: ArtifactShareOperati
   return result
 }
 
+type RelayPublishedArtifactFormat = Extract<
+  PublishedArtifactsListQuery['response']['publishedArtifacts'],
+  { readonly __typename: 'PublishedArtifactsListing' }
+>['artifacts'][number]['format']
+
+export type RelayPublishedArtifactSummary = Extract<
+  PublishedArtifactsListQuery['response']['publishedArtifacts'],
+  { readonly __typename: 'PublishedArtifactsListing' }
+>['artifacts'][number]
+
+export type RelayPublishedArtifactDocument = Extract<
+  PublishedArtifactDetailQuery['response']['publishedArtifact'],
+  { readonly __typename: 'PublishedArtifactDocument' }
+>
+
+function unwrapTransport<T>(method: 'GET' | 'POST', path: string, res: Result<T, ApiError>): T {
+  if (res.ok) return res.value
+  if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') {
+    throw new DOMException(res.error.message, 'AbortError')
+  }
+  throw new ApiRequestError({
+    method,
+    path,
+    status: res.error.status ?? undefined,
+    errorCode: res.error.code ?? undefined,
+    detail: res.error.message,
+    timeout: res.error.kind === 'timeout',
+  })
+}
+
+export function mapPublishedArtifactFormat(format: RelayPublishedArtifactFormat): 'markdown' | 'html' {
+  switch (format) {
+    case 'MARKDOWN':
+      return 'markdown'
+    case 'HTML':
+      return 'html'
+    default: {
+      const unnamed: '%future added value' = format
+      throw new Error(`알 수 없는 아티팩트 형식입니다: ${String(unnamed)}`)
+    }
+  }
+}
+
+function parseRevisionVariable(revision: string | undefined): Result<number | null, ApiError> {
+  if (revision === undefined) return ok(null)
+  if (!/^[1-9][0-9]*$/.test(revision)) {
+    return err({
+      kind: 'validation',
+      status: 400,
+      code: 'invalid_revision',
+      message: 'revision must be a positive integer',
+      retryable: false,
+    })
+  }
+  const parsed = Number(revision)
+  if (!Number.isSafeInteger(parsed)) {
+    return err({
+      kind: 'validation',
+      status: 400,
+      code: 'invalid_revision',
+      message: 'revision must be a positive integer',
+      retryable: false,
+    })
+  }
+  return ok(parsed)
+}
+
+function mapSummaryToWire(row: RelayPublishedArtifactSummary) {
+  return {
+    id: row.artifactId,
+    url: row.url,
+    revision: row.revision,
+    title: row.title,
+    summary: row.summary,
+    format: mapPublishedArtifactFormat(row.format),
+    author: row.author,
+    created_at: row.createdAt,
+    body: { _blob: { sha256: row.body.sha256 } },
+    task_id: row.taskId ?? null,
+    goal_id: row.goalId ?? null,
+  }
+}
+
+function mapDocumentToWire(doc: RelayPublishedArtifactDocument) {
+  return {
+    artifact: mapSummaryToWire(doc.artifact),
+    content: doc.content,
+    ...(Array.isArray(doc.mediaRefs) ? { media_refs: [...doc.mediaRefs] } : {}),
+    revisions: doc.revisions.map((r) => ({
+      revision: r.revision,
+      title: r.title,
+      summary: r.summary,
+      format: mapPublishedArtifactFormat(r.format),
+      author: r.author,
+      created_at: r.createdAt,
+      body: { _blob: { sha256: r.body.sha256 } },
+      task_id: r.taskId ?? null,
+      goal_id: r.goalId ?? null,
+    })),
+    ...(typeof doc.shared === 'boolean' ? { shared: doc.shared } : {}),
+    ...(typeof doc.shareVersion === 'number' ? { share_version: doc.shareVersion } : {}),
+  }
+}
+
+export async function fetchPublishedArtifactsGql(
+  signal?: AbortSignal,
+): Promise<Result<Extract<PublishedArtifactsListQuery['response']['publishedArtifacts'], { readonly __typename: 'PublishedArtifactsListing' }>, ApiError>> {
+  const res = await fetchRelayQuery<PublishedArtifactsListQuery>(publishedArtifactsListQuery, {}, { signal })
+  if (!res.ok) return res
+  const result = res.value.publishedArtifacts
+  if (!result) {
+    return err({
+      kind: 'decode',
+      status: 200,
+      code: 'decode',
+      message: '아티팩트 목록 응답이 비어 있습니다.',
+      retryable: false,
+    })
+  }
+  switch (result.__typename) {
+    case 'PublishedArtifactsListing':
+      return ok(result)
+    case 'PublishedArtifactsUnavailable':
+      return err({
+        kind: 'server',
+        status: 500,
+        code: 'published_artifacts_unavailable',
+        message: result.message,
+        retryable: true,
+      })
+    default: {
+      const unnamed: '%other' = result.__typename
+      return err({
+        kind: 'decode',
+        status: 200,
+        code: 'decode',
+        message: `알 수 없는 아티팩트 목록 응답 형식입니다: ${String(unnamed)}`,
+        retryable: false,
+      })
+    }
+  }
+}
+
+export async function fetchPublishedArtifactGql(
+  id: string,
+  revision: string | undefined,
+  opts: {
+    readonly signal?: AbortSignal
+    readonly workspace?: ArtifactWorkspace
+    readonly timeoutMs?: number
+    readonly snapshot?: boolean
+  } = {},
+): Promise<Result<RelayPublishedArtifactDocument, ApiError>> {
+  const parsedRev = parseRevisionVariable(revision)
+  if (!parsedRev.ok) return parsedRev
+  const variables: PublishedArtifactDetailQuery['variables'] = {
+    artifactId: id,
+    revision: parsedRev.value,
+    expectedBasePath: opts.workspace ? opts.workspace.basePath : null,
+    expectedMascRoot: opts.workspace ? opts.workspace.mascRoot : null,
+  }
+  const fetchOpts = {
+    signal: opts.signal,
+    ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
+  }
+  const res = opts.snapshot
+    ? await fetchRelaySnapshot<PublishedArtifactDetailQuery>(publishedArtifactDetailQuery, variables, fetchOpts)
+    : await fetchRelayQuery<PublishedArtifactDetailQuery>(publishedArtifactDetailQuery, variables, fetchOpts)
+  if (!res.ok) return res
+  const result = res.value.publishedArtifact
+  if (!result) {
+    return err({
+      kind: 'decode',
+      status: 200,
+      code: 'decode',
+      message: '아티팩트 문서 응답이 비어 있습니다.',
+      retryable: false,
+    })
+  }
+  switch (result.__typename) {
+    case 'PublishedArtifactDocument':
+      return ok(result)
+    case 'PublishedArtifactNotFound':
+      return err({
+        kind: 'not_found',
+        status: 404,
+        code: 'artifact_not_found',
+        message: `아티팩트(${result.artifactId})를 찾을 수 없습니다.`,
+        retryable: false,
+      })
+    case 'PublishedArtifactInvalidRequest':
+      return err({
+        kind: 'validation',
+        status: 400,
+        code: 'invalid_request',
+        message: result.message,
+        retryable: false,
+      })
+    case 'PublishedArtifactWorkspaceMismatch':
+      return err({
+        kind: 'conflict_cas',
+        status: 409,
+        code: 'workspace_precondition_failed',
+        message: result.message,
+        retryable: false,
+      })
+    case 'PublishedArtifactUnavailable':
+      return err({
+        kind: 'server',
+        status: 500,
+        code: 'artifact_unavailable',
+        message: result.message,
+        retryable: true,
+      })
+    default: {
+      const unnamed: '%other' = result.__typename
+      return err({
+        kind: 'decode',
+        status: 200,
+        code: 'decode',
+        message: `알 수 없는 아티팩트 문서 응답 형식입니다: ${String(unnamed)}`,
+        retryable: false,
+      })
+    }
+  }
+}
+
 export async function fetchPublishedArtifacts(signal?: AbortSignal): Promise<ArtifactList> {
-  return Schema.decodeUnknownSync(ListSchema)(await get<unknown>('/api/v1/published-artifacts', { signal }))
+  const listing = unwrapTransport('GET', '/graphql', await fetchPublishedArtifactsGql(signal))
+  return Schema.decodeUnknownSync(ListSchema)({
+    artifacts: listing.artifacts.map(mapSummaryToWire),
+    diagnostics: listing.diagnostics.map((d) => ({ id: d.file, error: d.error })),
+  })
 }
 
 function artifactRequestPath(id: string, revision: string | undefined): string {
@@ -177,28 +513,34 @@ function decodeArtifactDocument(id: string, revision: string | undefined, raw: u
 
 export async function fetchPublishedArtifact(id: string, revision: string | undefined, signal?: AbortSignal, workspace?: ArtifactWorkspace,
   consumeWithinTimeout = false): Promise<ArtifactDocument> {
-  const path = artifactRequestPath(id, revision)
-  const headers = workspace ? artifactWorkspaceHeaders(workspace) : undefined
-  const raw = canAccessMemberWorkspace(authSession.peek())
-    ? memberValue(await apiGet<unknown>(path, { signal, headers, timeoutMs: DEFAULT_GET_TIMEOUT_MS }))
-    : await get<unknown>(path, {
-      signal, ...(headers ? { extraHeaders: headers } : {}),
-      ...(consumeWithinTimeout || signal ? { consumeWithinTimeout: true } : {}),
-    })
-  return decodeArtifactDocument(id, revision, raw)
+  const doc = unwrapTransport(
+    'GET',
+    '/graphql',
+    await fetchPublishedArtifactGql(id, revision, {
+      signal,
+      workspace,
+      ...(consumeWithinTimeout || signal ? { timeoutMs: DEFAULT_GET_TIMEOUT_MS } : {}),
+    }),
+  )
+  return decodeArtifactDocument(id, revision, mapDocumentToWire(doc))
 }
 
 // Sharing authority belongs to the exact workspace that admitted the read.
-// The query receipt proves the origin checked the pair even if a proxy drops
-// the ingress headers; ordinary document viewing can still use the unbound API.
+// GraphQL `workspaceMatched` proves the origin checked the pair even if a proxy
+// drops ingress headers; ordinary document viewing can still use the unbound API.
 export async function fetchWorkspacePublishedArtifact(id: string, revision: string | undefined, workspace: ArtifactWorkspace, signal?: AbortSignal): Promise<ArtifactDocument> {
-  const path = artifactRequestPath(id, revision)
-  const query = artifactWorkspaceQuery(workspace)
-  const response = await getWithResponse<unknown>(`${path}${revision === undefined ? '?' : '&'}${query}`, {
-    signal, extraHeaders: artifactWorkspaceHeaders(workspace), consumeWithinTimeout: true,
-  })
-  const document = decodeArtifactDocument(id, revision, response.data)
-  if (response.headers.get('x-masc-workspace-read') !== 'matched-v1') {
+  const doc = unwrapTransport(
+    'GET',
+    '/graphql',
+    await fetchPublishedArtifactGql(id, revision, {
+      signal,
+      workspace,
+      timeoutMs: DEFAULT_GET_TIMEOUT_MS,
+      snapshot: true,
+    }),
+  )
+  const document = decodeArtifactDocument(id, revision, mapDocumentToWire(doc))
+  if (doc.workspaceMatched !== true) {
     throw new ArtifactWorkspaceReadUnattested(document)
   }
   return document

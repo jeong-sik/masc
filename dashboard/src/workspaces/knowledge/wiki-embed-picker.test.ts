@@ -6,6 +6,10 @@ import { authSession, bumpSessionEpoch } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import {
+  isPublishedArtifactsListGqlUrl,
+  makePublishedArtifactsListingGqlEnvelope,
+} from '../../test-support/published-artifacts-graphql'
+import {
   WikiEmbedPicker,
   formatArtifactEmbed,
   formatWikiEmbed,
@@ -134,8 +138,8 @@ describe('WikiEmbedPicker', () => {
 
   it('lazily loads published artifacts for an admin session and inserts ![[artifact:<id>]]', async () => {
     const fetchMock = vi.fn<typeof fetch>(async (input) => {
-      expect(String(input)).toBe('/api/v1/published-artifacts')
-      return jsonResponse({
+      expect(isPublishedArtifactsListGqlUrl(String(input))).toBe(true)
+      return jsonResponse(makePublishedArtifactsListingGqlEnvelope({
         artifacts: [
           {
             id: ARTIFACT_ID,
@@ -149,7 +153,7 @@ describe('WikiEmbedPicker', () => {
           },
         ],
         diagnostics: [],
-      })
+      }))
     })
     globalThis.fetch = fetchMock
 
@@ -194,8 +198,8 @@ describe('WikiEmbedPicker', () => {
       csrfToken: 'csrf-2',
     })
     const fetchMock = vi.fn<typeof fetch>(async (input) => {
-      expect(String(input)).toBe('/api/v1/published-artifacts')
-      return jsonResponse({
+      expect(isPublishedArtifactsListGqlUrl(String(input))).toBe(true)
+      return jsonResponse(makePublishedArtifactsListingGqlEnvelope({
         artifacts: [
           {
             id: ARTIFACT_ID,
@@ -209,7 +213,7 @@ describe('WikiEmbedPicker', () => {
           },
         ],
         diagnostics: [],
-      })
+      }))
     })
     globalThis.fetch = fetchMock
 
@@ -229,7 +233,7 @@ describe('WikiEmbedPicker', () => {
 
   it('clears artifact list cleanly on workspace epoch change', async () => {
     globalThis.fetch = vi.fn<typeof fetch>(async () =>
-      jsonResponse({
+      jsonResponse(makePublishedArtifactsListingGqlEnvelope({
         artifacts: [
           {
             id: ARTIFACT_ID,
@@ -242,7 +246,7 @@ describe('WikiEmbedPicker', () => {
           },
         ],
         diagnostics: [],
-      }),
+      })),
     )
 
     render(
@@ -256,7 +260,7 @@ describe('WikiEmbedPicker', () => {
     expect(container.textContent).toContain('Old Workspace Artifact')
 
     resourceCache.clearAll()
-    globalThis.fetch = vi.fn<typeof fetch>(async () => jsonResponse({ artifacts: [], diagnostics: [] }))
+    globalThis.fetch = vi.fn<typeof fetch>(async () => jsonResponse(makePublishedArtifactsListingGqlEnvelope({ artifacts: [], diagnostics: [] })))
     bumpSessionEpoch()
     await flushUi(6)
     expect(container.textContent).not.toContain('Old Workspace Artifact')
@@ -288,7 +292,7 @@ describe('WikiEmbedPicker', () => {
     const fetchMock = vi.fn<typeof fetch>(async () => {
       calls += 1
       if (calls === 1) return jsonResponse({ error: 'not_found', message: 'no published artifacts route' }, 404)
-      return jsonResponse({ artifacts: [ARTIFACT_ROW], diagnostics: [] })
+      return jsonResponse(makePublishedArtifactsListingGqlEnvelope({ artifacts: [ARTIFACT_ROW], diagnostics: [] }))
     })
     globalThis.fetch = fetchMock
 

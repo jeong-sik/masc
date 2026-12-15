@@ -586,17 +586,22 @@ describe('MarkdownContent workspace media & rich embeds', () => {
           },
         }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
       }
-      if (url.endsWith('/api/v1/published-artifacts')) {
+      if (url.startsWith('/graphql') && url.includes('MarkdownEmbedRuntimeArtifactsQuery')) {
         return Promise.resolve(new Response(JSON.stringify({
-          artifacts: [
-            {
-              id: artId,
-              title: 'Latency Benchmark',
-              summary: 'p99 under 12ms',
-              format: 'html',
-              revision: 3,
+          data: {
+            publishedArtifacts: {
+              __typename: 'PublishedArtifactsListing',
+              artifacts: [
+                {
+                  artifactId: artId,
+                  title: 'Latency Benchmark',
+                  summary: 'p99 under 12ms',
+                  format: 'HTML',
+                  revision: 3,
+                },
+              ],
             },
-          ],
+          },
         }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
       }
       return Promise.resolve(new Response(null, { status: 404 }))
@@ -615,7 +620,7 @@ describe('MarkdownContent workspace media & rich embeds', () => {
       })
       expect(fetchMock).toHaveBeenCalledTimes(0)
 
-      // Authenticated admin: enriches all 3 wiki cards via ONE GraphQL wikiIndex fetch + 1 /api/v1/published-artifacts fetch
+      // Authenticated admin: enriches all 3 wiki cards via ONE GraphQL wikiIndex fetch + 1 GraphQL publishedArtifacts fetch
       authSession.value = makeSignedInSession({ role: 'admin' })
       act(() => {
         bumpSessionEpoch()
@@ -634,7 +639,7 @@ describe('MarkdownContent workspace media & rich embeds', () => {
       })
 
       const wikiCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes('MarkdownEmbedRuntimeWikiIndexQuery'))
-      const artCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes('/api/v1/published-artifacts'))
+      const artCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes('MarkdownEmbedRuntimeArtifactsQuery'))
       expect(wikiCalls).toHaveLength(1)
       expect(artCalls).toHaveLength(1)
     } finally {
@@ -647,9 +652,15 @@ describe('MarkdownContent workspace media & rich embeds', () => {
     vi.stubGlobal('IntersectionObserver', undefined)
     const artId = `artifact-${'e'.repeat(32)}`
     vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>((input) => {
-      if (String(input).endsWith('/api/v1/published-artifacts')) {
+      const url = String(input)
+      if (url.startsWith('/graphql') && url.includes('MarkdownEmbedRuntimeArtifactsQuery')) {
         return Promise.resolve(new Response(JSON.stringify({
-          artifacts: [{ id: artId, title: 'Member Report', format: 'markdown', revision: 1 }],
+          data: {
+            publishedArtifacts: {
+              __typename: 'PublishedArtifactsListing',
+              artifacts: [{ artifactId: artId, title: 'Member Report', summary: '', format: 'MARKDOWN', revision: 1 }],
+            },
+          },
         }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
       }
       return Promise.resolve(new Response(null, { status: 404 }))
@@ -694,11 +705,13 @@ describe('MarkdownContent workspace media & rich embeds', () => {
           data: { wikiIndex: { pages } },
         }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
       }
-      if (url.endsWith('/api/v1/published-artifacts')) {
+      if (url.startsWith('/graphql') && url.includes('MarkdownEmbedRuntimeArtifactsQuery')) {
         const artifacts = includeNewItems
-          ? [{ id: artId, title: 'Fresh Artifact', summary: 'Just published', format: 'markdown', revision: 1 }]
+          ? [{ artifactId: artId, title: 'Fresh Artifact', summary: 'Just published', format: 'MARKDOWN', revision: 1 }]
           : []
-        return Promise.resolve(new Response(JSON.stringify({ artifacts }), {
+        return Promise.resolve(new Response(JSON.stringify({
+          data: { publishedArtifacts: { __typename: 'PublishedArtifactsListing', artifacts } },
+        }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         }))

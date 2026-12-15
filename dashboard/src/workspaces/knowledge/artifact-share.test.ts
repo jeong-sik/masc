@@ -8,6 +8,11 @@ import { authSession, bumpSessionEpoch, currentSessionEpoch } from '../../core/a
 import { resourceCache } from '../../core/resource-cache'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import {
+  isPublishedArtifactDetailGqlUrl,
+  makePublishedArtifactDocumentGqlEnvelope,
+  parseGqlVariables,
+} from '../../test-support/published-artifacts-graphql'
 import { ArtifactShareControl, artifactShareUrl, changeArtifactShare, opensOnlyOnThisComputer } from './artifact-share'
 import type { ArtifactRevisionRef, ArtifactShareState } from './types'
 
@@ -89,14 +94,21 @@ function startServer(initial: Partial<Server> = {}): Server {
       const snapshot = { version: server.version, shared: server.shared }
       return reply({ id: ID, receipt: { ...receipt, outcome: 'applied', snapshot }, current: snapshot })
     }
-    if (url.includes(`/api/v1/published-artifacts/${ID}`)) {
-      server.reads.push(url)
-      if (server.failReads) return reply({ error: 'down' }, 500)
-      if (url.includes('?expected_base_path=')) server.onBoundRead?.()
-      return reply(
-        documentBody(server.shared, server.version, server.latest, server.omitShare), 200,
-        { 'x-masc-workspace-read': 'matched-v1' },
-      )
+    if (isPublishedArtifactDetailGqlUrl(url)) {
+      const vars = parseGqlVariables(url)
+      if (vars.artifactId === ID) {
+        server.reads.push(url)
+        if (server.failReads) return reply({ error: 'down' }, 500)
+        const isBound = typeof vars.expectedBasePath === 'string' && typeof vars.expectedMascRoot === 'string'
+        if (isBound) server.onBoundRead?.()
+        return reply(
+          makePublishedArtifactDocumentGqlEnvelope({
+            ...documentBody(server.shared, server.version, server.latest, server.omitShare),
+            workspaceMatched: isBound,
+          }),
+          200,
+        )
+      }
     }
     return reply({}, 404)
   }))

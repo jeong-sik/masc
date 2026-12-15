@@ -154,6 +154,24 @@ function isTaskVerificationsRead(url: string, init?: RequestInit): boolean {
   return asked.includes('TaskVerificationsReadQuery')
 }
 
+function isPublishedArtifactsRead(url: string, init?: RequestInit): boolean {
+  if (!url.startsWith('/graphql')) return false
+  const asked = typeof init?.body === 'string' ? init.body : url
+  return asked.includes('PublishedArtifactsListQuery')
+}
+
+function gqlPublishedArtifacts() {
+  return jsonResponse({
+    data: {
+      publishedArtifacts: {
+        __typename: 'PublishedArtifactsListing',
+        artifacts: [],
+        diagnostics: [],
+      },
+    },
+  })
+}
+
 function gqlVerificationRequest(overrides: Record<string, unknown> = {}) {
   return {
     requestId: 'vr-1',
@@ -759,6 +777,9 @@ describe('workspaces/work', () => {
           reads.verification += 1
           return gqlVerificationRequests()
         }
+        if (isPublishedArtifactsRead(url, init)) {
+          return gqlPublishedArtifacts()
+        }
         if (url.startsWith('/graphql')) {
           reads.goals += 1
           return goalsReply()
@@ -1156,6 +1177,9 @@ describe('workspaces/work', () => {
           if (++reads.verification === 1) await firstReads
           return gqlVerificationRequests({}, verificationStatus)
         }
+        if (isPublishedArtifactsRead(url, init)) {
+          return gqlPublishedArtifacts()
+        }
         if (url.startsWith('/graphql')) {
           const revision = ++reads.goals
           if (revision === 1) await firstReads
@@ -1307,6 +1331,7 @@ describe('workspaces/work', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (isGoalsVerificationRead(url, init)) return (await verification).clone()
+      if (isPublishedArtifactsRead(url, init)) return gqlPublishedArtifacts()
       if (url.startsWith('/graphql')) {
         goalReads += 1
         return gqlGoals([goal])

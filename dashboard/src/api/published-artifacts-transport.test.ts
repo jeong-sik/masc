@@ -52,12 +52,21 @@ it.each([['share', 200, 30_000], ['share', 409, 30_000], ['publication', 200, 30
     const started = new Promise<void>(resolve => { bodyStarted = resolve })
     const fetchMock = vi.fn(async (_path: string, init: RequestInit) => {
       const signal = init.signal!
-      const response = { ok: status === 200, status, statusText: '', headers: new Headers(), clone: () => response, text: () => {
+      const stalledBody = () => {
         bodyStarted()
-        return new Promise<string>((_resolve, reject) => {
+        return new Promise<never>((_resolve, reject) => {
           signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true })
         })
-      } } as Response
+      }
+      const response = {
+        ok: status === 200,
+        status,
+        statusText: '',
+        headers: new Headers(),
+        clone: () => response,
+        text: stalledBody,
+        json: stalledBody,
+      } as unknown as Response
       return response
     })
     vi.stubGlobal('fetch', fetchMock)
@@ -82,14 +91,22 @@ it.each([['share', 200, 30_000], ['share', 409, 30_000], ['publication', 200, 30
 it('keeps caller cancellation connected to a normal artifact read body', async () => {
   let bodyStarted!: () => void
   const started = new Promise<void>(resolve => { bodyStarted = resolve })
-  const fetchMock = vi.fn(async (_path: string, init: RequestInit) => ({
-    ok: true, status: 200, statusText: 'OK', text: () => {
+  const fetchMock = vi.fn(async (_path: string, init: RequestInit) => {
+    const stalledBody = () => {
       bodyStarted()
-      return new Promise<string>((_resolve, reject) => {
+      return new Promise<never>((_resolve, reject) => {
         init.signal!.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true })
       })
-    },
-  }) as Response)
+    }
+    return {
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      headers: new Headers(),
+      text: stalledBody,
+      json: stalledBody,
+    } as unknown as Response
+  })
   vi.stubGlobal('fetch', fetchMock)
   const controller = new AbortController()
   const request = fetchPublishedArtifact(operation.id, undefined, controller.signal)

@@ -633,12 +633,24 @@ export function isRouteLockedForSession(access: RouteAccess, session: AuthSessio
 
 // ── Reactive Hash Router ────────────────────────────────────────────────
 
-function readCurrentHash(): string {
-  if (typeof window === 'undefined') return '#/lanes'
-  return window.location.hash || '#/lanes'
+function readLocationRoute(canonicalize = false): ResolvedRoute {
+  if (typeof window === 'undefined') return resolveRoute('#/lanes')
+  const route = resolveRoute(window.location.hash || '#/lanes')
+  if (route.path !== ROUTE.runtimeLanes || route.query.mode !== undefined) return route
+
+  // Older bookmarks placed mode before the hash. Consume it once so a later
+  // visit to Model Routing still opens the user's chosen tab.
+  const url = new URL(window.location.href)
+  if (url.searchParams.get('mode')?.toLowerCase() !== 'fusion') return route
+  if (canonicalize) {
+    url.searchParams.delete('mode')
+    url.hash = patchbayPath()
+    window.history.replaceState(window.history.state, '', url)
+  }
+  return resolveRoute(patchbayPath())
 }
 
-const currentRouteSignal = signal<ResolvedRoute>(resolveRoute(readCurrentHash()))
+const currentRouteSignal = signal<ResolvedRoute>(readLocationRoute())
 export const currentRoute: ReadonlySignal<ResolvedRoute> = currentRouteSignal
 
 let hashListenerInstalled = false
@@ -671,7 +683,7 @@ export function initAPlusRouter(): () => void {
   if (typeof window === 'undefined') return () => {}
 
   const syncFromLocation = () => {
-    currentRouteSignal.value = resolveRoute(readCurrentHash())
+    currentRouteSignal.value = readLocationRoute(true)
   }
   syncFromLocation()
 

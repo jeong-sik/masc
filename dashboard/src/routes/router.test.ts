@@ -9,6 +9,7 @@ import {
   TRUNK_NAV,
   currentRoute,
   evaluateRouteAccess,
+  initAPlusRouter,
   isRouteLockedForSession,
   navigate,
   resetRouterForTests,
@@ -248,6 +249,35 @@ describe('Proposal A+ declarative router & RBAC manifest', () => {
     const offered = buildPaletteCommands(adminSession).map((c) => c.id)
     expect(offered).toContain('route:knowledge-memory')
     expect(offered).toContain('route:obs-prompts')
+  })
+
+  it('opens a pre-hash Fusion bookmark once without overriding a later routing choice', () => {
+    const original = window.location.href
+    window.history.replaceState(null, '', '?win=7d&mode=Fusion#/runtime/lanes')
+    const stop = initAPlusRouter()
+    try {
+      expect(currentRoute.peek()).toMatchObject({ workspace: 'lanes', query: { view: 'patchbay' } })
+      expect(new URLSearchParams(window.location.search).get('win')).toBe('7d')
+      navigate('/runtime/lanes')
+      window.dispatchEvent(new Event('hashchange'))
+      expect(currentRoute.peek().path).toBe('/observability/model-lanes')
+      expect(new URLSearchParams(window.location.search).has('mode')).toBe(false)
+    } finally {
+      stop()
+      window.history.replaceState(null, '', original)
+    }
+  })
+
+  it('honors an explicit hash mode before the old page query', () => {
+    const original = window.location.href
+    window.history.replaceState(null, '', '?mode=fusion#/runtime/lanes?mode=exact')
+    const stop = initAPlusRouter()
+    try {
+      expect(currentRoute.peek()).toMatchObject({ subroute: 'model-lanes', query: { mode: 'exact' } })
+    } finally {
+      stop()
+      window.history.replaceState(null, '', original)
+    }
   })
 
   it('syncs navigate() into currentRoute and window.location.hash', () => {

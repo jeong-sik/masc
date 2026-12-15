@@ -80,6 +80,10 @@ val note_read_without_reset : scope:scope -> unit
     answers the question that refusal leaves: {!answered_rest} reports it, so
     another read is not asked for the same scope while that rest lasts. *)
 
+val note_read_without_reset_at : now:float -> scope:scope -> unit
+(** Record the instant the provider answered. A report observer may
+    publish a later answer before this rest reaches the store. *)
+
 val note_observed_exhausted_at : now:float -> scope:scope -> source:refusal -> unit
 (** {!note_observed_exhausted} with the moment of observation given as [now]
     instead of read from the wall clock.
@@ -112,7 +116,9 @@ val observed_payment : scope:scope -> now:float -> payment_observation option
 
 val payment_answered : payment_observation -> unit
 (** Retire only this observation when a small request answers. A newer
-    observation on the same account belongs to its own request. *)
+    observation on the same account belongs to its own request. An older
+    refusal cannot reinstate this observation. A new refusal at the same
+    instant is independent and can start a rest. *)
 
 val is_exhausted : scope:scope -> now:float -> bool
 (** Whether ordering should hold [scope] back at [now] — a stated window or

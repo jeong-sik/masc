@@ -2489,6 +2489,23 @@ let test_record_rests_a_scope_by_its_source () =
       (Runtime_quota_window.is_exhausted ~scope:other_use ~now:room_now))
 ;;
 
+let test_late_report_keeps_its_observation_time () =
+  let module Q = Runtime_quota_window in
+  Q.reset_for_testing ();
+  Fun.protect ~finally:Q.reset_for_testing @@ fun () ->
+  let scope = fresh_scope "late-spent-report" in
+  let spent = report_of Usage.Ollama_balance_read [ gating (Usage.Percent 100) ] in
+  Q.note_succeeded_at ~scope ~answered_at:11.;
+  Usage.record ~scope ~observed_at:10. spent;
+  check bool "a delayed report cannot overtake the sibling's answer" false
+    (Q.is_exhausted ~scope ~now:11.);
+  Usage.record ~scope ~observed_at:12. spent;
+  check bool "a newer report rests the account" true (Q.is_exhausted ~scope ~now:12.);
+  let cap = Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec () in
+  check bool "the rest expires relative to the report" false
+    (Q.is_exhausted ~scope ~now:(12. +. cap))
+;;
+
 let test_record_without_a_reset_rests_until_a_success () =
   Runtime_quota_window.reset_for_testing ();
   Fun.protect ~finally:Runtime_quota_window.reset_for_testing (fun () ->
@@ -2599,6 +2616,8 @@ let () =
             test_scope_room_when_one_spent_window_refuses
         ; test_case "record rests a scope by its source" `Quick
             test_record_rests_a_scope_by_its_source
+        ; test_case "a late report keeps its observation time" `Quick
+            test_late_report_keeps_its_observation_time
         ; test_case "a spent window with no reset rests until a success" `Quick
             test_record_without_a_reset_rests_until_a_success
         ; test_case "sparse sources are left to their refusals" `Quick

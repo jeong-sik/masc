@@ -94,20 +94,24 @@ let mu = Stdlib.Mutex.create ()
    the catalog with no outstanding calls may be collected. Only an
    active window participates in a read, even if the clock moves back.
    Callers hold [mu] across both stores. *)
-module Expired = Ephemeron.K1.Make (Scope)
-let expired = Expired.create 4
+module Retired = Ephemeron.K1.Make (Scope)
+let retired = Retired.create 4
 let latest scope =
   match Hashtbl.find_opt windows scope with
   | Some _ as current -> current
-  | None -> Expired.find_opt expired scope
+  | None -> Retired.find_opt retired scope
 
 let install scope window =
-  Expired.remove expired scope;
+  Retired.remove retired scope;
   Hashtbl.replace windows scope window
+
+let retire scope window =
+  Hashtbl.remove windows scope;
+  Retired.replace retired scope window
 
 let forget scope =
   Hashtbl.remove windows scope;
-  Expired.remove expired scope
+  Retired.remove retired scope
 
 let eligible noted boundary =
   Runtime_standing_laws.Publication.eligible
@@ -165,7 +169,8 @@ let note_observed ~scope cause =
   note_observed_at ~now:(Unix.gettimeofday ()) ~scope cause
 
 let note_observed_exhausted ~scope ~source = note_observed ~scope (Refused source)
-let note_read_without_reset ~scope = note_observed ~scope Usage_read
+let note_read_without_reset_at ~now ~scope = note_observed_at ~now ~scope Usage_read
+let note_read_without_reset ~scope = note_read_without_reset_at ~now:(Unix.gettimeofday ()) ~scope
 
 let note_observed_exhausted_at ~now ~scope ~source =
   note_observed_at ~now ~scope (Refused source)
@@ -194,8 +199,7 @@ let live_entry ~scope ~now =
     if Float.compare now resets_at < 0
     then Some window
     else begin
-      Hashtbl.remove windows scope;
-      Expired.replace expired scope window;
+      retire scope window;
       None
     end
 
@@ -214,9 +218,9 @@ let payment_answered (scope, observed) =
      while the request was on the wire. Each write installs a fresh entry. *)
   let cleared =
     Stdlib.Mutex.protect mu (fun () ->
-      match latest scope with
+      match Hashtbl.find_opt windows scope with
       | Some current when current == observed ->
-        forget scope;
+        retire scope current;
         true
       | Some _ | None -> false)
   in
@@ -389,4 +393,4 @@ let scope_of_credential ~provider_id (credential : Runtime_schema.credential opt
   | Some (Runtime_schema.Inline _) | None -> intern (Provider_row provider_id)
 
 let reset_for_testing () =
-  Stdlib.Mutex.protect mu (fun () -> Hashtbl.reset windows; Expired.reset expired; Answers.reset ())
+  Stdlib.Mutex.protect mu (fun () -> Hashtbl.reset windows; Retired.reset retired; Answers.reset ())

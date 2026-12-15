@@ -5580,6 +5580,28 @@ let test_a_turn_cancelled_during_the_read_still_records_the_refusal () =
         [ glm ] (reported ()))
 ;;
 
+let test_usage_observer_preserves_the_response_clock () =
+  with_refusal_lane ~toml:runtime_toml_resting_head_then_glm (fun () ->
+    let refused = Option.get (Runtime.get_runtime_by_id "other.test_model") in
+    let scope = Runtime_instance.quota_scope_of_runtime refused in
+    let http = Option.get (Usage_read.http_read_of_runtime refused) in
+    let module Usage = Runtime_provider_usage_window in
+    let answered = ref false in
+    Fun.protect ~finally:(fun () ->
+      Usage.set_record_observer (fun ~scope:_ ~observed_at:_ _ -> ())) @@ fun () ->
+    Usage.set_record_observer (fun ~scope:seen ~observed_at _ ->
+      if Runtime_quota_window.scope_equal scope seen then (
+        answered := true;
+        Runtime_quota_window.note_succeeded_at ~scope ~answered_at:observed_at));
+    let fetch ~api_key:_ _ = Ok zai_spent_five_hour_body_without_reset in
+    (match Usage_read.read_after_account_refusal ~fetch ~scope http with
+     | Ok Spent_without_reset -> ()
+     | _ -> Alcotest.fail "expected usage without a reset");
+    Alcotest.(check bool) "a sibling answered while recording the report" true !answered;
+    Alcotest.(check bool) "a late rest cannot cross that answer" false
+      (Runtime_quota_window.is_exhausted ~scope ~now:(Unix.gettimeofday ())))
+;;
+
 (* The seams of the production read: no Eio context, a raising GET, one read
    per scope at a time that a second caller waits for, and no second read once
    the scope rests. *)
@@ -12178,6 +12200,8 @@ let () =
           Alcotest.test_case "a turn cancelled during the read still records the refusal"
             `Quick
             test_a_turn_cancelled_during_the_read_still_records_the_refusal;
+          Alcotest.test_case "a usage observer cannot move the response clock" `Quick
+            test_usage_observer_preserves_the_response_clock;
           Alcotest.test_case "the read after a 403 skips and contains its failures" `Quick
             test_the_read_after_a_403_skips_and_contains_its_failures;
           Alcotest.test_case "the read after a 403 does not refresh a credential" `Quick

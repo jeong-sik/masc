@@ -680,7 +680,7 @@ let rest_on_account_refusal_read ~scope ~observed_at read =
   in
   (match read with
    | Spent_until resets_at -> Runtime_quota_window.note_read_spent_until ~scope ~resets_at
-   | Spent_without_reset -> Runtime_quota_window.note_read_without_reset ~scope
+   | Spent_without_reset -> Runtime_quota_window.note_read_without_reset_at ~now:observed_at ~scope
    | No_window_spent -> ());
   read
 ;;

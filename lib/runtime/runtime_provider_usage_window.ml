@@ -1707,7 +1707,7 @@ let scope_room ~coverage ~now (held : recorded list) =
 let rest_scope ~scope ~coverage ~now held =
   match scope_room ~coverage ~now held with
   | Spent_until resets_at -> Runtime_quota_window.note_read_spent_until ~scope ~resets_at
-  | Spent_without_reset -> Runtime_quota_window.note_read_without_reset ~scope
+  | Spent_without_reset -> Runtime_quota_window.note_read_without_reset_at ~now ~scope
   | No_gating_window | Room_left -> ()
 ;;
 

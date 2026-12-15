@@ -78,3 +78,6 @@ Print Assumptions Composition.Finalize.exact_between_deadlines.
 Print Assumptions Composition.Visit.projection.
 Print Assumptions Composition.Visit.refused_then_interrupted.
 Print Assumptions Composition.Visit.answered_then_interrupted.
+Print Assumptions Composition.QuotaRead.settled_probe.
+Print Assumptions Composition.QuotaRead.usage_after_observer.
+Print Assumptions Composition.QuotaRead.observer_retimestamp_mutant.

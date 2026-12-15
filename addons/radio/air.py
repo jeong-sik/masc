@@ -1218,6 +1218,17 @@ class AirEngine:
                 return None, row, start, end
         return scheduled, row, start, end
 
+    def show_handover(self, ch: ChannelConfig, st: StationConfig, slot_start: float) -> dict | None:
+        """What the programme before `slot_start` hands to the one starting then.
+
+        After a reading slot, with any empty hours after it, that is the slot's
+        last book and song: the presenter before the reading signed off hours earlier.
+        """
+        prior = ch.previous_show(slot_start, st.tz())
+        if prior is not None and prior[0].format is SlotFormat.READING:
+            return self.store.reading_handover(ch.id, prior[1], slot_start)
+        return self.store.previous_show_handover(ch.id, slot_start)
+
     def active_shift(self, host: str | None, now: float) -> dict | None:
         row = self.store.active_shift_for_host(host, now) if host else None
         if not row:
@@ -2310,7 +2321,7 @@ class AirEngine:
             skey = self._shift_cue("start", shift_row)
             if self._last_shift_start_key.get(ch.id) != skey:
                 self._last_shift_start_key[ch.id] = skey
-                handover = self.store.previous_show_handover(ch.id, slot_start)
+                handover = self.show_handover(ch, st, slot_start)
                 self.store.enqueue_signal(
                     binding=self._host_binding(active_host),
                     kind=SignalKind.SHIFT_START,

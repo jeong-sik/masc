@@ -914,7 +914,7 @@ class RadioWorker:
             remaining_track = max(0, int(round(float(cur["ends_at"]) - now)))
 
         shift_remaining_min = max(0, int((slot_end - now + 59) // 60)) if slot_end > now else 0
-        handover = self.store.previous_show_handover(ch.id, slot_start)
+        handover = self.air.show_handover(ch, st, slot_start)
         if handover is not None:
             _, prior_start, prior_end = ch.current_show(slot_start - 1, tz)
             handover["panel_recap"] = self.store.panel_recap(ch.id, prior_start, prior_end)

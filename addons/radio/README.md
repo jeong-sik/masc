@@ -200,7 +200,9 @@ participating Keepers through Patchbay cables.
   interruption or withdrawal of the opening. Later answers cannot replace it.
   A started clip gives no guarantee of playback on a listener's device.
   A handover in `channel.active_shift.previous_show_handover` also includes
-  the preceding slot's `panel_recap` for review.
+  the preceding slot's `panel_recap` for review. After a reading slot, with any
+  empty hours after it, it names no presenter; `last_reading` and `last_track`
+  are the last book and song since that slot began.
 - **Keeper ↔ Human operator bridge (`radio_ask_human`, `radio_human_requests`, `radio_human_reply`)**:
   Autonomous Keepers can request editorial approvals, rights clearances, custom
   assets, or live answers from the human operator; replies are strictly gated to

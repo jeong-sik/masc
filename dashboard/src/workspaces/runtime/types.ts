@@ -14,7 +14,6 @@ import {
   isJsonRecord,
 } from '../../lib/wire-decode'
 import {
-  apiGet,
   authSession,
   canAccessMemberWorkspace,
   currentSessionEpoch,
@@ -30,9 +29,8 @@ import {
   type ObserverFrame,
 } from '../../core'
 import {
-  laneRunsQuery,
-  parseLaneRunResponse,
-  parseLaneRunsResponse,
+  fetchLaneRunDetailGql,
+  fetchLaneRunsPageGql,
   type LaneRunRecord,
   type LaneRunsQuery,
   type LaneRunsResponse,
@@ -345,20 +343,20 @@ export async function loadRuntimeResolved(
   return fetchRuntimeResolvedRelay(signal)
 }
 
-/** One page of GET /api/v1/dashboard/exact-lane-runs, every run kind decoded. */
+/** One page of `Query.laneRunsPage`, every run kind decoded. */
 export function loadLaneRunsPage(
   query: LaneRunsQuery,
   signal: AbortSignal,
 ): Promise<Result<LaneRunsResponse, ApiError>> {
-  return apiGet(`/api/v1/dashboard/exact-lane-runs?${laneRunsQuery(query)}`, { signal, decode: parseLaneRunsResponse })
+  return fetchLaneRunsPageGql(query, signal)
 }
 
-/** One opened run of GET /api/v1/dashboard/exact-lane-runs/:run_id, payloads included. */
+/** One opened run of `Query.laneRun(runId:)`, payloads included. */
 export function loadLaneRun(
   runId: string,
   signal: AbortSignal,
 ): Promise<Result<LaneRunRecord, ApiError>> {
-  return apiGet(`/api/v1/dashboard/exact-lane-runs/${encodeURIComponent(runId)}`, { signal, decode: parseLaneRunResponse })
+  return fetchLaneRunDetailGql(runId, signal)
 }
 
 export interface SetupIntegration {

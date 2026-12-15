@@ -23,20 +23,269 @@
 import { html } from '../../lib/html'
 import { Fragment, useEffect, useState } from 'react'
 import { createTwoFilesPatch } from 'diff'
-import { apiGet, resourceCache, sessionEpoch } from '../../core'
+import { graphql } from 'relay-runtime'
+import { resourceCache, sessionEpoch } from '../../core'
+import { fetchRelayQuery } from '../../core/relay-environment'
+import type { ApiError } from '../../core/transport'
+import { err, ok, type Result } from '../../lib/result'
+import type {
+  PresetDetailQuery,
+  PresetDetailQuery$data,
+} from '../../__generated__/PresetDetailQuery.graphql'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
 import { Chip } from './prompt-chip'
 import { DefaultPromptsLine } from './preset-restore-report'
 import { noteStyle } from './prompt-styles'
-import { AUTOSAVE_PRESET, decodePresetShow, type PresetShow, type PresetSnapshot } from './presets-wire'
+import {
+  AUTOSAVE_PRESET,
+  type DefaultPrompts,
+  type PresetShow,
+  type PresetSnapshot,
+} from './presets-wire'
 import type { PromptCatalog } from './prompts-wire'
+
+export const presetDetailQuery = graphql`
+  query PresetDetailQuery($name: String!) {
+    preset(name: $name) {
+      __typename
+      ... on PresetDetailFound {
+        directory
+        preset {
+          name
+          description
+          createdAt
+          preservedLaneSettings {
+            lane
+            setting
+          }
+          skippedLanes {
+            lane
+            reason
+          }
+          promptOverrides {
+            key
+            value
+            bytes
+            templateVariables
+          }
+          instructions {
+            keeperFile
+            bytes
+            text
+          }
+          assignments {
+            keeper
+            runtime
+          }
+          lanes {
+            laneId
+            available
+            enabled
+            slots
+            cliSlots
+            maxOutputTokens {
+              state
+              value
+            }
+            thinking {
+              state
+              value
+            }
+          }
+        }
+        savedSettings {
+          status
+          reason
+        }
+        defaultPrompts {
+          status
+          changes {
+            key
+            savedSha256
+            currentSha256
+          }
+        }
+      }
+      ... on PresetDetailNotFound {
+        name
+      }
+      ... on PresetDetailUnavailable {
+        name
+        reason
+      }
+    }
+  }
+`
+
+function decodeError(message: string): ApiError {
+  return { kind: 'decode', status: null, code: 'decode', message, retryable: false }
+}
+
+function mapIntSetting(
+  setting: { readonly state: string; readonly value: number | null | undefined },
+  context: string,
+): Result<number | null | undefined, ApiError> {
+  switch (setting.state) {
+    case 'UNRECORDED':
+      return ok(undefined)
+    case 'CLEARED':
+      return ok(null)
+    case 'VALUE':
+      if (typeof setting.value !== 'number' || !Number.isSafeInteger(setting.value)) {
+        return err(decodeError(`${context}.value must be a safe integer when state is VALUE`))
+      }
+      return ok(setting.value)
+    default:
+      return err(decodeError(`Unknown ${context}.state: ${setting.state}`))
+  }
+}
+
+function mapBoolSetting(
+  setting: { readonly state: string; readonly value: boolean | null | undefined },
+  context: string,
+): Result<boolean | null | undefined, ApiError> {
+  switch (setting.state) {
+    case 'UNRECORDED':
+      return ok(undefined)
+    case 'CLEARED':
+      return ok(null)
+    case 'VALUE':
+      if (typeof setting.value !== 'boolean') {
+        return err(decodeError(`${context}.value must be a boolean when state is VALUE`))
+      }
+      return ok(setting.value)
+    default:
+      return err(decodeError(`Unknown ${context}.state: ${setting.state}`))
+  }
+}
+
+export function mapPresetDetailResult(
+  result: PresetDetailQuery$data['preset'],
+): Result<PresetShow, ApiError> {
+  switch (result.__typename) {
+    case 'PresetDetailNotFound':
+      return err({
+        kind: 'not_found',
+        status: 404,
+        code: 'preset_not_found',
+        message: `Preset not found: ${result.name}`,
+        retryable: false,
+      })
+    case 'PresetDetailUnavailable':
+      return err({
+        kind: 'server',
+        status: 500,
+        code: 'preset_unavailable',
+        message: result.reason,
+        retryable: false,
+      })
+    case 'PresetDetailFound': {
+      let savedSettings: PresetShow['saved_settings']
+      switch (result.savedSettings.status) {
+        case 'MATCHES':
+          savedSettings = { status: 'matches' }
+          break
+        case 'DIFFERS':
+          savedSettings = { status: 'differs' }
+          break
+        case 'UNAVAILABLE':
+          if (typeof result.savedSettings.reason !== 'string') {
+            return err(decodeError('PresetSavedSettings.reason is required when status is UNAVAILABLE'))
+          }
+          savedSettings = { status: 'unavailable', reason: result.savedSettings.reason }
+          break
+        default:
+          return err(decodeError(`Unknown PresetSavedSettingsStatus: ${String(result.savedSettings.status)}`))
+      }
+      let defaultPrompts: DefaultPrompts
+      switch (result.defaultPrompts.status) {
+        case 'UNKNOWN':
+          defaultPrompts = { status: 'unknown' }
+          break
+        case 'MATCHES':
+          defaultPrompts = { status: 'matches' }
+          break
+        case 'DIFFERS':
+          defaultPrompts = {
+            status: 'differs',
+            changes: result.defaultPrompts.changes.map((c) => ({
+              key: c.key,
+              saved_sha256: c.savedSha256 ?? null,
+              current_sha256: c.currentSha256 ?? null,
+            })),
+          }
+          break
+        default:
+          return err(decodeError(`Unknown PresetDefaultPromptsStatus: ${String(result.defaultPrompts.status)}`))
+      }
+      const lanes: PresetSnapshot['lanes'][number][] = []
+      for (let i = 0; i < result.preset.lanes.length; i += 1) {
+        const lane = result.preset.lanes[i]!
+        const maxTokens = mapIntSetting(lane.maxOutputTokens, `preset.lanes[${i}].maxOutputTokens`)
+        if (!maxTokens.ok) return maxTokens
+        const thinking = mapBoolSetting(lane.thinking, `preset.lanes[${i}].thinking`)
+        if (!thinking.ok) return thinking
+        lanes.push({
+          id: lane.laneId,
+          available: lane.available,
+          enabled: lane.enabled,
+          slots: [...lane.slots],
+          cli_slots: [...lane.cliSlots],
+          ...(maxTokens.value !== undefined ? { max_output_tokens: maxTokens.value } : {}),
+          ...(thinking.value !== undefined ? { thinking: thinking.value } : {}),
+        })
+      }
+      return ok({
+        ok: true,
+        directory: result.directory,
+        saved_settings: savedSettings,
+        default_prompts: defaultPrompts,
+        preset: {
+          name: result.preset.name,
+          description: result.preset.description,
+          created_at: result.preset.createdAt,
+          preserved_lane_settings: result.preset.preservedLaneSettings.map((s) => ({
+            lane: s.lane,
+            setting: s.setting,
+          })),
+          skipped_lanes: result.preset.skippedLanes.map((s) => ({
+            lane: s.lane,
+            reason: s.reason,
+          })),
+          prompt_overrides: result.preset.promptOverrides.map((o) => ({
+            key: o.key,
+            value: o.value,
+            bytes: o.bytes,
+            template_variables: [...o.templateVariables],
+          })),
+          instructions: result.preset.instructions.map((ins) => ({
+            keeper_file: ins.keeperFile,
+            bytes: ins.bytes,
+            text: ins.text,
+          })),
+          assignments: result.preset.assignments.map((a) => ({
+            keeper: a.keeper,
+            runtime: a.runtime,
+          })),
+          lanes,
+        },
+      })
+    }
+    default:
+      return err(decodeError(`Unknown PresetDetailResult variant: ${String(result.__typename)}`))
+  }
+}
 
 export const presetShowCacheKey = (name: string) => `runtime:preset:${name}`
 
 export function loadPresetShow(name: string, reason: 'mount' | 'manual') {
   return resourceCache.fetch<PresetShow>(
     presetShowCacheKey(name),
-    (signal) => apiGet<PresetShow>(`/api/v1/presets/show?name=${encodeURIComponent(name)}`, { signal, decode: decodePresetShow }),
+    async (signal) => {
+      const res = await fetchRelayQuery<PresetDetailQuery>(presetDetailQuery, { name }, { signal })
+      if (!res.ok) return res
+      return mapPresetDetailResult(res.value.preset)
+    },
     { ttlMs: 30_000, topics: ['presets'], reason },
   )
 }

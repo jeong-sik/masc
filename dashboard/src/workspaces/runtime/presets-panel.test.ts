@@ -9,6 +9,7 @@ import { runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-gener
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { RuntimeWorkspace } from './index'
+import { decodePresetShow } from './presets-wire'
 import { committedRuntime, listing, manifest, restored, show } from './presets-wire.test-fixture'
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -70,6 +71,59 @@ function gqlPresetsListing(names: readonly string[], unreadable: readonly unknow
   }
 }
 
+function gqlPresetDetail(raw: ReturnType<typeof show>) {
+  const rest = decodePresetShow(raw)
+  const mapOptInt = (v: number | null | undefined) =>
+    v === undefined ? { state: 'UNRECORDED', value: null } : v === null ? { state: 'CLEARED', value: null } : { state: 'VALUE', value: v }
+  const mapOptBool = (v: boolean | null | undefined) =>
+    v === undefined ? { state: 'UNRECORDED', value: null } : v === null ? { state: 'CLEARED', value: null } : { state: 'VALUE', value: v }
+  return {
+    __typename: 'PresetDetailFound',
+    directory: rest.directory,
+    preset: {
+      name: rest.preset.name,
+      description: rest.preset.description,
+      createdAt: rest.preset.created_at,
+      preservedLaneSettings: rest.preset.preserved_lane_settings,
+      skippedLanes: rest.preset.skipped_lanes,
+      promptOverrides: rest.preset.prompt_overrides.map(o => ({
+        key: o.key,
+        value: o.value,
+        bytes: o.bytes,
+        templateVariables: o.template_variables,
+      })),
+      instructions: rest.preset.instructions.map(i => ({
+        keeperFile: i.keeper_file,
+        bytes: i.bytes,
+        text: i.text,
+      })),
+      assignments: rest.preset.assignments,
+      lanes: rest.preset.lanes.map(l => ({
+        laneId: l.id,
+        available: l.available,
+        enabled: l.enabled,
+        slots: l.slots,
+        cliSlots: l.cli_slots,
+        maxOutputTokens: mapOptInt(l.max_output_tokens),
+        thinking: mapOptBool(l.thinking),
+      })),
+    },
+    savedSettings: rest.saved_settings.status === 'unavailable'
+      ? { status: 'UNAVAILABLE', reason: rest.saved_settings.reason }
+      : { status: rest.saved_settings.status.toUpperCase(), reason: null },
+    defaultPrompts: rest.default_prompts.status === 'differs'
+      ? {
+          status: 'DIFFERS',
+          changes: rest.default_prompts.changes.map(c => ({
+            key: c.key,
+            savedSha256: c.saved_sha256,
+            currentSha256: c.current_sha256,
+          })),
+        }
+      : { status: rest.default_prompts.status.toUpperCase(), changes: [] },
+  }
+}
+
 interface Post { readonly url: string; readonly body: unknown }
 
 interface Serve {
@@ -80,8 +134,12 @@ interface Serve {
 }
 
 function serve(options: Serve | Serve['answer']) {
-  const { answer, catalog = CATALOG, unreadable = [], showOf = (name: string) => jsonResponse(show(name)) } =
-    typeof options === 'function' ? { answer: options } : options
+  const {
+    answer,
+    catalog = CATALOG,
+    unreadable = [],
+    showOf = (name: string) => jsonResponse({ data: { preset: gqlPresetDetail(show(name)) } }),
+  } = typeof options === 'function' ? { answer: options } : options
   const posts: Post[] = []
   const reads: string[] = []
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -100,8 +158,13 @@ function serve(options: Serve | Serve['answer']) {
       reads.push('/api/v1/presets')
       return jsonResponse({ data: { presets: gqlPresetsListing(['default', '_autosave', 'night'], unreadable) } })
     }
+    if (op === 'PresetDetailQuery') {
+      const vars = JSON.parse(new URL(url, 'http://localhost').searchParams.get('variables') ?? '{}') as { name?: string }
+      const name = vars.name ?? ''
+      reads.push(`/api/v1/presets/show?name=${encodeURIComponent(name)}`)
+      return showOf(name)
+    }
     reads.push(url)
-    if (url.startsWith('/api/v1/presets/show?name=')) return showOf(decodeURIComponent(url.split('=')[1]!))
     return jsonResponse({})
   }) as typeof fetch
   return { posts, reads: (url: string) => reads.filter(r => r === url).length }
@@ -115,10 +178,14 @@ function failReadsAfterWrite(url: string) {
     if (init?.method === 'POST') wrote = true
     const raw = String(input)
     const op = graphqlOp(raw)
+    const presetShowName = op === 'PresetDetailQuery'
+      ? (JSON.parse(new URL(raw, 'http://localhost').searchParams.get('variables') ?? '{}') as { name?: string }).name
+      : undefined
     const matches =
       raw === url
       || (url === '/api/v1/prompts' && op === 'PromptsTabCatalogQuery')
       || (url === '/api/v1/presets' && op === 'PresetsPanelListingQuery')
+      || (presetShowName !== undefined && url === `/api/v1/presets/show?name=${encodeURIComponent(presetShowName)}`)
     if (wrote && matches) throw new TypeError('Failed to fetch')
     return served(input, init)
   }) as typeof fetch
@@ -199,11 +266,18 @@ describe('Runtime → Prompts → 프리셋', () => {
     expect(text()).toContain('max_output_tokens: 지움 · thinking: 지움')
   })
 
-  it('says why when the preset on the list cannot be read', async () => {
-    serve({ answer: () => jsonResponse({}), showOf: () => jsonResponse({ ok: false, error: 'manifest names night, directory is default' }, 404) })
+  it('says why when the preset on the list is absent or cannot be read', async () => {
+    serve({
+      answer: () => jsonResponse({}),
+      showOf: (name) => name === 'night'
+        ? jsonResponse({ data: { preset: { __typename: 'PresetDetailUnavailable', name, reason: 'manifest names night, directory is default' } } })
+        : jsonResponse({ data: { preset: { __typename: 'PresetDetailNotFound', name } } }),
+    })
     mount()
     await pick('default')
     await vi.waitFor(() => expect(container.querySelector('[data-testid="preset-absent"]')).not.toBeNull())
+    await pick('night')
+    await vi.waitFor(() => expect(container.textContent).toContain('manifest names night, directory is default'))
   })
 
   it('creates a preset, and replaces one only after the operator says so', async () => {

@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  encodeLaneRunCursor,
   fetchExactLaneRuns,
+  fetchLaneRunDetailGql,
   laneRunsQuery,
   parseExactLaneRunResponse,
   parseExactLaneRunsResponse,
@@ -9,9 +11,11 @@ import {
   parseRunningLaneRunsResponse,
 } from './dashboard-exact-lane-runs'
 import { clearStoredToken, setStoredToken } from './core'
+import { resetRelayEnvironmentForTest } from '../core/relay-environment'
 
 afterEach(() => {
   clearStoredToken()
+  resetRelayEnvironmentForTest()
   vi.unstubAllGlobals()
 })
 
@@ -60,18 +64,40 @@ it('isolates malformed slot metadata from original succeeded output', () => {
 })
 
 describe('fetchExactLaneRuns', () => {
-  it('requests native filtering on both the initial and cursor page', async () => {
-    const requests: URL[] = []
+  it('requests native GraphQL filtering on both the initial and cursor page', async () => {
+    const requests: { url: URL; variables: Record<string, unknown> }[] = []
     vi.stubGlobal('fetch', vi.fn(async (input: string) => {
-      requests.push(new URL(input, 'http://fixture.invalid'))
-      const before = requests.at(-1)!.searchParams.get('before_run_id')
+      const url = new URL(input, 'http://fixture.invalid')
+      const variables = JSON.parse(url.searchParams.get('variables') ?? '{}') as Record<string, unknown>
+      requests.push({ url, variables })
+      const cursor = (variables.cursor as string | null | undefined) ?? undefined
       return new Response(JSON.stringify({
-        generated_at: '2026-09-08T00:00:00Z', count: 1, total: 2, has_more: before === null,
-        runs: [{
-          run_kind: 'exact_output', run_id: before === null ? 'native-b' : 'native-a',
-          lane: 'librarian_exact', subject_id: null, actor: 'keeper-fixture',
-          started_at: 100, status: 'running',
-        }],
+        data: {
+          laneRunsPage: {
+            generatedAt: '2026-09-08T00:00:00Z',
+            count: 1,
+            total: 2,
+            hasMore: cursor === undefined,
+            nextCursor: cursor === undefined ? encodeLaneRunCursor({ startedAt: 100, runId: 'native-b' }) : null,
+            runs: [{
+              runKind: 'EXACT_OUTPUT',
+              runId: cursor === undefined ? 'native-b' : 'native-a',
+              lane: 'librarian_exact',
+              subjectId: null,
+              actor: 'keeper-fixture',
+              startedAt: 100,
+              cursor: encodeLaneRunCursor({ startedAt: 100, runId: cursor === undefined ? 'native-b' : 'native-a' }),
+              status: 'RUNNING',
+              failure: null,
+              elapsedSeconds: null,
+              selectedSlot: null,
+              completionOrigin: null,
+              usage: null,
+              persistenceFailure: null,
+              slotObservations: null,
+            }],
+          },
+        },
       }), { status: 200, headers: { 'Content-Type': 'application/json' } })
     }))
     setStoredToken('native-kind-fixture', { source: 'manual' })
@@ -80,30 +106,96 @@ describe('fetchExactLaneRuns', () => {
     const second = await fetchExactLaneRuns({ limit: 1, before: { startedAt: last.startedAt, runId: last.runId } })
     expect(requests).toHaveLength(2)
     for (const request of requests) {
-      expect(request.pathname).toBe('/api/v1/dashboard/exact-lane-runs')
-      expect(request.searchParams.get('run_kind')).toBe('exact_output')
-      expect(request.searchParams.get('limit')).toBe('1')
+      expect(request.url.pathname).toBe('/graphql')
+      expect(request.url.searchParams.get('operationName')).toBe('DashboardExactLaneRunsPageQuery')
+      expect(request.variables.runKind).toBe('EXACT_OUTPUT')
+      expect(request.variables.limit).toBe(1)
     }
-    expect(requests[0]!.searchParams.has('before_run_id')).toBe(false)
-    expect(requests[1]!.searchParams.get('before_run_id')).toBe('native-b')
-    expect(requests[1]!.searchParams.get('before_started_at')).toBe('100')
+    expect(requests[0]!.variables.cursor ?? null).toBeNull()
+    expect(requests[1]!.variables.cursor).toBe(encodeLaneRunCursor({ startedAt: 100, runId: 'native-b' }))
+    expect(atob(requests[1]!.variables.cursor as string)).toBe('laneRun:4059000000000000:native-b')
     expect(first.total).toBe(2)
     expect(second).toMatchObject({ total: 2, hasMore: false, runs: [{ runId: 'native-a' }] })
   })
 
   it('asks the server to filter one lane before it pages', async () => {
-    const requests: URL[] = []
+    const requests: Record<string, unknown>[] = []
     vi.stubGlobal('fetch', vi.fn(async (input: string) => {
-      requests.push(new URL(input, 'http://fixture.invalid'))
-      return new Response(JSON.stringify({ generated_at: '2026-09-08T00:00:00Z', count: 0, total: 0, has_more: false, runs: [] }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } })
+      const url = new URL(input, 'http://fixture.invalid')
+      requests.push(JSON.parse(url.searchParams.get('variables') ?? '{}') as Record<string, unknown>)
+      return new Response(JSON.stringify({
+        data: {
+          laneRunsPage: {
+            generatedAt: '2026-09-08T00:00:00Z',
+            count: 0,
+            total: 0,
+            hasMore: false,
+            nextCursor: null,
+            runs: [],
+          },
+        },
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } })
     }))
     setStoredToken('lane-filter-fixture', { source: 'manual' })
     await fetchExactLaneRuns({ lane: 'candle_appraiser' })
     await fetchExactLaneRuns()
-    expect(requests[0]!.searchParams.get('lane')).toBe('candle_appraiser')
-    expect(requests[0]!.searchParams.get('run_kind')).toBe('exact_output')
-    expect(requests[1]!.searchParams.has('lane')).toBe(false)
+    expect(requests[0]!.laneId).toBe('candle_appraiser')
+    expect(requests[0]!.runKind).toBe('EXACT_OUTPUT')
+    expect(requests[1]!.laneId ?? null).toBeNull()
+  })
+
+  it.each([null, 0, 0.125])('preserves usage with costUsd=%s on both GraphQL reads', async costUsd => {
+    const usage = { inputTokens: 7, outputTokens: 4, cacheCreationInputTokens: 2, cacheReadInputTokens: 1 }
+    const run = {
+      runKind: 'EXACT_OUTPUT', runId: 'sample', lane: 'librarian_exact', subjectId: null,
+      actor: 'fixture', startedAt: 100, cursor: encodeLaneRunCursor({ startedAt: 100, runId: 'sample' }),
+      status: 'SUCCEEDED', failure: null, elapsedSeconds: 1, selectedSlot: null, completionOrigin: 'PRODUCER',
+      usage: { ...usage, costUsd }, persistenceFailure: null, slotObservations: null,
+    }
+    const generatedAt = '2026-09-08T00:00:00Z'
+    const laneRunsPage = { generatedAt, count: 1, total: 1, hasMore: false, nextCursor: null, runs: [run] }
+    const laneRun = {
+      __typename: 'LaneRunDetailFound', generatedAt, run, skillEvidenceState: 'NO_KEEPER_SKILLS',
+      inputJson: JSON.stringify({ kind: 'exact', payload: null }), outputJson: 'null',
+      inputAvailability: { state: 'AVAILABLE', error: null }, outputAvailability: { state: 'AVAILABLE', error: null },
+    }
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+      const operation = new URL(input, 'http://fixture.invalid').searchParams.get('operationName')
+      const data = operation === 'DashboardExactLaneRunsPageQuery' ? { laneRunsPage } : { laneRun }
+      return new Response(JSON.stringify({ data }), { headers: { 'Content-Type': 'application/json' } })
+    }))
+    const expected = costUsd === null ? usage : { ...usage, costUsd }
+    const detail = await fetchLaneRunDetailGql(run.runId)
+    expect.soft(detail).toMatchObject({ ok: true, value: { runKind: 'exact_output', usage: expected } })
+    if (detail.ok && detail.value.runKind === 'exact_output') expect(detail.value.usage).toEqual(expected)
+    expect((await fetchExactLaneRuns()).runs[0]?.usage).toEqual(expected)
+  })
+
+  it('maps GraphQL LaneRunDetailNotFound and LaneRunDetailAmbiguous honestly', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+      const url = new URL(input, 'http://fixture.invalid')
+      const vars = JSON.parse(url.searchParams.get('variables') ?? '{}') as { runId?: string }
+      const laneRun = vars.runId === 'dup'
+        ? { __typename: 'LaneRunDetailAmbiguous', runId: 'dup', reason: 'matches multiple registries' }
+        : { __typename: 'LaneRunDetailNotFound', runId: vars.runId ?? 'missing' }
+      return new Response(JSON.stringify({ data: { laneRun } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    }))
+    const missing = await fetchLaneRunDetailGql('missing')
+    expect(missing.ok).toBe(false)
+    if (!missing.ok) {
+      expect(missing.error.kind).toBe('not_found')
+      expect(missing.error.status).toBe(404)
+    }
+    const ambiguous = await fetchLaneRunDetailGql('dup')
+    expect(ambiguous.ok).toBe(false)
+    if (!ambiguous.ok) {
+      expect(ambiguous.error.kind).toBe('conflict_cas')
+      expect(ambiguous.error.status).toBe(409)
+      expect(ambiguous.error.message).toBe('matches multiple registries')
+    }
   })
 })
 

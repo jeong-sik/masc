@@ -2685,17 +2685,36 @@ class _SignalDeliveries:
     def __init__(self, wake: asyncio.Event):
         self.wake = wake
         self.jobs: dict[str, asyncio.Task] = {}
+        self.preparing: dict[str, dict] = {}
 
     def start(self, destination, delivery):
         task = asyncio.create_task(delivery)
         self.jobs[destination] = task
         task.add_done_callback(lambda _: self.wake.set())
 
+    def yield_to_live_calls(self, air: AirEngine, now: float):
+        # One Keeper can be the current guest and the next presenter.
+        # An already sent preparation may still be awaiting its receipt.
+        for destination, preparation in self.preparing.items():
+            job = self.jobs[destination]
+            if job.done() or job.cancelling():
+                continue
+            for call in air.store.urgent_return_calls(destination, now):
+                payload = json.loads(call["payload_json"])
+                if (air.return_ready(call, payload, now) is True
+                        and air.signal_current(call, payload, now) is True):
+                    air.store.fail_signal(preparation["id"], now, terminal="preparation_preempted")
+                    # Keep the wire busy until the old transport has shut down.
+                    job.cancel()
+                    break
+
     def collect(self):
         failure = None
         for destination, task in list(self.jobs.items()):
             if task.done():
                 del self.jobs[destination]
+                if task.cancelled():
+                    continue
                 # Observe every finished delivery before entering the retry
                 # delay. A shared storage error needs only one pause.
                 error = task.exception()
@@ -2725,12 +2744,17 @@ async def pump_signals_once(
     """Send one due signal per route, sharing slots across the live loop's iterations."""
     clock = air.clock if air is not None else time.time
     ts = float(clock()) if now is None else now
+    if deliveries and air:
+        deliveries.yield_to_live_calls(air, ts)
     busy = frozenset(deliveries.jobs) if deliveries else frozenset()
     capacity = max(1, max_concurrency) - len(busy)
     if capacity <= 0:
         return 0
     store.recheck_live_calls(ts)
-    due = store.due_signals(ts, limit=limit, busy=busy, prepare_panel=bool(air and air.prepare_panel))
+    # Only a live clock can recheck the prospective presenter and cutoff.
+    exclude = frozenset() if air else frozenset({SignalKind.SHIFT_PREPARE})
+    due = store.due_signals(ts, limit=limit, busy=busy, prepare_panel=bool(air and air.prepare_panel),
+                            exclude=exclude)
     if not due:
         return 0
     first_per_binding: dict[str, dict] = {}
@@ -2757,7 +2781,14 @@ async def pump_signals_once(
                 if ready is not True:
                     store.hold_signal(item, when, expired=ready is False, outputs=air.wired_outputs)
                     return
-            if air is not None:
+            if air and deliveries and item["kind"] == SignalKind.SHIFT_PREPARE:
+                destination = item["return_binding"]
+                deliveries.preparing[destination] = item
+                try:
+                    await deliver_signal(air, workspace, port, installation, item)
+                finally:
+                    del deliveries.preparing[destination]
+            elif air is not None:
                 await deliver_signal(air, workspace, port, installation, item)
             else:
                 await _deliver_one_signal(store, workspace, port, installation, item)
@@ -2831,6 +2862,19 @@ async def deliver_signal(air: AirEngine, workspace: Path, port: int, installatio
             store.fail_signal(sig["id"], now, terminal="superseded")
         return
     context = None if payload.get("kind_only") == 1 else payload
+    if sig["kind"] == SignalKind.SHIFT_PREPARE:
+        # A slow receipt on the incoming return wire cannot hold the
+        # opening cue behind it. The outcome after a timeout is unknown.
+        remaining = payload["slot_start"] - air.clock()
+        if remaining > 0:
+            try:
+                async with asyncio.timeout(remaining):
+                    await _deliver_one_signal(store, workspace, port, installation, sig, context=context, clock=air.clock)
+                return
+            except TimeoutError:
+                pass
+        store.fail_signal(sig["id"], air.clock(), terminal="preparation_expired")
+        return
     if context and sig["kind"] in (SignalKind.PANEL_ASK, SignalKind.PANEL_REPLY):
         # A guest's private decline reason may coincide with a station cue.
         context = {"channel": context.get("channel")}

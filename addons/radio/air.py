@@ -562,10 +562,65 @@ class AirEngine:
             lambda clip: f"station_fill:{channel}:{host}:{programme}:{clip}{revision}",
         )
 
+    def _incoming_shift(self, ch: ChannelConfig, now: float) -> dict | None:
+        """Look ahead without creating a shift, claiming a microphone or selecting a song."""
+        if not ch.enabled or not ch.shows or self.config.last_error or self.store.mode() != PlaybackMode.LIVE:
+            return None
+        tz = self.config.station.tz()
+        current, _, cut = ch.current_show(now, tz)
+        if not 0 < cut - now <= HANDOVER_SECONDS:
+            return None
+        host, booking, start, end = self.effective_host(ch, cut, tz)
+        if not host or start != cut or (current and host == self.effective_host(ch, now, tz)[0]):
+            return None
+        if booking and booking["status"] in (ShiftStatus.ON_AIR, ShiftStatus.COMPLETED):
+            return None  # Clock rollback after the successor already took the air.
+        # Confirming the scheduled presenter changes the booking identity,
+        # but not the person or the time of this private reminder.
+        return {"channel": ch.id, "host": host, "slot_start": start, "slot_end": end}
+
+    def _prepare_incoming(self, ch: ChannelConfig, now: float) -> None:
+        payload = self._incoming_shift(ch, now)
+        if payload is None:
+            return
+        host = payload["host"]
+        if (not self.store.has_host_return(host)
+                or binding_id("mic", host) not in self.wired_outputs
+                or binding_id("return", host) not in self.wired_outputs):
+            return
+        self.store.prepare_incoming_shift(payload, now)
+
+    def _incoming_ready(self, sig: dict, payload: dict, now: float) -> bool | None:
+        st = self.config.station
+        ch = next((c for c in st.channels if c.id == payload.get("channel") and c.enabled), None)
+        if not ch or not payload or payload != self._incoming_shift(ch, now):
+            return False
+        host = payload["host"]
+        if (sig["binding"] != binding_id("mic", host)
+                or sig.get("return_binding") != binding_id("return", host)):
+            return False
+        if (not self.store.has_host_return(host) or sig["binding"] not in self.wired_outputs
+                or sig["return_binding"] not in self.wired_outputs):
+            return None
+        # A preparation cue can wait. Do not steer away from a live contribution.
+        playing = self.store.current_segment(ch.id)
+        if ((playing and playing["speaker"] == host and playing["ends_at"] and now < playing["ends_at"])
+                or host in self._unavailable_for_relief(st, now, ch.id)):
+            return None
+        # Acceptance closes the invitation before the recorded reply starts.
+        # Other channels are covered above. Keep this guest's own turn, too.
+        if any(line["is_panel"] and line["speaker"] == host
+               and self._matches_programme(line, ch, self._programme_key(ch, now), now)
+               for line in self.store.queued_ownership(ch.id)):
+            return None
+        return True
+
     def return_ready(self, sig: dict, payload: dict, now: float) -> bool | None:
         """True for the current recipient, False for stale work, None while waiting."""
         if self.store.mode() != PlaybackMode.LIVE:
             return None
+        if sig["kind"] == SignalKind.SHIFT_PREPARE:
+            return self._incoming_ready(sig, payload, now)
         st = self.config.station
         tz = st.tz()
         ch = next((c for c in st.channels if c.enabled and c.id == payload.get("channel")), None)
@@ -628,6 +683,8 @@ class AirEngine:
     def signal_current(self, sig: dict, payload: dict, now: float) -> bool | None:
         """False retires a stale wake. None waits for its original output."""
         kind = sig["kind"]
+        if kind == SignalKind.SHIFT_PREPARE:
+            return self._incoming_ready(sig, payload, now)
         if kind == SignalKind.NEWSROOM_BRIEF:
             if self.store.mode() != PlaybackMode.LIVE:
                 return False
@@ -2052,6 +2109,8 @@ class AirEngine:
         show, slot_start, slot_end = ch.current_show(now, tz)
         stage_active = self.stage_active_fn is not None and self.stage_active_fn(ch.id, now)
         self.store.complete_expired_shifts(ch.id, now)
+        if ch.shows and 0 < slot_end - now <= HANDOVER_SECONDS:
+            self._prepare_incoming(ch, now)
         active_host, shift_row, _, _ = self.effective_host(ch, now, tz)
         shift_remaining_sec = max(0, int(slot_end - now))
         shift_remaining_min = max(1, (shift_remaining_sec + 59) // 60) if shift_remaining_sec > 0 else 0

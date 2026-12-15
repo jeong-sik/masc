@@ -1701,6 +1701,18 @@ add `--steer` to the station installation command. The installer creates one
 even if they cover several channels. It never changes the default wake policy
 for the entire Keeper. Without this flag the original wiring remains in use.
 
+During the four-minute handover window, a different incoming host with a
+dedicated mic and return output gets one `radio_shift_prepare` cue. It gives
+the channel and slot timestamps. Check `radio_status.channel.next_show` for
+the assignment. The current presenter keeps the microphone until the cut.
+A pending offer does not replace the scheduled host. An accepted cover gets
+its own cue. The station waits for other live appearances and for the same
+return wire, then drops any unsent preparation at the start of the slot.
+The usual `radio_shift_start` remains separate.
+An outstanding preparation receipt yields the wire to a higher-priority
+live call on the same return or to the opening cue at the cut. The outcome
+of the interrupted attempt is unknown, so that preparation is not resent.
+
 Shift boundaries, preparing a break, a missing reply and active panel
 questions or answers can reach the current turn at its next tool boundary.
 A signal is a prompt to check `radio_status` and `radio_inbox` again. Speaker,

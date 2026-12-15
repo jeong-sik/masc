@@ -51,6 +51,22 @@ describe('Reading recorded appointments', () => {
     expect(fetch).not.toHaveBeenCalled()
   })
 
+  it('shows a plain description whole, with its line breaks and a lone less-than sign', () => {
+    const view = show('googlecalendar_read_event', { ...main, description: 'ETA < 5 min\nBring notes' })
+    fireEvent.click(view.getByRole('button', { name: 'Rehearsal 일정 상세' }))
+    const note = view.getByText(/ETA < 5 min/)
+    expect(note.tagName).toBe('P')
+    expect(note.textContent).toBe('ETA < 5 min\nBring notes')
+    expect(view.queryByText('본문은 결과 원문에서 확인하세요.')).toBeNull()
+  })
+
+  it('keeps an angle-bracketed meeting URL inside a plain invitation', () => {
+    const description = 'Join the rehearsal\n<https://example.org/meet>\nBring notes'
+    const view = show('googlecalendar_read_event', { ...main, description })
+    fireEvent.click(view.getByRole('button', { name: 'Rehearsal 일정 상세' }))
+    expect(view.getByText(/https:\/\/example\.org\/meet/).textContent).toBe(description)
+  })
+
   it('avoids a meeting action on a cancelled event and never promotes placeholder end times', () => {
     const view = show('googlecalendar_get_event', {
       ...main, start: { dateTime: '2026-04-02T09:30:00', timeZone: 'Asia/Seoul' },

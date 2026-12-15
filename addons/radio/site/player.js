@@ -1174,24 +1174,33 @@
 
   function clearYouTubeBufferWatch() {
     if (ytBufferWatch) window.clearTimeout(ytBufferWatch.timer);
-    if (ytBufferWatch?.idleTimer != null) window.clearTimeout(ytBufferWatch.idleTimer);
+    if (ytBufferWatch?.idle) window.clearTimeout(ytBufferWatch.idle.timer);
     ytBufferWatch = null;
   }
 
-  // Only the provider's explicit UNSTARTED event qualifies. A cold API,
-  // normal buffering and a seek keep the original eight-second check.
+  // Count only uninterrupted UNSTARTED time. A zero-byte buffer can
+  // return to UNSTARTED without moving the original eight-second deadline.
   function observeVideoStartup(player, state) {
     const watch = ytBufferWatch;
     if (!watch?.idlePossible || watch.player !== player || watch.timer === null) return;
-    if ((state !== undefined && state !== window.YT.PlayerState.UNSTARTED) || youtubeLoadedFraction(player) > 0) {
+    if (youtubeLoadedFraction(player) > 0 || (state !== undefined && !youtubeWaiting(state))) {
       watch.idlePossible = false;
       return;
     }
-    if (state === undefined || watch.idleTimer != null || currentYouTubeRetry()) return;
-    watch.idleTimer = window.setTimeout(() => {
-      if (watch !== ytBufferWatch || !watch.idlePossible || watch.timer === null || watch.mySeq !== seq || player !== ytPlayer
+    if (state === window.YT.PlayerState.BUFFERING) {
+      if (watch.idle) window.clearTimeout(watch.idle.timer);
+      watch.idle = null;
+      return;
+    }
+    if (state === undefined || watch.idle || currentYouTubeRetry()) return;
+    const idle = {};
+    watch.idle = idle;
+    idle.timer = window.setTimeout(() => {
+      if (watch !== ytBufferWatch || watch.idle !== idle || !watch.idlePossible || watch.timer === null) return;
+      watch.idlePossible = false;
+      if (watch.mySeq !== seq || player !== ytPlayer
           || !tuned || activeSource !== "youtube" || !ytClock || awaitingFirstSnapshot || ytBufferPause?.seq === seq
-          || ytBufferedSeq === seq || ytPlayedSeq === seq || gestureSeq === seq || musicSilent() || !videoVisible()
+          || ytPlayedSeq === seq || gestureSeq === seq || musicSilent() || !videoVisible()
           || currentYouTubeRetry() || differentVideo(player)) return;
       const backup = listening?.idleVideoBackup?.(activeRoute, ytClock.end - ytClock.position());
       if (!backup || mixer?.gain(backup.bus) === 0) return;

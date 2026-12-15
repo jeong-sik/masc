@@ -42,7 +42,7 @@ let request ~router ~meth ~path ~headers ~body =
 let with_transport ~protocol ~clock ~router use =
   match protocol with
   | Config.Masc_v1 -> use (request ~router)
-  | Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1 | Linear_v1 | Hmac_sha256_v1 | Bearer_v1 ->
+  | Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1 | Linear_v1 | Vercel_v1 | Hmac_sha256_v1 | Bearer_v1 ->
       Eio.Switch.run (fun sw ->
         let net = Eio_context.get_net_opt () |> Option.get in
         let host = "127.0.0.1" in
@@ -97,6 +97,8 @@ let wire protocol ~key ~delivery_id ~body ~timestamp =
   | Linear_v1 ->
       ["Linear-Delivery",delivery_id;
        "Linear-Signature",Digestif.SHA256.(to_hex (hmac_string ~key body))]
+  | Vercel_v1 ->
+      ["X-Vercel-Signature",Digestif.SHA1.(to_hex (hmac_string ~key body))]
   | Hmac_sha256_v1 ->
       ["X-Delivery-Id",delivery_id;
        "X-Signature-256","sha256=" ^ Digestif.SHA256.(to_hex (hmac_string ~key body))]
@@ -107,7 +109,7 @@ let wire protocol ~key ~delivery_id ~body ~timestamp =
 let body_for protocol id payload =
   match protocol with
   | Config.Masc_v1 -> Printf.sprintf "{ \"delivery_id\" : %S, \"payload\" : %s }" id payload
-  | Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1 | Linear_v1 | Hmac_sha256_v1 | Bearer_v1 -> payload
+  | Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1 | Linear_v1 | Vercel_v1 | Hmac_sha256_v1 | Bearer_v1 -> payload
 
 let with_inbox_db config f =
   let module Db = Masc_sqlite3.Sqlite3 in
@@ -124,7 +126,7 @@ let check_installed ~protocol ~await ~one_live ~reconcile clock config directory
   let installation,port,protocol_id = match protocol with
     | Config.Masc_v1 -> "relay-fixture","received","masc_v1"
     | Standard_v1 -> "vendor-monitor","incident","standard_v1"
-    | Github_v1 | Stripe_v1 | Slack_v1 | Linear_v1 | Hmac_sha256_v1 | Bearer_v1 ->
+    | Github_v1 | Stripe_v1 | Slack_v1 | Linear_v1 | Vercel_v1 | Hmac_sha256_v1 | Bearer_v1 ->
         "vendor-monitor","incident",Config.protocol_to_string protocol
     | Discord_v1 -> fail "discord_v1 is outbound-only" in
   let binding = "incoming" and target = "hook-target" and stranger = "unrelated-reader" in
@@ -157,7 +159,7 @@ all_lanes=true
 |} (installation ^ "-package") port);
     let timing = match protocol with
       | Config.Standard_v1 | Stripe_v1 | Slack_v1 -> "timestamp_tolerance_seconds=300\n"
-      | Masc_v1 | Github_v1 | Discord_v1 | Linear_v1 | Hmac_sha256_v1 | Bearer_v1 -> "" in
+      | Masc_v1 | Github_v1 | Discord_v1 | Linear_v1 | Vercel_v1 | Hmac_sha256_v1 | Bearer_v1 -> "" in
     let declaration = Printf.sprintf {|id=%S
 run_id="webhook-world"
 manifest_path=%S
@@ -178,7 +180,7 @@ sources=[]
     let replace_key key =
       write secret (match protocol with
         | Config.Standard_v1 -> "whsec_" ^ Base64.encode_string key
-        | Masc_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1 | Linear_v1 | Hmac_sha256_v1 | Bearer_v1 -> key);
+        | Masc_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1 | Linear_v1 | Vercel_v1 | Hmac_sha256_v1 | Bearer_v1 -> key);
       Unix.chmod secret 0o600 in
     let key = "isolated-fixture-key-with-32-bytes" in replace_key key;
     (* One cable hands the connection's output to [target], a person's
@@ -330,6 +332,14 @@ sources=[]
     check int "a currently authenticated retry after key rotation retains original work" 202 second;
     check string "same original ID" event_id (response_field "event_id" ack);
     check string "retry state" "already_retained" (response_field "state" ack);
+    if protocol = Config.Standard_v1 then (
+      let headers = wire protocol ~key:rotated ~delivery_id:id ~body ~timestamp:(now+2)
+        |> List.map (fun (field,value) -> ("svix-" ^ String.sub field (String.length "webhook-")
+                (String.length field - String.length "webhook-"),value)) in
+      let status,branded = send ~meth:"POST" ~path:url ~headers ~body in
+      check int "Svix retry accepted by the same binding" 202 status;
+      check string "Svix headers retain signed receipt" event_id (response_field "event_id" branded);
+      check string "Svix retry creates no second event" "already_retained" (response_field "state" branded));
     let activity headers =
       send ~meth:"GET" ~path:"/api/v1/external-activity" ~headers ~body:"" in
     let status,activity_json = activity admin in

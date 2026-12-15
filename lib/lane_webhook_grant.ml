@@ -68,7 +68,7 @@ let decode_key protocol key = match protocol with
                 && String.equal encoded (Base64.encode_string bytes) -> Ok bytes
             | Ok _ | Error _ -> Error "invalid Standard Webhooks symmetric key")
        | _ -> Error "invalid Standard Webhooks key serialization")
-  | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1 | Linear_v1 | Hmac_sha256_v1 ->
+  | Github_v1 | Stripe_v1 | Slack_v1 | Discord_v1 | Linear_v1 | Vercel_v1 | Hmac_sha256_v1 ->
       let stripped = Keeper_secret_projection.strip_one_final_newline key in
       if stripped="" then Error "empty webhook key" else Ok stripped
   | Bearer_v1 ->

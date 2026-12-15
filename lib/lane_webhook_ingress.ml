@@ -138,7 +138,7 @@ let poke ~config ~installation_id ~binding_id ~can_trigger_keeper ~payload =
     match connection.protocol with
     | Lane_webhook_config.Discord_v1 -> Error Authentication_failed
     | Masc_v1 -> Ok (`Assoc ["delivery_id", `String delivery_id; "payload", payload])
-    | Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Linear_v1 | Hmac_sha256_v1 | Bearer_v1 ->
+    | Standard_v1 | Github_v1 | Stripe_v1 | Slack_v1 | Linear_v1 | Vercel_v1 | Hmac_sha256_v1 | Bearer_v1 ->
         Ok payload
   in
   let body = Yojson.Safe.to_string wire_json in

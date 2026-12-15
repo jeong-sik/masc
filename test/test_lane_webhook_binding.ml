@@ -188,12 +188,20 @@ let test_standard_webhook_wire () = with_declaration (fun ~base_path ~packages:_
                  "webhook-signature", "v2a,unavailable " ^ signature] in
   let event = W.authenticate ~inbound ~now ~headers ~body |> wire_ok in
   check string "original signed occurrence" "evt_patch_42" event.delivery_id;
+  let svix = ["Svix-Id", "evt_patch_42"; "Svix-Timestamp", "1700000000"; "Svix-Signature", signature] in
+  let branded = W.authenticate ~inbound ~now ~headers:svix ~body |> wire_ok in
+  check string "branded replay keeps signed identity" event.delivery_id branded.delivery_id;
+  check bool "branded replay keeps signed data" true (event.payload = branded.payload);
   let with_transport_id = ("Idempotency-Key", "proxy-request-77") :: headers in
   let accepted = W.authenticate ~inbound ~now ~headers:with_transport_id ~body |> wire_ok in
   check string "the signed ID survives an independent transport header" event.delivery_id accepted.delivery_id;
   check bool "original JSON reaches the consumer" true (Yojson.Safe.from_string body = event.payload);
   let rejected label ~now ~headers ~body =
     check bool label true (Result.is_error (W.authenticate ~inbound ~now ~headers ~body)) in
+  rejected "never complete a partial header family from another one" ~now ~body
+    ~headers:(("Svix-Id", "evt_patch_42") :: List.remove_assoc "WEBHOOK-ID" headers);
+  rejected "refuse competing header families" ~now ~body ~headers:(headers @ svix);
+  rejected "refuse a repeated Svix id" ~now ~body ~headers:(("svix-id", "evt_patch_42") :: svix);
   rejected "a reserialized body is a different signed message" ~now ~headers ~body:(body ^ " ");
   rejected "future attempt outside the installation's window" ~now:(now -. 21.) ~headers ~body;
   rejected "past attempt outside the installation's window" ~now:(now +. 21.) ~headers ~body;
@@ -696,7 +704,9 @@ let test_all_webhook_protocols_and_dynamic_ports () =
               | Inbound _, None | Outbound _, (Some _ | None) -> [] in
             `Assoc (("protocol", `String proto_str) :: fields @ extra)
         | _ -> fail "connection object" in
-      let webhooks = List.map rewrite d.webhooks |> (fun xs -> `List xs) |> C.parse |> ok in
+      let bindings = List.filter (fun (item : C.t) ->
+        match item.direction with Inbound _ -> true | Outbound _ -> proto <> C.Vercel_v1) d.webhooks in
+      let webhooks = C.parse (`List (List.map rewrite bindings)) |> ok in
       { d with webhooks }
     in
     let secret = "multi-protocol-shared-secret-32b" in
@@ -726,7 +736,7 @@ let test_all_webhook_protocols_and_dynamic_ports () =
              (Result.is_error (Lane_webhook_wire.authenticate ~inbound ~now
                 ~headers:["Authorization", "Bearer wrong-token"] ~body:encoded.body))
        | C.Masc_v1 | C.Standard_v1 | C.Github_v1 | C.Stripe_v1 | C.Slack_v1
-       | C.Discord_v1 | C.Linear_v1 | C.Hmac_sha256_v1 ->
+       | C.Discord_v1 | C.Linear_v1 | C.Vercel_v1 | C.Hmac_sha256_v1 ->
            check bool (C.protocol_to_string proto ^ " rejects tampered body") true
              (Result.is_error (Lane_webhook_wire.authenticate ~inbound ~now ~headers:encoded.headers ~body:(encoded.body ^ " "))))
     in
@@ -785,6 +795,40 @@ let test_all_webhook_protocols_and_dynamic_ports () =
     check bool "hmac_sha256_v1 accepts Shopify Base64 header" true
       (Result.is_ok (Lane_webhook_wire.authenticate ~inbound:hmac_in ~now
          ~headers:["X-Shopify-Hmac-Sha256", shopify_sig] ~body:shopify_body));
+    let sentry_body = {|{"action":"created","data":{"issue":{"id":"s-1"}}}|} in
+    let digest = B.hex_mac hmac_out ~message:sentry_body in
+    let receive header request body =
+      Lane_webhook_wire.authenticate ~inbound:hmac_in ~now
+        ~headers:[header, B.hex_mac hmac_out ~message:body; "X-Request-Id", request] ~body |> wire_ok in
+    let event = receive "Sentry-Hook-Signature" "request-a" sentry_body in
+    check bool "Sentry retry keeps one delivery across header aliases and proxy ids"
+      true (event = receive "X-Sentry-Hook-Signature" "request-b" sentry_body);
+    let changed = receive "Sentry-Hook-Signature" "request-a"
+        {|{"action":"resolved","data":{"issue":{"id":"s-1"}}}|} in
+    check bool "another Sentry action keeps a distinct delivery" true
+      (event.delivery_id <> changed.delivery_id);
+    let generic = receive "X-Signature-256" "request-a" sentry_body in
+    check string "generic sender can still provide a delivery id" "request-a" generic.delivery_id;
+    check bool "competing Sentry headers are ambiguous" true
+      (Result.is_error (Lane_webhook_wire.authenticate ~inbound:hmac_in ~now
+        ~headers:["Sentry-Hook-Signature",digest; "X-Sentry-Hook-Signature",digest] ~body:sentry_body));
+    let vercel_in = input ~base_path ~read_secret:reader (with_protocol C.Vercel_v1) |> bound in
+    let deployment = {|{"id":"ev-1","type":"deployment.succeeded","payload":{"name":"show"}}|} in
+    let signature = Digestif.SHA1.(to_hex (hmac_string ~key:secret deployment)) in
+    let headers = ["X-Vercel-Signature", signature] in
+    let delivered = Lane_webhook_wire.authenticate ~inbound:vercel_in ~now ~headers ~body:deployment |> wire_ok in
+    check string "Vercel reads the signed body id" "ev-1" delivered.delivery_id;
+    check bool "Vercel keeps the provider payload" true (delivered.payload = Yojson.Safe.from_string deployment);
+    check bool "Vercel cannot change the generic HMAC algorithm" true
+      (Result.is_error (Lane_webhook_wire.authenticate ~inbound:hmac_in ~now ~headers ~body:deployment));
+    check bool "Vercel requires the exact received bytes" true
+      (Result.is_error (Lane_webhook_wire.authenticate ~inbound:vercel_in ~now ~headers ~body:(deployment ^ " ")));
+    check bool "Vercel is an inbound profile" true
+      (Result.is_error (C.parse (`List [`Assoc [
+        "id", `String "send"; "direction", `String "outbound"; "protocol", `String "vercel_v1";
+        "identity", `Assoc ["kind", `String "installation"]; "action_id", `String "notify";
+        "destination", `String "https://example.org/in"; "secret_name", `String "signing";
+      ]])));
     let bearer_decl = with_protocol C.Bearer_v1 in
     let bearer_in = input ~base_path ~read_secret:reader bearer_decl |> bound in
     check bool "bearer_v1 accepts X-Gitlab-Token header" true

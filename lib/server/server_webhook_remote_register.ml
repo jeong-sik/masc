@@ -1121,6 +1121,7 @@ let targets_json ?(http_post = default_http_post) ~config ~protocol ~keepers
   | Lane_webhook_config.Stripe_v1
   | Lane_webhook_config.Slack_v1
   | Lane_webhook_config.Discord_v1
+  | Lane_webhook_config.Vercel_v1
   | Lane_webhook_config.Hmac_sha256_v1
   | Lane_webhook_config.Bearer_v1 ->
     `Assoc

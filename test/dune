@@ -5752,7 +5752,7 @@
 (test
  (name test_lane_webhook_binding)
  (modules test_lane_webhook_binding)
- (libraries masc_test_deps))
+ (libraries masc_test_deps digestif))
 
 (test
  (name test_external_activity)

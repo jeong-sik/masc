@@ -355,6 +355,24 @@ class ReadingSongAirTest(unittest.IsolatedAsyncioTestCase):
         path.write_text(path.read_text().replace("[station]\n", "[station]\nsong_cooldown_hours = 48\n", 1))
         self.station.config.reload_strict()
 
+    async def test_reading_hands_over_a_song_heard_before_a_clock_change_restart_and_skip(self):
+        self.enable_song_cooldown()
+        self.aired("songaaaaaa1", kst(DAY - 3, 19), title="Night Song")
+        await self.read_block(kst(DAY, 0))
+        await self.next()  # station introduction
+        song = await self.next()
+        self.assertEqual(song["kind"], SegmentKind.TRACK)
+        start = song["started_at"]
+        await self.at(start + 7)
+        await self.reboot(start - 15)
+        air = self.station.air
+        await air.control(actor=None, command=ControlCommand.SKIP, channel="main")
+        handover = present(self.station.store.reading_handover("main", kst(DAY, 0), kst(DAY, 2)))
+        self.assertEqual(handover["last_track"], "Kim - Night Song")
+        self.assertTrue(air.scripts.played_recently("main", song["track_id"], start - 15))
+        self.assertTrue(air.scripts.played_recently("main", song["track_id"], start + 48 * 3600 - 0.1))
+        self.assertFalse(air.scripts.played_recently("main", song["track_id"], start + 48 * 3600))
+
     async def test_new_song_cooldown_during_a_reading_intro_resumes_the_book(self):
         self.aired("songaaaaaa1", kst(DAY - 1, 19))
         await self.read_block(kst(DAY, 0))

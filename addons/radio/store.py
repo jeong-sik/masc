@@ -890,13 +890,9 @@ class RadioStore:
                 # A presenter introduction, guest reply or ad cannot resume halfway through.
                 ts = time.time() if now is None else now
                 self.reconcile_orphaned_playing(ts)
-                self.db.execute(
-                    """UPDATE segments SET status=?, ends_at=?
-                       WHERE kind IN (?, ?) AND status=?""",
-                    (SegmentStatus.SKIPPED.value, ts, SegmentKind.SPOT.value, SegmentKind.VOICE.value,
-                     SegmentStatus.PLAYING.value),
-                )
-                self._settle_reading_plays()
+                for item in self.playing_segments():
+                    if item["kind"] in (SegmentKind.SPOT, SegmentKind.VOICE):
+                        self.finish_segment(item["id"], SegmentStatus.SKIPPED, ts)
 
     # ---- Dynamic Pop-up Channels ----
 
@@ -1645,6 +1641,28 @@ class RadioStore:
             )
         return self.get_segment(seg_id)
 
+    def heard_song(self, segment_id: str) -> float | None:
+        """The first tick past this song's onset. Retain only one witness per channel."""
+        row = self.db.execute(
+            """SELECT json_extract(value,'$[1]') FROM segments s JOIN meta ON key='heard_song:' || s.channel
+               WHERE s.id=? AND json_extract(value,'$[0]')=s.id""", (segment_id,),
+        ).fetchone()
+        return row[0] if row else None
+
+    def observe_song(self, segment: dict, now: float) -> bool:
+        if segment["kind"] == SegmentKind.TRACK:
+            onset = segment["started_at"]
+        else:
+            if not (issued := self.issued_music(segment["id"])):
+                return False
+            onset, _ = issued
+        if now <= onset:
+            return False
+        channel, sid = segment["channel"], segment["id"]
+        if self.heard_song(sid) is None:
+            self.set_meta(f"heard_song:{channel}", json.dumps([sid, now]))
+        return True
+
     def finish_segment(self, seg_id: str, status: SegmentStatus = SegmentStatus.FINISHED, now: float | None = None,
                        *, reading_end: ReadingEnd | None = None):
         ts = time.time() if now is None else now
@@ -1653,6 +1671,8 @@ class RadioStore:
                 self.db.execute("UPDATE reading_plays SET end_reason=? WHERE segment_id=? AND end_reason IS NULL",
                                 (reading_end.value, seg_id))
             if status in (SegmentStatus.SKIPPED, SegmentStatus.CANCELLED, SegmentStatus.FAILED):
+                if (heard := self.heard_song(seg_id)) is not None:
+                    ts = max(ts, heard)
                 self.db.execute(
                     # A delayed skip or stop cannot make a withdrawn song audible.
                     """UPDATE segments SET status = ?, ends_at = CASE
@@ -1676,8 +1696,10 @@ class RadioStore:
         """Close out expired or corrupt PLAYING segments left behind by a previous crash."""
         with self.transaction():
             cur1 = self.db.execute(
-                "UPDATE segments SET status = ? WHERE status = ? AND started_at IS NOT NULL AND ends_at <= ?",
-                (SegmentStatus.FINISHED.value, SegmentStatus.PLAYING.value, now),
+                """UPDATE segments SET status = CASE WHEN EXISTS (
+                       SELECT 1 FROM interludes i WHERE i.segment_id=segments.id AND i.music_at>=segments.ends_at
+                   ) THEN ? ELSE ? END WHERE status=? AND started_at IS NOT NULL AND ends_at<=?""",
+                (SegmentStatus.SKIPPED.value, SegmentStatus.FINISHED.value, SegmentStatus.PLAYING.value, now),
             )
             cur2 = self.db.execute(
                 "UPDATE segments SET status = ?, ends_at = ? WHERE status = ? AND (started_at IS NULL OR ends_at IS NULL)",
@@ -2088,8 +2110,10 @@ class RadioStore:
             """SELECT DISTINCT s.audio_file, p.original_sha256 FROM interludes i
                JOIN segments s ON s.id=i.segment_id JOIN station_plays p ON p.segment_id=i.segment_id
                WHERE i.music_at>=? AND i.music_at<? AND i.music_at<s.ends_at AND s.channel=?
-                 AND (s.status!='playing' OR i.music_at<=?)
-                 AND p.category='original' AND s.started_at IS NOT NULL""", (since, until, channel, now),
+                 AND (s.status!='playing' OR i.music_at<=? OR s.id=(
+                     SELECT json_extract(value,'$[0]') FROM meta WHERE key=?))
+                 AND p.category='original' AND s.started_at IS NOT NULL""",
+            (since, until, channel, now, f"heard_song:{channel}"),
         )
         return [(r[0], r[1]) for r in rows]
 
@@ -3654,28 +3678,31 @@ class RadioStore:
             "last_track": last_track,
         }
 
-    def _last_song(self, cid: str, since: float, before: float) -> str | None:
+    def _last_song(self, cid: str, since: float, before: float, *, reading: bool = False) -> str | None:
         """The title of the last song that started in [since, before): a track or a station excerpt."""
-        # A station excerpt counts once the music actually started. For
-        # simultaneous starts keep the historical handover order, which
-        # differs from the playlist's insertion order.
+        # Station tracks and excerpts in a reading block are inserted as they
+        # start. Their order survives clock corrections. A presenter may queue
+        # a song early, so retain the historical order for hosted slots.
+        order = "seq DESC" if reading else "aired DESC, status, created_at, id"
         row = self.db.execute(
-            """
+            f"""
             WITH tracks AS (
-                SELECT title, started_at AS aired, status, created_at, id FROM segments
-                WHERE channel = ?1 AND kind = ?2 AND status IN (?3, ?4) AND started_at >= ?6 AND started_at < ?5
-                ORDER BY started_at DESC, status, created_at, id LIMIT 1
+                SELECT title, started_at AS aired, status, created_at, id, rowid AS seq FROM segments
+                WHERE channel = ?1 AND kind = ?2 AND started_at >= ?6 AND started_at < ?5
+                  AND ((?7 AND started_at < ends_at) OR (NOT ?7 AND status IN (?3, ?4)))
+                ORDER BY {order} LIMIT 1
             ), originals AS (
-                SELECT s.title, i.music_at AS aired, s.status, s.created_at, s.id
+                SELECT s.title, i.music_at AS aired, s.status, s.created_at, s.id, s.rowid AS seq
                 FROM interludes AS i CROSS JOIN segments AS s ON s.id=i.segment_id
                 WHERE s.channel=?1 AND i.music_at >= ?6 AND i.music_at < ?5
                   AND s.started_at IS NOT NULL AND i.music_at < s.ends_at
-                ORDER BY i.music_at DESC, s.status, s.created_at, s.id LIMIT 1
+                ORDER BY {order} LIMIT 1
             )
             SELECT * FROM tracks UNION ALL SELECT * FROM originals
-            ORDER BY aired DESC, status, created_at, id LIMIT 1
+            ORDER BY {order} LIMIT 1
             """,
-            (cid, SegmentKind.TRACK.value, SegmentStatus.FINISHED.value, SegmentStatus.PLAYING.value, before, since),
+            (cid, SegmentKind.TRACK.value, SegmentStatus.FINISHED.value, SegmentStatus.PLAYING.value,
+             before, since, reading),
         ).fetchone()
         return row["title"] if row else None
 
@@ -3695,7 +3722,7 @@ class RadioStore:
             """,
             (cid, SegmentKind.SPOT.value, since, before, ReadingRole.BODY.value),
         ).fetchone()
-        last_track = self._last_song(cid, since, before)
+        last_track = self._last_song(cid, since, before, reading=True)
         if book is None and last_track is None:
             return None
         return {

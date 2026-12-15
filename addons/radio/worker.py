@@ -3080,7 +3080,7 @@ def _reading_revision(air: AirEngine, data_dir: Path | None):
     return info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size, year
 
 
-async def reload_readings(air: AirEngine, data_dir: Path | None, previous):
+async def reload_readings(air: AirEngine, data_dir: Path | None, previous, *, retry: bool = True):
     """Swap in a validated reading list. Without one the reading programme airs station clips.
 
     An unchanged file is checked again after a failed load or a recording that
@@ -3090,7 +3090,7 @@ async def reload_readings(air: AirEngine, data_dir: Path | None, previous):
     revision = None
     try:
         revision = _reading_revision(air, data_dir)
-        if revision == previous and not air.readings_error and not air.readings_stale:
+        if revision == previous and not air.readings_stale and not (retry and air.readings_error):
             return previous
         air.readings_stale = False
         if revision is None or data_dir is None:
@@ -3129,9 +3129,17 @@ async def reload_readings(air: AirEngine, data_dir: Path | None, previous):
 
 
 async def reading_loop(air: AirEngine, data_dir: Path | None, revision):
+    # A probe failure delays another measurement, never an edit or withdrawal.
+    retry_in = 30
     while True:
-        await asyncio.sleep(30 if air.readings_error else 3)
-        revision = await reload_readings(air, data_dir, revision)
+        await asyncio.sleep(3)
+        retry_in -= 3
+        # Restoring a missing playback copy also remeasures any unfinished book.
+        retry = retry_in <= 0 or air.readings_stale
+        updated = await reload_readings(air, data_dir, revision, retry=retry)
+        if updated != revision or retry or not air.readings_error:
+            retry_in = 30
+        revision = updated
 
 
 async def prepare_handover(air: AirEngine, ffmpeg: str | None):

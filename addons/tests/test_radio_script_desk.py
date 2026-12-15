@@ -699,6 +699,58 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         await self.call("host-a", "radio_play", track_id=self.track["id"], rejected=True)
         self.assertTrue(self.air.scripts.played_recently("main", self.track["id"], self.now))
 
+    async def test_song_cooldown_keeps_music_in_progress_across_a_rollback_at_midnight(self):
+        self.song_limit()
+        self.now = _kst_ts(0, 1)
+        await self.call("host-a", "radio_play", track_id=self.track["id"])
+        track = self.store.current_segment("main")
+        self.now += 30
+        await self.air.tick()
+        heard = self.now
+        self.now -= 120
+        await self.air.tick()
+        await self.call("host-a", "radio_play", track_id=self.track["id"], rejected=True)
+        self.assertEqual(self.store.get_segment(track["id"])["ends_at"], heard)
+
+    async def test_song_cooldown_keeps_observed_play_on_skip_after_restart_and_clock_change(self):
+        self.song_limit()
+        await self.call("host-a", "radio_play", track_id=self.track["id"])
+        track = self.store.current_segment("main")
+        self.now += 15
+        await self.air.tick()
+        await self.air.shutdown()
+        self.open_worker()
+        self.now -= 30
+        self.air.reconcile_on_boot()
+        await self.call(None, "radio_control", command="skip", channel="main")
+        self.assertTrue(self.air.scripts.played_recently("main", self.track["id"], self.now))
+        self.assertGreater(self.store.get_segment(track["id"])["ends_at"], track["started_at"])
+
+    async def test_song_cooldown_keeps_a_theme_when_the_clock_returns_to_its_intro(self):
+        await self.next_morning_before_theme()
+        intro = await self.next_daily_item()
+        self.now += 8
+        await self.air.tick()
+        self.now -= 5
+        self.extend_music_hold()
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["id"], intro["id"])
+        await self.call(None, "radio_control", command="pause")
+        self.assertFalse(self.store.interlude_cut_before_music(intro["id"]))
+        self.assertEqual(self.store.station_music_since("main", self.now - 10, self.now + 10, self.now),
+                         [(intro["audio_file"], "a" * 64)])
+
+    async def test_song_cooldown_keeps_an_unheard_theme_out_after_rollback(self):
+        self.daily_request_reel(continuous=True)
+        await self.air.tick()
+        intro = await self.next_daily_item()
+        self.now += 4
+        await self.air.tick()
+        self.now -= 2
+        await self.call(None, "radio_control", command="pause")
+        self.assertTrue(self.store.interlude_cut_before_music(intro["id"]))
+        self.assertFalse(self.air.scripts.played_recently("main", self.track["id"], self.now))
+
     async def test_song_cooldown_grants_only_the_theme_whose_first_note_is_late_enough(self):
         self.song_limit()
         self.now = _kst_ts(1)
@@ -782,6 +834,15 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         await self.air.tick()
         self.assertNotEqual(self.store.current_segment("main")["id"], intro["id"])
         self.assertEqual(self.store.get_segment(intro["id"])["ends_at"], stop)
+        self.assertEqual(self.store.station_music_since("main", stop - 10, stop + 10, self.now), [])
+
+    async def test_song_cooldown_settles_a_withdrawn_credit_as_skipped_on_restart(self):
+        intro, stop = await self.reject_during_the_last_tick_of_the_theme_credit()
+        await self.air.shutdown()
+        self.open_worker()
+        self.air.reconcile_on_boot()
+        settled = self.store.get_segment(intro["id"])
+        self.assertEqual((settled["status"], settled["ends_at"]), (SegmentStatus.SKIPPED, stop))
         self.assertEqual(self.store.station_music_since("main", stop - 10, stop + 10, self.now), [])
 
     async def test_song_cooldown_keeps_the_original_cut_when_skip_arrives_late(self):

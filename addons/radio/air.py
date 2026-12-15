@@ -377,6 +377,7 @@ class AirEngine:
         self._standby: dict[str, Standby] = {}
         self._next_boundary: float | None = None
         self._station_intros: dict[str, tuple[str, str | None]] = {}
+        self._heard_songs: dict[str, str] = {}
         self._last_break_key: dict[str, str] = {}
         self._last_idle_call: dict[str, tuple[str, str]] = {}
         self._last_shift_start_key: dict[str, str] = {}
@@ -1771,7 +1772,7 @@ class AirEngine:
         # Recheck only the original first note and master recorded on admission.
         if st.limits_song_repeats and (issued := self.store.issued_music(seg["id"])):
             onset, master = issued
-            if now < onset:
+            if now < onset and self.store.heard_song(seg["id"]) is None:
                 history = used_in_rotation(self.store, st, self.breaks, ch.id, onset, heard_through=now)
                 if seg["audio_file"] in history.originals or master in history.originals:
                     self.store.cut_before_music(seg["id"], now)
@@ -2433,6 +2434,14 @@ class AirEngine:
                 if ch.id == self.local.playing_channel:
                     local_action = ("stop", None)
                 cur = None
+
+        # Only a live clock sample beyond the first note proves that the song
+        # aired. A later clock rollback must not erase that evidence on skip.
+        intro = self._station_intros.get(ch.id)
+        if (cur and self._heard_songs.get(ch.id) != cur["id"] and playing_at(cur, now)
+                and (cur["kind"] == SegmentKind.TRACK or (intro and intro[0] == cur["id"]))
+                and self.store.observe_song(cur, now)):
+            self._heard_songs[ch.id] = cur["id"]
 
         if cur is not None and not self._reading_still_approved(cur):
             buffer.at_boundary = True

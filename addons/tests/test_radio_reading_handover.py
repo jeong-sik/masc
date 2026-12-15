@@ -19,7 +19,7 @@ for p in (str(TESTS_DIR), str(RADIO_DIR), str(ADDONS_DIR)):
     if p not in sys.path:
         sys.path.insert(0, p)
 
-from models import SegmentKind, SignalKind  # noqa: E402
+from models import SegmentKind, SegmentStatus, SignalKind  # noqa: E402
 from readings import load_readings_document  # noqa: E402
 from test_radio_reading_clock import DAY, YEAR, present  # noqa: E402
 from test_radio_reading_slot import HOSTED_DAY, Station, kst  # noqa: E402
@@ -128,6 +128,26 @@ class ReadingHandoverTest(unittest.IsolatedAsyncioTestCase):
             "previous_host": None, "previous_host_name": None, "closing_words": None,
             "last_reading": "Kaeul — Hyeon Jin-geon", "last_track": "Park - Empty Hour",
         })
+
+    async def test_handover_counts_a_song_heard_before_skip_but_not_an_immediate_skip(self):
+        store = self.station.store
+        for at, title, played in ((kst(DAY, 1), "Heard", 20), (kst(DAY, 1, 30), "Not heard", 0)):
+            seg = store.enqueue_segment(kind=SegmentKind.TRACK, duration=30, speaker="station", title=title, now=at)
+            store.start_segment(seg["id"], at)
+            store.finish_segment(seg["id"], SegmentStatus.SKIPPED, at + played)
+        self.assertEqual(present(await self.shift_start())["last_track"], "Heard")
+
+    async def test_a_clock_rollback_keeps_the_station_excerpt_that_followed_a_song(self):
+        store = self.station.store
+        at = kst(DAY, 1, 37)
+        self.aired(SegmentKind.TRACK, at, speaker="station", title="First song")
+        earlier = kst(DAY, 1, 25)
+        spot = store.enqueue_segment(kind=SegmentKind.SPOT, duration=30, speaker="station",
+                                     title="Final excerpt", now=earlier)
+        store.start_segment(spot["id"], earlier)
+        store.record_interlude(spot["id"], earlier + 5)
+        store.finish_segment(spot["id"], now=earlier + 30)
+        self.assertEqual(present(await self.shift_start())["last_track"], "Final excerpt")
 
     async def test_a_reading_slot_that_read_nothing_tonight_hands_over_nothing(self):
         self.assertEqual([(await self.at(kst(DAY - 1, 0) + offset) or {}).get("text") for offset in (0, 5)],

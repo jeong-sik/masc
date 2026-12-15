@@ -486,6 +486,92 @@ class ReadingReloadTest(unittest.IsolatedAsyncioTestCase):
         await air.tick()
         self.assertEqual(present(self.station.store.current_segment("main"))["text"], "unsu A")
 
+    async def test_retrying_one_book_does_not_delay_withdrawal_of_another(self):
+        from spot_mix import ProbeUnavailable
+
+        air = self.station.air
+        first = self.entry("unsu")
+        cached = self.station.store.reading_measurements()
+        other = self.entry("other")
+        self.station.store.save_reading_measurements(cached)
+        self.write(f'{{"version": 1, "books": [{first}, {other}]}}')
+        with patch("readings.probe_audio", return_value=ProbeUnavailable()):
+            revision = await reload_readings(air, self.station.data_dir, None)
+        self.assertTrue(air.readings_error)
+        await air.tick()
+        self.station.clock.now = present(self.station.store.current_segment("main"))["ends_at"]
+        await air.tick()
+        body = present(self.station.store.current_segment("main"))
+        self.assertEqual(body["text"], "unsu A")
+        (self.station.data_dir / "readings.json").unlink()
+        with patch("worker.asyncio.sleep", side_effect=[None, StopAsyncIteration]) as sleep, \
+                self.assertRaises(StopAsyncIteration):
+            await radio_worker.reading_loop(air, self.station.data_dir, revision)
+        self.assertEqual(sleep.call_args_list[0].args, (3,))
+        self.assertIsNone(air.readings)
+        self.station.clock.now += 3
+        await air.tick()
+        self.assertEqual(present(self.station.store.reading_play(body["id"])).end, ReadingEnd.WITHDRAWN)
+
+    async def test_an_unmodified_book_retries_measurement_only_after_thirty_seconds(self):
+        from spot_mix import Measured, ProbeUnavailable
+
+        air = self.station.air
+        self.write(f'{{"version": 1, "books": [{self.entry("unsu")}]}}')
+        self.station.store.save_reading_measurements({})
+        with patch("readings.probe_audio", return_value=ProbeUnavailable()):
+            revision = await reload_readings(air, self.station.data_dir, None)
+        elapsed = 0
+
+        async def step(seconds):
+            nonlocal elapsed
+            if elapsed >= 30:
+                raise StopAsyncIteration
+            elapsed += seconds
+
+        def measured(*_args):
+            self.assertEqual(elapsed, 30)
+            return Measured(30.0)
+
+        with patch("worker.asyncio.sleep", side_effect=step), patch("readings.probe_audio", side_effect=measured), \
+                self.assertRaises(StopAsyncIteration):
+            await radio_worker.reading_loop(air, self.station.data_dir, revision)
+        self.assertFalse(air.readings_error)
+        self.assertEqual([b.id for b in present(air.readings).books], ["unsu"])
+
+    async def test_restoring_a_playback_copy_resets_the_probe_retry_interval(self):
+        from spot_mix import ProbeUnavailable
+
+        air = self.station.air
+        first = self.entry("unsu")
+        cached = self.station.store.reading_measurements()
+        second = self.entry("other")
+        self.station.store.save_reading_measurements(cached)
+        self.write(f'{{"version": 1, "books": [{first}, {second}]}}')
+        elapsed = 0
+        probes: list[int] = []
+
+        async def step(seconds):
+            nonlocal elapsed
+            if elapsed >= 60:
+                raise StopAsyncIteration
+            elapsed += seconds
+            if elapsed == 27:
+                intro = present(air.readings).books[0].intro
+                (self.station.store.audio_dir / intro.filename).unlink()
+                await air.tick()
+                self.assertTrue(air.readings_stale)
+
+        def unavailable(*_args):
+            probes.append(elapsed)
+            return ProbeUnavailable()
+
+        with patch("readings.probe_audio", side_effect=unavailable):
+            revision = await reload_readings(air, self.station.data_dir, None)
+            with patch("worker.asyncio.sleep", side_effect=step), self.assertRaises(StopAsyncIteration):
+                await radio_worker.reading_loop(air, self.station.data_dir, revision)
+        self.assertEqual(probes, [0, 27, 57])
+
     async def test_a_failed_load_is_retried_without_a_file_change(self):
         air = self.station.air
         self.write(f'{{"version": 1, "books": [{self.entry("unsu")}]}}')

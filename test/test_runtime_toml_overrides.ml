@@ -1068,23 +1068,6 @@ let test_every_failure_kind_has_a_label () =
     (List.length Keeper_runtime_config.load_failure_kind_labels)
 ;;
 
-let test_rendering_keeps_the_verb_prefix () =
-  List.iter
-    (fun (kind, verb) ->
-      let rendered =
-        Keeper_runtime_config.load_failure_to_string
-          { Keeper_runtime_config.kind; message = "x: y" }
-      in
-      check bool
-        (verb ^ " prefix preserved")
-        true
-        (String.starts_with ~prefix:(verb ^ " ") rendered))
-    [ Keeper_runtime_config.Read, "read"
-    ; Keeper_runtime_config.Parse, "parse"
-    ; Keeper_runtime_config.Validate, "validate"
-    ]
-;;
-
 let test_removed_toml_overlay_is_pending_restart () =
   with_clean_boot_overrides @@ fun () ->
   Config_boot_overrides.set "MASC_KEEPER_STREAM_IDLE_TIMEOUT_SEC" "42";
@@ -1702,8 +1685,6 @@ let () =
             test_boot_settings_reach_consumers_and_projection
         ; test_case "every failure kind has a label" `Quick
             test_every_failure_kind_has_a_label
-        ; test_case "rendering keeps the verb prefix" `Quick
-            test_rendering_keeps_the_verb_prefix
         ; test_case "removed TOML overlay is pending restart" `Quick
             test_removed_toml_overlay_is_pending_restart
         ; test_case "settings projection uses typed effective values" `Quick

@@ -30,13 +30,15 @@ describe.each(['default', 'work'])('registration choices for %s', account => {
     }
   }
 
-  it('drops an explicit first name when that option becomes automatic', () => {
+  it('distinguishes automatic identification from explicit registration without an app', () => {
     const { login, picker, refresh, submit } = setup()
+    refresh(['MASC'], false)
+    submit()
+    expect(login).toHaveBeenLastCalledWith(account, undefined)
     fireEvent.change(picker(), { target: { value: 'MASC' } })
     submit()
     expect(login).toHaveBeenLastCalledWith(account, 'MASC')
-    refresh(names, false)
-    expect(picker().value).toBe('')
+    fireEvent.change(picker(), { target: { value: '' } })
     submit()
     expect(login).toHaveBeenLastCalledWith(account, undefined)
     refresh(names, true)
@@ -59,13 +61,13 @@ describe.each(['default', 'work'])('registration choices for %s', account => {
   it.each([
     { reordered: ['MASC Work', 'MASC'] },
     { reordered: ['MASC Work'] },
-  ])('drops the selected name when it becomes the default in $reordered', ({ reordered }) => {
+  ])('keeps an explicit registration when its name moves to first in $reordered', ({ reordered }) => {
     const { login, picker, refresh, submit } = setup()
     fireEvent.change(picker(), { target: { value: 'MASC Work' } })
     refresh(reordered, false)
     submit()
-    expect(login).toHaveBeenLastCalledWith(account, undefined)
+    expect(login).toHaveBeenLastCalledWith(account, 'MASC Work')
     refresh(names, false)
-    expect(picker().value).toBe('')
+    expect(picker().value).toBe('MASC Work')
   })
 })

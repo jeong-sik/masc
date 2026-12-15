@@ -31,7 +31,7 @@ export const APP_NOTE_TEXT: Readonly<Record<AppNote, string>> = {
  * Which operator app an account logs in with, when that is worth saying: its own, or the `default` account's when it
  * has none. A login stops on an app that does not read, so that is said too, and so is a list of apps that could not
  * be read whole ([appsProblem]): an account missing from it may still have an app of its own. Null when neither has
- * an app on file, where the login registers a client of its own if the service allows it.
+ * an app on file, where discovery determines how MASC identifies itself.
  */
 export function appNoteFor(apps: readonly OAuthProviderApp[], account: string, appsProblem?: string): AppNote | null {
   const entry = (name: string) => apps.find(app => app.account === name)

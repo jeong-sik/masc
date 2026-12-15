@@ -17,11 +17,15 @@ The dashboard lists the services declared under `config/identity/`.
 
 | | Services | Setup |
 |---|---|---|
-| **Dynamic registration** | Atlassian, Linear, Notion, Sentry, Stripe and others | browser consent |
+| **Automatic identification** | Atlassian, Linear, Notion, Sentry, Stripe and others | browser consent |
 | **App first** | Slack, Google Workspace, Asana, Zendesk and others | one app per client group and account |
 
-Dynamic registration creates a client for the current callback at each login.
-Services without a registration endpoint require an app from their console.
+Automatic login first checks the account's saved app, then the default
+account's app. With neither on file, it follows the
+[MCP client registration order](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/client-registration).
+It uses a Client ID Metadata Document (CIMD) when possible, then dynamic
+registration (DCR) if available. Services that support neither need an app
+from their console.
 
 GitHub is neither. It attaches with the token that Keeper's GitHub CLI already
 holds, so log the Keeper in first with `masc keeper-github login --keeper <name>`.
@@ -39,6 +43,48 @@ Choose [Intercom](https://developers.intercom.com/docs/guides/mcp) by workspace 
 Use **Intercom (US)** for `app.intercom.com` or **Intercom (EU)** for
 `app.eu.intercom.com`. Each region keeps its own app and login. New MASC
 registrations request only the `mcp` scope. AU hosting is unsupported.
+
+## Publishing MASC client metadata
+
+For an installation already reachable over public HTTPS, set the public
+origin in the workspace's `<base-path>/.masc/config/runtime.toml`. Edit
+existing tables in place. The Keeper OAuth defaults below come from
+[`config/runtime.toml`](../config/runtime.toml).
+
+```toml
+[transport]
+http_base_url = "https://masc.example.org"
+
+[keeper_oauth]
+registration_name = "masc"
+callback_path = "/api/v1/keepers/oauth/callback"
+login_window_sec = 600
+cimd_enabled = true
+cimd_name = "MASC"
+cimd_path = "/oauth/masc-client.json"
+cimd_loopback = true
+```
+
+Restart the server after editing. With the example settings, a signed-out
+GET of `https://masc.example.org/oauth/masc-client.json` must return HTTP 200
+and JSON with that exact URL as `client_id`. Check the proxy for redirects or
+a sign-in page. Keep the existing `MASC_HTTP_BASE_URL` override in mind if it
+is set. With no public HTTPS DNS origin or with `cimd_enabled = false`, the
+document route returns 404. Local-only installs can still use saved apps or DCR.
+
+The document advertises the configured public callback. With `cimd_loopback`
+enabled it also lists the local callbacks and port when the listener supports
+loopback. Set it to `false` to publish only public callbacks. Custom paths use
+the `/oauth/` directory, a JSON filename for the document and a separate
+non-JSON path for the callback. Update any saved apps' redirect URLs before
+changing `callback_path`.
+
+**자동** uses the document only when the issuer advertises
+`client_id_metadata_document_supported`, allows a public client and the
+current redirect URI is listed. No registration request or client secret is
+needed. Consent still uses PKCE S256. The consent window begins after
+discovery and any registration. Renewal and revocation keep using the original
+identifier. A rejected authorization ends the attempt.
 
 ## Figma and other remote MCP clients
 
@@ -58,8 +104,9 @@ and copy its configuration. For other remote services use **다른 앱에서 MCP
 
 Review the account and permissions in the selected client. After consent, check
 the Figma identity with `whoami`. The grant stays with that client. Connecting a
-Keeper directly requires Figma to admit MASC. **Keeper 연결** requests registration
-under MASC's own name. If you have an approved app, file it under **앱 설정**.
+Keeper directly requires Figma to admit MASC. [Figma's provider file](../config/identity/figma.toml)
+declares `MASC` for dynamic registration. Changing the external setup example
+has no effect on Keeper login. If you have an approved app, file it under **앱 설정**.
 
 When diagnosing a connection, check public OAuth metadata, client registration,
 user consent and tool discovery separately. A public metadata response does
@@ -69,9 +116,9 @@ not imply that the application is admitted.
 
 As in the [Hermes HTTP server guide](https://hermesagent.com/docs/user-guide/features/mcp#http-servers),
 `oauth.client_name` names the application being registered for a server.
-Automatic login prefers the account's saved app, then the default account's
-app, then a new registration. Choosing **새 등록** uses the declared name and
-scopes for this login. The saved app stays intact. A successful login
+Choosing **새 등록** explicitly requests a new client with the declared name
+and scopes for this login, even if a saved app or CIMD is available.
+The saved app stays intact. A successful login
 replaces the connection for that account.
 
 Send `provider` and optionally `oauth.client_name` to
@@ -82,7 +129,7 @@ without trying other names.
 
 ## The ones needing an app
 
-Register this masc's callback as the app's **redirect URI**:
+Copy the exact **redirect URI** from the app setup panel. The default is
 
 ```
 <this server's base URL>/api/v1/keepers/oauth/callback
@@ -113,8 +160,7 @@ One Keeper can hold several of them: see
 [Several accounts of one service](#several-accounts-of-one-service).
 
 - An account with no app of its own logs in with the `default` account's.
-  With no `default` app either, each login registers a client of its own;
-  Google takes no registration, so a Google login stops there.
+  Google requires a saved app under one of those accounts.
 - A login records the app it used, and renewal and revocation use that app.
   Entering a `work` app later does not cut off a `work` login made with the
   `default` app; log in as `work` again to move it to the `work` app.
@@ -128,7 +174,7 @@ One Keeper can hold several of them: see
 
 **0. Settle the callback URL first**
 
-What goes in the app is this:
+With the default `keeper_oauth.callback_path`, use
 
 ```
 <this masc's address>/api/v1/keepers/oauth/callback
@@ -671,7 +717,7 @@ The message names the cause.
 
 | Message | Meaning | What to do |
 |---|---|---|
-| `offers no registration endpoint` | one of the app-first services | see above |
+| `offers no registration endpoint` | no usable app or metadata document | check HTTPS and the callback, or save an app |
 | `publishes no S256` | the server does not do PKCE | cannot be attached |
 | `could not find out where authorization lives` | the service publishes no metadata | check the URL |
 | `the provider refused the exchange` | the service said no | read the service's own reason, which follows |
@@ -705,7 +751,7 @@ Drop a TOML into `config/identity/` and rebuild. No OCaml. The file name and
 | `refresh_token_file` | absolute container path for the refresh token |
 | `renew_before_sec` | how far before expiry to exchange again |
 | `client_group` | which app to share; defaults to `id` |
-| `oauth.client_name` | Display name for dynamic registration. Defaults to `masc`. A top-level `client_name` is also accepted. Specify only one. |
+| `oauth.client_name` | Display name for dynamic registration. Defaults to `keeper_oauth.registration_name` in runtime.toml. A top-level `client_name` is also accepted. Specify only one. |
 | `oauth.alternative_client_names` | Optional list of other names for an operator to choose for a single login. Requires a default name. |
 | `oauth.scope` | Optional space-separated scopes for dynamic registration and consent. Without this key, consent uses the resource's published scopes. A filed app keeps its own scopes. |
 | `oauth.token_endpoint_auth_method` | Defaults to `none`. Use `client_secret_post` to require a secret from the registration server for the token exchange and renewal. Keep secrets out of TOML. |

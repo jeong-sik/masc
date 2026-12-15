@@ -17,24 +17,23 @@ interface LoginProps {
   readonly onLogin: (name?: string) => void
 }
 
-/** Use the same set for the visible options and the submitted choice. A name
- * that became automatic or disappeared must not return on a later refresh. */
-export function useRegistrationChoice(names: readonly string[], hasApp: boolean) {
+/** Even the first name forces a new registration. Automatic login can use
+ * a saved app or MASC's client metadata document without registering. */
+export function useRegistrationChoice(options: readonly string[], hasApp: boolean) {
   const [choice, setChoice] = useState<string>()
-  const options = hasApp ? names : names.slice(1)
   const selected = choice && options.includes(choice) ? choice : undefined
   useLayoutEffect(() => {
     if (selected !== choice) setChoice(undefined)
   }, [choice, selected])
-  return { hasApp, defaultName: names[0], options, selected, setChoice }
+  return { hasApp, options, selected, setChoice }
 }
 
-/** An empty selection leaves the account's filed app and its scopes in charge. */
+/** An empty selection lets the server choose the client for this account. */
 export function OAuthRegistrationChoice({ providerLabel, registration }: {
   readonly providerLabel: string
   readonly registration: ReturnType<typeof useRegistrationChoice>
 }) {
-  const { hasApp, defaultName, options, selected, setChoice } = registration
+  const { hasApp, options, selected, setChoice } = registration
   if (!options.length) return null
   return html`
     <label className="ap-registration-choice">
@@ -42,9 +41,9 @@ export function OAuthRegistrationChoice({ providerLabel, registration }: {
       <select className="ap-input" aria-label=${`${providerLabel} 등록 이름`}
         value=${selected ?? ''}
         onChange=${(e: SyntheticEvent<HTMLSelectElement>) => setChoice(e.currentTarget.value || undefined)}>
-        <option value="">${hasApp ? `저장된 앱 우선 · 없으면 ${defaultName}` : defaultName}</option>
+        <option value="">${hasApp ? '자동 · 저장된 앱 우선' : '자동'}</option>
         ${options.map(name => html`
-          <option key=${name} value=${name}>${hasApp ? `새 등록 · ${name}` : name}</option>
+          <option key=${name} value=${name}>새 등록 · ${name}</option>
         `)}
       </select>
       ${hasApp && selected && html`<span role="note">이번 연결은 저장된 앱 대신 새 앱으로 권한을 요청합니다.</span>`}

@@ -1756,7 +1756,9 @@ candidates = ["safe.model"]
       if (isKeepersRosterGqlUrl(url)) return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [{ name: 'sangsu' }] }))
       if (url.startsWith('/api/v1/keepers/oauth/attached-tools?')) {
         return jsonResponse({ keeper: 'sangsu', providers: [
-          { provider: 'figma', provider_label: 'Figma', attached: false, mcp_url: 'https://mcp.figma.com/mcp' },
+          { provider: 'figma', provider_label: 'Figma', attached: false, mcp_url: 'https://mcp.figma.com/mcp',
+            apps: [{ account: 'default', app_state: { kind: 'none' } }],
+            registration_client_names: ['MASC'] },
           { provider: 'workspace', provider_label: 'Workspace', attached: false,
             apps: [{ account: 'default', app_state: { kind: 'on_file' } }],
             registration_client_names: ['MASC', 'MASC Work'] },
@@ -1782,6 +1784,11 @@ candidates = ["safe.model"]
       expect(requests).toEqual([])
       fireEvent.click(figma.getByRole('button', { name: 'Figma Keeper 연결' }))
       await vi.waitFor(() => expect(requests).toEqual([{ provider: 'figma' }]))
+      fireEvent.change(figma.getByRole('combobox', { name: 'Figma 등록 이름' }), { target: { value: 'MASC' } })
+      fireEvent.click(figma.getByRole('button', { name: 'Figma Keeper 연결' }))
+      await vi.waitFor(() => expect(requests).toEqual([
+        { provider: 'figma' }, { provider: 'figma', oauth: { client_name: 'MASC' } },
+      ]))
       requests.length = 0
       const button = await ui.findByRole('button', { name: 'Workspace 연결' })
       fireEvent.click(button)

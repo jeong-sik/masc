@@ -16,11 +16,13 @@ Keeper 하나에 Jira 나 Notion 같은 서비스를 붙이면, 그 서비스의
 
 | | 서비스 | 준비 |
 |---|---|---|
-| **동적 등록** | Atlassian, Linear, Notion, Sentry, Stripe 등 | 브라우저에서 동의 |
+| **자동 연결** | Atlassian, Linear, Notion, Sentry, Stripe 등 | 브라우저에서 동의 |
 | **앱을 먼저** | Slack, Google Workspace, Asana, Zendesk 등 | 클라이언트 그룹과 계정별로 앱 하나 |
 
-동적 등록을 지원하면 로그인할 때마다 현재 콜백 주소로 클라이언트를 새로
-등록합니다. 등록 주소를 제공하지 않는 서비스는 먼저 해당 콘솔에서 앱을 만듭니다.
+자동 연결은 해당 계정에 저장된 앱, 기본 계정에 저장된 앱 순으로 확인합니다.
+둘 다 없으면 [MCP 클라이언트 등록 순서](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/client-registration)에
+따라 클라이언트 ID 메타데이터 문서(CIMD)를 먼저 사용합니다. CIMD를 쓸 수 없으면
+동적 등록(DCR)을 시도합니다. 둘 다 지원하지 않는 서비스는 콘솔에서 앱을 만드세요.
 
 GitHub 은 어느 쪽도 아닙니다. 그 Keeper 의 GitHub CLI 가 이미 가진 토큰으로
 붙습니다. 그러니 먼저 `masc keeper-github login --keeper <이름>` 으로 Keeper 를
@@ -39,6 +41,47 @@ Keeper 의 GitHub 요청을 그 기기에서 보냅니다. 그래서 그 기기�
 **Intercom (EU)**을 고르세요. 두 지역의 앱과 로그인은 따로 저장됩니다.
 MASC에서 새로 등록하면 `mcp` 권한만 요청합니다. 호주 리전은 지원되지 않습니다.
 
+## MASC 클라이언트 메타데이터 공개
+
+외부에서 HTTPS로 접근할 수 있는 MASC라면 워크스페이스의
+`<base-path>/.masc/config/runtime.toml`에 공개 주소를 지정하세요.
+이미 있는 섹션은 그 자리에서 수정합니다. 아래 `[keeper_oauth]` 값은
+제품에 포함된 [기본 설정](../config/runtime.toml)입니다.
+
+```toml
+[transport]
+http_base_url = "https://masc.example.org"
+
+[keeper_oauth]
+registration_name = "masc"
+callback_path = "/api/v1/keepers/oauth/callback"
+login_window_sec = 600
+cimd_enabled = true
+cimd_name = "MASC"
+cimd_path = "/oauth/masc-client.json"
+cimd_loopback = true
+```
+
+설정을 바꾼 뒤 서버를 재시작합니다. 위 예시라면 로그인하지 않은 상태로
+`https://masc.example.org/oauth/masc-client.json`을 열어 HTTP 200 응답과
+동일한 주소의 `client_id`가 담긴 JSON을 확인하세요. 프록시가 로그인 화면으로
+보내거나 다른 주소로 연결하면 인증 서버가 문서를 읽지 못합니다.
+기존 `MASC_HTTP_BASE_URL` 환경변수가 설정돼 있으면 그 주소가 우선합니다.
+공개 HTTPS 도메인이 없거나 `cimd_enabled = false`이면 문서 경로는 404를
+반환합니다. 로컬 전용 환경에서도 저장된 앱이나 동적 등록을 쓸 수 있습니다.
+
+문서에는 공개 콜백이 들어갑니다. `cimd_loopback`을 켜면 서버가 로컬 연결을
+받을 때 로컬 콜백과 포트도 공개됩니다. 공개 주소만 쓰려면 `false`로 설정하세요.
+경로를 바꿀 때는 `/oauth/` 아래에 문서용 `.json` 파일명과 별도의 콜백 경로를
+지정합니다. `callback_path`를 바꾸기 전에 기존 앱에도 새 주소를 등록하세요.
+
+**자동**은 인증 서버가 `client_id_metadata_document_supported`를 켜고 공개
+클라이언트를 허용하며 이번 콜백이 문서에 있을 때 CIMD를 사용합니다.
+이때는 새 등록 요청과 클라이언트 비밀값이 필요 없습니다. 사용자 동의에는
+PKCE S256을 사용합니다. 동의 시간은 서버 탐색과 필요한 등록을 마친 뒤부터
+계산합니다. 토큰 갱신과 폐기에는 로그인 당시의 식별자를 사용합니다.
+인증 서버가 거절하면 해당 시도는 끝납니다.
+
 ## Figma와 원격 MCP 클라이언트
 
 Keeper 설정 또는 도구 → Keeper OAuth에서 **Figma → 지원 클라이언트 설정**을
@@ -55,8 +98,9 @@ Keeper 설정 또는 도구 → Keeper OAuth에서 **Figma → 지원 클라이�
 
 사용할 앱에서 계정과 권한을 확인하고 승인한 후 Figma의 `whoami`로 확인하세요.
 이 연결과 인증 정보는 해당 클라이언트에 남습니다. Keeper에 직접 연결하려면
-Figma가 MASC를 허용해야 합니다. **Keeper 연결**은 MASC 이름으로 등록을 요청하며,
-승인된 공용 앱이 있다면 **앱 설정**에서 먼저 등록할 수 있습니다.
+Figma가 MASC를 허용해야 합니다. [Figma 제공자 설정](../config/identity/figma.toml)의
+동적 등록 이름은 `MASC`입니다. 외부 앱 설정 예시를 바꿔도 Keeper 로그인에는
+영향이 없습니다. 승인된 공용 앱이 있다면 **앱 설정**에서 먼저 등록할 수 있습니다.
 
 연결 문제를 확인할 때는 공개 OAuth 메타데이터 조회, 앱 등록, 사용자 동의,
 도구 목록 조회를 구분합니다. 공개 문서가 열려도 앱 등록이 거절될 수 있습니다.
@@ -65,8 +109,8 @@ Figma가 MASC를 허용해야 합니다. **Keeper 연결**은 MASC 이름으로 
 
 [Hermes HTTP 서버 가이드](https://hermesagent.com/docs/user-guide/features/mcp#http-servers)의
 `oauth.client_name`처럼 서버마다 실제 등록할 앱의 이름을 설정할 수 있습니다.
-기본값은 계정에 저장한 앱, 기본 계정에 저장한 앱, 새 등록 순서로 적용됩니다.
-**새 등록**을 선택하면 이번 로그인에만 설정한 이름과 권한으로 등록합니다.
+**새 등록**을 고르면 저장된 앱이나 CIMD를 쓸 수 있어도 이번 로그인에는
+제공자 설정의 이름과 권한으로 새 클라이언트를 등록합니다.
 저장한 공용 앱은 유지되고, 로그인에 성공하면 해당 계정의 연결이 교체됩니다.
 
 API에서는 `POST /api/v1/keepers/<keeper>/oauth-login`에 `provider`와 선택 사항인
@@ -76,7 +120,7 @@ API에서는 `POST /api/v1/keepers/<keeper>/oauth-login`에 `provider`와 선택
 
 ## 앱을 먼저 만들어야 하는 것
 
-만들 때 **redirect URI** 를 이 masc 의 콜백 주소로 넣어야 합니다.
+**앱 설정**에 표시된 주소를 **redirect URI**로 지정합니다. 기본 주소는 아래와 같습니다.
 
 ```
 <이 서버의 base URL>/api/v1/keepers/oauth/callback
@@ -104,8 +148,8 @@ Docs, Sheets, Slides, Calendar, Chat, Contacts(People API), Tasks 중 어느 서
 Keeper 하나가 계정 여럿을 가질 수 있습니다.
 [한 서비스의 계정 여러 개](#한-서비스의-계정-여러-개)를 보세요.
 
-- 자기 앱이 없는 계정은 `default` 의 앱으로 로그인합니다. `default` 에도 앱이 없으면
-  로그인마다 앱을 등록합니다. Google 은 등록을 받지 않으므로 로그인이 멈춥니다.
+- 자기 앱이 없는 계정은 `default` 계정의 앱으로 로그인합니다.
+  Google은 두 계정 중 하나에 앱이 저장돼 있어야 합니다.
 - 로그인은 그때 쓴 앱을 기록하고, 토큰 갱신과 폐기도 그 앱으로 합니다. 나중에 `work`
   앱을 넣어도 `default` 앱으로 로그인한 `work` 는 끊기지 않습니다. `work` 앱으로
   바꾸려면 `work` 로 다시 로그인합니다.
@@ -118,7 +162,7 @@ Keeper 하나가 계정 여럿을 가질 수 있습니다.
 
 **0. 콜백 주소부터 정합니다**
 
-앱을 만들 때 넣을 주소는 이겁니다.
+`keeper_oauth.callback_path`가 기본값일 때는 아래 주소를 씁니다.
 
 ```
 <접속한 masc 주소>/api/v1/keepers/oauth/callback
@@ -603,7 +647,7 @@ admin 토큰으로 `POST /api/v1/keepers/oauth/disconnect` 를 보냅니다. 본
 
 | 메시지 | 뜻 | 할 일 |
 |---|---|---|
-| `offers no registration endpoint` | 앱을 직접 만들어야 하는 서비스 | 위 절차 |
+| `offers no registration endpoint` | 사용할 앱이나 메타데이터 문서가 없음 | HTTPS 주소와 콜백을 확인하거나 앱을 저장하세요 |
 | `publishes no S256` | 이 서버는 PKCE 를 안 씀 | 붙일 수 없음 |
 | `could not find out where authorization lives` | 서비스가 안내 문서를 안 냄 | 주소가 맞는지 확인 |
 | `the provider refused the exchange` | 서비스가 거절함 | 뒤에 붙은 서비스 쪽 이유를 읽기 |
@@ -637,7 +681,7 @@ admin 토큰으로 `POST /api/v1/keepers/oauth/disconnect` 를 보냅니다. 본
 | `refresh_token_file` | refresh token 이 들어갈 컨테이너 절대 경로 |
 | `renew_before_sec` | 만료 몇 초 전에 갱신할지 |
 | `client_group` | 앱을 나눠 쓸 이름. 안 적으면 `id` |
-| `oauth.client_name` | 동적 등록 때 표시할 이름입니다. 기본값은 `masc`입니다. 최상위 `client_name`과 둘 중 하나만 적습니다. |
+| `oauth.client_name` | 동적 등록 때 표시할 이름입니다. 생략하면 runtime.toml의 `keeper_oauth.registration_name`을 씁니다. 최상위 `client_name`과 둘 중 하나만 적습니다. |
 | `oauth.alternative_client_names` | 이번 로그인에 고를 수 있는 다른 이름의 목록입니다. 기본 이름을 함께 지정하세요. |
 | `oauth.scope` | 동적 등록과 동의에 쓸 권한을 공백으로 구분해 적습니다. 생략하면 동의 시 서비스가 공개한 권한을 요청합니다. 저장한 앱은 그 앱의 권한을 씁니다. |
 | `oauth.token_endpoint_auth_method` | 기본값은 `none`입니다. `client_secret_post`로 설정하면 등록 서버가 발급한 Secret을 토큰 교환과 갱신에 씁니다. TOML에는 비밀값을 적지 마세요. |

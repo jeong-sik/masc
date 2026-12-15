@@ -6,7 +6,7 @@
  * - Handles `snapshot`, `no_task`, `task_opened`, `line`, `task_closed`, `gap` events
  * - Pure ANSI SGR rendering via `parseAnsiSgr` as text nodes (never `dangerouslySetInnerHTML`)
  * - Capped DOM line buffer (2,000 lines) with head-drop notice
- * - Default-collapsed Host Container / VM Logs disclosure (`GET /api/v1/gate/keeper-sandbox-logs`)
+ * - Default-collapsed Host Container / VM Logs disclosure (`Query.keeperSandboxLogs`)
  */
 
 import { html } from '../../lib/html'
@@ -21,8 +21,8 @@ import {
 import { canAccessKeeperSandbox, keeperOwnershipKey } from './keeper-access'
 import type { KeeperOwnership } from './types'
 import { transientReadStatus } from '../../lib/http-read'
+import { readKeeperSandboxLogs, type SandboxLogsPayload } from './keeper-sandbox-logs-read'
 import { isSseResponse, readSse } from '../../lib/sse-reader'
-import { apiGet } from '../../core/transport'
 import { parseAnsiSgr, stripAnsi, type AnsiSpan } from '../../lib/ansi-sgr'
 import { pushShellToast } from '../../shell/shell-state'
 import '../infra/infra.css'
@@ -390,51 +390,6 @@ function renderAnsiSpans(text: string, ansiEnabled: boolean) {
   })
 }
 
-// ── Host Container / VM Logs (secondary collapsed disclosure) ───────────
-
-interface SandboxLogInstance {
-  readonly instanceId: string
-  readonly instanceName: string
-  readonly running: boolean | null
-  readonly stdout: string
-  readonly stderr: string
-  readonly error: string | null
-}
-
-interface SandboxLogsPayload {
-  readonly backend: string | null
-  readonly state: string
-  readonly reason: string | null
-  readonly reasonCode: string | null
-  readonly instances: readonly SandboxLogInstance[]
-}
-
-function decodeSandboxLogs(raw: unknown): SandboxLogsPayload | null {
-  if (!isRecord(raw)) return null
-  const state = asStr(raw.state)
-  if (!state) return null
-  const rawInstances = Array.isArray(raw.instances) ? raw.instances : []
-  const instances: SandboxLogInstance[] = []
-  for (const item of rawInstances) {
-    if (!isRecord(item)) continue
-    instances.push({
-      instanceId: asStr(item.instance_id) ?? 'unknown',
-      instanceName: asStr(item.instance_name) ?? asStr(item.instance_id) ?? 'instance',
-      running: typeof item.running === 'boolean' ? item.running : null,
-      stdout: typeof item.stdout === 'string' ? item.stdout : '',
-      stderr: typeof item.stderr === 'string' ? item.stderr : '',
-      error: asStr(item.error),
-    })
-  }
-  return {
-    backend: asStr(raw.backend),
-    state,
-    reason: asStr(raw.reason),
-    reasonCode: asStr(raw.reason_code),
-    instances,
-  }
-}
-
 export interface KeeperSandboxTerminalProps {
   readonly keeperName: string
   readonly ownership?: KeeperOwnership
@@ -647,22 +602,14 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
     const startEpoch = currentSessionEpoch()
     setHostLogsLoading(true)
     setHostLogsError(null)
-    const res = await apiGet<unknown>(
-      `/api/v1/gate/keeper-sandbox-logs?name=${encodeURIComponent(keeperName)}&tail=200`,
-      { signal: ctrl.signal },
-    )
+    const res = await readKeeperSandboxLogs(keeperName, { signal: ctrl.signal })
     if (ctrl.signal.aborted || !isEpochCurrent(startEpoch)) return
     setHostLogsLoading(false)
     if (!res.ok) {
       setHostLogsError(res.error.message)
       return
     }
-    const decoded = decodeSandboxLogs(res.value)
-    if (!decoded) {
-      setHostLogsError('호스트 샌드박스 로그 응답 형식을 해석하지 못했습니다.')
-      return
-    }
-    setHostLogsData(decoded)
+    setHostLogsData(res.value)
   }, [keeperName, ownershipKey])
 
   useEffect(() => () => {

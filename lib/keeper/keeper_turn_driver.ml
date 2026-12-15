@@ -1161,7 +1161,8 @@ let attempt_runtime_candidates
     let untried = mark_attempted untried candidate in
     let retry = ref None in
     let on_model_retry next = retry := Some (open_attempt next) in
-    let attempt = run_attempt ~on_model_retry ~idx ~runtime_id:original.attempt_runtime_id candidate in
+    let attempt, observed_at =
+      run_attempt ~on_model_retry ~idx ~runtime_id:original.attempt_runtime_id candidate in
     let owner, untried, rest =
       match !retry with
       | None -> original, untried, rest
@@ -1174,7 +1175,7 @@ let attempt_runtime_candidates
           attempt_candidate_backpressure; started_at } = owner in
     let is_last = rest = [] in
     let observe_standing observation =
-      Runtime_candidate_standing.observe ~candidate:attempt_candidate_backpressure
+      Runtime_candidate_standing.observe_at ~now:observed_at ~candidate:attempt_candidate_backpressure
         ~quota_scope:attempt_quota_scope observation in
     let clear_answered_candidate_evidence () =
       observe_standing (Runtime_candidate_standing.Answered { started_at = Some started_at })
@@ -1217,7 +1218,7 @@ let attempt_runtime_candidates
             looking available. The rule for reading a hint is the one
             [path_rest_sec] and [route_resumes_on_same_path] read. *)
          let resets_at = Option.map
-           (fun retry_after_s -> Unix.gettimeofday () +. retry_after_s)
+           (fun retry_after_s -> observed_at +. retry_after_s)
            (Keeper_runtime_failure_route.usable_retry_after retry_after) in
          observe_standing (Runtime_candidate_standing.Hard_quota {source; resets_at})
        in
@@ -1229,14 +1230,14 @@ let attempt_runtime_candidates
          | Fleet_keeper_turn { keeper_name } ->
            Option.iter
              (fun candidate ->
-                Runtime_candidate_backpressure.note_failed_attempt
+                Runtime_candidate_backpressure.note_failed_attempt_at ~noted_at:observed_at
                   ~candidate ~failure
                   ~recorded_by:(Runtime_candidate_backpressure.keeper_recorder ~keeper_name))
              attempt_candidate_backpressure
          | Person_keeper_turn { engine_name; _ } ->
            Option.iter
              (fun candidate ->
-                Runtime_candidate_backpressure.note_failed_attempt
+                Runtime_candidate_backpressure.note_failed_attempt_at ~noted_at:observed_at
                   ~candidate ~failure
                   ~recorded_by:
                     (Runtime_candidate_backpressure.keeper_recorder ~keeper_name:engine_name))
@@ -1365,7 +1366,7 @@ let attempt_runtime_candidates
             { rotate = Keeper_runtime_failure_route.Auth_failed } ->
           observe_standing
             (Runtime_candidate_standing.Credential_refused
-               { noted_at = Unix.gettimeofday () })
+               { noted_at = observed_at })
         (* These candidates answered, or the failure says nothing durable
            about their ability to answer a later turn (RFC-0458 §3.4, §6).
            The attempt notes a refusal without a reason on its scope, and
@@ -1470,10 +1471,8 @@ let attempt_runtime_candidates
           the rest recorded before the read, and then ends as cancelled. In
           a fiber the report runs shielded from that cancellation, so a report
           that suspends cannot raise a new [Cancelled] over the original. *)
-       (* Capture the time before reporting. The callback may outlive a
-          short wait. A release already past makes a retry claimable now,
-          without discarding its checkpoint or starting the wait again. *)
-       let observed_at = Unix.gettimeofday () in
+       (* Use the return time even if reporting outlives a short wait.
+          A past release makes the retry claimable immediately. *)
        let check_release error route =
          let module Route = Keeper_runtime_failure_route in
          (* A sibling can learn a reset while the probe is in flight.
@@ -2281,8 +2280,14 @@ let observe_native_attempt ?on_request_observation binding run ~on_model_retry ~
     observed := true;
     observe {Request_observation.runtime_profile=runtime_id;attempt=idx;evidence})
     on_request_observation in
+  let provider_returned_at = ref None in
   let result, checkpoint, effect_disposition, dispatch =
-    run ?on_request_evidence ~on_retry_runtime ~active_id ~idx ~runtime_id candidate in
+    run ?on_request_evidence ~provider_returned_at ~on_retry_runtime ~active_id ~idx ~runtime_id candidate in
+  (* NDT-OK: local paths with no provider return are timed here before
+     synthesizing missing request evidence or emitting a manifest. *)
+  let observed_at = match !provider_returned_at with
+    | Some at -> at
+    | None -> Unix.gettimeofday () in
   if not !observed then Option.iter (fun observe ->
     let checkpoint_owner = match candidate with
       | Resolved_runtime runtime ->
@@ -2296,7 +2301,7 @@ let observe_native_attempt ?on_request_observation binding run ~on_model_retry ~
     | None, _
     | Some _, (Keeper_provider_attempt_effect.Effect_attempted
               | Keeper_provider_attempt_effect.Observation_unavailable) -> effect_disposition in
-  result, checkpoint, effect_disposition, dispatch
+  (result, checkpoint, effect_disposition, dispatch), observed_at
 ;;
 
 let read_provider_progress ~base_path ~keeper_name () =
@@ -3014,7 +3019,8 @@ let run_named
     ~provider_answered:(fun (named : named_run_result) -> run_result_answered named.run_result)
     ~emit_runtime_manifest
     ~run_attempt:(observe_native_attempt ?on_request_observation native_binding
-      (fun ?on_request_evidence ~on_retry_runtime ~active_id ~idx ~runtime_id:attempt_runtime_id candidate ->
+      (fun ?on_request_evidence ~provider_returned_at ~on_retry_runtime ~active_id ~idx
+           ~runtime_id:attempt_runtime_id candidate ->
       if not (List.exists (String.equal attempt_runtime_id) !attempted_runtime_ids)
       then attempted_runtime_ids := attempt_runtime_id :: !attempted_runtime_ids;
       let project_images =
@@ -3584,6 +3590,7 @@ let run_named
              | None -> ());
             run_codex ~initial_messages ()
         in
+        provider_returned_at := Some (Unix.gettimeofday ());
         Option.iter (fun consume -> consume ()) on_deferred_runtime_consumed;
         let codex_result =
           Result.bind codex_attempt.outcome.result (fun run_result ->
@@ -3759,6 +3766,7 @@ let run_named
             run_acp ()
           | None, None -> run_acp ()
         in
+        provider_returned_at := Some (Unix.gettimeofday ());
         Option.iter (fun consume -> consume ()) on_deferred_runtime_consumed;
         let acp_result =
           Result.bind acp_attempt.result (fun run_result ->
@@ -3932,6 +3940,7 @@ let run_named
             run_claude ~initial_messages ()
           | None, None -> run_claude ~initial_messages ()
         in
+        provider_returned_at := Some (Unix.gettimeofday ());
         Option.iter (fun consume -> consume ()) on_deferred_runtime_consumed;
         let claude_result =
           Result.bind claude_attempt.result (fun run_result ->
@@ -4116,6 +4125,9 @@ let run_named
              during the check (RFC-provider-path-rest §6.1 K1). *)
           Keeper_scope_probe.around_attempt
             ~now:Unix.gettimeofday
+            ~result_time:(fun () -> match !provider_returned_at with
+              | Some at -> at
+              | None -> Unix.gettimeofday ())
             ~scope:(Runtime_instance.quota_scope_of_runtime runtime)
             ~candidate:runtime.candidate_backpressure
             ~waiting_error:(fun ~release_at ->
@@ -4125,6 +4137,7 @@ let run_named
               let outcome =
                 Keeper_scope_probe.probe ~sw ~net ~provider:runtime.provider.id provider_config
               in
+              provider_returned_at := Some (Unix.gettimeofday ());
               emit_runtime_manifest ~status:"probed"
                 ~decision:
                   (`Assoc
@@ -4174,6 +4187,7 @@ let run_named
               , Keeper_provider_attempt_effect.No_effect_observed
               , dispatch ))
             ~send:(fun () ->
+          provider_returned_at := None;
           let { Keeper_turn_media.attempt_goal_blocks = goal_blocks
               ; attempt_initial_messages = initial_messages
               ; attempt_agent_core_checkpoint = agent_core_checkpoint
@@ -4315,6 +4329,7 @@ let run_named
             ; past_input_limit = past_input_limit_of_deferral runtime_retry_deferral
             ; continues = (Eio.Lazy.force turn_starts).Keeper_turn_driver_try_provider.continues
             ; agent_core_checkpoint
+            ; provider_returned_at
             ; on_request_evidence
             ; on_request_execution_ready
             ; native_binding
@@ -4415,7 +4430,8 @@ module For_testing = struct
 	  let attempt_inference_policy = attempt_inference_policy
   let attempt_runtime_candidates ~run_attempt =
     attempt_runtime_candidates ~run_attempt:(fun ~on_model_retry:_ ~idx ~runtime_id candidate ->
-      run_attempt ~idx ~runtime_id candidate)
+      let result = run_attempt ~idx ~runtime_id candidate in
+      result, Unix.gettimeofday ())
 
   let accept_no_progress_should_try_next =
     Keeper_turn_driver_try_runtime.accept_no_progress_should_try_next

@@ -127,8 +127,8 @@ let note_after_send ~now ~scope ~error_of result =
    | Some (_ : Agent_core.Error.t) | None -> ());
   result
 
-let around_attempt ~now ~scope ~candidate ~waiting_error ~probe ~send ~error_of ~skipped =
-  let send_and_note () = note_after_send ~now ~scope ~error_of (send ()) in
+let around_attempt ~now ~result_time ~scope ~candidate ~waiting_error ~probe ~send ~error_of ~skipped =
+  let send_and_note () = note_after_send ~now:result_time ~scope ~error_of (send ()) in
   let resume () =
     (* While checking, a different Keeper may have learnt a provider deadline
        for the account or this binding. Reapply the walk's K1 rule. *)
@@ -157,7 +157,7 @@ let around_attempt ~now ~scope ~candidate ~waiting_error ~probe ~send ~error_of 
       | Refused_without_reason error ->
         (match refusal with
          | Some observed ->
-           Runtime_credential_refusal.probe_refused ~scope ~at:(now ()) observed;
+           Runtime_credential_refusal.probe_refused ~scope ~at:(result_time ()) observed;
            skipped error
          | None -> resume ())
       | Payment_refused _ | Inconclusive _ -> resume ()

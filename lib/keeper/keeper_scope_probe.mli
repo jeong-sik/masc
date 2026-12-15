@@ -75,6 +75,7 @@ val probe :
 
 val around_attempt :
   now:(unit -> float) ->
+  result_time:(unit -> float) ->
   scope:Runtime_quota_window.scope ->
   candidate:Runtime_candidate_backpressure.candidate ->
   waiting_error:(release_at:float -> Agent_core.Error.t) ->
@@ -88,7 +89,6 @@ val around_attempt :
     [skipped e] takes a repeated refusal or a new provider-stated wait.
     [waiting_error] projects a deadline learned by another attempt during
     the probe. A rejected credential does not trigger a probe.
-    After [send], an error
-    {!refused_without_reason} reads notes [Refused_without_reason] at
-    [now ()], unless the scope is noted [Every_request_refused], which it
-    keeps. *)
+    After [send], a refusal that {!refused_without_reason} recognizes is
+    recorded at [result_time ()] unless [Every_request_refused] already
+    holds. [now ()] is the live clock for checking holds. *)

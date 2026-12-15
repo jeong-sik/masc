@@ -445,6 +445,8 @@ type try_provider_ctx =
   ; past_input_limit : past_input_limit
   ; continues : Keeper_turn_log_store.continuation
   ; agent_core_checkpoint : Agent_core.Checkpoint.t option
+  ; provider_returned_at : float option ref
+        (** Only the winning attempt or watchdog supplies the observation time. *)
   ; on_request_evidence : (Request_observation.evidence -> unit) option
   ; on_request_execution_ready : (runtime_id:string -> execution:Types_core.verifier_execution_reference -> (unit, string) result) option
   ; native_binding : Keeper_direct_native_continuation.binding option
@@ -3803,6 +3805,9 @@ type attempt_execution =
   | Execution_not_dispatched
 
 let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (ctx : try_provider_ctx) candidate =
+  (* A history retry, reconnect or continuation has its own result.
+     A previous call's timestamp cannot date an early local failure. *)
+  ctx.provider_returned_at := None;
   (* The dispatch-wide progress also protects retries. Acceptance needs a
      narrower fact: this attempt wrote a tool-result checkpoint. Earlier
      attempts and context-only saves do not authorize a quiet terminal. *)
@@ -4569,8 +4574,9 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
               retained_results_projected := false;
               capture_provider_ordinal config, checkpoint, input)
             prepared in
-          let result = match prepared with
-          | Error error -> Error (Runtime_agent.run_failure_of_capture execution_capture error)
+          let result, observed_at = match prepared with
+          | Error error ->
+            Error (Runtime_agent.run_failure_of_capture execution_capture error), Unix.gettimeofday ()
           | Ok (config, checkpoint, input) ->
             (* The one place a Keeper turn hands its request to AGENT_CORE.
                The operator snapshot's inference_inflight counts the calls
@@ -4578,7 +4584,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
             Inference_inflight_observation.with_observation
               ~keeper_name:ctx.keeper_name ~runtime_id:ctx.runtime_id
             @@ fun () ->
-            match input with
+            let result = match input with
             | Native.Continue_from_checkpoint ->
               (match checkpoint with
                | None ->
@@ -4615,7 +4621,10 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
                   ~input_metadata:metadata
                   ~execution_capture
                   blocks
-
+            in
+            (* NDT-OK: the result owns this timestamp before releasing
+               the inflight counter or reading the request journal. *)
+            result, Unix.gettimeofday ()
           in
           let evidence =
             if not observe_requests then None
@@ -4634,7 +4643,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
               | None, None -> None in
           request_invocation_evidence := evidence;
           Option.iter (fun observe -> Option.iter observe evidence) ctx.on_request_evidence;
-          result
+          result, observed_at
         in
         run_fn ())
     in
@@ -4672,7 +4681,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
             ~lease_phase
             ~probe:ctx.provider_progress_probe
             ~permit_wait;
-          `Attempt_stalled
+          `Attempt_stalled (Unix.gettimeofday ())
         in
         (match
            Eio.Fiber.first
@@ -4682,11 +4691,14 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
                match a, b with
                | `Attempt_finished _, _ -> a
                | _, `Attempt_finished _ -> b
-               | `Attempt_stalled, `Attempt_stalled -> a)
+               | `Attempt_stalled _, `Attempt_stalled _ -> a)
              attempt_fiber stall_fiber
          with
-         | `Attempt_finished attempt_result -> attempt_result
-         | `Attempt_stalled ->
+         | `Attempt_finished (attempt_result, at) ->
+           ctx.provider_returned_at := Some at;
+           attempt_result
+         | `Attempt_stalled at ->
+           ctx.provider_returned_at := Some at;
            Error
              (Runtime_agent.run_failure_of_capture execution_capture
              @@ Agent_core.Error.Api

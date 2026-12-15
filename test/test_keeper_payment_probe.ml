@@ -24,12 +24,33 @@ let candidate () =
 
 let attempt ?(at = now) ?(candidate = candidate ())
     ?(waiting_error = fun ~release_at:_ -> fail "unexpected provider wait") ~probe send =
-  Probe.around_attempt ~now:at ~scope ~candidate ~waiting_error ~probe ~send
+  Probe.around_attempt ~now:at ~result_time:at ~scope ~candidate ~waiting_error ~probe ~send
     ~error_of:(function Ok _ -> None | Error error -> Some error)
     ~skipped:(fun error -> Error error)
 ;;
 
 let payment () = Window.note_observed_exhausted ~scope ~source:Window.Payment_refused
+
+let test_observation_and_live_clocks () =
+  let unknown = Agent_core.Error.Api
+      (Agent_core.Retry.InvalidRequest
+         { message = "refused"; reason = Agent_core.Retry.Unknown_invalid_request }) in
+  let candidate = candidate () in
+  let run probe send =
+    Probe.around_attempt ~now:(fun () -> 40.) ~result_time:(fun () -> 30.) ~scope ~candidate
+      ~waiting_error:(fun ~release_at:_ -> fail "the provider hold has elapsed")
+      ~probe ~send ~error_of:(function Ok _ -> None | Error error -> Some error)
+      ~skipped:(fun error -> Error error) in
+  let result = run (fun () -> fail "unexpected probe") (fun () -> Error unknown) in
+  check bool "the refusal reached the caller" true (Result.is_error result);
+  check (option (float 0.)) "the original refusal time" (Some 30.)
+    (Option.map snd (Refusal.refused ~scope));
+  let result = run (fun () ->
+    Runtime_candidate_backpressure.note_rate_limit_at ~candidate ~noted_at:30.
+      ~retry_after:(Some 5.);
+    Probe.Answered) (fun () -> Ok ()) in
+  check bool "the live clock admits the call after the deadline" true (Result.is_ok result)
+;;
 
 let test_no_observed_payment () =
   let ordinary ?at () =
@@ -218,7 +239,9 @@ let test_first_refusal_repeat_and_recovery () =
 let () =
   run "Keeper payment probe"
     [ "payment",
-      [ test_case "no live payment observation" `Quick (isolated test_no_observed_payment)
+      [ test_case "an observation clock and a live dispatch clock" `Quick
+          (isolated test_observation_and_live_clocks)
+      ; test_case "no live payment observation" `Quick (isolated test_no_observed_payment)
       ; test_case "other replies allow the turn" `Quick (isolated test_other_replies_send_the_turn)
       ; test_case "first payment refusal during an unrelated check" `Quick
           (isolated test_first_payment_during_request_check)

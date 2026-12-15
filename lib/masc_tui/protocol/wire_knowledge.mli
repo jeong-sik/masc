@@ -523,6 +523,15 @@ type published_artifact_detail = {
 }
 
 val artifact_extension : artifact_format -> string
+type 'a artifact_read = Artifact_loaded of 'a | Artifact_store_unavailable of string
+
+(** Keep a temporary store outage distinct from an invalid response so the
+    next visit can retry the read. *)
+val decode_artifacts_list_read :
+  Yojson.Safe.t -> (artifact_entry list artifact_read, string) result
+val decode_published_artifact_detail_read :
+  Yojson.Safe.t -> (published_artifact_detail artifact_read, string) result
+
 val decode_artifacts_list : Yojson.Safe.t -> (artifact_entry list, string) result
 (** Decode a GraphQL [Query.publishedArtifacts] response via
     {!Planning_graphql_normalize} and {!Published_artifacts_graphql_j}. *)

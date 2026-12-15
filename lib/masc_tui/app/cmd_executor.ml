@@ -996,6 +996,14 @@ let fetch_and_decode_get ~timeout_sec t ~path ~decode =
   fetch_and_decode_get_with_endpoint ~timeout_sec t (Atomic.get t.endpoint)
     ~path ~decode
 
+(* The artifact API represents the same store outage as HTTP 503 on REST
+   and as an Unavailable result on GraphQL. Preserve its retry policy. *)
+let artifact_read_result = function
+  | Error err -> Error err
+  | Ok (Wire_knowledge.Artifact_loaded value) -> Ok value
+  | Ok (Wire_knowledge.Artifact_store_unavailable body) ->
+      Error (Msg.Http_error { status = 503; body; api_error = None })
+
 let fetch_planning_graphql ~observed_at ~timeout_sec t ~epoch ~path =
   let ep, slot =
     Stdlib.Mutex.protect t.endpoint_mu (fun () ->
@@ -1907,7 +1915,8 @@ let rec execute_get t ~epoch req =
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_artifacts { generation } ->
             let result =
-              fetch_and_decode_get t ~path ~decode:Wire_knowledge.decode_artifacts_list
+              fetch_and_decode_get t ~path ~decode:Wire_knowledge.decode_artifacts_list_read
+              |> artifact_read_result
             in
             let reply = Msg.Reply_artifacts { generation; result } in
             Msg.Http_reply { epoch; reply }
@@ -1918,7 +1927,8 @@ let rec execute_get t ~epoch req =
                   id;
                   result =
                     fetch_and_decode_get t ~path
-                      ~decode:Wire_knowledge.decode_published_artifact_detail;
+                      ~decode:Wire_knowledge.decode_published_artifact_detail_read
+                      |> artifact_read_result;
                 }
             in
             Msg.Http_reply { epoch; reply }
@@ -5591,7 +5601,8 @@ let rec execute t = function
           let path = Wire_knowledge.published_artifact_detail_path ~id ?revision () in
           match
             fetch_and_decode_get ~timeout_sec:Cmd.heavy_timeout_sec t ~path
-              ~decode:Wire_knowledge.decode_published_artifact_detail
+              ~decode:Wire_knowledge.decode_published_artifact_detail_read
+              |> artifact_read_result
           with
           | Ok detail ->
               Ui_bus.publish_snapshot t.bus ~key:(Key_get (epoch, path))
@@ -5636,7 +5647,8 @@ let rec execute t = function
                 in
                 match
                   fetch_and_decode_get ~timeout_sec:Cmd.heavy_timeout_sec t ~path
-                    ~decode:Wire_knowledge.decode_published_artifact_detail
+                    ~decode:Wire_knowledge.decode_published_artifact_detail_read
+                    |> artifact_read_result
                 with
                 | Ok detail ->
                     Ui_bus.publish_snapshot t.bus ~key:(Key_get (epoch, path))

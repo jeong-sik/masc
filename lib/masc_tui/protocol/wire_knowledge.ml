@@ -1857,7 +1857,13 @@ let decode_gql_artifact_revision
       goal_id = Option.bind row.goal_id gql_artifact_nonblank_opt;
     }
 
-let decode_artifacts_list json =
+type 'a artifact_read = Artifact_loaded of 'a | Artifact_store_unavailable of string
+
+let artifact_value = function
+  | Artifact_loaded value -> Ok value
+  | Artifact_store_unavailable message -> Error message
+
+let decode_artifacts_list_read json =
   let* data = Planning_graphql_normalize.extract_normalized_data json in
   let* (root : Published_artifacts_graphql_t.query_root) =
     try
@@ -1872,12 +1878,17 @@ let decode_artifacts_list json =
   in
   match root.Published_artifacts_graphql_t.published_artifacts with
   | Published_artifacts_graphql_t.PublishedArtifactsListing listing ->
-      decode_list "publishedArtifacts.artifacts"
-        decode_gql_artifacts_list_item listing.artifacts
+      let* rows =
+        decode_list "publishedArtifacts.artifacts"
+          decode_gql_artifacts_list_item listing.artifacts
+      in
+      Ok (Artifact_loaded rows)
   | Published_artifacts_graphql_t.PublishedArtifactsUnavailable unavail ->
-      Error ("publishedArtifacts unavailable: " ^ unavail.message)
+      Ok (Artifact_store_unavailable ("publishedArtifacts unavailable: " ^ unavail.message))
 
-let decode_published_artifact_detail json =
+let decode_artifacts_list json = Result.bind (decode_artifacts_list_read json) artifact_value
+
+let decode_published_artifact_detail_read json =
   let* data = Planning_graphql_normalize.extract_normalized_data json in
   let* (root : Published_artifact_graphql_t.query_root) =
     try
@@ -1898,7 +1909,7 @@ let decode_published_artifact_detail json =
           doc.revisions
       in
       let sharing = Some { shared = doc.shared; version = doc.share_version } in
-      Ok { artifact; content = doc.content; revisions; sharing }
+      Ok (Artifact_loaded { artifact; content = doc.content; revisions; sharing })
   | Published_artifact_graphql_t.PublishedArtifactNotFound nf ->
       Error
         (Printf.sprintf "publishedArtifact %S not found" nf.missing_artifact_id)
@@ -1907,7 +1918,10 @@ let decode_published_artifact_detail json =
   | Published_artifact_graphql_t.PublishedArtifactWorkspaceMismatch mm ->
       Error ("publishedArtifact workspace mismatch: " ^ mm.mismatch_message)
   | Published_artifact_graphql_t.PublishedArtifactUnavailable unavail ->
-      Error ("publishedArtifact unavailable: " ^ unavail.unavail_message)
+      Ok (Artifact_store_unavailable ("publishedArtifact unavailable: " ^ unavail.unavail_message))
+
+let decode_published_artifact_detail json =
+  Result.bind (decode_published_artifact_detail_read json) artifact_value
 
 type board_hearth_entry = {
   name : string;

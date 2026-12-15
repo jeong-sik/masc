@@ -4987,19 +4987,27 @@ test("a delayed offline cut runs before returning to the tab or raising the volu
 });
 
 test("a stalled station file rejoins at its own position after an outage", async t => {
-  const r = timedReceiver();
-  t.after(() => r.radio.stop());
-  r.audio.readyState = 4;
-  r.radio.sync(announcedSong(90));
-  await flush();
-  r.advance(15);
-  r.audio.currentTime = 15;
-  assert.ok(r.radio.keepStationAudio());
-  r.audio.readyState = 1;
-  r.advance(5);
-  r.radio.sync(announcedSong(70), 0, { force: true });
-  await flush();
-  assert.deepEqual(r.audio.plays, [0, 15]);
+  for (const checking of [false, true]) {
+    const r = timedReceiver();
+    t.after(() => r.radio.stop());
+    r.audio.readyState = 4;
+    r.radio.sync(announcedSong(90));
+    await flush();
+    r.advance(15);
+    r.audio.currentTime = 15;
+    assert.ok(r.radio.keepStationAudio());
+    r.audio.readyState = 1;
+    r.advance(5);
+    r.radio.sync(checking ? checkingSong(70) : announcedSong(70), 0, { force: true });
+    if (checking) {
+      await flush();
+      assert.deepEqual(r.audio.plays, [0]);
+      r.advance(3);
+      r.radio.sync(announcedSong(67));
+    }
+    await flush();
+    assert.deepEqual(r.audio.plays, [0, 15]);
+  }
 });
 
 test("a missing station snapshot never grants a new start or preserves other decks", async t => {

@@ -2786,8 +2786,8 @@
       if (!listening && !sameSong) standaloneFailures.clear();
       const paused = sameSong && ytBufferPause?.seq === seq;
       const playing = ytPlaying || spPlaying || mkPlaying || scPlaying || directAudioPlaying;
-      const keepStation = seg?.station_music_pending && (signalTones.length ||
-        (directAnnounced && directAudioPlaying && !directAudio.paused && !directAudio.ended));
+      const continuing = !restartDirect && directAnnounced && directAudioPlaying && !directAudio.paused && !directAudio.ended;
+      const keepStation = seg?.station_music_pending && (signalTones.length || continuing);
       const route = listening?.choose(seg, {
         drift: lastSyncExtraDrift,
         announced,
@@ -2955,7 +2955,6 @@
       // MusicKit authorization can finish inside the first play request.
       // The next poll then has a connected route for the song already playing.
       const sameApplePlayer = route?.provider === "apple_music" && route.connected && mkOwner === seq;
-      const continuing = !restartDirect && directAnnounced && directAudioPlaying && !directAudio.paused && !directAudio.ended;
       const retryDirect = retryNetwork && directAudioActive && Boolean(directAudio?.error);
       if (!retryDirect && (!force || continuing || paused || keepStation) && (!directAnnounced || directAnnounced.channel === activeChannelId)
           && seg.id === activeSegId && stageYtKey === activeStageYtId

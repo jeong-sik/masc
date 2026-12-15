@@ -9,3 +9,12 @@ val retained_result :
 (** Only a canonical single-source terminal transaction can confirm a
     consumed verdict. Require a complete, stable ledger before returning
     absence. This read never submits work to the shared executor. *)
+
+val retained_board_result :
+  store:Dated_jsonl.t ->
+  keeper_name:string ->
+  encode:(Keeper_event_queue_state.transition_receipt ->
+          Keeper_event_queue.stimulus -> Yojson.Safe.t) ->
+  Keeper_event_queue.stimulus -> (Keeper_event_queue_transition_laws.Retained.result, string) result
+(** Index canonical Board transitions by opaque candidate and normalized
+    admission. A post id alone cannot identify a comment or a judgment. *)

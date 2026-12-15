@@ -2784,13 +2784,37 @@ let () =
        with
        | Masc.Keeper_registry_event_queue.Identity_conflict _ -> ()
        | _ -> Alcotest.fail "same candidate id with different payload did not conflict");
-      match
-        Keeper_event_queue_persistence.load ~base_path ~keeper_name
-        |> Keeper_event_queue.to_list
-      with
-      | [ { payload = Board_attention { signal = { content = "c"; _ }; _ }; _ } ] ->
-        ()
-      | _ -> Alcotest.fail "identity conflict changed the first durable payload");
+      (match
+         Keeper_event_queue_persistence.load ~base_path ~keeper_name
+         |> Keeper_event_queue.to_list
+       with
+       | [ { payload = Board_attention { signal = { content = "c"; _ }; _ }; _ } ] -> ()
+       | _ -> Alcotest.fail "identity conflict changed the first durable payload");
+      (* The consumer can ACK before the producer records consumption. *)
+      let selection =
+        match Keeper_event_queue_persistence.pending_selections_result ~base_path ~keeper_name with
+        | Ok [ selection ] -> selection
+        | Ok _ -> Alcotest.fail "expected one Board selection"
+        | Error detail -> Alcotest.fail detail
+      in
+      let module Registry = Masc.Keeper_registry_event_queue in
+      (match Registry.ack_pending_result ~base_path keeper_name ~selection with
+       | Ok () -> ()
+       | Error detail -> Alcotest.fail detail);
+      let retry = Registry.enqueue_if_missing_durable_result
+          ~base_path ~event_id:"candidate-exact" keeper_name in
+      (match retry replay with
+       | Registry.Enqueued -> Alcotest.fail "Board producer replay recreated an ACKed event"
+       | Registry.Already_present -> Alcotest.fail "ACKed Board event still appeared pending"
+       | Registry.Already_retired -> ()
+       | Registry.Receipt_unavailable detail
+       | Registry.Identity_conflict detail | Registry.Storage_error detail -> Alcotest.fail detail);
+      (match retry conflict with
+       | Registry.Identity_conflict _ -> ()
+       | _ -> Alcotest.fail "conflicting replay after ACK");
+      match Keeper_event_queue_persistence.pending_selections_result ~base_path ~keeper_name with
+      | Ok [] -> ()
+      | _ -> Alcotest.fail "Board replay changed the empty queue");
 
   (* --- critical delivery: a registered but non-running keeper still owns a
      durable lane; only the wake hint is phase-gated. --- *)

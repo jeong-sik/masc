@@ -150,6 +150,41 @@ let nonfinite_source () =
         (Result.is_error (lookup ~base_path (source "task-never-sent"))))
       [damaged ^ original; original ^ damaged])
 
+let nonfinite_board_clock () =
+  with_transfer (fun ~base_path ~verdict ~path ->
+    let board : Q.stimulus =
+      { post_id = "board-post"; urgency = Normal; arrived_at = 2.;
+        payload = Board_attention
+          { candidate_id = "legacy-candidate"; admission = Judged_relevant;
+            signal = { kind = Post_created; author = "writer"; title = "title";
+                       content = "text"; hearth = None; updated_at = Some 1.;
+                       audience = Audience_discoverable } } } in
+    ok (P.update_result ~base_path ~keeper_name (fun q -> Q.enqueue q board));
+    let entry = List.hd (ok (P.pending_selections_result ~base_path ~keeper_name)) in
+    let cancellation : P.accepted_cancellation =
+      { source = board; source_incarnation = entry.admitted_revision;
+        operator_operation_id = "cancel-board"; reason = "cancel" } in
+    let receipt = match ok (P.cancel_pending_accepted_result ~base_path ~keeper_name
+        ~applied_at:3. ~cancellation ()) with
+      | Transition_applied receipt -> receipt
+      | _ -> Alcotest.fail "expected Board cancellation" in
+    ok (Ledger.project_event_queue_transition_outbox_result ~base_path ~keeper_name
+          ~expected_transition_id:receipt.transition_id);
+    let rec invalidate = function
+      | `Assoc fields -> `Assoc (List.map (function
+          | "updated_at_unix", _ -> "updated_at_unix", `Float nan
+          | key, value -> key, invalidate value) fields)
+      | value -> value in
+    let rows = In_channel.with_open_bin path In_channel.input_lines in
+    Alcotest.(check int) "shared day" 2 (List.length rows);
+    let damaged = List.map (fun line -> Yojson.Safe.from_string line |> invalidate
+        |> Yojson.Safe.pretty_to_string |> String.split_on_char '\n' |> String.concat "") rows in
+    ok (Fs_compat.save_file_atomic_strict path (String.concat "\n" damaged ^ "\n"));
+    Alcotest.(check bool) "Task receipt still readable" true (ok (lookup ~base_path verdict));
+    Alcotest.(check bool) "invalid Board data cannot prove absence" true
+      (ok (Ledger.retained_board_result ~base_path ~keeper_name board)
+       = Keeper_event_queue_transition_laws.Retained.Incomplete))
+
 let repaired_transfer_history () =
   with_transfer (fun ~base_path ~verdict ~path ->
     let module S = Keeper_event_queue_state in
@@ -576,6 +611,7 @@ let () =
       ; Alcotest.test_case "post and typed payload disagree" `Quick wrong_post
       ; Alcotest.test_case "aliased, repeated and expired receipts" `Quick duplicate_identity
       ; Alcotest.test_case "nonfinite nested arrival" `Quick nonfinite_source
+      ; Alcotest.test_case "invalid Board clock does not poison Task evidence" `Quick nonfinite_board_clock
       ; Alcotest.test_case "repaired retained transfer and later completion" `Quick repaired_transfer_history
       ; Alcotest.test_case "approval returns twice, oldest first" `Quick
           (two_returns `Approval `Forward)

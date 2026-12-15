@@ -1496,6 +1496,98 @@ let test_relevant_delivery_uses_exact_candidate_identity () =
   | _ -> Alcotest.fail "relevant judgment did not enqueue one Board_attention event"
 ;;
 
+let only_selection ~base_path =
+  match ok "select candidate" (Event_queue_persistence.pending_selections_result
+                                 ~base_path ~keeper_name:"alpha") with
+  | [ row ] -> row
+  | _ -> Alcotest.fail "expected one Board event"
+;;
+
+let check_empty_queue ~base_path =
+  Alcotest.(check int) "no duplicate row" 0
+    (Event_queue_persistence.load ~base_path ~keeper_name:"alpha" |> Event_queue.length)
+;;
+
+let test_failed_delivery_ack_before_consumption () =
+  with_temp_base "board-failure-ack" @@ fun base_path ->
+  Masc_test_deps.Board_attention_parent_fixture.with_source ~base_path @@ fun () ->
+  let post = Masc_test_deps.Board_attention_parent_fixture.post_id "failure-ack" in
+  let persisted = record ~base_path (candidate (signal post)) in
+  let failed = ok "record failure" (A.record_judgment_failure ~base_path ~candidate:persisted
+                                      (judgment_failure ())) in
+  let deliver () =
+    match failed.status with
+    | A.Judgment_failed state -> ok "deliver failure" (A.consume_failed ~base_path failed state)
+    | _ -> Alcotest.fail "failure did not reach ledger" in
+  (match deliver () with
+   | A.Failure_consumed { wake = Some _; _ } -> ()
+   | _ -> Alcotest.fail "failure did not reach the queue");
+  (* Restore just the producer's pre-consumption row. The Keeper can
+     observe and ACK the queue even if that last write failed. *)
+  write_ledger_rows ~base_path [ A.candidate_to_json failed ];
+  ok "ack prior delivery" (Event_queue_persistence.ack_pending_result ~base_path
+    ~keeper_name:"alpha" ~selection:(only_selection ~base_path) ());
+  (match deliver () with
+   | A.Failure_consumed { candidate = { status = A.Consumed _; _ }; wake = None } -> ()
+   | _ -> Alcotest.fail "restored failure requested a wake or remained unconsumed");
+  check_empty_queue ~base_path
+;;
+
+let test_displaced_legacy_transition () =
+  with_temp_base "board-ledger-upgrade" @@ fun base_path ->
+  Masc_test_deps.Board_attention_parent_fixture.with_source ~base_path @@ fun () ->
+  let module Store = Event_queue_persistence in
+  let module Registry = Masc.Keeper_registry_event_queue in
+  let module Ledger = Masc.Keeper_reaction_ledger in
+  let keeper_name = "alpha" in
+  let post = Masc_test_deps.Board_attention_parent_fixture.post_id "before-upgrade" in
+  let persisted = record ~base_path (candidate (signal post)) in
+  let candidate_id = persisted.candidate_id in
+  let judgment = judgment J.Relevant in
+  let judged = recorded "judged" (A.record_judgment ~base_path persisted judgment) in
+  let deliver () = delivered "deliver judged"
+      (A.apply_judgment_and_deliver ~base_path ~keeper_name ~candidate_id ~judgment) in
+  ignore (deliver () : A.candidate);
+  write_ledger_rows ~base_path [ A.candidate_to_json judged ];
+  let cancel id =
+    let selection = only_selection ~base_path in
+    let cancellation : Store.accepted_cancellation =
+      { source = selection.source; source_incarnation = selection.admitted_revision;
+        operator_operation_id = id; reason = "legacy cancellation" } in
+    let receipt =
+      match ok "cancel" (Store.cancel_pending_accepted_result
+                           ~base_path ~keeper_name ~applied_at:1700000000. ~cancellation ()) with
+      | Store.Transition_applied receipt -> receipt
+      | _ -> Alcotest.fail "expected a fresh cancellation" in
+    ok "project actual reaction" (Ledger.project_event_queue_transition_outbox_result
+        ~base_path ~keeper_name ~expected_transition_id:receipt.transition_id);
+    selection.source in
+  let first = cancel "cancel-first" in
+  let other = match first.payload with
+    | Event_queue.Board_attention attention ->
+      { first with payload = Board_attention { attention with candidate_id = "other" } }
+    | _ -> Alcotest.fail "expected Board attention" in
+  let enqueue id = Registry.enqueue_if_missing_durable_result ~event_id:id ~base_path keeper_name in
+  (match enqueue "other" other with
+   | Registry.Enqueued -> ()
+   | _ -> Alcotest.fail "post id suppressed another candidate");
+  ignore (cancel "cancel-other" : Event_queue.stimulus);
+  let owner = Store.resolve_owner_identity ~base_path ~keeper_name
+              |> Result.map_error Store.owner_identity_error_to_string |> ok "resolve owner" in
+  let marker = Store.For_testing.board_receipt_path owner ~candidate_id in
+  (* A pre-upgrade producer left only its canonical reaction behind. *)
+  Unix.unlink marker;
+  Store.For_testing.reset_snapshot_cache_for_testing ();
+  (match enqueue candidate_id {first with post_id = "different-post"} with
+   | Registry.Identity_conflict _ -> ()
+   | _ -> Alcotest.fail "the legacy receipt certified changed input");
+  (match (deliver ()).status with
+   | A.Consumed { resolution = A.Judged_and_delivered {delivery = A.Enqueued_to_keeper_lane; _}; _ } -> ()
+   | _ -> Alcotest.fail "replay did not finish the original consumption");
+  Alcotest.(check bool) "receipt imported" true (Sys.file_exists marker);
+  check_empty_queue ~base_path
+;;
+
 let ledger_rows ~base_path =
   In_channel.with_open_bin (ledger_path ~base_path) In_channel.input_all
   |> String.split_on_char '\n'
@@ -2035,6 +2127,10 @@ let () =
             "relevant delivery uses exact identity"
             `Quick
             test_relevant_delivery_uses_exact_candidate_identity
+        ; Alcotest.test_case "ack before failure consumption" `Quick
+            test_failed_delivery_ack_before_consumption
+        ; Alcotest.test_case "replay after pre-upgrade cancellation" `Quick
+            test_displaced_legacy_transition
         ; Alcotest.test_case
             "update appends after existing rows"
             `Quick

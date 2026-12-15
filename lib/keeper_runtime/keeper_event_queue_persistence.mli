@@ -277,6 +277,32 @@ val observe_snapshot_with_errors :
     a concurrent snapshot/WAL generation change is an explicit read error
     rather than a healthy empty projection. *)
 
+type board_admission =
+  | Board_enqueued
+  | Board_present
+  | Board_retired
+  | Board_conflict
+  | Board_receipt_unavailable of string
+
+val board_identity : Keeper_event_queue.stimulus -> (string * string) option
+(** Opaque Board candidate id paired with its normalized admission fingerprint. *)
+
+val enqueue_board_result :
+  retained_board:(Keeper_event_queue.stimulus ->
+                  (Keeper_event_queue_transition_laws.Retained.result, string) result) ->
+  after_commit:(Keeper_event_queue.t -> unit) ->
+  refresh:(Keeper_event_queue.t -> unit) ->
+  base_path:string -> keeper_name:string -> event_id:string ->
+  Keeper_event_queue.stimulus -> (board_admission, string) result
+(** Check the producer's candidate id across pending entries, the outbox,
+    the last full transition and local retirement receipts under one lock.
+    Before a new admission [retained_board] checks the canonical transition
+    history from before per-candidate receipts. Incomplete or conflicting
+    evidence never authorizes insertion. A shared storage failure is an
+    error. An unavailable private receipt is local to its candidate.
+    Reconfirm the strict snapshot before publication on a cold replay.
+    [Board_retired] confirms a prior admission and requires no wake. *)
+
 type verdict_admission = Verdict_pending | Verdict_settled
 
 type retained_verdict = No_record | Forwarded_only | Incomplete_transfers | Delivered
@@ -319,6 +345,7 @@ module For_testing : sig
     base_path:string -> keeper_name:string ->
     [ `Read | `Add of Keeper_event_queue.stimulus | `Project of string
     | `Confirm of Keeper_event_queue_state.pending_selection
+    | `Ack of Keeper_event_queue_state.pending_selection
     | `Strict of Keeper_event_queue.stimulus ] -> (unit, string) result
   (** Call-scoped directory and WAL-retirement fault injection under the
       normal queue lock. The hook can also run on a blocking worker. *)
@@ -336,6 +363,7 @@ module For_testing : sig
   (** Inject failure on the initial retained-receipt write or its
       confirmation without changing the queue checkpoint callbacks. *)
 
+  val board_receipt_path : owner_identity -> candidate_id:string -> string
   val verdict_receipt_path : owner_identity -> post_id:string -> string
 
   val ack_pending_with_before_write :

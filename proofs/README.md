@@ -71,7 +71,7 @@ module paths are excluded from the run.
 | `librarian_bottom` | `proofs/librarian_bottom/LibrarianBottomLaws.v` | `lib/librarian/librarian_bottom_laws.{ml,mli}` | `lib/librarian/librarian_bottom.ml` | 96 |
 | `patchbay_loop` | `proofs/patchbay_loop/PatchbayLoopLaws.v` | `lib/patchbay_loop_laws/patchbay_loop_laws.{ml,mli}` | `lib/patchbay/patchbay_loop.ml` | 28 |
 | `board_attention` | `proofs/board_attention/BoardAttentionLaws.v` | `lib/keeper_board_attention_laws/keeper_board_attention_laws.{ml,mli}` | `lib/keeper/keeper_board_attention_candidate.ml`, `keeper_board_attention_partition.ml` | 21 |
-| `event_queue_transition` | `proofs/event_queue_transition/EventQueueTransitionLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_event_queue_transition_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_state_core.ml`, `lib/keeper_runtime/keeper_event_queue_state_wire.ml`, `lib/keeper_runtime/keeper_schedule_generation.ml`, `lib/keeper_runtime/keeper_verdict_receipt.ml`, `lib/keeper_runtime/keeper_event_queue_persistence.ml`, `lib/keeper/keeper_verdict_history.ml`, `lib/keeper/keeper_schedule_input.ml`, `lib/keeper/keeper_reaction_ledger.ml`, `lib/keeper/keeper_event_queue_recovery.ml`, `lib/keeper/keeper_paused_work_transfer_transaction.ml`, `lib/keeper/keeper_paused_work_disposition_receipt.ml`, `lib/server/server_dashboard_http_keeper_event_queue_operator_execute.ml`, `lib/server/server_schedule_consumers.ml`, `lib/keeper/keeper_producer_route.ml` and `lib/keeper_runtime/keeper_verdict_input.ml` | 153 |
+| `event_queue_transition` | `proofs/event_queue_transition/EventQueueTransitionLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_event_queue_transition_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_state_core.ml`, `lib/keeper_runtime/keeper_event_queue_state_wire.ml`, `lib/keeper_runtime/keeper_schedule_generation.ml`, `lib/keeper_runtime/keeper_verdict_receipt.ml`, `lib/keeper_runtime/keeper_event_queue_persistence.ml`, `lib/keeper/keeper_verdict_history.ml`, `lib/keeper/keeper_schedule_input.ml`, `lib/keeper/keeper_reaction_ledger.ml`, `lib/keeper/keeper_event_queue_recovery.ml`, `lib/keeper/keeper_paused_work_transfer_transaction.ml`, `lib/keeper/keeper_paused_work_disposition_receipt.ml`, `lib/server/server_dashboard_http_keeper_event_queue_operator_execute.ml`, `lib/server/server_schedule_consumers.ml`, `lib/keeper/keeper_producer_route.ml` and `lib/keeper_runtime/keeper_verdict_input.ml` | 168 |
 | `writer_observation` | `proofs/writer_observation/WriterObservationLaws.v` | `lib/librarian/librarian_observation_laws.{ml,mli}` | `keeper_memory_observation.ml`, `librarian_archive.ml`, `keeper_memory_id_history.ml`, `memory_id_clset.ml`, `server_dashboard_http_keeper_memory_reads.ml`, `workspace_memory_inventory.ml`, `keeper_covered_point.ml`, `keeper_request_start.ml`, `keeper_turn_driver_try_provider.ml` | 101 |
 | `row_facts` | `proofs/row_facts/RowFactsLaws.v` | `lib/core/fact_cell_laws.{ml,mli}` | `lib/core/fact_cell.ml`, `lib/dated_jsonl/dated_jsonl.ml`, `lib/keeper/keeper_row_facts.ml` | 52 |
 | `curator_narrowing` | `proofs/curator_narrowing/CuratorNarrowingLaws.v` | `lib/workspace_memory/workspace_memory_narrowing_laws.{ml,mli}` | `lib/workspace_memory/workspace_memory_narrowing.ml` | 77 |
@@ -978,6 +978,40 @@ incarnation. `survives_compaction` preserves an exact replay.
 converse. Distinct reasons must not collide in both comparisons for
 that request. The checks cannot authenticate storage or reconstruct
 unrelated audit fields, such as a post id, from a source digest.
+
+### Board consumption after queue retirement
+
+`event_queue_transition/Composition.v` connects `BoardAttentionLaws` to the
+owner's queue. `Board.one_admission_one_consumption` bounds insertion and
+consumption across finite histories of one immutable candidate. It covers
+relevant judgments and forwarded failures of human-authored posts. ACK,
+cancellation, transfer, projection and a lost producer response can
+interleave. A visible but unconfirmed queue write supplies no permission
+to consume. The consumer can still withdraw the row before a later retry.
+
+`Keeper_registry_event_queue` runs `BoardDelivery.route` while holding the
+resolved queue lock. `Keeper_board_attention_receipt` checks the opaque
+candidate id, the normalized event and admission across the entire pending
+queue, outbox, latest projection and a private SHA-256 receipt. A direct ACK
+writes that receipt before forgetting its row and strictly confirms the
+replacement snapshot. Projection preserves the previous full receipt before
+eviction. A receipt may therefore coexist with a live selection after an
+interruption. Replays keep that selection, including an operator's priority.
+An already retired admission allows the producer to finish without waking
+the Keeper. An earlier pending result can still race a withdrawal and send
+a wake hint.
+
+On a miss `Keeper_verdict_history` checks canonical, source-bearing
+transitions in the retained reaction ledger. `BoardDelivery.recover` imports
+an exact old receipt. Missing evidence authorizes insertion only after a
+complete scan. Ordinary post ids and turn-start rows cannot attest to one
+candidate. The first lookup reads retained days and subsequent reads reuse
+validated append cursors. The owner directory retains one digest per
+retired candidate. This assumes single-owner writes, intact receipts, stable
+normalization and no hash collision. A legacy ACK or deleted history with
+no surviving source cannot be reconstructed. Filtering, pruned candidates,
+remote transfer execution, media durability and worker progress are outside
+this safety theorem.
 
 ### Task verdict delivery
 

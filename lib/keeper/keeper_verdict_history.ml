@@ -10,21 +10,24 @@ module Finished = Set.Make (String)
 
 type day =
   { verdicts : string Retained.evidence Index.t
+  ; board : string Retained.evidence Index.t
+  ; board_invalid : bool
   ; finished : Finished.t
   ; invalid : Wire.row_quarantine_reason option
   }
 
-let empty = { verdicts = Index.empty; finished = Finished.empty; invalid = None }
+let empty = { verdicts = Index.empty; board = Index.empty; board_invalid = false;
+              finished = Finished.empty; invalid = None }
 
 let invalidate day reason =
   if Option.is_some day.invalid then day else { day with invalid = Some reason }
 
-let add post signature day =
+let add key signature index =
   let evidence = Retained.Exact signature in
   let update = function
     | None -> Some evidence
     | Some previous -> Some (Retained.combine String.equal previous evidence) in
-  { day with verdicts = Index.update post update day.verdicts }
+  Index.update key update index
 
 let verdict_post (source : Q.stimulus) =
   match source.payload with
@@ -43,6 +46,13 @@ let belongs_to_owner ~keeper_name = function
       transfer.from_keeper transfer.to_keeper
   | State.Cancel_accepted _ | State.Ack_source_terminal _ -> true
 
+let canonical_receipt ~encode (metadata : Wire.current_row_metadata) receipt source =
+  (* Int64 revisions emitted as Intlit can decode as Int. Compare the
+     persisted shape, including source index/count and duplicate keys. *)
+  match encode receipt source |> Yojson.Safe.to_string |> Yojson.Safe.from_string with
+  | canonical -> Yojson.Safe.equal metadata.raw canonical
+  | exception Yojson.Json_error _ -> false
+
 let add_receipt ~keeper_name ~encode day (metadata : Wire.current_row_metadata)
     (receipt : State.transition_receipt) =
   let source = State.transition_source receipt.transition in
@@ -58,19 +68,28 @@ let add_receipt ~keeper_name ~encode day (metadata : Wire.current_row_metadata)
        | Error reason -> invalidate day reason
        | Ok (_, kind) ->
          if kind = Wire.Task_outcome || kind = Wire.Completion_authority_rejected
-         then malformed () else day)
+         then malformed ()
+         else
+           let board = Keeper_event_queue_persistence.board_identity source in
+           if Option.is_none board && kind <> Wire.Board_signal then day
+           else if not (Keeper_event_queue_time.finite source
+                        && belongs_to_owner ~keeper_name receipt.transition
+                        && canonical_receipt ~encode metadata receipt source)
+           then { day with board_invalid = true }
+           else match board with
+             | None -> day
+             | Some (id, signature) ->
+               { day with board = add id signature day.board })
   | Some post ->
     if not (Float.is_finite source.arrived_at)
     then invalidate day Wire.Non_finite_stimulus_arrived_at
     else if not (String.equal post source.post_id && belongs_to_owner ~keeper_name receipt.transition)
     then malformed ()
     else
-      (* Int64 revisions emitted as Intlit can decode as Int. Compare the
-         persisted shape, including source index/count and duplicate keys. *)
-      let canonical = encode receipt source |> Yojson.Safe.to_string |> Yojson.Safe.from_string in
-      if not (Yojson.Safe.equal metadata.raw canonical) then malformed ()
+      if not (canonical_receipt ~encode metadata receipt source) then malformed ()
       else
-        let day = add post (Keeper_event_queue_persistence.verdict_fingerprint source) day in
+        let signature = Keeper_event_queue_persistence.verdict_fingerprint source in
+        let day = { day with verdicts = add post signature day.verdicts } in
         match receipt.transition with
         | Transfer_accepted _ -> day
         | Cancel_accepted _ | Ack_source_terminal _ ->
@@ -165,14 +184,30 @@ let read ~store ~keeper_name ~encode =
   if not (List.equal stable before after) then Error "reaction ledger changed while reading verdicts"
   else (remember key files; Ok files)
 
+let merge_entry a b =
+  match a, b with
+  | None, value | value, None -> value
+  | Some a, Some b -> Some (Retained.combine String.equal a b)
+
+let retained_board_result ~store ~keeper_name ~encode source =
+  let open Result.Syntax in
+  match Keeper_event_queue_persistence.board_identity source with
+  | None -> Error "Board attention required"
+  | Some (candidate_id, fingerprint) ->
+    let* files = Eio_guard.run_in_systhread ~label:"keeper-board-history" (fun () ->
+      read ~store ~keeper_name ~encode) in
+    let combine _ (day, _) (entry, complete) =
+      merge_entry entry (Index.find_opt candidate_id day.board),
+      (complete && Option.is_none day.invalid && not day.board_invalid) in
+    let entry, complete = Index.fold combine files (None, true) in
+    Ok (Retained.lookup String.equal fingerprint entry complete)
+
 let retained_result ~store ~keeper_name ~encode (source : Q.stimulus) =
   let open Result.Syntax in
   let* files = Eio_guard.run_in_systhread ~label:"keeper-verdict-history" (fun () ->
     read ~store ~keeper_name ~encode) in
   let combine _ (day, _) (entry, finished, first_invalid) =
-    let entry = match entry, Index.find_opt source.post_id day.verdicts with
-      | None, value | value, None -> value
-      | Some a, Some b -> Some (Retained.combine String.equal a b) in
+    let entry = merge_entry entry (Index.find_opt source.post_id day.verdicts) in
     let first_invalid = match first_invalid with None -> day.invalid | Some _ -> first_invalid in
     entry, (finished || Finished.mem source.post_id day.finished), first_invalid in
   let entry, finished, invalid = Index.fold combine files (None, false, None) in

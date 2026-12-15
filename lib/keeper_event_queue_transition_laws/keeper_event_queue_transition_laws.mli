@@ -305,3 +305,15 @@ module VerdictProducer :
 
   val admissible : bool -> spelling option -> bool
  end
+
+module BoardDelivery :
+ sig
+  val route : Verdict.evidence -> Verdict.evidence -> Verdict.decision
+
+  type recovery =
+  | Fresh
+  | Restore
+  | Refuse
+
+  val recover : Retained.result -> recovery
+ end

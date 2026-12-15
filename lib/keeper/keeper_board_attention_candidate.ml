@@ -1313,6 +1313,8 @@ let consume_judged ~base_path candidate (judged : judged_state) =
          candidate.keeper_name
          stimulus
      with
+     | Keeper_registry_event_queue.Already_retired ->
+       mark_consumed ~base_path candidate judged.judgment Enqueued_to_keeper_lane
      | Keeper_registry_event_queue.Enqueued
      | Keeper_registry_event_queue.Already_present ->
        let* consumed =
@@ -1326,6 +1328,7 @@ let consume_judged ~base_path candidate (judged : judged_state) =
          request_owner_wake ~site:"durable_delivery" ~base_path consumed
        in
        Ok consumed
+     | Keeper_registry_event_queue.Receipt_unavailable detail
      | Keeper_registry_event_queue.Identity_conflict detail
      | Keeper_registry_event_queue.Storage_error detail ->
        record_delivery_failure
@@ -1378,9 +1381,12 @@ let consume_failed ~base_path candidate (failed : failed_state) =
             candidate.keeper_name
             stimulus
         with
+        | Keeper_registry_event_queue.Already_retired ->
+          consumed Failure_enqueued_to_keeper_lane
         | Keeper_registry_event_queue.Enqueued
         | Keeper_registry_event_queue.Already_present ->
           consumed ~wake:failure_wake_policy Failure_enqueued_to_keeper_lane
+        | Keeper_registry_event_queue.Receipt_unavailable detail
         | Keeper_registry_event_queue.Identity_conflict detail
         | Keeper_registry_event_queue.Storage_error detail ->
           let failure = delivery_failure ~kind:Durable_delivery_unavailable detail in

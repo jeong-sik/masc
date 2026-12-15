@@ -496,7 +496,7 @@
     const videos = alternateVideos(part.track);
     if (part.track?.video) videos.push(part.track.video);
     const trackId = part.track?.id;
-    const same = !awaitingFirstSnapshot && songCut && songCut.channel === channel
+    const same = songCut && songCut.channel === channel
       && songCut.id === part.id && sameRecording(songCut, videos, trackId, onAir.continuity);
     if (!same && !videos.length && !Array.isArray(part.station_promos)) {
       songCut = null;
@@ -1097,6 +1097,8 @@
   function canRecoverYouTube(mySeq) {
     if (mySeq !== seq || !tuned || activeSource !== "youtube" || !ytClock) return false;
     if (ytClock.position() < ytClock.end) return true;
+    // A late player error cannot cancel a pause on this video.
+    if (ytBufferPause?.seq === seq && expiredSongCards.has(lastSyncOnAir)) return false;
     finishYouTubeSlot();
     return false;
   }
@@ -3341,7 +3343,9 @@
     rememberListening,
     onVisible() {
       syncIntervalCut();
-      songCut = null;
+      // The song can end while the first poll after a tab return is in flight.
+      // If the cut already passed, let the fresh response set the clock.
+      if (!tuned || (songCut && performance.now() >= songCut.deadline)) songCut = null;
       if (!tuned) return;
       expireOfflineInterval();
       mixer?.stopCue();
@@ -3873,6 +3877,13 @@
         : sameSong && !restoring && Number.isFinite(seg.ends_at) && ytRetry?.deferred ? ytClock : null;
       const onceClock = joining || (priorClock ? playbackClock(seg, lastSyncAt, lastSyncExtraDrift, priorClock) : null);
       if (expiredTrack(seg, lastSyncExtraDrift) || (onceClock && onceClock.position() >= onceClock.end)) {
+        // Keep the paused video in place when a late card expires.
+        // A clock update for the same song must still respect the pause.
+        if (paused && activeSource === "youtube" && ytVideoId && tr?.video === ytVideoId) {
+          expiredSongCards.add(onAir);
+          refreshYouTubeClock(seg, restoring);
+          return;
+        }
         // A forced resync may use a stale response while the next poll is pending.
         if (announced?.once && announced.at > 0) pausedInterval = announced;
         retireExpiredTrack(onAir);

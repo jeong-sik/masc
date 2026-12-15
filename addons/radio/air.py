@@ -1708,23 +1708,29 @@ class AirEngine:
 
     def _panel_lead(self, ch: ChannelConfig, st: StationConfig, first: dict, host: str,
                     key: str, now: float, end: int) -> float:
-        """Time available to finish a private conversation before its first question."""
-        if (not st.panel_buffer_seconds or not self.prepare_panel or not self.breaks
+        """Wait for the opening batch or a single new question's own reply."""
+        if (not (st.panel_buffer_seconds or st.panel_followup_seconds)
+                or not self.prepare_panel or not self.breaks
                 or first["created_at"] > now or not first["thread_id"]
                 or first["is_panel"] or first["speaker"] != host
                 or binding_id("mic", host) not in self.wired_outputs
                 or self.scripts.needs_previous_song(first["id"])
                 or (self.stage_active_fn and self.stage_active_fn(ch.id, now))):
             return 0
-        # Use the original admission, including time spent behind a song. A
-        # restart or another turn must never renew the room's time budget.
-        left = first["created_at"] + st.panel_buffer_seconds - now
+        opening = self.store.question_for_segment(first["id"])
+        if not opening:
+            return 0
+        followup = opening["turn_index"] > 1
+        # Time already spent behind a song counts. Never renew the original
+        # deadline for a turn recorded before the preceding reply aired.
+        budget = st.panel_followup_seconds if followup else st.panel_buffer_seconds
+        left = first["created_at"] + budget - now
         if left <= 0 or (ch.shows and end - now <= HANDOVER_SECONDS):
             return 0
-        opening = self.store.question_for_segment(first["id"])
-        if not opening or opening["turn_index"] != 1:
-            return 0
         queue = self.store.queued_ownership(ch.id)
+        if followup and (opening["state"] != AskState.OPEN or len(queue) != 1
+                         or not self.store.follows_aired_reply(opening, key, first["created_at"])):
+            return 0
         reserved = self.store.reserved_seconds(ch.id) + (len(queue) + 1) * AIR_TICK_SECONDS
         if ch.shows:
             left = min(left, end - now - reserved, end - now - HANDOVER_SECONDS)

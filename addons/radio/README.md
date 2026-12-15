@@ -1300,6 +1300,20 @@ prepared with that line in their private history. If withdrawal interrupts
 recording, read the open invitation again before replying. An independent
 question already queued before that line can still play.
 
+### Keep a new follow-up with its answer
+
+Set `panel_followup_seconds = 120` in `[station]` to wait for the reply to a
+single new follow-up in an ongoing interview. This is optional (0 by default,
+up to 900 seconds). It uses the same private routes, short station notices
+and handover checks as the opening buffer below. The preceding answer must
+have finished on air before the follow-up entered the queue. A question
+already in the opening batch cannot renew its deadline.
+
+The wait starts at queue admission, including time behind a song. When the
+guest responds, the question and reply can air at the next boundary. Other
+queued material, a missing route, insufficient time for a notice or expiry
+of the budget lets the question go live without further delay.
+
 ### Preparing an interview before the first question airs
 
 Set `panel_buffer_seconds` in `[station]` to allow up to 900 seconds of

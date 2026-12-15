@@ -6290,6 +6290,73 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.config.reload_strict()
         self._add_breaks()
 
+    def _buffer_followups(self, seconds=48):
+        self.air.prepare_panel = True
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML.replace(
+            "[station]", f"[station]\npanel_followup_seconds = {seconds}", 1,
+        ))
+        self.config.reload_strict()
+        self._add_breaks()
+
+    async def _live_followup(self, seconds=48):
+        self._buffer_followups(seconds)
+        turn = await self.ask_without_track()
+        self.assertEqual(self.store.current_segment()["id"], turn["voice_segment"]["id"])
+        reply = await self.answer_panel(turn)
+        self.assertEqual((await self.finish_current())["id"], reply["id"])
+        await self.finish_current()
+        return await self._prepared_followup(turn)
+
+    async def test_buffered_followup_puts_the_notice_before_the_question_and_releases_the_pair(self):
+        turn = await self._live_followup()
+        self.assertEqual((await self._panel_inbox_entry(turn))["phase"], "preparing")
+        self.assertEqual(self.store.current_segment()["audio_file"], "station-notice.mp3")
+        self.assertEqual((await self.finish_current())["audio_file"], "station-notice.mp3")
+        answer = await self.answer_panel(turn)
+        self.assertEqual((await self.finish_current())["id"], turn["voice_segment"]["id"])
+        self.assertEqual((await self.finish_current())["id"], answer["id"])
+
+    async def test_buffered_followup_does_not_reset_after_a_restart(self):
+        turn = await self._live_followup(seconds=16)
+        created = self.store.get_segment(turn["voice_segment"]["id"])["created_at"]
+        await self.finish_current()
+        self.now += 2
+        await self._restart_for_panel(connected=True)
+        self._add_breaks()
+        self.assertEqual(self.store.current_segment()["audio_file"], "station-notice.mp3")
+        live = await self.finish_current()
+        self.assertEqual(live["id"], turn["voice_segment"]["id"])
+        self.assertLessEqual(live["started_at"], created + 16)
+        self.assertEqual((await self._panel_inbox_entry(turn))["phase"], "live")
+
+    async def test_buffered_followup_releases_if_the_private_wire_disappears(self):
+        turn = await self._live_followup()
+        self.air.wired_outputs.remove("panel-guest-c")
+        self.assertEqual((await self.finish_current())["id"], turn["voice_segment"]["id"])
+
+    async def test_buffered_followup_does_not_renew_the_opening_queue(self):
+        self._buffer_discussion(16)
+        self.cfg_path.write_text(self.cfg_path.read_text().replace(
+            "[station]", "[station]\npanel_followup_seconds = 80", 1,
+        ))
+        self.config.reload_strict()
+        turn = await self.ask_without_track()
+        answer = await self.answer_panel(turn)
+        second = await self._prepared_followup(turn)
+        await self.finish_current()
+        self.assertEqual((await self.finish_current())["id"], turn["voice_segment"]["id"])
+        self.assertEqual((await self.finish_current())["id"], answer["id"])
+        self.assertEqual((await self.finish_current())["id"], second["voice_segment"]["id"])
+
+    async def test_buffered_followup_stays_live_by_default_and_rejects_invalid_waits(self):
+        self.assertEqual(self.config.station.panel_followup_seconds, 0)
+        for value in ("true", "-1", "901", "5.5"):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "panel_followup_seconds"):
+                self._buffer_followups(value)
+        turn = await self._live_followup(seconds=0)
+        self.assertEqual((await self.finish_current())["id"], turn["voice_segment"]["id"])
+        self.assertEqual((await self._panel_inbox_entry(turn))["phase"], "live")
+
     async def test_buffered_discussion_waits_for_real_replies_and_the_presenters_close(self):
         self._buffer_discussion()
         turn = await self.ask_without_track()

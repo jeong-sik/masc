@@ -228,6 +228,22 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         await self.call("host-a", "radio_script_cancel", **ref)
         self.assertIsNone(self.air.scripts.pending_host_script("main", "host-a", self.now))
 
+    async def test_first_answer_finishing_does_not_split_an_existing_review(self):
+        self.enable_repeat_review()
+        speech, _, _ = await self.aired_panel_pair(finish=False)
+        speech["delivery"] = "scripted"
+        draft = await self.call("host-a", "radio_speak", **speech)
+        event = self.event(draft)
+        self.assertIsNotNone(event)
+        self.assertNotIn("repeat_of_ask_id", draft)
+        self.now = self.store.current_segment()["ends_at"] + 1
+        await self.air.tick()
+        retry = await self.call("host-a", "radio_speak", **speech)
+        self.assertEqual(retry, draft)
+        self.assertEqual(self.event(retry), event)
+        await self.call("host-a", "radio_script_cancel", script_id=draft["script_id"], revision=draft["revision"])
+        self.assertIsNone(self.air.scripts.pending_host_script("main", "host-a", self.now))
+
     async def test_repeat_retry_keeps_the_editors_reference_while_a_newer_answer_finishes(self):
         self.enable_repeat_review()
         speech, prior, _ = await self.aired_panel_pair(finish=False)

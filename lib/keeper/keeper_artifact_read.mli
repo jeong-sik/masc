@@ -129,8 +129,8 @@ val read_stored_page :
 (** One bounded page of a stored artifact, read by range so the artifact is
     never materialised whole. {!handle} answers a model with it, and the
     dashboard's original-result route answers an operator with the same page.
-    The caller owns the right to read [request.sha256]: this function checks
-    bounds and content integrity, not who may ask. *)
+    The caller owns the right to read [request.sha256] and the page bounds:
+    this function checks content integrity, not who may ask. *)
 
 val handle :
   base_path:string ->

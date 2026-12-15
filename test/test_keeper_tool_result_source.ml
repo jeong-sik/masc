@@ -386,6 +386,8 @@ let test_server_exact_body () = with_record Direct (fun config record ->
   Alcotest.(check bool) "source change is a conflict" true (status=`Conflict))
 
 let test_server_stored_original () = with_record Direct (fun config record ->
+  Dated_jsonl.append (Dated_jsonl.open_store (Dated_jsonl.Store.at
+    (Workspace.dated_store_root config) Dated_jsonl.Store.Root.Tool_calls)) (preview_row []);
   let execution_id = Ids.Execution_id.to_string id in
   let preconditions = Uri.encoded_of_query ["expected_base_path",[config.base_path];
     "expected_masc_root",[Filename.concat config.base_path Common.masc_dirname]] in

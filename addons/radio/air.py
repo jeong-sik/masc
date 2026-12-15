@@ -2309,12 +2309,19 @@ class AirEngine:
                 and not self._scheduled_conflict(ask["guest"], ch.id, int(start), math.ceil(finish)))
 
     def _next_air(self, ch: ChannelConfig, key: str | None, now: float, end: int,
-                  host: str | None, start: int) -> tuple[dict | None, bool]:
+                  host: str | None, start: int, *, hold_panel: bool = False) -> tuple[dict | None, bool]:
         missed_answer = False
         with self.store.transaction():
             # A host can reclaim a station break directly between clock ticks.
             self.expire_queue(now)
             while (seg := self.store.next_queued(ch.id)) is not None:
+                # A skipped introduction or an expired song can expose a
+                # private question at this same cut. Check the surviving head.
+                if hold_panel and key and host and seg["thread_id"] and not seg["is_panel"]:
+                    st = self.config.station
+                    lead = self._panel_lead(ch, st, seg, host, key, now, end)
+                    if lead > 0 and (fill := self._start_station_break(ch, st, now, key, end, panel_lead=lead)):
+                        return fill, False
                 stale_notice = self._idle_notice(seg) and (
                     (self.stage_active_fn and self.stage_active_fn(ch.id, now))
                     or (ch.shows and (seg["created_at"] < start or now + seg["duration"] > end))
@@ -2612,14 +2619,9 @@ class AirEngine:
             cur = self._start_station_break(ch, st, now, key, slot_end, timed_only=True)
             if cur and ch.id == self.local_channel:
                 local_action = ("play", cur)
-        if cur is None and (head := self.store.next_queued(ch.id)) is not None:
-            if key and active_host:
-                lead = self._panel_lead(ch, st, head, active_host, key, now, slot_end)
-                if lead > 0:
-                    cur = self._start_station_break(ch, st, now, key, slot_end, panel_lead=lead)
-            if cur is None:
-                cur, missed = self._next_air(ch, key, now, slot_end, active_host, slot_start)
-                missed_answer = missed_answer or missed
+        if cur is None and self.store.next_queued(ch.id):
+            cur, missed = self._next_air(ch, key, now, slot_end, active_host, slot_start, hold_panel=True)
+            missed_answer = missed_answer or missed
             if cur is not None:
                 self.notify_change(ch.id, "segment_start")
                 self._queued_start(cur, active_host, slot_start, now)

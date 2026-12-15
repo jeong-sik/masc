@@ -194,6 +194,25 @@ class EmergencyMusic(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.boundary())["title"], "bumper")
         self.assertFalse(self.air.reserve.prepared)
 
+    async def test_reserve_before_panel_skipped_intro_does_not_force_the_question_live(self):
+        q = await self.panel_gap()
+        intro = await self.boundary()
+        self.store.finish_segment(intro["id"], SegmentStatus.SKIPPED, self.now + 1)
+        self.now += 1
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["title"], "bumper")
+        self.assertEqual(self.store.next_queued()["id"], q["voice_segment"]["id"])
+
+    async def test_reserve_before_panel_late_song_leaves_the_original_wait_intact(self):
+        q = await self.panel_gap()
+        await self.boundary()
+        song = self.store.next_queued()
+        self.now += 190
+        await self.air.tick()
+        self.assertEqual(self.store.get_segment(song["id"])["status"], SegmentStatus.CANCELLED)
+        self.assertEqual(self.store.current_segment()["title"], "bumper")
+        self.assertEqual(self.store.next_queued()["id"], q["voice_segment"]["id"])
+
     async def test_reserve_before_panel_rejects_non_boolean_opt_in(self):
         from reserve_music import policy
         for value in (1, 0, "true", [], None):

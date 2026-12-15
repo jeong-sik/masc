@@ -551,6 +551,7 @@ def _add_return_cables(installed: str, generated: str) -> str:
 
 def _render_outputs_and_cables(
     installation: str, station: StationConfig, review_to: tuple[str, ...] = (), *, steer: bool = False,
+    studio_to: tuple[str, ...] = (),
 ) -> tuple[str, str, str, list[str]]:
     hosts, panelists = station.all_participants()
     standby_hosts = station.all_standby_hosts()
@@ -564,13 +565,29 @@ def _render_outputs_and_cables(
         source = f"addon:{installation}/{installation}.out.{output}"
         cable_blocks.append(_cable_text(cable_id, source, target, wake))
 
+    def output(b: str) -> None:
+        bindings.append(b)
+        output_blocks.append(f'\n[world.outputs.{_toml_key(b)}]\nlanes = [{_quote(f"radio/{b}")}]\n')
+
     def route(prefix: str, name: str, wake: str = "now") -> None:
         b = binding_id(prefix, name)
         if b in bindings:
             return
-        bindings.append(b)
-        output_blocks.append(f'\n[world.outputs.{_toml_key(b)}]\nlanes = [{_quote(f"radio/{b}")}]\n')
+        output(b)
         cable(b, b, f"keeper:{name}.in.inbox", wake)
+
+    # No implicit connection to the broadcast microphones. A role can stay
+    # unpatched until the operator connects its jack in the rack.
+    for port in station.studio.values():
+        output(port.binding)
+    assigned = set()
+    for assignment in studio_to:
+        role, sep, target = assignment.partition("=")
+        if not sep or role not in station.studio or role in assigned:
+            raise ValueError("Use --studio-to ROLE=PATCHBAY_INPUT once per configured studio role")
+        port = station.studio[role]
+        cable(port.binding, port.binding, plain(target))
+        assigned.add(role)
 
     for index, target in enumerate(dict.fromkeys(review_to), 1):
         cable(f"review-route-{index}", "script_review", plain(target))
@@ -843,6 +860,7 @@ def install_radio(args) -> dict:
 
     extra_outputs, webhook_blocks, patch_toml, bindings = _render_outputs_and_cables(
         installation, station, tuple(getattr(args, "review_to", ())), steer=getattr(args, "steer", False),
+        studio_to=tuple(getattr(args, "studio_to", ())),
     )
     manifest_source = (RADIO_PKG_DIR / "lane.toml").read_bytes()
     manifest_text = _render_manifest(
@@ -1018,6 +1036,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-youtube", action="store_true", help="Disable live YouTube search")
     parser.add_argument("--steer", action="store_true",
                         help="Route live mic handovers and panel calls to active turns (needs Patchbay steer)")
+    parser.add_argument("--studio-to", action="append", default=[], metavar="ROLE=PATCHBAY_INPUT",
+                        help="Seed a private studio role in a new patch. Rewire an existing patch in Patchbay.")
     parser.add_argument("--review-to", action="append", default=[], metavar="PATCHBAY_INPUT",
                         help="Initial script_review destination, e.g. group:editors.in.dispatch_one (repeatable)")
     parser.add_argument("--replace-patch", action="store_true",

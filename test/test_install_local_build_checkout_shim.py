@@ -394,6 +394,17 @@ dashboard_install_replace() {
                     self.assertEqual(local_build.helper_calls(build), [])
                     self.assertEqual(local_build.addon_calls(prefix), [])
 
+    def test_help_exits_without_installing(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            prefix = root / "prefix"
+            result = subprocess.run(
+                ["bash", str(SCRIPT), "--prefix", str(prefix), "--skip-build", "--help"],
+                env={**os.environ, "HOME": temporary}, capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse(prefix.exists())
+
     # The architecture is the old shim's, read from its ELF header, and the
     # old shim stays beside the new one as the one previous copy.
     def test_a_shim_of_another_source_is_rebuilt_from_the_checkout_with_a_previous_copy(self):

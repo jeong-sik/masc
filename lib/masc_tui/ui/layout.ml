@@ -317,4 +317,3 @@ let adaptive_split_2 ?(stack_on_compact = true) ?(left_ratio = 0.48)
   match pair with
   | [ a; b ] -> (a, b)
   | _ -> (rect, Rect.empty)
-

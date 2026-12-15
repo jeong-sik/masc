@@ -140,4 +140,3 @@ val adaptive_split_2 :
     {!Wide}/{!Standard} (and {!Compact} when [stack_on_compact = false]), or
     stacks vertically with {!card_gap_y} on narrow viewports. Defaults:
     [stack_on_compact = true], [left_ratio = 0.48], [top_ratio = 0.46]. *)
-

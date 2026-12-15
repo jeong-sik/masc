@@ -6068,15 +6068,129 @@ frequency = "FM 98.7"
             (self.store.audio_dir / clip.filename).write_bytes(b"ID3TEST")
         self.air.breaks = StationBreaks(self.store.audio_dir, clips)
 
-    def review_window(self, *, opening=120, followup=0, review=240):
+    def review_window(self, *, opening=120, followup=0, review=240, idle=0):
         self.cfg.write_text(STATION.replace("[station]", (
             f"[station]\nreview_prepared_replies = true\npanel_buffer_seconds = {opening}"
-            f"\npanel_followup_seconds = {followup}\npanel_review_seconds = {review}"
+            f"\npanel_followup_seconds = {followup}\npanel_review_seconds = {review}\npanel_idle_seconds = {idle}"
         ), 1))
         self.cfg_live.reload_strict()
         self.air.prepare_panel = True
         self.air.wired_outputs.add("mic-host-a")
         self.review_music()
+
+    async def _close_while_another_guest_is_in_review(self, *, scripted, action="decline"):
+        self.now = _kst_ts(13, 0)
+        self.review_window(opening=500, idle=110)
+        self.air.wired_outputs.add("panel-host-b")
+        playing = self.store.upsert_track(track_id="KJIHGFEDCBA", source=TrackSource.YOUTUBE,
+                                          artist="구름", title="아침", seconds=181)
+        await self.call("host-a", "radio_speak", text="오늘의 첫 곡은 {song}.", consent=True,
+                        delivery="ad_lib", track_id=playing["id"])
+        song = await self.next_daily_item()
+        self.now = song["started_at"] + 145
+        if scripted:
+            first = await self.draft(text="바다로 갈까요?", track_id=None, ask_guest="host-b")
+            await self.review(EDITOR, **first, decision="approve", feedback="바다를 떠올리게 합니다.")
+        else:
+            request = self.request()
+            await self.call("host-a", "radio_speak", **self.speech, delivery="ad_lib",
+                            ask_guest="host-b", request_id=request)
+            self.assertEqual(self.store.count_pending_requests("main"), 0)
+        other, = (await self.call("host-b", "radio_inbox"))["questions"]
+        self.now = song["started_at"] + 155
+        ref = await self.draft(text="파도 소리를 좋아하세요?", track_id=None, ask_guest="guest-c")
+        await self.review(EDITOR, **ref, decision="approve", feedback="파도 소리로 화제를 좁힙니다.")
+        ask, = (await self.call("guest-c", "radio_inbox"))["questions"]
+        self.now += 8
+        answer = await self.answer_draft(ask, text="저는 오히려 잠이 깨요.")
+        if action in ("retract", "cancel"):
+            self.now += 2
+            reply = await self.call("host-b", "radio_panel_reply", ask_id=other["ask_id"], decision="accept",
+                                    text="바다보다 강이 좋아요.", consent=True, submit_for_review=scripted)
+        self.now = song["ends_at"] - 0.05
+        if action == "decline":
+            await self.call("host-b", "radio_panel_reply", ask_id=other["ask_id"], decision="decline")
+        elif action == "cancel":
+            await self.call("host-b", "radio_script_cancel", script_id=reply["script_id"], revision=reply["revision"])
+        else:
+            await self.call("host-b", "radio_panel_withdraw", ask_id=other["ask_id"])
+            if action == "retract":
+                self.assertIsNone(self.store.get_segment(reply["segment"]["id"])["text"])
+        if not scripted:
+            self.assertEqual(self.store.get_listener_request(request)["status"], RequestStatus.PENDING)
+            self.assertEqual(self.store.count_pending_requests("main"), 1)
+        self.assertEqual((await self.next_daily_item())["audio_file"], "station-notice.mp3")
+        view = await self.call("host-a", "radio_status", channel="main", discussion=True)
+        self.assertEqual(view["channel"]["panel_preparation"], {
+            "thread_id": ask["thread_id"], "hold_limit_at": song["started_at"] + 395,
+        })
+        approved = await self.review(EDITOR, **answer, decision="approve", feedback="반대 의견을 더합니다.")
+        close = await self.draft(track_id=None, thread_id=ask["thread_id"], no_reply=True,
+                                 text="이 파도 소리는 아침에 들어야겠어요.")
+        await self.review(EDITOR, **close, decision="approve")
+        self.assertEqual((await self.next_daily_item())["text"], ask["host_text"])
+        self.assertEqual((await self.next_daily_item())["id"], approved["voice_segment_id"])
+
+    async def test_declining_an_unheard_song_releases_its_request_and_preserves_another_review(self):
+        await self._close_while_another_guest_is_in_review(scripted=False)
+
+    async def test_declining_a_reviewed_question_at_the_cut_preserves_another_review(self):
+        await self._close_while_another_guest_is_in_review(scripted=True)
+
+    async def test_withdrawing_an_open_invitation_preserves_another_review(self):
+        await self._close_while_another_guest_is_in_review(scripted=False, action="withdraw")
+
+    async def test_retracting_an_unheard_reply_releases_its_song_and_preserves_another_review(self):
+        await self._close_while_another_guest_is_in_review(scripted=False, action="retract")
+
+    async def test_cancelling_a_reply_draft_at_the_cut_preserves_another_review(self):
+        await self._close_while_another_guest_is_in_review(scripted=True, action="cancel")
+
+    async def test_only_guest_cancels_a_draft_while_the_last_song_finishes_during_restart(self):
+        ask = await self.review_invitation()
+        self.review_window(opening=500, idle=110)
+        answer = await self.answer_draft(ask)
+        end = self.store.current_segment()["ends_at"]
+        self.now = end - 0.05
+        await self.call("guest-c", "radio_script_cancel", **answer)
+        await self.air.shutdown()
+        self.now = end + 1
+        self.open_worker()
+        self.review_window(opening=500, idle=110)
+        self.air.reconcile_on_boot()
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["audio_file"], "station-theme.mp3")
+        self.assertEqual((await self.next_daily_item())["audio_file"], "station-notice.mp3")
+
+    async def test_discussion_idle_clock_links_reviewed_replies_and_a_return_question_before_air(self):
+        ask = await self.review_invitation()
+        self.review_window(opening=600, idle=120)
+        self.cfg.write_text(self.cfg.read_text().replace("[station]", "[station]\nexplicit_panel_turns = true"))
+        self.cfg_live.reload_strict()
+        thread = ask["thread_id"]
+        self.now += 100
+        first = await self.answer_draft(ask, text="전 오히려 신나요. 진행자님은요?")
+        await self.review(EDITOR, **first, decision="approve", feedback="진행자에게 되묻습니다.")
+        self.assertEqual((await self.next_daily_item())["audio_file"], "station-notice.mp3")
+        view = (await self.call("host-a", "radio_status", channel="main", discussion=True))["channel"]
+        self.assertEqual(view["panel_preparation"]["thread_id"], thread)
+        self.assertIn("진행자님은요?", view["queued"][-1]["text"])
+        ref = await self.draft(track_id=None, thread_id=thread, ask_guest="guest-c",
+                               text="전 자꾸 시계를 봐요. 어떤 날에 더 신나세요?")
+        await self.review(EDITOR, **ref, decision="approve", feedback="되물은 질문을 먼저 받았습니다.")
+        follow, = (await self.call("guest-c", "radio_inbox"))["questions"]
+        answer = await self.answer_draft(follow, text="퇴근하고 동네 친구들 만나는 날이요.")
+        await self.next_daily_item()
+        before = (await self.call("host-a", "radio_status", channel="main", discussion=True))["channel"]
+        self.assertNotIn("동네 친구들", str(before))
+        await self.review(EDITOR, **answer, decision="approve", feedback="자기 경험에서 답했습니다.")
+        close = await self.draft(track_id=None, thread_id=thread, no_reply=True,
+                                 text="그럼 저도 오늘은 약속 하나 잡고 나갈래요.")
+        await self.review(EDITOR, **close, decision="approve")
+        expected = [ask["host_text"], "전 오히려 신나요. 진행자님은요?", follow["host_text"],
+                    "퇴근하고 동네 친구들 만나는 날이요.", "그럼 저도 오늘은 약속 하나 잡고 나갈래요."]
+        for text in expected:
+            self.assertEqual((await self.next_daily_item())["text"], text)
 
     async def test_review_window_keeps_a_requested_rewrite_then_airs_the_pair_at_the_next_cut(self):
         ask = await self.review_invitation()

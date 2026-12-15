@@ -1949,21 +1949,82 @@ class AirEngine:
         ask = self.store.question_for_segment(seg["id"])
         return bool(ask and ask["reply_review_id"] and ask["state"] in (AskState.DECLINED, AskState.WITHDRAWN))
 
-    def _reconcile_queue(self, ch: ChannelConfig, key: str | None, now: float) -> bool:
-        """Retire invalid work during playback and report whether anything playable remains."""
+    @staticmethod
+    def _opening_wait(st: StationConfig, queue: list[dict], now: float) -> float:
+        """A later recording cannot bridge an expired gap or a clock reversal."""
+        first = last = queue[0]["created_at"]
+        for line in queue:
+            at = line["created_at"]
+            if at > now or at < last or at - last >= st.panel_idle_seconds:
+                return 0
+            last = at
+        return min(first + st.panel_buffer_seconds, last + st.panel_idle_seconds) - now
+
+    def _observe_opening_wait(self, channel: str, queue: list[dict], now: float) -> None:
+        # A song can keep playing beyond the deadline. Remember the first
+        # observed expiry even if a later clock correction puts the answer
+        # back inside the window. Status reads never advance this marker.
+        st = self.config.station
+        if not (queue and self.prepare_panel and st.panel_buffer_seconds and st.panel_idle_seconds):
+            return
+        threads: dict[tuple[str, str], list[dict]] = {}
+        for line in queue:
+            if line["kind"] == SegmentKind.VOICE and line["thread_id"]:
+                threads.setdefault((line["programme_key"], line["thread_id"]), []).append(line)
+        if not threads:
+            return
+        marker = f"panel_idle_expired:{channel}"
+        expired = set((self.store.get_meta(marker) or "").split())
+        current = set()
+        for lines in threads.values():
+            head = lines[0]
+            if head["id"] in expired:
+                current.add(head["id"])
+            # A temporary rollback can put this thread's most recent admission
+            # ahead of now. Only a missed deadline or reversed admission order
+            # inside this thread survives a subsequent clock correction.
+            elif not head["is_panel"] and self._opening_wait(st, lines, max(now, lines[-1]["created_at"])) <= 0:
+                opening = self.store.question_for_segment(head["id"])
+                if opening and opening["turn_index"] == 1:
+                    current.add(head["id"])
+        # One bounded entry per channel. Only a new expiry needs a write.
+        if current - expired:
+            self.store.set_meta(marker, " ".join(sorted(current)))
+
+    def _cancel_queued_line(self, channel: str, seg: dict, now: float) -> None:
+        self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
+        self.scripts.cancel_unplayed(seg["id"], "programme_changed", now)
+        # An ad-lib introduction has no script receipt to cancel its song.
+        if seg["kind"] == SegmentKind.VOICE and (song := self.store.queued_song_after(channel, seg["id"])):
+            self.store.finish_segment(song, SegmentStatus.CANCELLED, now)
+
+    def _retire_unheard_question(self, ask: dict, now: float) -> None:
+        """Release the exact invitation and its request in the caller's transaction."""
+        line = self.store.get_segment(ask["ask_segment_id"])
+        if not line or line["status"] != SegmentStatus.QUEUED or line["started_at"] is not None:
+            return
+        channel = ask["channel"]
+        if ask["reply_review_id"] and (current := self.store.current_segment(channel)):
+            self.store.set_meta(f"missed_answer:{channel}", current["id"])
+        self._cancel_queued_line(channel, line, now)
+
+    def _reconcile_queue(self, ch: ChannelConfig, key: str | None, now: float) -> tuple[bool, bool]:
+        """Return whether work remains and whether a reviewed question lost its answer."""
         queued = self.store.queued_ownership(ch.id)
         stale = [s for s in queued if not self._matches_programme(s, ch, key, now)]
+        missed = any(self._closed_reviewed_question(s, key) for s in stale)
         if stale:
             with self.store.transaction():
                 # Retire a declined question immediately. Only the clip currently
                 # playing may hand off to its fallback, even across a restart.
-                if (any(self._closed_reviewed_question(s, key) for s in stale)
-                        and (current := self.store.current_segment(ch.id))):
+                if missed and (current := self.store.current_segment(ch.id)):
                     self.store.set_meta(f"missed_answer:{ch.id}", current["id"])
                 for seg in stale:
-                    self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
-                    self.scripts.cancel_unplayed(seg["id"], "programme_changed", now)
-        return len(queued) > len(stale)
+                    self._cancel_queued_line(ch.id, seg, now)
+                # Withdrawing a question can also retire related answers.
+                queued = self.store.queued_ownership(ch.id)
+        self._observe_opening_wait(ch.id, queued, now)
+        return bool(queued), missed
 
     def _voice_ready(self, segment: dict) -> bool:
         return segment["kind"] == SegmentKind.VOICE and self._audio_ready(segment)
@@ -2105,6 +2166,15 @@ class AirEngine:
         return bool(ch.shows and seg["kind"] == SegmentKind.TRACK and now + seg["duration"] > end
                     and self.scripts.has_pending_song_request(ch.id, seg["id"]))
 
+    def panel_preparation(self, ch: ChannelConfig, host: str, now: float, end: int) -> dict | None:
+        """The private preparation ceiling. Actual playout still needs material at every cut."""
+        if self.store.mode() != PlaybackMode.LIVE or not (head := self.store.next_queued(ch.id)):
+            return None
+        key = self._programme_key(ch, now)
+        if key and (wait := self._panel_lead(ch, self.config.station, head, host, key, now, end)) > 0:
+            return {"thread_id": head["thread_id"], "hold_limit_at": now + wait}
+        return None
+
     def _panel_lead(self, ch: ChannelConfig, st: StationConfig, first: dict, host: str,
                     key: str, now: float, end: int) -> float:
         """Wait for the opening batch or one follow-up's own reply."""
@@ -2129,6 +2199,12 @@ class AirEngine:
             return 0
         queue = self.store.queued_ownership(ch.id)
         ordinary = budget - elapsed
+        if not followup and st.panel_idle_seconds:
+            expired = (self.store.get_meta(f"panel_idle_expired:{ch.id}") or "").split()
+            if not queue or queue[0]["id"] != first["id"] or first["id"] in expired:
+                ordinary = 0
+            else:
+                ordinary = self._opening_wait(st, queue, now)
         if followup:
             if opening["state"] != AskState.OPEN or len(queue) != 1:
                 return 0
@@ -2514,6 +2590,12 @@ class AirEngine:
                 local_action = ("stop", None)
             cur = None
 
+        # A reply script may be withdrawn after the last tick. Check the
+        # surviving thread before choosing its hold, even on the first cut
+        # after restart when there is no playing segment to pin a fallback to.
+        missed_answer = False
+        if not cur and key and self.prepare_panel:
+            _, missed_answer = self._reconcile_queue(ch, key, now)
         if not cur and key and not stage_active and self.music.library:
             cur = self._opening(ch, st, show, slot_start, slot_end, now, key, active_host)
             if cur:
@@ -2530,14 +2612,14 @@ class AirEngine:
             cur = self._start_station_break(ch, st, now, key, slot_end, timed_only=True)
             if cur and ch.id == self.local_channel:
                 local_action = ("play", cur)
-        missed_answer = False
         if cur is None and (head := self.store.next_queued(ch.id)) is not None:
             if key and active_host:
                 lead = self._panel_lead(ch, st, head, active_host, key, now, slot_end)
                 if lead > 0:
                     cur = self._start_station_break(ch, st, now, key, slot_end, panel_lead=lead)
             if cur is None:
-                cur, missed_answer = self._next_air(ch, key, now, slot_end, active_host, slot_start)
+                cur, missed = self._next_air(ch, key, now, slot_end, active_host, slot_start)
+                missed_answer = missed_answer or missed
             if cur is not None:
                 self.notify_change(ch.id, "segment_start")
                 self._queued_start(cur, active_host, slot_start, now)
@@ -2674,7 +2756,7 @@ class AirEngine:
         if key is None:
             return local_action
 
-        has_queued = self._reconcile_queue(ch, key, now)
+        has_queued, _ = self._reconcile_queue(ch, key, now)
         if stage_active:
             # Also cover cues restored from the station database after restart.
             self._reset_host_wait(ch.id)
@@ -4482,6 +4564,8 @@ class AirEngine:
                 )
                 if not ok:
                     raise ValueError("Panel ask is no longer open")
+                if preparing:
+                    self._retire_unheard_question(ask, ts)
                 self.store.enqueue_signal(
                     binding=self._host_binding(ask["host"]),
                     kind=SignalKind.PANEL_REPLY,
@@ -4710,9 +4794,11 @@ class AirEngine:
             clean_reason = plain(reason, 160) if reason else "withdrawn"
 
             if ask["state"] == AskState.OPEN:
-                ok = self.store.resolve_panel_ask(aid, AskState.WITHDRAWN, decline_reason=clean_reason, now=ts)
-                if not ok:
-                    raise ValueError("Panel ask is no longer open")
+                with self.store.transaction():
+                    ok = self.store.resolve_panel_ask(aid, AskState.WITHDRAWN, decline_reason=clean_reason, now=ts)
+                    if not ok:
+                        raise ValueError("Panel ask is no longer open")
+                    self._retire_unheard_question(ask, ts)
                 if mark_effect is not None:
                     mark_effect()
                 return {
@@ -4734,6 +4820,7 @@ class AirEngine:
                     )
                     if cur.rowcount != 1:
                         raise ValueError("Panel ask state changed concurrently")
+                    self._retire_unheard_question(ask, ts)
                     seg = self.store.get_segment(seg_id) if seg_id else None
                     if seg is not None:
                         if seg["status"] == SegmentStatus.QUEUED:

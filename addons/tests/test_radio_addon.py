@@ -6986,10 +6986,10 @@ models = ["runtime", "eleven_flash_v2_5"]
         await self.air.tick()
         return self.store.current_segment(channel)
 
-    def _buffer_discussion(self, seconds=80):
+    def _buffer_discussion(self, seconds=80, *, idle=0):
         self.air.prepare_panel = True
         self.cfg_path.write_text(MULTI_CHANNEL_TOML.replace(
-            "[station]", f"[station]\npanel_buffer_seconds = {seconds}", 1,
+            "[station]", f"[station]\npanel_buffer_seconds = {seconds}\npanel_idle_seconds = {idle}", 1,
         ))
         self.config.reload_strict()
         self._add_breaks()
@@ -7165,6 +7165,197 @@ models = ["runtime", "eleven_flash_v2_5"]
         for expected in order:
             self.assertEqual((await self.finish_current())["id"], expected)
         self.assertEqual(len(set(order)), 9)
+
+    async def _discussion_wait(self, actor="host-a"):
+        result = await self._call_keeper(actor, "radio_status", {"channel": "main", "discussion": True})
+        self.assertFalse(result["isError"], result)
+        return result["structuredContent"]["channel"].get("panel_preparation")
+
+    async def test_discussion_idle_clock_tracks_actual_voices_then_releases_the_whole_exchange(self):
+        self._buffer_discussion(80, idle=16)
+        first = await self.ask_without_track()
+        opening = first["voice_segment"]["id"]
+        thread = first["panel_ask"]["thread_id"]
+        start = self.now
+        self.assertEqual(await self._discussion_wait(), {"thread_id": thread, "hold_limit_at": start + 16})
+        self.assertIsNone(await self._discussion_wait("host-b"))
+        self.assertIsNone(await self._discussion_wait("guest-c"))
+        self.assertNotIn("panel_preparation", self.air.public_on_air("main"))
+        await self.finish_current()
+        reply = await self.answer_panel(first)
+        self.assertEqual((await self._discussion_wait())["hold_limit_at"], start + 24)
+        await self.finish_current()
+        question = await self._prepared_followup(first, question="I disagree. What would you try instead?")
+        self.assertEqual((await self._discussion_wait())["hold_limit_at"], start + 32)
+        await self.finish_current()
+        answer = await self.answer_panel(question)
+        self.assertEqual((await self._discussion_wait())["hold_limit_at"], start + 40)
+        close = await self.air.speak(actor="host-a", channel="main", thread_id=thread,
+                                     text="That does change my mind.", consent=True)
+        self.assertIsNone(await self._discussion_wait())
+        for expected in [opening, reply["id"], question["voice_segment"]["id"],
+                         answer["id"], close["voice_segment"]["id"]]:
+            self.assertEqual((await self.finish_current())["id"], expected)
+
+    async def test_discussion_idle_clock_survives_restart_without_a_presenter_close(self):
+        self._buffer_discussion(80, idle=16)
+        first = await self.ask_without_track()
+        await self.finish_current()
+        answer = await self.answer_panel(first)
+        release = self.now + 16
+        self.now += 3
+        await self._restart_for_panel(connected=True)
+        self._add_breaks()
+        self.assertEqual((await self._discussion_wait())["hold_limit_at"], release)
+        await self.finish_current()
+        self.assertEqual((await self._discussion_wait())["hold_limit_at"], release)
+        started = await self.finish_current()
+        self.assertEqual((started["id"], started["started_at"]), (first["voice_segment"]["id"], release))
+        self.assertEqual((await self.finish_current())["id"], answer["id"])
+
+    async def test_discussion_idle_clock_never_extends_the_opening_budget(self):
+        self._buffer_discussion(24, idle=16)
+        first = await self.ask_without_track()
+        start = self.now
+        await self.finish_current()
+        reply = await self.answer_panel(first)
+        await self.finish_current()
+        second = await self._prepared_followup(first)
+        answer = await self.answer_panel(second)
+        self.assertEqual((await self._discussion_wait())["hold_limit_at"], start + 24)
+        for expected in [first["voice_segment"]["id"], reply["id"],
+                         second["voice_segment"]["id"], answer["id"]]:
+            self.assertEqual((await self.finish_current())["id"], expected)
+
+    async def test_discussion_idle_clock_cannot_reopen_after_a_late_reply_behind_music(self):
+        self._buffer_discussion(500, idle=110)
+        await self.air.speak(actor="host-a", consent=True, text="Next, {song}.", track_id=self.track["id"])
+        self.assertEqual((await self.finish_current())["kind"], "track")
+        turn = await self.ask_without_track()
+        self.now += 110
+        self.assertIsNone(await self._discussion_wait())
+        reply = await self.answer_panel(turn)
+        self.assertIsNone(await self._discussion_wait())
+        await self._restart_for_panel(connected=True)
+        self._add_breaks()
+        self.assertEqual((await self.finish_current())["id"], turn["voice_segment"]["id"])
+        self.assertEqual((await self.finish_current())["id"], reply["id"])
+
+    async def test_discussion_idle_clock_does_not_reuse_an_older_reply_after_clock_correction(self):
+        self._buffer_discussion(500, idle=110)
+        await self.air.speak(actor="host-a", consent=True, text="Next, {song}.", track_id=self.track["id"])
+        self.assertEqual((await self.finish_current())["kind"], "track")
+        first = await self.ask_without_track()
+        self.now += 100
+        await self.answer_panel(first)
+        self.now -= 50
+        second = await self._prepared_followup(first)
+        self.now += 2
+        await self.answer_panel(second)
+        await self._restart_for_panel(connected=True)
+        self._add_breaks()
+        self.now += 48
+        self.assertIsNone(await self._discussion_wait())
+        self.assertEqual((await self.finish_current())["id"], first["voice_segment"]["id"])
+
+    async def test_discussion_idle_clock_tick_keeps_expiry_after_clock_rollback_and_restart(self):
+        self._buffer_discussion(500, idle=110)
+        await self.air.speak(actor="host-a", consent=True, text="Next, {song}.", track_id=self.track["id"])
+        self.assertEqual((await self.finish_current())["kind"], "track")
+        first = await self.ask_without_track()
+        self.now += 111
+        await self.air.tick()
+        self.assertIsNone(await self._discussion_wait())
+        self.now -= 11
+        reply = await self.answer_panel(first)
+        await self._restart_for_panel(connected=True)
+        self._add_breaks()
+        self.assertIsNone(await self._discussion_wait())
+        self.assertEqual((await self.finish_current())["id"], first["voice_segment"]["id"])
+        self.assertEqual((await self.finish_current())["id"], reply["id"])
+        await self.finish_current()
+        await self.ask_without_track()
+        self.assertIsNotNone(await self._discussion_wait())
+
+    async def _two_openings_with_clock_change(self, *, decline_first):
+        self.now = _kst_ts(13, 0)  # both guests are available on this channel
+        self._buffer_discussion(500, idle=110)
+        await self.air.speak(actor="host-a", consent=True, text="Next, {song}.", track_id=self.track["id"])
+        self.assertEqual((await self.finish_current())["kind"], "track")
+        start = self.now
+        first = await self.ask_without_track()
+        self.now += 19
+        other = await self.air.speak(actor="host-a", channel="main", consent=True,
+                                     text="What about a different subject?", ask_guest="host-b")
+        self.assertNotEqual(first["panel_ask"]["thread_id"], other["panel_ask"]["thread_id"])
+        if not decline_first:
+            self.now = start + 111
+            await self.air.tick()
+        self.now = start + (109 if decline_first else 100)
+        result = await self._call_keeper("host-b", "radio_panel_reply",
+                                         {"ask_id": other["panel_ask"]["ask_id"], "decision": "decline"})
+        self.assertFalse(result["isError"], result)
+        if decline_first:
+            self.now = start + 111
+        await self.air.tick()
+        self.now = start + 100
+        await self.answer_panel(first)
+        await self._restart_for_panel(connected=True)
+        self._add_breaks()
+        self.assertIsNone(await self._discussion_wait())
+        self.assertEqual((await self.finish_current())["id"], first["voice_segment"]["id"])
+
+    async def test_discussion_idle_clock_other_thread_cannot_renew_a_wait(self):
+        await self._two_openings_with_clock_change(decline_first=False)
+
+    async def test_discussion_idle_clock_observes_survivors_of_a_decline_on_the_expiry_tick(self):
+        await self._two_openings_with_clock_change(decline_first=True)
+
+    async def _concurrent_openings(self, first_at, second_at):
+        self.now = _kst_ts(13, 0)
+        self._buffer_discussion(500, idle=110)
+        await self.air.speak(actor="host-a", consent=True, text="Next, {song}.", track_id=self.track["id"])
+        song = await self.finish_current()
+        start = song["started_at"]
+        self.now = start + first_at
+        first = await self.ask_without_track()
+        self.now = start + second_at
+        second = await self.air.speak(actor="host-a", channel="main", consent=True,
+                                      text="What about a different subject?", ask_guest="host-b")
+        return first, second, song
+
+    async def _decline_opening(self, guest, turn):
+        declined = await self._call_keeper(guest, "radio_panel_reply",
+                                          {"ask_id": turn["panel_ask"]["ask_id"], "decision": "decline"})
+        self.assertFalse(declined["isError"], declined)
+
+    async def test_discussion_idle_clock_ignores_another_threads_backward_timestamp(self):
+        first, other, song = await self._concurrent_openings(95, 75)
+        await self.air.tick()
+        self.now = song["started_at"] + 105
+        await self._decline_opening("host-b", other)
+        await self.air.tick()
+        await self._restart_for_panel(connected=True)
+        self._add_breaks()
+        self.assertEqual(await self._discussion_wait(), {
+            "thread_id": first["panel_ask"]["thread_id"], "hold_limit_at": song["started_at"] + 205,
+        })
+        self.assertEqual((await self.finish_current())["audio_file"], "station-notice.mp3")
+
+    async def test_discussion_idle_clock_keeps_the_survivor_if_a_guest_declines_at_the_cut(self):
+        first, other, song = await self._concurrent_openings(145, 155)
+        self.now = song["ends_at"] - 0.05
+        await self._decline_opening("host-b", other)
+        self.assertEqual((await self.finish_current())["audio_file"], "station-notice.mp3")
+        self.assertEqual(await self._discussion_wait(), {
+            "thread_id": first["panel_ask"]["thread_id"], "hold_limit_at": song["started_at"] + 255,
+        })
+
+    async def test_discussion_idle_clock_cannot_enable_an_unbuffered_discussion(self):
+        self._buffer_discussion(0, idle=80)
+        turn = await self.ask_without_track()
+        self.assertIsNone(await self._discussion_wait())
+        self.assertEqual(self.store.current_segment()["id"], turn["voice_segment"]["id"])
 
     async def test_buffered_discussion_releases_after_the_original_deadline(self):
         self._buffer_discussion(16)
@@ -7352,9 +7543,12 @@ models = ["runtime", "eleven_flash_v2_5"]
 
     async def test_buffered_discussion_is_opt_in_and_validates_the_wait(self):
         self.assertEqual(self.config.station.panel_buffer_seconds, 0)
+        self.assertEqual(self.config.station.panel_idle_seconds, 0)
         for value in ("true", "-1", "901", "5.5"):
             with self.subTest(value=value), self.assertRaisesRegex(ValueError, "panel_buffer_seconds"):
                 self._buffer_discussion(value)
+            with self.subTest(idle=value), self.assertRaisesRegex(ValueError, "panel_idle_seconds"):
+                self._buffer_discussion(idle=value)
         self._buffer_discussion(0)
         turn = await self.ask_without_track()
         self.assertEqual(self.store.current_segment()["id"], turn["voice_segment"]["id"])

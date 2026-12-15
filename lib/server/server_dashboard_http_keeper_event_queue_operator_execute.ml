@@ -133,6 +133,14 @@ let prior_cancellation_for_request
       ~operator_operation_id
       ~reason
   =
+  let module Replay = Keeper_event_queue_cancellation_replay in
+  let candidate =
+    Replay.request ~operator_operation_id ~source_ref ~source_incarnation ~reason
+  in
+  let conflict () =
+    Error ("event queue operator operation ID conflicts with cancellation request: "
+           ^ operator_operation_id)
+  in
   match
     Keeper_event_queue_state.prior_disposition_by_operation_id
       operator_operation_id
@@ -142,36 +150,15 @@ let prior_cancellation_for_request
   | Some (Keeper_event_queue_state.Current_receipt receipt) ->
     (match receipt.transition with
      | Keeper_event_queue_state.Cancel_accepted cancellation
-       when Int64.equal cancellation.source_incarnation source_incarnation
-            && String.equal
-                 (Keeper_event_queue_state.source_snapshot_ref
-                    cancellation.source)
-                 source_ref
-            && String.equal cancellation.reason reason ->
+       when Replay.current candidate cancellation ->
        Ok (Some (Cancellation_current { cancellation; applied_at = receipt.applied_at }))
      | Keeper_event_queue_state.Cancel_accepted _
      | Keeper_event_queue_state.Transfer_accepted _
-     | Keeper_event_queue_state.Ack_source_terminal _ ->
-       Error
-         ("event queue operator operation ID conflicts with cancellation request: "
-          ^ operator_operation_id))
+     | Keeper_event_queue_state.Ack_source_terminal _ -> conflict ())
   | Some (Keeper_event_queue_state.Projected_witness witness) ->
-    (match witness.kind with
-     | Keeper_event_queue_state.Projected_cancel { reason_ref }
-       when Int64.equal witness.source_incarnation source_incarnation
-            && String.equal witness.source_ref source_ref
-            && String.equal
-                 reason_ref
-                 (Keeper_event_queue_state.disposition_reason_ref reason) ->
-       Ok (Some (Cancellation_projected witness))
-     | Keeper_event_queue_state.Projected_cancel _
-     | Keeper_event_queue_state.Projected_transfer _
-     | Keeper_event_queue_state.Projected_fusion_terminal
-     | Keeper_event_queue_state.Projected_hitl_terminal
-     | Keeper_event_queue_state.Projected_turn_completed ->
-       Error
-         ("event queue operator operation ID conflicts with cancellation request: "
-          ^ operator_operation_id))
+    if Replay.compact candidate witness
+    then Ok (Some (Cancellation_projected witness))
+    else conflict ()
 ;;
 
 let fresh_cancellation_for_request

@@ -83,6 +83,7 @@ module paths are excluded from the run.
 | `memory_support` | `proofs/memory_support/MemorySupportLaws.v` | `lib/memory_balance_laws/memory_support_laws.{ml,mli}` | `lib/librarian/librarian_history_inventory.ml`, `lib/keeper/keeper_memory_support_queue.ml` | 40 |
 | `verification_report` | `proofs/verification_report/VerificationReportLaws.v` | `lib/dashboard_rocq/verification_report_laws.{ml,mli}` | `lib/dashboard_rocq/dashboard_rocq.ml`, `lib/dashboard_rocq/rocq_registry.ml`, `lib/server/server_rocq_source_events.ml`, `lib/masc_tui/protocol/wire_rocq.ml` and `lib/masc_tui/store/update_http_work.ml` | 34 |
 | `keeper_working_context` | `proofs/keeper_working_context/WorkingContextLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_working_context_laws.{ml,mli}` | `lib/keeper/keeper_librarian_context_readership.ml` and `lib/keeper/keeper_working_context_pass.ml` | 11 |
+| `compact_cancellation` | `proofs/compact_cancellation/CompactCancellationLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_compact_cancellation_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_cancellation_replay.ml` via `lib/server/server_dashboard_http_keeper_event_queue_operator_execute.ml` | 9 |
 
 ### Verification reports
 
@@ -512,6 +513,18 @@ A failed authority read prevents retirement. A confirmed obsolete
 rejection is withheld. The proofs assume truthful readership and set
 membership. They neither inspect text produced by a model nor promise
 that the next pass runs or that a stored summary is accurate.
+
+### Cancellation after compaction
+
+A full cancellation preserves the exact reason. A compact queue record
+keeps its digest and the digest of the entire transition. Once an HTTP
+retry supplies the reason again, `compact` checks both against the
+request, including its original operation, source reference and
+incarnation. `survives_compaction` preserves an exact replay.
+`preserves_decision` states the additional condition needed for the
+converse. Distinct reasons must not collide in both comparisons for
+that request. The checks cannot authenticate storage or reconstruct
+unrelated audit fields, such as a post id, from a source digest.
 
 ### Task verdict delivery
 

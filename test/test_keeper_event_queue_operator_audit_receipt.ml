@@ -256,6 +256,74 @@ let test_replay ?(collision = false) failure () =
   ignore (replay "already_applied");
   check bool "consumed target never resurrects" true (target () = [])
 
+let compact_cancellation mutation () =
+  with_transfer @@ fun ~base_path ~state ~sw:_ ~config:_ ~set_target:_ ~request:_
+       (transfer : P.accepted_transfer) ->
+  let keeper_name = transfer.from_keeper and operator_operation_id = "cancel-compact" in
+  let source = transfer.source and source_incarnation = transfer.source_incarnation in
+  let source_ref = S.source_snapshot_ref source and reason = "operator" in
+  let load () = ok (P.load_state_result ~base_path ~keeper_name) in
+  let project () =
+    ok (P.project_transition_outbox_result ~base_path ~keeper_name
+          ~append_before_retire:(fun _ _ -> Ok ()) ~retain_previous:(fun _ -> true)) in
+  let cancel source_ref source_incarnation reason =
+    Yojson.Safe.to_string (`Assoc
+      [ "schema", `String "keeper_event_queue.operator.request.v2"
+      ; "action", `String "cancel"; "reason", `String reason
+      ; "source_ref", `String source_ref
+      ; "source_incarnation", `String (Int64.to_string source_incarnation)
+      ; "operator_operation_id", `String operator_operation_id ]) in
+  let original = cancel source_ref source_incarnation reason in
+  ignore (ok (P.cancel_pending_accepted_result ~base_path ~keeper_name ~applied_at:2.
+    ~cancellation:{source; source_incarnation; operator_operation_id; reason} ()));
+  project ();
+  let replay label =
+    let result = post state keeper_name original in
+    check string label "already_applied" (member "status" result |> Yojson.Safe.Util.to_string)
+  in
+  let wrong_reason = cancel source_ref source_incarnation "another reason" in
+  replay "exact full receipt";
+  ignore (post ~committed:false state keeper_name wrong_reason);
+  let sibling = { source with post_id = "sibling"; arrived_at = 3. } in
+  ignore (ok (P.enqueue_stimulus_if_absent_result ~base_path ~keeper_name sibling));
+  let selection = List.hd (S.pending_selections (load ())) in
+  ignore (ok (P.terminalize_pending_turn_completed_result
+                ~base_path ~keeper_name ~applied_at:4. ~selection ()));
+  project ();
+  replay "exact compact receipt";
+  ignore (post ~committed:false state keeper_name wrong_reason);
+  let file = Filename.concat
+      (Filename.concat (Common.keepers_runtime_dir_of_base ~base_path) keeper_name)
+      P.snapshot_filename in
+  let source_ref, source_incarnation, reason, field, value = match mutation with
+    | `Reason ->
+      let changed = "different reason" in
+      source_ref, source_incarnation, changed, "reason_ref", `String (S.disposition_reason_ref changed)
+    | `Source ->
+      let changed = S.source_snapshot_ref sibling in
+      changed, source_incarnation, reason, "source_ref", `String changed
+    | `Incarnation ->
+      let changed = Int64.succ source_incarnation in
+      source_ref, changed, reason, "source_incarnation", `Intlit (Int64.to_string changed)
+    | `Transition ->
+      source_ref, source_incarnation, reason, "transition_ref", `String (String.make 64 'a') in
+  let map_field name f = function
+    | `Assoc fields -> `Assoc (List.map (fun (k, v) -> k, if String.equal k name then f v else v) fields)
+    | _ -> fail "missing object" in
+  let update = map_field field (fun _ -> value) in
+  let witness = if mutation = `Reason then map_field "disposition" update else update in
+  let old = Yojson.Safe.from_file file in
+  let changed = map_field "projected_dispositions" (function
+    | `List [entry] -> `List [map_field "witness" witness entry]
+    | _ -> fail "expected a single compact cancellation") old in
+  check bool "modified the compact binding" false (Yojson.Safe.equal old changed);
+  ok (Fs_compat.save_file_atomic file (Yojson.Safe.to_string changed));
+  P.For_testing.reset_snapshot_cache_for_testing ();
+  let before = load () in
+  ignore (post ~committed:false state keeper_name original);
+  ignore (post ~committed:false state keeper_name (cancel source_ref source_incarnation reason));
+  check bool "a mismatched cancellation cannot change the queue" true (load () = before)
+
 (* Reproduce the pre-upgrade order, including a second projection that
    displaces the last full receipt. No target has been installed yet. *)
 let compact evidence () =
@@ -340,6 +408,11 @@ let () =
       ; test_case "real filesystem failure" `Quick test_filesystem_failure
       ; test_case "cancellation propagates" `Quick test_cancellation
       ]
+    ; "cancellation",
+      [ test_case "reason matches only the edited witness" `Quick (compact_cancellation `Reason)
+      ; test_case "another source under an earlier operation" `Quick (compact_cancellation `Source)
+      ; test_case "another incarnation" `Quick (compact_cancellation `Incarnation)
+      ; test_case "changed transition reference" `Quick (compact_cancellation `Transition) ]
     ; "transfer",
       [ test_case "new move commits both owners" `Quick (fresh `Ready)
       ; test_case "conflicting target id keeps the source" `Quick (fresh `Conflicting_id)

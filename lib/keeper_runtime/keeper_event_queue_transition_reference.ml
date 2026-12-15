@@ -5,6 +5,16 @@ let digest fields =
   |> Agent_core_sha256.to_hex
 ;;
 
+let cancellation ~source_ref ~source_incarnation ~operator_operation_id ~reason =
+  digest
+    [ "kind", `String "cancel"
+    ; "source_ref", `String source_ref
+    ; "source_incarnation", `Intlit (Int64.to_string source_incarnation)
+    ; "operator_operation_id", `String operator_operation_id
+    ; "reason", `String reason
+    ]
+;;
+
 let transfer ~source_ref ~source_incarnation ~operator_operation_id
       ~from_keeper ~to_keeper ~target_trace_id =
   digest

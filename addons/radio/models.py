@@ -173,6 +173,7 @@ class ReactionKind(StrEnum):
 
 
 class SignalKind(StrEnum):
+    STUDIO_CUE = "radio_studio_cue"
     SCRIPT_REVIEW = "radio_script_review"
     SCRIPT_CHANGES = "radio_script_changes"
     SCRIPT_QUEUED = "radio_script_queued"

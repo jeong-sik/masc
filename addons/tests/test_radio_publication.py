@@ -36,6 +36,8 @@ class PublishTests(unittest.TestCase):
         # that open external tools, or require a ticket in every test commit.
         self.env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
         self.git("init", "-q", "-b", "candidate")
+        # A background repack can race the local clone and teardown of this fixture.
+        self.git("config", "maintenance.auto", "false")
         self.git("add", ".")
         self.git("commit", "-qm", "Radio release")
         self.git("switch", "-qc", "main")

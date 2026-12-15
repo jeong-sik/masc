@@ -77,6 +77,7 @@ from patchbay_signal import NotSent, deliver
 from protocol import INPUT_SCHEMA, OUTPUT_SCHEMA, InvalidInput, stable_id, validate_json
 from radio_mcp import closed, requests, tool_description, tool_result
 from script_desk import Verdict
+from studio_desk import Decision as StudioDecision, MAX_WIRE_INT, Operation as StudioOperation
 from shift_log import previous_relief, report as shift_report
 from search import AutomaticFiles, TrackSearcher, _probe_duration_sync
 from spotify_bridge import Soloist, SpotifySync
@@ -100,12 +101,12 @@ OPERATOR = closed({"tool": STR, "arguments": OBJ}, ("tool", "arguments"))
 
 # Strictly pure read-only tools (zero database writes or side effects).
 # radio_search and radio_media are excluded because search/register mutate persistent catalogs.
-READ_TOOLS = {"radio_scripts", "radio_status", "radio_requests", "radio_inbox", "radio_human_requests", "radio_agent_requests"}
+READ_TOOLS = {"radio_studio_cue", "radio_scripts", "radio_status", "radio_requests", "radio_inbox", "radio_human_requests", "radio_agent_requests"}
 QUEUE_REVISION = {
     "type": "string",
     "description": "After worker replacement, review radio_status and pass its queue_revision for this channel.",
 }
-OPERATOR_ONLY_TOOLS = {"radio_configure", "radio_voices", "radio_human_reply", "radio_agent_submit"}
+OPERATOR_ONLY_TOOLS = {"radio_studio", "radio_configure", "radio_voices", "radio_human_reply", "radio_agent_submit"}
 
 VOICE_ROUTE = closed({"model": STR, "voice": STR}, ("model",))
 VOICE_PLAN = {"type": "array", "items": VOICE_ROUTE, "minItems": 1}
@@ -120,7 +121,8 @@ BREAK_NOTE = {
                    "what remains open, and why switch to music now? Explain if the panel is unavailable.",
 }
 SCRIPT_REF = {"script_id": STR, "revision": {"type": "integer", "minimum": 1}}
-RECIPIENT_TOOLS = {"radio_scripts", "radio_script_review"}
+STUDIO_RECIPIENT_TOOLS = {"radio_studio_cue", "radio_studio_turn"}
+RECIPIENT_TOOLS = {"radio_scripts", "radio_script_review"} | STUDIO_RECIPIENT_TOOLS
 
 
 def _export_tool(name: str, desc: str, schema: dict):
@@ -130,7 +132,35 @@ def _export_tool(name: str, desc: str, schema: dict):
     return tool_description(name, desc, schema, name in READ_TOOLS)
 
 
+STUDIO_CURSOR = {"type": "integer", "minimum": 1, "maximum": MAX_WIRE_INT}
+STUDIO_WORDS = {**STR, "maxLength": 80}  # private radio_voices preview limit
+
 TOOL_SPECS = {
+    "radio_studio": (
+        "Operator only. Start, direct, stop or clear the private Patchbay rehearsal desk.",
+        closed({"action": {"type": "string", "enum": list(StudioOperation)}, "studio_id": STR,
+                "revision": STR, "topic": {**STR, "maxLength": 600}, "role": STR, "handoff": BOOL,
+                "before": STUDIO_CURSOR, "after_role": STR}, ("action",)),
+    ),
+    "radio_studio_cue": (
+        "Read a private rehearsal from the radio_studio_cue Patchbay wake with its webhook_event_id. "
+        "Read the topic, your direction, your own speech preferences and the actual conversation. "
+        "Use before for older turns and next_after_role as after_role for more roles. "
+        "Reply only with radio_studio_turn. Never send rehearsal material to air.",
+        closed({"webhook_event_id": STR, "before": STUDIO_CURSOR, "after_role": STR}, ("webhook_event_id",)),
+    ),
+    "radio_studio_turn": (
+        "Answer the private cue once. Choose speak (up to 80 characters and consent=true), note "
+        "(a silent production contribution up to 600 characters), or pass without text. If handoff is "
+        "enabled and you have a concrete reason to invite a role, choose next_role from the cue. "
+        "Otherwise omit next_role to finish, including on pass. Only include backchannel when "
+        "can_backchannel is true and you have a genuine reaction during the "
+        "previous speaker's line, at_ms from its start. This never queues a broadcast or calls TTS.",
+        closed({"webhook_event_id": STR, "decision": {"type": "string", "enum": list(StudioDecision)},
+                "consent": BOOL, "text": {**STR, "maxLength": 600}, "next_role": STR, "backchannel": closed({
+                    "text": STUDIO_WORDS, "at_ms": {"type": "integer", "minimum": 0, "maximum": MAX_WIRE_INT},
+                }, ("text", "at_ms"))}, ("webhook_event_id", "decision")),
+    ),
     "radio_scripts": (
         "Read your booth copy. Authors pass webhook_event_id from radio_script_changes or radio_script_queued. "
         "Editors use the radio_script_review event. Where available, aired_dialogue shows the spoken exchange "
@@ -515,6 +545,7 @@ TOOL_SPECS = {
             "speaker": STR, "profile": SPEECH_PROFILE, "revision": STR, "route": VOICE_ROUTE,
             "text": {**STR, "maxLength": 80},
             "allow_paid": BOOL, "backchannel": BOOL, "preview_id": STR,
+            "studio_line": closed({"revision": STR, "turn_id": STUDIO_CURSOR}, ("revision", "turn_id")),
         }, ("action",)),
     ),
     "radio_configure": (
@@ -1968,6 +1999,13 @@ class RadioWorker:
         if actor is not None and not recipient_action and not st.is_participant(actor):
             raise Refusal("unauthorized_participant", f"'{actor}' is not in the station participant roster")
 
+        if tool == "radio_studio":
+            return self.air.studio.operate(args, mark_effect)
+        if tool == "radio_studio_cue":
+            return self.air.studio.cue(actor, grant, args)
+        if tool == "radio_studio_turn":
+            return self.air.studio.turn(actor, grant, args, mark_effect)
+
         if tool == "radio_scripts":
             return self.air.scripts.list(
                 actor, grant=grant, file_ready=files.ready,
@@ -2416,6 +2454,13 @@ class RadioWorker:
                 return self._handle_shifts(actor, args, mark_effect)
 
             case "radio_voices":
+                if "studio_line" in args:
+                    if args["action"] != "preview" or "text" in args:
+                        raise Refusal("invalid_fields", "Preview either a studio line or custom text")
+                    args = dict(args)
+                    args["text"] = self.air.studio.preview_text(
+                        args.pop("studio_line"), backchannel=require_bool(args.get("backchannel", False), "backchannel")
+                    )
                 if self._voice_desk is None:
                     self._voice_desk = VoiceDesk(self.config, self.air.dialogue_voice, self.max_reply_bytes)
                     self.store.register_close(self._voice_desk.close)
@@ -2452,7 +2497,13 @@ class RadioWorker:
                 fields(args["caller"], ("kind", "name"))
                 if args["caller"]["kind"] != "keeper":
                     raise Refusal("invalid_caller", "A Keeper identity is required")
-                actor = handle(args["caller"]["name"])
+                name_in_call = args["caller"]["name"]
+                if (args.get("webhook_event_id") and isinstance(args["tool"], str)
+                        and args["tool"] in STUDIO_RECIPIENT_TOOLS):
+                    # A verified Patchbay recipient need not be on the public station roster.
+                    actor = require_str(name_in_call, "caller.name")
+                else:
+                    actor = handle(name_in_call)
             else:
                 raise Refusal("invalid_entrypoint", "Use a MASC host connection")
 
@@ -2462,11 +2513,14 @@ class RadioWorker:
                                          grant=args.get("webhook_event_id"))
             if operator:
                 result = {"status": "confirmed", "result": result}
-                if args["tool"] in READ_TOOLS or (args["tool"] == "radio_voices"
-                                                  and args["arguments"]["action"] in ("status", "preview_result")):
+                if (args["tool"] in READ_TOOLS
+                        or (args["tool"] == "radio_studio" and args["arguments"]["action"] == "status")
+                        or (args["tool"] == "radio_voices" and args["arguments"]["action"] in ("status", "preview_result"))):
                     result["io.github.jeong-sik/masc.observation-effect"] = "reads_only"
                 if args["tool"] == "radio_voices":
                     return tool_result(result, summary="Radio voice settings")
+                if args["tool"] == "radio_studio":
+                    return tool_result(result, summary="Private radio rehearsal")
             return tool_result(result)
         except (Refusal, ValueError, InvalidInput, OSError, sqlite3.Error, TypeError, KeyError, OverflowError) as exc:
             is_rejection = isinstance(exc, (Refusal, ValueError, InvalidInput))
@@ -2661,6 +2715,11 @@ async def deliver_signal(air: AirEngine, workspace: Path, port: int, installatio
         return await _deliver_one_signal(store, workspace, port, installation, sig, clock=air.clock)
     if not store.signal_pending(sig["id"]):
         return
+    if sig["kind"] == SignalKind.STUDIO_CUE:
+        if not air.studio.current(sig["id"]):
+            store.fail_signal(sig["id"], air.clock(), terminal="superseded")
+            return
+        return await _deliver_one_signal(store, workspace, port, installation, sig, clock=air.clock)
     if store.mode() != PlaybackMode.LIVE and sig["kind"] in LIVE_ONLY_SIGNALS:
         return
     now = float(air.clock())

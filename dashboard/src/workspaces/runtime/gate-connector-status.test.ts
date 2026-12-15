@@ -35,7 +35,9 @@ function sampleSlackGateway(): GateConnectorGateway {
           connected: false,
           gateway_state: 'disconnected',
           bot_user_id: null,
+          bot_name: null,
           workspace_id: null,
+          workspace_name: null,
           error: null,
           remaining_channels: [],
           remaining_direct_messages: [],
@@ -47,7 +49,9 @@ function sampleSlackGateway(): GateConnectorGateway {
           connected: true,
           gateway_state: 'connected',
           bot_user_id: 'USANGSU',
+          bot_name: null,
           workspace_id: 'T123',
+          workspace_name: null,
           error: null,
           remaining_channels: [],
           remaining_direct_messages: [],
@@ -59,7 +63,9 @@ function sampleSlackGateway(): GateConnectorGateway {
           connected: false,
           gateway_state: 'disconnected',
           bot_user_id: null,
+          bot_name: null,
           workspace_id: null,
+          workspace_name: null,
           error: 'shared-app binding rows still name this Keeper (channels C123)',
           remaining_channels: ['C123'],
           remaining_direct_messages: ['T123'],
@@ -114,6 +120,28 @@ describe('GateConnectorStatus', () => {
     expect(manifest.features?.app_home?.agent_tasks_enabled).toBe(true)
     expect(manifest.oauth_config?.scopes?.bot).toContain('files:read')
     expect(manifest.oauth_config?.scopes?.bot).toContain('files:write')
+  })
+
+  it('names the workspace and bot of a Slack app, keeping the ids on hover', () => {
+    const base = sampleSlackGateway()
+    const apps = base.slackApps?.apps ?? []
+    const gateway: GateConnectorGateway = {
+      ...base,
+      slackApps: base.slackApps && {
+        ...base.slackApps,
+        apps: apps.map((app) =>
+          app.keeper_name === 'sangsu' ? { ...app, workspace_name: 'Acme Labs', bot_name: 'sangsu-bot' } : app,
+        ),
+      },
+    }
+
+    const view = render(html`<${GateConnectorStatus} gateway=${gateway} />`)
+    const meta = view.getAllByTestId('slack-app-row')[1]?.querySelector('[data-testid="slack-app-meta"]')
+    expect(meta?.textContent).toBe('팀 Acme Labs · 봇 sangsu-bot')
+    expect(Array.from(meta?.querySelectorAll('span') ?? []).map((span) => span.getAttribute('title'))).toEqual([
+      'T123',
+      'USANGSU',
+    ])
   })
 
   it('hides Slack app mutation form and delete buttons for non-admin sessions', () => {
@@ -335,7 +363,9 @@ describe('GateConnectorStatus', () => {
             connected: false,
             gateway_state: 'disconnected',
             bot_user_id: null,
+            bot_name: null,
             workspace_id: null,
+            workspace_name: null,
             error: null,
             remaining_channels: [],
             remaining_direct_messages: [],
@@ -347,7 +377,9 @@ describe('GateConnectorStatus', () => {
             connected: false,
             gateway_state: 'awaiting_hello',
             bot_user_id: null,
+            bot_name: null,
             workspace_id: null,
+            workspace_name: null,
             error: null,
             remaining_channels: [],
             remaining_direct_messages: [],
@@ -384,7 +416,9 @@ describe('GateConnectorStatus', () => {
             connected: false,
             gateway_state: 'disconnected',
             bot_user_id: null,
+            bot_name: null,
             workspace_id: null,
+            workspace_name: null,
             error: null,
             remaining_channels: [],
             remaining_direct_messages: [],

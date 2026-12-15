@@ -1079,7 +1079,7 @@ let test_stdio_discovery_settles_without_a_socket () =
 let test_resumed_slack_reply_waits_for_its_app () =
   let keeper_name = "resuming" in
   let app = Slack_app.Keeper_app { keeper_name } in
-  let bot = { Slack_app.bot_user_id = "UTEST"; team_id = "T1"; bot_app_id = "ATEST" } in
+  let bot = { Slack_app.bot_user_id = "UTEST"; team_id = "T1"; bot_app_id = "ATEST"; bot_name = None; team_name = None } in
   let previous = Env_config_slack.connector_state () in
   with_env "SLACK_BOT_TOKEN" "shared-test" @@ fun () ->
   Fun.protect
@@ -1185,7 +1185,7 @@ let test_a_keeper_writes_with_its_own_apps_token () =
   in
   check string "a verifying app writes nothing" "error: the Keeper's Slack app is not verified yet"
     (token "terra");
-  let bot = { Slack_app.bot_user_id = "UTOKEN"; team_id = "T1"; bot_app_id = "A-TOKEN-TEST" } in
+  let bot = { Slack_app.bot_user_id = "UTOKEN"; team_id = "T1"; bot_app_id = "A-TOKEN-TEST"; bot_name = None; team_name = None } in
   (match Slack_apps.claim_keeper_hello ~keeper_name:"terra" ~bot ~app_id:(Some "A-TOKEN-TEST") with
    | Ok () -> ()
    | Error _ -> fail "the app did not open");
@@ -1341,7 +1341,7 @@ let test_a_reply_to_another_apps_bot_is_ambient () =
   with_bound_slack @@ fun env sw base ->
   Slack_apps.set_keeper_apps ~folder_problems:[] [ ("terra", Slack_apps.Starting { bot_token = "xoxb-terra" }) ];
   Fun.protect ~finally:(fun () -> Slack_apps.set_keeper_apps ~folder_problems:[] []) @@ fun () ->
-  let other_bot = { Slack_app.bot_user_id = "UTERRA"; team_id = "T123"; bot_app_id = "ATERRA" } in
+  let other_bot = { Slack_app.bot_user_id = "UTERRA"; team_id = "T123"; bot_app_id = "ATERRA"; bot_name = None; team_name = None } in
   (match Slack_apps.claim_keeper_hello ~keeper_name:"terra" ~bot:other_bot ~app_id:(Some "ATERRA") with
    | Ok () -> ()
    | Error _ -> fail "the other Keeper's app did not open");

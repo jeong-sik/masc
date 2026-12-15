@@ -378,6 +378,11 @@ let users_info ?clock ?(timeout_sec = default_http_timeout_sec) ~token ~user_id
   | Error msg -> Error (Network msg)
   | Ok (status, body) -> parse_users_info_response ~status ~body
 
+type bots_info_ok = {
+  app_id : string;
+  name : string option;
+}
+
 let parse_bots_info_response ~status ~body =
   if status < 200 || status >= 300 then Error (Http_status { code = status; body })
   else
@@ -395,8 +400,15 @@ let parse_bots_info_response ~status ~body =
         in
         Error (Slack_api { error = err })
       else
-        match Option.bind (Gate_rest_json.object_field "bot" json) (Gate_rest_json.string_field "app_id") with
-        | Some app_id when not (String.equal (String.trim app_id) "") -> Ok app_id
+        let bot = Gate_rest_json.object_field "bot" json in
+        match Option.bind bot (Gate_rest_json.string_field "app_id") with
+        | Some app_id when not (String.equal (String.trim app_id) "") ->
+          let name =
+            match Option.bind bot (Gate_rest_json.string_field "name") with
+            | Some name when not (String.equal (String.trim name) "") -> Some (String.trim name)
+            | Some _ | None -> None
+          in
+          Ok { app_id; name }
         | Some _ | None -> Error (Other "ok=true but missing bot.app_id")
 
 let bots_info ?clock ?(timeout_sec = default_http_timeout_sec) ~token ~bot_id () =

@@ -266,7 +266,7 @@ let test_own_slack_app_listed_with_own_liveness () =
               | Surface.Dashboard | Surface.Discord _ | Surface.Slack _ | Surface.Gate _ -> false)
            verifying.surfaces);
       let bot : Slack_app.bot_identity =
-        { bot_user_id = "UOWN"; team_id = "T999"; bot_app_id = "A999" }
+        { bot_user_id = "UOWN"; team_id = "T999"; bot_app_id = "A999"; bot_name = None; team_name = None }
       in
       (match Slack_apps.claim_keeper_hello ~keeper_name:"own-keeper" ~bot ~app_id:(Some "A999") with
        | Ok () -> ()

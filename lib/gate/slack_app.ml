@@ -124,7 +124,13 @@ let close_reason_to_string = function
 
 type token_kind = App_token | Bot_token
 
-type bot_identity = { bot_user_id : string; team_id : string; bot_app_id : string }
+type bot_identity = {
+  bot_user_id : string;
+  team_id : string;
+  bot_app_id : string;
+  bot_name : string option;
+  team_name : string option;
+}
 
 type keeper_app_state =
   | Verifying

@@ -114,7 +114,9 @@ const SLACK_GQL_ROW: GateConnectorsReadQuery$data['gateConnectors'][number] = {
           connected: true,
           gatewayState: 'CONNECTED',
           botUserId: 'U001',
+          botName: null,
           workspaceId: 'T100',
+          workspaceName: null,
           error: null,
           remainingChannels: [],
           remainingDirectMessages: [],
@@ -126,7 +128,9 @@ const SLACK_GQL_ROW: GateConnectorsReadQuery$data['gateConnectors'][number] = {
           connected: false,
           gatewayState: 'DISCONNECTED',
           botUserId: null,
+          botName: null,
           workspaceId: 'T100',
+          workspaceName: '\u3000',
           error: null,
           remainingChannels: ['C100'],
           remainingDirectMessages: ['T100'],
@@ -278,6 +282,7 @@ describe('api/gate-connectors-read', () => {
     expect(slack?.gateway?.config_state).toEqual({ state: 'invalid', reason: 'socket mode rejected' })
     expect(slack?.gateway?.app_token_present).toBe(true)
     expect(slack?.gateway?.slackApps?.stray_files).toEqual(['orphan.toml'])
+    expect(slack?.gateway?.slackApps?.apps[1]?.workspace_name).toBe('\u3000')
 
     expect(tg).toMatchObject({
       connector_id: 'telegram',

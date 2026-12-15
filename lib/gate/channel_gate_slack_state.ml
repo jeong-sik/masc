@@ -236,7 +236,9 @@ let shared_app_row ~app ~shared_opened ~credentials
       Option.map
         (fun (ready : ready_info) -> ready.Channel_gate_connector.ready_bot_user_id)
         app.Slack_apps.ready
+  ; bot_name = None
   ; workspace_id = app.Slack_apps.workspace_id
+  ; workspace_name = None
   ; error
   ; remaining_channels = []
   ; remaining_direct_messages = []
@@ -263,7 +265,9 @@ let keeper_app_row (k : Slack_apps.keeper_app_snapshot) :
     ; connected = false
     ; gateway_state = gateway_state_of k.gateway_state
     ; bot_user_id = None
+    ; bot_name = None
     ; workspace_id = k.workspace_id
+    ; workspace_name = None
     ; error
     ; remaining_channels = []
     ; remaining_direct_messages = []
@@ -275,7 +279,9 @@ let keeper_app_row (k : Slack_apps.keeper_app_snapshot) :
     ; connected
     ; gateway_state = gateway_state_of k.gateway_state
     ; bot_user_id = Some bot.Slack_app.bot_user_id
+    ; bot_name = bot.Slack_app.bot_name
     ; workspace_id = Some bot.Slack_app.team_id
+    ; workspace_name = bot.Slack_app.team_name
     ; error = None
     ; remaining_channels = []
     ; remaining_direct_messages = []
@@ -287,7 +293,9 @@ let keeper_app_row (k : Slack_apps.keeper_app_snapshot) :
     ; connected = false
     ; gateway_state = Channel_gate_connector.Gateway_failed
     ; bot_user_id = None
+    ; bot_name = None
     ; workspace_id = k.workspace_id
+    ; workspace_name = None
     ; error = Some (Slack_app.close_reason_to_string reason)
     ; remaining_channels = []
     ; remaining_direct_messages = []
@@ -300,7 +308,9 @@ let keeper_app_row (k : Slack_apps.keeper_app_snapshot) :
     ; connected = false
     ; gateway_state = Channel_gate_connector.Gateway_disconnected
     ; bot_user_id = None
+    ; bot_name = None
     ; workspace_id = None
+    ; workspace_name = None
     ; error = Some (Slack_app.not_started_to_string reason)
     ; remaining_channels = channels
     ; remaining_direct_messages = direct_messages
@@ -312,7 +322,9 @@ let keeper_app_row (k : Slack_apps.keeper_app_snapshot) :
     ; connected = false
     ; gateway_state = Channel_gate_connector.Gateway_disconnected
     ; bot_user_id = None
+    ; bot_name = None
     ; workspace_id = None
+    ; workspace_name = None
     ; error = Some (Slack_app.not_started_to_string reason)
     ; remaining_channels = []
     ; remaining_direct_messages = []

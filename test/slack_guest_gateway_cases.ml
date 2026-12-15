@@ -381,7 +381,7 @@ let starting = [ Rig.keeper, Slack_apps.Starting { bot_token = "xoxb-own" } ]
 
 let hello ~app_id =
   Slack_apps.claim_keeper_hello ~keeper_name:Rig.keeper
-    ~bot:{ Slack_app.bot_user_id = "U0OWNBOT"; team_id = Rig.team; bot_app_id = "A0OWN" }
+    ~bot:{ Slack_app.bot_user_id = "U0OWNBOT"; team_id = Rig.team; bot_app_id = "A0OWN"; bot_name = None; team_name = None }
     ~app_id:(Some app_id)
 ;;
 

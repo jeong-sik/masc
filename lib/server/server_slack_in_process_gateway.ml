@@ -2228,8 +2228,9 @@ let resolve_shared_identity ~clock ~gateway_base_path =
 
 (* A Keeper's own app reads its bot before it opens (RFC
    a-keeper-has-its-own-slack-app §3.3 step 2): [auth.test] for the bot user,
-   workspace and bot id, then [bots.info] for the app the bot token belongs
-   to. A failure that may pass is retried in the app's own fiber. *)
+   workspace and bot id and the workspace name, then [bots.info] for the app
+   the bot token belongs to and the bot's name. A failure that may pass is
+   retried in the app's own fiber. *)
 let keeper_bot_identity ~clock ~bot_token =
   let sleep = Eio.Time.sleep clock in
   let* auth =
@@ -2239,11 +2240,17 @@ let keeper_bot_identity ~clock ~bot_token =
   let missing field = Slack_app.Malformed_response ("auth.test named no " ^ field) in
   let* team_id = Option.to_result ~none:(missing "team_id") auth.team_id in
   let* bot_id = Option.to_result ~none:(missing "bot_id") auth.bot_id in
-  let* bot_app_id =
+  let* bot =
     Server_slack_open_call.until_settled ~what:"bots.info" ~sleep ~call:(fun () ->
       Slack_rest_client.bots_info ~clock ~token:bot_token ~bot_id ())
   in
-  Ok { Slack_app.bot_user_id = auth.user_id; team_id; bot_app_id }
+  Ok
+    { Slack_app.bot_user_id = auth.user_id
+    ; team_id
+    ; bot_app_id = bot.Slack_rest_client.app_id
+    ; bot_name = bot.Slack_rest_client.name
+    ; team_name = auth.team_name
+    }
 
 module For_testing = struct
   let submit_event = submit_event

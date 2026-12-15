@@ -226,7 +226,13 @@ and identity_rejection =
   | Same_app_as of slack_app
   | Hello_without_app_id  (** Keeper 앱의 hello 에 connection_info.app_id 가 없다 *)
 
-and bot_identity = { bot_user_id : string; team_id : string; bot_app_id : string }
+and bot_identity = {
+  bot_user_id : string;
+  team_id : string;
+  bot_app_id : string;
+  bot_name : string option;  (** bots.info 의 bot.name. 화면에 보일 이름 *)
+  team_name : string option;  (** auth.test 의 team. 화면에 보일 이름 *)
+}
 
 (** 공유 앱은 bots.info 를 부르지 않는다. 공유 앱 설정 문서의 scope 에 users:read 가 없다. *)
 type shared_state = {

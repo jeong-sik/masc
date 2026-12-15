@@ -8960,11 +8960,21 @@ let gate_connector_slack_app_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (row : Channel_gate_connector.slack_app_row) ->
             Option.bind row.bot_user_id non_blank)
+      ; Schema.field "botName"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (row : Channel_gate_connector.slack_app_row) ->
+            Option.bind row.bot_name non_blank)
       ; Schema.field "workspaceId"
           ~typ:Schema.string
           ~args:Arg.[]
           ~resolve:(fun _ (row : Channel_gate_connector.slack_app_row) ->
             Option.bind row.workspace_id non_blank)
+      ; Schema.field "workspaceName"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (row : Channel_gate_connector.slack_app_row) ->
+            Option.bind row.workspace_name non_blank)
       ; Schema.field "error"
           ~typ:Schema.string
           ~args:Arg.[]

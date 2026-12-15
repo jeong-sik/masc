@@ -1685,7 +1685,9 @@ type GateConnectorSlackApp {
   connected: Boolean!
   gatewayState: GateConnectorGatewayState!
   botUserId: String
+  botName: String
   workspaceId: String
+  workspaceName: String
   error: String
   remainingChannels: [String!]!
   remainingDirectMessages: [String!]!

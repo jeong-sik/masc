@@ -1420,7 +1420,7 @@ let test_slack_post_replay_revalidates_route_after_approval () =
        Slack_apps.set_keeper_apps ~folder_problems:[]
          [ "alice", Slack_apps.Starting { bot_token = "own-alice" } ];
        let bot : Slack_app.bot_identity =
-         { bot_user_id = "UOWNBOT1"; team_id = "T123"; bot_app_id = "AOWNAPP1" }
+         { bot_user_id = "UOWNBOT1"; team_id = "T123"; bot_app_id = "AOWNAPP1"; bot_name = None; team_name = None }
        in
        (match
           Slack_apps.claim_keeper_hello ~keeper_name:"alice" ~bot
@@ -2485,7 +2485,7 @@ let test_slack_session_own_app_routing_and_exec () =
     [ "alice", Slack_apps.Starting { bot_token = "xoxb-alice-own" } ];
   (match
      Slack_apps.claim_keeper_hello ~keeper_name:"alice"
-       ~bot:{ Slack_app.bot_user_id = "UALICE"; team_id = "T999"; bot_app_id = "A999" }
+       ~bot:{ Slack_app.bot_user_id = "UALICE"; team_id = "T999"; bot_app_id = "A999"; bot_name = None; team_name = None }
        ~app_id:(Some "A999")
    with
    | Ok () -> ()

@@ -216,7 +216,7 @@ let test_of_keeper_reach_tracks_own_app_lifecycle () =
           | Ok (State.Unreachable Slack_app.App_verifying) -> ()
           | _ -> fail "expected sol to be Unreachable App_verifying");
          let bot : Slack_app.bot_identity =
-           { bot_user_id = "USOL"; team_id = "TSOL"; bot_app_id = "ASOL" }
+           { bot_user_id = "USOL"; team_id = "TSOL"; bot_app_id = "ASOL"; bot_name = None; team_name = None }
          in
          (match Slack_apps.claim_keeper_hello ~keeper_name:"sol" ~bot ~app_id:(Some "ASOL") with
           | Ok () -> ()
@@ -247,7 +247,8 @@ let test_keeper_app_only_server_is_available_and_lists_app_rows () =
             Slack_apps.set_keeper_apps ~folder_problems:[] [])
           (fun () ->
              let bot : Slack_app.bot_identity =
-               { bot_user_id = "USOL"; team_id = "TSOL"; bot_app_id = "ASOL" }
+               { bot_user_id = "USOL"; team_id = "TSOL"; bot_app_id = "ASOL"
+               ; bot_name = Some "sol-bot"; team_name = Some "Sol Labs" }
              in
              (match Slack_apps.claim_keeper_hello ~keeper_name:"sol" ~bot ~app_id:(Some "ASOL") with
               | Ok () -> ()
@@ -289,6 +290,10 @@ let test_keeper_app_only_server_is_available_and_lists_app_rows () =
                (sol_row |> U.member "bot_user_id" |> U.to_string);
              check string "sol workspace_id" "TSOL"
                (sol_row |> U.member "workspace_id" |> U.to_string);
+             check string "sol bot_name" "sol-bot"
+               (sol_row |> U.member "bot_name" |> U.to_string);
+             check string "sol workspace_name" "Sol Labs"
+               (sol_row |> U.member "workspace_name" |> U.to_string);
              check (list string) "stray_files listed" [ "ghost.toml" ]
                (slack_apps |> U.member "stray_files" |> U.to_list |> List.map U.to_string)))))
 
@@ -340,7 +345,7 @@ let test_shared_app_phase_tracks_hello_and_closed_keeper_state () =
                None
                (sol_blank |> U.member "error" |> U.to_string_option);
              let bot : Slack_app.bot_identity =
-               { bot_user_id = "USOL"; team_id = "TSOL"; bot_app_id = "ASHARED" }
+               { bot_user_id = "USOL"; team_id = "TSOL"; bot_app_id = "ASHARED"; bot_name = None; team_name = None }
              in
              (match Slack_apps.claim_keeper_hello ~keeper_name:"sol" ~bot ~app_id:(Some "ASHARED") with
               | Ok () -> ()

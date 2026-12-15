@@ -71,7 +71,9 @@ type slack_app_row = {
   connected : bool;
   gateway_state : gateway_state;
   bot_user_id : string option;
+  bot_name : string option;
   workspace_id : string option;
+  workspace_name : string option;
   error : string option;
   remaining_channels : string list;
   remaining_direct_messages : string list;

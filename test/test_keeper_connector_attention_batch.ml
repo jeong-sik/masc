@@ -675,12 +675,46 @@ let test_scheduled_continuation_withdrawal_and_reinsertion () =
       ~base_path keeper_name |> require in
     check bool "stale validation leaves the exact replacement pending" true
       (current = reinserted);
-    let replacement = (intake ()).source_batch in
-    check bool "next intake owns the current replacement incarnation" true
-      (Batch.selections replacement = current);
-    let admitted, withdrawn = validate replacement |> require in
-    check bool "current replacement retains dispatch authority" true
-      (Batch.selections admitted = current && withdrawn = []))
+    let module P = Keeper_event_queue_persistence in
+    let module Queue = Keeper_registry_event_queue in
+    let replacement = match current with [s] -> s | _ -> fail "expected one replacement" in
+    let close selection =
+      Queue.terminalize_pending_turn_completed_result ~base_path keeper_name ~selection
+        ~applied_at:30. in
+    let held () =
+      P.For_testing.reset_snapshot_cache_for_testing ();
+      check bool "operator can still see the held row" true
+        (Queue.pending_selections_result ~base_path keeper_name |> require = current);
+      check int "conflict does not become a new turn" 0 (Batch.count (intake ()).source_batch);
+      check bool "no immediate wake loop" false
+        (Keeper_heartbeat_loop.For_testing.pending_stimulus_remains ~ctx ~keeper_name);
+      check bool "a turn captured before upgrade must recheck" true
+        (Result.is_error (validate (Batch.of_selections current)));
+      check bool "checkpoint cannot retain a conflicting generation" true
+        (Result.is_error (Keeper_heartbeat_loop.For_testing.retain_checkpoint_continuations
+                            ~base_path ~keeper_name current));
+      check bool "a stale worker cannot finish it" true (Result.is_error (close replacement));
+      check bool "a plain ACK cannot remove the evidence" true
+        (Result.is_error (Queue.ack_pending_result ~base_path keeper_name ~selection:replacement));
+      let before = P.load_state_result ~base_path ~keeper_name |> require in
+      check int "no conflicting transition in the outbox" 0
+        (List.length (Keeper_event_queue_state.transition_outbox before))
+    in
+    held ();
+    List.iter (fun occurrence ->
+      let next = scheduled_wake_stimulus ~occurrence ~arrived_at:(float_of_int occurrence +. 20.) in
+      enqueue_exn ~base_path keeper_name next;
+      let batch = (intake ()).source_batch in
+      check bool "only the independent occurrence reaches the prompt" true
+        (Batch.stimuli batch = [next]);
+      let selected = match Batch.selections batch with
+        | [s] -> s | _ -> fail "expected one ready sibling" in
+      (match close selected with
+       | Ok (Queue.Turn_source_acked (Queue.Acked _)) -> ()
+       | Error message -> fail message
+       | Ok _ -> fail "an unrelated terminal could not project");
+      held ())
+      [2; 3])
 ;;
 
 let test_patchbay_during_proactive_warmup () =

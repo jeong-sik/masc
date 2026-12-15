@@ -18,6 +18,9 @@ let capture ~base_path ~keepers_dir ~keeper_name =
     | Invalid_event_time -> withhold "Nonfinite event timestamp"
     | Invalid_verdict -> withhold "Invalid Task verdict"
     | Superseded_rejection -> withhold "Superseded Task rejection"
+    | Schedule_superseded -> withhold "Schedule is no longer current"
+    | Schedule_history_unavailable ->
+      failures := "Schedule history unavailable" :: !failures
     | Rejection_authority_unavailable ->
       (* This is an incomplete read. A partial projection cannot authorize
          dropping the missing evidence from stored working context. *)
@@ -27,7 +30,7 @@ let capture ~base_path ~keepers_dir ~keeper_name =
   let events = match Keeper_registry_event_queue.pending_selections_result ~base_path keeper_name with
     | Ok selections -> selections
       |> List.filter (fun (selection : Keeper_event_queue_state.pending_selection) ->
-        match Readership.check reader selection.source with
+        match Readership.check_selection reader selection with
         | Ok () -> true
         | Error reason -> note reason; false)
       |> List.map Context.source_of_event

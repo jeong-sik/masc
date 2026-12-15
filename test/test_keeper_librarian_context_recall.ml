@@ -659,12 +659,56 @@ let test_no_readable_pocket_is_unavailable () =
   check string "the stored context is not changed" stored (stored_context ~keepers_dir)
 
 let withheld_label = function
+  | Keeper_librarian_context_readership.Schedule_superseded -> "stale schedule"
+  | Keeper_librarian_context_readership.Schedule_history_unavailable -> "unverified schedule"
   | Keeper_librarian_context_readership.Invalid_verdict -> "invalid verdict"
   | Keeper_librarian_context_readership.Superseded_rejection -> "stale rejection"
   | Keeper_librarian_context_readership.Rejection_authority_unavailable -> "unverified rejection"
   | Keeper_librarian_context_readership.Board_source_unreadable -> "board"
   | Keeper_librarian_context_readership.Event_source_undecodable -> "undecodable"
   | Keeper_librarian_context_readership.Invalid_event_time -> "event time"
+
+let test_schedule_pocket_rechecks_the_exact_generation () =
+  with_store @@ fun ~base_path ~keepers_dir:_ ->
+  let module P = Keeper_event_queue_persistence in
+  let module R = Keeper_librarian_context_readership in
+  let keeper_name = "keeper" and occurrence_id = "working-context-wake" in
+  let source : Keeper_event_queue.stimulus =
+    { post_id=occurrence_id; urgency=Normal; arrived_at=10.;
+      payload=Schedule_due {occurrence_id; schedule_instance_id="instance"; schedule_id="scheduled"
+        ; due_at=10.; title=None; message="schedule"; payload_digest="digest"; result_delivery=None} } in
+  ignore (ok (P.enqueue_stimulus_if_absent_result ~base_path ~keeper_name source));
+  let selection () = List.hd (ok (P.pending_selections_result ~base_path ~keeper_name)) in
+  let snapshot entry =
+    let event = Context.source_of_event entry in
+    let pocket : Context.pocket = {id="wake"; merge_contexts=[]; sources=[event.reference]
+       ; context="retained"; next_steps=[]; completeness=Context.Current} in
+    {Context.generation="generation"; revision=1; execution_basis=None;
+     sources=[event]; pockets=[pocket]} in
+  let check_view saved expected =
+    let reader = R.reader ~base_path ~keeper_name in
+    let visible, reasons = R.shown reader saved in
+    check (list string) "why a pocket is withheld" expected (List.map withheld_label reasons);
+    check bool "only this pending incarnation can be shown" (expected = [])
+      (visible.pockets <> [] && visible.sources <> [])
+  in
+  let original = snapshot (selection ()) in
+  check_view original [];
+  let change urgency =
+    ignore (ok (P.reprioritize_pending_result ~base_path ~keeper_name
+                  ~selection:(selection ()) ~urgency ())) in
+  change Keeper_event_queue.Immediate;
+  change Keeper_event_queue.Normal;
+  check_view original ["stale schedule"];
+  let current = snapshot (selection ()) in
+  check_view current [];
+  let path = Keeper_reaction_ledger.For_testing.schedule_occurrence_receipt_path
+      ~base_path ~keeper_name ~occurrence_id in
+  Fs_compat.mkdir_p (Filename.dirname path);
+  Out_channel.with_open_bin path (fun file -> output_string file "{");
+  check_view current ["unverified schedule"];
+  Sys.remove path;
+  check_view current []
 
 let test_readership_shows_whole_pockets_of_readable_sources () =
   with_store @@ fun ~base_path ~keepers_dir:_ ->
@@ -708,6 +752,8 @@ let () =
       test_body_guidance_that_does_not_render_is_an_explicit_error;
     test_case "no readable pocket is unavailable and keeps the publication" `Quick
       test_no_readable_pocket_is_unavailable;
+    test_case "a scheduled pocket requires the current generation" `Quick
+      test_schedule_pocket_rechecks_the_exact_generation;
     test_case "readership shows whole pockets of readable sources" `Quick
       test_readership_shows_whole_pockets_of_readable_sources;
     test_case "managed guidance preserves actual artifact payload and reference" `Quick test_managed_guidance_preserves_artifact_payload;

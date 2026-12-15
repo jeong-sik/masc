@@ -769,10 +769,13 @@ let intake_selections_result ~base_path name =
   match Keeper_registry.get ~base_path name with
   | None -> Error (Printf.sprintf "keeper not registered: %s" name)
   | Some _ ->
-    Keeper_event_queue_persistence.load_state_result
-      ~base_path
-      ~keeper_name:name
-    |> Result.map Keeper_event_queue_state.intake_ordered_selections
+    let open Result.Syntax in
+    let+ view = Keeper_event_queue_persistence.delivery_view_result
+        ~base_path ~keeper_name:name ~order:`Intake in
+    List.iter (fun ((s : Keeper_event_queue_state.pending_selection), detail) ->
+      Log.Keeper.warn ~keeper_name:name "schedule held at intake post_id=%s: %s"
+        s.source.post_id detail) view.held;
+    view.deliverable
 ;;
 
 let admitted_selection_standing_result ~base_path name ~selection =

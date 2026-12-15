@@ -2706,7 +2706,23 @@ let test_ordinary_admission_requires_a_fresh_occurrence () =
   check bool "a different occurrence is unaffected" true (enqueue another = Ok P.Enqueued);
   check bool "an existing occurrence is confirmed without reinsertion" true
     (enqueue another = Ok P.Already_present);
-  check int "the fresh occurrence is present once" 1 (List.length (pending ()))
+  check int "the fresh occurrence is present once" 1 (List.length (pending ()));
+  let selection = List.hd (pending ()) in
+  let archive = Keeper_reaction_ledger.For_testing.schedule_occurrence_receipt_path
+      ~base_path ~keeper_name ~occurrence_id:another.post_id in
+  write_file archive "{";
+  let check_pending () = P.confirm_pending_result ~base_path ~keeper_name
+      ~after_commit:ignore ~refresh:ignore
+      ~source_incarnation:selection.admitted_revision selection.source in
+  let finish () = complete_turn ~base_path ~keeper_name ~applied_at:207.0 selection in
+  check bool "a new archive failure revokes confirmation" true (Result.is_error (check_pending ()));
+  check bool "a new archive failure blocks the WAL" true (Result.is_error (finish ()));
+  check bool "the exact selection survives" true (pending () = [selection]);
+  Sys.remove archive;
+  check bool "after repair the same generation can be confirmed" true (check_pending () = Ok ());
+  check_turn_acked "the same generation can now commit" (finish ());
+  write_file archive "{";
+  check_turn_acked "exact operation replay does not spend a pending row" (finish ())
 ;;
 
 let test_schedule_receipts_and_incomplete_terminals () =
@@ -3608,6 +3624,14 @@ let test_duplicate_pending_priority () =
   let sibling = {source with post_id = "independent";
       payload = Schedule_due {wake with occurrence_id = "independent"}} in
   enqueue sibling;
+  let view = match Keeper_event_queue_persistence.delivery_view_result
+          ~base_path ~keeper_name ~order:`Intake with
+    | Ok view -> view
+    | Error message -> fail message in
+  check int "both generations withheld" 2 (List.length view.held);
+  check bool "only the independent schedule remains actionable" true
+    (List.map (fun (s : Keeper_event_queue_state.pending_selection) -> s.source)
+        view.deliverable = [sibling]);
   let resolve stimulus_id = Server_schedule_consumers.resolve_keeper_wake_occurrence
       ~base_path ~keeper_name ~stimulus_id in
   check bool "duplicate priorities are not one entry" true (Result.is_error (resolve source.post_id));

@@ -67,16 +67,54 @@ let resolve ~state rows receipt =
   let compare (a : State.schedule_occurrence) (b : State.schedule_occurrence) =
     Int64.compare a.occurrence_incarnation b.occurrence_incarnation
   in
-  let rec walk current = function
-    | [] -> Ok (Some current)
-    | next :: rest ->
-      match select state ~identical:(fun () -> false) current next with
-      | Replace -> walk next rest
-      | Keep -> walk current rest
-      | Conflict -> Error (Printf.sprintf
-          "conflicting durable queue dispositions for occurrence %s incarnations %Ld and %Ld"
-          current.occurrence_id current.occurrence_incarnation next.occurrence_incarnation)
-  in
   match List.sort compare rows with
   | [] -> Ok None
-  | row :: rest -> walk row rest
+  | row :: rest ->
+    (match Law.walk (select state ~identical:(fun () -> false)) row rest with
+     | Law.Selected current -> Ok (Some current)
+     | Law.Disputed (prior, next) ->
+       Error (Printf.sprintf
+         "conflicting durable queue dispositions for occurrence %s incarnations %Ld and %Ld"
+         prior.occurrence_id prior.occurrence_incarnation next.occurrence_incarnation))
+;;
+
+module Posts = Map.Make (String)
+
+(* Index this immutable queue once. Only an actual schedule needs a
+   point read, and only its own history can prevent its selection. *)
+let pending_checker ~state ~receipt =
+  let open Result.Syntax in
+  let index = lazy (
+    List.fold_left (fun posts (row : State.schedule_occurrence) ->
+      Posts.update row.occurrence_id (function
+        | None -> Some [row]
+        | Some rows -> Some (row :: rows)) posts)
+      Posts.empty (State.schedule_occurrences state))
+  in
+  fun (source : Queue.stimulus) incarnation ->
+    if Option.is_none (Queue.scheduled_wake source) then Ok ()
+    else
+      let occurrence_id = source.post_id in
+      let* archived = receipt ~occurrence_id in
+      let rows = Option.value ~default:[] (Posts.find_opt occurrence_id (Lazy.force index)) in
+      let* resolved = resolve ~state rows archived in
+      let module Laws = Keeper_event_queue_transition_laws in
+      let current = match resolved with
+        | Some { occurrence_state = State.Occurrence_pending
+               ; occurrence_source = State.Full_source held; occurrence_incarnation; _ } ->
+          Laws.Occurrence.select Laws.CC_One
+            (Keeper_event_queue_time.exact held source)
+            (Int64.equal occurrence_incarnation incarnation)
+        | None
+        | Some { occurrence_source = State.Compact_source _; _ }
+        | Some { occurrence_state = State.Occurrence_transfer_projecting_to _
+                                  | State.Occurrence_transferred_to _
+                                  | State.Occurrence_completed _
+                                  | State.Occurrence_cancelled _; _ } ->
+          Laws.SEL_Not_pending
+      in
+      match current with
+      | Laws.SEL_Exact -> Ok ()
+      | Laws.SEL_Not_pending | Laws.SEL_Ambiguous | Laws.SEL_Incarnation_changed ->
+        Error ("scheduled occurrence has no matching current admission: " ^ occurrence_id)
+;;

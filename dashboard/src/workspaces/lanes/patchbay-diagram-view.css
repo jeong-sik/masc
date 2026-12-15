@@ -74,15 +74,13 @@
   background: var(--bg-2);
 }
 
-/* Keep the whole graph visible at reset, including tall patches. */
-.pb-diagram-figure .pc-transform { block-size: clamp(240px, 52vh, 410px); }
+/* Fit the image itself. The canvas measures its box for pan limits
+   and zooms from the top centre, including on narrow screens. */
 .pb-diagram-figure .pc-img {
-  inline-size: 100%;
-  block-size: 100%;
-  object-fit: contain;
+  max-block-size: clamp(240px, 52vh, 410px);
 }
 
 @media (min-width: 800px) {
   .pb-diagram-figure .pc-stage { max-block-size: none; }
-  .pb-diagram-figure .pc-transform { block-size: clamp(400px, 68vh, 670px); }
+  .pb-diagram-figure .pc-img { max-block-size: clamp(400px, 68vh, 670px); }
 }

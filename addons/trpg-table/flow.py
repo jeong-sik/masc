@@ -17,11 +17,24 @@ import narrate as n
 from asks import ABILITY, INTENT, Choice, decision_ask, operator, operator_ask
 from answers import Chose, Response, Skipped, Wrote, answer_of, answered_at
 from records import InvalidResult
-from rules import DIE, ABILITY_VALUES, Ability, Character, Check, Member, abilities_problem, character, check
+from rules import DIE, ABILITY_VALUES, Ability, Abilities, Character, Check, Member, abilities_problem, character, check
 from table import OPERATOR_ENDED, PARTY_DOWN, STORY_CONCLUDED, Log, Pending, Table, fold, step
 import events as e
 
 SKIPPED = "holds back and does nothing this round"
+ABILITY_DICE = 4
+
+
+def dealt(seed: int, seat: str) -> Abilities:
+    """The scores a seat is dealt when it sits down after the open: for each
+    ability, four dice with the lowest left out. The same campaign and seat
+    are always dealt the same scores."""
+    def score(ability: Ability) -> int:
+        dice = sorted(random.Random(f"{seed}:scores:{seat}:{ability.value}").randrange(1, DIE + 1)
+                      for _ in range(ABILITY_DICE))
+        return sum(dice[1:])
+
+    return Abilities(**{ability.value: score(ability) for ability in Ability})
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,11 +103,13 @@ class Flow:
     # -- actions ------------------------------------------------------------
 
     def open(self, request_id: str, premise: str, language: str, party: tuple[Member, ...], now: float) -> Outcome:
+        """Open a campaign. A party that names a character, the operator's
+        included, is the whole party, and the table closes a round once every
+        seat has acted. An empty party leaves the seats to whoever declares
+        first, and a round closes when a Keeper or the operator closes it."""
         if self.log.read():
             return Refused("a campaign is already open at this table")
         seats = [member.seat for member in party]
-        if not seats:
-            return Refused("a party has at least one seat")
         if len(set(seats)) != len(seats):
             return Refused("two party members share a seat")
         if sum(1 for member in party if member.operator) > 1:
@@ -116,6 +131,8 @@ class Flow:
         return (opened, *self.advance((opened,), 1, now))
 
     def declare(self, seat: str, intent: str, ability: Ability, now: float) -> Outcome:
+        """What one seat sets out to do this round. At a table opened with no
+        party, a seat that is not at the table sits down as it declares."""
         table = self.table()
         if table is None:
             return Refused("no campaign is open at this table")
@@ -123,9 +140,16 @@ class Flow:
             return Refused(f"the campaign ended: {table.ended}")
         if table.scene is None:
             return Refused("no scene has been narrated yet")
+        if table.resolving:
+            return Refused(f"round {table.round_no} is closed: declare in the next scene")
         member = table.member(seat)
+        joined: Lines = ()
         if member is None:
-            return Refused(f"{seat} is not at the table")
+            if table.closed:
+                return Refused(f"{seat} is not at the table")
+            abilities = dealt(table.seed, seat)
+            joined = (e.SeatJoined(table.round_no, seat, seat, False, abilities, now),)
+            member = character(seat, seat, False, abilities)
         if member.operator:
             return Refused("the operator's seat declares by answering its question")
         if member.down:
@@ -136,7 +160,52 @@ class Flow:
             return Refused("a declaration says what the character sets out to do")
         declared = e.Declared(table.round_no, seat, intent.strip(), ability,
                               self.roll(table, member, ability, table.scene.dc), now)
-        return self.after((declared,), declared, now)
+        return (*joined, *self.after((*joined, declared), declared, now))
+
+    def resolve(self, now: float, round_no: int | None = None) -> Outcome:
+        """Close the round. The next scene is asked for at once, or once the
+        operator's seat has declared. A caller that names the round it means
+        is refused when the table has moved on."""
+        table = self.table()
+        if table is None:
+            return Refused("no campaign is open at this table")
+        if table.ended is not None:
+            return Refused(f"the campaign ended: {table.ended}")
+        if table.scene is None:
+            return Refused("no scene has been narrated yet")
+        if round_no is not None and round_no != table.round_no:
+            return Refused(f"the table is at round {table.round_no}, not {round_no}")
+        if table.pending is not None or table.stall is not None:
+            return Refused("the next scene is already being asked for")
+        if table.resolving:
+            return Refused(f"round {table.round_no} is closed: the operator's seat has not declared")
+        closed = e.RoundClosed(table.round_no, now)
+        if not step(table, closed).closing():
+            return (closed,)
+        return (closed, *self.advance((closed,), table.round_no + 1, now))
+
+    def sit(self, seat: str, name: str, abilities: Abilities, now: float) -> Outcome:
+        """The operator takes a seat at a table opened without one, and is
+        asked for this round while the round is open."""
+        table = self.table()
+        if table is None:
+            return Refused("no campaign is open at this table")
+        if table.ended is not None:
+            return Refused(f"the campaign ended: {table.ended}")
+        if any(member.operator for member in table.characters):
+            return Refused("the operator takes one seat at most")
+        if not seat.strip() or not name.strip():
+            return Refused("the operator's seat has a seat and a name")
+        if table.member(seat) is not None:
+            return Refused(f"{seat} is already at the table")
+        problem = abilities_problem(abilities)
+        if problem is not None:
+            return Refused(f"{seat}: {problem}")
+        joined = e.SeatJoined(table.round_no, seat, name.strip(), True, abilities, now)
+        if table.scene is None or table.pending is not None or table.stall is not None:
+            # No scene is being played: the next one asks the operator.
+            return (joined,)
+        return (joined, e.OperatorAsked(f"ask-{table.campaign_id}-{table.round_no}", table.round_no, now))
 
     def roll(self, table: Table, member: Character, ability: Ability, dc: int) -> Check:
         """The same campaign, round and seat always rolls the same die."""
@@ -217,7 +286,8 @@ class Flow:
                 if draft.ended:
                     return (scene, e.Ended(STORY_CONCLUDED, now))
                 after = step(table, scene)
-                if all(c.down for c in after.characters):
+                # A table opened with nobody has no one down yet.
+                if after.characters and all(c.down for c in after.characters):
                     return (scene, e.Ended(PARTY_DOWN, now))
                 ask = f"ask-{table.campaign_id}-{target}"
                 return (scene, e.OperatorAsked(ask, target, now)) if operator(after) is not None else (scene,)
@@ -275,12 +345,17 @@ class Flow:
     # -- the line after a declaration ---------------------------------------
 
     def after(self, lines: Lines, declared: e.Declared, now: float) -> Lines:
-        """Once every seat that can act has declared, the next narration is asked for."""
-        table = self.table()
+        """Once nothing is owed for the round, the round closes and the next
+        narration is asked for: every seat has declared at a table opened with
+        its party, or the operator's seat has declared a round a Keeper closed."""
+        table = fold((*self.log.read(), *(line for line in lines if line is not declared)))
         if table is None:
             raise InvalidResult("the log cannot be read")
-        complete = step(table, declared).complete()
-        return (*lines, *self.advance(lines, table.round_no + 1, now)) if complete else lines
+        after = step(table, declared)
+        if not (after.complete() or after.closing()):
+            return lines
+        closed = e.RoundClosed(table.round_no, now)
+        return (*lines, closed, *self.advance((*lines, closed), table.round_no + 1, now))
 
     def advance(self, lines: Lines, target: int, now: float) -> Lines:
         """Ask for the scene of round [target], or end the campaign when even

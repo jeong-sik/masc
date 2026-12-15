@@ -40,14 +40,16 @@ def rows(table: Table | None) -> list[dict[str, object]]:
     if table is None:
         return []
     campaign = table.campaign_id
-    # The table as it stands: whether the campaign ended, and whose turn it is.
-    # It is a row of the `table` output, not of `scene`, so a declaration or an
-    # end does not wake the party through the scene cable.
+    # The table as it stands: whether the campaign ended, whose turn it is,
+    # and whether the round still takes declarations. It is a row of the
+    # `table` output, not of `scene`, so a declaration or an end does not wake
+    # the party through the scene cable.
     out: list[dict[str, object]] = [_row(TABLE, campaign, f"Table {campaign}", table.at,
                                          {"campaign": campaign, "round": table.round_no, "ended": table.ended,
                                           "narration_pending": table.pending is not None,
                                           "stalled": table.decision is not None,
                                           "operator_question_open": table.operator_ask is not None,
+                                          "round_closed": table.resolving, "seats_open": not table.closed,
                                           "waiting_for": [] if table.ended is not None or table.scene is None
                                           else sorted(set(table.expected_seats()) - table.declared_seats()),
                                           "scenes": len(table.scenes), "declarations": len(table.declarations)})]

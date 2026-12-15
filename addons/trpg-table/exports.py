@@ -1,0 +1,94 @@
+"""The tools the table exports to Keepers, and the table as one Keeper sees it.
+
+A Keeper never names its seat and never reads a lane. The host tells the
+worker who is calling, and that name is the seat. One call shows a Keeper the
+scene, its character and the round; one call declares."""
+from __future__ import annotations
+
+from rules import Ability, Character
+from table import Declaration, Scene, Table
+
+OPEN, TABLE, TURN, RESOLVE = "trpg_open", "trpg_table", "trpg_turn", "trpg_resolve"
+NAMES = (OPEN, TABLE, TURN, RESOLVE)
+
+TEXT: dict[str, object] = {"type": "string", "minLength": 1}
+
+
+def _closed(properties: dict[str, object], required: tuple[str, ...] = ()) -> dict[str, object]:
+    return {"type": "object", "properties": properties, "required": list(required), "additionalProperties": False}
+
+
+def _tool(name: str, description: str, schema: dict[str, object], readonly: bool) -> dict[str, object]:
+    return {"name": name, "description": description, "inputSchema": schema,
+            "annotations": {"readOnlyHint": readonly}}
+
+
+TOOLS = [
+    _tool(TABLE, "Read the TRPG table as your character sees it: the scene being played, your character, the party "
+                  "and what each declared this round. `your_turn` says whether the table waits for your trpg_turn.",
+          _closed({}), True),
+    _tool(TURN, "Declare what your character sets out to do this round, and the ability it does it with. The table "
+                "rolls the die and the reply carries it: do not describe an outcome the reply does not show. Once a "
+                "round. At a table that takes seats as they declare, your first call seats you.",
+          _closed({"intent": {**TEXT, "description": "What the character sets out to do, in words"},
+                   "ability": {"type": "string", "enum": [ability.value for ability in Ability],
+                               "description": "The ability the character does it with"}}, ("intent", "ability")),
+          False),
+    _tool(RESOLVE, "Close the round and ask for the next scene. The game master calls it once every character that "
+                   "will act has declared. Nothing comes back until the operator's seat has declared too.",
+          _closed({}), False),
+    _tool(OPEN, "Open a campaign and ask for its first scene. One table holds one campaign. Seats are taken by "
+                "declaring; the operator takes a seat from the Add-ons screen.",
+          _closed({"premise": {**TEXT, "description": "The campaign in a paragraph"},
+                   "language": {**TEXT, "description": "The language every scene is written in, such as ko"}},
+                  ("premise", "language")),
+          False),
+]
+# What a call leaves in the worker's last observation, in the worker's own words.
+EFFECTS: dict[str, str] = {TABLE: "reads_only", TURN: "may_change", RESOLVE: "may_change", OPEN: "may_change"}
+
+
+def _member(member: Character, declared: frozenset[str]) -> dict[str, object]:
+    return {"seat": member.seat, "name": member.name, "operator": member.operator, "hp": member.hp,
+            "max_hp": member.max_hp, "down": member.down, "items": list(member.items),
+            "abilities": member.abilities.to_json(), "declared": member.seat in declared}
+
+
+def _declaration(declaration: Declaration) -> dict[str, object]:
+    roll = declaration.roll
+    return {"seat": declaration.seat, "intent": declaration.intent,
+            "ability": None if declaration.ability is None else declaration.ability.value,
+            "die": None if roll is None else roll.die, "total": None if roll is None else roll.total,
+            "dc": None if roll is None else roll.dc, "success": None if roll is None else roll.success}
+
+
+def _scene(scene: Scene) -> dict[str, object]:
+    return {"round": scene.round_no, "narration": scene.narration, "situation": scene.situation, "dc": scene.dc,
+            "prompt": scene.prompt}
+
+
+def view(table: Table | None, caller: str) -> dict[str, object]:
+    """The table as the Keeper named [caller] sees it."""
+    if table is None:
+        return {"campaign": None, "seat": caller, "at_the_table": False, "seats_open": False, "your_turn": False}
+    mine = table.member(caller)
+    open_round = table.scene is not None and table.ended is None and not table.resolving
+    if mine is None:
+        # A table opened with no party seats whoever declares first.
+        owed = open_round and not table.closed
+    else:
+        owed = open_round and not mine.down and not mine.operator and caller not in table.declared_seats()
+    declared = table.declared_seats()
+    return {
+        "campaign": table.campaign_id, "premise": table.premise, "language": table.language,
+        "round": table.round_no, "ended": table.ended, "seat": caller,
+        "at_the_table": mine is not None, "seats_open": not table.closed, "your_turn": owed,
+        "you": None if mine is None else _member(mine, declared),
+        "scene": None if table.scene is None else _scene(table.scene),
+        "party": [_member(member, declared) for member in table.characters],
+        "declarations": [_declaration(d) for d in table.declarations if d.round_no == table.round_no],
+        "waiting_for": [] if table.ended is not None or table.scene is None
+        else sorted(set(table.expected_seats()) - declared),
+        "round_closed": table.resolving, "narration_pending": table.pending is not None,
+        "stalled": table.decision is not None, "operator_question_open": table.operator_ask is not None,
+    }

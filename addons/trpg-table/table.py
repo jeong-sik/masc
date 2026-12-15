@@ -12,9 +12,9 @@ from records import Log as AppendOnlyLog
 from records import LogError
 
 from events import (CampaignOpened, DecisionAnswered, DecisionAsked, Declared, Ended, Event, NarrationRefused,
-                    NarrationRequested, OperatorAnswered, OperatorAsked, SceneNarrated, Step, step_of_json,
-                    step_to_json)
-from rules import Ability, Character, Check
+                    NarrationRequested, OperatorAnswered, OperatorAsked, RoundClosed, SceneNarrated, SeatJoined, Step,
+                    step_of_json, step_to_json)
+from rules import Ability, Character, Check, character
 
 FOLDER = "trpg-table"
 STORY_CONCLUDED = "story_concluded"
@@ -89,6 +89,8 @@ class Table:
     operator_ask: OperatorAsk | None
     ended: str | None
     at: float
+    closed: bool
+    resolving: bool
 
     @property
     def scene(self) -> Scene | None:
@@ -113,8 +115,18 @@ class Table:
         return tuple(c.seat for c in self.characters if not c.down)
 
     def complete(self) -> bool:
-        """True when every seat that can act has declared this round."""
-        return self.scene is not None and set(self.expected_seats()) <= self.declared_seats()
+        """True when the table was opened with its party and every seat that
+        can act has declared this round. A table opened with nobody never
+        completes a round on its own: it cannot know who is still on the way."""
+        return self.closed and self.scene is not None and set(self.expected_seats()) <= self.declared_seats()
+
+    def closing(self) -> bool:
+        """True when the round was closed and nothing is owed before the next
+        scene: the operator's seat has declared, holds no seat, or is down."""
+        if not self.resolving or self.scene is None:
+            return False
+        owed = (c.seat for c in self.characters if c.operator and not c.down)
+        return all(seat in self.declared_seats() for seat in owed)
 
 
 def step(table: Table, event: Event) -> Table:
@@ -132,7 +144,7 @@ def step(table: Table, event: Event) -> Table:
             return replace(table, characters=characters,
                            scenes=(*table.scenes, Scene(event.round_no, event.narration, event.situation,
                                                         event.dc, event.prompt, event.at)),
-                           pending=None, refusals=0, stall=None, at=event.at)
+                           pending=None, refusals=0, stall=None, resolving=False, at=event.at)
         case NarrationRefused():
             return replace(table, pending=None, refusals=table.refusals + 1,
                            stall=Stall(event.request_id, event.round_no, event.reason), at=event.at)
@@ -147,9 +159,14 @@ def step(table: Table, event: Event) -> Table:
             return replace(table, operator_ask=OperatorAsk(event.ask_id, event.round_no), at=event.at)
         case OperatorAnswered():
             return replace(table, operator_ask=None, at=event.answered_at)
+        case RoundClosed():
+            return replace(table, resolving=True, at=event.at)
+        case SeatJoined():
+            return replace(table, characters=(*table.characters, character(
+                event.seat, event.name, event.operator, event.abilities)), at=event.at)
         case Ended():
             return replace(table, ended=event.reason, pending=None, stall=None, decision=None, operator_ask=None,
-                           at=event.at)
+                           resolving=False, at=event.at)
         case _:
             assert_never(event)
 
@@ -162,9 +179,12 @@ def fold(events: Sequence[Event]) -> Table | None:
     first = events[0]
     if not isinstance(first, CampaignOpened):
         raise LogError("the first line of the log does not open a campaign")
+    # A campaign opened with a character, the operator's included, was opened
+    # with its whole party; one opened with nobody waits for seats to declare.
+    closed = bool(first.characters)
     table = Table(campaign_id=first.campaign_id, premise=first.premise, language=first.language, seed=first.seed,
                   characters=first.characters, scenes=(), declarations=(), pending=None, refusals=0, stall=None,
-                  decision=None, operator_ask=None, ended=None, at=first.at)
+                  decision=None, operator_ask=None, ended=None, at=first.at, closed=closed, resolving=False)
     for event in events[1:]:
         table = step(table, event)
     return table

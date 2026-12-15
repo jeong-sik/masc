@@ -13,11 +13,18 @@ import subprocess
 import sys
 import tempfile
 import threading
+import tomllib
 import unittest
 
 PACKAGE = Path(__file__).resolve().parents[1] / "trpg-table"
 SERVER = PACKAGE / "server.py"
-TOOLS = {"lane_observe", "lane_act", "lane_host_requests", "lane_host_result"}
+TOOLS = {"lane_observe", "lane_act", "lane_host_requests", "lane_host_result", "lane_call", "lane_tool_effects",
+         "trpg_open", "trpg_resolve", "trpg_table", "trpg_turn"}
+EXPORTED = ("trpg_open", "trpg_resolve", "trpg_table", "trpg_turn")
+# Why the host calls the worker's answer a refusal: nothing was written, and the same call is refused again.
+REFUSED = {"io.github.jeong-sik/masc.lane.failure": {"class": "workflow_rejection", "effect": "proven_pre_effect"}}
+CABLED = {"action_id": "resolve", "refs": [], "subject_key": "trpg-party", "source_event_id": "pb-1",
+          "patch_id": "preset-trpg-table", "cable_id": "party-idle-to-gm"}
 CONTEXT = {"instance_id": "trpg-table-1", "incarnation": "trpg-table-1"}
 SCORES = {"str": 15, "dex": 12, "con": 14, "int": 10, "wis": 8, "cha": 13}
 OPEN = {"kind": "open", "premise": "두 도적이 감옥에서 깨어난다", "language": "ko",
@@ -89,6 +96,10 @@ class Worker:
     def act_error(self, arguments: dict) -> dict:
         return self.call("lane_act", arguments)
 
+    def keeper(self, name: str, tool: str, arguments: dict) -> dict:
+        """A Keeper's call to a tool the table exports, as the host sends it."""
+        return self.call("lane_call", {"tool": tool, "arguments": arguments, "caller": {"kind": "keeper", "name": name}})
+
     @staticmethod
     def lanes(output: dict) -> dict[str, list]:
         table: dict[str, list] = {}
@@ -115,7 +126,18 @@ class OverStdio(unittest.TestCase):
         act = next(tool for tool in listed if tool["name"] == "lane_act")
         kinds = [alternative["properties"]["kind"]["const"] for alternative in act["inputSchema"]["properties"]
                  ["action"]["oneOf"]]
-        self.assertEqual(kinds, ["open", "declare", "export"])
+        self.assertEqual(kinds, ["open", "declare", "resolve", "sit", "export"])
+        # Every tool a Keeper calls is closed, and each is one the manifest exports.
+        manifest = tomllib.loads((PACKAGE / "lane.toml").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["world"]["tools"], {"invocation": "host_context", "export": list(EXPORTED)})
+        for name in EXPORTED:
+            exported = next(tool for tool in listed if tool["name"] == name)
+            self.assertEqual(exported["inputSchema"]["additionalProperties"], False, name)
+        effects = next(tool for tool in listed if tool["name"] == "lane_tool_effects")
+        self.assertEqual(effects["inputSchema"]["x-io.github.jeong-sik/masc.observation-effects"], {"version": 1})
+        self.assertEqual(self.worker.call("lane_tool_effects", {})["structuredContent"],
+                         {"tools": {"trpg_open": "may_change", "trpg_resolve": "may_change", "trpg_table": "reads_only",
+                                    "trpg_turn": "may_change"}})
         self.assertEqual(self.worker.observe(), {"rows": [], "coverage": []})
         self.assertEqual(self.worker.requests(), [])
         self.assertEqual(self.worker.rpc("ping", {})["result"], {})
@@ -219,6 +241,110 @@ class OverStdio(unittest.TestCase):
         narration, = self.worker.requests()
         assert self.worker.deliver(narration["request_id"], {"status": "answered", "output": SCENE})
         return f"ask-{opened['result']['campaign']}-1"
+
+    def opened_by_a_keeper(self) -> None:
+        """A game master opens the campaign and the first scene is narrated."""
+        self.seen("trpg-gm", "trpg_open", {"premise": "두 도적이 감옥에서 깨어난다", "language": "ko"})
+        narration, = self.worker.requests()
+        assert self.worker.deliver(narration["request_id"], {"status": "answered", "output": SCENE})
+
+    def seen(self, name: str, tool: str, arguments: dict) -> dict:
+        """What a Keeper's call answered, which must not be an error."""
+        reply = self.worker.keeper(name, tool, arguments)
+        assert reply["isError"] is False, reply
+        return reply["structuredContent"]
+
+    def test_keepers_play_without_naming_a_seat_or_reading_a_lane(self):
+        self.assertEqual(self.seen("kiri", "trpg_table", {}),
+                         {"campaign": None, "seat": "kiri", "at_the_table": False, "seats_open": False,
+                          "your_turn": False})
+        opened = self.seen("trpg-gm", "trpg_open", {"premise": "두 도적이 감옥에서 깨어난다", "language": "ko"})
+        self.assertEqual((opened["seats_open"], opened["party"], opened["narration_pending"]), (True, [], True))
+        narration, = self.worker.requests()
+        assert self.worker.deliver(narration["request_id"], {"status": "answered", "output": SCENE})
+        # The operator has no seat at a table a Keeper opened, so nobody is asked.
+        self.assertEqual(self.worker.requests(), [])
+        seen = self.seen("trpg-kiri", "trpg_table", {})
+        self.assertEqual((seen["your_turn"], seen["at_the_table"], seen["round"], seen["scene"]["prompt"]),
+                         (True, False, 1, "무엇을 합니까"))
+        turned = self.seen("trpg-kiri", "trpg_turn", {"intent": "자물쇠를 뜯어본다", "ability": "dex"})
+        you, (declaration,) = turned["you"], turned["declarations"]
+        self.assertEqual((turned["at_the_table"], you["seat"], you["declared"], turned["your_turn"]),
+                         (True, "trpg-kiri", True, False))
+        modifier = (you["abilities"]["dex"] - 10) // 2
+        self.assertEqual((declaration["die"] is not None, declaration["total"], declaration["success"]),
+                         (True, declaration["die"] + modifier, declaration["die"] + modifier >= 12))
+        again = self.worker.keeper("trpg-kiri", "trpg_turn", {"intent": "다시 찬다", "ability": "dex"})
+        self.assertEqual((again["isError"], again["structuredContent"], again["_meta"]),
+                         (True, {"code": "refused", "message": "trpg-kiri already declared this round"}, REFUSED))
+        # The game master closes the round, and the table that was dealt is dealt again after a restart.
+        resolved = self.seen("trpg-gm", "trpg_resolve", {})
+        self.assertEqual((resolved["round_closed"], resolved["narration_pending"]), (True, True))
+        self.worker.close()
+        again = Worker(self.state)
+        self.addCleanup(again.close)
+        self.assertTrue(again.requests()[0]["request_id"].endswith("-2-1"))
+        self.assertEqual(again.keeper("trpg-kiri", "trpg_table", {})["structuredContent"]["you"], you)
+        closed = again.keeper("brin", "trpg_turn", {"intent": "문을 찬다", "ability": "str"})
+        self.assertEqual((closed["isError"], closed["structuredContent"]["message"]),
+                         (True, "round 1 is closed: declare in the next scene"))
+
+    def test_what_a_keeper_is_refused(self):
+        self.opened_by_a_keeper()
+        for tool, arguments, message in (
+                ("trpg_table", {"seat": "kiri"}, "trpg_table arguments fields must be exactly []"),
+                ("trpg_turn", {"intent": "문을 찬다"}, "trpg_turn arguments fields must be exactly ['ability', 'intent']"),
+                ("trpg_turn", {"intent": "문을 찬다", "ability": "luck"}, "ability must be one of str, dex, con, int, wis, cha"),
+                ("trpg_open", {"premise": "또 하나의 캠페인", "language": "ko"}, "a campaign is already open at this table"),
+                ("trpg_resolve", {"round": 1}, "trpg_resolve arguments fields must be exactly []"),
+                ("trpg_retire", {}, "'trpg_retire' is not a tool of this table")):
+            with self.subTest(tool=tool, arguments=arguments):
+                reply = self.worker.keeper("kiri", tool, arguments)
+                self.assertEqual((reply["isError"], reply["structuredContent"], reply["_meta"]),
+                                 (True, {"code": "refused", "message": message}, REFUSED))
+        # Only a Keeper has a seat. Another caller is refused before anything is read.
+        for caller in ({"kind": "anonymous"}, {"kind": "operator"}, {"kind": "host_actor", "name": "brin"}):
+            with self.subTest(caller=caller):
+                reply = self.worker.call("lane_call", {"tool": "trpg_table", "arguments": {}, "caller": caller})
+                self.assertEqual((reply["isError"], reply["structuredContent"]["message"], reply["_meta"]),
+                                 (True, "a Keeper identity is required", REFUSED))
+
+    def test_the_operator_takes_a_seat_at_a_table_a_keeper_opened(self):
+        self.opened_by_a_keeper()
+        seated = self.worker.act("sit-1", {"kind": "sit", "seat": "me", "name": "나", "abilities": SCORES})
+        self.assertEqual(seated["result"], {"seat": "me", "joined": True})
+        question, = self.worker.requests()
+        self.assertEqual(question["kind"], "ask")
+        self.assertEqual(self.worker.lanes(self.worker.observe())["trpg/characters"][0]["title"], "나")
+        ask_id = question["request_id"]
+        assert self.worker.deliver(ask_id, {
+            "status": "answered", "responder": {"name": "operator"}, "answered_at": 5.0,
+            "answers": [{"question_id": f"{ask_id}intent", "response": {"kind": "wrote", "text": "열쇠를 찾는다"}},
+                        {"question_id": f"{ask_id}ability", "response": {"kind": "chose", "choice_ids": ["int"]}}]})
+        # The operator's declaration closes nothing at this table: the round closes when it is told to.
+        self.assertEqual(self.worker.requests(), [])
+        self.assertEqual(self.worker.refused("lane_act", {"context": CONTEXT, "request_id": "r-0",
+                                                          "action": {"kind": "resolve", "round": 2}}),
+                         "the table is at round 1, not 2")
+        self.assertEqual(self.worker.act("r-1", {"kind": "resolve", "round": 1})["result"], {"round": 1, "closed": True})
+        self.assertTrue(self.worker.requests()[0]["request_id"].endswith("-2-1"))
+        self.assertEqual(self.worker.refused("lane_act", {"context": CONTEXT, "request_id": "sit-2",
+                                                          "action": {"kind": "sit", "seat": "guest", "name": "손님",
+                                                                     "abilities": SCORES}}),
+                         "the operator takes one seat at most")
+
+    def test_a_cable_into_the_table_closes_the_round_and_does_nothing_else(self):
+        self.opened_by_a_keeper()
+        self.seen("trpg-kiri", "trpg_turn", {"intent": "자물쇠를 뜯어본다", "ability": "dex"})
+        # The body of in.act:<action_id> is the host's: an id and pointers, never words.
+        closed = self.worker.act("patchbay:0123456789abcdef", CABLED)
+        self.assertEqual(closed["result"], {"round": 1, "closed": True})
+        self.assertTrue(self.worker.requests()[0]["request_id"].endswith("-2-1"))
+        for broken in ({**CABLED, "action_id": "open"}, {"action_id": "resolve"}, {**CABLED, "premise": "말"}):
+            with self.subTest(broken=broken):
+                self.assertEqual(self.worker.refused("lane_act", {"context": CONTEXT, "request_id": "patchbay:next",
+                                                                  "action": broken}),
+                                 "a cable into this table can only close the round: in.act:resolve")
 
     def narrow(self, max_reply_bytes: int) -> Path:
         """The worker of a copy of this package whose replies must fit [max_reply_bytes]."""

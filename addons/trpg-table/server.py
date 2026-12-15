@@ -1,12 +1,13 @@
 """The TRPG table worker.
 
 The host runs this as a host process over stdio: MCP tools in, structured
-content out, and the state directory the host names for this installation. The
-worker asks the host for each narration (`lane_host_requests`) and consumes
-each answer (`lane_host_result`). Every decision is in flow, every row in
-projection, and every fact in the log under the persistent state directory,
-so a restarted worker on the same state directory carries on where the last
-stopped."""
+content out, and the state directory the host names for this installation.
+Keepers play through the tools the table exports (`lane_call`); the operator
+and the cables through `lane_act`. The worker asks the host for each
+narration (`lane_host_requests`) and consumes each answer
+(`lane_host_result`). Every decision is in flow, every row in projection, and
+every fact in the log under the persistent state directory, so a restarted
+worker on the same state directory carries on where the last stopped."""
 from __future__ import annotations
 
 import argparse
@@ -17,24 +18,79 @@ from pathlib import Path
 import sys
 import time
 import tomllib
-from typing import cast
+from typing import Callable, TypeVar, cast
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
-from action_input import party_of_json  # noqa: E402
+from action_input import party_of_json, sit_of_json  # noqa: E402
 import events as e  # noqa: E402
 from flow import Flow, Prompts, Refused  # noqa: E402
 from protocol import InvalidInput, decode_json, encode_output, reply_id  # noqa: E402
 from projection import rows  # noqa: E402
 from records import InvalidResult, LogError  # noqa: E402
-from strict import ability_of  # noqa: E402
+from strict import ability_of, integer  # noqa: E402
 from table import Log, fold  # noqa: E402
 from schemas import TOOLS  # noqa: E402
+import exports  # noqa: E402
 
 # The largest JSON-RPC id the host can send, so a measured reply is an upper bound.
 WIDEST_ID = 2 ** 53
+# The fields of the action a cable into `in.act:<action_id>` sends. It names
+# the action by its id and carries pointers, never words.
+CABLED = {"action_id", "refs", "subject_key", "source_event_id", "patch_id", "cable_id"}
+NONE_OR_ROUND = ({"kind"}, {"kind", "round"})
+FAILURE = "io.github.jeong-sik/masc.lane.failure"
+_T = TypeVar("_T")
+
+
+class Refusal(ValueError):
+    """Why what a Keeper asked is refused. Nothing is written."""
+
+
+class TooLarge(Refusal):
+    """The reply would not fit the frame the package declares."""
+
+    def __init__(self) -> None:
+        super().__init__("the reply would exceed max_reply_bytes; nothing was written")
+
+
+class Unkept(Exception):
+    """A line could not be kept, and may or may not be on disk."""
+
+
+def cabled(action: dict[str, object]) -> dict[str, object]:
+    if set(action) != CABLED or action["action_id"] != "resolve":
+        raise InvalidInput("a cable into this table can only close the round: in.act:resolve")
+    return {"kind": "resolve"}
+
+
+def said(message: str) -> str:
+    """The message as it can be sent. One that holds text UTF-8 cannot carry
+    names that and not the text."""
+    try:
+        encode_output(message)
+    except InvalidInput:
+        return "the refusal names text that cannot be sent"
+    return message
+
+
+def rejected(message: str) -> dict[str, object]:
+    """A Keeper's call is refused. Nothing was written, and the same call is
+    refused again."""
+    return {"structuredContent": {"code": "refused", "message": message}, "isError": True,
+            "content": [{"type": "text", "text": message}],
+            "_meta": {FAILURE: {"class": "workflow_rejection", "effect": "proven_pre_effect"}}}
+
+
+def failed(message: str, written: bool) -> dict[str, object]:
+    """The table could not be read, or the line could not be kept. The second
+    does not say whether the table changed."""
+    return {"structuredContent": {"code": "unavailable", "message": message}, "isError": True,
+            "content": [{"type": "text", "text": message}],
+            "_meta": {FAILURE: {"class": "runtime_failure",
+                                "effect": "effect_outcome_unknown" if written else "proven_pre_effect"}}}
 
 
 def object_arg(value: object, label: str) -> dict[str, object]:
@@ -127,8 +183,10 @@ class Worker:
             self.bind(typed["context"])
             request_id = text_of(typed["request_id"], "request_id")
             action = object_arg(typed["action"], "action")
+            if "action_id" in action:
+                action = cabled(action)
         except InvalidInput as error:
-            return self.refuse(None, str(error))
+            return self.refuse(request_id, str(error))
         try:
             match action.get("kind"):
                 case "open":
@@ -142,6 +200,15 @@ class Worker:
                         return self.refuse(request_id, "declare names exactly seat, intent and ability")
                     outcome = self.flow.declare(string(action["seat"], "seat"), string(action["intent"], "intent"),
                                                 ability_of(action["ability"]), time.time())
+                case "resolve":
+                    if set(action) not in NONE_OR_ROUND:
+                        return self.refuse(request_id, "resolve names the round it closes, or nothing else")
+                    outcome = self.flow.resolve(time.time(), None if "round" not in action
+                                                else integer(action["round"], "action.round"))
+                case "sit":
+                    if set(action) != {"kind", "seat", "name", "abilities"}:
+                        return self.refuse(request_id, "sit names exactly seat, name and abilities")
+                    outcome = self.flow.sit(*sit_of_json(action), time.time())
                 case "export":
                     return self.exported(request_id) if set(action) == {"kind"} \
                         else self.refuse(request_id, "export takes no other field")
@@ -150,24 +217,81 @@ class Worker:
             if isinstance(outcome, Refused):
                 return self.refuse(request_id, outcome.reason)
             return self.written(request_id, outcome)
+        except TooLarge as error:
+            return self.refuse(request_id, str(error))
         except (InvalidInput, LogError, OSError) as error:
             return self.refuse(request_id, str(error))
 
-    def written(self, request_id: str, lines: tuple[e.Event, ...]) -> dict[str, object]:
-        """Write an action's lines and answer with the table as they leave it.
+    def prepared(self, lines: tuple[e.Event, ...]) -> tuple[dict[str, object], tuple[e.Event, ...]]:
+        """Measure a write's reply before anything is written. The log checks
+        every event for text it can keep before it writes any, so a failed
+        write leaves nothing behind, and the action is refused before effect.
 
-        The reply is measured before anything is written. The log checks every
-        event for text it can keep before it writes any, so a failed write
-        leaves nothing behind, and the action is refused before effect."""
+        Answers with the reply and the lines it was measured for: the caller
+        keeps them once the reply fits."""
         after = fold((*self.flow.read_events(), *lines))
         if after is None:
             raise InvalidResult("the log cannot be read")
         answer: dict[str, object] = {"status": "confirmed", "result": result_of(lines),
                                      "output": {"rows": rows(after), "coverage": []}}
         if len((reply(WIDEST_ID, tool_result(answer, "confirmed")) + "\n").encode("utf-8")) > self.max_reply_bytes:
-            return self.refuse(request_id, "the reply would exceed max_reply_bytes; nothing was written")
+            raise TooLarge()
+        return answer, lines
+
+    def written(self, request_id: str, lines: tuple[e.Event, ...]) -> dict[str, object]:
+        """Write an action's lines and answer with the table as they leave it."""
+        answer, lines = self.prepared(lines)
         self.flow.log.append(list(lines))
         return answer
+
+    def keeper_call(self, args: object) -> dict[str, object]:
+        """One exported tool, as a Keeper called it. The host names the caller,
+        and that name is the seat. A write answers with the table as the caller
+        then sees it."""
+        typed = exact(args, {"tool", "arguments", "caller"}, "lane_call arguments")
+        caller = object_arg(typed["caller"], "caller")
+        if caller.get("kind") != "keeper":
+            raise Refusal("a Keeper identity is required")
+        seat = string(caller.get("name"), "caller.name")
+        arguments = object_arg(typed["arguments"], "arguments")
+        now = time.time()
+
+        def argued(reader: Callable[..., _T], value: object) -> _T:
+            """Read one argument. A reader of arguments and a reader of the log raise
+            the same error; only the first is the Keeper's to answer for."""
+            try:
+                return reader(value)
+            except LogError as error:
+                raise Refusal(str(error)) from error
+
+        match typed["tool"]:
+            case exports.OPEN:
+                fields = exact(arguments, {"premise", "language"}, "trpg_open arguments")
+                premise, language = string(fields["premise"], "premise"), string(fields["language"], "language")
+                outcome = self.flow.open("keeper-" + hashlib.sha256(
+                    f"{seat}\n{language}\n{premise}".encode("utf-8", "surrogatepass")).hexdigest(),
+                    premise, language, (), now)
+            case exports.TABLE:
+                exact(arguments, set(), "trpg_table arguments")
+                return exports.view(self.flow.table(), seat)
+            case exports.TURN:
+                fields = exact(arguments, {"intent", "ability"}, "trpg_turn arguments")
+                outcome = self.flow.declare(seat, string(fields["intent"], "intent"),
+                                            argued(ability_of, fields["ability"]), now)
+            case exports.RESOLVE:
+                exact(arguments, set(), "trpg_resolve arguments")
+                outcome = self.flow.resolve(now)
+            case other:
+                raise Refusal(f"{other!r} is not a tool of this table")
+        if isinstance(outcome, Refused):
+            raise Refusal(outcome.reason)
+        self.prepared(outcome)
+        try:
+            self.flow.log.append(list(outcome))
+        except OSError as error:
+            # The line may or may not be on disk.
+            raise Unkept(str(error)) from error
+        return exports.view(self.flow.table(), seat)
 
     def exported(self, request_id: str) -> dict[str, object]:
         path = self.flow.log_path()
@@ -207,15 +331,20 @@ class Worker:
 
 def result_of(lines: tuple[e.Event, ...]) -> dict[str, object]:
     """What the receipt says of the lines an action wrote."""
-    first = lines[0] if lines else None
-    if isinstance(first, e.CampaignOpened):
-        return {"campaign": first.campaign_id, "round": 1}
-    if isinstance(first, e.Declared):
-        roll = first.roll
-        return {"round": first.round_no, "seat": first.seat,
+    declared = next((line for line in lines if isinstance(line, e.Declared)), None)
+    if declared is not None:
+        roll = declared.roll
+        return {"round": declared.round_no, "seat": declared.seat,
                 "check": None if roll is None else
                 {"die": roll.die, "modifier": roll.modifier, "total": roll.total, "dc": roll.dc,
                  "success": roll.success}}
+    first = lines[0] if lines else None
+    if isinstance(first, e.CampaignOpened):
+        return {"campaign": first.campaign_id, "round": 1}
+    if isinstance(first, e.SeatJoined):
+        return {"seat": first.seat, "joined": True}
+    if isinstance(first, e.RoundClosed):
+        return {"round": first.round_no, "closed": True}
     return {}
 
 
@@ -279,10 +408,28 @@ def call(worker: Worker, params: dict[str, object]) -> dict[str, object]:
                 return tool_result(output, f"{len(cast(list[object], output['requests']))} host requests")
             case "lane_host_result":
                 return tool_result(worker.host_result(arguments), "consumed")
+            case "lane_call":
+                return keeper_tool(worker, arguments)
+            case "lane_tool_effects":
+                exact(arguments, set(), "lane_tool_effects arguments")
+                return tool_result({"tools": exports.EFFECTS}, "declared")
             case _:
                 raise InvalidInput("unknown tool")
-    except (InvalidInput, LogError, OSError) as error:
+    except (InvalidInput, LogError, OSError, InvalidResult) as error:
         return {"content": [{"type": "text", "text": str(error)}], "isError": True}
+
+
+def keeper_tool(worker: Worker, arguments: object) -> dict[str, object]:
+    """One exported tool for a Keeper. What the table refuses is an error the
+    Keeper can act on; what the worker failed to do is one it cannot."""
+    try:
+        return tool_result(worker.keeper_call(arguments), "the table")
+    except (Refusal, InvalidInput) as error:
+        return rejected(said(str(error)))
+    except Unkept as error:
+        return failed(f"the line could not be kept: {error}", written=True)
+    except (LogError, OSError, InvalidResult) as error:
+        return failed(f"the table cannot be read: {error}", written=False)
 
 
 if __name__ == "__main__":

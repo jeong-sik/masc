@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import assert_never
 
 from records import LogError
-from rules import Ability, Character, Check, Effect
+from rules import Ability, Abilities, Character, Check, Effect
 from strict import abilities_of, ability_of, array, boolean, integer, keys, obj, real, text
 
 
@@ -99,13 +99,38 @@ class OperatorAnswered:
 
 
 @dataclass(frozen=True, slots=True)
+class RoundClosed:
+    """The round was closed to declarations. A table opened with its party
+    closes a round once every seat has acted; any round also closes when a
+    Keeper says so. The next scene is asked for once nothing is owed."""
+
+    round_no: int
+    at: float
+
+
+@dataclass(frozen=True, slots=True)
+class SeatJoined:
+    """A seat that sat down after the open: a Keeper that declared at a table
+    opened with no party, or the operator taking its seat. The table dealt a
+    Keeper's scores, so the same campaign and seat always sit down as the
+    same character."""
+
+    round_no: int
+    seat: str
+    name: str
+    operator: bool
+    abilities: Abilities
+    at: float
+
+
+@dataclass(frozen=True, slots=True)
 class Ended:
     reason: str
     at: float
 
 
 Event = (CampaignOpened | NarrationRequested | SceneNarrated | NarrationRefused | DecisionAsked
-         | DecisionAnswered | Declared | OperatorAsked | OperatorAnswered | Ended)
+         | DecisionAnswered | Declared | OperatorAsked | OperatorAnswered | RoundClosed | SeatJoined | Ended)
 
 
 def check_to_json(roll: Check | None) -> dict[str, object] | None:
@@ -188,6 +213,11 @@ def event_to_json(event: Event) -> dict[str, object]:
         case OperatorAnswered():
             return {"kind": "operator_answered", "ask_id": event.ask_id, "skipped": event.skipped,
                     "responder": event.responder, "answered_at": event.answered_at}
+        case RoundClosed():
+            return {"kind": "round_closed", "round_no": event.round_no, "at": event.at}
+        case SeatJoined():
+            return {"kind": "seat_joined", "round_no": event.round_no, "seat": event.seat, "name": event.name,
+                    "operator": event.operator, "abilities": event.abilities.to_json(), "at": event.at}
         case Ended():
             return {"kind": "ended", "reason": event.reason, "at": event.at}
         case _:
@@ -243,6 +273,14 @@ def event_of_json(value: object) -> Event:
             return OperatorAnswered(text(fields["ask_id"], "ask_id"), boolean(fields["skipped"], "skipped"),
                                     obj(fields["responder"], "responder"),
                                     real(fields["answered_at"], "answered_at"))
+        case "round_closed":
+            keys(fields, ("kind", "round_no", "at"), "event")
+            return RoundClosed(integer(fields["round_no"], "round_no"), real(fields["at"], "at"))
+        case "seat_joined":
+            keys(fields, ("kind", "round_no", "seat", "name", "operator", "abilities", "at"), "event")
+            return SeatJoined(integer(fields["round_no"], "round_no"), text(fields["seat"], "seat"),
+                              text(fields["name"], "name"), boolean(fields["operator"], "operator"),
+                              abilities_of(fields["abilities"], "event.abilities"), real(fields["at"], "at"))
         case "ended":
             keys(fields, ("kind", "reason", "at"), "event")
             return Ended(text(fields["reason"], "reason"), real(fields["at"], "at"))

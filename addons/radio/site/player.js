@@ -1448,12 +1448,12 @@
           throw err;
         }
         if (superseded()) return;
-        pausedInterval = null;
         const offsetSec = latestClock().position();
         if (offsetSec > 1 && typeof mkInstance.seekToTime === "function") {
           await providerReady(mkInstance.seekToTime(Math.floor(offsetSec)));
           if (superseded()) return;
         }
+        pausedInterval = null;
         mkPlaying = true;
         return;
       } catch (_) {
@@ -2813,8 +2813,8 @@
         apple: Boolean(capabilities.apple_music && mkInstance?.isAuthorized),
         soloist: canUseDesktop(),
       });
-      // Keep the cursor until play() succeeds. A failed attempt may return
-      // only to the same approved file and notice, checked by the selector.
+      // Keep the cursor until the provider reaches the live position. Only
+      // the same approved file and notice can consume it after a failed start.
       if (announced) {
         announced.retryOnReturn = null;
         announced.startingApple = route?.provider === "apple_music" && route.connected && !mkPlaying ? route.key : null;

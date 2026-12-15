@@ -4925,13 +4925,13 @@ function announcedSong(remaining, extra = {}) {
     announced_interval: { ...original, manual_only: false, music_after: 6 }, ...extra } };
 }
 
-async function offlineApple(t, { choice = "apple_music", retry, grant } = {}) {
+async function offlineApple(t, { choice = "apple_music", retry, grant, seek } = {}) {
   const plays = [];
   let song;
   const r = timedReceiver({
     fetch: async () => ({ ok: true, json: async () => ({ token: "fixture" }) }),
     MusicKit: { configure: async () => ({
-      isAuthorized: true, stop() {}, seekToTime() {},
+      isAuthorized: true, stop() {}, seekToTime: seek ?? (() => {}),
       authorize() { if (plays.length) return grant?.(); },
       setQueue(item) { song = item.song; },
       async play() {
@@ -5065,12 +5065,13 @@ test("a failed Apple retry can use a confirmed local master during an interval c
 });
 
 test("a failed Apple retry returns to the confirmed interval without repeating its notice", async t => {
-  for (const stage of ["confirmed", "checking", "short", "replaced", "withdrawn"]) {
+  for (const stage of ["confirmed", "checking", "short", "seek", "replaced", "withdrawn"]) {
     await t.test(stage, async t => {
       let fail;
-      const r = await offlineApple(t, { retry: () => new Promise((_, reject) => { fail = reject; }) });
+      const blocked = () => new Promise((_, reject) => { fail = reject; });
+      const r = await offlineApple(t, stage === "seek" ? { seek: blocked } : { retry: blocked });
       await r.radio.connectAppleMusic();
-      const left = stage === "short" ? 4 : 109;
+      const left = stage === "short" || stage === "seek" ? 4 : 109;
       const snapshot = () => stage === "checking" ? checkingSong(left) : announcedSong(left);
       r.radio.sync(snapshot(), 0, { force: true });
       await flush();

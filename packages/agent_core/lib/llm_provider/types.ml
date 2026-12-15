@@ -938,39 +938,8 @@ type cache_write_breakdown =
   }
 [@@deriving show, yojson]
 
-(* A gateway's own label for what paid for one request. The variants are the
-   labels OpenCode documents; a label outside that list is kept as written. *)
-module Gateway_billing_source = struct
-  type t =
-    | Free
-    | Balance
-    | Go
-    | Go_plus
-    | Byok
-    | Unrecognized of string
-  [@@deriving show, yojson]
-
-  let to_string = function
-    | Free -> "free"
-    | Balance -> "balance"
-    | Go -> "go"
-    | Go_plus -> "go-plus"
-    | Byok -> "byok"
-    | Unrecognized label -> label
-  ;;
-
-  let of_string = function
-    | "free" -> Free
-    | "balance" -> Balance
-    | "go" -> Go
-    | "go-plus" -> Go_plus
-    | "byok" -> Byok
-    | label -> Unrecognized label
-  ;;
-end
-
 type reported_gateway_spend =
-  { billing_source : Gateway_billing_source.t option
+  { billing_source : string option
   ; list_cost_usd : float option
   ; allowance_usd : float option
   }

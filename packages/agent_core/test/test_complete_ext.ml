@@ -195,7 +195,7 @@ let test_cache_hit_clears_latency_telemetry () =
     ; reasoning_tokens = Some 3
     ; reported_gateway_spend =
         Some
-          { Types.billing_source = Some Types.Gateway_billing_source.Go_plus
+          { Types.billing_source = Some "go-plus"
           ; list_cost_usd = Some 3.03e-05
           ; allowance_usd = Some 3.636e-05
           }

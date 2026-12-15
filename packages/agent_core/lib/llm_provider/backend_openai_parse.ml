@@ -354,8 +354,7 @@ let reported_gateway_spend_of_usage usage : Types.reported_gateway_spend option 
   | `Assoc _ as opencode ->
     let billing_source =
       match member "billing_source" opencode with
-      | `String label when not (String.equal (String.trim label) "") ->
-        Some (Types.Gateway_billing_source.of_string label)
+      | `String label when not (String.equal (String.trim label) "") -> Some label
       | `String _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _ ->
         None
     in

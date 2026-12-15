@@ -72,21 +72,8 @@ masc는 `https://opencode.ai/zen/go/v1`을 호출한다. 문서는 `/inference` 
 캐시 토큰은 파서가 원문 값을 `inference_telemetry.reported_cache_usage`에 따로 담는다. 같은 방식을 쓴다. `api_usage`는 바꾸지 않는다.
 
 ```ocaml
-module Gateway_billing_source : sig
-  type t =
-    | Free
-    | Balance
-    | Go
-    | Go_plus
-    | Byok
-    | Unrecognized of string
-
-  val to_string : t -> string
-  val of_string : string -> t
-end
-
 type reported_gateway_spend =
-  { billing_source : Gateway_billing_source.t option
+  { billing_source : string option
   ; list_cost_usd : float option
   ; allowance_usd : float option
   }
@@ -94,11 +81,11 @@ type reported_gateway_spend =
 
 `reported_gateway_spend`는 `types.ml`에서 `delta_usage`보다 앞에 정의한다. `delta_usage`가 이 타입을 담기 때문이다.
 
-변이는 `Types` 바로 아래가 아니라 중첩 모듈 `Gateway_billing_source`에 둔다. 소스 89개가 `open Types`를 쓰고, `Free`·`Go`·`Balance` 같은 짧은 이름이 그 파일들의 이름과 겹치기 때문이다(`bin/masc_cli_owner_upgrade.ml`은 `Free`를 따로 정의한다). `Reasoning_source`가 같은 방식이다.
+`billing_source`는 변이가 아니라 게이트웨이가 보낸 글자 그대로 둔다. 코어에는 이 값으로 갈래를 나누는 곳이 없고, 읽는 쪽도 글자마다 세기만 한다. 변이로 두면 `Free`·`Go` 같은 OpenCode 어휘가 코어 타입에 들어가고, 알려진 글자와 `Unrecognized`를 구분하는 상태가 하나 더 생긴다. 어느 글자가 무슨 뜻인지는 읽는 쪽(대시보드, Lane Add-on)이 정한다.
 
 - `usage.opencode` 객체가 없거나, 있어도 인식한 필드가 하나도 없으면 값 전체가 `None`이다. 필드가 모두 `None`인 레코드는 만들지 않는다.
 - 음수, 무한대, 숫자가 아닌 값은 그 필드만 `None`이다. 지금 `cost`를 읽는 규칙과 같다.
-- `billing_source`의 글자는 게이트웨이가 보내는 이름(`free`, `balance`, `go`, `go-plus`, `byok`)이다. 글자와 변이를 오가는 함수는 이 타입과 같은 모듈에 한 쌍만 둔다(`Runtime_usage_scope`과 같은 방식). 모르는 글자는 `Unrecognized`에 그대로 담는다. 알려진 이름은 항상 알려진 변이가 되므로 `Unrecognized`가 알려진 이름을 담는 일은 없다.
+- `billing_source`는 게이트웨이가 보낸 글자다(관측한 값은 `go-plus`이고, OpenCode 문서는 `free`, `balance`, `go`, `byok`도 적는다). 공백뿐인 글자는 값이 없는 것으로 읽고, 앞뒤 공백은 지우지 않는다.
 
 ### 2. 스트림과 비스트림 둘 다 읽는다
 

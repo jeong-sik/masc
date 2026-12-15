@@ -687,29 +687,10 @@ type cache_write_breakdown =
     is five minutes on Anthropic and 30 minutes on OpenAI Responses. A response
     may mix lifetimes; its components sum to [cache_creation_input_tokens]. *)
 
-(** A gateway's own label for what paid for one request. The variants are the
-    labels OpenCode documents; a label outside that list is kept as written. *)
-module Gateway_billing_source : sig
-  type t =
-    | Free
-    | Balance
-    | Go
-    | Go_plus
-    | Byok
-    | Unrecognized of string
-  [@@deriving show, yojson]
-
-  val to_string : t -> string
-  (** The gateway's label: ["free"], ["balance"], ["go"], ["go-plus"],
-      ["byok"], or an unrecognized label exactly as it arrived. *)
-
-  val of_string : string -> t
-  (** Reads a {!to_string} label back. Any label other than the five known
-      ones is [Unrecognized label], so a known label is never [Unrecognized]. *)
-end
-
 type reported_gateway_spend =
-  { billing_source : Gateway_billing_source.t option
+  { billing_source : string option
+    (** The gateway's own label for what paid for the request, exactly as it
+        arrived. No code here branches on it. *)
   ; list_cost_usd : float option
     (** Dollars at the model's list price. *)
   ; allowance_usd : float option

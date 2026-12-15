@@ -448,7 +448,7 @@ let gateway_usage_json =
   {|"usage":{"prompt_tokens":37,"completion_tokens":16,"cost":0,"opencode":{"billing_source":"go-plus","list_cost":3.03e-05,"allowance":3.636e-05}}|}
 
 let expected_gateway_spend : reported_gateway_spend =
-  { billing_source = Some Gateway_billing_source.Go_plus
+  { billing_source = Some "go-plus"
   ; list_cost_usd = Some 3.03e-05
   ; allowance_usd = Some 3.636e-05
   }

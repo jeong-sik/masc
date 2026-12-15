@@ -2022,7 +2022,7 @@ let test_parse_gateway_reported_spend () =
   expect
     "reported values are kept as the gateway sent them"
     (Some
-       { Types.billing_source = Some Gateway_billing_source.Go_plus
+       { Types.billing_source = Some "go-plus"
        ; list_cost_usd = Some 3.03e-05
        ; allowance_usd = Some 3.636e-05
        })
@@ -2035,9 +2035,9 @@ let test_parse_gateway_reported_spend () =
     ];
   expect "no opencode object means no reported spend" None [];
   expect
-    "an unknown billing source is kept as written"
+    "a billing source label this code has never seen is kept as written"
     (Some
-       { Types.billing_source = Some (Gateway_billing_source.Unrecognized "future-plan")
+       { Types.billing_source = Some "future-plan"
        ; list_cost_usd = None
        ; allowance_usd = None
        })
@@ -2045,7 +2045,7 @@ let test_parse_gateway_reported_spend () =
   expect
     "a negative amount is dropped alone and the rest stays"
     (Some
-       { Types.billing_source = Some Gateway_billing_source.Go
+       { Types.billing_source = Some "go"
        ; list_cost_usd = Some 0.5
        ; allowance_usd = None
        })
@@ -2075,7 +2075,7 @@ let test_parse_gateway_reported_spend () =
     Alcotest.(check (option gateway_spend_testable))
       "the stream usage parser carries it too"
       (Some
-         { Types.billing_source = Some Gateway_billing_source.Byok
+         { Types.billing_source = Some "byok"
          ; list_cost_usd = None
          ; allowance_usd = None
          })

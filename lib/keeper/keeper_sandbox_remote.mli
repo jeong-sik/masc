@@ -542,6 +542,33 @@ val runner :
     for the probe runs its own. The cancelled call can return up to the probe
     child's two-second exit grace after its wait ends. *)
 
+type check_box
+(** An endpoint as a group check run uses it (RFC "A production template
+    brings qualified desks and typed checks", D3): no Keeper owns the
+    requests. They carry no [GH_CONFIG_DIR] and no commit names, only
+    [GIT_TERMINAL_PROMPT=0], and they leave every Keeper's lane standing as it
+    was. The endpoint's session ceiling and probe are shared with any other
+    value built for the same declaration. *)
+
+val of_check_box : base_path:string -> openssh -> check_box
+
+val check_box_remote_root : check_box -> string
+(** The declaration's [remote_root], below which every request is jailed. *)
+
+val check_box_runner :
+  ?stdout_mode:stdout_mode ->
+  ?on_receipt:(execution_observation -> unit) ->
+  ?deadline:Monotonic_deadline.t ->
+  request_root:string ->
+  timeout_sec:float ->
+  check_box ->
+  (Masc_exec.Sandbox_target.runner, string) result
+(** A runner whose requests are jailed at [request_root], which is also the
+    default cwd; a passed cwd must be [request_root] or below it, as a remote
+    absolute path. [Error] when [request_root] is relative or not the
+    endpoint's [remote_root] or below it, so a run cannot reach above the
+    root the operator declared. Requests run in [Effect] mode. *)
+
 val bootstrap_keeper_control_root :
   timeout_sec:float -> t -> Masc_exec.Sandbox_target.run_outcome
 (** Create an OpenSSH Keeper's control root with one fixed [mkdir] request

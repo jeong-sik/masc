@@ -435,10 +435,9 @@ let transient_partition ~defer db _ path =
     check "fresh confirmation beats later work" (List.rev !order = [other.id;question.id;tail.id]))
 ;;
 
-let journal_disappears ~during_write db _ path =
+let journal_disappears ~missing db _ path =
   let r = create db (input "offline-read") in
   let armed = ref false and injected = ref 0 and attempts = ref 0 and errors = ref 0 in
-  let missing = if during_write then 2 else 1 in
   let complete,finish = Promise.create () and interrupted,observed = Promise.create () in
   let run f =
     if !armed && !injected < missing then (
@@ -454,11 +453,17 @@ let journal_disappears ~during_write db _ path =
       result) in
   let prepare _ = incr attempts;Runner.Proposal (draft "one") in
   let deliver _ ~receipt = Promise.resolve finish ();Ok receipt in
-  let error ~keeper:_ _ = incr errors; if !errors = 2 then Promise.resolve observed () in
+  let error ~keeper:_ _ = incr errors; if !errors = 3 then Promise.resolve observed () in
   Eio_main.run (fun env -> Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5. (fun () ->
     Eio.Switch.run (fun sw ->
       let runner = Runner.start ~sw db {(hooks ~slots:1 ~prepare ~deliver) with error;io={run}} in
-      if during_write then (Promise.await interrupted;Runner.signal runner);
+      if missing = 3 then (
+        (* The exit signal has been consumed by one unavailable scan.
+           Discovery may resume only on a new external hint. *)
+        Promise.await interrupted;
+        Eio.Fiber.yield ();
+        check "no busy loop after a failed discovery" (!errors = 3 && !attempts = 0);
+        Runner.pulse runner);
       Promise.await complete)));
   let final = find db r.id in
   check "first read outage retried without a maintenance wake"
@@ -798,8 +803,9 @@ let () =
     "isolation", [case "damaged live partition and healthy owner" damaged_partition;
                   case "unresolved retirement must match journal" damaged_observation;
                   case "priority survives a failed scan" (transient_partition ~defer:false);
-                  case "lost journal returns before write" (journal_disappears ~during_write:false);
-                  case "journal returns after failed recovery write" (journal_disappears ~during_write:true);
+                  case "lost journal returns before write" (journal_disappears ~missing:1);
+                  case "journal returns after failed recovery write" (journal_disappears ~missing:2);
+                  case "ongoing outage waits for readiness" (journal_disappears ~missing:3);
                   case "deferred read survives a failed scan" (transient_partition ~defer:true);
                   case "hook local cancellation" cancellation_isolation;
                   case "workspace incidence" workspace];

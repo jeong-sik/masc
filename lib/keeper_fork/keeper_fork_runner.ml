@@ -229,7 +229,11 @@ let compute t live ~owner ~same_station run (r : Store.row) stopped =
     let gate = Laws.lost_read (journal_gate t live r) in
     Hashtbl.replace live.journal r.id (r.input.keeper,epoch,gate);
     report t ~keeper:r.input.keeper detail;
-    recover t live r "model reservation could not be read"
+    ignore (recover t live r "model reservation could not be read" : bool);
+    (* Even when the recovery write failed, departure of this writer
+       warrants one discovery. If the journal is still unavailable the
+       reconciler cannot signal itself. *)
+    true
   in
   let prepare () =
     match run r with

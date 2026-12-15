@@ -1162,6 +1162,25 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(SignalKind.BREAK_DUE, self.main_wakes())
         self.assertFalse(self.store.open_standby_offers(channel="main"))
 
+    async def test_dismissing_the_hosts_unheard_bulletin_preserves_the_pre_break_deadline(self):
+        track, since = await self.before_song_end(timed=False)
+        self.now = track["ends_at"] - 20
+        item = await self.call(None, "radio_newsroom", action="submit", channel="main", kind="bulletin",
+                               title="새 소식", body="잠시 후 만나요.")
+        key = item["item"]["id"]
+        ref = await self.call("host-a", "radio_newsroom", action="resolve", item_id=key,
+                              air_now=True, consent=True, delivery="scripted")
+        approved = await self.review(EDITOR, script_id=ref["script_id"], revision=1, decision="approve")
+        self.assertEqual(approved["voice_status"], "queued")
+        self.now += 1
+        await self.restart_filling(self.air.wired_outputs)
+        self.assertNotIn(SignalKind.BREAK_DUE, self.main_wakes())
+        await self.call(None, "radio_newsroom", action="resolve", item_id=key, status="dismissed")
+        self.now += 1
+        await self.air.tick()
+        self.assertEqual(self.air._host_silent_since["main"][2], since)
+        await self.check_relief_deadline(since)
+
     async def before_song_end(self, *, timed):
         self.now = _kst_ts(10, 12)
         self.air.wired_outputs.update({"mic-host-a", "return-host-a"})

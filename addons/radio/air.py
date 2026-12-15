@@ -411,8 +411,9 @@ class AirEngine:
     def _recover_mic_wait(self, ch: ChannelConfig, now: float):
         host, _, start, _ = self.effective_host(ch, now, self.config.station.tz())
         programme = self._programme_key(ch, now)
-        if (host and programme and (not self.store.next_queued(ch.id)
-                                    or self.store.only_queued_bulletins(ch.id, host))):
+        # The presenter may still withdraw a scheduled bulletin. Only an
+        # actual reading returns the microphone, handled in _queued_start.
+        if host and programme and self.store.only_queued_bulletins(ch.id):
             scope = self.scripts.host_call_key(ch.id, host, f"{host}:{programme}")
             since = self.store.mic_wait(ch.id, scope, programme, now)
             if since is not None:

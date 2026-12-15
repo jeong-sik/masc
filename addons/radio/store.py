@@ -3849,11 +3849,11 @@ class RadioStore:
         row = self.db.execute(self._NEWS_QUERY + " WHERE n.aired_segment_id=?", (seg_id,)).fetchone()
         return self._news_detail(row) if row else None
 
-    def only_queued_bulletins(self, channel: str, host: str) -> bool:
-        """Every queued item must be a colleague's bulletin, including private approved copy."""
+    def only_queued_bulletins(self, channel: str, host: str | None = None) -> bool:
+        """Exclude the named reader for delivery, allow any reader when recovering a clock."""
         return self.db.execute(
             """SELECT 1 FROM segments line WHERE line.channel=? AND line.status='queued'
-               AND (line.speaker IS ? OR (
+               AND ((?2 IS NOT NULL AND line.speaker IS ?2) OR (
                    NOT EXISTS (SELECT 1 FROM newsroom_items n
                                WHERE n.aired_segment_id=line.id AND n.status='queued')
                    AND NOT EXISTS (SELECT 1 FROM radio_scripts s JOIN radio_script_versions v USING(script_id,revision)

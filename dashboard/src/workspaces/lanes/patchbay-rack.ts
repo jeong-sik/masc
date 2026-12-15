@@ -1544,7 +1544,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const liveGroups = snapshot?.groups ?? []
   // RFC #59499 D2: a group that names services reads which Keepers hold them, from the read the Keepers
   // roster draws its marks from. A rack whose groups ask for nothing does not ask.
-  useKeeperIdentityConnections(liveGroups.some((g) => g.requiredIdentities.length > 0))
+  useKeeperIdentityConnections(
+    liveGroups.some((g) => g.requiredIdentities.length > 0)
+    || (showPresetSheet && activePreset.groups.some((g) => g.requiredIdentities.length > 0)),
+  )
   const identityRead = readKeeperIdentityConnections()
   const wizardGroups = useMemo(
     () => (snapshot?.groups ?? []).map((g) => ({ id: g.id, name: g.name })),
@@ -6139,6 +6142,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 saving=${saving || outputBlocked}
                 disabledNote=${(name: string) => personal(name)
                   ? '개인 Keeper는 이 일반 패치에서 초대를 받을 수 없습니다.' : KEEPER_WITHOUT_PROFILE_NOTE}
+                qualificationOf=${(requires: readonly string[], name: string) =>
+                  memberQualification(requires, identityRead, name)}
                 onChange=${setPresetChoices}
               />
             `}

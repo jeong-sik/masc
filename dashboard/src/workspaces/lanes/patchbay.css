@@ -513,7 +513,8 @@
   color: var(--pb-ink);
 }
 
-.pb-btn:disabled {
+.pb-btn:disabled,
+.pb-btn[aria-disabled="true"] {
   opacity: 0.4;
   cursor: not-allowed;
 }
@@ -1166,12 +1167,63 @@
 
 .pb-sheet-groups li {
   overflow-wrap: anywhere;
+  font-size: var(--fs-12);
+}
+
+.pb-sheet-step {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-1) var(--sp-2);
+  width: 100%;
   padding-block: var(--sp-2);
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.pb-sheet-step-no {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.5em;
+  height: 1.5em;
+  border: 1px solid var(--pb-hairline-strong);
+  border-radius: 999px;
+  color: var(--pb-muted);
+}
+
+.pb-sheet-step[aria-current="step"] .pb-sheet-step-no {
+  border-color: var(--pb-blue);
+  background: var(--pb-blue);
+  color: var(--pb-surface);
+}
+
+.pb-sheet-step-count {
+  color: var(--pb-muted);
+}
+
+.pb-sheet-seats {
+  display: grid;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--pb-hairline);
+  border-radius: var(--radius-sm);
   font-size: var(--fs-12);
+}
+
+.pb-sheet-seats-head,
+.pb-sheet-seats-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.pb-sheet-seats-nav {
+  justify-content: flex-end;
 }
 
 .pb-sheet-groups li + li,
@@ -1184,12 +1236,6 @@
   color: var(--pb-muted);
 }
 
-.pb-sheet-roster summary {
-  padding-block: var(--sp-2);
-  cursor: pointer;
-  font-weight: 600;
-}
-
 .pb-roster-list {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -1199,16 +1245,16 @@
 
 .pb-roster-choice {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
   gap: var(--sp-1) var(--sp-2);
   padding-block: var(--sp-2);
   overflow-wrap: anywhere;
 }
 
-.pb-roster-list [role="status"] { padding-block: var(--sp-1); }
+.pb-sheet-seats [role="status"] { padding-block: var(--sp-1); }
 .pb-roster-choice .pb-tpl-note { grid-column: 1 / -1; }
-.pb-roster-list .ap-input { min-width: 0; width: 100%; }
+.pb-sheet-seats .ap-input { min-width: 0; width: 100%; }
 
 .pb-sheet-foot {
   display: flex;

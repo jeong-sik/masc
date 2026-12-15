@@ -995,10 +995,14 @@ class ScriptDesk:
             if break_note is not None and not copy["track_id"]:
                 raise ValueError("A private break_note requires a song introduction")
             note = plain(break_note, 600) if break_note is not None else copy.get("break_note")
-            prior = copy.get("allow_station_music", False)
+            # A presenter can first designate the original during revision.
+            # Keep an omitted choice distinct from an explicit refusal of music.
+            prior = copy.get("allow_station_music")
             fallback = prior if allow_station_music is None else allow_station_music
-            if fallback and (not copy["track_id"] or copy["request_id"]):
-                raise ValueError("Station alternatives require a song without a listener request")
+            if not copy["track_id"] or copy["request_id"]:
+                if fallback:
+                    raise ValueError("Station alternatives require a song without a listener request")
+                fallback = prior
             if drop_invitation:
                 if not copy.get("ask_guest"):
                     raise ValueError("This draft has no guest invitation to remove")
@@ -1012,7 +1016,7 @@ class ScriptDesk:
             if note is not None:
                 copy["break_note"] = note
             updated_copy = {**copy, "text": words, "listen_for": cue}
-            if fallback != prior or (replacing and allow_station_music is not None):
+            if fallback != prior:
                 updated_copy["allow_station_music"] = fallback
             updated_copy.pop("repeat_of_ask_id", None)
             if previous := self.previous_exchange(actor, row["channel"], updated_copy, now):

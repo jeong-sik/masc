@@ -322,6 +322,133 @@ console.log(JSON.stringify({sources: [...sources], fallback: next.substitute ? "
         self.live.reload_strict()
         return clips[0]
 
+    def reviewed_original(self):
+        self.selective()
+        clip = self.listener_promos()
+        db = self.store.db
+        db.execute("UPDATE segments SET speaker='host-a' WHERE id=?", (self.seg["id"],))
+        intro = self.store.enqueue_segment(kind=SegmentKind.VOICE, speaker="host-a",
+                                           text="첫차의 이 버전을 비교합니다.", duration=3, now=self.now - 3)
+        self.store.start_segment(intro["id"], self.now - 3)
+        self.store.attach_intro(self.seg["id"], intro["id"])
+        self.store.finish_segment(intro["id"], now=self.now)
+        db.execute("""INSERT INTO radio_scripts(script_id, channel, author, programme, context_json, revision,
+                        state, voice_segment_id, track_segment_id)
+                      VALUES('desk','main','host-a','show','{}',2,'queued',?,?)""",
+                   (intro["id"], self.seg["id"]))
+        choice = {"recording": {"id": SONG}, "allow_station_music": False}
+        for revision, approved in ((1, True), (2, False)):
+            db.execute("""INSERT INTO radio_script_versions(script_id, revision, copy_json, submitted_at, reviewer, decision)
+                          VALUES('desk',?,?,?,'editor','approve')""",
+                       (revision, json.dumps({**choice, "allow_station_music": approved}), self.now - 10))
+        self.store.start_segment(self.seg["id"], self.now)
+        self.assertIs(self.store.listener_music_choice(self.seg["id"]), False)
+        return clip, choice
+
+    def offer_speech(self):
+        self.config_file.write_text(self.config_file.read_text().replace(
+            "[station]", "[station]\nlistener_promos_for_originals = true", 1))
+        self.live.reload_strict()
+
+    async def test_listener_promos_for_originals_use_only_cleared_speech(self):
+        clip, _ = self.reviewed_original()
+        default = self.config_file.read_text()
+        before = await self.on_air()
+        self.assertNotIn("station_fallback", before)
+        self.assertNotIn("station_promos", before)
+        self.offer_speech()
+        live = await self.on_air()
+        self.assertIsNone(live["station_fallback"])
+        self.assertEqual(live["track"], before["track"])
+        self.assertEqual(live["ends_at"], before["ends_at"])
+        self.assertNotIn("station_music", live)
+        feature, = live["station_promos"]
+        self.assertEqual(feature["title"], clip.title)
+        url = feature["audio_url"]
+        response = await self.client.get(url, headers={"Range": "bytes=0-8"})
+        self.assertEqual(response.status, 206)
+        self.assertEqual(await response.read(), b"Listening")
+        self.assertFalse(self.store.allows_listener_music(live["id"]))
+        self.assertEqual((await self.client.get(self.url)).status, 404)
+        self.assertIsNone(self.store.listener_interval(live["id"]))
+        self.config_file.write_text(default)
+        self.live.reload_strict()
+        self.assertEqual((await self.client.get(url)).status, 404)
+        self.assertEqual(await self.on_air(), before)
+
+    async def test_listener_promos_for_originals_close_previous_music_offer(self):
+        self.reviewed_original()
+        self.offer_speech()
+        db = self.store.db
+        db.execute("UPDATE radio_scripts SET revision=1")
+        offered = (await self.on_air())["station_fallback"]["audio_url"]
+        self.assertEqual((await self.client.head(offered)).status, 200)
+        db.execute("UPDATE radio_scripts SET revision=2")
+        self.assertIsNone((await self.on_air())["station_fallback"])
+        self.assertEqual((await self.client.get(offered, headers={"Range": "bytes=1-19"})).status, 404)
+        self.assertIsNone(self.store.listener_interval(self.seg["id"]))
+        db.execute("UPDATE radio_scripts SET author='someone-else'")
+        self.assertNotIn("station_promos", await self.on_air())
+
+    async def test_listener_promos_for_originals_hide_a_missing_or_replaced_clip(self):
+        clip, _ = self.reviewed_original()
+        self.offer_speech()
+        feature, = (await self.on_air())["station_promos"]
+        file = self.store.audio_dir / clip.filename
+        file.unlink()
+        for missing in (True, False):
+            if not missing:
+                file.write_bytes(b"another clip")
+            current = await self.on_air()
+            self.assertNotIn("station_promos", current)
+            self.assertNotIn("station_fallback", current)
+            self.assertEqual((await self.client.get(feature["audio_url"])).status, 404)
+            self.assertIsNone(self.store.listener_interval(self.seg["id"]))
+
+    async def test_listener_promos_for_originals_recheck_approval_and_recording(self):
+        _, choice = self.reviewed_original()
+        self.offer_speech()
+        feature, = (await self.on_air())["station_promos"]
+        db = self.store.db
+        for copy in ({"recording": {"id": SONG}}, {**choice, "allow_station_music": 0},
+                     {**choice, "allow_station_music": "false"}, {**choice, "request_id": "received"},
+                     {**choice, "recording": {"id": LOCAL}}):
+            db.execute("UPDATE radio_script_versions SET copy_json=? WHERE revision=2", (json.dumps(copy),))
+            self.assertNotIn("station_promos", await self.on_air())
+            self.assertEqual((await self.client.get(feature["audio_url"])).status, 404)
+        db.execute("UPDATE radio_script_versions SET copy_json=? WHERE revision=2", (json.dumps(choice),))
+        self.assertEqual((await self.on_air())["station_promos"], [feature])
+        for reviewer, decision in (("host-a", "approve"), ("editor", "revise")):
+            db.execute("UPDATE radio_script_versions SET reviewer=?, decision=? WHERE revision=2", (reviewer, decision))
+            self.assertNotIn("station_promos", await self.on_air())
+            self.assertEqual((await self.client.get(feature["audio_url"])).status, 404)
+
+    async def test_listener_promos_for_originals_preserve_request_and_slot_limits(self):
+        self.reviewed_original()
+        self.offer_speech()
+        feature, = (await self.on_air())["station_promos"]
+        request = self.store.add_listener_request(listener_name="손님", query_text="첫차", track_id=SONG, now=self.now)
+        self.store.attach_listener_request(request["id"], self.seg)
+        self.assertNotIn("station_promos", await self.on_air())
+        self.assertEqual((await self.client.get(feature["audio_url"])).status, 404)
+        self.now += 195
+        self.store.finish_segment(self.seg["id"], now=self.now)
+        self.reserve(self.store.enqueue_segment(kind=SegmentKind.TRACK, track_id=SONG, duration=190, now=self.now))
+        self.assertNotEqual((await self.on_air())["station_promos"][0], feature)
+        self.assertEqual((await self.client.get(feature["audio_url"])).status, 404)
+
+    async def test_listener_promos_for_originals_require_real_station_opt_in(self):
+        old = self.config_file.read_text()
+        revision = self.live.station.revision
+        for value in (1, "false", []):
+            self.config_file.write_text(old.replace(
+                "[station]", "[station]\nlistener_promos_for_originals = " + json.dumps(value), 1))
+            with self.assertRaisesRegex(ValueError, "listener_promos_for_originals"):
+                self.live.reload_strict()
+        self.config_file.write_text(old.replace("[station]", "[station]\nlistener_promos_for_originals = false", 1))
+        self.live.reload_strict()
+        self.assertEqual(self.live.station.revision, revision)
+
     async def test_listener_promos_match_channel_and_song_without_claiming_music(self):
         self.selective()
         original_config = self.config_file.read_text()

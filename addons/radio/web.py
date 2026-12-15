@@ -615,7 +615,17 @@ def build_app(
             st = config.station
             slot = MusicSlot(channel, item["id"], item["started_at"], item["ends_at"],
                              st.tz(), store.interval_rotation(channel))
-            if st.station_music != "on_failure" or config.last_error or not store.allows_listener_music(slot.id):
+            if st.station_music != "on_failure" or config.last_error:
+                return slot
+            choice = store.listener_music_choice(slot.id)
+            if choice is not True:
+                # The presenter chose this specific recording. A separate
+                # station grant can cover an unavailable player with speech.
+                # Never consult or issue a replacement music master here.
+                if choice is False and st.listener_promos_for_originals and st.listener_promos:
+                    spoken = replace(slot, fallback=ListenerFallback(promos_only=True))
+                    if next(listener_promos(spoken), None):
+                        return spoken
                 return slot
             now = float(air.clock())
             reserved = air.pending_music(channel, now)
@@ -672,7 +682,8 @@ def build_app(
             clip = reel.by_filename.get(name)
             if (not clip or clip.rotation.kind != "promo" or clip.music_after is not None or name in recent
                     or clip.duration > slot.end - slot.start
-                    or not clip.rotation.eligible(slot.channel, slot.start, slot.tz, slot.end - slot.start)):
+                    or not clip.rotation.eligible(slot.channel, slot.start, slot.tz, slot.end - slot.start)
+                    or not reel.cached(name)):
                 continue
             resource = identity("listener-promo", slot.channel, slot.id, digest)
             yield resource, digest, clip

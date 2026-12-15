@@ -929,23 +929,31 @@ class RadioStore:
         value = self.get_meta(f"stopped_at:{channel}")
         return None if value is None else float(value)
 
-    def allows_listener_music(self, segment_id: str) -> bool:
-        """Only ordinary reserve slots and the exact opted-in, approved pair qualify."""
+    def listener_music_choice(self, segment_id: str) -> bool | None:
+        """True permits music. False is an explicit original. Missing approval yields None."""
         # A request is already marked played at track start. Its link still protects it.
-        return self.db.execute(
-            """SELECT 1 FROM segments t JOIN track_intros i ON i.track_segment_id=t.id
-               JOIN segments a ON a.id=i.intro_segment_id AND a.channel=t.channel
-               WHERE t.id=? AND t.kind='track' AND a.kind='voice'
-                 AND NOT EXISTS (SELECT 1 FROM listener_requests WHERE reply_segment_id IN (t.id, a.id))
-                 AND (EXISTS (SELECT 1 FROM station_plays p WHERE p.segment_id=a.id AND p.category='reserve')
-                      OR EXISTS (
-                        SELECT 1 FROM radio_scripts s JOIN radio_script_versions v USING(script_id, revision)
+        row = self.db.execute(
+            """SELECT CASE WHEN EXISTS (
+                        SELECT 1 FROM station_plays p WHERE p.segment_id=a.id AND p.category='reserve'
+                      ) THEN 'true' ELSE (
+                        SELECT json_type(v.copy_json,'$.allow_station_music')
+                        FROM radio_scripts s JOIN radio_script_versions v USING(script_id, revision)
                         WHERE s.channel=t.channel AND s.track_segment_id=t.id AND s.voice_segment_id=a.id
+                          AND s.author=t.speaker AND s.author=a.speaker
                           AND s.state='queued' AND v.decision='approve' AND v.reviewer<>s.author
                           AND json_extract(v.copy_json,'$.recording.id')=t.track_id
                           AND json_extract(v.copy_json,'$.request_id') IS NULL
-                          AND json_type(v.copy_json,'$.allow_station_music')='true'))""", (segment_id,),
-        ).fetchone() is not None
+                      ) END
+               FROM segments t JOIN track_intros i ON i.track_segment_id=t.id
+               JOIN segments a ON a.id=i.intro_segment_id AND a.channel=t.channel
+               WHERE t.id=? AND t.kind='track' AND a.kind='voice'
+                 AND NOT EXISTS (SELECT 1 FROM listener_requests WHERE reply_segment_id IN (t.id, a.id))""",
+            (segment_id,),
+        ).fetchone()
+        return {"true": True, "false": False}.get(row[0]) if row else None
+
+    def allows_listener_music(self, segment_id: str) -> bool:
+        return self.listener_music_choice(segment_id) is True
 
     def listener_interval(self, segment_id: str) -> tuple[str, str] | None:
         row = self.db.execute(

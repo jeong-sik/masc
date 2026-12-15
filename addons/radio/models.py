@@ -937,6 +937,7 @@ class StationConfig:
     review_prepared_replies: bool = False
     station_music: bool | Literal["on_failure"] = True
     listener_promos: tuple[str, ...] = ()
+    listener_promos_for_originals: bool = False
     prefer_auto_sources: bool = False
     unavailable_youtube_embeds: tuple[str, ...] = ()
     one_play_per_day: bool = False
@@ -1373,7 +1374,7 @@ class StationConfig:
             "max_consecutive_spots", "auto_dj_enabled", "one_song_ahead", "trust_cf_headers",
             "allow_open_hosting", "default_host", "script_delivery", "station_music", "one_play_per_day",
             "repeat_break_music", "prefer_auto_sources", "unavailable_youtube_embeds", "song_cooldown_hours",
-            "fallback_excerpt_cooldown_hours", "listener_promos",
+            "fallback_excerpt_cooldown_hours", "listener_promos", "listener_promos_for_originals",
         }, "[station]")
 
         name = plain(st.get("name", "MASC Radio"), 80)
@@ -1469,6 +1470,9 @@ class StationConfig:
             isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest) for digest in promos
         ):
             raise ValueError("listener_promos must list station promo SHA-256 digests")
+        promos_for_originals = st.get("listener_promos_for_originals", False)
+        if type(promos_for_originals) is not bool:
+            raise ValueError("listener_promos_for_originals must be a boolean")
         require_choice = st.get("require_station_music_choice", False)
         if type(require_choice) is not bool:
             raise ValueError("require_station_music_choice must be a boolean")
@@ -1584,6 +1588,7 @@ class StationConfig:
             repeat_break_music=repeat_break_music, recordings=recordings,
             unavailable_youtube_embeds=tuple(sorted(set(unavailable))),
             listener_promos=tuple(sorted(set(promos))),
+            listener_promos_for_originals=promos_for_originals,
             pre_break_seconds=pre_break, max_pre_break_seconds=max_pre_break,
             break_reminder_seconds=break_reminder, standby_failover_seconds=standby_failover,
             standby_offer_timeout_seconds=standby_timeout, idle_spot_delay_seconds=idle_delay,
@@ -1605,6 +1610,8 @@ class StationConfig:
             snapshot.pop("buffer_panel_after_song")
         if not promos:
             snapshot.pop("listener_promos")
+        if not promos_for_originals:
+            snapshot.pop("listener_promos_for_originals")
         if not require_choice:
             snapshot.pop("require_station_music_choice")
         if not cooldown:

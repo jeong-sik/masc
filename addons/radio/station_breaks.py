@@ -180,7 +180,8 @@ class StationBreaks:
     def library(self) -> set[str]:
         return {c.filename for c in self.short + self.music}
 
-    def _local_copy(self, filename: str) -> bool:
+    def cached(self, filename: str) -> bool:
+        """Check the verified playout file without reading a master or repairing the cache."""
         stamp = voice_stamp(self.root, filename)
         return bool(stamp and stamp == self.verified.get(filename))
 
@@ -196,14 +197,14 @@ class StationBreaks:
 
     def can_supply(self, filename: str) -> bool:
         """The off-air forecast can check recoverability but cannot write the playback cache."""
-        return filename in self.verified and (self._local_copy(filename) or self._master(filename) is not None)
+        return filename in self.verified and (self.cached(filename) or self._master(filename) is not None)
 
     def available(self, filename: str) -> bool:
         if filename.startswith(HandoverTone.PREFIX):
             return HandoverTone.available(self.root, filename)
         if filename not in self.verified:
             return False
-        if self._local_copy(filename):
+        if self.cached(filename):
             return True
         audio = self._master(filename)
         if audio is None:

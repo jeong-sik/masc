@@ -16,7 +16,7 @@ let run_tool_raw (tool : Agent_core.Tool.t) input =
   | Error error -> Alcotest.fail error.Agent_core.Llm_provider.Types.message
 let run_tool tool input = Yojson.Safe.from_string (run_tool_raw tool input)
 let test_discovery_bundle () = with_base (fun base_path ->
-  Masc_test_deps.with_process_env "MASC_BASE_PATH" (Some base_path) (fun () ->
+  Masc_test_deps.with_workspace base_path (fun () ->
     Config_dir_resolver.reset ();
     Fun.protect ~finally:Config_dir_resolver.reset (fun () ->
       ignore (Masc_test_deps.init_unified_tool_registry ());

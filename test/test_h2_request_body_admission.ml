@@ -733,8 +733,7 @@ let test_board_reads_require_a_token () =
   @@ fun ~fx ~base_path ~clock handler ->
   Fun.protect ~finally:Masc.Board.reset_global_for_test
   @@ fun () ->
-  Masc_test_deps.with_process_env Env_config_core.base_path_env_key
-    (Some base_path)
+  Masc_test_deps.with_workspace base_path
   @@ fun () ->
   Fun.protect ~finally:Masc.Board_dispatch.reset_for_test
   @@ fun () ->

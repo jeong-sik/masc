@@ -64,3 +64,31 @@ val page :
 (** Newest first. Callers supply only currently authorized scopes. A cursor
     from a different workspace or a revoked scope cannot select a page.
     Reading a workspace with no traffic does not create the database. *)
+
+val observe_settlement :
+  base_path:string -> owner:owner -> approval_id:string -> tool:string ->
+  asked_at:float -> at:float -> Keeper_chat_events.approval_settlement -> unit
+(** Best effort after a tool approval has settled. The observer never
+    retains arguments, user text, execution authority or effect results. *)
+
+val settlements :
+  base_path:string -> readers:owner list -> before:string option ->
+  (Yojson.Safe.t, error) result
+(** Newest tool decisions for the supplied private principals, using a
+    cursor independent of incoming and outgoing receipts. *)
+
+val gate_identity :
+  keeper:string -> approval_id:string -> provider_id:string -> remote_name:string ->
+  Yojson.Safe.t option
+(** The identity operation of one visible pending entry. Excludes arguments,
+    schema, account, authorization material and unrecognized labels. *)
+
+val observe_gate_identity :
+  base_path:string -> owner:owner -> approval_id:string -> provider_id:string ->
+  remote_name:string -> bool
+(** Return [true] only after inserting a new identity label for a deferred Gate
+    request. Duplicate and unavailable observations need no invalidation. *)
+
+val gate_identities : base_path:string -> (owner * string) list -> Yojson.Safe.t list
+(** Read labels only for the supplied authorized Gate IDs and private owners.
+    Older entries with no corresponding observation have no labels. *)

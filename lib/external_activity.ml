@@ -275,11 +275,145 @@ let observe ~base_path ~owner ~key ~at ?receipt_id ?detail event =
   | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
   | exception _ -> warn ()
 
+(* This is a projection of the existing Tool_approval_settled event, never
+   consulted by the gate. Keep it separate from the receipt table so both
+   old readers and their cursors continue to work unchanged. *)
+let observe_settlement ~base_path ~owner ~approval_id ~tool ~asked_at ~at outcome =
+  let write () =
+    match owner with
+    | Installation -> Error Unavailable
+    | Keeper { name; principal } ->
+      if name = "" || principal = "" || tool = "" || approval_id = ""
+         || not (Float.is_finite at && Float.is_finite asked_at) || at <= 0. || asked_at <= 0.
+      then Error Unavailable
+      else with_store ~base_path ~write:true ~missing:(Error Unavailable) (fun db ->
+        let* () = exec db ~operation:"prepare tool decision index" {|
+          CREATE TABLE IF NOT EXISTS tool_decisions (
+            id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(32)))),
+            scope TEXT NOT NULL, at REAL NOT NULL CHECK(at>0), asked_at REAL NOT NULL CHECK(asked_at>0),
+            approval_id TEXT NOT NULL, tool TEXT NOT NULL, outcome TEXT NOT NULL,
+            UNIQUE(scope,approval_id)
+          ) STRICT;
+          CREATE INDEX IF NOT EXISTS decisions_by_scope ON tool_decisions(scope,at DESC,id DESC);
+        |} in
+        let operation = "index tool decision" in
+        statement db ~operation {|
+          INSERT INTO tool_decisions(scope,at,asked_at,approval_id,tool,outcome) VALUES (?,?,?,?,?,?)
+          ON CONFLICT(scope,approval_id) DO NOTHING
+        |} (fun st ->
+          let* () = bind db st [text (scope owner); Sqlite3.Data.FLOAT at; Sqlite3.Data.FLOAT asked_at;
+            text approval_id; text tool; text (Keeper_chat_events.approval_settlement_to_string outcome)] in
+          Sql.done_ ~error:storage_failure db st ~operation))
+  in
+  match write () with
+  | Ok () -> ()
+  | Error _ -> Log.Keeper.warn "tool decision observation unavailable"
+  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+  | exception _ -> Log.Keeper.warn "tool decision observation failed"
+
+(* A resolved Gate row retains its opaque operation and approval ID, but
+   never the input. Correlate just the two identity tool labels. The key is
+   scoped to the original private principal and cannot be used for replay. *)
+let service_key owner approval_id = digest [ "gate"; scope owner; approval_id ]
+
+let tool_label s =
+  s <> "" && String.for_all (function
+    | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '-' | '_' | '.' -> true
+    | _ -> false) s
+
+let gate_identity ~keeper ~approval_id ~provider_id ~remote_name =
+  if not (tool_label provider_id && tool_label remote_name) then None
+  else Some (`Assoc ["keeper", `String keeper; "approval_id", `String approval_id;
+                     "provider_id", `String provider_id; "remote_name", `String remote_name])
+
+let observe_gate_identity ~base_path ~owner ~approval_id ~provider_id ~remote_name =
+  let operation = "index Gate service" in
+  let write () =
+    match owner with
+    | Installation -> Ok false
+    | Keeper { name; principal } ->
+      if name = "" || principal = "" || approval_id = ""
+         || not (tool_label provider_id && tool_label remote_name) then Ok false
+      else with_store ~base_path ~write:true ~missing:(Error Unavailable) (fun db ->
+        let* () = exec db ~operation {|
+          CREATE TABLE IF NOT EXISTS gate_services (
+            id TEXT PRIMARY KEY, provider TEXT NOT NULL, remote TEXT NOT NULL
+          ) STRICT
+        |} in
+        statement db ~operation
+          "INSERT INTO gate_services VALUES (?,?,?) ON CONFLICT(id) DO NOTHING"
+          (fun st ->
+            let* () = bind db st [text (service_key owner approval_id); text provider_id; text remote_name] in
+            let* () = Sql.done_ ~error:storage_failure db st ~operation in
+            Ok (Sqlite3.changes db > 0)))
+  in
+  match write () with
+  | Ok inserted -> inserted
+  | Error _ -> Log.Keeper.warn "Gate service observation unavailable"; false
+  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+  | exception _ -> Log.Keeper.warn "Gate service observation failed"; false
+
+(* The caller supplies only visible, already resolved Gate rows. No scan,
+   no record of a read and no change to a Gate verdict if the index is absent. *)
+let gate_identities ~base_path requests =
+  let operation = "look up Gate services" in
+  let read db =
+    let* exists = Sql.scalar ~error:storage_failure ~on_cleanup:cleanup db
+        "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='gate_services'" in
+    if Sqlite3.Data.to_int64 exists <> Some 1L then Ok []
+    else statement db ~operation "SELECT provider,remote FROM gate_services WHERE id=?"
+      (fun st ->
+        let rec project acc = function
+          | [] -> Ok (List.rev acc)
+          | (Installation, _) :: rest -> project acc rest
+          | ((Keeper { name; principal } as owner), approval_id) :: rest ->
+            if principal = "" then project acc rest
+            else (
+              let* () = bind db st [text (service_key owner approval_id)] in
+              let* item = match Sql.step st with
+                | Done -> Ok None
+                | Failed rc -> Error (Sql.failure ~error:storage_failure db ~operation rc)
+                | Row -> Ok (gate_identity ~keeper:name ~approval_id
+                    ~provider_id:(Sqlite3.column_text st 0) ~remote_name:(Sqlite3.column_text st 1)) in
+              let rc = Sqlite3.reset st in
+              if Sqlite3.Rc.is_success rc
+              then project (Option.fold ~none:acc ~some:(fun row -> row :: acc) item) rest
+              else Error (Sql.failure ~error:storage_failure db ~operation rc))
+        in
+        project [] requests)
+  in
+  if List.is_empty requests then []
+  else match with_store ~base_path ~write:false ~missing:(Ok []) read with
+    | Ok rows -> rows
+    | Error _ -> []
+    | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+    | exception _ -> Log.Keeper.warn "Gate service labels unavailable"; []
+
+type view = Receipts of webhook_visibility | Decisions
+
+let table = function Receipts _ -> "activity" | Decisions -> "tool_decisions"
+let clause = function Receipts mode -> webhook_clause mode | Decisions -> ""
+let schema_name = function
+  | Receipts _ -> "masc.external_activity.v1"
+  | Decisions -> "masc.tool_decisions.v1"
+
+let settlement_json scopes st =
+  let col = Sqlite3.column_text st in
+  let at = Sqlite3.column_double st 2 in
+  let asked_at = Sqlite3.column_double st 3 in
+  match Scopes.find_opt (col 1) scopes, Keeper_chat_events.approval_settlement_of_string (col 6) with
+  | Some (Keeper { name; _ }), Some _ when Float.is_finite at && Float.is_finite asked_at
+                                           && at > 0. && asked_at > 0. ->
+    Ok (`Assoc ["id", `String (col 0); "keeper", `String name;
+      "ts", `Float at; "asked_at", `Float asked_at; "approval_id", `String (col 4);
+      "tool", `String (col 5); "outcome", `String (col 6)])
+  | (None | Some (Installation | Keeper _)), (Some _ | None) -> Error Unavailable
+
 (* Bound the response to a page. Only authorized rows consume the window.
    The id breaks ties when events share the same provider timestamp. *)
 let page_size = 100
-let response entries next =
-  `Assoc ["schema", `String "masc.external_activity.v1"; "entries", `List entries;
+let response view entries next =
+  `Assoc ["schema", `String (schema_name view); "entries", `List entries;
           "next", (match next with None -> `Null | Some id -> `String id)]
 
 let row_json scopes st =
@@ -303,10 +437,10 @@ let row_json scopes st =
       "receipt_id", optional_string 9; "detail", optional_string 10;
       "tenant_id", optional_string 11])
 
-let cursor ~webhooks db scopes = function
+let cursor ~view db scopes = function
   | None -> Ok ("", [])
   | Some id ->
-      let sql = "SELECT scope,at FROM activity WHERE id=?" ^ webhook_clause webhooks in
+      let sql = "SELECT scope,at FROM " ^ table view ^ " WHERE id=?" ^ clause view in
       statement db ~operation:"resolve cursor" sql (fun st ->
         let* () = bind db st [text id] in
         match Sql.step st with
@@ -327,14 +461,19 @@ let newest a b =
 (* Reads never rewrite the database or guess past tenants from today's bindings. *)
 type schema = V0 | V1 | V2
 
-let details ~schema db scopes page =
+let details ~view ~schema db scopes page =
   let operation = "load visible page" in
   let extra = match schema with
     | V0 -> "NULL,NULL,NULL"
     | V1 -> "receipt_id,detail,NULL"
     | V2 -> "receipt_id,detail,tenant_id" in
-  let sql = "SELECT id,scope,at,service,kind,state,label,installation,http,"
-    ^ extra ^ " FROM activity WHERE id=?" in
+  let sql, decode = match view with
+    | Receipts _ ->
+      ("SELECT id,scope,at,service,kind,state,label,installation,http,"
+       ^ extra ^ " FROM activity WHERE id=?"), row_json
+    | Decisions ->
+      "SELECT id,scope,at,asked_at,approval_id,tool,outcome FROM tool_decisions WHERE id=?",
+      settlement_json in
   statement db ~operation sql
     (fun st ->
       let rec read acc = function
@@ -345,16 +484,16 @@ let details ~schema db scopes page =
             | Failed rc -> Error (Sql.failure ~error:storage_failure db ~operation rc)
             | Done -> Error Unavailable
             | Row ->
-                let* json = row_json scopes st in
+                let* json = decode scopes st in
                 let rc = Sqlite3.reset st in
                 if Sqlite3.Rc.is_success rc then read (json :: acc) tail
                 else Error (Sql.failure ~error:storage_failure db ~operation rc) in
       read [] page)
 
-let window ~schema ~webhooks db scopes before =
-  let* more, cursor_params = cursor ~webhooks db scopes before in
-  let query = "SELECT id,at FROM activity \
-    WHERE scope=?" ^ webhook_clause webhooks ^ more ^ " ORDER BY at DESC,id DESC LIMIT ?" in
+let window ~schema ~view db scopes before =
+  let* more, cursor_params = cursor ~view db scopes before in
+  let query = "SELECT id,at FROM " ^ table view ^ " WHERE scope=?"
+    ^ clause view ^ more ^ " ORDER BY at DESC,id DESC LIMIT ?" in
   let operation = "page" in
   statement db ~operation query (fun st ->
     let limit = page_size + 1 in
@@ -379,30 +518,39 @@ let window ~schema ~webhooks db scopes before =
     let next = match List.rev page with
       | last :: _ when List.length rows > page_size -> Some last.id
       | [] | _ :: _ -> None in
-    let+ entries = details ~schema db scopes page in
-    response entries next)
+    let+ entries = details ~view ~schema db scopes page in
+    response view entries next)
 
-let page_with_visibility ~webhooks ~base_path ~readers ~before =
-  let readers = match webhooks with
-    | All | Problems -> readers
-    | Hidden -> List.filter (function Installation -> false | Keeper _ -> true) readers in
+let read_page ~view ~base_path ~readers ~before =
+  let readers = match view with
+    | Receipts (All | Problems) -> readers
+    | Decisions | Receipts Hidden -> List.filter (function Installation -> false | Keeper _ -> true) readers in
   let scopes = List.fold_left (fun m owner -> Scopes.add (scope owner) owner m) Scopes.empty readers in
-  let empty = match before with None -> Ok (response [] None) | Some _ -> Error Invalid_cursor in
+  let empty = match before with None -> Ok (response view [] None) | Some _ -> Error Invalid_cursor in
   if Scopes.is_empty scopes then empty
   else
     with_store ~base_path ~write:false ~missing:empty (fun db ->
       let* () = exec db ~operation:"begin page" "BEGIN" in
       let read_result =
         let* version = Sql.scalar ~error:storage_failure ~on_cleanup:cleanup db "PRAGMA user_version" in
-        match Sqlite3.Data.to_int64 version with
-        | Some (2L | 3L) -> window ~webhooks ~schema:V2 db scopes before
-        | Some 1L -> window ~webhooks ~schema:V1 db scopes before
-        | Some 0L ->
+        match view, Sqlite3.Data.to_int64 version with
+        | Decisions, Some (0L | 1L | 2L | 3L) ->
+            let* exists = Sql.scalar ~error:storage_failure ~on_cleanup:cleanup db
+              "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='tool_decisions'" in
+            (match Sqlite3.Data.to_int64 exists with
+             | Some 0L -> empty
+             | Some 1L -> window ~view ~schema:V2 db scopes before
+             | Some _ | None -> Error Unavailable)
+        | Receipts _, Some (2L | 3L) -> window ~view ~schema:V2 db scopes before
+        | Receipts _, Some 1L -> window ~view ~schema:V1 db scopes before
+        | Receipts _, Some 0L ->
             let* exists = table_exists db in
-            if not exists then empty else window ~webhooks ~schema:V0 db scopes before
-        | Some _ | None -> Error Unavailable
+            if not exists then empty else window ~view ~schema:V0 db scopes before
+        | (Decisions | Receipts _), (Some _ | None) -> Error Unavailable
       in
       let* () = exec db ~operation:"end page" "COMMIT" in
       read_result)
 
+let page_with_visibility ~webhooks = read_page ~view:(Receipts webhooks)
 let page = page_with_visibility ~webhooks:All
+let settlements = read_page ~view:Decisions

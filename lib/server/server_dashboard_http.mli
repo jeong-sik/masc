@@ -81,6 +81,7 @@ val scoped_gate_http_json :
   base_path:string ->
   keepers:string list ->
   include_input:bool ->
+  principal:(string -> string option) option ->
   Yojson.Safe.t
 (** A fresh Gate projection for one authorized reader. Never reuses or
     populates the workspace snapshot cache. *)

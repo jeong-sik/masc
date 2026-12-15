@@ -79,7 +79,7 @@ const storedView = Schema.decodeUnknownSync(Schema.Struct({
     from: day, to: day, recentDays: Schema.optional(Schema.Literal(1, 7, 30)),
     tool: Schema.optional(identifier),
     outcome: Schema.optional(Schema.Literal('succeeded', 'failed', 'deferred', 'unsettled', 'malformed', 'signal', 'pending', 'attention',
-      'waiting', 'answered', 'withdrawn', 'approved', 'rejected', 'judging', 'queued')),
+      'waiting', 'answered', 'withdrawn', 'approved', 'rejected', 'judging', 'queued', 'expired', 'interrupted')),
     oldest: Schema.optional(Schema.Boolean),
   }),
 }), { onExcessProperty: 'ignore' })

@@ -146,15 +146,19 @@ export function TimelineEvent({ row, services, names, state, personal, compact, 
       ? settingsConnectorsPath({ connector: receipt.service, keeper: receipt.keeper }) : null
   const status = receipt ? receiptStatus[receipt.state] : row.flow === 'patch' ? row.status
     : row.flow === 'decision' ? outcomes[outcome] : '호출 ' + outcomes[outcome]
+  const request = row.flow === 'decision' ? row.request : undefined
   const operation = row.operation
   return html`
-    <article className="ct-row" tabIndex=${outcome === 'waiting' ? -1 : undefined} data-flow=${row.flow} data-outcome=${outcome} aria-label=${(row.flow === 'patch' ? row.patchId : keeperLabel ?? '공용') + ' · ' + label + ' · ' + operation}>
+    <article className="ct-row" tabIndex=${outcome === 'waiting' ? -1 : undefined} data-flow=${row.flow} data-outcome=${outcome} aria-label=${(row.flow === 'patch' ? row.patchId : keeperLabel ?? '공용') + ' · ' + label + (request ? ' · ' + request.connection.providerLabel : '') + ' · ' + operation}>
       <div className="ct-line">
         <time dateTime=${instant?.toISOString()} title=${instant?.toISOString()}>${instant ? clock.format(instant) : '—'}</time>
         <button type="button" className="ct-service" data-provider=${connection.providerId} aria-label=${label + '만 보기'}
           onClick=${() => patch({ services: [connection.providerId] })}>
           <${ServiceMark} id=${connection.providerId} label=${label} /><bdi>${label}</bdi>
         </button>
+        ${request && html`<span className="ct-review-origin">
+          <${ShieldCheck} size=${14} aria-hidden="true" />${request.connection.providerLabel}
+        </span>`}
         <span className="ct-operation" title=${row.flow === 'tool' ? row.entry.tool : undefined}>
           ${receipt && html`<${row.flow === 'in' ? ArrowDownLeft : ArrowUpRight} size=${15} aria-hidden="true" />`}
           ${operation}
@@ -222,7 +226,7 @@ export function TimelineEvent({ row, services, names, state, personal, compact, 
         ${onService && row.flow === 'tool' && !row.summary && html`<button type="button" className="ct-go" onClick=${() => onService(row)}>서비스별 보기</button>`}
       </div>
       ${row.flow === 'decision' && decisions && (!compact || row.outcome === 'waiting' || open)
-        && html`<${DecisionPanel} row=${row} controls=${decisions} />`}
+        && html`<${DecisionPanel} row=${row.request ?? row} controls=${decisions} />`}
       ${row.flow === 'patch' && !compact && html`
         <div className="ct-content ct-jacks">
           <small>현재 배선</small>

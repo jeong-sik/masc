@@ -296,9 +296,64 @@ let tenant_upgrade () =
       check bool "old id and receipt preserved" true (Yojson.Safe.equal old previous)
   | _ -> fail "upgrade lost a receipt"
 
+let decision_history () =
+  in_workspace @@ fun base_path directory ->
+  let load readers before = A.settlements ~base_path ~readers ~before in
+  let page readers before = match load readers before with
+    | Ok result -> result
+    | Error _ -> fail "decision history unavailable" in
+  check int "new workspace" 0 (List.length (entries (page [keeper] None)));
+  check int "read never creates storage" 0 (Array.length (Sys.readdir directory));
+  A.observe ~base_path ~owner:keeper ~key:"chat" ~at:2. (chat Message);
+  check int "old receipt-only DB" 0 (List.length (entries (page [keeper] None)));
+  let add owner i outcome =
+    A.observe_settlement ~base_path ~owner ~approval_id:(string_of_int i)
+      ~tool:"github_get_pr_info" ~asked_at:1. ~at:(float_of_int i) outcome in
+  for i = 1 to 101 do add keeper i Keeper_chat_events.Answered_deny done;
+  add keeper 101 Answered_approve;
+  add other 102 Timed_out;
+  let current = page [keeper; Installation] None in
+  let admitted = entries current in
+  check int "decisions are independently paged" 100 (List.length admitted);
+  let latest = List.hd admitted in
+  check string "the visible owner, not an identical engine name" "101" (field "approval_id" latest);
+  check string "the first observation wins" "deny" (field "outcome" latest);
+  check (list string) "allowlist"
+    ["approval_id"; "asked_at"; "id"; "keeper"; "outcome"; "tool"; "ts"]
+    (Yojson.Safe.Util.keys latest |> List.sort String.compare);
+  let cursor = next current in
+  check int "remaining" 1 (List.length (entries (page [keeper] cursor)));
+  check bool "scope-bound cursor" true (load [other] cursor = Error Invalid_cursor);
+  check bool "a decision cursor cannot read receipts" true
+    (A.page ~base_path ~readers:[keeper] ~before:cursor = Error Invalid_cursor);
+  check int "decisions do not crowd out receipts" 1
+    (List.length (entries (read ~base_path ~readers:[keeper] None)))
+
+let identity_history () = in_workspace @@ fun base_path _ ->
+  let write ~owner ~approval_id remote_name =
+    A.observe_gate_identity ~base_path ~owner ~approval_id ~provider_id:"atlassian" ~remote_name
+  in
+  let read requests = A.gate_identities ~base_path requests in
+  check int "older Gate rows have no inferred provider" 0 (List.length (read [keeper, "id"]));
+  check bool "new observation invalidates Gate" true
+    (write ~owner:keeper ~approval_id:"id" "addCommentToJiraIssue");
+  check bool "duplicate is quiet" false (write ~owner:keeper ~approval_id:"id" "second");
+  check bool "invalid label is quiet" false (write ~owner:keeper ~approval_id:"bad" "do not echo arguments");
+  check bool "no public identity observation" false (write ~owner:Installation ~approval_id:"id" "public");
+  check int "a different principal cannot resolve a reused name or public scope" 0
+    (List.length (read [other, "id"; keeper, "bad"; Installation, "id"]));
+  let rows = read [keeper, "absent"; keeper, "id"; other, "id"] in
+  check int "exact private lookup" 1 (List.length rows);
+  let row = List.hd rows in
+  check (list string) "metadata only" ["approval_id"; "keeper"; "provider_id"; "remote_name"]
+    (List.sort String.compare (Yojson.Safe.Util.keys row));
+  check string "first service label" "addCommentToJiraIssue" (field "remote_name" row)
+
 let () =
   run "external activity" [
-    "timeline", [test_case "scoped receipts" `Quick reception_and_dispatch;
+    "timeline", [test_case "private Gate identity" `Quick identity_history;
+                 test_case "tool decision history" `Quick decision_history;
+                 test_case "scoped receipts" `Quick reception_and_dispatch;
                  test_case "Webhook visibility before pagination" `Quick webhook_visibility;
                  test_case "index v2 activity on the first write" `Quick visibility_upgrade;
                  test_case "post and reply tenant evidence" `Quick continuation_tenants;

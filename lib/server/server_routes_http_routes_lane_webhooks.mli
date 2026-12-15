@@ -1,6 +1,13 @@
 val add_routes : Http_server_eio.Router.t -> Http_server_eio.Router.t
 (** Signed inbound POSTs, credential-scoped receipt GETs and activity
-    indexes. [external-activity] requires an administrator session. The
-    [external-activity/mine] reads only the session owner's receipts.
-    [external-activity/mine/calls] returns just names, times, durations and
-    outcomes for an owned Keeper. Neither route grants raw tool access. *)
+    indexes. [external-activity] requires an administrator session and
+    covers operator Keepers and the administrator's own Keepers.
+    [external-activity/mine] requires a member session and covers only
+    that member's Keepers. Installation traffic is workspace-only.
+
+    In each scope, [/decisions] lists tool settlements without arguments.
+    [/answer] returns the canonical response kinds and selected choice IDs
+    without free text or responder identity. A missing, open or withdrawn
+    question has no recorded answer and returns 404.
+    [external-activity/mine/calls] returns tool names, times, durations,
+    outcomes and Task IDs for an owned Keeper. *)

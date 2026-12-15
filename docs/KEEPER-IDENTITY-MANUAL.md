@@ -175,12 +175,60 @@ such as **Open in Confluence** appears when the response provides a verifiable
 destination. **Wide view** (넓게 보기) preserves the current table filter or
 document page. Press Esc to return.
 
-### Reading connector activity across Keepers
+### Reading connector activity and decisions across Keepers
 
-Admins can open **커넥터 타임라인** directly below **Keepers** in the Dashboard
+Open **커넥터 타임라인** directly below **Keepers** in the Dashboard
 sidebar. Look for the clock icon when the sidebar is collapsed. On mobile, open
 **More → 커넥터 타임라인**. You can also press **⌘K** or **Ctrl+K** and search
 for `connector timeline`, or bookmark `#/keepers?view=connectors`.
+
+Use **내 계정** for your own Keepers’ calls, messages, questions and decisions.
+Bookmark `#/keepers?view=connectors&scope=personal` for this view. Members
+see call summaries. Admins can switch to **서버 전체** for operator Keepers,
+their own Keepers and shared server events. Other users’ private Keepers stay
+outside this view.
+
+#### Compare activity for one piece of work
+
+1. Open **작업별 보기**. Pick **작업**, **Goal** or **패치** and select a row to
+   see its activity and pending decisions. **미연결** collects unlinked events.
+   Patch activity is available in the server view.
+2. Follow a related Task or Goal. A recorded Goal takes priority.
+   **현재 작업 연결 기준** counts events grouped using the Task’s current
+   Goal when the event had none. From a Task or Goal link, select **내 보기로**
+   to restore your previous filters.
+3. In **열 나누기**, select **Keeper별**, **계정별** or **서비스별** to compare
+   simultaneous events. **계정별** groups by owner. The server view also offers
+   **실행 계정별**, based on the current runtime login, which can change over time.
+   Approvals matching an attached tool on that Keeper appear under its service.
+   Gate entries without a recorded service or a matching attachment stay under **Gate**.
+   Select **대기** on a column to jump to its first visible pending request.
+4. Choose 1 second, 1 minute, 10 minutes or 1 hour under **시간축 단위**.
+   Events in a time window share a row. Empty intervals collapse. Use each
+   timestamp to check elapsed time. Select **필터 접기** for more space or
+   **한 열** for a single chronological feed. On mobile, tap the work title
+   to open item selection, search and details.
+
+#### Respond and check the outcome
+
+- Select **응답 대기** for pending requests and **이전 보기** to return. In
+  AskUser, choose one or more options, enter text where offered or select
+  **건너뛰기** to record a skip. Respond to every question and press **답변 보내기**.
+  Draft answers disappear when you leave the view or switch accounts.
+- Use **결정** for answers, withdrawals, approvals, denials and timeouts.
+  Expand **질문과 선택 보기** to see choices or skips. For typed answers, only
+  the fact that text was entered is shown.
+- Review the request arguments before approving a tool. For a verified
+  connector request, check the destination and individual fields. Expand
+  **요청 원문** to inspect the full masked input, including the tool schema.
+  Only authorized admins
+  with the full input available can act on a Gate request. Rejection requires
+  a reason. Check the tool call separately to verify execution.
+- Open **조회 범위 보기** to check the Gate history window and omissions.
+  Tool decision history starts when recording is enabled. A full queue or a
+  failed write can leave gaps. Select **이전 도구 결정 더 보기** for an older page.
+
+#### Admin connections and coverage
 
 Open **연결 추가** and search for a service or a device. From any screen,
 press **⌘K** or **Ctrl+K** and search for `add connection` to reach the same
@@ -256,7 +304,7 @@ or some rows were unreadable. The timeline then covers the returned Keepers.
 
 ### Reading webhooks and channel messages together
 
-**전체** interleaves tool calls, external receipts and patch activity by time. Choose
+**전체** interleaves calls, receipts, patches and decisions by time. Choose
 **수신** for inbound traffic or **발신** for outbound traffic, then choose a
 service. For example, **발신 → Webhook** shows installation and binding names
 and the HTTP status when available. Search a channel name under **수신 → Slack**.
@@ -319,6 +367,8 @@ Use **도구 호출** to return to just the tool result cards.
 | GitHub code changes | Search either path of a renamed file with **파일 찾기**. Compare old and new lines with **나란히 보기**, wrap with **줄바꿈**, or copy the selected patch with **Diff 복사**. Files without a returned patch stay in the list. GitHub MCP `get_diff` supports structured patches and user-visible MCP text blocks. Failed calls, truncated previews and bare text without audience information stay in the original viewer. |
 | Google Sheets ranges and Supabase SQL rows | For Sheets, select **첫 행을 열 이름으로** if row one contains headers. Choose category and numeric columns, then a bar or line chart. Page across wide ranges. |
 | Datadog metrics and logs, Amplitude series | Choose a series and switch between table, bars and lines. Missing observations leave gaps in the line. Log rows include the message and level. |
+| Datadog | Review returned metrics, monitors, events or aggregate tables. Check the notice for partial results. |
+| Linear, PagerDuty, Vercel and Zendesk | Check the issue, incident, deployment or ticket status and open the source when a link is available. |
 | GitHub Actions | Review workflow and job outcomes. Open the step list to see the returned steps in order. Durations require both start and completion timestamps. |
 | Railway, Cloudflare, Sentry and Datadog logs | Compare service, branch, environment and status. Choose a Sentry interval with the slider or arrow keys. Its UTC count is separate from the issue total and affected users. When Sentry provides an owner ID, the table keeps the selected owner even if someone with the same name joins the list. |
 | Google Docs, Slides, Drive, Dropbox, Figma | Page through extracted text, browse file lists or inspect frame dimensions and solid fills. |
@@ -341,7 +391,8 @@ and the total when available. Click a thumbnail to enlarge it.
 
 **Profile photos** embedded in a result appear in both cards and tables.
 Click initials marked with a camera for one remote photo or choose
-**프로필 사진 보기** to load the profile photos in that result. **사진 숨기기**
+**프로필 사진 보기** to load the profile photos in that result.
+If a photo fails, select **프로필 사진 다시 불러오기** on the initials to retry. **사진 숨기기**
 returns to initials. Your choice follows the result between cards and tables
 and does not carry over to other results. Use **이미지 불러오기** separately
 for remote attachments. Initials or file names remain if an image is unavailable.

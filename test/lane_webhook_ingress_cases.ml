@@ -193,6 +193,68 @@ let check_slack ~config ~send ~url ~key ~now ~admin ~await ~queued =
   check bool "empty list is a deselection" true (selection 2 "selected_options" = Some (`List []));
   check bool "invalid list is not a deselection" true (selection 3 "selected_options" = None)
 
+let check_answer_scope ~base_path ~workspace ~mine ~worker ~admin ~pat ~target ~stranger =
+  let open Keeper_ask in
+  let option = choice ~choice_id:"c1" ~label:"Choice" () |> ok invalid_choice_to_string in
+  let make_question label =
+    question ~question_id:label ~header:label ~prompt:"Choose"
+      ~choices:[option] ~mode:Single ~free_text:(Free_text_allowed { hint = None })
+    |> ok invalid_question_to_string in
+  let continuation = Keeper_continuation_channel.dashboard ~thread_id:"thread-timeline" |> ok Fun.id in
+  let record keeper_name ask_id =
+    let prompt = ask ~ask_id ~keeper_name ~asked_at:100.
+        ~questions:(List.map make_question ["first"; "second"; "third"]) ~continuation ()
+      |> ok invalid_ask_to_string in
+    Keeper_ask_store.record_ask ~base_path prompt |> ok Fun.id in
+  let ask_id = "timeline-answer" in
+  let request keeper = "/answer?keeper=" ^ keeper ^ "&ask=" ^ ask_id in
+  check int "missing question" 404 (fst (mine (request target) worker));
+  record target ask_id;
+  check int "no open answer" 404 (fst (mine (request target) worker));
+  let withdrawn = "timeline-withdrawn" in
+  record target withdrawn;
+  Keeper_ask_store.withdraw ~base_path ~keeper_name:target ~ask_id:withdrawn ~reason:"superseded" ~now:105.
+  |> ok Keeper_ask_store.withdraw_failure_to_string;
+  check int "no withdrawn answer" 404
+    (fst (mine ("/answer?ask=" ^ withdrawn ^ "&keeper=" ^ target) worker));
+  let responder = { surface = Surface_ref.Dashboard { session_id = Some "not-exposed" };
+                    actor_id = Some "private-actor"; display_name = Some "private-name" } in
+  let submissions = ["first", Chose {choice_ids=["c1"]}; "second", Wrote "not-exposed"; "third", Skipped] in
+  let respond keeper_name =
+    Keeper_ask_store.answer ~admit:(fun _ -> Ok ()) ~base_path
+      ~keeper_name ~ask_id ~submissions ~responder ~now:110.
+    |> ok Keeper_ask_store.answer_failure_to_string |> ignore in
+  respond target;
+  (* Identical ask IDs on two Keepers must not share an authorization decision. *)
+  record stranger ask_id;
+  respond stranger;
+  check int "member cannot read workspace answers" 403 (fst (workspace (request target) worker));
+  check int "no cross-owner ask on workspace page" 403 (fst (workspace (request target) admin));
+  check int "admin reads operator answers" 200 (fst (workspace (request stranger) admin));
+  check int "no operator ask on personal page" 403 (fst (mine (request stranger) worker));
+  check int "admin personal page excludes operator answers" 403 (fst (mine (request stranger) admin));
+  check int "no cross-owner ask for an admin" 403 (fst (mine (request target) admin));
+  check int "a PAT cannot read personal answers" 403 (fst (mine (request target) pat));
+  check int "ambiguous keeper" 400 (fst (mine (request target ^ "&keeper=" ^ stranger) worker));
+  check int "ambiguous question" 400 (fst (mine (request target ^ "&ask=" ^ withdrawn) worker));
+  let status, body = mine (request target) worker in
+  check int "owner answer" 200 status;
+  let json = Yojson.Safe.from_string body in
+  let open Yojson.Safe.Util in
+  check (list string) "answer metadata only"
+    ["answered_at";"ask_id";"asked_at";"keeper";"selections"] (List.sort String.compare (keys json));
+  check string "answer Keeper" target (member "keeper" json |> to_string);
+  check string "answer request" ask_id (member "ask_id" json |> to_string);
+  let selections = member "selections" json |> to_list in
+  check (list string) "question identities" ["first"; "second"; "third"]
+    (List.map (fun selection -> member "question_id" selection |> to_string) selections);
+  check (list string) "answer kinds" ["chose";"wrote";"skipped"]
+    (List.map (fun selection -> member "kind" selection |> to_string) selections);
+  check (list (list string)) "only choice ids" [["c1"]; []; []]
+    (List.map (fun s ->
+       check (list string) "never free text" ["choice_ids";"kind";"question_id"] (List.sort String.compare (keys s));
+       member "choice_ids" s |> to_list |> List.map to_string) selections)
+
 let check_gate_scope ~base_path ~(fx : Masc_test_rbac_fixture.t) ~send ~target ~stranger =
   let module Queue = Keeper_approval_queue in
   let module Outcome = Keeper_approval_queue_result in
@@ -225,9 +287,14 @@ let check_gate_scope ~base_path ~(fx : Masc_test_rbac_fixture.t) ~send ~target ~
       rows
   in
   let submit keeper_name =
+    let input = `Assoc
+        [ "provider_id", `String "atlassian"
+        ; "remote_name", `String "addCommentToJiraIssue"
+        ; "arguments", `Assoc [ "provider_id", `String "unrelated"; "private", `String keeper_name ]
+        ] in
+    let tool_name = if String.equal keeper_name admin_keeper then "publish" else "identity_call" in
     Queue.submit_pending ~origin:Keeper_approval_origin.unavailable
-      ~keeper_name ~tool_name:"publish" ~base_path ~call_summary:None
-      ~input:(`Assoc ["private", `String keeper_name]) ()
+      ~keeper_name ~tool_name ~base_path ~call_summary:None ~input ()
     |> ok Outcome.storage_error_to_string |> ignore
   in
   Fun.protect ~finally:Queue.For_testing.reset_runtime_state (fun () ->
@@ -239,6 +306,19 @@ let check_gate_scope ~base_path ~(fx : Masc_test_rbac_fixture.t) ~send ~target ~
       (fst (get personal (Masc_test_rbac_fixture.pat_headers fx.worker_pat)));
     let own = read (personal ^ "?force=1") worker in
     check_rows ~inputs:false [target] own;
+    let check_identity expected json =
+      let open Yojson.Safe.Util in
+      let targets = member "identity_operations" json |> to_list in
+      check (list string) "visible identity operation" [expected]
+        (List.map (fun op -> member "keeper" op |> to_string) targets);
+      let op = List.hd targets in
+      check (list string) "tool labels only" ["approval_id"; "keeper"; "provider_id"; "remote_name"]
+        (keys op |> List.sort String.compare);
+      check string "outer provider only" "atlassian" (member "provider_id" op |> to_string);
+      check string "remote operation" "addCommentToJiraIssue" (member "remote_name" op |> to_string)
+    in
+    check_identity target own;
+    check_identity stranger (read operators admin);
     check bool "no workspace rules" true (Yojson.Safe.Util.member "approval_rules" own = `List []);
     check string "no rule store read" "unavailable"
       Yojson.Safe.Util.(member "approval_rules_state" own |> member "state" |> to_string);
@@ -503,14 +583,15 @@ sources=[]
     check int "member cannot read operator traffic" 403 status;
     (* A personal timeline cannot inherit installation or operator rows,
        even through a cursor or the administrator's own personal view. *)
-    let mine path headers =
-      send ~meth:"GET" ~path:("/api/v1/external-activity/mine" ^ path) ~headers ~body:"" in
+    let workspace path headers =
+      send ~meth:"GET" ~path:("/api/v1/external-activity" ^ path) ~headers ~body:"" in
+    let mine path headers = workspace ("/mine" ^ path) headers in
     let worker = Masc_test_rbac_fixture.worker_headers fx in
+    let activity_owner name = match External_activity.keeper name with
+      | None -> fail "fixture Keeper has no activity owner"
+      | Some owner -> owner in
     let observe name =
-      let owner = match External_activity.keeper name with
-        | None -> fail "fixture Keeper has no activity owner"
-        | Some owner -> owner in
-      External_activity.observe ~base_path ~owner ~key:("chat-" ^ name) ~at:(float_of_int now)
+      External_activity.observe ~base_path ~owner:(activity_owner name) ~key:("chat-" ^ name) ~at:(float_of_int now)
         (Chat { channel=Slack {team_id=None}; room=Some "design"; interaction=Message }) in
     observe target;
     observe stranger;
@@ -523,6 +604,39 @@ sources=[]
     check (list string) "admin personal view excludes worker, operator and installation" [] (mine_names admin);
     check int "an installation cursor cannot enter a personal page" 400
       (fst (mine ("?before=" ^ Yojson.Safe.Util.(member "id" receipt |> to_string)) worker));
+    let pat = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+    if protocol = Config.Masc_v1 then
+      check_answer_scope ~base_path ~workspace ~mine ~worker ~admin ~pat ~target ~stranger;
+    let settled name =
+      External_activity.observe_settlement ~base_path ~owner:(activity_owner name)
+        ~approval_id:"timeline-wait" ~tool:"github_get_pr_info" ~asked_at:110. ~at:120.
+        Keeper_chat_events.Answered_approve in
+    settled target;
+    settled stranger;
+    let decisions get headers expected =
+      let status, body = get "/decisions" headers in
+      check int "decision history" 200 status;
+      let open Yojson.Safe.Util in
+      let page = Yojson.Safe.from_string body in
+      check string "decision schema" "masc.tool_decisions.v1" (member "schema" page |> to_string);
+      let entries = member "entries" page |> to_list in
+      check (list string) "only authorized decisions" expected
+        (List.map (fun row -> member "keeper" row |> to_string) entries);
+      List.iter (fun row ->
+        check (list string) "decision metadata only"
+          ["approval_id"; "asked_at"; "id"; "keeper"; "outcome"; "tool"; "ts"]
+          (List.sort String.compare (keys row));
+        check string "decision outcome" "approve" (member "outcome" row |> to_string)) entries;
+      entries in
+    ignore (decisions mine worker [target]);
+    ignore (decisions mine admin []);
+    let operator_rows = decisions workspace admin [stranger] in
+    let operator_cursor = Yojson.Safe.Util.(member "id" (List.hd operator_rows) |> to_string) in
+    check int "operator decision cursor refused in personal history" 400
+      (fst (mine ("/decisions?before=" ^ operator_cursor) worker));
+    check int "decision history rejects traffic filters" 400 (fst (mine "/decisions?webhooks=hidden" worker));
+    check int "member cannot read workspace decisions" 403 (fst (workspace "/decisions" worker));
+    check int "a PAT cannot read personal decisions" 403 (fst (mine "/decisions" pat));
     let calls keeper = "/calls?keeper=" ^ keeper ^ "&limit=50" in
     check int "owner cannot read operator calls" 403 (fst (mine (calls stranger) worker));
     check int "administrator does not own another person's Keeper" 403 (fst (mine (calls target) admin));

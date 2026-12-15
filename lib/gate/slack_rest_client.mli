@@ -295,6 +295,9 @@ val parse_conversations_history_response :
     [im:history] or [mpim:history]). *)
 
 type conversations_replies_ok = conversations_history_ok
+(** For replies, [has_more] reports whether [next_cursor] can be followed.
+    A nonempty cursor takes precedence over the time-based flag. A response
+    claiming more messages without a usable cursor is [Other]. *)
 
 val build_conversations_replies_request :
   token:string ->

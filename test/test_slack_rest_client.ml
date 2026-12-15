@@ -354,6 +354,52 @@ let test_parse_conversations_replies_page () =
            check string "reply text" "reply" reply.R.text
        | messages -> failf "expected two messages, got %d" (List.length messages))
 
+let test_replies_page_continuation () =
+  let replies tail =
+    R.parse_conversations_replies_response ~status:200
+      ~body:({|{"ok":true,"messages":[],|} ^ tail ^ "}")
+  in
+  let cursor = {|"response_metadata":{"next_cursor":"ab+/="}|} in
+  let last = {|"response_metadata":{"next_cursor":""}|} in
+  let check_page tail expected =
+    match replies tail with
+    | Error e -> failf "unexpected error: %a" R.pp_error e
+    | Ok page ->
+        check (option string) "next cursor" expected page.R.next_cursor;
+        check bool "cursor continuation" (Option.is_some expected) page.R.has_more
+  in
+  check_page ({|"has_more":false,|} ^ cursor) (Some "ab+/=");
+  check_page cursor (Some "ab+/=");
+  check_page last None;
+  check_page {|"has_more":false,"response_metadata":{"next_cursor":null}|} None;
+  check_page ({|"has_more":false,|} ^ last) None;
+  List.iter (fun tail ->
+      match replies tail with
+      | Error (R.Other _) -> ()
+      | Ok _ | Error _ -> failf "unusable continuation: %s" tail)
+    [ {|"has_more":true|}; {|"has_more":true,|} ^ last;
+      {|"has_more":true,"response_metadata":{"next_cursor":" "}|};
+      {|"has_more":false,"response_metadata":{"next_cursor":27}|} ];
+  (* The history poller handles time and cursor markers independently. *)
+  List.iter (fun (body, more, next) ->
+      match R.parse_conversations_history_response ~status:200 ~body with
+      | Error e -> failf "history: %a" R.pp_error e
+      | Ok page ->
+          check bool "history time marker" more page.R.has_more;
+          check (option string) "history cursor" next page.R.next_cursor)
+    [ {|{"ok":true,"messages":[],"has_more":true}|}, true, None;
+      {|{"ok":true,"messages":[],"has_more":false,"response_metadata":{"next_cursor":"ab+/="}}|},
+      false, Some "ab+/=" ]
+
+let test_replies_require_status_and_message_ts () =
+  List.iter (fun body ->
+      match R.parse_conversations_replies_response ~status:200 ~body with
+      | Error (R.Other _) -> ()
+      | Ok _ | Error _ -> fail "malformed page must be Other, not a Slack refusal")
+    [ {|{"messages":[],"has_more":false}|};
+      {|{"ok":"false","messages":[],"has_more":false}|};
+      {|{"ok":true,"messages":[{"ts":""}],"has_more":false}|} ]
+
 let test_parse_conversations_replies_errors () =
   (match
      R.parse_conversations_replies_response ~status:200
@@ -371,10 +417,7 @@ let test_parse_conversations_replies_errors () =
   (match R.parse_conversations_replies_response ~status:429 ~body:"too many" with
    | Error (R.Http_status { code; _ }) -> check int "status" 429 code
    | Ok _ | Error _ -> fail "non-2xx must be Http_status");
-  (* As for conversations.history, a page that does not say whether more
-     follow is refused, not read as the last page. Slack's docs show has_more
-     only in an example where it is true; whether it is ever omitted is
-     checked on the first real read. *)
+  (* A page with neither a cursor marker nor has_more gives no end signal. *)
   (match
      R.parse_conversations_replies_response ~status:200
        ~body:{|{"ok":true,"messages":[{"ts":"1.2"}]}|}
@@ -643,6 +686,10 @@ let () =
             test_build_conversations_replies_request_omits_unset_optionals;
           test_case "a page keeps thread_ts, author, text and cursor" `Quick
             test_parse_conversations_replies_page;
+          test_case "replies follow a usable cursor and preserve history markers" `Quick
+            test_replies_page_continuation;
+          test_case "unreadable replies are not Slack refusals" `Quick
+            test_replies_require_status_and_message_ts;
           test_case "errors keep Slack's code, status and missing ts" `Quick
             test_parse_conversations_replies_errors;
         ] );

@@ -754,6 +754,20 @@ test("a station break gives no rewind to a new listener, channel switch, stop or
   }
 });
 
+test("a station break from before tab return does not witness the first fresh voice", async () => {
+  for (const elapsed of [2, 8]) {
+    const r = receiver();
+    r.radio.sync(bridge(98));
+    r.radio.onVisible();
+    r.radio.sync(station(100 + elapsed, voice(20, elapsed)));
+    await flush();
+    r.decodes.shift()(speech(20));
+    await flush();
+    assert.equal(r.starts[0].offset, elapsed);
+    r.radio.stop();
+  }
+});
+
 test("recovery from a station break starts the live song without a speech delay", async () => {
   const { radio, decodes, starts, advance, audio } = receiver();
   // A late join has no preceding observation of the handoff.

@@ -3033,7 +3033,7 @@
       observeSoloistExit(onAir, seg);
       const buffered = updateVoiceBuffer(onAir, seg);
       const recovery = !onAir.continuity && seg?.kind === "voice" ? prior?.beforeBreak : null;
-      const last = (!awaitingFirstSnapshot && recovery) || prior;
+      const last = recovery && awaitingFirstSnapshot ? null : recovery || prior;
       const witnessed = Boolean(opts?.download || (last
         && (last.id === seg?.id ? last.witnessed : last.now <= seg?.started_at)));
       observation = stamp && { ...stamp, witnessed };
@@ -3060,7 +3060,7 @@
         // A new line after the preceding live deck is a handoff, even if
         // its first snapshot is also the first poll after regaining focus.
         const previous = snapshotBeforeReturn?.playing;
-        const handoff = previous && previous.id === activeSegId && seg && seg.id !== previous.id;
+        const handoff = !recovery && previous && previous.id === activeSegId && seg && seg.id !== previous.id;
         restoredVoice = handoff ? null : (seg || stage)?.id ?? null;
         resumeProvider = false;
         if (!restartDirect && directAudioPlaying && !directAnnounced && seg?.id === activeSegId

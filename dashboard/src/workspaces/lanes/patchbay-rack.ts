@@ -284,6 +284,7 @@ export interface PatchbayRackProps {
   readonly canWrite: boolean
   readonly goals?: readonly GoalItem[]
   readonly keeperNames?: readonly string[]
+  readonly personalKeepers?: ReadonlySet<string>
   readonly refreshToken?: number
   readonly transport?: PatchbayTransport
   readonly initialSnapshot?: PatchbaySnapshot
@@ -1210,6 +1211,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   // Relay can join a read after a receipt to a request sent before it.
   const requestedRead = useRef<'refresh' | { readonly takenId: string } | null>(null)
   const [refreshAfterPreset, setRefreshAfterPreset] = useState(false)
+  const portsDuringApply = useRef<readonly PatchbayAddonPort[] | undefined>(undefined)
   const rereads = usePatchbayLiveReread(transport, (res) => {
     if (!mountedRef.current) return
     const request = requestedRead.current
@@ -1227,6 +1229,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
     // A read between the group writes and the patch write is partial.
     // Never let it tear down the sheet and expose a different editable patch.
     if (presetSheetOpen && saving && (request === null || request === 'refresh')) {
+      // Still honor a port withdrawal before the next write.
+      if (res.ok) portsDuringApply.current = res.value.availableAddons
       requestedRead.current = null
       setLoading(false)
       setRefreshAfterPreset(true)
@@ -1625,7 +1629,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const isLocked = Boolean(
     draft !== null && patchRequiresOperatorAuthority(draft) && !props.isAdmin,
   )
-  const isReadOnly = inWalkthrough ? draft === null : (!props.canWrite || isLocked || draft === null)
+  // For a bound preset the displayed jacks are examples, not an editable draft.
+  const bindingPreview = activePreset?.outputBinding !== undefined
+  const isReadOnly = inWalkthrough ? draft === null : (!props.canWrite || isLocked || bindingPreview || draft === null)
   // With no patch yet, the first cable starts an unsaved one.
   const canStartDraft = draft === null && props.canWrite && !inWalkthrough && snapshot !== null && !loading
   const permitsEdit = !isReadOnly || canStartDraft
@@ -1635,6 +1641,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const shapeLocked = isReadOnly || viewing
   const editBlockedReason = canBeginCable
     ? null
+    : bindingPreview
+      ? '출력 예시입니다. 이 프리셋 적용에서 실제 출력을 고른 뒤 저장한 패치를 편집하세요.'
     : practice !== null
       ? '케이블을 선택해 신호 경로를 확인하세요. 코스 1에서 직접 연결할 수 있습니다.'
     : permitsEdit
@@ -2147,9 +2155,11 @@ export function PatchbayRack(input: PatchbayRackProps) {
     showPresetSheet && props.isAdmin ? activePreset : null, snapshot?.availableAddons ?? [],
     epoch, saving, () => setPresetChoices(new Map()),
   )
-  const outputBlocked = !!activePreset?.outputBinding && !outputs?.patch
+  const outputBlocked = bindingPreview && (!outputs?.patch || outputs.stale)
+  const personal = (name: string) => bindingPreview && props.personalKeepers?.has(name)
   const roster = showPresetSheet && props.isAdmin && snapshot !== null
-    ? presetRoster(liveGroups, snapshot.refusedGroups, outputs?.groups ?? activePreset.groups, workspaceKeeperNames, canJoinGroup, presetChoices)
+    ? presetRoster(liveGroups, snapshot.refusedGroups, outputs?.groups ?? activePreset.groups,
+        workspaceKeeperNames, name => canJoinGroup(name) && !personal(name), presetChoices)
     : null
   const groupReadBlocked = props.isAdmin && (roster === null || roster.unread.length > 0)
 
@@ -2209,9 +2219,17 @@ export function PatchbayRack(input: PatchbayRackProps) {
       }
     }
 
+    portsDuringApply.current = undefined
+    const readyForWrite = () => {
+      if (!outputs || outputs.stillCurrent(portsDuringApply.current)) return true
+      setRefreshAfterPreset(true)
+      failPresetApply('방송국 또는 역할 출력이 바뀌었거나 확인되지 않아 적용을 멈췄습니다. 연결과 배정을 다시 확인하세요.')
+      return false
+    }
     if (roster !== null) {
       const missingSpecs = roster.creating
       for (let i = 0; i < missingSpecs.length; i += 1) {
+        if (!readyForWrite()) return
         const spec = missingSpecs[i]!
         setPresetProgress(`그룹 생성 중 (${i + 1}/${missingSpecs.length})…`)
         const gRes = await transport.saveGroup({
@@ -2238,6 +2256,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       if (assignKeepers) {
         const toAssign = roster.moves
         for (let i = 0; i < toAssign.length; i += 1) {
+          if (!readyForWrite()) return
           const [keeperName, groupId] = toAssign[i]!
           if (transport.setKeeperGroup === undefined) {
             failPresetApply('Keeper 배정 API가 준비되지 않았습니다')
@@ -2259,6 +2278,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       }
     }
 
+    if (!readyForWrite()) return
     setPresetProgress('패치 저장 중…')
     const rawPatch = outputs?.patch ??
       (draft !== null && draft.id === activePreset.patch.id ? draft : activePreset.patch)
@@ -6097,8 +6117,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
             ${roster !== null && roster.groups.length > 0 && html`
               <${PresetRoles}
                 roster=${roster}
-                saving=${saving}
-                disabledNote=${KEEPER_WITHOUT_PROFILE_NOTE}
+                saving=${saving || outputBlocked}
+                disabledNote=${(name: string) => personal(name)
+                  ? '개인 Keeper는 이 일반 패치에서 초대를 받을 수 없습니다.' : KEEPER_WITHOUT_PROFILE_NOTE}
                 onChange=${setPresetChoices}
               />
             `}

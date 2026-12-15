@@ -1185,8 +1185,11 @@ writes to the programme queue.
    The preset suggests groups for `floor`, `discuss` and `check`. Map your own installed outputs to
    any of those groups or leave them disconnected. Only selected groups are used. Existing groups
    keep their configuration and members. Assigning a Keeper moves it out of its previous group.
-   Review the saved, disabled patch for duplicate routes and trusted recipients before switching
-   it on. The studio is independent of preset 11. Neither applying nor enabling it starts a session.
+   This regular patch skips person-owned Keepers, so include an operator Keeper in each group.
+   Make sure each recipient sees the studio tools from only one Radio installation. Duplicate
+   tool names are unavailable to that Keeper. Check for duplicate routes and trusted recipients
+   before switching the saved, disabled patch on and saving again. The studio is independent
+   of preset 11. Neither applying nor enabling it starts a session.
    To wire manually, copy the address in **역할별 출력** and connect it to a Keeper inbox or a
    group's `dispatch_one` input. For example, an enabled patch with a `listening-team` group
    and an installation called `festival-lab` could include this cable.

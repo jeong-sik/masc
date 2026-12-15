@@ -1773,6 +1773,7 @@ describe('PatchbayRack DOM integration', () => {
     options: {
       readonly canWrite?: boolean
       readonly isAdmin?: boolean
+      readonly personalKeepers?: ReadonlySet<string>
       readonly savedCalls?: Array<{ id: string; toml: string }>
       readonly transport?: PatchbayTransport
     } = {},
@@ -1783,6 +1784,7 @@ describe('PatchbayRack DOM integration', () => {
           isAdmin: options.isAdmin ?? true,
           canWrite: options.canWrite ?? true,
           initialSnapshot: snapshot,
+          personalKeepers: options.personalKeepers,
           transport: options.transport ?? makeMockTransport(options.savedCalls ?? []),
         }),
         { container },
@@ -3049,7 +3051,7 @@ describe('PatchbayRack DOM integration', () => {
     expect(container.querySelector('[data-testid="pb-preset-deck"]')?.textContent).toContain('source jack refused')
   })
 
-  it('binds private studio groups only to selected, produced outputs of the running station', async () => {
+  async function mountStudioSheet() {
     const saved: Array<{ id: string; toml: string }> = []
     const transport = makeMockTransport(saved)
     const outputs = ['studio-check', 'studio-outdoors', 'studio-broken', 'studio-unknown', 'script_review']
@@ -3074,7 +3076,7 @@ describe('PatchbayRack DOM integration', () => {
     await mountRack({ ...blankRackSnapshot(), availableAddons: [{
       runId: 'east', installationId: 'festival', outputs, actions: [], inPorts: [], outPorts: outputs,
       outJacks: outputs.map(id => ({ jack: `addon:east/festival.out.${id}`, produced: id !== 'studio-broken' })),
-    }] }, { transport })
+    }] }, { transport, personalKeepers: new Set(['r-2']) })
     for (const id of ['pb-preset-menu-btn', 'pb-preset-preset-radio-studio', 'pb-preset-apply']) {
       await act(async () => { fireEvent.click(q(id)!) })
     }
@@ -3084,10 +3086,17 @@ describe('PatchbayRack DOM integration', () => {
       const station = panel.getByRole('combobox', { name: '방송국' }) as HTMLSelectElement
       fireEvent.change(station, { target: { value: station.options[1]!.value } })
     }
+    return { submit, selectStation, panel, publish, inventory, transport, saved }
+  }
+
+  it('binds private studio groups only to selected, produced outputs of the running station', async () => {
+    const { submit, selectStation, panel, publish, inventory, transport, saved } = await mountStudioSheet()
     expect(submit().disabled).toBe(true)
-    expect(panel.getByText(/\[studio.floor\]/)).toBeTruthy()
+    expect((q('patchbay-toggle-enabled') as HTMLButtonElement).disabled).toBe(true)
+    expect(panel.getByText(/\[studio\.floor\]/)).toBeTruthy()
     selectStation()
     expect(panel.getAllByRole('combobox')).toHaveLength(3)
+    expect((q('pb-preset-keeper-r-2') as HTMLSelectElement).disabled).toBe(true)
     expect((panel.getByLabelText('studio-check') as HTMLSelectElement).value).toBe('studio-editors')
     fireEvent.change(q('pb-preset-keeper-r-1')!, { target: { value: 'studio-editors' } })
     expect(q('pb-preset-sheet-skip')).toBeTruthy()
@@ -3114,7 +3123,31 @@ describe('PatchbayRack DOM integration', () => {
     expect(saved[0]!.toml).toContain('enabled = false')
     expect(saved[0]!.toml).toContain('operator_authority = false')
     expect(saved[0]!.toml.match(/\[\[cables\]\]/g)).toHaveLength(1)
-    resourceCache.clearAll()
+    act(() => { resourceCache.clearAll() })
+  })
+
+  it.each(['group', 'assignment'])('stops a studio apply if the worker changes during the %s write', async step => {
+    const { submit, selectStation, publish, inventory, transport } = await mountStudioSheet()
+    selectStation()
+    fireEvent.change(q('pb-preset-keeper-r-1')!, { target: { value: 'studio-editors' } })
+    const replace = () => publish({ ...inventory, instances: [{ ...inventory.instances[0]!, incarnation: 'replacement' }] })
+    if (step === 'group') {
+      vi.mocked(transport.saveGroup).mockImplementationOnce(async input => {
+        await replace()
+        return ok({ kind: 'saved', group: { ...input, members: [], outJacks: [], requiredIdentities: [] } })
+      })
+    } else {
+      vi.mocked(transport.setKeeperGroup!).mockImplementationOnce(async (keeperName, groupId) => {
+        await replace()
+        return ok({ kind: 'updated', keeperName, groupId })
+      })
+    }
+    await act(async () => { fireEvent.click(submit()) })
+    expect(transport.saveGroup).toHaveBeenCalledTimes(1)
+    expect(transport.setKeeperGroup).toHaveBeenCalledTimes(step === 'group' ? 0 : 1)
+    expect(transport.savePatch).not.toHaveBeenCalled()
+    expect(q('pb-preset-sheet-error')?.textContent).toContain(step === 'group' ? '그룹 생성 1개' : 'Keeper 배정 1명')
+    act(() => { resourceCache.clearAll() })
   })
 
   it('stops applying a preset when someone else just created its group', async () => {

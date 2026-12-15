@@ -8099,26 +8099,38 @@ test("a retired YouTube slot keeps its cut through Tune In and a second late pol
 });
 
 test("the first Tune In after focus cannot use an expired card in place of a fresh response", async t => {
-  const r = videoReceiver();
-  t.after(() => r.radio.stop());
-  const track = { source: "youtube", video: "X".repeat(11) };
-  const slot = remaining => ordinary(remaining, { track, started_at: 100, ends_at: 220 });
-  r.radio.sync(slot(12));
-  await flush();
-  r.advance(12.25);
-  const late = slot(1);
-  r.radio.sync(late);
-  await flush();
-  r.radio.onVisible();
-  r.radio.toggleTune();
-  r.advance(.1);
-  r.radio.toggleTune();
-  r.radio.sync(late, .1);
-  await flush();
-  assert.deepEqual(r.loads, [108]);
-  r.radio.sync(slot(30));
-  await flush();
-  assert.deepEqual(r.loads, [108, 90]);
+  for (const expiry of ["poll", "error", "ready"]) {
+    const r = videoReceiver({ delayReady: expiry === "ready" });
+    t.after(() => r.radio.stop());
+    const track = { source: "youtube", video: "X".repeat(11) };
+    const slot = remaining => ordinary(remaining, { track, started_at: 100, ends_at: 220 });
+    r.radio.sync(slot(12));
+    await flush();
+    const initial = expiry === "ready" ? [] : [108];
+    if (expiry === "error") r.playing(108);
+    r.advance(expiry === "poll" ? 12.25 : 11.5);
+    const late = slot(3);
+    r.radio.sync(late);
+    await flush();
+    if (expiry !== "poll") {
+      r.advance(.75);
+      if (expiry === "error") r.failed(5);
+      else r.ready();
+      await flush();
+    }
+    r.radio.onVisible();
+    r.radio.toggleTune();
+    r.advance(.1);
+    r.radio.toggleTune();
+    r.radio.sync(late, expiry === "poll" ? .1 : .85);
+    await flush();
+    assert.deepEqual(r.loads, initial, expiry);
+    r.radio.sync(slot(30));
+    await flush();
+    if (expiry === "ready") r.ready();
+    await flush();
+    assert.deepEqual(r.loads, [...initial, 90], expiry);
+  }
 });
 
 test("a changed recording can recover in the same YouTube slot after an old error", async t => {

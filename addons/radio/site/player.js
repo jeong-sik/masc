@@ -902,6 +902,11 @@
     listening?.reset();
     standaloneFailures.clear();
     activeStageYtId = null;
+    // The poll, a failed frame and a late onReady can all notice the cut.
+    // A cached Tune In card can survive the deck even across a tab return.
+    if (lastSyncOnAir && videoCut && performance.now() >= videoCut.deadline) {
+      expiredVideoCards.add(lastSyncOnAir);
+    }
     lastSyncOnAir = null;
     if (!keepBuffer) discardNextVoice();
     ytRetry = pendingYouTubeRetry;
@@ -911,9 +916,6 @@
   }
 
   function retireExpiredTrack(onAir) {
-    // A tab return can reset the clock after the deck has been retired.
-    // The app may still offer this exact card before the first fresh poll.
-    if (onAir?.playing?.track?.video) expiredVideoCards.add(onAir);
     // A user gesture can wake the tab before the interval's timer fires.
     const pendingCut = intervalTimer !== null;
     retireAudio(awaitingHandoff(onAir, true));

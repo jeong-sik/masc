@@ -35,6 +35,7 @@ class PublicReceiverTests(unittest.IsolatedAsyncioTestCase):
         self.now = 1797210000.0
         self.start = self.now
         self.mode = "live"
+        self.one_play_per_day = False
         self.backchannel = None
         self.pending = asyncio.Event()
         self.release = asyncio.Event()
@@ -86,7 +87,8 @@ class PublicReceiverTests(unittest.IsolatedAsyncioTestCase):
             if req.path == "/station":
                 start = self.start + (80 if ch == "cinema" else -30)
                 return web.json_response({
-                    "station": {"name": "Test", "timezone": "Asia/Seoul", "mode": self.mode},
+                    "station": {"name": "Test", "timezone": "Asia/Seoul", "mode": self.mode,
+                                "one_play_per_day": self.one_play_per_day},
                     "selected_channel": ch,
                     "channels": [{"id": key, "name": key.upper(), "frequency": key, "schedule_mode": "scheduled",
                                   "state": "live" if key == "main" else "off_schedule"} for key in ("main", "cinema")],
@@ -181,6 +183,16 @@ class PublicReceiverTests(unittest.IsolatedAsyncioTestCase):
             self.finish.set()
             for resp in streams:
                 resp.close()
+
+    async def test_receiver_without_air_log_uses_only_spoken_ids_on_a_no_repeat_day(self):
+        self.one_play_per_day = True
+        self.assertTrue((await (await self.get("/station")).json())["station"]["one_play_per_day"])
+        await self.origin.close()
+        self.now += 3
+        state = await (await self.get()).json()
+        self.assertTrue(state["continuity"])
+        self.assertIsNone(state["playing"]["music_after"])
+        self.assertEqual(await (await self.get(state["playing"]["audio_url"])).read(), b"ID3" + b"ID" * 100)
 
     async def test_existing_and_new_listeners_share_approved_break_then_rejoin_now(self):
         self.assertEqual((await (await self.get()).json())["playing"]["id"], "spoken")

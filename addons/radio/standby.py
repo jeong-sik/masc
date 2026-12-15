@@ -110,10 +110,10 @@ class Standby:
                 continue
             if source == TrackSource.VAULT and not self.vault:
                 continue
-            rows = self.store.list_tracks(source=source, limit=200)
+            rows = self.store.list_tracks(source=source, limit=200, exclude=self._reserved)
             secrets.SystemRandom().shuffle(rows)
             for track in sorted(rows, key=lambda t: t["id"] in self.recent_tracks):
-                if track["seconds"] <= 0 or track["id"] in self._reserved:
+                if track["seconds"] <= 0:
                     continue
                 if track["id"] in previous:
                     repeats.append(track)
@@ -146,10 +146,10 @@ class Standby:
         return None
 
     def _plan_track(self, current: dict | None, now: float):
-        # A host may reserve a song after the file was prepared.
-        reserved = self._reserved_tracks(self.channel, now)
-        if reserved != self._reserved:
-            self._reserved = reserved
+        # The catalog can change while a host prepares an introduction.
+        # At the cut, replan in time to play a different eligible track.
+        reserved = self._reserved_tracks(self.channel, now) if current is None else None
+        if reserved is not None and reserved != self._reserved:
             self._reset_track()
         if self.track_task and self.track_task.done():
             task, self.track_task = self.track_task, None
@@ -166,6 +166,7 @@ class Standby:
             return
         self._planned_for = segment_id
         self.track = self.alternate = None
+        self._reserved = reserved if reserved is not None else self._reserved_tracks(self.channel, now)
         files = []
         for track in self._candidates(current.get("track_id") if current else None, now):
             if track["source"] in (TrackSource.LOCAL, TrackSource.VAULT):
@@ -257,6 +258,10 @@ class Standby:
                     or self.store.next_queued(self.channel) or panel_blocks(self.channel)):
                 return None
             if track:
+                # The presenter may have reserved this song during preparation.
+                if track["id"] in self._reserved_tracks(self.channel, now):
+                    self._reset_track()
+                    return None
                 duration = float(track["seconds"])
                 if until is not None:
                     duration = min(duration, until - now)

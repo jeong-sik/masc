@@ -21,7 +21,7 @@ import stat
 import subprocess
 import threading
 import time
-from typing import TypeVar
+from typing import Callable, TypeVar
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -735,9 +735,12 @@ class TrackSearcher:
 
     async def _mixed_catalog(
         self, rows: list[dict], label: str, shortlist: int, vault: MediaVault | None,
+        excluded: set[str] | None = None,
     ) -> list[dict]:
         """Verify station audio before truncating. Keep vault DB reads on their owning thread."""
-        await asyncio.to_thread(rows.sort, key=lambda row: _suggestion_rank(label, row))
+        await asyncio.to_thread(rows.sort, key=lambda row: (
+            bool(excluded and row["id"] in excluded), _suggestion_rank(label, row),
+        ))
         kept = []
         for row in rows:
             if len(kept) >= shortlist and not _matches_label(label, row):
@@ -768,13 +771,19 @@ class TrackSearcher:
         allow_live_youtube: bool = True,
         vault: MediaVault | None = None,
         country: str = "US",
+        rotation: Callable[[], set[str]] | None = None,
     ) -> list[dict]:
         lim = max(1, min(int(limit), 20))
         q = query.strip()
         if not q:
             return []
 
-        recently = self.store.recently_played_track_ids(channel=channel)
+        recently = rotation() if rotation else self.store.recently_played_track_ids(channel=channel)
+
+        def annotate(items):
+            # A provider may just have registered a new edition of today's song.
+            used = rotation() if rotation else recently
+            return [{**tr, "recently_played": tr["id"] in used} for tr in items]
 
         # Direct YouTube URL / video ID lookup
         direct_vid = video_id(q)
@@ -782,12 +791,12 @@ class TrackSearcher:
         if direct_vid and source in ("all", "youtube"):
             existing = self.store.get_track(direct_vid)
             if existing:
-                return [{**existing, "recently_played": existing["id"] in recently}]
+                return annotate([existing])
             if allow_live_youtube and self.allow_youtube:
                 meta = await asyncio.to_thread(self._verify_youtube_url_sync, direct_vid)
                 if meta:
                     committed = self._commit_youtube_candidates([meta], actor)
-                    return [{**tr, "recently_played": tr["id"] in recently} for tr in committed]
+                    return annotate(committed)
             if is_explicit_yt_url:
                 return []
 
@@ -796,12 +805,12 @@ class TrackSearcher:
         if direct_sp and source in ("all", "spotify"):
             existing = self.store.get_track(direct_sp)
             if existing:
-                return [{**existing, "recently_played": existing["id"] in recently}]
+                return annotate([existing])
             if self.allow_live_network:
                 meta = await asyncio.to_thread(self._verify_spotify_oembed_sync, direct_sp)
                 if meta:
                     committed = self._commit_spotify_candidates([meta], actor)
-                    return [{**tr, "recently_played": tr["id"] in recently} for tr in committed]
+                    return annotate(committed)
             return []
 
         # Direct Apple Music URL / apple:<id> lookup (verifies live via public zero-auth iTunes Lookup!)
@@ -811,12 +820,12 @@ class TrackSearcher:
         if direct_apple and source in ("all", "apple_music"):
             existing = self.store.get_track(f"apple:{direct_apple}")
             if existing:
-                return [{**existing, "recently_played": existing["id"] in recently}]
+                return annotate([existing])
             if self.allow_live_network:
                 meta = await asyncio.to_thread(self._verify_apple_lookup_sync, direct_apple, _safe_country(country))
                 if meta:
                     committed = self._commit_apple_candidates([meta], actor)
-                    return [{**tr, "recently_played": tr["id"] in recently} for tr in committed]
+                    return annotate(committed)
             return []
 
         # Direct SoundCloud URL lookup (verifies live via public zero-auth SoundCloud oEmbed!)
@@ -825,7 +834,7 @@ class TrackSearcher:
             sc_id = f"sc:{identity('radio-sc-v1', direct_sc)[:32]}"
             existing = self.store.get_track(sc_id)
             if existing:
-                return [{**existing, "recently_played": existing["id"] in recently}]
+                return annotate([existing])
             if self.allow_live_network:
                 meta = await asyncio.to_thread(self._verify_soundcloud_oembed_sync, direct_sc)
                 if meta:
@@ -841,7 +850,7 @@ class TrackSearcher:
                             added_by=actor,
                         )
                     if saved:
-                        return [{**saved, "recently_played": saved["id"] in recently}]
+                        return annotate([saved])
             return []
 
         # 1. Local catalog matches (shared station catalog across all sources)
@@ -858,7 +867,12 @@ class TrackSearcher:
         shortlist = min(lim * 2, 40)
         mixed = source == "all"
         if mixed:
-            catalog = await self._mixed_catalog(self.store.matching_tracks(q), norm_q, shortlist, vault)
+            catalog = await self._mixed_catalog(self.store.matching_tracks(q), norm_q, shortlist, vault,
+                                                recently if rotation else None)
+        elif rotation:
+            matches = self.store.matching_tracks(q, source=src_filter)
+            matches.sort(key=lambda row: row["id"] in recently)
+            catalog = matches[:shortlist]
         else:
             catalog = self.store.list_tracks(query=q, source=src_filter, limit=shortlist)
         full_query = mixed and (
@@ -945,7 +959,7 @@ class TrackSearcher:
 
         # Group by source and round-robin interleave unplayed first, then recently_played,
         # so source="all" always delivers genuine multi-source variety instead of one provider monopolizing!
-        annotated = [{**tr, "recently_played": tr["id"] in recently} for tr in by_id.values()]
+        annotated = annotate(by_id.values())
         if source == "all":
             preferred_order = ("spotify", "apple_music", "youtube", "soundcloud", "vault", "local")
 

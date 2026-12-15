@@ -48,7 +48,7 @@ class Rotation:
     @classmethod
     def parse(cls, row: dict, *, rendered: bool = False):
         common = {"kind", "title", "notice", "channels", "months", "starts_at", "ends_at", "minute"}
-        fields = {"sha256", "seconds", "music_after"} if rendered else {
+        fields = {"sha256", "seconds", "music_after", "original_sha256"} if rendered else {
             "mood", "original_sha256", "station_owned", "excerpt_seconds",
         }
         if set(row) - common - fields:
@@ -126,6 +126,7 @@ class StationClip:
     duration: float
     music_after: float | None
     rotation: Rotation = Rotation()
+    original_sha256: str | None = None
 
 
 @dataclass(frozen=True)
@@ -224,12 +225,18 @@ class StationBreaks:
 
     def select(self, channel: str, *, music: bool, remaining: float | None,
                now: float, tz, timed: bool = False, last_slot: float | None = None,
-               recent_timed: set[str] | None = None, preferred: StationClip | None = None) -> StationClip | None:
+               recent_timed: set[str] | None = None, preferred: StationClip | None = None,
+               played: frozenset[str] | None = None) -> StationClip | None:
         history = self.recent.setdefault((channel, music), [])
         valid = []
         for clip in self.eligible(channel, now, tz):
             if (clip.music_after is not None) != music or (clip.rotation.minute is not None) != timed:
                 continue
+            if music and played and (clip.filename in played or clip.original_sha256 in played):
+                # Only the music onset consumes today's turn. An introduction
+                # just before local midnight may lead to tomorrow's music.
+                if datetime.fromtimestamp(now + clip.music_after, tz).date() == datetime.fromtimestamp(now, tz).date():
+                    continue
             if timed:
                 slot = clip.rotation.due_at(now, tz)
                 if (slot is None or (last_slot is not None and slot <= last_slot)
@@ -301,8 +308,13 @@ def load_breaks_document(doc: dict, data_dir: Path, audio_dir: Path, *,
                   else Rotation("original" if offset is not None else "bumper"))
         if (policy.kind == "original") != (offset is not None):
             raise ValueError("Only an introduced original may contain music")
+        source = row.get("original_sha256")
+        if "original_sha256" in row and (
+            offset is None or not isinstance(source, str) or not re.fullmatch(r"[a-f0-9]{64}", source)
+        ):
+            raise ValueError("Expected an original recording digest for introduced music")
         clip = StationClip(plain(row.get("title"), 120), spoken(row.get("notice"), 480),
-                           f"station-{digest}.mp3", duration, offset, policy)
+                           f"station-{digest}.mp3", duration, offset, policy, source)
         audio = read_private_file(data_dir / "station-breaks" / f"{digest}.mp3", max_bytes=MAX_MP3_BYTES)
         if not audio or hashlib.sha256(audio).hexdigest() != digest:
             raise ValueError("Station recording differs from its prepared audio")

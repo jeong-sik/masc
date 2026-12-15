@@ -210,6 +210,8 @@ async def main():
         else:
             clips.append(dict(sha256=sha, title=title, notice=notice, seconds=length, music_after=offset,
                               kind=kind, **schedule))
+            if kind == "original":
+                clips[-1]["original_sha256"] = digest
         print(kind, title, round(length, 2), flush=True)
     if listener:
         if not clips or len({c["digest"] for c in clips}) != len(clips):

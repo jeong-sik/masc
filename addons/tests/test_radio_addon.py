@@ -4801,6 +4801,72 @@ models = ["runtime", "eleven_flash_v2_5"]
             await reload_station_breaks(self.air, self.data_dir, rev)
             load.assert_called_once()
 
+    def daily_breaks(self):
+        self.cfg_path.write_text(self.cfg_path.read_text().replace(
+            "[station]", "[station]\none_play_per_day = true", 1))
+        self.config.reload_strict()
+        self._add_breaks()
+        source = "a" * 64
+        variants = [StationClip("Theme", "Intro", name, 37, 6, Rotation("original"), source)
+                    for name in ("station-original.mp3", "station-edit.mp3")]
+        (self.store.audio_dir / variants[1].filename).write_bytes(b"ID3EDIT")
+        self.air.breaks = StationBreaks(self.store.audio_dir, self.air.breaks.short + variants)
+        return source
+
+    async def test_one_play_per_day_follows_the_original_across_edits_shows_and_restarts(self):
+        self.now = _kst_ts(9, 10)
+        source = self.daily_breaks()
+        await self.air.tick()
+        music = await self.finish_current()
+        self.assertEqual(self.store.music_offset(music), 6)
+        self.assertEqual(self.store.station_music_since("main", self.now, music["ends_at"], self.now + 5), [])
+        heard = [(music["audio_file"], source)]
+        self.assertEqual(self.store.station_music_since("main", self.now, music["ends_at"], self.now + 6), heard)
+        self.assertEqual(self.store.station_music_since("cinema", self.now, music["ends_at"], self.now + 6), [])
+        reopened = RadioStore(self.store.state_dir)
+        try:
+            self.assertEqual(reopened.station_music_since("main", self.now, music["ends_at"], music["ends_at"]), heard)
+        finally:
+            reopened.close()
+        self.air.breaks.recent.clear()
+        self.now = _kst_ts(20)
+        await self.air.tick()
+        self.assertIsNone(self.store.music_offset(self.store.current_segment("main")))
+        self.assertIsNone(self.store.music_offset(await self.finish_current()))
+        self.now = _kst_ts(23, 59) + 60
+        await self.air.tick()
+        first = self.store.current_segment("main")
+        if self.store.music_offset(first) is None:
+            first = await self.finish_current()
+        self.assertEqual(self.store.music_offset(first), 6)
+
+    async def test_interrupting_the_station_intro_leaves_the_music_eligible(self):
+        self.daily_breaks()
+        await self.air.tick()
+        music = await self.finish_current()
+        self.now += 2
+        self.store.finish_segment(music["id"], SegmentStatus.SKIPPED, self.now)
+        await self.air.tick()
+        self.assertIsNone(self.store.music_offset(self.store.current_segment("main")))
+        self.assertEqual(self.store.music_offset(await self.finish_current()), 6)
+
+    async def test_same_original_cannot_return_via_vault_or_pinned_local_recording(self):
+        source = self.daily_breaks()
+        local_id = "local:" + "c" * 64
+        self.cfg_path.write_text(self.cfg_path.read_text() + (
+            f'\n[[recordings]]\ntracks = ["{local_id}", "{self.track["id"]}"]\n'
+            f'local_sha256 = {{ "{local_id}" = "{source}" }}\n'
+        ))
+        self.config.reload_strict()
+        await self.air.tick()
+        music = await self.finish_current()
+        self.now = music["ends_at"]
+        await self.air.tick()
+        for track in ("vault:" + source, local_id, self.track["id"]):
+            self.assertTrue(self.air.scripts.played_today("main", track, self.now))
+        self.now = music["started_at"] - 1
+        self.assertTrue(self.air.scripts.played_today("main", "vault:" + source, self.now))
+
     async def test_station_notice_and_announced_original_cover_even_an_unassigned_show(self):
         self._add_breaks()
         await self.air.tick(self.now)

@@ -132,6 +132,7 @@ CREATE TABLE IF NOT EXISTS tracks (
 );
 CREATE INDEX IF NOT EXISTS idx_tracks_added ON tracks(added_at DESC);
 CREATE INDEX IF NOT EXISTS idx_tracks_source_added ON tracks(source, added_at DESC);
+CREATE INDEX IF NOT EXISTS idx_tracks_song ON tracks(artist COLLATE NOCASE, title COLLATE NOCASE);
 
 CREATE TABLE IF NOT EXISTS segments (
     id TEXT PRIMARY KEY,
@@ -175,6 +176,12 @@ CREATE INDEX IF NOT EXISTS idx_segments_active_track ON segments(track_id)
 CREATE INDEX IF NOT EXISTS idx_segments_thread ON segments(thread_id, created_at);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_segments_one_playing ON segments(channel) WHERE status = 'playing';
 
+CREATE TABLE IF NOT EXISTS track_air_credits (
+    segment_id TEXT PRIMARY KEY REFERENCES segments(id) ON DELETE CASCADE,
+    artist TEXT NOT NULL,
+    title TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS track_intros (
     track_segment_id TEXT PRIMARY KEY REFERENCES segments(id),
     intro_segment_id TEXT NOT NULL REFERENCES segments(id)
@@ -186,6 +193,7 @@ CREATE TABLE IF NOT EXISTS station_plays (
     category TEXT NOT NULL,
     slot REAL,
     valid_until REAL,
+    original_sha256 TEXT,
     UNIQUE(channel, slot)
 );
 
@@ -517,6 +525,8 @@ class RadioStore:
             columns = {row["name"] for row in self.db.execute("PRAGMA table_info(panel_asks)")}
             if "callout_guest" not in columns:
                 self.db.execute("ALTER TABLE panel_asks ADD COLUMN callout_guest TEXT")
+            if "original_sha256" not in {r["name"] for r in self.db.execute("PRAGMA table_info(station_plays)")}:
+                self.db.execute("ALTER TABLE station_plays ADD COLUMN original_sha256 TEXT")
             segment_columns = {c["name"] for c in self.db.execute("PRAGMA table_info(segments)")}
             if "standby_fill" not in segment_columns:
                 # No evidence identifies Auto DJ on older rows. A station
@@ -1006,23 +1016,22 @@ class RadioStore:
         row = self.db.execute("SELECT * FROM tracks WHERE id = ?", (track_id,)).fetchone()
         return self._row_to_track(row)
 
-    def list_tracks(self, *, query: str = "", source: str | None = None, limit: int = 40) -> list[dict]:
+    def list_tracks(self, *, query: str = "", source: str | None = None, limit: int = 40,
+                    exclude: set[str] | None = None) -> list[dict]:
         lim = max(1, min(int(limit), 200))
-        needle = normalize_text(query)
-        if not needle:
-            if source:
-                rows = self.db.execute(
-                    "SELECT * FROM tracks WHERE source = ? ORDER BY added_at DESC LIMIT ?",
-                    (source, lim),
-                ).fetchall()
-            else:
-                rows = self.db.execute(
-                    "SELECT * FROM tracks ORDER BY added_at DESC LIMIT ?",
-                    (lim,),
-                ).fetchall()
-            return [self._row_to_track(r) for r in rows]
-
-        return self.matching_tracks(query, source=source)[:lim]
+        if normalize_text(query):
+            matches = self.matching_tracks(query, source=source)
+            return [t for t in matches if not exclude or t["id"] not in exclude][:lim]
+        filters, params = [], []
+        if source:
+            filters.append("source=?")
+            params.append(source)
+        if exclude:
+            filters.append("id NOT IN (SELECT value FROM json_each(?))")
+            params.append(json.dumps(sorted(exclude)))
+        where = " WHERE " + " AND ".join(filters) if filters else ""
+        rows = self.db.execute(f"SELECT * FROM tracks{where} ORDER BY added_at DESC LIMIT ?", (*params, lim))
+        return [self._row_to_track(row) for row in rows]
 
     def matching_tracks(self, query: str, *, source: str | None = None) -> list[dict]:
         """Return ranked rows so mixed searches can filter unavailable files before truncating."""
@@ -1344,6 +1353,11 @@ class RadioStore:
             # start, a station break and a receiver poll must not consume a turn.
             if row["kind"] == SegmentKind.TRACK:
                 self.db.execute(
+                    """INSERT INTO track_air_credits(segment_id, artist, title)
+                       SELECT s.id, t.artist, t.title FROM segments s JOIN tracks t ON t.id=s.track_id
+                       WHERE s.id=?""", (seg_id,),
+                )
+                self.db.execute(
                     """INSERT INTO meta(key, value) VALUES(?, '1')
                        ON CONFLICT(key) DO UPDATE SET value = value + 1""",
                     (f"interval_rotation:{row['channel']}",),
@@ -1429,6 +1443,13 @@ class RadioStore:
     def attach_intro(self, track_segment_id: str, intro_segment_id: str):
         self.db.execute("INSERT INTO track_intros VALUES (?,?)", (track_segment_id, intro_segment_id))
 
+    def song_for_intro(self, channel: str, intro: str) -> tuple[str, str] | None:
+        row = self.db.execute(
+            """SELECT s.id, s.track_id FROM track_intros t JOIN segments s ON s.id=t.track_segment_id
+               WHERE t.intro_segment_id=? AND s.channel=? AND s.status='queued'""", (intro, channel),
+        ).fetchone()
+        return (row["id"], row["track_id"]) if row else None
+
     def requested_song_after(self, channel: str, intro_id: str) -> tuple[str, float] | None:
         """Look only at queued songs paired with this introduction on this channel."""
         row = self.db.execute(
@@ -1508,10 +1529,22 @@ class RadioStore:
                  WHERE p.channel=? AND p.slot IS NOT NULL AND s.started_at>?""", (channel, since),
         )}
 
-    def record_station_play(self, seg: dict, category: str, slot: float | None, expires: float | None):
+    def station_music_since(self, channel: str, since: float, until: float, now: float) -> list[tuple[str, str | None]]:
+        rows = self.db.execute(
+            """SELECT DISTINCT s.audio_file, p.original_sha256 FROM interludes i
+               JOIN segments s ON s.id=i.segment_id JOIN station_plays p ON p.segment_id=i.segment_id
+               WHERE i.music_at>=? AND i.music_at<? AND i.music_at<s.ends_at AND s.channel=?
+                 AND (s.status!='playing' OR i.music_at<=?)
+                 AND p.category='original' AND s.started_at IS NOT NULL""", (since, until, channel, now),
+        )
+        return [(r[0], r[1]) for r in rows]
+
+    def record_station_play(self, seg: dict, category: str, slot: float | None, expires: float | None,
+                            *, original_sha256: str | None = None):
         self.db.execute(
-            "INSERT INTO station_plays(segment_id, channel, category, slot, valid_until) VALUES (?,?,?,?,?)",
-            (seg["id"], seg["channel"], category, slot, expires),
+            """INSERT INTO station_plays(segment_id, channel, category, slot, valid_until, original_sha256)
+               VALUES (?,?,?,?,?,?)""",
+            (seg["id"], seg["channel"], category, slot, expires, original_sha256),
         )
 
     def music_offset(self, segment: dict) -> float | None:
@@ -1647,6 +1680,35 @@ class RadioStore:
             ),
         ).fetchall()
         return [self._row_to_segment(r) for r in rows]
+
+    def same_song_ids(self, ids: set[str]) -> set[str]:
+        """Group identical catalog artist/title credits for rotation only, never for playback rights."""
+        if not ids:
+            return set()
+        rows = self.db.execute(
+            """SELECT other.id FROM json_each(?) wanted JOIN tracks t ON t.id=wanted.value
+               JOIN tracks other ON other.artist=t.artist COLLATE NOCASE AND other.title=t.title COLLATE NOCASE
+               WHERE t.artist<>'' AND t.title<>''""", (json.dumps(sorted(ids)),),
+        )
+        return ids.union(r[0] for r in rows)
+
+    def aired_tracks(self, channel: str, since: float, until: float) -> set[str]:
+        """All aired IDs plus releases matching the credits at the actual start."""
+        rows = self.db.execute(
+            """SELECT s.track_id, t.id FROM segments s
+               LEFT JOIN track_air_credits c ON c.segment_id=s.id
+               LEFT JOIN tracks t ON t.artist=c.artist COLLATE NOCASE AND t.title=c.title COLLATE NOCASE
+               WHERE s.channel=? AND s.kind='track' AND s.started_at>=? AND s.started_at<?
+                 AND s.started_at<s.ends_at""", (channel, since, until),
+        )
+        return {track_id for row in rows for track_id in row if track_id}
+
+    def scheduled_tracks(self, channel: str) -> set[str]:
+        rows = self.db.execute(
+            "SELECT track_id FROM segments WHERE channel=? AND kind='track' AND status IN ('queued','playing')",
+            (channel,),
+        )
+        return {r[0] for r in rows if r[0]}
 
     def recently_played_track_ids(self, channel: str = "main", *, hours: float = 12.0, now: float | None = None) -> set[str]:
         cid = slug(channel, "channel")

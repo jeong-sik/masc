@@ -1,0 +1,179 @@
+(* TUI read model for GraphQL [Query.keepers].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [keepers_roster_graphql_query.ml] and
+   [keepers_roster_graphql_query.mli].
+
+   [query_variables] carry nullable [fresh] and [name] omitted from the
+   variables JSON when [None].
+
+   Do NOT attach an [adapter.ocaml] to union types here:
+   [Planning_graphql_normalize] rewrites GraphQL union objects
+   [{"__typename":"T", ...}] into atdgen's native [["T", {...}]] form before
+   decoding (RFC #57418 §3.4). *)
+
+type keeper_attention_state = [
+  | Attention_clear <json name="CLEAR">
+  | Attention_retrying <json name="RETRYING">
+  | Attention_blocked <json name="BLOCKED">
+] <ocaml repr="classic">
+
+type keeper_path_rest_status = [
+  | Path_rest_serving <json name="SERVING">
+  | Path_rest_resting <json name="RESTING">
+] <ocaml repr="classic">
+
+type keeper_context_provenance = [
+  | Provenance_measured <json name="MEASURED">
+  | Provenance_estimated <json name="ESTIMATED">
+  | Provenance_unavailable <json name="UNAVAILABLE">
+] <ocaml repr="classic">
+
+type keeper_preparation_requirement = [
+  | Req_runtime_check <json name="RUNTIME_CHECK_REQUIRED">
+  | Req_sandbox_check <json name="SANDBOX_CHECK_REQUIRED">
+  | Req_declaration_invalid <json name="DECLARATION_INVALID">
+] <ocaml repr="classic">
+
+type keeper_brief_meta = {
+  sandbox_profile <json name="sandboxProfile"> : string;
+}
+
+type keeper_attention = {
+  attention_state <json name="state"> : keeper_attention_state;
+}
+
+type keeper_last_failure = {
+  failure_cause <json name="cause"> : string;
+  failure_at_unix <json name="atUnix"> : float nullable;
+}
+
+type keeper_path_rest = {
+  path_rest_status <json name="status"> : keeper_path_rest_status;
+  path_rest_runtime_id <json name="runtimeId"> : string;
+  release_at <json name="releaseAt"> : float nullable;
+  release_basis <json name="releaseBasis"> : string nullable;
+}
+
+type keeper_turn_failure_streak = {
+  streak_count <json name="count"> : int;
+  streak_since <json name="since"> : float nullable;
+}
+
+type keeper_recent_turn_slot = {
+  starts_at <json name="startsAt"> : int;
+  ok : int;
+  rested : int;
+  failed : int;
+  scheduled : int;
+  reacted : int;
+  chat : int;
+  own : int;
+  unknown : int;
+}
+
+type keeper_recent_turns = {
+  known_since <json name="knownSince"> : float;
+  slots : keeper_recent_turn_slot list;
+}
+
+type keeper_context_observation = {
+  context_ratio <json name="contextRatio"> : float nullable;
+  context_tokens <json name="contextTokens"> : int nullable;
+  context_max <json name="contextMax"> : int nullable;
+  provenance : keeper_context_provenance;
+  estimated_context_ratio <json name="estimatedContextRatio"> : float nullable;
+  metrics_unavailable_reason <json name="metricsUnavailableReason"> : string nullable;
+  observed_at <json name="observedAt"> : string nullable;
+  absolute_turn <json name="absoluteTurn"> : int nullable;
+}
+
+type keeper_effective_meta_error = {
+  error_message <json name="message"> : string;
+}
+
+type keeper_roster_declared = {
+  declared_name <json name="name"> : string;
+  preparation_requirements <json name="preparationRequirements"> : keeper_preparation_requirement list;
+  declared_candle_balance_milli <json name="candleBalanceMilli"> : string nullable;
+}
+
+type keeper_roster_unreadable = {
+  unreadable_name <json name="name"> : string;
+  effective_meta_error <json name="effectiveMetaError"> : keeper_effective_meta_error;
+  persisted_meta <json name="persistedMeta"> : keeper_brief_meta nullable;
+  unreadable_candle_balance_milli <json name="candleBalanceMilli"> : string nullable;
+}
+
+type keeper_roster_ready = {
+  ready_name <json name="name"> : string;
+  group : string nullable;
+  meta : keeper_brief_meta;
+  phase : string;
+  health : string;
+  paused : bool;
+  next_action <json name="nextAction"> : string nullable;
+  last_failure <json name="lastFailure"> : keeper_last_failure nullable;
+  runtime_blocker_summary <json name="runtimeBlockerSummary"> : string nullable;
+  runtime_blocker_signature <json name="runtimeBlockerSignature"> : string nullable;
+  attention : keeper_attention;
+  runtime_lane_observation_json <json name="runtimeLaneObservationJson"> : string nullable;
+  runtime_path_rest <json name="runtimePathRest"> : keeper_path_rest;
+  operator_disposition <json name="operatorDisposition"> : string nullable;
+  operator_disposition_reason <json name="operatorDispositionReason"> : string nullable;
+  failing_since <json name="failingSince"> : float nullable;
+  turn_failure_streak <json name="turnFailureStreak"> : keeper_turn_failure_streak nullable;
+  recent_turns <json name="recentTurns"> : keeper_recent_turns nullable;
+  keepalive_running <json name="keepaliveRunning"> : bool;
+  activation_mode <json name="activationMode"> : string;
+  runtime_id <json name="runtimeId"> : string;
+  context : keeper_context_observation;
+  ready_candle_balance_milli <json name="candleBalanceMilli"> : string nullable;
+}
+
+type keeper_roster_row = [
+  | KeeperRosterDeclared <json name="KeeperRosterDeclared"> of keeper_roster_declared
+  | KeeperRosterReady <json name="KeeperRosterReady"> of keeper_roster_ready
+  | KeeperRosterUnreadable <json name="KeeperRosterUnreadable"> of keeper_roster_unreadable
+] <ocaml repr="classic">
+
+type keeper_candle_off = {
+  off_status <json name="status"> : string;
+}
+
+type keeper_candle_disabled = {
+  disabled_status <json name="status"> : string;
+  disabled_reason <json name="reason"> : string;
+}
+
+type keeper_candle_ready = {
+  ready_status <json name="status"> : string;
+  issued_milli <json name="issuedMilli"> : string;
+  burned_milli <json name="burnedMilli"> : string;
+  circulating_milli <json name="circulatingMilli"> : string;
+}
+
+type keeper_candle_observation = [
+  | KeeperCandleOff <json name="KeeperCandleOff"> of keeper_candle_off
+  | KeeperCandleDisabled <json name="KeeperCandleDisabled"> of keeper_candle_disabled
+  | KeeperCandleReady <json name="KeeperCandleReady"> of keeper_candle_ready
+] <ocaml repr="classic">
+
+type keeper_roster_page = {
+  observer_instance_id <json name="observerInstanceId"> : string;
+  keepers : keeper_roster_row list;
+  total : int;
+  truncated : bool;
+  page_name <json name="name"> : string nullable;
+  candle : keeper_candle_observation nullable;
+}
+
+type query_variables = {
+  fresh : bool nullable;
+  name : string nullable;
+}
+
+type query_root = {
+  keepers : keeper_roster_page;
+}

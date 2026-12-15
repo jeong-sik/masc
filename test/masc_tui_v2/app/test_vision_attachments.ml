@@ -1172,13 +1172,14 @@ let make_att suffix name : Wire_attachment.t =
 let fleet_with_alpha_and_beta () =
   let mk_keeper name =
     Printf.sprintf
-      {|{"name": "%s", "health": "healthy", "paused": false, "keepalive_running": true, "activation_mode": "autonomous", "runtime_id": "claude.sonnet"}|}
+      {|{"__typename":"KeeperRosterReady","name":"%s","group":null,"meta":{"sandboxProfile":"docker"},"phase":"","health":"healthy","paused":false,"nextAction":null,"lastFailure":null,"runtimeBlockerSummary":null,"runtimeBlockerSignature":null,"attention":{"state":"CLEAR"},"runtimeLaneObservationJson":null,"runtimePathRest":{"status":"SERVING","runtimeId":"","releaseAt":null,"releaseBasis":null},"operatorDisposition":null,"operatorDispositionReason":null,"failingSince":null,"turnFailureStreak":null,"recentTurns":null,"keepaliveRunning":true,"activationMode":"autonomous","runtimeId":"claude.sonnet","context":{"contextRatio":null,"contextTokens":null,"contextMax":null,"provenance":"UNAVAILABLE","estimatedContextRatio":null,"metricsUnavailableReason":"context_measurement_missing","observedAt":null,"absoluteTurn":null},"candleBalanceMilli":null}|}
       name
   in
   let json =
     Yojson.Safe.from_string
-      (Printf.sprintf {|{"keepers": [%s, %s]}|} (mk_keeper "alpha")
-         (mk_keeper "beta"))
+      (Printf.sprintf
+         {|{"data":{"keepers":{"observerInstanceId":"obs-1","keepers":[%s,%s],"total":2,"truncated":false,"name":null,"candle":null}}}|}
+         (mk_keeper "alpha") (mk_keeper "beta"))
   in
   match Wire_fleet.decode_keepers_roster ~observed_at:t0 json with
   | Error err -> fail ("decode_keepers_roster failed: " ^ err)

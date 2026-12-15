@@ -5,7 +5,11 @@ open Wire_common
 let ( let* ) = Result.bind
 
 let dashboard_shell_path = Dashboard_shell_graphql_query.get_path
-let dashboard_keepers_path = "/api/v1/gate/keepers?detailed=true&fresh=true"
+let dashboard_keepers_path =
+  Keepers_roster_graphql_query.get_path ~fresh:(Some true) ~name:None
+
+let dashboard_keeper_row_path ~keeper =
+  Keepers_roster_graphql_query.get_path ~fresh:(Some true) ~name:(Some keeper)
 let keepers_turns_path = Keeper_turns_graphql_query.get_path
 let fleet_stream_path = "/api/v1/stream/fleet"
 let keeper_chat_stream_path = "/api/v1/keepers/chat/stream"
@@ -645,16 +649,6 @@ let keeper_health_of_string raw =
   | "booting" | "starting" -> Some Keeper_booting
   | _ -> None
 
-(* The Keeper row's one fault verdict ([attention.state]): whether a fault
-   waits on a person or clears on the Keeper's next attempt. *)
-type keeper_attention = Attention_clear | Attention_retrying | Attention_blocked
-
-let keeper_attention_of_string = function
-  | "clear" -> Some Attention_clear
-  | "retrying" -> Some Attention_retrying
-  | "blocked" -> Some Attention_blocked
-  | _ -> None
-
 let activation_mode_of_string raw =
   match String.lowercase_ascii (String.trim raw) with
   | "manual" -> Some Activation_manual
@@ -1267,39 +1261,6 @@ let preview_update_belongs_to_turn (update : turn_preview_update) (turn : active
   String.equal update.owner_key
     (Sse_wire.keeper_turn_observation_key ~interrupt_token:turn.interrupt_token)
 
-let decode_active_turn json =
-  let* lane = decode_enum ~field:"lane" turn_lane_of_string json in
-  let* turn_ref = optional_nonblank_string json "turn_ref" in
-  let* started_at_unix = required_finite_float json "started_at_unix" in
-  let* interrupt_token = required_string_field json "interrupt_token" in
-  let* preview_observed_through = optional_int_field json "preview_observed_through" in
-  let* prev_obj = optional_object_field json "preview" in
-  let* preview =
-    match prev_obj with
-    | None -> Ok None
-    | Some pjson ->
-        let* p = decode_turn_preview pjson in
-        Ok (Some p)
-  in
-  let preview_revision = Option.bind preview (fun preview -> preview.revision) in
-  let* preview_observed_through =
-    match preview_observed_through with
-    | None -> Ok preview_revision
-    | Some value when value >= 0
-                      && Option.compare Int.compare preview_revision (Some value) <= 0 ->
-        Ok (Some value)
-    | Some _ -> Error "invalid preview observation revision"
-  in
-  Ok
-    {
-      lane;
-      turn_ref;
-      started_at_unix;
-      interrupt_token;
-      preview_observed_through;
-      preview;
-    }
-
 let gql_nonblank_opt raw =
   let trimmed = String.trim raw in
   if String.equal trimmed "" then None else Some trimmed
@@ -1545,18 +1506,29 @@ let keeper_turns_observer_instance_id json =
   | Error _ -> None
 
 
-let with_validated_turn_slot slot ~on_ok =
-  let* starts_at = required_int_field slot "starts_at" in
-  let count = required_nonnegative_int_field slot in
-  let* ok = count "ok" in
-  let* rested = count "rested" in
-  let* failed = count "failed" in
-  let* scheduled = count "scheduled" in
-  let* reacted = count "reacted" in
-  let* chat = count "chat" in
-  let* own = count "own" in
-  let* unknown = count "unknown" in
-  if starts_at mod turn_slot_seconds <> 0 then
+let rec turn_slots_strictly_ascending prev = function
+  | [] -> true
+  | (s : turn_slot) :: rest ->
+      s.starts_at > prev && turn_slots_strictly_ascending s.starts_at rest
+
+let decode_gql_turn_slot (slot : Keepers_roster_graphql_t.keeper_recent_turn_slot)
+    =
+  let starts_at = slot.starts_at in
+  let ok = slot.ok in
+  let rested = slot.rested in
+  let failed = slot.failed in
+  let scheduled = slot.scheduled in
+  let reacted = slot.reacted in
+  let chat = slot.chat in
+  let own = slot.own in
+  let unknown = slot.unknown in
+  if
+    ok < 0 || rested < 0 || failed < 0 || scheduled < 0 || reacted < 0
+    || chat < 0 || own < 0 || unknown < 0
+  then
+    Error
+      (Printf.sprintf "recent_turns slot %d contains negative count" starts_at)
+  else if starts_at mod turn_slot_seconds <> 0 then
     Error
       (Printf.sprintf "recent_turns slot %d is not on a half-hour boundary"
          starts_at)
@@ -1565,123 +1537,64 @@ let with_validated_turn_slot slot ~on_ok =
       (Printf.sprintf
          "recent_turns slot %d: causes do not add up to its outcomes" starts_at)
   else
-    on_ok ~starts_at ~ok ~rested ~failed ~scheduled ~reacted ~chat ~own ~unknown
+    Ok
+      {
+        starts_at;
+        ok;
+        rested;
+        failed;
+        scheduled;
+        reacted;
+        chat;
+        own;
+        unknown;
+      }
 
-let decode_turn_slot slot =
-  with_validated_turn_slot slot
-    ~on_ok:(fun ~starts_at ~ok ~rested ~failed ~scheduled ~reacted ~chat ~own
-                ~unknown ->
-      Ok
-        {
-          starts_at;
-          ok;
-          rested;
-          failed;
-          scheduled;
-          reacted;
-          chat;
-          own;
-          unknown;
-        })
-
-let validate_turn_slot_starts_at slot =
-  with_validated_turn_slot slot
-    ~on_ok:(fun ~starts_at ~ok:_ ~rested:_ ~failed:_ ~scheduled:_ ~reacted:_
-                ~chat:_ ~own:_ ~unknown:_ ->
-      Ok starts_at)
-
-let rec turn_slots_strictly_ascending prev = function
-  | [] -> true
-  | (s : turn_slot) :: rest ->
-      s.starts_at > prev && turn_slots_strictly_ascending s.starts_at rest
-
-let decode_turn_pulse json =
-  match optional_object_field json "recent_turns" with
-  | Error _ as err -> err
-  | Ok None -> Ok None
-  | Ok (Some rt) ->
-      let* known_since = required_nonnegative_float rt "known_since" in
-      let* raw_slots = optional_list_field rt "slots" in
-      let* slots = decode_list "recent_turns.slots" decode_turn_slot raw_slots in
+let decode_gql_turn_pulse
+    (rt : Keepers_roster_graphql_t.keeper_recent_turns option) =
+  match rt with
+  | None -> Ok None
+  | Some { known_since; slots = raw_slots } ->
+      let* known_since =
+        if Float.is_finite known_since && known_since >= 0.0 then
+          Ok known_since
+        else Error "recentTurns.knownSince must be a non-negative finite number"
+      in
+      let* slots = decode_list "recentTurns.slots" decode_gql_turn_slot raw_slots in
       if turn_slots_strictly_ascending min_int slots then
         Ok (Some { known_since; slots })
       else
         let oldest_first =
-          List.sort (fun (a : turn_slot) b -> Int.compare a.starts_at b.starts_at) slots
+          List.sort
+            (fun (a : turn_slot) (b : turn_slot) ->
+              Int.compare a.starts_at b.starts_at)
+            slots
         in
         let rec repeated = function
           | (a : turn_slot) :: (b :: _ as rest) ->
-              if a.starts_at = b.starts_at then Some a.starts_at else repeated rest
+              if a.starts_at = b.starts_at then Some a.starts_at
+              else repeated rest
           | [ _ ] | [] -> None
         in
         (match repeated oldest_first with
-         | Some starts_at ->
-             Error (Printf.sprintf "recent_turns holds slot %d twice" starts_at)
-         | None -> Ok (Some { known_since; slots = oldest_first }))
+        | Some starts_at ->
+            Error (Printf.sprintf "recent_turns holds slot %d twice" starts_at)
+        | None -> Ok (Some { known_since; slots = oldest_first }))
 
-(* Validate [recent_turns] without allocating [turn_slot] records or sorting
-   when timestamps are already strictly ascending (common server output). *)
-let validate_turn_pulse json =
-  match optional_object_field json "recent_turns" with
-  | Error _ as err -> err
-  | Ok None -> Ok ()
-  | Ok (Some rt) ->
-      let* _known_since = required_nonnegative_float rt "known_since" in
-      let* raw_slots = optional_list_field rt "slots" in
-      let seen : (int, unit) Hashtbl.t option ref = ref None in
-      let rec check prev idx = function
-        | [] -> Ok ()
-        | slot :: rest -> (
-            match validate_turn_slot_starts_at slot with
-            | Error msg ->
-                Error (Printf.sprintf "recent_turns.slots[%d]: %s" idx msg)
-            | Ok starts_at -> (
-                match !seen with
-                | Some tbl ->
-                    if Hashtbl.mem tbl starts_at then
-                      Error
-                        (Printf.sprintf "recent_turns holds slot %d twice"
-                           starts_at)
-                    else begin
-                      Hashtbl.add tbl starts_at ();
-                      check starts_at (idx + 1) rest
-                    end
-                | None ->
-                    if starts_at > prev then check starts_at (idx + 1) rest
-                    else if starts_at = prev then
-                      Error
-                        (Printf.sprintf "recent_turns holds slot %d twice"
-                           starts_at)
-                    else begin
-                      let tbl = Hashtbl.create (max 16 (idx + 8)) in
-                      let rec seed n = function
-                        | _ when n >= idx -> ()
-                        | s :: tl -> (
-                            match required_int_field s "starts_at" with
-                            | Ok ts ->
-                                Hashtbl.replace tbl ts ();
-                                seed (n + 1) tl
-                            | Error _ -> seed (n + 1) tl)
-                        | [] -> ()
-                      in
-                      seed 0 raw_slots;
-                      if Hashtbl.mem tbl starts_at then
-                        Error
-                          (Printf.sprintf "recent_turns holds slot %d twice"
-                             starts_at)
-                      else begin
-                        Hashtbl.add tbl starts_at ();
-                        seen := Some tbl;
-                        check starts_at (idx + 1) rest
-                      end
-                    end))
-      in
-      check min_int 0 raw_slots
+let parse_lane_observation_opt raw_opt =
+  match Option.bind raw_opt gql_nonblank_opt with
+  | None -> None
+  | Some s -> (
+      match Yojson.Safe.from_string s with
+      | `Assoc _ as obj -> Some obj
+      | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+          None
+      | exception Yojson.Json_error _ -> None)
 
-let decode_lane_turn_count ~observed_at json =
-  match optional_object_field json "runtime_lane_observation" with
-  | Error _ | Ok None -> Observed.unreported
-  | Ok (Some obs) -> (
+let decode_lane_turn_count_from_obs ~observed_at obs_opt =
+  match obs_opt with
+  | None -> Observed.unreported
+  | Some obs -> (
       match optional_object_field obs "turn" with
       | Error _ | Ok None -> Observed.unreported
       | Ok (Some turn_obj) -> (
@@ -1703,105 +1616,98 @@ let context_unavailable_reason_of_string = function
   | "input_provenance_unavailable" -> Some Context_input_provenance_unavailable
   | _ -> None
 
-(* The row carries Keeper_context_observation_projection's fields.
-   [context_provenance] says whether [context_ratio] measured a dispatched
-   request; any other provenance names the reason in
-   [context_metrics_unavailable_reason] and may carry an estimate. A row
-   without [context_provenance] is a server that reported no context. *)
-let decode_context_reading ~observed_at json =
-  if not (has_field json "context_provenance") then Ok Observed.unreported
-  else
-    let* provenance = required_nonblank_string json "context_provenance" in
-    match provenance with
-    | "measured" ->
-        let* tokens = required_int_field json "context_tokens" in
-        let* window = required_nullable_int_field json "context_max" in
-        let* ratio = optional_finite_float json "context_ratio" in
-        let* context = optional_object_field json "context" in
-        let* measured_at_unix, absolute_turn =
-          match context with
-          | None -> Ok (None, None)
-          | Some ctx ->
-              let* at = decode_optional_timestamp_unix ctx "observed_at" in
-              let* turn = optional_int_field ctx "absolute_turn" in
-              Ok (at, turn)
-        in
-        Ok
-          (Observed.known ~observed_at
-             (Context_measured
-                { ratio; tokens; window; absolute_turn; measured_at_unix }))
-    | "estimated" | "unavailable" ->
-        let* reason =
-          decode_enum ~field:"context_metrics_unavailable_reason"
-            context_unavailable_reason_of_string json
-        in
-        let* estimated_ratio =
-          optional_finite_float json "estimated_context_ratio"
-        in
-        Ok
-          (Observed.known ~observed_at
-             (Context_not_measured { reason; estimated_ratio }))
-    | other ->
-        Error (Printf.sprintf "unknown context_provenance value %S" other)
+let decode_gql_optional_finite_float ~field = function
+  | None -> Ok None
+  | Some f ->
+      let* v = gql_require_finite_float ~field f in
+      Ok (Some v)
 
-let decode_keeper_summary ~observed_at json =
-  let* name = required_nonblank_string json "name" in
-  let* group = optional_nonblank_string json "group" in
-  let* health = decode_enum ~field:"health" keeper_health_of_string json in
-  let* attention =
-    let* attention_obj = optional_object_field json "attention" in
-    match attention_obj with
-    | None -> Ok None
-    | Some obj ->
-        let* state = decode_enum ~field:"state" keeper_attention_of_string obj in
-        Ok (Some state)
+let decode_gql_context_reading ~observed_at
+    (ctx : Keepers_roster_graphql_t.keeper_context_observation) =
+  match ctx.provenance with
+  | Keepers_roster_graphql_t.Provenance_measured ->
+      let* tokens =
+        match ctx.context_tokens with
+        | Some n -> Ok n
+        | None -> Error "measured context requires contextTokens"
+      in
+      let* ratio =
+        decode_gql_optional_finite_float ~field:"contextRatio" ctx.context_ratio
+      in
+      let* measured_at_unix =
+        match Option.bind ctx.observed_at gql_nonblank_opt with
+        | None -> Ok None
+        | Some ts_raw ->
+            let* ts = parse_rfc3339_unix ts_raw in
+            Ok (Some ts)
+      in
+      Ok
+        (Observed.known ~observed_at
+           (Context_measured
+              {
+                ratio;
+                tokens;
+                window = ctx.context_max;
+                absolute_turn = ctx.absolute_turn;
+                measured_at_unix;
+              }))
+  | Keepers_roster_graphql_t.Provenance_estimated
+  | Keepers_roster_graphql_t.Provenance_unavailable ->
+      let* reason =
+        match
+          Option.bind ctx.metrics_unavailable_reason (fun s ->
+              context_unavailable_reason_of_string (String.trim s))
+        with
+        | Some r -> Ok r
+        | None ->
+            Error
+              "estimated/unavailable context requires a known metricsUnavailableReason"
+      in
+      let* estimated_ratio =
+        decode_gql_optional_finite_float ~field:"estimatedContextRatio"
+          ctx.estimated_context_ratio
+      in
+      Ok
+        (Observed.known ~observed_at
+           (Context_not_measured { reason; estimated_ratio }))
+
+let decode_gql_keeper_summary ~observed_at
+    (row : Keepers_roster_graphql_t.keeper_roster_ready) =
+  let* name = gql_require_nonblank ~field:"name" row.ready_name in
+  let group = Option.bind row.group gql_nonblank_opt in
+  let* base_health =
+    match keeper_health_of_string row.health with
+    | Some h -> Ok h
+    | None -> Error (Printf.sprintf "unknown health value %S" row.health)
   in
   (* A fault the Keeper's next attempt clears is its provider's, said where
      the provider is shown, so the fleet reads such a Keeper as recovering
      rather than failing. *)
   let health =
-    match (health, attention) with
-    | Keeper_failing, Some Attention_retrying -> Keeper_recovering
+    match (base_health, row.attention.attention_state) with
+    | Keeper_failing, Keepers_roster_graphql_t.Attention_retrying ->
+        Keeper_recovering
     | ( ( Keeper_healthy | Keeper_working | Keeper_idle | Keeper_degraded
         | Keeper_recovering | Keeper_failing | Keeper_paused | Keeper_offline
         | Keeper_booting ),
-        (Some (Attention_clear | Attention_retrying | Attention_blocked) | None) ) ->
-        health
+        Keepers_roster_graphql_t.(
+          Attention_clear | Attention_retrying | Attention_blocked) ) ->
+        base_health
   in
-  let* paused = required_bool_field json "paused" in
-  let* keepalive_running = required_bool_field json "keepalive_running" in
   let* activation_mode =
-    decode_enum ~field:"activation_mode" activation_mode_of_string json
+    match activation_mode_of_string row.activation_mode with
+    | Some m -> Ok m
+    | None ->
+        Error
+          (Printf.sprintf "unknown activationMode value %S" row.activation_mode)
   in
-  let* runtime_id = required_string_field json "runtime_id" in
-  let* model_id = optional_nonblank_string json "model_id" in
-  let* current_task_id = optional_nonblank_string json "current_task_id" in
-  let* context = decode_context_reading ~observed_at json in
-  let* total_turns_raw = observed_int ~observed_at json "total_turns" in
-  let total_turns =
-    match total_turns_raw with
-    | Observed.Value _ -> total_turns_raw
-    | Observed.Absent | Observed.Unreported | Observed.Loading _ | Observed.Failed _ -> (
-        match decode_lane_turn_count ~observed_at json with
-        | Observed.Value _ as v -> v
-        | Observed.Absent | Observed.Unreported | Observed.Loading _ | Observed.Failed _ ->
-            total_turns_raw)
-  in
-  let* last_turn_at_unix =
-    decode_optional_timestamp_unix json "last_turn_at_unix"
-  in
-  let* active_turn =
-    let* turn_obj = optional_object_field json "active_turn" in
-    match turn_obj with
-    | None -> Ok None
-    | Some obj ->
-        let* t = decode_active_turn obj in
-        Ok (Some t)
-  in
-  (* Validate recent_turns strictly so a malformed pulse fails roster decode;
+  let* context = decode_gql_context_reading ~observed_at row.context in
+  let obs_opt = parse_lane_observation_opt row.runtime_lane_observation_json in
+  let total_turns = decode_lane_turn_count_from_obs ~observed_at obs_opt in
+  (* Validate recentTurns strictly so a malformed pulse fails roster decode;
      actual 24h sparklines and sums are projected from [turn_pulses] against
      current wall time at render/selector time (Issue #54536). *)
-  let* () = validate_turn_pulse json in
+  let* _pulse = decode_gql_turn_pulse row.recent_turns in
   let company =
     match classify_company_single ~group name with
     | Some c -> c
@@ -1813,64 +1719,60 @@ let decode_keeper_summary ~observed_at json =
       group;
       company;
       health;
-      paused;
-      keepalive_running;
+      paused = row.paused;
+      keepalive_running = row.keepalive_running;
       activation_mode;
-      runtime_id;
-      model_id;
-      current_task_id;
+      runtime_id = row.runtime_id;
+      model_id = None;
+      current_task_id = None;
       context;
       total_turns;
-      last_turn_at_unix;
-      active_turn;
+      last_turn_at_unix = None;
+      active_turn = None;
     }
 
-(* The gate roster lists a keeper whose effective meta did not read as a row
-   with [name] and an [effective_meta_error] object but no health, runtime or
-   activation fields (Keeper_tool_surface_ops.keeper_list_error_row_json).
-   Such a row decodes apart from the summaries, so one broken keeper TOML
-   does not fail the whole roster. A keeper declared in config that has never
-   started is a row with [declaration_only = true] and the checks it still
-   needs (Keeper_declared_roster.to_json); it has no runtime fields either. *)
 type roster_row =
   | Roster_keeper of keeper_summary
   | Roster_unreadable of unreadable_keeper
   | Roster_declared of declared_keeper
 
-let decode_preparation_requirement = function
-  | `String "runtime_check_required" -> Ok Runtime_check_required
-  | `String "sandbox_check_required" -> Ok Sandbox_check_required
-  | `String "declaration_invalid" -> Ok Declaration_invalid
-  | `String other ->
-      Error (Printf.sprintf "unknown preparation_requirements value %S" other)
-  | bad -> field_type_error "preparation_requirements" "a string" bad
+let preparation_requirement_of_gql = function
+  | Keepers_roster_graphql_t.Req_runtime_check -> Runtime_check_required
+  | Keepers_roster_graphql_t.Req_sandbox_check -> Sandbox_check_required
+  | Keepers_roster_graphql_t.Req_declaration_invalid -> Declaration_invalid
 
-let decode_roster_row ~observed_at json =
-  let* declaration_only = optional_bool_field json "declaration_only" in
-  match declaration_only with
-  | Some true ->
-      let* name = required_nonblank_string json "name" in
-      let* codes = required_list_field json "preparation_requirements" in
-      let* requirements =
-        decode_list "preparation_requirements" decode_preparation_requirement
-          codes
+let decode_gql_roster_row ~observed_at = function
+  | Keepers_roster_graphql_t.KeeperRosterDeclared d ->
+      let* name = gql_require_nonblank ~field:"name" d.declared_name in
+      let requirements =
+        List.map preparation_requirement_of_gql d.preparation_requirements
       in
       Ok (Roster_declared { name; requirements })
-  | None | Some false -> (
-      let* meta_error = optional_object_field json "effective_meta_error" in
-      match meta_error with
-      | Some err ->
-          let* name = required_nonblank_string json "name" in
-          let* reason = required_string_field err "message" in
-          Ok (Roster_unreadable { name; reason })
-      | None ->
-          let* summary = decode_keeper_summary ~observed_at json in
-          Ok (Roster_keeper summary))
+  | Keepers_roster_graphql_t.KeeperRosterUnreadable u ->
+      let* name = gql_require_nonblank ~field:"name" u.unreadable_name in
+      Ok
+        (Roster_unreadable
+           { name; reason = u.effective_meta_error.error_message })
+  | Keepers_roster_graphql_t.KeeperRosterReady r ->
+      let* summary = decode_gql_keeper_summary ~observed_at r in
+      Ok (Roster_keeper summary)
 
-let decode_keepers_roster ~observed_at json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* items = required_list_field body "keepers" in
-  let* rows = decode_list "keepers" (decode_roster_row ~observed_at) items in
+let decode_keepers_roster_root json =
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  try
+    Ok
+      (Keepers_roster_graphql_j.query_root_of_string
+         (Yojson.Safe.to_string data))
+  with
+  | Atdgen_runtime.Oj_run.Error msg ->
+      Error ("keepers GraphQL decode failed: " ^ msg)
+  | Yojson.Json_error msg ->
+      Error ("keepers GraphQL JSON error: " ^ msg)
+
+let roster_of_page ~observed_at (page : Keepers_roster_graphql_t.keeper_roster_page) =
+  let* rows =
+    decode_list "keepers" (decode_gql_roster_row ~observed_at) page.keepers
+  in
   let keepers =
     List.filter_map
       (function
@@ -1894,6 +1796,10 @@ let decode_keepers_roster ~observed_at json =
   in
   Ok ({ keepers; unreadable; declared } : keepers_roster)
 
+let decode_keepers_roster ~observed_at json =
+  let* root = decode_keepers_roster_root json in
+  roster_of_page ~observed_at root.keepers
+
 let sandbox_profile_of_string raw =
   match String.lowercase_ascii (String.trim raw) with
   | "microvm" -> Profile_microvm
@@ -1901,107 +1807,42 @@ let sandbox_profile_of_string raw =
   | "docker" -> Profile_docker
   | other -> Profile_other other
 
-let decode_milli_string json key =
-  match member key json with
-  | `String s when not (String.equal (String.trim s) "") -> Ok (String.trim s)
-  | `Int i when i >= 0 -> Ok (Int.to_string i)
-  | bad -> field_type_error key "a non-negative milli string or integer" bad
-
-(* [candle] is Candle_observation.to_json: [status] names the ledger state and
-   only a ready ledger carries the supply amounts. *)
-let decode_candle_observation_opt body =
-  let* candle = optional_object_field body "candle" in
+let decode_gql_candle_observation_opt
+    (candle : Keepers_roster_graphql_t.keeper_candle_observation option) =
   match candle with
   | None -> Ok None
-  | Some cobj -> (
-      let* status = required_nonblank_string cobj "status" in
-      match status with
-      | "off" -> Ok (Some Candle_off)
-      | "disabled" ->
-          let* reason = required_string_field cobj "reason" in
-          Ok (Some (Candle_disabled { reason }))
-      | "ready" ->
-          let* issued_milli = decode_milli_string cobj "issued_milli" in
-          let* burned_milli = decode_milli_string cobj "burned_milli" in
-          let* circulating_milli =
-            decode_milli_string cobj "circulating_milli"
-          in
-          Ok
-            (Some
-               (Candle_ready { issued_milli; burned_milli; circulating_milli }))
-      | other -> Error (Printf.sprintf "unknown candle status value %S" other))
+  | Some (Keepers_roster_graphql_t.KeeperCandleOff _) -> Ok (Some Candle_off)
+  | Some (Keepers_roster_graphql_t.KeeperCandleDisabled { disabled_reason; _ }) ->
+      Ok (Some (Candle_disabled { reason = disabled_reason }))
+  | Some
+      (Keepers_roster_graphql_t.KeeperCandleReady
+         { issued_milli; burned_milli; circulating_milli; _ }) ->
+      let* issued_milli =
+        gql_require_nonblank ~field:"issuedMilli" issued_milli
+      in
+      let* burned_milli =
+        gql_require_nonblank ~field:"burnedMilli" burned_milli
+      in
+      let* circulating_milli =
+        gql_require_nonblank ~field:"circulatingMilli" circulating_milli
+      in
+      Ok
+        (Some
+           (Candle_ready { issued_milli; burned_milli; circulating_milli }))
 
-let extract_sandbox_profile_opt obj =
-  let direct =
-    match optional_nonblank_string obj "sandbox_profile" with
-    | Ok (Some s) -> Some (sandbox_profile_of_string s)
-    | Ok None | Error _ -> None
-  in
-  match direct with
-  | Some _ -> direct
-  | None -> (
-      match optional_object_field obj "meta" with
-      | Ok (Some meta) -> (
-          match optional_nonblank_string meta "sandbox_profile" with
-          | Ok (Some s) -> Some (sandbox_profile_of_string s)
-          | Ok None | Error _ -> None)
-      | Ok None | Error _ -> None)
-
-let extract_candle_balance_opt obj =
-  let parse_milli = function
-    | `Int i -> Some i
-    | `String s -> int_of_string_opt (String.trim s)
-    | `Float f when Float.is_finite f -> Some (Int.of_float f)
-    | `Null | `Bool _ | `Intlit _ | `Float _ | `Assoc _ | `List _ -> None
-  in
-  match parse_milli (member "candle_balance_milli" obj) with
-  | Some v -> Some v
-  | None -> (
-      match optional_object_field obj "candle" with
-      | Ok (Some c) -> parse_milli (member "balance_milli" c)
-      | Ok None | Error _ -> None)
+let parse_candle_balance_milli_opt raw_opt =
+  Option.bind raw_opt (fun s -> int_of_string_opt (String.trim s))
 
 let opt_str obj field =
   match optional_nonblank_string obj field with
   | Ok s -> s
   | Error _ -> None
 
-let opt_ts obj field =
-  match decode_optional_timestamp_unix obj field with
-  | Ok ts -> ts
-  | Error _ -> None
+let finite_float_opt = function
+  | Some f when Float.is_finite f -> Some f
+  | Some _ | None -> None
 
-(* A whole count above zero, and its start: a timestamp, or null when the
-   server does not know it. Any other shape is no streak -- not a streak of
-   zero, and not a streak whose start is not known. *)
-let extract_turn_failure_streak_opt obj =
-  match optional_object_field obj "turn_failure_streak" with
-  | Ok (Some streak) -> (
-      match
-        ( optional_int_field streak "count",
-          decode_optional_timestamp_unix streak "since" )
-      with
-      | Ok (Some count), Ok since_unix when count > 0 ->
-          Some { count; since_unix }
-      | (Ok (Some _) | Ok None | Error _), (Ok _ | Error _) -> None)
-  | Ok None | Error _ -> None
-
-let extract_runtime_path_rest_opt obj =
-  match optional_object_field obj "runtime_path_rest" with
-  | Ok (Some r) -> (
-      match (opt_str r "status", opt_str r "runtime_id") with
-      | Some status, Some runtime_id ->
-          Some
-            {
-              status;
-              runtime_id;
-              release_at_unix = opt_ts r "release_at";
-              release_basis = opt_str r "release_basis";
-            }
-      | None, _ | _, None -> None)
-  | Ok None | Error _ -> None
-
-let extract_lane_failures obj =
+let extract_lane_failures_from_obs obs_opt =
   let fault_of_json = function
     | `Assoc _ as f -> (
         match (opt_str f "kind", opt_str f "fact") with
@@ -2038,8 +1879,8 @@ let extract_lane_failures obj =
         in
         Some { attempt; runtime_id; dispatch; summary; api_candidate_fault }
   in
-  match optional_object_field obj "runtime_lane_observation" with
-  | Ok (Some obs) ->
+  match obs_opt with
+  | Some obs ->
       let ev =
         match optional_object_field obs "evidence" with
         | Ok (Some ev) -> ev
@@ -2068,30 +1909,62 @@ let extract_lane_failures obj =
         | Ok (Some _) | Ok None | Error _ -> []
       in
       from_failures @ from_terminal
-  | Ok None | Error _ -> []
+  | None -> []
 
-let extract_keeper_diagnostics obj =
+let extract_gql_keeper_diagnostics
+    (row : Keepers_roster_graphql_t.keeper_roster_ready) =
   let last_failure_cause, last_failure_at_unix =
-    match optional_object_field obj "last_failure" with
-    | Ok (Some lf) -> (opt_str lf "cause", opt_ts lf "at_unix")
-    | Ok None | Error _ -> (None, None)
+    match row.last_failure with
+    | Some lf ->
+        (gql_nonblank_opt lf.failure_cause, finite_float_opt lf.failure_at_unix)
+    | None -> (None, None)
   in
+  let turn_failure_streak =
+    match row.turn_failure_streak with
+    | Some { streak_count; streak_since } when streak_count > 0 ->
+        Some { count = streak_count; since_unix = finite_float_opt streak_since }
+    | Some _ | None -> None
+  in
+  let runtime_path_rest =
+    match gql_nonblank_opt row.runtime_path_rest.path_rest_runtime_id with
+    | None -> None
+    | Some runtime_id ->
+        let status =
+          match row.runtime_path_rest.path_rest_status with
+          | Keepers_roster_graphql_t.Path_rest_serving -> "serving"
+          | Keepers_roster_graphql_t.Path_rest_resting -> "resting"
+        in
+        Some
+          {
+            status;
+            runtime_id;
+            release_at_unix = finite_float_opt row.runtime_path_rest.release_at;
+            release_basis =
+              Option.bind row.runtime_path_rest.release_basis gql_nonblank_opt;
+          }
+  in
+  let obs_opt = parse_lane_observation_opt row.runtime_lane_observation_json in
   let d =
     {
-      phase = opt_str obj "phase";
-      failing_since_unix = opt_ts obj "failing_since";
-      turn_failure_streak = extract_turn_failure_streak_opt obj;
-      next_action = Option.map next_action_of_string (opt_str obj "next_action");
+      phase = gql_nonblank_opt row.phase;
+      failing_since_unix = finite_float_opt row.failing_since;
+      turn_failure_streak;
+      next_action =
+        Option.map next_action_of_string
+          (Option.bind row.next_action gql_nonblank_opt);
       last_failure_cause;
       last_failure_at_unix;
-      runtime_blocker_summary = opt_str obj "runtime_blocker_summary";
-      runtime_blocker_signature = opt_str obj "runtime_blocker_signature";
-      runtime_path_rest = extract_runtime_path_rest_opt obj;
-      lane_failures = extract_lane_failures obj;
+      runtime_blocker_summary =
+        Option.bind row.runtime_blocker_summary gql_nonblank_opt;
+      runtime_blocker_signature =
+        Option.bind row.runtime_blocker_signature gql_nonblank_opt;
+      runtime_path_rest;
+      lane_failures = extract_lane_failures_from_obs obs_opt;
       operator_disposition =
         Option.map operator_disposition_of_string
-          (opt_str obj "operator_disposition");
-      operator_disposition_reason = opt_str obj "operator_disposition_reason";
+          (Option.bind row.operator_disposition gql_nonblank_opt);
+      operator_disposition_reason =
+        Option.bind row.operator_disposition_reason gql_nonblank_opt;
     }
   in
   if
@@ -2107,44 +1980,54 @@ let extract_keeper_diagnostics obj =
   then Some d
   else None
 
-let decode_keepers_roster_extras json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* items = required_list_field body "keepers" in
-  let* candle_summary = decode_candle_observation_opt body in
-  let roster_total =
-    match optional_int_field body "total" with
-    | Ok n -> n
-    | Error _ -> None
-  in
-  let roster_truncated =
-    match decode_bool_field_or body "truncated" ~default:false with
-    | Ok b -> b
-    | Error _ -> false
-  in
+let roster_extras_of_page (page : Keepers_roster_graphql_t.keeper_roster_page) =
+  let* candle_summary = decode_gql_candle_observation_opt page.candle in
   let profiles = ref [] in
   let balances = ref [] in
   let pulses = ref [] in
   let diagnostics = ref [] in
   List.iter
-    (fun item ->
-      match optional_nonblank_string item "name" with
-      | Ok (Some name) ->
-          (match extract_sandbox_profile_opt item with
-          | Some p -> profiles := (name, p) :: !profiles
-          | None -> ());
-          (match extract_candle_balance_opt item with
-          | Some b -> balances := (name, b) :: !balances
-          | None -> ());
-          (* A malformed pulse fails the roster decode
-             ([decode_keeper_summary]), so it never reaches here. *)
-          (match decode_turn_pulse item with
-          | Ok (Some pulse) -> pulses := (name, pulse) :: !pulses
-          | Ok None | Error _ -> ());
-          (match extract_keeper_diagnostics item with
-          | Some diag -> diagnostics := (name, diag) :: !diagnostics
-          | None -> ())
-      | Ok None | Error _ -> ())
-    items;
+    (function
+      | Keepers_roster_graphql_t.KeeperRosterReady r -> (
+          match gql_nonblank_opt r.ready_name with
+          | None -> ()
+          | Some name ->
+              (match gql_nonblank_opt r.meta.sandbox_profile with
+              | Some p -> profiles := (name, sandbox_profile_of_string p) :: !profiles
+              | None -> ());
+              (match parse_candle_balance_milli_opt r.ready_candle_balance_milli with
+              | Some b -> balances := (name, b) :: !balances
+              | None -> ());
+              (* A malformed pulse fails [decode_keepers_roster], so it never
+                 reaches here in production. *)
+              (match decode_gql_turn_pulse r.recent_turns with
+              | Ok (Some pulse) -> pulses := (name, pulse) :: !pulses
+              | Ok None | Error _ -> ());
+              (match extract_gql_keeper_diagnostics r with
+              | Some diag -> diagnostics := (name, diag) :: !diagnostics
+              | None -> ()))
+      | Keepers_roster_graphql_t.KeeperRosterDeclared d -> (
+          match
+            ( gql_nonblank_opt d.declared_name,
+              parse_candle_balance_milli_opt d.declared_candle_balance_milli )
+          with
+          | Some name, Some b -> balances := (name, b) :: !balances
+          | Some _, None | None, (Some _ | None) -> ())
+      | Keepers_roster_graphql_t.KeeperRosterUnreadable u -> (
+          match gql_nonblank_opt u.unreadable_name with
+          | None -> ()
+          | Some name ->
+              (* An invalid current declaration can still have stored metadata. *)
+              (match u.persisted_meta with
+              | Some meta ->
+                  Option.iter
+                    (fun p -> profiles := (name, sandbox_profile_of_string p) :: !profiles)
+                    (gql_nonblank_opt meta.sandbox_profile)
+              | None -> ());
+              Option.iter
+                (fun b -> balances := (name, b) :: !balances)
+                (parse_candle_balance_milli_opt u.unreadable_candle_balance_milli)))
+    page.keepers;
   Ok
     {
       sandbox_profiles = List.rev !profiles;
@@ -2152,43 +2035,86 @@ let decode_keepers_roster_extras json =
       candle_summary;
       turn_pulses = List.rev !pulses;
       diagnostics = List.rev !diagnostics;
-      roster_total;
-      roster_truncated;
+      roster_total = Some page.total;
+      roster_truncated = page.truncated;
     }
 
+let decode_keepers_roster_extras json =
+  let* root = decode_keepers_roster_root json in
+  roster_extras_of_page root.keepers
+
+let decode_keepers_roster_snapshot ~observed_at json =
+  let* root = decode_keepers_roster_root json in
+  let page = root.keepers in
+  let* roster = roster_of_page ~observed_at page in
+  Ok
+    ( roster,
+      Result.to_option (roster_extras_of_page page),
+      gql_nonblank_opt page.observer_instance_id )
+
 let roster_observer_instance_id json =
-  let read = let* _, body = unwrap_v2_or_raw json in
-    optional_nonblank_string body "observer_instance_id" in
-  match read with Ok owner -> owner | Error _ -> None
+  match decode_keepers_roster_root json with
+  | Ok root ->
+      gql_nonblank_opt
+        root.Keepers_roster_graphql_t.keepers.observer_instance_id
+  | Error _ -> None
 
 let decode_named_roster_row ~keeper ~observer_instance_id ~observed_at json =
-  let* _, body = unwrap_v2_or_raw json in
-  let* owner = required_nonblank_string body "observer_instance_id" in
-  let* name = required_nonblank_string body "name" in
-  let* items = required_list_field body "keepers" in
-  let* total = required_int_field body "total" in
-  let* truncated = required_bool_field body "truncated" in
-  if not (String.equal owner observer_instance_id) || not (String.equal name keeper) || truncated then
-    Error "Expected a complete roster result for the requested Keeper"
+  let* root = decode_keepers_roster_root json in
+  let page = root.Keepers_roster_graphql_t.keepers in
+  let* owner =
+    gql_require_nonblank ~field:"observerInstanceId" page.observer_instance_id
+  in
+  let* name =
+    match Option.bind page.page_name gql_nonblank_opt with
+    | Some n -> Ok n
+    | None -> Error "field \"name\" must not be blank"
+  in
+  if
+    (not (String.equal owner observer_instance_id))
+    || (not (String.equal name keeper))
+    || page.truncated
+  then Error "Expected a complete roster result for the requested Keeper"
   else
-    let* candle = decode_candle_observation_opt body in
-    let* row = match total, items with
-    | 0, [] -> Ok Not_listed
-    | 1, [item] ->
-        let* row = decode_roster_row ~observed_at item in
-        (match row with
-         | Roster_keeper k when String.equal k.name keeper ->
-             let* pulse = decode_turn_pulse item in
-             Ok (Listed (k, {
-               sandbox_profile = extract_sandbox_profile_opt item;
-               balance_milli = extract_candle_balance_opt item;
-               pulse; diagnostics = extract_keeper_diagnostics item;
-             }))
-         | Roster_unreadable u when String.equal u.name keeper -> Ok (Unreadable u)
-         | Roster_declared d when String.equal d.name keeper -> Ok (Declared_only d)
-         | Roster_keeper _ | Roster_unreadable _ | Roster_declared _ ->
-             Error "Keeper row identity mismatch")
-    | _, _ -> Error "Expected one Keeper row or confirmed absence" in
+    let* candle = decode_gql_candle_observation_opt page.candle in
+    let* row =
+      match (page.total, page.keepers) with
+      | 0, [] -> Ok Not_listed
+      | 1, [ item ] -> (
+          let* decoded = decode_gql_roster_row ~observed_at item in
+          match (decoded, item) with
+          | Roster_keeper k, Keepers_roster_graphql_t.KeeperRosterReady r
+            when String.equal k.name keeper ->
+              let* pulse = decode_gql_turn_pulse r.recent_turns in
+              let sandbox_profile =
+                Option.map sandbox_profile_of_string
+                  (gql_nonblank_opt r.meta.sandbox_profile)
+              in
+              Ok
+                (Listed
+                   ( k,
+                     {
+                       sandbox_profile;
+                       balance_milli =
+                         parse_candle_balance_milli_opt
+                           r.ready_candle_balance_milli;
+                       pulse;
+                       diagnostics = extract_gql_keeper_diagnostics r;
+                     } ))
+          | Roster_unreadable u, Keepers_roster_graphql_t.KeeperRosterUnreadable _
+            when String.equal u.name keeper ->
+              Ok (Unreadable u)
+          | Roster_declared d, Keepers_roster_graphql_t.KeeperRosterDeclared _
+            when String.equal d.name keeper ->
+              Ok (Declared_only d)
+          | ( (Roster_keeper _ | Roster_unreadable _ | Roster_declared _),
+              Keepers_roster_graphql_t.(
+                KeeperRosterReady _
+                | KeeperRosterDeclared _
+                | KeeperRosterUnreadable _) ) ->
+              Error "Keeper row identity mismatch")
+      | _, _ -> Error "Expected one Keeper row or confirmed absence"
+    in
     Ok (row, candle)
 
 type turn_usage_scope =

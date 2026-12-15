@@ -796,7 +796,7 @@ let get_request_path = function
   | Get_dashboard_shell -> Wire_fleet.dashboard_shell_path
   | Get_keepers_roster -> Wire_fleet.dashboard_keepers_path
   | Get_keeper_row { keeper; _ } ->
-      Wire_fleet.dashboard_keepers_path ^ "&name=" ^ Wire_common.percent_encode keeper
+      Wire_fleet.dashboard_keeper_row_path ~keeper
   | Get_keeper_turns -> Wire_fleet.keepers_turns_path
   | Get_keeper_turn_records { keeper; limit } ->
       Wire_fleet.keeper_turn_records_path ~keeper ~limit

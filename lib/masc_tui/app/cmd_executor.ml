@@ -1662,11 +1662,10 @@ let rec execute_get t ~epoch req =
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_keepers_roster ->
-            let result = fetch_and_decode_get t ~path ~decode:(fun json ->
-              Result.map (fun roster ->
-                roster, Result.to_option (Wire_fleet.decode_keepers_roster_extras json),
-                Wire_fleet.roster_observer_instance_id json)
-                (Wire_fleet.decode_keepers_roster ~observed_at json)) in
+            let result =
+              fetch_and_decode_get t ~path
+                ~decode:(Wire_fleet.decode_keepers_roster_snapshot ~observed_at)
+            in
             Msg.Http_reply { epoch; reply = Msg.Reply_keepers_roster { started_at = requested_at; result } }
         | Cmd.Get_keeper_row { keeper; observer_instance_id } ->
             let result = fetch_and_decode_get t ~path

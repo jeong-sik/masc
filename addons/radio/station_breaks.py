@@ -267,6 +267,32 @@ class StationBreaks:
         choices = [c for c in valid if c.filename not in recent] or valid
         return preferred if preferred in choices else secrets.choice(choices)
 
+    def protect_timed(self, report: StationClip, *, channel: str, now: float, tz, remaining: float | None,
+                      last_slot: float | None, recent_timed: set[str], recent_notices: set[str] | None,
+                      preferred: StationClip | None) -> StationClip:
+        """Keep a short route to a booked spot if the new report would miss its window."""
+        notices = [c for c in self.short if c.rotation.minute is None and c.duration < report.duration
+                   and c.filename not in (recent_notices or ()) and c.rotation.eligible(channel, now, tz, c.duration)]
+        notices.sort(key=lambda c: (c != preferred, c.duration))
+        after = now + report.duration
+        for spot in self.short:
+            rule = spot.rotation
+            if rule.minute is None or spot.filename in recent_timed:
+                continue
+            late = rule.due_at(after, tz)
+            if (late is not None and rule.eligible(channel, after, tz, spot.duration)
+                    and (remaining is None or report.duration + spot.duration <= remaining)):
+                continue
+            for notice in notices:
+                early = now + notice.duration
+                slot = rule.due_at(early, tz)
+                if (slot is not None and (last_slot is None or slot > last_slot)
+                        and rule.eligible(channel, early, tz, spot.duration)
+                        and (remaining is None or notice.duration + spot.duration <= remaining)
+                        and self.can_supply(spot.filename) and self.available(notice.filename)):
+                    return notice
+        return report
+
     def started(self, channel: str, clip: StationClip):
         history = self.recent.setdefault((channel, clip.music_after is not None), [])
         history.append(clip.filename)

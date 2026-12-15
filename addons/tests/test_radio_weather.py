@@ -16,6 +16,7 @@ from models import LiveConfig, PlaybackMode, ReplyDecision
 from search import TrackSearcher
 from station_breaks import Rotation, StationBreaks, StationClip
 from store import RadioStore
+from voice_buffer import VoiceBuffer
 from weather_audio import ObservationAudio
 from weather_desk import enabled_channels
 from weather_kma import KST, VALID_FOR, parse_observations, temperature
@@ -173,6 +174,23 @@ class WeatherTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(restarted.close)
         self.assertIsNone(self.desk.fill(restarted, "main", self.now, 100))
         self.assertTrue(self.db.weather_aired("main", AT + VALID_FOR))
+
+    async def test_weather_edition_replaces_a_cached_bumper_hint(self):
+        await self.air.tick()
+        prior = self.air.breaks.upcoming["main"]
+        self.now += 1
+        await self.update()
+        await self.air.tick()
+        ready = self.air.breaks.upcoming["main"]
+        self.assertNotEqual(prior.segment_id, ready.segment_id)
+        self.assertEqual(ready.clip.rotation.kind, "weather")
+        buffer = VoiceBuffer(self.air)
+        if buffer.available:
+            self.assertIsNone(await buffer.read("main", prior.segment_id))
+            self.assertTrue(await buffer.read("main", ready.segment_id))
+        self.now += 9
+        await self.air.tick()
+        self.assertEqual(self.db.current_segment("main")["id"], ready.segment_id)
 
     async def test_missing_clip_and_pending_request_do_not_block_normal_programme(self):
         await self.update()

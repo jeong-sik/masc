@@ -16,6 +16,7 @@ from models import LiveConfig, PlaybackMode
 from station_breaks import Rotation, StationBreaks, StationClip
 from store import RadioStore
 from traffic import KST, LIFETIME, TrafficDesk, parse, read_plan
+from voice_buffer import VoiceBuffer
 
 AT = datetime(2026, 12, 15, 15, 47, 13, tzinfo=KST).timestamp()
 ROAD = {"val1": "20.2", "val2": "14.2", "trfClsCd1": "2", "trfClsCd2": "3"}
@@ -154,6 +155,103 @@ name = "Other"
                 read_plan(self.home)
         self.write_plan(channels=[])
         self.assertIsNone(read_plan(self.home))
+        self.config.write_text('{"channels":[],' + json.dumps(PLAN)[1:])
+        with self.assertRaises(ValueError):
+            read_plan(self.home)
+
+    async def test_new_report_replaces_the_old_buffer_hint_before_start(self):
+        buffer = VoiceBuffer(self.air)
+        await self.refresh()
+        await self.air.tick()
+        plan = self.air.breaks.upcoming["main"]
+        self.assertEqual(plan.clip.rotation.kind, "original")
+        self.now += 1
+        await self.refresh()
+        self.now += 1
+        await self.air.tick()
+        ready = self.air.breaks.upcoming["main"]
+        self.assertNotEqual(plan.segment_id, ready.segment_id)
+        self.assertEqual(ready.clip.rotation.kind, "traffic")
+        if buffer.available:
+            self.assertIsNone(await buffer.read("main", plan.segment_id))
+            self.assertTrue(await buffer.read("main", ready.segment_id))
+            with patch.object(self.store, "has_pending_listener_request", return_value=True):
+                self.assertIsNone(await buffer.read("main", ready.segment_id))
+        self.now += 8
+        await self.air.tick()
+        current = self.air.public_on_air("main")
+        self.assertEqual(current["playing"]["id"], ready.segment_id)
+        if buffer.available:
+            buffer.describe("main", current)
+            self.assertTrue(current["playing"]["buffer_key"])
+
+    async def test_a_withdrawn_report_is_no_longer_advertised(self):
+        await self.refresh()
+        await self.air.tick()
+        self.now += 1
+        await self.refresh()
+        await self.air.tick()
+        ch = self.air.config.station.channel("main")
+        current = self.store.current_segment("main")
+        plan = self.air.breaks.upcoming["main"]
+        self.assertEqual(plan.clip.rotation.kind, "traffic")
+        self.config.unlink()
+        self.assertIsNone(self.air.next_station_voice(ch, self.air.config.station, self.now, current))
+        self.now += 9
+        await self.air.tick()
+        self.assertNotEqual(self.store.current_segment("main")["id"], plan.segment_id)
+
+    def add_ad(self, window):
+        self.now += 37  # 15:47:50, ten seconds until a spot with a twenty-second window
+        name = "station-scheduled.mp3"
+        self.write_audio(name)
+        ad = StationClip("ad", "copy", name, 10, None,
+                         Rotation("ad", start=self.now + 10, end=self.now + 10 + window, minute=48))
+        self.air.breaks = StationBreaks(self.store.audio_dir, [*self.air.breaks.short, ad, *self.air.breaks.music])
+
+    async def test_a_long_ad_window_allows_both_the_report_and_the_ad(self):
+        self.add_ad(50)
+        await self.prepare()
+        await self.air.tick()
+        self.assertIn("서울 교통", self.store.current_segment("main")["title"])
+        self.now += 23
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["title"], "ad")
+
+    async def test_a_short_ad_window_is_not_lost_during_the_report(self):
+        self.add_ad(20)
+        await self.prepare()
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["title"], "bumper")
+        planned = self.air.breaks.upcoming["main"]
+        self.assertEqual(planned.clip.title, "ad")
+        self.now += 10
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["id"], planned.segment_id)
+        self.now += 10
+        await self.air.tick()
+        self.assertIn("서울 교통", self.store.current_segment("main")["title"])
+
+    async def test_stage_or_panel_pickup_after_demand_avoids_unnecessary_calls(self):
+        await self.refresh()
+        self.pick()
+        self.air.stage_active_fn = lambda *_: True
+        await self.refresh()
+        self.air.stage_active_fn = None
+        with patch.object(self.store, "panel_pickup_pending", return_value=True):
+            await self.refresh()
+        self.fetch.assert_not_awaited()
+
+    async def test_withdrawal_after_render_keeps_the_same_upcoming_id(self):
+        await self.refresh()
+        await self.air.tick()
+        old = self.air.breaks.upcoming["main"]
+        self.now += 1
+        await self.refresh()
+        self.config.unlink()
+        self.now += 1
+        await self.air.tick()
+        self.assertEqual(self.air.breaks.upcoming["main"].segment_id, old.segment_id)
 
     async def test_demand_from_a_real_notice_does_not_block_playout(self):
         await self.refresh()

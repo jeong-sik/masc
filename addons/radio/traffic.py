@@ -28,9 +28,15 @@ class Plan:
     interval: int
 
 
+def _unique(pairs):
+    if len(dict(pairs)) != len(pairs):
+        raise ValueError("Duplicate traffic field")
+    return dict(pairs)
+
+
 def read_plan(home: Path) -> Plan | None:
     try:
-        obj = json.loads(read_private_file(home / "traffic.json"))
+        obj = json.loads(read_private_file(home / "traffic.json"), object_pairs_hook=_unique)
     except FileNotFoundError:
         return None
     if (not isinstance(obj, dict) or set(obj) != {"version", "source", "channels", "interval_minutes"}
@@ -77,12 +83,7 @@ def parse(body: bytes, date: str, age: str, now: float) -> Report:
             or not re.fullmatch("[0-9]{1,3}", age) or int(age) > 60):
         raise ValueError("Stale traffic response")
 
-    def unique(pairs):
-        if len(dict(pairs)) != len(pairs):
-            raise ValueError("Duplicate field in traffic response")
-        return dict(pairs)
-
-    data = json.loads(body.decode("utf-8"), object_pairs_hook=unique)
+    data = json.loads(body.decode("utf-8"), object_pairs_hook=_unique)
     rows = data.get("rows") if isinstance(data, dict) else None
     if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
         raise ValueError("Expected one traffic summary")
@@ -137,7 +138,7 @@ class TrafficDesk:
             self.demand.clear()
             self.next_try = 0.
 
-    def fill(self, store, channel: str, now: float, remaining: float | None):
+    def fill(self, store, channel: str, now: float, remaining: float | None, *, request: bool = True):
         if not self.plan or channel not in self.plan.channels:
             return None
         try:
@@ -152,7 +153,8 @@ class TrafficDesk:
                 and voice_stamp(store.audio_dir, clip.filename)):
             return clip if remaining is None or clip.duration <= remaining else None
         # No HTTP or synthesis on the playout path. A closed gap never reserves a place.
-        self.demand[channel] = now + min(60, remaining if remaining is not None else 60)
+        if request:
+            self.demand[channel] = now + min(60, remaining if remaining is not None else 60)
         return None
 
     async def refresh(self, air, home: Path, *, fetch=fetch_topis):
@@ -174,6 +176,9 @@ class TrafficDesk:
                        and not air.store.next_queued(c.id)
                        and not air.store.has_pending_listener_request(c.id)
                        and not air.store.count_open_panel_asks(c.id)
+                       and not (air.stage_active_fn and air.stage_active_fn(c.id, at))
+                       and (key := air._programme_key(c, at)) is not None
+                       and not air.store.panel_pickup_pending(c.id, key)
                        for c in air.config.station.channels)
 
         if not needed():
@@ -201,7 +206,7 @@ class TrafficDesk:
         )
         self.demand.clear()
         for channel in plan.channels:
-            air.notify_change(channel, "traffic")
+            air.report_ready(channel, "traffic")
 
 
 async def traffic_loop(air, home):

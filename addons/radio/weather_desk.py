@@ -162,7 +162,7 @@ class WeatherDesk:
         self.previous, self.latest = self.latest, Edition.build(report, audio)
         self.next_check = report.observed + 3600
         for channel in self.channels:
-            air.notify_change(channel, "weather")
+            air.report_ready(channel, "weather")
 
 
 async def weather_loop(air, home):

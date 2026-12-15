@@ -311,6 +311,7 @@ class AirEngine:
         self.breaks: StationBreaks | None = None
         self.weather = WeatherDesk()
         self.traffic = TrafficDesk()
+        self._updated_reports: set[str] = set()
         self._spot_streak: dict[str, int] = {}
         # Remember an opted-in reel across restarts. A missing file is not
         # authorization to resume the generic catalogue or old commercials.
@@ -2460,6 +2461,12 @@ class AirEngine:
                     )
         return local_action
 
+    def report_ready(self, channel: str, reason: str) -> None:
+        # Reconsider the hint on the next tick. Keep the old plan so an
+        # unchanged ad or other winner retains its encrypted buffer and ID.
+        self._updated_reports.add(channel)
+        self.notify_change(channel, reason)
+
     def _prepare_station_break(self, ch: ChannelConfig, st: StationConfig, current: dict,
                                now: float, key: str, slot_end: int) -> None:
         """Choose off-queue, without consuming rotation history or reserving airtime."""
@@ -2479,7 +2486,8 @@ class AirEngine:
         # This reel owns its hints. The projected airtime, programme and
         # rotation history cannot advance while the same recording plays.
         # Recheck the chosen file without scanning the entire library per tick.
-        if (same_slot and plan.pending_request == pending and plan.timezone == st.timezone
+        if (same_slot and ch.id not in self._updated_reports
+                and plan.pending_request == pending and plan.timezone == st.timezone
                 and plan.repeat_break_music == st.repeat_break_music
                 and plan.notice_repeat_seconds == st.notice_repeat_seconds
                 and reel.available(plan.clip.filename)):
@@ -2488,6 +2496,7 @@ class AirEngine:
             reel, ch, st, boundary, slot_end, queued=None, programme=key, playing_id=current["id"],
             pending_request=pending, preferred=plan.clip if same_slot else None,
         )
+        self._updated_reports.discard(ch.id)
         if clip is None:
             reel.upcoming.pop(ch.id, None)
             return
@@ -2543,18 +2552,21 @@ class AirEngine:
                                recent_notices=self._recent_notices(ch, st, now))
         if not pending_request and not (queued and self.store.has_queued_news(ch.id)):
             space = left - self.store.reserved_seconds(ch.id) if left is not None and queued else left
+            last_slot = self.store.last_station_slot(ch.id)
+            recent = self.store.recent_timed_clips(ch.id, now - TIMED_REST_SECONDS)
             timed = reel.select(ch.id, music=False, remaining=space, now=now, tz=tz, timed=True,
-                                last_slot=self.store.last_station_slot(ch.id), preferred=preferred,
-                                recent_timed=self.store.recent_timed_clips(ch.id, now - TIMED_REST_SECONDS))
+                                last_slot=last_slot, preferred=preferred, recent_timed=recent)
             if timed:
                 return timed
-        # Read the current edition once in unclaimed airtime. Never displace
-        # a booked intro, a guest answer or a timed campaign.
-        if not timed_only and queued is None and not pending_request and not reel.suspended:
-            report = (self.weather.fill(self.store, ch.id, now, left)
-                      or self.traffic.fill(self.store, ch.id, now, left))
-            if report:
-                return report
+            # Only offer reports in unclaimed airtime.
+            if not timed_only and queued is None and not reel.suspended:
+                report = (self.weather.fill(self.store, ch.id, now, left)
+                          or self.traffic.fill(self.store, ch.id, now, left))
+                if report:
+                    return reel.protect_timed(
+                        report, channel=ch.id, now=now, tz=tz, remaining=left, preferred=preferred,
+                        last_slot=last_slot, recent_timed=recent, recent_notices=self._recent_notices(ch, st, now),
+                    )
         if not timed_only:
             # Check actual starts, including after restart or an interrupted
             # announcement. Keep music as a last resort if no notice can air.
@@ -4096,9 +4108,18 @@ class AirEngine:
                     or self.breaks.suspended or plan.programme != self._programme_key(ch, now)
                     or plan.notice_repeat_seconds != st.notice_repeat_seconds
                     or self.store.count_open_panel_asks(ch.id)
-                    or ((plan.clip.rotation.minute is not None or plan.clip.rotation.kind == "weather")
-                        and self.listener_has_priority(ch, now))
                     or (self.stage_active_fn and self.stage_active_fn(ch.id, now))):
+                return None
+            rotation = plan.clip.rotation
+            if ((rotation.minute is not None or rotation.kind in {"weather", "traffic"})
+                    and self.listener_has_priority(ch, now)):
+                return None
+            # A listener can ask for an old hint between ticks. Reading a
+            # buffer must never place new demand on a desk.
+            if rotation.kind == "weather" and self.weather.fill(self.store, ch.id, boundary, None) != plan.clip:
+                return None
+            if (rotation.kind == "traffic"
+                    and self.traffic.fill(self.store, ch.id, boundary, None, request=False) != plan.clip):
                 return None
             return plan.segment_id, plan.clip.filename
         buffer = self._standby.get(ch.id)

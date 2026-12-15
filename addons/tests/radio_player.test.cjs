@@ -8027,6 +8027,66 @@ test("hidden station remembers the cut even if expiry is delivered before an ext
   }
 });
 
+test("hidden station distinguishes a scheduled stop from natural EOF before the station timer", async t => {
+  const slot = (elapsed, duration) => withPromos(duration - elapsed, {
+    station_fallback: { ...original, seconds: 38, manual_only: false, music_after: 2 },
+    elapsed, duration, started_at: 10, ends_at: 10 + duration,
+  });
+  for (const [length, event, drift] of [
+    [38, "ended", 0.0002], [38, "ended", -0.0002], [38, "return", 0.0002],
+    [38, "poll", 0.0002], [38, "visible poll", 0.0002],
+    [12, "ended", 0.0002], [11.999, "ended", 0.0002],
+  ]) {
+    const r = hiddenStation(t);
+    // A nonzero audio clock exercises a cut exactly at the recording's end.
+    r.advance(4.016);
+    r.radio.sync(slot(0, 12));
+    await flush();
+    r.decodes.shift()(speech(length));
+    await flush();
+    const node = r.starts[0].source;
+    const ended = node.onended;
+    r.advance(11.9984);
+    r.context.currentTime = node.until + drift;
+    if (event === "return") r.radio.onVisible();
+    else ended();
+    await flush();
+    const visible = event === "visible poll";
+    if (visible) {
+      r.browser.document.visibilityState = "visible";
+      r.radio.onVisible();
+    }
+    const poll = event === "poll" || visible;
+    if (poll) {
+      r.radio.sync(slot(11.9984, 12));
+      await flush();
+      assert.equal(r.requests.length, 1);
+      r.advance(0.005);
+      r.fire(2);
+    }
+    if (visible) r.audio.readyState = 4;
+    const next = slot(poll ? 12.0034 : 11.9984, 90);
+    r.radio.sync(next);
+    await flush();
+    if (visible) {
+      assert.equal(r.audio.plays.length, 1);
+      assert.ok(Math.abs(r.audio.plays[0] - 12) < 1e-9);
+    } else if (length <= 12) {
+      assert.equal(r.requests.at(-1).url, next.playing.station_promos[0].audio_url);
+    } else {
+      assert.equal(r.requests.length, 2);
+      assert.equal(r.requests[1].url, original.audio_url);
+      r.decodes.shift()(speech(length));
+      await flush();
+      if (event === "return") ended();
+      await flush();
+      assert.equal(r.starts.length, 2);
+      assert.ok(Math.abs(r.starts[1].offset - 12) < 1e-9);
+      assert.equal(r.requests.length, 2);
+    }
+  }
+});
+
 test("hidden station counts a finished feature before its queued ended event on a channel switch", async t => {
   for (const mode of ["switch", "retune", "partial"]) {
     const r = hiddenStation(t);

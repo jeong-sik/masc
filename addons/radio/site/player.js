@@ -2453,8 +2453,8 @@
     // The timer or ended event can win the race with a real extension.
     // Keep only the interrupted cursor. The next card must offer the
     // same channel, slot and recording, and pass the prior clock check.
-    if (directAudio !== directElement && directAudioPlaying && !directAudio.ended
-        && directAnnounced?.once && !directAnnounced.withinSlot()) {
+    if (hasIntervalPosition() && (directAudio !== directElement || !directAudioPlaying)
+        && !directAudio.ended && directAnnounced?.once && !directAnnounced.withinSlot()) {
       pausedInterval = intervalPosition();
     }
   }
@@ -2547,6 +2547,7 @@
       this.controller = new AbortController();
       this.source = null;
       this.offset = 0;
+      this.endNotified = false;
       this.until = Infinity;
       this.onState = () => {
         if (directAudio === this && ctx.state === "running") syncIntervalCut();
@@ -2570,13 +2571,17 @@
     }
 
     get duration() { return this.buffer.duration; }
-    // Record natural completion even if a channel switch wins the race
-    // with onended. A scheduled cut cannot advance the playhead past it.
-    get ended() { return Boolean(this.source && this.currentTime >= this.duration); }
-    get cutReached() { return this.source && this.ctx.currentTime >= this.until && !this.ended; }
-    get paused() { return !this.source || this.ended || this.cutReached; }
+    // The render clock and the ended callback can each arrive first.
+    // Compare absolute times so a cut exactly at EOF counts as completion.
+    get paused() {
+      return !this.source || this.endNotified || this.ctx.currentTime >= Math.min(this.until, this.started + this.duration);
+    }
+    get ended() { return Boolean(this.source && this.paused && this.until >= this.started + this.duration); }
+    get cutReached() { return this.source && this.paused && !this.ended; }
     get currentTime() {
-      return this.source ? Math.min(this.duration, Math.min(this.ctx.currentTime, this.until) - this.started) : this.offset;
+      if (!this.source) return this.offset;
+      if (this.ended) return this.duration;
+      return (this.cutReached ? this.until : this.ctx.currentTime) - this.started;
     }
     set currentTime(offset) { this.offset = offset; }
 
@@ -2587,6 +2592,7 @@
       node.connect(inputFor(this.bus));
       node.onended = () => {
         if (node !== this.source) return;
+        this.endNotified = true;
         this.onended?.();
       };
       this.started = this.ctx.currentTime - this.offset;
@@ -2596,7 +2602,7 @@
 
     cutAfter(seconds) {
       // The audio clock can retire the file even if tab timers are late.
-      if (!this.source) return;
+      if (this.paused) return;
       this.until = this.ctx.currentTime + Math.max(0, seconds);
       this.source.stop(this.until);
     }
@@ -2750,6 +2756,9 @@
       if (mySeq !== seq || !tuned || !directAudioActive) return;
       const remaining = clock.end - clock.position();
       if (repeat && remaining <= 0) return finishInterval();
+      // An audio cut can precede the station timer. Keep the interrupted
+      // position for the timer or an extension instead of completing the file.
+      if (directAudio !== directElement && directAudio.cutReached) return;
       directAudioPlaying = false;
       clearStartup();
       if (directAnnounced && route.once) {
@@ -3776,7 +3785,11 @@
       const sameApplePlayer = route?.provider === "apple_music" && route.connected && mkOwner === seq;
       const retryDirect = retryNetwork && directAudioActive && Boolean(directAudio?.error);
       const retrySoloist = route?.retrySoloist && sameSoloistExit(`seg:${seg.id}`, `spotify:track:${spId}`);
-      if (!retrySoloist && !retryDirect && (!force || continuing || paused || keepStation)
+      // A poll for the old cut can arrive after the audio stops but before
+      // the timer. Only a longer slot needs a new source on this route.
+      const waitingForCut = directAudio !== directElement && directAudio.cutReached
+        && priorClock && onceClock && onceClock.deadline <= priorClock.deadline;
+      if (!retrySoloist && !retryDirect && (!force || continuing || paused || keepStation || waitingForCut)
           && (!directAnnounced || directAnnounced.channel === activeChannelId)
           && sameSong && stageYtKey === activeStageYtId
           && desiredDeckKey === activeDeckKey && (activeRoute === (route?.key || null) || sameApplePlayer)) {

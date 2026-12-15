@@ -10,14 +10,14 @@ open Masc
 let () = Mirage_crypto_rng_unix.use_default ()
 let () = Random.self_init ()
 
-(** Fresh isolated MASC_BASE_PATH for each test *)
+(** Fresh isolated workspace for each test *)
 let fresh_test_base_path () =
   let dir =
     Filename.concat (Filename.get_temp_dir_name ())
       (Printf.sprintf "masc-test-karma-%06x" (Random.bits ()))
   in
   Fs_compat.mkdir_p dir;
-  Unix.putenv "MASC_BASE_PATH" dir;
+  Masc_test_deps.adopt_workspace dir;
   dir
 
 (** Run [f] inside an Eio runtime with an isolated JSONL board *)

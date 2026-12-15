@@ -25,13 +25,9 @@ import { isSseResponse, readSse } from '../../lib/sse-reader'
 /**
  * Keepers Workspace — Epoch-fenced RBAC API & AG-UI SSE transport layer.
  *
- * Uses ONLY Layer 3 `src/core/*` primitives (`apiGet`, `apiGetV2`, `apiMutate`,
- * `apiMutateV2`, `resourceCache`, `authSession`, `sessionEpoch`, `currentSessionEpoch`,
- * `isEpochCurrent`, `getActiveCsrfToken`).
- *
- * Wire Envelopes strictly matched to #36:
- * - V2Envelope (`apiGetV2` / `apiMutateV2`): `/config/schema`, `/config/patch`, `/infra/sandboxes/:k`
- * - Flat JSON (`apiGet` / `apiMutate`): all `/keepers/*`, `/gate/keepers`, `/dashboard/agents/purge`, `/voice/transcribe`
+ * Keeper sandbox details use the Relay reader in sandboxes-relay.ts.
+ * Other reads and mutations use the transport for their endpoint, with the
+ * current session epoch checked before applying results to the workspace.
  */
 
 import { fetchKeeperSandbox } from '../../api/sandboxes-relay'
@@ -81,7 +77,6 @@ import {
 import { fetchRelayQuery, fetchRelaySnapshot } from '../../core/relay-environment'
 import {
   apiGet,
-  apiGetV2,
   apiMutate,
   type ApiError,
 } from '../../core/transport'

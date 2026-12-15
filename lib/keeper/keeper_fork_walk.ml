@@ -1,5 +1,6 @@
 module Walk = Keeper_isolated_walk
 module Fork = Keeper_fork
+module Runner = Keeper_fork_runner
 let ( let* ) = Result.bind
 
 let prompt (input : Fork.input) =
@@ -34,32 +35,46 @@ let answer (named : Keeper_turn_driver.named_run_result) =
       Error "provider stopped before a complete fork answer"
 ;;
 
+let reject result = Result.map_error (fun detail -> Runner.Rejected detail) result
+
 let execute ~workspace ~recheck ~system_prompt (input : Fork.input) =
+  (* The provider driver has a general error type. Retain a structured
+     admission decision only when our check actually stopped that attempt.
+     Failures during workspace cleanup remain permanent. *)
+  let blocked = ref None in
+  let check () =
+    match recheck () with
+    | Ok () -> Ok ()
+    | Error why ->
+      blocked := Some why;
+      Error "fork model admission denied" in
   let goal = Yojson.Safe.to_string (`Assoc
     ["subject", `String input.subject; "context", `String input.context]) in
-  let* named =
-    Keeper_turn_driver.run_fork ~workspace ~recheck ~owner:input.keeper ~runtime_id:input.route
-      ~system_prompt ~goal
-    |> Result.map_error (fun error ->
-      (* Error details can quote the private prompt or a raw provider body. *)
+  let result = Keeper_turn_driver.run_fork ~workspace ~recheck:check
+      ~owner:input.keeper ~runtime_id:input.route ~system_prompt ~goal in
+  match !blocked,result with
+  | Some why,_ -> Error why
+  | None,Ok named -> reject (answer named)
+  | None,Error error ->
+    (* Error details can quote the private prompt or a raw provider body. *)
+    let detail =
       if Keeper_context_overflow.is_size_refusal error then "fork snapshot exceeds the lane's context"
-      else "fork model request failed (" ^ Agent_core.Error.(category_label (category error)) ^ ")")
-  in
-  answer named
+      else "fork model request failed (" ^ Agent_core.Error.(category_label (category error)) ^ ")" in
+    Error (Runner.Rejected detail)
 ;;
 
 let run ~base_path ~config_dir ~recheck input =
-  let* system_prompt = prompt input in
-  let* base = Walk.base (Forks {base_path}) ~walk_id:(Fork.id input) in
+  let* system_prompt = reject (prompt input) in
+  let* base = reject (Walk.base (Forks {base_path}) ~walk_id:(Fork.id input)) in
   let use workspace =
     let* () = recheck () in
     execute ~workspace ~recheck ~system_prompt input
   in
   let* outcome, cleanup = Walk.with_workspace ~config_dir Fork base use
     |> Result.map_error (function
-      | Walk.Not_created (_, detail) -> detail
-      | Unresolved error -> Walk.removal_error_to_string error) in
-  let* () = cleanup |> Result.map_error Walk.cleanup_failure_to_string in
+      | Walk.Not_created (_, detail) -> Runner.Rejected detail
+      | Unresolved error -> Runner.Rejected (Walk.removal_error_to_string error)) in
+  let* () = reject (cleanup |> Result.map_error Walk.cleanup_failure_to_string) in
   outcome
 ;;
 

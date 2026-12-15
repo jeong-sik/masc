@@ -111,3 +111,24 @@ val reserve :
 val prepared : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> bool
 
 val may_launch : bool -> bool -> bool
+
+type admission =
+| Released
+| Revalidate
+| Run
+
+val model_admission : bool -> bool -> bool -> admission
+
+val next_grace : int -> int -> int
+
+type journal_gate =
+| Available
+| Interrupted
+| Recovered
+| Parked
+
+val lost_read : journal_gate -> journal_gate
+
+val recovery_committed : journal_gate -> ('a1, 'a2, 'a3) phase -> journal_gate
+
+val can_recheck : journal_gate -> bool

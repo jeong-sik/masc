@@ -72,7 +72,7 @@ the product.
 | `tool_dispatch` | `proofs/tool_dispatch/ToolDispatchLaws.v` | `lib/tool_dispatch_laws/tool_dispatch_laws.{ml,mli}` | `lib/tool/dispatch_outcome.ml`, `lib/tool/tool_dispatch.ml` | 28 |
 | `runtime_concurrency` | `proofs/runtime_concurrency/RuntimeConcurrencyLaws.v` | `lib/runtime_concurrency_laws/runtime_concurrency_laws.{ml,mli}` | `lib/eio_context/eio_context.ml`, `lib/dashboard/dashboard_cache.ml` | 48 |
 | `keeper_scheduling` | `proofs/keeper_scheduling/KeeperSchedulingLaws.v` | `lib/keeper_scheduling_laws/keeper_scheduling_laws.{ml,mli}` | `lib/keeper/keeper_owner.ml`, `keeper_official_client_retained_results.ml`, `keeper_client_tool_outbox.ml` | 35 |
-| `keeper_fork` | `proofs/keeper_fork/KeeperForkLaws.v` | `lib/keeper_scheduling_laws/keeper_fork_laws.{ml,mli}` | [Fork admission, effect and join](#keeper-fork) | 37 |
+| `keeper_fork` | `proofs/keeper_fork/KeeperForkLaws.v` | `lib/keeper_scheduling_laws/keeper_fork_laws.{ml,mli}` | [Fork admission, effect and join](#keeper-fork) | 55 |
 | `writer_recovery` | `proofs/writer_recovery/WriterRecoveryLaws.v` | `lib/librarian/librarian_recovery_laws.{ml,mli}` | `librarian_store.ml`, `librarian_log_store.ml`, `librarian_machine.ml` and `keeper_memory_snapshot_file.ml` | 126 |
 | `writer_questions` | `proofs/writer_questions/WriterQuestionLaws.v` | `lib/librarian/librarian_question_laws.{ml,mli}` | `lib/librarian/librarian_machine.ml` and `librarian_plan.ml` | 58 |
 | `writer_registry` | `proofs/writer_registry/WriterRegistryLaws.v` | `lib/librarian/librarian_registry_laws.{ml,mli}` | `lib/librarian/librarian_writers.ml`, `librarian_writer.ml`, `librarian_store.ml`, `librarian_machine.ml`, `lib/keeper/keeper_tool_memory_validation.ml` | 49 |
@@ -117,6 +117,32 @@ at most one effect per occurrence. The result cannot change once ready.
 Delivery can fail any number of times. A subsequent confirmed acceptance
 or exact duplicate closes the join. This liveness statement assumes that
 confirmation eventually arrives.
+
+After an asynchronous reservation check, `model_admission` requires the
+same active owner and station. A revoked reservation stays untouched.
+A different owner or station requires fresh validation. The adapter must
+compare lifecycle epochs as well as the current trace.
+
+`next_grace` only increases a displaced ticket's opportunity after a
+completed check. In whole ticks, it keeps the larger of its previous
+allowance and one plus the latest observed duration. Within one uninterrupted history of the same ticket
+and revision, if checks are bounded by B ticks and its initial allowance
+is at most B + 1, the number of losses due to its own expired allowance
+plus that initial allowance is at most B + 1. Other losses do not lower
+the allowance. The adapter must measure elapsed monotonic time from before
+arming the timer. This bound assumes timer expiry implies that at least
+the allotted interval has elapsed. It does not guarantee service before
+an invitation expires. A slot, a responsive station, an active owner and
+a fair opportunity to recheck are still required.
+
+If the reservation cannot be read before a model attempt, `lost_read`
+blocks admission. A committed recovery from `Running` to `Waiting` can
+reopen that ticket after a failed journal read once per maintenance
+generation. This bounds reopenings due to journal failure alone.
+A second failed read parks it until maintenance. A cancellation or an
+unconfirmed effect cannot enter that recovery path. The adapter must
+distinguish a committed recovery from a lost revision race and retain
+the gate across ordinary wakes and station changes.
 
 The timeline proof models a growing history. A new pocket preserves the
 existing prefix, carries the original context and can arrive ahead of a

@@ -519,6 +519,7 @@ let retain_operation_fault fault previous =
 type t =
   { keeper_name : string
   ; base_path : string
+  ; admission_root : Keeper_registry_types.Registry_base_path.t
   ; mailbox : packed_command Eio.Stream.t
   ; projection : Keeper_owner_reducer.projection Atomic.t
   ; chat_control_token : string Atomic.t
@@ -668,6 +669,9 @@ let publish_shutdown_operation_id t next =
   if not (shutdown_operation_id_equal previous next)
   then (
     Atomic.set t.shutdown_operation_id next;
+    if Option.is_none next then
+      Keeper_lifecycle_reservation.notify_reopened
+        ~base_path:(Keeper_registry_types.Registry_base_path.to_string t.admission_root);
     Keeper_turn_broadcast.changed ~keeper_name:t.keeper_name;
     notify_state_change_observer ~keeper_name:t.keeper_name)
 ;;
@@ -1538,6 +1542,7 @@ let start_impl
       ~keeper_name
       ~initial_meta
   =
+  let admission_root = Keeper_registry_types.Registry_base_path.of_input_exn base_path in
   match Keeper_owner_reducer.create ~keeper_name initial_meta with
   | Error error -> Error (Reducer_rejected error)
   | Ok initial_state ->
@@ -1594,6 +1599,7 @@ let start_impl
   let t =
     { keeper_name
     ; base_path
+    ; admission_root
     ; mailbox = Eio.Stream.create mailbox_capacity
     ; projection = Atomic.make (Keeper_owner_reducer.projection initial_state)
     ; chat_control_token = Atomic.make (Random_id.uuid_v7 ())

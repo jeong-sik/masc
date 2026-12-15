@@ -450,16 +450,19 @@ let test_fork_has_its_own_input_and_no_parent_files () =
         let run recheck = Keeper_fork_walk.For_testing.run ~base_path ~config_dir:(Some config_dir)
             ~recheck input in
         check bool "assignment changed before dispatch" true
-          (Result.is_error (run (fun () -> Error "route changed")));
+          (Result.is_error (run (fun () -> Error (Keeper_fork_runner.Rejected "route changed"))));
         check bool "nothing dispatched for a retired route" false (exists cwd_marker);
         let first = ref true in
         let revoked () =
-          if !first then (first := false; Ok ()) else Error "authority withdrawn before client entry" in
-        check bool "revoked after workspace creation" true (Result.is_error (run revoked));
+          if !first then (first := false; Ok ()) else Error Keeper_fork_runner.Revalidate_before_model in
+        check bool "revoked after workspace creation" true
+          (run revoked = Error Keeper_fork_runner.Revalidate_before_model);
         check bool "client never receives the revoked request" false (exists cwd_marker);
         let draft = match run (fun () -> Ok ()) with
           | Ok draft -> draft
-          | Error reason -> fail reason in
+          | Error (Rejected reason) -> fail reason
+          | Error (Revalidate_before_model | Reservation_released | Reservation_unavailable _) ->
+            fail "unexpected invalidation" in
         check string "result only" "FORK ANSWER" draft.text;
         check string "runtime that answered" "claude.claude" draft.runtime;
         check bool "parent stores unchanged" true (before = snapshot ());
@@ -514,8 +517,8 @@ let test_fork_replay_and_delivery () =
           let hooks : Runner.hooks =
             { now=Unix.gettimeofday; io={run=(fun f -> f ())}; slots=(fun ~keeper:_ -> 0)
             ; capture=(fun _ -> fail "unexpected capture")
-            ; panel=(fun _ -> fail "unexpected panel preflight")
-            ; active_trace=(fun ~keeper:_ -> None); prepare=(fun _ -> fail "unexpected start")
+            ; panel=(fun ~owner:_ ~same_station:_ _ -> fail "unexpected panel preflight")
+            ; active_owner=(fun ~keeper:_ -> None); prepare=(fun ~owner:_ _ -> fail "unexpected start")
             ; deliver=(fun _ ~receipt:_ -> fail "unexpected delivery"); observe=(fun _ -> None)
             ; error=(fun ~keeper:_ reason -> fail reason) } in
           ignore (require (Keeper_fork_workspace.start ~sw ~base_path ~prepare:(fun () -> Ok store) hooks));
@@ -607,6 +610,28 @@ let test_fork_replay_and_delivery () =
             (Keeper_event_queue_state.transition_outbox state = []);
           check string "lost producer ACK after consumption" receipt (deliver ());
           check int "no second parent turn" 0 (List.length (queue ()));
+          let entry, refresh = Option.get (Keeper_registry.observe_current_owner ~base_path keeper) in
+          check bool "live observation" true (Option.is_some (refresh ()));
+          let operation_id = Keeper_shutdown_types.Operation_id.generate () in
+          let reopen = ref [] in
+          Keeper_lifecycle_reservation.install_reopen_observer
+            (fun ~base_path -> reopen := base_path :: !reopen);
+          Eio.Switch.on_release sw (fun () ->
+            Keeper_lifecycle_reservation.install_reopen_observer (fun ~base_path:_ -> ()));
+          ignore (Owners.begin_shutdown ~base_path ~keeper_name:keeper ~operation_id
+            |> Result.map_error Owners.command_error_to_string |> require);
+          check bool "shutdown blocks dispatch before the lane stops" true (Option.is_none (refresh ()));
+          ignore (Owners.rollback_shutdown ~base_path ~keeper_name:keeper ~operation_id
+            |> Result.map_error Owners.command_error_to_string |> require);
+          check (list string) "rollback wakes the canonical workspace"
+            [Keeper_registry_types.canonical_base_path_exn base_path] !reopen;
+          check bool "owner open after rollback" true
+            (Option.is_some (Keeper_registry.observe_current_owner ~base_path keeper));
+          Keeper_registry.For_testing.unsafe_put_entry ~base_path keeper
+            {entry with transition_seq=entry.transition_seq + 2};
+          check bool "fast pause and resume invalidates old observation" true (Option.is_none (refresh ()));
+          check bool "same trace is available for a fresh check" true
+            (Option.is_some (Keeper_registry.observe_current_owner ~base_path keeper));
           let retired = require (Masc_test_deps.meta_of_json_fixture
             (`Assoc ["name", `String keeper; "trace_id", `String "retired"])) in
           Keeper_registry.For_testing.unsafe_put_entry ~base_path keeper {registered with meta=retired};

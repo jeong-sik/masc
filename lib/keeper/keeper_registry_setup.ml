@@ -1189,20 +1189,43 @@ let project_owner_meta ~base_path ~name (entry : registry_entry) =
   | Owner_projection { meta = Some meta; _ } -> Some { entry with meta }
 ;;
 
-let current_owner_entry ~base_path name =
-  let base_path = Registry_base_path.of_input_exn base_path in
-  let key = registry_key_for_base_path ~base_path name in
+let project_current_owner ~base_path ~key ~read name =
   match StringMap.find_opt key (Atomic.get registry) with
   | None -> None
   | Some entry ->
-    match Keeper_owner_projection.lookup_for_base_path ~base_path ~keeper_name:name with
-    | Owner_projection { meta = Some meta; stopping = false }
+    match read () with
+    | Keeper_owner_projection.Owner_projection { meta = Some meta; stopping = false }
       when String.equal meta.name name
            && Keeper_id.Trace_id.equal entry.meta.runtime.trace_id meta.runtime.trace_id ->
       let projected = {entry with meta} in
       if Result.is_ok (validate_registry_entry ~base_path name projected)
       then Some projected else None
     | Owner_absent | Owner_projection _ -> None
+;;
+
+let current_owner_entry ~base_path name =
+  let base_path = Registry_base_path.of_input_exn base_path in
+  let key = registry_key_for_base_path ~base_path name in
+  let read () = Keeper_owner_projection.lookup_for_base_path ~base_path ~keeper_name:name in
+  project_current_owner ~base_path ~key ~read name
+;;
+
+let observe_current_owner ~base_path name =
+  let base_path = Registry_base_path.of_input_exn base_path in
+  let key = registry_key_for_base_path ~base_path name in
+  let ( let* ) = Option.bind in
+  let* read = Keeper_owner_projection.observe_for_base_path ~base_path ~keeper_name:name in
+  let get () = project_current_owner ~base_path ~key ~read name in
+  let* entry = get () in
+  let lane = Keeper_lane.id entry.lane and seq = entry.transition_seq in
+  let trace = entry.meta.runtime.trace_id in
+  let refresh () =
+    let* current = get () in
+    if current.transition_seq = seq
+       && Keeper_lane.Id.equal (Keeper_lane.id current.lane) lane
+       && Keeper_id.Trace_id.equal current.meta.runtime.trace_id trace
+    then Some current else None in
+  Some (entry, refresh)
 ;;
 
 let get_with_health_for_base_path ~base_path:resolved_path name =

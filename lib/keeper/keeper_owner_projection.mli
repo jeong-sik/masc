@@ -31,6 +31,14 @@ val lookup_for_base_path
   -> keeper_name:string
   -> lookup
 
+val observe_for_base_path
+  :  base_path:Keeper_registry_types.Registry_base_path.t
+  -> keeper_name:string
+  -> (unit -> lookup) option
+(** Capture one installed Owner for non-yielding checks after I/O. The
+    reader returns [Owner_absent] while shutdown is reserved or when
+    another handle takes its place. *)
+
 val meta_the_file_holds
   :  base_path:string
   -> keeper_name:string

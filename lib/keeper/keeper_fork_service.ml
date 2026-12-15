@@ -7,7 +7,7 @@ module Policy = Keeper_fork_policy
 type panel =
   { invitation : keeper:string -> event:string -> (Keeper_fork.input option, string) result
   ; capture : Store.row -> Runner.capture
-  ; prepare : Store.row -> compute:(running:Store.row -> authorize:(unit -> (unit, string) result) -> (Keeper_fork.draft, string) result) -> Runner.preflight
+  ; prepare : Store.row -> compute:(running:Store.row -> authorize:(unit -> (unit, string) result) -> (Keeper_fork.draft, Runner.failure) result) -> Runner.preflight
   ; observe : Store.row -> string option
   }
 
@@ -52,28 +52,41 @@ let deliver ~base_path (row : Store.row) ~receipt =
   | Claimed _ -> .
 ;;
 
-let compute ~base_path (row : Store.row) ~authorize =
+let compute ~base_path ~(owner : Runner.owner) ~same_station (row : Store.row) ~authorize =
+  let* runner = Keeper_fork_workspace.find ~base_path
+      |> Option.to_result ~none:(Runner.Rejected "fork supervisor unavailable") in
   let recheck () =
+    let permissions () =
+      let* access = Access.recheck ~base_path row.input in
+      let* () = authorize () in
+      Ok access in
+    let* access =
+      permissions () |> Result.map_error (fun why ->
+        if owner.current () && same_station () then Runner.Rejected why
+        else Runner.Revalidate_before_model) in
     (* Looking up the original delivery can yield for I/O. A stop may
        commit during that lookup. Check the live reservation last. *)
-    let* runner = Keeper_fork_workspace.find ~base_path
-        |> Option.to_result ~none:"fork supervisor unavailable" in
-    let same_station = Runner.unchanged_inventory runner row.input in
-    let* _ = Access.recheck ~base_path row.input in
-    let* () = authorize () in
     let* allowed = Eio_guard.run_in_systhread ~label:"keeper-fork-model-reservation" (fun () ->
-        Store.can_compute (Runner.store runner) row) |> Result.map_error Store.describe in
-    if allowed && same_station () then Ok () else Error "model reservation no longer current" in
+        Store.can_compute (Runner.store runner) row)
+      |> Result.map_error (function
+        | Store.Unavailable _ as e -> Runner.Reservation_unavailable (Store.describe e)
+        | (Invalid _ | Corrupt _ | Input_conflict | Stale_revision | Invalid_transition | Receipt_mismatch) as e ->
+          Runner.Rejected (Store.describe e)) in
+    let valid = owner.current () && access.same_owner () in
+    match Keeper_fork.Laws.model_admission allowed valid (same_station ()) with
+    | Run -> Ok ()
+    | Revalidate -> Error Runner.Revalidate_before_model
+    | Released -> Error Runner.Reservation_released in
   Keeper_fork_walk.run ~base_path ~recheck row.input
 ;;
 
-let prepare ~base_path (row : Store.row) =
+let prepare ~base_path ~owner (row : Store.row) =
   match row.input.source with
   | Thought _ ->
-    (match compute ~base_path row ~authorize:(fun () -> Ok ()) with
+    (match compute ~base_path ~owner ~same_station:(fun () -> true) row ~authorize:(fun () -> Ok ()) with
      | Ok draft -> Runner.Proposal draft
      | Error why -> Runner.Failed why)
-  | Panel _ | Panel_delivery _ -> Runner.Failed "a panel requires a verified question"
+  | Panel _ | Panel_delivery _ -> Runner.Failed (Rejected "a panel requires a verified question")
 ;;
 
 (* Intake reads only local authority and the retained delivery. A slow
@@ -112,12 +125,15 @@ let start ~sw ~base_path ~(panel : panel) =
     | Ok p -> Policy.slots p ~keeper
     | Error why -> error ~keeper:(Some keeper) why; 0
   in
-  let active_trace ~keeper =
-    Access.current_trace ~base_path ~keeper |> Result.to_option in
+  let active_owner ~keeper =
+    match Access.observe_owner ~base_path ~keeper with
+    | Error _ -> None
+    | Ok (entry,current) ->
+      Some Runner.{trace=Keeper_id.Trace_id.to_string entry.meta.runtime.trace_id;current} in
   let hooks : Runner.hooks =
-    { now=Time_compat.now; io; slots; active_trace; capture=panel.capture
-    ; panel=(fun row -> panel.prepare row
-          ~compute:(fun ~running ~authorize -> compute ~base_path running ~authorize))
+    { now=Time_compat.now; io; slots; active_owner; capture=panel.capture
+    ; panel=(fun ~owner ~same_station row -> panel.prepare row
+          ~compute:(fun ~running ~authorize -> compute ~base_path ~owner ~same_station running ~authorize))
     ; prepare=prepare ~base_path
     ; deliver=deliver ~base_path; observe=panel.observe; error } in
   let prepare () =

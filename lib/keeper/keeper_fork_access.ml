@@ -5,6 +5,7 @@ type t =
   { meta : Meta.keeper_meta
   ; profile : Keeper_types_profile.keeper_profile_defaults
   ; lane : Keeper_lane.Id.t
+  ; same_owner : unit -> bool
   ; trace : string
   ; route : string
   ; policy : Policy.t
@@ -13,21 +14,38 @@ type t =
 
 let ( let* ) = Result.bind
 
-let current_entry ~base_path ~keeper =
+let check_entry (entry : Keeper_registry.registry_entry) =
+  match entry with
+  | {phase=Running; meta; fiber_stop; _}
+    when not (Atomic.get fiber_stop || Keeper_registry.lane_has_exited entry) ->
+    let state = Keeper_lifecycle_admission.state ~paused:meta.paused ~latched_reason:meta.latched_reason in
+    (match Keeper_lifecycle_admission.admit_autonomous state with
+     | Autonomous_admitted -> Ok ()
+     | Autonomous_denied why -> Error (Keeper_lifecycle_admission.autonomous_denial_to_wire why))
+  | {phase=(Running | Offline | Draining | Paused | Stopped | Crashed | Restarting); _} ->
+    Error "Keeper owner absent, inactive or changing"
+;;
+
+let observe_owner ~base_path ~keeper =
   let* () =
     match Runtime_account_access.engine_keeper_admission keeper with
     | Registered_operator_keeper -> Ok ()
     | Owner_disabled _ | Active_person_keeper _ | Unregistered_keeper | Authz_uncertain ->
       Error "fork requires an active operator Keeper"
   in
-  match Keeper_registry.current_owner_entry ~base_path keeper with
-  | Some ({phase=Running; meta; fiber_stop; _} as entry) when not (Atomic.get fiber_stop) ->
-    let state = Keeper_lifecycle_admission.state ~paused:meta.paused ~latched_reason:meta.latched_reason in
-    (match Keeper_lifecycle_admission.admit_autonomous state with
-     | Autonomous_admitted -> Ok entry
-     | Autonomous_denied why -> Error (Keeper_lifecycle_admission.autonomous_denial_to_wire why))
-  | None | Some {phase=(Running | Offline | Draining | Paused | Stopped | Crashed | Restarting); _} ->
-    Error "Keeper owner absent, inactive or changing"
+  let* entry, refresh = Keeper_registry.observe_current_owner ~base_path keeper
+      |> Option.to_result ~none:"Keeper owner absent or changing" in
+  let base_path = Keeper_registry.Registry_base_path.of_entry entry in
+  let* () = check_entry entry in
+  let same_owner () =
+    Option.exists (fun live -> Result.is_ok (check_entry live)) (refresh ())
+    && Result.is_ok (Keeper_lifecycle_reservation.authorize_for_base_path
+         ~base_path ~keeper_name:keeper ()) in
+  if same_owner () then Ok (entry, same_owner) else Error "Keeper is changing roles"
+;;
+
+let current_entry ~base_path ~keeper =
+  Result.map fst (observe_owner ~base_path ~keeper)
 ;;
 
 let active ~base_path ~keeper =
@@ -44,14 +62,14 @@ let current_trace ~base_path ~keeper =
 let profile_for_entry ~base_path ~keeper =
   let* profile = Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path
       ~base_path keeper |> Result.map_error Keeper_types_profile.keeper_toml_load_error_to_string in
-  let* entry = current_entry ~base_path ~keeper in
+  let* entry,same_owner = observe_owner ~base_path ~keeper in
   let* meta = Meta.effective_meta_of_profile_defaults profile entry.meta in
-  if Meta.effective_masc_tools_enabled meta then Ok (meta, profile, Keeper_lane.id entry.lane)
+  if Meta.effective_masc_tools_enabled meta then Ok (meta, profile, Keeper_lane.id entry.lane, same_owner)
   else Error "Keeper tools disabled"
 ;;
 
 let current_profile ~base_path ~keeper =
-  let* meta,profile,_ = profile_for_entry ~base_path ~keeper in
+  let* meta,profile,_,_ = profile_for_entry ~base_path ~keeper in
   Ok (meta,profile)
 ;;
 
@@ -59,11 +77,12 @@ let capture ~base_path ~keeper =
   let* policy = Policy.load ~base_path in
   if Policy.slots policy ~keeper <= 0 then Error "forks disabled for this Keeper"
   else
-    let* meta, profile, lane = profile_for_entry ~base_path ~keeper in
+    let* meta, profile, lane, same_owner = profile_for_entry ~base_path ~keeper in
     let* route = Meta.runtime_route_of_keeper_name keeper
       |> Option.to_result ~none:"Keeper has no assigned runtime" in
     let basis = Keeper_execution_basis.capture ~base_path ~keeper_name:keeper in
-    Ok {meta;profile;lane;trace=trace meta;route;policy;basis}
+    if same_owner () then Ok {meta;profile;lane;same_owner;trace=trace meta;route;policy;basis}
+    else Error "lifecycle changed while capturing the Keeper"
 ;;
 
 let recheck ~base_path (snapshot : Keeper_fork.input) =

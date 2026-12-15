@@ -150,8 +150,17 @@ let authorize ?token ~base_path ~keeper_name () =
 let owner_id token = token.snapshot.owner_id
 let base_path token = token.base_path
 
+let reopen_observer : (base_path:string -> unit) Atomic.t = Atomic.make (fun ~base_path:_ -> ())
+let install_reopen_observer f = Atomic.set reopen_observer f
+
+let notify_reopened ~base_path =
+  Cancel_safe.observe
+    ~on_exn:(fun exn -> Log.Keeper.warn "admission reopen observer failed: %s" (Printexc.to_string exn))
+    (fun () -> (Atomic.get reopen_observer) ~base_path)
+;;
+
 let release (token : token) =
-  with_lock token.key (fun () ->
+  let result = with_lock token.key (fun () ->
     let rec try_remove () =
       let current = Atomic.get reservations in
       match StringMap.find_opt token.key current with
@@ -163,7 +172,11 @@ let release (token : token) =
         then Released
         else try_remove ()
     in
-    try_remove ())
+    try_remove ()) in
+  (match result with
+   | Released -> notify_reopened ~base_path:(Registry_base_path.to_string token.base_path)
+   | Release_missing | Release_not_owner _ -> ());
+  result
 ;;
 
 let current ~base_path ~keeper_name =

@@ -5763,7 +5763,7 @@
 
 (test
  (name test_lane_webhook_binding)
- (modules test_lane_webhook_binding)
+ (modules test_lane_webhook_binding lane_webhook_cloudevent_cases)
  (libraries masc_test_deps digestif))
 
 (test

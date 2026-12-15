@@ -67,14 +67,7 @@ let json_int64_field json key =
        | Some _ | None -> None)
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
 
-let parse_body body =
-  if not (String.is_valid_utf_8 body) then Error "webhook body is not UTF-8"
-  else
-    try
-      let json = Yojson.Safe.from_string body in
-      let* _ = Lane_addon_json.canonical json in
-      Ok json
-    with Yojson.Json_error _ -> Error "webhook body is not valid JSON"
+let parse_body = Lane_webhook_http.parse_body
 
 let masc_envelope body =
   let* json = parse_body body in
@@ -220,14 +213,9 @@ let verify_stripe inbound ~now ~tolerance headers body =
       else Error Invalid_authentication
   | [] | [_] | _ :: _ :: _ -> Error Invalid_authentication
 
-let media_type header =
-  let value = match String.index_opt header ';' with
-    | None -> header | Some i -> String.sub header 0 i in
-  String.lowercase_ascii (String.trim value)
-
 let slack_signed_body ~ts headers body =
   match header_values "content-type" headers with
-  | [kind] when media_type kind = "application/x-www-form-urlencoded" ->
+  | [kind] when Lane_webhook_http.media_type kind = "application/x-www-form-urlencoded" ->
       let* input = payload_result (Lane_webhook_slack.decode_form body) in
       (match input with
        | Ssl_check -> Ok Slack_ssl_check

@@ -60,6 +60,7 @@ const accounts = (scopes: readonly ProviderUsageScope[]): RuntimeAccountsPayload
 const resolvedWith = (exact_lanes: RuntimeExactLanes): RuntimeResolvedPayload => ({
   config_path: null,
   default_route: null,
+  spare_lane: null,
   default_runtime: null,
   runtimes: [],
   lanes: [{ id: 'main', declared: true, runtime_ids: ['cc.work', 'cc.key', 'cc.new'] }],

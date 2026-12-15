@@ -39,6 +39,7 @@ import { ApiRequestError } from '../../api/core'
 import {
   patchRuntimeAssignment,
   patchRuntimeRouting,
+  patchRuntimeSpare,
   patchRuntimeApiConcurrency,
   RuntimeTomlRevisionConflict,
   RuntimeTomlSaveRejected,
@@ -390,6 +391,7 @@ export interface RoutingTargetCandidate {
 }
 
 const ROUTING_SUGGESTIONS_ID = 'lane-routing-target-candidates'
+const SPARE_LANE_SUGGESTIONS_ID = 'lane-spare-lane-candidates'
 const MEDIA_VISION_SUGGESTIONS_ID = 'lane-media-vision-candidates'
 const MEDIA_IMAGE_SUGGESTIONS_ID = 'lane-media-image-candidates'
 const NO_HELD_TARGET = { current: '', saved: '' } as const
@@ -468,6 +470,7 @@ export function LanesTab(props: WorkspaceViewProps) {
 
   // Failover inline routing/assignment & optional [runtime.media] override form state
   const [defaultRouteInput, setDefaultRouteInput] = useState('')
+  const [spareLaneInput, setSpareLaneInput] = useState('')
   const [assignKeeper, setAssignKeeper] = useState('')
   const [assignRuntime, setAssignRuntime] = useState('')
   const [mediaVisionReaderInput, setMediaVisionReaderInput] = useState('')
@@ -748,6 +751,9 @@ export function LanesTab(props: WorkspaceViewProps) {
       if (!defaultRouteInput && resolvedData.default_route) {
         setDefaultRouteInput(resolvedData.default_route)
       }
+      if (!spareLaneInput && resolvedData.spare_lane) {
+        setSpareLaneInput(resolvedData.spare_lane)
+      }
       if (!assignKeeper && resolvedData.assignments?.[0]) {
         setAssignKeeper(resolvedData.assignments[0].keeper)
       }
@@ -905,6 +911,14 @@ export function LanesTab(props: WorkspaceViewProps) {
       ...offer.runtimes.map((rt) => ({ value: rt.id, label: targetChoiceLabel({ kind: 'runtime', runtime: rt }) })),
     ]
   }, [resolvedData, routingTargets])
+
+  // [runtime].spare names a declared conversation lane only.
+  const spareLaneSuggestions = useMemo<readonly TargetSuggestion[]>(
+    () => (resolvedData?.lanes ?? [])
+      .filter((lane) => lane.declared)
+      .map((lane) => ({ value: lane.id, label: laneSuggestionLabel(lane.id) })),
+    [resolvedData],
+  )
 
   const mediaSuggestions = useMemo(() => {
     type DocumentRuntime = RuntimeResolvedPayload['runtimes'][number]
@@ -1140,6 +1154,15 @@ export function LanesTab(props: WorkspaceViewProps) {
     if (!targetRoute) return
     await runConfigWrite('routing', (options) => patchRuntimeRouting('default', targetRoute, options),
       `기본 라우트 ${targetRoute}를 runtime.toml에 저장했어요.`)
+  }
+
+  const handleSaveSpareLane = async (ev: SyntheticEvent) => {
+    ev.preventDefault()
+    const targetLane = spareLaneInput.trim()
+    await runConfigWrite('routing', (options) => patchRuntimeSpare(targetLane === '' ? null : targetLane, options),
+      targetLane === ''
+        ? '예비 레인을 runtime.toml에서 지웠습니다.'
+        : `예비 레인 ${targetLane}를 runtime.toml에 저장했습니다.`)
   }
 
   const handleSaveApiConcurrency = async (event: SyntheticEvent) => {
@@ -1483,6 +1506,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                   })}
                 </datalist>
                 ${suggestionList(ROUTING_SUGGESTIONS_ID, routingSuggestions)}
+                ${suggestionList(SPARE_LANE_SUGGESTIONS_ID, spareLaneSuggestions)}
                 ${suggestionList(MEDIA_VISION_SUGGESTIONS_ID, mediaSuggestions.vision)}
                 ${suggestionList(MEDIA_IMAGE_SUGGESTIONS_ID, mediaSuggestions.image)}
 
@@ -1505,6 +1529,23 @@ export function LanesTab(props: WorkspaceViewProps) {
                       />
                       <button type="submit" className="btn-primary" disabled=${busy === 'routing'}>적용</button>
                     </div>
+                  </form>
+
+                  <form className="wka-card" onSubmit=${handleSaveSpareLane} style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
+                    <h3 style=${{ margin: 0, fontSize: 'var(--fs-13)' }}>예비 레인</h3>
+                    <div style=${{ display: 'flex', gap: 'var(--sp-2)' }}>
+                      <input
+                        type="text"
+                        list=${SPARE_LANE_SUGGESTIONS_ID}
+                        aria-label="예비 레인 ID"
+                        value=${spareLaneInput}
+                        onInput=${(e: SyntheticEvent) => setSpareLaneInput((e.target as HTMLInputElement).value)}
+                        placeholder="비우면 예비 레인 없음"
+                        style=${{ flex: 1, minWidth: 0, minHeight: 'var(--btn-h, 32px)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
+                      />
+                      <button type="submit" className="btn-primary" disabled=${busy === 'routing'}>적용</button>
+                    </div>
+                    <span>운영자 Keeper 는 자기 후보가 모두 막히면 이 레인의 후보로 이어서 부릅니다.</span>
                   </form>
 
                   ${resolvedData?.runtimes.some(rt => rt.api_max_concurrent != null) && html`

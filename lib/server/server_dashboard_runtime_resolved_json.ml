@@ -400,6 +400,7 @@ let build_projection ~purpose ~now ~generated_at_iso ~(config : Workspace.config
     ; "source", `String "/api/v1/runtime/resolved"
     ; "config_path", string_opt_json snapshot.rs_config_path
     ; "default_route", string_opt_json default_route
+    ; "spare_lane", string_opt_json (Option.map Runtime_lane.id snapshot.rs_spare_lane)
     ; ( "default_runtime"
       , match default with
         | Some rt -> runtime_resolution_json ~purpose ~now rt

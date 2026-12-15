@@ -76,6 +76,7 @@ const runtimeResolvedQuery = graphql`
       generatedAt
       configPath
       defaultRoute
+      spareLane
       defaultRuntime {
         ...RuntimeResolvedRuntime_runtime
       }
@@ -487,6 +488,7 @@ export interface RelayRuntimeResolvedInput {
   readonly generatedAt: string
   readonly configPath: string | null | undefined
   readonly defaultRoute: string | null | undefined
+  readonly spareLane: string | null | undefined
   readonly defaultRuntime: RelayRuntimeResolvedRuntime | null | undefined
   readonly runtimes: readonly RelayRuntimeResolvedRuntime[]
   readonly lanes: RuntimeResolvedQuery$data['runtimeResolved']['lanes']
@@ -525,6 +527,7 @@ export function mapRelayRuntimeResolved(
       generated_at_iso: raw.generatedAt,
       config_path: raw.configPath ?? null,
       default_route: raw.defaultRoute ?? null,
+      spare_lane: raw.spareLane ?? null,
       default_runtime: defaultRuntime,
       runtimes,
       lanes,
@@ -570,6 +573,7 @@ export async function fetchRuntimeResolvedRelay(
     generatedAt: payload.generatedAt,
     configPath: payload.configPath,
     defaultRoute: payload.defaultRoute,
+    spareLane: payload.spareLane,
     defaultRuntime,
     runtimes,
     lanes: payload.lanes,

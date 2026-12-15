@@ -17,6 +17,7 @@ const resolved = (runtimes: readonly RuntimeResolution[] = []): OverviewRead<Run
   data: {
     config_path: null,
     default_route: null,
+    spare_lane: null,
     default_runtime: null,
     runtimes,
     lanes: [],

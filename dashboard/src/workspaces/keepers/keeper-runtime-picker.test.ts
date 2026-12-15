@@ -61,6 +61,7 @@ function runtime(id: string, providerId: string, standing: RuntimeStanding) {
 const RESOLVED: RuntimeResolvedPayload = {
   config_path: null,
   default_route: null,
+  spare_lane: null,
   default_runtime: null,
   runtimes: [
     runtime('held.a', 'held', DEFERRED),

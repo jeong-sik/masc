@@ -60,6 +60,7 @@ function makeRelayInput(
     generatedAt: '2026-12-15T00:00:00Z',
     configPath: '/ws/.masc/config/runtime.toml',
     defaultRoute: 'main',
+    spareLane: null,
     defaultRuntime: rt,
     runtimes: [rt],
     lanes: [{ laneId: 'main', declared: true, runtimeIds: ['openai.gpt-5'] }],

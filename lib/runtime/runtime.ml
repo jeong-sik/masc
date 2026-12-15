@@ -4088,6 +4088,10 @@ let set_runtime_default ?runtime_config_path ~runtime_id () =
   set_runtime_scalar ?runtime_config_path ~key:"default" ~runtime_id:(Some runtime_id) ()
 ;;
 
+let set_runtime_spare ?runtime_config_path ~lane_id () =
+  set_runtime_scalar ?runtime_config_path ~key:"spare" ~runtime_id:lane_id ()
+;;
+
 let exact_slot_list_key_of_api_format api_format =
   Lane_edit.exact_slot_list_key (Lane_edit.exact_slot_list_for api_format)
 ;;

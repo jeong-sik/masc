@@ -11184,6 +11184,11 @@ let runtime_resolved_typ =
           ~typ:Schema.string
           ~args:Arg.[]
           ~resolve:(fun _ (s : runtime_resolved_snapshot) -> s.rr_view.default_route)
+      ; Schema.field "spareLane"
+          ~doc:"[runtime].spare: the lane an operator Keeper's walk goes on into after its own candidates."
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : runtime_resolved_snapshot) -> s.rr_view.spare_lane)
       ; Schema.field "defaultRuntime"
           ~typ:runtime_resolved_runtime_typ
           ~args:Arg.[]

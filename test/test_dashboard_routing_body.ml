@@ -137,6 +137,16 @@ let () =
               expect_error "zero" ~message:"max_concurrent must be a positive integer" (body 0);
               expect_error "missing revision" ~message:"expected_source_revision required"
                 {|{"action":"api_concurrency","runtime_id":"runpod_mtp.qwen","max_concurrent":4}|})
+        ; Alcotest.test_case "spare names one lane or null" `Quick
+            (fun () ->
+              check_case "spare" {|{"action":"spare","lane":"runpod_mtp.qwen"}|}
+                "[runtime].spare" "spare" [ "runpod_mtp.qwen" ];
+              check_case "spare removed" {|{"action":"spare","lane":null}|}
+                "[runtime].spare" "spare" [];
+              expect_error "spare without a lane" ~message:"lane required"
+                {|{"action":"spare"}|};
+              expect_error "spare lane list" ~message:"lane must be a string"
+                {|{"action":"spare","lane":["runpod_mtp.qwen"]}|})
         ; Alcotest.test_case "named lane without runtime_ids is an error" `Quick
             (fun () ->
               with_declared_lane (fun () ->

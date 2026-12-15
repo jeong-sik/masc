@@ -208,6 +208,7 @@ let run_keeper_cycle
     Option.map
       (Keeper_turn_driver.resumed_runtime_lane
          ~keeper_name:meta.name
+         ~spill:(Runtime.spill_of_keeper ~keeper_name:meta.name)
          ~now:quota_snapshot_now)
       deferred_runtime_lane
   in
@@ -942,6 +943,7 @@ let run_keeper_cycle
                     match
                       Keeper_unified_turn_failure.rest_of_turn_failure
                         ?failure_release_at
+                        ~keeper_name:meta.name
                         ~now:(Time_compat.now ())
                         ~assignment_id:(Keeper_meta_contract.runtime_id_of_meta meta)
                         ~route:failure_route

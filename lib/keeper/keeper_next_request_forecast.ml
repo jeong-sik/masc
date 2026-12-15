@@ -800,7 +800,10 @@ let forecast ~config ~keeper_name =
            Keeper_turn_driver.Fresh_walk_by
              (Runtime_candidate_backpressure.keeper_recorder ~keeper_name:meta.name)
          in
-         match Keeper_turn_driver.assignment_walk_order ~now ~walk assignment_id with
+         match
+           Keeper_turn_driver.assignment_walk_order ~now ~walk
+             ~spill:(Runtime.spill_of_keeper ~keeper_name:meta.name) assignment_id
+         with
          | Error refusal -> Error refusal, []
          | Ok { Keeper_turn_driver.lane_id; declared; order } ->
            ( Ok { lane_id; declared }

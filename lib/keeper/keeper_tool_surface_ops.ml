@@ -335,7 +335,12 @@ let walk_rest_json = function
       ]
 
 let runtime_path_rest_json ?keeper_name ~now assignment_id =
-  walk_rest_json (Keeper_turn_driver.assignment_walk_rest ?keeper_name ~now assignment_id)
+  let spill =
+    match keeper_name with
+    | Some keeper_name -> Runtime.spill_of_keeper ~keeper_name
+    | None -> Runtime.Own_assignment_only
+  in
+  walk_rest_json (Keeper_turn_driver.assignment_walk_rest ?keeper_name ~spill ~now assignment_id)
 
 (* What one row of the Keeper list carries. A roster row answers which Keepers
    exist and whether each can take work: name, status, phase, health, paused
@@ -681,7 +686,8 @@ let delegate_roster config keeper_name =
          | `Missing | `Unavailable _ -> None
          | `Lane lane ->
            let rest =
-             Keeper_turn_driver.resolved_lane_walk_rest ~keeper_name ~now:(Time_compat.now ()) lane
+             Keeper_turn_driver.resolved_lane_walk_rest ~keeper_name
+               ~spill:Runtime.Operator_keeper_spill ~now:(Time_compat.now ()) lane
            in
            Option.bind rest (fun rest ->
              keeper_row_json ~request:(Delegate_candidate rest) ~runtime_class:"keeper"

@@ -876,6 +876,28 @@ val resolve_assignment_for_keeper :
     entry is absent. [`Missing] means the id was not configured. Neither selects
     the default in place of the requested runtime. *)
 
+(** Whether a walk goes on into [\[runtime\].spare] after its assignment's
+    candidates. Only an operator Keeper's turn does; a person's Keeper turn, a
+    guest walk, a one-shot walk and Lane Add-on sampling keep to their
+    assignment. *)
+type spill =
+  | Own_assignment_only
+  | Operator_keeper_spill
+[@@deriving eq]
+
+(** [Operator_keeper_spill] exactly for a Keeper
+    {!Runtime_account_access.engine_keeper_admission} admits as a registered
+    operator Keeper: the Keepers whose turns walk as operator turns. *)
+val spill_of_keeper : keeper_name:string -> spill
+
+(** The candidates a walk of [lane] may call. With [Operator_keeper_spill] and
+    a spare lane loaded, the spare lane's candidates follow the lane's when the
+    host table binds them, their context window is known and at least the
+    smallest window the lane's candidates know, and no person registered them.
+    Otherwise, or while the authorization zone cannot say who registered what,
+    the lane's alone. *)
+val lane_walk : ?keeper_name:string -> spill:spill -> Runtime_lane.t -> Runtime_lane.walk
+
 val entry_runtime_id_of_route : ?keeper_name:string -> string -> string option
 (** The concrete binding id a route opens first: the declared lane's entry
     candidate, or the runtime itself when the route names one. [None] when the

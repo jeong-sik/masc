@@ -457,6 +457,10 @@ let after_failure ?keeper_name ~now ~assignment_id (failure : Keeper_unified_tur
       ?failure_release_at:(match failure.source_disposition with
         | Keeper_unified_turn.Follow_failure_route -> None
         | Response_releases_at at -> Some at)
+      ~spill:
+        (match keeper_name with
+         | Some keeper_name -> Runtime.spill_of_keeper ~keeper_name
+         | None -> Runtime.Own_assignment_only)
       ~now
       ~route:failure.route
       ~assignment_id
@@ -549,9 +553,10 @@ exception Event_queue_cycle_failed of string
 let provider_wait_interrupt
       ~keeper_name ~dispatch_snapshot ~assignment_id ~deferred_runtime_lane ~basis =
   let walk_rest ~now =
+    let spill = Runtime.spill_of_keeper ~keeper_name in
     match deferred_runtime_lane with
-    | Some lane -> Keeper_turn_driver.deferred_lane_rest ~keeper_name ~now lane
-    | None -> Keeper_turn_driver.assignment_walk_rest ~keeper_name ~now assignment_id
+    | Some lane -> Keeper_turn_driver.deferred_lane_rest ~keeper_name ~spill ~now lane
+    | None -> Keeper_turn_driver.assignment_walk_rest ~keeper_name ~spill ~now assignment_id
   in
   let serving now =
     match walk_rest ~now with

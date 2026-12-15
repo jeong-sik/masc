@@ -121,7 +121,10 @@ let rec retry_wait ~keeper_name ~dispatch_snapshot ~lane ~now ~observed =
     then Ok Keeper_owner.Keep_retry_wait
     else update_wait ~not_before:(Some release_at)
   | None ->
-    let next_rest = Keeper_turn_driver.deferred_lane_rest ~keeper_name ~now next_lane in
+    let next_rest =
+      Keeper_turn_driver.deferred_lane_rest ~keeper_name
+        ~spill:(Runtime.spill_of_keeper ~keeper_name) ~now next_lane
+    in
     match dispatch_changed, next_rest with
     | false, Keeper_turn_driver.Walk_waits_until { release_at; _ }
       when Option.fold ~none:false ~some:(fun saved -> Float.compare saved release_at >= 0)
@@ -200,7 +203,8 @@ let load ~base_path ~keeper_name ~operation_id ~session_dir ~session_id =
        from the durable retry again so a new assignment owns the dispatch. *)
     let* dispatch_retry = restore_retry ~keeper_name observed in
     let lane = restored_lane dispatch_retry
-      |> Keeper_turn_driver.resumed_runtime_lane ~keeper_name ~now:(Time_compat.now ()) in
+      |> Keeper_turn_driver.resumed_runtime_lane ~keeper_name
+           ~spill:(Runtime.spill_of_keeper ~keeper_name) ~now:(Time_compat.now ()) in
     Ok (Some {checkpoint; observed; lane})
 
 let consume ~base_path ~keeper_name ~operation_id admission =
@@ -238,6 +242,10 @@ let retry_start ?keeper_name ~now (lane : Keeper_turn_driver.deferred_runtime_la
   match
     Keeper_turn_driver.next_dispatch_after_failure
       ?keeper_name
+      ~spill:
+        (match keeper_name with
+         | Some keeper_name -> Runtime.spill_of_keeper ~keeper_name
+         | None -> Runtime.Own_assignment_only)
       ~now
       ~route
       ~assignment_id:lane.assignment_id

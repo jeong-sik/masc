@@ -85,7 +85,10 @@ let first_request_lane ~config ~(meta : keeper_meta) ~runtime_id ~first_message 
     Keeper_turn_driver.Fresh_walk_by
       (Runtime_candidate_backpressure.keeper_recorder ~keeper_name:meta.name)
   in
-  match Keeper_turn_driver.assignment_walk_order ~now ~walk runtime_id with
+  match
+    Keeper_turn_driver.assignment_walk_order ~now ~walk
+      ~spill:(Runtime.spill_of_keeper ~keeper_name:meta.name) runtime_id
+  with
   | Error (Keeper_turn_driver.Assignment_missing | Keeper_turn_driver.Catalog_unavailable _)
   | Ok { Keeper_turn_driver.order = []; _ } -> Keeper_turn_system.Without_basis
   | Ok { Keeper_turn_driver.order = head :: _; _ } ->

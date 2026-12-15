@@ -569,6 +569,7 @@ let test_expired_k3_stated_wait_stays_zero_duration_rest () =
   let route = KUF.failure_route err in
   (match
      KUF.rest_of_turn_failure
+       ~keeper_name:"keeper-a"
        ~now:200.0
        ~assignment_id:"assign-a"
        ~route

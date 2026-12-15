@@ -593,13 +593,240 @@ let test_lanes_accessor_returns_declared_lanes () =
         (Runtime_lane.id lane)
     | _ -> Alcotest.fail "expected exactly one lane")
 
+(* [runtime].spare: an operator Keeper's turn walks the spare lane's candidates
+   after its own (RFC a-stuck-keeper-spills-to-a-spare-lane-and-the-operator-is-told,
+   단계 1). [reserve] repeats [own_b], which the walk calls once, and holds
+   [spare_d], whose window is smaller than the smallest of [mine]'s, which the
+   walk never calls. *)
+let runtime_toml_spare_lane =
+  {|
+[runtime]
+default = "own_a.wide_model"
+spare = "reserve"
+
+[runtime.lanes.mine]
+candidates = [ "own_a.wide_model", "own_b.wide_model" ]
+
+[runtime.lanes.reserve]
+candidates = [ "own_b.wide_model", "spare_c.wide_model", "spare_d.narrow_model" ]
+
+[providers.own_a]
+display-name = "Own A"
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:1"
+
+[providers.own_b]
+display-name = "Own B"
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:2"
+
+[providers.spare_c]
+display-name = "Spare C"
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:3"
+
+[providers.spare_d]
+display-name = "Spare D"
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:4"
+
+[models.wide_model]
+api-name = "wide-model"
+max-context = 200000
+tools-support = true
+streaming = true
+
+[models.narrow_model]
+api-name = "narrow-model"
+max-context = 100000
+tools-support = true
+streaming = true
+
+[own_a.wide_model]
+is-default = true
+
+[own_b.wide_model]
+
+[spare_c.wide_model]
+
+[spare_d.narrow_model]
+|}
+
+let spare_lane_ids = [ "own_a.wide_model"; "own_b.wide_model"; "spare_c.wide_model"; "spare_d.narrow_model" ]
+
+let spare_lane_candidate id =
+  (Option.get (Runtime.get_runtime_by_id id)).Runtime_instance.candidate_backpressure
+
+let with_spare_lane f =
+  with_runtime_config runtime_toml_spare_lane (fun () ->
+    let reset () =
+      Runtime_quota_window.reset_for_testing ();
+      List.iter
+        (fun id ->
+           Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity
+             ~candidate:(spare_lane_candidate id))
+        spare_lane_ids
+    in
+    reset ();
+    Fun.protect ~finally:reset f)
+
+let spare_walk_order ~spill ~walk =
+  match Driver.assignment_walk_order ~spill ~walk ~now:(Unix.gettimeofday ()) "mine" with
+  | Error _ -> Alcotest.fail "the lane resolves"
+  | Ok order -> order
+
+let test_an_operator_walk_goes_on_into_the_spare_lane () =
+  with_spare_lane (fun () ->
+    let operator = spare_walk_order ~spill:Runtime.Operator_keeper_spill ~walk:(Driver.Fresh_walk_by test_recorder) in
+    Alcotest.(check (list string)) "own first, then the spare candidates that fit, each once"
+      [ "own_a.wide_model"; "own_b.wide_model"; "spare_c.wide_model" ] operator.Driver.order;
+    Alcotest.(check (list string)) "the declared walk carries the same candidates"
+      [ "own_a.wide_model"; "own_b.wide_model"; "spare_c.wide_model" ] operator.Driver.declared;
+    let own_only = spare_walk_order ~spill:Runtime.Own_assignment_only ~walk:(Driver.Fresh_walk_by test_recorder) in
+    Alcotest.(check (list string)) "a walk that keeps to its assignment has no spare"
+      [ "own_a.wide_model"; "own_b.wide_model" ] own_only.Driver.order)
+
+(* Without [runtime].spare an operator Keeper's walk is the walk it always was. *)
+let test_without_a_spare_an_operator_walk_keeps_its_lane () =
+  with_runtime_config runtime_toml_with_lane (fun () ->
+    match
+      Driver.assignment_walk_order ~spill:Runtime.Operator_keeper_spill
+        ~walk:(Driver.Fresh_walk_by test_recorder) ~now:(Unix.gettimeofday ()) "resilient"
+    with
+    | Error _ -> Alcotest.fail "the lane resolves"
+    | Ok walk ->
+      Alcotest.(check (list string)) "the declared candidates alone"
+        [ "primary.test_model"; "fallback.test_model" ] walk.Driver.order)
+
+(* A failed attempt that may have had an effect holds the walk on that
+   candidate: the walk calls neither its next own candidate nor a spare one. *)
+let test_an_effect_fence_holds_the_walk_before_the_spare () =
+  with_spare_lane (fun () ->
+    let ids =
+      (spare_walk_order ~spill:Runtime.Operator_keeper_spill
+         ~walk:(Driver.Fresh_walk_by test_recorder)).Driver.order
+    in
+    let attempts = ref [] in
+    let result =
+      Driver.For_testing.attempt_runtime_candidates
+        ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+        ~allow_retry:(fun ~runtime_id:_ ~attempt:_ _ -> true)
+        ~runtime_id:"mine" ~runtime_id_of:Fun.id
+        ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
+        ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
+          attempts := !attempts @ [ runtime_id ];
+          ( Error (retryable_network_error "failed after a possible effect")
+          , None
+          , Masc.Keeper_provider_attempt_effect.Effect_attempted
+          , Masc.Keeper_attempt_dispatch.Dispatched ))
+        ids
+    in
+    (match result with
+     | Ok _ -> Alcotest.fail "the fenced walk succeeded"
+     | Error _ -> ());
+    Alcotest.(check (list string)) "only the candidate that may have had an effect is called"
+      [ "own_a.wide_model" ] !attempts)
+
+(* Only an operator Keeper's own turn spills: a guest walk hosted by that same
+   Keeper and a one-shot walk do not. *)
+let test_only_an_operator_turn_spills () =
+  let spill_name owner =
+    match Driver.spill_of_walk_owner owner with
+    | Runtime.Operator_keeper_spill -> "operator_keeper_spill"
+    | Runtime.Own_assignment_only -> "own_assignment_only"
+  in
+  Alcotest.(check string) "an operator Keeper's turn" "operator_keeper_spill"
+    (spill_name (Driver.Fleet_keeper_turn test_fleet_turn));
+  Alcotest.(check string) "a guest walk the operator Keeper hosts" "own_assignment_only"
+    (spill_name (Driver.Guest_walk (Driver.Operator_host { keeper_name = "failover-test" })));
+  Alcotest.(check string) "a one-shot walk" "own_assignment_only"
+    (spill_name Driver.One_shot_walk)
+
+(* Every own candidate rests until a time its provider stated, and a spare
+   candidate can answer now: the walk serves on the spare candidate. When the
+   spare rests too, the walk waits for the earliest release. *)
+let test_a_spare_candidate_serves_while_every_own_candidate_rests () =
+  with_spare_lane (fun () ->
+    List.iter
+      (fun id ->
+         Runtime_candidate_backpressure.note_rate_limit ~candidate:(spare_lane_candidate id)
+           ~retry_after:(Some 3600.0))
+      [ "own_a.wide_model"; "own_b.wide_model" ];
+    let now = Unix.gettimeofday () in
+    (match Driver.assignment_walk_rest ~keeper_name:"failover-test" ~spill:Runtime.Operator_keeper_spill ~now "mine" with
+     | Driver.Walk_head_serving { runtime_id } ->
+       Alcotest.(check string) "the spare candidate serves" "spare_c.wide_model" runtime_id
+     | Driver.Walk_waits_until _ -> Alcotest.fail "a spare candidate can answer now");
+    (match Driver.assignment_walk_rest ~keeper_name:"failover-test" ~spill:Runtime.Own_assignment_only ~now "mine" with
+     | Driver.Walk_waits_until _ -> ()
+     | Driver.Walk_head_serving _ -> Alcotest.fail "without the spare, every candidate rests");
+    Runtime_candidate_backpressure.note_rate_limit ~candidate:(spare_lane_candidate "spare_c.wide_model")
+      ~retry_after:(Some 1800.0);
+    match Driver.assignment_walk_rest ~keeper_name:"failover-test" ~spill:Runtime.Operator_keeper_spill ~now:(Unix.gettimeofday ()) "mine" with
+    | Driver.Walk_waits_until { resting_runtime_id; release_at = _; release_basis = _ } ->
+      Alcotest.(check string) "the walk waits for the earliest release" "spare_c.wide_model"
+        resting_runtime_id
+    | Driver.Walk_head_serving { runtime_id } ->
+      Alcotest.failf "every candidate rests, yet %s serves" runtime_id)
+
+(* A failed attempt the Keeper recorded keeps its candidate ahead of the spare
+   in that Keeper's next fresh walk; every other walk demotes it. *)
+let test_a_marked_own_candidate_stays_ahead_of_the_spare () =
+  with_spare_lane (fun () ->
+    Runtime_candidate_backpressure.note_failed_attempt ~candidate:(spare_lane_candidate "own_a.wide_model")
+      ~failure:Runtime_candidate_backpressure.Provider_timeout ~recorded_by:test_recorder;
+    Alcotest.(check (list string)) "the Keeper's own mark keeps its place"
+      [ "own_a.wide_model"; "own_b.wide_model"; "spare_c.wide_model" ]
+      (spare_walk_order ~spill:Runtime.Operator_keeper_spill ~walk:(Driver.Fresh_walk_by test_recorder)).Driver.order;
+    Alcotest.(check (list string)) "another walk sends the marked candidate back"
+      [ "own_b.wide_model"; "spare_c.wide_model"; "own_a.wide_model" ]
+      (spare_walk_order ~spill:Runtime.Operator_keeper_spill ~walk:Driver.Every_mark_demotes).Driver.order)
+
+(* The walk that resumes a hint reaches the runtime that failed after the
+   untried spare candidate; a spare candidate resting until a stated time goes
+   behind it. *)
+let test_a_resumed_operator_walk_reaches_the_failed_runtime_after_the_spare () =
+  with_spare_lane (fun () ->
+    let hint =
+      Driver.For_testing.make_deferred_runtime_lane ~assignment_id:"mine"
+        ~failed_runtime_id:"own_a.wide_model" ~next_runtime_id:"own_b.wide_model"
+        ~later_runtime_ids:[] ~failure:(retryable_network_error "own_a failed")
+    in
+    let resumed () =
+      Driver.resumed_runtime_lane ~keeper_name:"failover-test" ~spill:Runtime.Operator_keeper_spill
+        ~now:(Unix.gettimeofday ()) hint
+      |> Driver.resumed_walk_ids
+    in
+    Alcotest.(check (list string)) "the hint, the spare, then the failed runtime"
+      [ "own_b.wide_model"; "spare_c.wide_model"; "own_a.wide_model" ] (resumed ());
+    Runtime_candidate_backpressure.note_rate_limit ~candidate:(spare_lane_candidate "spare_c.wide_model")
+      ~retry_after:(Some 3600.0);
+    Alcotest.(check (list string)) "a resting spare goes behind the failed runtime"
+      [ "own_b.wide_model"; "own_a.wide_model"; "spare_c.wide_model" ] (resumed ()))
+
+(* While an own candidate stands ahead of a spare one, an image turn does not
+   lead with that spare candidate. *)
+let test_an_image_turn_does_not_lead_with_a_spare_behind_an_own_candidate () =
+  let walk =
+    Runtime_lane.with_spare ~admit:(fun _ -> true)
+      (Runtime_lane.make ~id:"mine" [ "a"; "b" ])
+      ~spare:(Runtime_lane.make ~id:"reserve" [ "b"; "c"; "d" ])
+  in
+  Alcotest.(check (list string)) "own, then the spare not already own" [ "a"; "b"; "c"; "d" ]
+    (Runtime_lane.walk_ids walk);
+  let leads ordered id = Runtime_lane.may_lead_media_walk walk ~ordered id in
+  Alcotest.(check bool) "an own candidate may lead" true (leads [ "a"; "c"; "b"; "d" ] "b");
+  Alcotest.(check bool) "a spare behind an own candidate may not" false (leads [ "a"; "c"; "b"; "d" ] "c");
+  Alcotest.(check bool) "a spare ahead of every own candidate may" true (leads [ "c"; "d"; "a"; "b" ] "d");
+  Alcotest.(check bool) "a spare after an own candidate may not" false (leads [ "c"; "a"; "d"; "b" ] "d")
+
 (* The order the forecast shows is the order the walk takes: the declared
    order, demoted only by quota and backpressure. Nothing is remembered from
    an earlier success, so a lane always starts from its head (#36858). *)
 let test_assignment_walk_order_is_the_declared_order () =
   with_runtime_config runtime_toml_with_lane (fun () ->
     let now = Unix.gettimeofday () in
-    match Driver.assignment_walk_order ~walk:(Driver.Fresh_walk_by test_recorder) ~now "resilient" with
+    match Driver.assignment_walk_order ~spill:Runtime.Own_assignment_only ~walk:(Driver.Fresh_walk_by test_recorder) ~now "resilient" with
     | Error _ -> Alcotest.fail "the lane resolves"
     | Ok walk ->
       Alcotest.(check string) "the lane" "resilient" walk.Driver.lane_id;
@@ -615,7 +842,7 @@ let test_assignment_walk_order_demotes_a_resting_head () =
     let head = Option.get (Runtime.get_runtime_by_id "primary.test_model") in
     Runtime_candidate_backpressure.note_rate_limit
       ~candidate:head.Runtime_instance.candidate_backpressure ~retry_after:None;
-    match Driver.assignment_walk_order ~walk:(Driver.Fresh_walk_by test_recorder) ~now:(Unix.gettimeofday ()) "resilient" with
+    match Driver.assignment_walk_order ~spill:Runtime.Own_assignment_only ~walk:(Driver.Fresh_walk_by test_recorder) ~now:(Unix.gettimeofday ()) "resilient" with
     | Error _ -> Alcotest.fail "the lane resolves"
     | Ok walk ->
       Alcotest.(check (list string)) "the declaration is untouched"
@@ -625,7 +852,7 @@ let test_assignment_walk_order_demotes_a_resting_head () =
 
 let test_assignment_walk_order_refuses_a_missing_assignment () =
   with_runtime_config runtime_toml_with_lane (fun () ->
-    match Driver.assignment_walk_order ~walk:(Driver.Fresh_walk_by test_recorder) ~now:(Unix.gettimeofday ()) "not.configured" with
+    match Driver.assignment_walk_order ~spill:Runtime.Own_assignment_only ~walk:(Driver.Fresh_walk_by test_recorder) ~now:(Unix.gettimeofday ()) "not.configured" with
     | Error Driver.Assignment_missing -> ()
     | Error (Driver.Catalog_unavailable _) -> Alcotest.fail "missing, not unavailable"
     | Ok _ -> Alcotest.fail "an id that names nothing is refused, not walked")
@@ -756,14 +983,14 @@ let test_lane_spread_by_keeper_rotates_and_composes_with_backpressure () =
       Driver.Fresh_walk_by
         (Runtime_candidate_backpressure.keeper_recorder ~keeper_name:"alpha")
     in
-    (match Driver.assignment_walk_order ~now ~walk:gamma_walk "spread_pool" with
+    (match Driver.assignment_walk_order ~spill:Runtime.Own_assignment_only ~now ~walk:gamma_walk "spread_pool" with
      | Error _ -> Alcotest.fail "gamma walk resolves"
      | Ok walk ->
        Alcotest.(check (list string)) "gamma declared stays declared order"
          [ "primary.test_model"; "fallback.test_model" ] walk.Driver.declared;
        Alcotest.(check (list string)) "gamma starts on primary"
          [ "primary.test_model"; "fallback.test_model" ] walk.Driver.order);
-    (match Driver.assignment_walk_order ~now ~walk:alpha_walk "spread_pool" with
+    (match Driver.assignment_walk_order ~spill:Runtime.Own_assignment_only ~now ~walk:alpha_walk "spread_pool" with
      | Error _ -> Alcotest.fail "alpha walk resolves"
      | Ok walk ->
        Alcotest.(check (list string)) "alpha declared stays declared order"
@@ -778,7 +1005,7 @@ let test_lane_spread_by_keeper_rotates_and_composes_with_backpressure () =
       "entry_runtime_id_of_route rotates for alpha"
       (Some "fallback.test_model")
       (Runtime.entry_runtime_id_of_route ~keeper_name:"alpha" "spread_pool");
-    (match Driver.assignment_walk_rest ~keeper_name:"alpha" ~now "spread_pool" with
+    (match Driver.assignment_walk_rest ~spill:Runtime.Own_assignment_only ~keeper_name:"alpha" ~now "spread_pool" with
      | Driver.Walk_head_serving { runtime_id } ->
        Alcotest.(check string) "walk rest reports alpha's rotated serving head"
          "fallback.test_model" runtime_id
@@ -800,12 +1027,12 @@ let test_lane_spread_by_keeper_rotates_and_composes_with_backpressure () =
     Runtime_candidate_backpressure.note_rate_limit
       ~candidate:fallback_rt.Runtime_instance.candidate_backpressure ~retry_after:None;
     let after_429 = Unix.gettimeofday () in
-    (match Driver.assignment_walk_order ~now:after_429 ~walk:alpha_walk "spread_pool" with
+    (match Driver.assignment_walk_order ~spill:Runtime.Own_assignment_only ~now:after_429 ~walk:alpha_walk "spread_pool" with
      | Error _ -> Alcotest.fail "alpha walk resolves after 429"
      | Ok walk ->
        Alcotest.(check (list string)) "alpha demotes resting fallback behind healthy primary"
          [ "primary.test_model"; "fallback.test_model" ] walk.Driver.order);
-    (match Driver.assignment_walk_order ~now:after_429 ~walk:gamma_walk "spread_pool" with
+    (match Driver.assignment_walk_order ~spill:Runtime.Own_assignment_only ~now:after_429 ~walk:gamma_walk "spread_pool" with
      | Error _ -> Alcotest.fail "gamma walk resolves after 429"
      | Ok walk ->
        Alcotest.(check (list string)) "gamma stays on healthy primary"
@@ -866,7 +1093,7 @@ max-concurrent = 1
     (* keeper-d rotates [primary; fallback; third] -> [third; primary; fallback],
        so Retry_of_tried stays [third; primary] rather than [primary; third]. *)
     let resumed =
-      Driver.resumed_runtime_lane ~keeper_name:"keeper-d" ~now hint
+      Driver.resumed_runtime_lane ~spill:Runtime.Own_assignment_only ~keeper_name:"keeper-d" ~now hint
     in
     Alcotest.(check (list string))
       "resumed walk preserves keeper-d rotation for Retry_of_tried candidates"
@@ -876,7 +1103,7 @@ max-concurrent = 1
     Runtime_candidate_backpressure.note_rate_limit
       ~candidate:fallback_rt.Runtime_instance.candidate_backpressure ~retry_after:None;
     let resumed_resting =
-      Driver.resumed_runtime_lane ~keeper_name:"keeper-d" ~now:(Unix.gettimeofday ()) hint
+      Driver.resumed_runtime_lane ~spill:Runtime.Own_assignment_only ~keeper_name:"keeper-d" ~now:(Unix.gettimeofday ()) hint
     in
     Alcotest.(check (list string))
       "resting deferred head promotes keeper-d's rotated Retry_of_tried head"
@@ -3414,7 +3641,7 @@ let test_image_turn_degrades_while_its_capable_candidate_rests () =
            let walk = Driver.Fresh_walk_by test_recorder in
            (* The lane as [run_agent_turn] holds it: the fresh walk's order. *)
            let lane_at now =
-             match Driver.assignment_walk_order ~now ~walk "resilient" with
+             match Driver.assignment_walk_order ~spill:Runtime.Own_assignment_only ~now ~walk "resilient" with
              | Ok { Driver.order; _ } -> List.map runtime order
              | Error _ -> Alcotest.fail "expected the resilient lane"
            in
@@ -4642,7 +4869,7 @@ let backpressure_order runtime_ids =
       ~assignment_id:"quota_lane" ~failed_runtime_id:"previous.test_model"
       ~next_runtime_id ~later_runtime_ids
       ~failure:(retryable_network_error "previous attempt") in
-    Driver.resumed_runtime_lane ~now:(Unix.gettimeofday ()) hint
+    Driver.resumed_runtime_lane ~spill:Runtime.Own_assignment_only ~now:(Unix.gettimeofday ()) hint
     |> Driver.resumed_walk_ids
     |> List.filter (fun id -> List.mem id runtime_ids)
 ;;
@@ -4929,7 +5156,7 @@ let test_a_529_head_is_demoted_and_the_walk_moves_on () =
       Alcotest.(check string) "a 529 on the last candidate keeps the cadence, not a capacity wait"
         "no provider wait"
         (describe_dispatch ~now
-           (Driver.next_dispatch_after_failure ~now ~route:overloaded_route
+           (Driver.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only ~now ~route:overloaded_route
               ~assignment_id:"quota_lane" None))))
 ;;
 
@@ -5477,7 +5704,7 @@ let hard_quota_without_a_reset =
 
 let quota_lane_wait ~now =
   describe_dispatch ~now
-    (Driver.next_dispatch_after_failure ~now ~route:hard_quota_without_a_reset
+    (Driver.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only ~now ~route:hard_quota_without_a_reset
        ~assignment_id:"quota_lane" None)
 ;;
 
@@ -5807,7 +6034,7 @@ let test_a_connection_that_did_not_open_keeps_the_order () =
       let peer = Runtime_candidate_backpressure.keeper_recorder ~keeper_name:"peer-keeper" in
       let fresh_order recorder =
         match
-          Driver.assignment_walk_order ~walk:(Driver.Fresh_walk_by recorder)
+          Driver.assignment_walk_order ~spill:Runtime.Own_assignment_only ~walk:(Driver.Fresh_walk_by recorder)
             ~now:(Unix.gettimeofday ()) "quota_lane"
         with
         | Ok { Driver.order; _ } -> order
@@ -5946,7 +6173,7 @@ let test_a_path_that_only_failed_walks_before_one_told_to_rest () =
       Alcotest.(check string) "and the next dispatch goes to it now"
         ("dispatch " ^ failed)
         (describe_dispatch ~now
-           (Driver.next_dispatch_after_failure ~now ~route:rate_limited_route
+           (Driver.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only ~now ~route:rate_limited_route
               ~assignment_id:"quota_lane" (Some (quota_lane_suffix [ resting; failed ]))))))
 ;;
 
@@ -6354,16 +6581,16 @@ let test_a_deferred_suffix_waits_only_while_its_walk_head_rests () =
       let both_shared = [ "shared_a.test_model"; "shared_b.test_model" ] in
       Alcotest.(check string) "a serving head in walk order takes the input"
         "serving other.test_model"
-        (describe (Driver.deferred_lane_rest ~now (quota_lane_suffix all_three)));
+        (describe (Driver.deferred_lane_rest ~spill:Runtime.Own_assignment_only ~now (quota_lane_suffix all_three)));
       Alcotest.(check string) "a resting head waits for the earliest promoted release"
         "resting shared_b.test_model for 120s (stated_by_provider)"
-        (describe (Driver.deferred_lane_rest ~now (quota_lane_suffix both_shared)));
+        (describe (Driver.deferred_lane_rest ~spill:Runtime.Own_assignment_only ~now (quota_lane_suffix both_shared)));
       Runtime_quota_window.note_exhausted ~source:Runtime_quota_window.Provider_quota_refused
         ~scope:(Option.get (Runtime.quota_scope_of_runtime_id "other.test_model"))
         ~resets_at:(now +. 30.);
       Alcotest.(check string) "a stated quota reset is a release too"
         "resting other.test_model for 30s (stated_by_provider)"
-        (describe (Driver.deferred_lane_rest ~now (quota_lane_suffix all_three)));
+        (describe (Driver.deferred_lane_rest ~spill:Runtime.Own_assignment_only ~now (quota_lane_suffix all_three)));
       (* An unstated rest ends at the throttle floor, and the walk promotes the
          path then (RFC-provider-path-rest §3.3, 2026-11-06): its release
          shortens the wait as a stated one does. *)
@@ -6374,11 +6601,11 @@ let test_a_deferred_suffix_waits_only_while_its_walk_head_rests () =
       Alcotest.(check string) "an unstated rest behind the head shortens the wait to its floor"
         (Printf.sprintf "resting shared_b.test_model for %.0fs (bounded_by_masc)"
            Env_config_keeper.KeeperKeepalive.rate_limit_backoff_floor_sec)
-        (describe (Driver.deferred_lane_rest ~now (quota_lane_suffix both_shared)));
+        (describe (Driver.deferred_lane_rest ~spill:Runtime.Own_assignment_only ~now (quota_lane_suffix both_shared)));
       Alcotest.(check (list string)) "and at the floor the walk leads with that path"
         [ "shared_b.test_model"; "shared_a.test_model" ]
         (match
-           Driver.assignment_walk_order ~walk:Driver.Every_mark_demotes
+           Driver.assignment_walk_order ~spill:Runtime.Own_assignment_only ~walk:Driver.Every_mark_demotes
              ~now:(now +. Env_config_keeper.KeeperKeepalive.rate_limit_backoff_floor_sec +. 1.0)
              "quota_lane"
          with
@@ -6421,7 +6648,7 @@ let test_a_deferred_suffix_waits_only_while_its_walk_head_rests () =
         both_shared;
       Alcotest.(check string) "a later path releasing with the head leaves the head named"
         "resting shared_a.test_model for 60s (stated_by_provider)"
-        (describe (Driver.deferred_lane_rest ~now (quota_lane_suffix both_shared)))))
+        (describe (Driver.deferred_lane_rest ~spill:Runtime.Own_assignment_only ~now (quota_lane_suffix both_shared)))))
 ;;
 
 (* The roster row and the forecast write a basis and the TUI reads it back. *)
@@ -6475,7 +6702,7 @@ let test_provider_resets_outlive_the_fallback_cap () =
         ~scope:(Option.get (Runtime.quota_scope_of_runtime_id next))
         ~resets_at:(now +. cap +. 3600.);
       let suffix = quota_lane_suffix [head; next] in
-      (match Driver.deferred_lane_rest ~now suffix with
+      (match Driver.deferred_lane_rest ~spill:Runtime.Own_assignment_only ~now suffix with
        | Driver.Walk_waits_until { release_at; release_basis; resting_runtime_id } ->
          Alcotest.(check (float 0.01)) "wait until the earliest stated reset"
            (now +. cap +. 3600.) release_at;
@@ -6483,7 +6710,7 @@ let test_provider_resets_outlive_the_fallback_cap () =
          Alcotest.(check string) "the provider stated that release" "stated_by_provider"
            (Driver.release_basis_to_wire release_basis)
        | Driver.Walk_head_serving _ -> Alcotest.fail "both paths are resting");
-      (match Driver.deferred_lane_rest ~now:(now +. cap +. 3601.) suffix with
+      (match Driver.deferred_lane_rest ~spill:Runtime.Own_assignment_only ~now:(now +. cap +. 3601.) suffix with
        | Driver.Walk_head_serving { runtime_id } ->
          Alcotest.(check string) "the released path takes the continuation" next runtime_id
        | Driver.Walk_waits_until _ -> Alcotest.fail "the quota path is released")))
@@ -6581,7 +6808,7 @@ let test_a_failure_without_a_suffix_waits_until_a_fresh_walk_head_serves () =
       let now = Unix.gettimeofday () in
       let decide () =
         describe_dispatch ~now
-          (Driver.next_dispatch_after_failure
+          (Driver.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only
              ~now ~route:rate_limited_route ~assignment_id:"quota_lane" None)
       in
       Alcotest.(check string) "a serving sibling keeps ordinary cadence"
@@ -6602,14 +6829,14 @@ let test_a_failure_without_a_suffix_waits_until_a_fresh_walk_head_serves () =
       Alcotest.(check string) "last candidate quota cannot outlast the next walk's release"
         (Printf.sprintf "wait %.0fs for shared_b.test_model" floor)
         (describe_dispatch ~now
-          (Driver.next_dispatch_after_failure ~now ~route:last_quota
+          (Driver.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only ~now ~route:last_quota
             ~assignment_id:"quota_lane" None));
       Runtime_candidate_backpressure.note_candidate_success ~started_at:Float.infinity
         ~candidate:(quota_lane_candidate "shared_a.test_model");
       Alcotest.(check string) "an available sibling is not held by the last quota response"
         "no provider wait"
         (describe_dispatch ~now
-          (Driver.next_dispatch_after_failure ~now ~route:last_quota
+          (Driver.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only ~now ~route:last_quota
             ~assignment_id:"quota_lane" None))))
 ;;
 
@@ -6633,7 +6860,7 @@ let test_a_fenced_failure_waits_for_the_rest_its_attempt_recorded () =
       in
       let decide ~now =
         describe_dispatch ~now
-          (Driver.next_dispatch_after_failure ~now ~route:fenced
+          (Driver.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only ~now ~route:fenced
              ~assignment_id:"quota_lane" None)
       in
       Alcotest.(check string) "a fenced failure on a serving path keeps ordinary cadence"
@@ -6644,7 +6871,7 @@ let test_a_fenced_failure_waits_for_the_rest_its_attempt_recorded () =
       Alcotest.(check string) "a fenced failure waits for the quota its attempt recorded"
         "wait 88441s for other.test_model" (decide ~now);
       let rotated =
-        Driver.next_dispatch_after_failure ~now
+        Driver.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only ~now
           ~route:(Keeper_runtime_failure_route.Rotate_now
                     { rotate = Keeper_runtime_failure_route.Auth_failed })
           ~assignment_id:"quota_lane" None
@@ -6696,7 +6923,10 @@ let test_delayed_failure_release () =
         (Runtime_quota_window.active_until ~scope ~now:(failure_release_at -. 1.));
       let route = Route.route_of_error ~boundary:Route.Agent_core_execution err in
       let rest now expected =
-        match Failure.rest_of_turn_failure ~failure_release_at ~now ~assignment_id ~route ~err None with
+        match
+          Failure.rest_of_turn_failure ~failure_release_at ~keeper_name:"failover-rest-keeper" ~now
+            ~assignment_id ~route ~err None
+        with
         | Failure.Quota_rest { release_at; _ } ->
           Alcotest.(check (float 0.)) "original release or zero remaining wait" expected release_at
         | Failure.Not_a_rest | Failure.Seat_contention_rest _ ->
@@ -6748,7 +6978,7 @@ let test_a_dated_quota_refusal_is_a_rest () =
       let now = Unix.gettimeofday () in
       let rest route =
         describe_rest ~now
-          (Driver.provider_rest_of_failure ~now ~route ~assignment_id:"quota_lane" None)
+          (Driver.provider_rest_of_failure ~spill:Runtime.Own_assignment_only ~now ~route ~assignment_id:"quota_lane" None)
       in
       Alcotest.(check string) "a dated quota refusal rests until the stated reset"
         "rest 3600s on quota_lane (failure response)"
@@ -6785,7 +7015,7 @@ let test_a_dated_quota_refusal_is_a_rest () =
       Alcotest.(check string) "a lane whose next walk serves does not rest"
         "no rest"
         (describe_rest ~now
-           (Driver.provider_rest_of_failure ~now ~route:(hard_quota (Some 3600.))
+           (Driver.provider_rest_of_failure ~spill:Runtime.Own_assignment_only ~now ~route:(hard_quota (Some 3600.))
               ~assignment_id:"quota_lane" None))))
 ;;
 
@@ -7332,7 +7562,7 @@ let test_retry_floor_distinguishes_expiry_from_recovery () =
         | _ -> Alcotest.fail "a 429 should supply both the hint and its retry floor" in
       let at seconds = noted_at +. seconds in
       let interrupt_at now =
-        match Driver.next_dispatch_after_failure ~now ~failure_release_at
+        match Driver.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only ~now ~failure_release_at
                 ~route ~assignment_id None with
         | Some (Driver.Wait_until { basis; release_at; _ }) ->
           Alcotest.(check (float 0.)) "the retry minimum" (at 1.) release_at;
@@ -7370,7 +7600,7 @@ let test_provider_wait_follows_dispatch_changes_and_path_recovery () =
         ~candidate:(quota_lane_candidate "shared_a.test_model") ~retry_after:(Some 3600.);
       let original = snapshot () in
       let basis =
-        match Driver.next_dispatch_after_failure ~now ~route:rate_limited_route
+        match Driver.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only ~now ~route:rate_limited_route
                 ~assignment_id:"shared_a.test_model" None with
         | Some (Driver.Wait_until { basis; _ }) -> basis
         | Some (Driver.Dispatch_now _) | None -> Alcotest.fail "a refused path must wait"
@@ -7469,7 +7699,7 @@ let test_official_client_rate_limit_survives_unchanged_reload () =
     Runtime_candidate_backpressure.note_rate_limit
       ~candidate:head.Runtime_instance.candidate_backpressure ~retry_after:None;
     let order () =
-      match Driver.assignment_walk_order ~walk:(Driver.Fresh_walk_by test_recorder) ~now:(Unix.gettimeofday ()) "checkpoint_lane" with
+      match Driver.assignment_walk_order ~spill:Runtime.Own_assignment_only ~walk:(Driver.Fresh_walk_by test_recorder) ~now:(Unix.gettimeofday ()) "checkpoint_lane" with
       | Ok walk -> walk.Driver.order
       | Error _ -> Alcotest.fail "the lane resolves"
     in
@@ -7635,7 +7865,7 @@ let test_deferred_quota_order_is_frozen_before_predispatch () =
              ~failure:(retryable_network_error "previous cycle failed")
          in
          let ordered =
-           Driver.resumed_runtime_lane ~now:100.0 hint
+           Driver.resumed_runtime_lane ~spill:Runtime.Own_assignment_only ~now:100.0 hint
          in
          Alcotest.(check (list string))
            "pre-dispatch and driver share the same reordered suffix"
@@ -7664,7 +7894,7 @@ let dispatches_of_a_frozen_suffix ~note_after_freeze =
              ~failure:(retryable_network_error "previous cycle failed")
          in
          let frozen =
-           Driver.resumed_runtime_lane
+           Driver.resumed_runtime_lane ~spill:Runtime.Own_assignment_only
              ~now:(Unix.gettimeofday ())
              hint
          in
@@ -7834,7 +8064,7 @@ let test_a_resumed_walk_goes_on_past_the_hint_and_reaches_the_failed_runtime_las
   with_runtime_config runtime_toml_three_account_lane (fun () ->
     Runtime_quota_window.reset_for_testing ();
     Fun.protect ~finally:Runtime_quota_window.reset_for_testing (fun () ->
-      let lane = Driver.resumed_runtime_lane ~now:(Unix.gettimeofday ()) (three_account_hint ()) in
+      let lane = Driver.resumed_runtime_lane ~spill:Runtime.Own_assignment_only ~now:(Unix.gettimeofday ()) (three_account_hint ()) in
       Alcotest.(check (list string)) "the hint, the rest of the lane, then the failed runtime"
         [ "acct_b.test_model"; "acct_c.test_model"; "acct_a.test_model" ]
         (Driver.resumed_walk_ids lane);
@@ -7871,9 +8101,9 @@ let test_a_resting_hint_path_does_not_hold_a_serving_lane_candidate () =
       Alcotest.(check string) "the failed cycle does not wait for the resting hint path"
         "dispatch acct_c.test_model"
         (describe_dispatch ~now
-           (Driver.next_dispatch_after_failure ~now ~route:hard_quota
+           (Driver.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only ~now ~route:hard_quota
               ~assignment_id:"three_accounts" (Some hint)));
-      let lane = Driver.resumed_runtime_lane ~now hint in
+      let lane = Driver.resumed_runtime_lane ~spill:Runtime.Own_assignment_only ~now hint in
       Alcotest.(check (list string)) "the resting hint path moves behind the serving ones"
         [ "acct_c.test_model"; "acct_a.test_model"; "acct_b.test_model" ]
         (Driver.resumed_walk_ids lane);
@@ -7896,7 +8126,7 @@ let test_a_chain_of_resumed_walks_ends_when_its_untried_candidates_run_out () =
          fails after its checkpoint, so the walk stops on the first candidate
          it dispatches. *)
       let cycle hint =
-        let lane = Driver.resumed_runtime_lane ~now:(Unix.gettimeofday ()) hint in
+        let lane = Driver.resumed_runtime_lane ~spill:Runtime.Own_assignment_only ~now:(Unix.gettimeofday ()) hint in
         let attempted = ref [] and deferred = ref [] in
         let (_ : (unit, Agent_core.Error.t) result) =
           Driver.For_testing.attempt_runtime_candidates ~walk_owner:Driver.One_shot_walk
@@ -8025,7 +8255,7 @@ let test_a_success_leaves_the_next_walk_declared () =
      | Error e ->
        Alcotest.failf "expected candidate success, got %s"
          (Agent_core.Error.to_string e));
-    match Driver.assignment_walk_order ~walk:(Driver.Fresh_walk_by test_recorder) ~now:(Unix.gettimeofday ()) "resilient" with
+    match Driver.assignment_walk_order ~spill:Runtime.Own_assignment_only ~walk:(Driver.Fresh_walk_by test_recorder) ~now:(Unix.gettimeofday ()) "resilient" with
     | Error _ -> Alcotest.fail "the lane resolves"
     | Ok walk ->
       Alcotest.(check (list string)) "the next walk starts from the declared head"
@@ -8045,7 +8275,7 @@ let lane_fallback = "fallback.test_model"
 
 let fresh_order_for recorder =
   match
-    Driver.assignment_walk_order ~now:(Unix.gettimeofday ())
+    Driver.assignment_walk_order ~spill:Runtime.Own_assignment_only ~now:(Unix.gettimeofday ())
       ~walk:(Driver.Fresh_walk_by recorder) "resilient"
   with
   | Ok walk -> walk.Driver.order
@@ -8110,7 +8340,7 @@ let test_the_recorder_walks_the_head_again_on_its_next_cycle () =
         ~assignment_id:"resilient" ~failed_runtime_id:"previous.test_model"
         ~next_runtime_id:lane_head ~later_runtime_ids:[ lane_fallback ]
         ~failure:(head_timeout () |> Result.get_error)
-      |> Driver.resumed_runtime_lane ~now:(Unix.gettimeofday ())
+      |> Driver.resumed_runtime_lane ~spill:Runtime.Own_assignment_only ~now:(Unix.gettimeofday ())
       |> Driver.resumed_walk_ids
     in
     Alcotest.(check (list string)) "the retry of a failed turn still keeps the head behind"
@@ -8959,7 +9189,7 @@ let test_a_walk_that_ends_on_a_rate_limit_is_a_failure_though_a_sibling_waits ()
       in
       Alcotest.(check bool) "the turn that ends on the rate limit does not rest" true
         (Option.is_none
-           (Driver.provider_rest_of_failure
+           (Driver.provider_rest_of_failure ~spill:Runtime.Own_assignment_only
               ~now:(Unix.gettimeofday ()) ~route ~assignment_id:"quota_lane" None))
     | Error error ->
       Alcotest.failf "the walk ended on another error: %s" (Agent_core.Error.to_string error)
@@ -9135,7 +9365,7 @@ let test_k3_walk_whose_every_candidate_waits_calls_nothing () =
       (* Even though shared_b.test_model is serving in the wider quota_lane,
          K3's Wait_for_stated_release carries its own Stated_walk_wait rest
          while [now < release_at], and expires cleanly at [now >= release_at]. *)
-      (match Driver.provider_rest_of_failure ~now ~route ~assignment_id:"quota_lane" None with
+      (match Driver.provider_rest_of_failure ~spill:Runtime.Own_assignment_only ~now ~route ~assignment_id:"quota_lane" None with
        | Some { Driver.release_at = r; waiting_on; basis = Driver.Stated_walk_wait } ->
          Alcotest.(check (float 0.01)) "rest release matches K3" release_at r;
          Alcotest.(check string) "rest names earliest candidate" "other.test_model" waiting_on
@@ -9143,10 +9373,10 @@ let test_k3_walk_whose_every_candidate_waits_calls_nothing () =
        | None -> Alcotest.fail "K3 route must yield Stated_walk_wait provider rest");
       Alcotest.(check bool) "expired Wait_for_stated_release yields no rest" true
         (Option.is_none
-           (Driver.provider_rest_of_failure ~now:release_at ~route ~assignment_id:"quota_lane" None));
+           (Driver.provider_rest_of_failure ~spill:Runtime.Own_assignment_only ~now:release_at ~route ~assignment_id:"quota_lane" None));
       Alcotest.(check bool) "expired Wait_for_stated_release yields no wait without suffix" true
         (Option.is_none
-           (Driver.next_dispatch_after_failure ~now:release_at ~route ~assignment_id:"quota_lane" None));
+           (Driver.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only ~now:release_at ~route ~assignment_id:"quota_lane" None));
       let narrowed_lane =
         Driver.restore_deferred_runtime_lane
           ~assignment_id:"quota_lane"
@@ -9156,7 +9386,7 @@ let test_k3_walk_whose_every_candidate_waits_calls_nothing () =
           ~failure:err
       in
       (match
-         Driver.next_dispatch_after_failure ~now:release_at ~route
+         Driver.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only ~now:release_at ~route
            ~assignment_id:"quota_lane" (Some narrowed_lane)
        with
        | Some (Driver.Dispatch_now { runtime_id }) ->
@@ -9325,7 +9555,7 @@ let test_issue_58306_k3_stated_wait_and_k4_undated_budget_fallback () =
           err
       in
       let rest_release_at, rest_basis =
-        match Driver.provider_rest_of_failure ~now ~route ~assignment_id:"other.test_model" None with
+        match Driver.provider_rest_of_failure ~spill:Runtime.Own_assignment_only ~now ~route ~assignment_id:"other.test_model" None with
         | Some { Driver.release_at; waiting_on; basis = Driver.Stated_walk_wait } ->
           Alcotest.(check string) "K3 rest names waiting runtime" "other.test_model" waiting_on;
           Alcotest.(check (float 0.5)) "K3 rest matches stated reset" (now +. 1800.0) release_at;
@@ -9403,8 +9633,8 @@ let test_issue_58306_k3_stated_wait_and_k4_undated_budget_fallback () =
       Alcotest.(check bool) "undated PaymentRequired is a visible failure, not silent rest (#31958)"
         true
         (Option.is_none
-           (Driver.provider_rest_of_failure ~now ~route ~assignment_id:"other.test_model" None));
-      match Driver.next_dispatch_after_failure ~now ~route ~assignment_id:"other.test_model" None with
+           (Driver.provider_rest_of_failure ~spill:Runtime.Own_assignment_only ~now ~route ~assignment_id:"other.test_model" None));
+      match Driver.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only ~now ~route ~assignment_id:"other.test_model" None with
       | Some (Driver.Wait_until { release_at; waiting_on = _; basis = Driver.Observed_path_rest }) ->
         Alcotest.(check bool) "after refusal, heartbeat sleeps until fallback cap" true
           (Float.compare release_at (now +. 59.0) > 0)
@@ -9422,7 +9652,7 @@ let test_issue_58306_k3_stated_wait_and_k4_undated_budget_fallback () =
         ~scope:(shared_quota_scope ());
       let walk_order =
         match
-          Driver.assignment_walk_order
+          Driver.assignment_walk_order ~spill:Runtime.Own_assignment_only
             ~walk:(Driver.Fresh_walk_by test_recorder) ~now "quota_lane"
         with
         | Ok walk -> walk.Driver.order
@@ -10426,7 +10656,7 @@ let test_a_same_path_suffix_waits_only_for_a_recorded_rest () =
       let next ~route failure =
         let now = Unix.gettimeofday () in
         describe_dispatch ~now
-          (Driver.next_dispatch_after_failure ~now ~route ~assignment_id:"quota_lane"
+          (Driver.next_dispatch_after_failure ~spill:Runtime.Own_assignment_only ~now ~route ~assignment_id:"quota_lane"
              (Some (same_path failure)))
       in
       let server_route =
@@ -11788,6 +12018,23 @@ let () =
   Alcotest.run
     "keeper_turn_driver_failover"
     [
+      ( "spare_lane"
+      , [ Alcotest.test_case "an operator walk goes on into the spare lane" `Quick
+            test_an_operator_walk_goes_on_into_the_spare_lane
+        ; Alcotest.test_case "without a spare an operator walk keeps its lane" `Quick
+            test_without_a_spare_an_operator_walk_keeps_its_lane
+        ; Alcotest.test_case "an effect fence holds the walk before the spare" `Quick
+            test_an_effect_fence_holds_the_walk_before_the_spare
+        ; Alcotest.test_case "only an operator turn spills" `Quick test_only_an_operator_turn_spills
+        ; Alcotest.test_case "a spare candidate serves while every own candidate rests" `Quick
+            test_a_spare_candidate_serves_while_every_own_candidate_rests
+        ; Alcotest.test_case "a marked own candidate stays ahead of the spare" `Quick
+            test_a_marked_own_candidate_stays_ahead_of_the_spare
+        ; Alcotest.test_case "a resumed operator walk reaches the failed runtime after the spare"
+            `Quick test_a_resumed_operator_walk_reaches_the_failed_runtime_after_the_spare
+        ; Alcotest.test_case "an image turn does not lead with a spare behind an own candidate"
+            `Quick test_an_image_turn_does_not_lead_with_a_spare_behind_an_own_candidate
+        ] );
       ( "message_operation_input_limit_rollover"
       , [ Alcotest.test_case "past_input_limit_of_deferral enables rollover for heartbeat and message ops" `Quick
             test_past_input_limit_of_deferral

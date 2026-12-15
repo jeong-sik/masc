@@ -159,11 +159,17 @@ type runtime_retry_deferral =
   ; on_deferred : deferred_runtime_lane -> unit
   }
 val resumed_runtime_lane :
-  ?keeper_name:string -> now:float -> deferred_runtime_lane -> deferred_runtime_lane
+  ?keeper_name:string ->
+  spill:Runtime.spill ->
+  now:float ->
+  deferred_runtime_lane ->
+  deferred_runtime_lane
 (** The hint with the order of the walk that resumes it fixed in [resumed]:
     its [Untried] candidates, then the [Retry_of_tried] ones in the order the
     assignment's current lane walks them (rotated for [keeper_name] on a
-    [spread_by_keeper] lane), then the [Failed_last] runtime, all ordered by
+    [spread_by_keeper] lane, followed by the spare candidates
+    {!Runtime.lane_walk} admits for [spill]), then the [Failed_last] runtime,
+    all ordered by
     the quota and backpressure demotion that orders the rest of every walk.
     The hint fields are kept as they are. Call once before building
     pre-dispatch execution so prompt shaping and dispatch consume the same
@@ -286,6 +292,11 @@ type walk_owner =
   | Guest_walk of guest_host
   | One_shot_walk
 
+(** Whether the walk goes on into [\[runtime\].spare]: an operator Keeper's own
+    turn does; a person's Keeper turn, a guest walk (whoever hosts it) and a
+    one-shot walk keep to their assignment. *)
+val spill_of_walk_owner : walk_owner -> Runtime.spill
+
 val account_refused : Runtime_account_access.refusal -> Agent_core.Error.t
 (** Converts an account authorization refusal to the non-rotating driver error. *)
 
@@ -305,11 +316,14 @@ type walk_start = Runtime_candidate_standing.walk_start =
 (** The rest of the walk a turn resuming a deferred suffix dispatches
     ({!resumed_runtime_lane}). A resting suffix path does not hold the turn
     while a lane candidate that was not told to rest can take it. *)
-val deferred_lane_rest : ?keeper_name:string -> now:float -> deferred_runtime_lane -> walk_rest
+val deferred_lane_rest :
+  ?keeper_name:string -> spill:Runtime.spill -> now:float -> deferred_runtime_lane -> walk_rest
 
 (** The candidates a fresh walk of an assignment dispatches, in [order]: the
     lane [declared] (cyclically rotated per Keeper when the lane declares
-    [order = "spread_by_keeper"]), then quota and backpressure demotion, which
+    [order = "spread_by_keeper"]), with the spare candidates
+    {!Runtime.lane_walk} admits for the walk's [spill] after the lane's in
+    both, then quota and backpressure demotion, which
     moves a resting or exhausted candidate behind its siblings and excludes
     none. Nothing else reorders it: a success leaves no preference behind, so
     the cycle after a failover starts from that Keeper's entry candidate again.
@@ -345,20 +359,27 @@ val rate_limit_rest_sec : retry_after:float option -> float
     becomes callable at a shorter provider deadline. *)
 
 val assignment_walk_order :
-  now:float -> walk:walk_start -> string -> (walk_order, assignment_refusal) result
+  now:float ->
+  walk:walk_start ->
+  spill:Runtime.spill ->
+  string ->
+  (walk_order, assignment_refusal) result
 
 (** The next path or release for this resolved lane, with the same rotation
     and quota ordering as {!assignment_walk_rest}. An empty lane gives [None]. *)
 val resolved_lane_walk_rest :
-  ?keeper_name:string -> now:float -> Runtime_lane.t -> walk_rest option
+  ?keeper_name:string -> spill:Runtime.spill -> now:float -> Runtime_lane.t -> walk_rest option
 
 (** A fresh walk of an assignment, ordered as a turn without a deferred suffix
     orders it: {!assignment_walk_order}'s head and its rest. When [keeper_name]
     is supplied, a [spread_by_keeper] lane rotates to that Keeper's entry
-    candidate before checking rest. *)
-val assignment_walk_rest : ?keeper_name:string -> now:float -> string -> walk_rest
+    candidate before checking rest. With [Operator_keeper_spill] the spare
+    candidates {!Runtime.lane_walk} admits follow the lane's, as they do in
+    the turn's walk. *)
+val assignment_walk_rest :
+  ?keeper_name:string -> spill:Runtime.spill -> now:float -> string -> walk_rest
 
-val assignment_next_dated_release : now:float -> string -> float option
+val assignment_next_dated_release : now:float -> spill:Runtime.spill -> string -> float option
 (** The earliest time after [now] at which a rest on the assignment's fresh
     walk ends, if any. {!assignment_walk_rest} can change at that time with no
     write. *)
@@ -406,6 +427,7 @@ type next_dispatch =
 val next_dispatch_after_failure :
   ?keeper_name:string ->
   ?failure_release_at:float ->
+  spill:Runtime.spill ->
   now:float ->
   route:Keeper_runtime_failure_route.route ->
   assignment_id:string ->
@@ -424,6 +446,7 @@ type provider_rest =
 
 val provider_rest_of_failure :
   ?failure_release_at:float ->
+  spill:Runtime.spill ->
   now:float ->
   route:Keeper_runtime_failure_route.route ->
   assignment_id:string ->

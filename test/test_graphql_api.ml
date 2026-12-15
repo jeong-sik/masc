@@ -999,6 +999,8 @@ let test_permission_set_narrowing_denies_reads () =
     ; "candleLedger"
     ; "dashboardTools"
     ; "keeperSandboxLogs"
+    ; "keeperMemoryFacts"
+    ; "keeperMemoryJournal"
     ; "keeperMemoryOsInternals"
     ; "keeperPersonalMemory"
     ; "keeperMemoryHealth"
@@ -1025,7 +1027,7 @@ let test_permission_set_narrowing_denies_reads () =
              && field = field_name
              && perm = Graphql_api.Holds Masc_domain.CanAdmin)
            Graphql_api.field_permissions))
-    [ "dashboardLogs"; "keeperMemoryFacts"; "keeperMemoryJournal" ];
+    [ "dashboardLogs" ];
   Alcotest.(check bool)
     "field_permissions declares Query.sandboxes with CanAdmin"
     true

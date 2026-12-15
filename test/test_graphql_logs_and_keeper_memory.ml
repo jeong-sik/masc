@@ -384,14 +384,27 @@ let test_keeper_memory_reads_privacy_and_absent () =
     "{ keeperPersonalMemory(keeper: \"alpha\") { __typename ... on \
      KeeperPersonalMemoryAbsent { keeper present } } }"
   in
-  (* Non-admin Worker is FORBIDDEN on CanAdmin memory reads even when reads_keeper allows *)
+  (* A Worker holds CanReadState, so only the per-Keeper read judge decides:
+     the Worker that may read the Keeper gets its facts and journal (as over
+     REST), and a Keeper the judge refuses stays FORBIDDEN. *)
   let allow_all _ = true in
-  check_forbidden "worker keeperMemoryFacts forbidden"
-    (exec_ok ~config ~caller:(make_worker_caller ()) ~reads_keeper:allow_all
-       facts_q);
-  check_forbidden "worker keeperMemoryJournal forbidden"
-    (exec_ok ~config ~caller:(make_worker_caller ()) ~reads_keeper:allow_all
-       journal_q);
+  List.iter
+    (fun (label, q) ->
+      Alcotest.(check int)
+        (label ^ " worker reads when the judge allows")
+        0
+        (List.length
+           (error_list
+              (exec_ok ~config ~caller:(make_worker_caller ())
+                 ~reads_keeper:allow_all q))))
+    [ ("facts", facts_q); ("journal", journal_q) ];
+  List.iter
+    (fun (label, q) ->
+      check_forbidden
+        (label ^ " worker denied when the judge denies")
+        (exec_ok ~config ~caller:(make_worker_caller ())
+           ~reads_keeper:(fun _ -> false) q))
+    [ ("facts", facts_q); ("journal", journal_q) ];
   (* Fail closed when reads_keeper judge is missing *)
   List.iter
     (fun (label, q) ->

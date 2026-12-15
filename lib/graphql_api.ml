@@ -138,8 +138,11 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "goalCandle", Holds Masc_domain.CanAdmin)
   ; ("Query", "dashboardLogs", Holds Masc_domain.CanAdmin)
   ; ("Query", "keeperSandboxLogs", Holds Masc_domain.CanReadState)
-  ; ("Query", "keeperMemoryFacts", Holds Masc_domain.CanAdmin)
-  ; ("Query", "keeperMemoryJournal", Holds Masc_domain.CanAdmin)
+  (* Keeper Memory rows are private reads. The resolver's per-Keeper read judge
+     decides who sees them, as the REST routes do, so the table asks for no
+     more than CanReadState. *)
+  ; ("Query", "keeperMemoryFacts", Holds Masc_domain.CanReadState)
+  ; ("Query", "keeperMemoryJournal", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperMemoryOsInternals", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperPersonalMemory", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperMemoryHealth", Holds Masc_domain.CanReadState)

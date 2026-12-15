@@ -67,7 +67,7 @@ status: reference
 - `GET /api/v1/wiki`, `GET /api/v1/published-artifacts`, `POST /api/v1/attachments`, `GET /api/v1/attachments/<id>` (plus `/meta`, `/rendition`, `/pages/<page>`, `/rendition.pdf`, `/text`)
   - workspace wiki pages, published artifacts, and typed workspace attachments; 9-format documents (`pdf`, `hwp`, `hwpx`, `doc`, `docx`, `xls`, `xlsx`, `ppt`, `pptx`) render through the isolated `masc-document-renderer:latest` container (`masc document-renderer-setup`) with cached page PNGs, normalized PDF, and extracted Markdown text (`builtin.document_text` Keeper reader; PDF text uses the builtin PDF reader)
 - `GET /api/v1/memory/world`, `GET /api/v1/memory/diff`, `GET /api/v1/keepers/<name>/memory-facts`, `GET /api/v1/dashboard/keeper-memory-health`
-  - world memory graph/claims (with typed `edges` and Pele compound clusters), temporal memory diffs, per-Keeper facts (`merged_from` provenance, `CanAdmin`), and per-Keeper memory health
+  - world memory graph/claims (with typed `edges` and Pele compound clusters), temporal memory diffs, per-Keeper facts (`merged_from` provenance, private read), and per-Keeper memory health
 - `GET /graphql?query=...` (`Query.keeperToolApprovals`)
   - held tool approvals in Shell, Pulse and Inbox, and the TUI approvals screen
 - `GET /graphql?query=...` (`Query.planning`, `Query.goals`), `GET /api/v1/candle/ledger`

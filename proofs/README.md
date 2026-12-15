@@ -70,8 +70,8 @@ module paths are excluded from the run.
 | `turn_delivery` | `proofs/turn_delivery/TurnDeliveryLaws.v` | `lib/librarian/librarian_delivery_laws.{ml,mli}` | `lib/librarian/librarian_question_units.ml`, `librarian_unread.ml` and `librarian_store.ml` | 130 |
 | `librarian_bottom` | `proofs/librarian_bottom/LibrarianBottomLaws.v` | `lib/librarian/librarian_bottom_laws.{ml,mli}` | `lib/librarian/librarian_bottom.ml` | 96 |
 | `patchbay_loop` | `proofs/patchbay_loop/PatchbayLoopLaws.v` | `lib/patchbay_loop_laws/patchbay_loop_laws.{ml,mli}` | `lib/patchbay/patchbay_loop.ml` | 28 |
-| `board_attention` | `proofs/board_attention/BoardAttentionLaws.v` | `lib/keeper_board_attention_laws/keeper_board_attention_laws.{ml,mli}` | `lib/keeper/keeper_board_attention_candidate.ml`, `keeper_board_attention_partition.ml` | 21 |
-| `event_queue_transition` | `proofs/event_queue_transition/EventQueueTransitionLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_event_queue_transition_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_state_core.ml`, `lib/keeper_runtime/keeper_event_queue_state_wire.ml`, `lib/keeper_runtime/keeper_schedule_generation.ml`, `lib/keeper_runtime/keeper_verdict_receipt.ml`, `lib/keeper_runtime/keeper_event_queue_persistence.ml`, `lib/keeper/keeper_verdict_history.ml`, `lib/keeper/keeper_schedule_input.ml`, `lib/keeper/keeper_reaction_ledger.ml`, `lib/keeper/keeper_event_queue_recovery.ml`, `lib/keeper/keeper_paused_work_transfer_transaction.ml`, `lib/keeper/keeper_paused_work_disposition_receipt.ml`, `lib/server/server_dashboard_http_keeper_event_queue_operator_execute.ml`, `lib/server/server_schedule_consumers.ml`, `lib/keeper/keeper_producer_route.ml` and `lib/keeper_runtime/keeper_verdict_input.ml` | 168 |
+| `board_attention` | `proofs/board_attention/BoardAttentionLaws.v` | `lib/keeper_board_attention_laws/keeper_board_attention_laws.{ml,mli}` | `lib/keeper/keeper_board_attention_candidate.ml`, `keeper_board_attention_partition.ml` | 27 |
+| `event_queue_transition` | `proofs/event_queue_transition/EventQueueTransitionLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_event_queue_transition_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_state_core.ml`, `lib/keeper_runtime/keeper_event_queue_state_wire.ml`, `lib/keeper_runtime/keeper_schedule_generation.ml`, `lib/keeper_runtime/keeper_verdict_receipt.ml`, `lib/keeper_runtime/keeper_event_queue_persistence.ml`, `lib/keeper/keeper_verdict_history.ml`, `lib/keeper/keeper_schedule_input.ml`, `lib/keeper/keeper_reaction_ledger.ml`, `lib/keeper/keeper_event_queue_recovery.ml`, `lib/keeper/keeper_paused_work_transfer_transaction.ml`, `lib/keeper/keeper_paused_work_disposition_receipt.ml`, `lib/server/server_dashboard_http_keeper_event_queue_operator_execute.ml`, `lib/server/server_schedule_consumers.ml`, `lib/keeper/keeper_producer_route.ml` and `lib/keeper_runtime/keeper_verdict_input.ml` | 173 |
 | `writer_observation` | `proofs/writer_observation/WriterObservationLaws.v` | `lib/librarian/librarian_observation_laws.{ml,mli}` | `keeper_memory_observation.ml`, `librarian_archive.ml`, `keeper_memory_id_history.ml`, `memory_id_clset.ml`, `server_dashboard_http_keeper_memory_reads.ml`, `workspace_memory_inventory.ml`, `keeper_covered_point.ml`, `keeper_request_start.ml`, `keeper_turn_driver_try_provider.ml` | 101 |
 | `row_facts` | `proofs/row_facts/RowFactsLaws.v` | `lib/core/fact_cell_laws.{ml,mli}` | `lib/core/fact_cell.ml`, `lib/dated_jsonl/dated_jsonl.ml`, `lib/keeper/keeper_row_facts.ml` | 52 |
 | `curator_narrowing` | `proofs/curator_narrowing/CuratorNarrowingLaws.v` | `lib/workspace_memory/workspace_memory_narrowing_laws.{ml,mli}` | `lib/workspace_memory/workspace_memory_narrowing.ml` | 77 |
@@ -978,6 +978,21 @@ incarnation. `survives_compaction` preserves an exact replay.
 converse. Distinct reasons must not collide in both comparisons for
 that request. The checks cannot authenticate storage or reconstruct
 unrelated audit fields, such as a post id, from a source digest.
+
+### Held Board receipts
+
+`BoardAttentionLaws.Snapshot` runs in the owner walk. A conflict or an
+unreadable private receipt holds that completed partition once the matching
+judgment has recorded the refusal. An unavailable shared queue stops the
+walk. Incomplete shared history also stops it when there is no matching
+receipt and a new insertion would require a complete negative lookup. A concurrent consumption takes precedence
+only for the same judgment. The extracted accumulator preserves the last
+successful settlement through later holds. An outstanding completion asks
+for a continuation only if its partition and generation were not held in
+this walk. `event_queue_transition/Composition.v` connects conflicting queue
+observations to this behavior. These results assume an accurate generation
+comparison and a stable candidate identity. They do not guarantee that the
+receipt will be repaired or that a wake will run.
 
 ### Board consumption after queue retirement
 

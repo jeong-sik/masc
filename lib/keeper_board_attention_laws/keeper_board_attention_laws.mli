@@ -1,4 +1,14 @@
 
+val negb : bool -> bool
+
+val fst : ('a1 * 'a2) -> 'a1
+
+val snd : ('a1 * 'a2) -> 'a2
+
+
+
+val existsb : ('a1 -> bool) -> 'a1 list -> bool
+
 type candidate_kind =
 | CK_Pending
 | CK_Judged
@@ -50,3 +60,26 @@ val progress_legal : progress_kind -> progress_kind -> progress_flags -> bool
 val partition_legal :
   partition_kind -> partition_kind -> progress_kind -> bool -> bool -> bool
   -> bool
+
+module Snapshot :
+ sig
+  type scope =
+  | LocalReceipt
+  | SharedQueue
+
+  type response =
+  | Finished
+  | Hold
+  | Stop
+
+  val failed : scope -> candidate_kind -> bool -> response
+
+  type 'a outcome =
+  | Settled of 'a
+  | Held of 'a
+
+  val advance :
+    ('a1 option * 'a1 list) -> 'a1 outcome -> 'a1 option * 'a1 list
+
+  val continuation : ('a1 -> 'a1 -> bool) -> 'a1 list -> 'a1 list -> bool
+ end

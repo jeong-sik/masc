@@ -80,6 +80,7 @@ let complete ~base_path ~worker_epoch candidate partition (judged : Jev.judged) 
        (* Nothing was delivered for this judgment, so the root stays
           Completed. The caller reports the error and wakes the owner. *)
        Error (Candidate.judgment_conflict_detail ~candidate_id:candidate.candidate_id)
+     | Candidate.Delivery_held failure -> Error failure.detail
      | Candidate.Candidate_unreadable { rejected_rows } ->
        (* An unreadable row may be this candidate, so its absence is not
           known: the root stays Completed for the owner walk, which holds it

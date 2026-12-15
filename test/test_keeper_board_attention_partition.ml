@@ -1071,7 +1071,7 @@ let settle_root ~base_path ~id ~recorded_at ~consume_candidate =
        | A.Pending _ | A.Judged _ | A.Judgment_failed _ ->
          Alcotest.fail ("candidate " ^ id ^ " did not reach Consumed"))
      | Ok A.Candidate_absent | Ok (A.Candidate_unreadable _)
-     | Ok (A.Judgment_conflict _) | Error _ ->
+     | Ok (A.Delivery_held _) | Ok (A.Judgment_conflict _) | Error _ ->
        Alcotest.fail ("candidate " ^ id ^ " could not be consumed"));
   row.candidate_id
 ;;
@@ -1380,7 +1380,11 @@ let test_ready_confirmations_identify_distinct_process_boots () =
         Unix.stdout
         Unix.stderr
     in
-    match Unix.waitpid [] pid with
+    let rec wait () =
+      match Unix.waitpid [] pid with
+      | status -> status
+      | exception Unix.Unix_error (Unix.EINTR, _, _) -> wait () in
+    match wait () with
     | _, Unix.WEXITED 0 -> ()
     | _, (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) ->
       Alcotest.failf "Ready confirmation child process failed: %s" mode

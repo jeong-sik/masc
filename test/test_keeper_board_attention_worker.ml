@@ -77,6 +77,7 @@ let walk_recorded label = function
    path through the finalizer it exists to cover. *)
 let delivered label = function
   | Ok (A.Delivered candidate) -> candidate
+  | Ok (A.Delivery_held failure) -> Alcotest.failf "%s: %s" label failure.detail
   | Ok A.Candidate_absent ->
     Alcotest.failf "%s: candidate absent (fixture did not persist it)" label
   | Ok (A.Candidate_unreadable { rejected_rows }) ->
@@ -658,7 +659,7 @@ let test_completed_snapshot_delivers_all_relevant_in_order () =
     expected (delivered_ids ~base_path)
 ;;
 
-let test_completed_snapshot_failure_preserves_remainder_and_replays () =
+let test_completed_snapshot_receipt_retry fault () =
   with_temp_base "board-completed-failure" @@ fun base_path ->
   let make index =
     record ~base_path
@@ -679,30 +680,81 @@ let test_completed_snapshot_failure_preserves_remainder_and_replays () =
     |> ok "resolve queue owner" in
   let marker = Event_queue_persistence.For_testing.board_receipt_path owner
       ~candidate_id:failing.candidate_id in
-  ok "install conflicting admission receipt"
-    (Fs_compat.save_file_atomic_strict marker (String.make 64 'a' ^ "\n"));
-  (match W.settle_completed_snapshot ~base_path ~keeper_name:"alpha" () with
-   | Error _ -> ()
-   | Ok _ -> Alcotest.fail "delivery conflict falsely settled the snapshot");
+  let restore =
+    match fault with
+    | `Conflict ->
+      ok "install conflicting admission receipt"
+        (Fs_compat.save_file_atomic_strict marker (String.make 64 'a' ^ "\n"));
+      (fun () -> Unix.unlink marker)
+    | `Unreadable ->
+      Unix.mkdir marker 0o700;
+      (fun () -> Unix.rmdir marker)
+    | `Ledger ->
+      (* This sibling already has positive queue evidence. Even it
+         must wait if the shared negative lookup for the head fails. *)
+      let signal =
+        Masc.Keeper_world_observation_board_signal.board_stimulus_of_signal_with_audience
+          ~signal:last.signal ~audience:last.audience in
+      let row : Event_queue.stimulus =
+        { post_id = last.signal.post_id; urgency = Normal; arrived_at = last.recorded_at;
+          payload = Board_attention { candidate_id = last.candidate_id; signal;
+                                      admission = Judged_relevant } } in
+      ok "install the next candidate's pending selection"
+        (Event_queue_persistence.update_result ~base_path ~keeper_name:"alpha"
+          (fun queue -> Event_queue.enqueue queue row));
+      let dir = Masc.Keeper_reaction_ledger.store_dir ~base_path ~keeper_name:"alpha" in
+      let month = Filename.concat dir "1970-01" in
+      Fs_compat.mkdir_p month;
+      let path = Filename.concat month "01.jsonl" in
+      ok "damage a shared day" (Fs_compat.save_file_atomic_strict path "not-json\n");
+      (fun () -> Unix.unlink path)
+    | `Queue ->
+      let path = Filename.concat (Filename.dirname marker)
+          Event_queue_persistence.snapshot_filename in
+      let backup = path ^ ".fixture" in
+      Unix.rename path backup;
+      Unix.mkdir path 0o700;
+      (fun () -> Unix.rmdir path; Unix.rename backup path)
+  in
+  let walk () = W.settle_completed_snapshot ~base_path ~keeper_name:"alpha" () in
+  (match fault, walk () with
+   | (`Queue | `Ledger), Error _ -> ()
+   | (`Conflict | `Unreadable),
+     Ok (W.Partition_settled { candidate_id; continuation_wake = None }) ->
+     Alcotest.(check string) "last receipt" last.candidate_id candidate_id
+   | _, Error detail -> Alcotest.fail ("candidate blocked a sibling: " ^ detail)
+   | _, Ok _ -> Alcotest.fail "wrong snapshot result or a repeated wake");
   let candidates = ok "reload failed candidates"
     (A.load_candidates ~base_path ~keeper_name:"alpha") in
   let status id =
     (List.find (fun (c : A.candidate) -> String.equal c.candidate_id id) candidates).status
   in
-  (match status first.candidate_id, status failing.candidate_id, status last.candidate_id with
-   | A.Consumed _, A.Judged { last_delivery_failure = Some _; _ }, A.Pending _ -> ()
-   | _ -> Alcotest.fail "failure did not preserve its evidence and untouched remainder");
+  (match fault, status first.candidate_id, status failing.candidate_id, status last.candidate_id with
+   | (`Queue | `Ledger), A.Consumed _, A.Judged { last_delivery_failure = Some _; _ }, A.Pending _
+   | (`Conflict | `Unreadable), A.Consumed _,
+     A.Judged { last_delivery_failure = Some _; _ }, A.Consumed _ -> ()
+   | _ -> Alcotest.fail "failure did not preserve its evidence or blocked the wrong member");
   List.iter
     (fun (partition : P.t) ->
-      match String.equal partition.candidate_id first.candidate_id, partition.state with
-      | true, P.Settled _ | false, P.Completed _ -> ()
+      let stays_pending =
+        String.equal partition.candidate_id failing.candidate_id
+        || ((fault = `Queue || fault = `Ledger) && String.equal partition.candidate_id last.candidate_id) in
+      match stays_pending, partition.state with
+      | true, P.Completed _ | false, P.Settled _ -> ()
       | _ -> Alcotest.fail "partial snapshot committed the wrong partitions")
     (ok "reload partial settlement" (P.load ~base_path ~keeper_name:"alpha"));
-  Unix.unlink marker;
-  ignore (ok "resume preserved remainder"
-    (W.settle_completed_snapshot ~base_path ~keeper_name:"alpha" ()));
-  Alcotest.(check (list string)) "crash replay and retry deliver once in order"
-    [ first.candidate_id; failing.candidate_id; last.candidate_id ]
+  let expected = match fault with
+    | `Queue -> [first.candidate_id; failing.candidate_id; last.candidate_id]
+    | `Ledger -> [first.candidate_id; last.candidate_id; failing.candidate_id]
+    | `Conflict | `Unreadable ->
+      (match ok "revisit held receipt" (walk ()) with
+       | W.Completed_partitions_held { held = 1; continuation_wake = None } -> ()
+       | _ -> Alcotest.fail "marker retry falsely settled or woke the owner");
+      [first.candidate_id; last.candidate_id; failing.candidate_id] in
+  restore ();
+  ignore (ok "resume preserved remainder" (walk ()));
+  ignore (ok "one more replay" (walk ()));
+  Alcotest.(check (list string)) "exactly one delivery per accepted candidate" expected
     (delivered_ids ~base_path)
 ;;
 
@@ -4381,8 +4433,14 @@ let () =
             "completed snapshot delivers every relevant judgment FIFO"
             `Quick test_completed_snapshot_delivers_all_relevant_in_order
         ; Alcotest.test_case
-            "completed snapshot preserves failure and replays without duplication"
-            `Quick test_completed_snapshot_failure_preserves_remainder_and_replays
+            "a conflicting receipt holds only its candidate"
+            `Quick (test_completed_snapshot_receipt_retry `Conflict)
+        ; Alcotest.test_case "an unreadable receipt holds only its candidate"
+            `Quick (test_completed_snapshot_receipt_retry `Unreadable)
+        ; Alcotest.test_case "an incomplete shared ledger preserves a pending sibling"
+            `Quick (test_completed_snapshot_receipt_retry `Ledger)
+        ; Alcotest.test_case "a shared queue error preserves the remainder"
+            `Quick (test_completed_snapshot_receipt_retry `Queue)
         ; Alcotest.test_case
             "completed snapshot walks past a judgment its candidate refused"
             `Quick test_completed_snapshot_walks_past_a_refused_judgment

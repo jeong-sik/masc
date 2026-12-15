@@ -1,4 +1,30 @@
 
+(** val negb : bool -> bool **)
+
+let negb = function
+| true -> false
+| false -> true
+
+(** val fst : ('a1 * 'a2) -> 'a1 **)
+
+let fst = function
+| (x, _) -> x
+
+(** val snd : ('a1 * 'a2) -> 'a2 **)
+
+let snd = function
+| (_, y) -> y
+
+
+
+(** val existsb : ('a1 -> bool) -> 'a1 list -> bool **)
+
+let existsb f =
+  let rec existsb0 = function
+  | [] -> false
+  | a :: l0 -> (||) (f a) (existsb0 l0)
+  in existsb0
+
 type candidate_kind =
 | CK_Pending
 | CK_Judged
@@ -162,3 +188,45 @@ let partition_legal previous next next_progress progress_ok completion_ok fail_o
      | PK_Blocked -> false)
   | PK_Settled -> false
   | PK_Blocked -> false
+
+module Snapshot =
+ struct
+  type scope =
+  | LocalReceipt
+  | SharedQueue
+
+  type response =
+  | Finished
+  | Hold
+  | Stop
+
+  (** val failed : scope -> candidate_kind -> bool -> response **)
+
+  let failed source current recorded =
+    match current with
+    | CK_Pending -> Stop
+    | CK_Judged ->
+      (match source with
+       | LocalReceipt -> if recorded then Hold else Stop
+       | SharedQueue -> Stop)
+    | CK_Judgment_failed -> Stop
+    | CK_Consumed_judged -> Finished
+    | CK_Consumed_failed -> Stop
+
+  type 'a outcome =
+  | Settled of 'a
+  | Held of 'a
+
+  (** val advance :
+      ('a1 option * 'a1 list) -> 'a1 outcome -> 'a1 option * 'a1 list **)
+
+  let advance acc = function
+  | Settled x -> ((Some x), (snd acc))
+  | Held x -> ((fst acc), (x :: (snd acc)))
+
+  (** val continuation :
+      ('a1 -> 'a1 -> bool) -> 'a1 list -> 'a1 list -> bool **)
+
+  let continuation same held remaining =
+    existsb (fun item -> negb (existsb (same item) held)) remaining
+ end

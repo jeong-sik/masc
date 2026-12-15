@@ -337,3 +337,96 @@ Proof.
   - repeat (constructor; [simpl; intuition discriminate |]); constructor.
   - repeat (constructor; [simpl; intuition discriminate |]); constructor.
 Qed.
+
+(** One completed partition can depend on an unavailable private receipt.
+    Other members still have independent receipts. A failure of the shared
+    store interrupts the walk unless another producer has finished this
+    candidate while its failure was being recorded. *)
+Module Snapshot.
+Inductive scope := LocalReceipt | SharedQueue.
+Inductive response := Finished | Hold | Stop.
+
+Definition failed (source : scope) current recorded :=
+  match current with
+  | CK_Consumed_judged => Finished
+  | CK_Judged =>
+    match source, recorded with LocalReceipt, true => Hold | _, _ => Stop end
+  | CK_Pending | CK_Judgment_failed | CK_Consumed_failed => Stop
+  end.
+
+Theorem hold_iff source current recorded :
+  failed source current recorded = Hold <->
+  source = LocalReceipt /\ current = CK_Judged /\ recorded = true.
+Proof. destruct source, current, recorded; simpl; intuition congruence. Qed.
+
+Theorem finished_iff source current recorded :
+  failed source current recorded = Finished <-> current = CK_Consumed_judged.
+Proof. destruct source, current, recorded; simpl; intuition congruence. Qed.
+
+Section Captured.
+Context {A : Type}.
+
+Inductive outcome := Settled (member : A) | Held (member : A).
+
+Definition advance (acc : option A * list A) item :=
+  match item with
+  | Settled x => (Some x, snd acc)
+  | Held x => (fst acc, x :: snd acc)
+  end.
+
+Definition walk := fold_left advance.
+Fixpoint held_items (xs : list outcome) :=
+  match xs with
+  | [] => []
+  | Settled _ :: rest => held_items rest
+  | Held x :: rest => x :: held_items rest
+  end.
+
+Theorem held_exact xs acc :
+  snd (walk xs acc) = rev (held_items xs) ++ snd acc.
+Proof.
+  unfold walk. revert acc. induction xs as [|[x|x] xs IH]; intros acc; simpl.
+  - reflexivity.
+  - rewrite IH; reflexivity.
+  - rewrite IH, <- app_assoc; reflexivity.
+Qed.
+
+Theorem later_settlement prefix member suffix acc :
+  walk (prefix ++ Settled member :: map Held suffix) acc =
+  (Some member, rev suffix ++ snd (walk prefix acc)).
+Proof.
+  unfold walk. rewrite fold_left_app. simpl.
+  generalize (snd (fold_left advance prefix acc)).
+  induction suffix as [|x xs IH]; intro previous; simpl.
+  - reflexivity.
+  - rewrite IH, <- app_assoc; reflexivity.
+Qed.
+
+Definition continuation (same : A -> A -> bool) (held remaining : list A) :=
+  existsb (fun item => negb (existsb (same item) held)) remaining.
+
+Theorem continuation_iff same held remaining :
+  continuation same held remaining = true <->
+  exists row, In row remaining /\ forall old, In old held -> same row old = false.
+Proof.
+  unfold continuation. rewrite existsb_exists.
+  split; intros [row [I Row]]; exists row; split; auto.
+  - intros old O. apply negb_true_iff in Row.
+    destruct (same row old) eqn:E; auto.
+    assert (existsb (same row) held = true).
+    { apply existsb_exists. exists old. auto. }
+    congruence.
+  - apply negb_true_iff. destruct (existsb (same row) held) eqn:E; auto.
+    apply existsb_exists in E. destruct E as [old [O E]].
+    specialize (Row old O). congruence.
+Qed.
+
+Theorem held_only_quiet same held remaining (refl : forall x, same x x = true) :
+  incl remaining held -> continuation same held remaining = false.
+Proof.
+  intro I. destruct (continuation same held remaining) eqn:E; auto.
+  apply continuation_iff in E. destruct E as [row [R H]].
+  specialize (H row (I row R)). rewrite refl in H. discriminate.
+Qed.
+End Captured.
+End Snapshot.

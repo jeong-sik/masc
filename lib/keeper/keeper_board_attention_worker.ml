@@ -911,6 +911,7 @@ type held_reason =
       ; offered : Candidate.judgment
       }
   | Held_candidate_unreadable of { rejected_rows : int }
+  | Held_delivery of Candidate.delivery_failure
 
 type completed_delivery =
   | Completed_settled of Partition.t
@@ -920,6 +921,7 @@ type completed_delivery =
       }
 
 let held_detail partition = function
+  | Held_delivery failure -> failure.detail
   | Held_judgment_conflict
       { recorded = (_ : Candidate.judgment); offered = (_ : Candidate.judgment) } ->
     Candidate.judgment_conflict_detail ~candidate_id:partition.Partition.candidate_id
@@ -954,6 +956,8 @@ let deliver_completed ~base_path ~keeper_name partition =
          item.candidate_id;
        settle ()
      | Candidate.Delivered (_ : Candidate.candidate) -> settle ()
+     | Candidate.Delivery_held failure ->
+       Ok (Completed_held { partition; reason = Held_delivery failure })
      | Candidate.Candidate_unreadable { rejected_rows } ->
        Ok
          (Completed_held
@@ -1824,13 +1828,14 @@ let settle_completed_snapshot ~base_path ~keeper_name
     in
     deliver_completed ~base_path ~keeper_name partition
   in
+  let module Snapshot = Keeper_board_attention_laws.Snapshot in
   let rec settle_snapshot ~last_settled ~held = function
     | [] -> Ok (last_settled, held)
     | partition :: rest ->
       let* delivery = settle_head partition in
-      let last_settled, held =
+      let outcome =
         match delivery with
-        | Completed_settled settled -> Some settled, held
+        | Completed_settled settled -> Snapshot.Settled settled
         | Completed_held { partition; reason } ->
           (match reason with
            | Held_judgment_conflict { recorded; offered } ->
@@ -1851,14 +1856,15 @@ let settle_completed_snapshot ~base_path ~keeper_name
                partition.partition_id
                (describe recorded)
                (describe offered)
-           | Held_candidate_unreadable { rejected_rows = (_ : int) } ->
+           | Held_delivery _ | Held_candidate_unreadable { rejected_rows = (_ : int) } ->
              Log.Keeper.error
                ~keeper_name
                "Board attention completion remains pending; it holds no other completion back: %s partition=%s"
                (held_detail partition reason)
                partition.partition_id);
-          last_settled, partition :: held
+          Snapshot.Held partition
       in
+      let last_settled, held = Snapshot.advance (last_settled, held) outcome in
       (match rest with
        | [] -> ()
        | _ :: _ -> yield ());
@@ -1885,20 +1891,13 @@ let settle_completed_snapshot ~base_path ~keeper_name
     let* remaining = completed_in_order ~base_path ~keeper_name in
     (* A held member is still [Completed] after this walk. Counting it here
        would wake the owner straight back into the same refusal. *)
-    let held_in_this_walk (partition : Partition.t) =
-      List.exists
-        (fun (member : Partition.t) ->
-           String.equal member.partition_id partition.partition_id)
-        held
-    in
+    let same (left : Partition.t) (right : Partition.t) =
+      String.equal left.partition_id right.partition_id
+      && Partition.Generation.equal left.generation right.generation in
     let continuation_wake =
-      match
-        List.filter
-          (fun partition -> not (held_in_this_walk partition))
-          remaining
-      with
-      | [] -> None
-      | _ :: _ -> Some (owner_wake ~base_path ~keeper_name)
+      if Snapshot.continuation same held remaining
+      then Some (owner_wake ~base_path ~keeper_name)
+      else None
     in
     (match last_settled with
      | Some settled ->

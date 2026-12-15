@@ -675,6 +675,7 @@ module BoardDelivery =
   | Fresh
   | Restore
   | Refuse
+  | Unavailable
 
   (** val recover : Retained.result -> recovery **)
 
@@ -682,5 +683,5 @@ module BoardDelivery =
   | Retained.Import -> Restore
   | Retained.Missing -> Fresh
   | Retained.Disagrees -> Refuse
-  | Retained.Incomplete -> Refuse
+  | Retained.Incomplete -> Unavailable
  end

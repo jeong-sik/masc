@@ -474,3 +474,62 @@ Proof.
   - destruct f; reflexivity.
 Qed.
 End Board.
+
+(** A refusal is specific to one candidate only after its delivery
+    failure has been recorded. A shared queue failure has no next
+    snapshot accumulator. Successful receipts use the ordinary path. *)
+Module BoardWalk.
+Module B := BoardAttentionLaws.
+Module S := B.Snapshot.
+Module D := Q.BoardDelivery.
+
+Section Capture.
+Context {member : Type}.
+Definition held_step (m : member) authority prior :=
+  match authority with
+  | S.Hold => Some (S.advance prior (S.Held m))
+  | S.Finished | S.Stop => None
+  end.
+
+Theorem collision_is_local (x y : member) before after history prior trailing :
+  let live := fold_left V.combine (before ++ V.Conflict :: after) V.Absent in
+  let action := D.route live history in
+  action = V.Withhold /\
+  held_step x (S.failed S.LocalReceipt B.CK_Judged true) prior =
+    Some (fst prior, x :: snd prior) /\
+  S.walk (S.Held x :: S.Settled y :: map S.Held trailing) prior =
+    (Some y, rev trailing ++ x :: snd prior).
+Proof.
+  intros live action. split.
+  - exact (proj1 (D.conflict_at_any_position before after history)).
+  - split. { reflexivity. }
+    exact (S.later_settlement [S.Held x] y trailing prior).
+Qed.
+
+Theorem no_progress_without_evidence (x : member) prior :
+  held_step x (S.failed S.LocalReceipt B.CK_Judged false) prior = None /\
+  held_step x (S.failed S.SharedQueue B.CK_Judged true) prior = None.
+Proof. split; reflexivity. Qed.
+
+Theorem continuation_after_capture same (items : list (@S.outcome member)) remaining :
+  S.continuation same (snd (S.walk items (None, []))) remaining = true <->
+  exists p, In p remaining /\
+     forall old, In old (S.held_items items) -> same p old = false.
+Proof.
+  rewrite S.continuation_iff, S.held_exact. simpl. rewrite app_nil_r.
+  split; intros [p [I H]]; exists p; split; auto; intros old O; apply H.
+  - rewrite <- in_rev. exact O.
+  - rewrite <- in_rev in O. exact O.
+Qed.
+End Capture.
+
+Theorem concurrent_finish_requires_consumption q grant c p n m source evidence :
+  Board.reached Board.Relevant q grant c p n m ->
+  S.failed source c evidence = S.Finished ->
+  n = 1 /\ m = 1 /\ c = B.CK_Consumed_judged.
+Proof.
+  intros H Done. apply S.finished_iff in Done.
+  destruct (Board.trace_invariant _ _ _ _ _ _ _ H) as [_ [_ Cases]].
+  simpl in Cases. intuition congruence.
+Qed.
+End BoardWalk.

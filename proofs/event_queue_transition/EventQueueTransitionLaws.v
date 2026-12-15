@@ -1716,13 +1716,22 @@ Theorem archive_preserves_route live remaining :
 Proof. reflexivity. Qed.
 (** Only a complete negative can authorize a first insertion when a
     pre-upgrade transition may still be present in the reaction ledger. *)
-Inductive recovery := Fresh | Restore | Refuse.
+Inductive recovery := Fresh | Restore | Refuse | Unavailable.
 Definition recover evidence :=
   match evidence with
   | Retained.Missing => Fresh
   | Retained.Import => Restore
-  | Retained.Disagrees | Retained.Incomplete => Refuse
+  | Retained.Disagrees => Refuse
+  | Retained.Incomplete => Unavailable
   end.
+
+Theorem unavailable_iff {A : Type} eqb (key : A) entry complete :
+  recover (Retained.lookup eqb key entry complete) = Unavailable <->
+  entry = None /\ complete = false.
+Proof.
+  unfold Retained.lookup. destruct entry as [[x|]|], complete;
+    try destruct (eqb x key); simpl; intuition congruence.
+Qed.
 
 Theorem fresh_iff {A : Type} eqb (key : A) entry complete :
   recover (Retained.lookup eqb key entry complete) = Fresh <->

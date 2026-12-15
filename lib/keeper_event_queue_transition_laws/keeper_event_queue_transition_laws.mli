@@ -314,6 +314,7 @@ module BoardDelivery :
   | Fresh
   | Restore
   | Refuse
+  | Unavailable
 
   val recover : Retained.result -> recovery
  end

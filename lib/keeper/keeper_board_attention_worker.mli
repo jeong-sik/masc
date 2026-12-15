@@ -152,8 +152,8 @@ type settlement =
       ; continuation_wake : Keeper_registry.wakeup_outcome option
       }
       (** The walk settled nothing: each of the [held] captured members
-          records a judgment its candidate refused, or names a candidate the
-          ledger cannot read, and stays [Completed]. *)
+          stays [Completed] until the candidate, its judgment or its
+          private delivery receipt can be reconciled. *)
 
 type wake_skip_reason =
   | Keeper_paused
@@ -214,17 +214,12 @@ val settle_completed_snapshot :
     records — the between-members point runs [?yield], [Eio_guard.fair_yield]
     by default, so other fibers remain runnable while the walk holds the
     owner turn. Newly completed judgments remain for a continuation wake.
-    Stop at the first failed transition and leave later members untouched. A
-    delivery failure retains its evidence without consuming the candidate; if
-    delivery committed before partition settlement failed, replay preserves
-    that effect. A member whose candidate already records another judgment
-    ([Keeper_board_attention_candidate.Judgment_conflict]), or whose
-    candidate is not among the readable rows of a ledger holding rows the
-    decoder refused ([Keeper_board_attention_candidate.Candidate_unreadable]),
-    is not a failed transition: it stays [Completed], the walk logs it as an error and goes on
-    to the next member, and it does not count toward the continuation wake,
-    because the same refusal would answer that wake. The returned candidate
-    id is the last settled member. A
+    A shared storage or settlement failure stops the walk and leaves later
+    members untouched. Replay preserves a delivery committed before settlement.
+    A refused judgment, unreadable candidate or private receipt failure
+    holds that member in [Completed]. The walk logs the failure, continues
+    with later members and excludes that exact generation from the continuation
+    wake. The returned candidate id is the last settled member. A
     sync-unconfirmed completion must pass explicit confirmation before
     delivery. This function never invokes AGENT_CORE.
     [?on_captured] fires exactly once, immediately after the capture and

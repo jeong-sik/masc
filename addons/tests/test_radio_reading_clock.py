@@ -424,6 +424,23 @@ class ReadingReloadTest(unittest.IsolatedAsyncioTestCase):
                 f'"source_url": "https://ko.wikisource.org/wiki/x", "translation": null, '
                 f'"intro": {rows[0]}, "resume": {rows[1]}, "pieces": [{rows[2]}]}}')
 
+    async def test_an_uncached_book_uses_the_probe_beside_the_configured_encoder(self):
+        air = self.station.air
+        self.write(f'{{"version": 1, "books": [{self.entry("unsu")}]}}')
+        self.station.store.save_reading_measurements({})
+        tools = self.station.data_dir / "media"
+        tools.mkdir()
+        air.voice.ffmpeg = str(tools / "ffmpeg")
+        probe = tools / "ffprobe"
+        probe.touch(mode=0o700)
+        with patch("readings.shutil.which", return_value=None), patch("spot_mix.subprocess.run") as run:
+            run.return_value.returncode = 0
+            run.return_value.stdout = "30.00"
+            await reload_readings(air, self.station.data_dir, None)
+        self.assertEqual([b.id for b in present(air.readings).books], ["unsu"])
+        self.assertEqual([call.args[0][0] for call in run.call_args_list], [str(probe.resolve())] * 3)
+        self.assertEqual(len(self.station.store.reading_measurements()), 3)
+
     async def test_the_worker_loads_replaces_and_drops_the_list(self):
         air = self.station.air
         self.assertIsNone(await reload_readings(air, self.station.data_dir, None))

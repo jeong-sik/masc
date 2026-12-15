@@ -2813,7 +2813,7 @@ async def reload_readings(air: AirEngine, data_dir: Path | None, previous):
             return None
         measurements = air.store.reading_measurements()
         replacement = await asyncio.to_thread(load_readings, data_dir, air.store.audio_dir,
-                                              year=revision[-1], measurements=measurements)
+                                              year=revision[-1], measurements=measurements, ffmpeg=air.voice.ffmpeg)
         changed = revision != _reading_revision(air, data_dir)
     except (OSError, ValueError, OverflowError, TypeError, KeyError, RecursionError, sqlite3.Error) as exc:
         LOG.error("Reading list unavailable (%s). The reading programme airs station clips.", type(exc).__name__)

@@ -61,6 +61,12 @@ interface GoalCandleObservation {
   readonly data: Record<string, unknown>
 }
 
+// GraphQL carries integer milli balances beyond Number.MAX_SAFE_INTEGER.
+// Keep the same precision for sorting that the cell formatter displays.
+function balanceSortValue(raw: string, amount: number): number | bigint {
+  return !Number.isSafeInteger(amount) && /^-?\d+$/.test(raw) ? BigInt(raw) : amount
+}
+
 export function CandleTab(props: WorkspaceViewProps) {
   const session = authSession.value
   const canInspectGoalCandle = canAccessAdmin(session)
@@ -225,7 +231,7 @@ export function CandleTab(props: WorkspaceViewProps) {
       header: '감쇠 잔액 (Candle)',
       numeric: true,
       sortable: true,
-      sortValue: (r) => r.decayedMilli ?? -1,
+      sortValue: (r) => r.decayedMilli === null ? -1 : balanceSortValue(r.decayedMilliRaw, r.decayedMilli),
       observed: (r) => r.decayedMilli === null ? observedAbsent() : observedValue(r.decayedMilliRaw),
       formatValue: (v) => formatMilliCandles(v),
     },
@@ -234,7 +240,7 @@ export function CandleTab(props: WorkspaceViewProps) {
       header: '원장 잔액 (Candle)',
       numeric: true,
       sortable: true,
-      sortValue: (r) => r.balanceMilli,
+      sortValue: (r) => balanceSortValue(r.balanceMilliRaw, r.balanceMilli),
       observed: (r) => observedValue(r.balanceMilliRaw),
       formatValue: (v) => formatMilliCandles(v),
     },

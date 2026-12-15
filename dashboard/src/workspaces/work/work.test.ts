@@ -2420,6 +2420,35 @@ describe('workspaces/work', () => {
     expect(container.querySelector('[data-testid="inbox-member-locked"]')).not.toBeNull()
   })
 
+  it.each(['감쇠 잔액 (Candle)', '원장 잔액 (Candle)'])('orders adjacent large amounts by exact value in %s', async (label) => {
+    const amounts = ['9007199254740993', '9007199254740992', '12000']
+    const balances = amounts.map((amount, index) => ({
+      keeper: 'sample-' + index, balanceMilli: amount, decayedMilli: amount,
+      lastEventUnix: null, ownedItems: [], equipped: { face: null, neck: null, head: null, hand: null, base: null, back: null },
+    }))
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      isCandleTabLedgerRead(input, init)
+        ? jsonResponse({ data: gqlCandleLedgerReady({ balances }) })
+        : jsonResponse({})) as typeof fetch
+    render(html`<${WorkWorkspace} subroute="candle" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await flushUi()
+    const table = container.querySelector('[aria-label="Keeper Candle 리더보드"] table')!
+    const heads = [...table.querySelectorAll('th')]
+    const index = heads.findIndex(th => th.textContent?.includes(label))
+    const header = heads[index]!
+    const button = header.querySelector('button')!
+    const values = () => [...table.querySelectorAll('tbody tr')].map(row => row.querySelectorAll('td')[index]?.textContent?.trim())
+    const ordered = amounts.map(formatMilliCandles)
+    expect(values()).toEqual(ordered)
+    for (let pass = 0; pass < 2; pass++) {
+      fireEvent.click(button)
+      await flushUi()
+      expect(['ascending', 'descending']).toContain(header.getAttribute('aria-sort'))
+      expect(values()).toEqual(header.getAttribute('aria-sort') === 'ascending' ? [...ordered].reverse() : ordered)
+    }
+  })
+
   it('Candle parses decimal-string *_milli vs numeric balance_milli, distinguishes absent vs 0, uses native progress gauge, and fires Hold Release', async () => {
     expect(parseCandleMilli('1234500')).toBe(1234500)
     expect(parseCandleMilli('0')).toBe(0)

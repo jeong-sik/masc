@@ -173,6 +173,18 @@ val link_tasks_to_goals_result :
   (string * string option) list ->
   (unit, goal_task_links_write_error) result
 
+(** Commit a single or batch creation. The caller holds the backlog
+    lease, the Goal lease for validated links, and protects settlement
+    against cancellation. A refused lease leaves both stores untouched.
+    A failed backlog primary restores the previous registry under the
+    same index lease, reporting any failure to restore. *)
+val commit_creation :
+  ?after_primary_commit:(unit -> unit) ->
+  Workspace_utils.config ->
+  Masc_domain.backlog ->
+  (string * string option) list ->
+  (Workspace_backlog.write_backlog_outcome, [ `Link of string | `Backlog of string ]) result
+
 (** Build indexes using the persistent link registry for [config]. *)
 val build_goal_task_index_for_config :
   Workspace_utils_backend_setup.config ->

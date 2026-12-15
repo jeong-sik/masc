@@ -3,7 +3,7 @@
     omitted. A Task may already be underway when the link is created.
     The Goal membership lock and the authoritative backlog read supply
     one pair of states. Deletion of either identity ends this history. *)
-From Coq Require Import List Bool.
+From Coq Require Import List Bool PeanoNat Lia.
 From MascGoalPhase Require GoalPhaseLaws.
 From MascTaskLifecycle Require TaskLifecycleLaws.
 Import ListNotations.
@@ -298,3 +298,88 @@ Proof.
   - constructor.
 Qed.
 End Membership.
+
+(** One allocation covers a single request, or all members of a
+    mixed batch. The projection uses numeric Task ids after decoding
+    and normalized Goal ids. Its link relation ignores row order. *)
+Module Creation.
+Section Batch.
+Context {goal actor stamp verification text : Type}.
+Variable phase : goal -> G.phase.
+Local Notation status := (T.status actor stamp verification text).
+Definition allowed (request : option goal) :=
+  match request with None => True | Some id => G.accepts_task (phase id) = true end.
+Definition new_rows first (requests : list (option goal)) : list (nat * status) :=
+  map (fun n => (n, T.Todo)) (seq first (length requests)).
+Definition membership (prior : nat -> goal -> Prop) first requests n id :=
+  prior n id \/ exists offset, n = first + offset /\ nth_error requests offset = Some (Some id).
+
+Lemma select_new first count n :
+  In n (seq first count) ->
+  filter (T.hit actor nat stamp verification text Nat.eqb (fun x => x) n)
+    (map (fun i => (i, T.Todo)) (seq first count)) = [(n,T.Todo)].
+Proof.
+  remember (seq first count) as ids.
+  assert (ND : NoDup ids) by (subst; apply seq_NoDup).
+  unfold T.hit. clear Heqids. induction ND as [|i ids NotIn ND IH]; [contradiction|].
+  simpl. intros [Same|Later].
+  - subst i. rewrite Nat.eqb_refl. f_equal.
+    clear IH ND. induction ids as [|j tail IH]; [reflexivity|].
+    simpl in *. destruct (Nat.eqb j n) eqn:E.
+    + apply Nat.eqb_eq in E. tauto.
+    + apply IH. tauto.
+  - destruct (Nat.eqb i n) eqn:E.
+    + apply Nat.eqb_eq in E. subst i. contradiction.
+    + now apply IH.
+Qed.
+
+(** Existing Task ids and existing links are separate freshness
+    premises. A link left by a failed settlement need not name a live
+    Task. The allocator alone says nothing about that registry. *)
+Theorem published_member ceiling highest first requests earlier (prior : nat -> goal -> Prop) offset request :
+  T.allocation_start ceiling highest (length requests) = Some first ->
+  Forall allowed requests ->
+  (forall row, In row earlier -> fst row <= highest) ->
+  (forall n id, prior n id -> n <= highest) ->
+  nth_error requests offset = Some request ->
+  let n := first + offset in
+  T.lookup actor nat stamp verification text Nat.eqb (fun x => x) n
+    (earlier ++ new_rows first requests) = T.Unique (n,T.Todo) /\
+  (forall id, membership prior first requests n id <-> request = Some id) /\
+  forall id, request = Some id ->
+    @run actor nat stamp verification text (phase id) T.Todo false
+      [Attach] (phase id) T.Todo true.
+Proof.
+  intros Allocate Allowed Old Links At n.
+  assert (Bound : offset < length requests).
+  { apply nth_error_Some. rewrite At. discriminate. }
+  destruct (T.allocation_fresh_and_bounded _ _ _ _ _ Allocate Bound) as [Fresh _].
+  unfold n. split.
+  - unfold T.lookup, new_rows. rewrite T.locate_exact, filter_app.
+    rewrite select_new by (apply in_seq; lia).
+    assert (Empty :
+      filter (T.hit actor nat stamp verification text Nat.eqb (fun x => x)
+        (first + offset)) earlier = []).
+    { unfold T.hit. clear -Old Fresh. induction earlier as [|[m s] tail IH]; [reflexivity|].
+      specialize (IH (fun r I => Old r (or_intror I))).
+      specialize (Old (m,s) (or_introl eq_refl)). simpl in *.
+      destruct (Nat.eqb m (first + offset)) eqn:E; [apply Nat.eqb_eq in E; lia|exact IH]. }
+    now rewrite Empty.
+  - split.
+    + intro id. split.
+      * intros [Stale|[i [Same Entry]]].
+        -- specialize (Links _ _ Stale). lia.
+        -- assert (i = offset) by lia. subst i. congruence.
+      * intro Eq. right. exists offset. split; congruence.
+    + intros id Eq. subst request.
+      apply Link; [|simpl; auto|constructor].
+      rewrite Forall_forall in Allowed. apply (Allowed (Some id)).
+      eapply nth_error_In. exact At.
+Qed.
+
+Theorem leftover_link_control (id : goal) :
+  T.allocation_start 2 0 1 = Some 1 /\
+  membership (fun n g => n = 1 /\ g = id) 1 [None] 1 id.
+Proof. split; [reflexivity|left; auto]. Qed.
+End Batch.
+End Creation.

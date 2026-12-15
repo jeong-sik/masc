@@ -112,38 +112,10 @@ let batch_add_tasks_error_to_string = function
   | Batch_unexpected_error msg -> Printf.sprintf "Error adding batch tasks: %s" msg
 ;;
 
-let append_goal_link_rollback_failures msg rollback_failures =
-  match rollback_failures with
-  | [] -> msg
-  | failures ->
-    Printf.sprintf
-      "%s; goal link rollback failed: %s"
-      msg
-      (String.concat "; " failures)
-;;
-
 let protect_task_create_settlement f =
   match Eio_guard.execution_context () with
   | Eio_guard.Eio_fiber -> Eio.Cancel.protect f
   | Eio_guard.Non_eio -> f ()
-;;
-
-let rollback_goal_links config task_goal_ids =
-  List.filter_map
-    (fun (task_id, goal_id_opt) ->
-       match goal_id_opt with
-       | None -> None
-       | Some goal_id ->
-         (match
-            Workspace_goal_index.unlink_task_from_goal_result
-              config
-              ~goal_id
-              ~task_id
-          with
-          | Ok () -> None
-          | Error msg ->
-            Some (Printf.sprintf "%s/%s: %s" goal_id task_id msg)))
-    task_goal_ids
 ;;
 
 type 'a unannounced =
@@ -264,61 +236,39 @@ let add_task_unannounced_with_result
                 + backlog commit + rollback settlement, never across lock
                 acquisition or read/validation. *)
              protect_task_create_settlement (fun () ->
-               match
-                 match goal_id with
-                 | None -> Ok ()
-                 | Some goal_id ->
-                   Workspace_goal_index.link_task_to_goal_result
+               match Workspace_goal_index.commit_creation ?after_primary_commit config new_backlog [task_id, goal_id] with
+               | Error (`Link msg) -> Error (Goal_link_write_failed msg)
+               | Error (`Backlog msg) -> Error (Backlog_write_failed msg)
+               | Ok _ ->
+                 let created_by_json = Json_util.string_opt_to_json created_by in
+                 Workspace_task_classify.emit_task_activity
+                   config
+                   ~agent_name:actor
+                   ~task_id
+                   ~kind:(Event_kind.Task.to_string Event_kind.Task.Created)
+                   ~payload:
+                     (`Assoc
+                         [ "task_id", `String task_id
+                         ; "title", `String title
+                         ; "goal_id", Json_util.string_opt_to_json goal_id
+                         ; "priority", `Int priority
+                         ; "created_by", created_by_json
+                         ; ( "predecessor_task_id"
+                           , Json_util.string_opt_to_json predecessor_task_id )
+                         ]);
+                 let _ =
+                   broadcast ~audience:System_record
                      config
-                     ~goal_id
-                     ~task_id
-               with
-               | Error msg ->
-                 Error
-                   (Goal_link_write_failed
-                      (append_goal_link_rollback_failures
-                         msg
-                         (rollback_goal_links config [ task_id, goal_id ])))
-               | Ok () -> (
-                 match write_backlog_result ?after_primary_commit config new_backlog with
-                 | Error msg ->
-                     (* Rollback the goal link we just wrote so the registry does
-                        not reference a task that was not durably published. *)
-                     Error
-                       (Backlog_write_failed
-                          (append_goal_link_rollback_failures
-                             msg
-                             (rollback_goal_links config [ task_id, goal_id ])))
-                 | Ok _ ->
-                     let created_by_json = Json_util.string_opt_to_json created_by in
-                     Workspace_task_classify.emit_task_activity
-                       config
-                       ~agent_name:actor
-                       ~task_id
-                       ~kind:(Event_kind.Task.to_string Event_kind.Task.Created)
-                       ~payload:
-                         (`Assoc
-                             [ "task_id", `String task_id
-                             ; "title", `String title
-                             ; "goal_id", Json_util.string_opt_to_json goal_id
-                             ; "priority", `Int priority
-                             ; "created_by", created_by_json
-                             ; ( "predecessor_task_id"
-                               , Json_util.string_opt_to_json predecessor_task_id )
-                             ]);
-                     let _ =
-                       broadcast ~audience:System_record
-                         config
-                         ~from_agent:actor
-                         ~content:(Printf.sprintf "New quest: %s" title)
-                     in
-                     let summary = Printf.sprintf "Added %s: %s" task_id title in
-                     Ok
-                       { value =
-                           { task_id; summary; title; priority; description; goal_id }
-                       ; created_by
-                       ; created = [ task_id, goal_id ]
-                       }))))
+                     ~from_agent:actor
+                     ~content:(Printf.sprintf "New quest: %s" title)
+                 in
+                 let summary = Printf.sprintf "Added %s: %s" task_id title in
+                 Ok
+                   { value =
+                       { task_id; summary; title; priority; description; goal_id }
+                   ; created_by
+                   ; created = [ task_id, goal_id ]
+                   })))
     with
     | Ok result -> result
     | Error err -> Error (Backlog_read_failed (Backlog_lock_failed err))
@@ -437,86 +387,58 @@ let batch_add_tasks_unannounced_with_result ?created_by config tasks =
             Workspace_task_observation.stage_inputs config new_backlog
               (List.map (fun (task, goal_id) -> Workspace_hooks.Creation { task; goal_id })
                  added_tasks_with_goal_ids) in
+          let created =
+            List.map (fun ((task : Masc_domain.task), goal_id) -> task.id, goal_id)
+              added_tasks_with_goal_ids in
           protect_task_create_settlement (fun () ->
-            match
-              Workspace_goal_index.link_tasks_to_goals_result
-                config
-                (List.map
-                   (fun ((task : Masc_domain.task), goal_id) -> task.id, goal_id)
-                   added_tasks_with_goal_ids)
-            with
-            | Error msg ->
-              Error
-                (Batch_goal_link_write_failed
-                   (append_goal_link_rollback_failures
-                      msg
-                      (rollback_goal_links
-                         config
-                         (List.map
-                            (fun ((task : Masc_domain.task), goal_id) -> task.id, goal_id)
-                            added_tasks_with_goal_ids))))
-            | Ok () -> (
-              match write_backlog_result ?after_primary_commit config new_backlog with
-              | Error msg ->
-                  (* Rollback goal links for the tasks that were just linked so
-                     the registry does not reference unpublished tasks. *)
-                  Error
-                    (Batch_backlog_write_failed
-                       (append_goal_link_rollback_failures
-                          msg
-                          (rollback_goal_links
-                             config
-                             (List.map
-                                (fun ((task : Masc_domain.task), goal_id) -> task.id, goal_id)
-                                added_tasks_with_goal_ids))))
-              | Ok _ ->
-                  List.iter
-                    (fun ((task : Masc_domain.task), goal_id) ->
-                       let created_by_json = Json_util.string_opt_to_json task.created_by in
-                       Workspace_task_classify.emit_task_activity
-                         config
-                         ~agent_name:actor
-                         ~task_id:task.id
-                         ~kind:(Event_kind.Task.to_string Event_kind.Task.Created)
-                         ~payload:
-                           (`Assoc
-                               [ "task_id", `String task.id
-                               ; "title", `String task.title
-                               ; "goal_id", Json_util.string_opt_to_json goal_id
-                               ; "priority", `Int task.priority
-                               ; "created_by", created_by_json
-                               ]))
-                    added_tasks_with_goal_ids;
-                  let summary =
-                    String.concat
-                      ", "
-                      (List.map (fun (t : Masc_domain.task) -> t.id) added_tasks)
-                  in
-                  let msg =
-                    Printf.sprintf
-                      "New batch of %d quests added: %s"
-                      (List.length added_tasks)
-                      summary
-                  in
-                  (match broadcast ~audience:System_record config ~from_agent:actor ~content:msg with
-                   | Ok _ -> ()
-                   | Error error ->
-                     Log.Workspace.error
-                       "batch task creation committed but broadcast was not persisted actor=%s task_ids=%s detail=%s"
-                       actor
-                       summary
-                       (broadcast_error_to_string error));
-                  let count = List.length added_tasks in
-                  let task_ids = List.map (fun (task : Masc_domain.task) -> task.id) added_tasks in
-                  let summary = Printf.sprintf "Added %d tasks: %s" count summary in
-                  Ok
-                    { value = { task_ids; summary; count }
-                    ; created_by
-                    ; created =
-                        List.map
-                          (fun ((task : Masc_domain.task), goal_id) -> task.id, goal_id)
-                          added_tasks_with_goal_ids
-                    })))
+            match Workspace_goal_index.commit_creation ?after_primary_commit config new_backlog created with
+            | Error (`Link msg) -> Error (Batch_goal_link_write_failed msg)
+            | Error (`Backlog msg) -> Error (Batch_backlog_write_failed msg)
+            | Ok _ ->
+              List.iter
+                (fun ((task : Masc_domain.task), goal_id) ->
+                   let created_by_json = Json_util.string_opt_to_json task.created_by in
+                   Workspace_task_classify.emit_task_activity
+                     config
+                     ~agent_name:actor
+                     ~task_id:task.id
+                     ~kind:(Event_kind.Task.to_string Event_kind.Task.Created)
+                     ~payload:
+                       (`Assoc
+                           [ "task_id", `String task.id
+                           ; "title", `String task.title
+                           ; "goal_id", Json_util.string_opt_to_json goal_id
+                           ; "priority", `Int task.priority
+                           ; "created_by", created_by_json
+                           ]))
+                added_tasks_with_goal_ids;
+              let summary =
+                String.concat
+                  ", "
+                  (List.map (fun (t : Masc_domain.task) -> t.id) added_tasks)
+              in
+              let msg =
+                Printf.sprintf
+                  "New batch of %d quests added: %s"
+                  (List.length added_tasks)
+                  summary
+              in
+              (match broadcast ~audience:System_record config ~from_agent:actor ~content:msg with
+               | Ok _ -> ()
+               | Error error ->
+                 Log.Workspace.error
+                   "batch task creation committed but broadcast was not persisted actor=%s task_ids=%s detail=%s"
+                   actor
+                   summary
+                   (broadcast_error_to_string error));
+              let count = List.length added_tasks in
+              let task_ids = List.map (fun (task : Masc_domain.task) -> task.id) added_tasks in
+              let summary = Printf.sprintf "Added %d tasks: %s" count summary in
+              Ok
+                { value = { task_ids; summary; count }
+                ; created_by
+                ; created
+                }))
     with
     | Ok result -> result
     | Error err -> Error (Batch_backlog_read_failed (Backlog_lock_failed err))

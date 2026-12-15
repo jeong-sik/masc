@@ -781,37 +781,72 @@ let link_goalless_task_to_goal config ~goal_id ~task_id =
          | existing_goal_ids -> Error (Already_linked_to_goals existing_goal_ids)))
 ;;
 
+let normalized_links links =
+  List.filter_map
+    (fun (task_id, goal_id_opt) ->
+       let task_id = normalize_link_id task_id in
+       match goal_id_opt with
+       | None -> None
+       | Some goal_id ->
+         let goal_id = normalize_link_id goal_id in
+         if String.equal goal_id "" || String.equal task_id ""
+         then None
+         else Some (task_id, goal_id))
+    links
+;;
+
+let add_links existing_links links =
+  List.fold_left
+    (fun acc (task_id, goal_id) -> add_link_to_links acc ~goal_id ~task_id)
+    existing_links links
+;;
+
 let link_tasks_to_goals_result config links =
-  let trimmed_links =
-    List.filter_map
-      (fun (task_id, goal_id_opt) ->
-         let task_id = normalize_link_id task_id in
-         match goal_id_opt with
-         | None -> None
-         | Some goal_id ->
-           let goal_id = normalize_link_id goal_id in
-           if String.equal goal_id "" || String.equal task_id ""
-           then None
-           else Some (task_id, goal_id))
-      links
-  in
-  if trimmed_links = [] then Ok ()
-  else
-    with_file_lock config (goal_task_links_lock_path config) (fun () ->
-      match read_goal_task_links_for_mutation config with
-      | Error _ as error -> error
-      | Ok existing_links ->
-        let updated_links =
-          List.fold_left
-            (fun acc (task_id, goal_id) -> add_link_to_links acc ~goal_id ~task_id)
-            existing_links
-            trimmed_links
-        in
-        write_goal_task_links_result_internal
-          config
-          ~previous_links:existing_links
-          ~task_mutation_notification:Notify_on_failure
-          updated_links)
+  match normalized_links links with
+  | [] -> Ok ()
+  | links ->
+    with_index_lock config ~on_error:Fun.id (fun () ->
+      let open Result.Syntax in
+      let* previous_links = read_goal_task_links_for_mutation config in
+      write_goal_task_links_result_internal config ~previous_links
+        ~task_mutation_notification:Notify_on_failure (add_links previous_links links))
+;;
+
+(* The caller holds the backlog lease and, for validated Goal creation,
+   the Goal lease. Acquire the last lease before entering any publication
+   fence. A provisional link and its rollback never acquire leases. *)
+let commit_creation ?after_primary_commit config backlog created =
+  match normalized_links created with
+  | [] ->
+    Workspace_backlog.write_backlog_result ?after_primary_commit config backlog
+    |> Result.map_error (fun msg -> `Backlog msg)
+  | links ->
+    let commit () =
+      let open Result.Syntax in
+      let* previous_links = read_goal_task_links_for_mutation config
+        |> Result.map_error (fun msg -> `Unreadable msg) in
+      let link = prepare_link_write config ~previous_links (add_links previous_links links) in
+      let rollback msg =
+        (* Restore the exact snapshot in a single index replacement. Even
+           a pre-existing reference to a reused id belongs to that snapshot. *)
+        Option.iter (fun before_unlink ->
+          List.iter (fun (task_id, goal_id) -> before_unlink config ~goal_id ~task_id) links)
+          (Atomic.get before_unlink_task_from_goal_for_testing);
+        match prepare_link_write config previous_links () with
+        | Ok () -> msg
+        | Error detail -> Printf.sprintf "%s; goal link rollback failed: %s" msg detail
+      in
+      Workspace_backlog.write_linked_backlog_result
+        ?after_primary_commit config backlog ~link ~rollback
+      |> Result.map_error (fun error -> `Publication error)
+    in
+    (match with_index_lock config ~on_error:(fun msg -> `Unreadable msg) commit with
+     | Ok settle -> Ok (settle ())
+     | Error (`Unreadable msg) -> Error (`Link msg)
+     | Error (`Publication (`Refused msg)) -> Error (`Backlog msg)
+     | Error (`Publication ((`Link _ | `Backlog _) as failure)) ->
+       notify_index_change config;
+       Error failure)
 ;;
 
 (** Build a reverse index from goal_id to its linked tasks.

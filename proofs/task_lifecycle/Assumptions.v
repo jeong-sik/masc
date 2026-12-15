@@ -72,3 +72,5 @@ Print Assumptions Composition.Membership.stable.
 Print Assumptions Composition.Membership.serialized_attachment.
 Print Assumptions Composition.Membership.missing_goal_check_control.
 Print Assumptions Composition.Membership.claim_between_reads.
+Print Assumptions Composition.Creation.published_member.
+Print Assumptions Composition.Creation.leftover_link_control.

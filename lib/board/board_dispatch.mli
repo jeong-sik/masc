@@ -327,9 +327,6 @@ val read_post_for_evidence : reader:Board_access.reader -> post_id:string -> (Bo
 val get_post : reader:Board_access.reader -> post_id:string -> (Board.post, Board.board_error) Result.t
 (** {!read_post} as a [board_error] result, for callers that also write. *)
 
-val list_posts_by_run_origin : reader:Board_access.reader -> unit -> Board.post list
-(** Exact run-origin index snapshot, newest publication first. *)
-
 val find_post_by_run_id : reader:Board_access.reader -> run_id:string -> Board.post option
 (** Exact O(1) lookup through the Board typed-origin [fusion_run_id] index.
     Returns [None] on a miss; does not scan post text or [meta_json]. *)

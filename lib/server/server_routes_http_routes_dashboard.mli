@@ -91,9 +91,4 @@ module For_testing : sig
     registry:Fusion_run_registry.t ->
     path:string ->
     [ `Bad_request | `Not_found | `OK ] * Yojson.Safe.t
-
-  val fusion_run_list_response :
-    reader:Masc_board_handlers.Board_access.reader ->
-    reads_keeper:(string -> bool) ->
-    registry:Fusion_run_registry.t -> Yojson.Safe.t
 end

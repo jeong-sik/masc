@@ -657,26 +657,19 @@ let test_fusion_workspace_admission () =
           ~post_kind:Masc.Board.System_post () with
         | Ok post -> post
         | Error error -> fail (Masc.Board.Post_publication_failure.to_string error) in
-      let code, headers, _ = read "/api/v1/dashboard/fusion-runs" expected in
-      check int "bound list succeeds" 200 code;
-      check bool "bound list attests workspace" true (List.mem receipt headers);
-      let code, _, _ = read_as player "/api/v1/dashboard/fusion-runs" expected in
-      check int "a Player token lacks the CanReadState a Fusion read requires" 403 code;
       let code, _, _ = read_as player "/api/v1/dashboard/fusion-runs/unknown" expected in
       check int "a Player token is refused before the Fusion detail lookup" 403 code;
-      let code, headers, _ = read "/api/v1/dashboard/fusion-runs" foreign in
-      check int "foreign list is refused before projection" 409 code;
-      check bool "foreign list has no admission receipt" false (List.mem receipt headers);
-      let code, _, _ = read "/api/v1/dashboard/fusion-runs" [ "expected_base_path", [ base ] ] in
+      let code, _, _ = read "/api/v1/dashboard/fusion-runs/unknown" [ "expected_base_path", [ base ] ] in
       check int "partial workspace precondition is refused" 400 code;
       let code, headers, _ = read "/api/v1/dashboard/fusion-runs/unknown" expected in
       check int "bound missing detail remains a 404" 404 code;
       check bool "bound detail attests workspace" true (List.mem receipt headers);
-      let code, _, _ = read "/api/v1/dashboard/fusion-runs/unknown" foreign in
+      let code, headers, _ = read "/api/v1/dashboard/fusion-runs/unknown" foreign in
       check int "foreign detail is refused before lookup" 409 code;
-      let code, headers, _ = read "/api/v1/dashboard/fusion-runs" [] in
-      check int "unbound legacy list remains available" 200 code;
-      check bool "unbound list is not attested" false (List.mem receipt headers);
+      check bool "foreign detail has no admission receipt" false (List.mem receipt headers);
+      let code, headers, _ = read "/api/v1/dashboard/fusion-runs/unknown" [] in
+      check int "unbound missing detail remains a 404" 404 code;
+      check bool "unbound detail is not attested" false (List.mem receipt headers);
       let board = "/api/v1/board/" ^ Masc.Board.Post_id.to_string post.id ^ "?format=flat" in
       let board_target fields = Uri.with_query (Uri.of_string board) (("format", ["flat"]) :: fields) |> Uri.to_string in
       let read_board_anon fields = request_with_headers ~meth:`GET client (board_target fields) in

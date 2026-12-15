@@ -63,41 +63,6 @@ let historical_reference_to_yojson (h : Projection.historical_reference) =
     ]
 ;;
 
-let historical_evidence ~reader ~runs =
-  let posts = Board_dispatch.list_posts_by_run_origin ~reader () in
-  Projection.historical_evidence_from_posts ~runs ~posts
-  |> List.map historical_reference_to_yojson
-;;
-
-let replay_to_yojson = function
-  | Run_registry_core.Not_replayed -> `Assoc [ "status", `String "not_replayed" ]
-  | Run_registry_core.Log_absent -> `Assoc [ "status", `String "absent" ]
-  | Run_registry_core.Replayed report ->
-      `Assoc
-        [ "status", `String (if report.reached_end then "complete" else "incomplete")
-        ; "lines_read", `Int report.lines_read
-        ; "malformed_lines", `Int report.malformed_lines
-        ; "dropped_running", `Int report.dropped_running
-        ]
-;;
-
-let list_response ~reader ~reads_keeper ~generated_at ~registry =
-  let runs = Fusion_run_registry.list_runs registry in
-  (* [historical_evidence] reads the Board by [reader]'s rule and takes every
-     retained run: a run the registry still holds is not historical, whoever
-     may read its Keeper. *)
-  let readable = Projection.readable_runs ~reads_keeper runs in
-  `Assoc
-    [ "generated_at", `String generated_at
-    ; (* The replay counts are the registry's, summed over every Keeper. They
-         carry no Keeper's content, so every reader gets them. *)
-      "replay", replay_to_yojson (Fusion_run_registry.replay_status registry)
-    ; "historical_evidence", `List (historical_evidence ~reader ~runs)
-    ; "count", `Int (List.length readable)
-    ; "runs", `List (List.map Fusion_run_registry.run_to_yojson readable)
-    ]
-;;
-
 let detail_response ~reader ~reads_keeper ~generated_at ~registry ~path =
   match Server_utils.extract_path_param ~prefix:detail_prefix path with
   | None -> `Bad_request, `Assoc [ "error", `String "run_id is required" ]
@@ -126,8 +91,7 @@ let detail_response ~reader ~reads_keeper ~generated_at ~registry ~path =
            | None -> `Null)
       | Run_hidden ->
         (* Answered as a run the registry does not hold and the Board never
-           recorded. A Board reference here would show that the run exists,
-           and the list leaves it out of the historical evidence too. *)
+           recorded. A Board reference here would show that the run exists. *)
         not_found `Null
       | Found detail -> `OK, to_yojson ~generated_at detail
 ;;

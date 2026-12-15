@@ -47,6 +47,17 @@ let test_h1_route_is_registered () =
       ~clock:(Eio.Stdenv.clock env)
       (Router.create ())
   in
+  let config = "/api/v1/runtime/config/fusion" in
+  (match Router.resolve routes (Httpun.Request.create `GET config) with
+   | `Method_not_allowed -> ()
+   | `Matched _ | `Not_found -> fail "Fusion config is a write-only route");
+  (match Router.resolve routes (Httpun.Request.create `POST config) with
+   | `Matched route -> check string "Fusion config write" config route.path
+   | `Method_not_allowed | `Not_found -> fail "Fusion config write was removed");
+  let list_request = Httpun.Request.create `GET "/api/v1/dashboard/fusion-runs" in
+  (match Router.resolve routes list_request with
+   | `Not_found -> ()
+   | `Method_not_allowed | `Matched _ -> fail "standalone Fusion run list remains registered");
   let request = Httpun.Request.create `GET "/api/v1/dashboard/fusion-runs/run-123" in
   (match Router.resolve routes request with
    | `Matched route ->
@@ -78,46 +89,34 @@ let with_board f =
          f ()))
 ;;
 
-let test_list_and_unknown_detail_responses () =
+let test_progress_and_unknown_detail () =
   with_board @@ fun () ->
   let registry = Fusion_run_registry.create () in
-  Fusion_run_registry.register_running
-    registry
-    ~run_id:"fusion-list-run"
-    ~keeper:"fusion-detail-keeper"
-    ~preset:"test"
-    ~roster:Fusion_types.preset_roster ~topology:Fusion_types.Simple
+  let run_id = "fusion-detail-progress" in
+  Fusion_run_registry.register_running registry ~run_id ~keeper:"fusion-detail-keeper"
+    ~preset:"test" ~roster:Fusion_types.preset_roster ~topology:Fusion_types.Simple
     ~started_at:1.0;
-  let list_json =
-    Server_routes_http_routes_dashboard.For_testing.fusion_run_list_response ~reader:Masc_board_handlers.Board_access.Operator ~reads_keeper:every_keeper
-      ~registry
+  let current () =
+    let status, detail =
+      Server_routes_http_routes_dashboard.For_testing.fusion_run_detail_response
+        ~reader:Masc_board_handlers.Board_access.Operator ~reads_keeper:every_keeper
+        ~registry ~path:("/api/v1/dashboard/fusion-runs/" ^ run_id)
+    in
+    check bool "individual detail is readable" true (status = `OK);
+    Yojson.Safe.Util.member "run" detail
   in
-  check int "list count" 1 Yojson.Safe.Util.(list_json |> member "count" |> to_int);
-  check string
-    "list run id"
-    "fusion-list-run"
-    Yojson.Safe.Util.(list_json |> member "runs" |> index 0 |> member "run_id" |> to_string);
-  check string
-    "new run exposes accepted stage"
-    "accepted"
-    Yojson.Safe.Util.(list_json |> member "runs" |> index 0 |> member "stage" |> to_string);
-  check json
-    "accepted stage has an explicit empty progress object"
-    (`Assoc [])
-    Yojson.Safe.Util.(list_json |> member "runs" |> index 0 |> member "progress");
-  Fusion_run_registry.mark_progress registry ~run_id:"fusion-list-run"
-    ~progress:
-      (Fusion_run_registry.Progress_judge_running
-         { expected = 3; answered = 2; failed = 1 });
-  let progressing_json =
-    Server_routes_http_routes_dashboard.For_testing.fusion_run_list_response ~reader:Masc_board_handlers.Board_access.Operator ~reads_keeper:every_keeper
-      ~registry
-  in
-  let progressing = Yojson.Safe.Util.(progressing_json |> member "runs" |> index 0) in
-  check string "list exposes live judge stage" "judge"
-    Yojson.Safe.Util.(progressing |> member "stage" |> to_string);
-  check int "list exposes answered count" 2
-    Yojson.Safe.Util.(progressing |> member "progress" |> member "panel_answered" |> to_int);
+  let open Yojson.Safe.Util in
+  let accepted = current () in
+  check string "detail run id" run_id (accepted |> member "run_id" |> to_string);
+  check string "new run exposes accepted stage" "accepted" (accepted |> member "stage" |> to_string);
+  check json "accepted stage has empty progress" (`Assoc []) (member "progress" accepted);
+  Fusion_run_registry.mark_progress registry ~run_id
+    ~progress:(Fusion_run_registry.Progress_judge_running
+                 { expected = 3; answered = 2; failed = 1 });
+  let progressing = current () in
+  check string "detail exposes live judge stage" "judge" (progressing |> member "stage" |> to_string);
+  check int "detail exposes answered count" 2
+    (progressing |> member "progress" |> member "panel_answered" |> to_int);
   let status, json =
     Server_routes_http_routes_dashboard.For_testing.fusion_run_detail_response ~reader:Masc_board_handlers.Board_access.Operator ~reads_keeper:every_keeper
       ~registry
@@ -311,46 +310,31 @@ let test_replay_failure_keeps_historical_evidence_readable () =
   (match Board_dispatch.create_post ~author:"caller" ~content:lost_id
       ~post_kind:Board.System_post ~origin:wrong_origin () with
    | Ok _ -> () | Error error -> fail (Board.Post_publication_failure.to_string error));
-  let response = Server_routes_http_routes_dashboard.For_testing.fusion_run_list_response ~reader:Masc_board_handlers.Board_access.Operator ~reads_keeper:every_keeper
-      ~registry in
   let open Yojson.Safe.Util in
-  check int "invalid completion never becomes a lifecycle row" 0
-    (response |> member "count" |> to_int);
-  let replay = member "replay" response in
-  check int "startup retains invalid row count" 1
-    (replay |> member "malformed_lines" |> to_int);
-  check int "startup retains omitted worker count" 1
-    (replay |> member "dropped_running" |> to_int);
-  let references = response |> member "historical_evidence" |> to_list in
-  check int "only exact Fusion origin is listed" 1 (List.length references);
-  let reference = List.hd references in
-  check string "reference uses original Board id" (Board.Post_id.to_string post.id)
-    (reference |> member "post_id" |> to_string);
-  check bool "no invented lifecycle or completion timestamp" true
-    (member "status" reference = `Null && member "finished_at" reference = `Null);
-  check string "replay is complete" "complete" (replay |> member "status" |> to_string);
+  let wrong_status, wrong_detail =
+    Server_routes_http_routes_dashboard.For_testing.fusion_run_detail_response
+      ~reader:Masc_board_handlers.Board_access.Operator ~reads_keeper:every_keeper
+      ~registry ~path:"/api/v1/dashboard/fusion-runs/wrong-source"
+  in
+  check bool "different origin remains absent" true (wrong_status = `Not_found);
+  check json "no historical evidence for a different origin" `Null
+    (member "historical_evidence" wrong_detail);
   let status, detail = Server_routes_http_routes_dashboard.For_testing.fusion_run_detail_response ~reader:Masc_board_handlers.Board_access.Operator ~reads_keeper:every_keeper
       ~registry
       ~path:("/api/v1/dashboard/fusion-runs/" ^ lost_id) in
   check bool "unretained lifecycle remains 404" true (status = `Not_found);
+  let reference = member "historical_evidence" detail in
   check string "404 offers an exact Board reference" (Board.Post_id.to_string post.id)
-    (detail |> member "historical_evidence" |> member "post_id" |> to_string);
+    (reference |> member "post_id" |> to_string);
+  check bool "no invented lifecycle or completion timestamp" true
+    (member "status" reference = `Null && member "finished_at" reference = `Null);
   (match Board_dispatch.get_post ~reader:Masc_board_handlers.Board_access.Operator ~post_id:(Board.Post_id.to_string post.id) with
    | Ok actual -> check string "original result remains readable" post.body actual.body
    | Error error -> fail (Board.show_board_error error));
-  check string "diagnostic read preserves malformed source" before (Fs_compat.load_file replay_path);
-  Fusion_run_registry.register_running registry ~run_id:lost_id ~keeper:"caller"
-    ~preset:"test" ~roster:Fusion_types.preset_roster ~topology:Fusion_types.Simple ~started_at:20.;
-  let retained = Server_routes_http_routes_dashboard.For_testing.fusion_run_list_response ~reader:Masc_board_handlers.Board_access.Operator ~reads_keeper:every_keeper
-      ~registry in
-  check int "retained run does not duplicate its Board history" 0
-    (retained |> member "historical_evidence" |> to_list |> List.length)
+  check string "detail read preserves malformed source" before (Fs_compat.load_file replay_path)
 ;;
 
-(* RFC keeper-events-reach-their-readers D6: the list and the detail hold only
-   the runs whose Keeper the caller reads. A retained run stays out of the
-   Board's historical evidence whoever may read it, and the detail answers a
-   hidden run like an absent run the Board never recorded. *)
+(* A hidden run must look absent, even if the Board recorded it. *)
 let test_runs_follow_the_keeper_reader () =
   with_board @@ fun () ->
   let registry = Fusion_run_registry.create () in
@@ -379,31 +363,6 @@ let test_runs_follow_the_keeper_reader () =
   in
   let (_ : Board.post) = record "hidden-run" in
   let gone = record "gone-run" in
-  let listed reads_keeper =
-    Server_routes_http_routes_dashboard.For_testing.fusion_run_list_response
-      ~reader:Masc_board_handlers.Board_access.Operator ~reads_keeper ~registry
-  in
-  let run_ids response =
-    Yojson.Safe.Util.(
-      response |> member "runs" |> to_list
-      |> List.map (fun run -> run |> member "run_id" |> to_string))
-  in
-  let count response = Yojson.Safe.Util.(response |> member "count" |> to_int) in
-  let historical response = Yojson.Safe.Util.(response |> member "historical_evidence" |> to_list) in
-  let one = listed (String.equal "readable-keeper") in
-  check (list string) "the list holds the readable Keeper's run" [ "readable-run" ] (run_ids one);
-  check int "the count is of the listed runs" 1 (count one);
-  let historical_runs response =
-    List.map Yojson.Safe.Util.(fun reference -> reference |> member "run_id" |> to_string)
-      (historical response)
-  in
-  check (list string) "a retained run the caller does not read is not historical"
-    [ "gone-run" ] (historical_runs one);
-  let none = listed (fun (_ : string) -> false) in
-  check (list string) "a caller who reads no Keeper sees no run" [] (run_ids none);
-  check int "and counts none" 0 (count none);
-  check (list string) "and still no retained run is historical" [ "gone-run" ]
-    (historical_runs none);
   let detail run_id =
     Server_routes_http_routes_dashboard.For_testing.fusion_run_detail_response
       ~reader:Masc_board_handlers.Board_access.Operator
@@ -433,8 +392,8 @@ let () =
             test_h1_route_is_registered
         ] )
     ; ( "responses"
-      , [ test_case "list and unknown detail responses" `Quick
-            test_list_and_unknown_detail_responses
+      , [ test_case "progress and unknown run detail" `Quick
+            test_progress_and_unknown_detail
         ; test_case "detail uses exact typed Board origin" `Quick
             test_detail_uses_exact_typed_board_origin
         ; test_case "replay failure keeps historical evidence readable" `Quick

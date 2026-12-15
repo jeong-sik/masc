@@ -29,16 +29,6 @@ val detail_prefix : string
 val to_yojson : generated_at:string -> detail -> Yojson.Safe.t
 (** Serialize the detail contract with explicit [evidence.post] JSON or null. *)
 
-val list_response :
-  reader:Masc_board_handlers.Board_access.reader ->
-  reads_keeper:(string -> bool) ->
-  generated_at:string -> registry:Fusion_run_registry.t -> Yojson.Safe.t
-(** Shared HTTP/1 and HTTP/2 list payload. Startup replay diagnostics and
-    historical Board references are separate from the retained run list;
-    Board publication time is never used as a run completion timestamp. The
-    run list holds only the runs whose Keeper [reads_keeper] admits (RFC
-    keeper-events-reach-their-readers D6). *)
-
 val detail_response :
   reader:Masc_board_handlers.Board_access.reader ->
   reads_keeper:(string -> bool) ->

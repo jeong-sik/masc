@@ -414,10 +414,6 @@ val find_post_by_turn_ref : store -> turn_ref:string -> post option
     [None] on miss.  [run_id] is distinct from [turn_ref]. *)
 val find_post_by_run_id : store -> run_id:string -> post option
 
-val list_posts_by_run_origin : store -> post list
-(** Snapshot the exact run-origin index, newest publication first. Does not
-    scan unrelated Board posts or inspect body text. *)
-
 val observe_post_and_comments
   : store
   -> post_id:string

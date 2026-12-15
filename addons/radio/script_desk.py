@@ -727,16 +727,29 @@ class ScriptDesk:
             raise ValueError("This song has a pending or queued introduction. Check radio_scripts before playing it.")
 
     def reserved_requests(self, channel: str, now: float, *, only: str | None = None) -> set[str]:
-        # A rewrite holds the request before there is a segment to reserve.
+        # Start with live work, not the channel's full manuscript archive.
+        # A rewrite has no segment yet. For approved pairs the song owns
+        # the request, falling back to the voice only on speech-only copy.
         rows = self.db.execute(
-            """SELECT s.channel, s.author, s.programme, v.copy_json,
-                      json_extract(v.copy_json, '$.request_id') AS request_id FROM radio_scripts s
-               JOIN radio_script_versions v USING(script_id,revision)
-               LEFT JOIN segments seg ON seg.id=COALESCE(s.track_segment_id,s.voice_segment_id)
-               WHERE s.channel=? AND (s.state IN (?,?) OR seg.status=?)
-               AND json_type(v.copy_json, '$.request_id')='text'
-               AND (? IS NULL OR json_extract(v.copy_json, '$.request_id')=?)""",
-            (channel, State.REVIEW, State.CHANGES, SegmentStatus.QUEUED, only, only),
+            """WITH active(id) AS (
+                   SELECT rowid FROM radio_scripts INDEXED BY idx_radio_scripts_pending
+                   WHERE channel=?1 AND state IN (?2,?3)
+                   UNION
+                   SELECT s.rowid FROM segments seg INDEXED BY idx_segments_queue
+                   CROSS JOIN radio_scripts s INDEXED BY idx_radio_scripts_track ON s.track_segment_id=seg.id
+                   WHERE seg.channel=?1 AND seg.status=?4
+                   UNION
+                   SELECT s.rowid FROM segments seg INDEXED BY idx_segments_queue
+                   CROSS JOIN radio_scripts s INDEXED BY idx_radio_scripts_voice ON s.voice_segment_id=seg.id
+                   WHERE seg.channel=?1 AND seg.status=?4 AND s.track_segment_id IS NULL
+               )
+               SELECT s.channel, s.author, s.programme, v.copy_json,
+                      json_extract(v.copy_json, '$.request_id') AS request_id
+               FROM active CROSS JOIN radio_scripts s ON s.rowid=active.id
+               CROSS JOIN radio_script_versions v USING(script_id,revision)
+               WHERE s.channel=?1 AND json_type(v.copy_json, '$.request_id')='text'
+                 AND (?5 IS NULL OR json_extract(v.copy_json, '$.request_id')=?5)""",
+            (channel, State.REVIEW, State.CHANGES, SegmentStatus.QUEUED, only),
         )
         return {row["request_id"] for row in rows if self._current(row, now)}
 

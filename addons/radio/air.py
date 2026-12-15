@@ -4093,7 +4093,8 @@ class AirEngine:
                     or self.breaks.suspended or plan.programme != self._programme_key(ch, now)
                     or plan.notice_repeat_seconds != st.notice_repeat_seconds
                     or self.store.count_open_panel_asks(ch.id)
-                    or (plan.clip.rotation.minute is not None and self.listener_has_priority(ch, now))
+                    or ((plan.clip.rotation.minute is not None or plan.clip.rotation.kind == "weather")
+                        and self.listener_has_priority(ch, now))
                     or (self.stage_active_fn and self.stage_active_fn(ch.id, now))):
                 return None
             return plan.segment_id, plan.clip.filename

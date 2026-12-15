@@ -1,0 +1,31 @@
+# Runpod's hosted MCP server.
+#
+# Only the server is named. Its endpoints, the scopes it publishes and whether
+# a client has to be made by hand come from what it serves, so none of that
+# can go stale here.
+#
+# Measured 2026-12-16: an MCP initialize is refused with 401, and the 401 names
+# its protected-resource document at /.well-known/oauth-protected-resource as
+# RFC 9728 computes it. The authorization server it names is the same origin;
+# it offers S256 and a registration endpoint, so nothing has to be set up
+# first. It lists no scopes.
+#
+# Not measured: a completed exchange. The metadata lists only the
+# authorization_code grant, so a login may bring back no refresh token.
+# keeper_oauth_session.ml reads the answer three ways: no expiry and no
+# refresh token lasts until the provider revokes it (`Never`); an expiry
+# without a refresh token is stored with a warning that the Keeper loses the
+# provider at that time (`Expiring_without_renewal`); a refresh token is
+# renewed (`Renewable`).
+
+id = "runpod"
+label = "Runpod"
+mcp_url = "https://mcp.runpod.io/"
+
+access_token_env = "RUNPOD_ACCESS_TOKEN"
+expires_at_env = "RUNPOD_ACCESS_TOKEN_EXPIRES_AT"
+refresh_token_file = "/home/keeper/.runpod/refresh_token"
+
+# Margin, not a copy of a lifetime: the server states its own expiry on every
+# exchange and this only decides how early to go back.
+renew_before_sec = 600

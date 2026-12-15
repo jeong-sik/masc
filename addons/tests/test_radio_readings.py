@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+import unicodedata
 import unittest
 from unittest.mock import patch
 
@@ -75,6 +76,9 @@ class ReadingsLibraryTest(unittest.TestCase):
         return load_readings_document({"version": 1, "books": list(books)}, self.data_dir, self.audio_dir,
                                       year=YEAR, measurements=self.measurements)
 
+    def reasons(self, *books: dict) -> list[RefusalReason]:
+        return [r.reason for r in self.load(*books).refused]
+
     def test_a_public_domain_book_loads_and_installs_its_playback_copies(self):
         result = self.load(self.book())
         self.assertEqual(result.refused, ())
@@ -98,6 +102,18 @@ class ReadingsLibraryTest(unittest.TestCase):
                 self.assertEqual([b.id for b in result.books], ["kept"])
                 self.assertEqual([(r.book_id, r.reason) for r in result.refused], [("refused", reason)])
 
+    def test_a_death_year_must_be_a_whole_year(self):
+        # True would otherwise compare as 1, a year long out of copyright.
+        for died in (True, 1943.0, "1943"):
+            with self.subTest(died=died):
+                self.assertEqual(self.reasons(self.book(author_died=died)), [RefusalReason.MISSING_DEATH_YEAR])
+
+    def test_a_book_must_state_every_field(self):
+        row = self.book()
+        del row["translation"]
+        self.assertEqual(self.reasons(row), [RefusalReason.INVALID_ENTRY])
+        self.assertEqual(self.reasons(self.book(narrator="someone")), [RefusalReason.INVALID_ENTRY])
+
     def test_the_station_may_read_its_own_translation_of_an_old_original(self):
         result = self.load(self.book("the-last-leaf", author="O. Henry", author_died=1910,
                                      translation=Translation.STATION.value))
@@ -112,26 +128,43 @@ class ReadingsLibraryTest(unittest.TestCase):
     def test_a_text_the_voice_rules_refuse_refuses_the_book(self):
         for text in ("자세한 내용은 https://example.org 에서", "가" * 951, "**강조**"):
             with self.subTest(text=text[:20]):
-                row = self.book(pieces=[self.recording(text)])
-                self.assertEqual([r.reason for r in self.load(row).refused], [RefusalReason.INVALID_ENTRY])
+                self.assertEqual(self.reasons(self.book(pieces=[self.recording(text)])),
+                                 [RefusalReason.INVALID_ENTRY])
+        self.assertEqual(self.reasons(self.book(intro=self.recording("가" * 481))), [RefusalReason.INVALID_ENTRY])
 
-    def test_a_piece_longer_than_the_prefetch_window_refuses_the_book(self):
-        long_piece = self.recording("너무 긴 조각", seconds=121.0)
-        result = self.load(self.book(pieces=[long_piece]))
-        self.assertEqual([r.reason for r in result.refused], [RefusalReason.PIECE_TOO_LONG])
+    def test_only_a_piece_longer_than_the_prefetch_window_refuses_the_book(self):
+        self.assertEqual(self.reasons(self.book(pieces=[self.recording("딱 맞는 조각", seconds=120.0)])), [])
+        self.assertEqual(self.reasons(self.book(pieces=[self.recording("너무 긴 조각", seconds=120.5)])),
+                         [RefusalReason.PIECE_TOO_LONG])
 
-    def test_a_master_that_differs_from_its_approval_refuses_the_book(self):
+    def test_a_missing_or_changed_master_refuses_only_its_book(self):
+        changed, missing = self.book("changed"), self.book("missing")
+        (self.data_dir / "readings" / f"{changed['pieces'][0]['sha256']}.mp3").write_bytes(b"ID3changed")
+        (self.data_dir / "readings" / f"{missing['pieces'][1]['sha256']}.mp3").unlink()
+        result = self.load(changed, missing, self.book("kept"))
+        self.assertEqual([b.id for b in result.books], ["kept"])
+        self.assertEqual([r.reason for r in result.refused], [RefusalReason.AUDIO_MISMATCH] * 2)
+
+    def test_a_damaged_playback_copy_is_replaced_from_its_master(self):
         row = self.book()
+        self.load(row)
         piece = row["pieces"][0]
-        (self.data_dir / "readings" / f"{piece['sha256']}.mp3").write_bytes(b"ID3changed")
-        self.assertEqual([r.reason for r in self.load(row).refused], [RefusalReason.AUDIO_MISMATCH])
+        copy = self.audio_dir / f"reading-{piece['sha256']}.mp3"
+        master = (self.data_dir / "readings" / f"{piece['sha256']}.mp3").read_bytes()
+        for damage in ("bytes", "mode"):
+            with self.subTest(damage=damage):
+                if damage == "bytes":
+                    copy.write_bytes(b"ID3corrupted")
+                else:
+                    copy.chmod(0o664)
+                self.assertEqual(self.load(row).refused, ())
+                self.assertEqual(copy.read_bytes(), master)
 
     def test_a_measured_length_that_differs_from_the_approval_refuses_the_book(self):
         row = self.book()
         self.measurements.clear()
         with patch("readings.probe_audio_duration", return_value=95.0):
-            result = self.load(row)
-        self.assertEqual([r.reason for r in result.refused], [RefusalReason.AUDIO_MISMATCH])
+            self.assertEqual(self.reasons(row), [RefusalReason.AUDIO_MISMATCH])
 
     def test_a_repeated_book_id_is_refused_once(self):
         result = self.load(self.book("same"), self.book("same"))
@@ -171,8 +204,12 @@ class SplitPiecesTest(unittest.TestCase):
         self.assertLessEqual(max(map(len, pieces)), PIECE_TEXT_HIGH_CHARS)
         self.assertEqual(" ".join(pieces), sentence)
 
-    def test_a_short_tail_joins_the_piece_before_it(self):
-        self.assertEqual(split_pieces("첫 문장이다. 끝.", low=10, high=20), ("첫 문장이다. 끝.",))
+    def test_a_short_tail_joins_the_piece_before_it_only_within_the_packing_size(self):
+        self.assertEqual(split_pieces("첫 문장이다. 끝.", low=8, high=10), ("첫 문장이다. 끝.",))
+        body, tail = "가" * (PIECE_TEXT_HIGH_CHARS - 10) + ".", "끝이다."
+        self.assertEqual(split_pieces(f"{body} {tail}"), (f"{body} {tail}",))
+        long_body = "가" * (PIECE_TEXT_HIGH_CHARS - 1) + "."
+        self.assertEqual(split_pieces(f"{long_body} {tail}"), (long_body, tail))
 
 
 def _fake_take(_self, _speaker: str, words: str, dest: Path, _language: str) -> bool:
@@ -195,7 +232,7 @@ class PrepareScriptTest(unittest.TestCase):
                            ("voices.json", '{"station": "StationVoice0001"}')):
             (self.root / name).write_text(body)
             (self.root / name).chmod(0o600)
-        (self.root / "book.txt").write_text("첫 문장이다. 둘째 문장이다.", encoding="utf-8")
+        self.write_text("book.txt", "첫 문장이다. 둘째 문장이다.")
         spec = importlib.util.spec_from_file_location("prepare_radio_readings", SCRIPT)
         assert spec is not None and spec.loader is not None
         self.script = importlib.util.module_from_spec(spec)
@@ -204,9 +241,13 @@ class PrepareScriptTest(unittest.TestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
-    def run_plan(self, row: dict, *extra: str, take=_fake_take) -> tuple[str, int]:
+    def write_text(self, name: str, text: str, encoding: str = "utf-8"):
+        (self.root / name).write_text(text, encoding=encoding)
+
+    def run_plan(self, rows: dict | list[dict], *extra: str, take=_fake_take,
+                 loader_length=_fake_length) -> tuple[str, int]:
         plan = self.root / "plan.json"
-        plan.write_text(json.dumps([row], ensure_ascii=False))
+        plan.write_text(json.dumps(rows if isinstance(rows, list) else [rows], ensure_ascii=False))
         plan.chmod(0o600)
         argv = ["prepare", "--data-dir", str(self.root), "--plan", str(plan), *extra]
         out = io.StringIO()
@@ -215,7 +256,7 @@ class PrepareScriptTest(unittest.TestCase):
                 patch.object(synth, "_synth_elevenlabs_sync", autospec=True, side_effect=take) as voice, \
                 patch.object(synth, "_elevenlabs_key", return_value="***"), \
                 patch.object(self.script, "probe_audio_duration", side_effect=_fake_length), \
-                patch("readings.probe_audio_duration", side_effect=_fake_length), \
+                patch("readings.probe_audio_duration", side_effect=loader_length), \
                 contextlib.redirect_stdout(out):
             try:
                 self.script.main()
@@ -231,12 +272,30 @@ class PrepareScriptTest(unittest.TestCase):
         return row
 
     def characters(self, row: dict) -> int:
-        return len(row["intro"]) + len(row["resume"]) + len((self.root / "book.txt").read_text(encoding="utf-8"))
+        return len(row["intro"]) + len(row["resume"]) + len((self.root / row["text_file"]).read_text(encoding="utf-8"))
 
-    def test_a_protected_author_stops_the_run_before_any_recording(self):
-        output, takes = self.run_plan(self.row(author="Marguerite Duras", author_died=1996), "--max-characters", "100000")
-        self.assertIn("still_protected", output)
-        self.assertEqual(takes, 0)
+    def staged(self) -> dict:
+        return json.loads((self.root / "readings.next.json").read_text())
+
+    def approve(self):
+        (self.root / "readings.next.json").replace(self.root / "readings.json")
+
+    def test_a_plan_the_loader_would_refuse_stops_before_any_recording(self):
+        self.write_text("empty.txt", "")
+        self.write_text("url.txt", "자세한 내용은 https://example.org 에서 읽는다.")
+        cases = {
+            "still_protected": self.row(author="Marguerite Duras", author_died=1996),
+            "an id, a title and an author": self.row(id="Not A Slug"),
+            "Use natural spoken words": self.row(text_file="url.txt"),
+            "the text file is empty": self.row(text_file="empty.txt"),
+            "appears twice": [self.row(), self.row()],
+            "Each plan entry needs exactly": self.row(narrator="someone"),
+        }
+        for message, plan in cases.items():
+            with self.subTest(message=message):
+                output, takes = self.run_plan(plan, "--max-characters", "100000")
+                self.assertIn(message, output)
+                self.assertEqual(takes, 0)
 
     def test_a_plan_over_the_character_limit_stops_before_any_recording(self):
         output, takes = self.run_plan(self.row(), "--max-characters", "10")
@@ -251,15 +310,22 @@ class PrepareScriptTest(unittest.TestCase):
         self.assertEqual(takes, 0)
 
     def test_a_recording_run_stages_a_library_the_loader_accepts(self):
-        output, takes = self.run_plan(self.row(), "--max-characters", "100000")
+        row = self.row()
+        output, takes = self.run_plan(row, "--max-characters", str(self.characters(row)))
         self.assertNotIn("exit:", output)
         self.assertEqual(takes, 3)
-        staged = json.loads((self.root / "readings.next.json").read_text())
         self.assertFalse((self.root / "readings.json").exists())
         with patch("readings.probe_audio_duration", side_effect=_fake_length):
-            result = load_readings_document(staged, self.root, self.root / "audio", year=YEAR)
+            result = load_readings_document(self.staged(), self.root, self.root / "audio", year=YEAR)
         self.assertEqual(result.refused, ())
         self.assertEqual([p.text for p in result.books[0].pieces], ["첫 문장이다. 둘째 문장이다."])
+
+    def test_a_bom_or_decomposed_text_is_read_as_the_words_it_shows(self):
+        # 601 composed characters make one piece; decomposed, each syllable counts twice.
+        text = f"{'가' * 299}. {'나' * 299}."
+        self.write_text("book.txt", unicodedata.normalize("NFD", text), encoding="utf-8-sig")
+        self.run_plan(self.row(), "--max-characters", "100000")
+        self.assertEqual([p["text"] for p in self.staged()["books"][0]["pieces"]], [text])
 
     def test_a_voice_service_failure_stops_the_run_without_another_engine(self):
         output, takes = self.run_plan(self.row(), "--max-characters", "100000", take=lambda *_: False)
@@ -270,7 +336,7 @@ class PrepareScriptTest(unittest.TestCase):
     def test_a_re_record_stops_before_the_request_that_would_pass_the_limit(self):
         row = self.row()
         piece = ("가나다" + " 가나다" * 174) + "."
-        (self.root / "book.txt").write_text(piece, encoding="utf-8")
+        self.write_text("book.txt", piece)
         limit = len(row["intro"]) + len(row["resume"]) + len(piece) + 100
         # The 700-character take reads 87.5 seconds; its 350-character halves need more than the 100 left.
         with patch.object(self.script, "PIECE_MAX_SECONDS", 60):
@@ -280,17 +346,11 @@ class PrepareScriptTest(unittest.TestCase):
         self.assertFalse((self.root / "readings.next.json").exists())
 
     def test_a_long_take_without_a_space_stops_the_run(self):
-        (self.root / "book.txt").write_text("가" * 699 + ".", encoding="utf-8")
+        self.write_text("book.txt", "가" * 699 + ".")
         with patch.object(self.script, "PIECE_MAX_SECONDS", 60):
             output, takes = self.run_plan(self.row(), "--max-characters", "100000")
         self.assertIn("cannot be cut at a sentence or a space", output)
         self.assertEqual(takes, 3)
-
-    def test_a_text_the_loader_would_refuse_stops_the_run_before_any_recording(self):
-        (self.root / "book.txt").write_text("자세한 내용은 https://example.org 에서 읽는다.", encoding="utf-8")
-        output, takes = self.run_plan(self.row(), "--max-characters", "100000")
-        self.assertIn("book: Use natural spoken words", output)
-        self.assertEqual(takes, 0)
 
     def test_a_rerun_bills_nothing_it_already_recorded(self):
         row = self.row()
@@ -300,18 +360,84 @@ class PrepareScriptTest(unittest.TestCase):
         self.assertNotIn("exit:", output)
         self.assertEqual(takes, 0)
 
+    def test_a_new_station_voice_records_the_book_again(self):
+        row = self.row()
+        self.run_plan(row, "--max-characters", "100000")
+        (self.root / "voices.json").write_text('{"station": "OtherVoice00002"}')
+        output, _ = self.run_plan(row, "--max-characters", "100000", "--dry-run")
+        self.assertIn(f"Total new characters: {self.characters(row)} ", output)
+
     def test_a_take_too_long_to_prefetch_is_recorded_again_in_halves(self):
         first, second = "가" * 299 + ".", "나" * 299 + "."
-        (self.root / "book.txt").write_text(f"{first} {second}", encoding="utf-8")
+        self.write_text("book.txt", f"{first} {second}")
         # One 601-character piece reads for 75 seconds, past a 60-second window.
         with patch.object(self.script, "PIECE_MAX_SECONDS", 60):
             output, takes = self.run_plan(self.row(), "--max-characters", "100000")
         self.assertNotIn("exit:", output)
-        staged = json.loads((self.root / "readings.next.json").read_text())
-        self.assertEqual([p["text"] for p in staged["books"][0]["pieces"]], [first, second])
+        self.assertEqual([p["text"] for p in self.staged()["books"][0]["pieces"]], [first, second])
         self.assertEqual(takes, 5)
         # The long take is kept for reruns but never becomes a master.
         self.assertEqual(len(list((self.root / "readings").glob("*.mp3"))), 4)
+
+    def test_a_take_exactly_as_long_as_the_window_is_kept_whole(self):
+        self.write_text("book.txt", "가나다 " * 119 + "가나다.")
+        # 480 characters read for exactly 60 seconds.
+        with patch.object(self.script, "PIECE_MAX_SECONDS", 60):
+            output, takes = self.run_plan(self.row(), "--max-characters", "100000")
+        self.assertNotIn("exit:", output)
+        self.assertEqual(takes, 3)
+
+    def test_a_recording_the_loader_refuses_is_not_staged(self):
+        output, _ = self.run_plan(self.row(), "--max-characters", "100000", loader_length=lambda *_: 1.0)
+        self.assertIn("Refused after recording", output)
+        self.assertFalse((self.root / "readings.next.json").exists())
+
+    def test_approved_books_stay_in_place_when_another_book_is_added_or_replaced(self):
+        self.write_text("second.txt", "두 번째 책이다.")
+        self.run_plan([self.row(id="first"), self.row(id="second", text_file="second.txt")], "--max-characters", "100000")
+        self.approve()
+        self.write_text("third.txt", "세 번째 책이다.")
+        self.write_text("first.txt", "고친 첫 책이다.")
+        output, _ = self.run_plan([self.row(id="third", text_file="third.txt"),
+                                   self.row(id="first", text_file="first.txt")], "--max-characters", "100000")
+        self.assertIn("Keeping 1 approved books; replacing ['first']; adding ['third']", output)
+        books = self.staged()["books"]
+        self.assertEqual([b["id"] for b in books], ["first", "second", "third"])
+        self.assertEqual(books[0]["pieces"][0]["text"], "고친 첫 책이다.")
+
+    def test_a_refused_approved_book_stops_the_run_before_any_recording(self):
+        self.run_plan(self.row(), "--max-characters", "100000")
+        self.approve()
+        for master in (self.root / "readings").glob("*.mp3"):
+            master.unlink()
+        output, takes = self.run_plan(self.row(id="other"), "--max-characters", "100000")
+        self.assertIn("Fix readings.json first", output)
+        self.assertEqual(takes, 0)
+
+    def test_a_candidate_that_changes_during_the_run_is_not_replaced(self):
+        def take_then_stage_elsewhere(*args) -> bool:
+            (self.root / "readings.next.json").write_text('{"version": 1, "books": []}')
+            (self.root / "readings.next.json").chmod(0o600)
+            return _fake_take(*args)
+
+        output, _ = self.run_plan(self.row(), "--max-characters", "100000", take=take_then_stage_elsewhere)
+        self.assertIn("A different candidate is ready", output)
+        self.assertEqual(self.staged(), {"version": 1, "books": []})
+
+    def test_a_library_approved_during_the_run_is_not_overwritten_by_an_older_candidate(self):
+        def take_then_approve_elsewhere(*args) -> bool:
+            (self.root / "readings.json").write_text('{"version": 1, "books": []}')
+            (self.root / "readings.json").chmod(0o600)
+            return _fake_take(*args)
+
+        output, _ = self.run_plan(self.row(), "--max-characters", "100000", take=take_then_approve_elsewhere)
+        self.assertIn("readings.json changed during preparation", output)
+        self.assertFalse((self.root / "readings.next.json").exists())
+
+    def test_replacing_an_unapproved_candidate_names_the_books_it_drops(self):
+        self.run_plan(self.row(id="unheard"), "--max-characters", "100000")
+        output, _ = self.run_plan(self.row(id="other"), "--max-characters", "100000")
+        self.assertIn("drops these unapproved books: ['unheard']", output)
 
 
 if __name__ == "__main__":

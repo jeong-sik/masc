@@ -29,8 +29,11 @@ READINGS_VERSION = 1
 # The public receiver prefetches a file only up to 2 MiB (voice_buffer.py).
 # At the 128 kbps the recorder requests, that is 131 seconds of audio.
 PIECE_MAX_SECONDS = 120.0
-# RFC 5: every recorded text passes spoken(text, 950), when recorded and when loaded.
+# RFC 5: every recorded text passes spoken(), when recorded and when loaded. Body
+# pieces allow 950 characters; a book's intro and resume lines keep the station
+# notice limit, so they never run long enough to need recording twice.
 PIECE_TEXT_MAX_CHARS = 950
+NOTICE_TEXT_MAX_CHARS = 480
 DURATION_TOLERANCE_SECONDS = 0.05
 
 # Korean copyright: authors who died by 1962 lost protection in 2012 under the
@@ -140,7 +143,9 @@ def split_pieces(text: str, *, low: int = PIECE_TEXT_LOW_CHARS, high: int = PIEC
     """Cut a text at sentence ends into pieces of at most `high` characters.
 
     A sentence longer than `high` is cut at clause marks, then at spaces. A short
-    tail joins the piece before it when the two still fit.
+    tail joins the piece before it when the two still fit. Nothing joins past
+    `high`: a longer piece would need recording twice more often, which costs
+    characters, while a short piece costs a few seconds of air.
     """
     if low < 1 or high < low:
         raise ValueError("Piece bounds must satisfy 1 <= low <= high")
@@ -190,7 +195,18 @@ def check_rights(row: dict, year: int) -> None:
         raise BookRefused(RefusalReason.MISSING_SOURCE, "source_url must name the original text") from None
 
 
-def _measured(master_dir: Path, audio_dir: Path, raw: object, *, ffmpeg: str | None,
+def check_names(row: dict) -> tuple[str, str, str]:
+    """The id, title and author a book is listed under, or a refusal."""
+    book_id, title, author = row.get("id"), row.get("title"), row.get("author")
+    try:
+        if not (isinstance(book_id, str) and isinstance(title, str) and isinstance(author, str)):
+            raise ValueError("missing name")
+        return slug(book_id, "book"), plain(title, 120), plain(author, 80)
+    except ValueError:
+        raise BookRefused(RefusalReason.INVALID_ENTRY, "a book needs an id, a title and an author") from None
+
+
+def _measured(master_dir: Path, audio_dir: Path, raw: object, *, max_chars: int, ffmpeg: str | None,
               measurements: dict[str, float] | None) -> Piece:
     if not isinstance(raw, dict) or set(raw) - _PIECE_KEYS or not _PIECE_KEYS <= set(raw):
         raise BookRefused(RefusalReason.INVALID_ENTRY, "a recording needs sha256, seconds and text")
@@ -202,7 +218,7 @@ def _measured(master_dir: Path, audio_dir: Path, raw: object, *, ffmpeg: str | N
     if seconds > PIECE_MAX_SECONDS:
         raise BookRefused(RefusalReason.PIECE_TOO_LONG, f"{seconds:.1f}s is longer than {PIECE_MAX_SECONDS:.0f}s")
     try:
-        text = spoken(raw["text"], PIECE_TEXT_MAX_CHARS)
+        text = spoken(raw["text"], max_chars)
     except ValueError as exc:
         raise BookRefused(RefusalReason.INVALID_ENTRY, f"recording {digest}: {exc}") from None
     piece = Piece(digest, float(seconds), text)
@@ -213,7 +229,12 @@ def _measured(master_dir: Path, audio_dir: Path, raw: object, *, ffmpeg: str | N
     if hashlib.sha256(audio).hexdigest() != digest:
         raise BookRefused(RefusalReason.AUDIO_MISMATCH, f"master {digest} differs from its approval")
     target = audio_dir / piece.filename
-    if voice_stamp(audio_dir, piece.filename) is None or read_private_file(target, max_bytes=MAX_MP3_BYTES) != audio:
+    try:
+        current = voice_stamp(audio_dir, piece.filename) is not None and read_private_file(
+            target, max_bytes=MAX_MP3_BYTES) == audio
+    except (OSError, ValueError):
+        current = False
+    if not current:
         _atomic_write_mp3(target, audio)
     # Only a previously measured, content-addressed copy skips the probe.
     length = (measurements or {}).get(piece.filename)
@@ -226,26 +247,21 @@ def _measured(master_dir: Path, audio_dir: Path, raw: object, *, ffmpeg: str | N
 
 def _book(row: object, master_dir: Path, audio_dir: Path, *, year: int, ffmpeg: str | None,
           measurements: dict[str, float] | None) -> Book:
-    if not isinstance(row, dict) or set(row) - _BOOK_KEYS:
+    # Every field is required: a missing translation is not a claim that the text is original.
+    if not isinstance(row, dict) or set(row) != _BOOK_KEYS:
         raise BookRefused(RefusalReason.INVALID_ENTRY, "unknown or missing book fields")
     check_rights(row, year)
-    pieces = row.get("pieces")
+    pieces = row["pieces"]
     if not isinstance(pieces, list) or not pieces:
         raise BookRefused(RefusalReason.INVALID_ENTRY, "a book needs at least one piece")
-    book_id, title, author = row.get("id"), row.get("title"), row.get("author")
-    try:
-        if not (isinstance(book_id, str) and isinstance(title, str) and isinstance(author, str)):
-            raise ValueError("missing name")
-        book_id, title, author = slug(book_id, "book"), plain(title, 120), plain(author, 80)
-    except ValueError:
-        raise BookRefused(RefusalReason.INVALID_ENTRY, "a book needs an id, a title and an author") from None
+    book_id, title, author = check_names(row)
     measure = {"ffmpeg": ffmpeg, "measurements": measurements}
-    translation = None if row.get("translation") is None else Translation(row["translation"])
+    translation = None if row["translation"] is None else Translation(row["translation"])
     return Book(
         book_id, title, author, row["author_died"], row["source_url"], translation,
-        _measured(master_dir, audio_dir, row.get("intro"), **measure),
-        _measured(master_dir, audio_dir, row.get("resume"), **measure),
-        tuple(_measured(master_dir, audio_dir, p, **measure) for p in pieces),
+        _measured(master_dir, audio_dir, row["intro"], max_chars=NOTICE_TEXT_MAX_CHARS, **measure),
+        _measured(master_dir, audio_dir, row["resume"], max_chars=NOTICE_TEXT_MAX_CHARS, **measure),
+        tuple(_measured(master_dir, audio_dir, p, max_chars=PIECE_TEXT_MAX_CHARS, **measure) for p in pieces),
     )
 
 

@@ -2448,6 +2448,17 @@
     }
   }
 
+  function syncIntervalCut() {
+    if (!tuned || !directAudioActive || directAudio === directElement || !directAnnounced?.once) return;
+    // A suspended context stops the audio clock while the station keeps
+    // advancing. Timers and the next on-air poll may still be queued.
+    const clock = directAnnounced.clock();
+    const left = clock.end - clock.position();
+    if (left > 0) return directAudio.cutAfter(left);
+    if (lastSyncOnAir) expiredSongCards.add(lastSyncOnAir);
+    retireExpiredTrack(lastSyncOnAir);
+  }
+
   function playStationSignal(clock, mySeq, once) {
     stopVoice();
     stopTrackDecks();
@@ -2525,7 +2536,10 @@
       this.controller = new AbortController();
       this.source = null;
       this.offset = 0;
-      this.ended = false;
+      this.until = Infinity;
+      this.onState = () => {
+        if (directAudio === this && ctx.state === "running") syncIntervalCut();
+      };
     }
 
     async load(url) {
@@ -2545,9 +2559,12 @@
     }
 
     get duration() { return this.buffer.duration; }
+    // Record natural completion even if a channel switch wins the race
+    // with onended. A scheduled cut cannot advance the playhead past it.
+    get ended() { return Boolean(this.source && this.currentTime >= this.duration); }
     get paused() { return !this.source || this.ended; }
     get currentTime() {
-      return this.source ? Math.min(this.duration, this.ctx.currentTime - this.started) : this.offset;
+      return this.source ? Math.min(this.duration, Math.min(this.ctx.currentTime, this.until) - this.started) : this.offset;
     }
     set currentTime(offset) { this.offset = offset; }
 
@@ -2558,21 +2575,24 @@
       node.connect(inputFor(this.bus));
       node.onended = () => {
         if (node !== this.source) return;
-        this.ended = true;
         this.onended?.();
       };
       this.started = this.ctx.currentTime - this.offset;
       node.start(0, this.offset);
+      this.ctx.addEventListener?.("statechange", this.onState);
     }
 
     cutAfter(seconds) {
       // The audio clock can retire the file even if tab timers are late.
-      this.source?.stop(this.ctx.currentTime + Math.max(0, seconds));
+      if (!this.source) return;
+      this.until = this.ctx.currentTime + Math.max(0, seconds);
+      this.source.stop(this.until);
     }
 
     dispose() {
       this.controller.abort();
       if (!this.source) return;
+      this.ctx.removeEventListener?.("statechange", this.onState);
       this.source.onended = null;
       try { this.source.stop(); } catch (_) {}
       this.source.disconnect();
@@ -2655,12 +2675,16 @@
     const startPlay = async () => {
       if (mySeq !== seq || !tuned || !directAudioActive) return;
       const starting = directAudio;
+      // The buffer is already decoded. A pending resume needs a listener
+      // gesture, not a different file. Keep the station cut armed.
+      if (starting !== directElement) clearStartup();
       if (directInput && ctx && ctx.state !== "running" && typeof ctx.resume === "function") {
         await Promise.race([
           ctx.resume().catch(() => {}),
           new Promise((resolve) => window.setTimeout(resolve, 1200)),
         ]);
         if (mySeq !== seq || !tuned || !directAudioActive || starting !== directAudio) return;
+        if (repeat && clock.position() >= clock.end) return finishInterval();
         if (ctx.state !== "running") {
           requestGesture();
           if (starting !== directElement) return;
@@ -3186,6 +3210,7 @@
     },
     rememberListening,
     onVisible() {
+      syncIntervalCut();
       songCut = null;
       if (!tuned) return;
       expireOfflineInterval();

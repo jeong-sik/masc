@@ -7928,6 +7928,108 @@ test("hidden station abandons a pending decode on return and rechecks the curren
   assert.equal(r.starts.length, 0);
 });
 
+test("hidden station counts a finished feature before its queued ended event on a channel switch", async t => {
+  for (const mode of ["switch", "retune", "partial"]) {
+    const r = hiddenStation(t);
+    const slot = left => withPromos(left, { station_fallback: null });
+    const data = slot(90);
+    const [first, second] = data.playing.station_promos;
+    r.radio.sync(data);
+    await flush();
+    r.decodes.shift()(speech(first.seconds));
+    await flush();
+    const late = r.starts[0].source.onended;
+    const elapsed = mode === "partial" ? 6 : first.seconds + .125;
+    r.advance(elapsed);
+    if (mode === "switch") {
+      const other = slot(60);
+      other.channel.id = "cinema";
+      r.radio.sync(other);
+      await flush();
+    } else {
+      r.radio.toggleTune();
+      r.radio.toggleTune();
+    }
+    late();
+    r.radio.sync(slot(90 - elapsed));
+    await flush();
+    assert.equal(r.requests.at(-1).url, (mode === "partial" ? first : second).audio_url, mode);
+  }
+});
+
+test("hidden station rechecks wall time on context recovery before the next poll or timer", async t => {
+  for (const wake of ["context", "visible", "both"]) {
+    for (const asleep of [12, 25]) {
+      const r = hiddenStation(t);
+      let onState;
+      r.context.addEventListener = (name, fn) => { if (name === "statechange") onState = fn; };
+      r.context.removeEventListener = (name, fn) => { if (onState === fn) onState = null; };
+      let ended = 0;
+      r.radio.setOnTrackEnded(() => ended++);
+      const card = withPromos(30);
+      r.radio.sync(card);
+      await flush();
+      r.decodes.shift()(speech(180));
+      await flush();
+      const source = r.starts[0].source;
+      assert.equal(source.until, 30);
+      r.advance(9);
+      r.context.state = "suspended";
+      r.advance(asleep);
+      r.context.state = "running";
+      if (wake !== "visible") onState?.();
+      if (wake !== "context") r.radio.onVisible();
+      if (asleep === 12) {
+        assert.equal(source.until, 18, wake);
+        assert.equal(ended, 0);
+        assert.ok(!source.stopped);
+      } else {
+        assert.ok(source.stopped && source.disconnected, wake);
+        assert.equal(ended, 1);
+        assert.equal(onState, null);
+        r.radio.sync(card);
+        await flush();
+        assert.equal(r.requests.length, 1);
+      }
+    }
+  }
+});
+
+test("hidden station keeps the same master when the context needs a gesture during decode", async t => {
+  for (const blocked of ["refused", "pending"]) {
+    const r = hiddenStation(t);
+    const song = withPromos(90);
+    r.radio.sync(song);
+    await flush();
+    r.advance(7);
+    r.context.state = "suspended";
+    r.context.resume = () => blocked === "refused"
+      ? Promise.reject({ name: "NotAllowedError" }) : new Promise(() => {});
+    r.decodes.shift()(speech(180));
+    await flush();
+    if (blocked === "pending") {
+      assert.equal([...r.timers.values()].includes(8000), false);
+      r.advance(1.2);
+      r.fire(1200);
+      await flush();
+    }
+    assert.equal(r.elements.hear.hidden, false);
+    assert.equal([...r.timers.values()].includes(8000), false);
+    assert.equal([...r.timers.values()].includes(90000), true);
+    r.advance(8);
+    r.context.resume = async () => { r.context.state = "running"; };
+    r.radio.unmuteNow();
+    await flush();
+    assert.equal(r.requests.at(-1).url, original.audio_url);
+    if (r.decodes.length) r.decodes.shift()(speech(180));
+    await flush();
+    assert.equal(r.starts.length, 1);
+    assert.equal(r.starts[0].offset, 0);
+    assert.equal(r.starts[0].source.to, r.mixer.input("music"));
+    assert.ok(r.elements.hear.hidden);
+  }
+});
+
 test("listener promos fill a short master once, preserve the live clock and give the mic back", async t => {
   const r = receiver();
   t.after(() => r.radio.stop());

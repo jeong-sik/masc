@@ -502,7 +502,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
               <${ListChecks} size=${15} aria-hidden="true" />${beforeWaiting ? '이전 보기' : '응답 대기'} <b>${waiting}</b>
             </button>`}
           <div className="ct-actions">
-            ${!personal && changes && (changes.choices.size > 0 || changes.feeds.length > 0) && html`<${ChangeManager} changes=${changes} open=${managerOpen} setOpen=${setManagerOpen}
+            ${!personal && changes && (managerOpen || changes.choices.size > 0 || changes.feeds.length > 0) && html`<${ChangeManager} changes=${changes} open=${managerOpen} setOpen=${setManagerOpen}
               preferred=${pickedScopes.length === 1 ? pickedScopes[0]?.account : undefined} />`}
             ${actions}
             <button className="ct-focus" type="button" aria-pressed=${focused} data-filtered=${focused && active}

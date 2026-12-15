@@ -224,6 +224,52 @@ describe('timeline subscriptions', () => {
     expect(fetcher).toHaveBeenCalledTimes(2)
   })
 
+  it.each(['selected', 'removed', 'only'] as const)('keeps the intended account through background refresh (%s)', async mode => {
+    const other = { ...available, account: 'another' }
+    if (mode !== 'only') localStorage.setItem('picker', JSON.stringify({
+      compact: false, webhooks: 'all', filters: { scopes: [connectionAccountScope('studio', 'github', 'another').key] },
+    }))
+    const initial = mode === 'only' ? [available] : [other, available]
+    const fresh = { ...available, revision: 'new-login' }
+    const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ ...picker, accounts: initial }))
+      .mockResolvedValueOnce(Response.json({ ...picker, accounts: mode === 'selected' ? [fresh, other] : [other] }))
+      .mockResolvedValueOnce(sse(end))
+    vi.stubGlobal('fetch', fetcher)
+    const sources = [studio]
+    function Harness({ stale }: { stale: boolean }) {
+      const changes = useConnectorChanges(sources, false, { stale, observerInstance: instance })
+      const preferences = useTimelinePreferences('picker')
+      return html`<${ConnectorTimeline} sources=${sources} rows=${changes.rows} sourcesReady preferences=${preferences}
+        renderResult=${() => null} changes=${changes} />`
+    }
+    const screen = (stale: boolean) => html`<${Harness} stale=${stale} />`
+    const view = render(screen(false))
+    fireEvent.click(view.getByRole('button', { name: '변경 구독' }))
+    const account = () => view.findByRole('combobox', { name: '연결 계정' }) as Promise<HTMLSelectElement>
+    const first = await account()
+    if (mode !== 'only') {
+      expect(first.value).toBe('another')
+      fireEvent.change(first, { target: { value: 'work' } })
+    }
+    fireEvent.click(view.getByText(/개별 리소스도/))
+    fireEvent.change(view.getByRole('textbox', { name: '리소스 URI' }), { target: { value: 'urn:draft' } })
+    const dialog = view.getByRole('dialog')
+    view.rerender(screen(true))
+    expect(view.queryByRole('button', { name: '구독 시작' })).toBeNull()
+    expect(fetcher).toHaveBeenCalledOnce()
+    view.rerender(screen(false))
+    expect((await account()).value).toBe(mode === 'selected' ? 'work' : '')
+    expect(view.getByRole('dialog')).toBe(dialog)
+    expect(fetcher).toHaveBeenCalledTimes(2)
+    if (mode !== 'selected') {
+      expect(view.queryByRole('button', { name: '구독 시작' })).toBeNull()
+      return
+    }
+    fireEvent.click(view.getByRole('button', { name: '구독 시작' }))
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(3))
+    expect(JSON.parse(fetcher.mock.calls[2]![1].body)).toMatchObject({ account: 'work', revision: 'new-login', resources: [] })
+  })
+
   it('starts only on click, shows a partial grant, preserves filters and forgets resource drafts', async () => {
     const stream = socket(), secondary = socket()
     const fetcher = vi.fn(async (url: string, init: RequestInit) => {

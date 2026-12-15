@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ChangeEvent } from 'react'
+import { useEffect, useId, useRef, useState, type ChangeEvent, type Dispatch, type SetStateAction } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowRight, BellRing, Check, CircleStop, Settings2, X } from 'lucide-react'
 import { DialogOverlay } from '../../components/common/dialog'
@@ -60,24 +60,26 @@ function resourceError(values: readonly string[], limits: AccountList['limits'])
   return null
 }
 
-function Accounts({ changes, target, preferred }: { changes: ConnectorChanges; target: string; preferred?: string }) {
+function Accounts({ changes, target, chosen, setChosen }: {
+  changes: ConnectorChanges; target: string; chosen: string; setChosen: Dispatch<SetStateAction<string>>
+}) {
   const { keeper, provider } = changes.choices.get(target)!
   const [read, setRead] = useState<AccountList | null>()
   const [version, setVersion] = useState(0)
-  const [chosen, setChosen] = useState('')
   const [draft, setDraft] = useState('')
   const id = useId()
   useEffect(() => {
     const controller = new AbortController()
     void changeAccounts(keeper, provider, controller.signal, changes.observerInstance).then(value => {
-      if (!controller.signal.aborted) setRead(value)
+      if (controller.signal.aborted) return
+      // Pin a sole default once. A later response cannot silently replace it.
+      if (value?.accounts.length === 1) setChosen(alias => alias || value.accounts[0]!.account)
+      setRead(value)
     })
     return () => controller.abort()
-  }, [keeper, provider, version, changes.observerInstance])
+  }, [keeper, provider, version, changes.observerInstance, setChosen])
   if (read === undefined) return html`<p role="status">연결 계정을 확인하고 있습니다…</p>`
   function retry() {
-    // Recheck the displayed account, even when it was the only choice.
-    if (!chosen && !preferred && read?.accounts.length === 1) setChosen(read.accounts[0]!.account)
     setDraft('')
     setRead(undefined)
     setVersion(previous => previous + 1)
@@ -86,9 +88,8 @@ function Accounts({ changes, target, preferred }: { changes: ConnectorChanges; t
     <span role="status">${read ? '연결된 계정이 없습니다.' : '계정 목록을 읽지 못했습니다.'}</span>
     <button type="button" onClick=${retry}>다시 확인</button>
   </div>`
-  const wanted = chosen || preferred
-  const retired = !!wanted && !read.accounts.some(entry => entry.account === wanted)
-  const selection = retired ? '' : wanted || (read.accounts.length === 1 ? read.accounts[0]!.account : '')
+  const retired = !!chosen && !read.accounts.some(entry => entry.account === chosen)
+  const selection = retired ? '' : chosen
   const selected = read.accounts.find(row => row.account === selection)
   const item = selected && 'revision' in selected ? selected : null
   const previous = changes.feeds.find(feed => serviceKey(feed) === target && feed.account === selection)
@@ -118,7 +119,7 @@ function Accounts({ changes, target, preferred }: { changes: ConnectorChanges; t
       </select>
       <button type="button" onClick=${retry}>다시 확인</button>
     </div>
-    ${retired && html`<small role="status">${chosen ? '선택한' : '필터에 저장한'} 계정이 없습니다. 다른 계정을 선택하세요.</small>`}
+    ${retired && html`<small role="status">선택한 계정이 없습니다. 다른 계정을 선택하세요.</small>`}
     ${missing && html`<small role="alert">${unavailable}</small>`}
     ${current ? html`<p>이미 구독 중인 계정입니다.</p>` : item && html`
       <details key=${item.account}>
@@ -143,8 +144,11 @@ function Picker({ changes, close, preferred }: {
 }) {
   const title = useId()
   const select = useRef<HTMLSelectElement>(null)
-  const [selected, selectService] = useState(() => preferred ? serviceKey(preferred) : '')
-  const target = selected || (changes.choices.size === 1 ? [...changes.choices.keys()][0]! : '')
+  // The dialog owns only the intended names. While the catalog refreshes,
+  // unmount Accounts to retire its request, revision and resource draft.
+  const [target, selectService] = useState(() => preferred ? serviceKey(preferred)
+    : changes.choices.size === 1 ? [...changes.choices.keys()][0]! : '')
+  const [chosen, setChosen] = useState(preferred?.account ?? '')
   const service = changes.choices.get(target)
   return createPortal(html`<${DialogOverlay} labelledBy=${title} initialFocusRef=${select} onClose=${close}
     overlayClass="cs-overlay" panelClass="cs-panel cc-panel">
@@ -160,14 +164,18 @@ function Picker({ changes, close, preferred }: {
         <label>서비스 · Keeper
           <span className="cc-service">
             ${service && html`<${IdentityMark} providerId=${service.provider} providerLabel=${service.label} />`}
-            <select ref=${select} value=${service ? target : ''} onChange=${(e: ChangeEvent<HTMLSelectElement>) => selectService(e.currentTarget.value)}>
+            <select ref=${select} value=${service ? target : ''} onChange=${(e: ChangeEvent<HTMLSelectElement>) => {
+              const key = e.currentTarget.value
+              selectService(key)
+              setChosen(preferred && serviceKey(preferred) === key ? preferred.account : '')
+            }}>
               <option value="" disabled>연결을 선택하세요</option>
               ${[...changes.choices.entries()].map(([id, source]) => html`<option key=${id} value=${id}>${source.label} · ${source.keeper}</option>`)}
             </select>
           </span>
         </label>
         ${service && html`<${Accounts} key=${target} target=${target} changes=${changes}
-          preferred=${preferred && serviceKey(preferred) === target ? preferred.account : undefined} />`}
+          chosen=${chosen} setChosen=${setChosen} />`}
       </div>` : html`<p role="status">연결 목록 확인 중에는 기존 구독만 관리할 수 있습니다.</p>`}
       ${!!changes.feeds.length && html`<ul className="cc-feeds" aria-label="구독 상태">
         ${changes.feeds.map(feed => html`<${Subscription} key=${feed.key} feed=${feed} changes=${changes} />`)}
@@ -187,6 +195,6 @@ export function ChangeManager({ changes, preferred, open, setOpen }: {
       <${BellRing} size=${15} aria-hidden="true" /><span>변경 구독</span>
       ${(live || opening || alert) ? html`<b>${alert ? '!' : live || '…'}</b>` : null}
     </button>
-    ${open && html`<${Picker} changes=${changes} preferred=${preferred} close=${() => setOpen(false)} />`}
+    ${open && html`<${Picker} key=${changes.observerInstance} changes=${changes} preferred=${preferred} close=${() => setOpen(false)} />`}
   `
 }

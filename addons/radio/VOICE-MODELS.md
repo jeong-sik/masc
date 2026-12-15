@@ -76,13 +76,19 @@ checkpoints, start a broadcaster or publish previews.
 | `backend` | Environment and local assets | Presets |
 |---|---|---|
 | `qwen3` | MLX Audio, Qwen3-TTS CustomVoice checkpoint with `talker_config.spk_id` | `speaker` such as `sohee`, optional `style` on instruct-capable checkpoints |
-| `zonos` | MLX Audio, ZONOS3 Mini with `voices.json` | `speaker` such as `seoyeon` or `minjun` |
+| `zonos` | MLX Audio, ZONOS3 Mini with `voices.json` | `speaker` such as `seoyeon` or `minjun`. Install each selected embedding. ZONOS reads the raw line without language-specific normalization. |
 | `voxcpm2` | MLX Audio, VoxCPM2 | Required `style` describes the voice |
 | `libra` | MLX, installed `libra_tts` and Libra-TTS weights | `speaker` and optional `style` |
 | `supertonic` | Supertonic Python package and local ONNX directory | `speaker` such as `F2` or `M2`. Give the warm model a distinct ID like `fast`. The built-in `supertonic` uses the worker's existing per-call helper. |
 | `raon` | PyTorch and an explicitly selected Raon pipeline, `device` set to `mps`, `cuda` or `cpu` | `default` or a named preset with a permitted `reference` WAV |
 | `voxtream3` | CPU GGUF bundle, `mimi.safetensors`, `redim.pt`, installed `voxtream`, `redimnet2` and llama-cpp-python. Set `config_dir` to the directory with `generator.json` and `speaking_rate.json`. | Required `reference` WAV. The process pre-encodes prompts at startup. |
 | `meari` | Korean Meari regional `t2s_encoder`, `t2s_prefill` and `t2s_step` ONNX files, `onnxruntime`, `jamo`, `g2pk2` with local language data. Set `vocoder_dir` to the base directory containing `vits.onnx`. | Required `reference` NPZ containing `phones`, `prompt`, `spec` and `sv`. Use distinct model IDs for each regional checkpoint. |
+
+Before starting Meari or VoXtream3, set `NLTK_DATA` to a provisioned
+directory containing `corpora/cmudict.zip`. Meari also needs
+`python-mecab-ko`. VoXtream3 needs `taggers/averaged_perceptron_tagger.zip`.
+For Qwen3, use the 1.7B CustomVoice checkpoint for style instructions.
+The 0.6B checkpoint supports named speakers only.
 
 For Raon, review and install the model's Python package in its inference
 environment. The launcher additionally requires an explicit

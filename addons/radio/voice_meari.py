@@ -8,6 +8,12 @@ _PHONES.update({"!": 0, ",": 1, "-": 2, ".": 3, "?": 4, " ": 352})
 _VOWELS = str.maketrans(dict(zip("ㅘㅙㅚㅝㅞㅟㅢㅑㅒㅕㅖㅛㅠ", "ㅗㅏ ㅗㅐ ㅗㅣ ㅜㅓ ㅜㅔ ㅜㅣ ㅡㅣ ㅣㅏ ㅣㅐ ㅣㅓ ㅣㅔ ㅣㅗ ㅣㅜ".split())))
 
 
+def normalize_punctuation(text: str) -> str:
+    clean = text.translate(str.maketrans({"…": ".", "。": ".", "！": "!", "？": "?", "，": ",",
+                                       "—": "-", "–": "-", "/": ",", "·": " "}))
+    return re.sub(r"[“”‘’\"'「」『』]", "", clean)
+
+
 def load_meari(driver, pcm):
     from g2pk2 import G2p
     from jamo import h2j, j2hcj
@@ -31,8 +37,10 @@ def load_meari(driver, pcm):
             voices[preset.reference] = {key: ref[key] for key in ("phones", "prompt", "spec", "sv")}
 
     def encode(text):
-        symbols = j2hcj(h2j(g2p(text))).translate(_VOWELS)
+        symbols = j2hcj(h2j(g2p(normalize_punctuation(text)))).translate(_VOWELS)
         symbols = re.sub(r"([ㅇㄹ]ㅡㄹ )ㄹ", r"\1ㄴ", symbols)
+        if any(c not in _PHONES for c in symbols):
+            raise ValueError("Meari could not pronounce part of the line")
         return np.asarray([_PHONES[c] for c in symbols], np.int64)
 
     def predict(voice, target):

@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass
 import importlib
+import importlib.util
 import json
 import logging
 import os
@@ -17,6 +18,11 @@ from models import LocalVoiceEngine, StationConfig, handle, read_private_file, s
 
 # These names belong to the separately launched inference environment.
 # The station and dashboard select only registered model and preset IDs.
+QWEN_LANGUAGES = {
+    "ko": "korean", "en": "english", "ja": "japanese", "zh": "chinese", "de": "german",
+    "it": "italian", "pt": "portuguese", "es": "spanish", "fr": "french", "ru": "russian",
+}
+
 PRESET_KEYS = {
     "qwen3": {"speaker", "style"},
     "zonos": {"speaker"},
@@ -127,10 +133,26 @@ def collect(chunks):
 def load_mlx(driver: Driver):
     from mlx_audio.tts.utils import load
 
+    config = json.loads((driver.weights / "config.json").read_text())
+    expected = {"qwen3": "qwen3_tts", "zonos": "zonos3", "voxcpm2": "voxcpm2"}
+    if config.get("model_type") != expected[driver.backend]:
+        raise ValueError("Local MLX weights do not match the selected backend")
     if driver.backend == "qwen3":
-        vocab = json.loads((driver.weights / "config.json").read_text())["talker_config"]["spk_id"]
+        if config.get("tts_model_type") != "custom_voice":
+            raise ValueError("Qwen3 requires a CustomVoice checkpoint")
+        if config.get("tts_model_size") != "1b7" and any(p.style for p in driver.presets.values()):
+            raise ValueError("Use Qwen3 1.7B CustomVoice for style instructions")
+        vocab = config["talker_config"]["spk_id"]
+        languages = config["talker_config"]["codec_language_id"]
+        if not isinstance(languages, dict) or not languages or not isinstance(vocab, dict) or not vocab:
+            raise ValueError("Qwen3 requires named speakers and language tokens")
     elif driver.backend == "zonos":
         vocab = json.loads((driver.weights / "voices.json").read_text())
+        for preset in driver.presets.values():
+            filename = vocab.get(preset.speaker)
+            if (preset.speaker.lower() == "none" or not isinstance(filename, str)
+                    or Path(filename).name != filename or not (driver.weights / "voices" / filename).is_file()):
+                raise ValueError("Missing installed ZONOS3 voice embedding")
     else:
         vocab = None
     if vocab is not None and any(p.speaker not in vocab for p in driver.presets.values()):
@@ -139,7 +161,10 @@ def load_mlx(driver: Driver):
 
     def render(preset, text, lang):
         if driver.backend == "qwen3":
-            options = dict(voice=preset.speaker, instruct=preset.style, lang_code="korean" if lang == "ko" else lang,
+            language = QWEN_LANGUAGES.get(lang, lang)
+            if language not in languages:
+                raise ValueError("Unsupported language for Qwen3")
+            options = dict(voice=preset.speaker, instruct=preset.style, lang_code=language,
                            stream=True, streaming_interval=0.32)
         elif driver.backend == "zonos":
             options = dict(voice=preset.speaker, lang_code=lang, stream=True, streaming_interval=0.27,
@@ -169,7 +194,25 @@ def load_raon(driver: Driver, factory: str | None):
     return render
 
 
+def require_language_data(backend: str):
+    # These frontends would otherwise attempt downloads or even run pip on import.
+    import nltk
+
+    resources = ["corpora/cmudict.zip"]
+    if backend == "voxtream3":
+        resources.append("taggers/averaged_perceptron_tagger.zip")
+    elif importlib.util.find_spec("mecab") is None:
+        raise ValueError("Install python-mecab-ko before loading Meari")
+    for resource in resources:
+        try:
+            nltk.data.find(resource)
+        except LookupError as exc:
+            raise ValueError(f"Provision {resource} in NLTK_DATA before loading {backend}") from exc
+
+
 def load_driver(driver: Driver, factory: str | None = None):
+    if driver.backend in ("meari", "voxtream3"):
+        require_language_data(driver.backend)
     if driver.backend in ("qwen3", "zonos", "voxcpm2"):
         return load_mlx(driver)
     if driver.backend == "raon":
@@ -178,6 +221,9 @@ def load_driver(driver: Driver, factory: str | None = None):
         from libra_tts import LibraTTS
 
         model = LibraTTS(str(driver.weights), backend="mlx", batch_size=2)
+        for preset in driver.presets.values():
+            model.cfg.voice_id(preset.speaker)
+            model.cfg.style_text(preset.style)
 
         def libra(preset, text, lang):
             options = {"style": preset.style} if preset.style else {}
@@ -216,6 +262,8 @@ def main():
     if engine is None:
         parser.error("Register this local model in station.toml")
     driver = Driver.load(args.settings, args.model, engine)
+    if driver.backend == "voxtream3":
+        os.environ["CUDA_VISIBLE_DEVICES"] = ""  # VoXtream loads its GGUF files only on CPU.
     with reserve_model(args.data_dir, args.model) as slot:
         render = load_driver(driver, args.raon_pipeline)
 

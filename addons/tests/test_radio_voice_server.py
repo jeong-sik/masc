@@ -32,7 +32,10 @@ speaker = "sohee"
 style = "경쾌하게"
 """
         self.settings.write_text(self.toml)
-        (self.root / "config.json").write_text(json.dumps({"talker_config": {"spk_id": {"sohee": 1}}}))
+        self.checkpoint = {"model_type": "qwen3_tts", "tts_model_type": "custom_voice", "tts_model_size": "1b7",
+                           "talker_config": {"spk_id": {"sohee": 1},
+                                             "codec_language_id": {"korean": 1, "japanese": 2}}}
+        (self.root / "config.json").write_text(json.dumps(self.checkpoint))
 
     def driver(self):
         return Driver.load(self.settings, "local", self.registration)
@@ -63,7 +66,47 @@ style = "경쾌하게"
                 self.assertEqual(request["instruct"], style)
                 self.assertEqual(request["voice"], "sohee")
                 self.assertEqual(request["lang_code"], "korean")
+            render(driver.presets["day"], "こんにちは", "ja")
+            self.assertEqual(model.generate.call_args.kwargs["lang_code"], "japanese")
+            with self.assertRaises(ValueError):
+                render(driver.presets["day"], "Hi", "en")
             load.assert_called_once_with(self.root.resolve())
+
+    def test_unsupported_qwen_style_and_type_fail_before_model_load(self):
+        load = Mock()
+        with patch.dict(sys.modules, {"mlx_audio.tts.utils": SimpleNamespace(load=load)}):
+            for change in ({"tts_model_type": "base"}, {"tts_model_size": "0b6"}, {"model_type": "zonos3"}):
+                (self.root / "config.json").write_text(json.dumps(self.checkpoint | change))
+                with self.assertRaises(ValueError):
+                    load_driver(self.driver())
+        load.assert_not_called()
+
+    def test_the_zonos_voice_must_actually_be_installed(self):
+        self.settings.write_text('[local]\nversion="v2"\nbackend="zonos"\nweights="."\n')
+        (self.root / "config.json").write_text('{"model_type":"zonos3"}')
+        (self.root / "voices.json").write_text('{"night":"a.npz","day":"b.npz"}')
+        load = Mock()
+        with patch.dict(sys.modules, {"mlx_audio.tts.utils": SimpleNamespace(load=load)}):
+            with self.assertRaisesRegex(ValueError, "embedding"):
+                load_driver(self.driver())
+        load.assert_not_called()
+
+    def test_korean_quotes_do_not_discard_the_words(self):
+        from voice_meari import normalize_punctuation
+        self.assertEqual(normalize_punctuation("“밥 먹을까?” 하더니…"), "밥 먹을까? 하더니.")
+
+    def test_missing_language_resources_are_rejected_before_frontend_import(self):
+        from voice_server import require_language_data
+        nltk = Mock()
+        with (
+            patch.dict(sys.modules, {"nltk": nltk}),
+            patch("voice_server.importlib.util.find_spec", return_value=None),
+        ):
+            with self.assertRaisesRegex(ValueError, "python-mecab-ko"):
+                require_language_data("meari")
+            nltk.data.find.side_effect = [None, LookupError()]
+            with self.assertRaisesRegex(ValueError, "NLTK_DATA"):
+                require_language_data("voxtream3")
 
     def test_an_unknown_speaker_cannot_silently_use_a_default_voice(self):
         self.settings.write_text(self.toml.replace("sohee", "missing"))

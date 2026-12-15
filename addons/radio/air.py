@@ -2004,8 +2004,12 @@ class AirEngine:
         if not line or line["status"] != SegmentStatus.QUEUED or line["started_at"] is not None:
             return
         channel = ask["channel"]
-        if ask["reply_review_id"] and (current := self.store.current_segment(channel)):
-            self.store.set_meta(f"missed_answer:{channel}", current["id"])
+        if ask["reply_review_id"]:
+            # Pause or restart can finish the previous segment before the next tick.
+            previous = self.store.current_segment(channel) or self.store.last_aired(channel, now)
+            if (previous and previous["programme_key"] == line["programme_key"]
+                    and previous["status"] in (SegmentStatus.PLAYING, SegmentStatus.FINISHED)):
+                self.store.set_meta(f"missed_answer:{channel}", previous["id"])
         self._cancel_queued_line(channel, line, now)
 
     def _reconcile_queue(self, ch: ChannelConfig, key: str | None, now: float) -> tuple[bool, bool]:

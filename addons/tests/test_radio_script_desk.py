@@ -6548,7 +6548,7 @@ frequency = "FM 98.7"
         await self.air.tick()
         self.assertEqual(self.store.current_segment("main")["audio_file"], "station-theme.mp3")
 
-    async def decline_followup_during_answer(self):
+    async def prepared_followup_during_answer(self):
         self.cfg.write_text(STATION.replace(
             "[station]", "[station]\nreview_prepared_replies = true\nnotice_repeat_seconds = 600",
         ))
@@ -6569,6 +6569,26 @@ frequency = "FM 98.7"
                                 thread_id=ask["thread_id"], ask_guest="guest-c")
         await self.review(EDITOR, decision="approve", feedback="평일에만 적용되는지 확인합니다.", **more)
         followup, = (await self.call("guest-c", "radio_inbox"))["questions"]
+        return answer, followup
+
+    async def test_withdrawal_between_pause_and_resume_keeps_the_finished_answer_handoff(self):
+        answer, followup = await self.prepared_followup_during_answer()
+        # PAUSE can settle the last answer before the next playout tick.
+        self.now = answer["ends_at"] + 0.05
+        await self.call(None, "radio_control", command="pause")
+        self.assertIsNone(self.store.current_segment())
+        await self.call("guest-c", "radio_panel_withdraw", ask_id=followup["ask_id"])
+        self.now += 2
+        await self.call(None, "radio_control", command="resume")
+        current = self.store.current_segment()
+        self.assertIsNotNone(current)
+        self.assertEqual(current["audio_file"], "station-theme.mp3")
+        self.cfg.write_text(STATION)
+        self.cfg_live.reload_strict()
+        self.assertEqual((await self.next_daily_item())["audio_file"], "station-notice.mp3")
+
+    async def decline_followup_during_answer(self):
+        answer, followup = await self.prepared_followup_during_answer()
         await self.call("guest-c", "radio_panel_reply", ask_id=followup["ask_id"], decision="decline")
         self.now += 1
         await self.air.tick()

@@ -30,8 +30,12 @@ type commit_status =
   | Committed
   | Already_committed
 
+type acknowledgement =
+  | Acked of Keeper_event_queue_state.transition_receipt
+  | Already_acked of Keeper_event_queue_state.transition_receipt
+
 type projection =
-  | Applied of Keeper_registry_event_queue.source_ack_result
+  | Applied of acknowledgement
   | Committed_followup_failed of failure
 
 type success =
@@ -211,21 +215,48 @@ let project_receipt config receipt =
       state
     |> Result.map_error (fun detail -> Committed_ack_failed detail)
   in
-  match prior with
-  | Some prior -> Ok (Keeper_registry_event_queue.Already_acked prior)
-  | None ->
-    let* current = read_meta config receipt.keeper_name in
-    let* () =
-      if not (Keeper_id.Trace_id.equal current.runtime.trace_id receipt.expected_trace_id)
-      then Error Durable_owner_identity_changed
-      else Ok ()
-    in
-    Keeper_registry_event_queue.ack_pending_source_terminal_result
-      ~base_path
-      receipt.keeper_name
-      ~acked_at:receipt.requested_at
-      ~source_terminal
-    |> Result.map_error (fun detail -> Committed_ack_failed detail)
+  let module Ack = Keeper_queue_operation_laws.PausedAck in
+  let keeper_name = receipt.keeper_name in
+  let same_time (row : Keeper_event_queue_state.transition_receipt) =
+    Float.equal row.applied_at receipt.requested_at
+  in
+  let waiting (row : Keeper_event_queue_state.transition_receipt) =
+    List.exists
+      (fun (entry : Keeper_event_queue_state.outbox_entry) ->
+        String.equal entry.receipt.transition_id row.transition_id)
+      (Keeper_event_queue_state.transition_outbox state)
+  in
+  let publish (row : Keeper_event_queue_state.transition_receipt) =
+    match Keeper_reaction_ledger.project_event_queue_transition_outbox_result
+            ~base_path ~keeper_name ~expected_transition_id:row.transition_id with
+    | Ok () -> None
+    | Error detail -> Some (Committed_ack_failed ("projection: " ^ detail))
+  in
+  let start () =
+    match read_meta config keeper_name with
+    | Error failure -> Ack.Incomplete failure
+    | Ok current when not (Keeper_id.Trace_id.equal current.runtime.trace_id
+                            receipt.expected_trace_id) ->
+      Ack.Incomplete Durable_owner_identity_changed
+    | Ok _ ->
+      match Keeper_registry_event_queue.ack_pending_source_terminal_result
+              ~base_path keeper_name ~acked_at:receipt.requested_at ~source_terminal with
+      | Error detail -> Ack.Incomplete (Committed_ack_failed detail)
+      | Ok (Acked row) -> Ack.Fresh row
+      | Ok (Already_acked row) -> Ack.Replayed row
+      | Ok (Ack_committed_followup_failed {stage; detail; _}) ->
+        let label = match stage with
+          | `Projection -> "projection"
+          | `Checkpoint -> "checkpoint"
+          | `Wal_compaction -> "WAL compaction"
+        in
+        Ack.Incomplete (Committed_ack_failed (label ^ ": " ^ detail))
+  in
+  let mismatch = Committed_ack_failed "queue ACK time conflicts with the stored request" in
+  match Ack.reconcile same_time waiting mismatch start publish prior with
+  | Fresh row -> Ok (Acked row)
+  | Replayed row -> Ok (Already_acked row)
+  | Incomplete failure -> Error failure
 ;;
 
 let run_owned receipt_lock config ~keeper_name request =

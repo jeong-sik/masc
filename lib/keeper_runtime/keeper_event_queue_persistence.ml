@@ -2149,15 +2149,22 @@ let ack_source_terminal_with ~before_write
     ~keeper_name
     ~what:"pending source-terminal ACK"
     (fun owner state ->
-       commit_transition_unlocked
-         ~before_wal_write:before_write
-         owner
-         ~after_commit
-         (State.ack_pending_source_terminal
-            ~applied_at:acked_at
-            ~source_terminal)
-         state
-       |> Result.map fst)
+       let open Result.Syntax in
+       let* result, _pending =
+         commit_transition_unlocked
+           ~before_wal_write:before_write
+           owner
+           ~after_commit
+           (State.ack_pending_source_terminal ~applied_at:acked_at ~source_terminal)
+           state
+       in
+       (* A second writer can finish between the optimistic read and
+          this lock. Check its clock before the registry can publish it. *)
+       match result with
+       | Transition_already_applied row when not (Float.equal acked_at row.applied_at) ->
+         Error "source-terminal ACK time conflicts with the stored request"
+       | Transition_applied _ | Transition_already_applied _
+       | Transition_committed_followup_failed _ -> Ok result)
 ;;
 
 let ack_pending_source_terminal_result =

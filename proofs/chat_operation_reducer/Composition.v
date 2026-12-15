@@ -260,3 +260,187 @@ Proof.
     rewrite Cleared; simpl; rewrite Choose, Resume; intuition congruence.
 Qed.
 End Clock.
+
+(** The start of this path is a direct native InputRequired result whose
+    original checkpoint and retirement were confirmed. The agent builds
+    from its own pending value. The Owner checks the full request and
+    exclusively holds the receipt from [Keeper_input_wait_response.install].
+    The store must still check the current intent inside the transaction. *)
+From MascAgentLifecycle Require AgentLifecycleLaws.
+From MascTurnFsm Require TurnFsmLaws.
+From MascTurnPhase Require Composition.
+Module Answer.
+Module I := AgentLifecycleLaws.Input.
+Module U := C.InputRelease.
+Module T := MascTurnPhase.Composition.Provider.
+
+(** A closed provider interval can leave the original blocked even when
+    all earlier receipt obligations have arrived. A new receipt wait and
+    a new input wait are mutually exclusive in Keeper_turn. *)
+Theorem parked (intervals : list T.interval) result id role obs :
+  T.needs_input result = true ->
+  T.observed T.idle (T.entering :: T.installed :: T.executing :: T.observations intervals) /\
+  T.deferred result = true /\
+  TurnFsmLaws.cs_stop (T.outcome result) = false /\
+  Claim.eligible (Claim.make id role A.Await_input obs) = false /\
+  A.place (R.derive_awaiting obs) A.Await_input false = A.Blocked.
+Proof.
+  intro Needs.
+  destruct (T.close_running intervals result) as (_ & Trace & _ & Input).
+  split; [exact Trace|].
+  destruct (Input Needs) as [D S]. split; [exact D|]. split; [exact S|].
+  unfold Claim.eligible. cbn [Claim.role Claim.ledger Claim.phase].
+  destruct role, (R.derive_awaiting obs); split; reflexivity.
+Qed.
+
+Section Transfer.
+Context {P Id Reason State Error Intent Ref : Type}.
+Variable key : P -> Id * Id.
+Variable by_id : Id -> Id -> bool.
+Variables absent stale : Reason.
+Variable build : P -> State.
+Variable save : State -> I.result unit Error.
+Variable by_intent : Intent -> Intent -> bool.
+Variable by_ref : Ref -> Ref -> bool.
+Variable plan : State -> Intent.
+Variable confirmed : State -> bool.
+Variable local : Intent -> bool.
+Variable anchor : Intent -> Ref.
+Variable matches_wait : Intent -> bool.
+
+Hypothesis id_eq : forall x y, by_id x y = true <-> x = y.
+Hypothesis intent_eq : forall x y, by_intent x y = true <-> x = y.
+Hypothesis ref_eq : forall x y, by_ref x y = true <-> x = y.
+
+(** [plan] projects a successful preparation, including destination and
+    exact source. [confirmed] requires the physical installation of this
+    exact candidate, including predecessor CAS or retained branch object.
+    The native Agent save and the Keeper installation are distinct. *)
+Definition prepared current supplied :=
+  I.attempt key by_id absent stale build save current supplied.
+
+Definition journal recorded candidate direct idle branch global :=
+  U.writable by_ref (local candidate) (anchor candidate) branch global &&
+  U.consume by_intent recorded candidate direct idle (matches_wait candidate)
+    (U.anchored by_ref (local candidate) (anchor candidate) branch).
+
+Definition aligned i branch global :=
+  (local i = false /\ branch = None /\ global = Some (anchor i)) \/
+  (local i = true /\ (branch = None \/ branch = Some (anchor i)) /\ global <> None).
+
+Theorem journal_iff recorded candidate direct idle branch global :
+  journal recorded candidate direct idle branch global = true <->
+    recorded = Some candidate /\ direct = true /\ idle = true /\
+    matches_wait candidate = true /\ aligned candidate branch global.
+Proof.
+  unfold journal, aligned. rewrite andb_true_iff, U.consume_iff by assumption.
+  split.
+  - intros [W (Pin & D & Free & Same & _)].
+    apply U.predecessor in W; [tauto|assumption].
+  - intros (Pin & D & Free & Same & Aligned).
+    apply (proj2 (U.predecessor by_ref ref_eq _ _ _ _)) in Aligned.
+    split; [exact Aligned|]. repeat split; try assumption.
+    destruct global; simpl in Aligned; [now apply andb_true_iff in Aligned; tauto|discriminate].
+Qed.
+
+(** [committed] records the durable effect on the original queued row.
+    A lost acknowledgment can accompany either durable outcome. *)
+Definition released current supplied recorded direct idle branch global committed :=
+  match prepared current supplied with
+  | I.Stored next => confirmed next &&
+      journal recorded (plan next) direct idle branch global && committed
+  | I.Refused _ | I.Unwritten _ => false
+  end.
+
+Theorem released_iff current supplied recorded direct idle branch global committed :
+  released current supplied recorded direct idle branch global committed = true <->
+  exists owned, current = Some owned /\ key owned = key supplied /\
+    save (build owned) = I.Success tt /\ confirmed (build owned) = true /\
+    recorded = Some (plan (build owned)) /\ direct = true /\ idle = true /\
+    matches_wait (plan (build owned)) = true /\
+    aligned (plan (build owned)) branch global /\ committed = true.
+Proof.
+  split.
+  - unfold released, prepared.
+    destruct (I.attempt _ _ _ _ _ _ _ _) as [| |next] eqn:Step; try discriminate.
+    rewrite !andb_true_iff, journal_iff. intro Release.
+    apply I.stored_iff in Step; [|assumption].
+    destruct Step as (p & Current & Same & -> & Saved). exists p. tauto.
+  - intros (p & Current & Same & Saved & Rest).
+    assert (Step : prepared current supplied = I.Stored (build p)).
+    { apply I.stored_iff; [assumption|]. exists p. auto. }
+    unfold released. rewrite Step, !andb_true_iff, journal_iff. tauto.
+Qed.
+
+Definition next_phase (consumed : bool) :=
+  if consumed then A.Saved else A.Await_input.
+
+Definition move obs consumed :=
+  let aw := R.derive_awaiting obs in
+  A.move (A.place aw A.Await_input false) (A.place aw (next_phase consumed) false).
+
+Theorem moves_iff obs consumed :
+  move obs consumed = true <->
+    consumed = true /\ ~ In R.Obs_pending obs.
+Proof.
+  assert (Ready : A.claimable (R.derive_awaiting obs) A.Saved = true <->
+                  ~ In R.Obs_pending obs).
+  { rewrite A.claimable_iff. simpl. tauto. }
+  rewrite <- Ready. unfold move, next_phase.
+  destruct (R.derive_awaiting obs), consumed; simpl; intuition discriminate.
+Qed.
+
+(** The original moves behind prior work once, not in front of it. The
+    receipt ledger is unchanged by input settlement. *)
+Theorem appends_once id role obs peers consumed :
+  role <> C.Role_batch_member ->
+  move obs consumed = true ->
+  let x := Claim.make id role (next_phase consumed) obs in
+  Claim.eligible x = true /\
+  A.move (A.place (R.derive_awaiting obs) (Claim.phase x) false)
+         (A.place (R.derive_awaiting obs) (Claim.phase x) false) = false /\
+  Claim.select false (peers ++ [x]) =
+    match Claim.first peers with Some y => Some y | None => Some x end.
+Proof.
+  intros Role Move.
+  apply moves_iff in Move. destruct Move as [-> Clear].
+  intro x.
+  assert (Eligible : Claim.eligible x = true).
+  { apply Claim.eligible_iff. simpl. auto. }
+  split; [assumption|]. split.
+  - unfold x, next_phase. cbn [Claim.phase]. destruct (R.derive_awaiting obs); reflexivity.
+  - unfold Claim.select. induction peers as [|y ys IH]; simpl.
+    + change ((if Claim.eligible x then Some x else None) = Some x). now rewrite Eligible.
+    + destruct (Claim.eligible y); [reflexivity|assumption].
+Qed.
+
+Theorem release_and_queue current supplied recorded direct idle branch global committed obs :
+  move obs (released current supplied recorded direct idle branch global committed) = true <->
+  ~ In R.Obs_pending obs /\
+  exists owned, current = Some owned /\ key owned = key supplied /\
+    save (build owned) = I.Success tt /\ confirmed (build owned) = true /\
+    recorded = Some (plan (build owned)) /\ direct = true /\ idle = true /\
+    matches_wait (plan (build owned)) = true /\
+    aligned (plan (build owned)) branch global /\ committed = true.
+Proof. rewrite moves_iff, released_iff. tauto. Qed.
+End Transfer.
+
+(** Concrete controls use the same frozen candidate in both destinations.
+    Installing an earlier canonical intent cannot follow a promotion to
+    the branch. An arrived receipt alone cannot answer the question. *)
+Definition example (recorded : option bool) (installed confirmed committed : bool) :=
+  @released nat nat unit nat unit bool nat (fun n => (5,n)) Nat.eqb tt tt
+    S (fun _ => I.Success tt) Bool.eqb Nat.eqb (fun _ => installed)
+    (fun _ => confirmed) (fun i => i) (fun _ => 2) (fun _ => true)
+    (Some 1) 1 recorded true true None (Some 2) committed.
+
+Theorem controls :
+  move [R.Obs_in_outbox] (example (Some false) false true true) = true /\
+  move [] (example (Some true) true true true) = true /\
+  move [] (example None false true true) = false /\
+  move [] (example (Some true) false true true) = false /\
+  move [] (example (Some false) false false true) = false /\
+  move [] (example (Some false) false true false) = false /\
+  move [R.Obs_pending] (example (Some false) false true true) = false.
+Proof. repeat split; reflexivity. Qed.
+End Answer.

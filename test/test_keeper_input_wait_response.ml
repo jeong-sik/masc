@@ -620,7 +620,7 @@ let test_operation_response_preserves_producer_g ~canonical_intent ~fault () =
     check bool "fresh branch receipt stays bound to its captured authority" true (Response.belongs_to receipt authority);
     (match fault with None -> () | Some fault -> Journal.For_testing.fail_next_commit fault);
     let result=Journal.resolve_direct_input_wait journal ~now:9. ~operation_id ~execution_digest:operation.execution_digest
-      ~observed:waiting ~checkpoint:(Response.installed_checkpoint receipt) in
+      ~installed:(Response.installed_intent receipt) in
     (match fault,result with
      | None,Ok () -> () | Some _,Error (Journal.Store_unavailable _) -> ()
      | (Some _ | None),(Ok () | Error _) -> fail "branch resolution did not preserve actual commit uncertainty");
@@ -637,12 +637,12 @@ let test_operation_response_preserves_producer_g ~canonical_intent ~fault () =
        let plan=Response.prepare_installation ~net:env#net ~authority:fresh ~response:Core.Hooks.Declined |> physical in
        let receipt=Response.install plan |> physical in
        Journal.resolve_direct_input_wait journal ~now:10. ~operation_id ~execution_digest:operation.execution_digest
-         ~observed:waiting ~checkpoint:(Response.installed_checkpoint receipt) |> journal_ok);
+         ~installed:(Response.installed_intent receipt) |> journal_ok);
     let branch=Journal.direct_input_branch journal ~operation_id |> journal_ok |> Option.get in
     check bool "reopened branch preserves exact original wait and consumed C" true
       (Semantic.equal_input_wait branch.origin waiting && Keeper_checkpoint_ref.equal branch.checkpoint branched.candidate);
     (match Journal.resolve_direct_input_wait journal ~now:11. ~operation_id ~execution_digest:operation.execution_digest
-        ~observed:waiting ~checkpoint:branched.candidate with
+        ~installed:branched with
      | Error _ -> () | Ok () -> fail "duplicate branch response was accepted");
     check_g journal)
 

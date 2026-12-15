@@ -71,3 +71,15 @@ type reducer_outcome =
 | Outcome_err of reducer_error
 
 val decide_command : batch_role -> op_state -> reducer_cmd -> reducer_outcome
+
+module InputRelease :
+ sig
+  val anchored : ('a1 -> 'a1 -> bool) -> bool -> 'a1 -> 'a1 option -> bool
+
+  val writable :
+    ('a1 -> 'a1 -> bool) -> bool -> 'a1 -> 'a1 option -> 'a1 option -> bool
+
+  val consume :
+    ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 -> bool -> bool -> bool -> bool
+    -> bool
+ end

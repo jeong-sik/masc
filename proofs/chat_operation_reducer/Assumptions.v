@@ -35,3 +35,13 @@ Print Assumptions Composition.Clock.preserves_rows.
 Print Assumptions Composition.Clock.stable.
 Print Assumptions Composition.Clock.never_moves_twice.
 Print Assumptions Composition.Clock.late_scan.
+Print Assumptions InputRelease.predecessor.
+Print Assumptions InputRelease.consume_iff.
+Print Assumptions InputRelease.cannot_follow_promotion.
+Print Assumptions Composition.Answer.parked.
+Print Assumptions Composition.Answer.journal_iff.
+Print Assumptions Composition.Answer.released_iff.
+Print Assumptions Composition.Answer.moves_iff.
+Print Assumptions Composition.Answer.appends_once.
+Print Assumptions Composition.Answer.release_and_queue.
+Print Assumptions Composition.Answer.controls.

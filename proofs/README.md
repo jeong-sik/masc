@@ -56,7 +56,7 @@ module paths are excluded from the run.
 | `keeper_state_machine` | `proofs/keeper_state_machine/KeeperStateMachineLaws.v` | `lib/keeper_registry/keeper_state_machine_laws.{ml,mli}` | `lib/keeper_registry/keeper_state_machine.ml`, `lib/keeper/keeper_unified_turn_phase_plan.ml` | 25 |
 | `turn_log` | `proofs/turn_log/TurnLogLaws.v` | `lib/keeper/keeper_turn_log_laws.{ml,mli}` | `lib/keeper/keeper_turn_log_writer.ml` | 105 |
 | `turn_phase` | `proofs/turn_phase/TurnPhaseLaws.v` | `lib/keeper_registry/keeper_turn_phase_laws.{ml,mli}` | `lib/keeper_registry/keeper_registry_types_turn_phase.ml`, `keeper_registry_types_decision.ml` | 42 |
-| `chat_operation_reducer` | `proofs/chat_operation_reducer/ChatOperationReducerLaws.v` | `lib/keeper_chat_operations/keeper_chat_operation_reducer_laws.{ml,mli}` | `lib/keeper_chat_operations/keeper_chat_operation_reducer.ml`, `keeper_chat_operation.ml` | 31 |
+| `chat_operation_reducer` | `proofs/chat_operation_reducer/ChatOperationReducerLaws.v` | `lib/keeper_chat_operations/keeper_chat_operation_reducer_laws.{ml,mli}` | `lib/keeper_chat_operations/keeper_chat_operation_reducer.ml`, `keeper_chat_operation.ml` | 41 |
 | `keeper_heartbeat` | `proofs/keeper_heartbeat/KeeperHeartbeatLaws.v` | `lib/keeper_heartbeat_laws/keeper_heartbeat_laws.{ml,mli}` | `lib/keeper/keeper_stimulus_wake_policy.ml`, `lib/keeper/keeper_keepalive_signal.ml` | 19 |
 | `keeper_cycle` | `proofs/keeper_cycle/KeeperCycleLaws.v` | `lib/keeper_heartbeat_laws/keeper_cycle_laws.{ml,mli}` | [`lib/keeper/keeper_world_observation.ml`](../docs/guides/KEEPER-CYCLE-MODEL-CORRESPONDENCE.md), `lib/keeper/keeper_heartbeat_loop.ml`, `lib/keeper/keeper_keepalive_signal.ml` | 63 |
 | `server_state_product` | `proofs/server_state_product/ServerStateProductLaws.v` | `lib/server_state_product_laws/server_state_product_laws.{ml,mli}` | `lib/server_state_product.ml` | 28 |
@@ -1289,6 +1289,34 @@ the callback from that read, including the deadline in equality.
 A missing or unrelated record authorizes neither callback. If the
 records coincide, the replacement wins once. A process restart
 loses all live callbacks. The durable deadline remains in force.
+
+### Answering a direct input request
+
+[Answer](chat_operation_reducer/Composition.v) starts after confirmed
+retirement and a committed input wait. `parked` ties the provider's stop
+to a deferred outcome. Even a complete prior receipt ledger leaves that
+original blocked. `Keeper_turn` refuses a new input wait and receipt wait
+from the same stop.
+
+`Keeper_input_wait_response` resumes a retained source and calls
+`Agent.provide_input`. The Agent builds from the owned request. The Keeper
+also checks the full pending value and operation scope, records the
+answer and confirms installation of its exact candidate. Only the
+installation receipt from the current maintenance child may reach the
+Owner's commit call. The store now requires the complete installed intent
+in the transaction. The extracted `InputRelease` checks its pinned value
+and destination, the current wait, the native slot and the predecessor.
+Promotion from canonical to operation storage invalidates a canonical
+receipt even when both use identical candidate bytes.
+
+`release_and_queue` relates these checks to the first eligible placement.
+`appends_once` preserves earlier eligible work and the receipt ledger.
+The proof assumes faithful identity tests, a queued original with the
+expected digest, correctly reported physical installation and the actual
+durable SQLite result. Losing the acknowledgment does not identify that
+result. Filesystem changes and SQL commits are separate operations.
+`test_keeper_direct_input_wait` covers unprepared and promoted receipts,
+competing answers and both outcomes after a commit fault.
 
 ### Keeper receipt waits
 

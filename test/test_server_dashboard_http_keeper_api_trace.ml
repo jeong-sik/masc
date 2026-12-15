@@ -1489,7 +1489,7 @@ let test_input_response_http_accepts_only_original_wait ~commit_fault () =
         Journal.For_testing.fail_next_commit (match commit_fault with After_response_resolution -> Fail_after_commit
           | No_response_fault | Before_response_intent | After_response_intent | Before_response_resolution -> Fail_before_commit);
         match Journal.resolve_direct_input_wait journal ~now:8. ~operation_id ~execution_digest:operation.execution_digest
-            ~observed:waiting ~checkpoint:(Response.installed_checkpoint receipt) with
+            ~installed:(Response.installed_intent receipt) with
         | Error (Journal.Store_unavailable _) -> () | Error _ | Ok () -> fail "real resolution fault reported acceptance");
       Some intent in
   Journal.close journal |> journal_ok;

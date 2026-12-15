@@ -464,14 +464,14 @@ val prepare_direct_input_response : t -> now:float -> operation_id:Operation.Ope
     uncertainty stays Error without readback-to-success or cleanup authority. *)
 
 val resolve_direct_input_wait : t -> now:float -> operation_id:Operation.Operation_id.t ->
-  execution_digest:string -> observed:Keeper_semantic_execution.input_wait ->
-  checkpoint:Keeper_checkpoint_ref.t -> (unit, error) result
+  execution_digest:string -> installed:Keeper_semantic_execution.input_response_intent ->
+  (unit, error) result
 (** The Owner first validates its exclusive response child and sealed physical
     installation receipt. One transaction consumes the exact queued wait and
     current input predecessor, publishes its consumed checkpoint and enables the
     same operation's checkpoint continuation. This is never a new prompt.
-    A prepared intent, when present, pins the exact consumed candidate.
-    Operation_input instead consumes its exact prepared candidate into the
+    The transaction requires the exact prepared intent from the receipt,
+    including its destination. Operation_input consumes its candidate into the
     operation's branch without updating the trace's global input. Duplicate/stale
     responses refuse; uncertain commit acknowledgement stays
     Error and grants no retry or retained-file deletion authority. *)

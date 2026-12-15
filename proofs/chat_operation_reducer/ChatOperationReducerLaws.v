@@ -11,6 +11,7 @@
       [effect_next_state], [effect_input_policy]
     - [reducer_error] (10 error causes), [reducer_outcome] (2 outcomes),
       and [decide_command]
+    - [InputRelease.anchored], [InputRelease.writable] and [InputRelease.consume]
 
     Proof-only models (not extracted):
     - Symbolic operation record transition [sym_apply] proving immutable field
@@ -1935,3 +1936,69 @@ Proof.
     + eapply (Kf_global_restart_k1 _ _ Slot_a); reflexivity.
     + split; reflexivity.
 Qed.
+
+(** An input response is prepared for one wait, source, candidate, answer
+    and destination. The same bytes can be retained on a branch after a
+    canonical installation attempt. The receipt must then be for the
+    branch itself. The journal tests both the recorded intent and the
+    predecessor inside the transaction that consumes the wait. *)
+Module InputRelease.
+Section References.
+Context {K : Type}.
+Variable same : K -> K -> bool.
+
+Definition anchored (local : bool) (prior : K) (branch : option K) :=
+  match branch with
+  | None => true
+  | Some ref => local && same ref prior
+  end.
+
+Definition writable local prior branch (global : option K) :=
+  match global with
+  | None => false
+  | Some ref => anchored local prior branch && (local || same ref prior)
+  end.
+
+Hypothesis exact : forall x y, same x y = true <-> x = y.
+
+Theorem predecessor local prior branch global :
+  writable local prior branch global = true <->
+    (local = false /\ branch = None /\ global = Some prior) \/
+    (local = true /\ (branch = None \/ branch = Some prior) /\ global <> None).
+Proof.
+  destruct global as [g|], branch as [b|], local; simpl; rewrite ?andb_true_iff, ?exact;
+    intuition congruence.
+Qed.
+End References.
+
+Section Install.
+Context {I : Type}.
+Variable same : I -> I -> bool.
+Definition consume (recorded : option I) (installed : I)
+    (direct idle waiting aligned : bool) :=
+  match recorded with
+  | None => false
+  | Some pinned => direct && idle && waiting && aligned && same pinned installed
+  end.
+
+Hypothesis exact : forall x y, same x y = true <-> x = y.
+
+Theorem consume_iff recorded installed direct idle waiting aligned :
+  consume recorded installed direct idle waiting aligned = true <->
+  recorded = Some installed /\ direct = true /\ idle = true /\
+    waiting = true /\ aligned = true.
+Proof.
+  destruct recorded; simpl; rewrite ?andb_true_iff, ?exact; intuition congruence.
+Qed.
+
+Theorem cannot_follow_promotion recorded installed {D : Type} (destination : I -> D) :
+  destination recorded <> destination installed ->
+  forall direct idle waiting aligned,
+    consume (Some recorded) installed direct idle waiting aligned = false.
+Proof.
+  intros Moved direct idle waiting aligned.
+  destruct (consume _ _ _ _ _ _) eqn:E; [|reflexivity].
+  apply consume_iff in E. destruct E as [Pinned _]. congruence.
+Qed.
+End Install.
+End InputRelease.

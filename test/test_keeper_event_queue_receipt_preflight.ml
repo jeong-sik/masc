@@ -45,6 +45,13 @@ let schedule_bytes () =
   S.durable_of_projected_receipt entry.receipt
   |> S.durable_disposition_to_yojson |> Yojson.Safe.to_string
 
+let register base_path =
+  let root = Common.keepers_runtime_dir_of_base ~base_path in
+  let meta = ok (Masc_test_deps.meta_of_json_fixture
+      (`Assoc ["name", `String keeper_name; "trace_id", `String "audit-trace"])) in
+  write (Filename.concat root (keeper_name ^ ".json"))
+    (Masc.Keeper_meta_json.meta_to_json meta |> Yojson.Safe.to_string)
+
 let schedule base_path =
   let store = D.Id.Keeper_reaction_ledger in
   let path = schedule_path base_path occurrence_id in
@@ -55,6 +62,8 @@ let schedule base_path =
   write path bytes;
   check bool "point lookup succeeds" true
     (Option.is_some (ok (L.schedule_occurrence_receipt_result ~base_path ~keeper_name ~occurrence_id)));
+  counted base_path store 1 0;
+  register base_path;
   counted base_path store 1 0;
   let other = schedule_path base_path "another" in
   write other bytes;
@@ -119,10 +128,7 @@ let linked_file path bytes store base_path =
 let registered_keeper base_path =
   let store = D.Id.Keeper_reaction_ledger in
   let root = Common.keepers_runtime_dir_of_base ~base_path in
-  let meta = ok (Masc_test_deps.meta_of_json_fixture
-      (`Assoc ["name", `String keeper_name; "trace_id", `String "audit-trace"])) in
-  write (Filename.concat root (keeper_name ^ ".json"))
-    (Masc.Keeper_meta_json.meta_to_json meta |> Yojson.Safe.to_string);
+  register base_path;
   let siblings = ["audit.decisions.jsonl"; "audit.decisions.jsonl.1"; "notes"; "audit.lock"] in
   List.iter (fun name -> write (Filename.concat root name) "sibling") siblings;
   let dir = Filename.concat root keeper_name in
@@ -137,6 +143,12 @@ let registered_keeper base_path =
     check string "unrelated file preserved" "sibling"
       (In_channel.with_open_bin (Filename.concat root name) In_channel.input_all)) siblings
 
+let metadata_directory base_path =
+  let root = Common.keepers_runtime_dir_of_base ~base_path in
+  Fs_compat.mkdir_p (Filename.concat root "audit.json");
+  write (Filename.concat root "audit") "unrelated";
+  counted base_path D.Id.Keeper_reaction_ledger 0 0
+
 let () =
   run "Queue receipt preflight"
     [ "readers",
@@ -144,6 +156,7 @@ let () =
       ; test_case "paused operation and Keeper identity" `Quick (workspace paused) ]
     ; "discovery",
       [ test_case "known owner beside ordinary files" `Quick (workspace registered_keeper)
+      ; test_case "a directory is not a metadata file" `Quick (workspace metadata_directory)
       ; test_case "scheduled occurrence directory" `Quick
           (workspace (unsafe_directory (fun base -> schedule_path base occurrence_id)
                         D.Id.Keeper_reaction_ledger))

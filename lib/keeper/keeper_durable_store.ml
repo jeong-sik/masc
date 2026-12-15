@@ -502,7 +502,7 @@ let event_queue_store =
    counting rows and refusals. *)
 (* Journals and checkpoint locks live beside these directories. Their names
    do not make them stores; inspect the entry itself without following links. *)
-let store_directories root =
+let store_directories ?(include_metadata_owners = false) root =
   match Fs_compat.exact_path_kind ~follow:false root with
   | Fs_compat.Exact_missing -> Ok []
   | Fs_compat.Exact_kind Unix.S_DIR ->
@@ -515,12 +515,21 @@ let store_directories root =
          let path = Filename.concat root name in
          match Fs_compat.exact_path_kind ~follow:false path with
          | Fs_compat.Exact_kind Unix.S_DIR -> Ok (path :: paths)
+         | Fs_compat.Exact_kind Unix.S_REG when include_metadata_owners ->
+           (* Only a regular metadata file names an additional owner. A
+              directory whose name ends in .json is a directory in its
+              own right. A file at a known owner's path blocks lookup. *)
+           (match Keeper_runtime_root_entry.metadata_keeper_name name with
+            | Some owner when Keeper_config.validate_name owner ->
+              Ok (Filename.concat root owner :: paths)
+            | Some _ | None -> Ok paths)
          | Fs_compat.Exact_kind Unix.S_REG -> Ok paths
          | Fs_compat.Exact_missing | Fs_compat.Exact_unknown | Fs_compat.Exact_kind (Unix.S_CHR)
          | Fs_compat.Exact_kind (Unix.S_BLK) | Fs_compat.Exact_kind (Unix.S_LNK)
          | Fs_compat.Exact_kind (Unix.S_FIFO) | Fs_compat.Exact_kind (Unix.S_SOCK) -> Error ("store entry cannot be inspected safely: " ^ path))
          (Ok [])
-       |> Result.map List.rev)
+       |> Result.map
+            (if include_metadata_owners then List.sort_uniq String.compare else List.rev))
   | Fs_compat.Exact_unknown | Fs_compat.Exact_kind (Unix.S_REG) | Fs_compat.Exact_kind (Unix.S_CHR)
   | Fs_compat.Exact_kind (Unix.S_BLK) | Fs_compat.Exact_kind (Unix.S_LNK)
   | Fs_compat.Exact_kind (Unix.S_FIFO) | Fs_compat.Exact_kind (Unix.S_SOCK) ->
@@ -885,18 +894,13 @@ let keeper_reaction_ledger_store =
   ; scan =
       (fun ~base_path ->
          let module Ledger = Keeper_reaction_ledger in
-         let* directories = store_directories (runtime_keepers_dir ~base_path) in
-         (* A file at an owner's directory path blocks a runtime lookup.
-            Metadata names distinguish these owners from arbitrary files
-            beside the Keeper directories, including rotated logs. *)
-         let* registered =
-           Keeper_meta_store.persisted_keeper_names_in_base_path_read_only_result ~base_path
+         let* directories =
+           store_directories ~include_metadata_owners:true (runtime_keepers_dir ~base_path)
          in
-         let owners = List.sort_uniq String.compare
-             (List.rev_append registered (List.map Filename.basename directories)) in
          List.fold_left
-           (fun report keeper_name ->
+           (fun report keeper_dir ->
               let* report = report in
+              let keeper_name = Filename.basename keeper_dir in
               let* report = audit_schedule_occurrences ~base_path ~keeper_name report in
               (* [0.] reads every day partition, as connector attention and
                  owned job completions do. *)
@@ -928,7 +932,7 @@ let keeper_reaction_ledger_store =
                                 (Ledger.Evidence_incomplete incomplete)))
                   })
            (Ok empty_report)
-           owners)
+           directories)
   }
 ;;
 

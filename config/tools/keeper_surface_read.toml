@@ -37,11 +37,13 @@ messages is empty. The local participant roster covers the loaded lane rows."""
 name = "cursor"
 type = "string"
 description = """
-Opaque local history cursor returned as next_cursor by the previous response. \
+In mode='local', pass the last page's opaque next_cursor for the same lane. \
 Omit for the newest page; pass it unchanged to read earlier rows in append \
 order, including after an empty lane page. Stop when next_cursor is null \
 (has_more is false). A stale cursor refuses the read; start again without it. \
-In mode='thread' it is the next_cursor of the previous thread page."""
+In mode='thread', omit cursor on the first call. Read Slack's returned order \
+and pass next_cursor unchanged with the same channel_id and thread_ts to \
+continue. Stop when next_cursor is null."""
 
 [[params]]
 name = "mode"

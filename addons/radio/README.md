@@ -1154,6 +1154,14 @@ models = [{ model = "qwen", voice = "sohee" }, { model = "supertonic", voice = "
 backchannel_models = [{ model = "supertonic", voice = "F2" }]
 ```
 
+In **Add-ons**, open the live Radio installation as a workspace administrator.
+Choose **목소리 설정**, select a speaker and edit the primary and backchannel
+plans. Preview one preset with a short sample before saving. The preview
+stays private. Configuration changes apply to future synthesis. The editor
+asks separately about potential charges for previews and saved routes.
+**다시 읽기** refreshes the available engines. Check that both the installed
+Radio package and the dashboard include these controls.
+
 See [Local Radio voices](VOICE-MODELS.md) for model setup, supported drivers and preset examples.
 Each local model requires a running companion on the same machine and
 FFmpeg for mastering. The worker sends the approved line, language and

@@ -35,7 +35,7 @@ let gate_history_budget_bytes = Keeper_gate_causal_context.evidence_budget_bytes
 
 let record_lane_attempt_index receipt_lane_attempt_index_ref lane_attempt_index =
   receipt_lane_attempt_index_ref :=
-    max !receipt_lane_attempt_index_ref lane_attempt_index
+    Turn_fsm_laws.Lane.observe !receipt_lane_attempt_index_ref lane_attempt_index
 ;;
 
 let tool_use_ids_of_message (message : Agent_core.Types.message) =
@@ -260,7 +260,7 @@ let prepare_agent_setup
   let active_checkpoint_owner = ref None in
   let active_tool_result_inline_ceiling_bytes = ref Common.max_tool_result_wire_bytes in
   let active_runtime_id = Atomic.make None in
-  let receipt_lane_attempt_index_ref : int ref = ref 0 in
+  let receipt_lane_attempt_index_ref : int option ref = ref None in
   let tool_result_commit_required () =
     match tool_result_commit_policy, on_tool_result_ready, !active_checkpoint_owner with
     | Keeper_hooks_agent_core.Observe_commit, _, _ -> false

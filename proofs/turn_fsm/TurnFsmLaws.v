@@ -1573,3 +1573,62 @@ Proof.
 Qed.
 End Run.
 End Finish.
+
+(** The driver reports zero-based candidate numbers. A materialization
+    and a failure can both report one candidate, and an unavailable
+    candidate can be observed only on failure. A terminal callback on
+    its own does not observe an attempt. *)
+From Coq Require Import PeanoNat.
+Module Lane.
+Definition observe (prior : option nat) (i : nat) :=
+  match prior with
+  | None => Some i
+  | Some n => Some (Nat.max n i)
+  end.
+
+Definition facts (success : bool) (last : option nat) : nat * bool :=
+  match last with
+  | None => (0, false)
+  | Some O => (1, false)
+  | Some (S n) => (S (S n), success)
+  end.
+
+Definition scan (xs : list nat) := fold_left observe xs None.
+
+Theorem no_attempt xs success :
+  fst (facts success (scan xs)) = 0 <-> xs = [].
+Proof.
+  unfold scan. split.
+  - destruct xs as [|x xs]; [reflexivity|].
+    assert (H : forall ys i, fst (facts success (fold_left observe ys (Some i))) <> 0).
+    { induction ys as [|y ys IH]; intro i.
+      - destruct i; discriminate.
+      - simpl. apply IH. }
+    intro E. exact (False_rect _ (H xs x E)).
+  - intros ->. reflexivity.
+Qed.
+
+Theorem counted_once i previous :
+  observe (observe previous i) i = observe previous i /\
+  forall j, j <= i -> observe (observe previous i) j = observe previous i.
+Proof.
+  destruct previous as [n|]; simpl.
+  - split.
+    + rewrite Nat.max_l; [reflexivity|apply Nat.le_max_r].
+    + intros j H. rewrite Nat.max_l; [reflexivity|].
+      eapply Nat.le_trans; [exact H|apply Nat.le_max_r].
+  - split; [now rewrite Nat.max_id|].
+    intros j H. now rewrite Nat.max_l.
+Qed.
+
+Theorem fallback_iff success last :
+  snd (facts success last) = true <->
+  success = true /\ 1 < fst (facts success last).
+Proof.
+  destruct last as [[|n]|]; simpl.
+  - split; [discriminate|]. intros [_ H]. now apply Nat.lt_irrefl in H.
+  - split; [intro H; split; [exact H|]|intros [H _]; exact H].
+    unfold lt. do 2 apply le_n_S. apply Nat.le_0_l.
+  - split; [discriminate|]. intros [_ H]. inversion H.
+Qed.
+End Lane.

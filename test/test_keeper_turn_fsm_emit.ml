@@ -73,6 +73,63 @@ let test_streaming_cancellation_action reason expected () =
     | rows -> Alcotest.failf "expected one cancellation, got %d rows" (List.length rows))
 ;;
 
+let test_gate_interrupt mode expected () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let base_path = Filename.temp_dir "keeper-gate-interrupt" "" in
+  let config = Workspace.default_config base_path in
+  let config_path = Filename.concat base_path "runtime.toml" in
+  Fs_compat.save_file config_path {|[runtime]
+default = "gate_fixture.model"
+[providers.gate_fixture]
+protocol = "claude-code"
+command = "/must-not-dispatch"
+[models.model]
+api-name = "gate-fixture"
+max-context = 200000
+[gate_fixture.model]
+|};
+  (match Runtime.init_default ~config_path with Ok () -> () | Error e -> Alcotest.fail e);
+  let keeper_name = "gate-interrupt" and turn_id = 8251 in
+  let meta = match Masc_test_deps.meta_of_json_fixture
+      (`Assoc ["name", `String keeper_name; "trace_id", `String "gate-trace"]) with
+    | Ok meta -> meta
+    | Error error -> Alcotest.fail error in
+  let entry =
+    match mode with
+    | `Missing -> None
+    | `Skip -> Some (Keeper_registry.register_offline ~base_path keeper_name meta)
+    | `Stop ->
+      let entry = Keeper_registry.For_testing.register ~base_path keeper_name meta in
+      Atomic.set entry.fiber_stop true;
+      Some entry in
+  Fun.protect ~finally:(fun () ->
+    Dated_jsonl.set_append_guard (fun append -> append ());
+    Option.iter (fun e -> ignore (Keeper_registry.unregister_exact e)) entry;
+    Fs_compat.remove_tree base_path) @@ fun () ->
+  with_audit_sink @@ fun path ->
+  let turn_state : Keeper_unified_turn_types.turn_state =
+    { manifest_seq = 0; last_execution = None; degraded_retry_settled = None
+    ; deferred_runtime_lane = None; failure_reason = None; runtime_attempt_errors = []
+    ; lane_terminal_error = None } in
+  let cause = Keeper_registry_types.Operator_interrupt in
+  F.emit_transition ~keeper_name ~turn_id ~prev:F.Idle F.Phase_gating;
+  Dated_jsonl.set_append_guard (fun append ->
+    append ();
+    if Option.is_some (Keeper_execution_receipt.latest_json config keeper_name)
+    then raise cause);
+  (match Keeper_unified_turn_phase_gate.decide_and_record ~config ~meta
+           ~keeper_turn_id:turn_id ~turn_state ~registry_base_path:base_path
+           ~append_phase_gate_decision:(fun _ state -> state) with
+   | _ -> Alcotest.fail "expected interruption after receipt"
+   | exception exn when exn == cause -> ()
+   | exception exn -> Alcotest.failf "unexpected exception: %s" (Printexc.to_string exn));
+  let actions = read_audit_transitions path ~keeper_name ~turn_id
+    |> List.map (fun (row : Keeper_transition_audit.turn_fsm_transition_record) ->
+        Keeper_transition_audit.fsm_action_to_string row.turn_fsm_action) in
+  Alcotest.(check (list string)) "closed before receipt notification" ("StartTurn" :: expected) actions
+;;
+
 let test_success_tail pending () =
   with_audit_sink (fun path ->
     let keeper_name = "pending-success" and turn_id = 92419 in
@@ -209,6 +266,12 @@ let () =
           (test_streaming_cancellation_action F.Cancelled_external "ExternalCancel")
       ; Alcotest.test_case "supervisor stop retains its action" `Quick
           (test_streaming_cancellation_action F.Cancelled_supervisor_stop "HonorStopSignal")
+      ; Alcotest.test_case "stop committed before interruption" `Quick
+          (test_gate_interrupt `Stop ["SupervisorRequestsStop"; "HonorStopSignal"])
+      ; Alcotest.test_case "skip committed before interruption" `Quick
+          (test_gate_interrupt `Skip ["PhaseGateSkip"])
+      ; Alcotest.test_case "missing registration before interruption" `Quick
+          (test_gate_interrupt `Missing ["GenericFail"])
       ; Alcotest.test_case "successful complete tool history" `Quick (test_success_tail 0)
       ; Alcotest.test_case "unpaired tool keeps audit incomplete" `Quick (test_success_tail 1)
       ; Alcotest.test_case "preparation interrupted" `Quick (test_manifest_cut Preparing)

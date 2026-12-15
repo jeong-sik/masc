@@ -9,9 +9,7 @@ open Keeper_meta_contract
 open Keeper_agent_result
 
 let lane_attempt_facts ~turn_succeeded ~last_attempt_index =
-  let lane_attempt_count = max 1 (last_attempt_index + 1) in
-  let lane_failover_applied = turn_succeeded && last_attempt_index > 0 in
-  lane_attempt_count, lane_failover_applied
+  Turn_fsm_laws.Lane.facts turn_succeeded last_attempt_index
 ;;
 
 (** Whether the runtime walk got as far as a provider on this turn.
@@ -116,8 +114,10 @@ let finalize
   let runtime_observation : Runtime_observation.runtime_observation option =
     !receipt_runtime_observation_ref
   in
-  (* The ref follows every dispatched candidate, so even a lane with no winner
-     retains its last attempted index. Successful fallback remains stricter:
+  (* Both attempt and error callbacks observe the candidate, including a
+     missing catalog entry. A terminal error alone leaves the index absent.
+     Even a lane with no winner retains its last attempted index.
+     Successful fallback remains stricter:
      only a turn that settled successfully on a later candidate sets
      [runtime_fallback_applied]. *)
   let lane_attempt_index = !receipt_lane_attempt_index_ref in

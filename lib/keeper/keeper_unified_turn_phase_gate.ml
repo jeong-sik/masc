@@ -29,6 +29,23 @@ let decide_and_record
       ~phase:(fun entry -> entry.phase)
       (fun () -> Keeper_registry.get ~base_path:registry_base_path meta.name)
   in
+  (* The decision fixes the audit edge before receipt I/O can interrupt
+     the turn. The stop notice and its acknowledgement form one pair. *)
+  let emit state =
+    Keeper_turn_fsm.emit_transition
+      ~keeper_name:meta.name ~turn_id:keeper_turn_id
+      ~prev:Keeper_turn_fsm.Phase_gating state
+  in
+  (match turn_plan with
+   | Plan.Supervisor_stopped ->
+     Eio.Cancel.protect (fun () ->
+       emit Keeper_turn_fsm.Phase_gating;
+       emit (Keeper_turn_fsm.Cancelled Keeper_turn_fsm.Cancelled_supervisor_stop))
+   | Plan.Phase_not_executable _ -> emit Keeper_turn_fsm.Done
+   | Plan.Registry_phase_missing ->
+     let reason = Keeper_terminal_reason.to_wire Keeper_terminal_reason.Registry_phase_missing in
+     emit (Keeper_turn_fsm.Failed (Keeper_turn_fsm.Failure_runtime_error reason))
+   | Plan.Phase_executable _ -> emit Keeper_turn_fsm.Runtime_routing);
   let turn_state = append_phase_gate_decision turn_plan turn_state in
   match turn_plan with
   | Plan.Supervisor_stopped ->
@@ -37,12 +54,6 @@ let decide_and_record
       ~turn_id:keeper_turn_id
       "%s: supervisor stop signal observed at turn entry — honoring (phase_gating)"
       meta.name;
-    (* FSM: SupervisorRequestsStop — stop signal raised while in active state *)
-    Keeper_turn_fsm.emit_transition
-      ~keeper_name:meta.name
-      ~turn_id:keeper_turn_id
-      ~prev:Keeper_turn_fsm.Phase_gating
-      Keeper_turn_fsm.Phase_gating;
     Keeper_turn_helpers.record_pre_dispatch_terminal_observation
       ~config
       ~meta
@@ -53,12 +64,6 @@ let decide_and_record
         (Trajectory.Gated (Keeper_terminal_reason.to_wire Keeper_terminal_reason.Supervisor_stop))
       ~keeper_turn_id
       ();
-    (* FSM: HonorStopSignal — cooperative cancel at phase_gating *)
-    Keeper_turn_fsm.emit_transition
-      ~keeper_name:meta.name
-      ~turn_id:keeper_turn_id
-      ~prev:Keeper_turn_fsm.Phase_gating
-      (Keeper_turn_fsm.Cancelled Keeper_turn_fsm.Cancelled_supervisor_stop);
     Phase_gate_cancelled meta, turn_state
   | Plan.Phase_not_executable phase ->
     let phase_string = Keeper_state_machine.phase_to_string phase in
@@ -78,11 +83,6 @@ let decide_and_record
       ~trajectory_outcome:(Trajectory.Gated (Keeper_terminal_reason.to_wire terminal_reason))
       ~keeper_turn_id
       ();
-    Keeper_turn_fsm.emit_transition
-      ~keeper_name:meta.name
-      ~turn_id:keeper_turn_id
-      ~prev:Keeper_turn_fsm.Phase_gating
-      Keeper_turn_fsm.Done;
     Phase_gate_skipped meta, turn_state
   | Plan.Registry_phase_missing ->
     let terminal_reason = Keeper_terminal_reason.Registry_phase_missing in
@@ -109,17 +109,6 @@ let decide_and_record
       ~error_message
       ~keeper_turn_id
       ();
-    Keeper_turn_fsm.emit_transition
-      ~keeper_name:meta.name
-      ~turn_id:keeper_turn_id
-      ~prev:Keeper_turn_fsm.Phase_gating
-      (Keeper_turn_fsm.Failed
-         (Keeper_turn_fsm.Failure_runtime_error terminal_reason_code));
     Phase_gate_terminal_error (Agent_core.Error.Internal error_message), turn_state
   | Plan.Phase_executable _ ->
-    Keeper_turn_fsm.emit_transition
-      ~keeper_name:meta.name
-      ~turn_id:keeper_turn_id
-      ~prev:Keeper_turn_fsm.Phase_gating
-      Keeper_turn_fsm.Runtime_routing;
     Phase_gate_proceed, turn_state

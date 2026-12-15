@@ -3,6 +3,10 @@ val negb : bool -> bool
 
 
 
+module Nat :
+ sig
+ end
+
 type cancel_reason =
 | Cr_supervisor_stop
 | Cr_external
@@ -130,4 +134,11 @@ module Finish :
   val advance :
     ('a1, 'a2) state -> ('a1, 'a2) notice -> ('a1, 'a2) state * ('a1, 'a2)
     state
+ end
+
+module Lane :
+ sig
+  val observe : int option -> int -> int option
+
+  val facts : bool -> int option -> int * bool
  end

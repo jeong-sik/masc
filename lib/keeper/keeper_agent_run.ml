@@ -2319,7 +2319,7 @@ let run_turn
                      (fun observation -> observation.selected_model);
                  receipt_stop_reason_ref := Some result.stop_reason;
                  receipt_runtime_observation_ref := result.runtime_observation;
-                 receipt_lane_attempt_index_ref := lane_attempt_index;
+                 receipt_lane_attempt_index_ref := Some lane_attempt_index;
                  (* Thinking is now persisted per-turn inside the after_turn
                     hook (Keeper_hooks_agent_core), untruncated, for EVERY turn. The
                     old post-run single-shot capture here saved only the final
@@ -2763,7 +2763,7 @@ let run_turn
                 | Runtime_agent.Completed { provider_turn_ordinal } ->
                   if Keeper_turn_outcome.equal turn_outcome Keeper_turn_outcome.Visible_reply
                      && String.equal runtime_id observed_runtime
-                     && attempt = !receipt_lane_attempt_index_ref
+                     && Some attempt = !receipt_lane_attempt_index_ref
                      && provider_turn = provider_turn_ordinal
                      && observed_wire == wire
                   then

@@ -3742,7 +3742,7 @@ let test_attempt_loop_stops_on_nonretryable_failure () =
       | _ -> ()) events
 
 let test_failed_lane_receipt_counts_missing_tail () =
-  let last_attempt_index = ref 0 in
+  let last_attempt_index = ref None in
   let result =
     Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"resilient"

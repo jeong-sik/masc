@@ -404,6 +404,52 @@ class StudioTests(unittest.IsolatedAsyncioTestCase):
         await self.run_tool(action="stop", studio_id=waiting["studio_id"], reject=True)
         self.event("window")
 
+    async def test_pending_invitation_uses_the_receiver_event_at_dispatch(self):
+        prior = "webhook:" + "d" * 64
+        with patch("studio_desk.event_id", return_value=prior):
+            state = await self.start(handoff=True)
+        await self.shutdown()
+        self.boot()
+        expected = self.event("window")
+        readings = []
+
+        async def receive(*args, **options):
+            # A recipient may answer before the sender has a receipt.
+            readings.append(await self.worker.call("lane_call", {
+                "tool": "radio_studio_cue", "caller": {"kind": "keeper", "name": "guest"},
+                "arguments": {"webhook_event_id": expected}, "webhook_event_id": expected,
+            }))
+            return expected, False
+
+        with patch("worker.deliver", side_effect=receive) as send:
+            await pump_signals_once(self.store, self.root, 8935, "evening", air=self.air)
+            await pump_signals_once(self.store, self.root, 8935, "evening", air=self.air)
+        send.assert_awaited_once()
+        self.assertEqual(send.await_args.args[4], state["pending"]["delivery_id"])
+        result, = readings
+        self.assertFalse(result["isError"], result["structuredContent"])
+        self.assertEqual(result["structuredContent"]["topic"], state["topic"])
+        await self.run_tool("guest", tool="radio_studio_cue", grant=prior, reject=True)
+        self.assertEqual((await self.status())["pending"]["state"], "retained")
+
+    async def test_retained_invitation_keeps_its_record_until_manual_reinvite(self):
+        prior = "webhook:" + "d" * 64
+        with patch("studio_desk.event_id", return_value=prior):
+            state = await self.start()
+        current = self.event("window")
+        self.store.mark_signal_delivered(state["pending"]["delivery_id"], prior, self.air.clock())
+        await self.shutdown()
+        self.boot()
+        with patch("worker.deliver") as send:
+            await pump_signals_once(self.store, self.root, 8935, "evening", air=self.air)
+        send.assert_not_awaited()
+        await self.run_tool("guest", tool="radio_studio_cue", grant=current, reject=True)
+        stopped = await self.run_tool(action="stop", studio_id=state["studio_id"])
+        await self.run_tool(action="invite", revision=stopped["revision"], role="window")
+        self.assertNotEqual(self.event("window"), current)
+        self.assertEqual((await self.run_tool("guest", tool="radio_studio_cue",
+                                              grant=self.event("window")))["topic"], state["topic"])
+
     async def test_receipt_carries_no_script_and_never_counts_as_a_reply(self):
         await self.start()
         grant = self.event("window")

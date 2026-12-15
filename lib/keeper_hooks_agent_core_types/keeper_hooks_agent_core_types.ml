@@ -97,15 +97,14 @@ let cost_status_reason = function
    (a free model, a subscription call inside its limits, or a zero price in
    the catalog), [None] is a record with no cost field at all. The two are not
    the same fact, so a zero never stands in for an absent cost here. *)
-let cost_status_for_event
-    ~(usage_missing : bool)
-    ~(input_tokens : int)
-    ~(output_tokens : int)
-    ~(cost_usd : float option) =
-  let no_tokens = input_tokens = 0 && output_tokens = 0 in
+let cost_status_for_event ~usage_missing ~(usage : Agent_core.Types.api_usage) =
+  let no_tokens =
+    usage.input_tokens = 0 && usage.output_tokens = 0
+    && usage.cache_creation_input_tokens = 0 && usage.cache_read_input_tokens = 0
+  in
   if usage_missing then Cost_usage_missing
   else
-    match cost_usd with
+    match usage.cost_usd with
     | Some cost when Float.compare cost 0.0 <> 0 -> Cost_reported
     | Some _ -> if no_tokens then Cost_no_tokens else Cost_reported
     | None -> if no_tokens then Cost_no_tokens else Cost_agent_core_cost_unreported

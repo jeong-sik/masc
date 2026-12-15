@@ -134,13 +134,7 @@ let assemble_cost_event_payload
   in
   let provider = runtime_lane_label in
   (* Cost and token validity are independent observations. *)
-  let cost_status =
-    cost_status_for_event
-      ~usage_missing
-      ~input_tokens
-      ~output_tokens
-      ~cost_usd
-  in
+  let cost_status = cost_status_for_event ~usage_missing ~usage:usage_for_trust in
   (* #18460: when the response model is a runtime selector alias (e.g. "auto"),
      prefer the canonical model id from telemetry so downstream cost analysis
      can look up the actual model instead of the unresolved alias. *)

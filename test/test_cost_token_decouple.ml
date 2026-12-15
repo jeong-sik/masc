@@ -161,6 +161,22 @@ let test_absent_cost_is_unreported () =
   check string "absent cost keeps the unreported source"
     "agent_core_cost_unreported" (string_field p "cost_usd_source")
 
+let test_cache_only_usage_distinguishes_zero_from_missing_cost () =
+  List.iter
+    (fun (cache_creation_input_tokens, cache_read_input_tokens) ->
+      let row cost_usd =
+        payload ~cache_creation_input_tokens ~cache_read_input_tokens ~cost_usd
+          ~usage_trust:Trust.Usage_trusted ()
+      in
+      let missing = row None and free = row (Some 0.0) in
+      check string "cache-only usage without cost is unpriced"
+        "agent_core_cost_unreported" (string_field missing "cost_status_reason");
+      check string "cache-only usage with zero cost is reported"
+        "reported" (string_field free "cost_status");
+      check string "the zero remains explicit"
+        "reported_zero" (string_field free "cost_usd_source"))
+    [ 33, 0; 0, 33 ]
+
 let test_zero_tokens_with_reported_zero_is_no_tokens () =
   let p =
     payload ~input_tokens:0 ~output_tokens:0 ~cost_usd:(Some 0.0)
@@ -966,6 +982,8 @@ let () =
             test_reported_zero_cost_is_reported;
           test_case "absent cost is unreported" `Quick
             test_absent_cost_is_unreported;
+          test_case "cache-only usage distinguishes zero from missing cost" `Quick
+            test_cache_only_usage_distinguishes_zero_from_missing_cost;
           test_case "zero tokens with reported zero is no_tokens" `Quick
             test_zero_tokens_with_reported_zero_is_no_tokens;
           test_case "trusted tokens + positive cost unchanged" `Quick

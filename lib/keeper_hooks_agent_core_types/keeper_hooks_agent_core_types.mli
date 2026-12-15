@@ -74,10 +74,9 @@ val cost_status_reason : cost_status -> string
 (** Human-readable explanation for an operator log. *)
 
 val cost_status_for_event :
-  usage_missing:bool ->
-  input_tokens:int -> output_tokens:int -> cost_usd:float option -> cost_status
-(** Pure decision: which [cost_status] applies given the inputs above?
-    [cost_usd] is the cost the usage record carried: [Some 0.0] is a cost of
+  usage_missing:bool -> usage:Agent_core.Types.api_usage -> cost_status
+(** Cache creation and cache reads also count as token usage.
+    [usage.cost_usd] is the cost the usage record carried: [Some 0.0] is a cost of
     zero, [None] is no cost field. *)
 
 (** Internal: cost-status wire labels exposed for keeper_hooks_agent_core's

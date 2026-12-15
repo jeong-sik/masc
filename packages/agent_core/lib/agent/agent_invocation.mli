@@ -2,6 +2,9 @@
     and is independent of the per-invocation lifecycle and trace. *)
 val with_scope : Agent_types.t -> busy:(unit -> 'a) -> ((unit -> string option) -> 'a) -> 'a
 
+(** The public invocation bound to this fiber, independent of agent names. *)
+val calling : unit -> Agent_types.invocation option
+
 (** Expose only collision-free delegates for this invocation. *)
 val install_handoffs :
   Agent_types.t -> Handoff.handoff_target list ->

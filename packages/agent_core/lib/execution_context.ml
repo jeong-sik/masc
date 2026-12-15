@@ -15,7 +15,12 @@ let with_child_scope_factory factory run =
 ;;
 
 let child_scope_factory () = Eio.Fiber.get child_scope_factory_key
-let with_agent_scope scope run = Eio.Fiber.with_binding agent_scope_key scope run
+let with_agent_scope scope run =
+  (* A child factory is owned by the delegating tool. A fresh tool in
+     the child will install a factory of its own. *)
+  Eio.Fiber.without_binding child_scope_factory_key (fun () ->
+    Eio.Fiber.with_binding agent_scope_key scope run)
+;;
 let agent_scope () = Eio.Fiber.get agent_scope_key
 
 let with_provider_attempt provider run =
@@ -49,3 +54,12 @@ let settle_tool_observers invocation =
   match bus_observer (),Tool_contract.Invocation.occurrence invocation with
   | Some observer,Some occurrence -> observer.settled_observers occurrence
   | None,_ | Some _,None -> ()
+
+let without_parent_run run =
+  Eio.Fiber.without_binding agent_scope_key @@ fun () ->
+  Eio.Fiber.without_binding provider_attempt_key @@ fun () ->
+  Eio.Fiber.without_binding resume_once_key @@ fun () ->
+  match child_scope_factory () with
+  | Some _ -> run ()
+  | None -> Eio.Fiber.without_binding bus_observer_key run
+;;

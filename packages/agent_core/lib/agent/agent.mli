@@ -36,7 +36,9 @@ type checkpoint_snapshot = Agent_types.checkpoint_snapshot =
 type checkpoint_sink = Agent_types.checkpoint_sink
 (** Input-wait changes hold the Agent state lock through this callback and
     install their candidate only after [Ok ()]. Do not re-enter the same
-    Agent's checkpoint or mutating APIs. With no sink, changes are in-memory.
+    Agent's checkpoint or mutating APIs. Without a caller sink, a running
+    journal covers its own input transitions. A reply outside the owning
+    invocation is in-memory only.
     A callback reporting an uncertain write must preserve that uncertainty;
     [Error] does not prove its external storage was untouched. *)
 

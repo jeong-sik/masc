@@ -709,3 +709,82 @@ Theorem after_save read_locked : view None read_locked = read_locked tt.
 Proof. reflexivity. Qed.
 End Copy.
 End Fork.
+
+Module Authority.
+
+Inductive use := Pipeline | Reply | Delegate.
+Section Caller.
+Context {Token : Type}.
+Variable same : Token -> Token -> bool.
+
+(** The active token is held in the agent, the calling token in the
+    fiber. Only a direct internal pipeline can use a journal without a
+    public invocation on either side. *)
+Definition permitted (purpose : use) (active calling : option Token) :=
+  match active, calling with
+  | Some expected, Some current => same expected current
+  | None, None => match purpose with Pipeline => true | Reply | Delegate => false end
+  | Some _, None | None, Some _ => false
+  end.
+
+Context {Sink Journal : Type}.
+Inductive target := Memory | Caller (sink : Sink) | Durable (journal : Journal).
+
+Definition destination purpose active calling (sink : option Sink) (journal : option Journal) :=
+  match sink with
+  | Some explicit => Caller explicit
+  | None =>
+    match journal with
+    | Some scope => if permitted purpose active calling then Durable scope else Memory
+    | None => Memory
+    end
+  end.
+
+Theorem explicit_only purpose active calling sink journal :
+  destination purpose active calling (Some sink) journal = Caller sink.
+Proof. reflexivity. Qed.
+
+Theorem durable_iff purpose active calling sink journal scope :
+  destination purpose active calling sink journal = Durable scope <->
+  sink = None /\ journal = Some scope /\ permitted purpose active calling = true.
+Proof.
+  destruct sink, journal, (permitted purpose active calling) eqn:P;
+    cbn [destination]; try rewrite P; intuition congruence.
+Qed.
+
+Hypothesis eq_spec : forall x y, same x y = true <-> x = y.
+
+Theorem public_use_iff purpose active calling :
+  purpose <> Pipeline ->
+  (permitted purpose active calling = true <->
+   exists owner, active = Some owner /\ calling = Some owner).
+Proof.
+  intro Public. destruct active as [a|], calling as [b|]; cbn [permitted].
+  - rewrite eq_spec. split.
+    + intros ->. exists b. auto.
+    + intros [t [A B]]. congruence.
+  - split; [discriminate|]. intros [t [_ H]]. discriminate.
+  - split; [discriminate|]. intros [t [H _]]. discriminate.
+  - destruct purpose; try contradiction; split; try discriminate;
+      intros [t [H _]]; discriminate.
+Qed.
+
+Theorem reply_requires_owner active calling sink journal scope :
+  destination Reply active calling sink journal = Durable scope ->
+  exists owner, active = Some owner /\ calling = Some owner.
+Proof.
+  rewrite durable_iff. intros [_ [_ H]].
+  assert (N : Reply <> Pipeline) by discriminate.
+  exact (proj1 (public_use_iff Reply active calling N) H).
+Qed.
+
+Theorem foreign_or_expired purpose active caller scope :
+  active <> Some caller ->
+  destination purpose active (Some caller) None (Some scope) = Memory.
+Proof.
+  intro H. destruct active as [owner|]; [|reflexivity].
+  cbn [destination permitted]. destruct (same owner caller) eqn:E; [|reflexivity].
+  apply eq_spec in E. congruence.
+Qed.
+End Caller.
+End Authority.

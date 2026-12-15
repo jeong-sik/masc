@@ -111,3 +111,23 @@ module Fork :
 
   val view : 'a1 option -> (unit -> 'a1) -> 'a1
  end
+
+module Authority :
+ sig
+  type use =
+  | Pipeline
+  | Reply
+  | Delegate
+
+  val permitted :
+    ('a1 -> 'a1 -> bool) -> use -> 'a1 option -> 'a1 option -> bool
+
+  type ('sink, 'journal) target =
+  | Memory
+  | Caller of 'sink
+  | Durable of 'journal
+
+  val destination :
+    ('a1 -> 'a1 -> bool) -> use -> 'a1 option -> 'a1 option -> 'a2 option ->
+    'a3 option -> ('a2, 'a3) target
+ end

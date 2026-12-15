@@ -2465,8 +2465,10 @@ class AirEngine:
         # Only a live clock sample beyond the first note proves that the song
         # aired. A later clock rollback must not erase that evidence on skip.
         intro = self._station_intros.get(ch.id)
+        cue = self.music.library.get(cur["audio_file"]) if cur else None
         if (cur and self._heard_songs.get(ch.id) != cur["id"] and playing_at(cur, now)
-                and (cur["kind"] == SegmentKind.TRACK or (intro and intro[0] == cur["id"]))
+                and (cur["kind"] == SegmentKind.TRACK or (intro and intro[0] == cur["id"])
+                     or (cue and cue.kind is MusicKind.SIGNAL))
                 and self.store.observe_song(cur, now)):
             self._heard_songs[ch.id] = cur["id"]
 

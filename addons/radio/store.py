@@ -2229,9 +2229,13 @@ class RadioStore:
         )
 
     def issued_music(self, segment_id: str) -> tuple[float, str | None] | None:
+        """Issued onset and master. Signals have no spoken introduction."""
         row = self.db.execute(
-            """SELECT i.music_at, p.original_sha256 FROM interludes i JOIN station_plays p USING(segment_id)
-               WHERE i.segment_id=? AND p.category='original'""", (segment_id,),
+            """SELECT CASE p.category WHEN 'signal' THEN s.started_at ELSE i.music_at END, p.original_sha256
+               FROM station_plays p JOIN segments s ON s.id=p.segment_id
+               LEFT JOIN interludes i ON i.segment_id=p.segment_id
+               WHERE p.segment_id=? AND ((p.category='original' AND i.music_at IS NOT NULL)
+                                     OR (p.category='signal' AND s.started_at IS NOT NULL))""", (segment_id,),
         ).fetchone()
         return (row[0], row[1]) if row else None
 

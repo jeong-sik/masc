@@ -152,6 +152,33 @@ sha256 = "{self.signal}"
         self.store.finish_segment(first["id"], SegmentStatus.SKIPPED, self.now)
         self.assertEqual((await self.at(self.now + 10))["title"], first["title"])
 
+    async def test_heard_signal_survives_restart_and_skip_before_its_start_time(self):
+        self.limit_songs("one_play_per_day = true")
+        start = _kst_ts(16, 20)
+        first = await self.at(start)
+        self.assertIsNone(self.store.heard_song(first["id"]))
+        await self.at(start + 15)
+        await self.air.shutdown()
+        await self.boot()
+        self.now = start - 15
+        self.air.reconcile_on_boot()
+        await self.air.control(actor=None, command=ControlCommand.SKIP, channel="cinema")
+        self.assertEqual(self.store.get_segment(first["id"])["ends_at"], start + 15)
+        self.assertEqual((await self.at(start + 20))["title"], "Usual")
+
+    async def test_return_to_first_beat_cannot_cut_off_heard_signal_history(self):
+        self.limit_songs("one_play_per_day = true")
+        start = _kst_ts(16, 20)
+        first = await self.at(start)
+        await self.at(start + 1)
+        self.now = start
+        await self.talk()
+        cut = self.store.get_segment(first["id"])["ends_at"]
+        self.assertEqual(cut, start + 1.5)
+        line = await self.at(cut)
+        self.assertEqual(line["speaker"], "host-b")
+        self.assertEqual((await self.at(line["ends_at"]))["title"], "Usual")
+
     async def test_the_same_master_cannot_appear_twice_in_one_channels_signal_list(self):
         self.listing.write_text(self.plan + f"""
 [[signal]]

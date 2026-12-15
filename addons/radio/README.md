@@ -546,7 +546,8 @@ when all are resting.
 
 Signal audio starts on its first beat. Even a partial play counts if the clock
 advanced. The master digest links each play to the same recording in announced
-station music and listener alternatives. When loading the manifest the clock
+station music and in listener alternatives under `station_music = "on_failure"`.
+When loading the manifest the clock
 also credits older signal plays whose exact cached filename matches a verified
 entry. The filename incorporates the approved digest. The clock never infers
 identity from a title. While waiting for a panel response or the host's return

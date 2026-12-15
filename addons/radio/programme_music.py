@@ -181,6 +181,10 @@ class ProgrammeMusic:
             return now
         end = max(now, segment["ends_at"])
         if cue := self.library.get(segment.get("audio_file")):
+            # The scheduled exit and the actual cut must agree even when
+            # the clock returns to beat zero after sound already went out.
+            if cue.kind is MusicKind.SIGNAL and (heard := self.store.heard_song(segment["id"])) is not None:
+                now = max(now, heard)
             return min(end, cue.handoff(segment["started_at"], now))
         return end
 

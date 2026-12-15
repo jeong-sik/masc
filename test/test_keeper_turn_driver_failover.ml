@@ -935,6 +935,32 @@ let test_a_resumed_operator_walk_reaches_the_failed_runtime_after_the_spare () =
     Alcotest.(check (list string)) "a resting spare goes behind the failed runtime"
       [ "own_b.wide_model"; "own_a.wide_model"; "spare_c.wide_model" ] (resumed ()))
 
+(* Gate admission restores the saved suffix after the operator may have
+   removed the spare. Its binding remains live for other assignments. *)
+let test_a_gate_retry_cannot_restore_a_removed_spare () =
+  with_spare_lane (fun () ->
+    let hint =
+      Driver.restore_deferred_runtime_lane ~assignment_id:"mine"
+        ~failed_runtime_id:"own_a.wide_model" ~next_runtime_id:"spare_c.wide_model"
+        ~later_runtime_ids:[ "own_b.wide_model" ] ~failure:(retryable_network_error "own_a failed")
+    in
+    let resume () =
+      Driver.resumed_runtime_lane ~keeper_name:"failover-test" ~spill:Runtime.Operator_keeper_spill
+        ~now:(Unix.gettimeofday ()) hint
+    in
+    Alcotest.(check (list string)) "the saved spare leads while admitted"
+      [ "spare_c.wide_model"; "own_b.wide_model"; "own_a.wide_model" ]
+      (Driver.resumed_walk_ids (resume ()));
+    Runtime_config_text.update_runtime_scalar_text runtime_toml_spare_lane
+      ~key:"spare" ~runtime_id:None |> Result.get_ok |> reload_runtime_config;
+    Alcotest.(check bool) "only the spare setting changed" true
+      (Option.is_some (Runtime.get_runtime_by_id "spare_c.wide_model"));
+    let resumed = resume () in
+    Alcotest.(check (list string)) "the Gate's saved suffix is intact"
+      [ "spare_c.wide_model"; "own_b.wide_model" ] (Driver.deferred_runtime_ids resumed);
+    Alcotest.(check (list string)) "only the surviving suffix leads the resumed walk"
+      [ "own_b.wide_model"; "own_a.wide_model" ] (Driver.resumed_walk_ids resumed))
+
 (* While an own candidate stands ahead of a spare one, an image turn does not
    lead with that spare candidate. *)
 let test_an_image_turn_does_not_lead_with_a_spare_behind_an_own_candidate () =
@@ -12280,6 +12306,8 @@ let () =
             test_run_named_spills_only_for_an_operator_turn
         ; Alcotest.test_case "a spare candidate serves while every own candidate rests" `Quick
             test_a_spare_candidate_serves_while_every_own_candidate_rests
+        ; Alcotest.test_case "a Gate retry cannot restore a removed spare"
+            `Quick test_a_gate_retry_cannot_restore_a_removed_spare
         ; Alcotest.test_case "a marked own candidate stays ahead of the spare" `Quick
             test_a_marked_own_candidate_stays_ahead_of_the_spare
         ; Alcotest.test_case "a resumed operator walk reaches the failed runtime after the spare"

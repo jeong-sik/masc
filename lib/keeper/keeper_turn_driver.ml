@@ -398,20 +398,29 @@ let quota_ordered_runtime_ids ~now ~walk runtime_ids =
    follow in declared order, and the runtime that failed goes after all of
    them: the input is not handed straight back to it, and the walk still
    reaches it. An assignment that resolves to no lane adds nothing to the
-   hint. An operator Keeper's walk reads the lane with the spare candidates
-   after it ([Runtime.lane_walk]), so an untried spare candidate also comes
-   before the runtime that failed. *)
+   hint. A Gate can keep a hint across a spare edit. Keep the recorded
+   suffix intact, but only let it order candidates the operator Keeper's
+   walk still admits, even when a removed spare is still a live binding. *)
 let resumed_walk_order ?keeper_name ~spill hint =
-  let lane =
+  let saved = deferred_runtime_ids hint in
+  let candidates =
     match Runtime.resolve_assignment hint.assignment_id with
-    | `Lane lane -> Runtime_lane.walk_ids (Runtime.lane_walk ?keeper_name ~spill lane)
-    | `Missing | `Unavailable _ -> []
+    | `Missing | `Unavailable _ -> saved
+    | `Lane lane ->
+      let current = Runtime_lane.walk_ids (Runtime.lane_walk ?keeper_name ~spill lane) in
+      let suffix =
+        match spill with
+        | Runtime.Own_assignment_only -> saved
+        | Runtime.Operator_keeper_spill ->
+          List.filter (fun id -> List.exists (String.equal id) current) saved
+      in
+      suffix @ current
   in
   let named =
     List.fold_left
       (fun named id -> if List.exists (String.equal id) named then named else id :: named)
       []
-      (deferred_runtime_ids hint @ lane)
+      candidates
     |> List.rev
   in
   let placed wanted =

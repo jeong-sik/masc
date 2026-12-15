@@ -1418,11 +1418,11 @@ class RadioStore:
         """Close out expired or corrupt PLAYING segments left behind by a previous crash."""
         with self.transaction():
             cur1 = self.db.execute(
-                "UPDATE segments SET status = ? WHERE status = ? AND ends_at IS NOT NULL AND ends_at <= ?",
+                "UPDATE segments SET status = ? WHERE status = ? AND started_at IS NOT NULL AND ends_at <= ?",
                 (SegmentStatus.FINISHED.value, SegmentStatus.PLAYING.value, now),
             )
             cur2 = self.db.execute(
-                "UPDATE segments SET status = ?, ends_at = ? WHERE status = ? AND ends_at IS NULL",
+                "UPDATE segments SET status = ?, ends_at = ? WHERE status = ? AND (started_at IS NULL OR ends_at IS NULL)",
                 (SegmentStatus.FAILED.value, now, SegmentStatus.PLAYING.value),
             )
             return cur1.rowcount + cur2.rowcount
@@ -1527,7 +1527,9 @@ class RadioStore:
     def break_music_due(self, channel: str, programme_key: str, *, repeat: bool,
                         playing_id: str | None = None) -> bool:
         row = self._last_start(channel)
-        if not row or row["programme_key"] != programme_key or row["category"] not in ("bumper", "promo", "ad", "campaign"):
+        if not row or row["started_at"] is None or row["ends_at"] is None:
+            return False
+        if row["programme_key"] != programme_key or row["category"] not in ("bumper", "promo", "ad", "campaign"):
             return False
         # A preview may project the natural end of exactly the current notice.
         if playing_id is not None:
@@ -1540,7 +1542,9 @@ class RadioStore:
     def _theme_played(self, channel: str, programme_key: str | None, row: sqlite3.Row | None) -> bool:
         if not row or row["programme_key"] != programme_key:
             return False
-        if row["ends_at"] is not None:
+        # A failed item with no start time cannot establish playback or
+        # erase the last audible theme that preceded it.
+        if row["started_at"] is not None and row["ends_at"] is not None:
             if row["kind"] != SegmentKind.SPOT and row["ends_at"] > row["started_at"]:
                 return False
             if row["music_at"] is not None and row["music_at"] < row["ends_at"]:

@@ -4421,6 +4421,33 @@ models = ["runtime", "eleven_flash_v2_5"]
             self.assertEqual(self.store.current_segment("main")["title"], "Station notice")
             self.assertEqual((await self._next_break())["title"], "Our instrumental" if heard else "Station notice")
 
+    async def test_single_theme_keeps_the_clock_running_after_a_missing_start(self):
+        self._single_theme()
+        await self.air.tick(self.now)
+        self.assertEqual((await self._next_break())["title"], "Our instrumental")
+        await self.air.speak(actor="host-a", text="Back on air", consent=True)
+        voice = await self._next_break()
+        self.assertEqual(voice["speaker"], "host-a")
+        self.store.db.execute("UPDATE segments SET started_at=NULL WHERE id=?", (voice["id"],))
+        self.now += 1
+        await self.air.tick(self.now)
+        self.assertEqual(self.store.get_segment(voice["id"])["status"], "failed")
+        self.assertEqual(self.store.current_segment("main")["title"], "Station notice")
+        self.assertEqual((await self._next_break())["title"], "Station notice")
+
+    async def test_single_theme_reconciles_an_unstarted_transition_on_boot(self):
+        self._single_theme()
+        await self.air.tick(self.now)
+        theme = await self._next_break()
+        self.assertEqual(theme["title"], "Our instrumental")
+        self.store.db.execute("UPDATE segments SET started_at=NULL WHERE id=?", (theme["id"],))
+        self.now += 1
+        self.air.reconcile_on_boot(self.now)
+        self.assertEqual(self.store.get_segment(theme["id"])["status"], "failed")
+        await self.air.tick(self.now)
+        self.assertEqual(self.store.current_segment("main")["title"], "Station notice")
+        self.assertEqual((await self._next_break())["title"], "Our instrumental")
+
     async def test_single_theme_still_covers_a_missing_announcement(self):
         self._single_theme()
         await self.air.tick(self.now)

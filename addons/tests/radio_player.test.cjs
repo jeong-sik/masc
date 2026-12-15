@@ -2252,7 +2252,7 @@ test("an abandoned MusicKit queue uses the current embed until the old call sett
 
 function videoReceiver(options = {}) {
   const loads = [], seeks = [], stops = [], destroyed = [];
-  let at = 0, loaded = 0, events, state = -1;
+  let at = 0, loaded = 0, events, reportedVideo, state = -1;
   function signal(data) {
     state = data;
     events.onStateChange({ data });
@@ -2277,6 +2277,7 @@ function videoReceiver(options = {}) {
         getCurrentTime() { return at; }
         getVideoLoadedFraction() { return loaded; }
         getPlayerState() { return state; }
+        getVideoData() { return { video_id: reportedVideo }; }
         seekTo(seconds, ahead) {
           seeks.push([seconds, ahead]);
           // Some players post a second state change after accepting a seek.
@@ -2292,6 +2293,8 @@ function videoReceiver(options = {}) {
     buffer() { signal(3); },
     loaded(fraction) { loaded = fraction; },
     unstarted() { signal(-1); },
+    cued() { signal(5); },
+    reportVideo(id) { reportedVideo = id; },
     pause() { signal(2); },
     blocked() { events.onAutoplayBlocked(); },
     position(seconds) { at = seconds; },
@@ -2353,6 +2356,283 @@ test("video visibility uses a permitted feature immediately and returns after it
   r.radio.sync(withPromos(54, item));
   await flush();
   assert.deepEqual(r.loads, [66]);
+});
+
+function timedVideoView(t) {
+  const timers = new Map();
+  const r = viewReceiver(t, { timers: {
+    setTimeout(fn, ms) { timers.set(fn, ms); return fn; },
+    clearTimeout(fn) { timers.delete(fn); },
+  } });
+  // Snapshot callbacks too, so tests can fire a late callback after cancellation.
+  function until(ms) {
+    const due = [...timers].filter(([, delay]) => delay <= ms);
+    return async () => {
+      r.advance(ms / 1000);
+      for (const [fn] of due) {
+        timers.delete(fn);
+        fn();
+      }
+      await flush();
+    };
+  }
+  return { ...r, until };
+}
+
+test("unstarted video after a tab return yields to the next complete feature without replaying the last", async t => {
+  const r = timedVideoView(t);
+  const song = n => withPromos(n, { track: onScreenSong(), station_fallback: null });
+  r.hide();
+  r.radio.sync(song(89));
+  await flush();
+  assert.match(r.audio.src, /b{64}/);
+  r.audio.readyState = 4;
+  r.audio.duration = 24;
+  r.show();
+  r.radio.sync(song(89));
+  r.advance(24);
+  r.audio.currentTime = 24;
+  r.audio.onended();
+  r.radio.sync(song(65));
+  await flush();
+  assert.deepEqual(r.loads, [55]);
+  r.unstarted();
+  r.position(55); // The requested offset alone is not evidence of playback.
+  const late = r.until(8000);
+  await r.until(3000)();
+  assert.match(r.audio.src, /c{64}/);
+  assert.deepEqual(r.audio.plays, [0, 0]);
+  await late();
+  assert.deepEqual(r.audio.plays, [0, 0]);
+});
+
+test("unstarted video rechecks the next full feature at handoff without another poll", async t => {
+  for (const [remaining, expected] of [[28, "b"], [27, "c"], [26, null], [10, null]]) {
+    const r = timedVideoView(t);
+    const song = withPromos(remaining, { track: onScreenSong(), station_fallback: null, text: "Listen for the turn." });
+    // At the tail a joining signal is available, but cannot justify an early switch.
+    if (remaining === 10) song.playing.station_promos[0].seconds = 7;
+    r.radio.sync(song);
+    await flush();
+    assert.equal(r.elements["np-text"].hidden, false);
+    r.unstarted();
+    await r.until(3000)();
+    if (expected) {
+      assert.equal(r.audio.src, "/interval/" + expected.repeat(64) + ".mp3");
+      assert.equal(r.elements["np-title"].textContent, "Listening " + expected);
+      assert.equal(r.elements["np-text"].hidden, true);
+    } else {
+      assert.deepEqual(r.audio.plays, []);
+      assert.deepEqual(r.stops, []);
+      assert.equal(r.signals.length, 0);
+    }
+  }
+});
+
+test("unstarted video prefers the same recording at its live position over a feature", async t => {
+  const r = timedVideoView(t);
+  const audio_url = "/track/local:abcdefgh";
+  r.radio.sync(withPromos(78, { track: { ...onScreenSong(), alternatives: [{ audio_url }] } }));
+  await flush();
+  r.unstarted();
+  await r.until(3000)();
+  assert.equal(r.audio.src, audio_url);
+  assert.deepEqual(r.audio.plays, [45]);
+});
+
+test("unstarted video keeps the ordinary deadline when no progress follows buffering", async t => {
+  const r = timedVideoView(t);
+  r.radio.sync(withPromos(78, { track: onScreenSong(), station_fallback: null }));
+  await flush();
+  r.unstarted();
+  r.buffer();
+  r.unstarted();
+  await r.until(8000)();
+  assert.deepEqual(r.audio.plays, [0]);
+});
+
+test("unstarted video still allows a connecting or playing original its normal wait", async t => {
+  for (const mode of ["no-event", "data", "buffer", "brief-buffer", "playing", "paused", "muted", "return", "choice"]) {
+    const r = timedVideoView(t);
+    const item = withPromos(78, { track: onScreenSong(), station_fallback: null });
+    r.radio.sync(item);
+    await flush();
+    if (mode !== "no-event") r.unstarted();
+    const late = r.until(3000);
+    if (mode === "data") r.loaded(0.2);
+    if (mode === "buffer" || mode === "brief-buffer") r.buffer();
+    if (mode === "brief-buffer") r.unstarted();
+    if (mode === "playing") r.playing(42);
+    if (mode === "paused") r.pause();
+    if (mode === "muted") r.radio.toggleMute();
+    if (mode === "return") r.radio.onVisible();
+    if (mode === "choice") r.listening.select("youtube");
+    await late();
+    assert.deepEqual(r.audio.plays, [], mode);
+    assert.deepEqual(r.stops, [], mode);
+  }
+});
+
+test("unstarted video remembers a transient load, a cued frame or a changed video", async t => {
+  for (const at of ["first", "repeated", "poll", "cued", "before", "different"]) {
+    const r = timedVideoView(t);
+    const state = withPromos(78, { track: onScreenSong(), station_fallback: null });
+    r.radio.sync(state);
+    await flush();
+    if (at === "before") r.cued();
+    if (at === "first") r.loaded(0.25);
+    r.unstarted();
+    if (at === "repeated" || at === "poll") r.loaded(0.25);
+    if (at === "repeated") r.unstarted();
+    if (at === "poll") r.radio.sync({ ...state });
+    if (at === "cued") r.cued();
+    r.loaded(0);
+    r.unstarted();
+    if (at === "different") r.reportVideo("Y".repeat(11));
+    await r.until(3000)();
+    assert.deepEqual(r.audio.plays, [], at);
+    assert.deepEqual(r.stops, [], at);
+  }
+});
+
+test("unstarted video requires an audible destination at handoff", async t => {
+  for (const scenario of ["muted", "zero", "copy"]) {
+    const r = timedVideoView(t);
+    const track = onScreenSong();
+    if (scenario === "copy") track.alternatives = [{ audio_url: "/track/local:abcdefgh" }];
+    r.radio.sync(withPromos(78, { track, station_fallback: null }));
+    await flush();
+    r.unstarted();
+    if (scenario === "zero") r.mixer.setLevel("station", 0);
+    else r.mixer.toggleMute("station");
+    await r.until(3000)();
+    assert.deepEqual(r.audio.plays, scenario === "copy" ? [45] : [], scenario);
+    if (scenario !== "copy") assert.deepEqual(r.stops, []);
+  }
+});
+
+test("unstarted video can recover once if its unheard alternative stalls or disappears", async t => {
+  for (const type of ["feature", "copy"]) {
+    for (const fault of ["stall", "failed", "withdrawn", "unoffered"]) {
+      const r = timedVideoView(t);
+      const live = withPromos(78, { track: onScreenSong(), station_fallback: null });
+      live.playing.station_promos.length = type === "feature" ? 1 : 0;
+      if (type === "copy") live.playing.track.alternatives = [{ audio_url: "/track/local:abcdefgh" }];
+      r.radio.sync(live);
+      await flush();
+      r.audio.readyState = 0;
+      r.unstarted();
+      await r.until(3000)();
+      assert.match(r.audio.src, type === "copy" ? /abcdefgh/ : /b{64}/);
+      const stale = r.audio.onerror;
+      if (fault === "withdrawn" || fault === "unoffered") {
+        const next = withPromos(75, { track: onScreenSong(), station_promos: [], station_fallback: null });
+        if (fault === "unoffered") delete next.playing.station_fallback;
+        r.radio.sync(next);
+      } else if (fault === "failed") r.audio.onerror();
+      else await r.until(8000)();
+      await flush();
+      assert.deepEqual(r.loads, [42, fault === "stall" ? 53 : 45], type + " " + fault);
+      stale();
+      r.unstarted();
+      await r.until(3000)();
+      assert.equal(r.loads.length, 2);
+      assert.deepEqual(r.audio.plays, []);
+    }
+  }
+});
+
+test("unstarted video retry needs the matching original on a fresh origin snapshot", async t => {
+  for (const mode of ["relay", "revoked", "new-video"]) {
+    const r = timedVideoView(t);
+    const item = withPromos(78, { track: onScreenSong(), station_fallback: null });
+    r.radio.sync(item);
+    await flush();
+    r.audio.readyState = 0;
+    r.unstarted();
+    await r.until(3000)();
+    const failed = r.audio.onerror;
+    const next = withPromos(75, { track: onScreenSong(), station_promos: [] });
+    delete next.playing.station_fallback;
+    if (mode === "relay") next.continuity = true;
+    if (mode === "revoked") delete next.playing.track.video;
+    if (mode === "new-video") next.playing.track.video = "Y".repeat(11);
+    r.radio.sync(next);
+    await flush();
+    failed();
+    await flush();
+    if (mode === "new-video") assert.deepEqual(r.loads, [42, 45]);
+    else assert.deepEqual(r.loads, [42], mode);
+    assert.deepEqual(r.audio.plays, []);
+  }
+});
+
+test("unstarted video can retry behind an unheard feature even after a previous station recording ended", async t => {
+  for (const fault of ["stall", "withdrawn", "error"]) {
+    const r = timedVideoView(t);
+    function slot(remaining) {
+      const state = withPromos(remaining, { track: onScreenSong() });
+      state.playing.station_fallback.seconds = 20;
+      state.playing.station_promos.length = 1;
+      return state;
+    }
+    r.hide();
+    r.audio.readyState = 4;
+    r.audio.duration = 20;
+    r.radio.sync(slot(110));
+    await flush();
+    assert.equal(r.audio.src, original.audio_url);
+    r.advance(5);
+    r.audio.currentTime = 5;
+    r.show();
+    r.radio.sync(slot(105));
+    await flush();
+    assert.deepEqual(r.audio.plays, [0]);
+    r.advance(15);
+    r.audio.currentTime = 20;
+    r.audio.readyState = 0;
+    r.audio.onended();
+    r.radio.sync(slot(90));
+    await flush();
+    assert.deepEqual(r.loads, [30]);
+    r.unstarted();
+    await r.until(3000)();
+    assert.match(r.audio.src, /b{64}/);
+    if (fault === "stall") await r.until(8000)();
+    else if (fault === "error") r.audio.onerror();
+    else {
+      const later = slot(87);
+      later.playing.station_promos = [];
+      r.radio.sync(later);
+    }
+    await flush();
+    assert.deepEqual(r.loads, [30, fault === "stall" ? 41 : 33], fault);
+    assert.deepEqual(r.audio.plays, [0], "a completed file must not restart");
+  }
+});
+
+test("unstarted video preserves the chosen player, original-only request and the broadcast cut", async t => {
+  for (const mode of ["chosen", "request", "pending", "withdrawn", "short", "feature", "speech", "next"]) {
+    const r = timedVideoView(t);
+    const song = n => withPromos(n, { track: onScreenSong(), station_fallback: null });
+    if (mode === "chosen") r.listening.select("youtube");
+    const live = mode === "request" ? track("request", onScreenSong()) : song(mode === "short" ? 25 : 78);
+    if (mode === "pending") live.playing.station_fallback_pending = true;
+    if (mode === "feature") live.playing.station_promos = [];
+    r.radio.sync(live);
+    await flush();
+    r.unstarted();
+    const late = r.until(3000);
+    if (mode === "withdrawn") r.radio.sync(withPromos(78, { track: onScreenSong(), station_fallback: null, station_promos: [] }));
+    if (mode === "speech") r.radio.sync({ state: "live", playing: voice(19, 1) });
+    if (mode === "next") r.radio.sync(withPromos(78, { id: "next", track: onScreenSong(), station_fallback: null }));
+    await flush();
+    if (mode === "speech") r.decodes.shift()(speech(19));
+    await late();
+    assert.deepEqual(r.audio.plays, [], mode);
+    assert.equal(r.signals.length, 0, mode);
+    if (mode === "speech") assert.equal(r.starts.length, 1);
+  }
 });
 
 test("video visibility holds a chosen video and original-only request until a fresh visible slot", async t => {

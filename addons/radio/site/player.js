@@ -25,6 +25,7 @@
   const VOICE_FETCH_TIMEOUT_MS = 12000;
   const VOICE_CACHE_MAX = 4;
   const PROVIDER_READY_MS = 8000;
+  const UNSTARTED_VIDEO_MS = 3000;
 
   let tuned = false;
   let awaitingTuneAt = null;
@@ -1021,16 +1022,17 @@
     }
   }
 
-  function previousVideoEvent(ev) {
+  function differentVideo(player) {
     if (!ytVideoId) return false;
     try {
-      const video = ev?.target?.getVideoData?.()?.video_id;
+      const video = player?.getVideoData?.()?.video_id;
       return Boolean(video && video !== ytVideoId);
     } catch (_) { return false; }
   }
 
   function refreshYouTubeClock(source, restoring) {
     if (activeSource !== "youtube" || ytWaitingForView) return;
+    observeVideoStartup(ytPlayer);
     // A delayed poll of this song cannot extend its scheduled cut.
     const previous = !restoring && Number.isFinite(source.ends_at) ? ytClock : null;
     ytClock = playbackClock(source, lastSyncAt, lastSyncExtraDrift, previous);
@@ -1170,7 +1172,35 @@
 
   function clearYouTubeBufferWatch() {
     if (ytBufferWatch) window.clearTimeout(ytBufferWatch.timer);
+    if (ytBufferWatch?.idleTimer != null) window.clearTimeout(ytBufferWatch.idleTimer);
     ytBufferWatch = null;
+  }
+
+  // Only the provider's explicit UNSTARTED event qualifies. A cold API,
+  // normal buffering and a seek keep the original eight-second check.
+  function observeVideoStartup(player, state) {
+    const watch = ytBufferWatch;
+    if (!watch?.idlePossible || watch.player !== player || watch.timer === null) return;
+    if ((state !== undefined && state !== window.YT.PlayerState.UNSTARTED) || youtubeLoadedFraction(player) > 0) {
+      watch.idlePossible = false;
+      return;
+    }
+    if (state === undefined || watch.idleTimer != null || currentYouTubeRetry()) return;
+    watch.idleTimer = window.setTimeout(() => {
+      if (watch !== ytBufferWatch || !watch.idlePossible || watch.timer === null || watch.mySeq !== seq || player !== ytPlayer
+          || !tuned || activeSource !== "youtube" || !ytClock || awaitingFirstSnapshot || ytBufferPause?.seq === seq
+          || ytBufferedSeq === seq || ytPlayedSeq === seq || gestureSeq === seq || musicSilent() || !videoVisible()
+          || currentYouTubeRetry() || differentVideo(player)) return;
+      const backup = listening?.idleVideoBackup?.(activeRoute, ytClock.end - ytClock.position());
+      if (!backup || mixer?.gain(backup.bus) === 0) return;
+      try {
+        if (player.getPlayerState() !== window.YT.PlayerState.UNSTARTED
+            || player.getVideoLoadedFraction() !== 0 || player.isMuted() || player.getVolume?.() === 0) return;
+      } catch (_) { return; }
+      const retry = { channel: activeChannelId, id: activeSegId, replace: true, deferred: activeRoute, idleBackup: backup.key };
+      ytRetry = retry;
+      if (!retryPlayer(watch.mySeq) && ytRetry === retry) ytRetry = null;
+    }, UNSTARTED_VIDEO_MS);
   }
 
   // The initial offset can appear before any media arrives. Only use the
@@ -1183,7 +1213,7 @@
     }
     // Before loadVideoById the same iframe can still report the previous attempt.
     const loaded = phase === "starting" ? 0 : youtubeLoadedFraction(player);
-    const watch = { player, mySeq, phase, at, loaded };
+    const watch = { player, mySeq, phase, at, loaded, idlePossible: phase === "starting" };
     ytBufferWatch = watch;
     watch.timer = window.setTimeout(() => {
       if (ytBufferWatch !== watch) return;
@@ -1282,7 +1312,8 @@
               }
               return;
             }
-            if (previousVideoEvent(ev)) return;
+            if (differentVideo(ev?.target)) return;
+            observeVideoStartup(p, ev.data);
             const isPlaying = ev.data === YT.PlayerState.PLAYING;
             // A confirmed resume supersedes the previous pause or prompt even
             // when the tab hid between pressing Play and this callback.
@@ -1357,7 +1388,7 @@
             if (p === ytPlayer) youtubeBlocked(ytLoadSeq);
           },
           onError: (ev) => {
-            if ((settled && (p !== ytPlayer || ytLoadSeq !== seq)) || previousVideoEvent(ev)) return;
+            if ((settled && (p !== ytPlayer || ytLoadSeq !== seq)) || differentVideo(ev?.target)) return;
             clearYouTubeBufferWatch();
             ytPlaying = false;
             if (!settled) {
@@ -3679,6 +3710,7 @@
         channel: activeChannelId,
         videoVisible,
         deferredVideo: sameSong && currentYouTubeRetry()?.deferred,
+        idleBackup: sameSong && currentYouTubeRetry()?.idleBackup,
         continuity: onAir.continuity === true,
         relayFallback,
         relaySignal: relay && joining !== null,

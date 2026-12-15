@@ -336,10 +336,10 @@
     const introduced = once ? !ready.continuity && seg.station_fallback : seg.announced_interval;
     const station = once ? introduced : introduced ?? seg.station_music;
     const pool = originals.filter(item => item.connected);
-    // A copy can start while the station is still verifying a substitute.
-    // Keep the original as its last resort from the first load onward.
-    const retry = once && ready.deferredVideo && preferred === "auto" && !pendingSelection
-      && !completed && !ready.continuity && unavailable.has(ready.deferredVideo)
+    // A finished station master cannot be replayed. A later idle video
+    // can still have a different, unheard feature or original copy to try.
+    const retry = ready.deferredVideo && preferred === "auto" && !pendingSelection
+      && (ready.idleBackup || (once && !completed)) && !ready.continuity && unavailable.has(ready.deferredVideo)
       && pool.find(item => item.key === ready.deferredVideo);
     // A provider-specific preference also allows its own official embed.
     // Automatic selection avoids sending an unconnected listener to a sign-in screen.
@@ -407,7 +407,10 @@
       const features = listenerPromos(seg, ready, slot, left).filter(item => !unavailable.has(item.key));
       const airing = !pendingSelection && features.find(item => item.promo && item.resume);
       const wait = { key: "station:waiting", provider: "station", waiting: true, track: {} };
-      const tail = retry ? [retry, ...features, wait] : [...features, wait];
+      const tail = [...features, wait];
+      // Keep a single original retry behind the specific feature attempting
+      // to take over. Its removal or failure puts the retry back in front.
+      if (retry) tail.splice(tail[0].key === ready.idleBackup ? 1 : 0, 0, retry);
       if (airing) return [airing, ...available, ...permitted, ...tail.filter(item => item !== airing)];
       if (keep) return [...permitted, ...available, ...tail];
       if (checkApple(available)) return [probe];
@@ -415,9 +418,13 @@
     }
     // An original-only request may declare the same recording on Apple.
     // Restore that grant without converting the request into a station slot.
-    if (canCheckApple && !ready.announced && checkApple(pool.filter(item => !unavailable.has(item.key)))) {
+    const available = pool.filter(item => !unavailable.has(item.key));
+    if (canCheckApple && !ready.announced && checkApple(available)) {
       return [probe];
     }
+    // The origin can withdraw the entire station offer while the replacement
+    // loads. Only recordings still declared on this fresh slot are eligible.
+    if (retry) return [...available, retry];
     const ordered = keep ? [...fallback, ...favorites, ...pool, ...originals]
       : preferred === "station" ? [...favorites, ...fallback, ...pool, ...originals]
       : [...favorites, ...pool, ...fallback, ...originals];
@@ -483,6 +490,20 @@
       // A successful local start consumes the deferred retry before the
       // next poll. It cannot make a later, too-long notice fit.
       const backups = others.filter(c => !c.waiting && !c.pendingFallback && c.key !== ready.deferredVideo);
+      // A waiting card, a short joining signal or a substitution must never
+      // shorten the original's startup window. The next feature must fit whole.
+      const next = others[0];
+      if (selected.provider === "youtube" && Object.hasOwn(seg, "station_fallback")
+          && !seg.station_fallback_pending && !ready.continuity) {
+        if (next?.promo) {
+          // The first feature may no longer fit when the startup timer
+          // fires. Keep the station order and the key for the actual retry.
+          selected.idleBackups = others.filter(c => c.promo)
+            .map(c => ({ key: c.key, seconds: c.track.seconds, bus: "station" }));
+        } else if (next?.connected && next.provider !== "youtube") {
+          selected.idleBackups = [{ key: next.key, seconds: 0, bus: "music" }];
+        }
+      }
       selected.startupVideo = others.find(c => c.key === ready.deferredVideo)?.key;
       selected.hasNext = backups.length > 0;
       selected.canWait = others.some(c => c.waiting || c.pendingFallback);
@@ -627,6 +648,11 @@
     slot, choose, failed, reset, render, configure, select, tuneLabel, bindControls, closePanel,
     canSwitchAutomatically(remaining) {
       return preferred === "auto" && !pendingSelection && hasBackup(remaining);
+    },
+    idleVideoBackup(key, remaining) {
+      if (preferred !== "auto" || pendingSelection || selected?.provider !== "youtube"
+          || selected.key !== key || !hasBackup(remaining)) return null;
+      return selected.idleBackups?.find(backup => remaining > backup.seconds) ?? null;
     },
     completeFallback(channel, id, promoKey) {
       // Losing the live feed clears the selector, not a completed recording.

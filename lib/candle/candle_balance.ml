@@ -26,10 +26,19 @@ module Gift_key = struct
 end
 module Gifts = Set.Make (Gift_key)
 
+(* A read or a policy change can advance decay without recording a transfer. *)
+type wallet_clock =
+  { last_event : Candle_time.t
+  ; decayed_through : Candle_time.t
+  }
+
+let record_event ~at keeper clocks =
+  Names.add keeper { last_event = at; decayed_through = at } clocks
+
 type t =
   { balances : int Names.t
   ; decayed : Z.t Names.t
-  ; last_at : Candle_time.t Names.t
+  ; clocks : wallet_clock Names.t
   ; half_life : Candle_decay.half_life option
   ; through_at : Candle_time.t option
   ; issued : Z.t
@@ -99,7 +108,7 @@ let error_to_string = function
       required_milli
 ;;
 
-let empty = { balances = Names.empty; decayed = Names.empty; last_at = Names.empty;
+let empty = { balances = Names.empty; decayed = Names.empty; clocks = Names.empty;
   half_life = None; through_at = None;
   issued = Z.zero; burned = Z.zero; paid_goals = Goals.empty; grants = Grants.empty;
   gifts = Gifts.empty; owned = Names.empty; selections = Names.empty }
@@ -131,7 +140,7 @@ let decayed_milli state ~keeper =
 ;;
 
 let last_event_at state ~keeper =
-  Names.find_opt keeper state.last_at
+  Option.map (fun clock -> clock.last_event) (Names.find_opt keeper state.clocks)
 ;;
 
 type supply_summary =
@@ -176,9 +185,10 @@ let stamp state ~at =
 ;;
 
 let advance_keeper state ~at ~keeper =
-  match Names.find_opt keeper state.last_at with
+  match Names.find_opt keeper state.clocks with
   | None -> Ok state
-  | Some since ->
+  | Some clock ->
+    let since = clock.decayed_through in
     let* half_life = match state.half_life with
       | None -> Error Missing_half_life | Some half_life -> Ok half_life in
     let previous = balance state ~keeper in
@@ -193,7 +203,7 @@ let advance_keeper state ~at ~keeper =
     Ok {state with
       balances = Names.add keeper remaining state.balances;
       decayed;
-      last_at = Names.add keeper at state.last_at;
+      clocks = Names.add keeper { clock with decayed_through = at } state.clocks;
       burned = Z.add state.burned loss}
 ;;
 
@@ -236,7 +246,7 @@ let credit state ~at (payment : Candle_payment.t) =
         else
           add {state with
             balances=Names.add allocation.keeper (current + allocation.amount_milli) state.balances;
-            last_at=Names.add allocation.keeper at state.last_at;
+            clocks=record_event ~at allocation.keeper state.clocks;
             issued=Z.add state.issued (Z.of_int allocation.amount_milli)} rest
     in
     add state payment.allocations)
@@ -260,7 +270,7 @@ let buy_for_inventory state ~at ~keeper ~item ~amount_milli =
     Ok
       { state with
         balances = Names.add keeper (available_milli - amount_milli) state.balances
-      ; last_at = Names.add keeper at state.last_at
+      ; clocks = record_event ~at keeper state.clocks
       ; burned = Z.add state.burned (Z.of_int amount_milli)
       ; owned = Names.add keeper (item :: items) state.owned
       }
@@ -281,7 +291,7 @@ let grant state ~at ~keeper ~amount_milli ~reason =
     Ok
       { state with
         balances = Names.add keeper (current + amount_milli) state.balances
-      ; last_at = Names.add keeper at state.last_at
+      ; clocks = record_event ~at keeper state.clocks
       ; issued = Z.add state.issued (Z.of_int amount_milli)
       ; grants = Grants.add (keeper, reason) state.grants
       }
@@ -311,7 +321,7 @@ let gift state ~at ~from_keeper ~to_keeper ~amount_milli ~reason =
         balances =
           Names.add to_keeper (current + amount_milli)
             (Names.add from_keeper (available_milli - amount_milli) state.balances)
-      ; last_at = Names.add to_keeper at (Names.add from_keeper at state.last_at)
+      ; clocks = state.clocks |> record_event ~at from_keeper |> record_event ~at to_keeper
       ; gifts = Gifts.add (from_keeper, to_keeper, reason, amount_milli) state.gifts
       }
 ;;
@@ -341,7 +351,7 @@ let gift_item state ~at ~from_keeper ~to_keeper ~item =
          | Some (Candle_event.Default | Candle_event.Item _) | None -> choices) in
     Ok
       { state with
-        last_at = Names.add to_keeper at (Names.add from_keeper at state.last_at)
+        clocks = state.clocks |> record_event ~at from_keeper |> record_event ~at to_keeper
       ; owned =
           Names.add to_keeper (item :: to_items)
             (Names.add from_keeper (List.filter ((<>) item) from_items) state.owned)
@@ -438,6 +448,7 @@ let of_events ~at events =
   advance_all state ~at
 
 let decaying_balances state =
-  Names.fold (fun keeper since rows -> (keeper, since, balance state ~keeper) :: rows) state.last_at []
+  Names.fold (fun keeper clock rows ->
+    (keeper, clock.decayed_through, balance state ~keeper) :: rows) state.clocks []
   |> List.rev
 ;;

@@ -826,6 +826,7 @@ let next_backing_entry_id () = Atomic.fetch_and_add backing_entry_id_counter 1
 
 type live_ctx = {
   workspace_config : Workspace_utils.config;
+  candle_request : Graphql_candle.request;
   caller : Auth_gate.authenticated;
   read_cache_stats : (unit -> cache_stats_snapshot) option;
   (* The cost window over the workspace's Keepers, for a window the caller
@@ -1538,6 +1539,7 @@ let make_live_ctx ~(config : Workspace_utils.config) ~caller ?read_cache_stats
   Live
     {
       workspace_config = config;
+      candle_request = Graphql_candle.create_request config;
       caller;
       read_cache_stats;
       keeper_costs;
@@ -15173,7 +15175,7 @@ let candle_query_fields =
   Graphql_candle.make_fields ~authorize:(fun ctx ~parent ~field ->
     match authorize_entry ctx ~parent ~field with
     | Error msg -> Error msg
-    | Ok live -> Ok { Graphql_candle.config = live.workspace_config })
+    | Ok live -> Ok live.candle_request)
 
 let with_lane_cover_generator_for_test ~is_available ~generate f =
   Graphql_patchbay.with_lane_cover_generator_for_test

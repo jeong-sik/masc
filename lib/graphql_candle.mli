@@ -9,12 +9,13 @@
     never overflow 32-bit GraphQL [Int]. Disk reads offload via
     {!Domain_pool_ref.submit_io_or_inline}. *)
 
-type authorized =
-  { config : Workspace.config
-  }
+type request
+val create_request : Workspace.config -> request
+(** Create once per GraphQL request. The first authorized read captures
+    the configuration, ledger and observation time for all Candle fields. *)
 
 val make_fields :
-  authorize:('ctx -> parent:string -> field:string -> (authorized, Gql_field_error.t) result) ->
+  authorize:('ctx -> parent:string -> field:string -> (request, Gql_field_error.t) result) ->
   ('ctx, unit) Gql_field_error.Schema.field list
 (** [make_fields ~authorize] returns [[ candleLedger; goalCandle ]].
     [authorize] must enforce [CanReadState] for [candleLedger] and [CanAdmin]

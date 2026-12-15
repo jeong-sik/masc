@@ -155,6 +155,19 @@ let test_observation_and_nonmoney_events_do_not_change_decay () =
      {Candle_event.at=t1;body=Candle_event.Equipped {keeper="keeper";slot=Keeper_portrait_item.slot item;choice=Candle_event.Default}}] in
   check int "unrelated purchase and equipment do not segment this wallet" 250
     (Candle_balance.balance (fold t2 with_activity) ~keeper:"keeper");
+  let with_new_policy =
+    with_activity @ [{Candle_event.at=t1;body=Candle_event.Half_life_set Candle_decay.Off}]
+  in
+  let after_policy = fold t2 with_new_policy in
+  let last keeper =
+    Option.map Candle_time.to_rfc3339 (Candle_balance.last_event_at after_policy ~keeper)
+  in
+  check (option string) "policy, equipment and reads leave the payment time intact"
+    (Some (Candle_time.to_rfc3339 now)) (last "keeper");
+  check (option string) "the purchase is the other wallet's last event"
+    (Some (Candle_time.to_rfc3339 t1)) (last "other");
+  check int "the policy boundary still closes the preceding decay interval" 500
+    (Candle_balance.balance after_policy ~keeper:"keeper");
   check int "observing never commits a rounding boundary" 250
     (Candle_balance.balance later ~keeper:"keeper");
   check int "earlier projection is immutable" 500 (Candle_balance.balance observed ~keeper:"keeper")

@@ -2,9 +2,27 @@ module Schema = Gql_field_error.Schema
 module Arg = Schema.Arg
 open Result.Syntax
 
-type authorized =
-  { config : Workspace.config
+type snapshot =
+  { cfg : Candle_config.t
+  ; ledger : (Candle_ledger.view, Candle_ledger.read_error) result
+  ; now : float
   }
+
+type request =
+  { config : Workspace.config
+  ; snapshot : snapshot Lazy.t
+  }
+
+let create_request config =
+  let snapshot = lazy (
+    let base_path = config.Workspace.base_path in
+    let cfg = Candle_config.load ~base_path in
+    let ledger = Candle_ledger.read ~base_path in
+    (* Read the clock after the ledger so a just-committed wallet event
+       cannot appear newer than the observation that already includes it. *)
+    { cfg; ledger; now = Time_compat.now () })
+  in
+  { config; snapshot }
 
 let non_blank text =
   let trimmed = String.trim text in
@@ -287,10 +305,8 @@ let empty_event_view ~seq ~at_unix ~at_rfc3339 ~kind =
   ; ev_allocations = []
   }
 
-let read_candle_ledger ~base_path ~limit ~keeper =
-  let now = Time_compat.now () in
+let read_candle_ledger { cfg; ledger; now } ~limit ~keeper =
   let limit = max 1 (min 500 limit) in
-  let cfg = Candle_config.load ~base_path in
   let config_state, disabled_reason, cfg_half_life, pricing_mode =
     match cfg with
     | Candle_config.Off -> Ccs_off, None, None, Cpm_off
@@ -304,7 +320,7 @@ let read_candle_ledger ~base_path ~limit ~keeper =
         in
         Ccs_enabled, None, Some policy.half_life, pricing
   in
-  match Candle_ledger.read ~base_path with
+  match ledger with
   | Error read_err ->
       Ledger_unavailable (Candle_ledger.read_error_to_string read_err)
   | Ok view ->
@@ -853,7 +869,7 @@ let configuration_state_of_goal_obs = function
   | Candle_goal_observation.Off -> Ccs_off
   | Candle_goal_observation.Disabled -> Ccs_disabled
 
-let read_goal_candle ~config ~goal_id ~expected_base_path ~expected_masc_root =
+let read_goal_candle { config; snapshot } ~goal_id ~expected_base_path ~expected_masc_root =
   match non_blank goal_id with
   | None -> Error (Gql_field_error.Failed "goalId must be non-empty")
   | Some goal_id ->
@@ -880,9 +896,9 @@ let read_goal_candle ~config ~goal_id ~expected_base_path ~expected_masc_root =
                    (Workspace.expected_workspace_error_message
                       Workspace.Workspace_precondition_failed))
           | Ok _ ->
+              let { cfg; ledger; now = _ } = Lazy.force snapshot in
               let obs =
-                Candle_goal_observation_reader.read
-                  ~base_path:config.Workspace.base_path ~goal_id
+                Candle_goal_observation_reader.project ~config:cfg ~ledger ~goal_id
               in
               Ok (Goal_observed { go_goal_id = goal_id; go_obs = obs }))
 
@@ -892,7 +908,7 @@ let read_goal_candle ~config ~goal_id ~expected_base_path ~expected_masc_root =
 
 let make_fields (type ctx)
     ~(authorize :
-       ctx -> parent:string -> field:string -> (authorized, Gql_field_error.t) result) :
+       ctx -> parent:string -> field:string -> (request, Gql_field_error.t) result) :
     (ctx, unit) Schema.field list =
   let ledger_state_typ =
     Schema.enum "CandleLedgerState"
@@ -1757,12 +1773,11 @@ let make_fields (type ctx)
       ~args:Arg.[ Arg.arg "limit" ~typ:Arg.int; Arg.arg "keeper" ~typ:Arg.string ]
       ~resolve:(fun info () limit keeper ->
         let* auth = authorize info.ctx ~parent:"Query" ~field:"candleLedger" in
-        let base_path = auth.config.Workspace.base_path in
         let limit = Option.value ~default:100 limit in
         let keeper = Option.bind keeper non_blank in
         let res =
           Domain_pool_ref.submit_io_or_inline ~name:"Graphql_candle.candleLedger"
-            (fun () -> read_candle_ledger ~base_path ~limit ~keeper)
+            (fun () -> read_candle_ledger (Lazy.force auth.snapshot) ~limit ~keeper)
         in
         match res with
         | Ledger_ready view -> Ok (ledger_as_ready view)
@@ -1778,7 +1793,7 @@ let make_fields (type ctx)
       ~resolve:(fun info () goal_id expected_base_path expected_masc_root ->
         let* auth = authorize info.ctx ~parent:"Query" ~field:"goalCandle" in
         let* res =
-          read_goal_candle ~config:auth.config ~goal_id ~expected_base_path
+          read_goal_candle auth ~goal_id ~expected_base_path
             ~expected_masc_root
         in
         match res with

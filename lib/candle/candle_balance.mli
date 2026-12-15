@@ -154,9 +154,10 @@ val replay : Candle_event.t list -> (t, error) result
     event to [at]. {!Candle_decay_basis} carries this state to readers. *)
 
 val decaying_balances : t -> (string * Candle_time.t * int) list
-(** Each Keeper with a balance event, in name order: its name, the time of
-    its last balance event, and its balance right after it. Read on a
-    {!replay} state, these are what {!of_events} decays. *)
+(** Each Keeper with a balance event, in name order, with the time through
+    which decay has been applied and its balance then. Policy changes can
+    advance that time without changing {!last_event_at}. Read on a {!replay}
+    state, these are what {!of_events} decays. *)
 
 val selection : t -> keeper:string -> slot:Keeper_portrait_item.slot -> Candle_event.equipment_choice
 val equipment : t -> keeper:string -> Keeper_portrait_look.equipment

@@ -417,9 +417,13 @@ let test_candle_ledger_populated_and_filters () =
   let open Yojson.Safe.Util in
   let full_q =
     {|{
+      betaWallet: candleLedger(keeper: "beta", limit: 1) {
+        ... on CandleLedgerReady { generatedAtUnix totalEvents balances { keeper } }
+      }
       candleLedger(limit: 50) {
         __typename
         ... on CandleLedgerReady {
+          generatedAtUnix
           ledgerState
           totalEvents
           balanceError
@@ -434,6 +438,7 @@ let test_candle_ledger_populated_and_filters () =
           balances {
             keeper
             balanceMilli
+            lastEventUnix
             decayedMilli
             ownedItems
             equipped { face neck head hand base back }
@@ -457,6 +462,7 @@ let test_candle_ledger_populated_and_filters () =
           }
           recentEvents {
             seq
+            atUnix
             kind
             goalId
             keeper
@@ -477,6 +483,14 @@ let test_candle_ledger_populated_and_filters () =
   let ready = resp |> member "data" |> member "candleLedger" in
   Alcotest.(check string) "ledgerState PRESENT" "PRESENT"
     (ready |> member "ledgerState" |> to_string);
+  let scoped = resp |> member "data" |> member "betaWallet" in
+  Alcotest.(check (float 0.)) "aliases share the ledger observation time"
+    (ready |> member "generatedAtUnix" |> to_float)
+    (scoped |> member "generatedAtUnix" |> to_float);
+  Alcotest.(check int) "limits and filters preserve the ledger count"
+    (ready |> member "totalEvents" |> to_int) (scoped |> member "totalEvents" |> to_int);
+  Alcotest.(check (list string)) "only the scoped alias filters balances" [ "beta" ]
+    (scoped |> member "balances" |> to_list |> List.map (fun row -> member "keeper" row |> to_string));
   Alcotest.(check int) "totalEvents 11" 11
     (ready |> member "totalEvents" |> to_int);
   Alcotest.(check string) "policy ENABLED" "ENABLED"
@@ -505,6 +519,16 @@ let test_candle_ledger_populated_and_filters () =
     (alpha |> member "ownedItems" |> to_list |> List.map to_string);
   Alcotest.(check string) "beta sorted second" "beta"
     (beta |> member "keeper" |> to_string);
+  let transfer_at =
+    ready |> member "recentEvents" |> to_list
+    |> List.find (fun event -> member "kind" event = `String "GIFTED")
+    |> member "atUnix" |> to_float
+  in
+  List.iter
+    (fun row ->
+       Alcotest.(check (float 0.)) "wallet retains the recorded transfer time" transfer_at
+         (member "lastEventUnix" row |> to_float))
+    [alpha; beta];
   Alcotest.(check string) "beta balanceMilli" "1000"
     (beta |> member "balanceMilli" |> to_string);
   (* Diagnostics parity *)

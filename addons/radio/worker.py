@@ -935,7 +935,11 @@ class RadioWorker:
 
         rt = self.air.realtime_status(now, station=st)
         ch_rt = rt["channels"].get(ch.id, {})
-        recap = self.store.panel_recap(ch.id, slot_start, slot_end)
+        # A slot can be reassigned without changing its hours. Only the
+        # current programme supplies the presenter and relief discussion.
+        recap = self.store.panel_recap(
+            ch.id, slot_start, slot_end, airtime_key=self.air._programme_key(ch, now) if show else None,
+        )
         exchange = self._panel_exchange(ch, now, recap, handover)
         conversation = [
             keeper_segment(s)

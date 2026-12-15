@@ -1737,6 +1737,16 @@ guests. The first attempt waits up to five seconds. A retry allows up to
 twenty seconds for the same receipt. Check the current assignment and the
 event ID before acting on any delayed signal.
 
+If Patchbay reports a retained event under a different ID, the original call
+stays unconfirmed on the same cable. The station logs one warning for that
+call and retries under the usual limit. Check `radio_status` with the full
+station view. `station.realtime.receipt_mismatches_pending` counts pending
+calls for which this running station has seen a conflicting receipt. A
+restart clears this diagnostic and preserves the delivery queue. A matching
+receipt settles the call. Expiration or withdrawal can also lower the count.
+Check the host and Radio webhook versions before resending. Check the
+script and playlist separately for the response and actual airtime.
+
 For a slow local operator session, `radio-ctl.py --timeout` applies to the
 workspace check and each HTTP request separately. A failed ownership check
 still stops the command before it reads the session.

@@ -677,6 +677,7 @@ class RadioStore:
 
         self._close_callbacks: list = []
         self._signal_listeners: list = []
+        self._receipt_mismatches: set[str] = set()
         self.controller_generation = 0
         self._checked_controller = 0
         self._return_outputs: dict[str, str] = {}
@@ -4512,6 +4513,25 @@ class RadioStore:
         ).fetchone()
         return int(row["c"]) if row else 0
 
+    def receipt_mismatches_pending(self) -> int:
+        """Count only mismatches still outstanding in this process's outbox."""
+        if self._receipt_mismatches:
+            # Withdrawals and assignment changes can retire calls while HTTP is in flight.
+            self._receipt_mismatches.intersection_update(
+                row["id"] for row in self.db.execute(
+                    "SELECT id FROM signals WHERE delivered_at IS NULL AND terminal_error IS NULL"
+                )
+            )
+        return len(self._receipt_mismatches)
+
+    def note_receipt_mismatch(self, signal_id: str) -> None:
+        if signal_id in self._receipt_mismatches or not self.signal_pending(signal_id):
+            return
+        self.receipt_mismatches_pending()
+        self._receipt_mismatches.add(signal_id)
+        LOG.warning("Patchbay retained a different event ID. Check the MASC and Radio "
+                    "webhook versions before resending. The original delivery remains unconfirmed.")
+
     def controller_attached(self) -> None:
         # Let the normal outbox run the query off the handshake path.
         self.controller_generation += 1
@@ -4699,10 +4719,13 @@ class RadioStore:
 
     def mark_signal_delivered(self, signal_id: str, receipt_id: str, now: float):
         with self.transaction():
-            self.db.execute(
+            settled = self.db.execute(
                 "UPDATE signals SET delivered_at=?, receipt_id=?, terminal_error=NULL " + self._SETTLE_SIGNAL,
                 (now, receipt_id, signal_id, SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER, SignalKind.SHIFT_PREPARE),
-            )
+            ).rowcount
+        if settled and signal_id in self._receipt_mismatches:
+            self._receipt_mismatches.remove(signal_id)
+            LOG.info("Patchbay confirmed a previously mismatched delivery on the original route.")
 
     def defer_signal(self, signal_id: str, until: float):
         """Waiting for a receiver is not a failed delivery attempt."""

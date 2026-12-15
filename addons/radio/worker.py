@@ -74,7 +74,7 @@ from models import (
 )
 from news_wire import (active_sources, article_for_sources, news_loop, notify_desk, retire_news,
                        sources_for_channel, sync_feeds)
-from patchbay_signal import NotSent, deliver
+from patchbay_signal import NotSent, ReceiptMismatch, deliver
 from protocol import INPUT_SCHEMA, OUTPUT_SCHEMA, InvalidInput, stable_id, validate_json
 from radio_mcp import closed, requests, tool_description, tool_result
 from script_desk import Verdict
@@ -1053,6 +1053,7 @@ class RadioWorker:
                     "heartbeat_age_s": rt["heartbeat_age_s"],
                     "last_tick_ms": rt["last_tick_ms"],
                     "signals_pending": self.store.pending_signals_count(),
+                    "receipt_mismatches_pending": self.store.receipt_mismatches_pending(),
                 },
                 "broadcast": {
                     "media": self.hub.vault.summary(),
@@ -2659,6 +2660,12 @@ async def _deliver_one_signal(
         receipt, terminal = await deliver(
             workspace, port, installation, sig["binding"], sig["id"], sig["kind"], **options
         )
+    except ReceiptMismatch:
+        # The request reached Patchbay. Never release its reserved route or
+        # treat the unrelated ID as authority to read a script.
+        store.note_receipt_mismatch(sig["id"])
+        store.fail_signal(sig["id"], clock(), controller=controller)
+        return
     except NotSent:
         # Only undo a reservation made by this send. A previous timeout
         # still pins the original route even if the next connection fails.

@@ -3366,6 +3366,116 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertFalse(self.store.signal_pending(before["id"]))
         self.assertIsNone(self.store.get_segment(turn["voice_segment"]["id"])["started_at"])
 
+    async def test_receipt_mismatch_pins_the_return_and_recovers_on_the_same_wake(self):
+        import patchbay_signal
+        from worker import deliver_signal
+
+        self.air.wired_outputs.add("return-guest-c")
+        self.store.configure_returns(self.config.station, self.air.wired_outputs)
+        await self._question_during_music()
+
+        def pending():
+            sig, = [s for s in self.store.due_signals(self.now, prepare_panel=True)
+                    if s["kind"] == SignalKind.PANEL_ASK]
+            return sig
+
+        async def reporting():
+            result = await self._call_op("radio_status", {"channel": "main"})
+            return result["structuredContent"]["result"]["station"]["realtime"]["receipt_mismatches_pending"]
+
+        first = pending()
+        self.assertEqual(first["return_binding"], "return-guest-c")
+        expected = patchbay_signal.event_id("radio", first["return_binding"], first["id"])
+        wrong = patchbay_signal.event_id("radio", first["binding"], first["id"])
+        replies = iter([
+            ("retained", wrong), ("already_retained", wrong), ("already_retained", expected),
+        ])
+        sent = []
+
+        class Receiver:
+            returncode = 0
+
+            async def communicate(self, data):
+                sent.append(data)
+                state, event = next(replies)
+                return json.dumps({"state": state, "event_id": event}).encode() + b"\n202", b""
+
+        with (patch.object(patchbay_signal, "signing_key", return_value=b"k" * 32),
+              patch.object(patchbay_signal.shutil, "which", return_value="curl"),
+              patch.object(patchbay_signal.asyncio, "create_subprocess_exec", return_value=Receiver()),
+              self.assertLogs("radio", level="INFO") as logs):
+            for attempt in (1, 2):
+                await deliver_signal(self.air, self.root, 8935, "radio", pending())
+                self.assertEqual(await reporting(), 1)
+                row = self.store.db.execute("SELECT * FROM signals WHERE id=?", (first["id"],)).fetchone()
+                self.assertIsNone(row["receipt_id"])
+                self.assertIsNone(row["terminal_error"])
+                self.assertIsNone(row["delivered_at"])
+                self.assertEqual(row["attempts"], attempt)
+                self.assertEqual((row["reserved"], row["return_binding"]), (0, "return-guest-c"))
+                self.assertGreater(row["next_attempt_at"], self.now)
+                self.now = row["next_attempt_at"]
+            await deliver_signal(self.air, self.root, 8935, "radio", pending())
+            self.assertEqual(await reporting(), 0)
+        self.assertEqual(len(sent), 3)
+        self.assertEqual(len(set(sent)), 1)
+        self.assertEqual(self.store.db.execute(
+            "SELECT receipt_id FROM signals WHERE id=?", (first["id"],)
+        ).fetchone()[0], expected)
+        self.assertEqual([r.levelname for r in logs.records], ["WARNING", "INFO"])
+        for private in (first["id"], "guest-c", "어느 악기", "X-MASC-Signature", wrong, expected):
+            self.assertNotIn(private, str(logs.output))
+
+    async def test_superseded_receipt_mismatch_leaves_no_pending_alarm_or_recovery(self):
+        import patchbay_signal
+        from worker import deliver_signal
+
+        turn = await self._question_during_music()
+        first, = [s for s in self.store.due_signals(self.now, prepare_panel=True)
+                  if s["kind"] == SignalKind.PANEL_ASK]
+        with (patch("worker.deliver", side_effect=patchbay_signal.ReceiptMismatch()),
+              self.assertLogs("radio", level="INFO") as logs):
+            await deliver_signal(self.air, self.root, 8935, "radio", first)
+            self.assertEqual(self.store.receipt_mismatches_pending(), 1)
+            await self.air.panel_withdraw(actor="guest-c", ask_id=turn["panel_ask"]["ask_id"])
+            self.now += 3
+            retry, = [s for s in self.store.due_signals(self.now, prepare_panel=True)
+                      if s["kind"] == SignalKind.PANEL_ASK]
+            await deliver_signal(self.air, self.root, 8935, "radio", retry)
+            self.assertFalse(self.store.signal_pending(first["id"]))
+            self.store.mark_signal_delivered(first["id"], "late", self.now)
+            self.assertEqual(self.store.receipt_mismatches_pending(), 0)
+        self.assertEqual([r.levelname for r in logs.records], ["WARNING"])
+
+    async def test_only_a_retained_foreign_id_is_a_receipt_mismatch(self):
+        import patchbay_signal
+
+        class Receiver:
+            returncode = 0
+
+            async def communicate(self, _):
+                return response, b""
+
+        with (patch.object(patchbay_signal, "signing_key", return_value=b"k" * 32),
+              patch.object(patchbay_signal.shutil, "which", return_value="curl"),
+              patch.object(patchbay_signal.asyncio, "create_subprocess_exec", return_value=Receiver())):
+            for response, terminal in [
+                (b'incomplete\n202', False), (b'{"state":"retained"}\n202', False),
+                (b'{"state":"retained","event_id":42}\n202', False),
+                (b'{"state":"retained","event_id":""}\n202', False),
+                (b'{"state":"accepted","event_id":"other"}\n202', False),
+                (b'{"state":"retained","event_id":"other"}\n503', False),
+                (b'{"state":"retained","event_id":"other"}\n409', True),
+            ]:
+                self.assertEqual(await patchbay_signal.deliver(
+                    self.root, 8935, "radio", "mic-host-a", "d1", "radio_break_due",
+                ), (None, terminal))
+            response = b'{"state":"already_retained","event_id":"other"}\n202'
+            with self.assertRaises(patchbay_signal.ReceiptMismatch):
+                await patchbay_signal.deliver(
+                    self.root, 8935, "radio", "mic-host-a", "d1", "radio_break_due",
+                )
+
     async def test_prepared_wake_retries_the_same_signed_bytes_when_the_receipt_is_lost(self):
         import patchbay_signal
         from worker import deliver_signal

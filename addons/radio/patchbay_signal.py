@@ -21,6 +21,10 @@ class NotSent(OSError):
     """This particular attempt could not have reached the webhook receiver."""
 
 
+class ReceiptMismatch(Exception):
+    """The receiver retained an event with a different identity."""
+
+
 def signing_key(workspace: Path, installation: str, binding: str, *, create: bool = False) -> bytes:
     if not SLUG_RE.fullmatch(installation) or len(installation) > 64:
         raise ValueError("Use a valid installation slug")
@@ -151,7 +155,10 @@ async def deliver(
     except (json.JSONDecodeError, UnicodeDecodeError):
         return None, False
     expected = event_id(installation, binding, delivery_id)
-    if (isinstance(receipt, dict) and receipt.get("state") in ("retained", "already_retained")
-            and receipt.get("event_id") == expected):
-        return expected, False
+    if isinstance(receipt, dict) and receipt.get("state") in ("retained", "already_retained"):
+        reported = receipt.get("event_id")
+        if reported == expected:
+            return expected, False
+        if isinstance(reported, str) and reported:
+            raise ReceiptMismatch
     return None, False

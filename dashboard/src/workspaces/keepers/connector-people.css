@@ -114,3 +114,6 @@ button.cr-avatar, .cr-thumb, .cr-reveal { cursor: pointer; }
   border-color: currentColor;
 }
 .connector-grid .cr-person + .cr-person { margin-inline-start: 6px; }
+
+button.cr-avatar:is(:hover,:focus-visible) { outline: 2px solid var(--info-fg); outline-offset: 2px; }
+img.cr-avatar { background: var(--bg-2); aspect-ratio: 1; }

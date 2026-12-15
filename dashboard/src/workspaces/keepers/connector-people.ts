@@ -1,5 +1,5 @@
 import { createContext, useContext, useMemo, useState, type ReactNode } from 'react'
-import { Camera, ExternalLink, Image as ImageIcon, Paperclip } from 'lucide-react'
+import { Camera, RotateCcw, ExternalLink, Image as ImageIcon, Paperclip } from 'lucide-react'
 import { html } from '../../lib/html'
 import { columnNames, type ConnectorFile, type ConnectorItem, type ConnectorPerson, type Dimension } from './connector-model'
 import './connector-people.css'
@@ -23,7 +23,13 @@ export function useResultPhotos(items: readonly ConnectorItem[]) {
     for (const item of items) {
       collectAvatar(item.portrait)
       item.people?.forEach(collect)
-      item.replies?.forEach(reply => reply.people?.forEach(collect))
+      collect(item.comment?.author)
+      item.replies?.forEach(reply => {
+        collectAvatar(reply.portrait)
+        reply.people?.forEach(collect)
+        collect(reply.comment?.author)
+        reply.comments?.forEach(comment => collect(comment.author))
+      })
       item.comments?.forEach(comment => collect(comment.author))
     }
     const hosts = [...new Set(Array.from(remote, url => new URL(url).hostname))]
@@ -51,26 +57,39 @@ export function useResultPhotos(items: readonly ConnectorItem[]) {
   return { value: { visible, request }, button }
 }
 
-// An unavailable image falls back to initials for this attempt. Hiding
-// and showing a remote portrait again mounts a fresh attempt.
-function PortraitImage({ src, children }: { readonly src: string; readonly children: ReactNode }) {
+// Keep a failed attempt local to this exact URL. Retrying one person
+// never grants permission for another photo or a whole host.
+function PortraitImage({ src, children, name, initials, tint }: {
+  src: string; children: ReactNode; name: string; initials: string; tint: number
+}) {
   const [failed, setFailed] = useState(false)
-  return failed ? children : html`
-    <img className="cr-avatar" alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer"
+  if (failed) {
+    if (src.startsWith('data:')) return children
+    return html`<button type="button" className="cr-avatar" data-tint=${tint}
+      aria-label=${name + ' 프로필 사진 다시 불러오기'} title=${new URL(src).hostname + '에서 다시 불러오기'}
+      onClick=${() => setFailed(false)}>${initials}<${RotateCcw} size=${11} aria-hidden="true" /></button>`
+  }
+  return html`<img className="cr-avatar" alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer"
       src=${src} onError=${() => setFailed(true)} />`
+}
+
+const segmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null
+function initial(part: string) {
+  return segmenter?.segment(part)[Symbol.iterator]().next().value?.segment ?? Array.from(part)[0] ?? ''
 }
 
 // Embedded raster bytes are already local. Remote photos require a choice.
 export function ConnectorPortrait({ avatar, name }: Pick<ConnectorPerson, 'name' | 'avatar'>) {
   const photos = useContext(CurrentPhotos)
-  const parts = name.replace(/^@/, '').split(/\s+/u)
-  const first = Array.from(parts[0] ?? '')[0] ?? '?'
-  const initials = first + (parts.length > 1 ? Array.from(parts.at(-1)!)[0] ?? '' : '')
-  const tint = first.codePointAt(0)! % 5
+  const parts = name.trim().replace(/^@/, '').normalize('NFC').split(/\s+/u)
+  const first = initial(parts[0] ?? '') || '?'
+  const tail = initial(parts.at(-1) ?? '')
+  const initials = first + (parts.length > 1 ? tail : '')
+  const tint = (first.codePointAt(0)! + (tail.codePointAt(0) ?? 0)) % 5
   const fallback = html`<span className="cr-avatar" data-tint=${tint} aria-hidden="true">${initials}</span>`
   if (!avatar) return fallback
   if (avatar.startsWith('data:') || photos?.visible.has(avatar)) return html`
-    <${PortraitImage} src=${avatar} key=${avatar}>${fallback}<//>`
+    <${PortraitImage} src=${avatar} key=${avatar} name=${name} initials=${initials} tint=${tint}>${fallback}<//>`
   if (!photos) return fallback
   return html`<button type="button" className="cr-avatar" data-tint=${tint}
     title=${new URL(avatar).hostname + '에서 프로필 사진 불러오기'} aria-label=${name + ' 프로필 사진 불러오기'}

@@ -11,6 +11,7 @@ import { studioTemplates } from './connector-studio'
 import { githubDiffText } from './connector-changes'
 import { repositoryTemplates } from './connector-repository'
 import { developmentTemplates } from './connector-development'
+import { datadogExport, datadogTruncated, serviceActivityTemplates } from './connector-service-activity'
 import { operationsTemplates } from './connector-operations'
 import { metricTemplates } from './connector-metrics'
 import { driveFetchProjection, driveTextTemplates, embeddedDocument } from './connector-text-documents'
@@ -27,6 +28,7 @@ const templates = new Map<string, Template>([
   ...documentTemplates,
   ...driveTextTemplates,
   ...operationsTemplates,
+  ...serviceActivityTemplates,
   ...metricTemplates,
   ...studioTemplates,
   ...mediaTemplates,
@@ -73,11 +75,15 @@ export function connectorResult(name: string, content: string | Row, input?: unk
   if (typeof content === 'string' && (template.documentSource || template.visibleText || readsDiff)
     && /^[ \t]*MCP resource reference: /m.test(content)) return null
   const output = publicToolOutput(content, {
+    isTruncated: template.service === 'datadog' ? datadogTruncated : undefined,
     providerContent: name === 'googledrive_fetch' ? driveFetchProjection : undefined,
     visibleText: template.visibleText,
     plainText: readsDiff ? githubDiffText : undefined,
   })
   if (!output) return null
+  if (output.value == null && template.service === 'datadog' && typeof content === 'string') {
+    return datadogExport(name, template.operation, content)
+  }
   let value = output.value
   const outer = asRecord(value)
   if (hasError(outer) || (method && outer && Object.hasOwn(outer, 'method') && outer.method !== method)) return null
@@ -102,9 +108,11 @@ export function connectorResult(name: string, content: string | Row, input?: unk
   // Rovo can return the continuation beside data. Prefer the nested page's
   // fields when present, without copying the wrapper into the card.
   const pageSource = outer && outer !== envelope ? { ...outer, ...envelope } : envelope
+  // The recorded transport can be complete while the service result isn't.
+  const { truncated } = output
   const page = view.kind === 'list' && pageInfo(template.service, pageSource, view.items.length,
-    !view.items.length && !view.emptyLabel ? selected.input : undefined, view.page)
+    !view.items.length && !view.emptyLabel ? selected.input : undefined, truncated ? { more: false, ...view.page, incomplete: true } : view.page)
   const supplementary = view.kind !== 'images' && output.images
-  return { service: template.service, operation: template.operation, ...view, ...(page && { page }),
+  return { service: template.service, operation: template.operation, ...view, ...(page && { page }), ...(truncated && { truncated }),
     ...(supplementary && { supplementalImages: supplementary }) }
 }

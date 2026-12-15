@@ -24,6 +24,7 @@ function datadog(_: unknown, envelope: Row | null): MetricsResult | null {
     const row = asRecord(raw)
     if (!row || hasError(row)) return null
     const metric = asString(row.metric) ?? asString(row.expression) ?? asString(row.name)
+      ?? asString(row.alias) ?? asString(row.default_label)
     const scope = asString(row.scope)
     const name = metric && scope ? `${metric} · ${scope}` : metric ?? `계열 ${series.length + 1}`
     const points: Measurement[] = []
@@ -49,6 +50,30 @@ function datadog(_: unknown, envelope: Row | null): MetricsResult | null {
     series.push({ name, points })
   }
   return { kind: 'metrics', series }
+}
+
+// A Datadog aggregate is either a time series or a grouped scalar widget.
+// Only project returned values. Definitions include queries and display
+// context which never identify a measurement.
+function aggregate(_: unknown, envelope: Row | null): MetricsResult | SheetResult | null {
+  const response = asRecord(envelope?.widget_response)
+  const data = response?.data
+  if (!Array.isArray(data) || data.length !== 1 || hasError(response)) return null
+  const widget = asRecord(data[0])
+  const attrs = asRecord(widget?.attributes)
+  if (!attrs || hasError(widget) || hasError(attrs)) return null
+  if (Array.isArray(attrs.series)) return datadog(null, attrs)
+  if (!Array.isArray(attrs.inputs) || !attrs.inputs.length) return null
+  const rows: SheetCell[][] = []
+  for (const raw of attrs.inputs) {
+    const entry = asRecord(raw)
+    if (!entry || hasError(entry) || !quantity(entry.value) || !Array.isArray(entry.children) || entry.children.length) return null
+    const name = asString(entry.defaultLabel)
+    if (!name || name === '[REDACTED]') return null
+    rows.push([name, entry.value])
+  }
+  const title = asString(asRecord(envelope?.widget_definition)?.title)
+  return { kind: 'sheet', range: title ?? '그룹별 집계', columns: ['그룹', '값'], rows }
 }
 
 function amplitude(_: unknown, envelope: Row | null): MetricsResult | null {
@@ -97,6 +122,8 @@ function query(value: unknown, envelope: Row | null): SheetResult | null {
 
 export const metricTemplates: Registration[] = [
   ...operations('datadog', ['get_datadog_metric', 'query_metrics', 'query_timeseries'], '시계열', datadog),
+  ...operations('datadog', ['aggregate_rum_events'], '사용자 경험 집계', aggregate),
+  ...operations('datadog', ['aggregate_events', 'aggregate_logs'], '이벤트 집계', aggregate),
   ...operations('amplitude', ['query_amplitude_data', 'get_chart', 'get_chart_data', 'query_chart'], '분석', amplitude),
   ...operations('supabase', ['execute_sql'], '데이터 조회', query),
 ]

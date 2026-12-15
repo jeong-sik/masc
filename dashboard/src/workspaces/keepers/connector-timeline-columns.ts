@@ -193,7 +193,7 @@ export function TimelineColumns({ rows, all, mode, scale, accounts, render, mark
           <div className="ct-grid-row ct-grid-head">
             <span className="ct-axis">시각</span>
             ${columns.map(col => html`<div key=${col.id} className="ct-column-head" data-provider=${col.provider}>
-              ${col.keeper ? html`<${KeeperBadge} id=${col.keeper} variant="sigil" portrait size="sm" />`
+              ${col.keeper ? html`<${KeeperBadge} id=${col.keeper} name=${col.label} variant="sigil" portrait size="sm" />`
                 : col.provider ? mark(col.provider, col.label)
                   : html`<${col.personal ? UserRound : col.id === 'public' ? Server : Users} size=${16} aria-hidden="true" />`}
               ${col.keeper ? html`<button type="button" title=${col.label} aria-label=${col.label + ' Keeper만 보기'}

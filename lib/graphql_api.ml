@@ -145,6 +145,11 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "keeperMemoryOsInternals", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperPersonalMemory", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperMemoryHealth", Holds Masc_domain.CanReadState)
+  ; ("Query", "memoryDiff", Holds Masc_domain.CanReadState)
+  ; ("Query", "goalConfirmation", Holds Masc_domain.CanAdmin)
+  ; ("Query", "configSchema", Holds Masc_domain.CanAdmin)
+  ; ("Query", "taskHistoryPage", Holds Masc_domain.CanReadState)
+  ; ("Query", "taskInspection", Holds Masc_domain.CanReadState)
   ; ("Query", "setupInventory", Holds Masc_domain.CanAdmin)
   ; ("Query", "dashboardShell", Holds Masc_domain.CanReadState)
   ; ("Query", "sharedStorage", Holds Masc_domain.CanAdmin)
@@ -15247,6 +15252,21 @@ let logs_and_keeper_memory_query_fields =
           ; reads_keeper = live.reads_keeper
           ; authz_state = live.authz_state
           })
+
+let ops_core_query_fields =
+  Graphql_ops_core.make_fields
+    ~authorize:(fun ctx ~parent ~field ->
+      match authorize_entry ctx ~parent ~field with
+      | Error msg -> Error msg
+      | Ok live ->
+          Ok
+            { Graphql_ops_core.config = live.workspace_config
+            ; operator_id =
+                Auth_gate.actor_of_principal live.caller.Auth_gate.principal
+            ; reads_keeper = live.reads_keeper
+            })
+    ~goal_typ ~task_typ ~goal_store_unavailable_typ
+
 let with_lane_cover_generator_for_test ~is_available ~generate f =
   Graphql_patchbay.with_lane_cover_generator_for_test
     { is_available; generate } f
@@ -18782,7 +18802,8 @@ let schema : ctx Schema.schema =
     @ candle_query_fields
     @ runtime_tools_usage_query_fields
     @ fusion_runs_query_fields
-    @ logs_and_keeper_memory_query_fields)
+    @ logs_and_keeper_memory_query_fields
+    @ ops_core_query_fields)
 
 (* ------------------------------------------------------------------------- *)
 (* Introspection-driven schema index, SDL printer, and upfront validator     *)

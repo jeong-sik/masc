@@ -572,6 +572,26 @@ let keeper_rows_for_binding ~config { Keeper_memory_writers.keepers_dir; table; 
        | None -> `Assoc [ "kind", `String "no_writer" ])
 ;;
 
+type keeper_writer_status =
+  | Keeper_writer_none_in_process
+  | Keeper_writer_none
+  | Keeper_writer_active of row
+
+let keeper_row_for_binding ~config { Keeper_memory_writers.keepers_dir; table; _ } =
+  match table with
+  | None -> fun (_ : string) -> Keeper_writer_none_in_process
+  | Some writers ->
+    let held = held_by_keeper ~config writers in
+    fun keeper ->
+      (match List.assoc_opt keeper held with
+       | Some held ->
+         let (_ : Level.level), (_ : Yojson.Safe.t), row =
+           row_with_level ~check:Fun.id ~config ~keepers_dir ~keeper held
+         in
+         Keeper_writer_active row
+       | None -> Keeper_writer_none)
+;;
+
 let keeper_rows ~config =
   keeper_rows_for_binding ~config (Keeper_memory_writers.binding ~base_path:config.Workspace.base_path)
 ;;

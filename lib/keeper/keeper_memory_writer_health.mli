@@ -100,3 +100,16 @@ val keeper_rows_for_binding
   :  config:Workspace.config -> Keeper_memory_writers.binding -> string -> Yojson.Safe.t
 (** Use the same table as the caller's snapshot and journal reads.
     Pass the binding captured for [config.base_path]. *)
+
+type keeper_writer_status =
+  | Keeper_writer_none_in_process
+  | Keeper_writer_none
+  | Keeper_writer_active of row
+
+val keeper_row_for_binding
+  :  config:Workspace.config
+  -> Keeper_memory_writers.binding
+  -> string
+  -> keeper_writer_status
+(** Typed projection matching {!keeper_rows_for_binding} for GraphQL readers.
+    Reading it makes no writer. *)

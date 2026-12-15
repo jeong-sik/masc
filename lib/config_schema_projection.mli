@@ -1,0 +1,120 @@
+(** Shared typed categorized TOML config schema projection for both
+    [GET /api/v1/config/schema] and GraphQL [Query.configSchema].
+
+    Zero raw secrets are ever serialized on schema reads. Lives in [masc] so
+    GraphQL and HTTP handlers share a single SSOT without depending on
+    [masc.server]. *)
+
+type config_target =
+  | Target_runtime
+  | Target_keeper of string
+  | Target_keeper_create
+  | Target_group of string
+
+type config_category =
+  | Cat_runtime_providers
+  | Cat_routing_failover
+  | Cat_keepers_autonomy
+  | Cat_sandbox_infra
+  | Cat_memory_knowledge
+  | Cat_economy_connectors
+  | Cat_observability_ops
+
+val all_config_categories : config_category list
+val config_category_to_string : config_category -> string
+val config_category_title : config_category -> string
+
+type provenance =
+  | Prov_default
+  | Prov_global
+  | Prov_project
+  | Prov_keeper
+  | Prov_env_override
+
+val provenance_to_string : provenance -> string
+
+type reload_scope = Shared_types.Config_reload_scope.t =
+  | Hot_reload
+  | Next_turn
+  | Restart_required
+
+val reload_scope_to_string : reload_scope -> string
+
+val strip_toml_quotes : string -> string
+val split_dotted_key_segments : string -> string list
+val split_table_key : string -> string * string
+val is_secret_key : string -> bool
+val redact_value_secrets : string -> string
+val collect_provider_ids_union : string list -> (string, unit) Hashtbl.t
+val group_file_has_header : string -> bool
+
+val classify_runtime_key_reload_scope :
+  ?known_provider_ids:(string, unit) Hashtbl.t ->
+  string ->
+  reload_scope
+
+val parse_target :
+  target:string option ->
+  keeper:string option ->
+  (config_target, string * string) result
+
+type field_value =
+  | Val_null
+  | Val_bool of bool
+  | Val_int of int
+  | Val_float of float
+  | Val_string of string
+  | Val_string_list of string list
+  | Val_structured of Yojson.Safe.t
+  | Val_secret of
+      { configured : bool
+      ; masked : string
+      ; source : string
+      }
+
+type field_spec =
+  { table : string
+  ; key : string
+  ; full_key : string
+  ; env : string option
+  ; kind : Shared_types.Config_field_kind.t
+  ; current_value : field_value
+  ; default_value : field_value
+  ; provenance : provenance
+  ; reload_scope : reload_scope
+  ; secret : bool
+  ; writable : bool
+  ; description : string
+  ; label : string option
+  ; entity_group : string option
+  ; entity_title : string option
+  ; sub_group : string option
+  ; has_entity_meta : bool
+  }
+
+type category_spec =
+  { category : config_category
+  ; id : string
+  ; title : string
+  ; fields : field_spec list
+  }
+
+type schema_data =
+  { target : string
+  ; keeper : string option
+  ; has_keeper_field : bool
+  ; file_exists : bool
+  ; file_sha256 : string
+  ; categories : category_spec list
+  }
+
+type error =
+  | Not_found of string
+  | Validation_failed of string
+  | Store_unavailable of string
+
+val read : base_path:string -> target:config_target -> unit -> (schema_data, error) result
+(** Read and project the categorized config schema for [target]. *)
+
+val schema_data_to_json : schema_data -> Yojson.Safe.t
+(** Render [schema_data] into the exact [/api/v1/config/schema] JSON [data] payload. *)

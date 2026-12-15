@@ -183,3 +183,59 @@ it('keeps approved audio through a transient rack failure and retries only the m
   expect(revoke).toHaveBeenCalledWith('blob:recording')
   expect(count).toBe(3)
 })
+
+it('keeps the last edited WAV until a replacement succeeds, even on cancellation or a refused preview', async () => {
+  let sequence = 0
+  vi.spyOn(URL, 'createObjectURL').mockImplementation(() => 'blob:recording-' + ++sequence)
+  const revoked = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined)
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => undefined)
+  vi.stubGlobal('OfflineAudioContext', class {
+    async decodeAudioData() {
+      return { length: 256, numberOfChannels: 1, getChannelData: () => new Float32Array(256) }
+    }
+  })
+  const source = { ...active, pending: null, turns: [turn] }
+  const response = { state: 'pending', preview_id: '1'.repeat(64) }
+  let answer!: (value: typeof response) => void
+  let jobs = 0
+  stub(() => source, req => {
+    if (req.action === 'status') return { ...voices,
+      speakers: [...voices.speakers, { ...voices.speakers[0], speaker: 'other' }] }
+    if (req.action === 'preview_result') return { state: 'ready', audio_base64: btoa('voice') }
+    jobs++
+    if (jobs === 2) return new Promise(resolve => { answer = resolve })
+    if (jobs === 3) return Response.json({ status: 'failed_before_effect', result: { message: '이미 처리 중' } })
+    return response
+  })
+  const view = await mount()
+  function renderAgain(first = false) {
+    fireEvent.click(view.getByLabelText(/유료 음성/))
+    fireEvent.click(view.getByRole('button', { name: first ? '대화 합성' : '다시 합성' }))
+  }
+  const download = () => view.getByText('WAV 저장').getAttribute('href')
+  renderAgain(true)
+  await view.findByLabelText('청음실 녹음 재생')
+  fireEvent.click(view.getByText(/청음 믹서/))
+  fireEvent.change(view.getByLabelText('resident 음량'), { target: { value: '42' } })
+  fireEvent.click(view.getByRole('button', { name: '녹음에 적용' }))
+  const edited = download()
+  expect(edited).toBe('blob:recording-2')
+  fireEvent.change(view.getByLabelText('resident 청음 화자'), { target: { value: 'other' } })
+  expect(download()).toBe(edited)
+  renderAgain()
+  await waitFor(() => expect(jobs).toBe(2))
+  fireEvent.click(view.getByRole('button', { name: '남은 합성 취소' }))
+  await act(async () => answer(response))
+  expect(download()).toBe(edited)
+  renderAgain()
+  await view.findByRole('alert')
+  expect(download()).toBe(edited)
+  expect((view.getByLabelText('resident 음량') as HTMLInputElement).value).toBe('42')
+  expect(revoked).not.toHaveBeenCalledWith(edited)
+  renderAgain()
+  await waitFor(() => expect(download()).toBe('blob:recording-3'))
+  expect(revoked).toHaveBeenCalledWith(edited)
+  renderAgain()
+  await waitFor(() => expect(download()).toBe('blob:recording-4'))
+  expect(jobs).toBe(5)
+})

@@ -37,6 +37,9 @@ function Recording({ audio }: { audio: Blob }) {
 }
 
 interface Mix {
+  id: number
+  cast: ReadonlyMap<string, string>
+  includeCues: boolean
   tape: Tape
   audio: Blob
 }
@@ -104,6 +107,8 @@ export function StudioPlayer({ session, catalog, revision, turns, suspended, dis
   const actors = [...new Set(turns.filter(t => t.decision === 'speak').map(t => t.actor))]
   const plan = planMix(turns, catalog, cast, includeCues)
   const charges = plan.stems.filter(s => s.paid).length
+  const changed = mix && (mix.includeCues !== includeCues ||
+    actors.some(name => (mix.cast.get(name) ?? name) !== (cast.get(name) ?? name)))
 
   useLayoutEffect(() => () => {
     job.current = null
@@ -136,13 +141,15 @@ export function StudioPlayer({ session, catalog, revision, turns, suspended, dis
     const ticket = job.current = Symbol()
     const current = () => job.current === ticket && session.current()
     onBusy(true)
-    setMix(null)
     setIssue('')
     setPaid(false)
     try {
       const tape = await renderMix({ session, voiceRevision: catalog.revision, revision, stems: plan.stems,
         allowPaid: paid, current, update: setProgress, retry })
-      if (tape && current()) setMix({ tape, audio: mixdown(tape, new Map(), new Set()) })
+      if (tape && current()) {
+        const audio = mixdown(tape, new Map(), new Set())
+        setMix(previous => ({ id: (previous?.id ?? 0) + 1, cast, includeCues, tape, audio }))
+      }
     } catch (error) {
       if (current()) setIssue(error instanceof Error ? error.message : '녹음을 만들지 못했습니다.')
     } finally {
@@ -163,7 +170,6 @@ export function StudioPlayer({ session, catalog, revision, turns, suspended, dis
               <select aria-label=${actor + ' 청음 화자'} value=${cast.get(actor) ?? (registered ? actor : '')}
                 disabled=${disabled || !!progress} onChange=${(e: ChangeEvent<HTMLSelectElement>) => {
                   setCast(new Map(cast).set(actor, e.currentTarget.value))
-                  setMix(null)
                   setIssue('')
                   setPaid(false)
                 }}>
@@ -185,7 +191,6 @@ export function StudioPlayer({ session, catalog, revision, turns, suspended, dis
             onChange=${(e: ChangeEvent<HTMLInputElement>) => {
               setIncludeCues(e.currentTarget.checked)
               setPaid(false)
-              setMix(null)
               setIssue('')
             }} />
           맞장구도 합성 · 앞 발언보다 길면 녹음에서 빠져도 합성 비용이 들 수 있습니다.
@@ -217,7 +222,11 @@ export function StudioPlayer({ session, catalog, revision, turns, suspended, dis
       `}
       ${issue && html`<p role="alert">${issue} 다시 합성하면 처음부터 요청합니다.</p>`}
       ${mix?.tape.omitted.length ? html`<p role="status">앞 발언 안에 들어가지 않아 제외한 맞장구 · ${mix.tape.omitted.join(', ')}</p>` : null}
-      ${mix && html`<${Mixer} mix=${mix} suspended=${suspended} />`}
+      ${mix && html`
+        ${progress ? html`<p className="rv-hint">새 합성이 끝날 때까지 이전 녹음을 재생하고 저장할 수 있습니다.</p>`
+          : changed && html`<p className="rv-hint">아래는 이전 녹음입니다. 바꾼 배역과 맞장구는 다시 합성하면 적용됩니다.</p>`}
+        <${Mixer} key=${mix.id} mix=${mix} suspended=${suspended} />
+      `}
     </section>
   `
 }

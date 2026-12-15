@@ -111,7 +111,7 @@ let test_actual_writes_keep_independent_and_trailing_read_debt () =
                      | None -> fail "Tools completion preceded its component installation")
                   | Ok (Repositories | Candle_ledger | Candle_shop_receipts | Backlog | Verification_requests | Harness_verdicts | Goals
                       | Runtime_config | Keeper_metrics _
-                      | Clients | Account_emails | Provider_usage | Provider_standing
+                      | Clients | Account_emails | Provider_usage | Provider_standing | Runtime_alerts
                       | Keeper_costs | Runtime_probe | Runtime_metrics | Lanes
                       | Machine_live _ | Play_room _ | Lane_addons _ | Browser_observation _
                       | Keeper_oauth_attempts _ | Memory_health _ | World_memory | Play_seats | Patchbay
@@ -197,7 +197,7 @@ let check_shell_republication trigger () =
                     Eio.Stream.add announced (published_read ())
                   | Ok (Repositories | Backlog | Verification_requests | Harness_verdicts | Goals
                       | Runtime_config | Keeper_metrics _
-                      | Clients | Account_emails | Provider_usage | Provider_standing
+                      | Clients | Account_emails | Provider_usage | Provider_standing | Runtime_alerts
                       | Keeper_costs | Runtime_probe | Runtime_metrics | Lanes
                       | Machine_live _ | Play_room _ | Lane_addons _ | Browser_observation _
                       | Keeper_oauth_attempts _ | Memory_health _ | World_memory | Play_seats | Patchbay | Candle_ledger | Candle_shop_receipts

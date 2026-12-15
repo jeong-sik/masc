@@ -5,12 +5,16 @@
     It moves when one of the six rest-record writers runs
     ({!Runtime_path_rest_signal}) and when a dated rest ends, with no write.
 
-    [install ~sw ~clock ~config] installs the rest-record observer, which only
-    wakes a fiber forked on [sw]. It returns after the fiber captures the
-    baseline, so the first later record is compared against that baseline.
+    [install ~sw ~clock ~config] installs the rest-record observer and the
+    runtime.toml commit observer ({!Runtime.install_config_commit_observer}),
+    which only wake a fiber forked on [sw]. It returns after the fiber captures
+    the baseline, so the first later record is compared against that baseline.
     On each wake the fiber recomputes every
     listed Keeper's shown rest, as the row draws it, and sends
-    {!Keeper_row_broadcast.changed} for each Keeper whose value moved. Between
+    {!Keeper_row_broadcast.changed} for each Keeper whose value moved. It also
+    reads {!Server_runtime_alerts.current} and announces
+    {!Workspace_dataset_event.Runtime_alerts} when the list differs from the
+    last read. Between
     wakes it waits for the next record, or until the earliest dated release on
     any Keeper's walk, whichever comes first; it keeps no timer per Keeper. A
     failed recomputation is logged and the previous values are kept, so the

@@ -111,9 +111,14 @@ let install ~sw ~clock ~(config : Workspace.config) =
   let wake = Eio.Stream.create 1 in
   let wake_mu = Stdlib.Mutex.create () in
   let baseline_ready, publish_baseline_ready = Eio.Promise.create () in
-  Runtime_candidate_backpressure.install_rest_observer (fun () ->
+  let signal () =
     Stdlib.Mutex.protect wake_mu (fun () ->
-      if Eio.Stream.is_empty wake then Eio.Stream.add wake ()));
+      if Eio.Stream.is_empty wake then Eio.Stream.add wake ())
+  in
+  Runtime_candidate_backpressure.install_rest_observer signal;
+  (* A commit can move a Keeper to another assignment, name a spare lane or
+     change an account's key, and the alerts read all three. *)
+  Runtime.install_config_commit_observer (fun ~runtime_config_path:_ -> signal ());
   let read ~before =
     match recompute ~config ~now:(Eio.Time.now clock) with
     | result -> result
@@ -122,8 +127,16 @@ let install ~sw ~clock ~(config : Workspace.config) =
       Log.Server.warn "provider rest broadcast: recompute failed: %s" (Printexc.to_string exn);
       before, None
   in
+  let read_alerts ~before =
+    match Server_runtime_alerts.current ~config ~now:(Eio.Time.now clock) with
+    | alerts -> alerts
+    | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+    | exception exn ->
+      Log.Server.warn "provider rest broadcast: runtime alerts failed: %s" (Printexc.to_string exn);
+      before
+  in
   Eio.Fiber.fork_daemon ~sw (fun () ->
-    let rec watch before standing_before next_change_before =
+    let rec watch before standing_before next_change_before alerts_before =
       let after, next_release = read ~before in
       List.iter
         (fun keeper_name -> Keeper_row_broadcast.changed ~keeper_name)
@@ -136,19 +149,23 @@ let install ~sw ~clock ~(config : Workspace.config) =
          not move with it, so this is announced apart from a usage report. *)
       if standing_moved ~before:standing_before ~after:standing then
         Workspace_dataset_event.announce Workspace_dataset_event.Provider_standing;
+      let alerts = read_alerts ~before:alerts_before in
+      if not (List.equal Server_runtime_alerts.equal alerts_before alerts) then
+        Workspace_dataset_event.announce Workspace_dataset_event.Runtime_alerts;
       (match earliest (Option.to_list next_release @ Option.to_list next_change) with
        | None -> Eio.Stream.take wake
        | Some at ->
          Eio.Fiber.first
            (fun () -> Eio.Stream.take wake)
            (fun () -> Eio.Time.sleep_until clock at));
-      watch after standing next_change
+      watch after standing next_change alerts
     in
     let initial, _ = read ~before:[] in
     let initial_standing, initial_next_change =
       next_standing ~config ~now:(Eio.Time.now clock) ~next_change_before:None
     in
+    let initial_alerts = read_alerts ~before:[] in
     Eio.Promise.resolve publish_baseline_ready ();
-    watch initial initial_standing initial_next_change);
+    watch initial initial_standing initial_next_change initial_alerts);
   Eio.Promise.await baseline_ready
 ;;

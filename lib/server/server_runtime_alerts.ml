@@ -1,0 +1,167 @@
+type account_cause =
+  | Credential_rejected
+  | Every_request_refused
+  | Key_unreadable
+
+type alert =
+  | Account_needs_person of { scope_id : string; cause : account_cause }
+  | No_callable_candidate of
+      { assignment_id : string
+      ; release_at : float
+      ; release_runtime_id : string
+      ; keepers : string list
+      }
+
+let account_cause (account : Runtime_accounts_view.account) =
+  match account.runtime_ids with
+  | [] -> None
+  | _ :: _ ->
+    if Runtime_credential_state.key_missing account.credential_state
+    then Some Key_unreadable
+    else (
+      match Runtime_credential_refusal.held_for_person ~scope:account.scope with
+      | Some Runtime_credential_refusal.Rejected_credential -> Some Credential_rejected
+      | Some Runtime_credential_refusal.Refused_smallest_request -> Some Every_request_refused
+      | None -> None)
+;;
+
+let account_alerts ~now =
+  (Runtime_accounts_view.load ~now).accounts
+  |> List.filter_map (fun (account : Runtime_accounts_view.account) ->
+    Option.map
+      (fun cause -> Account_needs_person { scope_id = account.scope_id; cause })
+      (account_cause account))
+;;
+
+(* The projections the turn's walk reads a candidate's stated rest through
+   ([Keeper_turn_driver], [split_by_stated_wait]). *)
+let stated_rest ~now runtime_id =
+  Runtime_candidate_standing.stated_until
+    ~now
+    ~quota_scope_of:Runtime.quota_scope_of_runtime_id
+    ~candidate_backpressure_of:(fun runtime_id ->
+      Option.map
+        (fun (runtime : Runtime_instance.t) -> runtime.candidate_backpressure)
+        (Runtime.get_runtime_by_id runtime_id))
+    runtime_id
+;;
+
+(* The earliest stated release and its candidate, when every candidate rests
+   until a stated time; [None] as soon as one can be called. *)
+let every_candidate_resting ~now runtime_ids =
+  let rec read earliest = function
+    | [] -> earliest
+    | runtime_id :: rest ->
+      (match stated_rest ~now runtime_id with
+       | None -> None
+       | Some until ->
+         let earliest =
+           match earliest with
+           | Some ((_ : string), at) when Float.compare at until <= 0 -> earliest
+           | Some _ | None -> Some (runtime_id, until)
+         in
+         read earliest rest)
+  in
+  read None runtime_ids
+;;
+
+let compare_route_keeper (route_a, keeper_a) (route_b, keeper_b) =
+  match String.compare route_a route_b with
+  | 0 -> String.compare keeper_a keeper_b
+  | order -> order
+;;
+
+(* The running operator Keepers, grouped by the assignment their turns enter
+   on, in assignment order. *)
+let operator_keepers_by_assignment ~(config : Workspace.config) =
+  let base_path = config.base_path in
+  Keeper_registry.all ~base_path ()
+  |> List.filter_map (fun (entry : Keeper_registry.registry_entry) ->
+    let keeper_name = entry.name in
+    if not (Keeper_registry.is_running ~base_path keeper_name)
+    then None
+    else (
+      match Runtime.spill_of_keeper ~keeper_name with
+      | Runtime.Own_assignment_only -> None
+      | Runtime.Operator_keeper_spill ->
+        Option.map
+          (fun route -> route, keeper_name)
+          (Keeper_meta_contract.runtime_route_of_keeper_name keeper_name)))
+  |> List.sort_uniq compare_route_keeper
+  |> List.fold_left
+       (fun groups (route, keeper_name) ->
+          match groups with
+          | (seen, keepers) :: rest when String.equal seen route ->
+            (seen, keeper_name :: keepers) :: rest
+          | [] | (_ :: _) -> (route, [ keeper_name ]) :: groups)
+       []
+  |> List.rev_map (fun (route, keepers) -> route, List.rev keepers)
+;;
+
+let assignment_alerts ~config ~now =
+  operator_keepers_by_assignment ~config
+  |> List.filter_map (fun (assignment_id, keepers) ->
+    match Runtime.resolve_assignment assignment_id with
+    | `Unavailable _ | `Missing -> None
+    | `Lane lane ->
+      let walk = Runtime.lane_walk ~spill:Runtime.Operator_keeper_spill lane in
+      (match Runtime_lane.walk_ids walk with
+       | [] -> None
+       | runtime_ids ->
+         Option.map
+           (fun (release_runtime_id, release_at) ->
+              No_callable_candidate { assignment_id; release_at; release_runtime_id; keepers })
+           (every_candidate_resting ~now runtime_ids)))
+;;
+
+let current ~config ~now = account_alerts ~now @ assignment_alerts ~config ~now
+
+let equal_account_cause a b =
+  match a, b with
+  | Credential_rejected, Credential_rejected
+  | Every_request_refused, Every_request_refused
+  | Key_unreadable, Key_unreadable -> true
+  | Credential_rejected, (Every_request_refused | Key_unreadable)
+  | Every_request_refused, (Credential_rejected | Key_unreadable)
+  | Key_unreadable, (Credential_rejected | Every_request_refused) -> false
+;;
+
+let equal a b =
+  match a, b with
+  | Account_needs_person a, Account_needs_person b ->
+    String.equal a.scope_id b.scope_id && equal_account_cause a.cause b.cause
+  | No_callable_candidate a, No_callable_candidate b ->
+    String.equal a.assignment_id b.assignment_id
+    && Float.equal a.release_at b.release_at
+    && String.equal a.release_runtime_id b.release_runtime_id
+    && List.equal String.equal a.keepers b.keepers
+  | Account_needs_person _, No_callable_candidate _
+  | No_callable_candidate _, Account_needs_person _ -> false
+;;
+
+let account_cause_to_wire = function
+  | Credential_rejected -> "credential_rejected"
+  | Every_request_refused -> "every_request_refused"
+  | Key_unreadable -> "key_unreadable"
+;;
+
+let alert_json = function
+  | Account_needs_person { scope_id; cause } ->
+    `Assoc
+      [ "kind", `String "account_needs_person"
+      ; "scope_id", `String scope_id
+      ; "cause", `String (account_cause_to_wire cause)
+      ]
+  | No_callable_candidate { assignment_id; release_at; release_runtime_id; keepers } ->
+    `Assoc
+      [ "kind", `String "no_callable_candidate"
+      ; "assignment_id", `String assignment_id
+      ; "release_at", `Float release_at
+      ; "release_runtime_id", `String release_runtime_id
+      ; "keepers", `List (List.map (fun keeper -> `String keeper) keepers)
+      ]
+;;
+
+let to_json ~instance_id alerts =
+  `Assoc [ "instance_id", `String instance_id; "alerts", `List (List.map alert_json alerts) ]
+;;

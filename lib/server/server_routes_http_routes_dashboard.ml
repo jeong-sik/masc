@@ -452,6 +452,19 @@ let add_routes ~sw ~clock router =
              ~generated_at_iso:(Masc_domain.now_iso ())
          in
          Http.Response.json_value ~compress:true ~request:req json reqd)
+  (* What only a person can clear (RFC
+     a-stuck-keeper-spills-to-a-spare-lane-and-the-operator-is-told, 제안 2).
+     The list names account scopes, so it takes the accounts read's
+     permission. *)
+  |> Server_route.get (Server_route.Token_permission Server_provider_usage_history.read_permission) "/api/v1/runtime/alerts" (fun state _agent_name req reqd ->
+         let json =
+           Server_runtime_alerts.to_json
+             ~instance_id:(Server_observer_scope.instance_id (Mcp_server.workspace_scope state))
+             (Server_runtime_alerts.current
+                ~config:(Mcp_server.workspace_config state)
+                ~now:(Time_compat.now ()))
+         in
+         Http.Response.json_value ~compress:true ~request:req json reqd)
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/runtime/sessions/official-client" (fun state _agent_name req reqd ->
            let keeper_name =
              Option.value

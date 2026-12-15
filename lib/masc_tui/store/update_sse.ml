@@ -757,10 +757,10 @@ let apply_dataset_notice (m : Model.t)
      [apply_observation_changed] turns the slot stale on either.
      [machine_live] says a machine has a new frame, and the machine view
      takes its frames from its own stream. The Lanes notice, the two Play
-     notices and the patchbay notice name data this client draws on no
-     screen. *)
+     notices, the patchbay notice and the runtime alerts notice name data
+     this client draws on no screen. *)
   | `Lanes | `Runtime_metrics | `Machine_live | `Play_seats | `Play_room
-  | `Patchbay ->
+  | `Patchbay | `Runtime_alerts ->
       (m, [])
 
 let apply_tui_dataset (m : Model.t) = function

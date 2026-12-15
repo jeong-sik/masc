@@ -92,6 +92,11 @@ type dataset =
           [GET /api/v1/runtime/resolved] changed, a reset passing included,
           or the standing stopped or started building. The history does not
           move with it. *)
+  | Runtime_alerts
+      (** What [GET /api/v1/runtime/alerts] lists changed: an account began
+          or stopped needing a person, or an assignment's walk began or
+          stopped having no candidate it may call
+          ({!Server_runtime_alerts}). *)
   | Keeper_costs
       (** What [GET /api/v1/dashboard/keeper-costs] answers for its default
           window: a Keeper metrics row other than a heartbeat was written, or

@@ -29,6 +29,7 @@ type dataset =
   | Account_emails
   | Provider_usage
   | Provider_standing
+  | Runtime_alerts
   | Keeper_costs
   | Runtime_probe
   | Runtime_metrics
@@ -58,6 +59,7 @@ let kind : dataset -> Sse_event.Workspace_dataset.kind = function
   | Account_emails -> `Account_emails
   | Provider_usage -> `Provider_usage
   | Provider_standing -> `Provider_standing
+  | Runtime_alerts -> `Runtime_alerts
   | Keeper_costs -> `Keeper_costs
   | Runtime_probe -> `Runtime_probe
   | Runtime_metrics -> `Runtime_metrics
@@ -199,7 +201,7 @@ let browser_observation_of_fields fields =
 
 let keeper_field = function
   | Repositories | Candle_ledger | Candle_shop_receipts | Backlog | Verification_requests | Harness_verdicts | Goals | Runtime_config
-  | Clients | Account_emails | Provider_usage | Provider_standing | Keeper_costs
+  | Clients | Account_emails | Provider_usage | Provider_standing | Runtime_alerts | Keeper_costs
   | Runtime_probe | Runtime_metrics | Lanes | World_memory | Play_seats | Patchbay -> []
   | Machine_live { machine } | Play_room { machine } ->
       [ "machine", `String (Machine_lane.to_wire machine) ]
@@ -252,6 +254,7 @@ let of_fields fields =
      | Some `Account_emails -> Ok Account_emails
      | Some `Provider_usage -> Ok Provider_usage
      | Some `Provider_standing -> Ok Provider_standing
+     | Some `Runtime_alerts -> Ok Runtime_alerts
      | Some `Keeper_costs -> Ok Keeper_costs
      | Some `Runtime_probe -> Ok Runtime_probe
      | Some `Runtime_metrics -> Ok Runtime_metrics
@@ -281,7 +284,7 @@ let of_fields fields =
 let about = function
   | Repositories | Candle_ledger | Candle_shop_receipts | Backlog | Verification_requests
   | Harness_verdicts | Goals | Runtime_config | Clients
-  | Account_emails | Provider_usage | Provider_standing | Keeper_costs | Runtime_probe
+  | Account_emails | Provider_usage | Provider_standing | Runtime_alerts | Keeper_costs | Runtime_probe
   | Runtime_metrics | Lanes | World_memory | Play_seats | Machine_live _ | Play_room _
   | Lane_addons _ | Browser_observation _ | Patchbay -> Some Sse_about.Workspace
   | Keeper_metrics { keeper }

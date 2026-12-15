@@ -18,7 +18,7 @@ let memory_health_keeper (payload : Yojson.Safe.t) =
          Workspace_dataset_event.(
            ( Repositories | Candle_ledger | Candle_shop_receipts | Backlog | Verification_requests | Harness_verdicts | Goals
            | Runtime_config | Keeper_metrics _
-           | Clients | Account_emails | Provider_usage | Provider_standing
+           | Clients | Account_emails | Provider_usage | Provider_standing | Runtime_alerts
            | Keeper_costs | Runtime_probe | Runtime_metrics | Lanes
            | Machine_live _ | Play_room _ | Lane_addons _ | Browser_observation _
            | Keeper_oauth_attempts _ | Memory_health _ | World_memory | Play_seats | Patchbay
@@ -217,7 +217,7 @@ let test_world_writes_invalidate_before_announcing () =
        | Ok Workspace_dataset_event.(
            ( Repositories | Candle_ledger | Candle_shop_receipts | Backlog | Verification_requests | Harness_verdicts | Goals
            | Runtime_config | Keeper_metrics _
-           | Clients | Account_emails | Provider_usage | Provider_standing
+           | Clients | Account_emails | Provider_usage | Provider_standing | Runtime_alerts
            | Keeper_costs | Runtime_probe | Runtime_metrics | Lanes
            | Machine_live _ | Play_room _ | Lane_addons _ | Browser_observation _
            | Keeper_oauth_attempts _ | Memory_health _ | Play_seats | Patchbay | Dashboard_observation _ ))

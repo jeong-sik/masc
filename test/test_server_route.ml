@@ -736,7 +736,10 @@ let test_operator_account_usage_routes_are_admin_only () =
     let admin_status = (dispatch ~headers:admin router path).status in
     check bool "an admin passes the permission" true
       (admin_status <> 401 && admin_status <> 403))
-    [ "/api/v1/runtime/accounts"; "/api/v1/dashboard/provider-usage-history?days=1" ]
+    [ "/api/v1/runtime/accounts"
+    ; "/api/v1/runtime/alerts"
+    ; "/api/v1/dashboard/provider-usage-history?days=1"
+    ]
 ;;
 
 let test_keeper_costs_unavailable_until_inventory_readable () =

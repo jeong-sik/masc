@@ -137,7 +137,9 @@ class WeatherDesk:
     async def refresh(self, air, home: Path, *, fetch=fetch_observations, render=None):
         self.home = home
         now = air.clock()
-        self.cuts = {name: cut for name, cut in self.cuts.items() if cut.current(now)}
+        # A backward clock correction hides a future cut from listeners.
+        # Keep it until expiry so it can be used again with the same catalog.
+        self.cuts = {name: cut for name, cut in self.cuts.items() if now < cut.report.expires}
         self._reconcile()
         if now < self.next_check or not self.channels or air.store.mode() != PlaybackMode.LIVE:
             return

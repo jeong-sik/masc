@@ -191,6 +191,19 @@ class WeatherTests(unittest.IsolatedAsyncioTestCase):
         self.desk.configure(frozenset({"main"}))
         self.assertIsNone(self.desk.playing(short, self.now))
 
+    async def test_clock_correction_hides_unobserved_cuts_without_forgetting_their_audio(self):
+        self.now = AT + 20
+        await self.update()
+        self.now = AT - 1
+        await self.update()
+        self.assertFalse(self.desk.catalog("main", self.now)["readings"])
+        self.assertIsNone(self.desk.fill(self.db, "main", self.now, None))
+        self.now = AT + 1
+        await self.update()
+        await self.air.tick()
+        current = self.air.public_on_air("main")["playing"]
+        self.assertEqual(current["weather"]["endings"]["108"]["audio_url"], self.desk.latest.alternatives["108"])
+
     async def test_disabled_weather_cannot_reappear_when_a_late_region_finishes(self):
         async def withdrawn(voice, report, eligible, *, publish):
             audio = self.make_voice(voice, report, eligible)

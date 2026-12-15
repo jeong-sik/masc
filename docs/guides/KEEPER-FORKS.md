@@ -237,6 +237,27 @@ parent's actual intake selection order separately. `runner_io_calls` counts
 only operations routed through the runner's I/O hook. The fixture has no
 live model, parent turn or playout.
 
+### Exercise the station and parent queue together
+
+With the compiled timeline test, run this from the source root.
+
+```sh
+python3 -B addons/tests/keeper_fork_station.py _build/default/test/test_keeper_fork_timeline.exe
+```
+
+The same Keeper has two slots. The test holds its first private proposal
+until a panel result is readable in the parent queue. It checks the
+invitation body, model input, MCP calls, recording, review, refusal,
+withdrawal, missing consent and a lost station acknowledgement. It then
+reopens both stores and verifies the two results in reverse ticket order.
+For accepted answers it advances the test station from music through the
+host's question to the guest's actual segment. A lost acknowledgement
+remains uncertain even if that segment plays.
+
+The host identity and delivery are supplied by the fixture. The test
+uses a temporary station with a simulated clock, model and voice. It
+does not start a live Keeper, send a webhook or test audible output.
+
 ## Why these choices
 
 - [Concurrent Revisions](https://www.microsoft.com/en-us/research/project/concurrent-revisions/)

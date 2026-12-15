@@ -495,9 +495,13 @@
       const next = others[0];
       if (selected.provider === "youtube" && Object.hasOwn(seg, "station_fallback")
           && !seg.station_fallback_pending && !ready.continuity) {
-        if (next?.promo) selected.idleHandoff = { key: next.key, seconds: next.track.seconds, bus: "station" };
-        else if (next?.connected && next.provider !== "youtube") {
-          selected.idleHandoff = { key: next.key, seconds: 0, bus: "music" };
+        if (next?.promo) {
+          // The first feature may no longer fit when the startup timer
+          // fires. Keep the station order and the key for the actual retry.
+          selected.idleBackups = others.filter(c => c.promo)
+            .map(c => ({ key: c.key, seconds: c.track.seconds, bus: "station" }));
+        } else if (next?.connected && next.provider !== "youtube") {
+          selected.idleBackups = [{ key: next.key, seconds: 0, bus: "music" }];
         }
       }
       selected.startupVideo = others.find(c => c.key === ready.deferredVideo)?.key;
@@ -648,8 +652,7 @@
     idleVideoBackup(key, remaining) {
       if (preferred !== "auto" || pendingSelection || selected?.provider !== "youtube"
           || selected.key !== key || !hasBackup(remaining)) return null;
-      const backup = selected.idleHandoff;
-      return backup && remaining > backup.seconds ? backup : null;
+      return selected.idleBackups?.find(backup => remaining > backup.seconds) ?? null;
     },
     completeFallback(channel, id, promoKey) {
       // Losing the live feed clears the selector, not a completed recording.

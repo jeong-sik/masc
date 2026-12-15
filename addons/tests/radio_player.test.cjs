@@ -2406,6 +2406,29 @@ test("unstarted video after a tab return yields to the next complete feature wit
   assert.deepEqual(r.audio.plays, [0, 0]);
 });
 
+test("unstarted video rechecks the next full feature at handoff without another poll", async t => {
+  for (const [remaining, expected] of [[28, "b"], [27, "c"], [26, null], [10, null]]) {
+    const r = timedVideoView(t);
+    const song = withPromos(remaining, { track: onScreenSong(), station_fallback: null, text: "Listen for the turn." });
+    // At the tail a joining signal is available, but cannot justify an early switch.
+    if (remaining === 10) song.playing.station_promos[0].seconds = 7;
+    r.radio.sync(song);
+    await flush();
+    assert.equal(r.elements["np-text"].hidden, false);
+    r.unstarted();
+    await r.until(3000)();
+    if (expected) {
+      assert.equal(r.audio.src, "/interval/" + expected.repeat(64) + ".mp3");
+      assert.equal(r.elements["np-title"].textContent, "Listening " + expected);
+      assert.equal(r.elements["np-text"].hidden, true);
+    } else {
+      assert.deepEqual(r.audio.plays, []);
+      assert.deepEqual(r.stops, []);
+      assert.equal(r.signals.length, 0);
+    }
+  }
+});
+
 test("unstarted video prefers the same recording at its live position over a feature", async t => {
   const r = timedVideoView(t);
   const audio_url = "/track/local:abcdefgh";

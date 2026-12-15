@@ -114,6 +114,24 @@ val page :
     caller's enclosing JSON metadata. A non-EOF page must consume at least
     one source byte. Bounds are validated for direct callers too. *)
 
+(** Why one stored artifact page could not be produced. *)
+type stored_page_error =
+  | Absent  (** A well-formed sha256 that no store holds. *)
+  | Unreadable of Tool_blob_store.fetch_error
+  | Page_not_representable of string
+      (** The slice does not fit the page budget; the message says why. *)
+
+val read_stored_page :
+  ?envelope:(Yojson.Safe.t -> Yojson.Safe.t) ->
+  base_path:string ->
+  request ->
+  (page, stored_page_error) result
+(** One bounded page of a stored artifact, read by range so the artifact is
+    never materialised whole. {!handle} answers a model with it, and the
+    dashboard's original-result route answers an operator with the same page.
+    The caller owns the right to read [request.sha256]: this function checks
+    bounds and content integrity, not who may ask. *)
+
 val handle :
   base_path:string ->
   args:Yojson.Safe.t ->

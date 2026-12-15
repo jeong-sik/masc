@@ -38,6 +38,33 @@ let request req =
   then Error "max_bytes exceeds the declared page bounds"
   else Ok {execution_id;offset;max_bytes;source_id}
 
+(* A recorded original that is exactly one blob reference stands for the
+   artifact it names: the model saw only the reference, and the operator wants
+   what the model could read through it. The digest is the server's own record
+   of this execution, never a request field, so a caller cannot choose which
+   artifact is read. *)
+let stored_original ~config ~keeper ~(request : request) ~is_error
+    (artifact : Tool_output.artifact_ref) =
+  let* () = match request.source_id with
+    | Some expected when not (String.equal expected artifact.sha256) ->
+        Error (error `Conflict "Original result source changed; retry this execution")
+    | None | Some _ -> Ok () in
+  let identity : Page.identity = {source_id=artifact.sha256;sha256=artifact.sha256;
+    recorded_bytes=artifact.bytes;is_error} in
+  let envelope = Page.page_envelope ~keeper ~execution_id:request.execution_id identity in
+  let page_request : Keeper_artifact_read.request = {
+    sha256=artifact.sha256;offset=request.offset;max_bytes=request.max_bytes} in
+  match Keeper_artifact_read.read_stored_page ~envelope
+          ~base_path:config.Workspace.base_path page_request with
+  | Ok page -> Ok (`OK,envelope (Keeper_artifact_read.page_to_json page))
+  | Error Keeper_artifact_read.Absent ->
+      Ok (`OK,Page.to_json ~keeper ~execution_id:request.execution_id
+        (Page.Unavailable "The stored result is no longer retained"))
+  | Error (Keeper_artifact_read.Unreadable detail) ->
+      Error (error `Service_unavailable (Tool_blob_store.fetch_error_to_string detail))
+  | Error (Keeper_artifact_read.Page_not_representable detail) ->
+      Error (error `Bad_request detail)
+
 let response ~config ~keeper req =
   if not (Keeper_config.validate_name keeper) then error `Bad_request "Invalid keeper"
   else match request req with
@@ -71,6 +98,10 @@ let response ~config ~keeper req =
         | Bound target ->
           let* reading=Keeper_tool_result_file.read ~config ~keeper target
             |> Result.map_error (error `Service_unavailable) in
+          match Tool_output.decode_from_agent_core reading.body.content with
+          | Tool_output.Decoded artifact ->
+              stored_original ~config ~keeper ~request ~is_error:reading.body.is_error artifact
+          | Tool_output.Not_marker | Tool_output.Invalid_marker _ ->
           let* ()=match request.source_id with
             | Some expected when not (String.equal expected reading.source_id) ->
                 Error (error `Conflict "Original result source changed; retry this execution")

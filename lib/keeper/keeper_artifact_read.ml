@@ -489,7 +489,12 @@ let artifact_missing_message =
    with keeper_image_read, passing the attachment_id that a screen tool result \
    named as stored media."
 
-let read_page ~base_path (request : request) =
+type stored_page_error =
+  | Absent
+  | Unreadable of Tool_blob_store.fetch_error
+  | Page_not_representable of string
+
+let read_stored_page ?envelope ~base_path (request : request) =
   let store = Tool_blob_store.create ~base_path in
   match
     Tool_blob_store.fetch_range
@@ -498,15 +503,23 @@ let read_page ~base_path (request : request) =
       ~offset:request.offset
       ~max_bytes:request.max_bytes
   with
-  | Error error ->
+  | Error error -> Error (Unreadable error)
+  | Ok None -> Error Absent
+  | Ok (Some { content; total_bytes }) ->
+    (match page_of_slice_within_output_budget ?envelope request ~total_bytes content with
+     | Error message -> Error (Page_not_representable message)
+     | Ok page -> Ok page)
+;;
+
+let read_page ~base_path (request : request) =
+  match read_stored_page ~base_path request with
+  | Error (Unreadable error) ->
     storage_failure
       ~class_:(Keeper_blob_lookup_failure.failure_class_of_blob_store_error error)
       (Tool_blob_store.fetch_error_to_string error), None
-  | Ok None -> artifact_missing artifact_missing_message, None
-  | Ok (Some { content; total_bytes }) ->
-    (match page_of_slice_within_output_budget request ~total_bytes content with
-     | Error message -> invalid_input message, None
-     | Ok page -> Keeper_tool_execution.success_data (page_to_json page), Some page)
+  | Error Absent -> artifact_missing artifact_missing_message, None
+  | Error (Page_not_representable message) -> invalid_input message, None
+  | Ok page -> Keeper_tool_execution.success_data (page_to_json page), Some page
 ;;
 
 let search_artifact ~base_path (search : search) =

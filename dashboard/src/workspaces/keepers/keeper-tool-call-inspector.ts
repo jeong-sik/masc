@@ -272,7 +272,7 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
     return html`<div className="ct-original">
       ${loading && html`<span>저장된 결과 불러오는 중…</span>`}
       ${(failed || pending) && html`<div className="ct-log-status">
-        <span>${pending ? '아직 준비되지 않은 결과입니다.' : '저장된 원본을 확인할 수 없습니다.'}</span>
+        <span>${pending ? '호출은 끝났고, 이 호출이 속한 턴이 끝나면 원문이 보입니다.' : '저장된 원본을 확인할 수 없습니다.'}</span>
         ${entry.result_bytes !== undefined && html`<span className="ct-record-size">
           ${formatByteSize(entry.result_bytes)}${previewTruncated ? ' · 로그 일부' : ''}
         </span>`}

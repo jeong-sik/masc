@@ -385,6 +385,48 @@ let test_server_exact_body () = with_record Direct (fun config record ->
       (request (Printf.sprintf "&offset=%d&source_id=%s" page.next_offset identity.source_id)) in
   Alcotest.(check bool) "source change is a conflict" true (status=`Conflict))
 
+let test_server_stored_original () = with_record Direct (fun config record ->
+  let execution_id = Ids.Execution_id.to_string id in
+  let preconditions = Uri.encoded_of_query ["expected_base_path",[config.base_path];
+    "expected_masc_root",[Filename.concat config.base_path Common.masc_dirname]] in
+  let request query = Httpun.Request.create `GET ("/api/v1/keepers/"^keeper^
+    "/tool-result?execution_id="^execution_id^"&"^preconditions^query) in
+  let answer query =
+    let status,json = Server_keeper_tool_result.response ~config ~keeper (request query) in
+    Alcotest.(check bool) "answered" true (status=`OK);
+    match Keeper_tool_result_page.of_json ~keeper ~execution_id json with
+    | Ok response -> response
+    | Error detail -> Alcotest.fail detail in
+  let record_original text = ignore (write_raw record (records text)) in
+  let body = String.concat "\n" (List.init 400 (fun index ->
+    Printf.sprintf "line %03d %s" index (String.make 90 'g'))) ^ "\n" in
+  let store = Tool_blob_store.create ~base_path:config.base_path in
+  let artifact = Tool_blob_store.put_durable store ~bytes:body ~mime:"text/plain" in
+  record_original (Tool_output.encode_for_agent_core (Tool_output.Stored artifact));
+  let rec read query joined = match answer query with
+    | Keeper_tool_result_page.Page (identity,page) ->
+        Alcotest.(check string) "source is the stored artifact" artifact.sha256 identity.source_id;
+        let joined = joined ^ page.content in
+        if page.eof then joined
+        else read (Printf.sprintf "&offset=%d&source_id=%s" page.next_offset identity.source_id) joined
+    | Pending | Unavailable _ -> Alcotest.fail "a stored original is a page" in
+  Alcotest.(check string) "pages join to the stored artifact" body (read "" "");
+  let status,_ = Server_keeper_tool_result.response ~config ~keeper
+      (request ("&offset=1&source_id="^String.make 64 'f')) in
+  Alcotest.(check bool) "another source is a conflict" true (status=`Conflict);
+  let absent = match Tool_output.make_artifact_ref ~sha256:(String.make 64 'b') ~bytes:10
+      ~preview:"" ~mime:"text/plain" with
+    | Ok artifact -> artifact | Error detail -> Alcotest.fail (Tool_output.make_error_to_string detail) in
+  record_original (Tool_output.encode_for_agent_core (Tool_output.Stored absent));
+  (match answer "" with
+   | Keeper_tool_result_page.Unavailable _ -> ()
+   | Pending | Page _ -> Alcotest.fail "an artifact the store no longer holds is unavailable");
+  let invalid = "[masc:blob sha256=not-a-digest" in
+  record_original invalid;
+  (match answer "" with
+   | Keeper_tool_result_page.Page (_,page) -> Alcotest.(check string) "marker-shaped text stays as recorded" invalid page.content
+   | Pending | Unavailable _ -> Alcotest.fail "marker-shaped text is still the recorded original"))
+
 let () = Alcotest.run "original tool result source" ["canonical source",[
   Alcotest.test_case "full result in direct and autonomous turns" `Quick test_full_result;
   Alcotest.test_case "binding pending absence and conflicts" `Quick test_binding_failures;
@@ -395,4 +437,5 @@ let () = Alcotest.run "original tool result source" ["canonical source",[
   Alcotest.test_case "page progress and source validation" `Quick test_page_failures;
   Alcotest.test_case "MCP view authority" `Quick test_mcp_view_authority;
   Alcotest.test_case "gallery authority and original occurrence" `Quick test_image_authority;
-  Alcotest.test_case "server exact original body route" `Quick test_server_exact_body]]
+  Alcotest.test_case "server exact original body route" `Quick test_server_exact_body;
+  Alcotest.test_case "server pages the artifact a recorded reference names" `Quick test_server_stored_original]]

@@ -15,11 +15,11 @@
 }
 .co-steps small { font-size: var(--fs-12); color: var(--fg-2); }
 .co-steps .connector-local { margin-top: var(--sp-2); }
-:is(.connector-meta, .co-steps) [data-tone="error"] { --tone: var(--err-fg); }
-:is(.connector-meta, .co-steps) [data-tone="warn"] { --tone: var(--warn-fg); }
-:is(.connector-meta, .co-steps) [data-tone="ok"] { --tone: var(--ok-fg); }
-:is(.connector-meta, .co-steps) [data-tone="active"] { --tone: var(--info-fg); }
-:is(.connector-meta, .co-steps) [data-tone="quiet"] { --tone: var(--fg-2); }
+:is(.connector-meta, .co-steps, .ct-breakdown, .connector-row) [data-tone="error"] { --tone: var(--err-fg); }
+:is(.connector-meta, .co-steps, .ct-breakdown, .connector-row) [data-tone="warn"] { --tone: var(--warn-fg); }
+:is(.connector-meta, .co-steps, .ct-breakdown, .connector-row) [data-tone="ok"] { --tone: var(--ok-fg); }
+:is(.connector-meta, .co-steps, .ct-breakdown, .connector-row) [data-tone="active"] { --tone: var(--info-fg); }
+:is(.connector-meta, .co-steps, .ct-breakdown, .connector-row) [data-tone="quiet"] { --tone: var(--fg-2); }
 .connector-row .connector-meta [data-tone] {
   color: var(--tone);
   background: color-mix(in srgb, var(--tone) 9%, var(--bg-1));

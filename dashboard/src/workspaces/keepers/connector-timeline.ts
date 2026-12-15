@@ -19,6 +19,7 @@ import { activityScope, scopeGroups, webhookScope, type ActivityScope } from './
 import { displayZone, HourPicker, HourSummary, hourLabel, scopeIndex, scopeName, ScopePicker } from './connector-timeline-facets'
 import { useDeliverySummaries } from './connector-webhook-receipt'
 import './connector-timeline.css'
+import './connector-timeline-results.css'
 
 const choicesByFlow = [
   { id: 'in', label: '수신', Icon: ArrowDownLeft },

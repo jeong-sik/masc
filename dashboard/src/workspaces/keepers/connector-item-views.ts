@@ -4,6 +4,7 @@ import { DataTable, type DataTableColumn } from '../../components/primitives/dat
 import { SegmentedControl } from '../../components/primitives/segmented-control'
 import { tCommon } from '../../lib/copy'
 import { html } from '../../lib/html'
+import { statusTone } from './connector-operation-views'
 import { bylines, CurrentPhotos, itemPortrait, useResultPhotos } from './connector-people'
 import { assigneeIdentity, columnNames, type ConnectorItem, type Dimension } from './connector-model'
 
@@ -152,7 +153,47 @@ export function useConnectorItemView() {
   return useState<View>({ kind: 'cards' })
 }
 
-export function ConnectorItemViews({ items, children, selection }: {
+// This is a breakdown of the rows on the current page. Reuse the chart's
+// exact grouping and table filter, including the bucket for a missing value.
+function StatusBreakdown({ items, inspect }: {
+  readonly items: readonly ConnectorItem[]
+  readonly inspect: (group: Group) => void
+}) {
+  const groups = useMemo(() => {
+    const statuses = counts(items, 'status')
+    return statuses.length > 1 ? statuses : counts(items, 'level')
+  }, [items])
+  if (groups.length < 2) return null
+  const field = groups[0]!.group.field
+  const pulls = field === 'status' && items.every(item => item.kind === 'pull_request')
+  const tone = (value?: string) => {
+    if (pulls) {
+      if (value === 'open') return 'ok'
+      if (value === 'draft') return 'quiet'
+      if (value === 'merged') return 'merged'
+      if (value === 'closed') return 'error'
+    }
+    return statusTone(value)
+  }
+  // Position each segment as part of its label button. Both targets open
+  // the same rows, with one tab stop for each group.
+  let start = 0
+  return html`<div className="ct-breakdown" role="group" aria-label=${'받은 결과 · ' + columnNames[field] + '별 건수'}>
+    ${groups.map(({ group, count }, i) => {
+      const offset = start
+      start += count
+      return html`<button key=${i} type="button" data-tone=${tone(group.value)}
+        style=${{ '--ct-start': offset / items.length * 100 + '%', '--ct-width': count / items.length * 100 + '%' }}
+        aria-label=${groupName(group.value) + ' ' + count + '건 표로 보기'} onClick=${() => inspect(group)}>
+        ${group.value === undefined ? html`<em>값 없음</em>` : html`<bdi>${group.value}</bdi>`}
+        <strong className="tnum">${count}</strong>
+      </button>`
+    })}
+  </div>`
+}
+
+export function ConnectorItemViews({ items, children, selection, inTimeline }: {
+  readonly inTimeline?: boolean
   readonly selection: ReturnType<typeof useConnectorItemView>
   readonly items: readonly ConnectorItem[]
   readonly children: ReactNode
@@ -168,6 +209,7 @@ export function ConnectorItemViews({ items, children, selection }: {
   const table = view.kind === 'table' && (multiple || !!view.filter)
   const mode = !multiple || (view.kind === 'chart' && !field) ? 'cards' : view.kind
   const controls = multiple || !!photos.button
+  const hasStatus = fields.includes('status') || fields.includes('level')
   return html`<${CurrentPhotos.Provider} value=${photos.value}>
     ${controls && html`<div className="connector-controls">
       ${multiple && html`<span className="tnum">받은 결과 ${items.length}건</span>`}
@@ -176,6 +218,9 @@ export function ConnectorItemViews({ items, children, selection }: {
         options=${field ? [cardsChoice, tableChoice, chartChoice] : [cardsChoice, tableChoice]}
         onChange=${(kind: View['kind']) => setView({ kind })} />`}
     </div>`}
+    ${inTimeline && multiple && mode === 'cards' && hasStatus && html`
+      <${StatusBreakdown} items=${items} inspect=${(filter: Group) => setView({ kind: 'table', filter })} />
+    `}
     ${!table && mode === 'cards' && children}
     ${table && html`
       <${ResultTable} items=${items} fields=${fields} filter=${view.filter} clear=${() => setView({ kind: 'table' })} />

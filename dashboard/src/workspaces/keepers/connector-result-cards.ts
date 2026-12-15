@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import {
   Activity, BookOpen, CalendarDays, ChevronUp, CircleDot, CodeXml, Database, ExternalLink, File, FileText, Folder,
-  GitPullRequest, Link2, ListTodo, Mail, MessageSquare, Monitor, Music, Palette, Hash,
+  GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, Link2, ListTodo, Mail, MessageSquare, Monitor, Music, Palette, Hash,
   CircleCheck, Circle, FileSpreadsheet, FileImage, FileAudio, FileVideo, Presentation, UserRound, GitBranch,
   CalendarClock, PanelsTopLeft, Paperclip, ArrowRight, MessagesSquare,
   Rocket, Server, Smartphone, TestTube2, TriangleAlert, Video,
@@ -156,6 +156,16 @@ function itemMark(item: ConnectorItem, index: number) {
     return html`<span className="connector-index tnum" aria-hidden="true">${index + 1}</span>`
   }
   let Icon = iconFor[kind]
+  if (kind === 'pull_request') {
+    if (metadata.status === 'merged') Icon = GitMerge
+    if (metadata.status === 'closed') Icon = GitPullRequestClosed
+    if (metadata.status === 'draft') Icon = GitPullRequestDraft
+  }
+  const alertTone = kind === 'alert' ? statusTone(metadata.status) : undefined
+  if (kind === 'alert') {
+    if (alertTone === 'ok') Icon = CircleCheck
+    else if (!alertTone) Icon = Activity
+  }
   if (kind === 'task' && metadata.status) Icon = metadata.status === '완료' ? CircleCheck : Circle
   if (kind === 'file') {
     const mime = metadata.type
@@ -166,7 +176,8 @@ function itemMark(item: ConnectorItem, index: number) {
     else if (mime === 'application/vnd.google-apps.spreadsheet') Icon = FileSpreadsheet
     else if (mime === 'application/vnd.google-apps.presentation') Icon = Presentation
   }
-  return html`<span className="connector-icon"><${Icon} size=${18} aria-hidden="true" /></span>`
+  return html`<span className="connector-icon" data-state=${kind === 'pull_request' ? metadata.status : undefined}
+    data-tone=${alertTone}><${Icon} size=${18} aria-hidden="true" /></span>`
 }
 
 const fieldIcons: Partial<Record<Dimension, typeof UserRound>> = {
@@ -188,10 +199,17 @@ function ChangeBar({ item }: { readonly item: ConnectorItem }) {
 }
 
 function Metadata({ item, fields }: { readonly item: ConnectorItem; readonly fields: readonly Dimension[] }) {
+  const { head, base } = item.metadata
+  const refs = item.kind === 'pull_request' && head && base
   return html`
     <div className="connector-meta">
       ${item.timestamp && html`<time dateTime=${item.timestamp} title=${item.timestamp}>${messageTime(item.timestamp)}</time>`}
       ${fields.map(field => {
+        if (refs && field === 'base') return null
+        if (refs && field === 'head') return html`<span key=${field} className="cr-branch-pair" dir="ltr">
+          <span data-field="head" title=${columnNames.head}><${GitBranch} size=${13} aria-hidden="true" /><bdi>${head}</bdi></span>
+          <span data-field="base" title=${columnNames.base}><${ArrowRight} size=${13} aria-hidden="true" /><bdi>${base}</bdi></span>
+        </span>`
         const people = bylines(item, field, true)
         if (people) return people
         const value = item.metadata[field]
@@ -329,7 +347,8 @@ function Cards({ items, service }: { readonly items: readonly ConnectorItem[]; r
   `
 }
 
-function ConnectorResultCards({ result, showLabel = true, attachments, hasGallery }: {
+function ConnectorResultCards({ result, showLabel = true, attachments, hasGallery, inTimeline }: {
+  readonly inTimeline?: boolean
   readonly result: ConnectorResult
   readonly hasGallery: boolean
   readonly showLabel?: boolean
@@ -341,7 +360,7 @@ function ConnectorResultCards({ result, showLabel = true, attachments, hasGaller
   const { service, operation } = result
   const label = serviceName[service] + ' ' + operation
   const view = html`
-    <section className="connector-results" data-service=${service} data-view=${result.kind} aria-label=${label}>
+    <section className="connector-results" data-in-timeline=${inTimeline || undefined} data-service=${service} data-view=${result.kind} aria-label=${label}>
       ${showLabel && html`<${ConnectorLabel} service=${service} operation=${operation} />`}
       ${result.truncated && html`<p className="cr-page-count" role="status">${serviceName[service]}에서 결과의 일부만 반환했습니다.</p>`}
       ${result.kind === 'images' && html`<${ConnectorGallery} images=${result.images} />`}
@@ -370,7 +389,7 @@ function ConnectorResultCards({ result, showLabel = true, attachments, hasGaller
           ? `일정 ${result.page.unreadCount}건을 읽지 못했습니다.` : '검색이 완료되지 않았습니다.'}</p>`}
         ${result.page?.more && html`<p>다음 페이지가 있습니다.</p>`}
         ${result.items.length > 0 && html`
-          <${ConnectorItemViews} items=${result.items} selection=${selection}>
+          <${ConnectorItemViews} items=${result.items} selection=${selection} inTimeline=${inTimeline}>
             <${Cards} items=${result.items} service=${service} />
           <//>
         `}
@@ -404,7 +423,7 @@ export function ConnectorOutput({ result, inChat = false, inTimeline = false, at
     `}
     ${result && !(gallery && result.kind === 'images') && html`
       <${ConnectorResultCards} key=${result.service + ':' + result.operation} result=${result} showLabel=${!inChat && !inTimeline}
-        attachments=${attachments} hasGallery=${!!gallery} />
+        attachments=${attachments} hasGallery=${!!gallery} inTimeline=${inTimeline} />
     `}
     ${gallery && html`
       <${ToolResultGallery} gallery=${gallery} inTimeline=${inTimeline} label=${

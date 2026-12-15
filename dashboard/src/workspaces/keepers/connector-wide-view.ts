@@ -24,7 +24,7 @@ export function ConnectorWideView({ title, children }: {
   return html`
     <div className="connector-frame">
       <button type="button" className="connector-enlarge" ...${previewTrigger(() => setWide(true))}
-        aria-label=${title + ' 넓게 보기'}>
+        aria-label=${title + ' 넓게 보기'} title="넓게 보기">
         <${Maximize2} size=${14} aria-hidden="true" /> 넓게 보기
       </button>
       ${!wide && html`<div ref=${mount}></div>`}

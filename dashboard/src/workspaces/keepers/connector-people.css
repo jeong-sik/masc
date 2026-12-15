@@ -69,6 +69,16 @@ button.cr-avatar, .cr-thumb, .cr-reveal { cursor: pointer; }
   color: var(--source-color);
 }
 .cr-reactions > span { background: var(--bg-2); color: var(--fg-1); font-variant-numeric: tabular-nums; }
+.connector-meta .cr-branch-pair, .connector-meta .cr-branch-pair [data-field] {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: 100%;
+}
+.connector-meta .cr-branch-pair [data-field] { flex-wrap: nowrap; min-width: 0; }
+.connector-meta .cr-branch-pair bdi { overflow-wrap: anywhere; }
+.connector-meta .cr-branch-pair svg { flex: none; }
 .connector-meta > .cr-changes {
   display: inline-flex;
   gap: 0;

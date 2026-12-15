@@ -1348,7 +1348,7 @@ async function run(tuned, scenario = null) {
   };
   ctx.window = ctx;
   const stream = {};
-  if (scenario === "push") ctx.EventSource = class {
+  if (scenario?.startsWith("push")) ctx.EventSource = class {
     addEventListener(kind, callback) { stream[kind] = callback; }
     close() {}
   };
@@ -1405,26 +1405,44 @@ async function run(tuned, scenario = null) {
     } else {
       assert.strictEqual(next[0], t1);
     }
-    if (scenario === "push") {
+    if (scenario.startsWith("push")) {
       const fetch = ctx.fetch;
       let release;
       const reads = [];
       ctx.fetch = (url, opts) => {
         if (!url.startsWith("/on-air")) return fetch(url, opts);
         reads.push(opts.signal);
-        return new Promise(resolve => { release = () => resolve(fetch(url, opts)); });
+        return new Promise(resolve => {
+          release = () => {
+            ctx.fetch = fetch;
+            if (scenario === "push-failure" || scenario === "push-again") resolve({ ok: false, status: 503 });
+            else if (scenario === "push-late") resolve({ ok: true, json: async () => onAirResponses[2] });
+            else resolve(fetch(url, opts));
+          };
+        });
       };
       stream.cue({data: JSON.stringify({reason: "segment_start"})});
       scheduledTimeouts.at(-1).fn();
       next[0].fn();
       assert.strictEqual(reads.length, 1);
       assert.ok(!reads[0].aborted, "the predicted handover must leave the actual cue read alive");
+      if (scenario === "push-again") {
+        const previous = release;
+        stream.cue({data: JSON.stringify({reason: "segment_start"})});
+        scheduledTimeouts.at(-1).fn();
+        assert.strictEqual(reads.length, 2);
+        previous();
+        await new Promise(resolve => setImmediate(resolve));
+        assert.ok(!reads[1].aborted, "a superseded cue must not interrupt the new one");
+      }
       release();
     } else {
       next[0].fn();
     }
     await new Promise(resolve => setImmediate(resolve));
-    assert.deepStrictEqual(heard, ["seg-t1", "seg-t1", "brief"]);
+    assert.deepStrictEqual(heard, scenario === "push-late"
+      ? ["seg-t1", "seg-t1", "seg-t1", "brief"]
+      : ["seg-t1", "seg-t1", "brief"]);
     return;
   }
   assert.strictEqual(t1.ms, 1380, `expected 1380ms handoverTimer, got ${t1.ms}`);
@@ -1455,6 +1473,7 @@ async function run(tuned, scenario = null) {
 
 run(true).then(() => run(false)).then(() => run(true, "missed"))
   .then(() => run(true, "extended")).then(() => run(true, "push"))
+  .then(() => run(true, "push-late")).then(() => run(true, "push-failure")).then(() => run(true, "push-again"))
   .then(() => console.log("OFF_SCHEDULE_APP_OK")).catch((e) => { console.error(e); process.exit(1); });
 """
         proc_a = subprocess.run(

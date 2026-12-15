@@ -755,10 +755,12 @@
         && plan.due >= old.due) return;
     cancelHandover();
     handoverTimer = plan;
-    plan.handle = window.setTimeout(() => {
+    plan.handle = window.setTimeout(async () => {
+      // Let the cue read replace this plan. If it failed or returned the
+      // same old cut, the boundary check is still due.
+      while (handoverTimer === plan && plan.read) await plan.read;
       if (handoverTimer !== plan) return;
       handoverTimer = null;
-      // A real segment cue can already have started the very read we need.
       if (!pageSuspended && plan.channelSeq === channelSeq && !plan.read) refreshOnAir();
     }, waitMs);
   }

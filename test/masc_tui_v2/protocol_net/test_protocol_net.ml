@@ -371,16 +371,80 @@ let test_wire_fleet () =
     [ Some "review"; Some "wkbl"; None ]
     (List.map (fun (row : Wire_fleet.shell_group) -> row.group) shell.groups);
   (* Roster + company grouping *)
+  let mk_gql_keeper ?(group = `Null) ~name ~health ~paused ~keepalive_running ~activation_mode ~runtime_id () =
+    `Assoc
+      [ "__typename", `String "KeeperRosterReady"
+      ; "name", `String name
+      ; "group", group
+      ; "meta", `Assoc [ "sandboxProfile", `String "docker" ]
+      ; "phase", `String ""
+      ; "health", `String health
+      ; "paused", `Bool paused
+      ; "nextAction", `Null
+      ; "lastFailure", `Null
+      ; "runtimeBlockerSummary", `Null
+      ; "runtimeBlockerSignature", `Null
+      ; "attention", `Assoc [ "state", `String "CLEAR" ]
+      ; "runtimeLaneObservationJson", `Null
+      ; ( "runtimePathRest"
+        , `Assoc
+            [ "status", `String "SERVING"
+            ; "runtimeId", `String ""
+            ; "releaseAt", `Null
+            ; "releaseBasis", `Null
+            ] )
+      ; "operatorDisposition", `Null
+      ; "operatorDispositionReason", `Null
+      ; "failingSince", `Null
+      ; "turnFailureStreak", `Null
+      ; "recentTurns", `Null
+      ; "keepaliveRunning", `Bool keepalive_running
+      ; "activationMode", `String activation_mode
+      ; "runtimeId", `String runtime_id
+      ; ( "context"
+        , `Assoc
+            [ "contextRatio", `Null
+            ; "contextTokens", `Null
+            ; "contextMax", `Null
+            ; "provenance", `String "UNAVAILABLE"
+            ; "estimatedContextRatio", `Null
+            ; "metricsUnavailableReason", `String "context_measurement_missing"
+            ; "observedAt", `Null
+            ; "absoluteTurn", `Null
+            ] )
+      ; "candleBalanceMilli", `Null
+      ]
+  in
   let roster_json =
-    parse_json
-      {|{
-        "keepers": [
-          { "name": "wkbl-growth", "group": "wkbl-startup", "health": "working", "paused": false, "keepalive_running": true, "activation_mode": "autonomous", "runtime_id": "codex-pro" },
-          { "name": "review-alpha", "health": "healthy", "paused": false, "keepalive_running": true, "activation_mode": "on_demand", "runtime_id": "claude-max" },
-          { "name": "review-beta", "health": "paused", "paused": true, "keepalive_running": false, "activation_mode": "manual", "runtime_id": "claude-max" },
-          { "name": "solo-scout", "health": "idle", "paused": false, "keepalive_running": true, "activation_mode": "autonomous", "runtime_id": "ollama-local" }
-        ]
-      }|}
+    `Assoc
+      [ ( "data"
+        , `Assoc
+            [ ( "keepers"
+              , `Assoc
+                  [ "observerInstanceId", `String "obs-1"
+                  ; ( "keepers"
+                    , `List
+                        [ mk_gql_keeper ~group:(`String "wkbl-startup")
+                            ~name:"wkbl-growth" ~health:"working" ~paused:false
+                            ~keepalive_running:true ~activation_mode:"autonomous"
+                            ~runtime_id:"codex-pro" ()
+                        ; mk_gql_keeper ~name:"review-alpha" ~health:"healthy"
+                            ~paused:false ~keepalive_running:true
+                            ~activation_mode:"on_demand" ~runtime_id:"claude-max" ()
+                        ; mk_gql_keeper ~name:"review-beta" ~health:"paused"
+                            ~paused:true ~keepalive_running:false
+                            ~activation_mode:"manual" ~runtime_id:"claude-max" ()
+                        ; mk_gql_keeper ~name:"solo-scout" ~health:"idle"
+                            ~paused:false ~keepalive_running:true
+                            ~activation_mode:"autonomous" ~runtime_id:"ollama-local" ()
+                        ] )
+                  ; "total", `Int 4
+                  ; "truncated", `Bool false
+                  ; "name", `Null
+                  ; "candle", `Null
+                  ] )
+            ] )
+      ]
   in
   let keepers =
     (expect_ok "roster" (Wire_fleet.decode_keepers_roster ~observed_at:t0 roster_json))
@@ -3816,30 +3880,66 @@ let test_v25_data_pipeline_decoders () =
   let live_keeper_json =
     parse_json
       {|{
-        "keepers": [
-          {
-            "name": "alpha-builder",
-            "group": "Platform Core",
-            "health": "working",
-            "paused": false,
-            "keepalive_running": true,
-            "activation_mode": "autonomous",
-            "runtime_id": "alice.opus",
-            "meta": { "sandbox_profile": "microvm" },
-            "candle_balance_milli": 5000,
-            "runtime_lane_observation": { "turn": { "turn_count": 77 } },
-            "recent_turns": {
-              "known_since": 1795166000,
-              "slots": [
-                { "starts_at": 1795251600, "ok": 3, "rested": 0, "failed": 1,
-                  "scheduled": 2, "reacted": 1, "chat": 1, "own": 0, "unknown": 0 },
-                { "starts_at": 1795248000, "ok": 1, "rested": 0, "failed": 0,
-                  "scheduled": 0, "reacted": 0, "chat": 0, "own": 1, "unknown": 0 }
-              ]
+        "data": {
+          "keepers": {
+            "observerInstanceId": "obs-live",
+            "total": 1,
+            "truncated": false,
+            "name": null,
+            "keepers": [
+              {
+                "__typename": "KeeperRosterReady",
+                "name": "alpha-builder",
+                "group": "Platform Core",
+                "meta": { "sandboxProfile": "microvm" },
+                "phase": "running",
+                "health": "working",
+                "paused": false,
+                "nextAction": null,
+                "lastFailure": null,
+                "runtimeBlockerSummary": null,
+                "runtimeBlockerSignature": null,
+                "attention": { "state": "CLEAR" },
+                "runtimeLaneObservationJson": "{\"turn\":{\"turn_count\":77}}",
+                "runtimePathRest": { "status": "SERVING", "runtimeId": "alice.opus", "releaseAt": null, "releaseBasis": null },
+                "operatorDisposition": null,
+                "operatorDispositionReason": null,
+                "failingSince": null,
+                "turnFailureStreak": null,
+                "recentTurns": {
+                  "knownSince": 1795166000.0,
+                  "slots": [
+                    { "startsAt": 1795251600, "ok": 3, "rested": 0, "failed": 1,
+                      "scheduled": 2, "reacted": 1, "chat": 1, "own": 0, "unknown": 0 },
+                    { "startsAt": 1795248000, "ok": 1, "rested": 0, "failed": 0,
+                      "scheduled": 0, "reacted": 0, "chat": 0, "own": 1, "unknown": 0 }
+                  ]
+                },
+                "keepaliveRunning": true,
+                "activationMode": "autonomous",
+                "runtimeId": "alice.opus",
+                "context": {
+                  "contextRatio": null,
+                  "contextTokens": null,
+                  "contextMax": null,
+                  "provenance": "UNAVAILABLE",
+                  "estimatedContextRatio": null,
+                  "metricsUnavailableReason": "context_measurement_missing",
+                  "observedAt": null,
+                  "absoluteTurn": null
+                },
+                "candleBalanceMilli": "5000"
+              }
+            ],
+            "candle": {
+              "__typename": "KeeperCandleReady",
+              "status": "ready",
+              "issuedMilli": "10000",
+              "burnedMilli": "2000",
+              "circulatingMilli": "8000"
             }
           }
-        ],
-        "candle": { "status": "ready", "issued_milli": "10000", "burned_milli": "2000", "circulating_milli": "8000" }
+        }
       }|}
   in
   let ks =
@@ -10316,25 +10416,80 @@ let test_unfold_json_strings_bounded () =
    is no streak -- not a streak of zero, and not one whose start is not
    known. *)
 let test_keeper_diagnostics_turn_failure_streak () =
+  let row ~name ?(phase = "") ~streak () =
+    `Assoc
+      [ "__typename", `String "KeeperRosterReady"
+      ; "name", `String name
+      ; "group", `Null
+      ; "meta", `Assoc [ "sandboxProfile", `String "docker" ]
+      ; "phase", `String phase
+      ; "health", `String "healthy"
+      ; "paused", `Bool false
+      ; "nextAction", `Null
+      ; "lastFailure", `Null
+      ; "runtimeBlockerSummary", `Null
+      ; "runtimeBlockerSignature", `Null
+      ; "attention", `Assoc [ "state", `String "CLEAR" ]
+      ; "runtimeLaneObservationJson", `Null
+      ; ( "runtimePathRest"
+        , `Assoc
+            [ "status", `String "SERVING"
+            ; "runtimeId", `String ""
+            ; "releaseAt", `Null
+            ; "releaseBasis", `Null
+            ] )
+      ; "operatorDisposition", `Null
+      ; "operatorDispositionReason", `Null
+      ; "failingSince", `Null
+      ; "turnFailureStreak", streak
+      ; "recentTurns", `Null
+      ; "keepaliveRunning", `Bool true
+      ; "activationMode", `String "autonomous"
+      ; "runtimeId", `String "claude-sonnet"
+      ; ( "context"
+        , `Assoc
+            [ "contextRatio", `Null
+            ; "contextTokens", `Null
+            ; "contextMax", `Null
+            ; "provenance", `String "UNAVAILABLE"
+            ; "estimatedContextRatio", `Null
+            ; "metricsUnavailableReason", `String "context_measurement_missing"
+            ; "observedAt", `Null
+            ; "absoluteTurn", `Null
+            ] )
+      ; "candleBalanceMilli", `Null
+      ]
+  in
+  let wrap rows =
+    `Assoc
+      [ ( "data"
+        , `Assoc
+            [ ( "keepers"
+              , `Assoc
+                  [ "observerInstanceId", `String "obs-streak"
+                  ; "keepers", `List rows
+                  ; "total", `Int (List.length rows)
+                  ; "truncated", `Bool false
+                  ; "name", `Null
+                  ; "candle", `Null
+                  ] )
+            ] )
+      ]
+  in
   let roster_json =
-    parse_json
-      {|{
-        "keepers": [
-          { "name": "restored", "turn_failure_streak": { "count": 63, "since": null } },
-          { "name": "started", "turn_failure_streak": { "count": 1, "since": 1795253000 } },
-          { "name": "no-since-key", "turn_failure_streak": { "count": 2 } },
-          { "name": "zero", "phase": "running", "turn_failure_streak": { "count": 0, "since": 1795253000 } },
-          { "name": "negative", "phase": "running", "turn_failure_streak": { "count": -1 } },
-          { "name": "fraction", "phase": "running", "turn_failure_streak": { "count": 2.5 } },
-          { "name": "text", "phase": "running", "turn_failure_streak": { "count": "3" } },
-          { "name": "no-count", "phase": "running", "turn_failure_streak": { "since": 1795253000 } },
-          { "name": "bad-since", "phase": "running", "turn_failure_streak": { "count": 2, "since": true } },
-          { "name": "bare-number", "phase": "running", "turn_failure_streak": 63 },
-          { "name": "null", "phase": "running", "turn_failure_streak": null },
-          { "name": "absent", "phase": "running" },
-          { "name": "only-zero", "turn_failure_streak": { "count": 0 } }
-        ]
-      }|}
+    wrap
+      [ row ~name:"restored"
+          ~streak:(`Assoc [ "count", `Int 63; "since", `Null ]) ()
+      ; row ~name:"started"
+          ~streak:(`Assoc [ "count", `Int 1; "since", `Float 1795253000.0 ]) ()
+      ; row ~name:"zero" ~phase:"running"
+          ~streak:(`Assoc [ "count", `Int 0; "since", `Float 1795253000.0 ]) ()
+      ; row ~name:"negative" ~phase:"running"
+          ~streak:(`Assoc [ "count", `Int (-1); "since", `Null ]) ()
+      ; row ~name:"null" ~phase:"running" ~streak:`Null ()
+      ; row ~name:"only-zero"
+          ~streak:(`Assoc [ "count", `Int 0; "since", `Null ]) ()
+      ]
   in
   let extras =
     expect_ok "decode_keepers_roster_extras turn failure streak"
@@ -10348,84 +10503,150 @@ let test_keeper_diagnostics_turn_failure_streak () =
     (streak_of "restored" = Some { Wire_fleet.count = 63; since_unix = None });
   Alcotest.(check bool) "a streak with a start" true
     (streak_of "started" = Some { Wire_fleet.count = 1; since_unix = Some 1795253000.0 });
-  Alcotest.(check bool) "a missing since is no start" true
-    (streak_of "no-since-key" = Some { Wire_fleet.count = 2; since_unix = None });
   List.iter
     (fun name ->
       Alcotest.(check bool) (name ^ " is no streak") true (streak_of name = None);
       Alcotest.(check bool) (name ^ " keeps its other diagnostics") true
         (List.mem_assoc name extras.diagnostics))
-    [ "zero"; "negative"; "fraction"; "text"; "no-count"; "bad-since"; "bare-number"; "null";
-      "absent" ];
+    [ "zero"; "negative"; "null" ];
   Alcotest.(check bool) "a streak alone makes a diagnostics row" true
     (List.mem_assoc "restored" extras.diagnostics);
   Alcotest.(check bool) "a count of zero alone makes none" false
-    (List.mem_assoc "only-zero" extras.diagnostics)
+    (List.mem_assoc "only-zero" extras.diagnostics);
+  List.iter
+    (fun (label, bad_streak) ->
+      match
+        Wire_fleet.decode_keepers_roster_extras
+          (wrap [ row ~name:label ~phase:"running" ~streak:bad_streak () ])
+      with
+      | Error _ -> ()
+      | Ok _ -> Alcotest.fail ("expected malformed streak to fail decode: " ^ label))
+    [ ("fraction", `Assoc [ "count", `Float 2.5; "since", `Null ])
+    ; ("text", `Assoc [ "count", `String "3"; "since", `Null ])
+    ; ("no-count", `Assoc [ "since", `Float 1795253000.0 ])
+    ; ("bad-since", `Assoc [ "count", `Int 2; "since", `Bool true ])
+    ; ("bare-number", `Int 63)
+    ]
 
 let test_layer2_keeper_diagnostics_runtime_standings_and_observer () =
   (* 1. Keeper roster extras: diagnostics, path rest, walk failures, truncation, turn breakdown *)
   let now_unix = 1795254000.0 in
   let slot_ts = (int_of_float now_unix / 1800) * 1800 in
+  let lane_obs_json =
+    Yojson.Safe.to_string
+      (`Assoc
+        [ "state", `String "observed"
+        ; ( "evidence"
+          , `Assoc
+              [ ( "failures"
+                , `List
+                    [ `Assoc
+                        [ "attempt", `Int 1
+                        ; "runtime_id", `String "claude-sonnet-4"
+                        ; "dispatch", `String "http"
+                        ; "summary", `String "HTTP 429 rate limited"
+                        ; ( "api_candidate_fault"
+                          , `Assoc
+                              [ "kind", `String "binding"
+                              ; "fact", `String "rate_limit"
+                              ] )
+                        ]
+                    ] )
+              ; ( "terminal"
+                , `Assoc
+                    [ "kind", `String "candidate"
+                    ; "attempt", `Int 1
+                    ; "runtime_id", `String "claude-sonnet-4"
+                    ; "dispatch", `String "http"
+                    ; "summary", `String "HTTP 429 rate limited"
+                    ] )
+              ] )
+        ])
+  in
   let roster_json =
-    parse_json
-      (Printf.sprintf
-         {|{
-           "total": 10,
-           "limit": 2,
-           "truncated": true,
-           "keepers": [
-             {
-               "name": "alpha",
-               "phase": "running",
-               "failing_since": 1795253000.0,
-               "turn_failure_streak": { "count": 4, "since": 1795253000.0 },
-               "next_action": "Check provider auth",
-               "last_failure": { "cause": "HTTP 401 unauthorized", "at_unix": 1795253500.0 },
-               "runtime_blocker_summary": "All candidates resting",
-               "runtime_blocker_signature": "quota_rest_all",
-               "runtime_path_rest": {
-                 "status": "resting",
-                 "runtime_id": "claude-sonnet-4",
-                 "release_at": 1795254600.0,
-                 "release_basis": "quota_reset"
-               },
-               "runtime_lane_observation": {
-                 "state": "observed",
-                 "evidence": {
-                   "failures": [
-                     {
-                       "attempt": 1,
-                       "runtime_id": "claude-sonnet-4",
-                       "dispatch": "http",
-                       "summary": "HTTP 429 rate limited",
-                       "api_candidate_fault": { "kind": "binding", "fact": "rate_limit" }
-                     }
-                   ],
-                   "terminal": {
-                     "kind": "candidate",
-                     "attempt": 1,
-                     "runtime_id": "claude-sonnet-4",
-                     "dispatch": "http",
-                     "summary": "HTTP 429 rate limited"
-                   }
-                 }
-               },
-               "operator_disposition": "operator_action_required",
-               "operator_disposition_reason": "awaiting key rotation",
-               "recent_turns": {
-                 "known_since": %d.0,
-                 "slots": [
-                   {
-                     "starts_at": %d,
-                     "ok": 4, "rested": 2, "failed": 1,
-                     "scheduled": 5, "reacted": 1, "chat": 1, "own": 0, "unknown": 0
-                   }
-                 ]
-               }
-             }
-           ]
-         }|}
-         (slot_ts - 1800) slot_ts)
+    `Assoc
+      [ ( "data"
+        , `Assoc
+            [ ( "keepers"
+              , `Assoc
+                  [ "observerInstanceId", `String "obs-diag"
+                  ; "total", `Int 10
+                  ; "truncated", `Bool true
+                  ; "name", `Null
+                  ; "candle", `Null
+                  ; ( "keepers"
+                    , `List
+                        [ `Assoc
+                            [ "__typename", `String "KeeperRosterReady"
+                            ; "name", `String "alpha"
+                            ; "group", `Null
+                            ; "meta", `Assoc [ "sandboxProfile", `String "docker" ]
+                            ; "phase", `String "running"
+                            ; "health", `String "failing"
+                            ; "paused", `Bool false
+                            ; "nextAction", `String "Check provider auth"
+                            ; ( "lastFailure"
+                              , `Assoc
+                                  [ "cause", `String "HTTP 401 unauthorized"
+                                  ; "atUnix", `Float 1795253500.0
+                                  ] )
+                            ; "runtimeBlockerSummary", `String "All candidates resting"
+                            ; "runtimeBlockerSignature", `String "quota_rest_all"
+                            ; "attention", `Assoc [ "state", `String "BLOCKED" ]
+                            ; "runtimeLaneObservationJson", `String lane_obs_json
+                            ; ( "runtimePathRest"
+                              , `Assoc
+                                  [ "status", `String "RESTING"
+                                  ; "runtimeId", `String "claude-sonnet-4"
+                                  ; "releaseAt", `Float 1795254600.0
+                                  ; "releaseBasis", `String "quota_reset"
+                                  ] )
+                            ; "operatorDisposition", `String "operator_action_required"
+                            ; "operatorDispositionReason", `String "awaiting key rotation"
+                            ; "failingSince", `Float 1795253000.0
+                            ; ( "turnFailureStreak"
+                              , `Assoc
+                                  [ "count", `Int 4
+                                  ; "since", `Float 1795253000.0
+                                  ] )
+                            ; ( "recentTurns"
+                              , `Assoc
+                                  [ "knownSince", `Float (Float.of_int (slot_ts - 1800))
+                                  ; ( "slots"
+                                    , `List
+                                        [ `Assoc
+                                            [ "startsAt", `Int slot_ts
+                                            ; "ok", `Int 4
+                                            ; "rested", `Int 2
+                                            ; "failed", `Int 1
+                                            ; "scheduled", `Int 5
+                                            ; "reacted", `Int 1
+                                            ; "chat", `Int 1
+                                            ; "own", `Int 0
+                                            ; "unknown", `Int 0
+                                            ]
+                                        ] )
+                                  ] )
+                            ; "keepaliveRunning", `Bool true
+                            ; "activationMode", `String "autonomous"
+                            ; "runtimeId", `String "claude-sonnet-4"
+                            ; ( "context"
+                              , `Assoc
+                                  [ "contextRatio", `Null
+                                  ; "contextTokens", `Null
+                                  ; "contextMax", `Null
+                                  ; "provenance", `String "UNAVAILABLE"
+                                  ; "estimatedContextRatio", `Null
+                                  ; "metricsUnavailableReason", `String "context_measurement_missing"
+                                  ; "observedAt", `Null
+                                  ; "absoluteTurn", `Null
+                                  ] )
+                            ; "candleBalanceMilli", `Null
+                            ]
+                        ] )
+                  ] )
+            ] )
+      ]
   in
   let extras =
     expect_ok "decode_keepers_roster_extras diagnostics"

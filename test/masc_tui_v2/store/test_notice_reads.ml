@@ -355,14 +355,76 @@ let test_queue_notice_during_initial_schedule_read () =
 
 let ok = function Ok v -> v | Error e -> Alcotest.fail e
 
-let keeper_record name runtime =
-  `Assoc ["name", `String name; "health", `String "healthy"; "paused", `Bool false;
-          "keepalive_running", `Bool true; "activation_mode", `String "autonomous";
-          "runtime_id", `String runtime; "sandbox_profile", `String "microvm"]
+let keeper_record ?(phase = "") ?recent_turns ?candle_balance_milli name runtime =
+  `Assoc
+    [ "__typename", `String "KeeperRosterReady"
+    ; "name", `String name
+    ; "group", `Null
+    ; "meta", `Assoc [ "sandboxProfile", `String "microvm" ]
+    ; "phase", `String phase
+    ; "health", `String "healthy"
+    ; "paused", `Bool false
+    ; "nextAction", `Null
+    ; "lastFailure", `Null
+    ; "runtimeBlockerSummary", `Null
+    ; "runtimeBlockerSignature", `Null
+    ; "attention", `Assoc [ "state", `String "CLEAR" ]
+    ; "runtimeLaneObservationJson", `Null
+    ; ( "runtimePathRest"
+      , `Assoc
+          [ "status", `String "SERVING"
+          ; "runtimeId", `String ""
+          ; "releaseAt", `Null
+          ; "releaseBasis", `Null
+          ] )
+    ; "operatorDisposition", `Null
+    ; "operatorDispositionReason", `Null
+    ; "failingSince", `Null
+    ; "turnFailureStreak", `Null
+    ; "recentTurns", Option.value ~default:`Null recent_turns
+    ; "keepaliveRunning", `Bool true
+    ; "activationMode", `String "autonomous"
+    ; "runtimeId", `String runtime
+    ; ( "context"
+      , `Assoc
+          [ "contextRatio", `Null
+          ; "contextTokens", `Null
+          ; "contextMax", `Null
+          ; "provenance", `String "UNAVAILABLE"
+          ; "estimatedContextRatio", `Null
+          ; "metricsUnavailableReason", `String "context_measurement_missing"
+          ; "observedAt", `Null
+          ; "absoluteTurn", `Null
+          ] )
+    ; ( "candleBalanceMilli"
+      , match candle_balance_milli with
+        | Some n -> `String (Int.to_string n)
+        | None -> `Null )
+    ]
 
-let roster_body ?name ?(owner="roster-owner") ?(truncated=false) ~total rows =
-  `Assoc (["observer_instance_id", `String owner; "keepers", `List rows; "total", `Int total; "truncated", `Bool truncated]
-    @ match name with None -> [] | Some name -> ["name", `String name])
+let unreadable_record name message =
+  `Assoc
+    [ "__typename", `String "KeeperRosterUnreadable"
+    ; "name", `String name
+    ; "effectiveMetaError", `Assoc [ "message", `String message ]
+    ; "candleBalanceMilli", `Null
+    ]
+
+let roster_body ?name ?(owner = "roster-owner") ?(truncated = false) ?candle ~total rows =
+  `Assoc
+    [ ( "data"
+      , `Assoc
+          [ ( "keepers"
+            , `Assoc
+                [ "observerInstanceId", `String owner
+                ; "keepers", `List rows
+                ; "total", `Int total
+                ; "truncated", `Bool truncated
+                ; "name", (match name with None -> `Null | Some n -> `String n)
+                ; "candle", Option.value ~default:`Null candle
+                ] )
+          ] )
+    ]
 
 let roster_response started_at body =
   let roster = ok (Wire_fleet.decode_keepers_roster ~observed_at:started_at body) in
@@ -398,7 +460,8 @@ let test_keeper_notice_reads_one_row () =
   let full_path = Cmd.get_request_path Cmd.Get_keepers_roster in
   Alcotest.(check (list string)) "bootstrap reads membership" [full_path] (reads m (`Keeper "alpha"));
   let m, _ = receive m (roster_response t0 (roster_body ~total:1 [keeper_record "alpha" "old"])) in
-  Alcotest.(check (list string)) "named trace reads the matching Keeper" [full_path ^ "&name=alpha"]
+  Alcotest.(check (list string)) "named trace reads the matching Keeper"
+    [Wire_fleet.dashboard_keeper_row_path ~keeper:"alpha"]
     (reads m (`Keeper "alpha"));
   Alcotest.(check (list string)) "new name goes straight to the full roster" [full_path]
     (reads m (`Keeper "beta"));
@@ -421,7 +484,7 @@ let test_older_roster_and_newer_named_answers () =
     Alcotest.(check (option int)) "total belongs to the full read" (Some 2) m.fleet.roster_total)
     [roster_body ~name:"alpha" ~total:1 [keeper_record "alpha" "new"], Some "new", false;
      roster_body ~name:"alpha" ~total:1
-       [`Assoc ["name", `String "alpha"; "effective_meta_error", `Assoc ["message", `String "bad config"]]],
+       [unreadable_record "alpha" "bad config"],
        None, true];
   let newer = roster_response t2 (roster_body ~total:1 [keeper_record "beta" "new"]) in
   let m, _ = receive m newer in
@@ -486,24 +549,32 @@ let test_applied_keeper_row_receipts () =
   ignore (deliver 14 (answer (t 12) (row "old")) false
     "a late reply from the previous Observer cannot settle the replacement's read" switched : Model.t)
 
-let fields extra = function
-  | `Assoc members -> `Assoc (extra @ members)
-  | _ -> Alcotest.fail "expected a roster object"
-
-let ready n =
-  "candle", `Assoc ["status", `String "ready"; "issued_milli", `Int n;
-                    "burned_milli", `Int 0; "circulating_milli", `Int n]
+let ready_candle n =
+  `Assoc
+    [ "__typename", `String "KeeperCandleReady"
+    ; "status", `String "ready"
+    ; "issuedMilli", `String (Int.to_string n)
+    ; "burnedMilli", `String "0"
+    ; "circulatingMilli", `String (Int.to_string n)
+    ]
 
 let balance name (m : Model.t) = Fleet_store.String_map.find_opt name m.fleet.candle_balances_milli
 
 let test_named_row_updates_extras_and_supply () =
-  let rich name = keeper_record name "old" |> fields [
-    "recent_turns", `Assoc ["known_since", `Float 1.; "slots", `List []];
-    "phase", `String "idle"; "candle_balance_milli", `Int 9] in
-  let initial supply = roster_body ~total:2 [rich "alpha"; rich "beta"] |> fields [ready supply] in
+  let rich name =
+    keeper_record ~phase:"idle"
+      ~recent_turns:(`Assoc [ "knownSince", `Float 1.; "slots", `List [] ])
+      ~candle_balance_milli:9 name "old"
+  in
+  let initial supply =
+    roster_body ~candle:(ready_candle supply) ~total:2 [rich "alpha"; rich "beta"]
+  in
   let t1 = Clock.Mono.after_ms t0 1 and t2 = Clock.Mono.after_ms t0 2 in
   let m, _ = receive (on_workspace Nav.Pulse) (roster_response t0 (initial 20)) in
-  let named = roster_body ~name:"alpha" ~total:1 [keeper_record "alpha" "new"] |> fields [ready 12] in
+  let named =
+    roster_body ~name:"alpha" ~candle:(ready_candle 12) ~total:1
+      [keeper_record "alpha" "new"]
+  in
   let m, cmds = receive m (row_response t2 named) in
   Alcotest.(check (list string)) "the successful row needs no second GET" [] (roster_requests cmds);
   let m, _ = receive m (roster_response t1 (initial 17)) in
@@ -521,15 +592,17 @@ let test_named_row_updates_extras_and_supply () =
 
 let test_gate_candle_projection_changes () =
   let t n = Clock.Mono.after_ms t0 n in
-  let rich who = keeper_record who "admin" |> fields ["candle_balance_milli", `Int 9] in
-  let admin = roster_body ~total:2 [rich "alpha"; rich "beta"] |> fields [ready 20] in
+  let rich who = keeper_record ~candle_balance_milli:9 who "admin" in
+  let admin = roster_body ~candle:(ready_candle 20) ~total:2 [rich "alpha"; rich "beta"] in
   let start, _ = receive (on_workspace Nav.Pulse) (roster_response t0 admin) in
-  List.iter (fun (projection, expected) ->
-    let alpha = roster_body ~name:"alpha" ~total:1 [keeper_record "alpha" "changed"] |> fields projection in
+  List.iter (fun (candle, expected) ->
+    let alpha = roster_body ~name:"alpha" ?candle ~total:1 [keeper_record "alpha" "changed"] in
     let m, cmds = receive start (row_response (t 3) alpha) in
     Alcotest.(check (list string)) "projection change rereads all members"
       [Cmd.get_request_path Cmd.Get_keepers_roster] (roster_requests cmds);
-    let older_beta = roster_body ~name:"beta" ~total:1 [rich "beta"] |> fields [ready 20] in
+    let older_beta =
+      roster_body ~name:"beta" ~candle:(ready_candle 20) ~total:1 [rich "beta"]
+    in
     let m, _ = receive m (row_response ~keeper:"beta" (t 2) older_beta) in
     let m, _ = receive m (roster_response (t 1) admin) in
     Alcotest.(check bool) "the newest global Candle observation remains" true
@@ -537,20 +610,27 @@ let test_gate_candle_projection_changes () =
     Alcotest.(check bool) "older row and full cannot restore administrator balances" true
       (Fleet_store.String_map.is_empty m.fleet.candle_balances_milli);
     let repaired, cmds = receive m (roster_response (t 4)
-      (roster_body ~total:2 [keeper_record "alpha" "new"; keeper_record "beta" "new"] |> fields projection)) in
+      (roster_body ?candle ~total:2 [keeper_record "alpha" "new"; keeper_record "beta" "new"])) in
     Alcotest.(check (list string)) "new full settles recovery" [] (roster_requests cmds);
     Alcotest.(check (option string)) "new row becomes visible" (Some "new") (runtime_of "alpha" repaired);
     Alcotest.(check (option int)) "full did not keep a missing administrator balance" None (balance "beta" repaired);
     let restored, _ = receive repaired (roster_response (t 5) admin) in
     Alcotest.(check (option int)) "a later full intentionally grants the balance again" (Some 9) (balance "beta" restored))
-    [[], None; ["candle", `Assoc ["status", `String "disabled"; "reason", `String "offline"]],
-     Some (Wire_fleet.Candle_disabled { reason = "offline" })]
+    [ None, None
+    ; ( Some
+          (`Assoc
+            [ "__typename", `String "KeeperCandleDisabled"
+            ; "status", `String "disabled"
+            ; "reason", `String "offline"
+            ])
+      , Some (Wire_fleet.Candle_disabled { reason = "offline" }) )
+    ]
 
 let test_unscoped_gate_uses_only_the_balances_it_supplies () =
   let roster item = roster_body ~owner:"" ~total:1 [item] in
   let plain = keeper_record "alpha" "old" in
   let m, _ = receive (on_workspace Nav.Pulse)
-    (roster_response t0 (roster (plain |> fields ["candle_balance_milli", `Int 7]))) in
+    (roster_response t0 (roster (keeper_record ~candle_balance_milli:7 "alpha" "old"))) in
   Alcotest.(check (option int)) "legacy full supplied this balance" (Some 7) (balance "alpha" m);
   let m, _ = receive m (roster_response (Clock.Mono.after_ms t0 1) (roster plain)) in
   Alcotest.(check (option int)) "legacy full no longer supplies that balance" None (balance "alpha" m)
@@ -578,8 +658,10 @@ let test_roster_owner_changes () =
   let before, _ = receive m (roster_response t0 full) in
   let newer, _ = receive before (row_response (Clock.Mono.after_ms t0 2)
       (roster_body ~name:"alpha" ~total:1 [keeper_record "alpha" "newer"])) in
-  let legacy = roster_body ~owner:"" ~total:1 [keeper_record "alpha" "old-admin"
-    |> fields ["candle_balance_milli", `Int 9]] |> fields [ready 20] in
+  let legacy =
+    roster_body ~owner:"" ~candle:(ready_candle 20) ~total:1
+      [keeper_record ~candle_balance_milli:9 "alpha" "old-admin"]
+  in
   let held, cmds = receive newer (roster_response t1 legacy) in
   Alcotest.(check (option string)) "older unscoped full cannot replace a newer bound row"
     (Some "newer") (runtime_of "alpha" held);

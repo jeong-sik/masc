@@ -3045,7 +3045,21 @@ let test_roster_replies_survive_an_older_epoch_finishing_last () =
       Eio.Promise.resolve accept_older ();
       Eio.Promise.await finish_older
     end;
-    200, `Assoc [ "keepers", `List []; "total", `Int total ]
+    200,
+    `Assoc
+      [ ( "data"
+        , `Assoc
+            [ ( "keepers"
+              , `Assoc
+                  [ "observerInstanceId", `String "obs-1"
+                  ; "keepers", `List []
+                  ; "total", `Int total
+                  ; "truncated", `Bool false
+                  ; "name", `Null
+                  ; "candle", `Null
+                  ] )
+            ] )
+      ]
   in
   with_loopback_executor ~respond @@ fun clock bus exec ->
   let older = Epoch.initial in

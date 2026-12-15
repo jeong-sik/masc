@@ -2668,21 +2668,85 @@ let append_record config (record : Turn_record.t) =
     (Masc.Keeper_types_support.keeper_turn_record_store config record.keeper)
     (Turn_record.to_json record)
 
+let gql_context_of_rest_fields fields =
+  let find k = List.assoc_opt k fields |> Option.value ~default:`Null in
+  let provenance =
+    match find "context_provenance" with
+    | `String "measured" -> `String "MEASURED"
+    | `String "estimated" -> `String "ESTIMATED"
+    | _ -> `String "UNAVAILABLE"
+  in
+  let nested =
+    match find "context" with
+    | `Assoc cs -> cs
+    | _ -> []
+  in
+  let find_nested k = List.assoc_opt k nested |> Option.value ~default:`Null in
+  `Assoc
+    [ "contextRatio", find "context_ratio"
+    ; "contextTokens", find "context_tokens"
+    ; "contextMax", find "context_max"
+    ; "provenance", provenance
+    ; "estimatedContextRatio", find "estimated_context_ratio"
+    ; "metricsUnavailableReason", find "context_metrics_unavailable_reason"
+    ; "observedAt", find_nested "observed_at"
+    ; "absoluteTurn", find_nested "absolute_turn"
+    ]
+
 let keeper_row name context_fields =
   `Assoc
-    ([
-       ("name", `String name);
-       ("health", `String "healthy");
-       ("paused", `Bool false);
-       ("keepalive_running", `Bool true);
-       ("activation_mode", `String "autonomous");
-       ("runtime_id", `String "glm-coding.glm-5-turbo");
-     ]
-    @ context_fields)
+    [ "__typename", `String "KeeperRosterReady"
+    ; "name", `String name
+    ; "group", `Null
+    ; "meta", `Assoc [ "sandboxProfile", `String "docker" ]
+    ; "phase", `String "running"
+    ; "health", `String "healthy"
+    ; "paused", `Bool false
+    ; "nextAction", `Null
+    ; "lastFailure", `Null
+    ; "runtimeBlockerSummary", `Null
+    ; "runtimeBlockerSignature", `Null
+    ; "attention", `Assoc [ "state", `String "CLEAR" ]
+    ; "runtimeLaneObservationJson", `Null
+    ; ( "runtimePathRest"
+      , `Assoc
+          [ "status", `String "SERVING"
+          ; "runtimeId", `String "glm-coding.glm-5-turbo"
+          ; "releaseAt", `Null
+          ; "releaseBasis", `Null
+          ] )
+    ; "operatorDisposition", `Null
+    ; "operatorDispositionReason", `Null
+    ; "failingSince", `Null
+    ; "turnFailureStreak", `Null
+    ; "recentTurns", `Null
+    ; "keepaliveRunning", `Bool true
+    ; "activationMode", `String "autonomous"
+    ; "runtimeId", `String "glm-coding.glm-5-turbo"
+    ; "context", gql_context_of_rest_fields context_fields
+    ; "candleBalanceMilli", `Null
+    ]
 
-(* GET /api/v1/gate/keepers?detail=true: every detail row carries the context
-   projection, and a keeper whose meta did not read is an error row that must
-   not fail the rest of the roster. *)
+let gql_roster_envelope ?(owner = "owner") ?name ?(truncated = false) ?candle
+    ~total rows =
+  `Assoc
+    [ ( "data"
+      , `Assoc
+          [ ( "keepers"
+            , `Assoc
+                [ "observerInstanceId", `String owner
+                ; "keepers", `List rows
+                ; "total", `Int total
+                ; "truncated", `Bool truncated
+                ; "name", (match name with Some n -> `String n | None -> `Null)
+                ; "candle", Option.value ~default:`Null candle
+                ] )
+          ] )
+    ]
+
+(* Query.keepers: every ready row carries the context projection, and a keeper
+   whose meta did not read is a KeeperRosterUnreadable row that must not fail
+   the rest of the roster. *)
 let test_keepers_roster_roundtrip () =
   with_temp_workspace (fun config ->
       append_record config (turn_record ~keeper:"alpha" ());
@@ -2693,22 +2757,30 @@ let test_keepers_roster_roundtrip () =
         Projection.context_fields ~config ~keeper_name:name
           ~current_trace_id:trace_id
       in
-      let error_row =
+      let error_row_rest =
         Masc.Keeper_tool_surface_ops.keeper_list_error_row_json
           ~persisted_meta:None ~runtime_class:"keeper" config "broken"
           "keeper.toml: unknown field model_x"
       in
-      let body =
+      let error_message =
+        Yojson.Safe.Util.(
+          error_row_rest |> member "effective_meta_error" |> member "message"
+          |> to_string)
+      in
+      let error_row =
         `Assoc
-          [
-            ( "keepers",
-              `List
-                [
-                  keeper_row "alpha" (context "alpha");
-                  keeper_row "beta" (context "beta");
-                  keeper_row "gamma" (Projection.missing_context_fields ());
-                  error_row;
-                ] );
+          [ "__typename", `String "KeeperRosterUnreadable"
+          ; "name", `String "broken"
+          ; "effectiveMetaError", `Assoc [ "message", `String error_message ]
+          ; "candleBalanceMilli", `Null
+          ]
+      in
+      let body =
+        gql_roster_envelope ~total:4
+          [ keeper_row "alpha" (context "alpha")
+          ; keeper_row "beta" (context "beta")
+          ; keeper_row "gamma" (Projection.missing_context_fields ())
+          ; error_row
           ]
       in
       match Wire_fleet.decode_keepers_roster ~observed_at body with
@@ -2772,9 +2844,28 @@ let test_keepers_roster_roundtrip () =
    it, and a requirement the TUI does not know fails the decode. *)
 let test_declared_keepers_roster_roundtrip () =
   let module Declared = Masc.Keeper_declared_roster in
+  let gql_req_of_rest = function
+    | `String "runtime_check_required" -> `String "RUNTIME_CHECK_REQUIRED"
+    | `String "sandbox_check_required" -> `String "SANDBOX_CHECK_REQUIRED"
+    | `String "declaration_invalid" -> `String "DECLARATION_INVALID"
+    | other -> other
+  in
   let declared_row name requirements =
-    Declared.to_json
-      { Declared.name; group = Declared.Group_declared (Some "ops"); requirements }
+    let rest =
+      Declared.to_json
+        { Declared.name; group = Declared.Group_declared (Some "ops"); requirements }
+    in
+    let reqs =
+      Yojson.Safe.Util.(
+        rest |> member "preparation_requirements" |> to_list
+        |> List.map gql_req_of_rest)
+    in
+    `Assoc
+      [ "__typename", `String "KeeperRosterDeclared"
+      ; "name", `String name
+      ; "preparationRequirements", `List reqs
+      ; "candleBalanceMilli", `Null
+      ]
   in
   let imp =
     declared_row "imp" [ Declared.Runtime_check_required; Declared.Sandbox_check_required ]
@@ -2796,7 +2887,7 @@ let test_declared_keepers_roster_roundtrip () =
           | Wire_fleet.Declaration_invalid -> "invalid")
         d.requirements )
   in
-  let roster rows = `Assoc [ ("keepers", `List rows) ] in
+  let roster rows = gql_roster_envelope ~total:(List.length rows) rows in
   (match
      Wire_fleet.decode_keepers_roster ~observed_at
        (roster
@@ -2813,14 +2904,7 @@ let test_declared_keepers_roster_roundtrip () =
   (match
      Wire_fleet.decode_named_roster_row ~keeper:"imp" ~observer_instance_id:"owner"
        ~observed_at
-       (`Assoc
-         [
-           ("observer_instance_id", `String "owner");
-           ("name", `String "imp");
-           ("keepers", `List [ imp ]);
-           ("total", `Int 1);
-           ("truncated", `Bool false);
-         ])
+       (gql_roster_envelope ~owner:"owner" ~name:"imp" ~total:1 [ imp ])
    with
   | Ok (Wire_fleet.Declared_only d, None) ->
       Alcotest.(check (pair string (list string)))
@@ -2836,8 +2920,8 @@ let test_declared_keepers_roster_roundtrip () =
     match imp with
     | `Assoc fields ->
         `Assoc
-          (("preparation_requirements", `List [ `String "pray" ])
-          :: List.remove_assoc "preparation_requirements" fields)
+          (("preparationRequirements", `List [ `String "PRAY" ])
+          :: List.remove_assoc "preparationRequirements" fields)
     | other -> other
   in
   match Wire_fleet.decode_keepers_roster ~observed_at (roster [ unknown ]) with
@@ -2911,12 +2995,33 @@ let test_turn_records_roundtrip () =
 (* The roster's top-level [candle] is Candle_observation.to_json. Only a ready
    ledger carries a supply; off and disabled stay apart from a 0 supply. *)
 let test_candle_observation_roundtrip () =
+  let gql_candle_of_observation candle =
+    let raw = Candle_observation.to_json candle in
+    let open Yojson.Safe.Util in
+    match raw |> member "status" |> to_string with
+    | "off" ->
+        `Assoc [ "__typename", `String "KeeperCandleOff"; "status", `String "off" ]
+    | "disabled" ->
+        `Assoc
+          [ "__typename", `String "KeeperCandleDisabled"
+          ; "status", `String "disabled"
+          ; "reason", raw |> member "reason"
+          ]
+    | "ready" ->
+        `Assoc
+          [ "__typename", `String "KeeperCandleReady"
+          ; "status", `String "ready"
+          ; "issuedMilli", raw |> member "issued_milli"
+          ; "burnedMilli", raw |> member "burned_milli"
+          ; "circulatingMilli", raw |> member "circulating_milli"
+          ]
+    | other -> Alcotest.fail ("unexpected candle status: " ^ other)
+  in
   let decode candle =
     Result.map
       (fun (extras : Wire_fleet.keeper_roster_extras) -> extras.candle_summary)
       (Wire_fleet.decode_keepers_roster_extras
-         (`Assoc
-            [ ("keepers", `List []); ("candle", Candle_observation.to_json candle) ]))
+         (gql_roster_envelope ~candle:(gql_candle_of_observation candle) ~total:0 []))
   in
   Alcotest.(check bool) "off" true
     (decode Candle_observation.Off = Ok (Some Wire_fleet.Candle_off));

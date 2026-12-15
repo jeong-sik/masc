@@ -6,6 +6,10 @@ open Masc_tui_core
 val dashboard_shell_path : string
 (** [GET /graphql] path of [Query.dashboardShell]. *)
 val dashboard_keepers_path : string
+(** [GET /graphql] path of [Query.keepers(fresh: true)]. *)
+
+val dashboard_keeper_row_path : keeper:string -> string
+(** [GET /graphql] path of [Query.keepers(fresh: true, name: $keeper)]. *)
 val keepers_turns_path : string
 (** [GET /graphql] path of [Query.keeperTurns]. *)
 val fleet_stream_path : string
@@ -554,15 +558,15 @@ val equal_active_turn : active_turn -> active_turn -> bool
 
 val decode_keepers_roster :
   observed_at:Clock.Mono.t -> Yojson.Safe.t -> (keepers_roster, string) result
-(** A row with [declaration_only = true] decodes into [declared], and an
-    unknown requirement code fails the decode. A row with an
-    [effective_meta_error] object decodes into [unreadable]; every other row
-    must be a full keeper summary. *)
+(** Decode [Query.keepers] GraphQL response: [KeeperRosterDeclared] decodes
+    into [declared], [KeeperRosterUnreadable] into [unreadable], and
+    [KeeperRosterReady] into [keepers]. *)
 
 val decode_keepers_roster_extras :
   Yojson.Safe.t -> (keeper_roster_extras, string) result
-(** Decode companion metadata ([meta.sandbox_profile], [candle_balance_milli],
-    top-level [candle] summary) from [GET /api/v1/gate/keepers?detailed=true&fresh=true]. *)
+(** Decode companion metadata ([meta.sandboxProfile], [candleBalanceMilli],
+    diagnostics, [recentTurns] pulses, and top-level [candle] summary) from
+    [Query.keepers]. *)
 
 val roster_observer_instance_id : Yojson.Safe.t -> string option
 (** Workspace owner of the captured gate roster. [None] leaves reads fleet-wide. *)

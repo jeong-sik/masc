@@ -1963,8 +1963,11 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.air.wired_outputs.update({"mic-host-a", "return-host-a"})
         self.store.configure_returns(self.cfg_live.station, self.air.wired_outputs)
 
-    async def solo_opening(self, *, steer=True, **args):
+    async def solo_opening(self, *, steer=True, continuous=False, **args):
         self.daily_rotation()
+        if continuous:
+            self.cfg.write_text(self.cfg.read_text().split("[[channels.shows]]", 1)[0])
+            self.cfg_live.reload_strict()
         if steer:
             self.steer_presenter()
         await self.air.tick()
@@ -2022,6 +2025,27 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.air.return_ready(event, {**payload, "channel": "cinema"}, self.now))
         self.assertFalse(self.air.signal_current(event, {**payload, "shift_id": "expired"}, self.now))
         self.assertFalse(self.air.signal_current(event, {**payload, "host": "host-b"}, self.now))
+
+    async def check_continuous_followup(self, *, steer):
+        self.now = _kst_ts(14, 59) + 57
+        line = await self.solo_opening(steer=steer, continuous=True)
+        (event, _), = self.solo_script_wakes()
+        self.now += 3.1
+        self.assertLess(self.now, line["ends_at"])
+        # The delivery loop wakes before the hourly row is created.
+        with patch("worker.deliver", return_value=("receipt", False)) as send:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        dest = [call.args[3] for call in send.call_args_list if call.args[4] == event["id"]]
+        self.assertEqual(dest, ["return-host-a" if steer else "cue"])
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["id"], line["id"])
+        self.assertEqual(self.solo_script_wakes(), [])
+
+    async def test_solo_followup_continues_across_an_hour_on_the_presenter_return(self):
+        await self.check_continuous_followup(steer=True)
+
+    async def test_solo_followup_continues_across_an_hour_on_the_shared_cue(self):
+        await self.check_continuous_followup(steer=False)
 
     async def test_solo_followup_once_per_voice_after_adding_a_dedicated_mic_at_restart(self):
         line = await self.solo_opening(steer=False)

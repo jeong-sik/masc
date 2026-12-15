@@ -2058,10 +2058,18 @@ class AirEngine:
     def uses_station_breaks(self) -> bool:
         return self.breaks is not None or self.breaks_error
 
+    @staticmethod
+    def _presenter_on_air(ch: ChannelConfig, host: str, shift: dict | None) -> bool:
+        # A continuous programme outlives its hourly bookkeeping row. The
+        # dispatcher can run before the first playout tick of the new hour.
+        if shift is None:
+            return not ch.shows
+        return shift["host"] == host and shift["status"] == ShiftStatus.ON_AIR
+
     def _solo_followup_due(self, ch: ChannelConfig, host: str, shift: dict | None,
                            line: dict, now: float, end: int) -> bool:
         """The presenter can prepare another live line while this one is still audible."""
-        if (not shift or shift["host"] != host or shift["status"] != ShiftStatus.ON_AIR
+        if (not self._presenter_on_air(ch, host, shift)
                 or line["kind"] != SegmentKind.VOICE or line["speaker"] != host
                 or line["is_panel"] or line["is_fill"] or line["thread_id"] or not playing_at(line, now)
                 or (ch.shows and line["ends_at"] >= end - HANDOVER_SECONDS)):
@@ -2080,10 +2088,8 @@ class AirEngine:
         """
         st = self.config.station
         host, row, _, end = self.effective_host(ch, now, st.tz())
-        active = bool(host and (include_paused or self.store.mode() == PlaybackMode.LIVE) and (
-            (row and row["status"] == ShiftStatus.ON_AIR and row["host"] == host)
-            or (not ch.shows and row is None)
-        ))
+        active = bool(host and (include_paused or self.store.mode() == PlaybackMode.LIVE)
+                      and self._presenter_on_air(ch, host, row))
         cur = self._scheduled_segment(ch, now) if active else None
         earliest = self.music.next_handoff(cur, now)
         first = None

@@ -2846,6 +2846,21 @@ enum KeeperEfficiencyWindowKind {
   MONTH_COMPLETE
 }
 
+type KeeperGatewaySpendRow {
+  keeperName: String!
+  billingSource: String
+  requests: Int!
+  requestsWithAllowance: Int!
+  allowanceUsd: Float!
+}
+
+type KeeperGatewaySpendWindow {
+  firstDay: String!
+  lastDay: String!
+  daysWithRows: Int!
+  rows: [KeeperGatewaySpendRow!]!
+}
+
 type KeeperGroup implements Node {
   id: ID!
   groupId: String!
@@ -6133,6 +6148,7 @@ type Query {
   toolQuality(n: Int, windowHours: Float): ToolQuality!
   keeperEfficiency: KeeperEfficiencyMonth!
   keeperCosts(windowMinutes: Int!): KeeperCostWindow!
+  keeperGatewaySpend(days: Int!): KeeperGatewaySpendWindow!
   runtimeProbe(force: Boolean): RuntimeProbe!
   toolSeries(bucket: ToolSeriesWidth!, sinceHours: Int, toolName: String, utcOffsetMin: Int): ToolSeries!
   modelsMetrics(bucketMinutes: Int, windowMinutes: Int!): ModelsMetrics!

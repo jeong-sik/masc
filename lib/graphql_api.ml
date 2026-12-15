@@ -158,6 +158,7 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "sharedStorageFile", Holds Masc_domain.CanAdmin)
   ; ("Query", "toolQuality", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperEfficiency", Holds Masc_domain.CanReadState)
+  ; ("Query", "keeperGatewaySpend", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperCosts", Holds Masc_domain.CanReadState)
   ; ("Query", "runtimeProbe", Holds Masc_domain.CanReadState)
   ; ("Query", "toolSeries", Holds Masc_domain.CanReadState)
@@ -14257,6 +14258,75 @@ let keeper_cost_window_typ =
           ~resolve:(fun _ (v : Keeper_cost_view.t) -> v.keepers)
       ]
 
+(* What gateways said the requests of one Keeper spent, per billing label the
+   gateway sent. [requestsWithAllowance] counts the requests that carried an
+   allowance; this schema does not say which labels should. *)
+(* A read of the dated ledger files can fail on a file that will not open. The
+   field reports that as its error, as it reports the reader's own [Error]. *)
+let ledger_read_result (read : unit -> ('a, string) result) =
+  try read () |> Result.map_error Gql_field_error.failed with
+  | Sys_error detail -> Error (Gql_field_error.Failed detail)
+  | Unix.Unix_error (err, op, arg) ->
+      Error
+        (Gql_field_error.Failed
+           (Printf.sprintf "%s(%s): %s" op arg (Unix.error_message err)))
+
+let keeper_gateway_spend_row_typ =
+  Schema.obj "KeeperGatewaySpendRow"
+    ~fields:
+      [ Schema.field "keeperName"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Keeper_efficiency.Gateway_spend.row) -> r.keeper)
+      ; Schema.field "billingSource"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Keeper_efficiency.Gateway_spend.row) ->
+            r.billing_source)
+      ; Schema.field "requests"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Keeper_efficiency.Gateway_spend.row) ->
+            r.requests)
+      ; Schema.field "requestsWithAllowance"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Keeper_efficiency.Gateway_spend.row) ->
+            r.requests_with_allowance)
+      ; Schema.field "allowanceUsd"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Keeper_efficiency.Gateway_spend.row) ->
+            r.allowance_usd)
+      ]
+
+let keeper_gateway_spend_window_typ =
+  Schema.obj "KeeperGatewaySpendWindow"
+    ~fields:
+      [ Schema.field "firstDay"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (w : Keeper_efficiency.Gateway_spend.window) ->
+            w.first_day)
+      ; Schema.field "lastDay"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (w : Keeper_efficiency.Gateway_spend.window) ->
+            w.last_day)
+      ; Schema.field "daysWithRows"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (w : Keeper_efficiency.Gateway_spend.window) ->
+            w.days_with_rows)
+      ; Schema.field "rows"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null keeper_gateway_spend_row_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (w : Keeper_efficiency.Gateway_spend.window) ->
+            w.rows)
+      ]
+
 (* The runtime reachability probe as [Runtime_probe_view] holds it. Only the
    fields a client reads are listed here; the view carries the rest for the
    REST body. [force] on the query asks for a new probe and never waits for it. *)
@@ -18544,16 +18614,8 @@ let schema : ctx Schema.schema =
                 Keeper_efficiency.month_of_unix_time (Unix.time ())
               in
               Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                  try
-                    Keeper_efficiency.read_month ~masc_root ~month
-                    |> Result.map_error Gql_field_error.failed
-                  with
-                  | Sys_error detail -> Error (Gql_field_error.Failed detail)
-                  | Unix.Unix_error (err, op, arg) ->
-                      Error
-                        (Gql_field_error.Failed
-                           (Printf.sprintf "%s(%s): %s" op arg
-                              (Unix.error_message err)))))
+                  ledger_read_result (fun () ->
+                      Keeper_efficiency.read_month ~masc_root ~month)))
     ; Schema.io_field "keeperCosts"
         ~typ:(Schema.non_null keeper_cost_window_typ)
         ~args:Arg.[ Arg.arg "windowMinutes" ~typ:(Arg.non_null Arg.int) ]
@@ -18570,6 +18632,32 @@ let schema : ctx Schema.schema =
                         "Keeper costs reader is not configured")
                | Some read ->
                    read ~window_minutes |> Result.map_error Gql_field_error.failed))
+    ; Schema.io_field "keeperGatewaySpend"
+        ~typ:(Schema.non_null keeper_gateway_spend_window_typ)
+        ~args:Arg.[ Arg.arg "days" ~typ:(Arg.non_null Arg.int) ]
+        ~resolve:(fun info () days ->
+          match
+            authorize_entry info.ctx ~parent:"Query" ~field:"keeperGatewaySpend"
+          with
+          | Error msg -> Error msg
+          | Ok live ->
+              (* The ledger keeps [jsonl_retention_days] days (1 or more), and
+                 a window longer than that reads days that no longer exist. *)
+              let retention_days =
+                Env_config_runtime_services.Maintenance.jsonl_retention_days ()
+              in
+              if days < 1 || days > retention_days then
+                Error
+                  (Gql_field_error.Failed
+                     (Printf.sprintf "days must be between 1 and %d, got %d"
+                        retention_days days))
+              else
+                let masc_root = Workspace.masc_dir live.workspace_config in
+                Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                  (fun () ->
+                    ledger_read_result (fun () ->
+                        Keeper_efficiency.read_gateway_spend_window ~masc_root
+                          ~now:(Unix.time ()) ~days)))
     ; Schema.io_field "runtimeProbe"
         ~typ:(Schema.non_null runtime_probe_typ)
         ~args:Arg.[ Arg.arg "force" ~typ:Arg.bool ]

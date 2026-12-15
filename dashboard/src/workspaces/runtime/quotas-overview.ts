@@ -46,6 +46,11 @@ import { NowAccountStandings, NowLaneLines, type NowStandingsProps } from './quo
 import { NowRunningTurns } from './quotas-now-running'
 import type { RunningTurnsRead } from './use-running-turns'
 import { NowLaneRuns } from './quotas-now-lane-runs'
+import {
+  OpencodeGoGatewaySpend,
+  poolReportsOpencodeGoUsage,
+  type GatewaySpendRead,
+} from './quotas-gateway-spend'
 import type { LaneRunsResponse } from '../../api/dashboard-exact-lane-runs'
 import { readNotice, Section, TableToggle, type OverviewRead } from './quotas-overview-parts'
 import { TokensSection } from './quotas-tokens'
@@ -67,6 +72,9 @@ export interface QuotasOverviewProps {
   readonly metrics: OverviewRead<RuntimeMetrics24hSnapshot>
   readonly keeperCosts?: KeeperCostsPayload | null
   readonly keeperCostsError?: string | null
+  /** What the OpenCode Go gateway said each Keeper's requests spent; drawn
+   *  under the pools when one of them reports the OpenCode Go usage window. */
+  readonly gatewaySpend?: GatewaySpendRead
   readonly nowUnix: number
   readonly onInspect: (payload: WorkspaceInspectPayload) => void
 }
@@ -913,6 +921,9 @@ export function QuotasLimitsOverview(props: QuotasOverviewProps & {
         nowUnix=${props.nowUnix}
         onOpenAccount=${props.onOpenAccount}
       />
+      ${props.gatewaySpend !== undefined && poolViewData?.pools.some(poolReportsOpencodeGoUsage) && html`
+        <${OpencodeGoGatewaySpend} read=${props.gatewaySpend} />
+      `}
     </div>
   `
 }

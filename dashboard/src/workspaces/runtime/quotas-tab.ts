@@ -28,6 +28,10 @@ import type {
   QuotasTabKeeperCostsQuery$data,
 } from '../../__generated__/QuotasTabKeeperCostsQuery.graphql'
 import type {
+  QuotasTabKeeperGatewaySpendQuery,
+  QuotasTabKeeperGatewaySpendQuery$data,
+} from '../../__generated__/QuotasTabKeeperGatewaySpendQuery.graphql'
+import type {
   QuotasTabRuntimeMetricsQuery,
   QuotasTabRuntimeMetricsQuery$data,
 } from '../../__generated__/QuotasTabRuntimeMetricsQuery.graphql'
@@ -78,6 +82,7 @@ import { QuotasLimitsView } from './quotas-limits-view'
 import { QuotasNowView } from './quotas-now-view'
 import { loadRunningLaneRuns, readRunningLaneRuns } from './use-running-lane-runs'
 import { QuotasUsageView } from './quotas-usage-view'
+import { scopeReportsOpencodeGoUsage } from './quotas-gateway-spend'
 import { freshnessText, tabFreshness } from './quotas-freshness'
 import {
   loadRuntimeResolved,
@@ -85,6 +90,7 @@ import {
   RUNTIME_RESOLVED_TOPICS,
   RUNTIME_RESOLVED_TTL_MS,
   type KeeperCostsPayload,
+  type KeeperGatewaySpendPayload,
   type ProviderUsageHistoryResponse,
   type RuntimeAccountsPayload,
   type RuntimeResolvedPayload,
@@ -148,6 +154,55 @@ function mapQuotasKeeperCosts(
       cost_unreported_samples: k.costSamples.unreported,
       p50_latency_ms: null,
       p95_latency_ms: null,
+    })),
+  })
+}
+
+/** The days of the OpenCode Go table. The server refuses more days than the
+ *  ledger keeps (`maintenance.jsonl_retention_days`). */
+const GATEWAY_SPEND_WINDOW_DAYS = 7
+const GATEWAY_SPEND_TTL_MS = 60_000
+const QUOTAS_GATEWAY_SPEND_KEY = `runtime:quotas:gateway-spend:${GATEWAY_SPEND_WINDOW_DAYS}d`
+
+const quotasTabKeeperGatewaySpendQuery = graphql`
+  query QuotasTabKeeperGatewaySpendQuery($days: Int!) {
+    keeperGatewaySpend(days: $days) {
+      firstDay
+      lastDay
+      daysWithRows
+      rows {
+        keeperName
+        billingSource
+        requests
+        requestsWithAllowance
+        allowanceUsd
+      }
+    }
+  }
+`
+
+function mapQuotasKeeperGatewaySpend(
+  data: QuotasTabKeeperGatewaySpendQuery$data['keeperGatewaySpend'] | null | undefined,
+): Result<KeeperGatewaySpendPayload, ApiError> {
+  if (!data || !Array.isArray(data.rows)) {
+    return err({
+      kind: 'decode',
+      status: 200,
+      code: 'invalid_keeper_gateway_spend',
+      message: 'Query.keeperGatewaySpend: "rows" 는 배열이어야 합니다.',
+      retryable: false,
+    })
+  }
+  return ok({
+    first_day: data.firstDay,
+    last_day: data.lastDay,
+    days_with_rows: data.daysWithRows,
+    rows: data.rows.map((row) => ({
+      keeper_name: row.keeperName,
+      billing_source: row.billingSource ?? null,
+      requests: row.requests,
+      requests_with_allowance: row.requestsWithAllowance,
+      allowance_usd: row.allowanceUsd,
     })),
   })
 }
@@ -415,6 +470,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
   const historyObs = readProviderUsageHistory(providerDays)
   const runtimeMetricsObs = resourceCache.observeKeepingLastValue<RuntimeMetrics24hSnapshot>('runtime:metrics:24h').value
   const keeperCostsObs = resourceCache.observe<KeeperCostsPayload>(QUOTAS_KEEPER_COSTS_KEY).value
+  const gatewaySpendObs = resourceCache.observe<KeeperGatewaySpendPayload>(QUOTAS_GATEWAY_SPEND_KEY).value
   const hostInventoryObs = resourceCache.observe<SetupInventoryPayload>(SETUP_INVENTORY_KEY).value
   const laneRunsObs = readRunningLaneRuns()
 
@@ -446,8 +502,9 @@ export function QuotasTab(props: WorkspaceViewProps) {
     ]
 
     if (canAccessAdmin(curSession)) {
+      const accountsLoad = loadRuntimeAccounts(reason)
       jobs.push(
-        loadRuntimeAccounts(reason),
+        accountsLoad,
         loadProviderUsageHistory(providerDays, reason),
         loadSetupInventory(reason),
         resourceCache.fetch<RuntimeMetrics24hSnapshot>(
@@ -480,6 +537,27 @@ export function QuotasTab(props: WorkspaceViewProps) {
             reason,
             retainOnRetryableError: true,
           },
+        ),
+        // The spend table is the OpenCode Go account's: read it when an
+        // account reports that plan's usage window, and no other time. Each
+        // read walks the days of the window, so it follows no cost event; it
+        // is read again after its TTL, when the tab loads again.
+        accountsLoad.then((accounts) =>
+          accounts.kind === 'value' && accounts.data.provider_usage_windows.some(scopeReportsOpencodeGoUsage)
+            ? resourceCache.fetch<KeeperGatewaySpendPayload>(
+                QUOTAS_GATEWAY_SPEND_KEY,
+                async (signal) => {
+                  const res = await fetchRelayQuery<QuotasTabKeeperGatewaySpendQuery>(
+                    quotasTabKeeperGatewaySpendQuery,
+                    { days: GATEWAY_SPEND_WINDOW_DAYS },
+                    { signal },
+                  )
+                  if (!res.ok) return res
+                  return mapQuotasKeeperGatewaySpend(res.value.keeperGatewaySpend)
+                },
+                { ttlMs: GATEWAY_SPEND_TTL_MS, reason, retainOnRetryableError: true },
+              )
+            : null,
         ),
       )
     }
@@ -601,6 +679,11 @@ export function QuotasTab(props: WorkspaceViewProps) {
     metrics: metricsRead(runtimeMetricsObs, canManageHost),
     keeperCosts: keeperCostsObs.kind === 'value' ? keeperCostsObs.data : null,
     keeperCostsError: keeperCostsObs.kind === 'failed' ? keeperCostsObs.error.message : null,
+    gatewaySpend: {
+      days: GATEWAY_SPEND_WINDOW_DAYS,
+      payload: gatewaySpendObs.kind === 'value' ? gatewaySpendObs.data : null,
+      error: gatewaySpendObs.kind === 'failed' ? gatewaySpendObs.error.message : null,
+    },
     nowUnix,
     onInspect: props.onInspect,
   }
@@ -614,9 +697,11 @@ export function QuotasTab(props: WorkspaceViewProps) {
   const viewTabs = useManualTabs(view)
   // The reads each tab draws from. A member's accounts and run reads are
   // absent and give no time.
+  const showGatewaySpend = overview.accounts.kind === 'ready'
+    && overview.accounts.data.some(({ scope }) => scopeReportsOpencodeGoUsage(scope))
   const tabReads: Readonly<Record<QuotasView, readonly Observed<unknown>[]>> = {
     now: [resolvedObs, accountsObs, laneRunsObs],
-    limits: [accountsObs, resolvedObs],
+    limits: showGatewaySpend ? [accountsObs, resolvedObs, gatewaySpendObs] : [accountsObs, resolvedObs],
     usage: [runtimeMetricsObs, keeperCostsObs, historyObs, accountsObs, resolvedObs],
   }
   const freshness = tabFreshness(tabReads[view])

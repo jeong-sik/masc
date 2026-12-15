@@ -39,6 +39,7 @@ import {
   type ProviderUsageHistoryResponse,
 } from '../../api/provider-usage-history'
 import { err, ok, type Result } from '../../lib/result'
+import { OPENCODE_GO_USAGE_SOURCE } from './types'
 import type {
   ProviderCredentialSource,
   ProviderUsageScope,
@@ -253,7 +254,7 @@ function mapUsageSource(raw: RelayUsageWindow['source']): string | null {
     case 'MUSE_USAGE_READ':
       return 'muse.usage'
     case 'OPENCODE_GO_USAGE_READ':
-      return 'opencode_go.usage'
+      return OPENCODE_GO_USAGE_SOURCE
     default: {
       const _: '%future added value' = raw
       void _

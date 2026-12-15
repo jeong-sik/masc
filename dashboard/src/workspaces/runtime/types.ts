@@ -539,6 +539,28 @@ export interface KeeperCostsPayload {
   readonly generated_at?: number | null
 }
 
+/** The `source` of the window that reports an account's share of the OpenCode
+ *  Go plan. */
+export const OPENCODE_GO_USAGE_SOURCE = 'opencode_go.usage'
+
+/** What gateways said the requests of one Keeper spent, per billing label the
+ *  gateway sent (`Query.keeperGatewaySpend`). `requests_with_allowance` are the
+ *  requests among `requests` that carried an allowance. */
+export interface KeeperGatewaySpendRow {
+  readonly keeper_name: string
+  readonly billing_source: string | null
+  readonly requests: number
+  readonly requests_with_allowance: number
+  readonly allowance_usd: number
+}
+
+export interface KeeperGatewaySpendPayload {
+  readonly first_day: string
+  readonly last_day: string
+  readonly days_with_rows: number
+  readonly rows: readonly KeeperGatewaySpendRow[]
+}
+
 export interface KeeperEfficiencyRow {
   readonly keeper: string
   readonly turns: number

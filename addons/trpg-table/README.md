@@ -56,10 +56,26 @@ python3 scripts/install-trpg-table.py --base-path <workspace> --player <keeper> 
   its log is a plain file in the state directory the host names. The
   declaration carries `operator_authority = true`, which a host process needs.
 - Without `--player` no patch is written. Each `--player` is a Keeper with a
-  declaration under `config/keepers/`. The patch holds one cable per player,
-  from `scene` to that Keeper's inbox. To change the players, run the same
-  command with the new list: the installer replaces the patch it wrote, and
-  leaves a patch on or off as the operator left it.
+  declaration under `config/keepers/`, made before the installer runs. A
+  player has no schedule of its own: a cable wakes it when a scene is
+  narrated. So it is created on demand and selects this package's Skill:
+
+  ```sh
+  masc keeper-create --base-path <workspace> --name <keeper> --activation-mode on_demand \
+    --sandbox-profile <profile> --sandbox-image <image> --network-mode <mode> \
+    --skill trpg-table --instructions "<what this character is and does>"
+  ```
+
+  The command goes through the running server. `--sandbox-profile` is `docker`,
+  `microvm` or `remote_ssh`: the first two need `--sandbox-image`, `remote_ssh`
+  needs `--remote-endpoint`, and `microvm` on Linux needs `--microvm-backend`.
+  `--network-mode` is `none`, `inherit` or `policy`. When a player has no
+  declaration, the plan says the same.
+
+  The patch holds one cable per player, from `scene` to that Keeper's inbox.
+  To change the players, run the same command with the new list: the installer
+  replaces the patch it wrote, and leaves a patch on or off as the operator
+  left it.
 - The plan lists what `--write` would refuse. `--write` writes nothing when
   anything is refused.
 - The plan ends with the `runtime.toml` table to bind. The installer does not

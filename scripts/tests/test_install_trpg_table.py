@@ -3,11 +3,12 @@ at all, and only what this script wrote is ever replaced."""
 
 import json
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tomllib
 
-from trpg_table_install_case import InstallCase, digest_of, package_files
+from trpg_table_install_case import PLAYER_SKILL, InstallCase, digest_of, package_files
 
 
 class Install(InstallCase):
@@ -40,6 +41,7 @@ class Install(InstallCase):
         undeclared = self.run_script("--player", "brin", "--player", "kiri")
         self.assertEqual((undeclared.returncode, undeclared.stderr), (1, ""))
         self.assertIn("# Would be refused: No Keeper declaration for brin, kiri under", undeclared.stdout)
+        self.assertIn("masc keeper-create --base-path", undeclared.stdout)
         self.assertIn('to = "keeper:kiri.in.inbox"', undeclared.stdout)
         self.keeper("brin")
         self.keeper("kiri")
@@ -84,6 +86,54 @@ class Install(InstallCase):
         result = self.run_script("--player", "brin", "--player", "kiri", "--write")
         self.assertEqual(result.returncode, 1)
         self.assertIn("No Keeper declaration for kiri", result.stderr)
+        self.assertIn(f"masc keeper-create --base-path {self.base} --name <keeper> --activation-mode on_demand "
+                      "--sandbox-profile <docker|microvm|remote_ssh> --sandbox-image <image> "
+                      "--network-mode <none|inherit|policy> ", result.stderr)
+        self.assertIn(f'--skill {PLAYER_SKILL} --instructions "<what this character is and does>"', result.stderr)
+        self.assertEqual(self.written(), [])
+
+    def test_the_command_quotes_a_workspace_path_that_has_a_space(self):
+        self.keeper("brin")
+        spaced = self.root / "work space"
+        spaced.symlink_to(self.base, target_is_directory=True)
+        result = self.run_script("--player", "kiri", "--write", base=spaced)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"--base-path '{spaced}' --name <keeper>", result.stderr)
+        self.assertEqual(self.written(), [])
+
+    def test_the_hint_names_the_planned_workspace_after_a_symlink_and_parent(self):
+        child = self.base / "child"
+        child.mkdir()
+        alias = self.root / "alias"
+        alias.symlink_to(child, target_is_directory=True)
+        result = self.run_script("--player", "kiri", base=alias / "..")
+        self.assertEqual(result.returncode, 1)
+        command = result.stdout.split("masc keeper-create ", 1)[1].splitlines()[0]
+        words = shlex.split(command)
+        self.assertTrue(Path(words[words.index("--base-path") + 1]).samefile(self.base))
+        self.assertEqual(self.written(), [])
+
+    def test_the_command_ends_before_any_profile_notes(self):
+        result = self.run_script("--player", "kiri")
+        self.assertEqual(result.returncode, 1)
+        command = result.stdout.split("masc keeper-create ", 1)[1].splitlines()[0]
+        self.assertEqual(shlex.split(command)[-2:], ["--instructions", "<what this character is and does>"])
+        self.assertIn("--remote-endpoint", result.stdout)
+        self.assertIn("--microvm-backend", result.stdout)
+        self.assertEqual(self.written(), [])
+
+    def test_with_config_dir_no_command_is_named(self):
+        self.keeper("brin")
+        elsewhere = self.root / "elsewhere"
+        (elsewhere / "keepers").mkdir(parents=True)
+        for mode in ((), ("--write",)):
+            with self.subTest(mode=mode):
+                result = self.run_script("--config-dir", str(elsewhere), "--player", "kiri", *mode)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(f"No Keeper declaration for kiri under {elsewhere / 'keepers'}. Declare it under that "
+                              "config dir: masc keeper-create writes through the running server, which does not read "
+                              "--config-dir.", result.stderr if mode else result.stdout)
+                self.assertNotIn("keeper-create --base-path", result.stdout + result.stderr)
         self.assertEqual(self.written(), [])
 
     def test_a_declaration_someone_wrote_by_hand_is_not_replaced(self):

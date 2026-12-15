@@ -13,6 +13,8 @@ import tempfile
 import tomllib
 
 INSTALLATION = "trpg-table"
+# The one Skill a player Keeper selects to take its turn: skills/<name>/SKILL.md in the package.
+PLAYER_SKILL = "trpg-table"
 IMPORT = re.compile(r"(?m)^\s*(?:from\s+([A-Za-z_][A-Za-z0-9_.]*)\s+import|import\s+([^\n#(]+))")
 
 

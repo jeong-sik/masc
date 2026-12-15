@@ -15,9 +15,9 @@ SCRIPT = SCRIPTS / "install-trpg-table.py"
 
 
 sys.path.insert(0, str(SCRIPTS / "lib"))
-from trpg_table_package import digest_of, imported_modules, package_files  # noqa: E402
+from trpg_table_package import PLAYER_SKILL, digest_of, imported_modules, package_files  # noqa: E402
 
-__all__ = ["ADDONS", "InstallCase", "digest_of", "imported_modules", "package_files"]
+__all__ = ["ADDONS", "InstallCase", "PLAYER_SKILL", "digest_of", "imported_modules", "package_files"]
 
 ADDONS = REPO / "addons"
 
@@ -48,9 +48,10 @@ class InstallCase(unittest.TestCase):
         (self.config / "keepers" / f"{name}.toml").write_text('[keeper]\nactivation_mode = "manual"\n',
                                                              encoding="utf-8")
 
-    def run_script(self, *arguments: str) -> subprocess.CompletedProcess[str]:
+    def run_script(self, *arguments: str, base: Path | None = None) -> subprocess.CompletedProcess[str]:
         return subprocess.run([sys.executable, "-B", str(self.repo / "scripts" / SCRIPT.name), "--base-path",
-                               str(self.base), *arguments], capture_output=True, text=True, env=self.env, timeout=60)
+                               str(self.base if base is None else base), *arguments],
+                              capture_output=True, text=True, env=self.env, timeout=60)
 
     def declaration(self) -> tuple[Path, dict[str, object]]:
         path = self.config / "lane-addons" / "trpg-table.toml"

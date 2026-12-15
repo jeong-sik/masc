@@ -20,6 +20,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import stat
 import sys
 import tempfile
@@ -36,6 +37,17 @@ slots = ["<runtime id>.<model id>"]
 max_output_tokens = 8192
 """
 NO_PATCH = "No patch written: pass --player to wake a Keeper when a scene is narrated."
+# What the server refuses a player Keeper without: docker and microvm name an image, remote_ssh an
+# endpoint, microvm on Linux a backend, and every profile a network mode.
+KEEPER_CREATE = (
+    "masc keeper-create --base-path {workspace} --name <keeper> --activation-mode on_demand "
+    "--sandbox-profile <docker|microvm|remote_ssh> --sandbox-image <image> "
+    "--network-mode <none|inherit|policy> "
+    f"--skill {package.PLAYER_SKILL} --instructions \"<what this character is and does>\""
+)
+KEEPER_CREATE_OTHER_CONFIG_DIR = (
+    "Declare it under that config dir: masc keeper-create writes through the running server, "
+    "which does not read --config-dir.")
 
 
 def slug(value: str, label: str) -> str:
@@ -163,6 +175,18 @@ def write_atomic(target: Path, content: str) -> bool:
     return True
 
 
+def keeper_create(base_path: Path, config_from_flag: bool) -> str:
+    """How to declare a player. The command goes through the running server, which reads the
+    workspace's config dir or MASC_CONFIG_DIR and never this script's --config-dir."""
+    if config_from_flag:
+        return KEEPER_CREATE_OTHER_CONFIG_DIR
+    # A path through a symlink followed by ".." must reach the same workspace as install().
+    workspace = shlex.quote(str(base_path.expanduser().absolute()))
+    return ("For remote_ssh, add --remote-endpoint <name>. For microvm on Linux, add "
+            "--microvm-backend <backend>. With the server running, first run "
+            + KEEPER_CREATE.format(workspace=workspace))
+
+
 def declaration_text(manifest: Path, run_id: str) -> str:
     return (f'id = "{INSTALLATION}"\nrun_id = "{run_id}"\noperator_authority = true\n'
             f'manifest_path = {json.dumps(str(manifest), ensure_ascii=False)}\n\n[binding]\nsources = []\n')
@@ -223,7 +247,8 @@ def install(args: argparse.Namespace, addons: Path) -> int:
         patch = old_patch if own else None   # what this script wrote stays; nothing else is touched
     missing = [player for player in players if not (config / "keepers" / f"{player}.toml").is_file()]
     if missing:
-        refused.append(f"No Keeper declaration for {', '.join(missing)} under {config / 'keepers'}")
+        refused.append(f"No Keeper declaration for {', '.join(missing)} under {config / 'keepers'}. "
+                       f"{keeper_create(args.base_path, args.config_dir is not None)}")
 
     if not (args.write or args.update_existing):
         if manifest.parent.exists() or manifest.parent.is_symlink():

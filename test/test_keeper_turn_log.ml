@@ -96,6 +96,8 @@ let every_stimulus : (Log.stimulus * string) list =
     , {|{"kind":"delegate","operation":"operation-1","keeper":"frank"}|} )
   ; ( Composition { request = "request-2"; tool = "compose" }
     , {|{"kind":"composition","request":"request-2","tool":"compose"}|} )
+  ; Fork { fork = "fork-1"; receipt = "result" },
+    {|{"kind":"fork","fork":"fork-1","receipt":"result"}|}
   ; Owned_job { job = "job-1" }, {|{"kind":"owned_job","job":"job-1"}|}
   ; ( Patchbay_event { event = "event-1" }
     , {|{"kind":"patchbay_event","event":"event-1"}|} )

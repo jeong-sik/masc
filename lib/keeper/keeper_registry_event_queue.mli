@@ -317,6 +317,15 @@ val with_stimulus_admission :
     the same as {!enqueue_stimulus_once_durable_result}. A committed admission
     publishes the pending queue before [admit] returns. *)
 
+type 'a delivery = Ordinary of enqueue_stimulus_durable_result | Claimed of 'a
+
+val enqueue_or_claim_once_durable_result :
+  not_before:float -> base_path:string -> string ->
+  claim:(unit -> ('a option, string) result) -> Keeper_event_queue.stimulus -> 'a delivery
+(** Same deduplication and shutdown fence as ordinary admission. [claim]
+    is a blocking durable commit for a proven absent source under the queue
+    lock. The claimant must also recognize its prior commits on retries. *)
+
 val enqueue_stimulus_once_durable_result :
   ?not_before:float ->
   base_path:string -> string -> Keeper_event_queue.stimulus -> enqueue_stimulus_durable_result

@@ -282,6 +282,7 @@ let connector_event_ids_of_queue queue =
        | Q.Task_outcome _
        | Q.Task_cancelled _ | Q.Workspace_message _
        | Q.Delegate_completed _ | Q.Composition_completed _ | Q.Tool_result_ready _ | Q.Owned_job_completed _
+       | Q.Fork_completed _
        | Q.Patchbay_event _ -> None)
   |> List.sort String.compare
 ;;
@@ -449,6 +450,117 @@ let test_scheduled_batches_preserve_result_delivery () =
     check int "successful batches drain every exact occurrence" 0
       (Keeper_registry_event_queue.snapshot_result ~base_path keeper_name
        |> require |> Q.length))
+;;
+
+let test_fork_delivery_protects_one_source () =
+  let module Batch = Keeper_heartbeat_source_batch in
+  let module Store = Keeper_fork_store in
+  let module Runner = Keeper_fork_runner in
+  let require = function Ok value -> value | Error detail -> fail detail in
+  let store_result r = require (Result.map_error Store.describe r) in
+  let route thread_id = Keeper_continuation_channel.dashboard ~thread_id |> require in
+  List.iter (fun board_first ->
+    with_ctx "fork-returns" (fun ~base_path ~keeper_name ~meta ~ctx ->
+      let directory = Common.masc_dir_from_base_path ~base_path in
+      let store = store_result (Store.open_store ~directory) in
+      let keeper = keeper_name and trace = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
+      let hooks : Runner.hooks =
+        { now = Unix.gettimeofday; io = {run = (fun f -> f ())}
+        ; slots = (fun ~keeper:_ -> 0); enabled = (fun ~keeper:_ -> false)
+        ; prepare = (fun _ -> fail "no running forks expected")
+        ; deliver = (fun _ ~receipt:_ -> fail "manual delivery only")
+        ; observe = (fun _ -> None); error = (fun ~keeper:_ detail -> fail detail) } in
+      ignore (require (Keeper_fork_workspace.start ~sw:ctx.sw ~base_path store hooks));
+      check bool "one supervisor per workspace" true
+        (Result.is_error (Keeper_fork_workspace.start ~sw:ctx.sw ~base_path store hooks));
+      let fork call channel =
+        let request : Keeper_fork.input =
+          {keeper; trace; parent="turn"; task=None; basis=None; persona="private persona"
+          ;route="lane"; subject="review"; context="private context"
+          ;source=Thought {turn="turn"; call; resource=None;
+              channel=Option.map Keeper_continuation_channel.to_yojson channel}} in
+        ignore (store_result (Store.submit store ~now:1. request));
+        let row = store_result (Store.claim store ~keeper ~slots:1 ~now:2.) |> Option.get in
+        let done_row = store_result (Store.change store ~now:3. row
+          (Propose {text=call; runtime="writer"; input_tokens=None; output_tokens=None})) in
+        let receipt = Option.get (Store.receipt done_row) in
+        let source = require (Keeper_fork_join.stimulus done_row ~receipt) in
+        ignore (store_result (Store.change store ~now:4. done_row (Acknowledge receipt)));
+        source in
+      let a = route "first" and b = route "second" in
+      let a1 = fork "a1" (Some a) and b1 = fork "b1" (Some b) in
+      let a2 = fork "a2" (Some a) and private_result = fork "personal" None in
+      let board = { (board_attention_stimulus ~label:"interleaved" ~arrived_at:2.) with urgency=Q.Immediate } in
+      let unavailable =
+        let c = Option.get (Q.fork_completion a1) in
+        let other = {c with fk_receipt = String.make 64 'b'} in
+        {a1 with post_id = Q.fork_completion_post_id other; payload = Fork_completed other} in
+      let sources = if board_first then [board; a1; b1; a2; private_result]
+        else [a1; board; b1; a2; private_result] in
+      List.iter (enqueue_exn ~base_path keeper_name) (unavailable :: sources);
+      List.iter (fun (expected : Q.stimulus) ->
+        let intake = Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
+            ~ctx ~meta_after_triage:meta ~pending_board_events:[] in
+        let batch = intake.source_batch in
+        check (list string) "one readable source in this turn" [expected.post_id]
+          (Batch.stimuli batch |> List.map (fun (s : Q.stimulus) -> s.post_id));
+        let actual = Keeper_unified_turn.continuation_channel_of_wake
+          (Batch.for_turn ~reactive:true batch |> Batch.wake) in
+        let original = match Q.continuation_channel_of_payload expected.payload with
+          | Some c when Keeper_continuation_channel.is_routable c -> Some c
+          | Some _ | None -> None in
+        check bool "only the addressed thread" true
+          (Option.equal Keeper_continuation_channel.same_route original actual);
+        if Option.is_some (Q.fork_completion expected) then (
+          let resolutions = Keeper_heartbeat_loop.For_testing.select_hitl_resolutions
+              ~proactive_warmup_elapsed:true ~base_path ~keeper_name ~stimuli:(Batch.stimuli batch)
+              ~peek:(fun () -> fail "a fork cannot take another turn's approval")
+            |> Result.map_error Keeper_hitl_resolution_batch.join_error_to_string |> require in
+          check bool "no approval attached" true (Keeper_hitl_resolution_batch.resolutions resolutions = []);
+          match intake.pending_board_events with
+          | [{preview=Some pocket; _}] ->
+            check bool "no private input" false (contains ~needle:"private" pocket);
+            check bool "one result" true (contains ~needle:"historical" pocket)
+          | _ -> fail "expected one pocket");
+        List.iter (fun selection ->
+          Keeper_registry_event_queue.terminalize_pending_turn_completed_result
+            ~base_path keeper_name ~applied_at:(Unix.gettimeofday ()) ~selection |> require |> ignore)
+          (Batch.selections batch)) sources;
+      check int "unavailable evidence stays pending" 1
+        (Keeper_registry_event_queue.snapshot_result ~base_path keeper_name |> require |> Q.length)))
+    [false;true]
+;;
+
+let test_panel_claim_survives_ordinary_redelivery () =
+  with_ctx "panel-redelivery" (fun ~base_path ~keeper_name ~meta ~ctx:_ ->
+    let module R = Keeper_registry_event_queue in
+    let module Store = Keeper_fork_store in
+    let directory = Common.masc_dir_from_base_path ~base_path in
+    let store = Store.open_store ~directory |> Result.get_ok in
+    let panel event : Q.stimulus =
+      {post_id="webhook:" ^ event; urgency=Immediate; arrived_at=1.;
+       payload=Patchbay_event {pe_event_id=event; pe_sentence="one invitation"; pe_cue=None;
+                              pe_operator_authority=false; pe_outcome=None}} in
+    let source = panel "one" and regular = panel "two" in
+    let claim () =
+      let request : Keeper_fork.input =
+        {keeper=keeper_name; trace=Keeper_id.Trace_id.to_string meta.runtime.trace_id; parent="one";
+         task=None; basis=None; persona="host"; route="lane"; subject="guest"; context="prompt";
+         source=Panel {installation="station"; output="panel"; event="one"; channel_id="fm";
+                       thread="topic"; ask="ask"; revision="revision"}} in
+      Store.submit store ~now:2. request |> Result.map Option.some |> Result.map_error Store.describe in
+    let deliver claim = R.enqueue_or_claim_once_durable_result
+        ~base_path ~not_before:0. keeper_name ~claim in
+    (match deliver claim source with
+     | Claimed (Store.Created _) -> () | _ -> fail "no durable ownership");
+    let ordinary = R.enqueue_stimulus_once_durable_result ~base_path keeper_name in
+    check bool "retry with route disabled and no supervisor" true
+      (ordinary source = Stimulus_already_present);
+    check bool "ordinary path won second event" true (ordinary regular = Stimulus_enqueued);
+    let must_not_run () = fail "existing event was claimed twice" in
+    List.iter (fun s ->
+      check bool "no route change on replay" true
+        (deliver must_not_run s = Ordinary Stimulus_already_present)) [source;regular])
 ;;
 
 let test_unrouted_schedule_does_not_take_a_connector_reply_route () =
@@ -2187,6 +2299,10 @@ let () =
             "scheduled work without result delivery shares the ready batch"
             `Quick
             test_scheduled_work_without_delivery_shares_the_ready_batch
+        ; test_case "forks keep separate turns and do not borrow approvals" `Quick
+            test_fork_delivery_protects_one_source
+        ; test_case "panel ownership survives ordinary redelivery" `Quick
+            test_panel_claim_survives_ordinary_redelivery
         ; test_case "scheduled batches keep reply routes and resume uncompleted requests" `Quick
             test_scheduled_batches_preserve_result_delivery
         ; test_case "no-delivery schedules preserve connector reply routes in either queue order" `Quick

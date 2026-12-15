@@ -180,6 +180,7 @@ type stimulus_payload =
           back. Measured over 2026-08-18..26: 22 submissions, 12 reads, and a
           result sat unread for a median of 21.9s against a median 2.7ms of
           work -- one waited 47 minutes. Mirrors [Delegate_completed]. *)
+  | Fork_completed of fork_completion
   | Owned_job_completed of owned_job_completion
       (** The original job has a complete canonical result. Only identity and
           original source/channel are carried; full output stays in its journal. *)
@@ -262,6 +263,12 @@ and composition_completion = {
     composition tool returned, so the submitter matches the result to its own
     request and reads it with [keeper_composition_status]; [cc_tool] names
     which composition finished, because a Keeper can have several in flight. *)
+
+and fork_completion =
+  { fk_id : string
+  ; fk_receipt : string
+  ; fk_channel : Keeper_continuation_channel.t
+  }
 
 and owned_job_completion =
   { oj_job_id : Keeper_owned_job_identity.Job_id.t
@@ -435,6 +442,10 @@ val composition_completion_post_id : composition_completion -> post_id
 (** Dedup/correlation id for [Composition_completed]:
     ["keeper-composition:<request_id>"]. One async request settles once, so
     the request id alone is a complete key. *)
+val fork_completion_post_id : fork_completion -> post_id
+(** One immutable result of a branch. The hash binds the parent snapshot
+    and the result, even after the queue entry has been consumed. *)
+
 val owned_job_completion_post_id : owned_job_completion -> post_id
 
 val ask_answered_post_id : ask_answered -> post_id
@@ -477,6 +488,13 @@ val scheduled_wake : stimulus -> scheduled_wake option
 (** The [Schedule_due] wake carried by [stimulus], or [None] for every other
     wake kind. Schedule code reads its own wake through this instead of
     matching every queue payload kind. *)
+
+val fork_completion : stimulus -> fork_completion option
+(** Only the original Keeper can read a fork delivery. Its source cannot
+    be transferred to another owner. *)
+
+val validate_fork_completion : stimulus -> (unit, string) result
+(** Validate both digests and their binding to the durable post id. *)
 
 val patchbay_event : stimulus -> patchbay_event option
 (** The [Patchbay_event] carried by [stimulus], or [None] for every other

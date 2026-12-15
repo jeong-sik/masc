@@ -79,6 +79,7 @@ type wake_producer =
   | Keeper_workspace_message
   | Keeper_delegate
   | Keeper_composition
+  | Keeper_fork
   | Keeper_job
   | Patchbay_runtime
   | Read_model_reader

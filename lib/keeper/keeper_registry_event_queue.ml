@@ -504,25 +504,45 @@ let with_stimulus_admission ~base_path name f =
     Admission_storage_error (durable_intake_error_to_string error)
 ;;
 
-let enqueue_stimulus_once_durable_result ?not_before ~base_path name stimulus =
-  let not_before = Option.value not_before ~default:0. in
+type 'a delivery = Ordinary of enqueue_stimulus_durable_result | Claimed of 'a
+
+let enqueue_or_claim_once_durable_result ~not_before ~base_path name ~claim stimulus =
   let already_delivered () =
-    Keeper_reaction_ledger.event_queue_delivery_seen_for_source_strict_result
-      ~not_before
-      ~base_path ~keeper_name:name ~post_id:stimulus.Keeper_event_queue.post_id
-      ~stimulus_kind:(Keeper_reaction_ledger.stimulus_kind_of_event_queue stimulus)
-    |> Result.map_error Keeper_reaction_ledger.strict_delivery_evidence_error_to_string
+    let open Result.Syntax in
+    (* Ownership survives a lost webhook acknowledgement, route removal,
+       and a new lifetime for the same Keeper. Check it even on the ordinary
+       path, before any fresh claim, while still under the intake lock. *)
+    let* held =
+      match Keeper_event_queue.patchbay_event stimulus with
+      | None -> Ok false
+      | Some source ->
+        Keeper_fork_workspace.panel_claimed ~base_path ~keeper:name ~event:source.pe_event_id
+    in
+    if held then Ok true
+    else
+      Keeper_reaction_ledger.event_queue_delivery_seen_for_source_strict_result
+        ~not_before
+        ~base_path ~keeper_name:name ~post_id:stimulus.Keeper_event_queue.post_id
+        ~stimulus_kind:(Keeper_reaction_ledger.stimulus_kind_of_event_queue stimulus)
+      |> Result.map_error Keeper_reaction_ledger.strict_delivery_evidence_error_to_string
   in
   match with_durable_intake ~base_path ~keeper_name:name
       (fun () ->
-        match Keeper_event_queue_persistence.enqueue_stimulus_once_result
-            ~already_delivered ~base_path ~keeper_name:name
+        match Keeper_event_queue_persistence.enqueue_or_claim_once_result
+            ~already_delivered ~claim ~base_path ~keeper_name:name
             ~after_commit:(publish_pending ~base_path name) stimulus with
-        | Ok Keeper_event_queue_persistence.Enqueued -> Stimulus_enqueued
-        | Ok Keeper_event_queue_persistence.Already_present -> Stimulus_already_present
-        | Error detail -> Stimulus_storage_error detail) with
+        | Ok (Either.Left Keeper_event_queue_persistence.Enqueued) -> Ordinary Stimulus_enqueued
+        | Ok (Either.Left Already_present) -> Ordinary Stimulus_already_present
+        | Ok (Either.Right receipt) -> Claimed receipt
+        | Error detail -> Ordinary (Stimulus_storage_error detail)) with
   | Ok result -> result
-  | Error error -> stimulus_intake_refused error
+  | Error error -> Ordinary (stimulus_intake_refused error)
+;;
+
+let enqueue_stimulus_once_durable_result ?(not_before = 0.) ~base_path name stimulus =
+  match enqueue_or_claim_once_durable_result ~not_before ~base_path name
+          ~claim:(fun () -> Ok None) stimulus with
+  | Ordinary result | Claimed result -> result
 ;;
 
 let validate_transfer_target ~base_path name ~(transfer : accepted_transfer) () =
@@ -906,6 +926,7 @@ let cancel_scheduled_wakes_result ~base_path name ~applied_at ~schedule_ids ~rea
     | Keeper_event_queue.Ask_answered _ | Keeper_event_queue.Completion_authority_rejected _
     | Keeper_event_queue.Task_cancelled _ | Keeper_event_queue.Workspace_message _
     | Keeper_event_queue.Delegate_completed _ | Keeper_event_queue.Composition_completed _ | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _
+    | Keeper_event_queue.Fork_completed _
     | Keeper_event_queue.Task_outcome _ | Keeper_event_queue.Patchbay_event _ -> false
   in
   match

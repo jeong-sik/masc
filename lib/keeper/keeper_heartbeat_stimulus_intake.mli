@@ -44,6 +44,7 @@ type stimulus_intake_result =
   | Stimulus_ask_retry_later of Keeper_ask_store.read_error
   | Stimulus_ask_missing of string (** Missing Ask ID. *)
   | Stimulus_ask_not_answered of string (** Open or withdrawn Ask ID. *)
+  | Stimulus_fork_unavailable of string * string
   | Stimulus_job_unavailable of Keeper_owned_job_identity.Job_id.t * Keeper_owned_job_store.error
   | Stimulus_completion_rejection_obsolete
   | Stimulus_completion_rejection_retry_later of string
@@ -74,6 +75,7 @@ type event_queue_intake_error =
   | Connector_read_failed of Keeper_external_attention.read_error
   | Connector_item_missing of string (** Missing event ID, not a whole-store failure. *)
   | Ask_read_failed of Keeper_ask_store.read_error
+  | Fork_result_unavailable of string * string
   | Job_result_unavailable of Keeper_owned_job_identity.Job_id.t * Keeper_owned_job_store.error
   | Completion_rejection_read_failed of string
   | Invalid_verdict of string
@@ -260,6 +262,8 @@ val reconcile_spent_selection
     terminal operations continue individually. The first incompatible ready
     HITL input fences later HITL inputs for this turn; unready inputs do not.
     Each member keeps its own exact grant and continuation receipt.
+    A readable fork completion gets one turn on its exact original route.
+    An unreadable fork remains pending and does not reserve the batch.
     Scheduled requests without result delivery share the unrouted general batch;
     they cannot remove another source's captured reply route. Requests
     with result delivery share a batch only with scheduled requests for the same

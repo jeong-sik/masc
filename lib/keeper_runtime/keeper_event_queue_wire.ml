@@ -313,6 +313,11 @@ let payload_to_yojson = function
       ; "keeper", `String dc.dc_keeper
       ; "terminal", terminal
       ]
+  | Fork_completed completion ->
+    `Assoc [ "kind", `String "fork_completed"
+           ; "fork_id", `String completion.fk_id
+           ; "receipt", `String completion.fk_receipt
+           ; "channel", Keeper_continuation_channel.to_yojson completion.fk_channel ]
   | Owned_job_completed completion ->
     `Assoc [ "kind", `String "owned_job_completed"
            ; "job_id", `String (Keeper_owned_job_identity.Job_id.to_string completion.oj_job_id)
@@ -828,6 +833,13 @@ let payload_of_yojson json =
     Ok
       (Composition_completed
          { cc_request_id = request_id; cc_tool = tool; cc_terminal = terminal })
+  | "fork_completed" ->
+    let* () = exact_fields ~context ~expected:["kind";"fork_id";"receipt";"channel"] fields in
+    let* fk_id = string_field ~context "fork_id" fields in
+    let* fk_receipt = string_field ~context "receipt" fields in
+    let* channel = required_field ~context "channel" fields in
+    let* fk_channel = Keeper_continuation_channel.of_yojson channel in
+    Ok (Fork_completed {fk_id;fk_receipt;fk_channel})
   | "owned_job_completed" ->
     let* () = exact_fields ~context ~expected:["kind";"job_id";"source";"channel"] fields in
     let* id = string_field ~context "job_id" fields in
@@ -894,7 +906,9 @@ let stimulus_of_yojson json =
   let* arrived_at = float_field ~context "arrived_at_unix" fields in
   let* payload_json = required_field ~context "payload" fields in
   let* payload = payload_of_yojson payload_json in
-  Ok { post_id; urgency; arrived_at; payload }
+  let stimulus = { post_id; urgency; arrived_at; payload } in
+  let* () = validate_fork_completion stimulus in
+  Ok stimulus
 
 let schema = "keeper.event_queue.v3"
 

@@ -74,6 +74,7 @@ type pending_board_event_kind =
           original question context and exact per-question answers for the
           ordinary durable user turn, independently of the display preview. *)
   | Composition_completed
+  | Fork_completed of Keeper_event_queue.fork_completion
   | Owned_job_completed of Keeper_event_queue.owned_job_completion
       (** A turn this Keeper asked another Keeper to run has ended. Like
           {!Fusion_completed} the row carries the answer itself, because the
@@ -483,6 +484,10 @@ val pending_board_event_of_external_attention :
     confirmed missing post or malformed identity. *)
 (** An original job result is admitted only with its exact canonical owner.
     Source read failure is returned for retention, never consumed as Board absence. *)
+val pending_board_event_of_fork :
+  keeper_name:string -> arrived_at:float -> Keeper_event_queue.fork_completion ->
+  pocket:Yojson.Safe.t -> pending_board_event
+
 val pending_board_event_of_owned_job_completion :
   base_path:string -> keeper_name:string -> arrived_at:float ->
   Keeper_event_queue.owned_job_completion ->

@@ -738,6 +738,18 @@ val enqueue_stimulus_if_absent_result :
     full durable state, pending and transition outbox. Retry a visible but
     unconfirmed write through the same strict snapshot and publication path. *)
 
+val enqueue_or_claim_once_result :
+  already_delivered:(unit -> (bool, string) result) ->
+  claim:(unit -> ('a option, string) result) ->
+  after_commit:(Keeper_event_queue.t -> unit) ->
+  base_path:string -> keeper_name:string -> Keeper_event_queue.stimulus ->
+  ((enqueue_stimulus_result, 'a) Either.t, string) result
+(** Under the owner lock, after proving absence from the queue, outbox
+    and reaction ledger, [claim] may commit the source to a different
+    durable owner. Return [Some] only for a committed claim or its exact
+    replay. [None] admits to the normal queue before releasing the lock.
+    No model, network I/O or re-entry into this queue is permitted in [claim]. *)
+
 val enqueue_stimulus_once_result :
   already_delivered:(unit -> (bool, string) result) ->
   ?after_commit:(Keeper_event_queue.t -> unit) ->

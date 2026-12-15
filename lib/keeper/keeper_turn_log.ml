@@ -126,6 +126,7 @@ type stimulus =
       { request : string
       ; tool : string
       }
+  | Fork of { fork : string; receipt : string }
   | Owned_job of { job : string }
   | Patchbay_event of { event : string }
 

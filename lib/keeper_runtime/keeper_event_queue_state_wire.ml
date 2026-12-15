@@ -319,6 +319,7 @@ let projected_source_kind_to_string = function
   | Source_workspace_message -> "workspace_message"
   | Source_delegate_completed -> "keeper_delegate_completed"
   | Source_composition_completed -> "keeper_composition_completed"
+  | Source_fork_completed -> "fork_completed"
   | Source_owned_job_completed -> "owned_job_completed"
   | Source_tool_result_ready -> "tool_result_ready"
   | Source_patchbay_event -> "patchbay_event"
@@ -339,6 +340,7 @@ let source_kind_of_string = function
   | "workspace_message" -> Ok Source_workspace_message
   | "keeper_delegate_completed" -> Ok Source_delegate_completed
   | "keeper_composition_completed" -> Ok Source_composition_completed
+  | "fork_completed" -> Ok Source_fork_completed
   | "owned_job_completed" -> Ok Source_owned_job_completed
   | "tool_result_ready" -> Ok Source_tool_result_ready
   | "patchbay_event" -> Ok Source_patchbay_event
@@ -523,6 +525,7 @@ let witness_of_yojson json =
     | (Projected_fusion_terminal, Source_workspace_message)
     | (Projected_fusion_terminal, Source_delegate_completed)
     | (Projected_fusion_terminal, Source_tool_result_ready)
+    | (Projected_fusion_terminal, Source_fork_completed)
     | (Projected_fusion_terminal, Source_owned_job_completed)
     | (Projected_fusion_terminal, Source_patchbay_event)
     | (Projected_fusion_terminal, Source_composition_completed) -> true

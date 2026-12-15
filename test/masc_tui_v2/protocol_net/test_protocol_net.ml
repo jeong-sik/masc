@@ -10373,6 +10373,7 @@ let test_keeper_diagnostics_turn_failure_streak () =
       | Ok _ -> Alcotest.fail ("expected malformed streak to fail decode: " ^ label))
     [ ("fraction", `Assoc [ "count", `Float 2.5; "since", `Null ])
     ; ("text", `Assoc [ "count", `String "3"; "since", `Null ])
+    ; ("whole-float", `Assoc [ "count", `Float 3.0; "since", `Null ])
     ; ("no-count", `Assoc [ "since", `Float 1795253000.0 ])
     ; ("bad-since", `Assoc [ "count", `Int 2; "since", `Bool true ])
     ; ("bare-number", `Int 63)

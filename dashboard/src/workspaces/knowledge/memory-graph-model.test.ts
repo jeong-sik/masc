@@ -12,7 +12,6 @@ import {
   decodeWorldMemoryEdges,
   generateMemoryMermaid,
   matchesWorldFlowBrushRange,
-  parseActivityEventKind,
   parseStructuredDiffEntry,
   parseWorldEdgeKind,
   prepareWorldRelationGraph,
@@ -113,10 +112,7 @@ describe('memory-graph-model', () => {
     expect(graph.nodes.filter(node => node.kind === 'event')).toHaveLength(2)
   })
 
-  it('strictly parses closed event and world edge kinds without silent defaults', () => {
-    expect(parseActivityEventKind('absorbed')).toBe('absorbed')
-    expect(parseActivityEventKind('relation_unavailable')).toBe('relation_unavailable')
-    expect(parseActivityEventKind('invented_kind')).toBeNull()
+  it('strictly parses closed world edge kinds without silent defaults', () => {
     expect(parseWorldEdgeKind('refines')).toBe('refines')
     expect(parseWorldEdgeKind('contradicts')).toBe('contradicts')
     expect(parseWorldEdgeKind('similarity_guess')).toBeNull()

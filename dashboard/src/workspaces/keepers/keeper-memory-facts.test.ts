@@ -5,6 +5,15 @@ import { html } from '../../lib/html'
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import {
+  isKeeperMemoryFactsGqlUrl,
+  isKeeperMemoryInternalsGqlUrl,
+  isKeeperMemoryJournalGqlUrl,
+  keeperMemoryFactsFromLegacy,
+  keeperMemoryInternalsFromLegacy,
+  keeperMemoryJournalFromLegacy,
+  keeperMemoryKeeper,
+} from '../../test-support/keeper-memory-graphql'
 import { resourceCache } from '../../core/resource-cache'
 import { FactSeen, digestHead } from './keeper-memory-fact-cells'
 import { KeeperMemoryTab } from './keeper-memory-tab'
@@ -39,33 +48,41 @@ const currentCompaction = {
   read_error: null,
 }
 
-function serveMemory(ordinary: readonly unknown[], sourceBound: readonly unknown[] = [], compaction: unknown = currentCompaction) {
+/**
+ * `internalsBody` replaces the answer of the internals read, for a test that needs the server to
+ * answer with an error instead of the stored compaction.
+ */
+function serveMemory(
+  ordinary: readonly unknown[],
+  sourceBound: readonly unknown[] = [],
+  compaction: unknown = currentCompaction,
+  internalsBody?: unknown,
+) {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input)
     const json = (data: unknown) =>
       new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
-    if (url.includes('/memory-facts')) {
-      return json({
-        keeper: decodeURIComponent(url.split('/keepers/')[1]!.split('/')[0]!),
+    if (isKeeperMemoryFactsGqlUrl(url)) {
+      return json(keeperMemoryFactsFromLegacy({
         ordinary: { present: true, revision: 7, snapshot_sha256: 'f'.repeat(64), updated_at: 400, facts: ordinary, support_invalidations: [] },
         source_bound: sourceBound.length > 0
           ? { present: true, revision: 2, updated_at: 400, facts: sourceBound, invalidations: [] }
           : { present: false },
         events_unreadable_lines: 0,
         events_read_error: null,
-      })
+      }, keeperMemoryKeeper(url)))
     }
-    if (url.includes('/memory-os-internals')) {
-      return json({
-        keeper: KEEPER,
+    if (isKeeperMemoryInternalsGqlUrl(url)) {
+      if (internalsBody !== undefined) return json(internalsBody)
+      return json(keeperMemoryInternalsFromLegacy({
         compaction,
         canonical_turns: { present: true, turn_count: 1, latest_turn_id: 't1', compaction_watermark_seq: 0, compaction_watermark_epoch: 1, history_resets_count: 0, read_error: null },
         memory_digest: { present: true, revision: 7, digest_sha256: 'abc', bytes: 64, fact_count: ordinary.length, derived_count: 0 },
         librarian_molt: { writer_kind: 'llm', writer_state: null, pending_molt: null, available_acts: [] },
-      })
+      }, keeperMemoryKeeper(url)))
     }
-    if (url.includes('/memory-journal')) {
-      return json({ keeper: KEEPER, returned: 0, undecodable_lines: 0, entries: [], activity: { events: [], notes: [] } })
+    if (isKeeperMemoryJournalGqlUrl(url)) {
+      return json(keeperMemoryJournalFromLegacy({ returned: 0, undecodable_lines: 0, entries: [], activity: { events: [], notes: [] } }, keeperMemoryKeeper(url)))
     }
     return json({})
   }))
@@ -116,12 +133,20 @@ describe('Keeper memory fact tables', () => {
     expect(await view.findByText('archived 0 · observations 0')).toBeTruthy()
   })
 
-  it.each([undefined, '0'])('reports a decode failure for an invalid observations count (%s)', async (observationsCount) => {
-    serveMemory([], [], { ...currentCompaction, observations_count: observationsCount })
+  // The schema types the count as a non-null Int, so a server that has none to give answers with a
+  // GraphQL error. The tab reports that failure and never reads it as a count of 0.
+  it('reports a failed internals read when the server cannot give the observations count', async () => {
+    serveMemory([], [], currentCompaction, {
+      data: null,
+      errors: [{
+        message: 'Cannot return null for non-nullable field KeeperMemoryCompaction.observationsCount',
+        path: ['keeperMemoryOsInternals', 'compaction', 'observationsCount'],
+      }],
+    })
     const view = render(html`<${KeeperMemoryTab} keeperName=${KEEPER} ownership=${{ kind: 'operator' }} />`)
     fireEvent.click(view.getByRole('button', { name: 'Dive · 상세' }))
 
-    expect(await view.findByText(/Memory OS 내부 상태 조회 실패.*compaction\.observations_count/)).toBeTruthy()
+    expect(await view.findByText(/Memory OS 내부 상태 조회 실패.*observationsCount/)).toBeTruthy()
     expect(view.queryByRole('region', { name: 'Memory OS 내부 상태' })).toBeNull()
   })
 
@@ -271,9 +296,8 @@ describe('Keeper memory fact tables', () => {
       const url = String(input)
       const json = (data: unknown) =>
         new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
-      if (url.includes('/memory-facts')) {
-        return json({
-          keeper: KEEPER,
+      if (isKeeperMemoryFactsGqlUrl(url)) {
+        return json(keeperMemoryFactsFromLegacy({
           ordinary: {
             present: true,
             revision: 48,
@@ -284,7 +308,7 @@ describe('Keeper memory fact tables', () => {
                 memory_id: digest('1'),
                 claim: 'Stacked PR policy',
                 category: 'validated_approach',
-                origin: { kind: 'librarian' },
+                origin: 'authored',
                 first_seen: 1_794_600_000,
                 last_seen: 1_794_700_000,
                 basis: { kind: 'observed' },
@@ -295,7 +319,7 @@ describe('Keeper memory fact tables', () => {
                 memory_id: digest('2'),
                 claim: 'Additive wire contract',
                 category: 'constraint',
-                origin: { kind: 'authored' },
+                origin: 'authored',
                 first_seen: 1_794_650_000,
                 last_seen: 1_794_700_100,
                 basis: { kind: 'derived', derivations: [{ rule_id: 'compat', premise_ids: [digest('1')] }] },
@@ -308,20 +332,18 @@ describe('Keeper memory fact tables', () => {
           source_bound: { present: false },
           events_unreadable_lines: 0,
           events_read_error: null,
-        })
+        }, KEEPER))
       }
-      if (url.includes('/memory-os-internals')) {
-        return json({
-          keeper: KEEPER,
+      if (isKeeperMemoryInternalsGqlUrl(url)) {
+        return json(keeperMemoryInternalsFromLegacy({
           compaction: { present: true, epoch_count: 5, archived_turns_count: 88, anchor_bytes: 4096, latest_epoch_id: 5, observations_count: 27, archived_epochs_through: null, covers_through_turn: 'turn-88', read_error: null },
           canonical_turns: { present: true, turn_count: 95, latest_turn_id: 'turn-95', compaction_watermark_seq: 88, compaction_watermark_epoch: 5, history_resets_count: 0, read_error: null },
           memory_digest: { present: true, revision: 48, digest_sha256: 'abc', bytes: 512, fact_count: 2, derived_count: 1 },
           librarian_molt: { writer_kind: 'writer', writer_state: 'open', pending_molt: null, pending_molt_categories: ['constraint'], available_acts: ['resume'] },
-        })
+        }, KEEPER))
       }
-      if (url.includes('/memory-journal')) {
-        return json({
-          keeper: KEEPER,
+      if (isKeeperMemoryJournalGqlUrl(url)) {
+        return json(keeperMemoryJournalFromLegacy({
           returned: 1,
           undecodable_lines: 0,
           entries: [],
@@ -339,7 +361,7 @@ describe('Keeper memory fact tables', () => {
             ],
             notes: [],
           },
-        })
+        }, KEEPER))
       }
       return json({})
     }))
@@ -361,9 +383,8 @@ describe('Keeper memory fact tables', () => {
       const url = String(input)
       const json = (data: unknown) =>
         new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
-      if (url.includes('/memory-facts')) {
-        return json({
-          keeper: KEEPER,
+      if (isKeeperMemoryFactsGqlUrl(url)) {
+        return json(keeperMemoryFactsFromLegacy({
           ordinary: {
             present: true,
             revision: 14,
@@ -374,7 +395,7 @@ describe('Keeper memory fact tables', () => {
                 memory_id: digest('c'),
                 claim: 'Consolidated C',
                 category: 'validated_approach',
-                origin: { kind: 'librarian' },
+                origin: 'authored',
                 first_seen: 1_794_680_200,
                 last_seen: 1_794_680_200,
                 basis: { kind: 'observed' },
@@ -387,20 +408,18 @@ describe('Keeper memory fact tables', () => {
           source_bound: { present: false },
           events_unreadable_lines: 0,
           events_read_error: null,
-        })
+        }, KEEPER))
       }
-      if (url.includes('/memory-os-internals')) {
-        return json({
-          keeper: KEEPER,
+      if (isKeeperMemoryInternalsGqlUrl(url)) {
+        return json(keeperMemoryInternalsFromLegacy({
           compaction: { ...currentCompaction, present: false },
           canonical_turns: { present: false },
           memory_digest: { present: false },
           librarian_molt: { writer_kind: 'writer', available_acts: [] },
-        })
+        }, KEEPER))
       }
-      if (url.includes('/memory-journal')) {
-        return json({
-          keeper: KEEPER,
+      if (isKeeperMemoryJournalGqlUrl(url)) {
+        return json(keeperMemoryJournalFromLegacy({
           returned: 5,
           undecodable_lines: 0,
           entries: [],
@@ -422,7 +441,7 @@ describe('Keeper memory fact tables', () => {
             ],
             notes: [],
           },
-        })
+        }, KEEPER))
       }
       return json({})
     }))

@@ -3,9 +3,9 @@ import { buildMemoryRecoveryPayload } from '../../lib/memory-recovery'
 /**
  * Entity Tab 2: `Memory` (`/keepers/:name/memory`)
  *
- * - Full `/keepers/:k/memory-facts` (3-way discriminated `ordinary` & `source_bound` per #36)
- * - `/keepers/:k/memory-journal?activity=1&limit=50`
- * - `/keepers/:k/memory-os-internals` (compaction, canonical_turns, memory_digest, librarian_molt)
+ * - `Query.keeperMemoryFacts` (`ordinary` & `source_bound` are unions of absent, present and read error)
+ * - `Query.keeperMemoryJournal` with the activity events
+ * - `Query.keeperMemoryOsInternals` (compaction, canonical_turns, memory_digest, librarian_molt)
  * - `POST /keepers/:k/memory/act` recovery (`resume|adopt|restart_reading|skip_item|skip_line`)
  * - `POST /keepers/:k/memory/retractions` cleanup CRUD with TargetLockedAction safety
  * - `Query.keeperPersonalMemory` per-account facts, read when opened (keeper-personal-memory.ts)
@@ -53,13 +53,10 @@ import { KeeperMemoryPostcards } from './keeper-memory-postcards'
 import { ordinaryMemoryIdPattern } from './keeper-memory-postcards-api'
 import { personalMemoryIdPattern } from './keeper-personal-memory-api'
 import { KeeperPersonalMemory } from './keeper-personal-memory'
-import {
-  fetchKeeperMemoryFactsGraph,
-  fetchKeeperMemoryInternalsLive,
-  fetchKeeperMemoryJournalGraph,
-  toKeeperGraphFacts,
-  type RichOrdinaryMemoryFact,
-} from './keeper-memory-graph-api'
+import { readKeeperMemoryFacts } from './keeper-memory-facts-read'
+import { readKeeperMemoryInternals } from './keeper-memory-internals-read'
+import { readKeeperMemoryJournal } from './keeper-memory-journal-read'
+import { toKeeperGraphFacts, type RichOrdinaryMemoryFact } from './keeper-memory-graph-data'
 import {
   keeperMemoryEvidenceChanged,
   postKeeperMemoryAct,
@@ -165,16 +162,16 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
   const personalLink = postcardId && personalMemoryIdPattern.test(postcardId) ? postcardId : undefined
   const postcardSelection = useMemo(() => signal<string | null>(postcardId ?? null), [postcardId])
   const factsRead = useKeeperRead(useCallback(
-    (signal: AbortSignal) => fetchKeeperMemoryFactsGraph(keeperName, signal), [keeperName],
+    (signal: AbortSignal) => readKeeperMemoryFacts(keeperName, { signal }), [keeperName],
   ))
   const internalsRead = useKeeperRead(useCallback(
-    (signal: AbortSignal) => fetchKeeperMemoryInternalsLive(keeperName, signal), [keeperName],
+    (signal: AbortSignal) => readKeeperMemoryInternals(keeperName, { signal }), [keeperName],
   ), false, diveOpen)
   const capturesRead = useKeeperRead(useCallback(
     (signal: AbortSignal) => fetchKeeperPromptCapturesApi(keeperName, 100, signal), [keeperName],
   ))
   const journalRead = useKeeperRead(useCallback(
-    (signal: AbortSignal) => fetchKeeperMemoryJournalGraph(keeperName, 150, signal), [keeperName],
+    (signal: AbortSignal) => readKeeperMemoryJournal(keeperName, 150, { signal }), [keeperName],
   ))
   const recovery = pendingRecovery(keeperName, 'ordinary')
   const facts = recovery ? null : factsRead.data
@@ -1032,17 +1029,17 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
                   <div key=${entry.structural_id || idx} className="kp-kv-box">
                     <div className="kp-card-head">
                       <span className="kp-roster-name">
-                        ${entry.ok ? `rev ${entry.revision ?? '?'} · ${entry.source_kind ?? 'commit'}` : '저널 오류'}
+                        ${entry.ok ? `rev ${entry.revision} · ${entry.source_kind}` : '저널 오류'}
                       </span>
                       <span className="kp-pill" data-tone=${entry.ok ? 'ok' : 'bad'}>
-                        ${entry.ok ? `+${entry.added ?? 0} / -${entry.removed ?? 0}` : 'error'}
+                        ${entry.ok ? `+${entry.added} / -${entry.removed}` : 'error'}
                       </span>
                     </div>
                     <span
                       className=${entry.ok ? 'kp-roster-sub' : 'kp-roster-sub kp-wrap-text'}
-                      title=${entry.ok ? `retained ${entry.retained ?? 0} · invalidated ${entry.invalidated ?? 0}` : (entry.error ?? undefined)}
+                      title=${entry.ok ? `retained ${entry.retained} · invalidated ${entry.invalidated}` : entry.error}
                     >
-                      ${entry.ok ? `retained ${entry.retained ?? 0} · invalidated ${entry.invalidated ?? 0}` : entry.error}
+                      ${entry.ok ? `retained ${entry.retained} · invalidated ${entry.invalidated}` : entry.error}
                     </span>
                   </div>
                 `)}

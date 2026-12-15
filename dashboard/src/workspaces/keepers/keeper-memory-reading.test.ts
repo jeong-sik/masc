@@ -7,7 +7,14 @@ import { initUserPrefs, updateUserPrefs, userPrefs } from '../../lib/user-prefs'
 import { KeeperMemoryTab } from './keeper-memory-tab'
 import { KeeperMemoryReading } from './keeper-memory-reading'
 import { memoryReadingRows, orderMemoryRows } from './keeper-memory-reading-model'
-import { decodeKeeperMemoryFactsGraph } from './keeper-memory-graph-api'
+import { readKeeperMemoryFacts } from './keeper-memory-facts-read'
+import {
+  KEEPER_MEMORY_FACTS_GQL_OP,
+  KEEPER_MEMORY_INTERNALS_GQL_OP,
+  KEEPER_MEMORY_JOURNAL_GQL_OP,
+  keeperMemoryFactsFromLegacy,
+  keeperMemoryJournalFromLegacy,
+} from '../../test-support/keeper-memory-graphql'
 import { decodePromptCaptureIndex } from './prompt-capture-wire'
 
 const a = 'sha256:' + 'a'.repeat(64)
@@ -15,11 +22,19 @@ const b = 'sha256:' + 'b'.repeat(64)
 
 afterEach(() => { cleanup(); resetAuthStateForTests(); vi.unstubAllGlobals() })
 
-it.each([1e18, -1e18])('keeps facts available without ranking an unsupported date %s as recent', (time) => {
-  const facts = decodeKeeperMemoryFactsGraph({ keeper: 'test', ordinary: { present: true, facts: [
+/** The facts a Keeper read answers with for a payload in the shape the REST route used to send. */
+async function factsOf(legacy: Record<string, unknown>) {
+  const fetchImpl = (async () => Response.json(keeperMemoryFactsFromLegacy(legacy, 'test'))) as unknown as typeof fetch
+  const res = await readKeeperMemoryFacts('test', { fetchImpl })
+  if (!res.ok) throw new Error(res.error.message)
+  return res.value
+}
+
+it.each([1e18, -1e18])('keeps facts available without ranking an unsupported date %s as recent', async (time) => {
+  const facts = await factsOf({ ordinary: { present: true, facts: [
     { memory_id: a, claim: 'Undated', last_seen: time, events: { retrieved_count: 9 } },
     { memory_id: b, claim: 'Known', last_seen: 1720000000, events: { retrieved_count: 1 } },
-  ] } }, 'test')
+  ] } })
   const dive = vi.fn()
   const view = render(html`<${KeeperMemoryReading} keeper="test" facts=${facts}
     journal=${null} captures=${null} query="" canReadChat=${false} dive=${dive} />`)
@@ -47,11 +62,11 @@ it('uses the first usable capture without reordering or dropping turn identities
   expect(rows[0]?.appearances.map(t => t.turn.turn_ref)).toEqual(['trace#3', 'trace#2'])
 })
 
-it.each([0, null, undefined])('finds an unlinked fact with last_seen %s by its text', (last_seen) => {
-  const facts = decodeKeeperMemoryFactsGraph({ keeper: 'test', ordinary: { present: true, facts: [
-    { memory_id: a, claim: 'Unlinked archive', last_seen },
+it('finds an unlinked fact with last_seen 0 by its text', async () => {
+  const facts = await factsOf({ ordinary: { present: true, facts: [
+    { memory_id: a, claim: 'Unlinked archive', last_seen: 0 },
     { memory_id: b, claim: 'Different claim', last_seen: 1720000000 },
-  ] } }, 'test')
+  ] } })
   const dive = vi.fn()
   const view = render(html`<${KeeperMemoryReading} keeper="test" facts=${facts}
     journal=${null} captures=${null} query="archive" canReadChat=${false} dive=${dive} />`)
@@ -65,9 +80,9 @@ it('updates the stored fact date when the reader language changes', async () => 
   const previous = userPrefs.peek().language
   const disposePrefs = initUserPrefs()
   const date = new Date('2026-12-02T18:00:00.000Z')
-  const facts = decodeKeeperMemoryFactsGraph({ keeper: 'test', ordinary: { present: true, facts: [
+  const facts = await factsOf({ ordinary: { present: true, facts: [
     { memory_id: a, claim: 'Stored memory', last_seen: date.getTime() / 1000 },
-  ] } }, 'test')
+  ] } })
   try {
     updateUserPrefs({ language: 'ko' })
     const view = render(html`<${KeeperMemoryReading} keeper="test" facts=${facts} journal=${null}
@@ -85,12 +100,12 @@ it('updates the stored fact date when the reader language changes', async () => 
 it('retains an explicit fact and turn across windows and shares the turn read across facts', async () => {
   authSession.value = makeSignedInSession({ role: 'admin' })
   const options = { keeper: 'test', journal: null, query: '', canReadChat: true, dive: vi.fn() }
-  const facts = decodeKeeperMemoryFactsGraph({ keeper: 'test', ordinary: { present: true, facts: [
+  const facts = await factsOf({ ordinary: { present: true, facts: [
     { memory_id: a, claim: '유도된 문장', basis: { kind: 'derived', derivations: [
       { rule_id: 'current', premise_ids: [b] }, { rule_id: 'retired', premise_ids: ['sha256:' + 'c'.repeat(64)] },
     ] } },
     { memory_id: b, claim: '댓글에서 읽은 문장', basis: { kind: 'observed', board: { post_id: 'post/uid', comment_id: 'a&b' } } },
-  ] }, source_bound: { present: false } }, 'test')
+  ] }, source_bound: { present: false } })
   const entries = Array.from({ length: 11 }, (_, i) => ({
     turn_ref: 'trace#' + (100 - i), trace_id: 'trace', absolute_turn: 100 - i, captured_at: 100 - i,
     ordinary_memory_ids: [a, b], block_count: 1, total_block_bytes: 1, assembled_bytes: 1, has_assembled: true,
@@ -176,11 +191,12 @@ it('reads one exact conversation, ranks searches within the selected capture ran
   const requests: string[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, 'http://localhost')
-    requests.push(url.pathname)
+    const operation = url.pathname.endsWith('/graphql') ? url.searchParams.get('operationName') : null
+    requests.push(operation ?? url.pathname)
     const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } })
-    if (url.pathname.endsWith('/memory-facts')) return json({ keeper: 'test', ordinary: { present: true, facts },
-      source_bound: { present: false }, search_history: { source: 'keeper_memory_search', scope: 'current_decision_log', status: 'partial' } })
-    if (url.pathname.endsWith('/memory-journal')) return json({ keeper: 'test', returned: 0, entries: [], activity: { events: [] } })
+    if (operation === KEEPER_MEMORY_FACTS_GQL_OP) return json(keeperMemoryFactsFromLegacy({ ordinary: { present: true, facts },
+      source_bound: { present: false }, search_history: { source: 'keeper_memory_search', scope: 'current_decision_log', status: 'partial' } }, 'test'))
+    if (operation === KEEPER_MEMORY_JOURNAL_GQL_OP) return json(keeperMemoryJournalFromLegacy({ returned: 0, entries: [], activity: { events: [] } }, 'test'))
     if (url.pathname.endsWith('/prompt-captures')) return json({ schema: 'masc.prompt-capture-index.v1',
       keeper: 'test', count: entries.length, skipped_rows: 0, entries })
     if (url.pathname.endsWith('/turn-transcript')) {
@@ -196,7 +212,7 @@ it('reads one exact conversation, ranks searches within the selected capture ran
   await reader.findByText('답변 run#100')
   expect(reader.getByText('입력에 포함 2턴 · 검색 결과 1회')).toBeTruthy()
   expect(transcripts).toEqual(['run#100'])
-  expect(requests.some(path => path.endsWith('/memory-os-internals'))).toBe(false)
+  expect(requests).not.toContain(KEEPER_MEMORY_INTERNALS_GQL_OP)
   expect(view.queryByTestId('keeper-mg-shell')).toBeNull()
   fireEvent.click(reader.getByRole('button', { name: '자주 찾은 기억' }))
   await reader.findByText('답변 run#99')

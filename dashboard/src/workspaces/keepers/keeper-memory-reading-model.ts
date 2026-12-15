@@ -1,6 +1,6 @@
 import { memoryDateKey, memoryInstant } from '../knowledge/memory-time'
 import type { KeeperGraphEvent } from '../knowledge/memory-graph-model'
-import type { RichOrdinaryMemoryFact } from './keeper-memory-graph-api'
+import type { RichOrdinaryMemoryFact } from './keeper-memory-graph-data'
 import type { PromptCaptureIndexEntry } from './prompt-capture-wire'
 
 export type MemoryReadingOrder = 'recent' | 'search' | 'changes'
@@ -51,7 +51,7 @@ export function memoryReadingRows(
   }
   const searches = new Map<string, Map<string, number>>()
   for (const fact of facts) {
-    for (const evidence of fact.searchTurns ?? []) {
+    for (const evidence of fact.searchTurns) {
       if (!byRef.has(evidence.turn_ref)) continue
       let hits = searches.get(evidence.turn_ref)
       if (!hits) searches.set(evidence.turn_ref, hits = new Map())

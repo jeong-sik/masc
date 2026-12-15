@@ -3,7 +3,7 @@
  * Mermaid export, and structured Temporal Diff projection engine.
  *
  * Consumes strict wire payloads from:
- * - Keeper Memory OS (`/api/v1/keepers/:k/memory-facts`, `/memory-journal?activity=1`)
+ * - Keeper Memory OS (`Query.keeperMemoryFacts`, `Query.keeperMemoryJournal` with activity)
  * - World Memory MVCC (`/api/v1/memory/world`, `/api/v1/memory/diff?scope=world`)
  *
  * Edges come strictly from persisted provenance (`basis.derivations`,
@@ -26,30 +26,6 @@ export type ActivityEventKind =
   | 'removed'
   | 'invalidated'
   | 'relation_unavailable'
-
-export function parseActivityEventKind(raw: unknown): ActivityEventKind | null {
-  if (typeof raw !== 'string') return null
-  switch (raw.trim().toLowerCase()) {
-    case 'created':
-      return 'created'
-    case 'reobserved':
-      return 'reobserved'
-    case 'revised':
-      return 'revised'
-    case 'absorbed':
-      return 'absorbed'
-    case 'retracted':
-      return 'retracted'
-    case 'removed':
-      return 'removed'
-    case 'invalidated':
-      return 'invalidated'
-    case 'relation_unavailable':
-      return 'relation_unavailable'
-    default:
-      return null
-  }
-}
 
 export type WorldEdgeKind =
   | 'supersedes'

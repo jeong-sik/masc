@@ -5,6 +5,14 @@ import {
   parseKeepersGqlVariables,
 } from '../../test-support/keepers-graphql'
 import { isKeeperSandboxGqlUrl } from '../../test-support/sandboxes-graphql'
+import {
+  isKeeperMemoryFactsGqlUrl,
+  isKeeperMemoryInternalsGqlUrl,
+  isKeeperMemoryJournalGqlUrl,
+  keeperMemoryFactsFromLegacy,
+  keeperMemoryInternalsFromLegacy,
+  keeperMemoryJournalFromLegacy,
+} from '../../test-support/keeper-memory-graphql'
 import { html } from '../../lib/html'
 import { render, act, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -161,15 +169,9 @@ describe('Wave 4 Keepers RBAC matrix & zero single-user jargon', () => {
         if (url.includes('/turn-records')) {
           return jsonResponse({ keeper: 'k-alpha', records: [] })
         }
-        if (url.includes('/memory-facts')) {
-          return jsonResponse({ schema_version: 1, instance_id: 'i1', generated_at_unix: 1, data: { ordinary: [], source_bound: [] } })
-        }
-        if (url.includes('/memory-journal')) {
-          return jsonResponse({ schema_version: 1, instance_id: 'i1', generated_at_unix: 1, data: { entries: [] } })
-        }
-        if (url.includes('/memory-os-internals')) {
-          return jsonResponse({ schema_version: 1, instance_id: 'i1', generated_at_unix: 1, data: {} })
-        }
+        if (isKeeperMemoryFactsGqlUrl(url)) return jsonResponse(keeperMemoryFactsFromLegacy({}, 'k-alpha'))
+        if (isKeeperMemoryJournalGqlUrl(url)) return jsonResponse(keeperMemoryJournalFromLegacy({ entries: [] }, 'k-alpha'))
+        if (isKeeperMemoryInternalsGqlUrl(url)) return jsonResponse(keeperMemoryInternalsFromLegacy({}, 'k-alpha'))
         if (url.includes('/tool-calls')) {
           return jsonResponse({ keeper: 'k-alpha', calls: [], has_more: false })
         }
@@ -210,7 +212,7 @@ describe('Wave 4 Keepers RBAC matrix & zero single-user jargon', () => {
       await flushUi()
       expect(container.textContent ?? '').not.toMatch(JARGON_RE)
       if (expectMemoryFetches) {
-        expect(calledUrls.some((u) => u.includes('/memory-facts'))).toBe(true)
+        expect(calledUrls.some(isKeeperMemoryFactsGqlUrl)).toBe(true)
       } else {
         expect(calledUrls).toEqual([])
       }
@@ -239,6 +241,49 @@ describe('Wave 4 Keepers RBAC matrix & zero single-user jargon', () => {
         expect(calledUrls.some((u) => u.includes('/turn-records'))).toBe(expectDebugTokenFetches)
         expect(calledUrls.some((u) => u.includes('/raw-traces'))).toBe(expectDebugAdminFetches)
         expect(calledUrls.some((u) => u.includes('/tool-calls'))).toBe(expectDebugAdminFetches)
+      }
+    },
+  )
+
+  it.each([
+    { label: 'a Worker that owns it reads its facts and journal', accountId: 'acc-worker', reads: true },
+    { label: 'a Worker that does not own it reads nothing', accountId: 'acc-other', reads: false },
+  ])(
+    'KeeperMemoryTab of a Person Keeper: $label',
+    async ({ accountId, reads }) => {
+      authSession.value = makeSignedInSession({
+        accountId,
+        email: `${accountId}@example.com`,
+        displayName: 'Worker',
+        role: 'worker',
+        csrfToken: 'csrf-w',
+      })
+      bumpSessionEpoch()
+
+      const calledUrls: string[] = []
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        calledUrls.push(url)
+        if (isKeeperMemoryFactsGqlUrl(url)) return jsonResponse(keeperMemoryFactsFromLegacy({}, 'k-alpha'))
+        if (isKeeperMemoryJournalGqlUrl(url)) return jsonResponse(keeperMemoryJournalFromLegacy({ entries: [] }, 'k-alpha'))
+        return jsonResponse({ error: 'unexpected route' }, 404)
+      }) as typeof fetch
+
+      await act(async () => {
+        render(
+          html`<${KeeperMemoryTab}
+            keeperName="k-alpha"
+            ownership=${{ kind: 'person', ownerAccountId: 'acc-worker' }}
+          />`,
+          { container },
+        )
+      })
+      await flushUi()
+      if (reads) {
+        expect(calledUrls.some(isKeeperMemoryFactsGqlUrl)).toBe(true)
+        expect(calledUrls.some(isKeeperMemoryJournalGqlUrl)).toBe(true)
+      } else {
+        expect(calledUrls).toEqual([])
       }
     },
   )

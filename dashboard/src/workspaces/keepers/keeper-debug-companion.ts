@@ -7,7 +7,7 @@ import { buildMemoryRecoveryPayload } from '../../lib/memory-recovery'
  * 1. `Trace`: Turn/Tool Gantt Waterfall (`/turn-records?limit=60`), paginated `/tool-calls?limit=50`, `/raw-traces` + `/raw-trace`
  * 2. `Context`: 60-turn Context Fill and Cache Hit charts, recorded compaction epochs,
  *    request cache breakdown, prompt captures, provider input and checkpoints.
- * 3. `Memory`: Quick `memory-facts` + `memory-journal` + `memory/act` recovery (`resume|adopt|restart_reading|skip_item|skip_line`)
+ * 3. `Memory`: Quick `Query.keeperMemoryFacts` + `Query.keeperMemoryJournal` + `memory/act` recovery (`resume|adopt|restart_reading|skip_item|skip_line`)
  * 4. `Config Diff`: Quick Keeper CAS schema dry-run diff
  */
 
@@ -51,9 +51,6 @@ import {
 import {
   clearKeeperHistoryAction,
   fetchKeeperCheckpointsApi,
-  fetchKeeperMemoryFactsApi,
-  fetchKeeperMemoryJournalApi,
-  fetchKeeperMemoryOsInternalsApi,
   fetchKeeperProviderInputApi,
   fetchKeeperRawTracePageApi,
   fetchKeeperRawTracesApi,
@@ -65,12 +62,17 @@ import {
   resetKeeperAction,
 } from './keepers-api'
 import { fetchKeeperPromptCaptureApi, fetchKeeperPromptCapturesApi } from './keeper-prompt-api'
+import { readKeeperMemoryFacts } from './keeper-memory-facts-read'
+import { readKeeperMemoryInternals } from './keeper-memory-internals-read'
+import { readKeeperMemoryJournal } from './keeper-memory-journal-read'
+import type {
+  KeeperMemoryFactsGraphData,
+  KeeperMemoryInternalsLive,
+  KeeperMemoryJournalGraphData,
+} from './keeper-memory-graph-data'
 import type {
   CheckpointInventoryData,
   DebugCompanionTab,
-  KeeperMemoryOsInternalsData,
-  KeeperMemoryFactsData,
-  KeeperMemoryJournalData,
   KeeperOwnership,
   KeeperToolCallsData,
   RawTraceTurnItem,
@@ -275,14 +277,14 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
   const [lastPrompt, setLastPrompt] = useState<{ readonly turnRef: string; readonly value: PromptCapture } | null>(null)
   const [providerInput, setProviderInput] = useState<{ readonly turnRef: string; readonly value: ProviderInputSnapshot } | null>(null)
   const [checkpoints, setCheckpoints] = useState<CheckpointInventoryData | null>(null)
-  const [compaction, setCompaction] = useState<KeeperMemoryOsInternalsData['compaction'] | null>(null)
+  const [compaction, setCompaction] = useState<KeeperMemoryInternalsLive['compaction'] | null>(null)
   const [contextStatus, setContextStatus] = useState<string | null>(null)
   const [contextError, setContextError] = useState<string | null>(null)
   const [pendingDanger, setPendingDanger] = useState<'clear' | 'reset' | null>(null)
 
   // Memory quick state
-  const [memFacts, setMemFacts] = useState<KeeperMemoryFactsData | null>(null)
-  const [memJournal, setMemJournal] = useState<KeeperMemoryJournalData | null>(null)
+  const [memFacts, setMemFacts] = useState<KeeperMemoryFactsGraphData | null>(null)
+  const [memJournal, setMemJournal] = useState<KeeperMemoryJournalGraphData | null>(null)
   const [memError, setMemError] = useState<string | null>(null)
   const [memActKind, setMemActKind] = useState<'resume' | 'adopt' | 'restart_reading' | 'skip_line' | 'skip_item'>('resume')
   const [memActObserved, setMemActObserved] = useState('')
@@ -460,7 +462,7 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
     const trPromise = allowTurnRead ? fetchKeeperTurnRecordsApi(keeperName, 60) : Promise.resolve(null)
     const idxPromise = allowAdmin ? fetchKeeperPromptCapturesApi(keeperName, 60) : Promise.resolve(null)
     const cpPromise = allowAdmin ? fetchKeeperCheckpointsApi(keeperName) : Promise.resolve(null)
-    const osPromise = allowTurnRead ? fetchKeeperMemoryOsInternalsApi(keeperName) : Promise.resolve(null)
+    const osPromise = allowTurnRead ? readKeeperMemoryInternals(keeperName, {}) : Promise.resolve(null)
     const [tr, idx, cp, os] = await Promise.all([trPromise, idxPromise, cpPromise, osPromise])
     if (!mountedRef.current || seq !== contextSeqRef.current || activeKeeperRef.current !== keeperName || !isEpochCurrent(startEpoch)) return
     const errs: string[] = []
@@ -562,8 +564,8 @@ function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
     const startEpoch = currentSessionEpoch()
     setMemError(null)
     const [mf, mj] = await Promise.all([
-      fetchKeeperMemoryFactsApi(keeperName),
-      fetchKeeperMemoryJournalApi(keeperName, 20),
+      readKeeperMemoryFacts(keeperName, {}),
+      readKeeperMemoryJournal(keeperName, 20, {}),
     ])
     if (!mountedRef.current || seq !== memorySeqRef.current || activeKeeperRef.current !== keeperName || !isEpochCurrent(startEpoch) || !canAccessKeeperPrivateContent(ownership, authSession.peek())) return
     const errs: string[] = []

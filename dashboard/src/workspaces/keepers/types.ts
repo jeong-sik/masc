@@ -529,7 +529,7 @@ export interface CheckpointInventoryData {
   }[]
 }
 
-// ── Memory OS (3-way discriminated per #36) ───────────────────────────────
+// ── Memory OS ─────────────────────────────────────────────────────────────
 
 export interface OrdinaryMemoryFact {
   readonly memory_id: string
@@ -538,24 +538,6 @@ export interface OrdinaryMemoryFact {
   readonly first_seen: number
   readonly last_seen: number
 }
-
-export interface OrdinarySupportInvalidation {
-  readonly memory_id: string
-  readonly claim: string
-  readonly missing_premise_ids: readonly string[]
-}
-
-export type OrdinaryMemoryBranch =
-  | { readonly state: 'absent' }
-  | { readonly state: 'read_error'; readonly read_error: string }
-  | {
-      readonly state: 'present'
-      readonly revision: number
-      readonly snapshot_sha256: string
-      readonly updated_at: number
-      readonly facts: readonly OrdinaryMemoryFact[]
-      readonly support_invalidations: readonly OrdinarySupportInvalidation[]
-    }
 
 export interface SourceBoundMemoryFact {
   readonly claim: string
@@ -580,84 +562,6 @@ export type SourceBoundMemoryBranch =
       readonly facts: readonly SourceBoundMemoryFact[]
       readonly invalidations: readonly SourceBoundInvalidation[]
     }
-
-export interface KeeperMemoryFactsData {
-  readonly keeper: string
-  readonly ordinary: OrdinaryMemoryBranch
-  readonly source_bound: SourceBoundMemoryBranch
-  readonly events_unreadable_lines: number
-  readonly events_read_error: string | null
-}
-
-export interface KeeperMemoryOsInternalsData {
-  readonly keeper: string
-  readonly compaction: {
-    readonly present: boolean
-    readonly epoch_count: number
-    readonly archived_turns_count: number
-    readonly anchor_bytes: number
-    readonly latest_epoch_id: number | null
-    readonly covers_through_turn: string | null
-    readonly archived_epochs_through: number | null
-    readonly observations_count: number
-    readonly read_error: string | null
-  }
-  readonly canonical_turns: {
-    readonly present: boolean
-    readonly turn_count: number
-    readonly latest_turn_id: string | null
-    readonly compaction_watermark_seq: number | null
-    readonly compaction_watermark_epoch: number | null
-    readonly history_resets_count: number
-    readonly read_error: string | null
-  }
-  readonly memory_digest: {
-    readonly present: boolean
-    readonly revision: number | null
-    readonly digest_sha256: string | null
-    readonly bytes: number
-    readonly fact_count: number
-    readonly derived_count: number
-  }
-  readonly librarian_molt: {
-    readonly writer_kind: string
-    readonly writer_state: unknown
-    readonly pending_molt: unknown
-    readonly available_acts: readonly string[]
-  }
-}
-
-export interface KeeperMemoryJournalEntry {
-  readonly structural_id: string
-  readonly ok: boolean
-  readonly error?: string
-  readonly recorded_at?: number
-  readonly revision?: number
-  readonly source_kind?: string
-  readonly added?: number
-  readonly removed?: number
-  readonly retained?: number
-  readonly invalidated?: number
-}
-
-export interface KeeperMemoryActivityEvent {
-  readonly identity: string
-  readonly recorded_at: number
-  readonly revision: number
-  readonly kind: string
-  readonly reason: string | null
-}
-
-export interface KeeperMemoryJournalData {
-  readonly keeper: string
-  readonly returned: number
-  readonly undecodable_lines: number
-  readonly entries: readonly KeeperMemoryJournalEntry[]
-  readonly activity: {
-    readonly events: readonly KeeperMemoryActivityEvent[]
-    readonly notes: readonly string[]
-  } | null
-}
 
 export type { MemoryRecoveryActPayload as MemoryActPayload } from '../../lib/memory-recovery'
 

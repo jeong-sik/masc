@@ -11,7 +11,7 @@ import { html } from '../../lib/html'
 import { type ReactNode, useId, useLayoutEffect, useRef, useState } from 'react'
 import { formatDateTimeKo, formatTimeAgo } from '../../lib/format-time'
 import type { OrdinaryMemoryFact, SourceBoundMemoryFact } from './types'
-import type { RichOrdinaryMemoryFact } from './keeper-memory-graph-api'
+import type { RichOrdinaryMemoryFact } from './keeper-memory-graph-data'
 
 /** As many digits as #54930 gave the ID cell. */
 const DIGEST_HEAD_LENGTH = 8

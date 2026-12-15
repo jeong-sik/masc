@@ -1885,6 +1885,17 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         (self.store.audio_dir / line["audio_file"]).unlink()
         await self._assert_main_can_call_guest()
 
+    async def test_a_live_question_only_reserves_music_while_its_queued_audio_can_play(self):
+        line = await self._queue_cinema_question(delivery="ad_lib")
+        song = self._second_cinema_song()
+        await self.call("host-b", "radio_play", channel="cinema", track_id=song, rejected=True)
+        (self.store.audio_dir / line["audio_file"]).unlink()
+        await self._assert_main_can_call_guest()
+        await self.call("host-b", "radio_play", channel="cinema", track_id=song)
+        self.now = self.store.current_segment("cinema")["ends_at"]
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("cinema")["track_id"], song)
+
     async def test_question_after_the_last_song_cannot_reserve_relief_past_handover(self):
         self.now = _kst_ts(17, 57)
         await self._queue_cinema_question()

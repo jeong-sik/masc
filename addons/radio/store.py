@@ -1404,7 +1404,9 @@ class RadioStore:
     def pending_work_channels(self) -> set[str]:
         rows = self.db.execute(
             """SELECT channel FROM segments WHERE status = ?
-               UNION SELECT channel FROM panel_asks WHERE state = ?""",
+               UNION SELECT channel FROM panel_asks WHERE state = ?
+               UNION SELECT r.channel FROM meta m JOIN segments r ON r.id=m.value
+                     WHERE m.key='panel_pickup:' || r.channel""",
             (SegmentStatus.QUEUED.value, AskState.OPEN.value),
         )
         return {row["channel"] for row in rows}
@@ -1801,6 +1803,15 @@ class RadioStore:
         )
         return [row["ask_segment_id"] for row in rows]
 
+    def retire_stale_panel_pickup(self, channel: str, programme: str | None) -> None:
+        """A continuous programme can reuse its key after another presenter takes over."""
+        self.db.execute(
+            """DELETE FROM meta WHERE key=? AND NOT EXISTS (
+                   SELECT 1 FROM segments WHERE id=meta.value AND channel=? AND programme_key=?
+               )""",
+            (f"panel_pickup:{channel}", channel, programme),
+        )
+
     def panel_pickup_pending(self, channel: str, programme: str) -> bool:
         """An aired guest has handed the microphone back, with no presenter line yet."""
         return self.db.execute(
@@ -1812,15 +1823,17 @@ class RadioStore:
             (f"panel_pickup:{channel}", channel, programme),
         ).fetchone() is not None
 
-    def awaiting_panel_answer(self, channel: str, programme: str, cutoff: float) -> bool:
+    def awaiting_panel_answer(
+        self, channel: str, programme: str, cutoff: float, *, can_queue: Callable[[dict], bool],
+    ) -> bool:
         """A standalone question reserves its guest's turn. A paired song was already announced."""
-        return self.db.execute(
-            "SELECT 1 " + self._OPEN_PANEL_SQL + """
+        rows = self.db.execute(
+            "SELECT q.* " + self._OPEN_PANEL_SQL + """
               AND a.channel=:channel AND q.programme_key=:programme
-              AND NOT EXISTS (SELECT 1 FROM track_intros WHERE intro_segment_id=q.id)
-              LIMIT 1""",
+              AND NOT EXISTS (SELECT 1 FROM track_intros WHERE intro_segment_id=q.id)""",
             {"channel": channel, "programme": programme, "cutoff": cutoff},
-        ).fetchone() is not None
+        )
+        return any(row["status"] != SegmentStatus.QUEUED or can_queue(dict(row)) for row in rows)
 
     # A queued question has no deadline yet. Reads and writes can arrive
     # between ticks, before the clock records expiry and notifies the host.

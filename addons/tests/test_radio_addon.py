@@ -5731,6 +5731,41 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertFalse(self.store.panel_pickup_pending("main", key))
         self.assertEqual((await self.finish_current())["audio_file"], "station-original.mp3")
 
+    async def test_returning_presenter_does_not_inherit_a_previous_panel_turn(self):
+        config = MULTI_CHANNEL_TOML.split("  [[channels.shows]]", 1)[0]
+        self.cfg_path.write_text(config)
+        self.config.reload_strict()
+        await self.answer_panel(await self.ask_without_track())
+        reply = await self.finish_current()
+        self.assertIsNone(await self.finish_current())
+        self.assertTrue(self.store.panel_pickup_pending("main", reply["programme_key"]))
+
+        # Let the next host speak without starting a song, which would itself release the turn.
+        self.cfg_path.write_text(config.replace('default_host = "host-a"', 'default_host = "host-b"'))
+        self.config.reload_strict()
+        await self.air.speak(actor="host-b", channel="main", text="Another programme.", consent=True)
+        self.assertEqual(self.store.current_segment("main")["speaker"], "host-b")
+        self.cfg_path.write_text(config)
+        self.config.reload_strict()
+        track = await self.finish_current()
+        self.assertFalse(self.store.panel_pickup_pending("main", reply["programme_key"]))
+        self.assertEqual(track["kind"], SegmentKind.TRACK)
+
+    async def test_disabled_channel_drops_a_finished_panel_turn_without_any_queue(self):
+        await self.answer_panel(await self.ask_without_track())
+        reply = await self.finish_current()
+        self.assertIsNone(await self.finish_current())
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML.replace('id = "main"', 'id = "main"\nenabled = false'))
+        self.config.reload_strict()
+        await self.air.tick()
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML)
+        self.config.reload_strict()
+        await self.air.tick()
+        self.now += self.config.station.idle_spot_delay_seconds
+        await self.air.tick()
+        self.assertFalse(self.store.panel_pickup_pending("main", reply["programme_key"]))
+        self.assertEqual(self.store.current_segment("main")["kind"], SegmentKind.TRACK)
+
     async def test_channel_stop_releases_the_return_to_the_host(self):
         turn = await self.ask_without_track()
         await self.answer_panel(turn)

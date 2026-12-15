@@ -1807,6 +1807,8 @@ class AirEngine:
         # Hourly ledger rows on a continuous channel do not change the programme.
         slot_state = (active_host, key)
         prev_slot_state = self._active_slot_state.get(ch.id)
+        if prev_slot_state != slot_state:
+            self.store.retire_stale_panel_pickup(ch.id, key)
         if prev_slot_state is not None and prev_slot_state != slot_state:
             self.store.cancel_open_standby_offers(ch.id, reason="slot_changed", now=now)
             self._reset_host_wait(ch.id)
@@ -2231,12 +2233,15 @@ class AirEngine:
 
     def _check_music_turn(self, ch: ChannelConfig, programme: str, now: float) -> None:
         cutoff = now - self.config.station.panel_ask_timeout_seconds
+
+        def can_queue(line: dict) -> bool:
+            return self._matches_programme(line, ch, programme, now) and self._question_can_air(ch, line, now)
+
         # A reviewed question without a private preparation wire only creates
         # its invitation when the recorded voice actually starts.
-        if self.store.awaiting_panel_answer(ch.id, programme, cutoff) or any(
+        if self.store.awaiting_panel_answer(ch.id, programme, cutoff, can_queue=can_queue) or any(
             line["channel"] == ch.id and not self.store.question_for_segment(line["id"])
-            and not self.store.has_queued_song_after(ch.id, line["id"])
-            and self._matches_programme(line, ch, programme, now) and self._question_can_air(ch, line, now)
+            and not self.store.has_queued_song_after(ch.id, line["id"]) and can_queue(line)
             for _, line in self.scripts.queued_questions()
         ):
             raise ValueError("A guest has the next turn. Wait for their decision before introducing music.")

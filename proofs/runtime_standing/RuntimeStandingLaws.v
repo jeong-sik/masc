@@ -1151,3 +1151,282 @@ Proof.
   - repeat (constructor; [simpl; intuition discriminate |]); constructor.
   - repeat (constructor; [simpl; intuition discriminate |]); constructor.
 Qed.
+
+(** Event time and publication order can differ. A compare-and-set
+    retry checks the boundary in the version it intends to replace.
+    Starts are supplied only when known and finite. *)
+Module Publication.
+Section Clock.
+Context {T : Type} (lt : T -> T -> bool).
+
+Definition eligible (cleared : option T) (noted : T) :=
+  match cleared with
+  | Some start => negb (lt noted start)
+  | None => true
+  end.
+
+Definition extend (cleared started : option T) :=
+  match cleared, started with
+  | None, value | value, None => value
+  | Some held, Some current => if lt current held then cleared else started
+  end.
+
+Definition latest {A : Type} (at_time : A -> T) (new : A) (held : option A) :=
+  match held with
+  | Some old => if lt (at_time new) (at_time old) then held else Some new
+  | None => Some new
+  end.
+
+Theorem success_projection {R : Type} started ended (c : cell T R) :
+  c_success T R (note_answered T lt R started ended c) =
+  latest (@an_at T) {| an_started_at := started; an_at := ended |} (c_success T R c).
+Proof. destruct started, c as [r f [a|]]; reflexivity. Qed.
+
+Hypothesis irrefl : forall a, lt a a = false.
+Hypothesis trans : forall a b c, lt a b = true -> lt b c = true -> lt a c = true.
+Hypothesis cotrans : forall a b c, lt a c = true -> lt a b = true \/ lt b c = true.
+
+Theorem extend_eligible previous current noted :
+  eligible (extend previous current) noted =
+  (eligible previous noted && eligible current noted).
+Proof.
+  destruct previous as [old|], current as [new|]; simpl;
+    try rewrite Bool.andb_true_r; try reflexivity.
+  destruct (lt new old) eqn:E; simpl.
+  - destruct (lt noted new) eqn:N; simpl.
+    + rewrite (trans _ _ _ N E). reflexivity.
+    + rewrite Bool.andb_true_r. reflexivity.
+  - destruct (lt noted old) eqn:O; simpl.
+    + destruct (cotrans noted new old O) as [N|N]; [rewrite N; reflexivity|congruence].
+    + reflexivity.
+Qed.
+
+Theorem all_starts previous starts noted :
+  eligible (fold_left extend starts previous) noted = true <->
+  eligible previous noted = true /\
+  Forall (fun start => eligible start noted = true) starts.
+Proof.
+  revert previous. induction starts as [|x xs IH]; intro previous; simpl.
+  - split; intuition; constructor.
+  - rewrite IH, extend_eligible, Bool.andb_true_iff, Forall_cons_iff. tauto.
+Qed.
+
+Theorem retain_same_time previous current :
+  eligible (extend previous (Some current)) current = eligible previous current.
+Proof. rewrite extend_eligible. simpl. rewrite irrefl. apply Bool.andb_true_r. Qed.
+
+Theorem older_stays_cleared before after previous start noted :
+  lt noted start = true ->
+  eligible (fold_left extend (before ++ Some start :: after) previous) noted = false.
+Proof.
+  intros Old. rewrite fold_left_app. simpl.
+  destruct (eligible _ _) eqn:E; try reflexivity.
+  apply all_starts in E. destruct E as [E _].
+  rewrite extend_eligible, Bool.andb_true_iff in E.
+  destruct E as [_ E]. simpl in E. rewrite Old in E. discriminate.
+Qed.
+End Clock.
+End Publication.
+
+(** One refusal is insufficient when calls overlap. Keep the observations
+    with increasing stamps and decreasing provider deadlines. A newer
+    stamp with at least the same deadline survives every cutoff the older
+    one survives. The implementation supplies the original seconds and
+    computes the deadline once per comparison in host arithmetic. *)
+Module Waits.
+Section Frontier.
+Context {T A : Type} (lt : T -> T -> bool) (stamp deadline : A -> T).
+
+Fixpoint add incoming (held : list A) :=
+  match held with
+  | [] => [incoming]
+  | first :: rest =>
+    if lt (stamp incoming) (stamp first) then
+      if lt (deadline first) (deadline incoming) then incoming :: held else held
+    else if lt (deadline incoming) (deadline first) then
+      if lt (stamp first) (stamp incoming) then first :: add incoming rest else held
+    else add incoming rest
+  end.
+
+Definition active now (held : list A) :=
+  match held with
+  | [] => []
+  | first :: _ => if lt now (deadline first) then held else []
+  end.
+
+Fixpoint clear started (held : list A) :=
+  match held with
+  | [] => []
+  | first :: rest => if lt (stamp first) started then clear started rest else held
+  end.
+
+Definition project {B : Type} (convert : A -> B) (held : list A) (fallback : option B) :=
+  match held with
+  | [] => fallback
+  | first :: _ => Some (convert first)
+  end.
+
+(** The walk must still respect a provider deadline when the local
+    floor lasts longer. Only the reporting projection chooses the later
+    of the two. A tie keeps the provider's attribution. *)
+Definition display {B : Type} (convert : A -> B) (floor_end : B -> option T)
+    (held : list A) (fallback : option B) :=
+  match held, fallback with
+  | first :: _, Some recent =>
+      match floor_end recent with
+      | Some until =>
+          if lt (deadline first) until then Some recent else Some (convert first)
+      | None => Some (convert first)
+      end
+  | _, _ => project convert held fallback
+  end.
+
+Theorem mixed_wait {B : Type} (convert : A -> B) floor_end first others recent until :
+  floor_end recent = Some until ->
+  project convert (first :: others) (Some recent) = Some (convert first) /\
+  display convert floor_end (first :: others) (Some recent) =
+    (if lt (deadline first) until then Some recent else Some (convert first)).
+Proof. intros Floor. unfold display. rewrite Floor. split; reflexivity. Qed.
+
+Definition ahead a b :=
+  lt (stamp a) (stamp b) = true /\ lt (deadline b) (deadline a) = true.
+Definition ordered := StronglySorted ahead.
+
+Theorem add_subset incoming held w :
+  In w (add incoming held) -> In w (incoming :: held).
+Proof.
+  induction held as [|x xs IH]; simpl in *; [auto|].
+  destruct (lt (stamp incoming) (stamp x)).
+  - destruct (lt (deadline x) (deadline incoming)); simpl; tauto.
+  - destruct (lt (deadline incoming) (deadline x)).
+    + destruct (lt (stamp x) (stamp incoming)); simpl; tauto.
+    + tauto.
+Qed.
+
+Hypothesis irrefl : forall a, lt a a = false.
+Hypothesis trans : forall a b c, lt a b = true -> lt b c = true -> lt a c = true.
+Hypothesis cotrans : forall a b c, lt a c = true -> lt a b = true \/ lt b c = true.
+
+Theorem add_ordered incoming held :
+  ordered held -> ordered (add incoming held).
+Proof.
+  intro H. induction H as [|x xs Sorted IH All].
+  - simpl. repeat constructor.
+  - simpl. assert (S : ordered (x :: xs)) by (constructor; assumption).
+    destruct (lt (stamp incoming) (stamp x)) eqn:Early.
+    + destruct (lt (deadline x) (deadline incoming)) eqn:Long; [|assumption].
+      constructor; [assumption|]. constructor; [split; assumption|].
+      rewrite Forall_forall in All |- *. intros w I.
+      destruct (All w I) as [X Y]. split; eauto.
+    + destruct (lt (deadline incoming) (deadline x)) eqn:Short; [|assumption].
+      destruct (lt (stamp x) (stamp incoming)) eqn:Late; [|assumption].
+      constructor; [assumption|]. rewrite Forall_forall in All |- *.
+      intros w I. apply add_subset in I. destruct I as [<-|I]; [split; assumption|auto].
+Qed.
+
+Theorem active_ordered now held :
+  ordered held -> ordered (active now held).
+Proof.
+  intros H. destruct held as [|x xs]; [assumption|].
+  simpl. destruct (lt now (deadline x)); [assumption|constructor].
+Qed.
+
+Theorem clear_ordered started held :
+  ordered held -> ordered (clear started held).
+Proof.
+  intro H. induction H as [|x xs Sorted IH All]; simpl; [constructor|].
+  destruct (lt (stamp x) started); [assumption|constructor; assumption].
+Qed.
+
+(** No discarded member can be the last evidence of a provider wait,
+    even after any later success clears an earlier prefix. *)
+Definition binding started now w :=
+  lt (stamp w) started = false /\ lt now (deadline w) = true.
+
+Lemma covers a b started now :
+  lt (stamp b) (stamp a) = false ->
+  lt (deadline b) (deadline a) = false ->
+  binding started now a -> binding started now b.
+Proof.
+  intros S D [Held Alive]. split.
+  - destruct (lt (stamp b) started) eqn:C; auto.
+    destruct (cotrans _ (stamp a) _ C); congruence.
+  - destruct (cotrans _ (deadline b) _ Alive); congruence.
+Qed.
+
+Theorem add_exact incoming held started now :
+  Exists (binding started now) (add incoming held) <->
+  binding started now incoming \/ Exists (binding started now) held.
+Proof.
+  induction held as [|x xs IH]; cbn [add]; [apply Exists_cons|].
+  destruct (lt (stamp incoming) (stamp x)) eqn:Early.
+  - destruct (lt (deadline x) (deadline incoming)) eqn:Long; [apply Exists_cons|].
+    rewrite Exists_cons. split; [tauto|]. intros [H|H]; [left|assumption].
+    apply (covers incoming x); auto. destruct (lt (stamp x) (stamp incoming)) eqn:E; auto.
+    pose proof (trans _ _ _ E Early) as C. rewrite irrefl in C. discriminate.
+  - destruct (lt (deadline incoming) (deadline x)) eqn:Short.
+    + destruct (lt (stamp x) (stamp incoming)) eqn:Late.
+      * rewrite !Exists_cons, IH. tauto.
+      * rewrite Exists_cons. split; [tauto|]. intros [H|H]; [left|assumption].
+        apply (covers incoming x); auto. destruct (lt (deadline x) (deadline incoming)) eqn:E; auto.
+        pose proof (trans _ _ _ E Short) as C. rewrite irrefl in C. discriminate.
+    + rewrite IH, Exists_cons. split; [tauto|].
+      intros [H|[H|H]]; [tauto|left|tauto]. apply (covers x incoming); auto.
+Qed.
+Theorem clear_exact started held w :
+  ordered held ->
+  (In w (clear started held) <-> In w held /\ lt (stamp w) started = false).
+Proof.
+  intro Sorted. induction Sorted as [|x xs Ord IH All]; simpl; [tauto|].
+  destruct (lt (stamp x) started) eqn:E.
+  - rewrite IH. split; [tauto|]. intros [[<-|I] Keep]; [congruence|auto].
+  - simpl. split; [|tauto]. intros I. split; [assumption|].
+    destruct I as [<-|I]; [exact E|].
+    rewrite Forall_forall in All. destruct (All w I) as [Before _].
+    destruct (lt (stamp w) started) eqn:D; auto.
+    pose proof (trans _ _ _ Before D). congruence.
+Qed.
+
+Theorem active_iff held now :
+  ordered held ->
+  (active now held <> [] <-> Exists (fun w => lt now (deadline w) = true) held).
+Proof.
+  intro H. destruct held as [|x xs].
+  - split; [intuition|inversion 1].
+  - inversion H as [|? ? Ord All]; subst. simpl.
+    rewrite Exists_cons. destruct (lt now (deadline x)) eqn:Now.
+    + split; intuition discriminate.
+    + split; [congruence|]. intros [E|E]; [congruence|].
+      apply Exists_exists in E. destruct E as [w [I D]].
+      rewrite Forall_forall in All. destruct (All w I) as [_ Before].
+      pose proof (trans _ _ _ D Before). congruence.
+Qed.
+
+Theorem heard_after_clear incoming held started now :
+  ordered held ->
+  (active now (clear started (add incoming held)) <> [] <->
+    binding started now incoming \/ Exists (binding started now) held).
+Proof.
+  intro H. rewrite active_iff by (apply clear_ordered, add_ordered; assumption).
+  rewrite <- add_exact. rewrite !Exists_exists.
+  split.
+  - intros [w [I D]]. rewrite clear_exact in I by (apply add_ordered; assumption).
+    exists w. unfold binding. tauto.
+  - intros [w [I [S D]]]. exists w. split; [|assumption].
+    rewrite clear_exact by (apply add_ordered; assumption). auto.
+Qed.
+
+Theorem head_latest now held w xs :
+  ordered held -> active now held = w :: xs ->
+  lt now (deadline w) = true /\
+  Forall (fun other => lt (deadline other) (deadline w) = true) xs.
+Proof.
+  destruct held as [|x rest]; simpl; [discriminate 2|].
+  destruct (lt now (deadline x)) eqn:D; [|discriminate 2].
+  intros H E. inversion E; subst. split; [exact D|].
+  inversion H as [|? ? Ord All]; subst.
+  rewrite Forall_forall in All |- *. intros old I. exact (proj2 (All old I)).
+Qed.
+
+End Frontier.
+End Waits.

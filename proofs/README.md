@@ -78,7 +78,7 @@ module paths are excluded from the run.
 | `turn_reader` | `proofs/turn_reader/TurnReaderLaws.v` | `lib/librarian/librarian_reader_laws.{ml,mli}` | `lib/keeper/keeper_unread_turn_bundles.ml`, `lib/librarian/librarian_unread.ml` | 56 |
 | `librarian_width` | `proofs/librarian_width/LibrarianWidthLaws.v` | `lib/librarian/librarian_width_laws.{ml,mli}` | `lib/librarian/librarian_width.ml` | 50 |
 | `writer_progress` | `proofs/writer_progress/WriterProgressLaws.v` | `lib/librarian/librarian_progress_laws.{ml,mli}` | `lib/librarian/librarian_level.ml`, `librarian_machine.ml`, `librarian_writer.ml`, `pending_molt_lattice.ml` | 147 |
-| `runtime_standing` | `proofs/runtime_standing/RuntimeStandingLaws.v` | `lib/runtime_standing_laws/runtime_standing_laws.{ml,mli}` | `lib/runtime/runtime_standing.ml`, `lib/runtime/runtime_candidate_backpressure_state.ml`, `lib/runtime/runtime_candidate_standing.ml`, `lib/graphql_api.ml` | 13 |
+| `runtime_standing` | `proofs/runtime_standing/RuntimeStandingLaws.v` | `lib/runtime_standing_laws/runtime_standing_laws.{ml,mli}` | `lib/runtime/runtime_standing.ml`, `lib/runtime/runtime_candidate_backpressure_state.ml`, `lib/runtime/runtime_candidate_standing.ml`, `lib/graphql_api.ml` | 44 |
 | `writer_budget` | `proofs/writer_budget/WriterBudgetLaws.v` | `lib/keeper/keeper_memory_budget_laws.{ml,mli}` | `lib/keeper/keeper_memory_os_render.ml`, `keeper_memory_source_current.ml`, `keeper_memory_commit_notifications.ml`, `keeper_compaction.ml`, `keeper_tool_memory_validation.ml`, `keeper_memory_writers.ml`, `lib/librarian/librarian_machine.ml` | 72 |
 | `memory_balance` | `proofs/memory_balance/MemoryBalanceLaws.v` | `lib/memory_balance_laws/memory_balance_laws.{ml,mli}` | `lib/masc_tui/ui/memory_flow.ml`, `lib/server/server_memory_balance.ml`, `server_world_balance.ml`, `lib/keeper/keeper_memory_journal_trend.ml` and `lib/librarian/librarian_history_effects.ml`, `lib/librarian/librarian_snapshot_change.ml` | 96 |
 | `memory_support` | `proofs/memory_support/MemorySupportLaws.v` | `lib/memory_balance_laws/memory_support_laws.{ml,mli}` | `lib/librarian/librarian_history_inventory.ml`, `lib/keeper/keeper_memory_support_queue.ml` | 40 |
@@ -251,6 +251,39 @@ The proofs concern events actually consumed, with one current
 observation token, successful cleanup and successful emissions.
 They do not establish delivery of dropped messages or reconstruct a
 missing tool event. The start of the observation trace maps to idle.
+
+### Provider results and runtime standing
+
+`runtime_standing/Composition.v` follows `turn_phase` through the
+successful provider return, checkpoint, input stop and input error.
+`Return.provider_result` distinguishes a completed call from evidence
+that the provider answered. The latter comes from the typed stop reason.
+Both input paths leave candidate evidence alone. The two other paths
+carry the returned provider-turn witness. A checkpoint can therefore
+refresh the candidate without ending the user's task.
+
+`Runtime_candidate_backpressure` checks each publication against the
+latest known finite start of an answering attempt inside its atomic
+update. It preserves the original failure stamp through retries.
+`Return.publication_order` proves both orders of the failure and
+answer agree for a strictly older failure. `late_failure_preserves_views`
+extends that result across arbitrary later observations to the next walk,
+runtime view and account summary. A failure at the same timestamp stays.
+The host clock must preserve the ordering used by the caller. Clock
+rollback, scope changes and provider reporting accuracy are outside
+these properties.
+
+`Waits.add`, `active`, `clear` and `project` retain overlapping provider
+waits. The latest refusal supplies a separate local floor if it has no
+provider deadline. `Waits.heard_after_clear` relates the compact list to
+all binding waits. `Return.wait_projection` checks which deadline reaches
+the dispatcher. `Waits.display` also considers the local floor for
+the account and runtime views. `overlapping_deadlines` checks a long
+wait followed by a shorter one. `mixed_deadlines` checks the later local
+floor and both wake times. The proof assumes the same frozen candidate
+binding and the same supplied clock, account facts, scope rest and
+observation for the compared reads. It does not freeze a live dashboard
+or prove that wall times and provider hints are accurate.
 
 ### Agent Core lifecycle
 

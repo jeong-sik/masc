@@ -3,6 +3,7 @@
     hypotheses on [time_lt] are premises of the section theorems, not axioms. *)
 
 From MascRuntimeStanding Require Import RuntimeStandingLaws.
+From MascRuntimeStanding Require Composition.
 
 Print Assumptions screen_state_is_the_dispatchers_class.
 Print Assumptions recorder_walks_its_own_mark_in_place.
@@ -17,3 +18,34 @@ Print Assumptions a_scope_rest_defers_an_unseen_runtime.
 Print Assumptions an_account_without_runtimes_has_no_standing.
 Print Assumptions account_state_aggregates_its_runtimes.
 Print Assumptions standing_enumerations_complete_and_nodup.
+Print Assumptions Publication.success_projection.
+Print Assumptions Publication.extend_eligible.
+Print Assumptions Publication.all_starts.
+Print Assumptions Publication.retain_same_time.
+Print Assumptions Publication.older_stays_cleared.
+Print Assumptions Composition.Return.provider_result.
+Print Assumptions Composition.Return.input_preserves_even_when_done.
+Print Assumptions Composition.Return.boundary_of_run.
+Print Assumptions Composition.Return.delayed_write.
+Print Assumptions Composition.Return.failure_before_answer.
+Print Assumptions Composition.Return.publication_order.
+Print Assumptions Composition.Return.late_failure_preserves_views.
+Print Assumptions Composition.Return.answered_then_failed.
+Print Assumptions Composition.Return.input_cannot_clear_a_failure.
+Print Assumptions Waits.add_subset.
+Print Assumptions Waits.add_ordered.
+Print Assumptions Waits.active_ordered.
+Print Assumptions Waits.clear_ordered.
+Print Assumptions Waits.covers.
+Print Assumptions Waits.add_exact.
+Print Assumptions Waits.clear_exact.
+Print Assumptions Waits.active_iff.
+Print Assumptions Waits.heard_after_clear.
+Print Assumptions Waits.head_latest.
+Print Assumptions Composition.Return.late_rate_limit.
+Print Assumptions Composition.Return.step_ordered.
+Print Assumptions Composition.Return.run_ordered.
+Print Assumptions Composition.Return.wait_projection.
+Print Assumptions Composition.Return.overlapping_deadlines.
+Print Assumptions Waits.mixed_wait.
+Print Assumptions Composition.Return.mixed_deadlines.

@@ -169,6 +169,116 @@ let test_overlapping_wait_classification () =
     [12.; 14.; 309.; 310.]
 ;;
 
+(* Compare the compacted frontier with retaining every refusal. This
+   oracle neither sorts nor prunes. It observes candidates only after the
+   last sampled time and includes equal stamps and equal deadlines. *)
+let test_wait_projection_after_publication () =
+  let samples = [10., 300.; 10., 2.; 11., 2.; 11., 299.; 12., 40.; 13., 4.] in
+  let run entries start =
+    let candidate = B.create_candidate ~binding:(B.Http_binding_unavailable "frontier") in
+    let note (noted_at, seconds) =
+      B.note_rate_limit_at ~candidate ~noted_at ~retry_after:(Some seconds) in
+    let a, b, c = entries in
+    note a; note b;
+    B.note_candidate_success ~candidate ~started_at:start;
+    note c;
+    List.iter (fun now ->
+      let expected = List.fold_left (fun best (at, seconds) ->
+          let deadline = at +. seconds in
+          if at < start || now >= deadline then best
+          else Some (Option.fold ~none:deadline ~some:(Float.max deadline) best))
+          None [a; b; c] in
+      let observed, _ = B.standing_evidence ~now ~candidate in
+      let actual = match observed.rate_limit with
+        | Some (B.Unknown_scope_rate_limit { noted_at; retry_after = Some seconds }) ->
+          Some (noted_at +. seconds)
+        | None | Some (B.Unknown_scope_rate_limit { retry_after = None; _ }) -> None in
+      check (option (float 0.)) "latest binding deadline" expected actual)
+      [14.; 17.; 52.; 309.; 310.]
+  in
+  List.iter (fun a -> List.iter (fun b -> List.iter (fun c ->
+      List.iter (run (a, b, c)) [9.; 10.; 11.; 12.; 13.; 14.])
+      samples) samples) samples
+
+let test_undated_and_provider_wait () =
+  let scope = Runtime_quota_window.scope_of_provider_row ~provider_id:"mixed" in
+  let check_case seconds floor at expected =
+    let candidate = B.create_candidate ~binding:(B.Http_binding_unavailable "mixed") in
+    B.note_rate_limit_at ~candidate ~noted_at:10. ~retry_after:(Some seconds);
+    B.note_rate_limit_at ~candidate ~noted_at:11. ~retry_after:None;
+    let rest_sec ~retry_after = Option.value retry_after ~default:floor in
+    let reading = Runtime_standing.read_scope ~now:at ~key_missing:false ~scope in
+    let row, _ = Runtime_standing.runtime ~now:at ~rest_sec reading candidate in
+    let wire (t, owner) = t, (match owner with L.By_provider -> "provider" | L.By_masc -> "masc") in
+    let check_end = check (option (pair (float 0.) string)) in
+    check_end "later release and owner" expected (Option.map wire row.st_until);
+    check_end "account reports the same wait" expected
+      (Option.bind (Runtime_standing.account ~now:at reading [row])
+         (fun s -> Option.map wire s.L.st_until));
+    let wake = if at < 10. +. seconds then Some (10. +. seconds) else Option.map fst expected in
+    check (option (float 0.)) "wake when a visible field expires" wake
+      (Runtime_standing.next_change ~now:at ~rest_sec ~scope candidate);
+    let split = Standing.split_exact ~now:at ~quota_scope_of:(fun _ -> None)
+        ~candidate_backpressure_of:(fun _ -> Some candidate) ["path"] in
+    check (list (pair string (float 0.))) "provider hold has its own deadline"
+      (if at < 10. +. seconds then ["path", 10. +. seconds] else []) split.held
+  in
+  check_case 10. 60. 12. (Some (71., "masc"));
+  check_case 10. 60. 20. (Some (71., "masc"));
+  check_case 10. 60. 71. None;
+  check_case 61. 60. 12. (Some (71., "provider"));
+  check_case 62. 60. 12. (Some (72., "provider"))
+
+let test_bad_stamp_cannot_block () =
+  let candidate = B.create_candidate ~binding:(B.Http_binding_unavailable "invalid") in
+  let recorded_by = S.keeper_recorder ~keeper_name:"recorder" in
+  List.iter (fun noted_at ->
+    B.note_failed_attempt_at ~candidate ~noted_at ~failure:S.Server_error ~recorded_by;
+    B.note_rate_limit_at ~candidate ~noted_at ~retry_after:(Some 30.);
+    check bool "no permanent mark" true
+      (Option.is_none (B.candidate_backpressure ~now:base ~candidate)))
+    [Float.infinity; Float.neg_infinity; Float.nan]
+
+let test_publish_after_answer () =
+  let scope = Runtime_quota_window.scope_of_provider_row ~provider_id:"race" in
+  let keeper = S.keeper_recorder ~keeper_name:"owner" in
+  let peer = S.keeper_recorder ~keeper_name:"peer" in
+  let other = B.create_candidate ~binding:(B.Http_binding_unavailable "standby") in
+  let now = base +. 60. in
+  let reading = Runtime_standing.read_scope ~now ~key_missing:false ~scope in
+  let order candidate =
+    Standing.order ~now ~policy:(Standing.Keeper_walk { start = Standing.Fresh_walk_by peer; rest_sec })
+      ~quota_scope_of:(fun _ -> None)
+      ~candidate_backpressure_of:(fun (_, value) -> Some value)
+      ["primary", candidate; "standby", other] |> List.map fst in
+  let primary = ["primary"; "standby"] and standby = ["standby"; "primary"] in
+  let check_one delay latest fail_at =
+    let candidate = B.create_candidate ~binding:(B.Http_binding_unavailable "primary") in
+    let submit () =
+      B.note_failed_attempt_at ~noted_at:fail_at ~candidate
+        ~failure:S.Provider_timeout ~recorded_by:keeper in
+    if not delay then submit ();
+    B.note_candidate_success ~candidate ~started_at:(base +. 30.);
+    (match latest with
+     | None -> B.note_unstarted_answer ~candidate
+     | Some started_at -> B.note_candidate_success ~candidate ~started_at);
+    if delay then submit ();
+    let fresh = fail_at >= base +. 30. in
+    check (list string) "next peer walk" (if fresh then standby else primary) (order candidate);
+    let row, answer = Runtime_standing.runtime ~now ~rest_sec reading candidate in
+    check bool "answer still observed" true (Option.is_some answer);
+    check bool "same observation on the runtime screen" true
+      (row.st_state = if fresh then L.Blocked else L.Verified);
+    let account = Runtime_standing.account ~now reading [row] in
+    check bool "same account classification" true
+      (Option.map (fun s -> s.L.st_state) account = Some row.st_state)
+  in
+  List.iter (fun late ->
+    List.iter (fun failure ->
+      check_one false late failure; check_one true late failure)
+      [base +. 20.; base +. 30.; base +. 40.])
+    [None; Some (base +. 5.)]
+
 let test_the_last_answer_is_kept () =
   let cell =
     L.empty_cell
@@ -189,6 +299,12 @@ let () =
             test_wired_order_follows_demotion_classes
         ; test_case "overlapping waits expose the same standing and walk class" `Quick
             test_overlapping_wait_classification
+        ; test_case "provider waits match all retained observations" `Quick
+            test_wait_projection_after_publication
+        ; test_case "mixed provider wait and local floor" `Quick test_undated_and_provider_wait
+        ; test_case "ignore unusable observation times" `Quick test_bad_stamp_cannot_block
+        ; test_case "a delayed failure cannot undo the clearing boundary"
+            `Quick test_publish_after_answer
         ; test_case "the last answer is kept" `Quick test_the_last_answer_is_kept
         ] )
     ]

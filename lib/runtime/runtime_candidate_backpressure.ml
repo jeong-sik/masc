@@ -7,6 +7,10 @@
     registry behind. *)
 
 module State = Runtime_candidate_backpressure_state
+module Publication = Runtime_standing_laws.Publication
+module Waits = Runtime_standing_laws.Waits
+
+let lt a b = Float.compare a b < 0
 
 (* NDT-OK: the wall clock stamps the observation; no deterministic replay
    logic branches on these timestamps. *)
@@ -56,18 +60,9 @@ type provider_wait = { noted_at : float; seconds : float }
 
 let deadline wait = wait.noted_at +. wait.seconds
 
-let rec add_wait incoming = function
-  | [] -> [incoming]
-  | held :: rest as waits ->
-    if incoming.noted_at < held.noted_at then
-      if deadline incoming > deadline held then incoming :: waits else waits
-    else if deadline incoming >= deadline held then add_wait incoming rest
-    else if Float.equal incoming.noted_at held.noted_at then waits
-    else held :: add_wait incoming rest
-
-let active_waits ~now = function
-  | first :: _ as waits when now < deadline first -> waits
-  | _ -> []
+let stamp (wait : provider_wait) = wait.noted_at
+let add_wait = Waits.add lt stamp deadline
+let active_waits ~now waits = Waits.active lt deadline now waits
 
 (* The evidence the walks read and the last answer, in one value: an answer
    clears older evidence and is recorded in the same compare-and-set, so a
@@ -106,20 +101,18 @@ let rec update_candidate candidate transition =
   if Atomic.compare_and_set candidate.observation current next then next
   else update_candidate candidate transition
 
-(* A transition that changes nothing returns its input, so the cell keeps the
-   same value and a read does not replace it under a concurrent writer. *)
-let update_backpressure candidate transition =
-  update_candidate candidate (fun observation ->
-    let backpressure = transition observation.backpressure in
-    if backpressure == observation.backpressure then observation
-    else { observation with backpressure })
+(* Check against the very observation the CAS replaces, including on
+   retry. A failure sampled before another domain published a success
+   does not get a fresh timestamp while waiting to publish. *)
+let publish_mark ~candidate ~noted_at apply =
+  ignore (update_candidate candidate (fun current ->
+    if Float.is_finite noted_at && Publication.eligible lt current.cleared_before noted_at
+    then apply current
+    else current))
 
-(* The latest answer is kept: a held one that answered strictly later stays,
-   as the held evidence does in [State]. *)
 let keep_latest_answer answer observation =
-  match observation.answered with
-  | Some held when Float.compare answer.at held.at < 0 -> observation
-  | Some _ | None -> { observation with answered = Some answer }
+  let answered = Publication.latest lt (fun (a : answered) -> a.at) answer observation.answered in
+  if answered == observation.answered then observation else { observation with answered }
 
 let rest_observer : (unit -> unit) Atomic.t = Atomic.make ignore
 let install_rest_observer observer_fn = Atomic.set rest_observer observer_fn
@@ -127,27 +120,29 @@ let notify_rest_recorded () = (Atomic.get rest_observer) ()
 
 let note_rate_limit_at ~noted_at ~candidate ~retry_after =
   let retry_after = Keeper_runtime_failure_route.usable_retry_after retry_after in
-  ignore (update_candidate candidate (fun observation ->
-    match observation.cleared_before with
-    | Some start when noted_at < start -> observation
-    | Some _ | None ->
-      let backpressure = State.note_rate_limit ~noted_at ~retry_after observation.backpressure in
-      let waits = active_waits ~now:noted_at observation.waits in
-      let waits = match retry_after with
-        | Some seconds -> add_wait { noted_at; seconds } waits
-        | None -> waits
-      in
-      { observation with backpressure; waits }));
+  publish_mark ~candidate ~noted_at (fun observation ->
+    let backpressure = State.note_rate_limit ~noted_at ~retry_after observation.backpressure in
+    let waits = active_waits ~now:noted_at observation.waits in
+    let waits = match retry_after with
+      | Some seconds -> add_wait { noted_at; seconds } waits
+      | None -> waits
+    in
+    { observation with backpressure; waits });
   notify_rest_recorded ()
 
 let note_rate_limit ~candidate ~retry_after =
   note_rate_limit_at ~noted_at:(now ()) ~candidate ~retry_after
 
-let note_failed_attempt ~candidate ~failure ~recorded_by =
-  let noted_at = now () in
-  (* See update_candidate: CAS publishes the observation; discard its read-back value, not an error. *)
-  ignore (update_backpressure candidate (State.note_failed_attempt ~noted_at ~failure ~recorded_by));
+let note_failed_attempt_at ~noted_at ~candidate ~failure ~recorded_by =
+  publish_mark ~candidate ~noted_at (fun observation ->
+    let backpressure =
+      State.note_failed_attempt ~noted_at ~failure ~recorded_by observation.backpressure in
+    if backpressure == observation.backpressure then observation
+    else { observation with backpressure });
   notify_rest_recorded ()
+
+let note_failed_attempt ~candidate ~failure ~recorded_by =
+  note_failed_attempt_at ~noted_at:(now ()) ~candidate ~failure ~recorded_by
 
 let mark_attempt_started = now
 
@@ -158,14 +153,13 @@ let note_candidate_success ~candidate ~started_at =
        let cleared_before =
          (* An unbounded clear discards the current evidence. It supplies no
             timestamp that could invalidate observations published later. *)
-         if Float.is_finite started_at then
-           Some (Option.fold ~none:started_at ~some:(Float.max started_at) observation.cleared_before)
-         else observation.cleared_before
+         let start = if Float.is_finite started_at then Some started_at else None in
+         Publication.extend lt observation.cleared_before start
        in
        keep_latest_answer answer
          { observation with
            backpressure = State.clear_before_answered_attempt ~started_at observation.backpressure
-         ; waits = List.drop_while (fun wait -> wait.noted_at < started_at) observation.waits
+         ; waits = Waits.clear lt stamp started_at observation.waits
          ; cleared_before
          }));
   notify_rest_recorded ()
@@ -196,15 +190,26 @@ let rate_limits ~now ~candidate =
   | wait :: _, (None | Some (Unknown_scope_rate_limit { retry_after = Some _; _ })) ->
     [provider_limit wait]
 
-(* Project the same provider deadline for the dispatcher and the dashboard.
-   Do not write that projection back over the latest refusal. *)
-let standing_evidence ~now ~candidate =
+(* Preserve the most recent refusal while projecting an earlier provider
+   wait from the same atomic read. The dashboard wake tracks that raw
+   provider time even while a later local floor holds the path back. *)
+let evidence ~now ~candidate project =
   let observation = observe_at ~now ~candidate in
-  let effective = match observation.waits with
-    | [] -> observation.backpressure
-    | wait :: _ -> { observation.backpressure with rate_limit = Some (provider_limit wait) }
-  in
+  let current = observation.backpressure in
+  let rate_limit = project observation.waits current.rate_limit in
+  let effective =
+    if rate_limit == current.rate_limit then current else { current with rate_limit } in
   effective, observation.answered
+
+let standing_evidence ~now ~candidate =
+  evidence ~now ~candidate (Waits.project provider_limit)
+
+let display_evidence ~now ~candidate ~rest_sec =
+  let floor_end (Unknown_scope_rate_limit { noted_at; retry_after }) =
+    match retry_after with
+    | None -> Some (noted_at +. rest_sec ~retry_after:None)
+    | Some _ -> None in
+  evidence ~now ~candidate (Waits.display lt deadline provider_limit floor_end)
 
 let candidate_backpressure ~now ~candidate =
   let observed, _ = standing_evidence ~now ~candidate in

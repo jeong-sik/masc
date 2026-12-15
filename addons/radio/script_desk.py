@@ -461,7 +461,8 @@ class ScriptDesk:
         script_id = secrets.token_hex(32)
         with self.store.transaction():
             station = self.air.config.station
-            if track and (station.one_play_per_day or station.one_song_ahead and self.store.mode() == PlaybackMode.LIVE):
+            if track and (station.one_play_per_day or
+                          (station.one_song_ahead and self.store.mode() == PlaybackMode.LIVE)):
                 self.check_unreserved(channel, track["id"], now)
             if (source := copy.get("newsroom")) and "id" in source:
                 if not self._news_item(source, script_id):

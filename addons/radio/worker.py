@@ -715,6 +715,7 @@ class RadioWorker:
         now = float(self.air.clock())
         tz = st.tz()
         ch = st.channel(channel_id) if channel_id else self.air.default_channel(actor, now)
+
         # Compute the desk's reservation on demand, outside the playout tick.
         def next_break(channel):
             snapshot = self.air.next_break(channel, now)
@@ -722,7 +723,7 @@ class RadioWorker:
                 snapshot["song_reserved"] = self.air.scripts.next_song_reserved(channel.id, now)
             return snapshot
 
-        upcoming = next_break(ch)
+        channel_break = next_break(ch)
         revision, count = self.air.queue_snapshot(actor, ch.id, now, st)
         queued = self.air.queued_air(ch, now, limit=10, offset=offset) if offset < count else []
         next_offset = offset + len(queued)
@@ -782,7 +783,8 @@ class RadioWorker:
                 "slot_end": my_shift["slot_end"],
                 "remaining_minutes": my_rem,
                 "breaks_delivered": int(my_shift["breaks_delivered"]),
-                "next_break": upcoming if my_shift["channel"] == ch.id else next_break(st.channel(my_shift["channel"])),
+                "next_break": (channel_break if my_shift["channel"] == ch.id
+                               else next_break(st.channel(my_shift["channel"]))),
                 "pending_script": self.air.scripts.pending_host_script(my_shift["channel"], actor, now),
             }
         next_show = None if self.config.last_error else ch.next_show(now, tz, st.credits, for_keeper=True)
@@ -903,7 +905,7 @@ class RadioWorker:
                 "script_delivery": st.script_delivery.value,
                 "one_play_per_day": st.one_play_per_day,
                 "active_shift": active_shift,
-                "next_break": upcoming,
+                "next_break": channel_break,
                 "station_breaks_ready": calendar["ready"],
                 "station_calendar": calendar,
                 "upcoming_shifts": upcoming_shifts,

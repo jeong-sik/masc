@@ -353,12 +353,18 @@ The turn can report `provider_attempt_effect_fenced` with a nested
 durable effects before deciding whether to issue a separate request.
 
 A turn interrupted before the provider response was collected can take
-a different path. After restart, the Keeper can close the old call once it
-confirms the previous writer exited, the checkpoint matches the open turn
-and the open provider attempt has no tool invocations. A new call can
-continue from the retained checkpoint only when the journal permits
-retirement and the checkpoint retains all settled tool results. An
-unknown tool effect anywhere in the run requires operator reconciliation.
+a different path. At the next attempt after restart, the Keeper can close
+the old call once it confirms that the previous writer exited, the
+checkpoint matches the single open turn and the open provider attempt
+has no tool invocations. A new call can continue from the checkpoint
+when the journal permits retirement and the saved history retains the
+root call's settled tool results.
+
+If any tool invocation in the execution tree still has an attempt with
+no recorded result at retirement, the Keeper requires operator
+reconciliation. A recorded `Writer_exited_tool_error` counts as a result
+for this check. The external effect can still be unknown. Verify it
+before running the tool again.
 
 A prompted Agent Core run publishes a version 2 locator. The `prompt`
 object records the user message index and a SHA-256 digest covering the

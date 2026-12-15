@@ -153,24 +153,33 @@ let test_failed_mutation_cannot_erase_concurrent_success () =
   let audit_path = Filename.concat dir "binding_audit.jsonl" in
   let coordination_mu = Stdlib.Mutex.create () in
   let coordination = Stdlib.Condition.create () in
-  let audit_calls = ref 0 in
+  let failing_audit_domain = ref None in
   let first_audit_waiting = ref false in
   let second_mutation_started = ref false in
   let release_first_audit = ref false in
+  (* The path closures are called more than once per mutation (the cache
+     invalidation in [append_audit_row_result] reads the path before the
+     append does), so the fault is scoped to the mutation's domain rather
+     than to the first call: every lookup made by the failing mutation
+     answers [dir], and the concurrent mutation answers the real file. *)
   let binding_audit_path () =
-    Stdlib.Mutex.lock coordination_mu;
-    Fun.protect
-      ~finally:(fun () -> Stdlib.Mutex.unlock coordination_mu)
-      (fun () ->
-        incr audit_calls;
-        if !audit_calls = 1 then (
-          first_audit_waiting := true;
-          Stdlib.Condition.broadcast coordination;
-          while not !release_first_audit do
-            Stdlib.Condition.wait coordination coordination_mu
-          done;
-          dir
-        ) else audit_path)
+    if
+      match !failing_audit_domain with
+      | Some domain -> domain == Domain.self ()
+      | None -> false
+    then (
+      Stdlib.Mutex.lock coordination_mu;
+      Fun.protect
+        ~finally:(fun () -> Stdlib.Mutex.unlock coordination_mu)
+        (fun () ->
+          if not !first_audit_waiting then (
+            first_audit_waiting := true;
+            Stdlib.Condition.broadcast coordination;
+            while not !release_first_audit do
+              Stdlib.Condition.wait coordination coordination_mu
+            done);
+          dir))
+    else audit_path
   in
   let store =
     Store.create
@@ -186,7 +195,11 @@ let test_failed_mutation_cannot_erase_concurrent_success () =
   let bind channel_id keeper_name =
     Store.bind store ~channel_id ~keeper_name ~actor_name:"dashboard"
   in
-  let failed = Domain.spawn (fun () -> bind "failed" "alpha") in
+  let failed =
+    Domain.spawn (fun () ->
+      failing_audit_domain := Some (Domain.self ());
+      bind "failed" "alpha")
+  in
   Stdlib.Mutex.lock coordination_mu;
   while not !first_audit_waiting do
     Stdlib.Condition.wait coordination coordination_mu
@@ -207,10 +220,15 @@ let test_failed_mutation_cannot_erase_concurrent_success () =
   release_first_audit := true;
   Stdlib.Condition.broadcast coordination;
   Stdlib.Mutex.unlock coordination_mu;
-  (match Domain.join failed with
+  (* Join both domains before asserting on either result: raising on the
+     first outcome alone would leak the concurrent mutation, whose late
+     announce and writes then pollute the next test case. *)
+  let failed_result = Domain.join failed in
+  let succeeded_result = Domain.join succeeded in
+  (match failed_result with
    | Ok () -> fail "first mutation unexpectedly committed"
    | Error _ -> ());
-  (match Domain.join succeeded with
+  (match succeeded_result with
    | Error error -> fail (Store.mutation_error_to_string error)
    | Ok () -> ());
   match Store.read_bindings_result store with

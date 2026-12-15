@@ -458,6 +458,12 @@ A repeated hour keeps one booking from its first occurrence. After a
 timetable reload, a booking for a removed programme stops affecting the
 preview even before the next broadcast tick updates the ledger.
 
+A programme with `format = "reading"` has no presenter. The station reads a
+book, and the preview and `radio_shifts list` show `format: "reading"` with a
+null `host`. Booking or accepting that slot is refused, and listeners cannot
+send requests during it. A booking made before the slot became a reading no
+longer applies, even if the title and hours stayed the same.
+
 In `radio_status`, the presenter's own `my_active_shift.pending_script` is
 the first outstanding host draft for the current programme, or null. It
 includes the revision, review state and recording ID. Only the author sees

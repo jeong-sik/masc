@@ -37,6 +37,7 @@ from models import (
     PlaybackMode,
     ReactionKind,
     SignalKind,
+    SlotFormat,
     TrackSource,
     apple_song_id,
     plain,
@@ -1353,6 +1354,13 @@ def build_app(
             return web.json_response({"error": "Too many requests; try again in a minute"}, status=429)
         body = await read_json_body(request)
         cid = resolve_channel_id(body.get("channel"), require_enabled=True)
+        show, _, _ = config.station.channel(cid).current_show(float(air.clock()), config.station.tz())
+        if show is not None and show.format is SlotFormat.READING:
+            # A waiting request also holds back the station's timed clips (RFC #59600).
+            return web.json_response(
+                {"error": "Requests are closed while the station reads a book", "reason": "reading_programme"},
+                status=409,
+            )
         raw_listener = body.get("listener", "Listener")
         listener = plain(raw_listener, 40) if isinstance(raw_listener, str) and raw_listener.strip() else "Listener"
         raw_note = body.get("note", "")

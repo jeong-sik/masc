@@ -48,6 +48,7 @@ from models import (
     SegmentStatus,
     ShiftStatus,
     SignalKind,
+    SlotFormat,
     StandbyState,
     StationConfig,
     TrackSource,
@@ -929,6 +930,9 @@ class AirEngine:
         show, start, end = ch.current_show(row["slot_start"], tz)
         if not show and ch.shows:
             return False
+        if show and show.format is SlotFormat.READING:
+            # A booking made before the hour became a reading has no programme left to host.
+            return False
         if row["roster_managed"] and ch.active_host(start, tz) != row["host"]:
             return False
         return (start, end, show.title if show else ch.name) == (
@@ -939,6 +943,9 @@ class AirEngine:
         """Use the accepted replacement for this exact occurrence, then the recurring roster."""
         show, start, end = ch.current_show(now, tz)
         if not ch.enabled or (ch.shows and show is None):
+            return None, None, start, end
+        if show is not None and show.format is SlotFormat.READING:
+            # No booking applies, even one made for the same title and hours before the change.
             return None, None, start, end
         row = self.store.get_shift(ch.id, start)
         scheduled = ch.active_host(now, tz)
@@ -1153,6 +1160,10 @@ class AirEngine:
         tz = st.tz()
         rows = ch.day_schedule(now, tz, st.credits, for_keeper=False)
         for row in rows:
+            if row.get("format") == SlotFormat.READING:
+                # The station itself presents a reading.
+                row["credit"] = row["credit"] or st.name
+                continue
             host, _, _, _ = self.effective_host(ch, row["start"], tz)
             if host != ch.active_host(row["start"], tz):
                 row["credit"] = st.participant_credit(host) if host else None
@@ -2378,6 +2389,17 @@ class AirEngine:
                     )
         return local_action
 
+    def _request_holds_clips(self, ch: ChannelConfig, now: float) -> bool:
+        """A waiting request keeps timed clips off air so its presenter can answer first.
+
+        Nobody answers during a reading. A request left from the previous
+        programme waits for the next presenter without holding the reading's clips.
+        """
+        show, _, _ = ch.current_show(now, self.config.station.tz())
+        if show is not None and show.format is SlotFormat.READING:
+            return False
+        return self.store.has_pending_listener_request(ch.id)
+
     def _prepare_station_break(self, ch: ChannelConfig, st: StationConfig, current: dict,
                                now: float, key: str, slot_end: int) -> None:
         """Choose off-queue, without consuming rotation history or reserving airtime."""
@@ -2393,7 +2415,7 @@ class AirEngine:
             return
         plan = reel.upcoming.get(ch.id)
         same_slot = bool(plan and (plan.after, plan.boundary, plan.programme) == (current["id"], boundary, key))
-        pending = self.store.has_pending_listener_request(ch.id)
+        pending = self._request_holds_clips(ch, now)
         # This reel owns its hints. The projected airtime, programme and
         # rotation history cannot advance while the same recording plays.
         # Recheck the chosen file without scanning the entire library per tick.
@@ -2537,7 +2559,7 @@ class AirEngine:
                 return None
         else:
             clip = self._select_station_break(reel, ch, st, now, slot_end, queued, programme=key, timed_only=timed_only,
-                                              pending_request=self.store.has_pending_listener_request(ch.id),
+                                              pending_request=self._request_holds_clips(ch, now),
                                               preferred=plan.clip if plan else None)
         if clip is None:
             return None
@@ -3999,7 +4021,7 @@ class AirEngine:
                     or self.breaks.suspended or plan.programme != self._programme_key(ch, now)
                     or plan.notice_repeat_seconds != st.notice_repeat_seconds
                     or self.store.count_open_panel_asks(ch.id)
-                    or (plan.clip.rotation.minute is not None and self.store.has_pending_listener_request(ch.id))
+                    or (plan.clip.rotation.minute is not None and self._request_holds_clips(ch, now))
                     or (self.stage_active_fn and self.stage_active_fn(ch.id, now))):
                 return None
             return plan.segment_id, plan.clip.filename
@@ -4078,7 +4100,11 @@ class AirEngine:
                     cue.update(speaker=clip.credit, text=clip.cue.text, audio_url=f"/voice/{clip.filename}")
                 playing["backchannel"] = cue
 
-        if show is not None:
+        if show is not None and show.format is SlotFormat.READING:
+            # The station itself presents a reading.
+            public_show = show.to_public(slot_start, slot_end, st.credits)
+            show_payload = {**public_show, "credit": public_show["credit"] or st.name}
+        elif show is not None:
             show_payload = {
                 **show.to_public(slot_start, slot_end, st.credits),
                 **(

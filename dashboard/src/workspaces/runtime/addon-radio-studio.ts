@@ -106,6 +106,7 @@ export function RadioStudio({ session, catalog, voiceBlocked, suspended }: Props
   const request = useRef<StudioCommand | null>(null)
   const [releasing, setReleasing] = useState(false)
   const [stopping, setStopping] = useState(false)
+  const [unconfirmedStop, setUnconfirmedStop] = useState<string | null>(null)
   const pending = state?.pending
   const installed = state?.ports.filter(row => row.installed) ?? []
   const reviewer = installed.find(port => port.role === reviewChoice)
@@ -121,6 +122,7 @@ export function RadioStudio({ session, catalog, voiceBlocked, suspended }: Props
     if (request.current && !(command.action === 'stop' && request.current.action === 'status')) return
     request.current = command
     const current = () => command === request.current && session.current()
+    if (command.action !== 'status') setUnconfirmedStop(null)
     setStopping(command.action === 'stop')
     setReleasing(command.action === 'follow_up')
     setBusy(true)
@@ -141,7 +143,7 @@ export function RadioStudio({ session, catalog, voiceBlocked, suspended }: Props
       }
     } catch (error) {
       if (!current()) return
-      if (command.action === 'follow_up' || (command.action === 'stop' && pending?.state === 'operator')) {
+      if (command.action === 'follow_up' || command.action === 'stop') {
         // A lost reply or another operator's click can already have replaced the stop handle.
         // Read the current invitation once. Never resend a write to discover its result.
         try {
@@ -150,9 +152,13 @@ export function RadioStudio({ session, catalog, voiceBlocked, suspended }: Props
           if (!current()) return
           const fresh = updateStudio(state, read, result)
           setState(fresh)
+          if (command.action === 'stop') {
+            setUnconfirmedStop(fresh.pending ? fresh.studio_id : null)
+            return
+          }
           if (fresh.revision !== state?.revision || fresh.pending?.state !== 'operator') return
         } catch {
-          if (current()) setIssue('요청의 전송 여부를 확인할 수 없습니다.')
+          if (current()) setIssue(command.action === 'stop' ? '중단 여부를 확인할 수 없습니다.' : '요청의 전송 여부를 확인할 수 없습니다.')
           return
         }
       }
@@ -210,6 +216,7 @@ export function RadioStudio({ session, catalog, voiceBlocked, suspended }: Props
         `}
         ${pending && state.studio_id && html`
           <div className="rs-waiting">
+            ${unconfirmedStop === state.studio_id && html`<p role="alert">현재 초대는 중단되지 않았습니다. 아래 초대의 역할을 확인하고 멈추려면 다시 중단하세요.</p>`}
             <div role="status"><strong>${assignment[pending.task]} · ${state.ports.find(row => row.role === pending.role)?.label ?? pending.role}</strong>
               <p>${releasing ? '전송 결과 확인 중' : stopping ? '중단 결과 확인 중'
                 : issue ? '마지막으로 확인한 초대입니다.' : invitation[pending.state]}</p>
@@ -229,7 +236,7 @@ export function RadioStudio({ session, catalog, voiceBlocked, suspended }: Props
           <button type="button" disabled=${busy || !!issue}
             onClick=${() => void send({ action: 'status', before: state.before! })}>이전 기록 불러오기</button>
         `}
-        ${state.turns.length > 0 && html`<${Transcript} state=${state} />`}
+        ${state.turns.length > 0 && html`<strong>참여 기록</strong><${Transcript} state=${state} />`}
         ${state.review && !pending && hasLines && (state.before !== null ? html`<p className="rv-hint">이전 기록을 모두 불러오면 대화를 합성할 수 있습니다.</p>`
           : !catalog || voiceBlocked ? html`<p className="rv-hint">목소리 설정에서 저장과 미리듣기를 마친 후 청음할 수 있습니다.</p>`
           : html`<${StudioPlayer} key=${state.revision + catalog.revision} catalog=${catalog} session=${session}

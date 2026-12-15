@@ -174,6 +174,30 @@ it('recovers the current stop handle after a lost release reply without retrying
   expect(desk.map(req => req.action)).toEqual(['status', 'follow_up', 'status', 'stop'])
 })
 
+it('reads the replacement invitation after a stale stop and never cancels it without a new click', async () => {
+  const reviewing: StudioState = { ...active, review: { mode: 'independent', role: 'editor', auto_followup: false },
+    pending: { task: 'review', role: 'editor', state: 'retained', delivery_id: '1'.repeat(64) } }
+  const released: StudioState = { ...reviewing, studio_id: '2'.repeat(64), revision: '3'.repeat(64),
+    pending: { task: 'revise', role: 'field', state: 'pending', delivery_id: '4'.repeat(64) } }
+  let otherTab = false
+  const { desk } = stub(req => {
+    if (req.action === 'status') return otherTab ? released : reviewing
+    if (req.studio_id === reviewing.studio_id) {
+      otherTab = true
+      return Response.json({ status: 'failed_before_effect', result: { message: 'replaced' } })
+    }
+    return { ...released, pending: null, handoff: false }
+  })
+  const view = await mount()
+  const stop = await view.findByRole('button', { name: '초대 중단' })
+  fireEvent.click(stop)
+  await view.findByRole('alert')
+  expect(desk).toEqual([{ action: 'status' }, { action: 'stop', studio_id: reviewing.studio_id }, { action: 'status' }])
+  fireEvent.click(stop)
+  await waitFor(() => expect(view.queryByRole('button', { name: '초대 중단' })).toBeNull())
+  expect(desk.at(-1)).toEqual({ action: 'stop', studio_id: released.studio_id })
+})
+
 it('commits a single start on the chosen role, stays stoppable during a slow read and rejects its late result', async () => {
   let release!: (reply: StudioState) => void
   const late = new Promise<StudioState>(resolve => { release = resolve })

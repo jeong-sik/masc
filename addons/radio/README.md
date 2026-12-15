@@ -948,10 +948,11 @@ in the station data directory to opt individual channels in.
 After the configured number of seconds of consecutive station speech,
 the desk looks for one song at least `min_seconds` long. Bumpers, promos
 and traffic or weather reports count toward the run. A booked advert or
-campaign spot is passed over: it neither counts nor restarts the run.
-Any other line, such as a presenter, guest or newsroom line, or any music
-starts it again. Both settings are
-positive integers. The station keeps playing while the new introduction
+campaign leaves the total unchanged. A presenter, guest, newsroom line,
+song or interrupted spot resets it. The station adds up speech in playout
+order and keeps the total across restarts, excluding time off air. After
+an upgrade from a version without a saved total, counting starts at the
+last confirmed announcement. Both settings are positive integers. The station keeps playing while the new introduction
 renders. Hosts, listener requests, conversations, readings, stage work,
 timed spots and ready reports keep priority. The introduction and song must
 fit before programme change or local midnight. Removing the file withdraws

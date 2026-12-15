@@ -131,6 +131,87 @@ class EmergencyMusic(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.voice.calls), spoken + 1)
         self.assertIn("하늘, 먼 바다", self.voice.calls[-1][1])
 
+    async def return_after_clock_correction(self):
+        from unittest.mock import patch
+        from models import ControlCommand
+
+        await self.history()
+        start = self.now
+        report = StationClip("Weather", "Weather", "weather-r.mp3", 15, None,
+                             Rotation("weather", start=start, end=start + 1000))
+        (self.store.audio_dir / report.filename).write_bytes(b"ID3" + bytes(512))
+        with patch.object(self.air.weather, "fill", return_value=report):
+            weather = await self.boundary()
+        self.assertEqual(weather["title"], "Weather")
+        await self.air.speak(actor="host-a", channel="main", consent=True, delivery="ad_lib",
+                             text="다시 이야기 나누죠.")
+        self.now = weather["ends_at"]
+        await self.air.control(actor=None, command=ControlCommand.PAUSE)
+        # The host now has an earlier wall-clock start than the weather they followed.
+        self.now = start + 5
+        await self.air.control(actor=None, command=ControlCommand.RESUME)
+        self.assertEqual(self.store.current_segment()["speaker"], "host-a")
+
+    async def test_clock_rollback_keeps_a_weather_report_before_the_returning_host(self):
+        await self.return_after_clock_correction()
+        first = await self.boundary()
+        self.assertEqual(first["title"], "bumper")
+        self.now = first["ends_at"] - 0.5
+        await self.prepare()
+        self.assertNotIn("main", self.air.reserve.prepared)
+        self.assertEqual((await self.boundary())["title"], "bumper")
+        self.now = self.store.current_segment()["ends_at"]
+        await self.prepare()
+        self.assertIn("main", self.air.reserve.prepared)
+
+    async def test_old_weather_cannot_reenter_the_wait_after_several_late_notices(self):
+        await self.return_after_clock_correction()
+        self.configure(after_seconds=40)
+        self.now += 30
+        await self.air.tick()
+        for _ in range(2):
+            self.assertEqual((await self.boundary())["title"], "bumper")
+        # The three saved handoffs are notices now. The old weather is still
+        # dated later than the last presenter, but aired before that presenter.
+        self.now += 8
+        await self.prepare()
+        self.assertNotIn("main", self.air.reserve.prepared)
+        await self.boundary()
+        self.now = self.store.current_segment()["ends_at"]
+        await self.prepare()
+        self.assertIn("main", self.air.reserve.prepared)
+
+    async def test_only_the_last_confirmed_notice_counts_on_the_first_start_after_upgrade(self):
+        await self.history()
+        second = await self.boundary()
+        # Older stations knew the last start and the theme decision, but not
+        # how many announcements actually preceded this one.
+        self.store.set_meta("break_music:main", json.dumps([second["id"], 0]))
+        await self.assert_a_fresh_wait()
+
+    async def test_restart_keeps_the_same_wait_without_counting_the_time_off_air(self):
+        await self.history()
+        self.configure(after_seconds=50)
+        for _ in range(3):
+            self.assertEqual((await self.boundary())["title"], "bumper")
+        self.now = self.store.current_segment()["ends_at"] + 90
+        await self.air.shutdown()
+        self.store.close()
+        self.store = RadioStore(self.home / "state")
+        self.addCleanup(self.store.close)
+        self.air = AirEngine(self.store, self.config, self.voice, clock=lambda: self.now)
+        self.addAsyncCleanup(self.air.shutdown)
+        self.reel()
+        self.air.reconcile_on_boot()
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["title"], "bumper")
+        self.now = self.store.current_segment()["ends_at"] - 1
+        await self.prepare()
+        self.assertNotIn("main", self.air.reserve.prepared)
+        self.now += 1
+        await self.prepare()
+        self.assertIn("main", self.air.reserve.prepared)
+
     async def test_a_booked_advert_neither_starts_nor_restarts_the_wait(self):
         from datetime import datetime
         await self.history()
@@ -150,6 +231,50 @@ class EmergencyMusic(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.boundary())["title"], "bumper")
         await self.prepare()
         self.assertEqual(len(self.voice.calls), spoken + 1)
+
+    async def test_a_skipped_campaign_breaks_the_wait_even_though_it_never_counts(self):
+        from datetime import datetime
+        from models import ControlCommand
+
+        await self.history()
+        due = self.store.current_segment()["ends_at"]
+        minute = datetime.fromtimestamp(due, self.config.station.tz()).minute
+        campaign = StationClip("Campaign", "Campaign", "station-campaign.mp3", 20, None,
+                               Rotation("campaign", minute=minute, start=due - 60, end=due + 600))
+        (self.store.audio_dir / campaign.filename).write_bytes(b"ID3" + bytes(512))
+        self.air.breaks = StationBreaks(self.store.audio_dir, [*self.air.breaks.short, *self.air.breaks.music, campaign])
+        self.assertEqual((await self.boundary())["title"], "Campaign")
+        self.now += 3
+        await self.air.control(actor=None, channel="main", command=ControlCommand.SKIP)
+        self.assertEqual(self.store.current_segment()["title"], "bumper")
+        await self.assert_a_fresh_wait()
+
+    async def test_a_failed_report_breaks_the_wait_before_the_next_notice(self):
+        from unittest.mock import patch
+
+        await self.history()
+        report = StationClip("Weather", "Weather", "weather-r.mp3", 15, None,
+                             Rotation("weather", start=self.now, end=self.now + 1000))
+        audio = self.store.audio_dir / report.filename
+        audio.write_bytes(b"ID3" + bytes(512))
+        with patch.object(self.air.weather, "fill", return_value=report):
+            weather = await self.boundary()
+        self.assertEqual(weather["title"], "Weather")
+        self.now += 3
+        audio.unlink()
+        await self.air.tick()
+        self.assertEqual(self.store.get_segment(weather["id"])["status"], SegmentStatus.FAILED)
+        self.assertEqual(self.store.current_segment()["title"], "bumper")
+        await self.assert_a_fresh_wait()
+
+    async def assert_a_fresh_wait(self):
+        self.now = self.store.current_segment()["ends_at"]
+        await self.prepare()
+        self.assertNotIn("main", self.air.reserve.prepared)
+        self.assertEqual((await self.boundary())["title"], "bumper")
+        self.now = self.store.current_segment()["ends_at"]
+        await self.prepare()
+        self.assertIn("main", self.air.reserve.prepared)
 
     async def test_unreviewed_history_is_not_eligible(self):
         await self.history(reviewed=False)

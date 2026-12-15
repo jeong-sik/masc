@@ -4170,7 +4170,7 @@ class AirEngine:
                 copy["repeat_of_ask_id"] = previous["ask_id"]
             elif delivery != Delivery.SCRIPTED:
                 return None
-            result = self.scripts.submit(actor, current.id, copy, track, at)
+            result = self.scripts.submit(actor, current.id, copy, track, at, delivery=delivery)
             if mark_effect is not None:
                 mark_effect()
             return result

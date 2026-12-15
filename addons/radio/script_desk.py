@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Callable
 import airplay
 from inputs import Refusal
 from models import (
-    AIR_TICK_SECONDS, AskState, NewsroomKind, NewsroomStatus, PlaybackMode, ReplyDecision, RequestStatus,
+    AIR_TICK_SECONDS, AskState, Delivery, NewsroomKind, NewsroomStatus, PlaybackMode, ReplyDecision, RequestStatus,
     SegmentKind, SegmentStatus, SignalKind,
     binding_id, identity, plain, spoken, token,
 )
@@ -780,7 +780,8 @@ class ScriptDesk:
                           "Set allow_station_music=true to permit an announced alternative if playback fails, "
                           "or false to keep this recording. Use false for comparisons.")
 
-    def submit(self, author: str | None, channel: str, copy: dict, track: dict | None, now: float) -> dict:
+    def submit(self, author: str | None, channel: str, copy: dict, track: dict | None, now: float,
+               *, delivery: Delivery = Delivery.SCRIPTED) -> dict:
         if author is None:
             raise ValueError("Scripted speech requires a Keeper author")
         programme, context = self._programme(channel, author, now, "newsroom" in copy)
@@ -798,7 +799,8 @@ class ScriptDesk:
             if track:
                 # A retry above returns the existing receipt. Only a new
                 # submission needs the floor and a fresh song reservation.
-                if not copy["request_id"]:
+                # An ad lib can reach the desk for a repeated question, never for a substitution.
+                if delivery == Delivery.SCRIPTED and not copy["request_id"]:
                     self._check_music_choice(copy.get("allow_station_music"))
                 ch = station.channel(channel)
                 key = self.air._programme_key(ch, now)

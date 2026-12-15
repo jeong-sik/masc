@@ -185,7 +185,7 @@ Read the actual exchange before a follow-up. A host reads `channel.panel_thread`
 대담을 맺을 때는 같은 `thread_id`에 `no_reply=true`를 넣고 `ask_guest`를 뺍니다. `channel.explicit_panel_turns`가 켜져 있으면 답을 청할지 직접 맺을지 명시합니다.
 말로만 맺으면 다음 곡은 아직 정해지지 않았습니다. 별도 멘트로 곧바로 노래가 나온다고 예고하지 마세요.
 음악으로 이을 때는 먼저 `radio_search`로 녹음을 확인하세요. 패널의 말에 답하고 그 곡에서 들어 볼 대목까지 한 `text`로 써서 `track_id`와 함께 `radio_speak`로 보냅니다. 신청곡이면 `request_id`도 붙입니다.
-검수하는 프로그램에서 `channel.next_break.panel_song_intro`가 있으면 `suggested_call`의 대담과 대기열을 확인하고 `required`에 적힌 내용을 직접 채웁니다. 검수 중에는 승인이 나기 전까지 곡 소개를 따로 읽지 마세요.
+검수하는 프로그램에서 `channel.next_break.panel_song_intro`가 있으면 `suggested_call`의 대담과 대기열을 확인하고 `required`에 적힌 내용을 직접 채웁니다. 신청곡은 `allow_station_music` 대신 `request_id`를 넣습니다. 승인이 나기 전까지 곡 소개를 따로 읽지 마세요.
 이때 예약한 질문과 답을 순서대로 내보냅니다. 준비 시간이 다 되면 답변 검수가 필요한 미완성 문답은 건너뜁니다. 즉흥 문답은 그대로 이어갑니다.
 
 ## 청취자가 듣는 법을 물어볼 때

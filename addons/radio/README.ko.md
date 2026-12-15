@@ -359,7 +359,8 @@ YouTube 후보가 있습니다. 빈 목록이면 대체 연주곡이 나오거�
    답변이 끝나고 마이크가 돌아오면 진행자는 `radio_status(discussion=true)`의
    `channel.next_break.panel_song_intro`에서 현재 대담으로 곡을 소개할 수 있습니다.
    `suggested_call`은 선곡을 예약하지 않습니다. `radio_search`로 확인한 `track_id`, 직접 쓴
-   `text`와 `break_note`, 송출 동의를 추가합니다. 신청곡이면 `request_id`도 넣습니다.
+   `text`와 `break_note`, 송출 동의를 추가합니다. `required`에 `allow_station_music`이
+   있으면 대체 여부를 정하세요. 신청곡에는 이 값 대신 `request_id`를 넣습니다.
    “지금 듣겠습니다”라는 말은 패널에게 받은 답과 함께 곡 소개에 담아 검수를 한 번만 요청하세요.
    예를 들어 “손님이 먼저 일어나야 하나요?”에 “다 먹었으면요”라는 답이 왔다면
    “그럼 다 먹었는지 누가 알죠? 전 마지막 한 입 남겨 두고 얘기하는데요”처럼 실제로 걸리는 대목을 먼저 묻습니다.

@@ -3744,6 +3744,38 @@ frequency = "FM 98.7"
         self.assertFalse((await self.call("host-a", "radio_scripts"))["scripts"])
         self.assertFalse(self.store.allows_listener_music(self.store.next_queued()["id"]))
 
+    async def test_fallback_choice_preserves_review_of_an_ad_lib_callback_with_music(self):
+        self.fallback_choice()
+        self.cfg.write_text(self.cfg.read_text().replace("[station]", "[station]\nreview_repeated_questions = true"))
+        self.cfg_live.reload_strict()
+        speech, original, _ = await self.aired_panel_pair()
+        callback = {**speech, "track_id": self.track["id"]}
+        result = await self.call("host-a", "radio_speak", **{**callback, "delivery": "scripted"}, rejected=True)
+        self.assertEqual(result["code"], "station_music_choice_required")
+        await self.call("host-a", "radio_speak", **callback, allow_station_music=True, rejected=True)
+        draft = await self.call("host-a", "radio_speak", **callback)
+        self.assertEqual(draft["repeat_of_ask_id"], original)
+        self.assertEqual(await self.call("host-a", "radio_speak", **callback), draft)
+        ref = {key: draft[key] for key in ("script_id", "revision")}
+        queued = await self.review(EDITOR, **ref, decision="approve", feedback="한 대목을 더 묻습니다.")
+        self.assertFalse(self.store.allows_listener_music(queued["track_segment_id"]))
+
+    async def test_panel_song_intro_exposes_the_fallback_choice_without_making_it(self):
+        self.fallback_choice()
+        self.cfg.write_text(self.cfg.read_text().replace(
+            'title = "All-Day Main"', 'title = "All-Day Main"\n  review_music_breaks = true'))
+        self.cfg_live.reload_strict()
+        await self.aired_panel_pair()
+        request = self.request()
+        cue = await self.panel_song_cue()
+        self.assertIn("allow_station_music", cue["required"])
+        call = dict(cue["suggested_call"])
+        self.assertNotIn("allow_station_music", call)
+        tool = call.pop("tool")
+        item = await self.call("host-a", tool, **call, consent=True, request_id=request,
+                               track_id=self.track["id"], text=REVISION, break_note="신청곡을 이어 듣습니다.")
+        self.assertTrue(self.event(item))
+
     async def test_listener_fallback_is_part_of_the_exact_reviewed_song(self):
         first = await self.draft(allow_station_music=True)
         info = await self.call(EDITOR, "radio_scripts", grant=self.event(first))

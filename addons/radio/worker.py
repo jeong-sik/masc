@@ -1115,16 +1115,21 @@ class RadioWorker:
                 and slot_end - now > HANDOVER_SECONDS
                 and not (self.air.stage_active_fn and self.air.stage_active_fn(ch.id, now))
                 and self.air.scripts.can_offer_panel_intro(ch, actor, exchange, now)):
+            required = ["text", "track_id", "break_note", "consent"]
+            request_hint = "For a listener pick, add request_id."
+            if st.station_music_choice_required:
+                required.append("allow_station_music")
+                request_hint = "For a listener pick, supply request_id instead of allow_station_music."
             channel_break["panel_song_intro"] = {
                 "suggested_call": {
                     "tool": "radio_speak", "channel": ch.id,
                     "thread_id": exchange["thread_id"], "no_reply": True,
                     "delivery": Delivery.SCRIPTED, "queue_revision": revision,
                 },
-                "required": ["text", "track_id", "break_note", "consent"],
+                "required": required,
                 "guidance": "If you choose music, verify a recording with radio_search first. "
                             "Answer the guest and introduce the song in the same text. "
-                            "Only promise it in this paired introduction. For a listener pick, add request_id.",
+                            f"Only promise it in this paired introduction. {request_hint}",
             }
         status = {
             "queue_revision": revision,

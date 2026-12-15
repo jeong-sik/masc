@@ -2200,7 +2200,8 @@ free, the host can use `channel.next_break.panel_song_intro` in
 `radio_status`. Its `suggested_call` identifies the conversation and queue
 revision. It reserves nothing. Verify the recording with `radio_search`,
 then supply consent, the track ID, and a single text that answers the guest
-and introduces the music. Include `request_id` for a listener pick. Until
+and introduces the music. If `required` lists `allow_station_music`, make
+the choice for an ordinary song. For a listener pick, supply `request_id` instead. Until
 approval there is no paired introduction to air. Put any promise of immediate
 playback in that introduction. Use a private `break_note` explaining what changed, what remains open or why
 the guest is unavailable. The reviewer reads `history[0].copy.break_note`.

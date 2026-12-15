@@ -31,7 +31,7 @@ in the selected window or invalid arguments.
 
 Usage:
     python3 scripts/measure-patchbay-head-stalls.py --base /srv/masc --until 2026-12-16T09:30:00+09:00
-    MASC_BASE_PATH=/srv/masc python3 scripts/measure-patchbay-head-stalls.py --since 2026-12-16T09:30:00+09:00
+    python3 scripts/measure-patchbay-head-stalls.py --base /srv/masc --since 2026-12-16T09:30:00+09:00
 """
 
 from __future__ import annotations
@@ -513,7 +513,7 @@ def render(report: Report) -> list[str]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--base", default=None, help="MASC base path (default: MASC_BASE_PATH)")
+    parser.add_argument("--base", default=None, help="MASC base path: the directory that contains .masc")
     parser.add_argument("--since", type=moment, default=None,
                         help="read lines from this UTC day or zoned time (default: the first day kept)")
     parser.add_argument("--until", type=moment, default=None,

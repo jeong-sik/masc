@@ -20,7 +20,7 @@ period before the change so the two can be compared.
 
 Usage:
     scripts/measure-keeper-denial-streaks.py --base /srv/masc --keeper sangsu --window 24
-    MASC_BASE_PATH=/srv/masc scripts/measure-keeper-denial-streaks.py --window 24   # every keeper
+    scripts/measure-keeper-denial-streaks.py --base /srv/masc --window 24   # every keeper
 """
 
 from __future__ import annotations
@@ -131,7 +131,7 @@ def scan(trajectory_dir: Path, since: float):
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--base", default=None, help="MASC base path (default: MASC_BASE_PATH)")
+    parser.add_argument("--base", default=None, help="MASC base path: the directory that contains .masc")
     parser.add_argument("--keeper", action="append", default=[])
     parser.add_argument("--window", type=float, default=24.0, help="hours")
     parser.add_argument("--top", type=int, default=5)

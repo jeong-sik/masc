@@ -33,7 +33,7 @@ daily series.
 
 Usage:
     scripts/measure-tool-efficiency.py --base-path /srv/masc --from-date 2026-11-01 --to-date 2026-11-05
-    MASC_BASE_PATH=/srv/masc scripts/measure-tool-efficiency.py --from-date 2026-11-01 --to-date 2026-11-05 --json-out artifacts/tool-efficiency/after.json
+    scripts/measure-tool-efficiency.py --base-path /srv/masc --from-date 2026-11-01 --to-date 2026-11-05 --json-out artifacts/tool-efficiency/after.json
 """
 
 from __future__ import annotations
@@ -590,7 +590,7 @@ def parse_day(raw: str) -> date:
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--base-path", default=None, help="directory that contains .masc; MASC_BASE_PATH when omitted")
+    parser.add_argument("--base-path", default=None, help="directory that contains .masc")
     parser.add_argument("--from-date", type=parse_day, required=True, help="first UTC day, YYYY-MM-DD")
     parser.add_argument("--to-date", type=parse_day, required=True, help="last UTC day, YYYY-MM-DD")
     parser.add_argument(

@@ -52,7 +52,7 @@ apart; the keeper tables can.
 
 Usage:
     scripts/measure-tool-roundtrips.py --base-path /srv/masc --date 2026-09-01
-    MASC_BASE_PATH=/srv/masc scripts/measure-tool-roundtrips.py --date 2026-09-01 --top 10
+    scripts/measure-tool-roundtrips.py --base-path /srv/masc --date 2026-09-01 --top 10
 """
 
 from __future__ import annotations
@@ -419,8 +419,7 @@ def main() -> int:
         "--base-path",
         default=None,
         help=(
-            "MASC base path; logs are read from <base-path>/.masc/tool_calls "
-            "(default: MASC_BASE_PATH)"
+            "MASC base path; logs are read from <base-path>/.masc/tool_calls"
         ),
     )
     parser.add_argument(

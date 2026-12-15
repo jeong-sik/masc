@@ -165,7 +165,9 @@ TOOL_SPECS = {
         "active stage cue, recent segments, open panel asks, panel_recap with the latest aired "
         "exchange, panel_thread with recent turns and panel_opening with the original completed exchange, "
         "reactions, and pending request counts. Use discussion=true at a panel cue to see the show, "
-        "opening, latest replies, private preparations and queue together before asking a follow-up.",
+        "opening, latest replies, private preparations and queue together. Use your own my_speech. "
+        "If channel.previous_exchange is present, notice where this conversation has already been. "
+        "Let the actual answer change what you do next, including whether to keep asking.",
         closed({"channel": STR, "discussion": BOOL, "queue_offset": {
             "type": "integer", "minimum": 0,
             "description": "Continue at channel.next_queue_offset while queue_revision is unchanged.",
@@ -235,7 +237,9 @@ TOOL_SPECS = {
     "radio_inbox": (
         "Read standby_offers with remaining_seconds and live or advance panel questions addressed to you. "
         "Answer host_text, the presenter's spoken line. The private question prompt may differ. "
-        "With include_history, follow the actual words in thread_history and revisit panel_opening. "
+        "Use show, your private my_speech and the conversation in thread_history. With history, "
+        "previous_exchange recalls your prior answer to these spoken words, when available. "
+        "Use it as context alongside panel_opening. A backchannel window never requires speech. "
         "An entry without started_at is still private preparation.",
         closed({"channel": STR, "include_history": BOOL, "question_offset": {
             "type": "integer", "minimum": 0,
@@ -243,10 +247,10 @@ TOOL_SPECS = {
         }}),
     ),
     "radio_panel_reply": (
-        "Panel guest tool: answer an open question once, including a preparation cue. For accept, supply consent=true "
-        "and natural spoken text (optionally passing callout_guest to toss the mic to a co-panelist "
-        "in 3-way banter). If the inbox offers a backchannel, you may add your own brief spoken "
-        "reaction timed from the question start. For decline, omit consent, speech and callout_guest.",
+        "Accept with consent=true and your own words or decline without speech, consent or callout_guest. "
+        "Your perspective, the show and what you just heard inform the answer. You may pass the mic via "
+        "callout_guest. Normally omit backchannel and listen. Only if offered and something specific moves "
+        "you to speak over the host, choose your own short reaction and at_ms from the question start.",
         closed({
             "ask_id": STR,
             "decision": {"type": "string", "enum": ["accept", "decline"]},
@@ -918,7 +922,11 @@ class RadioWorker:
         rt = self.air.realtime_status(now, station=st)
         ch_rt = rt["channels"].get(ch.id, {})
         recap = self.store.panel_recap(ch.id, slot_start, slot_end)
-        conversation = self._panel_thread(ch, now, recap, handover)
+        exchange = self._panel_exchange(ch, now, recap, handover)
+        conversation = [
+            keeper_segment(s)
+            for s in self.store.aired_thread_history(ch.id, exchange["thread_id"], THREAD_HISTORY_TURNS)
+        ] if exchange else []
         status = {
             "queue_revision": revision,
             "station": {
@@ -1032,7 +1040,7 @@ class RadioWorker:
         focus = {k: status["channel"][k] for k in (
             "id", "active_host", "show", "available_panelists", "panel_opening", "panel_recap",
             "panel_thread", "prepared_panel_decisions", "pending_panel_callout", "open_panel_asks",
-            "script_delivery", "prefer_auto_sources", "next_break", "pending_request_count", "now_playing",
+            "script_delivery", "prefer_auto_sources", "review_repeated_questions", "next_break", "pending_request_count", "now_playing",
             "remaining_track_seconds", "queued", "queued_count", "next_queue_offset",
         )}
         focus["preparable_panelists"] = (
@@ -1052,12 +1060,27 @@ class RadioWorker:
                         "can_prepare": self.air.question_preparing(ask, now),
                     })
         focus["preparing_panel_asks"] = preparing
+        if (exchange and actor is not None and actor == exchange["host"] and active_host in (None, actor)
+                and self.air.thread_current(exchange["thread_id"], ch, now)):
+            # On-demand channels can have a presenter without a scheduled host.
+            # Losing the microphone must not prevent a participant reading status.
+            try:
+                self.air._check_host_authority(st, ch, actor, now)
+            except ValueError:
+                pass
+            else:
+                focus["previous_exchange"] = self.store.previous_panel_answer(
+                    channel=ch.id, programme=self.air._programme_key(ch, now), thread_id=exchange["thread_id"],
+                    host=actor, guest=exchange["guest"], before_turn=exchange["turn_index"],
+                    prompt=None, words=exchange["question"], answer=exchange["answer"],
+                )
         return {"queue_revision": revision, "now": int(now), "my_active_shift": my_active_shift,
+                "my_speech": status["my_speech"],
                 "station": {"mode": status["station"]["mode"], "revision": st.revision}, "channel": focus}
 
-    def _panel_thread(self, ch: ChannelConfig, now: float, recap: dict | None,
-                      handover: dict | None) -> list[dict]:
-        """The latest aired turns of the latest exchange's conversation, oldest first.
+    def _panel_exchange(self, ch: ChannelConfig, now: float, recap: dict | None,
+                        handover: dict | None) -> dict | None:
+        """Identify the exchange shared by recent history and longer-term recall.
 
         Songs and spots push a conversation out of `recent`; the host reads
         it here, and the guest reads the same turns as `thread_history`.
@@ -1070,9 +1093,8 @@ class RadioWorker:
             prior = handover["panel_recap"] if handover else None
             exchange = prior["last_exchange"] if prior else None
             if exchange is None or not self.air.thread_current(exchange["thread_id"], ch, now):
-                return []
-        history = self.store.aired_thread_history(ch.id, exchange["thread_id"], THREAD_HISTORY_TURNS)
-        return [keeper_segment(s) for s in history]
+                return None
+        return exchange
 
     def _inbox_payload(self, actor: str | None, channel_id: str | None, include_history: bool,
                        *, question_offset: int = 0) -> dict:
@@ -1099,8 +1121,11 @@ class RadioWorker:
             try:
                 ch = st.channel(ask["channel"])
                 show, s_ts, e_ts = ch.current_show(now, tz)
-                show_info = show.to_public(s_ts, e_ts, st.credits) if show else {"title": ch.name}
+                # A guest gets the programme brief available in radio_status,
+                # while the host's private speech directions stay with the host.
+                show_info = show.to_keeper(s_ts, e_ts, st.credits) if show else {"title": ch.name}
                 if show and ask["host"] != show.host:
+                    show_info["host"] = ask["host"]
                     show_info["credit"] = st.participant_credit(ask["host"])
                 ch_name, ch_freq = ch.name, ch.frequency
             except ValueError:
@@ -1149,6 +1174,11 @@ class RadioWorker:
                 history = self.air.inbox_history(ask, now, preparing=preparing)
                 entry["thread_history"] = [keeper_segment(s) for s in history]
                 entry["panel_opening"] = self.store.panel_opening(ask["channel"], ask["thread_id"])
+                entry["previous_exchange"] = self.store.previous_panel_answer(
+                    channel=ask["channel"], programme=source["programme_key"], thread_id=ask["thread_id"],
+                    host=ask["host"], guest=ask["guest"], before_turn=ask["turn_index"],
+                    prompt=None, words=source["text"],
+                )
             items.append(entry)
         my_shift = self.air.active_shift(actor, now)
         standby_list = []

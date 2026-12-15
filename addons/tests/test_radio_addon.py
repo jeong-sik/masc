@@ -4058,6 +4058,23 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertEqual([(await self.finish_current())["speaker"] for _ in range(3)],
                          ["host-a", "guest-c", "host-a"])
 
+    async def test_offered_backchannel_never_supplies_or_synthesizes_a_reaction(self):
+        self.air.dialogue_voice = self.voice
+        turn = await self._question_during_music()
+        entry = await self._panel_inbox_entry(turn)
+        self.assertIn("backchannel", entry)
+        words = "악기가 아니라 숨을 들이마시는 소리였는데요."
+        rendered = list(self.voice.calls)
+        reply = await self._call_keeper("guest-c", "radio_panel_reply", {
+            "ask_id": entry["ask_id"], "decision": "accept", "consent": True, "text": words,
+        })
+        self.assertFalse(reply["isError"], reply)
+        self.assertNotIn("backchannel", reply["structuredContent"])
+        await asyncio.gather(*self.air.panel_mix.jobs)
+        self.assertEqual(self.voice.calls, [*rendered, ("guest-c", words)])
+        self.assertFalse(self.air.panel_mix.clips)
+        self.assertEqual(reply["structuredContent"]["segment"]["text"], words)
+
     async def test_only_the_invited_keeper_can_consent_to_a_backchannel(self):
         self.air.dialogue_voice = self.voice
         turn = await self._question_during_music()
@@ -7286,6 +7303,115 @@ models = ["runtime", "eleven_flash_v2_5"]
         redacted = (await status())["active_shift"]["previous_show_handover"]["panel_recap"]
         self.assertEqual((redacted["questions_started"], redacted["answers_started"]), (1, 0))
         self.assertIsNone(redacted["last_exchange"])
+
+    async def test_conversation_keeps_the_brief_and_each_speakers_own_direction(self):
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML.replace('title = "All-Day Main"', """
+  title = "All-Day Main"
+  audience = "처음 혼자 공연을 보러 온 사람"
+  lens = "공연을 마치고 집에 가는 길"
+  direction = "청취자가 떠오르는 기차역의 소리를 함께 찾는다."
+""") + """
+[participants.speech.host-a]
+direction = "Let the guest challenge your premise."
+[participants.speech.guest-c]
+direction = "Take the side of the sound engineer."
+""")
+        self.config.reload_strict()
+        asked = await self.ask_without_track()
+        entry = await self._panel_inbox_entry(asked)
+        host = (await self._call_keeper("host-a", "radio_status",
+                                       {"channel": "main", "discussion": True}))["structuredContent"]
+        self.assertEqual(entry["show"], host["channel"]["show"])
+        self.assertEqual(host["my_speech"], {"direction": "Let the guest challenge your premise."})
+        self.assertEqual(entry["my_speech"], {"direction": "Take the side of the sound engineer."})
+        self.assertNotIn(entry["my_speech"]["direction"], json.dumps(host))
+        self.assertNotIn(host["my_speech"]["direction"], json.dumps(entry))
+        public = json.dumps(self.air.public_on_air("main"), ensure_ascii=False)
+        for detail in (entry["show"]["direction"], entry["my_speech"]["direction"], host["my_speech"]["direction"]):
+            self.assertNotIn(detail, public)
+
+    async def test_guest_can_recall_an_earlier_answer_outside_the_recent_window(self):
+        self.disable_auto_dj()
+        first = await self.ask_without_track()
+        await self.answer_panel(first)
+        await self.finish_current()
+        await self.finish_current()
+        earlier = await self._prepared_followup(first, question="막차에서 무슨 소리가 들렸어요?")
+        reply = await self.answer_panel(earlier)
+        await self.finish_current()
+        await self.finish_current()
+        for i in range(THREAD_HISTORY_TURNS // 2 + 1):
+            turn = await self._prepared_followup(first, question=f"Another subject {i}?")
+            # Identical private instructions cannot stand in for an aired question.
+            self.assertIsNone((await self._panel_inbox_entry(turn))["previous_exchange"])
+            await self.air.panel_reply(actor="guest-c", ask_id=turn["panel_ask"]["ask_id"],
+                                       decision=ReplyDecision.ACCEPT, consent=True, text=f"Another reply {i}.")
+            await self.finish_current()
+            await self.finish_current()
+        current = await self._prepared_followup(first, question=earlier["voice_segment"]["text"])
+        entry = await self._panel_inbox_entry(current)
+        self.assertNotIn(reply["id"], [row["id"] for row in entry["thread_history"]])
+        previous = entry["previous_exchange"]
+        self.assertEqual(previous["ask_id"], earlier["panel_ask"]["ask_id"])
+        self.assertEqual((previous["question"], previous["answer"]), (entry["host_text"], reply["text"]))
+        self.assertNotIn(entry["question"], json.dumps(previous, ensure_ascii=False))
+        self.assertNotIn("previous_exchange", await self._panel_inbox_entry(current, history=False))
+        await self.air.panel_withdraw(actor="guest-c", ask_id=earlier["panel_ask"]["ask_id"])
+        self.assertIsNone((await self._panel_inbox_entry(current))["previous_exchange"])
+
+    async def test_on_demand_recall_belongs_to_the_actual_presenter(self):
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML.split("  [[channels.shows]]", 1)[0]
+                                 .replace('default_host = "host-a"', ''))
+        self.config.reload_strict()
+        self.disable_auto_dj()
+        first = await self.ask_without_track()
+        await self.answer_panel(first)
+        await self.finish_current()
+        await self.finish_current()
+        later = await self._prepared_followup(first, question="Anything else?")
+        await self.answer_panel(later)
+        await self.finish_current()
+        await self.finish_current()
+        for actor in ("host-a", "host-b", "guest-c"):
+            result = await self._call_keeper(actor, "radio_status", {"channel": "main", "discussion": True})
+            self.assertFalse(result["isError"], result)
+            channel = result["structuredContent"]["channel"]
+            self.assertIsNone(channel["active_host"])
+            if actor == "host-a":
+                self.assertEqual(channel["previous_exchange"]["ask_id"], first["panel_ask"]["ask_id"])
+            else:
+                self.assertNotIn("previous_exchange", channel)
+        op = await self._call_op("radio_status", {"channel": "main", "discussion": True})
+        self.assertNotIn("previous_exchange", op["structuredContent"]["result"]["channel"])
+
+    async def test_host_sees_an_earlier_exchange_when_an_answer_recurs_under_another_question(self):
+        self.disable_auto_dj()
+        async def discussion(actor):
+            result = await self._call_keeper(actor, "radio_status", {"channel": "main", "discussion": True})
+            self.assertFalse(result["isError"], result)
+            return result["structuredContent"]["channel"]
+
+        first = await self.ask_without_track()
+        await self.answer_panel(first)
+        await self.finish_current()
+        await self.finish_current()
+        self.assertIsNone((await discussion("host-a"))["previous_exchange"])
+        changed = await self._prepared_followup(first, question="What did you hear next?")
+        self.assertIsNone((await self._panel_inbox_entry(changed))["previous_exchange"])
+        await self.answer_panel(changed)
+        await self.finish_current()
+        await self.finish_current()
+        host = await discussion("host-a")
+        earlier = host["previous_exchange"]
+        self.assertEqual(earlier["ask_id"], first["panel_ask"]["ask_id"])
+        self.assertNotEqual(earlier["question"], host["panel_recap"]["last_exchange"]["question"])
+        self.assertEqual(earlier["answer"], host["panel_recap"]["last_exchange"]["answer"])
+        self.assertNotIn("previous_exchange", await discussion("guest-c"))
+        self.assertNotIn("previous_exchange", self.air.public_on_air("main"))
+        await self.air.panel_withdraw(actor="guest-c", ask_id=first["panel_ask"]["ask_id"])
+        self.assertIsNone((await discussion("host-a"))["previous_exchange"])
+        another = await self.ask_without_track()
+        self.assertIsNone((await self._panel_inbox_entry(another))["previous_exchange"])
 
     async def test_panel_opening_survives_followups_but_never_overrides_consent(self):
         async def status():

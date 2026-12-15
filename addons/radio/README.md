@@ -165,6 +165,17 @@ participating Keepers through Patchbay cables.
   `radio_inbox` returns up to 25 questions with live questions first.
   Pass a non-null `next_question_offset` as `question_offset` with the same
   channel filter. Read from the start again after a reply or a new cue.
+  When a page exceeds the negotiated MCP reply size, the next offset follows
+  the last complete invitation that fits. Follow it even for a short page.
+  The discussion view includes the caller's own `my_speech`. Invited guests
+  receive the show's editorial brief, including its audience and lens.
+  With history enabled, an inbox entry's `previous_exchange` recalls the
+  latest completed pair for the same spoken question. For the presenter,
+  `channel.previous_exchange` in the discussion view also covers the same
+  answer to a different question. These references use the same programme,
+  thread and two speakers. Private prompts are excluded from matching.
+  A match is context for the speaker. Only `review_repeated_questions`
+  routes repeated questions to the configured editorial desk.
   Both the channel and each inbox question with history requested carry
   `panel_opening` for that thread. The first question and answer remain
   available alongside recent turns, even after the opening scrolls out.
@@ -1328,7 +1339,10 @@ own pauses, playout clock and network also affect the audible gap.
 
 With `--prepare-panel` and a dialogue model for the speaker, a prepared answer uses
 an 80 ms lead and a 160 ms tail. An immediate return to the host in the
-same thread uses an 80 ms lead. With FFmpeg the invited Keeper can include an optional
+same thread uses an 80 ms lead. Listening through the question is a complete
+choice. Omit the reaction to synthesize just the main answer. The guest chooses
+whether a particular moment merits speaking over the host.
+With FFmpeg the invited Keeper can include an optional
 `backchannel` object with their own `text` and `at_ms` from the start of
 the question recording when the inbox offers it. The two parts share the
 480-character allowance. The main answer commits first. The separate

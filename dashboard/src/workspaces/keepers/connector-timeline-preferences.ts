@@ -1,3 +1,4 @@
+import { flows, outcomes } from './connector-timeline-labels'
 import { githubSlug } from './connector-github-identity'
 import { useState } from 'react'
 import { isSecretJsonValue } from '../../components/primitives/structured-payload'
@@ -52,7 +53,7 @@ export function rememberedScope(key: string): Pick<ActivityScope, 'group' | 'ser
         return { group, service: 'webhook', key }
       }
       // Binding keys store an installation ID in the same slot.
-      const service = group === 'tenant' || group === 'project' ? parts[1] ?? undefined : undefined
+      const service = group === 'tenant' || group === 'account' || group === 'project' ? parts[1] ?? undefined : undefined
       const slug = group === 'project' && service === 'github' ? githubSlug(parts[2]) : null
       return { group, service, key: slug ? activityScope('project', slug, service).key : key }
     }
@@ -78,14 +79,13 @@ const storedView = Schema.decodeUnknownSync(Schema.Struct({
   patches: Schema.optionalWith(Schema.Literal('all', 'hidden'), { default: () => 'all' as const }),
   rawTools: Schema.optionalWith(Schema.Literal('all', 'hidden'), { default: () => 'all' as const }),
   filters: Schema.Struct({
-    flow: Schema.optional(Schema.Literal('in', 'out', 'tool', 'patch', 'decision')),
+    flow: Schema.optional(Schema.declare((id): id is keyof typeof flows => typeof id === 'string' && Object.hasOwn(flows, id))),
     keepers: ids, services: ids,
     scopes: Schema.optional(Schema.Array(identifier.pipe(Schema.filter(value => !!rememberedScope(value))))),
     hour: Schema.optional(Schema.Int.pipe(Schema.between(0, 23))),
     from: day, to: day, recentDays: Schema.optional(Schema.Literal(1, 7, 30)),
     tool: Schema.optional(identifier),
-    outcome: Schema.optional(Schema.Literal('succeeded', 'failed', 'deferred', 'unsettled', 'malformed', 'signal', 'pending', 'attention',
-      'waiting', 'answered', 'withdrawn', 'approved', 'rejected', 'judging', 'queued', 'expired', 'interrupted')),
+    outcome: Schema.optional(Schema.declare((id): id is keyof typeof outcomes => typeof id === 'string' && Object.hasOwn(outcomes, id))),
     oldest: Schema.optional(Schema.Boolean),
   }),
 }), { onExcessProperty: 'ignore' })

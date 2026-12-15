@@ -3,11 +3,12 @@ import {
   type ChangeEvent, type ReactNode,
 } from 'react'
 import {
-  Columns3, PanelsLeftBottom, PanelTopClose, PanelTopOpen, ListChecks, ArrowDownLeft, ArrowUpRight, ArrowDownWideNarrow, Cable, Check, ChevronDown, Clock3, FileCode2, Layers3, List, ListFilter, PanelsTopLeft, Search, Users, Webhook, Wrench, X,
+  BellRing, Columns3, PanelsLeftBottom, PanelTopClose, PanelTopOpen, ListChecks, ArrowDownLeft, ArrowUpRight, ArrowDownWideNarrow, Cable, Check, ChevronDown, Clock3, FileCode2, Layers3, List, ListFilter, PanelsTopLeft, Search, Users, Webhook, Wrench, X,
 } from 'lucide-react'
 import { html } from '../../lib/html'
 import type { ConnectorTimelineTarget } from '../../routes/paths'
-import { outcomes, ServiceMark, TimelineEvent } from './connector-timeline-event'
+import { flows, outcomes } from './connector-timeline-labels'
+import { ServiceMark, TimelineEvent } from './connector-timeline-event'
 import { WorkTimeline, useConnectorWork } from './connector-work-view'
 import { TimelineColumns, type ColumnMode, type TimeScale, type TimelineAccounts } from './connector-timeline-columns'
 import { decisionStates } from './connector-decision-model'
@@ -21,13 +22,11 @@ import { useDeliverySummaries } from './connector-webhook-receipt'
 import './connector-timeline.css'
 import './connector-timeline-results.css'
 
-const choicesByFlow = [
-  { id: 'in', label: '수신', Icon: ArrowDownLeft },
-  { id: 'out', label: '발신', Icon: ArrowUpRight },
-  { id: 'tool', label: '도구 호출', Icon: Wrench },
-  { id: 'patch', label: '패치', Icon: Cable },
-  { id: 'decision', label: '결정', Icon: ListChecks },
-] as const
+const flowIcons = {
+  in: ArrowDownLeft, out: ArrowUpRight, tool: Wrench, patch: Cable, decision: ListChecks, change: BellRing,
+}
+const choicesByFlow = (Object.keys(flows) as (keyof typeof flows)[])
+  .map(id => ({ id, label: flows[id], Icon: flowIcons[id] }))
 
 const dateLabel = new Intl.DateTimeFormat('ko-KR', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' })
 type RenderResult = (row: TimelineCall) => ReactNode
@@ -402,7 +401,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     const label = scope ? scopeName(scope, services) : `${group ? scopeGroups[group] : '범위'} · 목록 밖 ${index + 1}`
     return { key, label, channel, event: group === 'eventSource', webhook: group === 'installation' || group === 'binding' || group === 'eventSource' }
   })
-  const canMatchReceipts = filters.flow !== 'decision' && filters.flow !== 'tool' && filters.flow !== 'patch'
+  const canMatchReceipts = (!filters.flow || filters.flow === 'in' || filters.flow === 'out')
     && (!filters.tool || filters.tool.startsWith('receipt:'))
     && (!filters.outcome || ['succeeded', 'failed', 'unsettled'].includes(filters.outcome))
   const canPageReceipts = moreReceipts && canMatchReceipts
@@ -508,7 +507,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
             <button type="button" aria-label="전체 활동" aria-pressed=${!filters.flow} onClick=${() => patch({ flow: undefined })}>
               전체 <small>${Object.values(directions).reduce((sum, n) => sum + n, 0).toLocaleString()}</small>
             </button>
-            ${choicesByFlow.filter(({ id }) => !personal || id !== 'patch').map(({ id, label, Icon }) => html`
+            ${choicesByFlow.filter(({ id }) => !personal || (id !== 'patch' && id !== 'change')).map(({ id, label, Icon }) => html`
               <button type="button" key=${id} aria-label=${label} aria-pressed=${filters.flow === id}
                 onClick=${() => patch({ flow: filters.flow === id ? undefined : id })}>
                 <${Icon} size=${15} aria-hidden="true" />${label} <small>${directions[id].toLocaleString()}</small>
@@ -573,7 +572,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
             <select aria-label="활동 상태" value=${filters.outcome ?? ''} onChange=${(e: ChangeEvent<HTMLSelectElement>) =>
               patch({ outcome: (input(e) || undefined) as TimelineOutcome | undefined })}>
               <option value="">모든 상태</option>
-              ${Object.entries(outcomes).map(([id, name]) => html`<option key=${id} value=${id}>${name}</option>`)}
+              ${Object.entries(outcomes).filter(([id]) => !personal || id !== 'observed').map(([id, name]) => html`<option key=${id} value=${id}>${name}</option>`)}
             </select>
             ${(tools.size > 1 || filters.tool) && html`
               <select aria-label="작업" value=${filters.tool ?? ''} onChange=${(e: ChangeEvent<HTMLSelectElement>) =>

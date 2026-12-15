@@ -96,6 +96,21 @@ export interface TimelinePatch {
   readonly search: string
 }
 
+export interface TimelineChange {
+  readonly flow: 'change'
+  readonly id: string
+  readonly keeper: string
+  readonly connection: Pick<IdentityConnection, 'providerId' | 'providerLabel'>
+  readonly operation: string
+  readonly outcome: 'observed'
+  readonly seq: number
+  readonly ts: number
+  readonly instant: Date
+  readonly day: string
+  readonly scopes: readonly ActivityScope[]
+  readonly search: string
+}
+
 // Keep the canonical request when the display is grouped with its service.
 // The original object is the write guard for the current decision snapshot.
 type DisplayDecision = TimelineDecision & {
@@ -104,11 +119,12 @@ type DisplayDecision = TimelineDecision & {
   readonly operationKey?: string
   readonly toolName?: string
 }
-export type TimelineRow = TimelineReceipt | TimelineCall | TimelineCallSummary | TimelinePatch | DisplayDecision
+export type TimelineRow = TimelineReceipt | TimelineCall | TimelineCallSummary | TimelinePatch | TimelineChange | DisplayDecision
 export type TimelineOutcome = TimelineRow['outcome']
 
 export function rowKeeper(row: TimelineRow): string | null {
   switch (row.flow) {
+    case 'change':
     case 'decision': return row.keeper
     case 'tool': return row.entry.keeper
     case 'in':
@@ -125,6 +141,7 @@ function operationKey(row: TimelineRow) {
     case 'out': return 'receipt:' + row.receipt.kind
     // Patch signals and deliveries use the status picker. They are not
     // individual operations a Keeper can run.
+    case 'change':
     case 'patch': return null
   }
 }
@@ -135,6 +152,7 @@ function timestamp(row: TimelineRow) {
     case 'tool': return row.entry.ts
     case 'in':
     case 'out':
+    case 'change':
     case 'patch': return row.ts
   }
 }
@@ -304,7 +322,7 @@ export function timelineOptions<T extends TimelineRow>(rows: readonly T[], filte
   // The clock is a facet of the current selection. Keep its other hours
   // visible while narrowing the list, including midnight (0).
   const hours = Array<number>(24).fill(0)
-  const directions: Record<Flow, number> = { in: 0, out: 0, tool: 0, patch: 0, decision: 0 }
+  const directions: Record<Flow, number> = { in: 0, out: 0, tool: 0, patch: 0, decision: 0, change: 0 }
   let total = 0
   let hiddenPatches = 0
   for (const row of rows) {

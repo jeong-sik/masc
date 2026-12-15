@@ -7,6 +7,7 @@ import type { KeeperToolCallEntry } from './types'
 
 export const scopeGroups = {
   tenant: '워크스페이스 · 서버',
+  account: '연결 계정',
   project: '프로젝트',
   installation: 'Webhook 설치',
   binding: 'Webhook 연결',

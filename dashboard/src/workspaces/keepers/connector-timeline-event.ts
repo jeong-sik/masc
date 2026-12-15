@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowDownLeft, ArrowUpRight, Cable, CircleCheck, CircleDashed, CircleMinus, CircleX, Clock3, FileCode2, FormInput, MessageCircleQuestion, Settings2, ShieldCheck, Timer, Webhook } from 'lucide-react'
+import { ArrowDownLeft, ArrowUpRight, BellRing, Cable, CircleCheck, CircleDashed, CircleMinus, CircleX, Clock3, FileCode2, FormInput, MessageCircleQuestion, Settings2, ShieldCheck, Timer, Webhook } from 'lucide-react'
 import { html } from '../../lib/html'
 import { addonSettingsPath, entityPath, keeperToolsPath, patchbayPath, ROUTE, settingsConnectorsPath } from '../../routes/paths'
 import { KeeperBadge } from '../../components/keeper-badge'
@@ -7,24 +7,18 @@ import { IdentityMark } from '../../components/common/identity-mark'
 import { isOperatorKeeper } from './keeper-access'
 import type { IdentityConnectionState } from './keeper-identity-connections'
 import { DecisionPanel } from './connector-decision-panel'
-import { decisionStates } from './connector-decision-model'
+import { outcomes } from './connector-timeline-labels'
 import type { DecisionControls } from './connector-decision-read'
 import { ACTIVITY_DETAIL_LABELS } from './external-activity'
 import { receiptStatus, rowKeeper, type TimelineCall, type TimelineFilters, type TimelineOutcome, type TimelineRow } from './connector-timeline-model'
 import { WebhookReceiptRow, type useDeliverySummaries } from './connector-webhook-receipt'
 import { scopeIcons, scopeName } from './connector-timeline-facets'
 
-export const outcomes = {
-  ...decisionStates,
-  succeeded: '완료', failed: '실패', deferred: '보류', unsettled: '미확정', malformed: '상태 확인 불가',
-  signal: '마지막 신호', pending: 'Keeper 큐에 남음', attention: '전하지 않음',
-} satisfies Record<TimelineOutcome, string>
-
 const outcomeIcon = {
   waiting: Clock3, judging: CircleDashed, queued: Clock3, answered: CircleCheck, approved: CircleCheck,
   succeeded: CircleCheck, failed: CircleX, malformed: CircleX, rejected: CircleX, expired: Clock3,
   withdrawn: CircleMinus, interrupted: CircleMinus, deferred: Clock3, unsettled: CircleDashed,
-  pending: Clock3, attention: CircleMinus,
+  pending: Clock3, attention: CircleMinus, observed: BellRing,
 } satisfies Record<Exclude<TimelineOutcome, 'signal'>, typeof Clock3>
 
 export function ServiceMark({ id, label }: { id: string; label: string }) {
@@ -89,11 +83,12 @@ export function TimelineEvent({ row, services, names, state, personal, compact, 
   const label = connection.providerLabel
   const settings = personal ? null : row.flow === 'tool' && isOperatorKeeper(row.source.ownership)
     ? keeperToolsPath(row.source.name, connection.providerId)
+    : row.flow === 'change' ? keeperToolsPath(row.keeper, row.connection.providerId)
     : receipt?.service === 'webhook' ? addonSettingsPath(receipt.installation)
       : receipt ? settingsConnectorsPath({ connector: receipt.service, keeper: receipt.keeper }) : null
-  const settingsTitle = row.flow === 'tool' ? '도구 설정' : receipt?.service === 'webhook' ? 'Webhook 설정' : '메신저 설정'
+  const settingsTitle = row.flow === 'tool' || row.flow === 'change' ? '도구 설정' : receipt?.service === 'webhook' ? 'Webhook 설정' : '메신저 설정'
   const status = receipt ? receiptStatus[receipt.state] : row.flow === 'patch' ? row.status
-    : row.flow === 'decision' ? outcomes[outcome] : '호출 ' + outcomes[outcome]
+    : row.flow === 'decision' || row.flow === 'change' ? outcomes[outcome] : '호출 ' + outcomes[outcome]
   const request = row.flow === 'decision' && row.request?.connection.providerId !== connection.providerId
     ? row.request : undefined
   const Outcome = outcome !== 'signal' && outcomeIcon[outcome]
@@ -150,6 +145,7 @@ export function TimelineEvent({ row, services, names, state, personal, compact, 
           ${receipt?.label && receipt.service !== 'webhook' && html`
             <span className="ct-destination"><bdi>#${receipt.label}</bdi></span>`}
           ${row.flow === 'patch' && html`<bdi className="ct-destination">${row.cableId}</bdi>`}
+          ${row.flow === 'change' && html`<small className="ct-change-seq" title="이 구독에서 받은 순서">MCP · #${row.seq}</small>`}
           ${row.flow === 'patch' && html`<a className="ct-webhook-link ct-patch-open" href=${'#' + patchbayPath(row.patchId)}
             aria-label=${row.patchId + ' 패치 열기'}>패치 열기</a>`}
           ${receipt?.service === 'webhook' && receipt.detail && html`

@@ -3068,6 +3068,15 @@ class RadioStore:
 
     # ---- Listener Requests & Reactions ----
 
+    def pending_request_tracks(self, channel: str) -> set[str]:
+        """Never spend a requested recording as unattended filler."""
+        rows = self.db.execute(
+            """SELECT DISTINCT track_id FROM listener_requests
+               WHERE channel=? AND status=? AND track_id IS NOT NULL""",
+            (channel, RequestStatus.PENDING.value),
+        )
+        return {row["track_id"] for row in rows}
+
     def has_pending_listener_request(self, channel: str, *, since: float | None = None) -> bool:
         """A queued answer keeps its place even for an earlier request."""
         return self.db.execute(

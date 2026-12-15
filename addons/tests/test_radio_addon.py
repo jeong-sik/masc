@@ -5571,6 +5571,166 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertIsNotNone(self.store.current_segment("main"))
         self.assertNotEqual(second, self.air.queue_revision("host-a", "main", self.now))
 
+    def _request_wait(self, seconds):
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML.replace(
+            "[station]", f"[station]\nrequest_hold_seconds = {seconds}", 1,
+        ))
+        self.config.reload_strict()
+
+    async def test_request_hold_releases_a_booking_but_keeps_the_host_and_panel_cue(self):
+        self.now = _kst_ts(16, 30) - 8
+        self._request_wait(90)
+        self._with_campaign()
+        self.air.prepare_panel = True
+        ch = self.config.station.channel("main")
+        request = self.store.add_listener_request(channel=ch.id, listener_name="L",
+                                                  query_text="Still listening", now=self.now - 89)
+        await self.air.tick()
+        self.assertEqual(self.air._panel_cue(ch, "host-a", self.now, self.now), {"check_requests": True})
+        self.assertNotEqual(self.store.current_segment(ch.id)["title"], "Campaign")
+        campaign = await self.finish_current()
+        self.assertEqual(campaign["title"], "Campaign")
+        self.assertEqual(self.store.get_listener_request(request["id"]), request)
+        self.assertEqual(self.air.next_break(ch, self.now)["state"], "listener_request")
+        self.assertEqual(self.air._panel_cue(ch, "host-a", self.now, self.now),
+                         {"check_requests": True, "prepare_panel": True})
+
+    async def test_request_hold_a_new_request_preempts_the_old_preview(self):
+        self.now = _kst_ts(16, 30) - 8
+        self._request_wait(90)
+        self._with_campaign()
+        st = self.config.station
+        ch = st.channel("main")
+        self.store.add_listener_request(channel=ch.id, listener_name="L", query_text="Earlier", now=self.now - 91)
+        await self.air.tick()
+        self.assertEqual(self.air.breaks.upcoming[ch.id].clip.title, "Campaign")
+        current = self.store.current_segment(ch.id)
+        self.store.add_listener_request(channel=ch.id, listener_name="L", query_text="New", now=self.now)
+        self.assertIsNone(self.air.next_station_voice(ch, st, self.now, current))
+        await self.finish_current()
+        self.assertIsNone(self.store.last_station_slot(ch.id))
+        self.assertEqual(self.store.count_pending_requests(ch.id), 2)
+
+    async def test_request_hold_keeps_a_queued_reply_until_it_airs(self):
+        self._request_wait(90)
+        ch = self.config.station.channel("main")
+        request = self.store.add_listener_request(channel=ch.id, listener_name="L",
+                                                  query_text="Earlier", now=self.now - 91)
+        await self.air.play_track(actor="host-a", track_id=self.track["id"])
+        self.assertFalse(self.air.listener_has_priority(ch, self.now, for_fill=True))
+        await self.air.speak(actor="host-a", consent=True, text="Checking that version.",
+                             request_id=request["id"])
+        self.assertTrue(self.air.listener_has_priority(ch, self.now, for_fill=True))
+        self.assertEqual(self.store.get_listener_request(request["id"])["status"], "pending")
+        self.assertEqual((await self.finish_current())["text"], "Checking that version.")
+
+    async def test_request_hold_expires_at_the_cut_and_keeps_the_check_request_cue(self):
+        self.now = _kst_ts(16, 30)
+        self._request_wait(90)
+        self._with_campaign()
+        self.air.prepare_panel = True
+        ch = self.config.station.channel("main")
+        self.store.add_listener_request(channel=ch.id, listener_name="L", query_text="Earlier", now=self.now - 90)
+        self.assertTrue(self.air.listener_has_priority(ch, self.now - .01, for_fill=True))
+        self.assertFalse(self.air.listener_has_priority(ch, self.now, for_fill=True))
+        self.assertEqual(self.air._panel_cue(ch, "host-a", self.now, self.now),
+                         {"check_requests": True, "prepare_panel": True})
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment(ch.id)["title"], "Campaign")
+
+    async def test_request_hold_carryover_recording_owns_the_cut_even_without_a_limit(self):
+        self.now = _kst_ts(16, 30) - 8
+        self._with_campaign()
+        ch = self.config.station.channel("main")
+        _, start, _ = ch.current_show(self.now, self.config.station.tz())
+        request = self.store.add_listener_request(channel=ch.id, listener_name="L",
+                                                  query_text="Last show", now=start - 1)
+        await self.air.tick()
+        self.assertEqual(self.air.breaks.upcoming[ch.id].clip.title, "Campaign")
+        synthesize = self.voice.synthesize
+
+        async def during_speech(*args, **kwargs):
+            await self.finish_current()
+            self.assertIsNone(self.store.last_station_slot(ch.id))
+            return await synthesize(*args, **kwargs)
+
+        self.voice.synthesize = during_speech
+        result = await self.air.speak(actor="host-a", consent=True, text="About that song.",
+                                      request_id=request["id"])
+        self.assertEqual((await self.finish_current())["id"], result["voice_segment"]["id"])
+
+    async def test_request_hold_carryover_recording_holds_both_priority_checks(self):
+        self._request_wait(90)
+        ch = self.config.station.channel("main")
+        _, start, _ = ch.current_show(self.now, self.config.station.tz())
+        request = self.store.add_listener_request(channel=ch.id, listener_name="L",
+                                                  query_text="Last show", now=start - 1)
+        self.assertFalse(self.air.listener_has_priority(ch, self.now))
+        synthesize = self.voice.synthesize
+
+        async def during_speech(*args, **kwargs):
+            self.assertTrue(self.air.listener_has_priority(ch, self.now, for_fill=True))
+            self.assertTrue(self.air.listener_has_priority(ch, self.now))
+            return await synthesize(*args, **kwargs)
+
+        self.voice.synthesize = during_speech
+        await self.air.speak(actor="host-a", consent=True, text="A reply.", request_id=request["id"])
+
+    async def test_request_hold_protects_a_live_answer_at_the_cut_during_synthesis(self):
+        self.now = _kst_ts(16, 30) - 8
+        self._request_wait(90)
+        self._with_campaign()
+        await self.air.tick()
+        self.now += 5
+        request = self.store.add_listener_request(channel="main", listener_name="L",
+                                                  query_text="At the desk", now=self.now - 89)
+        synthesize = self.voice.synthesize
+
+        async def during_speech(*args, **kwargs):
+            await self.finish_current()
+            self.assertIsNone(self.store.last_station_slot("main"))
+            return await synthesize(*args, **kwargs)
+
+        self.voice.synthesize = during_speech
+        result = await self.air.speak(actor="host-a", consent=True, text="Let's talk about it.",
+                                      request_id=request["id"])
+        self.assertEqual((await self.finish_current())["id"], result["voice_segment"]["id"])
+
+    async def test_request_hold_releases_the_booth_when_live_synthesis_is_cancelled(self):
+        self._request_wait(90)
+        self._add_breaks()
+        await self.air.tick()
+        request = self.store.add_listener_request(channel="main", listener_name="L",
+                                                  query_text="At the desk", now=self.now - 98)
+        ch = self.config.station.channel("main")
+        started = asyncio.Event()
+
+        async def during_speech(*args, **kwargs):
+            started.set()
+            await asyncio.Future()
+
+        self.voice.synthesize = during_speech
+        task = asyncio.create_task(self.air.speak(actor="host-a", consent=True, text="Let's talk about it.",
+                                                  request_id=request["id"]))
+        try:
+            await asyncio.wait_for(started.wait(), 5)
+            self.assertTrue(self.air.listener_has_priority(ch, self.now, for_fill=True))
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        self.assertFalse(self.air.listener_has_priority(ch, self.now, for_fill=True))
+        self.assertEqual(self.store.get_listener_request(request["id"])["status"], "pending")
+
+    def test_request_hold_is_opt_in_for_scheduled_programmes(self):
+        from dataclasses import replace
+        ch = self.config.station.channel("main")
+        self.store.add_listener_request(channel=ch.id, listener_name="L", query_text="Long ago", now=self.now - 900)
+        self.assertTrue(self.air.listener_has_priority(ch, self.now, for_fill=True))
+        self._request_wait(90)
+        self.assertTrue(self.air.listener_has_priority(replace(ch, shows=()), self.now, for_fill=True))
+        self.assertTrue(self.air.listener_has_priority(ch, self.now))
+        self.assertFalse(self.air.listener_has_priority(ch, self.now, for_fill=True))
+
     async def test_carryover_stays_in_the_inbox_while_the_new_show_airs_a_campaign(self):
         self.now = _kst_ts(16, 30) - 8
         self._with_campaign()

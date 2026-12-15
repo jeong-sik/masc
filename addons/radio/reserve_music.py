@@ -172,7 +172,7 @@ class MusicReserve:
             return None
         turn = air._host_turns.get(ch.id)
         if ((turn and turn.lock.locked()) or (air.stage_active_fn and air.stage_active_fn(ch.id, now))
-                or air.store.next_queued(ch.id) or air.listener_has_priority(ch, now)
+                or air.store.next_queued(ch.id) or air.listener_has_priority(ch, now, for_fill=True)
                 or (st.one_song_ahead and air.scripts.next_song_reserved(ch.id))
                 or air.store.count_open_panel_asks(ch.id) or air.store.panel_pickup_pending(ch.id, key)):
             return None
@@ -184,8 +184,11 @@ class MusicReserve:
 
     @staticmethod
     def _held(air, channel, now):
+        reserved = air.scripts.pending_tracks(channel, now)
+        if air.config.station.request_hold_seconds:
+            reserved = reserved | air.store.pending_request_tracks(channel)
         return used_in_rotation(air.store, air.config.station, air.breaks, channel, now,
-                                reserved=air.scripts.pending_tracks(channel, now), include_today=True).catalog
+                                reserved=reserved, include_today=True).catalog
 
     @staticmethod
     def _playable(air, ids):

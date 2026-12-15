@@ -1124,6 +1124,18 @@ be present. A report must finish within five minutes of retrieval. A ready
 weather report goes first. Queued items, guest exchanges, requests and timed
 promotions retain their priority. Removing the file withdraws unplayed reports.
 
+A scheduled station can set `request_hold_seconds = 180` under `[station]`
+to resume timed spots, reports and eligible reserve songs after three minutes
+if a request still has no reply in progress. Each new arrival gets its own
+wait. Zero keeps the current programme's priority for the whole slot. The
+maximum is 3600 seconds. Channels without a schedule keep their usual priority.
+The request remains pending and visible to its presenter, even when the
+panel preparation and request reminders appear together. Replies in review,
+revision, live synthesis or the queue still take priority over station filler.
+With a positive hold, reserve music skips recordings explicitly selected in
+pending requests, including known equivalents. The presenter still handles
+free-text requests. Reserve music never marks a request as answered.
+
 ### National and local weather
 
 Weather is optional. A live station with an approved break library can put a

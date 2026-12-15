@@ -1,0 +1,9 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted laws for named Keeper walks that patch cables run
+;; (proofs/patch_walk/PatchWalkLaws.v).
+
+(library
+ (name masc_patch_walk_laws)
+ (public_name masc.patch_walk_laws)
+ (wrapped false))

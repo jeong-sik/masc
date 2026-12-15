@@ -613,21 +613,6 @@ export interface RuntimeProbePayload {
   }
 }
 
-export type FusionTopology =
-  | 'simple'
-  | 'refine'
-  | 'conditional'
-  | 'judge_of_judges'
-  | 'staged_judge_of_judges'
-
-export const FUSION_TOPOLOGIES: readonly { readonly value: FusionTopology; readonly label: string }[] = [
-  { value: 'simple', label: 'Simple' },
-  { value: 'refine', label: 'Refine' },
-  { value: 'conditional', label: 'Conditional' },
-  { value: 'judge_of_judges', label: 'Judge of Judges' },
-  { value: 'staged_judge_of_judges', label: 'Staged Judge of Judges' },
-]
-
 export interface ToolMetricStat {
   readonly call_count: number
   readonly failure_count: number

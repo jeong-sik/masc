@@ -443,6 +443,8 @@ describe('Proposal A+ Shell components', () => {
       ['provider quota', '/observability/quotas'],
       ['microphone', '/account/profile'],
       ['패치베이', '/lanes?view=patchbay'],
+      ['Fusion', '/lanes?view=patchbay'],
+      ['퓨전', '/lanes?view=patchbay'],
       ['디스크', '/observability/sandboxes?section=storage'],
       ['설정 페일오버', '/settings?section=routing'],
     ] as const) {

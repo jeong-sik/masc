@@ -71,6 +71,13 @@ describe('Proposal A+ declarative router & RBAC manifest', () => {
       entityTab: 'chat',
       defaultProvenance: 'LIVE SSE',
     })
+    for (const path of ['/runtime/lanes?mode=fusion', '#/observability/model-lanes?mode=Fusion']) {
+      expect(resolveRoute(path)).toMatchObject({
+        workspace: 'lanes',
+        subroute: 'workflows',
+        query: { view: 'patchbay' },
+      })
+    }
     expect(resolveRoute('/runtime/lanes?mode=exact')).toMatchObject({
       path: '/observability/model-lanes',
       workspace: 'observability',

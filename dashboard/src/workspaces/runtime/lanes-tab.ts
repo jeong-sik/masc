@@ -1,17 +1,4 @@
-/**
- * Runtime L1 Tab 3: Lanes & Exact Output
- *
- * - Clean flat top segmented mode: `Failover | Exact Output | Fusion` (zero 4-row filter stack).
- * - Failover: Virtualized DataTable of active vs outside-lane probes (/api/v1/runtime/resolved,
- *   Query.runtimeProbe via Relay GraphQL) — zero horizontal overflow at 1440px, <1,000 DOM even with
- *   200+ probes! Plus inline default route & keeper assignment (POST /api/v1/runtime/config/{routing,assignment}).
- * - Exact Output: Virtualized GET /api/v1/dashboard/exact-lane-runs (filterable by
- *   exact_output | task_verification | goal_verification, cursor pagination) + click opens
- *   read-only onInspect Quick-Peek Drawer showing slot observations, schema status, and raw payload
- *   (/api/v1/dashboard/exact-lane-runs/:run_id).
- * - Fusion: /api/v1/dashboard/fusion-runs + Fusion launch modal (POST /api/v1/keepers/:k/fusion,
- *   strictly closed topology union Simple | Refine | Conditional | Judge_of_judges | Staged_judge_of_judges).
- */
+/** Model routing, runtime probes and exact-output run history. */
 
 import { html } from '../../lib/html'
 import { useManualTabs } from '../../components/primitives/use-manual-tabs'
@@ -32,7 +19,6 @@ import type { LanesTabRuntimeConfigRawQuery } from '../../__generated__/LanesTab
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { err, ok, type Result } from '../../lib/result'
 import {
-  apiGet,
   apiMutate,
   authSession,
   canAccessAdmin,
@@ -42,7 +28,6 @@ import {
   formatObserved,
   isEpochCurrent,
   markViewSynced,
-  observerConnected,
   resourceCache,
   sessionEpoch,
   subscribeObserverFrames,
@@ -61,13 +46,11 @@ import {
   type CommittedRuntimeTomlConfig,
   type RuntimeTomlRequestOptions,
 } from '../../api/dashboard-runtime'
-import { parseFusionRunsResponse, type DashboardFusionRunsResponse, type FusionRunRecord } from '../../api/dashboard-fusion'
 import type { LaneRunKind, LaneRunsResponse, LaneRunSummary } from '../../api/dashboard-exact-lane-runs'
 import { exactRunTokenLines } from './exact-run-usage'
 import { DataTable, StructuredPayloadView, VirtualList, type DataTableColumn } from '../../components/primitives'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { KeeperBadge } from '../../components/keeper-badge'
-import { formatDuration } from '../../lib/format-time'
 import { announceRuntimeTomlWriteUncertain, runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-generation'
 import type { KeeperRuntimeAssignmentRevision } from '../../types'
 import { currentRoute } from '../../routes/router'
@@ -84,7 +67,6 @@ import {
   type ParsedTomlLane,
 } from './lane-toml-editor'
 import {
-  FUSION_TOPOLOGIES,
   formatMs,
   formatUnixTime,
   loadLaneRun,
@@ -94,7 +76,6 @@ import {
   resolveRuntimeMediaCapabilities,
   restingProviderIds,
   toObservedNumber,
-  type FusionTopology,
   type RuntimeMediaCapabilities,
   type RuntimeProbePayload,
   type RuntimeProbeProviderRow,
@@ -334,56 +315,7 @@ function mapRuntimeProbeData(
   })
 }
 
-type LanesMode = 'failover' | 'exact' | 'fusion'
-
-const FUSION_RUNS_KEY = 'runtime:fusion-runs'
-const FUSION_RUNS_TOPIC = 'fusion_run_status'
-const fusionStatusText = { running: '진행 중', completed: '완료', failed: '실패' } as const
-const fusionStageText: ReadonlyMap<string, string> = new Map([
-  ['panel', '패널 응답 수집'],
-  ['judge', '판정 중'],
-  ['computed', '판정 결과 수신'],
-  ['recording_evidence', '증거 기록 중'],
-])
-
-function loadFusion(reason: 'mount' | 'manual' | 'sse') {
-  if (!canAccessMemberWorkspace(authSession.peek())) return
-  return resourceCache.fetch(
-    FUSION_RUNS_KEY,
-    (signal) => apiGet('/api/v1/dashboard/fusion-runs', { signal, decode: parseFusionRunsResponse }),
-    { ttlMs: 15_000, topics: [FUSION_RUNS_TOPIC], reason },
-  )
-}
-
-function FusionRunSnapshot({ row, epoch }: { row: FusionRunRecord; epoch: number }) {
-  const current = sessionEpoch.value === epoch && canAccessMemberWorkspace(authSession.value)
-  const [read, setRead] = useState<Result<unknown, ApiError> | null>(null)
-  useEffect(() => {
-    if (!current) return
-    const controller = new AbortController()
-    void apiGet(`/api/v1/dashboard/fusion-runs/${encodeURIComponent(row.runId)}`, {
-      signal: controller.signal,
-    }).then((result) => {
-      if (!controller.signal.aborted && isEpochCurrent(epoch)) setRead(result)
-    })
-    return () => controller.abort()
-  }, [row.runId, epoch, current])
-
-  if (!current) return null
-  if (read === null) {
-    return html`<p role="status" className="inline-flex items-center gap-2"><${InlineSpinner} size="xs" />실행 상세 불러오는 중…</p>`
-  }
-  return html`
-    ${read.ok
-      ? html`<p className="ap-muted">상세를 열 때 읽은 스냅샷입니다.</p>`
-      : html`<div className="ap-error" role="alert">실행 상세 조회 실패. 아래는 목록에서 마지막으로 읽은 값입니다. ${read.error.message}</div>`}
-    <${StructuredPayloadView}
-      value=${read.ok ? read.value : row}
-      defaultCollapsed=${false}
-      testId="lane-run-inspect-payload"
-    />
-  `
-}
+type LanesMode = 'failover' | 'exact'
 
 interface LaneConfigSource {
   readonly sourceText: string
@@ -497,12 +429,12 @@ export function routingTargetCandidates(
 
 function resolveInitialMode(entityTab?: string): LanesMode {
   const t = (entityTab ?? '').trim().toLowerCase()
-  if (t === 'exact' || t === 'fusion') return t
+  if (t === 'exact') return t
   const routeMode = currentRoute.peek().query.mode?.toLowerCase()
-  if (routeMode === 'exact' || routeMode === 'fusion') return routeMode
+  if (routeMode === 'exact') return routeMode
   if (typeof window !== 'undefined') {
     const mode = new URLSearchParams(window.location.search).get('mode')?.toLowerCase()
-    if (mode === 'exact' || mode === 'fusion') return mode
+    if (mode === 'exact') return mode
   }
   return 'failover'
 }
@@ -526,7 +458,6 @@ export function LanesTab(props: WorkspaceViewProps) {
   const canReadMember = canAccessMemberWorkspace(session)
   const adminLocked = !canAccessAdmin(session)
   const canAdminLocalConfig = !adminLocked
-  const canLaunchFusion = canReadMember
   const [mode, setMode] = useState<LanesMode>(() => resolveInitialMode(props.entityTab))
   const viewTabs = useManualTabs(mode)
   // null until the person picks a band; see `probeFilter` below.
@@ -561,7 +492,7 @@ export function LanesTab(props: WorkspaceViewProps) {
   const routeModeQuery = currentRoute.value.query.mode?.toLowerCase()
 
   useEffect(() => {
-    if (routeModeQuery === 'failover' || routeModeQuery === 'exact' || routeModeQuery === 'fusion') {
+    if (routeModeQuery === 'failover' || routeModeQuery === 'exact') {
       setMode(routeModeQuery)
     }
   }, [routeModeQuery])
@@ -603,20 +534,11 @@ export function LanesTab(props: WorkspaceViewProps) {
   const [cursorStack, setCursorStack] = useState<readonly { startedAt: number; runId: string }[]>([])
   const currentCursor = cursorStack[cursorStack.length - 1] ?? null
 
-  // Fusion launch modal state
-  const [fusionModalOpen, setFusionModalOpen] = useState(false)
-  const [fusionKeeper, setFusionKeeper] = useState('')
-  const [fusionPrompt, setFusionPrompt] = useState('')
-  const [fusionPreset, setFusionPreset] = useState('')
-  const [fusionTopology, setFusionTopology] = useState<FusionTopology>('simple')
-  const [fusionWebTools, setFusionWebTools] = useState(false)
-
   const resolvedObs = resourceCache.observe<RuntimeResolvedPayload>('runtime:resolved').value
   const probeObs = resourceCache.observe<RuntimeProbePayload>('runtime:probe').value
 
   const exactKey = `runtime:exact-runs:${runKindFilter}:${currentCursor ? `${currentCursor.startedAt}:${currentCursor.runId}` : 'head'}`
   const exactObs = resourceCache.observe<LaneRunsResponse>(exactKey).value
-  const fusionObs = resourceCache.observe<DashboardFusionRunsResponse>(FUSION_RUNS_KEY).value
 
   const discardLanePreview = () => {
     previewRequest.current?.abort()
@@ -764,12 +686,8 @@ export function LanesTab(props: WorkspaceViewProps) {
   }, [adminLocked])
 
   useEffect(() => {
-    if (!canLaunchFusion) setFusionModalOpen(false)
-  }, [canLaunchFusion])
-
-  useEffect(() => {
     if (mode === 'failover') loadFailover(false, 'mount')
-    else if (mode === 'exact') loadExact('mount')
+    else loadExact('mount')
   }, [mode, runKindFilter, currentCursor, epoch, session.kind, canReadMember, adminLocked])
 
   useEffect(() => {
@@ -784,7 +702,6 @@ export function LanesTab(props: WorkspaceViewProps) {
   }, [sourceGeneration, mode, canAdminLocalConfig])
 
   useEffect(() => {
-    if (mode === 'fusion') return
     let disposed = false
     let timer: ReturnType<typeof setTimeout> | null = null
     const watchedTopics = mode === 'failover'
@@ -818,30 +735,6 @@ export function LanesTab(props: WorkspaceViewProps) {
     }
   }, [mode, runKindFilter, currentCursor, epoch, session.kind, canReadMember, adminLocked])
 
-  useEffect(() => {
-    if (mode !== 'fusion' || !canReadMember) return
-    let disposed = false
-    const unsubscribeFrames = subscribeObserverFrames((frame) => {
-      if (extractObserverTopics(frame).includes(FUSION_RUNS_TOPIC)) void loadFusion('sse')
-    })
-    const recover = () => {
-      resourceCache.invalidateKey(FUSION_RUNS_KEY)
-      queueMicrotask(() => {
-        // Observer also invalidates the shared cache on reconnection.
-        if (!disposed && isEpochCurrent(epoch)) void loadFusion('sse')
-      })
-    }
-    const unsubscribeReconnect = subscribeObserverReconnect(recover)
-    const unsubscribeResync = subscribeObserverResync(recover)
-    void loadFusion('mount')
-    return () => {
-      disposed = true
-      unsubscribeFrames()
-      unsubscribeReconnect()
-      unsubscribeResync()
-    }
-  }, [mode, epoch, canReadMember])
-
   const resolvedData = resolvedObs.kind === 'value' ? resolvedObs.data : null
   const probeData = probeObs.kind === 'value' ? probeObs.data : null
   // The probe list opens on the runtimes the lanes use: those are the ones a
@@ -857,9 +750,6 @@ export function LanesTab(props: WorkspaceViewProps) {
       }
       if (!assignKeeper && resolvedData.assignments?.[0]) {
         setAssignKeeper(resolvedData.assignments[0].keeper)
-      }
-      if (!fusionKeeper && resolvedData.assignments?.[0]) {
-        setFusionKeeper(resolvedData.assignments[0].keeper)
       }
     }
   }, [resolvedData])
@@ -953,68 +843,6 @@ export function LanesTab(props: WorkspaceViewProps) {
       cell: (r) => html`<span className="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>${formatUnixTime(r.startedAt)}</span>`,
     },
   ], [])
-
-  const fusionStale = fusionObs.kind === 'value' && fusionObs.stale
-  const fusionLive = observerConnected.value && !fusionStale
-  const fusionColumns = useMemo<readonly DataTableColumn<FusionRunRecord>[]>(() => [
-    {
-      id: 'run_id',
-      header: 'Run ID',
-      cell: (r) => html`<span className="mono" style=${{ fontSize: 'var(--fs-11)' }}>${r.runId.slice(0, 14)}</span>`,
-    },
-    {
-      id: 'keeper',
-      header: 'Keeper',
-      cell: (r) => html`<${KeeperBadge} id=${r.keeper} size="sm" />`,
-    },
-    {
-      id: 'preset',
-      header: '프리셋',
-      sortable: true,
-      accessor: (r) => r.preset,
-    },
-    {
-      id: 'topology',
-      header: '토폴로지',
-      sortable: true,
-      sortValue: (r) => r.topology,
-      cell: (r) => html`<span className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--brass-1)' }}>${r.topology}</span>`,
-    },
-    {
-      id: 'status',
-      header: '상태',
-      sortable: true,
-      sortValue: (r) => r.status,
-      cell: (r) => {
-        const stage = r.stage && (fusionStageText.get(r.stage) ?? r.stage)
-        const accepted = r.status === 'running' && r.stage === 'accepted'
-        return html`
-          <span className="inline-flex items-center gap-1" style=${{ ...statusPillStyle(r.status), padding: 'var(--sp-0) var(--sp-2)', borderRadius: 'var(--radius-pill)', fontSize: 'var(--fs-12)', fontWeight: 600 }}>
-            ${r.status === 'running' && !accepted && fusionLive && html`<${InlineSpinner} size="xs" />`}
-            ${accepted ? '접수됨' : fusionStatusText[r.status]}
-          </span>
-          ${r.status === 'running' && !accepted && stage && html`<span className="ml-2">${stage}</span>`}
-          ${r.status === 'failed' && r.error && html`<div style=${{ color: 'var(--err-fg)' }}>${r.error}</div>`}
-        `
-      },
-    },
-    {
-      id: 'started',
-      header: '시작 시각',
-      numeric: true,
-      sortable: true,
-      sortValue: (r) => r.startedAt,
-      cell: (r) => html`<span className="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>${formatUnixTime(r.startedAt)}</span>`,
-    },
-    {
-      id: 'duration',
-      header: '소요 시간',
-      numeric: true,
-      cell: (r) => r.status !== 'running' && r.finishedAt !== undefined
-        ? formatDuration(r.finishedAt - r.startedAt)
-        : '—',
-    },
-  ], [fusionLive])
 
   useEffect(() => {
     if (mediaInputsDirty.current) return
@@ -1444,52 +1272,7 @@ export function LanesTab(props: WorkspaceViewProps) {
     })
   }
 
-  const handleInspectFusionRun = (row: FusionRunRecord) => {
-    if (!canAccessMemberWorkspace(authSession.peek())) return
-    inspectRequest.current?.abort()
-    props.onInspect({
-      title: `Fusion · ${row.preset}`,
-      subtitle: `${row.runId} · ${row.topology}`,
-      kind: 'fusion_run',
-      render: () => html`<${FusionRunSnapshot} key=${row.runId} row=${row} epoch=${epoch} />`,
-    })
-  }
-
-  const handleLaunchFusion = async (ev: SyntheticEvent) => {
-    ev.preventDefault()
-    if (!canAccessMemberWorkspace(authSession.peek())) return
-    if (!fusionKeeper.trim() || !fusionPrompt.trim()) return
-    const startEpoch = currentSessionEpoch()
-    const targetKeeper = fusionKeeper.trim()
-    const targetTopology = fusionTopology
-    setBusy('fusion')
-    setBanner(null)
-    const body = {
-      prompt: fusionPrompt.trim(),
-      topology: targetTopology,
-      web_tools: fusionWebTools,
-      ...(fusionPreset.trim() ? { preset: fusionPreset.trim() } : {}),
-    }
-    const res = await apiMutate<unknown>(
-      'POST',
-      `/api/v1/keepers/${encodeURIComponent(targetKeeper)}/fusion`,
-      body,
-    )
-    if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-    setBusy(null)
-    if (!res.ok) {
-      setBanner({ kind: 'err', text: `Fusion 실행 실패: ${res.error.message}` })
-      return
-    }
-    setBanner(null)
-    pushShellToast(`${targetKeeper} Fusion (${targetTopology}) 실행을 요청했습니다.`, 'success')
-    setFusionModalOpen(false)
-    setFusionPrompt('')
-    loadFusion('manual')
-  }
-
   const exactData = !adminLocked && exactObs.kind === 'value' ? exactObs.data : null
-  const fusionData = fusionObs.kind === 'value' ? fusionObs.data : null
   const effectiveLaneConfigOpen = laneConfigOpen
     || laneEditor !== null
     || laneDeleteConfirm !== null
@@ -1572,23 +1355,10 @@ export function LanesTab(props: WorkspaceViewProps) {
             >
               Exact Output
             </button>
-            <button
-              type="button"
-              ...${viewTabs.tab('fusion')}
-              className=${`ap-viewbtn ${mode === 'fusion' ? 'on' : ''}`}
-              onClick=${() => setMode('fusion')}
-            >
-              Fusion
-            </button>
           </div>
           ${mode === 'failover' && canReadMember && html`
             <button type="button" className="btn-ghost" onClick=${() => loadFailover(true, 'manual')}>
               강제 프로브
-            </button>
-          `}
-          ${mode === 'fusion' && canLaunchFusion && html`
-            <button type="button" className="btn-primary" onClick=${() => setFusionModalOpen((v) => !v)}>
-              + Fusion 실행
             </button>
           `}
         </div>
@@ -2508,138 +2278,6 @@ export function LanesTab(props: WorkspaceViewProps) {
                   emptyLabel="Exact Output 실행 기록이 없습니다."
                 />`}
               `}
-        </div>
-      `}
-
-      ${mode === 'fusion' && !canReadMember && html`
-        <div className="wka-card" data-testid="fusion-mode-notice" role="status" style=${{ fontSize: 'var(--fs-13)', color: 'var(--fg-2)' }}>
-          워크스페이스 구성원(Admin/Worker)만 Fusion 실행 이력 및 실행 요청을 사용할 수 있습니다.
-        </div>
-      `}
-
-      ${mode === 'fusion' && canReadMember && html`
-        <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', minWidth: 0 }}>
-          ${canLaunchFusion && fusionModalOpen && html`
-            <form
-              className="wka-card"
-              data-testid="fusion-launch-form"
-              onSubmit=${handleLaunchFusion}
-              style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', borderColor: 'var(--brass-border)' }}
-            >
-              <div className="wka-h">
-                <h3>Fusion 패널 Fan-Out 실행 (POST /api/v1/keepers/:k/fusion)</h3>
-                <button type="button" className="btn-ghost" onClick=${() => setFusionModalOpen(false)}>닫기</button>
-              </div>
-              <div style=${{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 'var(--sp-2)' }}>
-                <label style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', fontSize: 'var(--fs-12)' }}>
-                  <span>Keeper</span>
-                  <input
-                    type="text"
-                    required
-                    value=${fusionKeeper}
-                    onInput=${(e: SyntheticEvent) => setFusionKeeper((e.target as HTMLInputElement).value)}
-                    style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
-                  />
-                </label>
-                <label style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', fontSize: 'var(--fs-12)' }}>
-                  <span>토폴로지 (닫힌 합타입)</span>
-                  <select
-                    className="ap-select"
-                    value=${fusionTopology}
-                    onChange=${(e: SyntheticEvent) => setFusionTopology((e.target as HTMLSelectElement).value as FusionTopology)}
-                  >
-                    ${FUSION_TOPOLOGIES.map((t) => html`<option key=${t.value} value=${t.value}>${t.label}</option>`)}
-                  </select>
-                </label>
-                <label style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', fontSize: 'var(--fs-12)' }}>
-                  <span>프리셋 (선택)</span>
-                  <input
-                    type="text"
-                    placeholder="기본 프리셋"
-                    value=${fusionPreset}
-                    onInput=${(e: SyntheticEvent) => setFusionPreset((e.target as HTMLInputElement).value)}
-                    style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
-                  />
-                </label>
-              </div>
-              <label style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', fontSize: 'var(--fs-12)' }}>
-                <span>패널 질문 (Free Text)</span>
-                <textarea
-                  rows=${3}
-                  required
-                  value=${fusionPrompt}
-                  onInput=${(e: SyntheticEvent) => setFusionPrompt((e.target as HTMLTextAreaElement).value)}
-                  style=${{ padding: 'var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)', resize: 'vertical' }}
-                />
-              </label>
-              <div style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 'var(--sp-2)' }}>
-                <label style=${{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-1)', fontSize: 'var(--fs-12)' }}>
-                  <input
-                    type="checkbox"
-                    checked=${fusionWebTools}
-                    onChange=${(e: SyntheticEvent) => setFusionWebTools((e.target as HTMLInputElement).checked)}
-                  />
-                  <span>web_tools 허용</span>
-                </label>
-                <button type="submit" className="btn-primary" disabled=${busy === 'fusion'}>
-                  ${busy === 'fusion' ? '실행 중…' : 'Fusion 실행'}
-                </button>
-              </div>
-            </form>
-          `}
-
-          <div className="v2-sync-toolbar">
-            <button
-              type="button"
-              className="btn-ghost"
-              disabled=${fusionObs.kind === 'loading'}
-              onClick=${() => void loadFusion('manual')}
-            >
-              Fusion 이력 새로고침
-            </button>
-            <div className="v2-sync-slot">
-              ${fusionObs.kind === 'loading' && html`
-                <span className="v2-sync-pill v2-sync-pill--info" role="status" title="Fusion 실행 이력 불러오는 중…">
-                  <${InlineSpinner} size="xs" />
-                  <span className="v2-sync-pill-text">Fusion 실행 이력 불러오는 중…</span>
-                </span>
-              `}
-              ${fusionStale && html`
-                <span
-                  className="v2-sync-pill v2-sync-pill--warn"
-                  role="status"
-                  title="Fusion 실행 이력을 새로고침하고 있습니다. 목록은 마지막 관측입니다."
-                >
-                  <span className="v2-sync-pill-text">새로고침 중 · 마지막 관측</span>
-                </span>
-              `}
-              ${fusionData && !fusionLive && !fusionStale && html`
-                <span
-                  className="v2-sync-pill"
-                  role="status"
-                  title="실시간 연결을 기다리는 중입니다. 목록은 마지막 관측입니다."
-                >
-                  <span className="v2-sync-pill-text">실시간 연결 대기 · 마지막 관측</span>
-                </span>
-              `}
-            </div>
-          </div>
-          ${fusionObs.kind === 'failed' && html`
-            <div className="ap-error" role="alert">Fusion 실행 이력 조회 실패. ${fusionObs.error.message}</div>
-          `}
-          ${(fusionObs.kind === 'absent' || fusionObs.kind === 'unreported') && html`
-            <p role="status">서버에서 Fusion 실행 이력을 확인할 수 없습니다.</p>
-          `}
-          ${fusionData && html`<${DataTable}
-            data=${fusionData.runs}
-            columns=${fusionColumns}
-            getRowId=${(r: FusionRunRecord) => r.runId}
-            onRowClick=${handleInspectFusionRun}
-            virtualizeThreshold=${25}
-            maxHeight=${440}
-            caption="Fusion 실행 목록"
-            emptyLabel=${fusionStale ? '마지막으로 확인한 실행은 없습니다.' : 'Fusion 실행 이력이 없습니다.'}
-          />`}
         </div>
       `}
       </div>

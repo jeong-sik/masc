@@ -33,3 +33,7 @@ val stop_of_interruption : stopped:(unit -> bool) -> interruption -> stop
 (** Emit from the last drained tool state. A supervisor stop has a
     request edge before the final cancellation. *)
 val emit_stop : keeper_name:string -> turn_id:int -> pending:int -> stop -> unit
+
+(** Complete an observed stream. With missing tool returns the audit
+    ends at the last observed edge, and the manifest records the gap. *)
+val emit_success : keeper_name:string -> turn_id:int -> pending:int -> unit

@@ -139,7 +139,12 @@ val keeper_cycle_failed_terminal_origin_to_string :
     [<dispatch>] is [Keeper_attempt_dispatch.to_string]. *)
 val runtime_attempt_errors_to_string : runtime_attempt_error list -> string
 
+val turn_event_bus_manifest_status :
+  coverage:Turn_fsm_laws.ToolBus.coverage ->
+  Keeper_turn_runtime_budget.turn_event_bus_summary -> string
+
 val turn_event_bus_manifest_decision :
+  coverage:Turn_fsm_laws.ToolBus.coverage ->
   Keeper_turn_runtime_budget.turn_event_bus_summary -> Yojson.Safe.t
 
 (** [registry_failure_reason_of_terminal_reason terminal ~raw_error

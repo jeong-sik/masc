@@ -214,7 +214,13 @@ let drain_batch ~site ~closing t =
 ;;
 
 let drain ?(site = "unspecified") t = drain_batch ~site ~closing:false t
-let dropped t = (Atomic.get t.state).dropped
+let coverage t =
+  let state = Atomic.get t.state in
+  Tool_bus.{ pending_calls = state.pending_tool_count
+           ; dropped_events = state.dropped
+           ; orphan_return = Option.is_some
+               (Keeper_unified_turn_types.turn_tool_event_integrity_error state.tracker) }
+;;
 
 (* Keep the recursion outside the cycle's exception handler. Calling [loop]
    from inside [try ... with] retains one handler frame per poll and is not a

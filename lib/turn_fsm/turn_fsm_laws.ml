@@ -1,4 +1,12 @@
 
+(** val negb : bool -> bool **)
+
+let negb = function
+| true -> false
+| false -> true
+
+
+
 type cancel_reason =
 | Cr_supervisor_stop
 | Cr_external
@@ -473,4 +481,78 @@ module ToolBus =
       (fun _ -> false)
       (fun _ -> true)
       pending
+
+  type coverage = { pending_calls : int; dropped_events : int;
+                    orphan_return : bool }
+
+  (** val pending_calls : coverage -> int **)
+
+  let pending_calls c =
+    c.pending_calls
+
+  (** val dropped_events : coverage -> int **)
+
+  let dropped_events c =
+    c.dropped_events
+
+  (** val orphan_return : coverage -> bool **)
+
+  let orphan_return c =
+    c.orphan_return
+
+  (** val complete : coverage -> bool **)
+
+  let complete c =
+    (fun z s n -> if n = 0 then z () else s (n - 1))
+      (fun _ ->
+      (fun z s n -> if n = 0 then z () else s (n - 1))
+        (fun _ -> negb c.orphan_return)
+        (fun _ -> false)
+        c.dropped_events)
+      (fun _ -> false)
+      c.pending_calls
+ end
+
+module Finish =
+ struct
+  type ('a, 'r) evidence =
+  | Preparing
+  | Driver of 'a option
+  | Recorded of 'r
+
+  type ('a, 'r) notice =
+  | Enter
+  | Attempt of 'a
+  | Publish of 'r
+  | Close
+
+  type ('a, 'r) state = ('a, 'r) evidence option
+
+  (** val advance :
+      ('a1, 'a2) state -> ('a1, 'a2) notice -> ('a1, 'a2) state * ('a1, 'a2)
+      state **)
+
+  let advance s n =
+    match s with
+    | Some e ->
+      (match e with
+       | Preparing ->
+         (match n with
+          | Enter -> ((Some (Driver None)), None)
+          | Attempt a -> ((Some (Driver (Some a))), None)
+          | Publish r -> ((Some (Recorded r)), None)
+          | Close -> (None, (Some e)))
+       | Driver _ ->
+         (match n with
+          | Enter -> (s, None)
+          | Attempt a -> ((Some (Driver (Some a))), None)
+          | Publish r -> ((Some (Recorded r)), None)
+          | Close -> (None, (Some e)))
+       | Recorded _ ->
+         (match n with
+          | Enter -> (s, None)
+          | Attempt _ -> (s, None)
+          | Publish _ -> (s, None)
+          | Close -> (None, (Some e))))
+    | None -> (None, None)
  end

@@ -50,12 +50,12 @@ module paths are excluded from the run.
 | `goal_phase` | `proofs/goal_phase/GoalPhaseLaws.v` | `lib/goal/goal_phase_laws.{ml,mli}` | `lib/goal/goal_phase.ml` | 13 |
 | `sandbox_profile` | `proofs/sandbox_profile/SandboxProfileLaws.v` | `lib/keeper_types_profile_sandbox/keeper_sandbox_profile_laws.{ml,mli}` | `lib/keeper_types_profile_sandbox/keeper_types_profile_sandbox.ml` | 19 |
 | `task_lifecycle` | `proofs/task_lifecycle/TaskLifecycleLaws.v` | `lib/workspace/workspace_task_lifecycle_laws.{ml,mli}` | `lib/workspace/workspace_task_lifecycle.ml`, `lib/workspace/workspace_task_approval_outbox.ml`, `lib/workspace/workspace_task_rejection_outbox.ml` | 74 |
-| `turn_fsm` | `proofs/turn_fsm/TurnFsmLaws.v` | `lib/turn_fsm/turn_fsm_laws.{ml,mli}` | `lib/turn_fsm/turn_fsm.ml` | 18 |
+| `turn_fsm` | `proofs/turn_fsm/TurnFsmLaws.v` | `lib/turn_fsm/turn_fsm_laws.{ml,mli}` | `lib/turn_fsm/turn_fsm.ml` | 23 |
 | `agent_lifecycle` | `proofs/agent_lifecycle/AgentLifecycleLaws.v` | `lib/agent_lifecycle_laws/agent_lifecycle_laws.{ml,mli}` | [Agent Core lifecycle](#agent-core-lifecycle) through `Agent_lifecycle`, `Agent_invocation`, `Agent_input_checkpoint`, `Agent_checkpoint_sink` and the turn pipeline, durable replay in `Execution_prompt` | 86 |
 | `receipt_wait_state` | `proofs/receipt_wait_state/ReceiptWaitStateLaws.v` | `lib/keeper_chat_operations/keeper_receipt_wait_state_laws.{ml,mli}` | `lib/keeper_chat_operations/keeper_receipt_wait_state.ml` | 45 |
 | `keeper_state_machine` | `proofs/keeper_state_machine/KeeperStateMachineLaws.v` | `lib/keeper_registry/keeper_state_machine_laws.{ml,mli}` | `lib/keeper_registry/keeper_state_machine.ml`, `lib/keeper/keeper_unified_turn_phase_plan.ml` | 25 |
 | `turn_log` | `proofs/turn_log/TurnLogLaws.v` | `lib/keeper/keeper_turn_log_laws.{ml,mli}` | `lib/keeper/keeper_turn_log_writer.ml` | 105 |
-| `turn_phase` | `proofs/turn_phase/TurnPhaseLaws.v` | `lib/keeper_registry/keeper_turn_phase_laws.{ml,mli}` | `lib/keeper_registry/keeper_registry_types_turn_phase.ml`, `keeper_registry_types_decision.ml` | 35 |
+| `turn_phase` | `proofs/turn_phase/TurnPhaseLaws.v` | `lib/keeper_registry/keeper_turn_phase_laws.{ml,mli}` | `lib/keeper_registry/keeper_registry_types_turn_phase.ml`, `keeper_registry_types_decision.ml` | 39 |
 | `chat_operation_reducer` | `proofs/chat_operation_reducer/ChatOperationReducerLaws.v` | `lib/keeper_chat_operations/keeper_chat_operation_reducer_laws.{ml,mli}` | `lib/keeper_chat_operations/keeper_chat_operation_reducer.ml`, `keeper_chat_operation.ml` | 26 |
 | `keeper_heartbeat` | `proofs/keeper_heartbeat/KeeperHeartbeatLaws.v` | `lib/keeper_heartbeat_laws/keeper_heartbeat_laws.{ml,mli}` | `lib/keeper/keeper_stimulus_wake_policy.ml`, `lib/keeper/keeper_keepalive_signal.ml` | 19 |
 | `keeper_cycle` | `proofs/keeper_cycle/KeeperCycleLaws.v` | `lib/keeper_heartbeat_laws/keeper_cycle_laws.{ml,mli}` | [`lib/keeper/keeper_world_observation.ml`](../docs/guides/KEEPER-CYCLE-MODEL-CORRESPONDENCE.md), `lib/keeper/keeper_heartbeat_loop.ml`, `lib/keeper/keeper_keepalive_signal.ml` | 63 |
@@ -176,10 +176,28 @@ events to the same admitted turn. A call crossing from zero and a
 completion returning to zero generate the two audit edges. Splitting
 the list at any poll preserves the count and the concatenated audit.
 The last poll joins the background drain and consumes the tail before
-emitting a stop. A pending call can be interrupted. It cannot be
-followed by successful completion until the count returns to zero.
-The extracted counter assumes a nonnegative count that fits an OCaml
-integer for the whole turn.
+emitting a stop. A pending call can be interrupted. The successful
+audit suffix requires paired calls and returns. If the bus loses a
+return and the counter stays positive, `Event_bus_correlated` records
+an incomplete observation with a pending count and the FSM audit
+retains its last observed prefix. The provider result and receipt
+stand. If the subscription loses a whole pair, the queue reports a
+gap even when the pending count is zero. Unmatched completions are
+also marked incomplete. A gap alone does not establish a pending
+tool, and it does not erase a confirmed provider completion.
+The extracted counter assumes a nonnegative count that fits an OCaml integer for
+the whole turn.
+
+[Settlement](turn_phase/Composition.v) joins an interrupted audit to
+a separate manifest history. `Keeper_turn_finish` uses the extracted
+`Finish.advance` in the run's atomic state. Before the driver, during
+an attempt, and after a confirmed receipt, the first close authorizes
+one `Turn_finished` append. A later close gets no permission. The
+receipt callback preserves the settled runtime and path. A candidate
+alone is no evidence of an answer and an unobserved append is unknown.
+The theorem assumes the close notice is delivered and applies per run.
+A best-effort append, process death or a lost callback can still leave
+durable evidence incomplete.
 
 An operator interrupt, a request for input and a supervisor stop have
 distinct actions during streaming and tool waits. The Keeper resolves

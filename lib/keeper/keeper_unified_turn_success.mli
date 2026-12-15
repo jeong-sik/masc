@@ -30,7 +30,8 @@ type handle_result =
 (** Final runtime-success turn state. *)
 
 val handle
-  :  config:Workspace.config
+  :  ?pending_tool_count:int
+  -> config:Workspace.config
   -> meta:Keeper_meta_contract.keeper_meta
   -> turn_ctx_cell:Keeper_tool_call_log.turn_ctx_cell
   -> observation:Keeper_world_observation.world_observation
@@ -53,5 +54,5 @@ val handle
   -> handle_result
 (** Common success terminal pipeline for both direct chat and autonomous
     execution. The normalized outcome declares the lane-specific consumer;
-    lifecycle, durable Owner meta, projections, and terminal FSM commit here
-    exactly once. *)
+    a missing tool return suppresses the terminal audit suffix. It does
+    not reverse the successful provider result or its receipt. *)

@@ -254,6 +254,7 @@ let decision_public_allowlist =
     ; "event_bus_run_id"; "parent_event_id"; "caused_by"; "logical_seq"
     ; "repair_reason"; "matched_started_ts"
     ; "matched_started_status"; "error"; "exception_kind"; "latency_ms"
+    ; "dropped_event_count"; "unmatched_tool_completion"
     ; "checkpoint_after_present"; "is_last"
     ; "liveness_mode"; "liveness_budget_source"
     ; "routing_action"; "routing_reason"; "degraded_runtime_id"

@@ -21,3 +21,8 @@ Print Assumptions forward_actions_characterization_iff.
 Print Assumptions streaming_cancellation_iff.
 Print Assumptions ToolBus.boundary.
 Print Assumptions ToolBus.correlate_frame.
+Print Assumptions Finish.closed.
+Print Assumptions Finish.no_close.
+Print Assumptions Finish.once.
+Print Assumptions Finish.confirmed.
+Print Assumptions ToolBus.complete_iff.

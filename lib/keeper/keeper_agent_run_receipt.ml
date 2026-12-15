@@ -66,6 +66,7 @@ let degraded_retry_taken_up
 ;;
 
 let finalize
+    ~finish
     ~execution_scope
     ~config
     ~meta
@@ -279,6 +280,7 @@ let finalize
       ~keeper_name:meta.name
       ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
       ~on_appended:(fun () ->
+        Keeper_turn_finish.published finish ~runtime_id:receipt.runtime_id ~receipt_path;
         append_receipt_manifest
           ~site:"receipt_appended"
           Keeper_runtime_manifest.Receipt_appended)
@@ -300,25 +302,26 @@ let finalize
     | Ok _ -> "ok"
     | Error _ -> "error"
   in
-  append_receipt_manifest
-    ~site:"turn_finished"
-    ~status:final_status
-    ~decision:
-      (`Assoc
-        [
-          ( "turn_result",
-            `String
-              (match turn_result with
-               | Ok _ -> "ok"
-               | Error _ -> "error") );
-          ( "receipt_append_ok",
-            `Bool
-              (match receipt_append_outcome with
-               | Ok () -> true
-               | Error _ -> false) );
-          ("terminal_reason_code", `String terminal_reason_code);
-        ])
-    Keeper_runtime_manifest.Turn_finished;
+  Keeper_turn_finish.finish finish (fun () ->
+    append_receipt_manifest
+      ~site:"turn_finished"
+      ~status:final_status
+      ~decision:
+        (`Assoc
+          [
+            ( "turn_result",
+              `String
+                (match turn_result with
+                 | Ok _ -> "ok"
+                 | Error _ -> "error") );
+            ( "receipt_append_ok",
+              `Bool
+                (match receipt_append_outcome with
+                 | Ok () -> true
+                 | Error _ -> false) );
+            ("terminal_reason_code", `String terminal_reason_code);
+          ])
+      Keeper_runtime_manifest.Turn_finished);
   (* The two lanes travel out beside the result, on either outcome. They are
      already on the receipt; the decision record reads them from here instead
      of computing its own answer, which is how the two surfaces came to

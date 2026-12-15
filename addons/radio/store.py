@@ -1547,16 +1547,24 @@ class RadioStore:
                 return True
         if row["before_start"] is not None:
             return bool(row["before_start"])
-        # Once when upgrading from a clock without the per-channel marker.
+        # A legacy clock kept three starts in actual order. Prefer a decisive
+        # entry there before reconstructing older history by timestamp.
+        decisive = """ LEFT JOIN interludes i ON i.segment_id=s.id
+                        WHERE s.channel=? AND s.started_at IS NOT NULL
+                        AND (s.programme_key IS NOT ? OR (s.kind!='spot' AND s.ends_at>s.started_at)
+                             OR i.music_at<s.ends_at) """
         marker = self.db.execute(
             """SELECT s.programme_key, i.music_at < s.ends_at AS heard
-               FROM segments s LEFT JOIN interludes i ON i.segment_id=s.id
-               WHERE s.channel=? AND s.started_at IS NOT NULL
-                 AND (s.programme_key IS NOT ? OR (s.kind!='spot' AND s.ends_at>s.started_at)
-                      OR i.music_at<s.ends_at)
-               ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1""",
-            (channel, programme_key),
+               FROM json_each((SELECT value FROM meta WHERE key=?)) tail
+               CROSS JOIN segments s ON s.id=tail.value""" + decisive + "ORDER BY tail.key LIMIT 1",
+            (f"playout_tail:{channel}", channel, programme_key),
         ).fetchone()
+        if marker is None:
+            marker = self.db.execute(
+                "SELECT s.programme_key, i.music_at < s.ends_at AS heard FROM segments s"
+                + decisive + "ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1",
+                (channel, programme_key),
+            ).fetchone()
         return bool(marker and marker["programme_key"] == programme_key and marker["heard"])
 
     def last_station_slot(self, channel: str) -> float | None:

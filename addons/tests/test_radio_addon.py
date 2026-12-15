@@ -4438,6 +4438,7 @@ models = ["runtime", "eleven_flash_v2_5"]
         await self.air.control(actor=None, command=ControlCommand.SKIP, channel="main")
         self.assertEqual(self.store.current_segment("main")["speaker"], "host-a")
         self.assertEqual((await self._next_break())["title"], "Station notice")
+        self.store.db.execute("DELETE FROM meta WHERE key='break_music:main'")
         self.assertEqual((await self._next_break())["title"], "Our instrumental")
         for _ in range(4):
             self.assertEqual((await self._next_break())["title"], "Station notice")
@@ -4477,6 +4478,23 @@ models = ["runtime", "eleven_flash_v2_5"]
                 self.assertIsNotNone(self.store.start_segment(voice["id"], notice["ends_at"]))
                 raise RuntimeError("abandon")
         self.assertEqual(self.store.current_segment("main")["id"], notice["id"])
+        self.assertEqual((await self._next_break())["title"], "Station notice")
+        self.assertEqual((await self._next_break())["title"], "Station notice")
+
+    async def test_single_theme_upgrade_prefers_the_recorded_handoffs_after_a_clock_correction(self):
+        self._single_theme()
+        await self.air.tick(self.now)
+        await self.air.speak(actor="host-a", text="First item", consent=True)
+        self.assertEqual((await self._next_break())["speaker"], "host-a")
+        self.assertEqual((await self._next_break())["title"], "Station notice")
+        self.now += 2
+        await self.air.control(actor=None, command=ControlCommand.PAUSE)
+        self.now -= 62
+        await self.air.control(actor=None, command=ControlCommand.RESUME)
+        self.assertEqual((await self._next_break())["title"], "Our instrumental")
+        self.assertEqual((await self._next_break())["title"], "Station notice")
+        # Earlier clocks saved the last three starts but no theme decision.
+        self.store.db.execute("DELETE FROM meta WHERE key='break_music:main'")
         self.assertEqual((await self._next_break())["title"], "Station notice")
         self.assertEqual((await self._next_break())["title"], "Station notice")
 

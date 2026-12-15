@@ -112,9 +112,43 @@ describe('verified webhook receipt presentations', () => {
     expect(card?.operation).toBe('PR · opened')
     expect(card?.kind === 'list' && card.items[0]?.title).toBe('#7 · Keep the header row')
     expect(card?.kind === 'list' && card.items[0]?.href).toBe('https://github.com/octo/repo/pull/7')
-    expect(github('issues')).toBeNull()
     expect(github(null)).toBeNull()
-    expect(webhookResult({ protocol: 'hmac_sha256_v1', payload, githubEvent: null })).toBeNull()
+    expect(webhookResult({ protocol: 'hmac_sha256_v1', payload, githubEvent: 'pull_request' })).toBeNull()
+    const { repository: _repository, ...unnamed } = payload
+    expect(webhookResult({ protocol: 'github_v1', payload: unnamed, githubEvent: 'pull_request' })).toBeNull()
+  })
+
+  // A comment is the news: it carries its own author and its full text, and
+  // its thread is a header without the thread's description.
+  it('shows who commented and what they said under the thread', () => {
+    const card = webhookResult({ protocol: 'github_v1', githubEvent: 'issue_comment', payload: {
+      action: 'created', repository: { full_name: 'octo/repo' },
+      issue: { number: 9, title: 'Header row', state: 'open', body: 'The thread description',
+        html_url: 'https://github.com/octo/repo/issues/9', user: { login: 'ada' } },
+      comment: { body: 'Line one\n\nLine two', user: { login: 'bob' }, created_at: '2026-12-16T00:00:00Z',
+        html_url: 'https://github.com/octo/repo/issues/9#issuecomment-5',
+        url: 'https://api.github.com/repos/octo/repo/issues/comments/5' },
+    } })
+    const [thread, comment] = card?.kind === 'list' ? card.items : []
+    expect(card?.operation).toBe('댓글 · created')
+    expect(thread?.title).toBe('#9 · Header row')
+    expect(thread?.bodyText).toBeUndefined()
+    expect(comment?.title).toBe('@bob')
+    expect(comment?.bodyText).toBe('Line one\n\nLine two')
+    expect(comment?.href).toBe('https://github.com/octo/repo/issues/9#issuecomment-5')
+  })
+
+  it('shows a review with its state and its reviewer', () => {
+    const card = webhookResult({ protocol: 'github_v1', githubEvent: 'pull_request_review', payload: {
+      action: 'submitted', repository: { full_name: 'octo/repo' },
+      pull_request: { number: 7, title: 'Keep the header row', state: 'open',
+        html_url: 'https://github.com/octo/repo/pull/7', user: { login: 'ada' } },
+      review: { state: 'approved', body: null, user: { login: 'bob' },
+        html_url: 'https://github.com/octo/repo/pull/7#pullrequestreview-3' },
+    } })
+    const [, review] = card?.kind === 'list' ? card.items : []
+    expect(review?.title).toBe('@bob')
+    expect(review?.metadata?.status).toBe('APPROVED')
   })
 
   it('keeps a release link only inside the repository the delivery names', () => {

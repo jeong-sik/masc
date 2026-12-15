@@ -42,6 +42,7 @@ import {
   type SignalTriggerTransportInfo,
   type WebhookBindingInventory,
   type WebhookDeclarationInventory,
+  type WebhookInventoryRead,
   type WebhookSource,
 } from '../runtime/addon-webhooks'
 import { AddonWebhooksPanel } from '../runtime/addon-webhooks-panel'
@@ -80,7 +81,8 @@ export interface PatchbayWebhooksDrawerProps {
   readonly onSaveDraftPatch?: (target: WizardPatchActionTarget) => Promise<WizardPatchActionOutcome>
   readonly onActivatePatch?: (target: WizardPatchActionTarget) => Promise<WizardPatchActionOutcome>
   readonly onClose: () => void
-  readonly onRefreshAll: () => void
+  readonly inventoryRead?: WebhookInventoryRead
+  readonly onRefreshAll: () => number | void
 }
 
 function tomlBasicString(value: string): string {
@@ -661,9 +663,11 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
             groups=${props.groups ?? []}
             wirePatch=${props.wirePatch}
             onSelectInstallation=${onSelectInstallation}
+            inventoryRead=${props.inventoryRead}
             onRefreshAll=${() => {
-              onRefreshAll()
+              const readId = onRefreshAll()
               setLogsRefreshSeq((n) => n + 1)
+              return readId
             }}
             onWireCable=${props.onWireCable}
             onSaveDraftPatch=${props.onSaveDraftPatch}

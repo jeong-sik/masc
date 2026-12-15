@@ -96,6 +96,7 @@ import {
   type SignalTriggerCategory,
   type SignalTriggerKind,
   type WebhookDeclarationInventory,
+  type WebhookInventoryRead,
   type WebhookSource,
   type WebhookTunnelProviderId,
   type WebhookTunnelStatus,
@@ -421,7 +422,8 @@ export interface PatchbayTriggerWizardProps {
   readonly groups: readonly WizardGroupOption[]
   readonly wirePatch?: WizardPatchTarget
   readonly onSelectInstallation: (installationId: string) => void
-  readonly onRefreshAll: () => void
+  readonly inventoryRead?: WebhookInventoryRead
+  readonly onRefreshAll: () => number | void
   readonly onWireCable?: (fromJack: string, toJack: string) => Promise<WizardWireOutcome>
   readonly onSaveDraftPatch?: (target: WizardPatchActionTarget) => Promise<WizardPatchActionOutcome>
   readonly onActivatePatch?: (target: WizardPatchActionTarget) => Promise<WizardPatchActionOutcome>
@@ -441,22 +443,35 @@ function groupLabel(group: WizardGroupOption): string {
 type GroupInPort = 'dispatch_one' | 'broadcast'
 type OutboundSourceEvent = 'turn_closed' | 'task_submitted' | 'all'
 
-function credentialRefused(error: ApiError) {
-  return error.status === 403 || error.status === 409 || error.kind === 'conflict_cas'
+function credentialFailure(error: ApiError) {
+  if (error.kind === 'aborted' || error.kind === 'epoch_stale') return 'ignore'
+  if (error.retryable || error.status === 408 || error.status === 429) return 'retry'
+  return error.kind === 'validation' ? 'edit' : 'reselect'
 }
 
-// A combined declaration save and key write can finish before the
-// inventory read returns. The previous snapshot is tolerated only until
-// the saved one has been seen. Any third revision invalidates the recipe.
-function replacedBinding(props: PatchbayTriggerWizardProps, source: WebhookSource, previousKey: string | null) {
+function credentialInputNotice(error: ApiError) {
+  return error.status === 413
+    ? '서명 키 등록 요청이 너무 큽니다. 키 길이를 확인해 주세요.'
+    : '서명 키를 등록할 수 없습니다. 입력한 값을 확인해 주세요.'
+}
+
+// A read started before the save can still report the old revision. Once
+// the post-save read lands, an old revision means a rollback, even if the
+// client never saw the intervening version in the inventory.
+function replacedBinding(props: PatchbayTriggerWizardProps, source: WebhookSource, previousKey: string | null, refreshId?: number) {
   const current = props.declarations.find(d => d.installationId === source.installationId)
-  if (!current) return !props.loading && previousKey !== null
+  const fresh = refreshId !== undefined && props.inventoryRead !== undefined && props.inventoryRead.id >= refreshId
+  if (!current) {
+    if (props.inventoryRead?.complete === false) return false
+    return fresh || (!props.loading && previousKey !== null)
+  }
   const key = webhookSelectionKey(current)
-  return key !== webhookSelectionKey(source) && key !== previousKey
+  return key !== webhookSelectionKey(source) && (fresh || key !== previousKey)
 }
 
 interface WizardCompletion extends WebhookSource {
   readonly previousKey: string | null
+  readonly refreshId?: number
   readonly createdEpoch: number
   readonly choice: WizardTriggerChoice
   readonly direction: 'inbound' | 'outbound'
@@ -871,15 +886,15 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     return sessionEpoch.subscribe(handleEpochAdvance)
   }, [epoch])
 
-  const invalidateBinding = () => {
+  const invalidateBinding = (notice = '연결 설정이나 권한이 바뀌었습니다. 저장된 모듈을 확인하고 다시 선택해 주세요.', refresh = true) => {
     resetWizardRef.current()
-    setInstallReconcileNotice('연결 설정이나 권한이 바뀌었습니다. 저장된 모듈을 확인하고 다시 선택해 주세요.')
-    onRefreshAllRef.current()
+    setInstallReconcileNotice(notice)
+    if (refresh) onRefreshAllRef.current()
   }
   const checkCompletedBinding = useEffectEvent(() => {
     if (!completion) return
-    if (replacedBinding(props, completion, completion.previousKey)) {
-      invalidateBinding()
+    if (replacedBinding(props, completion, completion.previousKey, completion.refreshId)) {
+      invalidateBinding(undefined, false)
       return
     }
     const current = declarations.find(d => d.installationId === completion.installationId)
@@ -890,7 +905,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
   })
   useEffect(() => {
     if (step === 3) checkCompletedBinding()
-  }, [step, declarations, props.loading])
+  }, [step, declarations, props.loading, props.inventoryRead])
 
   const refreshTunnelStatus = useCallback(async (preserveError = false) => {
     tunnelAbortRef.current?.abort()
@@ -1253,7 +1268,12 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
       }
       return
     }
-    if (!dynamicDecls.some((d) => d.installationId === targetInstallId)) {
+    if (!props.loading && !dynamicDecls.some((d) => d.installationId === targetInstallId)) {
+      if (props.inventoryRead?.complete === false) {
+        resetWizardRef.current()
+        setInstallReconcileNotice('목록을 일부만 불러와 선택한 모듈을 확인할 수 없습니다. 목록을 새로고침하고 다시 선택해 주세요.')
+        return
+      }
       clearRemovedInstallation()
       setPendingInstallation(null)
       setTargetInstallId(CREATE_NEW_INSTALLATION)
@@ -1261,7 +1281,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
       setIdentityKeeper(keepers[0] ?? '')
       setInstallReconcileNotice('선택했던 설치 모듈이 목록에서 사라져 새 모듈 자동 생성으로 전환했습니다.')
     }
-  }, [step, selectedChoice, busyStage, targetInstallId, pendingInstallation, props.loading, dynamicDecls, direction, keepers, setTargetInstallId])
+  }, [step, selectedChoice, busyStage, targetInstallId, pendingInstallation, props.loading, props.inventoryRead, dynamicDecls, direction, keepers, setTargetInstallId])
 
   const computeDefaultsForChoiceAndDirection = (
     choice: WizardTriggerChoice,
@@ -1476,7 +1496,8 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
   const pendingPatch = target.kind !== 'none' && (wirePatch?.kind === 'loading' || wirePatch?.kind === 'unavailable')
   const sharedInput = direction === 'inbound'
     && selectedDecl?.bindings.some(b => b.direction === 'inbound' && b.port === portName.trim())
-  const waitingForInventory = pendingInstallation !== null || Boolean(props.loading && declarations.length === 0)
+  const waitingForInventory = pendingInstallation !== null || Boolean(props.loading
+    && (declarations.length === 0 || (step === 2 && targetInstallId !== CREATE_NEW_INSTALLATION && selectedDecl === null)))
   const runConnect = async (params: {
     readonly choice: WizardTriggerChoice
     readonly direction: 'inbound' | 'outbound'
@@ -1737,9 +1758,9 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
       const savedSource = { installationId: installId, fileName: savedDoc.fileName, sourcePath: savedDoc.sourcePath, sourceRevision: savedDoc.sourceRevision }
       const previousKey = targetDecl ? webhookSelectionKey(targetDecl) : null
       const invalidated = () => replacedBinding(wireRef.current, savedSource, previousKey)
-      const stop = () => {
+      const stop = (notice?: string) => {
         refreshed = true
-        invalidateBinding()
+        invalidateBinding(notice)
       }
       if ((savedDoc.installationId !== undefined && savedDoc.installationId !== installId)
         || (targetDecl && savedDoc.sourcePath !== targetDecl.sourcePath) || invalidated()) return stop()
@@ -1756,17 +1777,19 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
         ? await provisionKeeperWebhookKey(effectiveIdentity.keeper, provReq)
         : await provisionInstallationWebhookKey(provReq)
       if (!stillActive()) return
-      if (invalidated() || (!provRes.ok && credentialRefused(provRes.error))) return stop()
+      if (invalidated()) return stop()
       let keyProvisioned = false
       let keyCanRetry = false
       let keyError: string | null = null
       if (provRes.ok) {
         keyProvisioned = true
-      } else if (provRes.error.kind !== 'aborted' && provRes.error.kind !== 'epoch_stale') {
+      } else {
+        const failure = credentialFailure(provRes.error)
+        if (failure === 'ignore') return
+        if (failure === 'reselect') return stop()
+        if (failure === 'edit') return stop(`모듈 설정은 저장했습니다. ${credentialInputNotice(provRes.error)} 저장한 모듈에서 키를 다시 등록하세요.`)
         keyError = provRes.error.message
         keyCanRetry = true
-      } else {
-        return
       }
 
       // Step 4: Auto-wire real Patchbay cable using the latest callback ref.
@@ -1811,7 +1834,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
       }
       onSelectInstallationRef.current(installId)
       refreshed = true
-      onRefreshAllRef.current()
+      const refreshId = onRefreshAllRef.current()
 
       setReplaceSecretInput('')
       setReplaceSecretVisible(false)
@@ -1842,6 +1865,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
         sourcePath: savedDoc.sourcePath,
         sourceRevision: savedDoc.sourceRevision,
         previousKey,
+        refreshId: typeof refreshId === 'number' ? refreshId : undefined,
         keyProvisioned,
         providerKeyPending,
         keyCanRetry,
@@ -2011,9 +2035,10 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
         : await provisionInstallationWebhookKey(req)
       if (!stillActive()) return
       if (!res.ok) {
-        if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return
-        if (credentialRefused(res.error)) return invalidateBinding()
-        setReplaceSecretError(res.error.message)
+        const failure = credentialFailure(res.error)
+        if (failure === 'ignore') return
+        if (failure === 'reselect') return invalidateBinding()
+        setReplaceSecretError(failure === 'edit' ? credentialInputNotice(res.error) : res.error.message)
         return
       }
       setEphemeralSecret(trimmed)
@@ -2138,8 +2163,11 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
           pushShellToast('서명 키를 저장했습니다. 이제 바로 테스트할 수 있습니다.', 'success')
         }
         onRefreshAllRef.current()
-      } else if (res.error.kind !== 'aborted' && res.error.kind !== 'epoch_stale') {
-        if (credentialRefused(res.error)) return invalidateBinding()
+      } else {
+        const failure = credentialFailure(res.error)
+        if (failure === 'ignore') return
+        if (failure === 'reselect') return invalidateBinding()
+        if (failure === 'edit') return invalidateBinding(`${credentialInputNotice(res.error)} 저장한 모듈에서 키를 다시 등록하세요.`)
         setCompletion(cur => cur && { ...cur, keyError: res.error.message })
       }
     } finally {

@@ -28,6 +28,8 @@ import {
   signalTransportLabelForPort,
   type WebhookBindingInventory,
   type WebhookDeclarationInventory,
+  type WebhookInventoryPayload,
+  type WebhookInventoryRead,
 } from '../runtime/addon-webhooks'
 import {
   PatchbayWebhooksDrawer,
@@ -818,9 +820,11 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const [openKeeperKey, setOpenKeeperKey] = useState<string | null>(null)
 
   // First-class Webhook declarations & inline drawer inside Patchbay.
-  const [webhookDecls, setWebhookDecls] = useState<readonly WebhookDeclarationInventory[]>(
-    props.initialWebhookDeclarations ?? [],
-  )
+  const webhookReadSeq = useRef(0)
+  const [webhookInventory, setWebhookInventory] = useState<WebhookInventoryPayload & WebhookInventoryRead>({
+    declarations: props.initialWebhookDeclarations ?? [], complete: false, id: 0,
+  })
+  const webhookDecls = webhookInventory.declarations
   const [webhookLoading, setWebhookLoading] = useState(false)
   const [webhookError, setWebhookError] = useState<string | null>(null)
   const [webhookDrawerOpen, setWebhookDrawerOpen] = useState(false)
@@ -835,6 +839,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
 
   const refreshWebhookInventory = useCallback(async () => {
     if (!props.isAdmin || practice !== null) return
+    const id = ++webhookReadSeq.current
     webhookAbortRef.current?.abort()
     const ctrl = new AbortController()
     webhookAbortRef.current = ctrl
@@ -845,13 +850,13 @@ export function PatchbayRack(input: PatchbayRackProps) {
       const res = await fetchLaneAddonWebhooks(undefined, ctrl.signal)
       if (!mountedRef.current || ctrl.signal.aborted || !isEpochCurrent(startEpoch)) return
       if (res.ok) {
-        setWebhookDecls(res.value.declarations)
+        setWebhookInventory({ ...res.value, id })
         setWebhookError(null)
         return
       }
       if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return
       if (res.error.status === 401 || res.error.status === 403 || res.error.status === 404) {
-        setWebhookDecls([])
+        setWebhookInventory({ declarations: [], complete: true, id })
         setWebhookError(null)
         return
       }
@@ -880,7 +885,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
       canvasPokeInFlightRef.current = false
       setCanvasPokeBusyKey(null)
       setWebhookDrawerOpen(false)
-      if (props.initialWebhookDeclarations === undefined) setWebhookDecls([])
+      if (props.initialWebhookDeclarations === undefined) {
+        setWebhookInventory({ declarations: [], complete: false, id: 0 })
+      }
     }
     handleEpochAdvance(epoch)
     return sessionEpoch.subscribe(handleEpochAdvance)
@@ -903,7 +910,9 @@ export function PatchbayRack(input: PatchbayRackProps) {
       canvasPokeInFlightRef.current = false
       setCanvasPokeBusyKey(null)
       setWebhookDrawerOpen(false)
-      if (props.initialWebhookDeclarations === undefined) setWebhookDecls([])
+      if (props.initialWebhookDeclarations === undefined) {
+        setWebhookInventory({ declarations: [], complete: false, id: 0 })
+      }
       return undefined
     }
     if (props.initialWebhookDeclarations === undefined && transport === defaultPatchbayTransport) {
@@ -5836,6 +5845,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
           initialChoiceId=${webhookDrawerChoice}
           tabRequestSeq=${webhookDrawerReqSeq}
           declarations=${webhookDecls}
+          inventoryRead=${webhookInventory}
           loading=${webhookLoading}
           error=${webhookError}
           selectedInstallationId=${webhookDrawerTarget}
@@ -5851,6 +5861,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
           onRefreshAll=${() => {
             void refreshWebhookInventory()
             rereads.restart(0)
+            return webhookReadSeq.current
           }}
         />
       `}

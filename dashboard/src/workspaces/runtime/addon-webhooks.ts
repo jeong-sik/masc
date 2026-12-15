@@ -169,6 +169,12 @@ export function changedWebhookNotice(change: WebhookEditorChange) {
   return `파일이 그사이 바뀌어서 ${target} 변경을 중단했습니다. 바뀐 내용을 확인하고 다시 시도해 주세요.`
 }
 
+// Identifies the request which supplied the currently visible declarations.
+// A partial inventory can confirm a revision, but cannot prove removal.
+export interface WebhookInventoryRead extends Pick<WebhookInventoryPayload, 'complete'> {
+  readonly id: number
+}
+
 export interface WebhookInventoryPayload {
   readonly complete: boolean
   readonly declarations: readonly WebhookDeclarationInventory[]

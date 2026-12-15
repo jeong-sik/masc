@@ -4271,6 +4271,23 @@ class RadioStore:
     def _signal_id(binding: str, kind: SignalKind, dedup_key: str) -> str:
         return identity("radio-sig-v2", binding, kind.value, dedup_key)
 
+    def prepare_incoming_shift(self, payload: dict, now: float):
+        # A cover can release the slot between ticks. Consult the actual
+        # receipt, including a cancellation since the previous tick.
+        binding = binding_id("mic", payload["host"])
+        kind = SignalKind.SHIFT_PREPARE
+        key = identity("shift-prepare", payload["channel"], payload["slot_start"], payload["slot_end"])
+        row = self.db.execute(
+            "SELECT delivered_at, terminal_error FROM signals WHERE id=?",
+            (self._signal_id(binding, kind, key),),
+        ).fetchone()
+        if row and (row["delivered_at"] is not None or row["terminal_error"] != "superseded"):
+            return
+        self.enqueue_signal(
+            binding=binding, kind=kind, payload=payload, dedup_key=key, now=now,
+            coalesce_key=f"shift-prepare:{payload['channel']}", restore_superseded=True,
+        )
+
     def preparation_cued(self, ask: dict, outputs: set[str], until: float) -> bool:
         """Only a delivered or still deliverable private cue justifies delaying a show."""
         if ask["state"] == AskState.OPEN:
@@ -4618,18 +4635,20 @@ class RadioStore:
 
     # Suspending an unanswered fill during review does not recall a request
     # already on the wire. Only that delivery can settle its own ID. A
-    # withdrawn review invitation or guest request remains closed.
+    # withdrawn review invitation or guest request remains closed. Settle
+    # a superseded preparation only if its original outcome is definitive.
     _SETTLE_SIGNAL = """
         WHERE id=? AND delivered_at IS NULL AND (terminal_error IS NULL OR (
             terminal_error='primary_returned' AND kind IN (?, ?)
-            AND json_extract(payload_json,'$.reason')='station_fill'))
+            AND json_extract(payload_json,'$.reason')='station_fill')
+            OR (terminal_error='superseded' AND kind=?))
     """
 
     def mark_signal_delivered(self, signal_id: str, receipt_id: str, now: float):
         with self.transaction():
             self.db.execute(
                 "UPDATE signals SET delivered_at=?, receipt_id=?, terminal_error=NULL " + self._SETTLE_SIGNAL,
-                (now, receipt_id, signal_id, SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER),
+                (now, receipt_id, signal_id, SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER, SignalKind.SHIFT_PREPARE),
             )
 
     def defer_signal(self, signal_id: str, until: float):
@@ -4645,7 +4664,8 @@ class RadioStore:
         with self.transaction():
             row = self.db.execute(
                 "SELECT kind, attempts, live_retry_base FROM signals " + self._SETTLE_SIGNAL,
-                (signal_id, SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER),
+                (signal_id, SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER,
+                 SignalKind.SHIFT_PREPARE if terminal else None),
             ).fetchone()
             if row is None:
                 return

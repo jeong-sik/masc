@@ -340,6 +340,44 @@ enabled = {str(lounge).lower()}''')
         self.assertNotIn(("return-host-b", "radio_shift_prepare"), await self._try_returns())
         self.assertFalse(self.store.signal_pending(signal["id"]))
 
+    async def test_incoming_shift_slow_retry_yields_the_return_wire_at_the_cut(self):
+        cut = self._handover_to()
+        await self.air.tick()
+        self.clock.now = cut - 3
+        with patch("worker.deliver", return_value=(None, False)):
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        self.clock.now = cut - 0.08
+        retry = asyncio.Event()
+        released = asyncio.Event()
+        opened = asyncio.Event()
+
+        async def stalled(_ws, _port, _inst, binding, sig, kind, **options):
+            if kind == "radio_shift_prepare":
+                self.assertTrue(options.get("retry"))
+                retry.set()
+                try:
+                    await asyncio.Future()
+                finally:
+                    released.set()
+            if binding == "return-host-b" and kind == "radio_shift_start":
+                opened.set()
+            return "webhook:ok", False
+
+        with patch("worker.deliver", new=stalled):
+            loop = asyncio.create_task(signal_loop(self.air, self.root, 8935, "radio"))
+            try:
+                await asyncio.wait_for(retry.wait(), 2)
+                self.clock.now = cut
+                await self.air.tick()
+                await asyncio.wait_for(opened.wait(), 2)
+                self.assertTrue(released.is_set())
+                event, = self._preparations()
+                self.assertIsNone(event["delivered_at"])
+                self.assertIsNotNone(event["terminal_error"])
+            finally:
+                loop.cancel()
+                await asyncio.gather(loop, return_exceptions=True)
+
     async def test_incoming_shift_reboot_keeps_the_same_receipt(self):
         self._handover_to()
         await self.air.tick()
@@ -353,6 +391,71 @@ enabled = {str(lounge).lower()}''')
         await self.air.tick()
         self.assertNotIn(("return-host-b", "radio_shift_prepare"), await self._try_returns())
         self.assertEqual(self._preparations(), [before])
+
+    async def _book_successor(self, host):
+        book = await self._operator("radio_shifts", {
+            "action": "book", "channel": "main", "slot_index": 1, "host": host,
+        })
+        self.assertFalse(book.get("isError"), book)
+        return book["structuredContent"]["result"]["shift"]["id"]
+
+    async def test_incoming_shift_recovers_an_unsent_cue_when_a_cover_releases_between_ticks(self):
+        self._handover_to()
+        self.air.wired_outputs.discard("return-relief-e")
+        self.store.configure_returns(self.config.station, self.air.wired_outputs)
+        await self.air.tick()
+        original, = self._preparations()
+        replacement = await self._book_successor("relief-e")
+        self.assertNotIn(("return-host-b", "radio_shift_prepare"), await self._try_returns())
+        lost, = self._preparations()
+        self.assertEqual(lost["terminal_error"], "superseded")
+        release = await self._operator("radio_shifts", {"action": "release", "shift_id": replacement})
+        self.assertFalse(release.get("isError"), release)
+        self.clock.advance(2)
+        await self.air.tick()
+        self.assertIn(("return-host-b", "radio_shift_prepare"), await self._try_returns())
+        restored, = self._preparations()
+        self.assertEqual(restored["id"], original["id"])
+
+    async def test_incoming_shift_reconfirming_the_same_presenter_does_not_repeat_the_cue(self):
+        self._handover_to()
+        await self.air.tick()
+        self.assertIn(("return-host-b", "radio_shift_prepare"), await self._try_returns())
+        await self._book_successor("host-b")
+        self.clock.advance(1)
+        await self.air.tick()
+        self.assertNotIn(("return-host-b", "radio_shift_prepare"), await self._try_returns())
+        self.assertEqual(len(self._preparations()), 1)
+
+    async def _incoming_superseded_receipt(self, *, accepted):
+        self._handover_to()
+        await self.air.tick()
+        original, = self._preparations()
+        self.assertTrue(self.store.begin_signal_delivery(original))
+        cover = await self._book_successor("relief-e")
+        self.clock.advance(1)
+        await self.air.tick()
+        self.assertFalse(self.store.signal_pending(original["id"]))
+        if accepted:
+            self.store.mark_signal_delivered(original["id"], "late:accepted", self.clock())
+        else:
+            self.store.fail_signal(original["id"], self.clock(), terminal="rejected_or_unconfigured")
+        await self._operator("radio_shifts", {"action": "release", "shift_id": cover})
+        self.clock.advance(1)
+        await self.air.tick()
+        self.assertNotIn(("return-host-b", "radio_shift_prepare"), await self._try_returns())
+        row = self._preparations()[0]
+        self.assertEqual(row["id"], original["id"])
+        if accepted:
+            self.assertEqual(row["receipt_id"], "late:accepted")
+        else:
+            self.assertEqual(row["terminal_error"], "rejected_or_unconfigured")
+
+    async def test_incoming_shift_late_receipt_is_final_for_a_reinstated_successor(self):
+        await self._incoming_superseded_receipt(accepted=True)
+
+    async def test_incoming_shift_terminal_rejection_is_not_retried_on_release(self):
+        await self._incoming_superseded_receipt(accepted=False)
 
     async def test_incoming_shift_does_not_page_the_current_presenter_or_an_unscheduled_hour(self):
         self._handover_to("host-a")

@@ -348,7 +348,6 @@ class AirEngine:
         self._last_break_key: dict[str, str] = {}
         self._last_idle_call: dict[str, tuple[str, str]] = {}
         self._last_shift_start_key: dict[str, str] = {}
-        self._last_prepare_key: dict[str, str] = {}
         self._last_shift_closing_key: dict[str, str] = {}
         self._roster: StationConfig | None = None
         self._last_retire: float = 0.0
@@ -575,28 +574,20 @@ class AirEngine:
             return None
         if booking and booking["status"] == ShiftStatus.ON_AIR:
             return None  # Clock rollback after the successor already took the air.
-        key = self._programme_key(ch, cut)
-        if key:
-            return {"channel": ch.id, "host": host, "slot_start": start, "slot_end": end, "programme_key": key}
-        return None
+        # Confirming the scheduled presenter changes the booking identity,
+        # but not the person or the time of this private reminder.
+        return {"channel": ch.id, "host": host, "slot_start": start, "slot_end": end}
 
     def _prepare_incoming(self, ch: ChannelConfig, now: float) -> None:
         payload = self._incoming_shift(ch, now)
         if payload is None:
-            self._last_prepare_key.pop(ch.id, None)
             return
         host = payload["host"]
-        key = payload["programme_key"]
-        if (self._last_prepare_key.get(ch.id) == key or not self.store.has_host_return(host)
+        if (not self.store.has_host_return(host)
                 or binding_id("mic", host) not in self.wired_outputs
                 or binding_id("return", host) not in self.wired_outputs):
             return
-        self.store.enqueue_signal(
-            binding=binding_id("mic", host), kind=SignalKind.SHIFT_PREPARE, payload=payload,
-            dedup_key=f"shift-prepare:{key}", coalesce_key=f"shift-prepare:{ch.id}",
-            restore_superseded=True, now=now,
-        )
-        self._last_prepare_key[ch.id] = key
+        self.store.prepare_incoming_shift(payload, now)
 
     def _incoming_ready(self, sig: dict, payload: dict, now: float) -> bool | None:
         st = self.config.station

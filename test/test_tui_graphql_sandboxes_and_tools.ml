@@ -159,7 +159,7 @@ let test_sandboxes_live_roundtrip () =
        Alcotest.fail "expected Sandboxes_fleet_ready");
   (* 2. Server probe pending -> Sandboxes_fleet_pending *)
   Graphql_sandboxes.For_testing.with_server_fleet_reader
-    (Some (fun _ -> Graphql_sandboxes.Server_probe_pending))
+    (Some (fun ~base_path:_ -> Graphql_sandboxes.Server_probe_pending))
     (fun () ->
       let pending_json = exec_get_path ~config Wire_infra.infra_sandboxes_path in
       match
@@ -172,7 +172,7 @@ let test_sandboxes_live_roundtrip () =
           Alcotest.fail "expected Sandboxes_fleet_pending");
   (* 3. Server unavailable -> Sandboxes_fleet_unavailable *)
   Graphql_sandboxes.For_testing.with_server_fleet_reader
-    (Some (fun _ -> Graphql_sandboxes.Server_unavailable "probe backend offline"))
+    (Some (fun ~base_path:_ -> Graphql_sandboxes.Server_unavailable "probe backend offline"))
     (fun () ->
       let unavail_json = exec_get_path ~config Wire_infra.infra_sandboxes_path in
       match
@@ -273,7 +273,7 @@ let test_keeper_sandbox_live_roundtrip () =
        Alcotest.fail "expected Keeper_sandbox_invalid_name");
   (* 5. Pending & Unavailable via server fleet reader *)
   Graphql_sandboxes.For_testing.with_server_fleet_reader
-    (Some (fun _ -> Graphql_sandboxes.Server_probe_pending))
+    (Some (fun ~base_path:_ -> Graphql_sandboxes.Server_probe_pending))
     (fun () ->
       let pending_json =
         exec_get_path ~config ~authz_state
@@ -290,7 +290,7 @@ let test_keeper_sandbox_live_roundtrip () =
       | Wire_infra.Keeper_sandbox_unavailable _ ->
           Alcotest.fail "expected Keeper_sandbox_pending");
   Graphql_sandboxes.For_testing.with_server_fleet_reader
-    (Some (fun _ -> Graphql_sandboxes.Server_unavailable "probe down"))
+    (Some (fun ~base_path:_ -> Graphql_sandboxes.Server_unavailable "probe down"))
     (fun () ->
       let unavail_json =
         exec_get_path ~config ~authz_state

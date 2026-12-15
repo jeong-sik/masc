@@ -280,6 +280,9 @@ let test_permissions_and_keeper_access_policy () =
 
 let test_standalone_fallback_fleet_and_keeper_lookup () =
   with_workspace @@ fun ~base_path ~config ->
+  let runtime_path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
+  Fs_compat.mkdir_p (Filename.dirname runtime_path);
+  Fs_compat.save_file runtime_path "# Empty SSH endpoint catalog\n";
   Masc_test_rbac_fixture.with_fixture ~base_path
     ~operator_keepers:[ "k-docker"; "k-microvm"; "k-ssh-unbound"; "k-ssh-missing"; "k-no-toml" ]
   @@ fun fx ->

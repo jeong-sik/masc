@@ -123,6 +123,9 @@ let exec_get_path ~config ?(caller = Masc_test_deps.operator_caller ())
 
 let test_sandboxes_live_roundtrip () =
   with_workspace @@ fun ~base_path ~config ->
+  let runtime_path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
+  Fs_compat.mkdir_p (Filename.dirname runtime_path);
+  Fs_compat.save_file runtime_path "# Empty SSH endpoint catalog\n";
   seed_keeper_toml ~base_path ~name:"dock-1" ~profile:"docker" ();
   seed_keeper_toml ~base_path ~name:"vm-1" ~profile:"microvm" ();
   seed_keeper_toml ~base_path ~name:"ssh-drifter" ~profile:"remote_ssh" ();

@@ -6,7 +6,7 @@ type panel =
   ; capture : Keeper_fork_store.row -> Keeper_fork_runner.capture
   ; prepare :
       Keeper_fork_store.row ->
-      compute:(unit -> (Keeper_fork.draft, string) result) -> Keeper_fork_runner.plan
+      compute:(unit -> (Keeper_fork.draft, string) result) -> Keeper_fork_runner.preflight
   ; observe : Keeper_fork_store.row -> string option
   }
 

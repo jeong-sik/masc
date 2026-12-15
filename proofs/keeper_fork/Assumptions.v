@@ -43,3 +43,4 @@ Print Assumptions pass_admitted.
 Print Assumptions pass_progress.
 Print Assumptions prepared_exact.
 Print Assumptions no_repeat_in_pass.
+Print Assumptions pass_complete.

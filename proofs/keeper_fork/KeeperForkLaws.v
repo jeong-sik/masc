@@ -590,6 +590,21 @@ Proof.
   pose proof (no_head_of_line_blocking same slots busy holds waiting r Space W H B) as P.
   destruct (schedule same slots busy holds waiting); congruence.
 Qed.
+Theorem pass_complete fuel slots busy holds waiting :
+  let selected := reserve fuel slots busy holds waiting in
+  let final := rev (map fst selected) ++ busy in
+  length selected = fuel \/ slots <= length final \/
+  forall r, In r waiting -> free same holds r = false \/ free same final r = false.
+Proof.
+  revert busy. induction fuel as [|n IH]; intros busy; simpl; [auto|].
+  destruct (schedule same slots busy holds waiting) as [r|] eqn:E.
+  - specialize (IH (fst r :: busy)). simpl. rewrite <- app_assoc. simpl.
+    destruct IH as [H|H]; [left; now f_equal | right; exact H].
+  - right. simpl. unfold schedule in E. apply no_idle_slot in E.
+    destruct E as [S|All]; [now left|]. right. intros x H.
+    destruct (free same holds x) eqn:F; [right | now left].
+    rewrite Forall_forall in All. apply All. apply filter_In. auto.
+Qed.
 End Batch.
 
 (** A preflight is a value for exactly one waiting revision. An in-flight

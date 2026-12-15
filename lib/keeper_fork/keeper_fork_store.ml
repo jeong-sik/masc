@@ -582,25 +582,58 @@ let can_issue t (intent : row) clearance =
     | Some _ | None -> Ok false
 ;;
 
-let claim ?(blocked=[]) t ~keeper ~trace ~slots ~now =
+module Resources = Hashtbl.Make(struct
+  type t = Fork.resource
+  let equal = Fork.same_resource
+  let hash = Hashtbl.hash
+end)
+
+let same_waiter a b =
+  a.database = b.database && Int64.equal a.ticket b.ticket && String.equal a.id b.id
+  && String.equal a.admission_digest b.admission_digest && String.equal a.input.trace b.input.trace
+  && Int64.equal a.revision b.revision && a.phase = Waiting && b.phase = Waiting
+;;
+
+let reserve t ~keeper ~trace ~slots ~now ~blocked ~limit ~eligible =
   if slots < 1 then Error (Invalid "fork capacity must be positive")
   else
     write t (fun db ->
       let* work = partition t db ~keeper in
+      let seen = Resources.create 16 in
       let busy, holds, reverse =
         List.fold_left (fun (busy, holds, reverse) r ->
           let key = Fork.resource r.input in
           let busy = if Laws.occupied r.phase then key :: busy else busy in
           let holds = if held r then key :: holds else holds in
           match r.phase with
-          | Waiting when String.equal r.input.trace trace -> busy, holds, ((key, r) :: reverse)
+          | Waiting when String.equal r.input.trace trace && not (Resources.mem seen key) ->
+            (* A later ticket cannot inherit a missing preflight. *)
+            Resources.add seen key ();
+            busy, holds, (if eligible r then (key,r) :: reverse else reverse)
           | Awaiting_snapshot | Waiting | Running | Stopping | Dispatching _ | Ready _ | Joined _ ->
             busy, holds, reverse)
-          ([], blocked, []) work
+          ([], blocked, []) work in
+      let rec commit acc = function
+        | [] -> Ok (List.rev acc)
+        | (_,r) :: more ->
+          let* running = append db ~now ~expected:r.revision r Claim in
+          commit (running :: acc) more
       in
-      match Laws.schedule Fork.same_resource slots busy holds (List.rev reverse) with
-      | None -> Ok None
-      | Some (_, r) ->
-        let* running = append db ~now ~expected:r.revision r Claim in
-        Ok (Some running))
+      let occupied = Resources.create (List.length busy) in
+      List.iter (fun key -> Resources.replace occupied key ()) busy;
+      if Resources.length occupied <> List.length busy then
+        Error (Corrupt "two active writers for one resource")
+      else Laws.reserve Fork.same_resource limit slots busy holds (List.rev reverse) |> commit [])
+;;
+
+let claim_pass t ~keeper ~trace ~slots ~now ~blocked ~prepared =
+  let by_id = Hashtbl.create (List.length prepared) in
+  List.iter (fun row -> Hashtbl.replace by_id row.id row) prepared;
+  let eligible row = Laws.prepared same_waiter row (Hashtbl.find_opt by_id row.id) in
+  reserve t ~keeper ~trace ~slots ~now ~blocked ~limit:slots ~eligible
+;;
+
+let claim ?(blocked=[]) t ~keeper ~trace ~slots ~now =
+  reserve t ~keeper ~trace ~slots ~now ~blocked ~limit:1 ~eligible:(fun _ -> true)
+  |> Result.map (function [] -> None | row :: _ -> Some row)
 ;;

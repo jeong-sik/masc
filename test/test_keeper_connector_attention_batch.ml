@@ -468,6 +468,7 @@ let test_fork_delivery_protects_one_source () =
         { now = Unix.gettimeofday; io = {run = (fun f -> f ())}
         ; slots = (fun ~keeper:_ -> 0); active_trace = (fun ~keeper:_ -> None)
         ; capture = (fun _ -> fail "unexpected capture")
+        ; panel = (fun _ -> fail "unexpected question")
         ; prepare = (fun _ -> fail "no running forks expected")
         ; deliver = (fun _ ~receipt:_ -> fail "manual delivery only")
         ; observe = (fun _ -> None); error = (fun ~keeper:_ detail -> fail detail) } in

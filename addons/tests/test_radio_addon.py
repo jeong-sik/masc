@@ -4746,6 +4746,51 @@ models = ["runtime", "eleven_flash_v2_5"]
             self.assertEqual(await pending(), 0)
         self.assertEqual([r.levelname for r in logs.records], ["WARNING"])
 
+    async def test_pausing_cannot_revive_a_mismatch_for_a_handled_listener_request(self):
+        import patchbay_signal
+        from worker import deliver_signal
+
+        await self.air.tick(self.now)
+        request = self.store.add_listener_request(channel="main", listener_name="A", query_text="One song")
+        self.air.notify_listener_request("main", request, self.now)
+        alert, = [s for s in self.store.due_signals(self.now) if s["kind"] == SignalKind.LISTENER_REQUEST]
+
+        async def pending():
+            result = await self._call_op("radio_status", {"channel": "main"})
+            return result["structuredContent"]["result"]["station"]["realtime"]["receipt_mismatches_pending"]
+
+        with patch("worker.deliver", side_effect=patchbay_signal.ReceiptMismatch()):
+            await deliver_signal(self.air, self.root, 8935, "radio", alert)
+        self.assertEqual(await pending(), 1)
+        response = await self._call_keeper("host-a", "radio_request_reply", {
+            "request_id": request["id"], "status": "dismissed",
+        })
+        self.assertFalse(response["isError"], response)
+        self.assertEqual(await pending(), 0)
+        await self._call_op("radio_control", {"channel": "main", "command": "pause"})
+        self.assertEqual(self.store.mode(), PlaybackMode.OFF)
+        self.assertEqual(await pending(), 0)
+
+    async def test_paused_news_mismatch_ends_when_the_item_is_dismissed(self):
+        import patchbay_signal
+        from models import NewsroomKind, NewsroomStatus
+        from worker import deliver_signal
+
+        item = self.store.create_newsroom_item(channel="main", kind=NewsroomKind.PITCH, author="writer",
+                                               title="Evening", body="An idea for tonight", now=self.now)
+        self.store.enqueue_signal(
+            binding="mic-host-a", kind=SignalKind.NEWSROOM_BRIEF,
+            payload={"channel": "main", "recipient": "host-a", "item_id": item["id"]},
+            dedup_key=item["id"], now=self.now,
+        )
+        alert, = [s for s in self.store.due_signals(self.now) if s["kind"] == SignalKind.NEWSROOM_BRIEF]
+        with patch("worker.deliver", side_effect=patchbay_signal.ReceiptMismatch()):
+            await deliver_signal(self.air, self.root, 8935, "radio", alert)
+        await self._call_op("radio_control", {"channel": "main", "command": "pause"})
+        self.assertEqual(self.store.receipt_mismatches_pending(self.air.receipt_current), 1)
+        self.store.update_newsroom_item(item["id"], status=NewsroomStatus.DISMISSED, handled_by="host-a", now=self.now)
+        self.assertEqual(self.store.receipt_mismatches_pending(self.air.receipt_current), 0)
+
     async def test_receipt_mismatch_check_cannot_block_a_verified_receipt(self):
         import patchbay_signal
         from worker import deliver_signal

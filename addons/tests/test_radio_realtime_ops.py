@@ -592,6 +592,25 @@ enabled = {str(lounge).lower()}''')
         else:
             self.assertEqual(row["terminal_error"], "rejected_or_unconfigured")
 
+    async def test_a_paused_preparation_mismatch_still_expires_at_handover(self):
+        import patchbay_signal
+        from worker import deliver_signal
+
+        cut = self._handover_to()
+        await self.air.tick()
+        first, = self._preparations()
+
+        async def pause(*_args, **_kwargs):
+            await self._operator("radio_control", {"channel": "main", "command": "pause"})
+            raise patchbay_signal.ReceiptMismatch
+
+        with patch("worker.deliver", pause):
+            await deliver_signal(self.air, self.root, 8935, "radio", first)
+        self.assertTrue(self.store.signal_pending(first["id"]))
+        self.assertEqual(self.store.receipt_mismatches_pending(self.air.receipt_current), 1)
+        self.clock.now = cut
+        self.assertEqual(self.store.receipt_mismatches_pending(self.air.receipt_current), 0)
+
     async def test_incoming_shift_late_receipt_is_final_for_a_reinstated_successor(self):
         await self._incoming_superseded_receipt(accepted=True)
 

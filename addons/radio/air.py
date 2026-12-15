@@ -698,10 +698,15 @@ class AirEngine:
         try:
             if sig["kind"] == SignalKind.STUDIO_CUE:
                 return self.studio.current(sig["id"])
-            if sig["kind"] in LIVE_ONLY_SIGNALS and self.store.mode() != PlaybackMode.LIVE:
-                return True
             now = self.clock()
             payload = json.loads(sig["payload_json"])
+            if sig["kind"] in LIVE_ONLY_SIGNALS and self.store.mode() != PlaybackMode.LIVE:
+                # Pausing holds the wire. It cannot reopen a handled request
+                # or bulletin or extend a preparation past the handover.
+                if sig["kind"] == SignalKind.SHIFT_PREPARE:
+                    return now < payload["slot_start"]
+                if sig["kind"] not in (SignalKind.LISTENER_REQUEST, SignalKind.NEWSROOM_BRIEF):
+                    return True
             if sig.get("return_binding"):
                 ready = self.return_ready(sig, payload, now)
                 if ready is not True:
@@ -709,19 +714,19 @@ class AirEngine:
                     return ready is None
             if self.waiting_for_desk(sig, payload, now):
                 return True
-            return self.signal_current(sig, payload, now) is not False
+            return self.signal_current(sig, payload, now, include_paused=True) is not False
         except Exception as exc:
             # A diagnostic cannot reject an authenticated receipt or change its retry budget.
             LOG.debug("Could not check the current assignment for a receipt (%s)", type(exc).__name__)
             return False
 
-    def signal_current(self, sig: dict, payload: dict, now: float) -> bool | None:
+    def signal_current(self, sig: dict, payload: dict, now: float, *, include_paused: bool = False) -> bool | None:
         """False retires a stale wake. None waits for its original output."""
         kind = sig["kind"]
         if kind == SignalKind.SHIFT_PREPARE:
             return self._incoming_ready(sig, payload, now)
         if kind == SignalKind.NEWSROOM_BRIEF:
-            if self.store.mode() != PlaybackMode.LIVE:
+            if not include_paused and self.store.mode() != PlaybackMode.LIVE:
                 return False
             st = self.config.station
             ch = next((c for c in st.channels if c.id == payload.get("channel") and c.enabled), None)

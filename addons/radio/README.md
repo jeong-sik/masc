@@ -443,6 +443,24 @@ When `--agent-clients` is configured, external Agents sign requests with:
   - For `POST /agent/request`, `METHOD` is `POST`, `path` is `/agent/request`, `body` is the raw JSON request body, and replaying an identical signed request within the skew window is rejected (`replay_detected`).
   - For `GET /agent/request/{ticket}`, `METHOD` is `GET`, `path` is `/agent/request/<ticket>`, and `body` is empty (`b""`).
 
+## Reviewing the music
+
+`radio_search` and suggested tracks include channel-local `airplay.starts` and `last_at` for the past
+calendar month, clamping a missing date to month end. Starts include interrupted songs and exclude
+reservations. Counts follow the station's recording links and matching artist/title credits.
+`radio_status(channel=…, airplay_offset=0)` pages the titles **as aired**, with their IDs, the earliest
+retained start and `next_offset`. Check other versions and covers against the actual credits.
+For a chart claim, request `radio_status(channel=…, chart="apple_music")` explicitly. Only the station
+country goes to [Apple's chart feed](https://rss.marketingtools.apple.com/). Check `available`, `updated_at`
+and `source_url`. The operator CLI offers `airplay --channel main` and `chart --channel main`.
+
+In the current `radio_scripts` detail, compare the conversation and private reason with
+`airplay.last_play` and `prior_same_hours`. Only completed introductions appear. Previous slots at the
+same hours may have had a different programme. The editor decides how this song fits. Use `revise`
+for wording or `reselect` with feedback to return a presenter's song. To replace it the author sends
+`radio_script_revise` with a different `replacement_track_id`, new spoken copy, a fresh `break_note`
+and consent. A new receipt and independent review are required. Listener requests stay bound to their song.
+
 ## Listener buffering
 
 The web receiver uses `aiohttp`. Install `cryptography` in the same Python

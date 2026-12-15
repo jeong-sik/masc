@@ -43,6 +43,7 @@ from voice import DialogueModel
 
 PACKAGE_FILES = (
     "air.py",
+    "airplay.py",
     "audio_files.py",
     "panel_mix.py",
     "editorial.py",

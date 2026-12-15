@@ -192,6 +192,13 @@ Read the actual exchange before a follow-up. A host reads `channel.panel_thread`
 
 `channel.show.review_music_breaks`가 켜져 있으면 진행자가 질문과 곡을 분리합니다. 덜 풀린 대목은 먼저 되묻습니다. 음악으로 넘어갈 때는 `break_note`에 대화에서 무엇이 달라졌고 무엇이 남았는지, 지금 곡이 필요한 이유를 씁니다. 검수자는 `history[0].copy.break_note`를 실제 대화와 비교하고 빈틈을 짚어 주세요. 이 제작 메모는 읽어 주지 않습니다. 검수 통과 알림을 받았으면 예약을 확인하고 다음 대담을 준비하세요.
 
+DJ는 `radio_search`의 `airplay`에서 지난 한 달 기록을 봅니다. `recently_played=false`여도 어제 방송했을 수 있습니다.
+검수자는 `radio_scripts`의 `airplay`에서 이전 소개와 같은 시간대의 선곡을 실제 대담과 비교합니다.
+같은 감정과 결론을 되풀이하는지, 지금 듣는 이유가 달라졌는지 판단하세요. 횟수만으로 정하지 않습니다.
+유행을 근거로 들면 `radio_status(channel=…, chart="apple_music")`의 출처와 갱신일, 아티스트와 판본을 확인합니다.
+곡 자체에 반대하면 `decision="reselect"`와 이유를 써서 돌려보냅니다. 작성자는 `radio_script_revise`에
+다른 `replacement_track_id`, 새 `break_note`와 소개, 동의를 담아 재검수를 받습니다. 신청곡은 바꾸지 않습니다.
+
 준비한 원고는 `delivery="scripted"`로 검수에 보냅니다. 기본값은 `channel.script_delivery`에 있습니다. 즉흥 대화에는 `delivery="ad_lib"`을 쓸 수 있습니다. 반려된 원고는 수정한 뒤 다시 검수받습니다.
 
 `channel.review_repeated_questions`가 켜져 있으면 이미 답이 나간 즉흥 질문도 검수에 들어갈 수 있습니다.

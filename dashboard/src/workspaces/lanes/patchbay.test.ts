@@ -3183,7 +3183,7 @@ describe('PatchbayRack DOM integration', () => {
         instance_id: 'running', incarnation: 'first', addon_id: 'festival', run_id: 'east', title: 'FM',
         revision: 'v1', phase: { kind: 'attached' }, runtime_presence: 'live', action_schema: null,
         observation_seq: 1, rows_count: 0, package: { id: 'festival', ui_category: 'voice_media',
-          exported_tools: ['radio_status', 'radio_speak', 'radio_studio_cue', 'radio_studio_turn'] },
+          exported_tools: ['radio_status', 'radio_speak', 'radio_studio_cue', 'radio_studio_turn', 'radio_studio_review'] },
       }],
     }
     const publish = (data: LaneAddonsPayload) =>

@@ -13,6 +13,9 @@
 .rs-topic p, .rs-turns p { white-space: pre-wrap; margin-block-start: var(--sp-1); line-height: 1.55; }
 .rs-topic p { font-weight: 600; }
 .rs-waiting { background: var(--brass-soft); display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.rs-reviews { border-block: 1px solid var(--line-1); padding-block: var(--sp-2); }
+.rs-reviews > * + * { margin-block-start: var(--sp-2); }
+.rs-reviews ol { max-height: 20rem; overflow: auto; }
 .rs-waiting button { margin-inline-start: auto; }
 .rs-waiting .rv-hint { flex-basis: 100%; }
 .rs-direct { padding-block-start: var(--sp-3); border-block-start: 1px solid var(--line-1); }

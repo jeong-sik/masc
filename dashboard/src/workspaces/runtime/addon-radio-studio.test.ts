@@ -13,7 +13,7 @@ const row: LaneAddonInstanceRow = {
   revision: 'installed', run_id: 'broadcast', phase: { kind: 'attached' }, runtime_presence: 'live',
   action_schema: null, observation_seq: 1, rows_count: 0,
   package: { id: 'odd-fm', ui_category: 'voice_media',
-    exported_tools: ['radio_speak', 'radio_status', 'radio_studio_cue', 'radio_studio_turn'] },
+    exported_tools: ['radio_speak', 'radio_status', 'radio_studio_cue', 'radio_studio_turn', 'radio_studio_review'] },
 }
 const voices: RadioVoices = {
   revision: 'a'.repeat(64), language: 'ko', default_model: null,
@@ -22,13 +22,14 @@ const voices: RadioVoices = {
     may_charge: true, voices: [] }],
 }
 const empty: StudioState = {
+  review: null, reviews: [], before_review: null,
   revision: 'c'.repeat(64), topic: null, studio_id: null, handoff: false, pending: null, before: null,
   ports: [{ role: 'field', label: '현장 청취', installed: true, output: 'addon:odd-fm/odd-fm.out.studio-field' }],
   next_after_role: null, turns: [],
 }
 const active: StudioState = {
-  ...empty, revision: 'd'.repeat(64), studio_id: 'e'.repeat(64), topic: '공연장', handoff: true,
-  pending: { role: 'field', delivery_id: 'f'.repeat(64), state: 'retained' },
+  ...empty, review: { mode: 'direct' }, revision: 'd'.repeat(64), studio_id: 'e'.repeat(64), topic: '공연장', handoff: true,
+  pending: { role: 'field', task: 'contribute', delivery_id: 'f'.repeat(64), state: 'retained' },
 }
 const turn: StudioTurn = {
   role: 'field', id: 2, actor: 'resident', decision: 'speak', text: '창가요.', next_role: null, backchannel: null,
@@ -68,15 +69,133 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('only offers the studio for a live operator with the pair of recipient tools', () => {
+it('only offers the studio for a live operator with all the recipient tools', () => {
   const { desk, audio } = stub(() => empty)
   const view = render(element(false, { ...row, package: { ...row.package,
-    exported_tools: ['radio_status', 'radio_speak', 'radio_studio_cue'] } }))
+    exported_tools: ['radio_status', 'radio_speak', 'radio_studio_cue', 'radio_studio_turn'] } }))
   expect(view.queryByRole('button', { name: /비공개 청음실/ })).toBeNull()
   authSession.value = makeSignedInSession({ contentAccess: 'shared_read_only' })
   view.rerender(element())
   expect(view.container.childElementCount).toBe(0)
   expect([...desk, ...audio]).toEqual([])
+})
+
+it('keeps a take without a review choice readable and clearable without offering playback', async () => {
+  const decision = { ...turn, previous_id: null, redirect_role: null, redirect_turn_id: null,
+    reviewer: 'editor', verdict: 'approve', feedback: null, turn_id: turn.id }
+  const { audio } = stub(() => ({ ...active, review: null, pending: null, turns: [turn], reviews: [decision] }))
+  const view = await mount()
+  expect(view.getByLabelText('참여 기록').textContent).toContain(turn.text)
+  expect(view.queryByRole('button', { name: '대화 합성' })).toBeNull()
+  expect(view.queryByRole('button', { name: '다음 역할 초대' })).toBeNull()
+  expect(view.getByRole('button', { name: '이번 기획 지우기' })).toBeTruthy()
+  expect(audio).toEqual([{ action: 'status' }])
+})
+
+it('reserves the selected review role and leaves rejected proposals out of the player', async () => {
+  const ports = [{ role: 'copy-desk', label: '제작', installed: true, output: 'addon:odd-fm/odd-fm.out.studio-copy-desk' },
+    ...empty.ports]
+  const review = { mode: 'independent', role: 'copy-desk', auto_followup: false } as const
+  const prior = { ...turn, reviewer: 'editor', verdict: 'revise', feedback: '소장할 이유를 듣고 싶어요.',
+    previous_id: null, redirect_role: null, redirect_turn_id: null, turn_id: null } as const
+  const { desk, audio } = stub(req => req.action === 'start'
+    ? { ...active, review, ports, handoff: false, pending: { role: 'field', task: 'revise', delivery_id: null, state: 'operator' }, reviews: [prior] }
+    : req.action === 'follow_up'
+      ? { ...active, review, ports, handoff: false, pending: { ...active.pending, task: 'revise' }, reviews: [prior] }
+      : { ...empty, ports })
+  const view = await mount()
+  fireEvent.change(view.getByLabelText('기획과 주제'), { target: { value: active.topic } })
+  const role = view.getByLabelText('초대할 역할') as HTMLSelectElement
+  fireEvent.change(role, { target: { value: 'copy-desk' } })
+  fireEvent.change(view.getByLabelText('검수 방식'), { target: { value: 'copy-desk' } })
+  expect(role.value).toBe('')
+  expect([...role.options].map(o => o.value)).not.toContain('copy-desk')
+  fireEvent.change(role, { target: { value: 'field' } })
+  fireEvent.click(view.getByRole('button', { name: '기획 시작' }))
+  await view.findByRole('button', { name: '초대 중단' })
+  expect(desk.at(-1)).toEqual({ action: 'start', role: 'field', review,
+    topic: active.topic, revision: empty.revision, handoff: false })
+  expect(view.getByLabelText('검수 기록').textContent).toContain(prior.feedback)
+  fireEvent.click(view.getByRole('button', { name: '수정 요청 보내기' }))
+  await waitFor(() => expect(desk.at(-1)).toEqual({ action: 'follow_up', revision: active.revision }))
+  await waitFor(() => expect(view.queryByRole('button', { name: '수정 요청 보내기' })).toBeNull())
+  expect(view.queryByLabelText('참여 기록')).toBeNull()
+  expect(view.queryByRole('button', { name: '대화 합성' })).toBeNull()
+  expect(audio).toEqual([{ action: 'status' }])
+})
+
+it('requires a separate choice to automatically send editorial requests', async () => {
+  const ports = [{ role: 'copy', label: '편집', installed: true, output: 'addon:odd-fm/odd-fm.out.studio-copy' },
+    ...empty.ports]
+  const { desk } = stub(req => req.action === 'start' ? { ...active, ports, review: req.review } : { ...empty, ports })
+  const view = await mount()
+  fireEvent.change(view.getByLabelText('기획과 주제'), { target: { value: active.topic } })
+  fireEvent.change(view.getByLabelText('검수 방식'), { target: { value: 'copy' } })
+  fireEvent.change(view.getByLabelText('초대할 역할'), { target: { value: 'field' } })
+  const automatic = view.getByRole('checkbox', { name: /수정과 재질문 자동 전송/ }) as HTMLInputElement
+  expect(automatic.checked).toBe(false)
+  fireEvent.click(automatic)
+  fireEvent.click(view.getByRole('button', { name: '기획 시작' }))
+  await view.findByRole('button', { name: '초대 중단' })
+  expect(desk.at(-1)).toMatchObject({ action: 'start', handoff: false,
+    review: { mode: 'independent', role: 'copy', auto_followup: true } })
+})
+
+it('stops an unsent editor redirect without authorizing the next Keeper', async () => {
+  const waiting: StudioState = { ...active, review: { mode: 'independent', role: 'editor', auto_followup: false },
+    pending: { task: 'redirect', role: 'field', state: 'operator', delivery_id: null } }
+  const { desk } = stub(req => req.action === 'status' ? waiting : { ...waiting, pending: null, handoff: false })
+  const view = await mount()
+  await view.findByRole('button', { name: '다른 역할에 질문 보내기' })
+  fireEvent.click(view.getByRole('button', { name: '초대 중단' }))
+  await waitFor(() => expect(view.queryByRole('button', { name: '다른 역할에 질문 보내기' })).toBeNull())
+  expect(desk).toEqual([{ action: 'status' }, { action: 'stop', studio_id: active.studio_id }])
+})
+
+it('recovers the current stop handle after a lost release reply without retrying the write', async () => {
+  const waiting: StudioState = { ...active, review: { mode: 'independent', role: 'copy', auto_followup: false },
+    pending: { task: 'revise', role: 'field', state: 'operator', delivery_id: null } }
+  const sent = { ...waiting, revision: '1'.repeat(64), studio_id: '2'.repeat(64),
+    pending: { ...active.pending, task: 'revise' } }
+  let delivered = false
+  const { desk } = stub(req => {
+    if (req.action === 'follow_up') {
+      delivered = true
+      throw new Error('lost response')
+    }
+    if (req.action === 'stop') return { ...sent, pending: null }
+    return delivered ? sent : waiting
+  })
+  const view = await mount()
+  fireEvent.click(await view.findByRole('button', { name: '수정 요청 보내기' }))
+  await waitFor(() => expect(view.queryByRole('button', { name: '수정 요청 보내기' })).toBeNull())
+  fireEvent.click(view.getByRole('button', { name: '초대 중단' }))
+  await waitFor(() => expect(desk.at(-1)).toEqual({ action: 'stop', studio_id: sent.studio_id }))
+  expect(desk.map(req => req.action)).toEqual(['status', 'follow_up', 'status', 'stop'])
+})
+
+it('reads the replacement invitation after a stale stop and never cancels it without a new click', async () => {
+  const reviewing: StudioState = { ...active, review: { mode: 'independent', role: 'editor', auto_followup: false },
+    pending: { task: 'review', role: 'editor', state: 'retained', delivery_id: '1'.repeat(64) } }
+  const released: StudioState = { ...reviewing, studio_id: '2'.repeat(64), revision: '3'.repeat(64),
+    pending: { task: 'revise', role: 'field', state: 'pending', delivery_id: '4'.repeat(64) } }
+  let otherTab = false
+  const { desk } = stub(req => {
+    if (req.action === 'status') return otherTab ? released : reviewing
+    if (req.studio_id === reviewing.studio_id) {
+      otherTab = true
+      return Response.json({ status: 'failed_before_effect', result: { message: 'replaced' } })
+    }
+    return { ...released, pending: null, handoff: false }
+  })
+  const view = await mount()
+  const stop = await view.findByRole('button', { name: '초대 중단' })
+  fireEvent.click(stop)
+  await view.findByRole('alert')
+  expect(desk).toEqual([{ action: 'status' }, { action: 'stop', studio_id: reviewing.studio_id }, { action: 'status' }])
+  fireEvent.click(stop)
+  await waitFor(() => expect(view.queryByRole('button', { name: '초대 중단' })).toBeNull())
+  expect(desk.at(-1)).toEqual({ action: 'stop', studio_id: released.studio_id })
 })
 
 it('commits a single start on the chosen role, stays stoppable during a slow read and rejects its late result', async () => {
@@ -95,13 +214,15 @@ it('commits a single start on the chosen role, stays stoppable during a slow rea
   expect((view.getByLabelText('기획과 주제') as HTMLTextAreaElement).value).toBe('')
   fireEvent.change(view.getByLabelText('기획과 주제'), { target: { value: active.topic } })
   fireEvent.change(view.getByLabelText('초대할 역할'), { target: { value: 'field' } })
+  expect((view.getByRole('button', { name: '기획 시작' }) as HTMLButtonElement).disabled).toBe(true)
+  fireEvent.change(view.getByLabelText('검수 방식'), { target: { value: ':direct' } })
   const allow = view.getByRole('checkbox') as HTMLInputElement
   expect(allow.checked).toBe(false)
   fireEvent.click(allow)
   fireEvent.click(view.getByRole('button', { name: '기획 시작' }))
   const stop = await view.findByRole('button', { name: '초대 중단' })
   expect(desk).toEqual([{ action: 'status' }, { action: 'start', role: 'field', topic: active.topic,
-    revision: empty.revision, handoff: true }])
+    revision: empty.revision, handoff: true, review: { mode: 'direct' } }])
   fireEvent.click(view.getByRole('button', { name: '새로고침' }))
   await waitFor(() => expect(desk).toHaveLength(3))
   fireEvent.click(stop)

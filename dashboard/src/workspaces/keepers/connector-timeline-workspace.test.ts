@@ -584,7 +584,7 @@ describe('Keeper workspace connector timeline', () => {
         if (!url.searchParams.has('webhooks')) return activityPage([{ ...hook, keeper: 'engine-01', ts: 400 }], hook.id)
         return activityPage([
           { ...incoming, keeper: 'engine-01' },
-          { ...incoming, service: 'discord', keeper: 'engine-01', id: 'd'.repeat(64), label: 'other-channel' },
+          { ...incoming, service: 'discord', keeper: 'engine-01', id: 'd'.repeat(64), ts: 340, label: 'other-channel' },
         ])
       }
       return undefined
@@ -662,6 +662,82 @@ describe('Keeper workspace connector timeline', () => {
     expect(view.queryByText('#other-room')).toBeNull()
     expect(activity.mock.calls.map(([url]) => url.search)).toEqual(['?webhooks=problems', '?webhooks=hidden'])
     expect(JSON.parse(window.localStorage.getItem(key)!)).toEqual(saved)
+  })
+
+  it('finds an unattached messenger in the picker and keeps it when also selecting Webhook', async () => {
+    const newerHook = { ...hook, ts: 450 }
+    const secondHook = { ...hook, ts: 400, id: '9'.repeat(64), http_status: 204 }
+    const activity = vi.fn((url: URL) => {
+      if (url.searchParams.has('webhooks')) return activityPage([incoming])
+      if (url.searchParams.has('before')) return activityPage([secondHook, incoming], incoming.id)
+      return activityPage([newerHook], hook.id)
+    })
+    network({ roster: [{ name: 'unattached', ownership: operator }], activity })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    await view.findByText('HTTP 202')
+    expect(view.queryByRole('button', { name: 'Slack만 보기' })).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: '서비스' }))
+    const slack = await view.findByRole('button', { name: 'Slack' })
+    expect(slack.querySelector('small')).toBeNull()
+    fireEvent.click(slack)
+    await view.findByText('#product-reviews')
+    fireEvent.click(view.getByRole('button', { name: 'Webhook' }))
+    await view.findByText('HTTP 202')
+    expect(view.getAllByText('#product-reviews')).toHaveLength(1)
+    fireEvent.click(view.getByRole('button', { name: '이전 수발신 더 보기' }))
+    await view.findByText('HTTP 204')
+    expect(view.getAllByText('#product-reviews')).toHaveLength(1)
+    expect(activity.mock.calls.map(([url]) => url.search)).toEqual(['', '?webhooks=hidden', '?before=' + hook.id])
+  })
+
+  it('invalidates the whole timeline if access to the channel cursor is lost', async () => {
+    let revoked = false
+    const activity = vi.fn((url: URL) => {
+      if (url.searchParams.has('before')) return Response.json({}, { status: 400 })
+      return revoked ? activityPage([{ ...incoming, id: 'd'.repeat(64), label: 'still-readable' }])
+        : activityPage([incoming, hook], hook.id)
+    })
+    network({ roster: [{ name: 'unattached', ownership: operator }], activity })
+    resetRouterForTests(connectorTimelinePath({ kind: 'service', service: 'slack' }))
+    const view = render(html`<${route} />`)
+    const retry = await view.findByRole('button', { name: '수발신 다시 시도' })
+    await waitFor(() => expect(view.queryByText('#product-reviews')).toBeNull())
+    revoked = true
+    fireEvent.click(retry)
+    await view.findByText('#still-readable')
+    expect(activity.mock.calls.map(([url]) => url.search)).toEqual(['', '?webhooks=hidden&before=' + incoming.id, ''])
+  })
+
+  it.each([
+    ['repeated ID', { ...incoming, ts: 100 }],
+    ['reversed tie', { ...incoming, id: 'f'.repeat(64), ts: 200 }],
+    ['wrong service', { ...hook, id: 'c'.repeat(64), ts: 150 }],
+  ] as const)('rejects an invalid channel page with a %s and retains its authorized boundary', async (_, last) => {
+    const first = { ...incoming, id: '8'.repeat(64), ts: 200, label: 'not-admitted' }
+    const activity = vi.fn((url: URL) => url.searchParams.has('webhooks')
+      ? activityPage([first, last]) : activityPage([incoming, hook], hook.id))
+    network({ roster: [{ name: 'unattached', ownership: operator }], activity })
+    resetRouterForTests(connectorTimelinePath({ kind: 'service', service: 'slack' }))
+    const view = render(html`<${route} />`)
+    await view.findByRole('button', { name: '수발신 다시 시도' })
+    expect(view.getAllByText('#product-reviews')).toHaveLength(1)
+    expect(view.queryByText('#not-admitted')).toBeNull()
+  })
+
+  it('does not seek a different messenger for a saved Slack tenant', async () => {
+    const key = timelinePreferenceKey(authSession.value)!
+    const scopes = [activityScope('tenant', 'T1', 'slack').key]
+    window.localStorage.setItem(key, JSON.stringify({
+      compact: false, webhooks: 'all', filters: { services: ['discord'], scopes },
+    }))
+    const activity = vi.fn(() => activityPage([hook], hook.id))
+    network({ roster: [{ name: 'unattached', ownership: operator }], activity })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    await view.findByText('수발신 1건')
+    expect(view.container.querySelector('.ct-empty')?.textContent).not.toContain('이전 수발신')
+    expect(activity).toHaveBeenCalledTimes(1)
   })
 
   it('discards a late filtered continuation after returning to the mixed timeline', async () => {

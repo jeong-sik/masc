@@ -15,7 +15,8 @@ import { useConnectorChanges, type ConnectorChanges } from './connector-change-f
 import { ConnectorTimeline } from './connector-timeline'
 import { groupDecisions, receiptRow, timelineSources, type TimelineCall, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
 import { readConnectorCalls, timelinePageReader, type KeeperCalls, type TimelineReader } from './connector-timeline-read'
-import { isActivityId, useExternalActivity, useTimelineActivity } from './external-activity'
+import { useReceiptHistory, useTimelineActivity, type ChannelSelection } from './connector-activity-read'
+import { isActivityId } from './external-activity'
 import { canAccessKeeperPrivateContent, isOperatorKeeper, isSignedInAccountMember, keeperOwnershipKey, type SignedInAccountSession } from './keeper-access'
 import { identityConnectionsFailure, loadKeeperIdentityConnections, readKeeperIdentityConnections } from './keeper-identity-connections'
 import { KeeperToolCallInspector } from './keeper-tool-call-inspector'
@@ -193,7 +194,7 @@ type ReceiptTarget = Extract<ConnectorTimelineTarget, { kind: 'receipt' }>
 // results, approvals or patch activity just to reach an older delivery.
 function ReceiptHistory({ target, personal = false, accounts, readers, onKeeper, partial,
   retryRoster }: ConnectedProps & { target: ReceiptTarget }) {
-  const history = useExternalActivity({ fromId: target.id }, personal)
+  const history = useReceiptHistory(target.id, personal)
   const rows = useMemo(() => history.entries
     .filter(entry => entry.keeper === null ? !personal : readers.includes(entry.keeper))
     .map(receiptRow), [history.entries, personal, readers])
@@ -249,8 +250,8 @@ function TimelineFeed(props: ConnectedProps & { requested?: ConnectorTimelineTar
   const [readers] = useState(() => new Set(props.readers))
   const preferences = useTimelinePreferences(props.preferenceKey)
   const direct = target?.kind === 'webhook' || (target?.kind === 'service' && target.service === 'webhook')
-  const [messagesOnly, setMessagesOnly] = useState(false)
-  const external = useTimelineActivity(direct ? 'all' : preferences.view.webhooks, personal, messagesOnly)
+  const [channelSelection, setChannelSelection] = useState<ChannelSelection>('none')
+  const external = useTimelineActivity(direct ? 'all' : preferences.view.webhooks, personal, channelSelection)
   const patches = useConnectorPatchActivity(!personal)
   const decisions = useTimelineDecisions(readers, personal)
   const changes = props.changes
@@ -273,9 +274,9 @@ function TimelineFeed(props: ConnectedProps & { requested?: ConnectorTimelineTar
   const pages = current?.pages
   const pageReader = current?.reader
   const selection = useRef<TimelineFilters>({})
-  const onSelection = useCallback((filters: TimelineFilters, channels: boolean) => {
+  const onSelection = useCallback((filters: TimelineFilters, channels: ChannelSelection) => {
     selection.current = filters
-    setMessagesOnly(channels)
+    setChannelSelection(channels)
   }, [])
   const render = useCallback((row: TimelineCall) => pageReader && html`
     <${KeeperToolCallInspector} entry=${row.entry} keeperName=${row.source.name}

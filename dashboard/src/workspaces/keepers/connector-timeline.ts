@@ -15,7 +15,8 @@ import { WorkTimeline, useConnectorWork } from './connector-work-view'
 import { TimelineColumns, type ColumnMode, type TimeScale, type TimelineAccounts } from './connector-timeline-columns'
 import { decisionStates } from './connector-decision-model'
 import type { DecisionControls } from './connector-decision-read'
-import { isChannel, isTenantChannel, providers, type WebhookVisibility } from './external-activity'
+import type { ChannelSelection } from './connector-activity-read'
+import { channels, isChannel, isTenantChannel, providerAliases, providers, type WebhookVisibility } from './external-activity'
 import { recentRange, rememberedScope, type PatchVisibility, type RawToolVisibility, type TimelinePreferences } from './connector-timeline-preferences'
 import { onEventClock, receiptRow, rowKeeper, timelineOptions, type TimelineOutcome, type TimelineCall, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
 import { activityScope, connectionAccountScope, scopeGroups, webhookScope, type ActivityScope } from './connector-timeline-scope'
@@ -55,7 +56,7 @@ interface TimelineProps {
   readonly onResetTarget?: () => void
   readonly onKeeper?: (name: string) => void
   readonly onService?: (row: TimelineCall) => void
-  readonly onSelection?: (filters: TimelineFilters, messagesOnly: boolean) => void
+  readonly onSelection?: (filters: TimelineFilters, selection: ChannelSelection) => void
   readonly onFilter?: (rows: readonly TimelineCall[]) => void
 }
 
@@ -282,7 +283,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     previousSources.current = sources
     const keepers = filters.keepers?.filter(name => name === linkedKeeper.current
       || keeperNames.includes(name) || !previous.some(s => s.name === name))
-    const retained = (id: string) => id === linkedService.current || services.has(id)
+    const retained = (id: string) => id === linkedService.current || services.has(id) || (moreReceipts && isChannel(id))
       || !previous.some(s => s.connections.some(c => c.providerId === id))
     const selected = filters.services?.filter(retained)
     const retainedScopes = filters.scopes?.filter(key => {
@@ -297,7 +298,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
       // Do not resurrect a confirmed detach on the next visit or link exit.
       if (!target) preferences?.update({ filters: updated })
     }
-  }, [sourcesReady, sources, services, keeperNames, filters, target, preferences])
+  }, [sourcesReady, sources, services, keeperNames, filters, target, preferences, moreReceipts])
   const later = useDeferredValue(filters)
   const visibility = preferences?.view.webhooks
   const columnSelection = useMemo(() => ({ later, timeBasis, visibility, hidePatches, hideRawTools }),
@@ -391,9 +392,19 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
       <${Icon} size=${16} aria-hidden="true" />${label} ${count > 0 && html`<b>${count}</b>`}
       <${ChevronDown} size=${14} aria-hidden="true" />
     </button>`
+  // The picker can ask for a supported messenger before its first receipt
+  // arrives. Only observed sources supply counts, attachments and tenants.
+  const serviceLabel = (id: string) => services.get(id) ?? (Object.hasOwn(providers, id) ? providers[id as keyof typeof providers] : id)
   const optionIds = panel === 'keepers' ? keeperNames : panel === 'services' ? Array.from(services.keys()) : []
-  const choices = optionIds.filter(id =>
-    (id + ' ' + (panel === 'services' ? services.get(id) : accounts?.personal.get(id) ?? '')).toLowerCase().includes(needle.trim().toLowerCase()))
+  if (panel === 'services' && (moreReceipts || filters.services?.some(isChannel))) {
+    for (const id of channels) if (!services.has(id)) optionIds.push(id)
+  }
+  const choices = optionIds.filter(id => {
+    const label = panel === 'services'
+      ? serviceLabel(id) + (isChannel(id) ? ' ' + providerAliases[id] : '')
+      : accounts?.personal.get(id) ?? ''
+    return (id + ' ' + label).toLowerCase().includes(needle.trim().toLowerCase())
+  })
   const selected = panel === 'keepers' ? filters.keepers : filters.services
   const hasDates = !!(filters.from || filters.to)
   const hasHour = filters.hour !== undefined
@@ -402,7 +413,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     const { group, service, account } = scope ?? rememberedScope(key) ?? {}
     // A saved filter identifies an alias. It does not authorize an account.
     const choice = account && changes?.choices.get(serviceKey(account))
-    const channel = group === 'tenant' && isTenantChannel(service)
+    const channel = group === 'tenant' && isTenantChannel(service) ? service : null
     const label = scope ? scopeName(scope, services) : choice && account
       ? scopeName(connectionAccountScope(account.keeper, account.provider, account.account), services)
       : `${group ? scopeGroups[group] : '범위'} · 목록 밖 ${index + 1}`
@@ -415,7 +426,8 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   const webhookOperation = filters.tool?.startsWith('receipt:webhook_')
   const canMatchChannels = canMatchReceipts && !webhookOperation
     && (!filters.services?.length || filters.services.some(isChannel))
-    && (!pickedScopes.length || pickedScopes.some(s => s.channel))
+    && (!pickedScopes.length || pickedScopes.some(s => s.channel
+      && (!filters.services?.length || filters.services.includes(s.channel))))
   const canMatchWebhooks = canMatchReceipts && (!filters.tool || webhookOperation)
     && (!filters.services?.length || filters.services.includes('webhook'))
     && (!pickedScopes.length || pickedScopes.some(s => s.webhook))
@@ -424,10 +436,11 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     && (filters.services?.length === 1 || (pickedScopes.length > 0 && pickedScopes.every(s => s.webhook)))
   // The next tool and receipt reads follow the committed selection, even
   // when the deferred list still shows the preceding filter.
-  const messagesOnly = canMatchChannels && !canMatchWebhooks
+  const channelSelection: ChannelSelection = !canMatchChannels ? 'none' : !canMatchWebhooks ? 'only'
+    : filters.services?.some(isChannel) || pickedScopes.some(s => s.channel) ? 'mixed' : 'none'
   useLayoutEffect(() => {
-    onSelection?.({ keepers: filters.keepers, services: filters.services }, messagesOnly)
-  }, [filters.keepers, filters.services, messagesOnly, onSelection])
+    onSelection?.({ keepers: filters.keepers, services: filters.services }, channelSelection)
+  }, [filters.keepers, filters.services, channelSelection, onSelection])
   // Successful inbound receipts have their own operation. A rejection is a
   // separate operation and must remain selectable under the problems view.
   const successfulOnly = filters.outcome === 'succeeded' || filters.tool === 'receipt:webhook_in'
@@ -641,9 +654,9 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
               ${choices.map(id => html`
                 <button key=${id} type="button" data-provider=${panel === 'services' ? id : undefined} aria-pressed=${!!selected?.includes(id)}
                   onClick=${() => patch({ [panel]: toggle(selected, id) })}>
-                  ${panel === 'services' && html`<${ServiceMark} id=${id} label=${services.get(id)} />`}
-                  <bdi>${panel === 'keepers' ? accounts?.personal.get(id) ?? id : services.get(id)}</bdi>
-                  ${panel === 'services' && html`<small aria-hidden="true">${counts.get(id) ?? 0}</small>`}
+                  ${panel === 'services' && html`<${ServiceMark} id=${id} label=${serviceLabel(id)} />`}
+                  <bdi>${panel === 'keepers' ? accounts?.personal.get(id) ?? id : serviceLabel(id)}</bdi>
+                  ${panel === 'services' && services.has(id) && html`<small aria-hidden="true">${counts.get(id) ?? 0}</small>`}
                   ${selected?.includes(id) && html`<${Check} size=${15} aria-hidden="true" />`}
                 </button>`)}
               ${choices.length === 0 && html`<span>일치하는 항목이 없습니다.</span>`}
@@ -653,7 +666,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
         ${(active || (target && !linked)) && html`
           <div className="ct-picked">
             ${filters.keepers?.map(name => chip('keeper:' + name, accounts?.personal.get(name) ?? name, () => patch({ keepers: toggle(filters.keepers, name) })))}
-            ${filters.services?.map(id => chip('service:' + id, services.get(id) ?? (Object.hasOwn(providers, id) ? providers[id as keyof typeof providers] : id), () => patch({ services: toggle(filters.services, id) })))}
+            ${filters.services?.map(id => chip('service:' + id, serviceLabel(id), () => patch({ services: toggle(filters.services, id) })))}
             ${pickedScopes.map(({ key, label }) =>
               chip('scope:' + key, label, () => patch({ scopes: toggle(filters.scopes, key) })))}
             ${filters.hour !== undefined && chip('hour', hourLabel(filters.hour), () => patch({ hour: undefined }))}

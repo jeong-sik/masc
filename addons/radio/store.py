@@ -741,6 +741,37 @@ class RadioStore:
                 (key, value),
             )
 
+    def save_mic_wait(self, channel: str, scope: str, segment: str, since: float):
+        self.set_meta(f"mic_wait:{channel}", json.dumps([scope, segment, since]))
+
+    def clear_mic_wait(self, channel: str):
+        self.db.execute("DELETE FROM meta WHERE key=?", (f"mic_wait:{channel}",))
+
+    def mic_wait(self, channel: str, scope: str, programme: str, now: float) -> float | None:
+        """Recover a presenter's clock, never a previous delivery receipt."""
+        raw = self.get_meta(f"mic_wait:{channel}")
+        if not raw:
+            return None
+        try:
+            owner, segment, since = json.loads(raw)
+        except (ValueError, TypeError):
+            return None
+        if (owner != scope or not isinstance(segment, str)
+                or type(since) not in (float, int) or not 0 <= since <= now):
+            return None
+        # Boot may have completed the last item before the first clock tick.
+        # A booked spot or bulletin can cover the same outstanding call.
+        anchor = self.get_segment(segment)
+        last = self._last_start(channel)
+        if (not anchor or not last or anchor["channel"] != channel
+                or any(row["programme_key"] != programme or row["started_at"] is None
+                       or row["started_at"] > now or row["status"] not in (SegmentStatus.PLAYING, SegmentStatus.FINISHED)
+                       for row in (anchor, last))):
+            return None
+        if last["id"] != segment and last["kind"] != SegmentKind.SPOT and self.segment_role(last["id"]) != "newsroom":
+            return None
+        return since
+
     def station_reel_required(self) -> bool:
         if self.get_meta("station_reel_required") == "yes":
             return True
@@ -770,6 +801,7 @@ class RadioStore:
         with self.transaction():
             self.set_meta("mode", mode.value)
             if mode != PlaybackMode.LIVE:
+                self.db.execute("DELETE FROM meta WHERE key GLOB 'mic_wait:*'")
                 # A presenter introduction, guest reply or ad cannot resume halfway through.
                 ts = time.time() if now is None else now
                 self.reconcile_orphaned_playing(ts)
@@ -3943,11 +3975,11 @@ class RadioStore:
         row = self.db.execute(self._NEWS_QUERY + " WHERE n.aired_segment_id=?", (seg_id,)).fetchone()
         return self._news_detail(row) if row else None
 
-    def only_queued_bulletins(self, channel: str, host: str) -> bool:
-        """Every queued item must be a colleague's bulletin, including private approved copy."""
+    def only_queued_bulletins(self, channel: str, host: str | None = None) -> bool:
+        """Exclude the named reader for delivery, allow any reader when recovering a clock."""
         return self.db.execute(
             """SELECT 1 FROM segments line WHERE line.channel=? AND line.status='queued'
-               AND (line.speaker IS ? OR (
+               AND ((?2 IS NOT NULL AND line.speaker IS ?2) OR (
                    NOT EXISTS (SELECT 1 FROM newsroom_items n
                                WHERE n.aired_segment_id=line.id AND n.status='queued')
                    AND NOT EXISTS (SELECT 1 FROM radio_scripts s JOIN radio_script_versions v USING(script_id,revision)
@@ -4464,7 +4496,10 @@ class RadioStore:
             # of the shared cue. The original wire still owns its receipts.
             key = call_key(row["id"])
             call = self.db.execute(
-                "SELECT id, created_at, terminal_error FROM signals WHERE id IN (?, ?) ORDER BY rowid DESC LIMIT 1",
+                """SELECT id, terminal_error, CASE WHEN json_extract(payload_json, '$.waiting_since')
+                       BETWEEN COALESCE(json_extract(payload_json, '$.slot_start'), 0) AND created_at
+                       THEN json_extract(payload_json, '$.waiting_since') ELSE created_at END AS waiting_since
+                   FROM signals WHERE id IN (?, ?) ORDER BY rowid DESC LIMIT 1""",
                 (self._signal_id(mic, SignalKind.BREAK_DUE, key),
                  self._signal_id("cue", SignalKind.BREAK_DUE, key)),
             ).fetchone()
@@ -4472,11 +4507,11 @@ class RadioStore:
                 # The clock can run through a clip before the outbox catches up.
                 continue
             if current is None:
-                current = row["id"], call["id"], call["created_at"]
+                current = row["id"], call["id"], call["waiting_since"]
             elif call["terminal_error"] == "superseded":
                 # A clip ended before dispatch. Keep the replacement's
                 # delivery ID but count silence from the first unanswered call.
-                current = current[0], current[1], call["created_at"]
+                current = current[0], current[1], min(current[2], call["waiting_since"])
             else:
                 break
         return current

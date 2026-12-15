@@ -359,6 +359,7 @@ class AirEngine:
         self._pre_break_sent: dict[str, tuple[str, float]] = {}
         self._reminder_sent_key: dict[str, str] = {}
         self._host_silent_since: dict[str, tuple[str, str | None, float]] = {}
+        self._saved_mic_waits: set[str] = set()
         self._active_slot_state: dict[str, tuple[str | None, str | None]] = {}
         self._change_listeners: list = []
 
@@ -405,8 +406,39 @@ class AirEngine:
         self._last_break_key.pop(channel_id, None)
         self._pre_break_sent.pop(channel_id, None)
         self._reminder_sent_key.pop(channel_id, None)
-        self._host_silent_since.pop(channel_id, None)
+        self._forget_mic_wait(channel_id)
         self._clear_channel_wakes(channel_id)
+
+    def _forget_mic_wait(self, channel: str):
+        self._host_silent_since.pop(channel, None)
+        if channel in self._saved_mic_waits:
+            self.store.clear_mic_wait(channel)
+            self._saved_mic_waits.discard(channel)
+
+    def _remember_mic_wait(self, channel: str, segment: str):
+        host, programme, since = self._host_silent_since[channel]
+        if programme:
+            scope = self.scripts.host_call_key(channel, host, f"{host}:{programme}")
+            self.store.save_mic_wait(channel, scope, segment, since)
+            self._saved_mic_waits.add(channel)
+
+    def _recover_mic_wait(self, ch: ChannelConfig, now: float):
+        host, _, start, _ = self.effective_host(ch, now, self.config.station.tz())
+        programme = self._programme_key(ch, now)
+        # The presenter may still withdraw a scheduled bulletin. Only an
+        # actual reading returns the microphone, handled in _queued_start.
+        if host and programme and self.store.only_queued_bulletins(ch.id):
+            scope = self.scripts.host_call_key(ch.id, host, f"{host}:{programme}")
+            since = self.store.mic_wait(ch.id, scope, programme, now)
+            if since is not None:
+                self._host_silent_since[ch.id] = (host, programme, since)
+                self._pending_wake_at[(ch.id, host)] = (start, since)
+                self._saved_mic_waits.add(ch.id)
+                return
+        self.store.clear_mic_wait(ch.id)
+
+    def awaiting_after_song(self, channel: str, current: dict) -> bool:
+        return channel in self._saved_mic_waits and current["kind"] == SegmentKind.SPOT
 
     def host_copy_submitted(self, channel_id: str, host: str, now: float) -> None:
         station = self.config.station
@@ -868,9 +900,12 @@ class AirEngine:
         st = self.config.station
         for ch in st.channels:
             if not ch.enabled or self.store.mode() != PlaybackMode.LIVE:
+                self.store.clear_mic_wait(ch.id)
                 continue
+            self._recover_mic_wait(ch, ts)
             # Older workers could have left calls pending after submission.
             if host := self.scripts.reconcile(ch.id, ts):
+                self._clear_host_deadlines(ch.id)
                 self.store.retire_host_calls(ch.id, host, ts)
             buffer = self._buffer(ch.id)
             current = self.store.current_segment(ch.id)
@@ -2309,6 +2344,11 @@ class AirEngine:
                     if reason == "pre_break" or cur["is_fill"]:
                         self._pending_wake_at.setdefault((ch.id, active_host), (slot_start, now))
                         self._host_silent_since.setdefault(ch.id, (active_host, key, now))
+                        if not cur["is_fill"] and ch.id not in self._saved_mic_waits:
+                            self._remember_mic_wait(ch.id, cur["id"])
+                            if show and st.standby_failover_seconds:
+                                since = self._host_silent_since[ch.id][2]
+                                self.store.set_meta(f"fill_roster:{ch.id}", self._fill_roster(ch.id, since))
                     cue = self._panel_cue(ch, active_host, now, cur["ends_at"]) if not has_queued else {}
                     tools = ["radio_status"]
                     if cue.get("check_requests"):
@@ -2367,7 +2407,8 @@ class AirEngine:
                    and (cur["kind"] == SegmentKind.SPOT or not shift_row))
         previous_call = self._last_idle_call.get(ch.id)
         restored = False
-        if ((in_fill or notice_wait) and active_host and not previous_call and ch.id not in self._host_silent_since
+        can_resume = ch.id not in self._host_silent_since or ch.id in self._saved_mic_waits
+        if ((in_fill or notice_wait) and active_host and not previous_call and can_resume
                 and not has_queued and not has_open_panel and not panel_just_closed):
             saved = self._current_fill_call(ch.id, active_host, key)
             if saved:
@@ -2384,6 +2425,10 @@ class AirEngine:
         # receipt, reminder budget and standby clock, including across restarts.
         previous_fill = (self.store.uncovered_fill_call(previous_call[1], ch.id, active_host, key)
                          if notice_wait and previous_call and active_host else None)
+        # A song's advance cue expires at the cut. Its first uncovered
+        # break may come after a booked spot or a newsroom colleague.
+        # An existing station call keeps its original receipt through both.
+        new_break = in_fill and not previous_call and ch.id in self._saved_mic_waits
         if previous_fill and previous_fill["terminal_error"] != "superseded":
             idle_start = self._idle_since[ch.id]
             if now - idle_start >= st.idle_spot_delay_seconds and self._notice_miss.get(ch.id) != idle_start:
@@ -2394,7 +2439,7 @@ class AirEngine:
                 call = self.store.reconcile_fill_call(
                     previous_call[1], ch.id, active_host, key, now=now, reminder_seconds=st.break_reminder_seconds,
                 )
-        elif active_host and (cur is None or (in_fill and ch.id not in self._host_silent_since)):
+        elif active_host and (cur is None or new_break or (in_fill and ch.id not in self._host_silent_since)):
             call = SignalKind.BREAK_DUE, self._host_binding(active_host)
         elif in_fill and (started_fill or restored) and previous_call and active_host:
             call = self.store.reconcile_fill_call(
@@ -2420,7 +2465,7 @@ class AirEngine:
                     payload = {
                         **break_context,
                         "reason": reason,
-                        **({"segment_id": clip} if clip else {}),
+                        **({"segment_id": clip, "waiting_since": called_at} if clip else {}),
                         **({"fill_call_id": previous_call[1]} if reminder else {}),
                         "tools": ["radio_status", "radio_search", "radio_speak"],
                     }
@@ -3368,7 +3413,7 @@ class AirEngine:
             mark_effect()
         self.record_host_response(ch_post.id, speaker, post_ts, slot_start=ch_post.current_show(post_ts, st_post.tz())[1])
         self._pre_break_sent.pop(ch_post.id, None)
-        self._host_silent_since.pop(ch_post.id, None)
+        self._forget_mic_wait(ch_post.id)
         self.store.cancel_open_standby_offers(ch_post.id, reason="primary_returned", now=post_ts)
         self.notify_change(ch_post.id, "speak")
         if takeover:
@@ -3555,7 +3600,7 @@ class AirEngine:
             mark_effect()
         self.record_host_response(ch.id, speaker, ts, slot_start=ch.current_show(ts, st.tz())[1])
         self._pre_break_sent.pop(ch.id, None)
-        self._host_silent_since.pop(ch.id, None)
+        self._forget_mic_wait(ch.id)
         self.store.cancel_open_standby_offers(ch.id, reason="primary_returned", now=ts)
         self.notify_change(ch.id, "play_track")
         if mode == PlaybackMode.LIVE and self.current_air(ch, ts) is None:
@@ -4049,7 +4094,7 @@ class AirEngine:
 
         if mark_effect is not None:
             mark_effect()
-        self._host_silent_since.pop(ch_id, None)
+        self._forget_mic_wait(ch_id)
         self._idle_since.pop(ch_id, None)
         self._pending_wake_at.pop((ch_id, offer["primary_host"]), None)
         self.notify_change(ch_id, "standby_reply")

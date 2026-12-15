@@ -50,6 +50,8 @@ import { AddonBrowserPanel } from './addon-browser-panel'
 import { AddonDeclarationCard } from './addon-declaration-card'
 import { mediaCandidate } from './addon-media'
 import { AddonPlaybar } from './addon-playbar'
+import { AddonRadioVoices } from './addon-radio-voices'
+import { radioVoiceCandidate } from './radio-voices'
 import { SharedStoragePanel } from '../settings/shared-storage-panel'
 import { AddonSchedulesCard } from './addon-schedules-card'
 import {
@@ -1430,6 +1432,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
       `}
       ${settingsFirst && (isAdmin ? declarationCard
         : html`<div role="status" className="wka-card">Add-on 설정은 관리자만 열 수 있습니다.</div>`)}
+
+      ${isAdmin && detailVisible && playerTarget && selectedInstance && radioVoiceCandidate(selectedInstance) && html`
+        <${AddonRadioVoices} key=${JSON.stringify([epoch, selectedInstance.instance_id, selectedInstance.incarnation])}
+          instance=${selectedInstance} epoch=${epoch} unavailable=${!!rackError} />
+      `}
 
       ${canAdminAddons && detailVisible && playerTarget && selectedInstance && mediaCandidate(selectedInstance) && html`
         <${AddonPlaybar} key=${JSON.stringify([epoch, selectedInstance.instance_id, selectedInstance.incarnation])}

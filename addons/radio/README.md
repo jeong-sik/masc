@@ -632,6 +632,11 @@ with the same `thread_id` and `ask_guest` in `radio_speak`. With no track, the
 spoken reply marks the comment `replied` when it starts airing. For a requested
 song, keep the request attached to the chosen recording.
 
+A sole queued question that answers a listener message can use the normal
+panel preparation window when it requires a reviewed answer. This exception
+does not apply to requests with a recording ID. The existing deadlines still
+apply. A question withdrawn before playout leaves the message pending.
+
 `channel.next_break.script_ready` reports whether a playable host line fits
 before handover. A pending draft can coexist with an uncovered microphone.
 During music with a ready line, `next_cue_at` is the earlier of track end

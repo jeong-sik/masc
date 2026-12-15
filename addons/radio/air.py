@@ -2117,7 +2117,8 @@ class AirEngine:
         # Only a single pending reply at the cut can use the review ceiling.
         # Keep the normal deadline in case the extension would conflict with a shift.
         left = ordinary
-        if len(queue) == 1 and opening["state"] == AskState.OPEN and opening["reply_review_id"]:
+        needs_reply = len(queue) == 1 and opening["state"] == AskState.OPEN and bool(opening["reply_review_id"])
+        if needs_reply:
             left = max(left, st.panel_review_seconds - elapsed)
         if left <= 0:
             return 0
@@ -2132,8 +2133,13 @@ class AirEngine:
         latest = opening
         for line in queue:
             if (line["thread_id"] != first["thread_id"] or line["kind"] != SegmentKind.VOICE
-                    or line["programme_key"] != key or not self._matches_programme(line, ch, key, now)
-                    or self.store.has_pending_request(ch.id, line["id"])):
+                    or line["programme_key"] != key or not self._matches_programme(line, ch, key, now)):
+                return 0
+            # A spoken reply to a listener can itself be the question.
+            # Forcing that question to air before its required answer is
+            # ready would cancel both. Keep requested recordings ahead.
+            own_comment = needs_reply and line["id"] == first["id"]
+            if self.store.has_pending_request(ch.id, line["id"], songs_only=own_comment):
                 return 0
             source = self.store.get_segment(line["id"])
             if not source or not self._voice_ready(source):

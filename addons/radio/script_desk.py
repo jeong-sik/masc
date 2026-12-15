@@ -176,26 +176,25 @@ class ScriptDesk:
         guest = guest_thread is not None
         index = "idx_segments_thread" if guest else "idx_segments_airtime"
         scope = "line.thread_id=?" if guest else "line.started_at>=?"
-        # Select the latest finished copy even if it passed on the first try.
-        # Filtering by feedback here would keep bringing back an older edit.
+        # A clean take or a later withdrawal retires an earlier note.
+        # Select the latest finished line before checking for visible feedback.
         row = self.db.execute(
             f"""SELECT s.script_id, s.revision, line.text AS aired_text, prior.feedback
                FROM segments line INDEXED BY {index}
                CROSS JOIN radio_scripts s ON s.voice_segment_id=line.id
                JOIN radio_script_versions final ON final.script_id=s.script_id AND final.revision=s.revision
                LEFT JOIN radio_script_versions prior
-                 ON prior.script_id=s.script_id AND prior.revision=s.revision-1 AND prior.decision=?
+                 ON prior.script_id=s.script_id AND prior.revision=s.revision-1 AND prior.decision=? AND s.state=?
                WHERE line.channel=? AND line.kind=? AND {scope} AND line.started_at<?
                  AND line.status=? AND line.ends_at>line.started_at AND line.ends_at<=?
                  AND line.programme_key=? AND line.speaker=? AND line.is_panel=?
-                 AND line.text IS NOT NULL
-                 AND s.author=line.speaker AND s.channel=line.channel AND s.state=? AND final.decision=?
+                 AND s.author=line.speaker AND s.channel=line.channel AND final.decision=?
                  AND json_type(final.copy_json, '$.newsroom') IS NULL
                ORDER BY line.started_at DESC, line.rowid DESC LIMIT 1""",
-            (Verdict.REVISE, channel, SegmentKind.VOICE, guest_thread if guest else since, now,
-             SegmentStatus.FINISHED, now, programme, author, guest, State.QUEUED, Verdict.APPROVE),
+            (Verdict.REVISE, State.QUEUED, channel, SegmentKind.VOICE, guest_thread if guest else since, now,
+             SegmentStatus.FINISHED, now, programme, author, guest, Verdict.APPROVE),
         ).fetchone()
-        return {**row, "untrusted_content": True} if row and row["feedback"] else None
+        return {**row, "untrusted_content": True} if row and row["aired_text"] and row["feedback"] else None
 
     def host_call_key(self, channel: str, host: str, key: str) -> str:
         """A submission can end a host call before the editor receives it."""

@@ -61,6 +61,9 @@ type assignment =
 type t =
   { config_path : string option
   ; default_route : string option
+  ; spare_lane : string option
+      (** [\[runtime\].spare]: the lane an operator Keeper's walk goes on
+          into after its own candidates. *)
   ; default_runtime : runtime option
   ; runtimes : runtime list
   ; lanes : lane list

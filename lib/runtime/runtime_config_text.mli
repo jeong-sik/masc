@@ -48,7 +48,12 @@ val route_references :
 val contains_newline : string -> bool
 val update_runtime_scalar_text :
   string -> key:string -> runtime_id:string option ->
-  (string, Toml_line_editor.refusal) result
+  (string, Toml_line_editor.nested_edit_error) result
+(** Set [[runtime]].[key] to [runtime_id], or remove it for [None], in the
+    declaration the file has: a [\[runtime\]] header, an inline
+    [runtime = {...}] or dotted [runtime.key] keys. The result is read back;
+    an edit the loader would read differently is refused. Removing a key the
+    file does not hold returns the text unchanged. *)
 val table_path_under : string -> string -> string
 val lane_table_path : string -> string
 

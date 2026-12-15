@@ -5072,6 +5072,30 @@ let test_the_lane_the_spare_names_is_not_removed () =
       Runtime.remove_runtime_lane ~runtime_config_path:path ~lane_id:"reserve" ()))
 ;;
 
+(* The settings screen removes the spare with null and sets it back by name;
+   a write naming a runtime instead of a lane is refused and changes nothing. *)
+let test_the_writer_sets_and_removes_the_spare () =
+  with_runtime_text (runtime_config_with_spare "reserve") (fun path ->
+    let write lane_id = Runtime.set_runtime_spare ~runtime_config_path:path ~lane_id () in
+    (match write None with
+     | Ok _ -> ()
+     | Error detail -> Alcotest.failf "remove the spare: %s" detail);
+    Alcotest.(check bool) "no spare is loaded" true
+      (Option.is_none (Runtime.dashboard_runtime_resolved_snapshot ()).Runtime.rs_spare_lane);
+    (match write (Some "openai.gpt") with
+     | Ok _ -> Alcotest.fail "a runtime id was saved as the spare"
+     | Error _ -> ());
+    Alcotest.(check bool) "the refused write left no spare" true
+      (Option.is_none (Runtime.dashboard_runtime_resolved_snapshot ()).Runtime.rs_spare_lane);
+    (match write (Some "reserve") with
+     | Ok _ -> ()
+     | Error detail -> Alcotest.failf "set the spare: %s" detail);
+    Alcotest.(check (pair string (list string)))
+      "the spare is the named lane again"
+      ("reserve", [ "openai.gpt"; "openai.small" ])
+      (spare_lane_now ()))
+;;
+
 let () =
   (match Llm_provider.Model_catalog.load_default () with
    | Error msg -> Alcotest.failf "packaged AGENT_CORE models.toml should load: %s" msg
@@ -5548,6 +5572,8 @@ let () =
             test_a_rename_carries_the_spare_too
         ; Alcotest.test_case "the lane the spare names is not removed" `Quick
             test_the_lane_the_spare_names_is_not_removed
+        ; Alcotest.test_case "the writer sets and removes the spare" `Quick
+            test_the_writer_sets_and_removes_the_spare
         ] )
     ]
 ;;

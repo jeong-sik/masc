@@ -68,6 +68,7 @@ let parse_runtime_route_lane lane =
 
 type runtime_route_body =
   | Runtime_route_api_concurrency of string * int * string
+  | Runtime_route_spare of string option
   | Runtime_route_runtime_id of runtime_route_lane * string option
   | Runtime_route_runtime_ids of runtime_route_lane * string list
   | Runtime_route_named_lane_set_if_revision of string * string list * string
@@ -277,6 +278,16 @@ let parse_runtime_route_body body_str =
            Ok (Runtime_route_api_concurrency (runtime_id, limit, revision))
          | Some (`Int limit), None when limit > 0 -> Error "expected_source_revision required"
          | _ -> Error "max_concurrent must be a positive integer")
+      | Some (`String "spare") ->
+        (* [\[runtime\].spare] names one lane, or null to remove the key. The
+           body is apart from the lane namespace, so a lane may be called
+           "spare"; the commit refuses a name that is not a declared
+           conversation lane. *)
+        (match Json_util.assoc_member_opt "lane" json with
+         | Some `Null -> Ok (Runtime_route_spare None)
+         | Some _ | None ->
+           Result.map (fun lane_id -> Runtime_route_spare (Some lane_id))
+             (required_string_field json "lane"))
       | _ ->
       (match required_string_field json "lane", parse_runtime_lane_action json with
        | (Error _ as err), _ -> err

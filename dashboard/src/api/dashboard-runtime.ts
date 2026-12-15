@@ -2854,6 +2854,21 @@ export async function patchRuntimeRouting(
   }).then(raw => receiveRuntimeTomlCommit(raw, options))
 }
 
+// [runtime].spare: the lane an operator Keeper's walk goes on into after its
+// own candidates. `null` removes the key. The body is apart from the lane
+// namespace, so a lane may be named "spare"; the server refuses a name that is
+// not a declared conversation lane.
+export async function patchRuntimeSpare(
+  laneId: string | null,
+  options: RuntimeTomlRequestOptions = {},
+): Promise<CommittedRuntimeTomlConfig> {
+  options.beforeDispatch?.()
+  return postRuntimeTomlMutation('/api/v1/runtime/config/routing', {
+    action: 'spare',
+    lane: laneId,
+  }).then(raw => receiveRuntimeTomlCommit(raw, options))
+}
+
 // A declared [runtime.lanes."<id>"] candidate chain. The server resolves the
 // lane name before it writes, so `set` refuses a name nothing resolves (a typo
 // cannot become a lane) and `create` refuses a name the file already declares.

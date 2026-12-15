@@ -304,6 +304,15 @@ let handle_runtime_routing_post state agent_name req reqd body_str =
          "Runtime configuration changed; reload before saving"
      | Ok receipt ->
        respond_runtime_config_commit state agent_name ~operation ~receipt req reqd)
+  | Ok (Runtime_route_spare lane_id) ->
+    let operation = Runtime_config_spare lane_id in
+    (match Runtime.set_runtime_spare ~lane_id () with
+     | Error msg ->
+       audit_runtime_config_write state agent_name ~operation ~text:body_str
+         ~outcome:(Audit_log.Failure msg) ();
+       Keeper_api_types.respond_error ~status:`Bad_request ~request:req reqd msg
+     | Ok receipt ->
+       respond_runtime_config_commit state agent_name ~operation ~receipt req reqd)
   | Ok (Runtime_route_runtime_id (Runtime_default, Some runtime_id)) ->
     (match Runtime.set_runtime_default ~runtime_id () with
      | Error msg ->
@@ -632,6 +641,7 @@ module For_testing = struct
     | Error detail -> Error detail
     | Ok (Runtime_route_api_concurrency (runtime_id, limit, _)) ->
         Ok (runtime_id, "api_concurrency", [string_of_int limit])
+    | Ok (Runtime_route_spare lane_id) -> Ok ("[runtime].spare", "spare", Option.to_list lane_id)
     | Ok (Runtime_route_runtime_id (lane, runtime_id)) ->
         Ok
           ( lane_string lane

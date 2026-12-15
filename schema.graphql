@@ -6697,6 +6697,7 @@ type RuntimeResolved {
   generatedAt: String!
   configPath: String
   defaultRoute: String
+  spareLane: String
   defaultRuntime: RuntimeResolvedRuntime
   runtimes: [RuntimeResolvedRuntime!]!
   lanes: [RuntimeResolvedLane!]!

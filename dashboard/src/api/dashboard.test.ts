@@ -36,6 +36,7 @@ import {
   patchRuntimeExactSlot,
   patchRuntimeLane,
   patchRuntimeRouting,
+  patchRuntimeSpare,
   previewRuntimeTomlConfig,
   probeOfficialClientLogin,
   resolveOfficialClientSession,
@@ -1993,6 +1994,35 @@ describe('runtime.toml raw config API', () => {
       runtime_id: 'deepseek-first',
     })
     expect(result.source_text).toBe(sourceText)
+  })
+
+  it('posts the spare lane, and null to remove it, to the routing writer', async () => {
+    const sourceText = '[runtime]\ndefault = "deepseek-first"\nspare = "reserve"\n'
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      new Response(JSON.stringify(committedPayload({
+        ok: true,
+        path: '/tmp/.masc/config/runtime.toml',
+        file_name: 'runtime.toml',
+        source_text: sourceText,
+        reloaded: true,
+        provider_protocols: providerProtocols,
+        reserved_provider_ids: [...runtimeReservedProviderIdsFixture],
+      })), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    await patchRuntimeSpare('reserve')
+    await patchRuntimeSpare(null)
+
+    const bodies = fetchMock.mock.calls.map(([url, init]) =>
+      [url, JSON.parse((init as RequestInit).body as string)])
+    expect(bodies).toEqual([
+      ['/api/v1/runtime/config/routing', { action: 'spare', lane: 'reserve' }],
+      ['/api/v1/runtime/config/routing', { action: 'spare', lane: null }],
+    ])
   })
 
   it('posts runtime lane set/create/rename/remove bodies to the routing writer', async () => {

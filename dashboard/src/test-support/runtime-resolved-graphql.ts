@@ -237,6 +237,7 @@ export function runtimeResolvedGqlBody(fixture: Record<string, unknown> = {}): {
         ),
         configPath: (fixture.configPath ?? fixture.config_path ?? 'config/runtime.toml') as string | null,
         defaultRoute: (fixture.defaultRoute ?? fixture.default_route ?? null) as string | null,
+        spareLane: (fixture.spareLane ?? fixture.spare_lane ?? null) as string | null,
         defaultRuntime,
         runtimes,
         lanes,

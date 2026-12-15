@@ -304,6 +304,8 @@ export interface RuntimeResolvedPayload {
   readonly generated_at_iso?: string
   readonly config_path: string | null
   readonly default_route: string | null
+  /** [runtime].spare: the lane an operator Keeper's walk goes on into after its own candidates. */
+  readonly spare_lane: string | null
   readonly default_runtime: RuntimeResolution | null
   readonly runtimes: readonly RuntimeResolution[]
   readonly lanes: readonly RuntimeLaneSnapshot[]

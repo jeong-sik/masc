@@ -1138,6 +1138,16 @@ val clear_runtime_id_for_keeper :
     runtime config, atomically write it, and refresh the in-process runtime
     assignment cache. *)
 
+val set_runtime_spare :
+  ?runtime_config_path:string ->
+  lane_id:string option ->
+  unit ->
+  (config_commit_receipt, string) result
+(** Persist [\[runtime\].spare] through the same writer as
+    {!set_runtime_default}: [Some lane_id] names the lane an operator Keeper's
+    walk goes on into, [None] removes the key. The commit refuses a name that
+    is not a declared conversation lane. *)
+
 val set_runtime_default :
   ?runtime_config_path:string ->
   runtime_id:string ->

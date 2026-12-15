@@ -54,6 +54,7 @@ type assignment =
 type t =
   { config_path : string option
   ; default_route : string option
+  ; spare_lane : string option
   ; default_runtime : runtime option
   ; runtimes : runtime list
   ; lanes : lane list
@@ -160,6 +161,7 @@ let load ~now ~(config : Workspace.config) : t =
   in
   { config_path = snapshot.rs_config_path
   ; default_route = snapshot.rs_default_route
+  ; spare_lane = Option.map Runtime_lane.id snapshot.rs_spare_lane
   ; default_runtime = Option.map (runtime_of ~now) snapshot.rs_default_runtime
   ; runtimes = List.map (runtime_of ~now) snapshot.rs_runtimes
   ; lanes =

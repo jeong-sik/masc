@@ -164,6 +164,10 @@
   the largest GraphQL `Int`. `saveKeeperGroup` takes it as `timeoutSec`, and
   `PatchbayGroupCheck.timeoutSec` reads it back, null when the file names
   none (#59996).
+- Radio can offer an approved station original heard only as a short excerpt on a previous day when a listener cannot play the scheduled song and no fresh alternatives remain. Presenters and editors can check the fallback policy before air. (#60013)
+- 방송국에서 `require_station_music_choice`를 켜면 진행자가 새 곡을 검수에 맡길 때 재생 실패 시 대체 여부를 정합니다. 신청곡과 즉흥 발언은 그대로 진행됩니다. (#60021)
+- 라디오에서 대담을 준비하는 동안 짧은 안내가 반복되면 예비곡 한 곡을 새 소개와 함께 틀 수 있습니다. 방송국이 설정한 준비 시간 안에 곡 전체가 들어가야 하며, 첫 질문이 나간 뒤에는 대담 사이에 넣지 않습니다. (#60028)
+- 라디오에서 진행자가 소개한 곡 뒤에 같은 대담을 재개할 때, 패널의 답과 진행자의 반론이나 마무리를 함께 준비할 수 있습니다. 방송국에서 `buffer_panel_after_song`을 켜면 기존 대담 준비 시간이 적용됩니다. (#60031)
 
 ### Changed
 
@@ -433,6 +437,23 @@
 - 라디오가 자정부터 오전 9시까지 기상청 관측소 링크의 시각 앞에 0이 없어도 같은 시각의 전국·지역 날씨를 읽습니다. (#59993)
 - A question answering a listener comment can wait for its required panel review within the existing time limit. Requests for specific recordings keep their priority. (#59995)
 - Read reports Docker image inspection timeouts as inspection timeouts. (#60003)
+- 비상 수신기가 같은 선곡을 중계하는 동안 대체곡을 듣던 위치를 지킵니다. 파일을 더 읽지 못하면 송출기가 같은 음원을 다시 확인한 뒤 그 위치에서 이어집니다. (#59997)
+- 라디오 진행자와 패널이 같은 대화를 이어서 준비할 수 있습니다. 방송국은 다음 발언을 기다릴 시간을 따로 정하고, 진행자는 송출기가 언제까지 기다릴 수 있는지 확인할 수 있습니다. (#59999)
+- 라디오에 오래 남은 신청이 있어도 설정한 시간이 지나면 정시 광고와 소식, 예비 선곡과 대담 준비를 재개합니다. 신청은 진행자의 신청함에 남고, 검수 중이거나 예약한 답변은 계속 우선합니다. (#60009)
+- Radio applies its per-channel song limits to waiting signals, checks approved alternatives in order, and keeps songs from the station reel out of panel exchanges even when configured as signals. (#60010)
+- 대담이 이어질 때 전환곡과 같은 녹음으로 등록한 보관함 파일과 로컬 음원도 대기 시그널에서 뺍니다. 제목과 가수만 같은 별도 녹음은 계속 쓸 수 있습니다. (#60011)
+- Keeper의 Fusion 실행 링크와 기존 북마크를 열면 Patchbay가 표시됩니다. (#60012)
+- 진행자가 선곡을 바꾸면 새 곡의 소개와 대체 재생 여부를 함께 검수합니다. 소개만 다듬으면 기존 선택이 유지됩니다. (#60014)
+- Publish official client answers, refusal times and measured spend before process cleanup, and preserve Codex dispatch evidence after a completed write (#60022).
+- Keep the selected protocol timestamp and a valid absolute quota reset through Keeper retries and account reads (#60023).
+- Close turn-scoped ACP clients before switch teardown and exercise startup refusal, recovery and host-stop timing with a local agent (#60025).
+- 라디오에서 패널 답변이 끝난 직후 일시정지하고 아직 방송하지 않은 다음 질문을 철회해도, 재개할 때 준비된 전환곡이 바로 이어집니다. (#60027)
+- 방송국 안내가 반복 제한에 걸려도 검수 중인 패널 질문은 원래 준비 기한까지 기다립니다. 그 사이 승인된 문답은 다음 안내를 기다리지 않고 이어집니다. (#60032)
+- Radio in Automatic mode can switch sources after a YouTube startup error. If an approved alternative disappears before it starts, the player can still retry the original once. Interruptions during playback now request the live position immediately in a visible tab. (#60034)
+- Scope named Walk returns to their owning patch when checking Keeper delivery loops (#60035).
+- 라디오에서 자동 선곡을 꺼도 곡 뒤 같은 대담으로 돌아갈 때 예약 광고가 일반 안내보다 먼저 나갑니다. (#60039)
+- 라디오에서 유튜브 재생을 다시 시도하거나 같은 곡의 다른 음원으로 전환할 때 늦은 응답 때문에 끝난 곡이나 남은 시간보다 긴 안내가 시작되던 문제를 고쳤습니다. (#60040)
+- 라디오에서 원곡을 재생할 수 없고 대체곡이 먼저 끝난 청취자는 다음 생방송까지 남은 시간에 방송국이 허용한 짧은 코너를 들을 수 있습니다. 방송국에서 `listener_promos`로 허용한 코너만 한 번씩 이어집니다. (#60041)
 
 ### Performance
 
@@ -480,6 +501,13 @@
 - Prove that an operator retry remains identifiable before the first queue projection and after compaction. Check cancellation generation and source clocks separately (#59780).
 - The OpenAI-compatible parser reads `usage.opencode` (billing source, list cost, allowance) into `reported_gateway_spend` on streamed and non-streamed responses. A response-cache hit does not replay it (#59806).
 - Compose chat operation claims, receipt waits and resumable checkpoints across a restart (#59826).
+- Use the extracted support check and missing-premise collector for memory edits and verify their agreement with the historical inventory (#60004).
+- Verify growth notifications from a confirmed memory write through mailbox handover and lane declaration (#60005).
+- Use the extracted Task selector for rejection readership and verify mixed working context across delivery and resubmission (#60006).
+- Verify execution receipt visibility at commit and keep a backfilled turn linked to its own day on interruption (#60007).
+- Use extracted Exact walk exhaustion and compose per-fact vetoes with candidate and account holds in the memory curator (#60024).
+- Report which explicitly extracted decisions occur together in each checked Rocq theorem (#60036).
+- Connect Librarian verdicts to E4 across lane changes and replayed size facts and index the product handoffs (#60037).
 
 ## [0.83.66] - 2026-12-14
 

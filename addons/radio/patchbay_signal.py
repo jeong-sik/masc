@@ -95,6 +95,9 @@ async def deliver(
                        "calendar_review", "news_review", "news_unavailable")
                 or (kind == SignalKind.BREAK_REMINDER and reason == "station_fill")):
             payload["reason"] = reason
+        if (kind == SignalKind.BREAK_REMINDER and reason == "station_fill"
+                and context.get("standby_unfilled") is True):
+            payload["standby_unfilled"] = True
         # Save only the intent on a new music wake. The signed payload never
         # identifies a guest, quotes a reply or carries production notes.
         if kind == SignalKind.BREAK_DUE and reason in ("prepare_script", "pre_break"):

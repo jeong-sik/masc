@@ -486,9 +486,17 @@ with reason `station_fill`. A configured return cable can steer a presenter
 who is already working. The normal microphone input remains the destination
 without that cable. The same break and script revision keep one reminder
 ID across clip changes and restarts, including a lost receipt or a rejected
-delivery. The reminder leaves the relief deadline and the audio
-queue intact. Set `break_reminder_seconds = 0` to disable both this reminder
-and the existing song reminder.
+delivery. The reminder leaves the relief deadline and the audio queue intact.
+
+If the reminder reached Patchbay and every other registered presenter, guest
+and relief host declined or had an offer expire during this break, the next
+station clip can report that outcome once. The same return route receives
+`radio_break_reminder` with `reason = "station_fill"` and `standby_unfilled = true`.
+At least one offer must have closed after the reminder arrived. A candidate
+being busy elsewhere does not count as a refusal. The message contains no
+names or explanations. It leaves new offers and the current host's assignment
+in place. Setting `break_reminder_seconds = 0` disables both fill notifications
+and the song reminder. Disabling standby also disables the outcome notice.
 
 For a station with its own continuity library, prepare a private JSON array.
 Each item needs a title and the actual spoken notice. Put the disclosure at

@@ -708,6 +708,17 @@ class AirEngine:
             return not self.next_break(ch, now)["script_ready"]
         return True
 
+    def _standby_result_ready(self, channel: str, host: str, programme: str, reminder_id: str,
+                              since: float, boundary: float) -> bool | None:
+        st = self.config.station
+        if not st.standby_failover_seconds:
+            return False
+        # Being busy or cooling down is not evidence of declining an offer.
+        roster = st.standby_candidates(channel, boundary, exclude={host}, busy=set())
+        return self.store.standby_result_ready(
+            channel, host, programme, reminder_id=reminder_id, since=since, boundary=boundary, roster=set(roster),
+        )
+
     def _fill_call_current(self, ch: ChannelConfig, host: str, shift: dict | None,
                            sig: dict, payload: dict, now: float) -> bool | None:
         reminder = sig["kind"] == SignalKind.BREAK_REMINDER
@@ -728,6 +739,13 @@ class AirEngine:
         notice = self.store.uncovered_fill_call(call[1], ch.id, host, key)
         if not notice or notice["binding"] != sig["binding"]:
             return False
+        if payload.get("standby_unfilled"):
+            boundary = cur["started_at"] if cur else sig["created_at"]
+            ready = self._standby_result_ready(ch.id, host, key, payload["reminder_id"], call[2], boundary)
+            if ready is not True:
+                return ready
+            if sig.get("return_binding") and sig["return_binding"] not in self.wired_outputs:
+                return None
         if not cur:
             return True if sig["binding"] == self._host_binding(host) else None
         # Only station material can intervene in the same call above. A
@@ -2235,16 +2253,15 @@ class AirEngine:
                     _, _, called_at = self._host_silent_since.setdefault(ch.id, (active_host, key, now))
                     if not clip and now - max(idle_start, called_at) >= st.idle_spot_delay_seconds:
                         self.store.record_shift_miss(ch.id, slot_start, now)
+                    payload = {
+                        **break_context,
+                        "reason": reason,
+                        **({"segment_id": clip} if clip else {}),
+                        **({"fill_call_id": previous_call[1]} if reminder else {}),
+                        "tools": ["radio_status", "radio_search", "radio_speak"],
+                    }
                     signal_id = self.store.enqueue_signal(
-                        binding=binding,
-                        kind=call_kind,
-                        payload={
-                            **break_context,
-                            "reason": reason,
-                            **({"segment_id": clip} if clip else {}),
-                            **({"fill_call_id": previous_call[1]} if reminder else {}),
-                            "tools": ["radio_status", "radio_search", "radio_speak"],
-                        },
+                        binding=binding, kind=call_kind, payload=payload,
                         dedup_key=(f"fill-reminder:{previous_call[1]}" if reminder
                                    else self.scripts.host_call_key(ch.id, active_host, ikey)),
                         coalesce_key=None if clip else f"idle:{ch.id}:{active_host}",
@@ -2254,6 +2271,12 @@ class AirEngine:
                         self._last_idle_call[ch.id] = (ikey, signal_id)
                     elif notice_wait:
                         self._reminder_sent_key[ch.id] = reminder_key
+                    elif self._standby_result_ready(ch.id, active_host, key, signal_id, called_at, cur["started_at"]):
+                        self.store.enqueue_signal(
+                            binding=binding, kind=call_kind,
+                            payload={**payload, "standby_unfilled": True, "reminder_id": signal_id},
+                            dedup_key=f"standby-unfilled:{previous_call[1]}", now=now,
+                        )
 
         # Standby 1-song relief failover when primary host stays silent past standby_failover_seconds
         silent_info = self._host_silent_since.get(ch.id)

@@ -3301,6 +3301,31 @@ class RadioStore:
         ).fetchall()
         return {str(r["relief_host"]) for r in rows if r["relief_host"]}
 
+    def standby_result_ready(self, channel: str, host: str, programme: str, *,
+                             since: float, boundary: float, reminder_id: str, roster: set[str]) -> bool | None:
+        """False once covered, None until the full roster has passed at a clip boundary."""
+        rows = self.db.execute(
+            """SELECT o.relief_host, o.state, o.updated_at, o.expires_at, reminder.delivered_at
+               FROM signals AS reminder
+               JOIN standby_offers AS o ON o.channel=? AND o.programme_key=? AND o.primary_host=?
+                   AND o.created_at >= ?
+               WHERE reminder.id=? AND reminder.delivered_at IS NOT NULL
+                   AND reminder.terminal_error IS NULL AND o.state IN (?, ?, ?)""",
+            (channel, programme, host, since, reminder_id,
+             StandbyState.EXPIRED, StandbyState.DECLINED, StandbyState.ACCEPTED),
+        )
+        missing = roster.copy()
+        changed = False
+        for row in rows:
+            if row["state"] == StandbyState.ACCEPTED:
+                return False
+            # Expiry can be recorded much later, including during a restart.
+            ended = row["expires_at"] if row["state"] == StandbyState.EXPIRED else row["updated_at"]
+            if row["relief_host"] in roster and ended <= boundary:
+                missing.discard(row["relief_host"])
+                changed |= ended > row["delivered_at"]
+        return True if changed and not missing else None
+
     def expire_all_stale_standby_offers(self, now: float) -> int:
         with self.transaction():
             cur = self.db.execute(
@@ -4076,6 +4101,15 @@ class RadioStore:
             # Signal identity always includes the original role. Save the wire
             # in this transaction once, even if a future installer toggles steer.
             target = self._return_outputs.get(binding)
+            if inserted and not existing and kind == SignalKind.BREAK_REMINDER and payload.get("standby_unfilled"):
+                # NULL means that the presenter received the reminder on the regular mic.
+                prior = self.db.execute(
+                    "SELECT return_binding FROM signals WHERE id=? AND binding=? AND kind=? AND delivered_at IS NOT NULL",
+                    (payload["reminder_id"], binding, kind),
+                ).fetchone()
+                if prior is None:
+                    raise ValueError("Standby outcome needs the delivered presenter reminder")
+                target = prior["return_binding"]
             if inserted and not existing and target and (
                 kind in (SignalKind.SHIFT_START, SignalKind.SHIFT_CLOSING, SignalKind.PANEL_ASK,
                          SignalKind.PANEL_REPLY, SignalKind.BREAK_REMINDER)

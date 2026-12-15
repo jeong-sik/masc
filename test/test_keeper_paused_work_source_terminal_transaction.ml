@@ -155,30 +155,16 @@ let with_source_terminal_lane f =
        f config keeper_name meta request)
 ;;
 
-let check_applied = function
-  | Transaction.Applied
-      (Keeper_registry_event_queue.Acked _
-      | Keeper_registry_event_queue.Already_acked _) -> ()
-  | Transaction.Applied
-      (Keeper_registry_event_queue.Ack_committed_followup_failed { detail; _ }) ->
-    Alcotest.fail detail
+let transition_receipt_of_applied = function
+  | Transaction.Applied (Acked receipt | Already_acked receipt) -> receipt
   | Transaction.Committed_followup_failed failure ->
     Alcotest.fail
       (Transaction.error_to_string
          { cause = failure; reservation_release = None })
 ;;
 
-let transition_receipt_of_applied = function
-  | Transaction.Applied
-      (Keeper_registry_event_queue.Acked receipt
-      | Keeper_registry_event_queue.Already_acked receipt) -> receipt
-  | Transaction.Applied
-      (Keeper_registry_event_queue.Ack_committed_followup_failed { detail; _ }) ->
-    Alcotest.fail detail
-  | Transaction.Committed_followup_failed failure ->
-    Alcotest.fail
-      (Transaction.error_to_string
-         { cause = failure; reservation_release = None })
+let check_applied projection =
+  ignore (transition_receipt_of_applied projection : State.transition_receipt)
 ;;
 
 let replace_field name value fields =
@@ -367,6 +353,85 @@ let test_source_ack_identity_survives_checkpoint_reload () =
     Alcotest.(check bool) "same typed ACK replays" true (replay prior = Ok (Some first_receipt));
     Alcotest.(check bool) "same terminal kind with another payload is refused" true
       (Result.is_error (replay {prior with source_receipt = second_request.source_receipt})))
+;;
+
+let assert_projection ~complete (answer : Transaction.success) =
+  let module Operator = Keeper_paused_work_operator in
+  let outcome = Operator.Source_terminal_acked answer in
+  let json = Operator.outcome_to_yojson outcome in
+  let open Yojson.Safe.Util in
+  Alcotest.(check bool) "the action is committed" true (member "committed" json |> to_bool);
+  Alcotest.(check bool) "HTTP completion decision" complete
+    (Operator.outcome_projection_complete outcome);
+  Alcotest.(check bool) "wire status" complete (member "ok" json |> to_bool);
+  Alcotest.(check string) "wire projection"
+    (if complete then "applied" else Operator.committed_followup_failed_projection)
+    (member "projection" json |> to_string)
+;;
+
+let test_projection_repair mode () =
+  with_source_terminal_lane (fun config keeper_name _meta request ->
+    let module Ledger = Keeper_reaction_ledger in
+    let base_path = config.Workspace.base_path in
+    let dir = Ledger.store_dir ~base_path ~keeper_name in
+    let attempt () =
+      Transaction.ack_pending config ~keeper_name request
+      |> Result.map_error Transaction.error_to_string
+      |> require_ok "committed ACK outcome" in
+    let reload () =
+      Persistence.For_testing.reset_snapshot_cache_for_testing ();
+      Persistence.load_state_result ~base_path ~keeper_name |> require_ok "reload queue" in
+    write_text dir "unwritable ledger directory";
+    let first = attempt () in
+    let pending = reload () in
+    let entry = match State.transition_outbox pending with
+      | [entry] -> entry
+      | _ -> Alcotest.fail "expected one pending ledger entry" in
+    Alcotest.(check bool) "intent and ACK have the same time" true
+      (Float.equal entry.receipt.applied_at first.receipt.requested_at);
+    Alcotest.(check int) "committed once" 0 (Queue.length (State.pending pending));
+    (match mode with
+     | `Failure ->
+       assert_projection ~complete:false first;
+       let retry = attempt () in
+       assert_projection ~complete:false retry;
+       Alcotest.(check bool) "failure preserves the exact outbox" true (pending = reload ())
+     | `Wrong_time ->
+       Sys.remove dir;
+       let changed = first.receipt.requested_at +. 1. in
+       let source_terminal : Persistence.accepted_source_terminal =
+         {source = request.source; source_incarnation = request.source_incarnation
+         ; operator_operation_id = request.operator_operation_id
+         ; source_receipt = request.source_receipt} in
+       Alcotest.(check bool) "recheck under queue lock" true
+         (Result.is_error (Persistence.ack_pending_source_terminal_result
+             ~base_path ~keeper_name ~acked_at:changed ~source_terminal ()));
+       let file = receipt_path config ~keeper_name
+           ~operator_operation_id:request.operator_operation_id in
+       write_json file (Receipt.to_yojson
+         {first.receipt with requested_at = changed});
+       assert_projection ~complete:false (attempt ());
+       Alcotest.(check bool) "conflict leaves outbox intact" true (pending = reload ());
+       Alcotest.(check bool) "no reaction on mismatch" false (Sys.file_exists dir)
+     | `Repair ->
+       Sys.remove dir;
+       let repaired = attempt () in
+       assert_projection ~complete:true repaired;
+       Alcotest.(check bool) "same intent" true
+         (repaired.commit_status = Already_committed && Receipt.equal repaired.receipt first.receipt);
+       let settled = reload () in
+       Alcotest.(check int) "retry retires the outstanding ACK" 0
+         (List.length (State.transition_outbox settled));
+       Alcotest.(check bool) "published the exact transition" true
+         (State.transition_receipt_is_projected entry.receipt settled);
+       assert_projection ~complete:true (attempt ());
+       Alcotest.(check bool) "no further commit" true (settled = reload ());
+       let stimulus_id = Ledger.stimulus_id_of_event_queue request.source in
+       match Ledger.event_queue_reaction_evidence_result ~base_path ~keeper_name ~stimulus_id with
+       | Ok (Evidence_complete e) ->
+         Alcotest.(check bool) "ACK is visible" true e.event_queue_ack_seen;
+         Alcotest.(check int) "only one ledger row" 1 e.matched_record_count
+       | Ok (Evidence_quarantined _) | Error _ -> Alcotest.fail "ledger is not readable"))
 ;;
 
 let test_exact_terminal_receipt_acks_pending () =
@@ -774,19 +839,15 @@ let test_projected_wal_recovery_allows_next_source_ack () =
        Alcotest.fail "older source-terminal ACK was committed twice");
     (match replay_first.projection with
      | Transaction.Applied
-         (Keeper_registry_event_queue.Already_acked
+         (Transaction.Already_acked
             { transition_id; _ }) ->
        Alcotest.(check string)
          "older ACK keeps its transition identity"
          ("pending-source-terminal-ack:"
           ^ first_request.operator_operation_id)
          transition_id
-     | Transaction.Applied (Keeper_registry_event_queue.Acked _) ->
+     | Transaction.Applied (Transaction.Acked _) ->
        Alcotest.fail "older source-terminal ACK was applied twice"
-     | Transaction.Applied
-         (Keeper_registry_event_queue.Ack_committed_followup_failed
-            { detail; _ }) ->
-       Alcotest.fail detail
      | Transaction.Committed_followup_failed failure ->
        Alcotest.fail
          (Transaction.error_to_string
@@ -804,7 +865,28 @@ let test_projected_wal_recovery_allows_next_source_ack () =
     Alcotest.(check int)
       "older ACK replay preserves both witnesses"
       2
-      (List.length (State.projected_dispositions replayed)))
+      (List.length (State.projected_dispositions replayed));
+    let base_path = config.Workspace.base_path in
+    let file = Filename.concat
+        (Filename.concat (Common.keepers_runtime_dir_of_base ~base_path) keeper_name)
+        Persistence.snapshot_filename in
+    let fields = State.to_yojson replayed |> Yojson.Safe.Util.to_assoc in
+    let changed =
+      match State.prior_disposition_by_operation_id first_request.operator_operation_id replayed with
+      | Some (Projected_witness witness) ->
+        State.Projected_witness {witness with applied_at = witness.applied_at +. 1.}
+      | _ -> Alcotest.fail "expected compact first ACK" in
+    write_json file (`Assoc (replace_field "projected_dispositions"
+      (`List [State.durable_disposition_to_yojson changed]) fields));
+    Persistence.For_testing.reset_snapshot_cache_for_testing ();
+    let before = Persistence.load_state_result ~base_path ~keeper_name
+      |> require_ok "finite changed timestamp still decodes" in
+    let mismatch = Transaction.ack_pending config ~keeper_name first_request
+      |> Result.map_error Transaction.error_to_string
+      |> require_ok "read changed compact ACK" in
+    assert_projection ~complete:false mismatch;
+    Alcotest.(check bool) "timestamp conflict does not change the queue" true
+      (Persistence.load_state_result ~base_path ~keeper_name = Ok before))
 ;;
 
 let test_retired_v3_receipt_file_is_rejected () =
@@ -1001,7 +1083,14 @@ let () =
   test_switch := Some sw;
   Alcotest.run
     "keeper paused-work source-terminal transaction"
-    [ ( "Ack_source_terminal"
+    [ ( "ACK recovery"
+      , [ Alcotest.test_case "failed ledger remains incomplete" `Quick
+            (test_projection_repair `Failure)
+        ; Alcotest.test_case "exact replay repairs missing ledger once" `Quick
+            (test_projection_repair `Repair)
+        ; Alcotest.test_case "wrong clock cannot consume pending outbox" `Quick
+            (test_projection_repair `Wrong_time) ] )
+    ; ( "Ack_source_terminal"
       , [ Alcotest.test_case
             "writes current-only ACK wire"
             `Quick

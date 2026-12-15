@@ -68,3 +68,26 @@ let available owner evicted =
 
 let retired eqb key entries =
   existsb (eqb key) entries
+
+module PausedAck =
+ struct
+  type ('r, 'e) delivery =
+  | Fresh of 'r
+  | Replayed of 'r
+  | Incomplete of 'e
+
+  (** val reconcile :
+      ('a1 -> bool) -> ('a1 -> bool) -> 'a2 -> (unit -> ('a1, 'a2) delivery)
+      -> ('a1 -> 'a2 option) -> 'a1 option -> ('a1, 'a2) delivery **)
+
+  let reconcile same_time waiting mismatch start publish = function
+  | Some r ->
+    if same_time r
+    then if waiting r
+         then (match publish r with
+               | Some e -> Incomplete e
+               | None -> Replayed r)
+         else Replayed r
+    else Incomplete mismatch
+  | None -> start ()
+ end

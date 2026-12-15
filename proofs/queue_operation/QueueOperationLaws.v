@@ -146,3 +146,114 @@ Theorem automation_does_not_accumulate h next :
 Proof. intro Drop. unfold advance. simpl. now rewrite Drop. Qed.
 
 End History.
+
+(** A paused request is stored before its source acknowledgement. The
+    adapter resolves the exact transition by operator id, payload and
+    generation, or stops on conflict. A matching transition still in
+    the outbox must finish publication before the caller sees success. *)
+Module PausedAck.
+
+Inductive delivery (R E : Type) :=
+| Fresh (row : R) | Replayed (row : R) | Incomplete (error : E).
+Arguments Fresh {R E} _.
+Arguments Replayed {R E} _.
+Arguments Incomplete {R E} _.
+
+Section Protocol.
+Context {R E : Type}.
+Variable same_time : R -> bool.
+Variable waiting : R -> bool.
+Variable mismatch : E.
+Variable start : unit -> delivery R E.
+Variable publish : R -> option E.
+
+Definition reconcile (prior : option R) : delivery R E :=
+  match prior with
+  | None => start tt
+  | Some r =>
+    if same_time r then
+      if waiting r then
+        match publish r with
+        | None => Replayed r
+        | Some e => Incomplete e
+        end
+      else Replayed r
+    else Incomplete mismatch
+  end.
+
+Theorem fresh_iff prior r :
+  reconcile prior = Fresh r <-> prior = None /\ start tt = Fresh r.
+Proof.
+  destruct prior as [old|]; simpl.
+  - destruct (same_time old), (waiting old), (publish old); intuition congruence.
+  - intuition.
+Qed.
+
+Theorem replayed_iff r other :
+  reconcile (Some r) = Replayed other <->
+  r = other /\ same_time r = true /\ (waiting r = false \/ publish r = None).
+Proof.
+  unfold reconcile. destruct (same_time r), (waiting r), (publish r);
+    simpl; intuition congruence.
+Qed.
+
+Theorem incomplete_iff r e :
+  reconcile (Some r) = Incomplete e <->
+    (same_time r = false /\ e = mismatch) \/
+    (same_time r = true /\ waiting r = true /\ publish r = Some e).
+Proof.
+  unfold reconcile. destruct (same_time r), (waiting r), (publish r);
+    simpl; intuition congruence.
+Qed.
+
+Theorem failed_first_stays_incomplete e :
+  start tt = Incomplete e -> reconcile None = Incomplete e.
+Proof. exact (fun H => H). Qed.
+
+Theorem settled_skips_publication r :
+  same_time r = true -> waiting r = false -> reconcile (Some r) = Replayed r.
+Proof. intros T W. unfold reconcile. now rewrite T, W. Qed.
+
+End Protocol.
+
+Theorem clock_mismatch_ignores_callbacks {R E} r same_time
+    (waiting : R -> bool) (mismatch : E) start publish :
+  same_time r = false ->
+  reconcile same_time waiting mismatch start publish (Some r) = Incomplete mismatch.
+Proof. intro Wrong. unfold reconcile. now rewrite Wrong. Qed.
+
+(** Consider attempts on a matching pending row until the first
+    confirmed publication. Earlier failures cannot remove the obligation.
+    Once confirmed, later callbacks need not be available. *)
+Section Recovery.
+Context {R E : Type}.
+Variable row : R.
+Variable failure : E.
+Variable start : unit -> delivery R E.
+
+Definition attempt (pending : bool) (answer : option E) :=
+  match reconcile (fun _ => true) (fun _ => pending) failure start
+          (fun _ => answer) (Some row) with
+  | Incomplete _ => true
+  | Fresh _ | Replayed _ => false
+  end.
+
+Theorem still_pending_iff attempts :
+  fold_left attempt attempts true = true <-> ~ In None attempts.
+Proof.
+  assert (Stable : forall xs, fold_left attempt xs false = false).
+  { induction xs as [|a xs IH]; [reflexivity|exact IH]. }
+  induction attempts as [|[e|] xs IH]; simpl.
+  - tauto.
+  - rewrite IH. intuition congruence.
+  - rewrite Stable. intuition congruence.
+Qed.
+
+Theorem failure_then_repair e :
+  reconcile (fun _ => true) (fun _ => true) failure start
+    (fun _ => Some e) (Some row) = Incomplete e /\
+  reconcile (fun _ => true) (fun _ => true) failure start
+    (fun _ => None) (Some row) = Replayed row.
+Proof. split; reflexivity. Qed.
+End Recovery.
+End PausedAck.

@@ -32,8 +32,12 @@ type commit_status =
   | Committed
   | Already_committed
 
+type acknowledgement =
+  | Acked of Keeper_event_queue_state.transition_receipt
+  | Already_acked of Keeper_event_queue_state.transition_receipt
+
 type projection =
-  | Applied of Keeper_registry_event_queue.source_ack_result
+  | Applied of acknowledgement
   | Committed_followup_failed of failure
 
 type success =
@@ -51,5 +55,6 @@ val ack_pending :
   request ->
   (success, error) result
 (** Persist [Ack_source_terminal] before committing the exact source-terminal
-    ACK. Replays never infer terminality
-    from time, prose, or an external fallback owner. *)
+    ACK. [Applied] requires the ledger projection to finish. A retry with
+    matching evidence and time can finish a pending projection without
+    removing another source. *)

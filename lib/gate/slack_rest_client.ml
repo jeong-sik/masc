@@ -1,5 +1,6 @@
 (* Slack_rest_client — outbound Slack Web API (chat.postMessage, reactions.add,
-   auth.test, users.info, conversations.info and conversations.history).
+   auth.test, users.info, conversations.info, conversations.history and
+   conversations.replies).
 
    Thin wrapper over {!Masc_http_client.post_sync}, mirroring
    {!Discord_rest_client}. Slack uses a bot token ([xoxb-...]) for outbound
@@ -422,7 +423,10 @@ type history_message = {
 }
 
 type conversations_history_ok = {
-  messages : history_message list;  (* Slack order: newest first. *)
+  messages : history_message list;
+  (* The order Slack returns, which the type does not enforce.
+     conversations.history is newest first. Slack's conversations.replies
+     example shows the thread root first and the replies oldest first. *)
   has_more : bool;
   next_cursor : string option;      (* response_metadata.next_cursor. *)
 }
@@ -459,7 +463,10 @@ let yojson_string_field name = function
   | _ -> None
 ;;
 
-let parse_conversations_history_response ~status ~body =
+(* One page of messages, shared by the methods that answer
+   [{ok; messages; has_more; response_metadata}]. [method_name] only names the
+   method in the error used when Slack answers [ok=false] without [error]. *)
+let parse_messages_page ~method_name ~status ~body =
   if status < 200 || status >= 300 then Error (Http_status { code = status; body })
   else
     match parse_json_safe body with
@@ -472,7 +479,7 @@ let parse_conversations_history_response ~status ~body =
         let err =
           match Gate_rest_json.string_field "error" json with
           | Some e -> e
-          | None -> "conversations.history failed"
+          | None -> method_name ^ " failed"
         in
         Error (Slack_api { error = err })
       else
@@ -525,6 +532,9 @@ let parse_conversations_history_response ~status ~body =
                has_more)
         | _ -> Error (Other "ok=true but response is not an object")
 
+let parse_conversations_history_response ~status ~body =
+  parse_messages_page ~method_name:"conversations.history" ~status ~body
+
 let conversations_history ?clock ?(timeout_sec = default_http_timeout_sec) ~token
     ~channel_id ?oldest ?latest ?limit ?cursor () =
   let (url, headers, body) =
@@ -533,6 +543,42 @@ let conversations_history ?clock ?(timeout_sec = default_http_timeout_sec) ~toke
   match Masc_http_client.post_sync ?clock ~timeout_sec ~url ~headers ~body () with
   | Error msg -> Error (Network msg)
   | Ok (status, body) -> parse_conversations_history_response ~status ~body
+
+(* ---- conversations.replies ----
+   https://docs.slack.dev/reference/methods/conversations.replies — one thread,
+   read when a Keeper asks for it. The page has the shape of
+   conversations.history, so {!parse_messages_page} reads it; only the request
+   differs. The bot token needs the history scope of the conversation kind
+   ([channels:history], [groups:history], [im:history], [mpim:history]). *)
+
+type conversations_replies_ok = conversations_history_ok
+
+let build_conversations_replies_request ~token ~channel_id ~thread_ts ?limit ?cursor () =
+  let url = "https://slack.com/api/conversations.replies" in
+  let headers =
+    ("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
+    :: auth_headers ~token
+  in
+  let params = [ ("channel", channel_id); ("ts", thread_ts) ] in
+  let params =
+    match limit with Some limit -> params @ [ ("limit", string_of_int limit) ] | None -> params
+  in
+  let params =
+    match cursor with Some cursor -> params @ [ ("cursor", cursor) ] | None -> params
+  in
+  (url, headers, form_encode params)
+
+let parse_conversations_replies_response ~status ~body =
+  parse_messages_page ~method_name:"conversations.replies" ~status ~body
+
+let conversations_replies ?clock ?(timeout_sec = default_http_timeout_sec) ~token
+    ~channel_id ~thread_ts ?limit ?cursor () =
+  let (url, headers, body) =
+    build_conversations_replies_request ~token ~channel_id ~thread_ts ?limit ?cursor ()
+  in
+  match Masc_http_client.post_sync ?clock ~timeout_sec ~url ~headers ~body () with
+  | Error msg -> Error (Network msg)
+  | Ok (status, body) -> parse_conversations_replies_response ~status ~body
 
 (* ---- reactions.add ----
    https://docs.slack.dev/reference/methods/reactions.add (JSON body accepted,

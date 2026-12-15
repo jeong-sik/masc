@@ -243,7 +243,10 @@ type history_message = {
 }
 
 type conversations_history_ok = {
-  messages : history_message list;  (** Slack order: newest first. *)
+  messages : history_message list;
+  (** The order Slack returns, which the type does not enforce.
+      [conversations.history] is newest first. Slack's [conversations.replies]
+      example shows the thread root first and the replies oldest first. *)
   has_more : bool;
   next_cursor : string option;      (** [response_metadata.next_cursor]. *)
 }
@@ -283,6 +286,46 @@ val parse_conversations_history_response :
     [Http_status]; 2xx Slack [ok=false] is [Slack_api]; a message entry
     without [ts] is [Other] — Slack keys messages by [ts], so its absence is
     a broken page, not a skippable entry. *)
+
+(** {1 conversations.replies}
+
+    https://docs.slack.dev/reference/methods/conversations.replies — one thread
+    in the shape of [conversations.history]. A bot token needs the history scope
+    of the conversation kind ([channels:history], [groups:history],
+    [im:history] or [mpim:history]). *)
+
+type conversations_replies_ok = conversations_history_ok
+
+val build_conversations_replies_request :
+  token:string ->
+  channel_id:string ->
+  thread_ts:string ->
+  ?limit:int ->
+  ?cursor:string ->
+  unit ->
+  string * (string * string) list * string
+(** Pure request builder for [conversations.replies], exposed for unit
+    tests. *)
+
+val parse_conversations_replies_response :
+  status:int -> body:string -> (conversations_replies_ok, error) result
+(** Classifies a [conversations.replies] response like
+    {!parse_conversations_history_response}. A 2xx [ok=false] is [Slack_api]
+    carrying Slack's own error code, such as [thread_not_found] or
+    [not_in_channel]. *)
+
+val conversations_replies :
+  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  ?timeout_sec:float ->
+  token:string ->
+  channel_id:string ->
+  thread_ts:string ->
+  ?limit:int ->
+  ?cursor:string ->
+  unit ->
+  (conversations_replies_ok, error) result
+(** One page of [conversations.replies]. Pagination belongs to the caller,
+    using [next_cursor]. *)
 
 (** {1 reactions.add}
 

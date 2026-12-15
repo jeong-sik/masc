@@ -6,17 +6,79 @@
  * layout the way the rack's stages do: a patch as the server sent it carries one, and an edited one is sent to
  * the server and drawn from the answer. `FoldedDiagram` draws only once its fold is opened, so a list of patches
  * or a sheet asks Pele and the server for nothing until someone looks.
+ *
+ * A patch drawn with its cables' states (D3) colours each line by its state and names the colours below the
+ * picture. The states are not in the text, so a change of state repaints the picture without Pele.
  */
 
 import './patchbay-diagram-view.css'
 import { useState, type ReactNode } from 'react'
 import { PeleCanvas } from '../../components/common/pele-canvas'
 import { html } from '../../lib/html'
-import { patchDiagram } from './patchbay-diagram'
+import { diagramEdgeIds, patchDiagram } from './patchbay-diagram'
 import { loopOf, LoopNotice } from './patchbay-loop-notice'
-import type { PatchbayPatch, PatchbayRackLayout } from './patchbay-model'
+import { cableFlowStateLabel, type CableFlowState, type PatchbayPatch, type PatchbayRackLayout } from './patchbay-model'
 import type { PatchbayTransport } from './patchbay-relay'
 import { useStageReading } from './patchbay-stage-reading'
+
+/**
+ * The rack's colour for a line in each state. The server could not read the record of a line `unknown`, so
+ * nothing is said of it and it keeps the picture's own line colour, a grey. Every other state therefore takes a
+ * colour away from that grey: `silent` takes the rack's text colour, not its muted grey, which reads the same.
+ *
+ * On the shelf a cord's colour says its kind of signal; here a line's colour says its state. The picture has
+ * no other free mark for state: its dashes are gates and its thick lines are rejections going back.
+ */
+export const FLOW_STATE_INK: Readonly<Record<CableFlowState, string | null>> = {
+  live: '--pb-orange',
+  warm: '--pb-blue',
+  standby: '--pb-green',
+  undelivered: '--pb-ochre',
+  blocked: '--pb-closed',
+  silent: '--pb-ink',
+  unknown: null,
+}
+
+/** The legend's order: what moves, then what waits, then what cannot pass, then what is not known. */
+const LEGEND_ORDER: readonly CableFlowState[] = ['live', 'warm', 'standby', 'undelivered', 'blocked', 'silent', 'unknown']
+
+/** The colour of each drawn line whose cable has a state, and the cables in each state, in layout order. */
+export function diagramInk(
+  layout: Pick<PatchbayRackLayout, 'cables'>,
+  states: ReadonlyMap<string, CableFlowState>,
+): { readonly edgeColors: ReadonlyMap<string, string>; readonly cables: ReadonlyMap<CableFlowState, readonly string[]> } {
+  const edgeColors = new Map<string, string>()
+  const cables = new Map<CableFlowState, string[]>()
+  for (const [cableId, edgeId] of diagramEdgeIds(layout)) {
+    const state = states.get(cableId)
+    if (state === undefined) continue
+    cables.set(state, [...(cables.get(state) ?? []), cableId])
+    const ink = FLOW_STATE_INK[state]
+    if (ink !== null) edgeColors.set(edgeId, ink)
+  }
+  return { edgeColors, cables }
+}
+
+/** Each state shown, its colour and its lines. The colour is for the eye; the words carry the same for anyone. */
+function DiagramLegend(props: { readonly cables: ReadonlyMap<CableFlowState, readonly string[]> }) {
+  if (props.cables.size === 0) return null
+  return html`
+    <ul className="pb-diagram-legend" aria-label="선 색" data-testid="pb-diagram-legend">
+      ${LEGEND_ORDER.flatMap((state) => {
+        const ids = props.cables.get(state)
+        if (ids === undefined) return []
+        const ink = FLOW_STATE_INK[state]
+        return [html`
+          <li key=${state} data-state=${state}>
+            <span className="pb-diagram-swatch" data-ink=${ink ?? 'line'} aria-hidden="true"
+              style=${{ background: ink === null ? 'var(--fg-3)' : `var(${ink})` }}></span>
+            ${cableFlowStateLabel(state)} ${ids.length}줄<span className="sr-only">: ${ids.join(', ')}</span>
+          </li>
+        `]
+      })}
+    </ul>
+  `
+}
 
 function DiagramNote(props: { readonly text: string; readonly alert: boolean; readonly testId: string }) {
   return html`
@@ -33,6 +95,8 @@ export function PatchDiagram(props: {
   /** The server's layout of this patch; absent when it sent none. */
   readonly layout: PatchbayRackLayout | undefined
   readonly groupNameById: ReadonlyMap<string, string>
+  /** Each cable's state, to colour its line; absent where the picture says nothing of states. */
+  readonly states?: ReadonlyMap<string, CableFlowState>
 }) {
   const { patch, layout } = props
   if (layout === undefined) {
@@ -44,12 +108,18 @@ export function PatchDiagram(props: {
   }
   const diagram = patchDiagram(patch, layout, props.groupNameById)
   switch (diagram.kind) {
-    case 'text':
-      return html`<${PeleCanvas}
-        source=${diagram.text}
-        filename=${`masc-patch-${patch.id}.svg`}
-        label=${`${patch.name || patch.id} 흐름 그림`}
-      />`
+    case 'text': {
+      const ink = props.states === undefined ? null : diagramInk(layout, props.states)
+      return html`
+        <${PeleCanvas}
+          source=${diagram.text}
+          filename=${`masc-patch-${patch.id}.svg`}
+          label=${`${patch.name || patch.id} 흐름 그림`}
+          edgeColors=${ink?.edgeColors}
+        />
+        ${ink !== null && html`<${DiagramLegend} cables=${ink.cables} />`}
+      `
+    }
     case 'layout_mismatch':
       return html`<${DiagramNote}
         text=${`단 배치가 케이블 ${diagram.cableId} 와 맞지 않아 그림을 그릴 수 없습니다. 새로고침한 뒤 다시 보세요.`}
@@ -64,6 +134,8 @@ export function RackDiagram(props: {
   readonly edited: boolean
   readonly viewDraft: PatchbayTransport['viewDraft']
   readonly groupNameById: ReadonlyMap<string, string>
+  /** The rack's cable states, for the patch it holds now. */
+  readonly states?: ReadonlyMap<string, CableFlowState>
 }) {
   const reading = useStageReading(props.patch, props.edited, props.viewDraft)
   const body = (() => {
@@ -93,7 +165,12 @@ export function RackDiagram(props: {
         return html`
           ${reading.behind && html`<${DiagramNote} text="바뀐 초안의 단 배치를 읽는 중…" alert=${false} testId="pb-diagram-behind" />`}
           ${loop !== null && html`<${LoopNotice} patch=${reading.patch} steps=${loop} groupNameById=${props.groupNameById} />`}
-          <${PatchDiagram} patch=${reading.patch} layout=${reading.layout} groupNameById=${props.groupNameById} />
+          <${PatchDiagram}
+            patch=${reading.patch}
+            layout=${reading.layout}
+            groupNameById=${props.groupNameById}
+            states=${reading.behind ? undefined : props.states}
+          />
         `
       }
     }

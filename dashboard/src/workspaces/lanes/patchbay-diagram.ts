@@ -131,6 +131,11 @@ const slotKey = (bay: number, slot: number) => `${bay}:${slot}`
 /** The k-th edge id, which names the k-th cable of the layout. */
 export const diagramEdgeId = (index: number) => `c${index}`
 
+/** Each routed cable's line in the picture, by cable id. */
+export function diagramEdgeIds(layout: Pick<PatchbayRackLayout, 'cables'>): ReadonlyMap<string, string> {
+  return new Map(layout.cables.map((routed, index) => [routed.cableId, diagramEdgeId(index)]))
+}
+
 /** The text, or the first cable the layout and the patch disagree on: a layout made from another document than
  *  the cables, such as the server's layout of a patch edited since. */
 export type PatchDiagram =

@@ -62,6 +62,8 @@ Print Assumptions Composition.Handoff.after_consumption.
 Print Assumptions Composition.Handoff.no_return.
 Print Assumptions Composition.Handoff.conflict.
 Print Assumptions Composition.Handoff.stale_producer.
+Print Assumptions Composition.Handoff.receive_iff.
 Print Assumptions Composition.Handoff.invariant.
 Print Assumptions Composition.Handoff.one_admission_one_consumption.
 Print Assumptions Composition.Handoff.crash_then_consume.
+Print Assumptions Composition.Handoff.late_confirmation.

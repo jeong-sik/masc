@@ -72,7 +72,7 @@ the product.
 | `tool_dispatch` | `proofs/tool_dispatch/ToolDispatchLaws.v` | `lib/tool_dispatch_laws/tool_dispatch_laws.{ml,mli}` | `lib/tool/dispatch_outcome.ml`, `lib/tool/tool_dispatch.ml` | 28 |
 | `runtime_concurrency` | `proofs/runtime_concurrency/RuntimeConcurrencyLaws.v` | `lib/runtime_concurrency_laws/runtime_concurrency_laws.{ml,mli}` | `lib/eio_context/eio_context.ml`, `lib/dashboard/dashboard_cache.ml` | 48 |
 | `keeper_scheduling` | `proofs/keeper_scheduling/KeeperSchedulingLaws.v` | `lib/keeper_scheduling_laws/keeper_scheduling_laws.{ml,mli}` | `lib/keeper/keeper_owner.ml`, `keeper_official_client_retained_results.ml`, `keeper_client_tool_outbox.ml` | 35 |
-| `keeper_fork` | `proofs/keeper_fork/KeeperForkLaws.v` | `lib/keeper_scheduling_laws/keeper_fork_laws.{ml,mli}` | [Fork admission, effect and join](#keeper-fork) | 64 |
+| `keeper_fork` | `proofs/keeper_fork/KeeperForkLaws.v` | `lib/keeper_scheduling_laws/keeper_fork_laws.{ml,mli}` | [Fork admission, effect and join](#keeper-fork) | 66 |
 | `writer_recovery` | `proofs/writer_recovery/WriterRecoveryLaws.v` | `lib/librarian/librarian_recovery_laws.{ml,mli}` | `librarian_store.ml`, `librarian_log_store.ml`, `librarian_machine.ml` and `keeper_memory_snapshot_file.ml` | 126 |
 | `writer_questions` | `proofs/writer_questions/WriterQuestionLaws.v` | `lib/librarian/librarian_question_laws.{ml,mli}` | `lib/librarian/librarian_machine.ml` and `librarian_plan.ml` | 58 |
 | `writer_registry` | `proofs/writer_registry/WriterRegistryLaws.v` | `lib/librarian/librarian_registry_laws.{ml,mli}` | `lib/librarian/librarian_writers.ml`, `librarian_writer.ml`, `librarian_store.ml`, `librarian_machine.ml`, `lib/keeper/keeper_tool_memory_validation.ml` | 49 |
@@ -145,13 +145,20 @@ distinguish a committed recovery from a lost revision race and retain
 the gate across ordinary wakes and station changes.
 
 [Handoff](keeper_fork/Composition.v) connects the parent queue's strict
-publication decision and spent receipt to the producer's revision check.
-The queue can contain or have consumed the pocket before the producer
-receives confirmation. A retry must still establish the same result
-and destination. The proof assumes one original key and faithful durable
-observations, including no disappearance of the last receipt. It covers
-at most one admission and at most one consumption per modeled history. It does
-not prove a parent turn ran or an external effect reached its audience.
+publication decision and retained receipt to the producer's revision check.
+After the queue consumes the pocket, a delayed response can still carry
+the original confirmation. If that response was lost, the producer needs
+a new confirmation against retained evidence. The acknowledgement
+transaction rechecks the ticket, input and receipt. It compares the
+revision read inside that transaction, so a change after dispatch can
+coexist with an unchanged result. Recognizing an existing join is a
+read and makes no new transition.
+
+The history follows one identity with a single outstanding delivery.
+It assumes faithful comparisons and durable observations, including
+preservation of a consumed identity. It bounds admissions and consumptions
+to one each per modeled history. It does not prove eventual delivery,
+execution of a parent turn or that a recording reached its audience.
 
 The timeline proof models a growing history. A new pocket preserves the
 existing prefix, carries the original context and can arrive ahead of a

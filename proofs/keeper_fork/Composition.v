@@ -3,7 +3,11 @@
     identity (including destination) agrees. [strict_ok] covers the
     queue snapshot, any required file and directory sync, and WAL
     retirement. [cached] names the exact current snapshot. A lost
-    return or a stale producer revision still cannot confirm a join. *)
+    return or a stale revision in the producer's acknowledgement
+    transaction cannot confirm a join. [observed] is the revision read
+    inside that transaction after rechecking the original ticket, input
+    and receipt. A destination can have closed since the request left.
+    The revision at send time need not survive until this read. *)
 From Coq Require Import List Bool PeanoNat Lia.
 From MascEventQueueTransition Require EventQueueTransitionLaws.
 From MascKeeperFork Require KeeperForkLaws.
@@ -101,58 +105,134 @@ Proof.
   intro H. unfold commit, F.transition. now apply Nat.eqb_neq in H; rewrite H.
 Qed.
 
-(* A durable insert can become visible before any reply. Producer CAS,
-   direct acknowledgement, transfer into the outbox and retirement are
-   distinct steps. Failed reads and uncommitted writes stutter. *)
-Inductive history : position -> state -> nat -> nat -> Prop :=
-| Initial : history Unseen (F.Ready answer) 0 0
-| Insert s n m :
-    history Unseen s n m -> history Enqueued s (S n) m
-| Direct s n m :
-    history Enqueued s n m -> history Consumed s n (S m)
-| Outbox s n m :
-    history Enqueued s n m -> history InOutbox s n (S m)
-| Retire s n m :
-    history InOutbox s n m -> history Consumed s n m
-| Producer q n m s s' same cached strict_ok returned current observed :
-    history q s n m -> q <> Unseen ->
-    commit q same cached strict_ok returned current observed s = Some s' ->
-    history q s' n m.
+(* The queue's publication and the producer's confirmation can be far
+   apart. A strict write may fail after the primary became visible.
+   Neither consumption nor outbox retirement creates a new reply. *)
+Inductive response :=
+| Lost
+| Reply (at_publication : position) (same cached strict_ok : bool)
+        (returned : option id).
 
-Theorem invariant q s n m :
-  history q s n m ->
-  n = (match q with Unseen => 0 | _ => 1 end) /\
-  m = (match q with Unseen | Enqueued => 0 | _ => 1 end) /\
-  (s = F.Ready answer \/ (s = F.Joined answer /\ q <> Unseen)).
+Definition receive grant current observed (s : state) :=
+  match grant with
+  | Lost => None
+  | Reply q same cached strict_ok returned =>
+      commit q same cached strict_ok returned current observed s
+  end.
+
+Theorem receive_iff grant current observed next :
+  receive grant current observed (F.Ready answer) = Some next <->
+  next = F.Joined answer /\ current = observed /\
+    exists q same cached strict_ok seen,
+      grant = Reply q same cached strict_ok (Some seen) /\
+      published q same cached strict_ok = true /\ eqb receipt seen = true.
 Proof.
-  intro H. induction H; simpl in *; try solve [intuition congruence].
-  destruct IHhistory as (N & M & Status).
-  unfold commit, F.transition in H1.
-  destruct (current =? observed); try discriminate.
-  destruct Status as [-> | [-> _]]; destruct (accepted _ _ _ _ _) in H1;
-    simpl in H1; intuition congruence.
+  split.
+  - destruct grant as [|q same cached strict_ok returned]; simpl; [discriminate|].
+    intro H. assert (N : next = F.Joined answer).
+    { unfold commit, F.transition in H.
+      destruct (current =? observed), (accepted q same cached strict_ok returned) in H;
+        simpl in H; congruence. }
+    subst next. apply commit_iff in H as (Same & Confirmed & seen & -> & Exact).
+    repeat split; auto. now exists q, same, cached, strict_ok, seen.
+  - intros (-> & -> & q & same & cached & strict_ok & seen & -> & Issued & Exact).
+    simpl. apply commit_iff. repeat split; auto. now exists seen.
 Qed.
 
-Theorem one_admission_one_consumption q s n m :
-  history q s n m ->
+Definition after_publication q :=
+  match q with Unseen => Enqueued | _ => q end.
+
+(* A trace follows the single retained identity under the queue lock.
+   Each visible insertion is counted at Publish, including an insert for
+   which strict synchronization or the return message failed. An unchanged
+   publication cannot silently disappear from the stored history.
+   The two removal paths require preservation of the consumed identity.
+   Failed observations, conflicts and writes with no visible effect stutter. *)
+Inductive history : position -> state -> response -> nat -> nat -> Prop :=
+| Initial : history Unseen (F.Ready answer) Lost 0 0
+| Publish q s prior n m same cached strict_ok returned :
+    history q s prior n m -> matches q same = true ->
+    history (after_publication q) s (Reply q same cached strict_ok returned)
+            (if retained q then n else S n) m
+| Lose q s grant n m :
+    history q s grant n m -> history q s Lost n m
+| Direct s grant n m :
+    history Enqueued s grant n m -> history Consumed s grant n (S m)
+| Outbox s grant n m :
+    history Enqueued s grant n m -> history InOutbox s grant n (S m)
+| Retire s grant n m :
+    history InOutbox s grant n m -> history Consumed s grant n m
+| Producer q s grant n m current observed next :
+    history q s grant n m ->
+    receive grant current observed s = Some next ->
+    history q next Lost n m.
+
+Theorem invariant q s grant n m :
+  history q s grant n m ->
+  n = (match q with Unseen => 0 | _ => 1 end) /\
+  m = (match q with Unseen | Enqueued => 0 | _ => 1 end) /\
+  (q = Unseen -> grant = Lost) /\
+  (s = F.Ready answer \/ (s = F.Joined answer /\ q <> Unseen)).
+Proof.
+  intro H. induction H.
+  - simpl. auto.
+  - destruct q; simpl in *; intuition congruence.
+  - intuition congruence.
+  - simpl in *; intuition congruence.
+  - simpl in *; intuition congruence.
+  - simpl in *; intuition congruence.
+  - destruct IHhistory as (N & M & Origin & Status).
+    assert (Seen : q <> Unseen) by (intro E0; rewrite (Origin E0) in H0; discriminate).
+    destruct Status as [-> | [-> _]].
+    + apply receive_iff in H0. intuition congruence.
+    + destruct grant; simpl in H0; [discriminate|].
+      unfold commit, F.transition in H0. destruct (current =? observed); discriminate.
+Qed.
+
+Theorem one_admission_one_consumption q s grant n m :
+  history q s grant n m ->
   n <= 1 /\ m <= n /\ F.settled s = Some answer /\
   (s = F.Joined answer -> n = 1).
 Proof.
-  intro H. destruct (invariant _ _ _ _ H) as (-> & -> & [-> | [-> N]]);
+  intro H. destruct (invariant _ _ _ _ _ H) as (-> & -> & _ & [-> | [-> N]]);
     destruct q; simpl; intuition (congruence || lia).
 Qed.
 
 Theorem crash_then_consume (revision : nat) :
   eqb receipt receipt = true ->
-  history Consumed (F.Joined answer) 1 1.
+  history Consumed (F.Ready answer) Lost 1 1 /\
+  receive (Reply Consumed true false true (Some receipt))
+    revision revision (F.Ready answer) = Some (F.Joined answer) /\
+  history Consumed (F.Joined answer) Lost 1 1.
 Proof.
   intro Refl.
-  eapply (Producer Consumed _ _ (F.Ready answer) _ true false true
-    (Some receipt) revision revision).
-  - apply Direct, Insert, Initial.
-  - discriminate.
-  - apply after_consumption. split; [reflexivity|].
-    split; [reflexivity|]. split; [now right|now exists receipt].
+  assert (Crash : history Consumed (F.Ready answer) Lost 1 1).
+  { apply Direct. eapply (Lose _ _ (Reply Unseen true false true (Some receipt))).
+    exact (Publish _ _ _ _ _ true false true (Some receipt) Initial eq_refl). }
+  assert (Ack : receive (Reply Consumed true false true (Some receipt))
+    revision revision (F.Ready answer) = Some (F.Joined answer)).
+  { simpl. apply after_consumption. split; [reflexivity|].
+    split; [reflexivity|]. split; [now right|now exists receipt]. }
+  split; [assumption|]. split; [assumption|].
+  exact (Producer _ _ _ _ _ _ _ _
+    (Publish _ _ _ _ _ true false true (Some receipt) Crash eq_refl) Ack).
+Qed.
+
+Theorem late_confirmation (revision : nat) :
+  eqb receipt receipt = true ->
+  let grant := Reply Unseen true false true (Some receipt) in
+  history Consumed (F.Ready answer) grant 1 1 /\
+  receive grant revision revision (F.Ready answer) = Some (F.Joined answer) /\
+  history Consumed (F.Joined answer) Lost 1 1.
+Proof.
+  intros Refl grant.
+  assert (Delayed : history Consumed (F.Ready answer) grant 1 1).
+  { apply Retire, Outbox. exact (Publish _ _ _ _ _ true false true (Some receipt) Initial eq_refl). }
+  assert (Ack : receive grant revision revision (F.Ready answer) = Some (F.Joined answer)).
+  { simpl. apply commit_iff. split; [reflexivity|].
+    split; [reflexivity|now exists receipt]. }
+  split; [assumption|]. split; [assumption|].
+  exact (Producer _ _ _ _ _ _ _ _ Delayed Ack).
 Qed.
 
 End Producer.

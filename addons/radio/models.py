@@ -49,6 +49,8 @@ VOICE_LOOKAHEAD_SECONDS = 20
 TIMED_REST_SECONDS = 4 * 3600
 # A daily schedule repeats within 25 hours, the length of the day clocks fall back.
 SCHEDULE_REPEAT_HOURS = 25
+# Quiet time after which a presenter's programme reads (RFC #59600 §3.2).
+READING_AFTER_SILENCE_SECONDS = 300
 
 
 class TrackSource(StrEnum):
@@ -955,6 +957,7 @@ class StationConfig:
     request_hold_seconds: int = 0
     # Body airtime a reading programme reads before one song (RFC #59600 §2.1).
     reading_block_seconds: int = 900
+    reading_after_silence_seconds: int = READING_AFTER_SILENCE_SECONDS
     panel_ask_timeout_seconds: int = 120
     panel_buffer_seconds: int = 0
     buffer_panel_after_song: bool = False
@@ -1368,6 +1371,7 @@ class StationConfig:
             "pre_break_seconds", "max_pre_break_seconds", "break_reminder_seconds",
             "standby_failover_seconds", "standby_offer_timeout_seconds",
             "idle_spot_delay_seconds", "notice_repeat_seconds", "reading_block_seconds", "request_hold_seconds",
+            "reading_after_silence_seconds",
             "panel_ask_timeout_seconds", "panel_buffer_seconds", "panel_idle_seconds", "panel_start_seconds",
             "panel_followup_seconds", "panel_review_seconds", "buffer_panel_after_song",
             "review_repeated_questions",
@@ -1439,6 +1443,8 @@ class StationConfig:
         )
         reading_block = _strict_int(st.get("reading_block_seconds", 900), "reading_block_seconds",
                                     minimum=60, maximum=3600)
+        reading_after_silence = _strict_int(st.get("reading_after_silence_seconds", READING_AFTER_SILENCE_SECONDS),
+                                            "reading_after_silence_seconds", minimum=60, maximum=3600)
         panel_timeout = _strict_int(
             st.get("panel_ask_timeout_seconds", 120), "panel_ask_timeout_seconds", minimum=30, maximum=900,
         )
@@ -1604,6 +1610,7 @@ class StationConfig:
             panel_idle_seconds=panel_idle, panel_followup_seconds=panel_followup, panel_review_seconds=panel_review,
             notice_repeat_seconds=notice_repeat, reading_block_seconds=reading_block,
             request_hold_seconds=request_hold,
+            reading_after_silence_seconds=reading_after_silence,
             max_consecutive_spots=max_spots, auto_dj_enabled=auto_dj, one_song_ahead=one_song_ahead,
             trust_cf_headers=trust_cf,
             allow_open_hosting=allow_open, default_host=default_host,

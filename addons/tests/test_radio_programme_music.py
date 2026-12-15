@@ -238,6 +238,35 @@ sha256 = "{self.master(500)}"
         self.assertEqual(voice["speaker"], "host-b")
         self.assertEqual((await self.at(voice["ends_at"]))["track_id"], t["id"])
 
+    async def test_open_question_keeps_the_next_beat_after_the_reading_delay(self):
+        from readings import Readings
+        from test_radio_reading_clock import book
+        from voice import _atomic_write_mp3
+
+        (self.home / "station.toml").write_text(MULTI_CHANNEL_TOML.replace(
+            "[station]", "[station]\nreading_after_silence_seconds = 60\npanel_ask_timeout_seconds = 300", 1))
+        self.config.reload_strict()
+        story = book("example", "First page")
+        for piece in story.recordings():
+            _atomic_write_mp3(self.store.audio_dir / piece.filename, piece.text.encode())
+        self.air.readings = Readings((story,), ())
+        opened = await self.at(self.now)
+        await self.talk(ask_guest="guest-c", question="가장 먼저 들린 소리는요?")
+        await self.at(self.now + 1)
+        question = await self.at(opened["started_at"] + 3.5)
+        # Play through the silence threshold while the guest still has the floor.
+        first = await self.at(question["ends_at"])
+        second = await self.at(first["ends_at"])
+        signal = await self.at(second["ends_at"])
+        self.assertGreaterEqual(signal["started_at"] - question["ends_at"], 60)
+        ask, = self.store.open_panel_asks(channel="cinema")
+        self.now += 2.09
+        await self.air.panel_reply(actor="guest-c", ask_id=ask["id"], decision=ReplyDecision.ACCEPT,
+                                   consent=True, text="나무 문이 열렸어요.")
+        guest = await self.at(signal["started_at"] + 2.25)
+        self.assertEqual(guest["speaker"], "guest-c")
+        self.assertTrue(guest["is_panel"])
+
     async def test_panel_gets_the_next_beat_without_waiting_for_the_signal_to_end(self):
         opened = await self.at(self.now)
         await self.talk(ask_guest="guest-c", question="가장 먼저 들린 소리는요?")

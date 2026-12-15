@@ -746,6 +746,21 @@ its deadline passed during the restart, or the recording can no longer be
 confirmed, the station returns to the book. After a song it plays the resume
 line. On restart the block counts from the programme's last song.
 
+A presenter's programme can read from the same list after a quiet period.
+Set `reading_after_silence_seconds` under `[station]` to 60–3,600 seconds
+(default 300). The wait begins when the slot starts. The station's own
+announcements and music do not reset it. The station does not start a piece
+while a listener's request waits, a panel question is open or the station is
+waiting for the presenter to respond to a guest. Calls to the
+presenter and standby offers go out as for station clips; the block's song
+sends no script or break cue. When the presenter's next item is queued, the
+piece on air finishes first. A line or approved script in the presenter's
+slot, including a newsroom colleague's, cuts the block's song as soon as it is
+ready, whether preparing started before or after the song began; a track queued with `radio_play` waits for the
+song like any queued item. Anything a presenter, standby host, panel guest or
+newsroom colleague airs ends the block. The same wait starts again when
+their last segment ends.
+
 In `radio_status`, the presenter's own `my_active_shift.pending_script` is
 the first outstanding host draft for the current programme, or null. It
 includes the revision, review state and recording ID. Only the author sees

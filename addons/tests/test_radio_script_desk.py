@@ -3315,7 +3315,7 @@ frequency = "FM 98.7"
         async with self.air._host_turn("main", None) as turn:
             turn.fill_id = song["id"]
             with self.store.transaction():
-                bulletin = self.air._reclaim_fill(self.cfg_live.station.channel("main"), turn, self.now)
+                bulletin = self.air._reclaim_fill(self.cfg_live.station.channel("main"), turn.fill_id, self.now)
             await self.air._play_takeover(bulletin)
         self.assertEqual(self.store.get_segment(song["id"])["status"], "skipped")
         self.assertEqual(self.air._last_idle_call["main"][1], original[1])

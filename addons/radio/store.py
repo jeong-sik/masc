@@ -1900,8 +1900,18 @@ class RadioStore:
         ).fetchall()
         return tuple(self._reading_row(r) for r in rows)
 
+    def last_presenter_output(self, channel: str, since: float) -> float | None:
+        """When the last segment anyone but the station aired since `since` ended. None if there was none."""
+        row = self.db.execute(
+            """SELECT MAX(ends_at) FROM segments
+                WHERE channel = ? AND started_at IS NOT NULL AND started_at >= ? AND speaker != 'station'""",
+            (slug(channel, "channel"), since),
+        ).fetchone()
+        return row[0]
+
     def reading_block(self, channel: str, programme: str, after: str | None) -> tuple[BlockBody, ...]:
-        """This programme's body plays since its last song and since segment `after`, oldest first.
+        """This programme's body plays since its last song, since anyone but the station
+        last aired something, and since segment `after`, oldest first.
 
         Rowids order airing even if the wall clock steps back. Reading newest
         first stops at the programme's first body, so old nights are not read.
@@ -1923,7 +1933,8 @@ class RadioStore:
         oldest = min(r["seq"] for r in bodies)
         marks = self.db.execute(
             """SELECT MAX(rowid) FROM segments
-                WHERE rowid >= ? AND channel = ? AND programme_key = ? AND kind = ? AND started_at IS NOT NULL""",
+                WHERE rowid >= ? AND channel = ? AND programme_key = ? AND started_at IS NOT NULL
+                  AND (kind = ? OR speaker != 'station')""",
             (oldest, cid, programme, SegmentKind.TRACK.value),
         ).fetchone()[0] or 0
         if after is not None:

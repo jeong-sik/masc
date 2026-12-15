@@ -585,6 +585,12 @@
     }
   }
 
+  function hasIntervalPosition() {
+    // While a resumed file loads its metadata, only the previous playhead
+    // knows how much of the announcement and music this listener heard.
+    return directAudioPlaying || (directAnnounced?.once && directAnnounced.at > 0);
+  }
+
   function intervalPosition() {
     if (!directAnnounced || !directAudioActive) return null;
     if (directAudioPlaying && Number.isFinite(directAudio.currentTime)) {
@@ -2482,7 +2488,7 @@
       if (mySeq !== seq || !tuned || !directAudioActive) return;
       // The relay cannot serve a fresh range. Keep the position until
       // the origin confirms this same file, instead of failing it for good.
-      if (directAnnounced?.once && directAudioPlaying && directAnnounced.withinSlot()
+      if (directAnnounced?.once && hasIntervalPosition() && directAnnounced.withinSlot()
           && (!lastSyncOnAir || lastSyncOnAir.continuity)) {
         pausedInterval = intervalPosition();
         return finishInterval();
@@ -3047,7 +3053,7 @@
       let resume = null;
       if (options?.interrupted) {
         // The browser can pause a buffer without delivering an error event.
-        const cursor = pausedInterval || (directAudioPlaying && !directAudio.ended && intervalPosition());
+        const cursor = pausedInterval || (hasIntervalPosition() && !directAudio.ended && intervalPosition());
         if (cursor?.once && cursor.withinSlot()) resume = cursor;
       }
       stopAll();
@@ -3060,10 +3066,10 @@
       // Only the already-started, credited file has its own broadcast cut.
       // Forget the poll so a gesture cannot launch another source from it.
       if (!tuned || !directAnnounced?.withinSlot() || intervalTimer === null ||
-          !directAudioPlaying || directAudio.ended) return false;
+          !hasIntervalPosition() || directAudio.ended) return false;
       // The first failed poll can arrive after the browser stopped buffering.
       // Detach the stale poll even then, so recovery can resume the same file.
-      const playing = !directAudio.paused && !directAudio.error;
+      const playing = directAudioPlaying && !directAudio.paused && !directAudio.error;
       if (!playing && !directAnnounced.once) return false;
       // Compare the next origin sample with the position at the interruption.
       if (directAnnounced.once) intervalPosition();

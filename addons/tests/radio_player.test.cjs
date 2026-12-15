@@ -8297,3 +8297,28 @@ test("an interval advancing during a missed poll does not reopen at its buffer b
   assert.deepEqual(r.audio.plays, [0]);
   assert.deepEqual([...r.timers.values()], [22000]);
 });
+
+test("a second outage while loading metadata keeps the previous fallback position", async t => {
+  for (const outcome of ["stop", "range", "refused"]) {
+    const r = receiver();
+    t.after(() => r.radio.stop());
+    r.radio.sync(ordinary(90));
+    await flush();
+    r.advance(9);
+    r.audio.currentTime = 9;
+    assert.ok(r.radio.keepStationAudio({ grace: true }));
+    r.audio.onerror();
+    await flush();
+    r.audio.readyState = 0;
+    r.radio.sync(ordinary(79));
+    await flush();
+    assert.deepEqual(r.audio.plays, [0]);
+    assert.equal(r.radio.keepStationAudio({ grace: true }), false);
+    if (outcome === "range") r.audio.onerror();
+    else r.radio.stop({ interrupted: outcome !== "refused" });
+    r.audio.readyState = 4;
+    r.radio.sync(ordinary(77), 0, { force: true });
+    await flush();
+    assert.deepEqual(r.audio.plays, outcome === "refused" ? [0, 0] : [0, 9], outcome);
+  }
+});

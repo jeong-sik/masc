@@ -937,7 +937,28 @@ let extended_source_scope admitted selection =
   let scope = source_scope selection in
   match admitted with None -> Some scope | Some current -> merge_source_scope current scope
 
-let heartbeat_event_intake
+let immediate_patchbay stimulus =
+  Option.is_some (Keeper_event_queue.patchbay_event stimulus)
+  && Keeper_arrived_stimuli.follows_up_at_once stimulus
+;;
+
+let immediate_patchbay_pending ~(ctx : _ context) ~keeper_name =
+  match
+    Keeper_registry_event_queue.peek_when_result
+      ~base_path:ctx.config.base_path
+      keeper_name
+      ~now:(Time_compat.now ())
+      ~ready:immediate_patchbay
+  with
+  | Ok (Some _) -> true
+  | Ok None -> false
+  | Error detail ->
+    Log.Keeper.warn ~keeper_name "startup queue read failed: %s" detail;
+    false
+;;
+
+let intake
+      ~eligible
       ~ctx
       ~meta_after_triage
       ~pending_board_events
@@ -978,7 +999,8 @@ let heartbeat_event_intake
     let admitted =
       List.filter
         (fun (selection : Keeper_event_queue_state.pending_selection) ->
-           stimulus_ready_for_intake ~base_path selection.source
+           eligible selection.source
+           && stimulus_ready_for_intake ~base_path selection.source
            &&
            match selection.source.payload with
            | Keeper_event_queue.Hitl_resolved resolution ->
@@ -1449,4 +1471,12 @@ let heartbeat_event_intake
   ; event_queue_intake_error
   ; event_queue_triggers
   }
+;;
+
+let heartbeat_event_intake ~ctx ~meta_after_triage ~pending_board_events =
+  intake ~eligible:(fun _ -> true) ~ctx ~meta_after_triage ~pending_board_events
+;;
+
+let warmup_intake ~ctx ~meta_after_triage =
+  intake ~eligible:immediate_patchbay ~ctx ~meta_after_triage ~pending_board_events:[]
 ;;

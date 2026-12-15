@@ -1270,6 +1270,7 @@ let run_keepalive_unified_turn
    | Ok () -> ()
    | Error detail -> Log.Keeper.warn "Gate continuation reconciliation: %s" detail);
   if not proactive_warmup_elapsed
+     && not (Stimulus_intake.immediate_patchbay_pending ~ctx ~keeper_name:meta_after_triage.name)
   then (
     { meta = meta_after_triage
     ; cycle_status = Turn_cycle_without_turn
@@ -1282,14 +1283,15 @@ let run_keepalive_unified_turn
     })
   else
     (* Why the cycle runs, from the periodic boundary and the suffix kept for
-       [meta]'s runtime assignment as they stand now. Evaluated only after
-       warmup has elapsed so a boundary crossed between the warmup check and
-       this point cannot consume [Initial_due] without running a turn. *)
+       [meta]'s runtime assignment as they stand now. An early cable wake
+       cannot consume [Initial_due] even if the Owner waits until the first
+       boundary. The first ordinary intake still serves that boundary. *)
     let wake_now (meta : keeper_meta) =
       let deferred_runtime_lane =
         deferred_runtime_lane ~assignment_id:(Keeper_meta_contract.runtime_id_of_meta meta)
       in
-      deferred_runtime_lane, cycle_wake ~periodic_due:(periodic_due ()) ~deferred_runtime_lane
+      let due = proactive_warmup_elapsed && periodic_due () in
+      deferred_runtime_lane, cycle_wake ~periodic_due:due ~deferred_runtime_lane
     in
     (* The outcome's wake. A turn that starts reads it again. *)
     let outcome_wake = ref (snd (wake_now meta_after_triage)) in
@@ -1398,10 +1400,9 @@ let run_keepalive_unified_turn
            meta_after_triage.name
            candidate_id);
       let event_intake =
-        Stimulus_intake.heartbeat_event_intake
-          ~ctx
-          ~meta_after_triage
-          ~pending_board_events
+        if proactive_warmup_elapsed
+        then Stimulus_intake.heartbeat_event_intake ~ctx ~meta_after_triage ~pending_board_events
+        else Stimulus_intake.warmup_intake ~ctx ~meta_after_triage
       in
       source_batch := event_intake.source_batch;
       diagnostic_selection := event_intake.diagnostic_selection;
@@ -1482,9 +1483,16 @@ let run_keepalive_unified_turn
        | Keeper_world_observation.Scheduled_autonomous ->
          decided_channel := Some Keeper_world_observation.Scheduled_autonomous
        | Keeper_world_observation.Reactive -> ());
+      (* A transfer can withdraw the wake while this request waits on the
+         Owner. It cannot bring unrelated work forward in its place. *)
+      let admitted =
+        proactive_warmup_elapsed
+        || (turn_decision.channel = Keeper_world_observation.Reactive
+            && Option.is_some (Keeper_heartbeat_source_batch.first event_intake.source_batch))
+      in
       let should_run_turn =
         should_run_turn_after_event_intake
-          ~scheduled:scheduling.should_run_turn
+          ~scheduled:(admitted && scheduling.should_run_turn)
           ~event_queue_intake_error:event_intake.event_queue_intake_error
       in
       let verdict_strs =

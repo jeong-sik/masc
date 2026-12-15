@@ -1,0 +1,5 @@
+(include_subdirs no)
+
+(library
+ (name agent_lifecycle_laws)
+ (public_name masc.agent_core.lifecycle_laws))

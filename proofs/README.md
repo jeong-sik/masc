@@ -51,6 +51,7 @@ module paths are excluded from the run.
 | `sandbox_profile` | `proofs/sandbox_profile/SandboxProfileLaws.v` | `lib/keeper_types_profile_sandbox/keeper_sandbox_profile_laws.{ml,mli}` | `lib/keeper_types_profile_sandbox/keeper_types_profile_sandbox.ml` | 19 |
 | `task_lifecycle` | `proofs/task_lifecycle/TaskLifecycleLaws.v` | `lib/workspace/workspace_task_lifecycle_laws.{ml,mli}` | `lib/workspace/workspace_task_lifecycle.ml`, `lib/workspace/workspace_task_approval_outbox.ml`, `lib/workspace/workspace_task_rejection_outbox.ml` | 55 |
 | `turn_fsm` | `proofs/turn_fsm/TurnFsmLaws.v` | `lib/turn_fsm/turn_fsm_laws.{ml,mli}` | `lib/turn_fsm/turn_fsm.ml` | 15 |
+| `agent_lifecycle` | `proofs/agent_lifecycle/AgentLifecycleLaws.v` | `lib/agent_lifecycle_laws/agent_lifecycle_laws.{ml,mli}` | `packages/agent_core/lib/agent/agent_lifecycle.ml` through `Agent_types.set_lifecycle` | 21 |
 | `receipt_wait_state` | `proofs/receipt_wait_state/ReceiptWaitStateLaws.v` | `lib/keeper_chat_operations/keeper_receipt_wait_state_laws.{ml,mli}` | `lib/keeper_chat_operations/keeper_receipt_wait_state.ml` | 42 |
 | `keeper_state_machine` | `proofs/keeper_state_machine/KeeperStateMachineLaws.v` | `lib/keeper_registry/keeper_state_machine_laws.{ml,mli}` | `lib/keeper_registry/keeper_state_machine.ml` | 13 |
 | `turn_log` | `proofs/turn_log/TurnLogLaws.v` | `lib/keeper/keeper_turn_log_laws.{ml,mli}` | `lib/keeper/keeper_turn_log_writer.ml` | 105 |
@@ -120,6 +121,22 @@ inputs. The client supplies ticket equality and the pending read from
 `Observed` and must avoid reusing tickets while a reply can still arrive.
 Workspace changes are separate session incidents.
 See [the operator guide](../docs/guides/ROCQ-VERIFICATION.md).
+
+### Agent Core lifecycle
+
+`decide` classifies the 25 status pairs. A refresh updates the snapshot
+without moving to a new status. The advertised outgoing edges come from
+the same decision. `terminal_absorbs` and `completed_iff` cover arbitrary
+sequences of reports within a single invocation. A completion requires
+an accepted transition out of `Running`. Reports after either terminal
+status leave the state unchanged. A new invocation starts separately.
+
+`Snapshot.owner` gives priority to an explicit assignment, then the
+existing one, then the agent name. `Snapshot.prefer` preserves the first
+progress observation. The caller serializes updates, supplies the prior
+snapshot for the same invocation and clears it on a fresh run. The
+theorems do not establish lock discipline, clock order or eventual
+completion.
 
 ### Turn log
 

@@ -31,14 +31,14 @@
 
   const steps = [
     [
-      "Tap Tune In once. Speech and music follow the live channel until you press Stop.",
-      "To start with a different player, open Player and choose one. This browser remembers your choice.",
-      "Without a subscription, try Station audio. A different instrumental is labeled on screen. Song links are optional.",
+      "Tap Tune In once. You can listen without Apple Music. Song links are optional.",
+      "Open Player and choose Automatic or a service to start. This browser remembers your choice.",
+      "If a song needs a sign-in, try Station audio when available. Speech resumes automatically.",
     ],
     [
-      "‘방송 듣기’를 한 번 누르면 멘트와 음악이 이어져요. ‘원곡 보기’는 누르지 않아도 돼요.",
-      "‘재생기’에서 원하는 서비스를 고르면 바로 시작해요. 이 브라우저가 선택을 기억해요.",
-      "애플 뮤직이 없으면 ‘방송국 음원’을 골라 보세요. 다른 연주곡이 나올 때는 화면에 제목이 표시돼요.",
+      "‘방송 듣기’를 한 번 누르세요. 애플 뮤직 없이도 들을 수 있어요.",
+      "‘재생기’에서 ‘자동 선택’이나 원하는 서비스를 고르면 바로 시작해요. 다음에도 선택을 기억해요.",
+      "로그인이 필요하면 ‘방송국 음원’을 눌러 보세요. 대체곡이 없어도 다음 멘트는 이어져요.",
     ],
   ];
   const element = id => document.getElementById(id);

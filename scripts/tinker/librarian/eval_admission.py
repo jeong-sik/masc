@@ -5,8 +5,8 @@
 # pyright: strict
 """Measure models on the keeper-librarian admission evaluation sets.
 
-    MASC_BASE_PATH=artifacts/tinker/librarian/e-real-snapshot \
-        uv run scripts/tinker/librarian/eval_admission.py run --set real \
+    uv run scripts/tinker/librarian/eval_admission.py run --set real \
+        --base artifacts/tinker/librarian/e-real-snapshot \
         --target base=thinkingmachines/Inkling-2-Small:peft:262144 --target A=tinker://... \
         --out artifacts/tinker/librarian/eval-<name>-real --budget 6
     uv run scripts/tinker/librarian/eval_admission.py run --set synth --requests <requests.jsonl> ...
@@ -912,7 +912,7 @@ def main() -> int:
     r.add_argument("--set", choices=["real", "synth"], required=True)
     r.add_argument("--target", action="append", required=True, help="name=model, sent in this order")
     r.add_argument("--requests", help="E-synth requests.jsonl (for --set synth)")
-    r.add_argument("--base", default=None, help="MASC base path (default: MASC_BASE_PATH)")
+    r.add_argument("--base", default=None, help="MASC base path")
     r.add_argument("--out", required=True)
     r.add_argument("--provider", choices=["tinker", "glm"], default="tinker")
     r.add_argument("--budget", type=float, default=None, help="USD, for --provider tinker")
@@ -921,7 +921,7 @@ def main() -> int:
     s.add_argument("--run", required=True, help="the run's --out")
     s.add_argument("--out", required=True, help="a new folder")
     s.add_argument("--requests", help="E-synth requests.jsonl (for an E-synth run)")
-    s.add_argument("--base", default=None, help="MASC base path (default: MASC_BASE_PATH)")
+    s.add_argument("--base", default=None, help="MASC base path")
     for p in (r, s):
         p.add_argument("--template", default=None,
                        help="an admission template to draw every prompt with (default: the pinned baseline_template.md)")

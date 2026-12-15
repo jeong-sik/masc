@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
@@ -61,10 +60,9 @@ class EarlierManifest:
 
 
 def base_path(arg: str | None) -> Path:
-    raw = arg or os.environ.get("MASC_BASE_PATH")
-    if not raw:
-        raise SystemExit("pass --base or set MASC_BASE_PATH")
-    return Path(raw).expanduser()
+    if not arg:
+        raise SystemExit("pass --base")
+    return Path(arg).expanduser()
 
 
 def store_dir(base: Path) -> Path:

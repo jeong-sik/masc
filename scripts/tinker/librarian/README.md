@@ -6,8 +6,8 @@ lines whether the trained checkpoint may answer that output first.
 
 Everything runs on the operator's machine with `uv run`. Each script pins its
 dependencies in a PEP 723 header. `TINKER_API_KEY`, and `ZAI_API_KEY` for a GLM
-run, come from the environment and are never written. `--base` or
-`MASC_BASE_PATH` names a MASC base path: the server's when the E-real snapshot
+run, come from the environment and are never written. `--base`
+names a MASC base path: the server's when the E-real snapshot
 is taken, the snapshot's for an E-real run. Output goes under `artifacts/`
 (git-ignored).
 
@@ -201,7 +201,7 @@ endpoint applies its default.
    it made is judged mergeable. Then `verdict`.
 
 ```sh
-MASC_BASE_PATH=<base> uv run scripts/tinker/librarian/e_real_manifest.py \
+uv run scripts/tinker/librarian/e_real_manifest.py --base <base> \
   --snapshot artifacts/tinker/librarian/e-real-snapshot \
   --out scripts/tinker/librarian/e_real_manifest.json
 # The pinned E-synth is two batches: --seed 20261112, then --seed 20261113 --first-memory 10.
@@ -249,8 +249,8 @@ uv run scripts/tinker/librarian/train_sft.py \
   --requests artifacts/tinker/librarian/train-audited/requests.jsonl \
   --teacher artifacts/tinker/librarian/teacher \
   --out artifacts/tinker/librarian/train-A --budget 70
-MASC_BASE_PATH=artifacts/tinker/librarian/e-real-snapshot \
-  uv run scripts/tinker/librarian/eval_admission.py run --set real \
+uv run scripts/tinker/librarian/eval_admission.py run --set real \
+  --base artifacts/tinker/librarian/e-real-snapshot \
   --target base=thinkingmachines/Inkling-2-Small:peft:262144 \
   --target A=<sampler path of A> \
   --out artifacts/tinker/librarian/verdict-real --budget 6

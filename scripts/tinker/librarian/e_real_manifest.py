@@ -4,7 +4,7 @@
 # pyright: strict
 """Snapshot the answered admission records and write the E-real manifest of the snapshot.
 
-    MASC_BASE_PATH=<base> uv run scripts/tinker/librarian/e_real_manifest.py \
+    uv run scripts/tinker/librarian/e_real_manifest.py --base <base> \
         --snapshot artifacts/tinker/librarian/e-real-snapshot \
         --out scripts/tinker/librarian/e_real_manifest.json
 
@@ -12,7 +12,7 @@ E-real is every answered keeper-librarian admission record in the store when
 the snapshot is taken. Records answered later are not in it. The server later
 removes the text of finished admissions from its store, so the snapshot copies
 each record's bytes under `--snapshot` (`exact_store.snapshot`), and E-real
-runs read it with MASC_BASE_PATH=<snapshot>. The snapshot holds request and
+runs read it with --base <snapshot>. The snapshot holds request and
 answer text: keep it under `artifacts/`, which git ignores. The manifest holds
 each record's digest and file sha256, never request or answer text.
 
@@ -42,7 +42,7 @@ import exact_store as E
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--base", default=None, help="MASC base path (default: MASC_BASE_PATH)")
+    ap.add_argument("--base", default=None, help="MASC base path")
     ap.add_argument("--snapshot", required=True, help="base path of the copy E-real runs read; it holds no records yet")
     ap.add_argument("--out", required=True)
     ap.add_argument("--of", default=None,

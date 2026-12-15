@@ -24,6 +24,7 @@ for p in (str(TESTS_DIR), str(RADIO_DIR), str(ADDONS_DIR)):
 from models import ControlCommand, FillSource, SegmentKind, SegmentStatus, TrackSource  # noqa: E402
 from reading_clock import BlockBody, ReadingEnd, block_closed  # noqa: E402
 from readings import Readings, load_readings_document  # noqa: E402
+from station_breaks import Rotation, StationBreaks, StationClip  # noqa: E402
 from test_radio_reading_clock import body, book, present  # noqa: E402
 from test_radio_reading_slot import FakeVoice, Station, kst  # noqa: E402
 from voice import _atomic_write_mp3  # noqa: E402
@@ -207,6 +208,14 @@ class ReadingSongAirTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((intro["kind"], song["track_id"]), (SegmentKind.SPOT, "songaaaaaa1"))
         self.assertEqual(len(self.voice.calls), 2)
 
+    async def test_a_boundary_reached_too_late_for_the_introduction_and_song_reads_on(self):
+        await self.open(kst(DAY, 2) - 370)
+        self.aired("songaaaaaa1", kst(DAY - 1, 19), seconds=177)
+        await self.read_block(kst(DAY, 2) - 370)
+        # Five seconds late, 8 + 177 seconds no longer fit before the programme ends.
+        late = present(await self.at(present(self.station.store.current_segment("main"))["ends_at"] + 5))
+        self.assertEqual(late["text"], "D")
+
     async def test_a_late_tick_after_the_introduction_still_plays_its_song(self):
         _, song = await self.near_the_end(177, late=0.5)
         self.assertEqual((song["kind"], song["ends_at"]), (SegmentKind.TRACK, kst(DAY, 2)))
@@ -270,6 +279,24 @@ class ReadingSongAirTest(unittest.IsolatedAsyncioTestCase):
         hint = present(air.next_station_voice(st.channel("main"), st, self.station.clock.now, closing))
         intro = await self.next()
         self.assertEqual(hint, (intro["id"], intro["audio_file"]))
+
+    async def test_an_hourly_ad_due_at_the_boundary_airs_first_and_takes_the_hint(self):
+        clips = [StationClip("Station ID", "Station ID", "station-id.mp3", 9, None),
+                 StationClip("Our music", "Station original", "station-music.mp3", 34, 5, Rotation("original")),
+                 StationClip("Sponsor", "Sponsor message", "station-ad.mp3", 12, None,
+                             Rotation("ad", start=kst(DAY, 0), end=kst(DAY, 23), minute=4))]
+        for clip in clips:
+            (self.station.store.audio_dir / clip.filename).write_bytes(b"ID3" + clip.filename.encode())
+        self.station.air.breaks = StationBreaks(self.station.store.audio_dir, clips)
+        self.aired("songaaaaaa1", kst(DAY - 1, 19))
+        # From 00:00:55 the block's last piece, C, ends at 00:04:00: the ad's minute.
+        await self.read_block(kst(DAY, 0) + 55)
+        air, st = self.station.air, self.station.config.station
+        closing = present(await self.at(kst(DAY, 0, 4) - 5))
+        hint = present(air.next_station_voice(st.channel("main"), st, self.station.clock.now, closing))
+        spot = await self.next()
+        self.assertEqual((spot["title"], hint), ("Sponsor", (spot["id"], spot["audio_file"])))
+        self.assertEqual(await self.song_break(), "songaaaaaa1")
 
     async def test_a_paused_introduction_does_not_lead_into_its_song(self):
         self.aired("songaaaaaa1", kst(DAY - 1, 19))

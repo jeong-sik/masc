@@ -2952,10 +2952,9 @@ class AirEngine:
         if plan is None or plan_origin(plan)[1] != current["id"]:
             self._drop_song(ch.id)
             plan = self._pick_song(ch, st, key, current["id"], current["ends_at"], slot_end, now)
-        # Hint only an introduction that will air at this boundary: an ad due then goes first.
+        # A ready introduction fits at this boundary (`_record_song` measured it), but an ad due then goes first.
         upcoming = (isinstance(plan, SongReady) and plan.pick.boundary - now <= VOICE_LOOKAHEAD_SECONDS
-                    and not self._timed_spot_due(ch, st, plan.pick.boundary, slot_end, key)
-                    and self._unit_fits(ch, st, plan.pick.boundary, plan.seconds + plan.pick.seconds, slot_end, key))
+                    and not self._timed_spot_due(ch, st, plan.pick.boundary, slot_end, key))
         if upcoming:
             self._song_upcoming[ch.id] = current["id"]
         else:

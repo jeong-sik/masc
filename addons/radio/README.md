@@ -511,10 +511,13 @@ channel in the last seven days, the one aired least recently. A song a script
 has reserved, or one `one_play_per_day` has already used today, is left out.
 While the block's last piece airs, the station records one line, "책을 잠시 덮고
 노래 한 곡 듣겠습니다. <artist>의 <title>." The line and the song air only if
-both end before the programme and before the next hourly ad. Without a song
-that fits, or if the recording fails, the next block starts at once. After the
-song the book continues with its resume line. The choice is kept in memory, so
-after a restart the block counts from the programme's last song.
+both end before the programme and before the next hourly ad; a song the
+recorded line leaves no room for gives way to the next one that fits. Without
+a song that fits, or if the recording fails, the next block starts at once.
+Once the line has aired in full, its song follows; a line cut by a pause
+leads back to the book. After the song the book continues with its resume
+line. The choice is kept in memory, so after a restart the block counts from
+the programme's last song.
 
 In `radio_status`, the presenter's own `my_active_shift.pending_script` is
 the first outstanding host draft for the current programme, or null. It

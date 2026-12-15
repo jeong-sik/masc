@@ -239,3 +239,24 @@ val resume_tool_with_state :
     if the response is lost. A failed continuation does not prove the
     original operation had no effect. The original deadline also covers
     catalog refresh and all later continuations; resuming does not renew it. *)
+
+type interactive_error =
+  | Initial_failure of error
+  | Interrupted of Mcp_client_input.stop
+      (** The initial call reached the service. A later pre-send error or
+          refusal never grants permission to repeat the first call. *)
+
+val call_tool_interactive :
+  post:post ->
+  catalog_authority:catalog_authority ->
+  handler:Mcp_client_input.handler ->
+  t ->
+  name:string ->
+  arguments:Yojson.Safe.t ->
+  (tool_result, interactive_error) result
+(** Opt in to form elicitation for these modern [tools/call] requests only.
+    A handler must validate the schema, collect explicit user input and
+    confirm the same connection. Even a state-only round needs an explicit
+    [Resume]. The same deadline and single-use binding govern all rounds,
+    with a new JSON-RPC id and a fresh catalog check on each continuation.
+    Legacy sessions do not advertise or fulfill server input requests. *)

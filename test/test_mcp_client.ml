@@ -1079,7 +1079,8 @@ let test_text_and_structured_content_stay_in_their_own_fields () =
 
 let () =
   Alcotest.run "mcp_client"
-    [ ( "handshake",
+    [ Mcp_client_input_cases.cases;
+      ( "handshake",
         [ Alcotest.test_case "initialize then initialized" `Quick
             test_the_handshake_is_initialize_then_initialized;
           Alcotest.test_case "the token travels as a bearer" `Quick

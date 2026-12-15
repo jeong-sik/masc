@@ -705,7 +705,7 @@ let board_post_by_title title =
 let with_board_store ?(recipient_lookup = Masc.Recipient_lookup.none_declared) ~base_path f =
   Fun.protect ~finally:Masc.Board.reset_global_for_test
   @@ fun () ->
-  Masc_test_deps.with_process_env Env_config_core.base_path_env_key (Some base_path)
+  Masc_test_deps.with_workspace base_path
   @@ fun () ->
   Fun.protect ~finally:Masc.Board_dispatch.reset_for_test
   @@ fun () ->

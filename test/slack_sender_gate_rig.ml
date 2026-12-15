@@ -91,7 +91,7 @@ let with_temp_base f =
     Filename.concat (Filename.get_temp_dir_name ())
       (Printf.sprintf "masc-slack-sender-gate-%d-%d" (Unix.getpid ()) (Random.bits ()))
   in
-  Masc_test_deps.with_process_env Env_config_core.base_path_env_key (Some base) (fun () ->
+  Masc_test_deps.with_workspace base (fun () ->
     Fun.protect ~finally:(fun () -> ignore (Sys.command ("rm -rf " ^ Filename.quote base))) f)
 ;;
 

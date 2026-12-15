@@ -588,7 +588,7 @@ sources=[]
     Fun.protect ~finally:(fun () -> Fs_compat.remove_tree replacement_base) (fun () ->
       Masc_test_deps.with_private_home ~root:replacement_base @@ fun () ->
       let replacement_root = Filename.concat replacement_base ".masc/config" in
-      Masc_test_deps.with_process_env "MASC_BASE_PATH" (Some replacement_base) @@ fun () ->
+      Masc_test_deps.with_workspace replacement_base @@ fun () ->
       Masc_test_deps.with_process_env "MASC_CONFIG_DIR" (Some replacement_root) @@ fun () ->
       let replacement_config = Workspace.default_config replacement_base in
       ignore (Workspace.init replacement_config ~agent_name:None);

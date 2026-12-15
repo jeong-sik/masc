@@ -7,37 +7,6 @@ open Result.Syntax
 
 let gate_operation = Keeper_gate.identity_call_gate_operation
 
-(* The declaration snapshot is ordered and versioned. Only its fingerprint
-   is persisted, so neither URLs with private query values nor OAuth parameters
-   are copied into approval records. Credential contents are intentionally not
-   included: their account identity requires a separate provider capability. *)
-let provider_authority_sha256 (provider : Provider.t) =
-  let credential_source =
-    match provider.Provider.credential_source with
-    | Provider.Oauth_exchange -> `Assoc [ "type", `String "oauth_exchange" ]
-    | Provider.Github_cli { hostname } ->
-      `Assoc [ "type", `String "github_cli"; "hostname", `String hostname ]
-  in
-  let authority = `Assoc
-    [ "version", `Int 1
-    ; "id", `String provider.id
-    ; "mcp_url", `String provider.mcp_url
-    ; "client_group", `String provider.client_group
-    ; "credential_source", credential_source
-    ; "access_token_env", `String provider.access_token_env
-    ; "expires_at_env", `String provider.expires_at_env
-    ; "refresh_token_file", `String provider.refresh_token_file
-    ; "renew_before_sec", `Int provider.renew_before_sec
-    ; "authorize_params", `List
-        (provider.authorize_params
-         |> List.sort (fun (kl, vl) (kr, vr) ->
-           let c = String.compare kl kr in
-           if c <> 0 then c else String.compare vl vr)
-         |> List.map (fun (key, value) -> `List [ `String key; `String value ]))
-    ] in
-  Agent_core_sha256.(authority |> Yojson.Safe.to_string |> digest_string |> to_hex)
-;;
-
 (* The account is written only when it is not the default one, and then
    whatever the number of accounts. A call to the default account keeps the
    input it had before accounts existed, so the rules already granted still
@@ -47,7 +16,7 @@ let provider_authority_sha256 (provider : Provider.t) =
 let gate_input ~provider ~account ~remote_name ~arguments ~input_schema ~read_only =
   `Assoc
     ([ "provider_id", `String provider.Provider.id
-     ; "provider_authority_sha256", `String (provider_authority_sha256 provider)
+     ; "provider_authority_sha256", `String (Keeper_identity_tools.provider_authority_sha256 provider)
      ]
      @ (if Keeper_oauth_account.is_default account then []
         else [ "account", `String (Keeper_oauth_account.to_string account) ])
@@ -167,7 +136,7 @@ let validate_replay_provider ~(provider : Provider.t) (call : replay_call) =
     | None, _ -> Error "the approval has no tool schema; a new approval is required"
     | _, None -> Error "the approval has no provider declaration binding; a new approval is required"
     | Some _, Some fingerprint ->
-      if String.equal fingerprint (provider_authority_sha256 provider) then Ok ()
+      if String.equal fingerprint (Keeper_identity_tools.provider_authority_sha256 provider) then Ok ()
       else Error "the provider declaration changed; a new approval is required"
 ;;
 
@@ -231,14 +200,14 @@ let gate_unavailable_message reason =
    it is deterministic. *)
 let resolve_transports ?transports ?clock () =
   match transports with
-  | Some transports -> Ok transports
+  | Some transports -> Ok (transports, None)
   | None ->
     (match
        (match clock with
         | Some clock -> Some clock
         | None -> Eio_context.get_clock_opt ())
      with
-     | Some clock -> Ok (Keeper_identity_tools.http_transports ~clock)
+     | Some clock -> Ok (Keeper_identity_tools.http_transports ~clock, Some clock)
      | None ->
        Error
          (Keeper_identity_tools.Precondition
@@ -263,8 +232,9 @@ let send_call
   =
   match resolve_transports ?transports ?clock () with
   | Error error -> Error error
-  | Ok transports ->
+  | Ok (transports, input_clock) ->
     Keeper_identity_tools.run_call
+      ?input_clock
       ~transports
       ~config
       ~keeper_name:meta.name
@@ -482,7 +452,7 @@ let agent_tool
                     ~read_only:offered.Keeper_identity_tools.read_only
         ; provider_id
         ; account
-        ; provider_authority_sha256 = Some (provider_authority_sha256 provider)
+        ; provider_authority_sha256 = Some (Keeper_identity_tools.provider_authority_sha256 provider)
         ; remote_name
         ; arguments
         ; input_schema = Some offered.Keeper_identity_tools.remote_input_schema

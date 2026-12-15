@@ -320,6 +320,7 @@ let test_a_deadline_before_the_session_opened_is_a_safe_retry () =
     check bool "a request not yet sent may be retried" true (recoverable answer)
   | Error (Keeper_identity_tools.Mcp { error; _ }) ->
     failf "not a transport fault before send: %s" (Mcp_client.error_to_string error)
+  | Error (Keeper_identity_tools.Input_stopped _) -> fail "unexpected interactive input"
   | Error (Keeper_identity_tools.Precondition message)
   | Error (Keeper_identity_tools.Transient_precondition message) ->
     failf "the call never reached the transport: %s" message
@@ -362,6 +363,7 @@ let test_a_deadline_on_the_call_itself_is_not_a_blind_retry () =
       (match phase with
        | Keeper_identity_tools.Session_open -> "opening the session"
        | Keeper_identity_tools.Tool_call -> "the tool call")
+  | Error (Keeper_identity_tools.Input_stopped _) -> fail "unexpected interactive input"
   | Error (Keeper_identity_tools.Precondition message)
   | Error (Keeper_identity_tools.Transient_precondition message) ->
     failf "the call never reached the transport: %s" message

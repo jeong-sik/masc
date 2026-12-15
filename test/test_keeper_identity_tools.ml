@@ -1940,6 +1940,16 @@ let test_preflight_failure_proves_tool_was_not_sent () =
       result.Agent_core.Types.message
   | Ok _ -> Alcotest.fail "catalog drift became success"
 
+let test_interrupted_input_never_authorizes_replay () =
+  List.iter (fun reason ->
+    let error = Identity_tools.Input_stopped reason in
+    check Alcotest.bool "first call was sent" true
+      (Identity_tools.effect_disposition_of_call_error error = Tool_result.Effect_outcome_unknown);
+    match small_answer_view (Error error) with
+    | Error result -> check Alcotest.bool "do not send the original again" false result.Agent_core.Types.recoverable
+    | Ok _ -> Alcotest.fail "input interruption became a completed operation")
+    Mcp_client_input.[Expired; Superseded; Unsupported; Unanswered; Continuation_failed]
+
 let test_post_send_errors_do_not_prove_no_effect () =
   List.iter (fun error ->
     let call_error =
@@ -2198,6 +2208,8 @@ let () =
             test_preflight_failure_proves_tool_was_not_sent;
           Alcotest.test_case "post-send errors leave the effect unknown" `Quick
             test_post_send_errors_do_not_prove_no_effect;
+          Alcotest.test_case "interrupted input never authorizes replay" `Quick
+            test_interrupted_input_never_authorizes_replay;
           Alcotest.test_case "a request the post did not send proves no effect" `Quick
             test_a_request_the_post_did_not_send_proves_no_effect;
           Alcotest.test_case "an expected not-found leaves the catalog alone"

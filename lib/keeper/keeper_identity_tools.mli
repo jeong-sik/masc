@@ -147,10 +147,9 @@ val http_transports : clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> trans
     {!Keeper_runtime_resolved.provider_call_deadline_sec}, the keeper's
     no-progress threshold: a tools/call is work the model waits on and the
     attempt watchdog does not watch a tool in flight, so this deadline is the
-    only liveness the call has. The bound is per request, not a cumulative
-    call deadline: a server can keep pagination alive by answering each page
-    within the threshold. The threshold is always set, the operator's or the
-    failsafe floor. Discovery
+    only liveness the call has. MCP catalog pages, the tool request,
+    operator input and explicit continuations share the operation deadline.
+    Discovery
     and the token endpoint are short JSON round trips of the same class as
     the Slack and Discord REST calls and run under
     {!Masc_http_client.default_request_timeout_sec}; a catalog refresh is an
@@ -260,7 +259,14 @@ type credential_place =
   | Keeper_endpoint
       (** the gh login on the Keeper's Remote_ssh endpoint *)
 
+val provider_authority_sha256 : Keeper_oauth_provider.t -> string
+(** One fingerprint for Gate approvals and the provider declaration
+    retained by each live input request. *)
+
 type call_error =
+  | Input_stopped of Mcp_client_input.stop
+      (** The service has already received the call. Even a subsequent
+          authorization failure cannot authorize starting it again. *)
   | Precondition of string
       (** no credential, or a renewal this Keeper needed failed permanently;
           nothing was sent *)
@@ -289,6 +295,9 @@ val run_call :
   remote_name:string ->
   arguments:Yojson.Safe.t ->
   ?catalog_authority:Mcp_client.catalog_authority ->
+  ?input_clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+      (** Enables operator input on a host-bound, owner-scoped connection.
+          A remote endpoint owns its login, so it never advertises forms. *)
   unit ->
   (Mcp_client.tool_result, call_error) result
 (** One call to one attached provider's tool, as this Keeper.

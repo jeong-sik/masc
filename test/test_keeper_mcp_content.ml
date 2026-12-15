@@ -430,6 +430,7 @@ let test_output_schema () =
 
 let () = run "Keeper MCP content"
   [ Keeper_mcp_form_cases.cases;
+    Keeper_mcp_pending_cases.cases;
     "projection",
     [ test_case "mixed content and structured output" `Quick test_mixed_content_keeps_order_and_structured_output
     ; test_case "audience filtering" `Quick test_audience_filters_every_payload_kind

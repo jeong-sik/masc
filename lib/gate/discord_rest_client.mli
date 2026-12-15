@@ -233,6 +233,12 @@ val trigger_typing :
 
 (** {1 Read-only Discord resources} *)
 
+val get_current_user :
+  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  ?timeout_sec:float ->
+  token:string -> unit -> (Yojson.Safe.t, error) result
+(** Read the authenticated bot's own user object, without opening a gateway. *)
+
 val get_channel :
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   ?timeout_sec:float ->

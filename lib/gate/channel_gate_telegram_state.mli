@@ -2,6 +2,9 @@
     file or heartbeat age is used as liveness. Bindings use the shared store. *)
 include Channel_gate_connector.S
 val resolve_keeper_for_channel_result : channel_id:string -> (string option, Channel_gate_binding_store.binding_store_error) result
+val current_bot_user_id : unit -> int64 option
+(** The authenticated bot which owns the current polling cursor, when polling. *)
+
 val record_poll_ok : bot_user_id:int64 -> next_offset:int64 option -> unit
 val record_error : string -> unit
 val record_not_configured : unit -> unit

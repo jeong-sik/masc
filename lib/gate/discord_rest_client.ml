@@ -660,6 +660,10 @@ let get_json ?clock ?max_body_bytes ?(timeout_sec = Masc_http_client.default_req
   | Error msg -> Error (Network msg)
   | Ok (status, body) -> parse_json_response ~request_id ~status ~body ()
 
+let get_current_user ?clock ?timeout_sec ~token () =
+  get_json ?clock ?timeout_sec ~request_id:(next_request_id "current-user")
+    ~url:(api_base ^ "/users/@me") ~headers:(auth_headers ~token) ()
+
 let get_channel ?clock ?timeout_sec ~token ~channel_id () =
   let url, headers, _ = build_channel_request ~token ~channel_id () in
   get_json ?clock ?timeout_sec ~request_id:(next_request_id "channel") ~url

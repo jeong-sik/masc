@@ -14,9 +14,9 @@ type error =
   | Db_missing of string
       (** No file at the path. Carries the path that was tried. *)
   | Access_denied of string
-      (** The file is there and SQLite refused. Full Disk Access is missing. *)
+      (** The OS denied access to the file or a parent directory. *)
   | Query_failed of string
-      (** Open succeeded and the statement did not. Carries SQLite's detail. *)
+      (** Other file access, SQLite open or statement failure. *)
 
 val error_to_string : error -> string
 
@@ -56,6 +56,10 @@ val check_access : db_path:string -> (unit, error) result
 (** Whether the file is there and this process may read it, without opening a
     connection. Separated so [status_json] can report the Full Disk Access
     verdict on every call without running a query. *)
+
+val check_poll_schema : db_path:string -> (unit, error) result
+(** Open the database read-only and prepare the actual poll statement. Never
+    step it, read a conversation, resolve a recipient or move the cursor. *)
 
 type poll_batch = private
   { rows : inbound_row list

@@ -232,16 +232,18 @@ LIMIT 1
 (* Full Disk Access shows up as EPERM from access(2), which is a typed answer.
    Reading it here rather than matching on SQLite's message keeps the denial
    distinguishable from every other way an open can fail. *)
-let readable path =
-  match Unix.access path [ Unix.R_OK ] with
-  | () -> true
-  | exception Unix.Unix_error _ -> false
-;;
-
 let check_access ~db_path =
-  if not (Sys.file_exists db_path) then Error (Db_missing db_path)
-  else if not (readable db_path) then Error (Access_denied db_path)
-  else Ok ()
+  (* An inaccessible parent also makes Sys.file_exists return false. Keep
+     the OS error so a permission denial never becomes a missing database. *)
+  match Unix.access db_path [ Unix.R_OK ] with
+  | () -> Ok ()
+  | exception Unix.Unix_error (error, _, _) ->
+      match System_error_class.errno_of_unix_error error with
+      | Enoent -> Error (Db_missing db_path)
+      | Other_errno code when code = Unix.ENOTDIR -> Error (Db_missing db_path)
+      | Eacces | Eperm -> Error (Access_denied db_path)
+      | Emfile | Enfile | Enospc | Econnrefused | Etimedout | Epipe
+      | Eaddrinuse | Eaddrnotavail | Other_errno _ -> Error (Query_failed (Unix.error_message error))
 ;;
 
 (* Messages owns chat.db; it opens through
@@ -296,6 +298,10 @@ let with_statement db sql f =
        let backtrace = Printexc.get_raw_backtrace () in
        ignore (finalize_stmt () : bool);
        Printexc.raise_with_backtrace exn backtrace)
+;;
+
+let check_poll_schema ~db_path =
+  with_db ~db_path (fun db -> with_statement db poll_sql (fun _ -> Ok ()))
 ;;
 
 (* [Sqlite3.Rc.t] carries 31 constructors, so a three-arm pattern match needs a

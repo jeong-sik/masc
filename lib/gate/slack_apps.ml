@@ -492,6 +492,19 @@ let route_token ~keeper_name : (Slack_app.keeper_route * string, Slack_app.token
         | Some token -> Ok (Slack_app.Shared_rows, token)
         | None -> Error Slack_app.Shared_token_unset)))
 
+(* A check is for the named app, not the Keeper's current delivery route.
+   Fetch both fields in one snapshot and never substitute the shared app. *)
+let open_keeper_bot ~keeper_name =
+  let current = Atomic.get table in
+  match Env_config_slack.connector_state (), current.inventory,
+        (entry_in current.apps Slack_app.Shared).startup_error with
+  | Enabled, Loaded, None ->
+      (match Name_map.find_opt keeper_name current.keepers with
+       | Some (With_app { state = Slack_app.Open { bot; _ }; bot_token }) -> Some (bot, bot_token)
+       | None | Some (Without_app _ | With_app { state = Slack_app.Verifying | Slack_app.Closed _; _ }) -> None)
+  | (Disabled | Invalid_configuration _), _, _
+  | Enabled, Loading, _ | Enabled, Loaded, Some _ -> None
+
 let bot_token_for ~keeper_name = Result.map snd (route_token ~keeper_name)
 
 (* Register before reading the snapshot. A hello concurrent with the read

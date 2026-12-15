@@ -198,6 +198,43 @@ let test_missing_database_is_not_a_denial () =
   | Ok () -> fail "a nonexistent database reported readable"
 ;;
 
+let test_check_poll_schema () =
+  with_temp_db (fun path ->
+    let check_db () = Db.check_poll_schema ~db_path:path in
+    (match check_db () with
+     | Error (Db.Db_missing _) -> ()
+     | _ -> fail "a missing database is not created");
+    check bool "no file created by a check" false (Sys.file_exists path);
+    create_fixture path;
+    check bool "current polling statement prepares" true (Result.is_ok (check_db ()));
+    let db = Sqlite3.db_open path in
+    let rc = Sqlite3.exec db "DROP TABLE handle" in
+    check bool "fixture closed" true (Sqlite3.db_close db);
+    check bool "incompatible schema" true (Sqlite3.Rc.is_success rc);
+    (match check_db () with
+     | Error (Db.Query_failed _) -> ()
+     | _ -> fail "file access alone does not establish a usable schema"))
+;;
+
+let test_inaccessible_database_directory () =
+  with_temp_db (fun dir ->
+    Unix.mkdir dir 0o700;
+    let db_path = Filename.concat dir "chat.db" in
+    Fun.protect ~finally:(fun () ->
+      Unix.chmod dir 0o700;
+      if Sys.file_exists db_path then Sys.remove db_path;
+      Unix.rmdir dir)
+      (fun () ->
+        create_fixture db_path;
+        Unix.chmod dir 0o600;
+        match Unix.access db_path [Unix.R_OK] with
+        | () -> check bool "privileged reader" true (Result.is_ok (Db.check_access ~db_path))
+        | exception Unix.Unix_error ((Unix.EACCES | Unix.EPERM), _, _) ->
+            match Db.check_poll_schema ~db_path with
+            | Error (Db.Access_denied _) -> ()
+            | _ -> fail "an inaccessible parent was mistaken for a missing database"))
+;;
+
 (* The branch that actually fires on a Mac without Full Disk Access, and the
    only reason [Access_denied] is a separate constructor. Written as "the
    module agrees with the OS" rather than "the module says denied", because a
@@ -650,6 +687,8 @@ let () =
             test_missing_database_is_not_a_denial
         ; test_case "the access verdict matches the OS" `Quick
             test_access_verdict_matches_the_os
+        ; test_case "database inside an inaccessible directory" `Quick test_inaccessible_database_directory
+        ; test_case "prepare the poll without reading messages" `Quick test_check_poll_schema
         ; test_case "attributedBody typedstream decoder" `Quick
             test_attributed_body_decoder
         ; test_case "the poll selects only inbound iMessages" `Quick

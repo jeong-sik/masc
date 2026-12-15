@@ -1652,7 +1652,7 @@ test("an abandoned MusicKit queue uses the current embed until the old call sett
 
 function videoReceiver(options = {}) {
   const loads = [], seeks = [], stops = [], destroyed = [];
-  let at = 0, events, state = -1;
+  let at = 0, loaded = 0, events, state = -1;
   function signal(data) {
     state = data;
     events.onStateChange({ data });
@@ -1675,6 +1675,7 @@ function videoReceiver(options = {}) {
         loadVideoById({ startSeconds }) { loads.push(startSeconds); }
         stopVideo() { stops.push(at); }
         getCurrentTime() { return at; }
+        getVideoLoadedFraction() { return loaded; }
         getPlayerState() { return state; }
         seekTo(seconds, ahead) {
           seeks.push([seconds, ahead]);
@@ -1689,6 +1690,8 @@ function videoReceiver(options = {}) {
     ready() { events.onReady(); },
     playing(seconds) { at = seconds; signal(1); },
     buffer() { signal(3); },
+    loaded(fraction) { loaded = fraction; },
+    unstarted() { signal(-1); },
     pause() { signal(2); },
     blocked() { events.onAutoplayBlocked(); },
     position(seconds) { at = seconds; },
@@ -2083,7 +2086,7 @@ test("a buffered seek offers retry without playing a backup over a manual pause"
   }
 });
 
-async function bufferingVideo({ seek = false, extra = {} } = {}) {
+async function bufferingVideo({ starting = false, seek = false, extra = {} } = {}) {
   const pending = new Map();
   const r = videoReceiver({ seekEvents: seek ? [3] : [], timers: {
     setTimeout(fn, ms) { pending.set(fn, ms); return fn; },
@@ -2092,7 +2095,11 @@ async function bufferingVideo({ seek = false, extra = {} } = {}) {
   const clip = announcedSong(60, { track: { video: "B".repeat(11) }, ...extra });
   r.radio.sync(clip);
   await flush();
-  if (seek) {
+  if (starting) {
+    // The iframe can report BUFFERING then UNSTARTED before the first PLAYING.
+    r.buffer();
+    r.unstarted();
+  } else if (seek) {
     r.playing(12);
     assert.deepEqual(r.seeks, [[60, true]]);
   } else {
@@ -2113,6 +2120,47 @@ async function bufferingVideo({ seek = false, extra = {} } = {}) {
   }
   return { ...r, clip, expire: () => expire(first), expireNext: () => expire() };
 }
+
+test("buffer progress keeps the selected recording through startup, a seek and mid-song", async () => {
+  for (const phase of [{ starting: true }, { seek: true }, {}]) {
+    const r = await bufferingVideo(phase);
+    r.loaded(0.25);
+    await r.expire();
+    assert.deepEqual(r.audio.plays, []);
+    assert.equal(r.radio.youtubePlayback(), "waiting");
+    assert.equal(r.elements.hear.hidden, true);
+    r.buffer();
+    r.loaded(0.5);
+    await r.expireNext();
+    assert.deepEqual(r.audio.plays, []);
+    r.playing(80);
+    await r.expireNext();
+    assert.deepEqual(r.loads, [60]);
+    assert.equal(r.radio.youtubePlayback(), "playing");
+    assert.deepEqual(r.audio.plays, []);
+    r.radio.stop();
+  }
+});
+
+test("a genuine block acts immediately and an unchanged buffer still expires once", async () => {
+  for (const outcome of ["blocked", "stuck", "cut"]) {
+    const r = await bufferingVideo({ starting: true });
+    r.loaded(0.25);
+    if (outcome === "blocked") {
+      r.blocked();
+      await flush();
+      assert.deepEqual(r.audio.plays, [0]);
+    } else {
+      await r.expire();
+      assert.deepEqual(r.audio.plays, []);
+      if (outcome === "cut") r.radio.sync(announcedSong(1, { track: r.clip.playing.track }));
+    }
+    await r.expireNext();
+    assert.deepEqual(r.audio.plays, outcome === "cut" ? [] : [0], outcome);
+    assert.equal(r.radio.youtubePlayback(), null);
+    r.radio.stop();
+  }
+});
 
 test("a YouTube song stuck mid-play switches once, starting at the station announcement", async () => {
   const r = await bufferingVideo();
@@ -6307,7 +6355,7 @@ test("silent YouTube errors fall through once while muted autoplay signals do no
   for (const fault of ["init", "error", "blocked", "no-backup"]) {
     const handlers = [];
     const loads = [];
-    const { radio, audio, elements, fire } = timedReceiver({
+    const { radio, audio, elements, timers } = timedReceiver({
       location: { origin: "http://localhost" },
       YT: { PlayerState: { PLAYING: 1 }, Player: class {
         constructor(el, options) { handlers.push(options.events); }
@@ -6325,8 +6373,9 @@ test("silent YouTube errors fall through once while muted autoplay signals do no
     const events = handlers[0];
     if (fault !== "init" && fault !== "no-backup") { events.onReady(); await flush(); }
     if (fault === "blocked") {
+      const startup = [...timers.keys()];
       events.onAutoplayBlocked();
-      fire(1800);
+      for (const expire of startup) expire();
       assert.equal(elements.hear.hidden, true);
       assert.deepEqual(audio.plays, []);
       radio.setVolume(60);

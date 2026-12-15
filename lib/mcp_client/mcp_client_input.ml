@@ -10,6 +10,8 @@ type stop =
   | Unsupported
   | Expired
   | Superseded
+  | Schema_changed
+  | Tool_removed
   | Continuation_failed
 
 type handler = {

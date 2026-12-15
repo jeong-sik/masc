@@ -1948,7 +1948,7 @@ let test_interrupted_input_never_authorizes_replay () =
     match small_answer_view (Error error) with
     | Error result -> check Alcotest.bool "do not send the original again" false result.Agent_core.Types.recoverable
     | Ok _ -> Alcotest.fail "input interruption became a completed operation")
-    Mcp_client_input.[Expired; Superseded; Unsupported; Unanswered; Continuation_failed]
+    Mcp_client_input.[Expired; Superseded; Unsupported; Unanswered; Schema_changed; Tool_removed; Continuation_failed]
 
 let test_post_send_errors_do_not_prove_no_effect () =
   List.iter (fun error ->

@@ -17,7 +17,10 @@ let need ?requests ?state () =
 let completed = `Assoc ["resultType", `String "complete"; "content", `List []]
 let arguments = `Assoc ["repo", `String "first"; "include", `Bool false]
 
-let run ?(current = fun () -> true) ?(on_list = fun _ -> 200) ~ask results =
+let catalog = [`Assoc ["name", `String "publish"; "inputSchema", `Assoc ["type", `String "object"]]]
+
+let run ?(current = fun () -> true) ?(on_list = fun _ -> 200)
+    ?(tools = fun _ -> catalog) ~ask results =
   let calls = ref [] and lists = ref 0 and results = ref results in
   let send ~deadline:_ ~url:_ ~headers:_ ~body =
     let req = Yojson.Safe.from_string body in
@@ -32,8 +35,7 @@ let run ?(current = fun () -> true) ?(on_list = fun _ -> 200) ~ask results =
       | "tools/list" ->
         incr lists;
         on_list !lists,
-        `Assoc ["resultType", `String "complete"; "tools", `List [
-          `Assoc ["name", `String "publish"; "inputSchema", `Assoc ["type", `String "object"]]]]
+        `Assoc ["resultType", `String "complete"; "tools", `List (tools !lists)]
       | "tools/call" ->
         check string "pinned name" "publish" (member "name" params |> to_string);
         check bool "pinned arguments" true (Yojson.Safe.equal (member "arguments" params) arguments);
@@ -124,6 +126,17 @@ let changed_initial_binding () =
   check int "catalog was read" 1 lists;
   check int "first tool request refused" 0 (List.length calls)
 
+let changed_catalog () =
+  let changed = [`Assoc ["name", `String "publish"; "inputSchema",
+      `Assoc ["type", `String "object"; "properties", `Assoc ["project", `Assoc ["type", `String "string"]]]]] in
+  List.iter (fun (replacement, reason) ->
+    let tools n = if n = 1 then catalog else replacement in
+    let result, calls, lists = run ~tools ~ask:(fun ~deadline:_ _ -> Ok Input.Resume) [need ~state:"step" ()] in
+    check bool "typed refusal after initial send" true (result = Error (Client.Interrupted reason));
+    check int "one original tool call" 1 (List.length calls);
+    check int "one new catalog" 2 lists)
+    [[], Input.Tool_removed; changed, Input.Schema_changed]
+
 let interrupted () =
   let ask ~deadline:_ _ = Ok Input.Resume in
   let request = need ~state:"step" () in
@@ -141,5 +154,6 @@ let cases = "interactive", [
   test_case "unsupported or duplicate inputs do not reach the host" `Quick unsupported;
   test_case "partial input cannot send a tool call" `Quick incomplete;
   test_case "connection changed during the first list" `Quick changed_initial_binding;
+  test_case "live catalog drift interrupts the operation" `Quick changed_catalog;
   test_case "no replay after authorization changes" `Quick interrupted;
 ]

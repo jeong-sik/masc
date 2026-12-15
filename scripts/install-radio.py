@@ -61,6 +61,7 @@ PACKAGE_FILES = (
     "reading_clock.py",
     "readings.py",
     "receiver_breaks.py",
+    "reserve_music.py",
     "say_live.py",
     "search.py",
     "shift_log.py",

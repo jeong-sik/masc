@@ -86,6 +86,7 @@ from search import AutomaticFiles, TrackSearcher, _probe_duration_sync
 from spotify_bridge import Soloist, SpotifySync
 from stage import CUE_MODES
 from readings import INDEX_NAME as READINGS_INDEX, load_readings
+from reserve_music import reserve_loop
 from station_breaks import load_breaks
 from traffic import traffic_loop
 from weather_desk import weather_loop
@@ -3127,6 +3128,7 @@ async def run_station(args, sock):
             asyncio.create_task(news_loop(air, args.data_dir)),
             asyncio.create_task(weather_loop(air, args.data_dir)),
             asyncio.create_task(traffic_loop(air, args.data_dir)),
+            asyncio.create_task(reserve_loop(air, args.data_dir)),
             asyncio.create_task(signal_loop(air, workspace, args.masc_port, args.installation)),
         ]
 

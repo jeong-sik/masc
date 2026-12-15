@@ -1,0 +1,55 @@
+id = "trpg-table"
+revision = "0.2.0"
+title = "TRPG table"
+ui_category = "analysis"
+contributions = ["observe", "act"]
+image = "masc-lane-trpg-table:0.2.0"
+command = ["python3", "server.py", "--state", "/state"]
+
+[world]
+exact_protocol = 1
+
+[world.actions]
+tool = "lane_act"
+
+[world.state]
+mode = "persistent"
+
+[world.asks]
+operator = true
+
+[world.exact_outputs.narrate]
+schema = "schemas/narrate.json"
+
+[world.skills]
+directory = "skills"
+
+# The scene rows change once per round, so a cable from this output wakes the
+# party when a scene is narrated and not each time a seat declares.
+[world.outputs.scene]
+lanes = ["trpg/scene"]
+
+# The status row moves between scenes: whose turn it is, whether the
+# campaign ended. This output is not the one to wake the party with.
+[world.outputs.table]
+lanes = ["trpg/table", "trpg/characters", "trpg/declarations"]
+
+[resources]
+cpus = 0.5
+memory_bytes = 134217728
+pids = 16
+max_reply_bytes = 4194304
+
+[interface]
+binding_schema = '''{"type":"object","additionalProperties":false,"required":["sources"],"properties":{"sources":{"type":"array","maxItems":0,"items":{"type":"object","properties":{},"additionalProperties":false}}}}'''
+presentation = '''{
+  "description": "A tabletop role-playing table: the table holds the state and rolls the dice, a model narrates each scene, Keeper seats and the operator declare what their characters do",
+  "readings": [
+    {"lane_id": "trpg/scene", "path": ["round"], "label": "Scene", "unit": "rounds", "format": "number"},
+    {"lane_id": "trpg/scene", "path": ["dc"], "label": "Difficulty of the check", "unit": null, "format": "number"},
+    {"lane_id": "trpg/scene", "path": ["situation"], "label": "Situation", "unit": null, "format": "text"},
+    {"lane_id": "trpg/scene", "path": ["prompt"], "label": "What each character must decide", "unit": null, "format": "text"},
+    {"lane_id": "trpg/characters", "path": ["hp"], "label": "Hit points", "unit": null, "format": "number"},
+    {"lane_id": "trpg/characters", "path": ["down"], "label": "Down", "unit": null, "format": "json"}
+  ]
+}'''

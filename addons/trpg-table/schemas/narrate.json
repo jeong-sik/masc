@@ -1,0 +1,59 @@
+{
+  "type": "object",
+  "description": "One scene of the table: how the declared actions turned out, and what the party faces now.",
+  "additionalProperties": false,
+  "required": ["narration", "situation", "dc", "prompt", "effects", "ended"],
+  "properties": {
+    "narration": {
+      "type": "string",
+      "minLength": 1,
+      "description": "What happened as the party acted, or the opening of the story when nobody has acted yet."
+    },
+    "situation": {
+      "type": "string",
+      "minLength": 1,
+      "description": "What the party faces now: the thing the next check is about."
+    },
+    "dc": {
+      "type": "integer",
+      "minimum": 5,
+      "maximum": 30,
+      "description": "The difficulty class of the check the party faces."
+    },
+    "prompt": {
+      "type": "string",
+      "minLength": 1,
+      "description": "One question each character now answers with what they set out to do."
+    },
+    "effects": {
+      "type": "array",
+      "description": "What the scene cost or gave each seat. At most one entry per seat, naming only seats at the table. Empty when nobody has acted yet.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["seat", "hp_delta"],
+        "properties": {
+          "seat": {
+            "type": "string",
+            "minLength": 1
+          },
+          "hp_delta": {
+            "type": "integer",
+            "minimum": -10,
+            "maximum": 0,
+            "description": "Hit points the seat lost in this scene."
+          },
+          "item": {
+            "type": "string",
+            "minLength": 1,
+            "description": "An item the seat gained in this scene, if any."
+          }
+        }
+      }
+    },
+    "ended": {
+      "type": "boolean",
+      "description": "True only when the story has reached its end and no round follows this scene."
+    }
+  }
+}

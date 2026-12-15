@@ -1,0 +1,69 @@
+"""The rules of the trpg-table package: abilities, a check, and what a scene
+does to a character (addons/trpg-table/rules.py)."""
+from __future__ import annotations
+
+from pathlib import Path
+import sys
+import unittest
+
+PACKAGE = Path(__file__).resolve().parents[1] / "trpg-table"
+sys.path.insert(0, str(PACKAGE))
+sys.path.insert(0, str(PACKAGE.parent))
+
+from rules import Ability, Abilities, Effect, abilities_problem, character, check, effects_problem, max_hp, modifier  # noqa: E402
+
+SCORES = Abilities(str=15, dex=12, con=14, int=10, wis=8, cha=13)
+
+
+class Rules(unittest.TestCase):
+    def test_modifier_follows_the_ability_score(self):
+        self.assertEqual([modifier(score) for score in (3, 7, 8, 9, 10, 11, 12, 13, 14, 18)],
+                         [-4, -2, -1, -1, 0, 0, 1, 1, 2, 4])
+
+    def test_hit_points_follow_constitution(self):
+        self.assertEqual(max_hp(SCORES), 12)
+        self.assertEqual(max_hp(Abilities(str=3, dex=3, con=3, int=3, wis=3, cha=3)), 6)
+        self.assertEqual(max_hp(Abilities(str=3, dex=3, con=18, int=3, wis=3, cha=3)), 14)
+
+    def test_a_check_succeeds_at_or_above_its_difficulty(self):
+        self.assertTrue(check(10, 14, 12).success)
+        self.assertEqual((check(10, 14, 12).modifier, check(10, 14, 12).total), (2, 12))
+        self.assertFalse(check(9, 14, 12).success)
+
+    def test_an_effect_costs_hit_points_and_gives_an_item(self):
+        brin = character("brin", "Brin", False, SCORES)
+        hurt = brin.affected(Effect("brin", -4, "rope"))
+        self.assertEqual((hurt.hp, hurt.items, brin.hp), (8, ("rope",), 12))
+        self.assertFalse(brin.affected(Effect("brin", 0, None)).down)
+        downed = brin.affected(Effect("brin", -40, None))
+        self.assertEqual((downed.hp, downed.down), (0, True))
+        self.assertEqual(brin.affected(Effect("brin", 3, None)).hp, 12)
+
+    def test_every_ability_has_its_score_and_its_json_name(self):
+        self.assertEqual([SCORES.score(ability) for ability in Ability], [15, 12, 14, 10, 8, 13])
+        self.assertEqual(SCORES.to_json(), {"str": 15, "dex": 12, "con": 14, "int": 10, "wis": 8, "cha": 13})
+
+    def test_scores_outside_the_table_are_named(self):
+        self.assertIsNone(abilities_problem(SCORES))
+        low = Abilities(str=2, dex=12, con=14, int=10, wis=8, cha=13)
+        self.assertEqual(abilities_problem(low), "str is outside 3..18")
+
+    def test_effects_that_cannot_be_applied_say_why(self):
+        at_the_table = (character("brin", "Brin", False, SCORES), character("kiri", "Kiri", False, SCORES))
+        self.assertIsNone(effects_problem((Effect("brin", -2, "rope"), Effect("kiri", 0, None)), at_the_table,
+                                          opening=False))
+        self.assertEqual(effects_problem((Effect("no-one", -2, None),), at_the_table, opening=False),
+                         "effect names no-one, which is not at the table")
+        self.assertEqual(effects_problem((Effect("brin", -1, None), Effect("brin", -1, None)), at_the_table,
+                                         opening=False), "two effects name brin")
+        self.assertEqual(effects_problem((Effect("brin", -11, None),), at_the_table, opening=False),
+                         "brin loses -11, outside -10..0")
+        self.assertEqual(effects_problem((Effect("brin", 0, "  "),), at_the_table, opening=False),
+                         "brin gains a blank item")
+        self.assertEqual(effects_problem((Effect("brin", -1, None),), at_the_table, opening=True),
+                         "an opening scene has no effects: nobody has acted yet")
+        self.assertIsNone(effects_problem((), at_the_table, opening=True))
+
+
+if __name__ == "__main__":
+    unittest.main()

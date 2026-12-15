@@ -420,6 +420,56 @@ let test_parse_reasoning_details_and_tool_calls_coexist () =
      | _ -> false)
 ;;
 
+let test_deepseek_direct_low_by_model () =
+  let entry =
+    match Provider_registry.find (Provider_registry.default ()) "deepseek" with
+    | Some entry -> entry
+    | None -> Alcotest.fail "direct DeepSeek provider is absent"
+  in
+  let config model_id =
+    Provider_config.make ~kind:entry.defaults.kind ~provider_id:entry.name ~model_id
+      ~base_url:entry.defaults.base_url ~request_path:entry.defaults.request_path
+      ~max_tokens:128 ~enable_thinking:true ~reasoning_effort:Reasoning_effort.Low ()
+  in
+  let messages = [msg User [Text "Compare the receipts"]] in
+  let request ~stream config =
+    Complete_common.serialize_http_request ~stream ~config ~messages ~tools:[]
+  in
+  let current = config "deepseek-flash" in
+  check_bool "direct Flash admits low" true (Result.is_ok (Complete_common.validate_all current));
+  List.iter
+    (fun stream ->
+      match request ~stream current with
+      | Error _ -> Alcotest.fail "direct Flash rejected low during serialization"
+      | Ok request ->
+        let body = Yojson.Safe.from_string request.Complete_common.body in
+        check_string "direct Flash sends low" "low"
+          Yojson.Safe.Util.(member "reasoning_effort" body |> to_string);
+        check_string "explicit thinking stays enabled" "enabled"
+          Yojson.Safe.Util.(member "thinking" body |> member "type" |> to_string))
+    [false; true];
+  let with_toggle enable_thinking =
+    match request ~stream:false { current with enable_thinking } with
+    | Ok request -> Yojson.Safe.from_string request.Complete_common.body
+    | Error _ -> Alcotest.fail "could not serialize the direct Flash thinking toggle"
+  in
+  let implicit = with_toggle None in
+  check_string "explicit effort survives an absent toggle" "low"
+    Yojson.Safe.Util.(member "reasoning_effort" implicit |> to_string);
+  check_bool "the omitted toggle stays absent" true
+    (Yojson.Safe.Util.member "thinking" implicit = `Null);
+  let disabled = with_toggle (Some false) in
+  check_string "explicit disable wins" "disabled"
+    Yojson.Safe.Util.(member "thinking" disabled |> member "type" |> to_string);
+  check_bool "disabled thinking omits effort" true
+    (Yojson.Safe.Util.member "reasoning_effort" disabled = `Null);
+  let legacy = config "deepseek-v4-flash" in
+  check_bool "V4 Flash still rejects low at admission" true
+    (Result.is_error (Complete_common.validate_all legacy));
+  check_bool "V4 Flash still rejects low at serialization" true
+    (Result.is_error (request ~stream:false legacy))
+;;
+
 (* #27924: exercise the shipped declared provider and each exact native row.
    No capability override may bypass production resolution. These are offline
    codec fixtures, not evidence of provider HTTP acceptance or Ollama behavior. *)
@@ -5184,6 +5234,8 @@ let () =
             "reasoning_details and tool_calls coexist"
             `Quick
             test_parse_reasoning_details_and_tool_calls_coexist
+        ; Alcotest.test_case "DeepSeek direct Chat low effort by model" `Quick
+            test_deepseek_direct_low_by_model
         ; Alcotest.test_case "MiniMax M3.1 native Chat depth control" `Quick
             test_minimax_m31_native_effort
         ; Alcotest.test_case

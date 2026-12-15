@@ -248,7 +248,7 @@ def _measured(master_dir: Path, audio_dir: Path, raw: object, *, max_chars: int,
     if (length is None or not math.isfinite(length) or length <= 0
             or abs(length - piece.seconds) > DURATION_TOLERANCE_SECONDS):
         raise BookRefused(RefusalReason.AUDIO_MISMATCH, f"recording {digest} is not {piece.seconds:.2f}s long")
-    return piece
+    return Piece(digest, float(length), text)
 
 
 def _book(row: object, master_dir: Path, audio_dir: Path, *, year: int, ffmpeg: str | None,

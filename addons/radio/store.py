@@ -28,6 +28,7 @@ import sqlite3
 import stat
 import time
 
+from reading_clock import ReadingCue, ReadingEnd, ReadingPlay, ReadingRole
 from models import (
     APPLE_SONG_RE,
     KEY_RE,
@@ -208,6 +209,23 @@ CREATE TABLE IF NOT EXISTS interludes (
     segment_id TEXT PRIMARY KEY REFERENCES segments(id),
     music_at REAL NOT NULL
 );
+
+-- The reading bookmark is computed from these rows. The end reason stays
+-- empty while the recording airs and is filled when its segment ends.
+CREATE TABLE IF NOT EXISTS reading_plays (
+    segment_id TEXT PRIMARY KEY REFERENCES segments(id),
+    channel TEXT NOT NULL,
+    book_id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    edition TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    list_position INTEGER NOT NULL,
+    started_at REAL NOT NULL,
+    end_reason TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_reading_plays_channel ON reading_plays(channel, role);
+CREATE INDEX IF NOT EXISTS idx_reading_plays_open ON reading_plays(segment_id) WHERE end_reason IS NULL;
 CREATE INDEX IF NOT EXISTS idx_interlude_airtime ON interludes(music_at DESC, segment_id);
 
 CREATE TABLE IF NOT EXISTS panel_asks (
@@ -761,6 +779,7 @@ class RadioStore:
                     (SegmentStatus.SKIPPED.value, ts, SegmentKind.SPOT.value, SegmentKind.VOICE.value,
                      SegmentStatus.PLAYING.value),
                 )
+                self._settle_reading_plays()
 
     # ---- Dynamic Pop-up Channels ----
 
@@ -1502,9 +1521,13 @@ class RadioStore:
             )
         return self.get_segment(seg_id)
 
-    def finish_segment(self, seg_id: str, status: SegmentStatus = SegmentStatus.FINISHED, now: float | None = None):
+    def finish_segment(self, seg_id: str, status: SegmentStatus = SegmentStatus.FINISHED, now: float | None = None,
+                       *, reading_end: ReadingEnd | None = None):
         ts = time.time() if now is None else now
         with self.transaction():
+            if reading_end is not None:
+                self.db.execute("UPDATE reading_plays SET end_reason=? WHERE segment_id=? AND end_reason IS NULL",
+                                (reading_end.value, seg_id))
             if status in (SegmentStatus.SKIPPED, SegmentStatus.CANCELLED, SegmentStatus.FAILED):
                 self.db.execute(
                     "UPDATE segments SET status = ?, ends_at = ? WHERE id = ?",
@@ -1519,6 +1542,7 @@ class RadioStore:
                     "UPDATE segments SET status = ?, ends_at = COALESCE(ends_at, ?) WHERE id = ?",
                     (status.value, ts, seg_id),
                 )
+            self._settle_reading_plays()
 
     def reconcile_orphaned_playing(self, now: float) -> int:
         """Close out expired or corrupt PLAYING segments left behind by a previous crash."""
@@ -1531,7 +1555,88 @@ class RadioStore:
                 "UPDATE segments SET status = ?, ends_at = ? WHERE status = ? AND (started_at IS NULL OR ends_at IS NULL)",
                 (SegmentStatus.FAILED.value, now, SegmentStatus.PLAYING.value),
             )
+            self._settle_reading_plays()
             return cur1.rowcount + cur2.rowcount
+
+    # ---- Readings ----
+
+    def _settle_reading_plays(self):
+        """Give every reading whose segment has ended the reason its status implies.
+
+        Only an explicit reason passed to finish_segment can mark a skip as read.
+        A pause, stop or programme cut also leaves `skipped`, so it reads again.
+        """
+        self.db.execute(
+            """UPDATE reading_plays SET end_reason = (
+                   SELECT CASE s.status WHEN ? THEN ? WHEN ? THEN ? ELSE ? END
+                     FROM segments s WHERE s.id = reading_plays.segment_id)
+               WHERE end_reason IS NULL
+                 AND (SELECT status FROM segments WHERE id = reading_plays.segment_id) NOT IN (?, ?)""",
+            (SegmentStatus.FINISHED.value, ReadingEnd.FINISHED.value,
+             SegmentStatus.FAILED.value, ReadingEnd.FAILED.value, ReadingEnd.CUT.value,
+             SegmentStatus.QUEUED.value, SegmentStatus.PLAYING.value),
+        )
+
+    def interrupt_open_readings(self, now: float) -> int:
+        """At boot, before ordinary recovery: a reading cut off by the restart reads again."""
+        with self.transaction():
+            open_rows = [r["segment_id"] for r in self.db.execute(
+                "SELECT segment_id FROM reading_plays WHERE end_reason IS NULL")]
+            for seg_id in open_rows:
+                self.db.execute("UPDATE reading_plays SET end_reason=? WHERE segment_id=?",
+                                (ReadingEnd.INTERRUPTED.value, seg_id))
+                self.db.execute("UPDATE segments SET status=?, ends_at=? WHERE id=? AND status=?",
+                                (SegmentStatus.SKIPPED.value, now, seg_id, SegmentStatus.PLAYING.value))
+            return len(open_rows)
+
+    def record_reading_play(self, seg: dict, cue: ReadingCue):
+        self.db.execute(
+            """INSERT INTO reading_plays(segment_id, channel, book_id, role, sha256, edition, position,
+                                          list_position, started_at)
+               VALUES (?,?,?,?,?,?,?,?,?)""",
+            (seg["id"], seg["channel"], cue.book.id, cue.role.value, cue.piece.sha256, cue.edition,
+             cue.position, cue.list_position, seg["started_at"]),
+        )
+
+    @staticmethod
+    def _reading_row(row: sqlite3.Row) -> ReadingPlay:
+        return ReadingPlay(row["segment_id"], row["book_id"], ReadingRole(row["role"]), row["sha256"],
+                           row["edition"], row["position"], row["list_position"],
+                           ReadingEnd(row["end_reason"]) if row["end_reason"] is not None else None)
+
+    def reading_play(self, seg_id: str) -> ReadingPlay | None:
+        row = self.db.execute("SELECT * FROM reading_plays WHERE segment_id=?", (seg_id,)).fetchone()
+        return self._reading_row(row) if row else None
+
+    def recent_reading_bodies(self, channel: str) -> tuple[ReadingPlay, ...]:
+        """The two latest body plays, newest first: enough to tell a repeated failure.
+
+        A row is written in the transaction that starts its segment, so insertion
+        order is airing order even if the wall clock steps back.
+        """
+        rows = self.db.execute(
+            """SELECT * FROM reading_plays WHERE channel=? AND role=?
+               ORDER BY rowid DESC LIMIT 2""",
+            (slug(channel, "channel"), ReadingRole.BODY.value),
+        ).fetchall()
+        return tuple(self._reading_row(r) for r in rows)
+
+    def last_aired(self, channel: str, now: float) -> dict | None:
+        """The segment that started last. One stamped after `now` is from before the clock stepped back."""
+        row = self._last_start(slug(channel, "channel"))
+        if row is None or row["started_at"] is None or row["started_at"] > now:
+            return None
+        return {key: row[key] for key in ("id", "programme_key", "status")}
+
+    def reading_measurements(self) -> dict[str, float]:
+        try:
+            data = json.loads(self.get_meta("reading_durations_v1") or "{}")
+        except (ValueError, RecursionError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def save_reading_measurements(self, lengths: dict[str, float]):
+        self.set_meta("reading_durations_v1", json.dumps(lengths, allow_nan=False, sort_keys=True))
 
     def pending_work_channels(self) -> set[str]:
         rows = self.db.execute(

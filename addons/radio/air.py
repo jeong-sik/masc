@@ -48,6 +48,7 @@ from models import (
     SegmentStatus,
     ShiftStatus,
     SignalKind,
+    ShowSlot,
     SlotFormat,
     StandbyState,
     StationConfig,
@@ -68,6 +69,8 @@ from models import (
 from script_desk import Approval, ScriptDesk
 from song_rotation import expand, used_today
 from panel_mix import Backchannel, PanelMix
+from reading_clock import PreparedReading, ReadingCue, ReadingEnd, next_cue
+from readings import Book, Readings
 from standby import Standby
 from station_breaks import PreparedBreak, StationBreaks, StationClip, TimedOpening
 from news_wire import PublisherPreviews, retire_news, selected_article
@@ -309,6 +312,14 @@ class AirEngine:
 
         # Per-channel runtime clocks & spot guards
         self.breaks: StationBreaks | None = None
+        # The approved reading list. Without one a reading programme airs station clips.
+        self.readings: Readings | None = None
+        # The last load failed; the worker retries every 30 seconds.
+        self.readings_error = False
+        # A listed recording has no playback copy; the worker checks the list again,
+        # which installs the copy from its master or refuses the book.
+        self.readings_stale = False
+        self._reading_upcoming: dict[str, PreparedReading] = {}
         self.weather = WeatherDesk()
         self.traffic = TrafficDesk()
         self._updated_reports: set[str] = set()
@@ -840,9 +851,10 @@ class AirEngine:
 
     def reconcile_on_boot(self, now: float | None = None) -> int:
         ts = float(self.clock()) if now is None else now
+        # A reading cut off by the restart reads again, even past its deadline.
+        recovered = self.store.interrupt_open_readings(ts)
         # Lost audio must not turn into a completed introduction merely
         # because the worker returned after its original deadline.
-        recovered = 0
         for item in self.store.playing_segments():
             if not self._audio_ready(item):
                 self.store.finish_segment(item["id"], SegmentStatus.FAILED, ts)
@@ -1434,7 +1446,8 @@ class AirEngine:
             if self.store.mode() != PlaybackMode.LIVE:
                 self.store.reconcile_orphaned_playing(ts)
             protected = {buf.spot.audio_file for buf in self._standby.values() if buf.spot}
-            self.store.retire_expired_audio(now=ts, protected=protected, library=self.breaks.library if self.breaks else None)
+            library = (self.breaks.library if self.breaks else set()) | (self.readings.library if self.readings else set())
+            self.store.retire_expired_audio(now=ts, protected=protected, library=library)
         if st != self._roster:
             self._reconcile_roster(st, ts)
             self._roster = st
@@ -2006,6 +2019,14 @@ class AirEngine:
                     local_action = ("stop", None)
                 cur = None
 
+        if cur is not None and not self._reading_still_approved(cur):
+            buffer.at_boundary = True
+            self.store.finish_segment(cur["id"], SegmentStatus.SKIPPED, now, reading_end=ReadingEnd.WITHDRAWN)
+            self.notify_change(ch.id, "segment_end")
+            if ch.id == self.local.playing_channel:
+                local_action = ("stop", None)
+            cur = None
+
         if (ended_song and key and self.breaks and self.store.next_queued(ch.id)
                 and not (self.stage_active_fn and self.stage_active_fn(ch.id, now))):
             # A timed notice may precede a host returning from music. Never
@@ -2188,8 +2209,19 @@ class AirEngine:
         stop_grace = stopped is not None and now < stopped + st.idle_spot_delay_seconds
         started_fill = False
         notice_wait = False
+        books = self._reading_books(show)
+        if (books and not has_queued and cur is None and not stop_grace and not has_open_panel
+                and not self._timed_spot_due(ch, st, now, slot_end, key)):
+            cur = self._start_reading(ch, st, now, key, slot_end, books, ended)
+            if cur:
+                buffer.clear()
+                self._idle_since.pop(ch.id, None)
+                started_fill = True
+                self.notify_change(ch.id, "segment_start")
+                if ch.id == self.local_channel:
+                    local_action = ("play", cur)
         if self.uses_station_breaks and not has_queued and cur is None and not stop_grace:
-            cur = self._start_station_break(ch, st, now, key, slot_end, ended=ended)
+            cur = self._start_station_break(ch, st, now, key, slot_end, ended=ended, reading=bool(books))
             if cur:
                 buffer.clear()
             elif not has_open_panel:
@@ -2233,10 +2265,18 @@ class AirEngine:
 
         if started_fill and (self._next_boundary is None or cur["ends_at"] < self._next_boundary):
             self._next_boundary = cur["ends_at"]
+        reading_before = self._reading_upcoming.get(ch.id)
+        planned_reading = bool(books and not has_queued and not has_open_panel and cur is not None
+                               and playing_at(cur, now) and self._prepare_reading(ch, st, cur, now, key, slot_end, books))
+        if not planned_reading:
+            self._reading_upcoming.pop(ch.id, None)
+        reading_after = self._reading_upcoming.get(ch.id)
+        if (reading_before and reading_before.segment_id) != (reading_after and reading_after.segment_id):
+            self.notify_change(ch.id, "station_buffer")
         if self.breaks:
             before = self.breaks.upcoming.get(ch.id)
-            if not has_queued and not has_open_panel and playing_at(cur, now):
-                self._prepare_station_break(ch, st, cur, now, key, slot_end)
+            if not has_queued and not has_open_panel and playing_at(cur, now) and not planned_reading:
+                self._prepare_station_break(ch, st, cur, now, key, slot_end, reading=bool(books))
             else:
                 self.breaks.upcoming.pop(ch.id, None)
             after = self.breaks.upcoming.get(ch.id)
@@ -2475,8 +2515,115 @@ class AirEngine:
             return self.weather.fill(self.store, channel, plan.boundary, None) == plan.clip
         return self.traffic.fill(self.store, channel, plan.boundary, None, request=False) == plan.clip
 
+    # ---- Readings (RFC #59600) ----
+
+    def _reading_books(self, show: ShowSlot | None) -> tuple[Book, ...]:
+        """The books a reading programme reads now. None leaves the slot to station clips."""
+        if show is None or show.format is not SlotFormat.READING or self.readings is None:
+            return ()
+        return self.readings.books
+
+    def _reading_still_approved(self, segment: dict) -> bool:
+        """A book taken off the approved list, or a list that is gone, stops mid-piece."""
+        play = self.store.reading_play(segment["id"])
+        if play is None:
+            return True
+        if self.readings is None:
+            return False
+        return any(b.id == play.book_id and any(r.sha256 == play.sha256 for r in b.recordings())
+                   for b in self.readings.books)
+
+    def _timed_spot_due(self, ch: ChannelConfig, st: StationConfig, at: float, slot_end: int, key: str) -> bool:
+        """Hourly ads and campaigns air before a reading at their minute."""
+        reel = self.breaks
+        return bool(reel and not reel.suspended and self._select_station_break(
+            reel, ch, st, at, slot_end, None, programme=key, pending_request=False, timed_only=True))
+
+    def _unit_fits(self, ch: ChannelConfig, st: StationConfig, start: float, seconds: float,
+                   slot_end: int, key: str) -> bool:
+        """A reading unit ends before the slot and before any hourly spot that would air on its way.
+
+        Each candidate minute is asked the same question the boundary asks then,
+        so a clip still resting from its last airing does not hold the reading back.
+        """
+        end = start + seconds
+        if end > slot_end:
+            return False
+        reel = self.breaks
+        at: float | None = start
+        while reel is not None and (at := reel.next_timed_at(ch.id, at, st.tz())) is not None and at < end:
+            if self._timed_spot_due(ch, st, at, slot_end, key):
+                return False
+        return True
+
+    def _reading_ready(self, cue: ReadingCue) -> bool:
+        """The preface and the body it opens both have playback copies."""
+        names = {cue.piece.filename, cue.book.pieces[cue.position].filename}
+        if all(voice_stamp(self.store.audio_dir, name) is not None for name in names):
+            return True
+        if not self.readings_stale:
+            LOG.warning("Reading %s has no playback copy. Checking the list again.", cue.book.id)
+            self.readings_stale = True
+        return False
+
+    def _reading_cue(self, ch: ChannelConfig, books: tuple[Book, ...], key: str, now: float, *,
+                     playing: dict | None = None) -> ReadingCue | None:
+        """The next recording. With `playing`, as if that segment finishes in full."""
+        bodies = self.store.recent_reading_bodies(ch.id)
+        last = playing or self.store.last_aired(ch.id, now)
+        previous = self.store.reading_play(last["id"]) if last and last["programme_key"] == key else None
+        if playing is not None:
+            bodies = tuple(replace(b, end=ReadingEnd.FINISHED) if b.segment_id == playing["id"] else b
+                           for b in bodies)
+        return next_cue(books, bodies, previous)
+
+    def _start_reading(self, ch: ChannelConfig, st: StationConfig, now: float, key: str, slot_end: int,
+                       books: tuple[Book, ...], ended: dict | None) -> dict | None:
+        plan = self._reading_upcoming.pop(ch.id, None)
+        cue = self._reading_cue(ch, books, key, now)
+        # A unit that cannot finish before the cut or the next ad does not start.
+        if (cue is None or not self._unit_fits(ch, st, now, cue.unit_seconds, slot_end, key)
+                or not self._reading_ready(cue)):
+            return None
+        # Keep the hinted ID only for the same cue at the same boundary.
+        reuse = (plan.segment_id if plan is not None and ended is not None and plan.after == ended["id"]
+                 and plan.boundary == ended["ends_at"] and plan.programme == key and plan.cue == cue else None)
+        with self.store.transaction():
+            if self.store.current_segment(ch.id) or self.store.next_queued(ch.id):
+                return None
+            seg = self.store.enqueue_segment(
+                channel=ch.id, kind=SegmentKind.SPOT, programme_key=key,
+                seg_id=reuse,
+                duration=cue.piece.seconds, speaker="station", speaker_name=st.name,
+                text=cue.piece.text, title=f"{cue.book.title} — {cue.book.author}",
+                audio_file=cue.piece.filename, now=now,
+            )
+            started = self.store.start_segment(seg["id"], now, until=slot_end if ch.shows else None,
+                                               fill=FillSource.STATION)
+            if started is None:
+                self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
+                return None
+            self.store.record_reading_play(started, cue)
+        return started
+
+    def _prepare_reading(self, ch: ChannelConfig, st: StationConfig, current: dict, now: float, key: str,
+                         slot_end: int, books: tuple[Book, ...]) -> bool:
+        """Choose the next recording off-queue for receivers to buffer. True when one is planned."""
+        boundary = current["ends_at"]
+        if (boundary - now > VOICE_LOOKAHEAD_SECONDS or boundary >= slot_end or self.store.next_queued(ch.id)
+                or self._timed_spot_due(ch, st, boundary, slot_end, key)):
+            return False
+        cue = self._reading_cue(ch, books, key, now, playing=current)
+        if (cue is None or not self._unit_fits(ch, st, boundary, cue.unit_seconds, slot_end, key)
+                or not self._reading_ready(cue)):
+            return False
+        plan = self._reading_upcoming.get(ch.id)
+        if not (plan and (plan.after, plan.boundary, plan.programme, plan.cue) == (current["id"], boundary, key, cue)):
+            self._reading_upcoming[ch.id] = PreparedReading(current["id"], boundary, key, cue)
+        return True
+
     def _prepare_station_break(self, ch: ChannelConfig, st: StationConfig, current: dict,
-                               now: float, key: str, slot_end: int) -> None:
+                               now: float, key: str, slot_end: int, *, reading: bool = False) -> None:
         """Choose off-queue, without consuming rotation history or reserving airtime."""
         reel = self.breaks
         if not reel:
@@ -2489,7 +2636,8 @@ class AirEngine:
             reel.upcoming.pop(ch.id, None)
             return
         plan = reel.upcoming.get(ch.id)
-        same_slot = bool(plan and (plan.after, plan.boundary, plan.programme) == (current["id"], boundary, key))
+        same_slot = bool(plan and plan.reading == reading
+                         and (plan.after, plan.boundary, plan.programme) == (current["id"], boundary, key))
         pending = self.listener_has_priority(ch, now)
         # This reel owns its hints. The projected airtime, programme and
         # rotation history cannot advance while the same recording plays.
@@ -2503,7 +2651,7 @@ class AirEngine:
             return
         clip = self._select_station_break(
             reel, ch, st, boundary, slot_end, queued=None, programme=key, playing_id=current["id"],
-            pending_request=pending, preferred=plan.clip if same_slot else None,
+            pending_request=pending, preferred=plan.clip if same_slot else None, reading=reading,
         )
         self._updated_reports.discard(ch.id)
         if clip is None:
@@ -2515,7 +2663,7 @@ class AirEngine:
                                            notice_repeat_seconds=st.notice_repeat_seconds)
             return
         reel.upcoming[ch.id] = PreparedBreak(current["id"], boundary, key, clip, st.timezone, pending,
-                                             st.repeat_break_music, st.notice_repeat_seconds)
+                                             st.repeat_break_music, st.notice_repeat_seconds, reading=reading)
 
     def _recent_notices(self, ch: ChannelConfig, st: StationConfig, now: float) -> set[str] | None:
         if st.notice_repeat_seconds:
@@ -2551,7 +2699,7 @@ class AirEngine:
                               now: float, slot_end: int, queued: dict | None, *,
                               programme: str, pending_request: bool, timed_only: bool = False,
                               playing_id: str | None = None,
-                              preferred: StationClip | None = None) -> StationClip | None:
+                              preferred: StationClip | None = None, reading: bool = False) -> StationClip | None:
         left = slot_end - now if ch.shows else None
         tz = st.tz()
         if (self.store.count_open_panel_asks(ch.id)
@@ -2570,7 +2718,7 @@ class AirEngine:
             if timed:
                 return timed
             # Only offer reports in unclaimed airtime.
-            if not timed_only and queued is None and not reel.suspended:
+            if not timed_only and not reading and queued is None and not reel.suspended:
                 report = (self.weather.fill(self.store, ch.id, now, left)
                           or self.traffic.fill(self.store, ch.id, now, left))
                 if report:
@@ -2579,6 +2727,12 @@ class AirEngine:
                     )
                     if opening is None:
                         return report
+        if reading:
+            # Between readings the station airs only short notices: no music and no reports.
+            if timed_only:
+                return None
+            return reel.select(ch.id, music=False, remaining=left, now=now, tz=tz, preferred=preferred,
+                               recent_notices=self._recent_notices(ch, st, now))
         if not timed_only:
             # Check actual starts, including after restart or an interrupted
             # announcement. Keep music as a last resort if no notice can air.
@@ -2616,12 +2770,13 @@ class AirEngine:
 
     def _start_station_break(self, ch: ChannelConfig, st: StationConfig, now: float,
                              key: str, slot_end: int, *, timed_only: bool = False,
-                             ended: dict | None = None, panel_lead: float = 0) -> dict | None:
+                             ended: dict | None = None, panel_lead: float = 0,
+                             reading: bool = False) -> dict | None:
         reel = self.breaks
         if reel is None:
             return None
         plan = reel.upcoming.pop(ch.id, None)
-        if not (plan and ended and plan.after == ended["id"]
+        if not (plan and plan.reading == reading and ended and plan.after == ended["id"]
                 and plan.boundary == ended["ends_at"] and plan.programme == key):
             plan = None
         # A restart can pick up an introduction before its first note. Check
@@ -2649,7 +2804,7 @@ class AirEngine:
         else:
             clip = self._select_station_break(reel, ch, st, now, slot_end, queued, programme=key, timed_only=timed_only,
                                               pending_request=self.listener_has_priority(ch, now),
-                                              preferred=plan.clip if plan else None)
+                                              preferred=plan.clip if plan else None, reading=reading)
         if clip is None:
             return None
         with self.store.transaction():
@@ -4122,6 +4277,13 @@ class AirEngine:
     ) -> tuple[str, str] | None:
         """An opaque buffering hint. This never reserves a place in the queue."""
         boundary = current["ends_at"]
+        if (reading := self._reading_upcoming.get(ch.id)) is not None:
+            if (reading.after != current["id"] or reading.boundary != boundary
+                    or reading.programme != self._programme_key(ch, now)
+                    or self.readings is None or reading.cue.book not in self.readings.books
+                    or (self.stage_active_fn and self.stage_active_fn(ch.id, now))):
+                return None
+            return reading.segment_id, reading.cue.piece.filename
         if self.uses_station_breaks:
             plan = self.breaks.upcoming.get(ch.id) if self.breaks else None
             if (not plan or plan.after != current["id"] or plan.boundary != boundary
@@ -4306,7 +4468,8 @@ class AirEngine:
             elif command == ControlCommand.SKIP:
                 cur = self.store.current_segment(ch.id)
                 if cur is not None:
-                    self.store.finish_segment(cur["id"], SegmentStatus.SKIPPED, ts)
+                    # An explicit skip passes a reading; a pause or stop reads it again.
+                    self.store.finish_segment(cur["id"], SegmentStatus.SKIPPED, ts, reading_end=ReadingEnd.SKIPPED)
                     if ch.id == self.local.playing_channel:
                         local_action = ("stop", None)
                 tick_action = await self._tick_locked(now)

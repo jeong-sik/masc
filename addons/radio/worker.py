@@ -81,6 +81,7 @@ from shift_log import previous_relief, report as shift_report
 from search import AutomaticFiles, TrackSearcher, _probe_duration_sync
 from spotify_bridge import Soloist, SpotifySync
 from stage import CUE_MODES
+from readings import INDEX_NAME as READINGS_INDEX, load_readings
 from station_breaks import load_breaks
 from traffic import traffic_loop
 from weather_desk import weather_loop
@@ -2790,6 +2791,63 @@ async def reload_station_breaks(air: AirEngine, data_dir: Path | None, previous)
         return previous
 
 
+def _reading_revision(air: AirEngine, data_dir: Path | None):
+    # The copyright year is part of the revision: a book can become eligible on 1 January.
+    if not data_dir:
+        return None
+    try:
+        info = (data_dir / READINGS_INDEX).lstat()
+    except FileNotFoundError:
+        return None
+    year = datetime.fromtimestamp(float(air.clock()), air.config.station.tz()).year
+    return info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size, year
+
+
+async def reload_readings(air: AirEngine, data_dir: Path | None, previous):
+    """Swap in a validated reading list. Without one the reading programme airs station clips.
+
+    An unchanged file is checked again only after a failed load or when the air
+    engine finds a listed recording without its playback copy.
+    """
+    revision = None
+    try:
+        revision = _reading_revision(air, data_dir)
+        if revision == previous and not air.readings_error and not air.readings_stale:
+            return previous
+        air.readings_stale = False
+        if revision is None or data_dir is None:
+            air.readings, air.readings_error = None, False
+            return None
+        measurements = air.store.reading_measurements()
+        replacement = await asyncio.to_thread(load_readings, data_dir, air.store.audio_dir,
+                                              year=revision[-1], measurements=measurements, ffmpeg=air.voice.ffmpeg)
+        changed = revision != _reading_revision(air, data_dir)
+    except (OSError, ValueError, OverflowError, TypeError, KeyError, RecursionError, sqlite3.Error) as exc:
+        LOG.error("Reading list unavailable (%s). The reading programme airs station clips.", type(exc).__name__)
+        air.readings, air.readings_error = None, True
+        return revision
+    if changed:
+        return previous
+    air.readings_error = False
+    for refusal in replacement.refused if replacement else ():
+        LOG.warning("Reading list entry %s refused: %s", refusal.book_id or refusal.position, refusal.reason.value)
+    if replacement:
+        lengths = {r.filename: r.seconds for b in replacement.books for r in b.recordings()}
+        if lengths != measurements:
+            try:
+                air.store.save_reading_measurements(lengths)
+            except sqlite3.Error as exc:
+                LOG.warning("Reading lengths not cached (%s)", type(exc).__name__)
+    air.readings = replacement
+    return revision
+
+
+async def reading_loop(air: AirEngine, data_dir: Path | None, revision):
+    while True:
+        await asyncio.sleep(30 if air.readings_error else 3)
+        revision = await reload_readings(air, data_dir, revision)
+
+
 async def station_break_loop(air, data_dir, revision):
     while True:
         try:
@@ -2844,6 +2902,8 @@ async def run_station(args, sock):
             from station_service import station_link
             ready = await connections.enter_async_context(station_link(sock, args))
         if args.mode:
+            # Before the mode closes playing segments: a reading cut off by the restart reads again.
+            store.interrupt_open_readings(time.time())
             store.set_mode(PlaybackMode(args.mode))
         config = LiveConfig(
             args.data_dir,
@@ -2922,6 +2982,7 @@ async def run_station(args, sock):
         )
         sync_feeds(air, args.data_dir)
         revision = await reload_station_breaks(air, args.data_dir, None)
+        reading_revision = await reload_readings(air, args.data_dir, None)
         air.reconcile_on_boot()
         worker = RadioWorker(store, config, search, air, hub=hub, max_reply_bytes=args.max_reply_bytes)
 
@@ -2947,6 +3008,7 @@ async def run_station(args, sock):
         tasks = [
             asyncio.create_task(air_loop(air)),
             asyncio.create_task(station_break_loop(air, args.data_dir, revision)),
+            asyncio.create_task(reading_loop(air, args.data_dir, reading_revision)),
             asyncio.create_task(news_loop(air, args.data_dir)),
             asyncio.create_task(weather_loop(air, args.data_dir)),
             asyncio.create_task(traffic_loop(air, args.data_dir)),

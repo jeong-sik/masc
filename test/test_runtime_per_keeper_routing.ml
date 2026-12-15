@@ -5065,10 +5065,10 @@ let test_a_rename_carries_the_spare_too () =
       (spare_lane_now ()))
 ;;
 
-(* No assignment names [reserve], so only the spare can hold the removal. *)
+(* No assignment names [reserve]; the refusal names the spare that holds it. *)
 let test_the_lane_the_spare_names_is_not_removed () =
   with_runtime_text (runtime_config_with_spare "reserve") (fun path ->
-    lane_write_refused "remove the spare's lane" ~path ~names:[] (fun () ->
+    lane_write_refused "remove the spare's lane" ~path ~names:[ "[runtime].spare" ] (fun () ->
       Runtime.remove_runtime_lane ~runtime_config_path:path ~lane_id:"reserve" ()))
 ;;
 

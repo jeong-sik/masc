@@ -38,3 +38,6 @@ Print Assumptions Composition.Pairing.split_reads.
 Print Assumptions Composition.Pairing.conserved.
 Print Assumptions Composition.Pairing.terminate_from_slots.
 Print Assumptions Composition.Pairing.lost_return_control.
+Print Assumptions Composition.Settlement.success_or_prefix.
+Print Assumptions Composition.Settlement.interrupted_once.
+Print Assumptions Composition.Settlement.receipt_then_interrupt.

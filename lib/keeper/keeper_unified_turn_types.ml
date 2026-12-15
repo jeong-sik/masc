@@ -136,7 +136,7 @@ let runtime_attempt_errors_to_string (attempts : runtime_attempt_error list) =
   |> Printf.sprintf "[%s]"
 ;;
 
-let turn_event_bus_manifest_decision
+let turn_event_bus_manifest_decision ~pending_tool_count
       (summary : Keeper_turn_runtime_budget.turn_event_bus_summary)
   =
   `Assoc
@@ -144,6 +144,7 @@ let turn_event_bus_manifest_decision
       ("correlation_id", Json_util.string_opt_to_json summary.correlation_id);
       ("run_id", Json_util.string_opt_to_json summary.run_id);
       ("caused_by", Json_util.string_opt_to_json summary.caused_by);
+      ("pending_tool_count", `Int pending_tool_count);
       ("event_count", `Int summary.event_count);
       ("payload_kinds", Json_util.json_string_list summary.payload_kinds);
     ]

@@ -386,3 +386,52 @@ Proof.
 Qed.
 End History.
 End Pairing.
+
+(** The successful provider result survives a dropped tool completion.
+    Its audit is a prefix in that case. Separately, the run's manifest
+    may have closed before the interruption reached the caller. *)
+Module Settlement.
+Module S := F.Finish.
+
+Theorem success_or_prefix events :
+  let '(n, rows) := Drain.drain 0 events in
+  G.follows Provider.streaming rows (Drain.live n) /\
+  (if F.ToolBus.waiting n
+   then ~ G.follows (Drain.live n) (Provider.audit_tail [] Provider.Answer) Provider.done
+   else G.follows Provider.streaming
+       (rows ++ Provider.audit_tail [] Provider.Answer) Provider.done).
+Proof.
+  destruct (Drain.drain 0 events) as [n rows] eqn:E.
+  split.
+  - pose proof (Drain.prepend events 0 [] (Drain.live n)) as H.
+    rewrite E, app_nil_r in H. apply H. reflexivity.
+  - destruct n as [|n].
+    + pose proof (Drain.prepend events 0 (Provider.audit_tail [] Provider.Answer) Provider.done) as H.
+      rewrite E in H. apply H. simpl; intuition.
+    + simpl. intuition discriminate.
+Qed.
+
+Theorem interrupted_once {A R : Type} events why (notices : list (S.notice A R)) :
+  In S.Close notices ->
+  let '(n, rows) := Drain.drain 0 events in
+  (exists evidence, S.follow (Some S.Preparing) notices = (None, [evidence])) /\
+  G.follows F.init_composite
+    (G.transitions (K.Phase_executable K.Running) ++
+       (F.Act_runtime_routed,Provider.waiting) ::
+       (F.Act_provider_responded,Provider.streaming) ::
+       (rows ++ Drain.terminate n why)) (Drain.final why).
+Proof.
+  intro Close. pose proof (Drain.close events why) as Trace.
+  destruct (Drain.drain 0 events). split.
+  - apply S.once; exact Close.
+  - exact (proj1 Trace).
+Qed.
+
+Theorem receipt_then_interrupt {A R : Type} (a late : A) (r : R) :
+  S.follow (Some S.Preparing)
+    [S.Enter; S.Attempt a; S.Publish r; S.Attempt late; S.Close; S.Close] =
+    (None, [S.Recorded r]) /\
+  @S.follow A R (Some S.Preparing) [S.Enter; S.Attempt a; S.Close] <>
+    (None, [S.Recorded r]).
+Proof. split; [reflexivity|discriminate]. Qed.
+End Settlement.

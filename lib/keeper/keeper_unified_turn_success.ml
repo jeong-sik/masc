@@ -502,20 +502,8 @@ module For_testing = struct
   let reset_turn_failures_for_stop_reason = reset_turn_failures_for_stop_reason
 end
 
-let emit_terminal_fsm ~meta ~keeper_turn_id =
-  Keeper_turn_fsm.emit_transition
-    ~keeper_name:meta.Keeper_meta_contract.name
-    ~turn_id:keeper_turn_id
-    ~prev:Keeper_turn_fsm.Streaming
-    Keeper_turn_fsm.Completing;
-  Keeper_turn_fsm.emit_transition
-    ~keeper_name:meta.name
-    ~turn_id:keeper_turn_id
-    ~prev:Keeper_turn_fsm.Completing
-    Keeper_turn_fsm.Done
-;;
-
 let handle
+      ?(pending_tool_count = 0)
       ~config
       ~meta
       ~turn_ctx_cell
@@ -795,7 +783,8 @@ let handle
      Completion-contract observations never rewrite a successful runtime turn
      into a failed Keeper lifecycle transition. *)
   run_projection KTP.Terminal_fsm_projection (fun () ->
-    emit_terminal_fsm ~meta ~keeper_turn_id);
+    Keeper_turn_fsm.emit_success ~keeper_name:meta.name ~turn_id:keeper_turn_id
+      ~pending:pending_tool_count);
   (* Turn success is product state, not a best-effort FSM projection. Keep the
      failure counter and health reset outside [run_projection] so an exception
      from either transition emitter cannot leave a completed turn marked as

@@ -738,11 +738,7 @@ let run_keeper_cycle
                  (* Unsubscribe from the runtime event bus at the end of the
                     runtime attempt. Finish the registry observation after
                     the resulting turn has settled. *)
-                 let interrupted = ref None in
-                 let on_streaming_interrupt cause =
-                   interrupted := Some (Keeper_turn_fsm.stop_of_interruption
-                     ~stopped:(fun () -> Atomic.get entry.fiber_stop) cause)
-                 in
+                 let streaming = ref false in
                  let cleanup stop =
                    try Eio.Cancel.protect (fun () ->
                      Keeper_unified_turn_event_bus.unsubscribe ?stop turn_event_bus_state)
@@ -801,7 +797,7 @@ let run_keeper_cycle
                            ~turn_state
                            ~before_dispatch_authority
                            ~user_message
-                           ~on_streaming_interrupt
+                           ~on_streaming:(fun () -> streaming := true)
                        in
                        run_result, turn_state
                     )
@@ -819,7 +815,14 @@ let run_keeper_cycle
                    let backtrace = Printexc.get_raw_backtrace () in
                    (* Keeper_agent_run writes the interrupted turn. A
                       pre-dispatch receipt here would contradict it. *)
-                   cleanup !interrupted;
+                   let stop =
+                     if !streaming then
+                       Option.map (Keeper_turn_fsm.stop_of_interruption
+                         ~stopped:(fun () -> Atomic.get entry.fiber_stop))
+                         (Keeper_turn_fsm.interruption e)
+                     else None
+                   in
+                   cleanup stop;
                    Printexc.raise_with_backtrace e backtrace
                in
                let turn_event_bus =
@@ -832,8 +835,12 @@ let run_keeper_cycle
                     meta.name
                     correlation_id
                 | None -> ());
+               let pending_tool_count =
+                 Keeper_unified_turn_event_bus.pending_tool_count turn_event_bus_state
+               in
                let event_bus_manifest_status =
-                 if turn_event_bus.event_count > 0 then "observed" else "empty"
+                 if Turn_fsm_laws.ToolBus.waiting pending_tool_count then "incomplete"
+                 else if turn_event_bus.event_count > 0 then "observed" else "empty"
                in
                let turn_state =
                  Keeper_unified_turn_manifest.append_manifest
@@ -852,7 +859,7 @@ let run_keeper_cycle
                         ?caused_by:turn_event_bus.caused_by ())
                    ~decision:
                      (Keeper_runtime_manifest.with_payload_role ~payload_role:Operator_evidence
-                        (turn_event_bus_manifest_decision turn_event_bus))
+                        (turn_event_bus_manifest_decision ~pending_tool_count turn_event_bus))
                    Keeper_runtime_manifest.Event_bus_correlated
                in
                (* What the turn's receipt recorded, not a second answer to the
@@ -976,11 +983,7 @@ let run_keeper_cycle
                         had no arm for it and the audit trail lost the
                         action. The branches are separate because the state
                         is a GADT; both emit the same terminal Cancelled. *)
-                     if
-                       Keeper_unified_turn_event_bus.pending_tool_count
-                         turn_event_bus_state
-                       > 0
-                     then
+                     if Turn_fsm_laws.ToolBus.waiting pending_tool_count then
                        Keeper_turn_fsm.emit_transition
                          ~keeper_name:meta.name
                          ~turn_id:keeper_turn_id
@@ -1027,11 +1030,7 @@ let run_keeper_cycle
                      (* Same reasoning as the timeout branch above: the
                         from-state must reflect the pending-tool count, not
                         an assumed [Streaming]. *)
-                     if
-                       Keeper_unified_turn_event_bus.pending_tool_count
-                         turn_event_bus_state
-                       > 0
-                     then
+                     if Turn_fsm_laws.ToolBus.waiting pending_tool_count then
                        Keeper_turn_fsm.emit_transition
                          ~keeper_name:meta.name
                          ~turn_id:keeper_turn_id
@@ -1282,15 +1281,14 @@ let run_keeper_cycle
                           ~keeper_name:meta.name
                           trajectory_acc
                           Trajectory.Completed;
-                  (* SSOT: success-path terminal FSM transitions
-                     (Streaming -> Completing -> Done) are emitted once inside
-                     [Keeper_unified_turn_success.handle]. Do not duplicate them
-                     here; this is the sole caller of that function. *)
+                  (* Only the success handler can complete the audit. It
+                     retains a prefix if a tool return is missing. *)
                   let success =
                     let execution_outcome =
                       Keeper_execution_outcome.create ~lane result
                     in
                     Keeper_unified_turn_success.handle
+                      ~pending_tool_count
                       ~config
                       ~meta
                       ~turn_ctx_cell

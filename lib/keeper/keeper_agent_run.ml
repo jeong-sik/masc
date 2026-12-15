@@ -691,6 +691,9 @@ let run_turn
       ()
   : Keeper_agent_result.turn_settlement
   =
+  Keeper_turn_finish.with_run ~config ~keeper_name:meta.name
+    ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id) ~keeper_turn_id
+  @@ fun finish ->
   let walk_owner_result =
     match
       resolve_turn_walk_owner
@@ -1908,6 +1911,7 @@ let run_turn
                    boundaries settle the lane, while usage remains observational. *)
                 dispatch_input
                   ~dispatch:(fun ~checkpoint initial_messages ->
+                    Keeper_turn_finish.enter_driver finish;
                     Keeper_turn_driver.run_named
                       ?continuation_channel
                       ~on_memory_capacity_refusal:s.Keeper_run_tools_hooks.on_memory_capacity_refusal
@@ -1997,6 +2001,7 @@ let run_turn
                         (fun attempt ->
                            runtime_walk_observed := true;
                            last_attempt := Some attempt;
+                           Keeper_turn_finish.attempt finish ~runtime_id:attempt.runtime_id;
                            Keeper_turn_preview.note_attempt ~writer:preview
                              ~now:(Time_compat.now ()) ~runtime_id:attempt.runtime_id
                              ~checkpoint_owner:attempt.Keeper_turn_driver.checkpoint_owner;
@@ -2495,7 +2500,7 @@ let run_turn
            (match turn_result with Ok _ -> `Produced_result | Error _ -> `Errored)
        in
        let receipt_result =
-         Keeper_agent_run_receipt.finalize
+         Keeper_agent_run_receipt.finalize ~finish
            ~execution_scope:(Option.map Keeper_repetition_scope.Execution.scope repetition_execution)
            ~config
            ~meta

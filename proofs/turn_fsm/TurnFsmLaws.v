@@ -1476,3 +1476,84 @@ Theorem boundary pending e :
   (action = None <-> waiting pending = waiting next).
 Proof. destruct pending as [|[|n]], e; simpl; intuition congruence. Qed.
 End ToolBus.
+
+(** One manifest finish attempt for a single run. A runtime candidate
+    can be observed before the runtime responds. Receipt evidence takes
+    precedence over later candidate callbacks. *)
+Module Finish.
+Inductive evidence (A R : Type) :=
+| Preparing | Driver (candidate : option A) | Recorded (receipt : R).
+Arguments Preparing {A R}.
+Arguments Driver {A R} _.
+Arguments Recorded {A R} _.
+Inductive notice (A R : Type) :=
+| Enter | Attempt (candidate : A) | Publish (receipt : R) | Close.
+Arguments Enter {A R}.
+Arguments Attempt {A R} _.
+Arguments Publish {A R} _.
+Arguments Close {A R}.
+
+Section Run.
+Context {A R : Type}.
+Definition state := option (evidence A R).
+Definition advance (s : state) (n : notice A R) : state * state :=
+  match s, n with
+  | None, _ => (None, None)
+  | Some e, Close => (None, Some e)
+  | Some (Recorded _), Enter | Some (Recorded _), Attempt _
+  | Some (Recorded _), Publish _ => (s, None)
+  | Some Preparing, Enter => (Some (Driver None), None)
+  | Some (Driver _), Enter => (s, None)
+  | Some Preparing, Attempt a | Some (Driver _), Attempt a =>
+    (Some (Driver (Some a)), None)
+  | Some Preparing, Publish r | Some (Driver _), Publish r =>
+    (Some (Recorded r), None)
+  end.
+
+Fixpoint follow (s : state) (ns : list (notice A R)) : state * list (evidence A R) :=
+  match ns with
+  | [] => (s, [])
+  | n :: tail =>
+    let '(next, emitted) := advance s n in
+    match emitted with
+    | None => follow next tail
+    | Some e => let '(last, rest) := follow next tail in (last, e :: rest)
+    end
+  end.
+
+Theorem closed ns : follow None ns = (None, []).
+Proof. induction ns as [|n ns IH]; [reflexivity|].
+  destruct n; simpl; rewrite IH; reflexivity.
+Qed.
+
+Theorem no_close ns e :
+  ~ In Close ns -> exists last, follow (Some e) ns = (Some last, []).
+Proof.
+  revert e. induction ns as [|[|a|r|] ns IH]; intros e H; simpl in *.
+  - eexists; reflexivity.
+  - destruct e; apply IH; intuition.
+  - destruct e; apply IH; intuition.
+  - destruct e; apply IH; intuition.
+  - intuition.
+Qed.
+
+Theorem once ns e :
+  In Close ns -> exists final, follow (Some e) ns = (None, [final]).
+Proof.
+  revert e. induction ns as [|[|a|r|] ns IH]; intros e H; simpl in *.
+  - contradiction.
+  - destruct e; apply IH; intuition discriminate.
+  - destruct e; apply IH; intuition discriminate.
+  - destruct e; apply IH; intuition discriminate.
+  - exists e. destruct e; simpl; rewrite closed; reflexivity.
+Qed.
+
+Theorem confirmed ns r :
+  In Close ns -> follow (Some (Recorded r)) ns = (None, [Recorded r]).
+Proof.
+  induction ns as [|[|a|r'|] ns IH]; simpl; intro H; try contradiction;
+    try (apply IH; intuition discriminate).
+  rewrite closed. reflexivity.
+Qed.
+End Run.
+End Finish.

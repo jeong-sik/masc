@@ -119,7 +119,7 @@ let run (ctx : ctx)
       ~(turn_state : turn_state)
       ~(before_dispatch_authority : unit -> (unit, string) result)
       ~(user_message : string)
-      ~(on_streaming_interrupt : Keeper_turn_fsm.interruption -> unit)
+      ~(on_streaming : unit -> unit)
   : (Keeper_agent_run.run_result, Agent_core.Error.t) result * turn_state
 =
   let { config
@@ -231,14 +231,15 @@ let run (ctx : ctx)
               ~observation_token:(Some observation_token)
               ~base_path:config.base_path
               meta.name;
-            (* Record a cancellation only after entering Streaming. The
-               caller owns the final event drain and terminal emission. *)
+               (* The caller tracks Streaming through result projection
+                  and owns the final event drain and terminal emission. *)
                Keeper_turn_fsm.emit_transition
                  ~keeper_name:meta.name
                  ~turn_id:keeper_turn_id
                  ~prev:Keeper_turn_fsm.Awaiting_provider
                  Keeper_turn_fsm.Streaming;
-               try Keeper_agent_run.run_turn
+               on_streaming ();
+               Keeper_agent_run.run_turn
                  ~approval_admission
                  ~preview
                  ~event_scope
@@ -309,11 +310,7 @@ let run (ctx : ctx)
                  ?trace_link:(trace_link ())
                  ~on_checkpoint_stage:
                    (fun _stage -> Keeper_checkpoint_progress.reach_stage checkpoint_progress)
-                 ()
-               with exn ->
-                 let bt = Printexc.get_raw_backtrace () in
-                 Option.iter on_streaming_interrupt (Keeper_turn_fsm.interruption exn);
-                 Printexc.raise_with_backtrace exn bt)))
+                 ())))
     in
     let settlement : Keeper_agent_run.turn_settlement =
       match authorized_settlement with
@@ -568,9 +565,11 @@ let run (ctx : ctx)
           meta.name
           (Keeper_loop_tool_projection.drop_reason_to_string reason)))
    with
-   | Eio.Cancel.Cancelled _ as exn ->
-     Keeper_autonomous_stream.finish live_stream Keeper_autonomous_stream.Cancelled;
-     raise exn
+   | exn when Option.is_some (Keeper_turn_fsm.interruption exn) ->
+     let bt = Printexc.get_raw_backtrace () in
+     Eio.Cancel.protect (fun () ->
+       Keeper_autonomous_stream.finish live_stream Keeper_autonomous_stream.Cancelled);
+     Printexc.raise_with_backtrace exn bt
    | exn ->
      Log.Keeper.warn ~keeper_name:meta.name
        "optional common tool transcript projection failed: %s" (Printexc.to_string exn));

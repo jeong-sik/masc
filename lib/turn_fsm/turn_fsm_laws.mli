@@ -96,3 +96,23 @@ module ToolBus :
 
   val waiting : int -> bool
  end
+
+module Finish :
+ sig
+  type ('a, 'r) evidence =
+  | Preparing
+  | Driver of 'a option
+  | Recorded of 'r
+
+  type ('a, 'r) notice =
+  | Enter
+  | Attempt of 'a
+  | Publish of 'r
+  | Close
+
+  type ('a, 'r) state = ('a, 'r) evidence option
+
+  val advance :
+    ('a1, 'a2) state -> ('a1, 'a2) notice -> ('a1, 'a2) state * ('a1, 'a2)
+    state
+ end

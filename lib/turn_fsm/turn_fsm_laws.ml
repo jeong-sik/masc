@@ -474,3 +474,47 @@ module ToolBus =
       (fun _ -> true)
       pending
  end
+
+module Finish =
+ struct
+  type ('a, 'r) evidence =
+  | Preparing
+  | Driver of 'a option
+  | Recorded of 'r
+
+  type ('a, 'r) notice =
+  | Enter
+  | Attempt of 'a
+  | Publish of 'r
+  | Close
+
+  type ('a, 'r) state = ('a, 'r) evidence option
+
+  (** val advance :
+      ('a1, 'a2) state -> ('a1, 'a2) notice -> ('a1, 'a2) state * ('a1, 'a2)
+      state **)
+
+  let advance s n =
+    match s with
+    | Some e ->
+      (match e with
+       | Preparing ->
+         (match n with
+          | Enter -> ((Some (Driver None)), None)
+          | Attempt a -> ((Some (Driver (Some a))), None)
+          | Publish r -> ((Some (Recorded r)), None)
+          | Close -> (None, (Some e)))
+       | Driver _ ->
+         (match n with
+          | Enter -> (s, None)
+          | Attempt a -> ((Some (Driver (Some a))), None)
+          | Publish r -> ((Some (Recorded r)), None)
+          | Close -> (None, (Some e)))
+       | Recorded _ ->
+         (match n with
+          | Enter -> (s, None)
+          | Attempt _ -> (s, None)
+          | Publish _ -> (s, None)
+          | Close -> (None, (Some e))))
+    | None -> (None, None)
+ end

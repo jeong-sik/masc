@@ -486,6 +486,44 @@ let test_last_drain stop completed expected () =
       (List.map read (In_channel.with_open_text path In_channel.input_lines)))
 ;;
 
+let test_lost_return_preserves_audit_prefix () =
+  Eio_main.run @@ fun _env ->
+  let key = "MASC_KEEPER_TRANSITION_LOG" in
+  let previous = Sys.getenv_opt key in
+  let path = Filename.temp_file "keeper-gap" ".jsonl" in
+  Unix.putenv key path;
+  Fun.protect ~finally:(fun () ->
+    (match previous with Some value -> Unix.putenv key value | None -> Unix.unsetenv key);
+    Sys.remove path) (fun () ->
+    let bus = Agent_core.Event_bus.create () in
+    let keeper_name = "a" and turn_id = 19 in
+    let scope = Scope.create ~keeper_turn_id:turn_id ~keeper_name in
+    let publish event = Agent_core.Event_bus.publish (Scope.bus bus ~scope) event in
+    let t = EB.create ~event_bus:bus ~keeper_name ~scope () in
+    publish (tool_called "first");
+    ignore (EB.drain t);
+    publish (tool_completed "first");
+    (* The subscription holds 256 messages. Evict only the first return,
+       leaving every later call paired with its own return. *)
+    for i = 1 to 128 do
+      let name = "later-" ^ string_of_int i in
+      publish (tool_called name);
+      publish (tool_completed name)
+    done;
+    EB.unsubscribe t;
+    let pending = EB.pending_tool_count t in
+    check int "return fell outside the retained tail" 1 pending;
+    F.emit_success ~keeper_name ~turn_id ~pending;
+    match In_channel.with_open_text path In_channel.input_lines with
+    | [line] ->
+      let row = Yojson.Safe.Util.member "turn_fsm_transition" (Yojson.Safe.from_string line) in
+      (match Masc.Keeper_transition_audit.turn_fsm_transition_of_json row with
+       | Error detail -> fail detail
+       | Ok transition ->
+         check string "last observed edge" "awaiting_tool" transition.turn_fsm_new_state)
+    | rows -> failf "expected one observed edge, got %d" (List.length rows))
+;;
+
 let test_concurrent_drains_preserve_tool_order_and_count () =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
@@ -565,6 +603,8 @@ let () =
         ; test_case "completion before operator stop" `Quick
             (test_last_drain F.External true
                ["awaiting_tool", "ToolReturned"; "streaming", "ExternalCancel"])
+        ; test_case "dropped tool return leaves a prefix on success" `Quick
+            test_lost_return_preserves_audit_prefix
         ; test_case "operator during a pending call" `Quick
             (test_last_drain F.External false ["awaiting_tool", "ExternalCancel"])
         ; test_case "input request during a pending call" `Quick

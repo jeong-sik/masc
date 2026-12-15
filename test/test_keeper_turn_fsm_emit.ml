@@ -73,6 +73,82 @@ let test_streaming_cancellation_action reason expected () =
     | rows -> Alcotest.failf "expected one cancellation, got %d rows" (List.length rows))
 ;;
 
+let test_success_tail pending () =
+  with_audit_sink (fun path ->
+    let keeper_name = "pending-success" and turn_id = 92419 in
+    run_eio (fun () -> F.emit_success ~keeper_name ~turn_id ~pending);
+    let actions =
+      read_audit_transitions path ~keeper_name ~turn_id
+      |> List.map (fun (row : Keeper_transition_audit.turn_fsm_transition_record) ->
+        Keeper_transition_audit.fsm_action_to_string row.turn_fsm_action)
+    in
+    Alcotest.(check (list string)) "no success edge out of an unpaired tool call"
+      (if pending = 0 then ["StreamComplete"; "FinishTurn"] else []) actions)
+;;
+
+module Finish = Keeper_turn_finish
+module M = Keeper_runtime_manifest
+
+type cut = Preparing | In_driver | After_receipt | After_finish
+
+let test_manifest_cut point () =
+  let root = Filename.temp_dir "keeper-cut-turn" "" in
+  let rec remove path =
+    if (Unix.lstat path).st_kind = Unix.S_DIR then (
+      Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
+      Unix.rmdir path)
+    else Sys.remove path
+  in
+  Fun.protect ~finally:(fun () -> remove root) (fun () ->
+    let config = Workspace.default_config root in
+    let keeper_name = "cut" and trace_id = "interrupted" and keeper_turn_id = 17 in
+    let path = M.path_for_trace config ~keeper_name ~trace_id in
+    let receipt_path = M.execution_receipt_path_for_today config ~keeper_name in
+    let cause = Keeper_registry_types.Operator_interrupt in
+    let cut () = raise cause in
+    run_eio (fun () ->
+      match Finish.with_run ~config ~keeper_name ~trace_id ~keeper_turn_id (fun state ->
+        if point = Preparing then cut ();
+        Finish.enter_driver state;
+        Finish.attempt state ~runtime_id:"candidate";
+        if point = In_driver then cut ();
+        Finish.published state ~runtime_id:"settled" ~receipt_path;
+        Finish.attempt state ~runtime_id:"late";
+        if point = After_receipt then cut ();
+        Finish.finish state (fun () ->
+          M.make ~keeper_name ~trace_id ~keeper_turn_id ~event:M.Turn_finished
+            ~runtime_id:"settled" ~receipt_path ~status:"ok" ()
+          |> M.append_best_effort config);
+        cut ()) with
+      | () -> Alcotest.fail "operator interrupt swallowed"
+      | exception exn ->
+        Alcotest.(check bool) "same exception object" true (exn == cause));
+    let row = match In_channel.with_open_text path In_channel.input_lines with
+      | [line] ->
+        (match M.decode_persisted_row (Yojson.Safe.from_string line) with
+         | Ok (M.Active_row row) -> row
+         | Ok (M.Unsupported_row _) | Error _ -> Alcotest.fail "invalid finish manifest")
+      | rows -> Alcotest.failf "expected one finish, got %d rows" (List.length rows)
+    in
+    Alcotest.(check bool) "finish event" true (row.event = M.Turn_finished);
+    Alcotest.(check (option int)) "same turn" (Some keeper_turn_id) row.keeper_turn_id;
+    Alcotest.(check string) "same trace" trace_id row.trace_id;
+    Alcotest.(check string) "normal finish survives late interruption"
+      (if point = After_finish then "ok" else "cancelled") row.status;
+    let confirmed = point = After_receipt || point = After_finish in
+    Alcotest.(check (option string)) "only a confirmed receipt has a link"
+      (if confirmed then Some receipt_path else None) row.links.receipt_path;
+    Alcotest.(check (option string)) "a candidate does not answer a turn"
+      (if confirmed then Some "settled" else None) row.runtime_id;
+    if point <> After_finish then (
+      let field name = Yojson.Safe.Util.member name row.decision in
+      Alcotest.(check bool) "an unobserved append remains unknown" true
+        (field "receipt_append_ok" = (if confirmed then `Bool true else `Null));
+      Alcotest.(check bool) "candidate only in driver" true
+        (field "candidate_runtime_id" = (if point = In_driver then `String "candidate" else `Null)));
+    Alcotest.(check bool) "no fabricated receipt" false (Sys.file_exists receipt_path))
+;;
+
 let read_fsm_guard_count ~stage =
   P.metric_value_or_zero P.metric_fsm_guard_violation
     ~labels:[ "action", "KeeperTurnFSM.Next"; "stage", stage ]
@@ -133,6 +209,12 @@ let () =
           (test_streaming_cancellation_action F.Cancelled_external "ExternalCancel")
       ; Alcotest.test_case "supervisor stop retains its action" `Quick
           (test_streaming_cancellation_action F.Cancelled_supervisor_stop "HonorStopSignal")
+      ; Alcotest.test_case "successful complete tool history" `Quick (test_success_tail 0)
+      ; Alcotest.test_case "unpaired tool keeps audit incomplete" `Quick (test_success_tail 1)
+      ; Alcotest.test_case "preparation interrupted" `Quick (test_manifest_cut Preparing)
+      ; Alcotest.test_case "driver interrupted" `Quick (test_manifest_cut In_driver)
+      ; Alcotest.test_case "receipt already confirmed" `Quick (test_manifest_cut After_receipt)
+      ; Alcotest.test_case "finish already recorded" `Quick (test_manifest_cut After_finish)
       ; Alcotest.test_case "rejected transitions preserve phase dwell" `Quick
           test_rejected_transition_preserves_phase_dwell
       ]

@@ -176,3 +176,12 @@ let emit_stop ~keeper_name ~turn_id ~pending stop =
   then from_state Awaiting_tool_result
   else from_state Streaming
 ;;
+
+let emit_success ~keeper_name ~turn_id ~pending =
+  if Turn_fsm_laws.ToolBus.waiting pending then
+    Log.Keeper.warn ~keeper_name
+      "turn %d completed with %d unpaired tool calls in the audit" turn_id pending
+  else (
+    emit_transition ~keeper_name ~turn_id ~prev:Streaming Completing;
+    emit_transition ~keeper_name ~turn_id ~prev:Completing Done)
+;;

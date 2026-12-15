@@ -336,8 +336,9 @@ class AirEngine:
         self.breaks: StationBreaks | None = None
         # The approved reading list. Without one a reading programme airs station clips.
         self.readings: Readings | None = None
-        # The last load failed; the worker retries every 30 seconds.
-        self.readings_error = False
+        # When the worker reads an unchanged list again: after a failed load or a
+        # recording it could not measure. None while the list is final for its file.
+        self.readings_retry_at: float | None = None
         # A listed recording has no playback copy; the worker checks the list again,
         # which installs the copy from its master or refuses the book.
         self.readings_stale = False

@@ -33,8 +33,8 @@ sys.path.insert(0, str(HERE))
 from models import MAX_CONFIG_BYTES, StationConfig, directory, identity, read_private_file, spoken
 from readings import (
     INDEX_NAME, MASTERS_DIR, NOTICE_TEXT_MAX_CHARS, PIECE_MAX_SECONDS, PIECE_TEXT_MAX_CHARS,
-    READINGS_VERSION, STAGED_INDEX_NAME, BookRefused, check_names, check_rights, load_readings_document,
-    split_pieces,
+    READINGS_VERSION, STAGED_INDEX_NAME, BookRefused, RefusalReason, check_names, check_rights,
+    load_readings_document, split_pieces,
 )
 from spot_mix import probe_audio_duration
 from voice import MAX_MP3_BYTES, VoiceSynthesizer, _atomic_write_mp3
@@ -180,7 +180,10 @@ def approved_books(root: Path, previous: bytes | None, year: int, ffmpeg: str) -
     with tempfile.TemporaryDirectory() as scratch:
         result = load_readings_document(approved, root, Path(scratch), year=year, ffmpeg=ffmpeg)
     if result.refused:
-        raise SystemExit(f"Fix {INDEX_NAME} first: " + "; ".join(r.detail for r in result.refused))
+        details = "; ".join(r.detail for r in result.refused)
+        if all(r.reason is RefusalReason.UNMEASURED for r in result.refused):
+            raise SystemExit(f"Could not measure the approved recordings. Run again: {details}")
+        raise SystemExit(f"Fix {INDEX_NAME} first: {details}")
     return approved["books"]
 
 

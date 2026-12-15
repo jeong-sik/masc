@@ -886,6 +886,7 @@ let test_permission_set_narrowing_denies_reads () =
       , "{ verificationEvidence(taskId: \"t\", verificationId: \"v\") { taskId } }" )
     ; ("toolQuality", "{ toolQuality(windowHours: 24.0) { total } }")
     ; ("keeperEfficiency", "{ keeperEfficiency { month } }")
+    ; ("keeperGatewaySpend", "{ keeperGatewaySpend(days: 1) { daysWithRows } }")
     ; ("keeperAsks", "{ keeperAsks { __typename } }")
     ; ("scheduledAutomation", "{ scheduledAutomation { __typename } }")
     ; ("candleLedger", "{ candleLedger { __typename } }")
@@ -3214,6 +3215,42 @@ let test_keeper_costs_query () =
        (fun e -> to_string_option (member "message" e) = Some refusal)
        (errors refused))
 
+(* Query.keeperGatewaySpend answers a ledger with no rows as an empty window,
+   and refuses a window that is not from one day up to the days the ledger
+   keeps. The sums themselves are read by [Keeper_efficiency] and tested there. *)
+let test_keeper_gateway_spend_query () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let open Yojson.Safe.Util in
+  let query =
+    "query Q($d: Int!) { keeperGatewaySpend(days: $d) { firstDay lastDay \
+     daysWithRows rows { keeperName billingSource requests \
+     requestsWithAllowance allowanceUsd } } }"
+  in
+  let errors json =
+    match json |> member "errors" with `Null -> [] | e -> to_list e
+  in
+  let run days =
+    exec_ok ~config ~variables_json:(`Assoc [ ("d", `Int days) ]) query
+  in
+  let answered = run 1 in
+  Alcotest.(check int) "an empty ledger is not an error" 0
+    (List.length (errors answered));
+  let window = answered |> member "data" |> member "keeperGatewaySpend" in
+  Alcotest.(check int) "no day carries a row" 0
+    (window |> member "daysWithRows" |> to_int);
+  Alcotest.(check int) "no row" 0
+    (window |> member "rows" |> to_list |> List.length);
+  Alcotest.(check string) "a one-day window starts and ends on one day"
+    (window |> member "firstDay" |> to_string)
+    (window |> member "lastDay" |> to_string);
+  List.iter
+    (fun days ->
+      Alcotest.(check bool)
+        (Printf.sprintf "%d days is refused" days)
+        true
+        (List.length (errors (run days)) >= 1))
+    [ 0; -1; 1_000_000 ]
+
 (* Query.runtimeProbe hands the probe the server's loop last found over as
    typed fields: the refresh state, the overall status, each provider's outcome
    and its transport are enum values, a provider that was not asked says
@@ -4362,6 +4399,7 @@ let test_runtime_defaults_query () =
       , "{ verificationEvidence(taskId: \"t\", verificationId: \"v\") { taskId } }" )
     ; ("toolQuality", "{ toolQuality(windowHours: 24.0) { total } }")
     ; ("keeperEfficiency", "{ keeperEfficiency { month } }")
+    ; ("keeperGatewaySpend", "{ keeperGatewaySpend(days: 1) { daysWithRows } }")
     ; ("candleLedger", "{ candleLedger { __typename } }")
     ; ( "goalCandle"
       , "{ goalCandle(goalId: \"g1\", expectedBasePath: \"/tmp\", expectedMascRoot: \"/tmp/.masc\") { __typename } }" )
@@ -11019,6 +11057,10 @@ let () =
     ; ( "keeperCosts"
       , [ test_case "hands the reader's window over typed, fails closed without a reader and carries its refusal"
             `Quick test_keeper_costs_query
+        ] )
+    ; ( "keeperGatewaySpend"
+      , [ test_case "answers an empty ledger as an empty window and refuses a window outside the kept days"
+            `Quick test_keeper_gateway_spend_query
         ] )
     ; ( "runtimeProbe"
       , [ test_case "hands the loop's probe over typed, passes force through and fails closed without a reader"

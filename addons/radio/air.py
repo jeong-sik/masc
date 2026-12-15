@@ -2442,14 +2442,14 @@ class AirEngine:
         if not cue or not playing_at(cur, now) or cur["programme_key"] != key:
             return
         head = self.store.next_queued(ch.id)
-        if head:
-            if not self._matches_programme(head, ch, key, now):
-                return
-            if host and self._panel_lead(ch, st, head, host, key, now, end) > 0:
-                return
-        elif cue.kind is MusicKind.OPENING or not self.reserve.hint(self, ch.id, now):
+        if head and not self._matches_programme(head, ch, key, now):
+            return
+        waiting = not head or (host is not None and self._panel_lead(ch, st, head, host, key, now, end) > 0)
+        if waiting and (cue.kind is MusicKind.OPENING or ch.id not in self.reserve.prepared):
             return
         cut = self.music.next_handoff(cur, now)
+        if waiting and not self.reserve.ready_at_cut(self, ch, key, now, cut):
+            return
         if cut < cur["ends_at"] and self.store.end_music_at(cur["id"], cut):
             cur["ends_at"] = cut
             if self._next_boundary is None or cut < self._next_boundary:

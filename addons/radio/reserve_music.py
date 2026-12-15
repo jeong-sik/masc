@@ -373,21 +373,31 @@ class MusicReserve:
                 or seg["track_id"] in self._station_tracks(air)
                 or not self._playable(air, [seg["track_id"]]))
 
+    def _can_start(self, air, ch, key, pick: Pick, now: float, start: float) -> bool:
+        # Check the live queue now. Budget the whole pair from the actual beat.
+        song, clip = pick.recording, pick.clip
+        duration = clip.duration + song.seconds
+        window = pick.window
+        return (window.programme == key and pick.station_revision == air.config.station.revision
+                and start + duration + AIR_TICK_SECONDS <= window.deadline
+                and voice_stamp(air.store.audio_dir, clip.filename) == pick.stamp
+                and self._opening(air, ch, now) == window
+                and self._fits(air, ch, start, duration, window.deadline)
+                and song.track_id in self._playable(air, [song.track_id])
+                and song.track_id not in self._held(air, ch.id, now)
+                and next(_approved(air.store, ch.id, window.day, song.script), None) == song)
+
+    def ready_at_cut(self, air, ch, key, now: float, cut: float) -> bool:
+        self._configure()
+        pick = self.prepared.get(ch.id)
+        return pick is not None and self._can_start(air, ch, key, pick, now, cut)
+
     def take(self, air, ch, key, now, clip, segment_id):
         self._configure()
         pick = self.prepared.pop(ch.id, None)
-        if not pick or pick.clip != clip or voice_stamp(air.store.audio_dir, clip.filename) != pick.stamp:
+        if not pick or pick.clip != clip or not self._can_start(air, ch, key, pick, now, now):
             return None
-        song = pick.recording
-        opening = self._opening(air, ch, now)
-        if (not opening or opening != pick.window or opening.programme != key
-                or pick.station_revision != air.config.station.revision
-                or now + clip.duration + song.seconds + AIR_TICK_SECONDS > opening.deadline
-                or not self._fits(air, ch, now, clip.duration + song.seconds, opening.deadline)
-                or not self._playable(air, [song.track_id])
-                or song.track_id in self._held(air, ch.id, now)
-                or next(_approved(air.store, ch.id, opening.day, song.script), None) != song):
-            return None
+        song, opening = pick.recording, pick.window
         store = air.store
         with store.transaction():
             head = store.next_queued(ch.id)

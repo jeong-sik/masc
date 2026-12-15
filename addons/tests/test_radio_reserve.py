@@ -338,8 +338,7 @@ sha256 = "{digest}"
         self.assertEqual((await self.boundary())["title"], "bumper")
         self.assertIn(self.track["id"], self.air.reserve._held(self.air, "main", self.now))
 
-    async def test_instrumental_wait_hands_back_to_ready_reserve_instead_of_running_to_end(self):
-        await self.history()
+    async def instrumental_wait(self):
         body = (bytes.fromhex("fffb9000") + bytes(413)) * 2000
         digest = hashlib.sha256(body).hexdigest()
         root = self.home / "programme-music"
@@ -357,10 +356,50 @@ sha256="{digest}"
         self.assertEqual(signal["title"], "Instrumental")
         self.now += 12.25
         await self.prepare()
+        return signal
+
+    async def panel_instrumental(self):
+        await self.history()
+        config = self.home / "station.toml"
+        config.write_text(config.read_text().replace("[station]", "[station]\npanel_buffer_seconds = 260", 1))
+        self.config.reload_strict()
+        self.configure(before_panel=True)
+        self.air.prepare_panel = True
+        question = await self.air.speak(actor="host-a", text="파도가 왜 그렇게 들릴까요?",
+                                        ask_guest="guest-c", consent=True)
+        signal = await self.instrumental_wait()
+        self.assertIsNotNone(self.air.reserve.hint(self.air, "main", self.now))
+        return question, signal
+
+    async def test_signal_yields_before_the_only_preparation_window_closes(self):
+        question, signal = await self.panel_instrumental()
         await self.air.tick()
         self.assertEqual(self.store.current_segment()["ends_at"], signal["started_at"] + 13)
         self.assertEqual((await self.boundary())["kind"], "voice")
         self.assertEqual((await self.boundary())["track_id"], self.track["id"])
+        self.assertEqual(self.store.next_queued()["id"], question["voice_segment"]["id"])
+
+    async def test_withdrawing_the_question_does_not_truncate_the_signal(self):
+        question, signal = await self.panel_instrumental()
+        await self.air.panel_withdraw(actor="guest-c", ask_id=question["panel_ask"]["ask_id"])
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["ends_at"], signal["ends_at"])
+
+    async def test_instrumental_wait_hands_back_to_ready_reserve_instead_of_running_to_end(self):
+        await self.history()
+        signal = await self.instrumental_wait()
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["ends_at"], signal["started_at"] + 13)
+        self.assertEqual((await self.boundary())["kind"], "voice")
+        self.assertEqual((await self.boundary())["track_id"], self.track["id"])
+
+    async def test_invalidated_recording_keeps_the_signal_playing(self):
+        await self.history()
+        signal = await self.instrumental_wait()
+        self.store.upsert_track(track_id=self.track["id"], source=TrackSource.YOUTUBE, artist="다른 가수",
+                                title=self.track["title"], seconds=221)
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment()["ends_at"], signal["ends_at"])
 
     async def test_one_fresh_station_intro_and_reviewed_external_song_after_real_notices(self):
         await self.history()

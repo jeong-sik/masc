@@ -704,6 +704,7 @@ class RadioStore:
 
         self._close_callbacks: list = []
         self._signal_listeners: list = []
+        self._receipt_mismatches: set[str] = set()
         self.controller_generation = 0
         self._checked_controller = 0
         self._return_outputs: dict[str, str] = {}
@@ -4540,6 +4541,44 @@ class RadioStore:
         ).fetchone()
         return int(row["c"]) if row else 0
 
+    def _receipt_watch(self, ids: set[str]) -> dict[str, bool]:
+        """Map unconfirmed calls to pending (True) or resumable (False)."""
+        if not ids:
+            return {}
+        # A prepared invitation can exhaust its first budget before going
+        # live. Review, editorial or presenter changes can also pause a call.
+        # A panel withdrawal takes effect even while the HTTP reply is in flight.
+        rows = self.db.execute(
+            """SELECT id, terminal_error IS NULL AS pending FROM signals
+               WHERE id IN (SELECT value FROM json_each(:ids)) AND delivered_at IS NULL
+                 AND (kind NOT IN (:ask,:reply) OR EXISTS (
+                     SELECT 1 FROM panel_asks a
+                     WHERE a.id=json_extract(signals.payload_json,'$.ask_id')
+                       AND ((signals.kind=:ask AND a.state='open')
+                         OR (signals.kind=:reply AND a.state IN ('answered','declined')))))
+                 AND (terminal_error IS NULL OR (kind IN (:due,:reminder) AND terminal_error='primary_returned')
+                      OR (kind IN (:news,:incoming) AND terminal_error='superseded')
+                      OR (kind=:ask AND live_retry_base IS NULL
+                          AND terminal_error IN ('superseded','max_attempts')
+                          AND json_type(payload_json,'$.prepare')='true'))""",
+            {"ids": json.dumps(list(ids)), "ask": SignalKind.PANEL_ASK, "reply": SignalKind.PANEL_REPLY,
+             "due": SignalKind.BREAK_DUE, "reminder": SignalKind.BREAK_REMINDER,
+             "news": SignalKind.NEWSROOM_BRIEF, "incoming": SignalKind.SHIFT_PREPARE},
+        )
+        return {row["id"]: bool(row["pending"]) for row in rows}
+
+    def receipt_mismatches_pending(self) -> int:
+        return sum(self._receipt_watch(self._receipt_mismatches).values())
+
+    def note_receipt_mismatch(self, signal_id: str) -> None:
+        if signal_id in self._receipt_mismatches:
+            return
+        self._receipt_mismatches = set(self._receipt_watch(self._receipt_mismatches | {signal_id}))
+        if signal_id not in self._receipt_mismatches:
+            return
+        LOG.warning("Patchbay retained a different event ID. Check the MASC and Radio "
+                    "webhook versions before resending. The original delivery remains unconfirmed.")
+
     def controller_attached(self) -> None:
         # Let the normal outbox run the query off the handshake path.
         self.controller_generation += 1
@@ -4727,10 +4766,15 @@ class RadioStore:
 
     def mark_signal_delivered(self, signal_id: str, receipt_id: str, now: float):
         with self.transaction():
-            self.db.execute(
+            recovering = signal_id in self._receipt_mismatches and self._receipt_watch({signal_id}).get(signal_id)
+            settled = self.db.execute(
                 "UPDATE signals SET delivered_at=?, receipt_id=?, terminal_error=NULL " + self._SETTLE_SIGNAL,
                 (now, receipt_id, signal_id, SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER, SignalKind.SHIFT_PREPARE),
-            )
+            ).rowcount
+        if settled:
+            self._receipt_mismatches.discard(signal_id)
+            if recovering:
+                LOG.info("Patchbay confirmed a previously mismatched delivery on the original route.")
 
     def defer_signal(self, signal_id: str, until: float):
         """Waiting for a receiver is not a failed delivery attempt."""

@@ -5761,7 +5761,9 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertEqual(self.store.current_segment(ch.id)["id"], planned.segment_id)
         self.assertEqual(self.store.get_listener_request(old["id"]), old)
         self.assertEqual(self.store.count_pending_requests(ch.id), 1)
-        self.assertEqual(self.air.next_break(ch, self.now)["state"], "listener_request")
+        cue = self.air.next_break(ch, self.now)
+        self.assertFalse(cue["request_holds_fill"])
+        self.assertEqual(cue["state"], "at_mic")
 
     async def test_carryover_does_not_hide_a_new_request_at_the_handover(self):
         self.now = _kst_ts(16, 30) - 8

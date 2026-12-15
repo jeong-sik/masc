@@ -3504,11 +3504,9 @@ class AirEngine:
             for window in windows:
                 for music in (music_first, not music_first):
                     held = None
-                    if music and not st.limits_song_repeats:
-                        held = self.store.listener_originals_since(ch.id, *st.broadcast_day(now))
+                    if music and played_at is None:
+                        played_at = original_history(self.store, st, reel, ch.id, now)
                     if music and st.limits_song_repeats:
-                        if played_at is None:
-                            played_at = original_history(self.store, st, reel, ch.id, now)
                         held = expand(self.store, st, self.pending_music(ch.id, now), set()).originals
                     clip = reel.select(ch.id, music=music, remaining=left, now=now, tz=tz, preferred=preferred,
                                        recent_notices=None if music else self._recent_notices(ch, st, now),

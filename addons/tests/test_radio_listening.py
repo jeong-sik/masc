@@ -425,6 +425,47 @@ console.log(JSON.stringify({sources: [...sources], fallback: next.substitute ? "
         used = used_in_rotation(self.store, self.live.station, None, "main", self.now + 7200)
         self.assertIn(self.source, used.originals)
 
+    async def test_listener_fallback_checks_the_day_of_each_first_note(self):
+        from station_breaks import Rotation, StationBreaks, StationClip
+
+        self.selective()
+        config = self.config_file.read_text()
+        first = config.index("  [[channels.shows]]")
+        config = config[:first] + config[config.index("[[channels]]", first + 3):]
+        self.config_file.write_text(config)
+        self.live.reload_strict()
+        self.reserve()
+        url = (await self.on_air())["station_fallback"]["audio_url"]
+        self.assertEqual((await self.client.get(url)).status, 200)
+        self.store.finish_segment(self.seg["id"], now=self.now + 190)
+        _, midnight = self.live.station.broadcast_day(self.now)
+        self.now = midnight - 7
+
+        def pick(hours, *, late_first):
+            self.config_file.write_text(config.replace("one_play_per_day = true", f"song_cooldown_hours = {hours}"))
+            self.live.reload_strict()
+            st = self.live.station
+            ch = st.channel("main")
+            notice = StationClip("Notice", "News", "station-notice.mp3", 8, None)
+            early = StationClip("Early", "Intro", "station-early.mp3", 37, 4, Rotation("original"),
+                                self.source if late_first else "b" * 64)
+            late = StationClip("Late", "Intro", "station-late.mp3", 42, 9, Rotation("original"),
+                               "b" * 64 if late_first else self.source)
+            clips = [notice, late, early] if late_first else [notice, early, late]
+            for clip in clips:
+                (self.store.audio_dir / clip.filename).write_bytes(b"ID3EXAMPLE")
+            reel = StationBreaks(self.store.audio_dir, clips)
+            return self.air._select_station_break(
+                reel, ch, st, self.now, midnight, None, programme=self.air._programme_key(ch, self.now),
+                pending_request=False, preferred=clips[-1], missed_answer=True,
+            ).title
+
+        # 23:59:57 is still reserved. 00:00:02 is clear unless the longer cooldown applies.
+        self.assertEqual(pick(1, late_first=True), "Late")
+        self.assertEqual(pick(1, late_first=False), "Late")
+        self.assertEqual(pick(0, late_first=False), "Late")
+        self.assertEqual(pick(24, late_first=False), "Early")
+
     async def test_listener_fallback_slow_master_recheck_can_finish_for_a_new_listener(self):
         import time
         from listening import Interval

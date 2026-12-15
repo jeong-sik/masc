@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowDownLeft, ArrowUpRight, BellRing, Cable, CircleCheck, CircleDashed, CircleMinus, CircleX, Clock3, FileCode2, FormInput, MessageCircleQuestion, Settings2, ShieldCheck, Timer, Webhook } from 'lucide-react'
+import { ArrowDownLeft, ArrowUpRight, BellRing, Cable, CircleCheck, CircleDashed, CircleMinus, CircleX, Clock3, FileCode2, FormInput, MessageCircle, MessageCircleQuestion, Settings2, ShieldCheck, Timer, Webhook } from 'lucide-react'
 import { html } from '../../lib/html'
 import { addonSettingsPath, entityPath, keeperToolsPath, patchbayPath, ROUTE, settingsConnectorsPath } from '../../routes/paths'
 import { KeeperBadge } from '../../components/keeper-badge'
@@ -68,13 +68,20 @@ interface EventProps {
   onKeeper?: (name: string) => void
   onService?: (row: TimelineCall) => void
   inKeeperColumn: boolean
+  playing?: boolean
   remember: ReturnType<typeof useDeliverySummaries>['remember']
   byOccurrence: boolean
   open: boolean
   toggle: (id: string) => void
 }
 
-export function TimelineEvent({ row, services, names, state, personal, compact, decisions, renderResult,
+export function eventStatus(row: TimelineRow) {
+  if (row.flow === 'in' || row.flow === 'out') return receiptStatus[row.receipt.state]
+  if (row.flow === 'patch') return row.status
+  return row.flow === 'decision' || row.flow === 'change' ? outcomes[row.outcome] : '호출 ' + outcomes[row.outcome]
+}
+
+export function TimelineEvent({ row, services, names, state, personal, compact, decisions, renderResult, playing,
   patch, onKeeper, onService, inKeeperColumn, byOccurrence, remember, open, toggle }: EventProps) {
   const { connection, instant, outcome } = row
   const keeper = rowKeeper(row)
@@ -87,18 +94,21 @@ export function TimelineEvent({ row, services, names, state, personal, compact, 
     : receipt?.service === 'webhook' ? addonSettingsPath(receipt.installation)
       : receipt ? settingsConnectorsPath({ connector: receipt.service, keeper: receipt.keeper }) : null
   const settingsTitle = row.flow === 'tool' || row.flow === 'change' ? '도구 설정' : receipt?.service === 'webhook' ? 'Webhook 설정' : '메신저 설정'
-  const status = receipt ? receiptStatus[receipt.state] : row.flow === 'patch' ? row.status
-    : row.flow === 'decision' || row.flow === 'change' ? outcomes[outcome] : '호출 ' + outcomes[outcome]
+  const status = eventStatus(row)
   const request = row.flow === 'decision' && row.request?.connection.providerId !== connection.providerId
     ? row.request : undefined
   const Outcome = outcome !== 'signal' && outcomeIcon[outcome]
   const operation = row.operation
   const labelOverride = row.flow === 'decision' ? row.operationLabel : undefined
   const actor = row.flow === 'patch' ? row.patchId : keeperLabel ?? '공용'
+  const chat = onKeeper && keeper !== null && html`<button type="button" className="ct-go ct-chat"
+    title=${actor + ' 대화 열기'} aria-label="대화 열기" aria-description=${actor} onClick=${() => onKeeper(keeper)}>
+    <${MessageCircle} size=${15} aria-hidden="true" /><span>대화 열기</span>
+  </button>`
   const eventLabel = [actor, label, request?.connection.providerLabel, operation, labelOverride]
     .filter(Boolean).join(' · ')
   return html`
-    <article className="ct-row" tabIndex=${outcome === 'waiting' ? -1 : undefined}
+    <article className="ct-row" tabIndex=${outcome === 'waiting' ? -1 : undefined} aria-current=${playing ? 'step' : undefined}
       data-flow=${row.flow} data-outcome=${outcome} aria-label=${eventLabel}>
       <div className="ct-line">
         <time dateTime=${instant?.toISOString()} title=${instant?.toISOString()}>${instant ? clock.format(instant) : '—'}</time>
@@ -106,7 +116,7 @@ export function TimelineEvent({ row, services, names, state, personal, compact, 
           onClick=${() => patch({ services: [connection.providerId] })}>
           <${ServiceMark} id=${connection.providerId} label=${label} /><bdi>${label}</bdi>
         </button>
-        ${request && html`<span className="ct-review-origin">
+        ${request && html`<span className="ct-review-origin" title=${request.connection.providerLabel}>
           <${request.source === 'inputs' ? FormInput : ShieldCheck} size=${14} aria-hidden="true" />${request.connection.providerLabel}
         </span>`}
         <span className="ct-operation" title=${row.flow === 'tool' ? row.entry.tool : labelOverride ? operation : undefined}>
@@ -124,6 +134,7 @@ export function TimelineEvent({ row, services, names, state, personal, compact, 
             title=${settingsTitle}>
             <${Settings2} size=${15} aria-hidden="true" />
           </a>`}
+          ${row.flow === 'decision' && chat}
         </div>`}
         <div className="ct-event-sub">
           ${row.flow === 'patch' ? html`
@@ -164,7 +175,7 @@ export function TimelineEvent({ row, services, names, state, personal, compact, 
             </button>
           `}
           ${row.flow === 'tool' && !row.summary && row.scopes.some(s => s.group === 'task') && row.entry.task_id && html`
-            <a className="ct-webhook-link" href=${'#' + entityPath(ROUTE.workTasks, row.entry.task_id)}>Task 열기</a>`}
+            <a className="ct-webhook-link" data-scope="task" href=${'#' + entityPath(ROUTE.workTasks, row.entry.task_id)}>Task 열기</a>`}
           ${row.flow === 'tool' && row.summary && html`<small>요약</small>`}
           ${row.flow === 'tool' && row.entry.duration_ms !== null && row.entry.duration_ms >= 0 && html`
             <small className="ct-runtime"><${Timer} size=${12} aria-hidden="true" />
@@ -176,7 +187,7 @@ export function TimelineEvent({ row, services, names, state, personal, compact, 
           ${compact && row.flow === 'tool' && !row.summary && html`
             <button type="button" className="ct-go" aria-expanded=${open}
               onClick=${() => toggle(row.id)}>${open ? '결과 닫기' : '결과 보기'}</button>`}
-          ${onKeeper && keeper !== null && html`<button type="button" className="ct-go" onClick=${() => onKeeper(keeper)}>대화 열기</button>`}
+          ${row.flow !== 'decision' && chat}
           ${onService && row.flow === 'tool' && !row.summary && html`<button type="button" className="ct-go" onClick=${() => onService(row)}>서비스별 보기</button>`}
         </div>
       </div>

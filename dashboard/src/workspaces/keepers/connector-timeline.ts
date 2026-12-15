@@ -302,7 +302,9 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     onSelection?.({ keepers: filters.keepers, services: filters.services })
   }, [filters.keepers, filters.services, onSelection])
   const later = useDeferredValue(filters)
-  const columnSelection = useMemo(() => ({ later, timeBasis }), [later, timeBasis])
+  const visibility = preferences?.view.webhooks
+  const columnSelection = useMemo(() => ({ later, timeBasis, visibility, hidePatches, hideRawTools }),
+    [later, timeBasis, visibility, hidePatches, hideRawTools])
   const scopes = useMemo(() => {
     const index = scopeIndex(rows)
     if (entry.scope && !index.has(entry.scope.key)) index.set(entry.scope.key, { scope: entry.scope, count: 0 })
@@ -421,7 +423,6 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     && (!filters.services?.length || filters.services.includes('webhook'))
     && (!pickedScopes.length || pickedScopes.some(s => s.webhook))
     && (filters.services?.length === 1 || (pickedScopes.length > 0 && pickedScopes.every(s => s.webhook)))
-  const visibility = preferences?.view.webhooks
   // Successful inbound receipts have their own operation. A rejection is a
   // separate operation and must remain selectable under the problems view.
   const successfulOnly = filters.outcome === 'succeeded' || filters.tool === 'receipt:webhook_in'
@@ -444,7 +445,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   }
   const reversedDates = filters.from && filters.to && filters.from > filters.to
   const active = hasFilters(filters)
-  const renderEvent = (row: TimelineRow) => html`<${TimelineEvent} key=${row.id} row=${row}
+  const renderEvent = (row: TimelineRow, playing = false) => html`<${TimelineEvent} key=${row.id} row=${row} playing=${playing}
     names=${accounts?.personal} services=${services} decisions=${decisions} personal=${personal} compact=${compact}
     state=${row.flow === 'tool' ? switches.get(row.entry.keeper)?.find(c => c.providerId === row.connection.providerId)?.state : undefined}
     renderResult=${renderResult} patch=${patch} onKeeper=${onKeeper} onService=${onService}
@@ -455,7 +456,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     더 보기 · ${remaining}건 남음
   </button>`
   const feed = mode !== 'stream' && shown.length > 0 ? html`
-        <${TimelineColumns} rows=${shown} mode=${mode} scale=${scale} accounts=${accounts}
+        <${TimelineColumns} rows=${shown} mode=${mode} scale=${scale} accounts=${accounts} workKey=${selectionKey}
           selection=${columnSelection} all=${matching} revealThrough=${(index: number) => setLimit(n => Math.max(n, index + 1))}
           onKeeper=${(name: string) => patch({ keepers: [name] })}
           onProvider=${(id: string) => patch({ services: [id] })} render=${renderEvent} more=${more}

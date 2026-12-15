@@ -28,7 +28,10 @@
 .ct-decision :is(p, ul, ol) { margin-block: 4px; }
 .ct-decision :is(.ct-prose, .ct-context) { line-height: 1.65; }
 .ct-decision .ct-context { margin-bottom: 10px; color: var(--ct-muted); font-size: var(--fs-13); }
-.ct-decision legend { padding: 0; font-size: var(--fs-16); font-weight: 650; max-width: 100%; }
+.ct-question .ct-context { margin-block: 8px 4px; }
+.ct-decision legend { padding: 0; font-size: var(--fs-16); font-weight: 650; max-width: 100%; word-break: keep-all; }
+.ct-decision :is(p, bdi, label) { word-break: keep-all; overflow-wrap: anywhere; }
+.ct-decision .kp-block-sublabel + button { margin-inline-start: 10px; vertical-align: middle; }
 .ct-decision legend small { white-space: nowrap; margin-inline-start: 8px; font-weight: 500; }
 .ct-decision .ct-question + .ct-question { margin-top: 16px; }
 .ct-answers { margin: 12px 0; border-block: 1px solid var(--ct-rule); }
@@ -73,28 +76,35 @@
   .ct-choice-description { margin: 6px 8px 6px 0; }
 }
 @media (prefers-reduced-motion: reduce) { .ct-answer { transition: none; } }
-.ct-write, .ct-decision .ct-submit, .ct-decision-meta, .ct-submit button, .ct-decision-meta a {
+.ct-write, .ct-decision .ct-submit, .ct-approval-actions, .ct-decision-meta, .ct-submit button, .ct-decision-meta a {
   display: flex; gap: 8px; align-items: center; flex-wrap: wrap; min-width: 0;
 }
 .ct-write, .ct-decision .ct-submit { align-items: flex-end; }
-.ct-decision .ct-submit { margin-top: 12px; justify-content: flex-end; }
+.ct-decision .ct-submit { padding-top: 16px; justify-content: flex-end; gap: 10px; }
+.ct-approval-actions { justify-content: flex-end; }
+.ct-approval-actions button, .ct-submit > button { gap: 6px; white-space: nowrap; }
 .ct-decision .ct-submit > span { margin-right: auto; color: var(--ct-muted); font-size: var(--fs-13); align-self: center; }
-.ct-submit label, .ct-write label { flex: 1 1 min(11rem, 100%); min-width: 0; }
+.ct-submit label, .ct-write label { flex: 1 1 min(9rem, 100%); min-width: 0; }
 .ct-decision :is(textarea, input) {
   display: block; width: 100%; margin-top: 4px; color: var(--ct-ink); font-size: var(--fs-14); resize: vertical;
 }
-.ct-write button, .ct-submit button { min-height: 36px; font-size: var(--fs-13); }
+.ct-write button, .ct-submit button { min-height: 40px; font-size: var(--fs-13); }
+.ct-submit label input { min-height: 40px; }
 .ct-submit [data-action="send"], .ct-submit [data-action="allow"] {
   background: var(--info-fg); border-color: var(--info-fg); color: var(--bg-1); font-weight: 650;
 }
 .ct-submit [data-action="deny"] { color: var(--err-fg); }
 .ct-submit button:disabled { opacity: .5; }
-.ct-decision-meta { margin-top: 15px; gap: 12px; }
+.ct-cell .ct-decision .ct-submit :is([data-action="send"], [data-action="allow"]) {
+  background: var(--fg-1); color: var(--bg-1); border-color: transparent;
+}
+.ct-cell .ct-decision .ct-submit :is([data-action="send"], [data-action="allow"]):enabled:hover { background: var(--info-fg); }
+.ct-decision-meta { margin-top: 10px; gap: 4px 12px; }
 .ct-decision-meta code { margin-left: auto; font-size: var(--fs-12); }
 .ct-decision .ct-skip { border-color: transparent; color: var(--ct-muted); background: transparent; }
 .ct-decision .ct-skip[aria-pressed="true"] { color: var(--info-fg); background: var(--ct-active); }
 .ct-decision .ct-progress { height: 4px; width: 4rem; accent-color: var(--info-fg); margin-inline-end: 8px; vertical-align: middle; }
-.ct-decision-meta a { color: var(--info-fg); gap: 2px; }
+.ct-decision-meta a { color: var(--info-fg); gap: 4px; white-space: nowrap; min-height: 28px; }
 .ct-decision-meta code { overflow-wrap: anywhere; }
 .ct-feedback { display: flex; gap: 8px; align-items: center; color: var(--ok-fg); font-size: var(--fs-13); }
 .ct-feedback[role="alert"] { color: var(--warn-fg); }
@@ -138,11 +148,11 @@
   display: grid; grid-template-columns: minmax(0, 30%) minmax(0, 1fr);
   gap: 10px; align-items: baseline; border-block-start: 1px solid var(--ct-rule); padding: 8px 0;
 }
-.ct-gate-args dt { color: var(--ct-muted); display: flex; gap: 1px 6px; flex-wrap: wrap; align-items: baseline; }
+.ct-gate-args dt { color: var(--ct-muted); display: flex; gap: 2px 6px; flex-wrap: wrap; align-items: baseline; word-break: keep-all; }
 .ct-gate-args dt code { font-size: var(--fs-12); }
 .ct-gate-args dd { margin: 0; white-space: pre-wrap; line-height: 1.55; min-width: 0; }
 .ct-gate-args + details summary { color: var(--ct-muted); font-size: var(--fs-13); }
-@container ct-decision (max-width: 19rem) {
+@container ct-decision (max-width: 16rem) {
   .ct-gate-args dl > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
 }
 
@@ -154,8 +164,26 @@
   color: var(--info-fg); font-size: var(--fs-15,15px); font-weight: 650;
 }
 .ct-gate-args[data-preview="slack"] [data-field="text"] dd { font-size: var(--fs-14); }
+.ct-gate-args[data-preview="slack"] dl > :is([data-field="channel"], [data-field="channel_id"]) {
+  display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; padding-bottom: 4px;
+}
+.ct-gate-args[data-preview="slack"] dl > [data-field="text"] { padding-top: 0; }
+.ct-gate-args[data-preview="slack"] [data-field="text"] dt {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+}
 .ct-gate-args[data-preview="slack"] :is([data-field="channel"], [data-field="channel_id"], [data-field="text"]) dt {
   font-size: var(--fs-12); margin-bottom: 3px;
 }
 .ct-gate-args[data-preview="slack"] :is([data-field="channel"], [data-field="channel_id"], [data-field="text"]) dt code { display: none; }
 .ct-gate-method { display: block; margin-top: 6px; font-family: var(--font-mono); }
+@container ct-decision (min-width: 21rem) {
+  .ct-decision-form > strong, .ct-question legend { font-size: var(--fs-16); line-height: 1.4; }
+  .ct-answers { margin-block: 14px; }
+  .ct-answer > button { padding-block: 12px; }
+}
+@container ct-decision (max-width: 21rem) {
+  .ct-decision .ct-submit label { flex-basis: 100%; }
+  .ct-approval-actions { width: 100%; }
+  .ct-approval-actions button { flex: 1 0 auto; justify-content: center; }
+  .ct-answers .ct-choice-description { margin-block-start: 0; }
+}

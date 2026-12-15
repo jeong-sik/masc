@@ -605,7 +605,9 @@
 
         li.appendChild(meta);
         li.appendChild(body);
-        if (item.source && /^https:\/\/mediahub\.seoul\.go\.kr\/archives\/[0-9]+$/.test(item.source.url)
+        // The station stores only article links that match the publisher's
+        // own pattern. The page checks just the scheme before linking.
+        if (item.source && typeof item.source.url === "string" && item.source.url.startsWith("https://")
             && Number.isFinite(item.source.published_at)) {
           const source = document.createElement("a");
           source.className = "script-title";

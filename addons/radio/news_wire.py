@@ -27,14 +27,21 @@ class Feed:
     url: str
     label: str
     lifetime: int
+    # Only links of this shape become leads, and only these pages are read.
+    article: re.Pattern[str]
+    # The publisher's name after the headline in the page's og:title.
+    page_title_suffix: str
 
 
+SEOUL_ARTICLE = re.compile(r"https://mediahub\.seoul\.go\.kr/archives/[0-9]+")
 # The operator selects publishers, never a URL supplied by a listener or Keeper.
 FEEDS = {
-    "seoul": Feed("https://mediahub.seoul.go.kr/news/rss/", "내 손안에 서울", 24 * 3600),
-    "seoul-culture": Feed("https://mediahub.seoul.go.kr/news/rss/06", "내 손안에 서울 문화", 72 * 3600),
+    "seoul": Feed("https://mediahub.seoul.go.kr/news/rss/", "내 손안에 서울", 24 * 3600, SEOUL_ARTICLE, ""),
+    "seoul-culture": Feed("https://mediahub.seoul.go.kr/news/rss/06", "내 손안에 서울 문화", 72 * 3600,
+                          SEOUL_ARTICLE, ""),
+    "yonhap-politics": Feed("https://www.yna.co.kr/rss/politics.xml", "연합뉴스", 24 * 3600,
+                            re.compile(r"https://www\.yna\.co\.kr/view/AKR[0-9]{17}"), " | 연합뉴스"),
 }
-ARTICLE = re.compile(r"https://mediahub\.seoul\.go\.kr/archives/[0-9]+")
 CONFIG = "news-feeds.json"
 
 
@@ -112,7 +119,7 @@ def parse_feed(key: str, raw: bytes, now: float, *, include_inactive=False) -> l
     latest = {}
     for item in root.iterfind("./channel/item"):
         url = (item.findtext("link") or "").strip()
-        if not ARTICLE.fullmatch(url):
+        if not publisher.article.fullmatch(url):
             continue
         try:
             at = parsedate_to_datetime((item.findtext("pubDate") or "").strip())
@@ -202,12 +209,13 @@ class _ArticleHead(HTMLParser):
                 self.meta[key] = value
 
 
-def article_summary(raw: bytes, title: str, url: str) -> str:
+def article_summary(raw: bytes, title: str, url: str, title_suffix: str) -> str:
     head = _ArticleHead()
     head.feed(raw.decode("utf-8-sig"))
     head.close()
     title = " ".join(title.split())
-    if head.meta.get("og:url") != url or plain(head.meta.get("og:title"), 140) != title:
+    page_title = (head.meta.get("og:title") or "").removesuffix(title_suffix)
+    if head.meta.get("og:url") != url or plain(page_title, 140) != title:
         raise ValueError("Article changed since intake")
     summary = plain(head.meta.get("og:description"), 1200)
     if summary == title or "<" in summary or ">" in summary:
@@ -217,10 +225,11 @@ def article_summary(raw: bytes, title: str, url: str) -> str:
 
 async def read_summary(item: dict) -> str:
     url = item["source"]["url"]
-    if not ARTICLE.fullmatch(url) or item["source"]["source_id"] not in FEEDS:
+    publisher = FEEDS.get(item["source"]["source_id"])
+    if publisher is None or not publisher.article.fullmatch(url):
         raise ValueError("No supported publisher for this article")
     raw = await _publisher_bytes(url)
-    return await asyncio.to_thread(article_summary, raw, item["title"], url)
+    return await asyncio.to_thread(article_summary, raw, item["title"], url, publisher.page_title_suffix)
 
 
 class PublisherPreviews:

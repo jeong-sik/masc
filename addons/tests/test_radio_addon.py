@@ -23,7 +23,7 @@ for p in (TESTS_DIR, ADDONS, RADIO_DIR):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from air import AirEngine, LocalPlayback
+from air import AirEngine, LocalPlayback, THREAD_HISTORY_TURNS
 from models import (
     AskState,
     ControlCommand,
@@ -6061,6 +6061,50 @@ models = ["runtime", "eleven_flash_v2_5"]
         redacted = (await status())["active_shift"]["previous_show_handover"]["panel_recap"]
         self.assertEqual((redacted["questions_started"], redacted["answers_started"]), (1, 0))
         self.assertIsNone(redacted["last_exchange"])
+
+    async def test_panel_opening_survives_followups_but_never_overrides_consent(self):
+        async def status():
+            result = await self._call_keeper("host-a", "radio_status", {"channel": "main"})
+            return result["structuredContent"]["channel"]
+
+        self.disable_auto_dj()
+        opening = await self.air.speak(actor="host-a", channel="main", consent=True,
+                                       ask_guest="guest-c", text="What made you stay?", question="Opening")
+        reply = await self.answer_panel(opening)
+        self.assertIsNone((await status())["panel_opening"])
+        await self.finish_current()
+        self.assertIsNone((await status())["panel_opening"])
+        await self.finish_current()
+        expected = {"thread_id": opening["panel_ask"]["thread_id"], "host": "host-a", "guest": "guest-c",
+                    "question": opening["voice_segment"]["text"], "answer": reply["text"]}
+        for i in range(THREAD_HISTORY_TURNS // 2 + 1):
+            turn = await self._prepared_followup(opening, question=f"Follow-up {i}?")
+            await self.answer_panel(turn)
+            await self.finish_current()
+            await self.finish_current()
+        current = await self._prepared_followup(opening, question="Still true?")
+        channel = await status()
+        self.assertNotIn(reply["id"], [s["id"] for s in channel["panel_thread"]])
+        self.assertEqual(channel["panel_opening"], expected)
+        self.assertEqual((await self._panel_inbox_entry(current))["panel_opening"], expected)
+        self.assertNotIn("panel_opening", await self._panel_inbox_entry(current, history=False))
+        await self.air.panel_withdraw(actor="guest-c", ask_id=opening["panel_ask"]["ask_id"])
+        self.assertIsNone((await status())["panel_opening"])
+        self.assertIsNone((await self._panel_inbox_entry(current))["panel_opening"])
+
+    async def test_panel_opening_excludes_cut_answers_and_other_channels(self):
+        self.disable_auto_dj()
+        first = await self.ask_without_track()
+        await self.answer_panel(first)
+        cut = await self.finish_current()
+        self.now += 1
+        self.store.finish_segment(cut["id"], SegmentStatus.SKIPPED, self.now)
+        self.assertIsNone(self.store.panel_opening("main", first["panel_ask"]["thread_id"]))
+        fresh = await self.ask_without_track()
+        await self.answer_panel(fresh)
+        await self.finish_current()
+        await self.finish_current()
+        self.assertIsNone(self.store.panel_opening("cinema", fresh["panel_ask"]["thread_id"]))
 
     async def test_panel_thread_keeps_a_continuous_programme_conversation_past_the_hour(self):
         self.cfg_path.write_text(MULTI_CHANNEL_TOML.split("  [[channels.shows]]", 1)[0])

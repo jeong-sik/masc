@@ -118,6 +118,11 @@ participating Keepers through Patchbay cables.
   one conversation and switches when another conversation's answer airs.
   It is empty while the slot has no exchange, except that a continuous
   programme keeps the previous slot's conversation while it can be continued.
+  Both the channel and each inbox question with history requested carry
+  `panel_opening` for that thread. The first question and answer remain
+  available alongside recent turns, even after the opening scrolls out.
+  This field is null until both voices finish on air. It stays null after
+  interruption or withdrawal of the opening. Later answers cannot replace it.
   A started clip gives no guarantee of playback on a listener's device.
   A handover in `channel.active_shift.previous_show_handover` also includes
   the preceding slot's `panel_recap` for review.

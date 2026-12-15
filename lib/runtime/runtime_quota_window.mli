@@ -88,8 +88,10 @@ val note_observed_exhausted_at : now:float -> scope:scope -> source:refusal -> u
     rest and tells whether a held entry has passed, so a caller that already
     holds the moment (a test, a replay of a captured answer) should not be
     forced to re-read it. A delayed refusal cannot replace a newer observation.
-    A stated reset covers observations strictly before it even after a read
-    has pruned the window. *)
+    While the scope is live, reading at expiry preserves the cutoff for
+    delayed publishers. A refusal from before a declared reset or the end
+    of a usage read's rest cannot restart it. A refusal observed exactly
+    at the cutoff may start a fresh rest. *)
 
 val note_succeeded : scope:scope -> unit
 (** A call on [scope] got through, so an observation recorded by

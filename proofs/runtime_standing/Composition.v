@@ -609,3 +609,119 @@ Proof.
 Qed.
 End Walk.
 End Visit.
+
+(** The quota table prunes entries on reads. An in-flight publisher
+    keeps its interned key alive. Its next write compares against the
+    same entry whether that entry is resting or already retired. *)
+Module QuotaRead.
+Section History.
+Context {T : Type} (lt : T -> T -> bool).
+Inductive window :=
+| Stated (until : T)
+| Observed (stamp until : T) (usage : bool).
+Definition deadline w :=
+  match w with Stated t | Observed _ t _ => t end.
+Inductive entry := Clear | Active (w : window) | Expired (w : window).
+Definition latest e :=
+  match e with Clear => None | Active w | Expired w => Some w end.
+Definition read now e :=
+  match e with
+  | Active w => if lt now (deadline w) then e else Expired w
+  | Clear | Expired _ => e
+  end.
+Definition current e :=
+  match e with Active w => Some w | Clear | Expired _ => None end.
+
+Definition accepts last_answer previous stamp usage :=
+  Scope.after_answer lt last_answer stamp &&
+  match previous with
+  | None => true
+  | Some (Stated until) => W.eligible lt (Some until) stamp
+  | Some (Observed n until measured) =>
+    W.eligible lt (Some n) stamp &&
+    (if measured && negb usage then W.eligible lt (Some until) stamp else true)
+  end.
+
+Inductive change :=
+| Inspect (now : T)
+| Record_reset (until : T)
+| Record_observation (last_answer : option T) (stamp until : T) (usage : bool)
+| Answer (stamp : T)
+| Settle (same_payment : bool).
+Definition step e c :=
+  match c with
+  | Inspect now => read now e
+  | Record_reset until =>
+    match latest e with
+    | None => Active (Stated until)
+    | Some (Stated n | Observed n _ _) =>
+      if lt n until then Active (Stated until) else e
+    end
+  | Record_observation last n until usage =>
+    if accepts last (latest e) n usage then Active (Observed n until usage) else e
+  | Answer stamp =>
+    match latest e with
+    | Some (Observed n _ _) => if lt stamp n then e else Clear
+    | _ => e
+    end
+  | Settle same_payment => if same_payment then Clear else e
+  end.
+
+Theorem pruning_keeps_order now e :
+  latest (read now e) = latest e.
+Proof.
+  destruct e; simpl; [|destruct (lt now (deadline w))|]; reflexivity.
+Qed.
+
+Lemma write_congruent e e' c :
+  latest e = latest e' -> latest (step e c) = latest (step e' c).
+Proof.
+  intro E. destruct c; simpl; [now rewrite !pruning_keeps_order| | | |].
+  - rewrite E. destruct (latest e') as [[t|t u usage]|] eqn:F;
+      try destruct (lt t until); congruence.
+  - rewrite E. destruct (accepts _ _ _ _); auto.
+  - rewrite E. destruct (latest e') as [[|n]|] eqn:F; [|destruct (lt stamp n)|]; congruence.
+  - destruct same_payment; auto.
+Qed.
+
+Theorem read_independent before after e now :
+  latest (fold_left step (before ++ Inspect now :: after) e) =
+  latest (fold_left step (before ++ after) e).
+Proof.
+  rewrite !fold_left_app. simpl.
+  assert (Suffix : forall xs a b, latest a = latest b ->
+    latest (fold_left step xs a) = latest (fold_left step xs b)).
+  { induction xs as [|c xs IH]; intros a b H; simpl; [assumption|].
+    apply IH, write_congruent, H. }
+  apply Suffix, pruning_keeps_order.
+Qed.
+
+Theorem declared_reset until earlier later :
+  lt until until = false -> lt earlier until = true ->
+  let e := read until (Active (Stated until)) in
+  current e = None /\
+  current (step e (Record_observation None earlier later false)) = None /\
+  current (step e (Record_observation None until later false)) =
+    Some (Observed until later false).
+Proof. intros E Earlier. cbv. rewrite !E, Earlier. repeat split. Qed.
+
+Theorem measured_reset stamp until earlier later :
+  lt until until = false -> lt until stamp = false -> lt earlier until = true ->
+  let e := read until (Active (Observed stamp until true)) in
+  current e = None /\
+  current (step e (Record_observation None earlier later false)) = None /\
+  current (step e (Record_observation None until later false)) =
+    Some (Observed until later false).
+Proof.
+  intros E Starts Earlier. cbv. rewrite !E, Starts, Earlier.
+  destruct (lt earlier stamp); repeat split.
+Qed.
+End History.
+
+Theorem erased_stamp_mutant :
+  let delayed := @Record_observation nat None 10 910 false in
+  let e := read Nat.ltb 12 (Active (Stated 12)) in
+  current (step Nat.ltb e delayed) = None /\
+  current (step Nat.ltb Clear delayed) = Some (Observed 10 910 false).
+Proof. split; reflexivity. Qed.
+End QuotaRead.

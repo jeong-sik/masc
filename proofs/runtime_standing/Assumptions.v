@@ -51,6 +51,10 @@ Print Assumptions Composition.Return.wait_projection.
 Print Assumptions Composition.Return.overlapping_deadlines.
 Print Assumptions Waits.mixed_wait.
 Print Assumptions Composition.Return.mixed_deadlines.
+Print Assumptions Composition.QuotaRead.read_independent.
+Print Assumptions Composition.QuotaRead.declared_reset.
+Print Assumptions Composition.QuotaRead.measured_reset.
+Print Assumptions Composition.QuotaRead.erased_stamp_mutant.
 Print Assumptions Composition.Scope.remember_later.
 Print Assumptions Composition.Scope.delayed_refusal.
 Print Assumptions Composition.Scope.answer_and_refusal.

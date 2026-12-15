@@ -801,18 +801,30 @@ let deliver_to_keeper_classified ~(config : Workspace.config) ~now ?happened_at
           keeper_event_stimulus ~now ~wake ~operator_authority ~outcome
             envelope
         in
+        let module Intake = Keeper_registry_event_queue in
         let answer =
           try
-            Keeper_registry_event_queue.enqueue_stimulus_once_durable_result
-              ~not_before ~base_path keeper_name stimulus
+            (* Preserve carry and tick timing. Only a direct authenticated
+               webhook with an immediate wake can ask for a panel fork. *)
+            let claim =
+              match wake, Lane_webhook_ingress_store.source_event_ids envelope with
+              | (Patchbay_first_class.Wake_now | Wake_steer), [event] ->
+                Keeper_fork_workspace.offer_panel ~base_path ~keeper:keeper_name ~event
+              | (Wake_now | Wake_steer | Wake_at_tick | Wake_carry), _ ->
+                (fun () -> Ok None)
+            in
+            Intake.enqueue_or_claim_once_durable_result
+              ~not_before ~base_path keeper_name ~claim stimulus
           with
           | Eio.Cancel.Cancelled _ as exn -> raise exn
           | exn ->
-              Keeper_registry_event_queue.Stimulus_storage_error
-                (Printexc.to_string exn)
+              Intake.Ordinary (Stimulus_storage_error (Printexc.to_string exn))
         in
         match answer with
-        | Keeper_registry_event_queue.Stimulus_enqueued ->
+        | Claimed runner ->
+            Keeper_fork_runner.pulse runner;
+            answered (Delivery_delivered { row_id = Some stimulus.post_id })
+        | Ordinary Stimulus_enqueued ->
             Log.Keeper.debug
               "patchbay_runtime: event queued keeper=%s cable=%s event=%s wake=%s"
               keeper_name cable_id event_id
@@ -833,20 +845,20 @@ let deliver_to_keeper_classified ~(config : Workspace.config) ~now ?happened_at
                    keeper=%s cable=%s event=%s: %s"
                   keeper_name cable_id event_id (Printexc.to_string exn));
             delivered
-        | Keeper_registry_event_queue.Stimulus_already_present ->
-            (* The Keeper's queue holds this event, or a turn already took it. The
+        | Ordinary Stimulus_already_present ->
+            (* The Keeper's queue, a fork, or an earlier turn took the event. The
                row there keeps the wake it came with. *)
             Log.Keeper.debug
               "patchbay_runtime: event already delivered keeper=%s cable=%s \
                event=%s"
               keeper_name cable_id event_id;
             answered (Delivery_already_held { row_id = stimulus.post_id })
-        | Keeper_registry_event_queue.Stimulus_shutdown_reserved operation_id ->
+        | Ordinary (Stimulus_shutdown_reserved operation_id) ->
             refused
               (Settled
                  (Keeper_registry_event_queue.shutdown_reserved_detail
                     operation_id))
-        | Keeper_registry_event_queue.Stimulus_storage_error detail ->
+        | Ordinary (Stimulus_storage_error detail) ->
             refused (Keeper_retryable detail))
 
 let deliver_to_keeper ~config ~now ?happened_at ?outcome ~keeper_name ~wake
@@ -1393,7 +1405,15 @@ let took_event ~(config : Workspace.config) ~not_before
               | None -> false)
             (Keeper_event_queue.to_list queue)
     in
-    queued
+    let forked () =
+      Lane_webhook_ingress_store.is_event_id envelope.event_id &&
+      match Eio_guard.run_in_systhread ~label:"patchbay-fork-receipt" (fun () ->
+          Keeper_fork_workspace.panel_claimed ~base_path ~keeper:keeper_name
+            ~event:envelope.event_id) with
+      | Ok held -> held
+      | Error detail -> unread ~keeper_name ~what:"fork" detail
+    in
+    queued || forked ()
     ||
     match
       Keeper_reaction_ledger.event_queue_delivery_seen_for_source_strict_result

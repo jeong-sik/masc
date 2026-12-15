@@ -1,0 +1,205 @@
+module Runner = Keeper_fork_runner
+module Fork = Keeper_fork
+module Store = Keeper_fork_store
+
+type wire =
+  { keeper : string; event : string; installation : string; output : string
+  ; channel : string option }
+
+type snapshot =
+  { invitation : Fork.invitation
+  ; context : string
+  ; review : bool
+  }
+
+type rejection = Before_effect of string | Unknown of string
+type decision = Accept of string | Decline of string
+let ( let* ) = Result.bind
+let ( let+ ) result f = Result.map f result
+let check valid why = if valid then Ok () else Error why
+
+let json text =
+  match Yojson.Safe.from_string text with
+  | value -> Ok value
+  | exception Yojson.Json_error _ -> Error "invalid JSON in the panel decision or delivery"
+;;
+
+let fields = function
+  | `Assoc pairs ->
+    let names = List.map fst pairs in
+    let+ () = check (List.length names = List.length (List.sort_uniq String.compare names))
+        "duplicate panel field" in
+    pairs
+  | _ -> Error "expected a panel object"
+;;
+
+let field pairs key =
+  List.assoc_opt key pairs |> Option.to_result ~none:("missing panel field " ^ key)
+;;
+
+let text pairs key =
+  match List.assoc_opt key pairs with
+  | Some (`String s) when String.is_valid_utf_8 s && String.trim s <> "" -> Ok s
+  | _ -> Error ("invalid panel field " ^ key)
+;;
+
+let object_at pairs name = let* value = field pairs name in fields value
+
+let matches pairs expected =
+  let ok (k,v) = List.assoc_opt k pairs = Some (`String v) in
+  check (List.for_all ok expected) "radio delivery does not match this invitation"
+;;
+
+let wire ~keeper ~installation ~output ~event ~body =
+  let parse () =
+    let* body = json body in
+    let* delivery = fields body in
+    let* _ = text delivery "delivery_id" in
+    let* payload = object_at delivery "payload" in
+    let* () = matches payload ["kind", "radio_panel_ask"] in
+    let+ channel = if List.mem_assoc "channel" payload
+      then Result.map Option.some (text payload "channel") else Ok None in
+    {keeper; installation; output; event; channel}
+  in
+  Result.to_option (parse ())
+;;
+
+let inbox w = `Assoc ["webhook_event_id", `String w.event]
+
+let identity w (p : Fork.invitation) =
+  ["installation",w.installation; "output",w.output; "guest",w.keeper;
+   "webhook_event_id",w.event; "ask_id",p.ask; "channel",p.channel_id; "thread_id",p.thread]
+;;
+
+let address w delivery =
+  let* channel_id = text delivery "channel" in
+  let* ask = text delivery "ask_id" in
+  let* thread = text delivery "thread_id" in
+  let* () = check (Option.fold ~none:true ~some:(String.equal channel_id) w.channel)
+      "the original radio channel changed" in
+  let* () = matches delivery
+      ["installation",w.installation; "output",w.output; "guest",w.keeper; "webhook_event_id",w.event] in
+  Ok (channel_id, ask, thread)
+;;
+
+let snapshot w content =
+  let* delivery = fields content in
+  let* channel_id, ask, thread = address w delivery in
+  let* () = matches delivery ["state", "open"] in
+  let* revision = text delivery "question_revision" in
+  let* question = object_at delivery "question" in
+  let* () = check (not (List.mem_assoc "reply_script" delivery || List.mem_assoc "reply_script" question))
+      "there is already a script for this invitation" in
+  let* () = matches question
+      ["ask_id",ask; "guest",w.keeper; "channel",channel_id; "thread_id",thread] in
+  let* _ = text question "host_text" in
+  let* _ = text question "question" in
+  let* review = match List.assoc_opt "reply_review_required" question with
+    | Some (`Bool b) -> Ok b
+    | _ -> Error "missing review requirement" in
+  let invitation : Fork.invitation =
+    {installation=w.installation; output=w.output; event=w.event; ask; channel_id; thread; revision} in
+  Ok {invitation; context=Yojson.Safe.to_string (`Assoc question); review}
+;;
+
+(* The model cannot choose an address, relax editorial review, grant any
+   further sharing, or introduce a call to a second participant. *)
+let decision text_body =
+  let* value = json text_body in
+  let* args = fields value in
+  match List.assoc_opt "decision" args with
+  | Some (`String "accept") when List.length args = 3 && List.assoc_opt "consent" args = Some (`Bool true) ->
+    let+ line = text args "text" in Accept line
+  | Some (`String "decline") when List.length args = 2 ->
+    let+ reason = text args "reason" in Decline reason
+  | _ -> Error "panel decision lacks consent or contains unsupported arguments"
+;;
+
+let arguments {invitation=p; review; _} choice =
+  let response = match choice with
+    | Decline reason -> ["decision",`String "decline"; "reason",`String reason]
+    | Accept line -> ["decision",`String "accept"; "consent",`Bool true; "text",`String line]
+                     @ (if review then ["submit_for_review",`Bool true] else []) in
+  `Assoc (["webhook_event_id",`String p.event; "ask_id",`String p.ask;
+          "question_revision",`String p.revision] @ response)
+;;
+
+let evidence (p : Fork.invitation) state more =
+  Yojson.Safe.to_string (`Assoc
+      (["state",`String state; "ask_id",`String p.ask; "webhook_event_id",`String p.event] @ more))
+;;
+
+let confirmation w {invitation=p; review; _} choice payload =
+  let* reply = fields payload in
+  let* acknowledged = object_at reply "panel_delivery" in
+  let* () = matches acknowledged (("question_revision",p.revision) :: identity w p) in
+  let* () = matches reply ["channel",p.channel_id] in
+  let thread = ["ask_id",p.ask; "thread_id",p.thread] in
+  match choice with
+  | Decline _ ->
+    let+ () = matches reply (("state","declined") :: thread) in evidence p "declined" []
+  | Accept _ when review ->
+    let* () = matches reply ["state","in_review"; "panel_ask_id",p.ask; "author",w.keeper] in
+    let* script = text reply "script_id" in
+    (match List.assoc_opt "revision" reply with
+     | Some (`Int n) when n > 0 ->
+       Ok (evidence p "in_review" ["script_id",`String script; "revision",`Int n])
+     | _ -> Error "invalid script revision")
+  | Accept _ ->
+    let* () = matches reply (("state","answered") :: thread) in
+    let* segment = object_at reply "segment" in
+    let* () = matches segment ["speaker",w.keeper; "thread_id",p.thread; "channel",p.channel_id; "kind","voice"] in
+    let* () = check (List.assoc_opt "is_panel" segment = Some (`Bool true)) "unconfirmed panel segment" in
+    let+ id = text segment "id" in
+    (* The worker may still have to play the recording. *)
+    evidence p "recorded" ["segment_id",`String id]
+;;
+
+let issue w snapshot choice send () =
+  match send (arguments snapshot choice) with
+  | Error (Before_effect why) -> Runner.Not_applied why
+  | Error (Unknown why) -> Runner.Unconfirmed why
+  | Ok reply ->
+    match confirmation w snapshot choice reply with
+    | Ok receipt -> Runner.Confirmed receipt
+    | Error why -> Runner.Unconfirmed why
+;;
+
+let original w (row : Store.row) =
+  match row.input.source with
+  | Panel p when String.equal row.input.keeper w.keeper && String.equal p.event w.event
+                 && String.equal p.output w.output && String.equal p.installation w.installation ->
+    Ok p
+  | Thought _ | Panel _ -> Error "wrong invitation owner"
+;;
+
+let prepare w row ~read ~compute ~send =
+  let plan () =
+    let* p = original w row in
+    let* current = read () in
+    let* now = snapshot w current in
+    let* () = check (now.invitation = p) "question changed before the model ran" in
+    let* draft = compute () in
+    let+ choice = decision draft.Fork.text in
+    Runner.Authorized_effect (draft, issue w now choice send)
+  in
+  match plan () with Ok result -> result | Error why -> Runner.Failed why
+;;
+
+let closure_evidence w row payload =
+  let closed () =
+    let* p = original w row in
+    let* delivery = fields payload in
+    let* () = matches delivery (identity w p) in
+    let* channel, _, _ = address w delivery in
+    let* () = check (String.equal channel p.channel_id) "wrong radio channel" in
+    let* state = text delivery "state" in
+    match state with
+    | "answered" ->
+      let+ segment = text delivery "reply_segment_id" in
+      evidence p state ["segment_id",`String segment]
+    | "declined" | "withdrawn" | "expired" -> Ok (evidence p state [])
+    | _ -> Error "invitation still open or unavailable"
+  in
+  Result.to_option (closed ())
+;;

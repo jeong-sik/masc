@@ -4726,6 +4726,8 @@ class AirEngine:
                 raise ValueError("Declining a panel ask must not include consent=true, spoken text, or callout_guest")
             clean_reason = plain(reason, 160) if reason else "passed"
             with self.store.transaction():
+                if revalidate_invitation is not None:
+                    revalidate_invitation()
                 ok = self.store.resolve_panel_ask(
                     aid, AskState.DECLINED, decline_reason=clean_reason, now=ts
                 )
@@ -4801,10 +4803,13 @@ class AirEngine:
             if approval is None:
                 if not submit_for_review:
                     raise ValueError("Send submit_for_review=true to share this draft with the editor, or decline")
-                draft = self.scripts.submit_reply(
-                    ask, words, ts, callout_guest=clean_callout, backchannel=backchannel,
-                    share_for_review=share_for_review, sources=sources,
-                )
+                with self.store.transaction():
+                    if revalidate_invitation is not None:
+                        revalidate_invitation()
+                    draft = self.scripts.submit_reply(
+                        ask, words, ts, callout_guest=clean_callout, backchannel=backchannel,
+                        share_for_review=share_for_review, sources=sources,
+                    )
                 if mark_effect is not None:
                     mark_effect()
                 return draft

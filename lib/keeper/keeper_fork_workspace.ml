@@ -1,13 +1,23 @@
 module Paths = Set_util.StringMap
 module Path = Keeper_registry_types.Registry_base_path
 
-type cell = Keeper_fork_runner.t option Atomic.t
+type claim = unit -> (Keeper_fork_runner.t option, string) result
+type offer = runner:Keeper_fork_runner.t -> keeper:string -> event:string -> claim
+type cell = (Keeper_fork_runner.t * offer option) option Atomic.t
 
 let cells : cell Paths.t Atomic.t = Atomic.make Paths.empty
 let key path = Path.to_string (Path.of_input_exn path)
 
-let find ~base_path =
+let installed ~base_path =
   Option.bind (Paths.find_opt (key base_path) (Atomic.get cells)) Atomic.get
+;;
+
+let find ~base_path = Option.map fst (installed ~base_path)
+
+let offer_panel ~base_path ~keeper ~event =
+  match installed ~base_path with
+  | Some (runner, Some offer) -> offer ~runner ~keeper ~event
+  | None | Some (_, None) -> (fun () -> Ok None)
 ;;
 
 let panel_claimed ~base_path ~keeper ~event =
@@ -17,7 +27,7 @@ let panel_claimed ~base_path ~keeper ~event =
   |> Result.map_error Keeper_fork_store.describe
 ;;
 
-let start ~sw ~base_path ~prepare hooks =
+let start ?offer ~sw ~base_path ~prepare hooks =
   Eio.Switch.check sw;
   let path = key base_path in
   let cell = Atomic.make None in
@@ -43,7 +53,7 @@ let start ~sw ~base_path ~prepare hooks =
         Eio.Switch.check sw;
         Eio.Switch.on_release sw remove;
         let runner = Keeper_fork_runner.start ~sw store hooks in
-        Atomic.set cell (Some runner);
+        Atomic.set cell (Some (runner, offer));
         Ok runner
     with exn ->
       let bt = Printexc.get_raw_backtrace () in

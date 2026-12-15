@@ -275,6 +275,13 @@ let use t ~write f =
 
 let store_path directory = Filename.concat directory "keeper-forks.sqlite3"
 
+let exists ~directory =
+  guard (fun () ->
+    match Unix.lstat (store_path directory) with
+    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok false
+    | _ -> Ok true)
+;;
+
 let open_store ~directory =
   guard (fun () ->
     let path = store_path directory in

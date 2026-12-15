@@ -2320,6 +2320,11 @@ id = "cinema" """))
         result = await self.worker.call("lane_call", reply)
         self.assertFalse(result["isError"], result)
         self.assertEqual(result["structuredContent"]["state"], "answered")
+        delivery = result["structuredContent"]["panel_delivery"]
+        for field in ("webhook_event_id", "question_revision", "ask_id"):
+            self.assertEqual(delivery[field], reply["arguments"][field])
+        self.assertEqual(delivery["guest"], "guest-c")
+        self.assertEqual(delivery["thread_id"], result["structuredContent"]["segment"]["thread_id"])
 
     async def test_fork_keeps_all_recent_voices_when_music_starts(self):
         self.disable_auto_dj()

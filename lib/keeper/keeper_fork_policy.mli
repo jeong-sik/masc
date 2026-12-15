@@ -9,6 +9,7 @@ val one_destination : Keeper_continuation_channel.t option list -> bool
 
 val parse : string -> (t, string) result
 val load : base_path:string -> (t, string) result
+val is_empty : t -> bool
 val enrolled : t -> keeper:string -> bool
 val slots : t -> keeper:string -> int
 val allows_panel : t -> keeper:string -> installation:string -> output:string -> bool

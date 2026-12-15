@@ -5,7 +5,8 @@ module Queue = Keeper_registry_event_queue
 module Policy = Keeper_fork_policy
 
 type panel =
-  { prepare : Store.row -> compute:(unit -> (Keeper_fork.draft, string) result) -> Runner.plan
+  { invitation : keeper:string -> event:string -> (Keeper_fork.input option, string) result
+  ; prepare : Store.row -> compute:(unit -> (Keeper_fork.draft, string) result) -> Runner.plan
   ; observe : Store.row -> string option
   }
 
@@ -62,6 +63,34 @@ let prepare ~base_path ~(panel : panel) (row : Store.row) =
     | Panel _ -> panel.prepare row ~compute
 ;;
 
+(* The only call allowed inside intake is a local ownership check and
+   the journal transaction. Preflight may read a station, but cannot
+   enqueue, start a worker, or post an answer. Failure before any write
+   leaves the event on the ordinary path. *)
+let offer ~base_path ~(panel : panel) ~runner ~keeper ~event =
+  let ordinary () = Ok None in
+  let resume detail =
+    Log.Keeper.warn ~keeper_name:keeper "panel fork unavailable, using ordinary intake: %s" detail;
+    ordinary in
+  match panel.invitation ~keeper ~event with
+  | Ok None -> ordinary
+  | Error why -> resume why
+  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+  | exception _ -> resume "invitation preflight failed"
+  | Ok (Some input) ->
+    match input.source with
+    | Panel invite when String.equal input.keeper keeper && String.equal invite.event event ->
+      let now = Time_compat.now () in
+      (fun () ->
+         match Keeper_fork_workspace.find ~base_path, Access.current_trace ~base_path ~keeper with
+         | Some live, Ok trace when live == runner && String.equal trace input.trace ->
+           let* _ = Store.submit (Runner.store runner) ~now input
+             |> Result.map_error Store.describe in
+           Ok (Some runner)
+         | (None | Some _), (Ok _ | Error _) -> ordinary ())
+    | Thought _ | Panel _ -> resume "invitation owner mismatch"
+;;
+
 let start ~sw ~base_path ~(panel : panel) =
   let error ~keeper detail =
     Log.Keeper.warn ?keeper_name:keeper "keeper fork: %s" detail in
@@ -82,5 +111,5 @@ let start ~sw ~base_path ~(panel : panel) =
       |> Result.map_error Store.describe in
     let* () = Keeper_fork_walk.sweep ~base_path in
     Ok store in
-  Keeper_fork_workspace.start ~sw ~base_path ~prepare hooks
+  Keeper_fork_workspace.start ~offer:(offer ~base_path ~panel) ~sw ~base_path ~prepare hooks
 ;;

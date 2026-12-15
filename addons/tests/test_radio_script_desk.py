@@ -7506,6 +7506,10 @@ frequency = "FM 98.7"
             await self.call("guest-c", "radio_panel_reply", grant=grant, **(answer | mutation), rejected=True)
         await self.call("guest-c", "radio_panel_reply", **answer, rejected=True)
         submitted = await self.call("guest-c", "radio_panel_reply", grant=grant, **answer)
+        self.assertEqual(submitted["panel_delivery"], {key: invitation[key] for key in (
+            "webhook_event_id", "question_revision", "installation", "output",
+            "ask_id", "guest", "channel", "thread_id",
+        )})
         ref = {k: submitted[k] for k in ("script_id", "revision")}
         self.assertEqual(submitted["state"], "in_review")
         self.assertEqual(len(self.voice.calls), before)

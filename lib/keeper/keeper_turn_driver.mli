@@ -767,6 +767,10 @@ type attempt_inference_policy =
   ; attempt_preserve_thinking : bool option
   }
 
+val can_run_fork : keeper_name:string -> runtime_id:string -> bool
+(** Whether any assigned candidate supports a sessionless input and no
+    native tools. This does not allocate a session or predict availability. *)
+
 val run_fork :
   workspace:Keeper_isolated_walk.resolved_walk_base ->
   owner:string -> runtime_id:string -> system_prompt:string -> goal:string ->

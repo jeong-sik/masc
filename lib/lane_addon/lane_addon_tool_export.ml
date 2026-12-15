@@ -22,6 +22,13 @@ let configured_owner ~owner ~observation_effect ~installation_id ~run_id ~source
                binding=Yojson.Safe.sort binding; check }) in
   {owner with installation}
 let replacement_check owner = Option.map (fun i -> i.check) owner.installation
+let belongs_to owner ~run_id ~installation_id ~package_id =
+  match owner.installation with
+  | None -> false
+  | Some i ->
+    String.equal i.run_id run_id && String.equal i.installation_id installation_id
+    && String.equal i.package_id package_id
+
 let same_installation left right =
   match left.installation, right.installation with
   | Some a, Some b ->

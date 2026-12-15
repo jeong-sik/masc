@@ -2479,6 +2479,7 @@ class RadioWorker:
             case "radio_panel_reply":
                 ask_id = token(require_str(args["ask_id"], "ask_id", max_len=64))
                 validate_delivery = None
+                identity_fields = None
                 if grant is not None:
                     fields(args, ("webhook_event_id", "question_revision", "ask_id", "decision"),
                            ("text", "consent", "reason", "submit_for_review"))
@@ -2488,8 +2489,12 @@ class RadioWorker:
                         current = self._panel_delivery(actor, grant)
                         if current["ask_id"] != ask_id or current.get("question_revision") != expected:
                             raise Refusal("invitation_changed", "Read the same invitation again before answering")
+                        return {key: current[key] for key in (
+                            "webhook_event_id", "question_revision", "installation", "output",
+                            "ask_id", "guest", "channel", "thread_id",
+                        )}
 
-                    validate_delivery()
+                    identity_fields = validate_delivery()
                 elif "question_revision" in args:
                     raise Refusal("unverified_delivery", "A question revision requires its verified delivery")
                 decision = ReplyDecision(require_enum(args["decision"], "decision", {"accept", "decline"}))
@@ -2498,13 +2503,16 @@ class RadioWorker:
                 reason = require_str(args["reason"], "reason", max_len=160) if "reason" in args else None
                 callout_guest = handle(require_str(args["callout_guest"], "callout_guest", max_len=63)) if "callout_guest" in args else None
                 cue = fields(args["backchannel"], ("text", "at_ms")) if "backchannel" in args else None
-                return await self.air.panel_reply(
+                response = await self.air.panel_reply(
                     actor=actor, ask_id=ask_id, decision=decision, consent=consent,
                     revalidate_invitation=validate_delivery,
                     share_for_review=require_bool(args.get("share_for_review", False), "share_for_review"),
                     submit_for_review=require_bool(args.get("submit_for_review", False), "submit_for_review"),
                     text=text, reason=reason, callout_guest=callout_guest, backchannel=cue, mark_effect=mark_effect,
                 )
+                if identity_fields is not None:
+                    return {**response, "panel_delivery": identity_fields}
+                return response
 
             case "radio_panel_withdraw":
                 ask_id = token(require_str(args["ask_id"], "ask_id", max_len=64))

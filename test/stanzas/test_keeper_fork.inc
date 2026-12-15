@@ -12,3 +12,8 @@
  (name test_keeper_fork_policy)
  (modules test_keeper_fork_policy)
  (libraries alcotest masc masc.keeper_runtime))
+
+(test
+ (name test_keeper_fork_radio)
+ (modules test_keeper_fork_radio)
+ (libraries masc.keeper_fork alcotest eio eio_main unix yojson))

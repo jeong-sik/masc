@@ -971,7 +971,7 @@ let continuation_settlement_of_cycle_outcome
     else Continuation_unsettled
 ;;
 
-let select_hitl_resolutions ~base_path ~keeper_name ~stimuli ~peek =
+let select_hitl_resolutions ~proactive_warmup_elapsed ~base_path ~keeper_name ~stimuli ~peek =
   let resolutions = List.filter_map
     (fun (stimulus : Keeper_event_queue.stimulus) ->
       match stimulus.payload with
@@ -983,6 +983,7 @@ let select_hitl_resolutions ~base_path ~keeper_name ~stimuli ~peek =
       | Tool_result_ready _ | Owned_job_completed _ | Task_outcome _ | Patchbay_event _ -> None)
     stimuli in
   match resolutions with
+  | [] when not proactive_warmup_elapsed -> Ok Keeper_hitl_resolution_batch.empty
   | [] -> Ok (Option.fold ~none:Keeper_hitl_resolution_batch.empty
       ~some:Keeper_hitl_resolution_batch.singleton (peek ()))
   | _ :: _ -> Keeper_hitl_resolution_batch.of_resolutions ~base_path ~keeper_name resolutions
@@ -1198,6 +1199,7 @@ let periodic_cadence_after_cycle ~periodic_due ~due_schedule ~now cadence =
    consumes the boundary, including on a reactive turn. The next self-wake
    must also see that reaction. Both facts survive one extracted step. *)
 let adaptive_idle_after_cycle
+      ?(proactive_warmup_elapsed = true)
       ?(rollover = No_rollover)
       ?(stall_retry_pending = false)
       ~wake
@@ -1215,7 +1217,11 @@ let adaptive_idle_after_cycle
       (Keeper_world_observation.cycle_source wake)
       (cadence_status cycle_status) (cadence_channel decided_channel) delivered
   in
-  Keeper_keepalive_signal.adaptive_idle_apply ~now action state
+  (* Pulling the first boundary into the startup delay can leave the
+     requester spinning on an already due clock it cannot yet serve. *)
+  if proactive_warmup_elapsed
+  then Keeper_keepalive_signal.adaptive_idle_apply ~now action state
+  else state
 ;;
 
 (* A reaction turn that took its batch and did not finish leaves that batch in
@@ -1622,6 +1628,7 @@ let run_keepalive_unified_turn
           (* Preserve the typed resolution as input to the originating
              Keeper's external-effect Gate. It is not an AGENT_CORE approval. *)
           let hitl_resolutions = select_hitl_resolutions
+            ~proactive_warmup_elapsed
             ~base_path:ctx.config.base_path ~keeper_name:meta_after_triage.name
             ~stimuli:turn_stimuli
             ~peek:(fun () ->
@@ -2263,6 +2270,7 @@ let run_heartbeat_loop
            consumed, so the retry would end in a cycle without a turn. *)
         adaptive_idle :=
           adaptive_idle_after_cycle
+            ~proactive_warmup_elapsed
             ~rollover:turn_outcome.rollover
             ~stall_retry_pending
             ~wake:turn_outcome.wake

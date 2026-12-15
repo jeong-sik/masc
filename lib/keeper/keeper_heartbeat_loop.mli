@@ -406,12 +406,14 @@ val run_heartbeat_loop :
 
 module For_testing : sig
   val select_hitl_resolutions :
+    proactive_warmup_elapsed:bool ->
     base_path:string -> keeper_name:string ->
     stimuli:Keeper_event_queue.stimulus list ->
     peek:(unit -> Keeper_event_queue.hitl_resolution option) ->
     (Keeper_hitl_resolution_batch.t, Keeper_hitl_resolution_batch.join_error) result
   (** Revalidate the actual admitted HITL vector before effects. A contextual
-      peek supplies at most one input only when that vector is empty. *)
+      peek supplies at most one input only when that vector is empty and
+      the ordinary startup delay has elapsed. *)
 
   val settle_hitl_continuations :
     base_path:string -> keeper_name:string ->
@@ -532,6 +534,7 @@ module For_testing : sig
       interval after that turn. *)
 
   val adaptive_idle_after_cycle :
+    ?proactive_warmup_elapsed:bool ->
     ?rollover:turn_rollover ->
     ?stall_retry_pending:bool ->
     wake:Keeper_world_observation.cycle_wake ->
@@ -541,7 +544,8 @@ module For_testing : sig
     now:float ->
     Keeper_keepalive_signal.adaptive_idle_state ->
     Keeper_keepalive_signal.adaptive_idle_state
-  (** The one transition of the next self-wake (RFC keeper-reaction-and-queue
+  (** An early delivery keeps the initial boundary. After warmup, this is
+      the one transition of the next self-wake (RFC keeper-reaction-and-queue
       §4.4). A reaction turn is a turn opened on the reactive channel, whether
       it finished, failed, crashed or was interrupted. A self-wake at the due
       boundary backs off unless a reaction turn ran since the previous one; a

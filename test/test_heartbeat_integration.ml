@@ -1401,7 +1401,7 @@ let run_fresh_lane_wake ~keeper_name ~proactive_warmup_sec ~during_warmup
       let stimulus_id =
         Masc.Keeper_reaction_ledger.stimulus_id_of_event_queue stimulus
       in
-      let turn_started () =
+      let scheduled_turn_started () =
         match
           Masc.Keeper_reaction_ledger.event_queue_reaction_evidence_result
             ~base_path:config.base_path
@@ -1417,6 +1417,26 @@ let run_fresh_lane_wake ~keeper_name ~proactive_warmup_sec ~during_warmup
             (Masc.Keeper_reaction_ledger.event_queue_reaction_evidence_error_to_string
                error)
       in
+      (* Schedule wakes have a replay reaction. A Patchbay delivery has a
+         different witness: its exact stimulus in the opened turn's manifest.
+         A fiber launch or another source's turn must not satisfy this test. *)
+      let patchbay_turn_started () =
+        let module Manifest = Masc.Keeper_runtime_manifest in
+        let open Yojson.Safe.Util in
+        let trace_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
+        let path = Manifest.path_for_trace config ~keeper_name ~trace_id in
+        let opened line =
+          match Manifest.decode_persisted_row (Yojson.Safe.from_string line) with
+          | Error detail -> fail detail
+          | Ok (Manifest.Unsupported_row _) -> false
+          | Ok (Manifest.Active_row row) ->
+            row.event = Manifest.Turn_started
+            && (row.decision |> member "intake_sources" |> to_list
+                |> List.exists (fun source -> member "stimulus_id" source = `String stimulus_id))
+        in
+        Sys.file_exists path && List.exists opened (In_channel.with_open_bin path In_channel.input_lines)
+      in
+      let turn_started = if during_warmup then patchbay_turn_started else scheduled_turn_started in
       check bool "no turn has started before the lane launches" false
         (turn_started ());
       let warmup = Float.of_int proactive_warmup_sec in

@@ -583,6 +583,14 @@ let test_patchbay_during_proactive_warmup () =
       check bool "the queued delivery can wake a fresh fiber" true (waiting ());
       let early = warmup () in
       check bool "only the immediate delivery was observed" true (Batch.stimuli early = [immediate]);
+      let resolutions =
+        Keeper_heartbeat_loop.For_testing.select_hitl_resolutions
+          ~proactive_warmup_elapsed:false ~base_path ~keeper_name ~stimuli:(Batch.stimuli early)
+          ~peek:(fun () -> fail "an early cable cannot take a pending approval")
+        |> Result.map_error Keeper_hitl_resolution_batch.join_error_to_string |> require
+      in
+      check bool "no approval accompanies the cable" true
+        (Keeper_hitl_resolution_batch.resolutions resolutions = []);
       let selection = match Batch.selections early with
         | [one] -> one
         | _ -> fail "only this delivery owns early admission"
@@ -1328,7 +1336,7 @@ let test_fresh_hitl_cohort_settles_and_acks_each_input () =
       check (list string) "one turn admits both fresh exact inputs in queue order"
         [ first_id; second_id ] (List.map hitl_id stimuli);
       let batch = Keeper_heartbeat_loop.For_testing.select_hitl_resolutions
-        ~base_path ~keeper_name ~stimuli
+        ~proactive_warmup_elapsed:true ~base_path ~keeper_name ~stimuli
         ~peek:(fun () -> fail "a peek must never add to an admitted HITL vector")
         |> Result.map_error Keeper_hitl_resolution_batch.join_error_to_string |> hitl_ok in
       let third_id, _, _ = approve_host_replay ~base_path ~keeper_name ~channel "later request" in
@@ -1398,7 +1406,8 @@ let test_changed_admitted_hitl_vector_is_not_replaced_by_a_peek () =
     check int "both fresh inputs were actually admitted" 2
       (Keeper_heartbeat_source_batch.count intake.source_batch);
     consume_host_replay_fixture ~base_path ~keeper_name first;
-    (match Keeper_heartbeat_loop.For_testing.select_hitl_resolutions ~base_path ~keeper_name
+    (match Keeper_heartbeat_loop.For_testing.select_hitl_resolutions
+       ~proactive_warmup_elapsed:true ~base_path ~keeper_name
       ~stimuli:(Keeper_heartbeat_source_batch.stimuli intake.source_batch)
       ~peek:(fun () -> fail "a peek must not repair an incompatible actual vector") with
      | Error _ -> () | Ok _ -> fail "changed actual input vector bypassed revalidation");

@@ -145,7 +145,7 @@ class ScriptDesk:
     def _host_copies(self, channel: str, *, programme: str | None = None, host: str | None = None):
         """Read outstanding host drafts in order, including requested rewrites."""
         return self.db.execute(
-            """SELECT s.*, v.copy_json, v.submitted_at FROM radio_scripts s
+            """SELECT s.*, v.copy_json, v.submitted_at, v.decision FROM radio_scripts s
                JOIN radio_script_versions v USING(script_id, revision)
                WHERE s.channel=? AND s.state IN (?, ?) AND json_type(v.copy_json, '$.newsroom') IS NULL
                  AND json_type(v.copy_json, '$.panel_reply') IS NULL
@@ -797,6 +797,31 @@ class ScriptDesk:
                           "Set allow_station_music=true to permit an announced alternative if playback fails, "
                           "or false to keep this recording. Use false for comparisons.")
 
+    def _matching_submission(self, channel: str, programme: str, author: str, version: dict,
+                             now: float, *, revising: str | None = None) -> dict | None:
+        """Compare outstanding copies, never earlier broadcasts or different callers."""
+        story = (not version["track_id"] and not version["request_id"]
+                 and "newsroom" not in version and "panel_reply" not in version)
+        if not story and (revising is not None or "repeat_of_ask_id" not in version):
+            return None
+        submission = _submitted_copy(version)
+        for pending in self._host_copies(channel, programme=programme, host=author):
+            if pending["script_id"] == revising:
+                continue
+            saved = json.loads(pending["copy_json"])
+            # The first answer may still have been playing at submission.
+            if _submitted_copy(saved) == submission and not self._stale_reason(pending, saved, now):
+                return dict(pending)
+            # A new copy cannot reach its editor while the author waits
+            # behind their own earlier song rewrite.
+            if (story and revising is None and pending["state"] == State.CHANGES
+                    and pending["decision"] == Verdict.REVISE and saved["track_id"] and not saved["request_id"]
+                    and _submitted_copy(_without_track(saved)) == submission
+                    and not self._stale_reason(pending, saved, now)):
+                raise ValueError("This story already awaits revision with a song. Read radio_scripts "
+                                 "and send radio_script_revise with drop_track=true and fresh consent.")
+        return None
+
     def submit(self, author: str | None, channel: str, copy: dict, track: dict | None, now: float,
                *, delivery: Delivery = Delivery.SCRIPTED) -> dict:
         if author is None:
@@ -805,27 +830,8 @@ class ScriptDesk:
         script_id = secrets.token_hex(32)
         with self.store.transaction():
             version = {**copy, "recording": _recording(track)}
-            # A second, identical story behind the song rewrite can never
-            # reach its reviewer while the author waits for that story.
-            if not track and not copy.get("request_id") and "newsroom" not in copy and "panel_reply" not in copy:
-                first = self._first(programme)
-                if first:
-                    pending = self._get(first)
-                    if (pending["author"] == author and pending["state"] == State.CHANGES
-                            and pending["decision"] == Verdict.REVISE):
-                        old = json.loads(pending["copy_json"])
-                        if (old.get("track_id") and not old.get("request_id")
-                                and _submitted_copy(_without_track(old)) == _submitted_copy(version)
-                                and not self._stale_reason(pending, old, now)):
-                            raise ValueError("This story already awaits revision with a song. Read radio_scripts "
-                                             "and send radio_script_revise with drop_track=true and fresh consent.")
-            if "repeat_of_ask_id" in copy:
-                submission = _submitted_copy(version)
-                for pending in self._host_copies(channel, programme=programme, host=author):
-                    saved = json.loads(pending["copy_json"])
-                    # The first answer may still have been playing at submission.
-                    if _submitted_copy(saved) == submission and not self._stale_reason(pending, saved, now):
-                        return self._summary(dict(pending))
+            if pending := self._matching_submission(channel, programme, author, version, now):
+                return self._summary(pending)
             station = self.air.config.station
             if track:
                 # A retry above returns the existing receipt. Only a new
@@ -982,6 +988,11 @@ class ScriptDesk:
             updated_copy.pop("repeat_of_ask_id", None)
             if previous := self.previous_exchange(actor, row["channel"], updated_copy, now):
                 updated_copy["repeat_of_ask_id"] = previous["ask_id"]
+            if self._matching_submission(
+                row["channel"], row["programme"], row["author"], updated_copy, now, revising=script_id,
+            ):
+                raise ValueError("This story already has another draft. Read radio_scripts and use "
+                                 "radio_script_cancel on the redundant draft, or change the wording.")
             self._version(script_id, revision + 1, updated_copy, now)
             self.db.execute("UPDATE radio_scripts SET state=?, revision=? WHERE script_id=?",
                             (State.REVIEW, revision + 1, script_id))

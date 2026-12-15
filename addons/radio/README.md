@@ -2272,6 +2272,10 @@ authorize a review. No editor name or group membership belongs in station data.
    listening cue, break note and permission for a station substitute stay
    on the previous version. Only fresh approval can queue the speech.
    Listener requests and `reselect` decisions keep their original rules.
+   An identical pending speech submission returns its existing receipt.
+   If a separate draft already contains the proposed story, check both IDs.
+   The author can withdraw the redundant draft with `radio_script_cancel`
+   before revising the original, or give the two turns distinct wording.
 5. Approval commits the exact wording, track and playout references in one
    transaction. The air engine rechecks programme, recording and request at
    the front of the queue, including after a restart. The panel invitation

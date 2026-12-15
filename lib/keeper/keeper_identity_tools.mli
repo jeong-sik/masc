@@ -471,5 +471,42 @@ val with_fresh_bearer_token :
     The bearer token is passed only to [f] and never returned to the caller.
     Providers whose credential lives on a remote Keeper endpoint are refused. *)
 
+type catalog_watch_error =
+  | Watch_unavailable
+  | Watch_changed
+  | Watch_login_required
+  | Watch_delegated
+  | Watch_refused
+  | Watch_discovery_failed
+
+type catalog_watch = private {
+  current : unit -> bool;
+  listen :
+    transport:Mcp_client_listen.transport ->
+    max_frame_bytes:int ->
+    resources:string list ->
+    on_closing:(unit -> unit) ->
+    on_event:(Mcp_client_listen.event -> bool) ->
+    Mcp_client_listen.ending;
+}
+
+val catalog_watch_selection :
+  config:Workspace.config -> keeper_name:string -> provider:Keeper_oauth_provider.t ->
+  account:Keeper_oauth_account.t -> authorized:(unit -> bool) -> now:(unit -> float) ->
+  (catalog * string, catalog_watch_error) result
+(** Read the catalog and a fresh opaque selection for the host login.
+    For an authorized operator account picker only. No remote call. *)
+
+val prepare_catalog_watch :
+  post:Mcp_client.post -> config:Workspace.config -> keeper_name:string ->
+  provider:Keeper_oauth_provider.t -> account:Keeper_oauth_account.t ->
+  discovered_at:float -> revision:string -> authorized:(unit -> bool) -> now:(unit -> float) ->
+  (catalog_watch, catalog_watch_error) result
+(** A read-only stream bound to the account whose catalog the operator
+    selected. Recheck the active principal, service switch, credential and
+    attachment on every send and observed event. The caller rechecks
+    [current] on quiet streams as well. An expired bearer requires login.
+    A watch never renews a credential or refreshes the catalog. *)
+
 val identity_dirname : string
 (** The directory {!identity_dir} names below [<base>/.masc]. *)

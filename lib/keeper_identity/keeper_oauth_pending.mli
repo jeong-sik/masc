@@ -60,6 +60,19 @@ val capture_attachment :
 (** Capture before reading credentials or beginning asynchronous work. This is
     a publication precondition, not permission to invoke a remote tool. *)
 val attachment_scope : attachment -> scope
+val forget_selection : attachment -> unit
+(** A missing or changed external login retires only the observed selection. *)
+
+val select_attachment : attachment -> fingerprint:string -> string option
+(** Select the currently observed host login on an authorized account read.
+    [fingerprint] is an internal digest. Only a random, process-local id
+    is returned to the viewer. Neither grants permission to use the login.
+    [None] on a conflicting newer selection. *)
+val matches_selection : attachment -> fingerprint:string -> revision:string -> bool
+(** Does not mint a selection. A changed fingerprint retires the observed
+    selection. Also require [attachment_current]
+    to reject a stale capture. *)
+
 val catalog_scope : catalog_publication -> scope
 val attachment_current : attachment -> bool
 val same_attachment : attachment -> attachment -> bool

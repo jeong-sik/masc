@@ -1306,6 +1306,18 @@ let renew_if_needed ~attachment ~token_post ~discover ~base_path ~keeper_name
     else force_refresh ~attachment ~token_post ~discover ~base_path ~keeper_name ~provider ~now ()
 ;;
 
+(* Recheck both the publication token and the credential itself. A host
+   GitHub login can change outside the OAuth publication registry. *)
+let bearer_fingerprint value = Agent_core_sha256.(to_hex (digest_string value))
+let current_host_bearer ~config ~keeper_name ~provider ~attachment ~token =
+  let expected = bearer_fingerprint token in
+  fun () ->
+    Keeper_oauth_pending.attachment_current attachment
+    && (match presented_for ~config ~keeper_name ~provider ~account:(account_of attachment) with
+        | Ok (Bearer token) -> Eqaf.equal expected (bearer_fingerprint token)
+        | Ok (Endpoint _) | Error _ -> false)
+    && Keeper_oauth_pending.attachment_current attachment
+
 (* The operator can answer only for an attachment this host can still
    identify. Rebind after renewal, never by re-capturing the current
    account under its old name. An SSH endpoint can switch its own login
@@ -1314,14 +1326,7 @@ let invoke ~observation ~input ~attachment ~presented ~config ~keeper_name ~prov
     ~post ~catalog_authority client ~name ~arguments =
   match input, presented with
   | Some host, Bearer token ->
-    let digest value = Agent_core_sha256.(to_hex (digest_string value)) in
-    let expected = digest token in
-    let current () =
-      Keeper_oauth_pending.attachment_current attachment
-      && (match presented_for ~config ~keeper_name ~provider ~account:(account_of attachment) with
-          | Ok (Bearer token) -> Eqaf.equal expected (digest token)
-          | Ok (Endpoint _) | Error _ -> false)
-      && Keeper_oauth_pending.attachment_current attachment in
+    let current = current_host_bearer ~config ~keeper_name ~provider ~attachment ~token in
     let handler = Keeper_mcp_pending.bind host ~current in
     let ask ~deadline prompt =
       let+ reply = handler.ask ~deadline prompt in
@@ -1512,6 +1517,103 @@ let with_fresh_bearer_token ~transports ~(config : Workspace.config) ~keeper_nam
            | `Unauthorized ->
              Error "provider rejected the refreshed access token (401)")))
 ;;
+
+type catalog_watch_error =
+  | Watch_unavailable
+  | Watch_changed
+  | Watch_login_required
+  | Watch_delegated
+  | Watch_refused
+  | Watch_discovery_failed
+
+type catalog_watch = {
+  current : unit -> bool;
+  listen :
+    transport:Mcp_client_listen.transport ->
+    max_frame_bytes:int ->
+    resources:string list ->
+    on_closing:(unit -> unit) ->
+    on_event:(Mcp_client_listen.event -> bool) ->
+    Mcp_client_listen.ending;
+}
+
+let inspect_catalog_watch ~(config : Workspace.config) ~keeper_name
+    ~(provider : Provider.t) ~account ~authorized ~now =
+  let base_path = config.base_path and provider_id = provider.id in
+  let enabled () =
+    authorized () &&
+    Keeper_identity_switch.is_disabled ~base_path ~keeper_name ~provider_id = Ok false in
+  let* () = Result.map_error (fun _ -> Watch_unavailable) (Provider.accepts_account provider account) in
+  let* () = if enabled () then Ok () else Error Watch_unavailable in
+  let attachment =
+    Keeper_oauth_pending.capture_attachment (Keeper_oauth_pending.for_base_path base_path)
+      ~keeper:keeper_name ~provider_id ~account in
+  let* catalog = match load ~base_path ~keeper_name ~provider_id ~account with
+    | Ok (Some catalog) when String.equal catalog.provider_id provider_id
+        && Float.is_finite catalog.discovered_at && catalog.discovered_at > 0. -> Ok catalog
+    | Ok (Some _) | Ok None -> Error Watch_changed
+    | Error _ -> Error Watch_unavailable in
+  let* stored_token = match presented_for ~config ~keeper_name ~provider ~account with
+    | Ok (Bearer token) -> Ok token
+    | Ok (Endpoint _) -> Keeper_oauth_pending.forget_selection attachment; Error Watch_delegated
+    | Error _ -> Keeper_oauth_pending.forget_selection attachment; Error Watch_login_required in
+  let* () = if enabled () then Ok () else Error Watch_changed in
+  (* A viewer can leave during any network hop. A watch must never
+     become the owner of a rotating credential exchange. *)
+  let same_bearer = current_host_bearer ~config ~keeper_name ~provider
+      ~attachment ~token:stored_token in
+  let expires_at = match provider.credential_source with
+    | Provider.Github_cli _ -> None
+    | Provider.Oauth_exchange -> stored_expires_at ~base_path ~keeper_name ~provider ~account in
+  let unexpired () = Option.fold ~none:true ~some:(fun expiry -> now () < expiry) expires_at in
+  let* () = if unexpired () then Ok () else Error Watch_login_required in
+  let current () =
+    if not (enabled ()) then false
+    else if not (same_bearer ()) then (Keeper_oauth_pending.forget_selection attachment; false)
+    else authorized () && unexpired () in
+  if current () then Ok (attachment, catalog, stored_token, current) else Error Watch_changed
+
+let catalog_watch_selection ~config ~keeper_name ~provider ~account ~authorized ~now =
+  let* attachment, catalog, token, current =
+    inspect_catalog_watch ~config ~keeper_name ~provider ~account ~authorized ~now in
+  let fingerprint = bearer_fingerprint token in
+  let* revision =
+    Option.to_result ~none:Watch_changed (Keeper_oauth_pending.select_attachment attachment ~fingerprint) in
+  if current () && Keeper_oauth_pending.matches_selection attachment ~revision ~fingerprint
+  then Ok (catalog, revision) else Error Watch_changed
+
+let prepare_catalog_watch ~(post : Mcp_client.post) ~config ~keeper_name
+    ~provider ~account ~discovered_at ~revision ~authorized ~now =
+  let* attachment, catalog, stored_token, active =
+    inspect_catalog_watch ~config ~keeper_name ~provider ~account ~authorized ~now in
+  let fingerprint = bearer_fingerprint stored_token in
+  let current () =
+    active () && Keeper_oauth_pending.matches_selection attachment ~revision ~fingerprint in
+  let* () =
+    if Float.equal discovered_at catalog.discovered_at && current ()
+    then Ok () else Error Watch_changed in
+  let send ~deadline ~url ~headers ~body =
+    if current () then post.send ~deadline ~url ~headers ~body
+    else Error (Mcp_client.Unsent superseded_operation : Mcp_client.send_error) in
+  let* peer = match Mcp_client.discover_changes ~post:{post with send}
+      ~url:provider.mcp_url ~access_token:stored_token with
+    | _ when not (current ()) -> Error Watch_changed
+    | Error (Mcp_client.Unauthorized _) -> Error Watch_login_required
+    | Error (Mcp_client.Http {status = 403; _}) -> Error Watch_refused
+    | Error (Mcp_client.Rpc {code = -32601; _}) -> Ok None
+    | Error (Mcp_client.Rpc _ | Transport _ | Unsent _ | Unsendable _ | Http _ | Input_required _
+             | Tool_schema_changed | Tool_not_in_catalog | Before_tool_call _ | Malformed _) ->
+        Error Watch_discovery_failed
+    | Ok peer -> Ok peer in
+  let listen ~transport ~max_frame_bytes ~resources ~on_closing ~on_event =
+    match peer with
+    | None -> Mcp_client_listen.Unsupported
+    | Some client ->
+      if not (current ()) then Mcp_client_listen.Stopped else
+      Mcp_client.listen ~transport ~max_frame_bytes ~resources ~on_closing client
+        ~on_event:(fun event -> current () && on_event event)
+  in
+  Ok { current; listen }
 
 let account_parameter = "account"
 

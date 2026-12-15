@@ -2892,11 +2892,18 @@ id = "lounge"''',
         self.assertFalse(parse_feed("yonhap-politics", seoul, now))
         self.assertFalse(parse_feed("seoul", wire, now))
         self.assertFalse(parse_feed("yonhap-politics", wire.replace(b"/view/AKR", b"/view/MYH"), now))
+        for other in (url[:-1], url + "1", url + "?input=1195m"):
+            self.assertFalse(parse_feed("yonhap-politics", wire.replace(url.encode(), other.encode()), now))
         page = (self._article_head().replace(b"https://mediahub.seoul.go.kr/archives/42", url.encode())
                 .replace(b'content="Concert update"', 'content="Concert update | 연합뉴스"'.encode()))
         self.assertEqual(article_summary(page, "Concert update", url, " | 연합뉴스"), "Piano & strings on Saturday.")
         with self.assertRaises(ValueError):
             article_summary(page, "Concert update", url, "")
+        with self.assertRaises(ValueError):
+            article_summary(page.replace(b"Piano &amp; strings on Saturday.", b"("), "Concert update", url, " | 연합뉴스")
+        lead = {"title": "Concert update", "source": {"source_id": "yonhap-politics", "url": url}}
+        with patch("news_wire._publisher_bytes", return_value=page):
+            self.assertEqual(await read_summary(lead), "Piano & strings on Saturday.")
         crossed = {"title": "Concert update", "source": {"source_id": "yonhap-politics",
                                                          "url": "https://mediahub.seoul.go.kr/archives/42"}}
         with patch("news_wire._publisher_bytes") as fetch, self.assertRaises(ValueError):

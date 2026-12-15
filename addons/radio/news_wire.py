@@ -218,7 +218,8 @@ def article_summary(raw: bytes, title: str, url: str, title_suffix: str) -> str:
     if head.meta.get("og:url") != url or plain(page_title, 140) != title:
         raise ValueError("Article changed since intake")
     summary = plain(head.meta.get("og:description"), 1200)
-    if summary == title or "<" in summary or ">" in summary:
+    # A breaking-news page can carry only an opening bracket as its summary.
+    if summary == title or "<" in summary or ">" in summary or not any(c.isalnum() for c in summary):
         raise ValueError("Missing plain publisher summary")
     return summary
 

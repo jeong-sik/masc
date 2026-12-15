@@ -1544,6 +1544,7 @@
   }
 
   function applyVolume() {
+    expireOfflineInterval();
     const eff = muted ? 0 : volume;
     const music = muted ? 0 : musicLevel();
     if (gainNode && audioCtx) {
@@ -1963,6 +1964,12 @@
     refreshInterval(clock);
   }
 
+  function expireOfflineInterval() {
+    if (directAnnounced && !lastSyncOnAir && !directAnnounced.withinSlot()) {
+      retireExpiredTrack(null);
+    }
+  }
+
   function playStationSignal(clock, mySeq) {
     stopVoice();
     stopTrackDecks();
@@ -2051,6 +2058,7 @@
     }
     function finishInterval() {
       if (mySeq !== seq || !tuned || !directAudioActive) return;
+      if (!lastSyncOnAir) return retireExpiredTrack(null);
       stopDirectAudio();
       activeDeckKey = null;
       if (gestureSeq === mySeq) {
@@ -2139,6 +2147,7 @@
       }
       // Catalog duration is rounded to whole seconds. Ordinary EOF refreshes
       // the live timeline, a short or truncated rendition tries another route.
+      if (directAnnounced && !lastSyncOnAir) return finishInterval();
       if (remaining > 1 && retryPlayer(mySeq)) return;
       // An early EOF does not move the scheduled cut or notify it twice.
       if (repeat && Number.isFinite(clock.end)) return;
@@ -2338,7 +2347,10 @@
     if (document.visibilityState === "visible") drawMeter();
   }
 
-  directAudio?.addEventListener?.("timeupdate", refreshVisibleMeter);
+  directAudio?.addEventListener?.("timeupdate", () => {
+    expireOfflineInterval();
+    refreshVisibleMeter();
+  });
 
   function renderMeterFrame() {
     mixer?.showCue();
@@ -2518,6 +2530,7 @@
     rememberListening,
     onVisible() {
       if (!tuned) return;
+      expireOfflineInterval();
       mixer?.stopCue();
       if (!awaitingFirstSnapshot) snapshotBeforeReturn = lastSyncOnAir ?? observation?.idle ?? null;
       awaitingFirstSnapshot = true;
@@ -2599,6 +2612,7 @@
       return muted;
     },
     unmuteNow() {
+      expireOfflineInterval();
       muted = false;
       rememberListening();
       const ctx = ensureAudioContext();
@@ -2690,6 +2704,7 @@
       clearPendingAfterVoice();
       // A poll received while stopped is cached below. Tune In can use
       // that same object once the pre-return snapshot has been excluded.
+      const offlineInterval = directAnnounced && !lastSyncOnAir;
       const fresh = awaitingFirstSnapshot || onAir !== lastSyncOnAir;
       lastSyncOnAir = onAir || null;
       lastSyncAt = receivedAt;
@@ -2729,7 +2744,7 @@
       const restoring = fresh && awaitingFirstSnapshot;
       // A pause event may race the visibility change. Recheck on the first
       // response as well, without interrupting a deck that stayed healthy.
-      const restartDirect = restoring && directStalled();
+      const restartDirect = (restoring || offlineInterval) && (directStalled() || Boolean(directAudio?.error));
       const restartProvider = restoring && !outputSilent()
         && ((resumeProvider && providerNeedsStart()) || providerStalled());
       if (restoring) {

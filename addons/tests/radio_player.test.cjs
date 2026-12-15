@@ -4952,6 +4952,7 @@ test("a disconnected receiver can finish only the announced interval already pla
 
 test("recovery refreshes the cut without replaying the station announcement", async t => {
   const r = timedReceiver();
+  r.audio.readyState = 4;
   t.after(() => r.radio.stop());
   r.radio.sync(announcedSong(90));
   await flush();
@@ -4964,6 +4965,41 @@ test("recovery refreshes the cut without replaying the station announcement", as
   r.radio.sync({ state: "off_air" });
   assert.equal(r.audio.onended, null);
   assert.equal(r.radio.keepStationAudio(), false);
+});
+
+test("a delayed offline cut runs before returning to the tab or raising the volume", async t => {
+  for (const resume of [r => r.unmuteNow(), r => r.onVisible(), r => r.setVolume(70), r => r.toggleMute()]) {
+    const r = timedReceiver();
+    t.after(() => r.radio.stop());
+    let ends = 0;
+    r.radio.setOnTrackEnded(() => { ends++; });
+    r.radio.sync(announcedSong(20));
+    await flush();
+    r.advance(2);
+    r.radio.toggleMute();
+    assert.ok(r.radio.keepStationAudio());
+    r.advance(19);
+    resume(r.radio);
+    assert.equal(ends, 1);
+    assert.equal(r.audio.onended, null);
+    assert.equal(r.radio.keepStationAudio(), false);
+  }
+});
+
+test("a stalled station file rejoins at its own position after an outage", async t => {
+  const r = timedReceiver();
+  t.after(() => r.radio.stop());
+  r.audio.readyState = 4;
+  r.radio.sync(announcedSong(90));
+  await flush();
+  r.advance(15);
+  r.audio.currentTime = 15;
+  assert.ok(r.radio.keepStationAudio());
+  r.audio.readyState = 1;
+  r.advance(5);
+  r.radio.sync(announcedSong(70), 0, { force: true });
+  await flush();
+  assert.deepEqual(r.audio.plays, [0, 15]);
 });
 
 test("a missing station snapshot never grants a new start or preserves other decks", async t => {

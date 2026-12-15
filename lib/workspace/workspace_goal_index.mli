@@ -100,6 +100,12 @@ val read_goal_task_links_authoritative_r :
     means a new empty registry. A missing, unreadable, or malformed primary is
     an error when a recovery snapshot exists. Link mutations use this reader. *)
 
+(** Task identities reserved by the primary registry, even when a
+    corresponding Task is no longer in the backlog. Padded keys still
+    reserve their normalized ids. Duplicate fields can hide identities
+    and refuse allocation. *)
+val highest_linked_number_r : Workspace_utils.config -> (int, string) result
+
 val task_goals_authoritative_r :
   Workspace_utils_backend_setup.config -> task_id:string -> (string list, string) result
 (** Exact Goal identifiers from the primary registry. Ambiguous or padded

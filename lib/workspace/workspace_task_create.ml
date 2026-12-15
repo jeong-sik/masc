@@ -199,8 +199,10 @@ let add_task_unannounced_with_result
            | Ok () ->
              let open Result.Syntax in
              let* number =
-               next_task_number_r config backlog ~count:1
-               |> Result.map_error (fun detail -> Backlog_read_failed (Task_numbers_unavailable detail))
+               allocate_for_creation_r config backlog ~count:1
+               |> Result.map_error (function
+                 | `Registry msg -> Goal_link_write_failed msg
+                 | `Numbers detail -> Backlog_read_failed (Task_numbers_unavailable detail))
              in
              let task_id = Printf.sprintf "task-%03d" number in
              let contract =
@@ -232,9 +234,9 @@ let add_task_unannounced_with_result
              let new_backlog, after_primary_commit =
                Workspace_task_observation.stage_inputs config new_backlog
                  [ Workspace_hooks.Creation { task = new_task; goal_id } ] in
-             (* Scope [Cancel.protect] strictly to the irreversible goal-link
-                + backlog commit + rollback settlement, never across lock
-                acquisition or read/validation. *)
+             (* Protect the index lease, final identity check, encoding,
+                both writes, compensation and post-commit effects together.
+                Initial backlog reads and allocation remain cancellable. *)
              protect_task_create_settlement (fun () ->
                match Workspace_goal_index.commit_creation ?after_primary_commit config new_backlog [task_id, goal_id] with
                | Error (`Link msg) -> Error (Goal_link_write_failed msg)
@@ -347,8 +349,10 @@ let batch_add_tasks_unannounced_with_result ?created_by config tasks =
         | Ok backlog ->
           let open Result.Syntax in
           let* first =
-            next_task_number_r config backlog ~count:(List.length tasks)
-            |> Result.map_error (fun detail -> Batch_backlog_read_failed (Task_numbers_unavailable detail))
+            allocate_for_creation_r config backlog ~count:(List.length tasks)
+            |> Result.map_error (function
+              | `Registry msg -> Batch_goal_link_write_failed msg
+              | `Numbers detail -> Batch_backlog_read_failed (Task_numbers_unavailable detail))
           in
           let added_tasks_with_goal_ids =
             List.mapi

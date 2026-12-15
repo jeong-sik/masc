@@ -97,12 +97,18 @@ val drop_archive_tasks :
 
 (** Check the number range for [count] consecutive Tasks against a locked
     snapshot. Returns the first number without writing. Live and archived
-    rows, creation, deletion and verdict records, and durable events all reserve
+    rows, Goal links, creation, deletion and verdict records, and durable events reserve
     their sequence numbers. Missing archive storage means no archived Tasks.
     An unreadable document, an unidentified archive row, a non-positive count
     or a range beyond [max_int] is an [Error]. *)
 val next_task_number_r :
   Workspace_utils_backend_setup.config -> backlog -> count:int -> (int, string) result
+
+(** Same allocation as [next_task_number_r], preserving the link registry
+    as a distinct failure source for the creation endpoints. *)
+val allocate_for_creation_r :
+  Workspace_utils.config -> backlog -> count:int ->
+  (int, [ `Registry of string | `Numbers of string ]) result
 
 (** Single-number lookup. Raises [Sys_error] when the range cannot be established. *)
 val next_task_number :

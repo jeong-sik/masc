@@ -359,6 +359,26 @@ let test_creation_observer_can_read_under_index_lock () =
           (Some ["goal-a", [created.task_id]]) !observed))
 ;;
 
+let test_link_rollback_failure_reports_both_writes () =
+  with_test_env (fun config ->
+    let previous = ["prior", ["task-005"]] in
+    (match Workspace_goal_index.write_goal_task_links_result config previous with
+     | Error msg -> Alcotest.fail msg
+     | Ok () -> ());
+    make_goal_task_links_recovery_path_unwritable config;
+    (match Workspace.add_task_with_result config ~goal_id:"new" ~title:"work"
+       ~priority:1 ~description:"" with
+     | Error (Workspace.Goal_link_write_failed msg) ->
+       check_bool "reports the failing copy" true (string_contains ~needle:"recovery write" msg);
+       check_bool "reports the failed compensation" true
+         (string_contains ~needle:"recovery-rollback" msg)
+     | Error error -> Alcotest.fail (Workspace.add_task_error_to_string error)
+     | Ok _ -> Alcotest.fail "link was not fully persisted");
+    Alcotest.(check (list (pair string (list string)))) "prior primary restored"
+      previous (Workspace_goal_index.read_goal_task_links config);
+    check_int "no Task committed" 0 (List.length (Workspace.read_backlog config).tasks))
+;;
+
 let test_rollback_preserves_prior_membership () =
   with_test_env (fun config ->
     let previous = ["goal-a", ["task-001"; "task-099"]; "goal-b", ["task-003"]] in
@@ -377,6 +397,81 @@ let test_rollback_preserves_prior_membership () =
     check_bool "prior membership also restored in recovery" true
       (Yojson.Safe.equal (Yojson.Safe.from_file primary)
          (Yojson.Safe.from_file (primary ^ ".last-good"))))
+;;
+
+let test_orphan_links_reserve_task_ids batch () =
+  with_test_env (fun config ->
+    let previous = ["retired", ["task-001"; "task-2"; "task-0008"]] in
+    (match Workspace_goal_index.write_goal_task_links_result config previous with
+     | Error msg -> Alcotest.fail msg
+     | Ok () -> ());
+    let ids =
+      if batch then
+        match Workspace.batch_add_tasks_with_contracts_result config
+          ["linked", 1, "", None, Some "new"; "independent", 1, "", None, None] with
+        | Ok created -> created.task_ids
+        | Error error -> Alcotest.fail (Workspace.batch_add_tasks_error_to_string error)
+      else
+        match Workspace.add_task_with_result config ~title:"independent"
+                ~priority:1 ~description:"" with
+        | Ok created -> [created.task_id]
+        | Error error -> Alcotest.fail (Workspace.add_task_error_to_string error)
+    in
+    let links = Workspace_goal_index.read_goal_task_links config in
+    let index = Workspace_goal_index.build_goal_task_index ~goal_task_links:links
+        (Workspace.get_tasks_safe config) in
+    check_int "retired Goal did not inherit new work" 0
+      (Workspace_goal_index.open_task_count_for_goal_indexed index ~goal_id:"retired");
+    Alcotest.(check (list string)) "reserve numeric aliases too"
+      (if batch then ["task-009"; "task-010"] else ["task-009"]) ids;
+    Alcotest.(check (list string)) "only requested links"
+      (if batch then ["task-009"] else [])
+      (Option.value ~default:[] (List.assoc_opt "new" links)))
+;;
+
+let test_membership_changed_after_allocation ~batch ~alias () =
+  with_test_env (fun config ->
+    Workspace_utils.with_file_lock config (Workspace_backlog.backlog_lock_path config) (fun () ->
+      let backlog = Workspace.read_backlog config in
+      let count = if batch then 2 else 1 in
+      let first = match Workspace_task_id.next_task_number_r config backlog ~count with
+        | Ok n -> n
+        | Error msg -> Alcotest.fail msg in
+      let target = first + count - 1 in
+      let canonical = Printf.sprintf "task-%03d" in
+      let task_id =
+        if not alias then canonical target
+        else if batch then Printf.sprintf "task-%04d" target
+        else Printf.sprintf "task-%d" target
+      in
+      (match Workspace_goal_index.link_task_to_goal_result config ~goal_id:"retired" ~task_id with
+       | Ok () -> ()
+       | Error msg -> Alcotest.fail msg);
+      let planned =
+        if batch then [canonical first, Some "new"; canonical target, None]
+        else [canonical target, None] in
+      let tasks = List.map (fun (id, _) -> make_task ~id ~status:Todo) planned in
+      let proposed = {backlog with tasks} in
+      (match Workspace_goal_index.commit_creation config proposed planned with
+       | Error (`Link _) -> ()
+       | Error (`Backlog msg) -> Alcotest.fail msg
+       | Ok _ -> Alcotest.fail "the late link already reserves this number");
+      check_int "no Task published" 0 (List.length (Workspace.read_backlog config).tasks);
+      Alcotest.(check (list (pair string (list string)))) "no provisional links"
+        ["retired", [task_id]] (Workspace_goal_index.read_goal_task_links config)))
+;;
+
+let test_unknown_link_ids_are_not_vacancy () =
+  with_test_env (fun config ->
+    let path = Workspace_goal_index.goal_task_links_path config in
+    let damaged = {|{"links":[],"links":[{"goal_id":"old","task_ids":["task-001"]}]}|} in
+    Out_channel.with_open_text path (fun oc -> output_string oc damaged);
+    (match Workspace.add_task_with_result config ~title:"independent" ~priority:1 ~description:"" with
+     | Error (Workspace.Goal_link_write_failed _) -> ()
+     | Error error -> Alcotest.fail (Workspace.add_task_error_to_string error)
+     | Ok _ -> Alcotest.fail "ambiguous registry authorized allocation");
+    check_int "no Task published" 0 (List.length (Workspace.read_backlog config).tasks);
+    Alcotest.(check string) "evidence intact" damaged (In_channel.with_open_bin path In_channel.input_all))
 ;;
 
 let test_prune_goal_links_preserves_other_goals () =
@@ -839,6 +934,20 @@ let () =
           ; test_case
               "creation observer can take its own index lease"
               `Quick test_creation_observer_can_read_under_index_lock
+          ; test_case "an unlinked Task cannot inherit a retired Goal"
+              `Quick (test_orphan_links_reserve_task_ids false)
+          ; test_case "batch allocation skips old link identities"
+              `Quick (test_orphan_links_reserve_task_ids true)
+          ; test_case "a new link between allocation and publication blocks the write"
+              `Quick (test_membership_changed_after_allocation ~batch:false ~alias:false)
+          ; test_case "late short numeric alias blocks the allocated Task"
+              `Quick (test_membership_changed_after_allocation ~batch:false ~alias:true)
+          ; test_case "late padded numeric alias blocks the entire mixed batch"
+              `Quick (test_membership_changed_after_allocation ~batch:true ~alias:true)
+          ; test_case "duplicate registry fields cannot hide reserved ids"
+              `Quick test_unknown_link_ids_are_not_vacancy
+          ; test_case "link failure reports any failure to restore the index"
+              `Quick test_link_rollback_failure_reports_both_writes
           ; test_case "rollback restores pre-existing links"
               `Quick test_rollback_preserves_prior_membership
           ; test_case

@@ -49,7 +49,7 @@ module paths are excluded from the run.
 | --- | --- | --- | --- | --- |
 | `goal_phase` | `proofs/goal_phase/GoalPhaseLaws.v` | `lib/goal/goal_phase_laws.{ml,mli}` | `lib/goal/goal_phase.ml` | 13 |
 | `sandbox_profile` | `proofs/sandbox_profile/SandboxProfileLaws.v` | `lib/keeper_types_profile_sandbox/keeper_sandbox_profile_laws.{ml,mli}` | `lib/keeper_types_profile_sandbox/keeper_types_profile_sandbox.ml` | 19 |
-| `task_lifecycle` | `proofs/task_lifecycle/TaskLifecycleLaws.v` | `lib/workspace/workspace_task_lifecycle_laws.{ml,mli}` | `lib/workspace/workspace_task_lifecycle.ml`, `lib/workspace/workspace_task_approval_outbox.ml`, `lib/workspace/workspace_task_rejection_outbox.ml` | 70 |
+| `task_lifecycle` | `proofs/task_lifecycle/TaskLifecycleLaws.v` | `lib/workspace/workspace_task_lifecycle_laws.{ml,mli}` | `lib/workspace/workspace_task_lifecycle.ml`, `lib/workspace/workspace_task_approval_outbox.ml`, `lib/workspace/workspace_task_rejection_outbox.ml` | 74 |
 | `turn_fsm` | `proofs/turn_fsm/TurnFsmLaws.v` | `lib/turn_fsm/turn_fsm_laws.{ml,mli}` | `lib/turn_fsm/turn_fsm.ml` | 15 |
 | `agent_lifecycle` | `proofs/agent_lifecycle/AgentLifecycleLaws.v` | `lib/agent_lifecycle_laws/agent_lifecycle_laws.{ml,mli}` | [Agent Core lifecycle](#agent-core-lifecycle) through `Agent_lifecycle`, `Agent_invocation`, `Agent_input_checkpoint`, `Agent_checkpoint_sink` and the turn pipeline, durable replay in `Execution_prompt` | 86 |
 | `receipt_wait_state` | `proofs/receipt_wait_state/ReceiptWaitStateLaws.v` | `lib/keeper_chat_operations/keeper_receipt_wait_state_laws.{ml,mli}` | `lib/keeper_chat_operations/keeper_receipt_wait_state.ml` | 42 |
@@ -932,9 +932,13 @@ passes both other checks but invalidates the Goal snapshot.
 
 `Creation.published_member` relates each requested Goal in a mixed
 batch to a fresh `Todo` row found by the Task lookup. It assumes the
-committed primary, unique consecutive allocation and an upper bound on
-both Task and Goal-link numbers. `leftover_link_control` exhibits a
-counterexample when the link bound is omitted. For a linked creation,
+committed primary, faithful identifier decoding and a complete read
+of Task and link identities. `leftover_link_control` exhibits a stale
+link inherited by a Task in the absence of a reservation. The allocator
+folds Goal references into the high-water mark (`reserved_range`).
+At commit the index passes the proposed ids to the extracted
+`creation_available`. `late_link_refuses` covers a link added after
+allocation, including for a Task requested without a Goal. In a batch,
 `Workspace_goal_index.commit_creation` keeps the link replacement,
 backlog primary and any compensation under the same owners. A failed
 compensation is reported and requires repair. A process crash between

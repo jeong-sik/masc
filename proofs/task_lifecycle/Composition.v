@@ -333,14 +333,60 @@ Proof.
     + now apply IH.
 Qed.
 
-(** Existing Task ids and existing links are separate freshness
-    premises. A link left by a failed settlement need not name a live
-    Task. The allocator alone says nothing about that registry. *)
-Theorem published_member ceiling highest first requests earlier (prior : nat -> goal -> Prop) offset request :
+
+(** The first scan reserves numbers even when no live row names them.
+    Between allocation and commit, other references may have appeared.
+    The final check tests the whole proposed range under the index lease,
+    not the older maximum. *)
+Definition vacant first count (seen : nat -> bool) :=
+  T.creation_available seen (seq first count).
+
+Theorem vacant_iff first count seen :
+  vacant first count seen = true <->
+  forall i, i < count -> seen (first + i) = false.
+Proof.
+  unfold vacant. rewrite T.creation_available_iff.
+  split.
+  - intros Free i Bound. apply Free. apply in_seq. lia.
+  - intros Free n Range. apply in_seq in Range.
+    specialize (Free (n-first) ltac:(lia)).
+    now replace (first + (n-first)) with n in Free by lia.
+Qed.
+
+Lemma maximum_includes seed ids n :
+  seed <= fold_left Nat.max ids seed /\
+  (In n ids -> n <= fold_left Nat.max ids seed).
+Proof.
+  revert seed. induction ids as [|m ids IH]; intro seed; simpl.
+  - intuition lia.
+  - specialize (IH (Nat.max seed m)). intuition lia.
+Qed.
+
+Theorem reserved_range ceiling initial ids count first seen :
+  T.allocation_start ceiling (fold_left Nat.max ids initial) count = Some first ->
+  (forall n, seen n = true -> In n ids) ->
+  vacant first count seen = true.
+Proof.
+  intros Allocate All. apply vacant_iff. intros i Bound.
+  destruct (seen (first + i)) eqn:E; [|reflexivity].
+  pose proof (proj2 (maximum_includes initial ids _) (All _ E)).
+  pose proof (T.allocation_fresh_and_bounded _ _ _ _ _ Allocate Bound). lia.
+Qed.
+
+Theorem late_link_refuses first count seen i :
+  i < count -> seen (first + i) = true -> vacant first count seen = false.
+Proof.
+  intros Bound Present.
+  destruct (vacant first count seen) eqn:Check; [|reflexivity].
+  rewrite vacant_iff in Check. specialize (Check i Bound). congruence.
+Qed.
+
+Theorem published_member ceiling highest first requests earlier (prior : nat -> goal -> Prop) seen offset request :
   T.allocation_start ceiling highest (length requests) = Some first ->
   Forall allowed requests ->
   (forall row, In row earlier -> fst row <= highest) ->
-  (forall n id, prior n id -> n <= highest) ->
+  (forall n id, prior n id -> seen n = true) ->
+  vacant first (length requests) seen = true ->
   nth_error requests offset = Some request ->
   let n := first + offset in
   T.lookup actor nat stamp verification text Nat.eqb (fun x => x) n
@@ -350,7 +396,7 @@ Theorem published_member ceiling highest first requests earlier (prior : nat -> 
     @run actor nat stamp verification text (phase id) T.Todo false
       [Attach] (phase id) T.Todo true.
 Proof.
-  intros Allocate Allowed Old Links At n.
+  intros Allocate Allowed Old Links Check At n.
   assert (Bound : offset < length requests).
   { apply nth_error_Some. rewrite At. discriminate. }
   destruct (T.allocation_fresh_and_bounded _ _ _ _ _ Allocate Bound) as [Fresh _].
@@ -368,7 +414,8 @@ Proof.
   - split.
     + intro id. split.
       * intros [Stale|[i [Same Entry]]].
-        -- specialize (Links _ _ Stale). lia.
+        -- rewrite vacant_iff in Check. specialize (Check offset Bound).
+           specialize (Links _ _ Stale). congruence.
         -- assert (i = offset) by lia. subst i. congruence.
       * intro Eq. right. exists offset. split; congruence.
     + intros id Eq. subst request.

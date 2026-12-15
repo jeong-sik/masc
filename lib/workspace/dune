@@ -4,7 +4,7 @@
  (name masc_workspace)
  (public_name masc.masc_workspace)
  (wrapped false)
- (private_modules workspace_verification_snapshot workspace_verdict_source)
+ (private_modules workspace_verification_snapshot workspace_verdict_source workspace_task_number)
  (flags
   (:standard -w +4 -w +33 -w +37))
  (modules
@@ -20,6 +20,7 @@
   workspace_telemetry_drop_event
   workspace_identity
   workspace_task_id
+  workspace_task_number
   workspace_utils_backend_setup
   workspace_utils
   workspace_lease_acquisition

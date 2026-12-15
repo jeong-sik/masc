@@ -174,9 +174,24 @@ let link_ambiguity_of_yojson json =
    only in-memory [Hashtbl] lookups/updates and [String.equal] with zero Eio
    fiber yields, and [Workspace_goal_index] is called from both Eio fibers and
    non-Eio contexts. *)
+module Numbers = Set.Make (Int)
+
+(* Build the numeric reservations and the exact-id lookup from the
+   same observation. Only the primary can authorize allocation. *)
+let reserved_numbers goals_by_task_id =
+  Task_id_map.fold (fun id _ acc ->
+    match acc, Workspace_task_number.parse id with
+    | Error _ as error, _ -> error
+    | Ok numbers, Number n -> Ok (Numbers.add n numbers)
+    | Ok _, Unnumbered -> acc
+    | Ok _, Out_of_range -> Error "linked Task number exceeds the integer range")
+    goals_by_task_id (Ok Numbers.empty)
+;;
+
 type prepared_link_registry =
   { links : (string * string list) list
   ; goals_by_task_id : string list Task_id_map.t
+  ; numbers : (Numbers.t, string) result
   ; link_ambiguity : (prepared_link_ambiguity, string) result
   }
 
@@ -203,8 +218,10 @@ let build_task_goal_map
 ;;
 
 let prepare_link_registry links json =
+  let goals_by_task_id = build_task_goal_map ~goal_task_links:links () in
   { links
-  ; goals_by_task_id = build_task_goal_map ~goal_task_links:links ()
+  ; goals_by_task_id
+  ; numbers = reserved_numbers goals_by_task_id
   ; link_ambiguity = link_ambiguity_of_yojson json
   }
 ;;
@@ -345,18 +362,30 @@ let read_goal_task_links_authoritative_r config =
 
 type goal_task_link_observation =
   { normalized_links : (string * string list) list
+  ; reserved : string list Task_id_map.t
+  ; numbers : (Numbers.t, string) result
   ; padded_key_present : bool
   }
 
 let read_goal_task_links_observed_r config =
   match read_authoritative_link_registry config with
   | Error _ as error -> error
-  | Ok None -> Ok { normalized_links = []; padded_key_present = false }
+  | Ok None -> Ok { normalized_links = []; reserved = Task_id_map.empty;
+                    numbers = Ok Numbers.empty; padded_key_present = false }
   | Ok (Some prepared) ->
       Result.map (fun ambiguity ->
         { normalized_links = prepared.links
+        ; reserved = prepared.goals_by_task_id
+        ; numbers = prepared.numbers
         ; padded_key_present = ambiguity.has_padded_key })
         prepared.link_ambiguity
+;;
+
+let highest_linked_number_r config =
+  let open Result.Syntax in
+  let* observed = read_goal_task_links_observed_r config in
+  let+ numbers = observed.numbers in
+  Option.value ~default:0 (Numbers.max_elt_opt numbers)
 ;;
 
 let task_goals_authoritative_r config ~task_id =
@@ -523,46 +552,33 @@ let prepare_link_write
       ~expected_links
       ~label:"recovery"
   in
-  let rollback () =
+  let rollback original =
     match previous_links with
-    | None -> ()
+    | None -> Error original
     | Some previous_links ->
-      let previous_json = links_to_yojson previous_links in
-      let previous_expected = normalize_link_set previous_links in
-      (match
-         verify_goal_task_links_write
-           config
-           ~path:primary_path
-           ~json:previous_json
-           ~expected_links:previous_expected
-           ~label:"primary-rollback"
-       with
-       | Ok () -> ()
-       | Error rollback_msg ->
-         Log.Misc.warn
-           "write_goal_task_links_result: primary rollback failed after write failure: %s"
-           rollback_msg);
-      (match
-         verify_goal_task_links_write
-           config
-           ~path:recovery_path
-           ~json:previous_json
-           ~expected_links:previous_expected
-           ~label:"recovery-rollback"
-       with
-       | Ok () -> ()
-       | Error rollback_msg ->
-         Log.Misc.warn
-           "write_goal_task_links_result: recovery rollback failed after write failure: %s"
-           rollback_msg)
+      let json = links_to_yojson previous_links in
+      let expected_links = normalize_link_set previous_links in
+      let restore path label =
+        match verify_goal_task_links_write config ~path ~json ~expected_links ~label with
+        | Ok () -> None
+        | Error msg -> Some msg
+      in
+      let primary = restore primary_path "primary-rollback" in
+      let recovery = restore recovery_path "recovery-rollback" in
+      match List.filter_map Fun.id [primary; recovery] with
+      | [] -> Error original
+      | errors ->
+        let detail = String.concat "; " errors in
+        Log.Misc.warn "goal link rollback failed: %s" detail;
+        Error (Printf.sprintf "%s; goal link rollback failed: %s" original detail)
   in
   fun () ->
     match write_primary () with
-    | Error _ as error -> rollback (); error
+    | Error msg -> rollback msg
     | Ok () ->
-      let result = write_recovery () in
-      if rollback_on_recovery_failure && Result.is_error result then rollback ();
-      result
+      match write_recovery () with
+      | Ok () -> Ok ()
+      | Error msg -> if rollback_on_recovery_failure then rollback msg else Error msg
 ;;
 
 let notify_index_change config =
@@ -816,37 +832,51 @@ let link_tasks_to_goals_result config links =
    the Goal lease. Acquire the last lease before entering any publication
    fence. A provisional link and its rollback never acquire leases. *)
 let commit_creation ?after_primary_commit config backlog created =
-  match normalized_links created with
-  | [] ->
-    Workspace_backlog.write_backlog_result ?after_primary_commit config backlog
-    |> Result.map_error (fun msg -> `Backlog msg)
-  | links ->
-    let commit () =
-      let open Result.Syntax in
-      let* previous_links = read_goal_task_links_for_mutation config
-        |> Result.map_error (fun msg -> `Unreadable msg) in
-      let link = prepare_link_write config ~previous_links (add_links previous_links links) in
-      let rollback msg =
-        (* Restore the exact snapshot in a single index replacement. Even
-           a pre-existing reference to a reused id belongs to that snapshot. *)
-        Option.iter (fun before_unlink ->
-          List.iter (fun (task_id, goal_id) -> before_unlink config ~goal_id ~task_id) links)
-          (Atomic.get before_unlink_task_from_goal_for_testing);
-        match prepare_link_write config previous_links () with
-        | Ok () -> msg
-        | Error detail -> Printf.sprintf "%s; goal link rollback failed: %s" msg detail
+  let links = normalized_links created in
+  let commit () =
+    let open Result.Syntax in
+    let* { normalized_links = previous_links; reserved; numbers; padded_key_present } =
+      read_goal_task_links_observed_r config
+      |> Result.map_error (fun msg -> `Unreadable msg) in
+    let* numbers = Result.map_error (fun msg -> `Unreadable msg) numbers in
+    (* Id allocation and publication are separated by staging. Even a
+       goalless row would silently inherit a link installed in that gap. *)
+    let claimed (id, _) =
+      match Workspace_task_number.parse id with
+      | Number n -> Numbers.mem n numbers
+      | Unnumbered -> Task_id_map.mem (normalize_link_id id) reserved
+      | Out_of_range -> true in
+    if links <> [] && padded_key_present then
+      Error (`Unreadable "goal_task_links has padded Goal or Task link IDs")
+    else if not (Workspace_task_lifecycle_laws.creation_available claimed created) then
+      Error (`Unreadable "allocated Task id is already in the Goal registry")
+    else
+      let link, rollback =
+        match links with
+        | [] -> (fun () -> Ok ()), Fun.id
+        | _ :: _ ->
+          let link = prepare_link_write config ~previous_links (add_links previous_links links) in
+          let rollback msg =
+            Option.iter (fun before_unlink ->
+              List.iter (fun (task_id, goal_id) -> before_unlink config ~goal_id ~task_id) links)
+              (Atomic.get before_unlink_task_from_goal_for_testing);
+            match prepare_link_write config previous_links () with
+            | Ok () -> msg
+            | Error detail -> Printf.sprintf "%s; goal link rollback failed: %s" msg detail
+          in
+          link, rollback
       in
       Workspace_backlog.write_linked_backlog_result
         ?after_primary_commit config backlog ~link ~rollback
       |> Result.map_error (fun error -> `Publication error)
-    in
-    (match with_index_lock config ~on_error:(fun msg -> `Unreadable msg) commit with
-     | Ok settle -> Ok (settle ())
-     | Error (`Unreadable msg) -> Error (`Link msg)
-     | Error (`Publication (`Refused msg)) -> Error (`Backlog msg)
-     | Error (`Publication ((`Link _ | `Backlog _) as failure)) ->
-       notify_index_change config;
-       Error failure)
+  in
+  match with_index_lock config ~on_error:(fun msg -> `Unreadable msg) commit with
+  | Ok settle -> Ok (settle ())
+  | Error (`Unreadable msg) -> Error (`Link msg)
+  | Error (`Publication (`Refused msg)) -> Error (`Backlog msg)
+  | Error (`Publication ((`Link _ | `Backlog _) as failure)) ->
+    if links <> [] then notify_index_change config;
+    Error failure
 ;;
 
 (** Build a reverse index from goal_id to its linked tasks.

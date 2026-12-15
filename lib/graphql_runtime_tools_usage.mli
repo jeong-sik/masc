@@ -16,8 +16,14 @@
       {!Dated_jsonl_kept_days} projection when installed (falling back to a
       per-workspace incremental {!Dated_jsonl_kept_days} fold standalone). *)
 
+type request
+
+val create_request : Workspace.config -> request
+(** Fresh per-operation cache. No data is read until an authorized field
+    requests it. Equal arguments, including defaulted days, share a result. *)
+
 type authorized =
-  { config : Workspace.config
+  { request : request
   ; caller : Auth_gate.authenticated
   ; authz_state : Authz_state.t option
   }

@@ -1,6 +1,6 @@
 module Usage = Runtime_provider_usage_window
 
-module Projection = Server_provider_usage_history_projection
+module Projection = Runtime_provider_usage_history_projection
 
 open Result.Syntax
 

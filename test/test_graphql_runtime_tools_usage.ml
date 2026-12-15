@@ -530,6 +530,88 @@ let test_provider_usage_history_journal_and_unavailable () =
         "provider usage history incomplete: a report could not be stored"
         (unavail |> member "reason" |> to_string))
 
+let test_journal_parity () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let open Yojson.Safe.Util in
+  let store =
+    Dated_jsonl.open_store
+      (Dated_jsonl.Store.at (Workspace.dated_store_root config)
+         Dated_jsonl.Store.Root.Provider_usage_history)
+  in
+  let now = Time_compat.now () in
+  let row ~scope ~source ~kind ~observed_at extra =
+    `Assoc
+      ([ "scope_id", `String scope; "source", `String source
+       ; "kind", `String kind; "limit_id", `Null; "resets_at", `Null
+       ; "observed_at", `Float observed_at ] @ extra)
+  in
+  let read () =
+    exec_ok ~config
+      {|{ providerUsageHistory(days: 7) {
+            ... on ProviderUsageHistoryReady {
+              unreadableReports points { kind value }
+            }
+          }}|}
+    |> member "data" |> member "providerUsageHistory"
+  in
+  let kinds h = h |> member "points" |> to_list |> List.map (fun p -> member "kind" p |> to_string) in
+  Dated_jsonl.append store
+    (`List [row ~scope:"key" ~source:"openrouter.key" ~kind:"provider:credit limit"
+             ~observed_at:now ["unit", `String "usd"; "value", `Float 1.; "limit", `Null]]);
+  let initial = read () in
+  let codex kind =
+    row ~scope:"account" ~source:"codex.account_rate_limits_read" ~kind ~observed_at:now
+      [ "unit", `String "percent"; "value", `Int 55 ]
+  in
+  Dated_jsonl.append store
+    (`List [codex "duration_240m"; codex "five_hour"; codex "duration_60m"]);
+  Dated_jsonl.append store
+    (`List [row ~scope:"account" ~source:"codex.account_rate_limits_read"
+              ~kind:"seven_day" ~observed_at:now
+              ["unit", `String "percent"; "value", `Int 12; "role", `String "unknown"]]);
+  let updated = read () in
+  Alcotest.(check (list string)) "legacy label normalized"
+    [ "provider:API key credit limit" ] (kinds initial);
+  Alcotest.(check (list string)) "valid windows in server order"
+    [ "five_hour"; "duration_60m"; "duration_240m"; "provider:API key credit limit" ]
+    (kinds updated);
+  Alcotest.(check int) "invalid role reported"
+    1 (updated |> member "unreadableReports" |> to_int)
+
+let test_request_aliases () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let open Yojson.Safe.Util in
+  let tools_reads = ref 0 and history_reads = ref 0 in
+  let tools _ =
+    incr tools_reads;
+    Some (`Assoc ["is_warming", `Bool (!tools_reads = 1)])
+  in
+  let history _ ~now ~days =
+    incr history_reads;
+    if !history_reads = 1 then
+      Ok (`Assoc ["generated_at", `Float now; "days", `Int days; "points", `List []])
+    else Error "store unavailable"
+  in
+  Graphql_runtime_tools_usage.For_testing.with_published_tools_reader (Some tools) @@ fun () ->
+  Graphql_runtime_tools_usage.For_testing.with_provider_usage_history_reader (Some history) @@ fun () ->
+  let read () =
+    exec_ok ~config
+      {|{ t1: dashboardTools { __typename } t2: dashboardTools { __typename }
+          h1: providerUsageHistory { __typename } h2: providerUsageHistory(days: 14) { __typename } }|}
+    |> member "data"
+  in
+  let first = read () in
+  let second = read () in
+  let check data key typename =
+    Alcotest.(check string) key typename (data |> member key |> member "__typename" |> to_string)
+  in
+  List.iter (fun key -> check first key "DashboardToolsWarming"; check second key "DashboardToolsReady")
+    ["t1"; "t2"];
+  List.iter (fun key -> check first key "ProviderUsageHistoryReady"; check second key "ProviderUsageHistoryUnavailable")
+    ["h1"; "h2"];
+  Alcotest.(check int) "two tool reads" 2 !tools_reads;
+  Alcotest.(check int) "two history reads" 2 !history_reads
+
 let () =
   let open Alcotest in
   run "Graphql_runtime_tools_usage"
@@ -541,10 +623,14 @@ let () =
     ; ( "dashboardTools"
       , [ test_case "warming snapshot, ready snapshot, and standalone catalog"
             `Quick test_dashboard_tools_warming_ready_and_standalone
+        ; test_case "same-operation aliases and fresh next operation"
+            `Quick test_request_aliases
         ] )
     ; ( "providerUsageHistory"
       , [ test_case
             "incremental journal fold across all 6 utilization units and unavailable arm"
             `Quick test_provider_usage_history_journal_and_unavailable
+        ; test_case "legacy labels, invalid items and server ordering"
+            `Quick test_journal_parity
         ] )
     ]

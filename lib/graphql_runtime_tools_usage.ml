@@ -4,12 +4,6 @@ module Usage = Runtime_provider_usage_window
 module Kept = Dated_jsonl_kept_days
 open Result.Syntax
 
-type authorized =
-  { config : Workspace.config
-  ; caller : Auth_gate.authenticated
-  ; authz_state : Authz_state.t option
-  }
-
 let non_blank text =
   let trimmed = String.trim text in
   if String.equal trimmed "" then None else Some trimmed
@@ -490,67 +484,6 @@ let compute_standalone_tools_json ~config =
     ; ("tool_usage", usage)
     ]
 
-let check_keeper_surface_access ~(auth : authorized) ~keeper_name =
-  match auth.authz_state with
-  | None ->
-      Error (Gql_field_error.Forbidden "caller is not authorized for this Keeper")
-  | Some state ->
-      if
-        not
-          (Keeper_access.check ~state
-             ~caller:(Keeper_access.Caller auth.caller)
-             ~scope:Keeper_access_scope.Sandbox_or_stop ~keeper:keeper_name)
-      then
-        Error
-          (Gql_field_error.Forbidden "caller is not authorized for this Keeper")
-      else if not (Keeper_access.pat_allows_keeper_mutation auth.caller) then
-        Error
-          (Gql_field_error.Forbidden
-             "PAT lacks own-Keeper management scope for this Keeper")
-      else Ok ()
-
-let read_dashboard_tools ~(auth : authorized) ~keeper =
-  let config = auth.config in
-  let* keeper =
-    match keeper with
-    | None -> Ok None
-    | Some keeper_name ->
-        let* () = check_keeper_surface_access ~auth ~keeper_name in
-        Ok (Some keeper_name)
-  in
-  let published_json =
-    Option.bind (Atomic.get published_tools_reader) (fun reader -> reader config)
-  in
-  match keeper, published_json with
-  | None, Some json ->
-      (* Wait-free warm path: immutable server snapshot, memoized by identity. *)
-      Ok (decode_published_tools_memoized json)
-  | Some keeper_name, Some json ->
-      let surface =
-        Domain_pool_ref.submit_io_or_inline
-          ~name:"Graphql_runtime_tools_usage.effectiveKeeperSurface" (fun () ->
-            Keeper_effective_tool_surface.resolve ~config ~keeper_name
-            |> effective_keeper_surface_of_outcome)
-      in
-      Ok
-        (decode_dashboard_tools_json
-           ~effective_keeper_surface:(Some surface) json)
-  | _, None ->
-      let result =
-        Domain_pool_ref.submit_io_or_inline
-          ~name:"Graphql_runtime_tools_usage.dashboardTools" (fun () ->
-            let json = compute_standalone_tools_json ~config in
-            let effective_keeper_surface =
-              Option.map
-                (fun keeper_name ->
-                  Keeper_effective_tool_surface.resolve ~config ~keeper_name
-                  |> effective_keeper_surface_of_outcome)
-                keeper
-            in
-            decode_dashboard_tools_json ~effective_keeper_surface json)
-      in
-      Ok result
-
 (* ------------------------------------------------------------------------- *)
 (* Provider usage history views, standalone incremental reader, & decoder    *)
 (* ------------------------------------------------------------------------- *)
@@ -749,263 +682,18 @@ let decode_provider_usage_history_json ~days json =
         ; puh_points
         }
 
-(* Standalone incremental Dated_jsonl_kept_days projection when masc.server's
-   reader hook is not installed (e.g., offline library tests). Mirrors
-   Server_provider_usage_history's daily sampling and incremental day-file
-   caching so repeated reads never rescan historical files. *)
+(* Use the same row decoder, source/day replacement and display order as the
+   server. Only its file cache and diagnostics depend on the server. *)
 module Standalone_history = struct
-  type snapshot_state =
-    | Reported
-    | Reported_no_windows
+  module Projection = Runtime_provider_usage_history_projection
 
-  type snapshot =
-    { snap_observed_at : float
-    ; snap_state : snapshot_state
-    }
-
-  type stored_point =
-    { sp_scope_id : string
-    ; sp_source : string
-    ; sp_kind : string
-    ; sp_limit_id : string option
-    ; sp_observed_at : float
-    ; sp_resets_at : float option
-    ; sp_unit : utilization_unit
-    ; sp_value : float option
-    ; sp_limit : float option
-    ; sp_currency : string option
-    ; sp_total : float option
-    ; sp_remaining : float option
-    ; sp_in_use : bool option
-    ; sp_retracted : bool
-    }
-
-  module Source_day = struct
-    type t =
-      { scope_id : string
-      ; source : string
-      ; day : string
-      }
-
-    let compare a b =
-      compare (a.scope_id, a.source, a.day) (b.scope_id, b.source, b.day)
-  end
-
-  module Window_key = struct
-    type t = string * string option
-
-    let compare (ka, la) (kb, lb) =
-      let c = String.compare ka kb in
-      if c <> 0 then c else Option.compare String.compare la lb
-  end
-
-  module Scope_day = struct
-    type t =
-      { scope_id : string
-      ; day : string
-      }
-
-    let compare a b = compare (a.scope_id, a.day) (b.scope_id, b.day)
-  end
-
-  module Display_day = struct
-    type t = Scope_day.t * Window_key.t
-
-    let compare (da, wa) (db, wb) =
-      match Scope_day.compare da db with
-      | 0 -> Window_key.compare wa wb
-      | order -> order
-  end
-
-  module Source_day_map = Map.Make (Source_day)
-  module Window_map = Map.Make (Window_key)
-  module Display_day_map = Map.Make (Display_day)
-  module Scope_day_map = Map.Make (Scope_day)
-  module Scope_day_set = Set.Make (Scope_day)
-
-  type source_day =
-    { sd_snapshot : snapshot option
-    ; sd_windows : stored_point Window_map.t
-    }
-
-  type projection =
-    { pr_since_at : float
-    ; pr_now : float
-    ; pr_sources : source_day Source_day_map.t
-    ; pr_unreadable : int
-    }
-
-  let create ~since_at ~now =
-    { pr_since_at = since_at
-    ; pr_now = now
-    ; pr_sources = Source_day_map.empty
-    ; pr_unreadable = 0
-    }
-
-  let unbounded () =
-    create ~since_at:Float.neg_infinity ~now:Float.infinity
-
-  let in_window p observed_at =
-    observed_at >= p.pr_since_at && observed_at <= p.pr_now
-
-  let update_source_day p key f =
-    let prev =
-      match Source_day_map.find_opt key p.pr_sources with
-      | Some held -> held
-      | None -> { sd_snapshot = None; sd_windows = Window_map.empty }
-    in
-    { p with pr_sources = Source_day_map.add key (f prev) p.pr_sources }
-
-  let decode_stored_point json =
-    match opt_string "unit" json with
-    | Some "credit_retracted" ->
-        let* sp_scope_id =
-          match opt_nonblank_string "scope_id" json with
-          | Some s -> Ok s
-          | None -> Error "missing scope_id"
-        in
-        let* sp_source =
-          match opt_nonblank_string "source" json with
-          | Some s -> Ok s
-          | None -> Error "missing source"
-        in
-        let* sp_kind =
-          match opt_nonblank_string "kind" json with
-          | Some s -> Ok s
-          | None -> Error "missing kind"
-        in
-        let* sp_observed_at =
-          match opt_finite_float "observed_at" json with
-          | Some f -> Ok f
-          | None -> Error "missing observed_at"
-        in
-        Ok
-          { sp_scope_id
-          ; sp_source
-          ; sp_kind
-          ; sp_limit_id = opt_nonblank_string "limit_id" json
-          ; sp_observed_at
-          ; sp_resets_at = opt_finite_float "resets_at" json
-          ; sp_unit = Puu_credit_unlimited
-          ; sp_value = None
-          ; sp_limit = None
-          ; sp_currency = None
-          ; sp_total = None
-          ; sp_remaining = None
-          ; sp_in_use = None
-          ; sp_retracted = true
-          }
-    | Some _ | None ->
-        let* pt = decode_history_point json in
-        Ok
-          { sp_scope_id = pt.hp_scope_id
-          ; sp_source = pt.hp_source
-          ; sp_kind = pt.hp_kind
-          ; sp_limit_id = pt.hp_limit_id
-          ; sp_observed_at = pt.hp_observed_at
-          ; sp_resets_at = pt.hp_resets_at
-          ; sp_unit = pt.hp_unit
-          ; sp_value = pt.hp_value
-          ; sp_limit = pt.hp_limit
-          ; sp_currency = pt.hp_currency
-          ; sp_total = pt.hp_total
-          ; sp_remaining = pt.hp_remaining
-          ; sp_in_use = pt.hp_in_use
-          ; sp_retracted = false
-          }
-
-  let consume_item p json =
-    match opt_string "record" json with
-    | Some "complete_snapshot" -> (
-        match
-          opt_nonblank_string "scope_id" json,
-          opt_nonblank_string "source" json,
-          opt_finite_float "observed_at" json
-        with
-        | Some scope_id, Some source, Some observed_at ->
-            let state =
-              match opt_string "state" json with
-              | Some "reported_no_windows" -> Ok Reported_no_windows
-              | Some "reported" | None -> Ok Reported
-              | Some _ -> Error ()
-            in
-            (match state with
-             | Error () -> { p with pr_unreadable = p.pr_unreadable + 1 }
-             | Ok snap_state ->
-                 if not (in_window p observed_at) then p
-                 else
-                   let day = Log.format_utc_date_of observed_at in
-                   let key = { Source_day.scope_id; source; day } in
-                   update_source_day p key (fun held ->
-                     match held.sd_snapshot with
-                     | Some prev when prev.snap_observed_at >= observed_at ->
-                         held
-                     | Some _ | None ->
-                         { held with
-                           sd_snapshot =
-                             Some { snap_observed_at = observed_at; snap_state }
-                         }))
-        | _ -> { p with pr_unreadable = p.pr_unreadable + 1 })
-    | Some _ -> { p with pr_unreadable = p.pr_unreadable + 1 }
-    | None -> (
-        match decode_stored_point json with
-        | Error _ -> { p with pr_unreadable = p.pr_unreadable + 1 }
-        | Ok pt ->
-            if not (in_window p pt.sp_observed_at) then p
-            else
-              let day = Log.format_utc_date_of pt.sp_observed_at in
-              let key =
-                { Source_day.scope_id = pt.sp_scope_id
-                ; source = pt.sp_source
-                ; day
-                }
-              in
-              update_source_day p key (fun held ->
-                let wkey = (pt.sp_kind, pt.sp_limit_id) in
-                match Window_map.find_opt wkey held.sd_windows with
-                | Some prev when prev.sp_observed_at >= pt.sp_observed_at -> held
-                | Some _ | None ->
-                    { held with
-                      sd_windows = Window_map.add wkey pt held.sd_windows
-                    }))
-
-  let consume p = function
-    | Dated_jsonl.Malformed_json _ ->
-        { p with pr_unreadable = p.pr_unreadable + 1 }
+  let consume projection = function
     | Dated_jsonl.Parsed (`List items) ->
-        List.fold_left consume_item p items
-    | Dated_jsonl.Parsed _ ->
-        { p with pr_unreadable = p.pr_unreadable + 1 }
+        fst (Projection.consume_report projection items)
+    | Dated_jsonl.Malformed_json _ | Dated_jsonl.Parsed _ ->
+        Projection.note_unreadable projection
 
-  let absorb p kept =
-    let p = { p with pr_unreadable = p.pr_unreadable + kept.pr_unreadable } in
-    Source_day_map.fold
-      (fun key held p ->
-        let p =
-          match held.sd_snapshot with
-          | Some snap when in_window p snap.snap_observed_at ->
-              update_source_day p key (fun cur ->
-                match cur.sd_snapshot with
-                | Some prev when prev.snap_observed_at >= snap.snap_observed_at ->
-                    cur
-                | Some _ | None -> { cur with sd_snapshot = Some snap })
-          | Some _ | None -> p
-        in
-        Window_map.fold
-          (fun wkey pt p ->
-            if not (in_window p pt.sp_observed_at) then p
-            else
-              update_source_day p key (fun cur ->
-                match Window_map.find_opt wkey cur.sd_windows with
-                | Some prev when prev.sp_observed_at >= pt.sp_observed_at -> cur
-                | Some _ | None ->
-                    { cur with
-                      sd_windows = Window_map.add wkey pt cur.sd_windows
-                    }))
-          held.sd_windows p)
-      kept.pr_sources p
-
-  let kept_tbl : (string, projection Kept.t) Hashtbl.t = Hashtbl.create 4
+  let kept_tbl : (string, Projection.t Kept.t) Hashtbl.t = Hashtbl.create 4
   let kept_mu = Stdlib.Mutex.create ()
 
   let reset () =
@@ -1040,7 +728,8 @@ module Standalone_history = struct
             (Hashtbl.find_opt kept_tbl config.Workspace.base_path))
       in
       match
-        Kept.refresh store ~days:widest_days ~init:(unbounded ()) ~f:consume prev
+        Kept.refresh store ~days:widest_days ~init:(Projection.unbounded ())
+          ~f:consume prev
       with
       | Error _ ->
           History_unavailable "provider usage history store unavailable"
@@ -1049,111 +738,15 @@ module Standalone_history = struct
             Hashtbl.replace kept_tbl config.Workspace.base_path files);
           let since_at = window_start ~now ~days in
           let proj =
-            Kept.fold files ~init:(create ~since_at ~now)
+            Kept.fold files ~init:(Projection.create ~since_at ~now)
               ~f:(fun acc (day : Kept.day) file ->
-                if day.starts_at >= since_at then absorb acc file else acc)
+                if day.starts_at >= since_at then Projection.absorb acc file else acc)
           in
-          let daily =
-            Source_day_map.fold
-              (fun (sd : Source_day.t) held acc ->
-                Window_map.fold
-                  (fun wkey pt acc ->
-                    match held.sd_snapshot with
-                    | Some snap when pt.sp_observed_at < snap.snap_observed_at ->
-                        acc
-                    | Some _ | None ->
-                        let day =
-                          { Scope_day.scope_id = sd.scope_id; day = sd.day }
-                        in
-                        let key = (day, wkey) in
-                        match Display_day_map.find_opt key acc with
-                        | Some prev
-                          when compare (prev.sp_observed_at, prev.sp_source)
-                                 (pt.sp_observed_at, pt.sp_source)
-                               >= 0 ->
-                            acc
-                        | Some _ | None -> Display_day_map.add key pt acc)
-                  held.sd_windows acc)
-              proj.pr_sources Display_day_map.empty
-          in
-          let reported_days =
-            Display_day_map.fold
-              (fun (day, _) _ set -> Scope_day_set.add day set)
-              daily Scope_day_set.empty
-          in
-          let empty_days =
-            Source_day_map.fold
-              (fun (sd : Source_day.t) held acc ->
-                match held.sd_snapshot with
-                | None | Some { snap_state = Reported; _ } -> acc
-                | Some { snap_observed_at; snap_state = Reported_no_windows } ->
-                    let day =
-                      { Scope_day.scope_id = sd.scope_id; day = sd.day }
-                    in
-                    if Scope_day_set.mem day reported_days then acc
-                    else
-                      match Scope_day_map.find_opt day acc with
-                      | Some prev when prev >= snap_observed_at -> acc
-                      | Some _ | None ->
-                          Scope_day_map.add day snap_observed_at acc)
-              proj.pr_sources Scope_day_map.empty
-          in
-          let puh_reported_no_windows =
-            Scope_day_map.fold
-              (fun (day : Scope_day.t) observed_at rows ->
-                { rnw_scope_id = day.scope_id; rnw_observed_at = observed_at }
-                :: rows)
-              empty_days []
-            |> List.sort (fun a b ->
-                   let c = String.compare a.rnw_scope_id b.rnw_scope_id in
-                   if c <> 0 then c
-                   else Float.compare a.rnw_observed_at b.rnw_observed_at)
-          in
-          let puh_points =
-            Display_day_map.fold
-              (fun _ pt acc -> if pt.sp_retracted then acc else pt :: acc)
-              daily []
-            |> List.sort (fun a b ->
-                   let c = String.compare a.sp_scope_id b.sp_scope_id in
-                   if c <> 0 then c
-                   else
-                     let c = String.compare a.sp_kind b.sp_kind in
-                     if c <> 0 then c
-                     else
-                       let c =
-                         Option.compare String.compare a.sp_limit_id
-                           b.sp_limit_id
-                       in
-                       if c <> 0 then c
-                       else Float.compare a.sp_observed_at b.sp_observed_at)
-            |> List.map (fun pt ->
-                   { hp_scope_id = pt.sp_scope_id
-                   ; hp_source = pt.sp_source
-                   ; hp_kind = pt.sp_kind
-                   ; hp_limit_id = pt.sp_limit_id
-                   ; hp_observed_at = pt.sp_observed_at
-                   ; hp_resets_at = pt.sp_resets_at
-                   ; hp_unit = pt.sp_unit
-                   ; hp_value = pt.sp_value
-                   ; hp_limit = pt.sp_limit
-                   ; hp_currency = pt.sp_currency
-                   ; hp_total = pt.sp_total
-                   ; hp_remaining = pt.sp_remaining
-                   ; hp_in_use = pt.sp_in_use
-                   })
-          in
-          History_ready
-            { puh_days = days
-            ; puh_generated_at = now
-            ; puh_sampling = "latest_provider_report_per_utc_day"
-            ; puh_unreadable_reports = proj.pr_unreadable
-            ; puh_reported_no_windows
-            ; puh_points
-            }
+          Projection.response_json ~days proj
+          |> decode_provider_usage_history_json ~days
 end
 
-let read_provider_usage_history ~config ~days =
-  let now = Time_compat.now () in
+let read_provider_usage_history ~config ~now ~days =
   Domain_pool_ref.submit_io_or_inline
     ~name:"Graphql_runtime_tools_usage.providerUsageHistory" (fun () ->
       match Atomic.get provider_usage_history_reader with
@@ -1162,6 +755,88 @@ let read_provider_usage_history ~config ~days =
           | Ok json -> decode_provider_usage_history_json ~days json
           | Error reason -> History_unavailable reason)
       | None -> Standalone_history.read ~config ~now ~days)
+
+type request =
+  { catalog : dashboard_tools_result Lazy.t
+  ; surface : string -> effective_keeper_surface_view
+  ; history : int -> provider_usage_history_result
+  }
+
+type authorized =
+  { request : request
+  ; caller : Auth_gate.authenticated
+  ; authz_state : Authz_state.t option
+  }
+
+(* GraphQL resolves aliases separately. Share a reading within one operation
+   only, including an unavailable result, and retry on the next operation. *)
+let memoize read =
+  let results = Hashtbl.create 3 in
+  fun key ->
+    match Hashtbl.find_opt results key with
+    | Some result -> result
+    | None ->
+        let result = read key in
+        Hashtbl.add results key result;
+        result
+
+let create_request config =
+  let now = lazy (Time_compat.now ()) in
+  let catalog =
+    lazy
+      (match Option.bind (Atomic.get published_tools_reader) (fun read -> read config) with
+       | Some json -> decode_published_tools_memoized json
+       | None ->
+           Domain_pool_ref.submit_io_or_inline
+             ~name:"Graphql_runtime_tools_usage.dashboardTools" (fun () ->
+               compute_standalone_tools_json ~config
+               |> decode_dashboard_tools_json ~effective_keeper_surface:None))
+  in
+  let surface keeper_name =
+    Domain_pool_ref.submit_io_or_inline
+      ~name:"Graphql_runtime_tools_usage.effectiveKeeperSurface" (fun () ->
+        Keeper_effective_tool_surface.resolve ~config ~keeper_name
+        |> effective_keeper_surface_of_outcome)
+  in
+  let history days =
+    read_provider_usage_history ~config ~now:(Lazy.force now) ~days
+  in
+  { catalog; surface = memoize surface; history = memoize history }
+
+let check_keeper_surface_access ~(auth : authorized) ~keeper_name =
+  match auth.authz_state with
+  | None ->
+      Error (Gql_field_error.Forbidden "caller is not authorized for this Keeper")
+  | Some state ->
+      if
+        not
+          (Keeper_access.check ~state
+             ~caller:(Keeper_access.Caller auth.caller)
+             ~scope:Keeper_access_scope.Sandbox_or_stop ~keeper:keeper_name)
+      then
+        Error
+          (Gql_field_error.Forbidden "caller is not authorized for this Keeper")
+      else if not (Keeper_access.pat_allows_keeper_mutation auth.caller) then
+        Error
+          (Gql_field_error.Forbidden
+             "PAT lacks own-Keeper management scope for this Keeper")
+      else Ok ()
+
+let read_dashboard_tools ~(auth : authorized) ~keeper =
+  let* surface =
+    match keeper with
+    | None -> Ok None
+    | Some keeper_name ->
+        let* () = check_keeper_surface_access ~auth ~keeper_name in
+        Ok (Some (auth.request.surface keeper_name))
+  in
+  let result = Lazy.force auth.request.catalog in
+  match result, surface with
+  | _, None -> Ok result
+  | Tools_ready view, Some _ ->
+      Ok (Tools_ready { view with dt_effective_keeper_surface = surface })
+  | Tools_warming view, Some _ ->
+      Ok (Tools_warming { view with dtw_effective_keeper_surface = surface })
 
 (* ------------------------------------------------------------------------- *)
 (* GraphQL schema definitions (polymorphic in 'ctx)                          *)
@@ -1713,7 +1388,7 @@ let make_fields (type ctx)
           authorize info.ctx ~parent:"Query" ~field:"providerUsageHistory"
         in
         let* days = validate_history_days days in
-        match read_provider_usage_history ~config:auth.config ~days with
+        match auth.request.history days with
         | History_ready view -> Ok (history_as_ready view)
         | History_unavailable reason -> Ok (history_as_unavailable reason))
   ]

@@ -882,6 +882,7 @@ type live_ctx = {
   pending_approvals_lookup :
     (Yojson.Safe.t list, Keeper_approval_queue_result.storage_error) result
     Lazy.t;
+  runtime_tools_usage_request : Graphql_runtime_tools_usage.request Lazy.t;
   goal_links_lookup : (goal_links_table, string) result Lazy.t;
   goal_activity_lookup : (Goal_store.goal -> goal_activity_view, string) result Lazy.t;
   measurement_lookup : (Goal_measurement.t list, string) result Lazy.t;
@@ -1560,6 +1561,7 @@ let make_live_ctx ~(config : Workspace_utils.config) ~caller ?read_cache_stats
                   Goal_criterion_review.load config)));
       verification_lookup = lazy (project_verification config);
       pending_approvals_lookup;
+      runtime_tools_usage_request = lazy (Graphql_runtime_tools_usage.create_request config);
       goal_links_lookup;
       goal_activity_lookup;
       measurement_lookup =
@@ -15185,7 +15187,7 @@ let runtime_tools_usage_query_fields =
     | Error msg -> Error msg
     | Ok live ->
         Ok
-          { Graphql_runtime_tools_usage.config = live.workspace_config
+          { Graphql_runtime_tools_usage.request = Lazy.force live.runtime_tools_usage_request
           ; caller = live.caller
           ; authz_state = live.authz_state
           })

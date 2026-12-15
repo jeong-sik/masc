@@ -629,6 +629,57 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         await self.air.tick()
         await self.assert_no_more_presenter_calls()
 
+    async def cross_review_delivery(self, result, *, settle_first, reminder=False):
+        cue = await self.start_unanswered_fill(reminder=20)
+        if reminder:
+            self.store.mark_signal_delivered(cue["id"], "webhook:initial", self.now)
+            cue, = await self.next_station_clip()
+        self.now = self.store.current_segment("main")["ends_at"] - 0.1
+
+        async def reject_review():
+            self.store.fail_signal(request["delivery"]["delivery_id"], self.now,
+                                   terminal="rejected_or_unconfigured")
+            await self.air.tick()
+
+        async def receive(*args, **kwargs):
+            nonlocal request
+            request = await self.call(None, "radio_script_redispatch", **self.fill_ref,
+                                      delivery_id=self.fill_delivery)
+            await self.next_station_clip()
+            if not settle_first:
+                await reject_review()
+            self.now += 0.1
+            return result
+
+        request = None
+        with patch("worker.deliver", side_effect=receive) as send:
+            await deliver_signal(self.air, self.root, 8935, "radio", cue)
+        send.assert_awaited_once()
+        if settle_first:
+            await reject_review()
+        return cue
+
+    async def test_late_initial_receipt_settles_the_recovered_call_after_review_rejection(self):
+        cue = await self.cross_review_delivery(("webhook:initial", False), settle_first=False)
+        self.assertNotIn(SignalKind.BREAK_DUE, self.main_wakes())
+        reminder, = await self.next_station_clip()
+        self.assertEqual(json.loads(reminder["payload_json"])["fill_call_id"], cue["id"])
+
+    async def test_success_before_review_rejection_is_not_resent(self):
+        await self.cross_review_delivery(("webhook:retained", False), settle_first=True, reminder=True)
+        await self.assert_no_more_presenter_calls()
+
+    async def test_terminal_rejection_during_review_stays_terminal(self):
+        await self.cross_review_delivery((None, True), settle_first=True)
+        await self.assert_no_more_presenter_calls()
+
+    async def test_unconfirmed_call_during_review_keeps_its_backoff_and_identity(self):
+        cue = await self.cross_review_delivery((None, False), settle_first=True)
+        self.assertNotIn(SignalKind.BREAK_DUE, self.main_wakes())
+        self.now += 3
+        retry = self.host_call()
+        self.assertEqual((retry["id"], retry["attempts"]), (cue["id"], 1))
+
     async def test_a_fast_receipt_for_promoted_copy_starts_its_own_presenter_call(self):
         call = await self.start_unanswered_fill(reminder=20)
         self.store.mark_signal_delivered(call["id"], "webhook:first", self.now)

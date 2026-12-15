@@ -3694,7 +3694,10 @@ class RadioStore:
                     id, binding, kind, priority, coalesce_key, payload_json,
                     created_at, attempts, next_attempt_at, reserved, live_retry_base
                 ) VALUES(?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET terminal_error=NULL, next_attempt_at=excluded.next_attempt_at
+                ON CONFLICT(id) DO UPDATE SET terminal_error=NULL,
+                    next_attempt_at=CASE WHEN json_extract(signals.payload_json,'$.reason')='station_fill'
+                        THEN max(signals.next_attempt_at,excluded.next_attempt_at)
+                        ELSE excluded.next_attempt_at END
                 WHERE delivered_at IS NULL AND terminal_error=?
                 """,
                 (sig_id, binding, kind.value, prio, coalesce_key, json.dumps(payload, ensure_ascii=False),
@@ -3826,29 +3829,44 @@ class RadioStore:
             (signal_id, SignalKind.BREAK_DUE.value, f"break:{channel}:{host}", programme),
         ).fetchone()
 
-    def next_fill_call(self, signal_id: str, channel: str, host: str, programme: str,
-                       *, now: float, reminder_seconds: int) -> tuple[SignalKind, str] | None:
-        """Replace a missed clip cue or remind the presenter once after actual delivery."""
+    def reconcile_fill_call(self, signal_id: str, channel: str, host: str, programme: str,
+                            *, now: float, reminder_seconds: int) -> tuple[SignalKind, str] | None:
+        """Resume a suspended call, replace a missed cue or remind the presenter after delivery."""
         notice = self.uncovered_fill_call(signal_id, channel, host, programme)
         if notice is None:
             return None
         received = notice["delivered_at"]
         if received is None:
-            # A pending receipt can still arrive. Only replace a cue known
-            # to have expired or withdrawn by a failed review dispatch.
-            if notice["terminal_error"] in ("superseded", "primary_returned"):
+            if notice["terminal_error"] == "primary_returned":
+                # A review redispatch suspended this revision. A pending
+                # receipt still belongs to the old clip's ID and retry time.
+                self.db.execute(
+                    """UPDATE signals SET terminal_error=NULL
+                       WHERE id=? AND delivered_at IS NULL AND terminal_error='primary_returned'""",
+                    (signal_id,),
+                )
+                self._notify_signal_listeners()
+            elif notice["terminal_error"] == "superseded":
                 return SignalKind.BREAK_DUE, notice["binding"]
             return None
         if reminder_seconds > 0 and now >= received + reminder_seconds:
             return SignalKind.BREAK_REMINDER, notice["binding"]
         return None
 
+    # Suspending an unanswered fill during review does not recall a request
+    # already on the wire. Only that delivery can settle its own ID. A
+    # withdrawn review invitation or guest request remains closed.
+    _SETTLE_SIGNAL = """
+        WHERE id=? AND delivered_at IS NULL AND (terminal_error IS NULL OR (
+            terminal_error='primary_returned' AND kind IN (?, ?)
+            AND json_extract(payload_json,'$.reason')='station_fill'))
+    """
+
     def mark_signal_delivered(self, signal_id: str, receipt_id: str, now: float):
         with self.transaction():
             self.db.execute(
-                """UPDATE signals SET delivered_at = ?, receipt_id = ?
-                   WHERE id = ? AND delivered_at IS NULL AND terminal_error IS NULL""",
-                (now, receipt_id, signal_id),
+                "UPDATE signals SET delivered_at=?, receipt_id=?, terminal_error=NULL " + self._SETTLE_SIGNAL,
+                (now, receipt_id, signal_id, SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER),
             )
 
     def defer_signal(self, signal_id: str, until: float):
@@ -3863,8 +3881,8 @@ class RadioStore:
         """reserved_attempt names a claimed attempt that failed before sending."""
         with self.transaction():
             row = self.db.execute(
-                """SELECT attempts, live_retry_base FROM signals
-                   WHERE id=? AND delivered_at IS NULL AND terminal_error IS NULL""", (signal_id,),
+                "SELECT attempts, live_retry_base FROM signals " + self._SETTLE_SIGNAL,
+                (signal_id, SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER),
             ).fetchone()
             if row is None:
                 return

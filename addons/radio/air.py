@@ -2080,7 +2080,7 @@ class AirEngine:
         if active_host and (cur is None or (in_fill and ch.id not in self._host_silent_since)):
             call = SignalKind.BREAK_DUE, self._host_binding(active_host)
         elif in_fill and (started_fill or restored) and previous_call and active_host:
-            call = self.store.next_fill_call(
+            call = self.store.reconcile_fill_call(
                 previous_call[1], ch.id, active_host, key, now=cur["started_at"],
                 reminder_seconds=st.break_reminder_seconds,
             )

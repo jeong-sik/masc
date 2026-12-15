@@ -1164,7 +1164,8 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
                         delivery="ad_lib")
 
     async def test_completed_cover_then_another_channel_still_counts_through_handover(self):
-        schedule = STATION.replace('  end_hour = 18', '  end_hour = 17').replace('  host = "host-b"', '  host = "guest-c"') + """
+        split = STATION.replace('  end_hour = 18', '  end_hour = 17')
+        schedule = split.replace('  host = "host-b"', '  host = "guest-c"') + """
 [[channels]]
 id = "evening"
 name = "After work"
@@ -1185,6 +1186,9 @@ frequency = "FM 98.7"
         self.store.upsert_shift(channel="evening", slot_start=handoff, slot_end=end, host="guest-c",
                                 show_title="Evening", status=ShiftStatus.INVITED, now=start)
         self.assertEqual(self.air._continuous_presenters("main", since, self.now, end, st.tz()), {"host-b"})
+        self.cfg.write_text(self.cfg.read_text().replace("Two signals, one engine", "Three signals"))
+        self.cfg_live.reload_strict()
+        self.assertNotEqual(st.revision, self.cfg_live.station.revision)
         self.store.complete_expired_shifts("cinema", handoff)
         self.store.upsert_shift(channel="evening", slot_start=handoff, slot_end=end, host="host-b",
                                 show_title="Evening", status=ShiftStatus.ON_AIR, roster_managed=True, now=handoff + 5)

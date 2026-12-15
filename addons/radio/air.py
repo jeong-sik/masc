@@ -710,10 +710,19 @@ class AirEngine:
             return not self.next_break(ch, now)["script_ready"]
         return True
 
+    def _fill_roster(self, channel: str, since: float) -> str:
+        """Only the other channels' regular assignments can affect eligibility."""
+        st = self.config.station
+        assignments = {
+            ch.id: (ch.default_host, [(slot.start_hour, slot.end_hour, slot.host) for slot in ch.shows])
+            for ch in st.channels if ch.enabled and ch.id != channel
+        }
+        return identity("fill-roster-v1", float(since), st.timezone, assignments)
+
     def _continuous_presenters(self, channel: str, since: float, boundary: float, end: int, tz) -> set[str]:
         """Who is committed elsewhere at every handover from the original call to the end of this show?"""
         others = [c for c in self.config.station.channels if c.enabled and c.id != channel]
-        planned = self.store.get_meta(f"fill_roster:{channel}") == f"{float(since)}:{self.config.station.revision}"
+        planned = self.store.get_meta(f"fill_roster:{channel}") == self._fill_roster(channel, since)
         continuous = None
         at = since
         while at < end:
@@ -2356,7 +2365,7 @@ class AirEngine:
                         if clip and show and st.standby_failover_seconds and called_at == now:
                             # A roster slot can be recorded by a late tick or
                             # after restart. Remember which timetable preceded it.
-                            self.store.set_meta(f"fill_roster:{ch.id}", f"{float(called_at)}:{st.revision}")
+                            self.store.set_meta(f"fill_roster:{ch.id}", self._fill_roster(ch.id, called_at))
                     elif notice_wait:
                         self._reminder_sent_key[ch.id] = reminder_key
                     elif self._standby_result_ready(ch.id, active_host, key, signal_id, called_at, cur["started_at"]):

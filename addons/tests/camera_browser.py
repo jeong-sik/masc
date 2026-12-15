@@ -128,11 +128,14 @@ def verify(camera, browser, output):
         const play = HTMLVideoElement.prototype.play;
         HTMLVideoElement.prototype.play = function () {
           HTMLVideoElement.prototype.play = play;
-          return new Promise(resolve => { window.resumePlay = () => resolve(play.call(this)); });
+          return new Promise(resolve => {
+            window.resumePlay = () => resolve(play.call(this));
+            view.dataset.pending = 'play';
+          });
         };
     }""")
     page.select_option("#devices", index=1)
-    page.wait_for_function("!!window.resumePlay")
+    expect(page.locator("#view")).to_have_attribute("data-pending", "play")
     assert page.evaluate("view.srcObject.getVideoTracks()[0] === tracks[0] && !view.paused")
     page.evaluate("window.resumePlay()")
     expect(page.locator("#devices")).to_be_enabled()
@@ -174,7 +177,10 @@ def verify(camera, browser, output):
           if (options.body && JSON.parse(options.body).event === 'lost') {
             window.fetch = fetch;
             const value = await reply.json();
-            await new Promise(resolve => { window.resumeLost = resolve; });
+            await new Promise(resolve => {
+              window.resumeLost = resolve;
+              view.dataset.pending = 'lost';
+            });
             return {ok: true, json: async () => value};
           }
           return reply;
@@ -182,7 +188,7 @@ def verify(camera, browser, output):
         tracks.at(-1).stop();
         tracks.at(-1).dispatchEvent(new Event('ended'));
     }""")
-    page.wait_for_function("!!window.resumeLost")
+    expect(page.locator("#view")).to_have_attribute("data-pending", "lost")
     shows("lost")
     assert camera.call("request_preview")["state"] == "requested"
     shows("requested")

@@ -88,6 +88,36 @@ Proof.
   apply Gone. apply O.new_claim_visible with (evicted := false).
   now rewrite Owner.
 Qed.
+(** The outbox is searched before the newest projected receipt. A
+    matching outbox operation is full. Projection moves it to the last
+    slot before later entries can displace it into compact history. *)
+Definition lookup (outbox : list id) history key (full_ok compact_ok : bool) :=
+  if existsb (eqb key) outbox then
+    if full_ok then Q.PD_Current_exact else Q.PD_Current_other
+  else prior_of history key full_ok compact_ok.
+
+Theorem lookup_absent rows h key full_ok compact_ok :
+  lookup rows h key full_ok compact_ok = Q.PD_None <->
+  ~ In key rows /\ ~ O.present key h.
+Proof.
+  unfold lookup. rewrite <- (O.retired_iff eqb exact).
+  unfold O.retired at 1. destruct (existsb (eqb key) rows) eqn:E.
+  - destruct full_ok; intuition discriminate.
+  - rewrite absent_iff. intuition discriminate.
+Qed.
+
+Theorem projection_has_no_gap (entry : @O.entry id) rows h later suffix full_ok compact_ok :
+  In (O.operation entry) rows -> O.owner entry = O.Operator ->
+  lookup rows h (O.operation entry) full_ok compact_ok <> Q.PD_None /\
+  lookup later (fold_left O.advance suffix (O.advance h entry))
+    (O.operation entry) full_ok compact_ok <> Q.PD_None.
+Proof.
+  intros Seen Owner. rewrite !lookup_absent.
+  split; intros [No Missing]; [contradiction|].
+  apply Missing. unfold O.advance at 1.
+  apply O.new_claim_visible with (evicted := false).
+  now rewrite Owner.
+Qed.
 End Admission.
 End Operator.
 
@@ -161,6 +191,7 @@ Theorem digest_collision_control :
   let stored := C.project (fun _ => false) (fun _ => true) (r false) in
   C.compact Bool.eqb Bool.eqb (fun _ => false) (fun _ => true) stored (r true) = true /\
   C.current Bool.eqb Bool.eqb (r false) (r true) = false /\
-  Q.selection_decide Q.CC_One false <> Q.SEL_Exact.
-Proof. repeat split; discriminate || reflexivity. Qed.
+  C.compact Bool.eqb Bool.eqb (fun _ => false) (fun _ => true) stored
+    (C.Build_request bool bool false false true false) = false.
+Proof. repeat split; reflexivity. Qed.
 End Cancellation.

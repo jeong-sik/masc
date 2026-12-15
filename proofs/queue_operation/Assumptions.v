@@ -40,3 +40,5 @@ Print Assumptions Composition.Operator.no_second_claim.
 Print Assumptions Composition.Cancellation.projected_retry.
 Print Assumptions Composition.Cancellation.changed_clock.
 Print Assumptions Composition.Cancellation.digest_collision_control.
+Print Assumptions Composition.Operator.lookup_absent.
+Print Assumptions Composition.Operator.projection_has_no_gap.

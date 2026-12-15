@@ -59,7 +59,6 @@ type verification_dive_tab =
   | Verif_tab_evidence
   | Verif_tab_summary
   | Verif_tab_specs
-  | Verif_tab_tlc
 
 type inbox_subview =
   | Inbox_queue
@@ -122,7 +121,6 @@ type t = {
   verification_summary : Wire_work.verification_summary Observed.t;
   verification_specs : Wire_work.verification_specs Observed.t;
   verification_specs_generation : int;
-  verification_tlc_results : Wire_work.verification_tlc_results Observed.t;
   verification_dive_tab : verification_dive_tab;
   schedules : (Wire_work.schedule_row list * string option) Observed.t;
   schedule_query : Wire_work.schedule_page_query;
@@ -468,8 +466,6 @@ val apply_verification_summary :
   observed_at:Clock.Mono.t -> Wire_work.verification_summary -> t -> t
 val apply_verification_specs :
   observed_at:Clock.Mono.t -> Wire_work.verification_specs -> t -> t
-val apply_verification_tlc_results :
-  observed_at:Clock.Mono.t -> Wire_work.verification_tlc_results -> t -> t
 
 val equal_inbox_subview : inbox_subview -> inbox_subview -> bool
 val inbox_subview_rects : Rect.t -> Rect.t * Rect.t

@@ -906,9 +906,6 @@ let fetches_for_inspector ~force (m : Model.t) =
              (Work_store.equal_verification_dive_tab m.work.verification_dive_tab
                 Work_store.Verif_tab_specs && needs_read ~force m m.work.verification_specs)
              (verification_specs_read m.work)
-        |> add_if
-             (needs_fetch ~force m.work.verification_tlc_results)
-             Cmd.Get_verification_tlc_results
       in
       ([]
       |> add_if (needs_planning ~force m) Cmd.Get_planning

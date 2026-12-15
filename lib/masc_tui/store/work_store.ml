@@ -52,7 +52,6 @@ type verification_dive_tab =
   | Verif_tab_evidence
   | Verif_tab_summary
   | Verif_tab_specs
-  | Verif_tab_tlc
 
 type inbox_subview =
   | Inbox_queue
@@ -112,7 +111,6 @@ type t = {
   verification_summary : Wire_work.verification_summary Observed.t;
   verification_specs : Wire_work.verification_specs Observed.t;
   verification_specs_generation : int;
-  verification_tlc_results : Wire_work.verification_tlc_results Observed.t;
   verification_dive_tab : verification_dive_tab;
   schedules : (Wire_work.schedule_row list * string option) Observed.t;
   schedule_query : Wire_work.schedule_page_query;
@@ -187,7 +185,6 @@ let empty =
     verification_summary = Observed.unreported;
     verification_specs = Observed.unreported;
     verification_specs_generation = 0;
-    verification_tlc_results = Observed.unreported;
     verification_dive_tab = Verif_tab_evidence;
     schedules = Observed.unreported;
     schedule_query = { active_only = true; keeper = None; cursor = None; generation = 0 };
@@ -1916,7 +1913,6 @@ let mark_stale_all t =
     verification_evidence_auth_denied = false;
     verification_summary = Observed.invalidate t.verification_summary;
     verification_specs = Observed.invalidate t.verification_specs;
-    verification_tlc_results = Observed.invalidate t.verification_tlc_results;
     schedules = Observed.invalidate t.schedules;
     schedule_page = Observed.invalidate t.schedule_page;
     schedule_history = Option.map (fun (query, row, view) -> query, row, Observed.invalidate view) t.schedule_history;
@@ -1942,7 +1938,6 @@ let verification_dive_tab_rank = function
   | Verif_tab_evidence -> 0
   | Verif_tab_summary -> 1
   | Verif_tab_specs -> 2
-  | Verif_tab_tlc -> 3
 
 let equal_verification_dive_tab a b =
   Int.equal (verification_dive_tab_rank a) (verification_dive_tab_rank b)
@@ -1963,8 +1958,7 @@ let cycle_verification_dive_tab t =
     match t.verification_dive_tab with
     | Verif_tab_evidence -> Verif_tab_summary
     | Verif_tab_summary -> Verif_tab_specs
-    | Verif_tab_specs -> Verif_tab_tlc
-    | Verif_tab_tlc -> Verif_tab_evidence
+    | Verif_tab_specs -> Verif_tab_evidence
   in
   set_verification_dive_tab next t
 
@@ -2034,13 +2028,6 @@ let apply_verification_specs ~observed_at specs t =
     t with
     verification_specs =
       Observed.settle (Observed.answer ~observed_at specs) t.verification_specs;
-  }
-
-let apply_verification_tlc_results ~observed_at tlc t =
-  {
-    t with
-    verification_tlc_results =
-      Observed.settle (Observed.answer ~observed_at tlc) t.verification_tlc_results;
   }
 
 let equal_inbox_subview a b =

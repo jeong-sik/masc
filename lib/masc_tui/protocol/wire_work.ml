@@ -2928,7 +2928,7 @@ let decode_candle_ledger json =
       recent_events;
     }
 
-(* --- Wave 3: Harness Health & Verification Evidence / Summary / Specs / TLC --- *)
+(* --- Wave 3: Harness Health & Verification Evidence / Summary / Rocq --- *)
 
 let harness_health_path = Harness_health_graphql_query.get_path
 
@@ -2937,8 +2937,6 @@ let verification_evidence_path ~task_id ~verification_id =
 
 let verification_summary_path = Verification_summary_graphql_query.get_path
 let verification_specs_path = Verification_specs_graphql_query.get_path
-let verification_tlc_results_path =
-  Verification_tlc_results_graphql_query.get_path
 
 type harness_verdict_decision =
   | Harness_approve
@@ -3213,25 +3211,6 @@ type verification_specs = {
   external_specs : external_specs;
 }
 
-type tlc_result_entry = {
-  spec_name : string;
-  cfg_name : string;
-  category : string;
-  status : string;
-  states_explored : int option;
-  distinct_states : int option;
-  diameter : int option;
-  last_run_at : string option;
-  violation : string option;
-  log_path : string option;
-}
-
-type verification_tlc_results = {
-  updated_at : string;
-  results_dir : string option;
-  entries : tlc_result_entry list;
-}
-
 (* A blank text is no text: the server fills a field it has nothing to say
    about with the empty string. *)
 let evidence_optional_text = function
@@ -3479,65 +3458,6 @@ let decode_verification_specs json =
      | Ok root ->
        let snap = root.verification_specs in
        observed snap.generated_at (Some snap.rocq) (Error original))
-
-let verification_tlc_status_to_string = function
-  | Verification_tlc_results_graphql_t.PASSED -> "passed"
-  | Verification_tlc_results_graphql_t.VIOLATED -> "violated"
-  | Verification_tlc_results_graphql_t.RUNNING -> "running"
-  | Verification_tlc_results_graphql_t.ERROR -> "error"
-  | Verification_tlc_results_graphql_t.NOT_RUN -> "not_run"
-
-let decode_tlc_result_entry_graphql
-    (row : Verification_tlc_results_graphql_t.verification_tlc_result) :
-    (tlc_result_entry, string) result =
-  let spec_name = String.trim row.spec_name in
-  if String.equal spec_name "" then
-    Error "verificationTlcResults.entries[].specName must not be blank"
-  else
-    Ok
-      {
-        spec_name;
-        cfg_name = row.cfg_name;
-        category = row.category;
-        status = verification_tlc_status_to_string row.status;
-        states_explored = row.states_explored;
-        distinct_states = row.distinct_states;
-        diameter = row.diameter;
-        last_run_at = nonblank_opt row.last_run_at;
-        violation = nonblank_opt row.violation;
-        log_path = nonblank_opt row.log_path;
-      }
-
-let decode_verification_tlc_results json =
-  let* normalized = Planning_graphql_normalize.extract_normalized_data json in
-  let* (root : Verification_tlc_results_graphql_t.query_root) =
-    try
-      Ok
-        (Verification_tlc_results_graphql_j.read_query_root
-           (Yojson.Safe.init_lexer ())
-           (Lexing.from_string (Yojson.Safe.to_string normalized)))
-    with
-    | Atdgen_runtime.Oj_run.Error msg ->
-        Error ("verificationTlcResults GraphQL decode failed: " ^ msg)
-    | Yojson.Json_error msg ->
-        Error ("verificationTlcResults GraphQL JSON error: " ^ msg)
-  in
-  let snap = root.Verification_tlc_results_graphql_t.verification_tlc_results in
-  let* entries =
-    List.fold_left
-      (fun acc row ->
-        let* xs = acc in
-        let* decoded = decode_tlc_result_entry_graphql row in
-        Ok (decoded :: xs))
-      (Ok []) snap.entries
-    |> Result.map List.rev
-  in
-  Ok
-    {
-      updated_at = snap.generated_at;
-      results_dir = nonblank_opt snap.results_dir;
-      entries;
-    }
 
 (* ========================================================================= *)
 (* Wave 4 Layer 2: HITL Gate Policy, Rules CRUD, Modes, Retry & Recovery     *)

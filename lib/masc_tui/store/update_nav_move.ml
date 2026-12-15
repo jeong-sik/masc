@@ -593,8 +593,7 @@ let dive_max_scroll (m : Model.t) active =
               let tab_max = max 0 (List.length tab_lines - max 1 rest.h) in
               match m.work.verification_dive_tab with
               | Work_store.Verif_tab_summary
-              | Work_store.Verif_tab_specs
-              | Work_store.Verif_tab_tlc ->
+              | Work_store.Verif_tab_specs ->
                   tab_max
               | Work_store.Verif_tab_evidence ->
                   let split_gap = if rest.h >= 10 then 1 else 0 in

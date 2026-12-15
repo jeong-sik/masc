@@ -3703,8 +3703,6 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_http_work.verification_summary ~now result m
   | Msg.Reply_verification_specs { generation; result } ->
       Update_http_work.verification_specs ~now ~generation result m
-  | Msg.Reply_verification_tlc_results result ->
-      Update_http_work.verification_tlc_results ~now result m
   | Msg.Reply_activity_events result ->
       Update_http_infra.activity_events ~now result m
   | Msg.Reply_keeper_runtime_trace { keeper; result } ->

@@ -7119,7 +7119,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
      && Option.is_none (Work_store.selected_harness_verdict moved.work)
      && Option.is_none moved.inline_modal);
 
-  (* Verification_inspector [v] cycles all 4 tabs + CanAdmin 403 notice *)
+  (* Verification_inspector [v] cycles verification tabs + CanAdmin 403 notice *)
   let m_vdive =
     {
       base with
@@ -7165,9 +7165,9 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
   let first = requested specs in
   Alcotest.(check bool) "Rocq entry invalidates the previous result" true
     (Observed.is_stale m_vd_sp.work.verification_specs);
-  let m_vd_tlc, _ = step m_vd_sp (char_key "v") in
+  let m_vd_evidence, _ = step m_vd_sp (char_key "v") in
   let cycle m = step m (char_key "v") in
-  let reopened, again = cycle (fst (cycle (fst (cycle m_vd_tlc)))) in
+  let reopened, again = cycle (fst (cycle m_vd_evidence)) in
   let second = requested again in
   let refreshed, refresh = step reopened (char_key "r") in
   let third = requested refresh in
@@ -7196,14 +7196,14 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
   let fourth = requested new_reads in
   Alcotest.(check bool) "visible inventory notice revalidates the source" true
     (fourth > third && Observed.is_stale announced.work.verification_specs);
-  Alcotest.(check bool) "Verification_inspector [v] cycles Evidence->Summary->Specs->TLC"
+  Alcotest.(check bool) "Verification_inspector [v] cycles Evidence, Summary, Rocq, Evidence"
     true
     (Work_store.equal_verification_dive_tab m_vd_sum.work.verification_dive_tab
        Work_store.Verif_tab_summary
      && Work_store.equal_verification_dive_tab m_vd_sp.work.verification_dive_tab
           Work_store.Verif_tab_specs
-     && Work_store.equal_verification_dive_tab m_vd_tlc.work.verification_dive_tab
-          Work_store.Verif_tab_tlc);
+     && Work_store.equal_verification_dive_tab m_vd_evidence.work.verification_dive_tab
+          Work_store.Verif_tab_evidence);
 
   (* 3. Surface 3: Infra_code stale (scope, path) guard + file scroll bounds + [g] git mode cycle *)
   let big_file_content =

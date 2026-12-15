@@ -130,13 +130,6 @@ DEFAULT_TARGETS: tuple[Target, ...] = (
         description="gate tool events",
     ),
     Target(
-        atd=REPO_ROOT / "lib/masc_tui/protocol/verification_tlc_results_graphql.atd",
-        mli=REPO_ROOT / "lib/masc_tui/protocol/verification_tlc_results_graphql_query.mli",
-        ml=REPO_ROOT / "lib/masc_tui/protocol/verification_tlc_results_graphql_query.ml",
-        operation_name="TuiVerificationTlcResultsQuery",
-        description="verification TLC results",
-    ),
-    Target(
         atd=REPO_ROOT / "lib/masc_tui/protocol/verification_specs_graphql.atd",
         mli=REPO_ROOT / "lib/masc_tui/protocol/verification_specs_graphql_query.mli",
         ml=REPO_ROOT / "lib/masc_tui/protocol/verification_specs_graphql_query.ml",

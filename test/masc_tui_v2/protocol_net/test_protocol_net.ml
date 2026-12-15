@@ -7086,7 +7086,7 @@ let test_wave3_live_wire_codecs () =
   Alcotest.(check int) "live judge spec decoded" 1
     (List.length (List.hd fcfg.presets).judges);
 
-  (* Surface 2: Harness health + strict 64-hex notes_hash + Verification Evidence/Summary/Specs/TLC + Activity + Runtime Trace + Keeper Logs *)
+  (* Surface 2: Harness health + strict 64-hex notes_hash + Verification Evidence/Summary/Rocq + Activity + Runtime Trace + Keeper Logs *)
   let valid_hash =
     "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
   in
@@ -7282,15 +7282,6 @@ let test_wave3_live_wire_codecs () =
     (List.map
        (fun (e : Wire_work.tla_spec_entry) -> (e.has_clean_cfg, e.has_buggy_cfg))
        external_entries);
-  let vtlc =
-    expect_ok "decode_verification_tlc_results"
-      (Wire_work.decode_verification_tlc_results
-         (parse_json {|{ "data": { "verificationTlcResults": { "generatedAt": "2026-11-23T08:00:00Z", "resultsDir": "specs/tlc", "entries": [{ "specName": "KeeperFSM", "cfgName": "clean.cfg", "category": "keeper", "status": "PASSED", "statesExplored": 4200, "distinctStates": 900, "diameter": 12, "lastRunAt": null, "violation": null, "logPath": null }] } } }|}))
-  in
-  Alcotest.(check int) "1 TLC result" 1 (List.length vtlc.entries);
-  Alcotest.(check (list string)) "TLC status is the lowercase name"
-    [ "passed" ]
-    (List.map (fun (e : Wire_work.tlc_result_entry) -> e.status) vtlc.entries);
   let act_events, next_seq =
     expect_ok "decode_activity_events_page"
       (Wire_infra.decode_activity_events_page

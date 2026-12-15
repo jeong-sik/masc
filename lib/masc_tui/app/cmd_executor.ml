@@ -1459,7 +1459,6 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
   | Cmd.Get_verification_evidence _
   | Cmd.Get_verification_summary
   | Cmd.Get_verification_specs _
-  | Cmd.Get_verification_tlc_results
   | Cmd.Get_activity_events _
   | Cmd.Get_keeper_runtime_trace _
   | Cmd.Get_keeper_metrics _
@@ -2458,13 +2457,6 @@ let rec execute_get t ~epoch req =
         | Cmd.Get_verification_specs { generation } ->
             let result = fetch_and_decode_get t ~path ~decode:Wire_work.decode_verification_specs in
             Msg.Http_reply { epoch; reply = Msg.Reply_verification_specs { generation; result } }
-        | Cmd.Get_verification_tlc_results ->
-            let reply =
-              Msg.Reply_verification_tlc_results
-                (fetch_and_decode_get t ~path
-                   ~decode:Wire_work.decode_verification_tlc_results)
-            in
-            Msg.Http_reply { epoch; reply }
         | Cmd.Get_activity_events _ ->
             let reply =
               Msg.Reply_activity_events

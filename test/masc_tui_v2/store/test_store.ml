@@ -250,7 +250,6 @@ let has_get_health cmds =
               | Cmd.Get_verification_evidence _
               | Cmd.Get_verification_summary
               | Cmd.Get_verification_specs _
-              | Cmd.Get_verification_tlc_results
               | Cmd.Get_activity_events _
               | Cmd.Get_keeper_runtime_trace _
               | Cmd.Get_keeper_metrics _
@@ -25087,7 +25086,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
     {
       base with
       work =
-        Work_store.set_verification_dive_tab Work_store.Verif_tab_tlc base.work;
+        Work_store.set_verification_dive_tab Work_store.Verif_tab_specs base.work;
     }
   in
   let m_vdive, _ =

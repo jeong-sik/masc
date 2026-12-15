@@ -169,7 +169,7 @@ let render_verification_dive ~req_id ~(model : Model.t) ~cache ~(rect : Rect.t)
                 ~val_attrs:Attr.bold ();
               incr y
           | Some _ | None -> ());
-          (* [v] Evidence Panel Tab Bar: Evidence | Summary | Rocq | TLC *)
+          (* [v] Evidence Panel Tab Bar: Evidence | Summary | Rocq *)
           if !y < body_bot then begin
             let tab_item t ko en =
               let active =
@@ -180,11 +180,10 @@ let render_verification_dive ~req_id ~(model : Model.t) ~cache ~(rect : Rect.t)
               if active then "[" ^ lbl ^ "]" else " " ^ lbl ^ " "
             in
             let bar =
-              Printf.sprintf "[v] %s  %s  %s  %s"
+              Printf.sprintf "[v] %s  %s  %s"
                 (tab_item Work_store.Verif_tab_evidence "증거" "Evidence")
                 (tab_item Work_store.Verif_tab_summary "요약" "Summary")
                 (tab_item Work_store.Verif_tab_specs "Rocq" "Rocq")
-                (tab_item Work_store.Verif_tab_tlc "TLC" "TLC")
             in
             ignore
               (Ops_common.put_line ~clip:content grid ~x:content.x ~y:!y
@@ -235,8 +234,7 @@ let render_verification_dive ~req_id ~(model : Model.t) ~cache ~(rect : Rect.t)
           in
           (match model.work.verification_dive_tab with
           | Work_store.Verif_tab_summary
-          | Work_store.Verif_tab_specs
-          | Work_store.Verif_tab_tlc ->
+          | Work_store.Verif_tab_specs ->
               draw_tab_lines ~rect:rest tab_lines
           | Work_store.Verif_tab_evidence ->
               let split_gap = if rest.h >= 10 then 1 else 0 in

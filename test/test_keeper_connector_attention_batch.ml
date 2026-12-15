@@ -542,6 +542,69 @@ let test_scheduled_continuation_withdrawal_and_reinsertion () =
       (Batch.selections admitted = current && withdrawn = []))
 ;;
 
+let test_patchbay_during_proactive_warmup () =
+  let module Intake = Keeper_heartbeat_stimulus_intake in
+  let module Queue = Keeper_registry_event_queue in
+  let module Batch = Keeper_heartbeat_source_batch in
+  let require = function Ok x -> x | Error detail -> fail detail in
+  let cable id urgency pe_cue : Q.stimulus =
+    let event : Q.patchbay_event =
+      { pe_event_id = "webhook:" ^ String.make 64 id
+      ; pe_sentence = "The add-on live committed an output."
+      ; pe_outcome = None
+      ; pe_operator_authority = false
+      ; pe_cue
+      }
+    in
+    { post_id = Q.patchbay_event_post_id event
+    ; urgency
+    ; arrived_at = 2.
+    ; payload = Q.Patchbay_event event
+    }
+  in
+  let test keeper_name cue =
+    with_ctx keeper_name (fun ~base_path ~keeper_name ~meta ~ctx ->
+      let waiting () = Intake.immediate_patchbay_pending ~ctx ~keeper_name in
+      let warmup () = (Intake.warmup_intake ~ctx ~meta_after_triage:meta).source_batch in
+      let pending () = Queue.pending_selections_result ~base_path keeper_name |> require in
+      let later =
+        [ scheduled_wake_stimulus ~occurrence:1 ~arrived_at:1.
+        ; cable 'b' Q.Normal None
+        ; cable 'c' Q.Low None
+        ]
+      in
+      List.iter (enqueue_exn ~base_path keeper_name) later;
+      check bool "schedule, at_tick and carry stay staggered" false (waiting ());
+      check int "no startup intake for those rows" 0 (Batch.count (warmup ()));
+      let before = pending () in
+      let immediate = cable 'd' Q.Immediate cue in
+      enqueue_exn ~base_path keeper_name immediate;
+      Keeper_event_queue_persistence.For_testing.reset_snapshot_cache_for_testing ();
+      check bool "the queued delivery can wake a fresh fiber" true (waiting ());
+      let early = warmup () in
+      check bool "only the immediate delivery was observed" true (Batch.stimuli early = [immediate]);
+      let resolutions =
+        Keeper_heartbeat_loop.For_testing.select_hitl_resolutions
+          ~proactive_warmup_elapsed:false ~base_path ~keeper_name ~stimuli:(Batch.stimuli early)
+          ~peek:(fun () -> fail "an early cable cannot take a pending approval")
+        |> Result.map_error Keeper_hitl_resolution_batch.join_error_to_string |> require
+      in
+      check bool "no approval accompanies the cable" true
+        (Keeper_hitl_resolution_batch.resolutions resolutions = []);
+      let selection = match Batch.selections early with
+        | [one] -> one
+        | _ -> fail "only this delivery owns early admission"
+      in
+      ignore (require (Queue.terminalize_pending_turn_completed_result
+                         ~base_path keeper_name ~selection ~applied_at:4.));
+      check bool "the wake hint no longer grants a turn" false (waiting ());
+      check int "a delayed Owner sees no old work" 0 (Batch.count (warmup ()));
+      check bool "the other admissions have not been settled or rewritten" true (pending () = before))
+  in
+  test "fresh-patchbay-now" None;
+  test "fresh-patchbay-steer" (Some { Q.cue_installation_id = "live"; cue_output_id = "return" })
+;;
+
 let test_clock_after_settlement () =
   let module Loop = Keeper_heartbeat_loop.For_testing in
   let module Queue = Keeper_registry_event_queue in
@@ -1273,7 +1336,7 @@ let test_fresh_hitl_cohort_settles_and_acks_each_input () =
       check (list string) "one turn admits both fresh exact inputs in queue order"
         [ first_id; second_id ] (List.map hitl_id stimuli);
       let batch = Keeper_heartbeat_loop.For_testing.select_hitl_resolutions
-        ~base_path ~keeper_name ~stimuli
+        ~proactive_warmup_elapsed:true ~base_path ~keeper_name ~stimuli
         ~peek:(fun () -> fail "a peek must never add to an admitted HITL vector")
         |> Result.map_error Keeper_hitl_resolution_batch.join_error_to_string |> hitl_ok in
       let third_id, _, _ = approve_host_replay ~base_path ~keeper_name ~channel "later request" in
@@ -1343,7 +1406,8 @@ let test_changed_admitted_hitl_vector_is_not_replaced_by_a_peek () =
     check int "both fresh inputs were actually admitted" 2
       (Keeper_heartbeat_source_batch.count intake.source_batch);
     consume_host_replay_fixture ~base_path ~keeper_name first;
-    (match Keeper_heartbeat_loop.For_testing.select_hitl_resolutions ~base_path ~keeper_name
+    (match Keeper_heartbeat_loop.For_testing.select_hitl_resolutions
+       ~proactive_warmup_elapsed:true ~base_path ~keeper_name
       ~stimuli:(Keeper_heartbeat_source_batch.stimuli intake.source_batch)
       ~peek:(fun () -> fail "a peek must not repair an incompatible actual vector") with
      | Error _ -> () | Ok _ -> fail "changed actual input vector bypassed revalidation");
@@ -2101,6 +2165,8 @@ let () =
             test_scheduled_continuation_withdrawal_and_reinsertion
         ; test_case "checkpoint survives schedule supersession and preserves live sources" `Quick
             test_checkpoint_after_schedule_supersession_preserves_live_sources
+        ; test_case "immediate Patchbay deliveries during proactive warmup" `Quick
+            test_patchbay_during_proactive_warmup
         ; test_case "retained invalid clocks cannot request another cycle" `Quick
             test_clock_after_settlement
         ; test_case "withdrawal during a checkpoint releases the immediate follow-up" `Quick

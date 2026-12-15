@@ -299,3 +299,12 @@ val heartbeat_event_intake
   -> pending_board_events:Keeper_world_observation.pending_board_event list
   -> heartbeat_event_intake
 
+(** A [now] or [steer] cable may already have delivered before the Keeper's
+    fiber started. This read is a wake hint only and admits no sources. *)
+val immediate_patchbay_pending : ctx:'a context -> keeper_name:string -> bool
+
+(** During the proactive startup delay, take only currently ready immediate
+    Patchbay deliveries. Re-read the durable queue on the Owner lane. Other
+    rows retain their normal cadence and the Board cursor does not advance. *)
+val warmup_intake : ctx:'a context -> meta_after_triage:keeper_meta -> heartbeat_event_intake
+

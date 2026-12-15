@@ -2047,6 +2047,19 @@ let test_adaptive_idle_backs_off_quiet_self_wakes_and_resets_on_reactions () =
       ~decided_channel:(Some WO.Scheduled_autonomous) ~now state
   in
   let s0 = KKS.adaptive_idle_init ~now:0.0 ~warmup_sec:1800.0 in
+  let early =
+    L.For_testing.adaptive_idle_after_cycle ~proactive_warmup_elapsed:false
+      ~wake:WO.Attention_wake ~cycle_status:L.Turn_cycle_turn_succeeded
+      ~decided_channel:(Some WO.Reactive) ~due_schedule:L.No_due_schedule_served ~now:1. s0
+  in
+  check (float 0.01) "a shorter interval cannot spin on an unserved startup boundary"
+    (KKS.adaptive_idle_remaining ~now:61. ~base_interval_sec:60. s0)
+    (KKS.adaptive_idle_remaining ~now:61. ~base_interval_sec:60. early);
+  let first = self_wake ~now:1800.0 early in
+  check (float 0.01) "the first self-wake remembers a reaction during startup"
+    3600.0 (adaptive_due_at first);
+  check (float 0.01) "the reaction is counted only once"
+    7200.0 (adaptive_due_at (self_wake ~now:3600.0 first));
   let s1 = self_wake ~now:1800.0 s0 in
   check bool "quiet self-wake: 30m -> 1h" true (KKS.adaptive_idle_stage s1 = KKS.Idle_1h);
   check (float 0.01) "next self-wake one hour later" 5400.0 (adaptive_due_at s1);

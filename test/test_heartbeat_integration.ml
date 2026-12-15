@@ -1313,10 +1313,9 @@ let test_direct_stop_ignores_a_dead_librarian_executor () =
 (* A schedule wake to a Keeper whose fiber is not running is accepted into its
    durable queue and nothing on the schedule side wakes the fiber (#38523).
    Property: a launched lane serves an already-queued Schedule_due in its
-   first cycle after warmup, without any wakeup. While warmup has not elapsed
-   a cycle reads nothing ([run_keepalive_unified_turn] returns before intake),
-   and the lane sleeps until the initial cadence boundary, which is the
-   warmup itself ([Initial_due warmup]).
+   first cycle after warmup, without any wakeup. Without a pending immediate
+   Patchbay delivery, a cycle leaves the queue alone until the initial
+   cadence boundary, which is the warmup itself ([Initial_due warmup]).
 
    The launch clears the wakeup flag ([Keeper_registry.prepare_fiber_launch])
    and this test never sets it. The lane runs with a nonzero warmup, and the
@@ -1341,12 +1340,12 @@ let fresh_lane_warmup_check_sec = 2.0
 let first_cycle_deadline_sec = 30.0
 let first_cycle_poll_interval_sec = 0.05
 
-let test_fresh_lane_serves_queued_schedule_wake_after_warmup () =
+let run_fresh_lane_wake ~keeper_name ~proactive_warmup_sec ~during_warmup
+    (stimulus : Keeper_event_queue.stimulus) =
   Eio_main.run @@ fun env ->
   install_test_env env;
   R.For_testing.clear ();
-  let base_dir = temp_dir "fresh-lane-schedule-wake" in
-  let keeper_name = "fresh-lane-schedule-wake" in
+  let base_dir = temp_dir keeper_name in
   Fun.protect
     ~finally:(fun () ->
       Masc.Keeper_keepalive.stop_keepalive ~base_path:base_dir keeper_name;
@@ -1378,26 +1377,8 @@ let test_fresh_lane_serves_queued_schedule_wake_after_warmup () =
         }
       in
       seed_keeper_sandbox_profile ~base_dir keeper_name;
-      let stimulus : Keeper_event_queue.stimulus =
-        { post_id = "schedule-due:fresh-lane-occurrence"
-        ; urgency = Keeper_event_queue.Normal
-        ; arrived_at = 1234.5
-        ; payload =
-            Keeper_event_queue.Schedule_due
-              { occurrence_id = "schedule-due:fresh-lane-occurrence"
-              ; schedule_instance_id = "fresh-lane-instance"
-              ; schedule_id = "fresh-lane-schedule"
-              ; due_at = 1200.0
-              ; payload_digest = "fresh-lane-digest"
-              ; title = None
-              ; message = "wake queued while the fiber was not running"
-              ; result_delivery = None
-              }
-        }
-      in
-      (* The same two writes [accept_keeper_wake_occurrence] makes for an
-         owner whose fiber is not running: the durable queue entry and its
-         reaction-ledger stimulus row. No wakeup is signaled. *)
+      (* The durable entry and its reaction-ledger row precede launch.
+         Nothing sets the wakeup flag. *)
       (match
          Masc.Keeper_registry_event_queue.enqueue_stimulus_durable_result
            ~base_path:config.base_path
@@ -1406,13 +1387,13 @@ let test_fresh_lane_serves_queued_schedule_wake_after_warmup () =
        with
        | Masc.Keeper_registry_event_queue.Stimulus_enqueued -> ()
        | Masc.Keeper_registry_event_queue.Stimulus_already_present ->
-         fail "the schedule wake was already queued in a fresh workspace"
+         fail "the wake was already queued in a fresh workspace"
        | Masc.Keeper_registry_event_queue.Stimulus_shutdown_reserved operation_id ->
          fail
-           ("the schedule wake could not be queued: "
+           ("the wake could not be queued: "
             ^ Masc.Keeper_registry_event_queue.shutdown_reserved_detail operation_id)
        | Masc.Keeper_registry_event_queue.Stimulus_storage_error detail ->
-         fail ("the schedule wake could not be queued: " ^ detail));
+         fail ("the wake could not be queued: " ^ detail));
       Masc.Keeper_reaction_ledger.record_event_queue_stimulus
         ~base_path:config.base_path
         ~keeper_name
@@ -1420,7 +1401,7 @@ let test_fresh_lane_serves_queued_schedule_wake_after_warmup () =
       let stimulus_id =
         Masc.Keeper_reaction_ledger.stimulus_id_of_event_queue stimulus
       in
-      let turn_started () =
+      let scheduled_turn_started () =
         match
           Masc.Keeper_reaction_ledger.event_queue_reaction_evidence_result
             ~base_path:config.base_path
@@ -1430,21 +1411,36 @@ let test_fresh_lane_serves_queued_schedule_wake_after_warmup () =
         | Ok (Masc.Keeper_reaction_ledger.Evidence_complete evidence) ->
           evidence.Masc.Keeper_reaction_ledger.turn_started_seen
         | Ok (Masc.Keeper_reaction_ledger.Evidence_quarantined _) ->
-          fail "the schedule wake's reaction evidence was quarantined"
+          fail "the wake's reaction evidence was quarantined"
         | Error error ->
           fail
             (Masc.Keeper_reaction_ledger.event_queue_reaction_evidence_error_to_string
                error)
       in
+      (* Only the schedule has a replay reaction. The registry names the
+         exact inputs at turn start and keeps them when a short turn ends. *)
+      let patchbay_turn_started () =
+        let matches = function
+          | R.Woken inputs -> inputs = [ stimulus.payload ]
+          | R.Proactive_tick | R.Chat_request -> false
+        in
+        match R.get ~base_path:config.base_path keeper_name with
+        | None -> false
+        | Some entry ->
+          Option.exists (fun (obs : R.turn_observation) -> matches obs.wake) entry.current_turn_observation
+          || Option.exists (fun (obs : R.completed_turn_observation) -> matches obs.ct_wake)
+               entry.last_completed_turn
+      in
+      let turn_started = if during_warmup then patchbay_turn_started else scheduled_turn_started in
       check bool "no turn has started before the lane launches" false
         (turn_started ());
-      let warmup = Float.of_int fresh_lane_warmup_sec in
+      let warmup = Float.of_int proactive_warmup_sec in
       (* Taken before the launch: the lane's own warmup starts no earlier, so
          its warmup ends no earlier than [launched_at +. warmup]. *)
       let launched_at = Eio.Time.now ctx.clock in
       (match
          Masc.Keeper_keepalive.start_keepalive
-           ~proactive_warmup_sec:fresh_lane_warmup_sec
+           ~proactive_warmup_sec
            ctx
            meta
        with
@@ -1453,36 +1449,33 @@ let test_fresh_lane_serves_queued_schedule_wake_after_warmup () =
          failf
            "fresh lane failed to start: %s"
            (Masc.Keeper_keepalive.start_keepalive_outcome_to_string outcome));
-      let mid_warmup = launched_at +. fresh_lane_warmup_check_sec in
-      Eio.Time.sleep ctx.clock
-        (Float.max 0.0 (mid_warmup -. Eio.Time.now ctx.clock));
-      let observed_at = Eio.Time.now ctx.clock in
-      let started_mid_warmup = turn_started () in
-      if observed_at -. launched_at >= warmup
-      then
-        failf
-          "the mid-warmup observation came %.2fs after launch, past the %ds \
-           warmup; it cannot show the warmup was respected"
-          (observed_at -. launched_at)
-          fresh_lane_warmup_sec;
-      check bool "no turn starts while the warmup has not elapsed" false
-        started_mid_warmup;
+      if not during_warmup then (
+        let mid_warmup = launched_at +. fresh_lane_warmup_check_sec in
+        Eio.Time.sleep ctx.clock
+          (Float.max 0.0 (mid_warmup -. Eio.Time.now ctx.clock));
+        let observed_at = Eio.Time.now ctx.clock in
+        let started_mid_warmup = turn_started () in
+        if observed_at -. launched_at >= warmup then
+          failf "mid-warmup observation at %.2fs missed the %ds warmup"
+            (observed_at -. launched_at) proactive_warmup_sec;
+        check bool "the schedule keeps the stagger" false started_mid_warmup);
       let rec await_first_turn () =
         if turn_started ()
         then ()
         else if Eio.Time.now ctx.clock -. launched_at >= first_cycle_deadline_sec
         then
           failf
-            "the queued schedule wake started no turn within %.0fs of launch \
-             (warmup %ds, no wakeup); the lane did not read its queue in its \
-             first cycle after warmup"
+            "the queued wake started no turn within %.0fs of launch (warmup %ds)"
             first_cycle_deadline_sec
-            fresh_lane_warmup_sec
+            proactive_warmup_sec
         else (
           Eio.Time.sleep ctx.clock first_cycle_poll_interval_sec;
           await_first_turn ())
       in
       await_first_turn ();
+      if during_warmup then
+        check bool "the delivery started a turn before proactive work was due"
+          true (Eio.Time.now ctx.clock -. launched_at < warmup);
       match
         Masc.Keeper_keepalive.stop_keepalive_and_await
           ~base_path:config.base_path
@@ -1493,6 +1486,43 @@ let test_fresh_lane_serves_queued_schedule_wake_after_warmup () =
       | Masc.Keeper_keepalive.Keeper_joined { terminal = `Stopped; _ } -> ()
       | Masc.Keeper_keepalive.Keeper_joined { terminal = `Crashed reason; _ } ->
         fail ("fresh lane crashed instead of stopping: " ^ reason))
+
+let test_fresh_lane_serves_queued_schedule_wake_after_warmup () =
+  run_fresh_lane_wake ~keeper_name:"fresh-lane-schedule-wake"
+    ~proactive_warmup_sec:fresh_lane_warmup_sec ~during_warmup:false
+    { post_id = "schedule-due:fresh-lane-occurrence"
+    ; urgency = Keeper_event_queue.Normal
+    ; arrived_at = 1234.5
+    ; payload =
+        Keeper_event_queue.Schedule_due
+          { occurrence_id = "schedule-due:fresh-lane-occurrence"
+          ; schedule_instance_id = "fresh-lane-instance"
+          ; schedule_id = "fresh-lane-schedule"
+          ; due_at = 1200.0
+          ; payload_digest = "fresh-lane-digest"
+          ; title = None
+          ; message = "wake queued while the fiber was not running"
+          ; result_delivery = None
+          }
+    }
+
+let test_fresh_lane_serves_immediate_patchbay_before_warmup () =
+  let event : Keeper_event_queue.patchbay_event =
+    { pe_event_id = "webhook:" ^ String.make 64 'b'
+    ; pe_sentence = "The add-on live committed output desk."
+    ; pe_outcome = None
+    ; pe_operator_authority = false
+    ; pe_cue = None
+    }
+  in
+  run_fresh_lane_wake ~keeper_name:"fresh-lane-patchbay-now"
+    ~proactive_warmup_sec:(Masc.Keeper_heartbeat_snapshot.keepalive_interval_sec ())
+    ~during_warmup:true
+    { post_id = Keeper_event_queue.patchbay_event_post_id event
+    ; urgency = Keeper_event_queue.Immediate
+    ; arrived_at = 1234.5
+    ; payload = Keeper_event_queue.Patchbay_event event
+    }
 
 (* #34673: a fiber that starts with a failure streak left by earlier turns must
    not report a failed turn before it has run one. After a server restart the
@@ -6233,6 +6263,8 @@ let () =
         test_direct_stop_ignores_a_dead_librarian_executor;
       test_case "fresh lane serves a queued schedule wake right after warmup" `Quick
         test_fresh_lane_serves_queued_schedule_wake_after_warmup;
+      test_case "fresh lane serves an immediate cable during proactive warmup" `Quick
+        test_fresh_lane_serves_immediate_patchbay_before_warmup;
       test_case "inherited failure streak does not fail the first cycle" `Quick
         test_inherited_failure_streak_does_not_fail_the_first_cycle;
       test_case "lane join waits for children and cleanup" `Quick

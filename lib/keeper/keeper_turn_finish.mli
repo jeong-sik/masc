@@ -1,4 +1,4 @@
-(** Manifest evidence local to one [Keeper_agent_run.run_turn] call.
+(** Manifest evidence local to a run or a pre-dispatch exit.
     A runtime candidate is weaker evidence than a confirmed receipt. *)
 type t
 

@@ -237,6 +237,150 @@ let test_a_dot_file_is_not_the_stores () =
     check_both_readers config "the store's own receipt" (Some first))
 ;;
 
+let with_append_guard guard run =
+  Dated_jsonl.set_append_guard guard;
+  Fun.protect ~finally:(fun () -> Dated_jsonl.set_append_guard (fun append -> append ())) run
+;;
+
+let read_one path =
+  match In_channel.with_open_text path In_channel.input_lines with
+  | [row] -> Yojson.Safe.from_string row
+  | rows -> failf "expected one row in %s, got %d" path (List.length rows)
+;;
+
+let test_midnight () =
+  with_workspace @@ fun config ->
+  let midnight = Float.floor (Unix.gettimeofday () /. 86400.) *. 86400. in
+  let append_at ts ended_at =
+    let paths = ref [] in
+    Receipt.append_notifying_commit ~ts config (receipt ~ended_at)
+      ~on_committed:(fun path -> paths := path :: !paths);
+    match !paths with
+    | [path] -> path
+    | _ -> fail "expected one commit"
+  in
+  let before = append_at (midnight -. 0.5) first in
+  let after = append_at (midnight +. 0.5) second in
+  check bool "distinct days" true (before <> after);
+  List.iter (fun (path, ended_at) ->
+    check (option string) "linked receipt" (Some ended_at)
+      (Json_util.assoc_string_opt "ended_at" (read_one path)))
+    [before, first; after, second]
+;;
+
+let append_with_gap config ~on_committed ~on_appended =
+  let row = receipt ~ended_at:first in
+  Keeper_agent_run_receipt_append.append_with_coverage_gap ~config ~receipt:row
+    ~keeper_name ~trace_id:row.trace_id ~on_committed ~on_appended
+;;
+
+let test_guard_declines () =
+  with_workspace @@ fun config ->
+  let confirmed = ref false and notified = ref false in
+  let outcome = with_append_guard (fun _ -> ()) (fun () ->
+    append_with_gap config ~on_committed:(fun _ -> confirmed := true)
+      ~on_appended:(fun () -> notified := true)) in
+  check bool "decline reaches caller" true (Result.is_error outcome);
+  check bool "no commit" false !confirmed;
+  check bool "no receipt event" false !notified;
+  check_both_readers config "no receipt" None
+;;
+
+let test_manifest_failure () =
+  with_workspace @@ fun config ->
+  let outcome = append_with_gap config ~on_committed:ignore
+      ~on_appended:(fun () -> failwith "manifest I/O") in
+  check (result unit string) "receipt still published" (Ok ()) outcome;
+  check_both_readers config "confirmed receipt" (Some first)
+;;
+
+let test_interrupt_committed () =
+  let module Finish = Keeper_turn_finish in
+  let module M = Keeper_runtime_manifest in
+  with_workspace @@ fun config ->
+  let receipt = receipt ~ended_at:first in
+  let trace_id = receipt.trace_id and keeper_turn_id = 7 in
+  let cause = Keeper_registry_types.Operator_interrupt in
+  let notified = ref false in
+  (match Finish.with_run ~config ~keeper_name ~trace_id ~keeper_turn_id (fun state ->
+     Finish.enter_driver state;
+     with_append_guard (fun append -> append (); raise cause) (fun () ->
+       append_with_gap config
+         ~on_committed:(fun receipt_path ->
+           Finish.published state ~runtime_id:receipt.runtime_id ~receipt_path)
+         ~on_appended:(fun () -> notified := true))) with
+   | _ -> fail "operator interrupt swallowed"
+   | exception exn -> check bool "same interrupt" true (exn == cause));
+  check bool "notification was cut" false !notified;
+  let manifest = read_one (M.path_for_trace config ~keeper_name ~trace_id) in
+  match M.decode_persisted_row manifest with
+  | Ok (M.Active_row row) ->
+    check bool "finish" true (row.event = M.Turn_finished);
+    check string "interrupted" "cancelled" row.status;
+    check (option string) "observed runtime" (Some receipt.runtime_id) row.runtime_id;
+    let path = match row.links.receipt_path with
+      | Some path -> path
+      | None -> fail "missing commit link" in
+    check (option string) "persisted row" (Some first)
+      (Json_util.assoc_string_opt "ended_at" (read_one path))
+  | Ok (M.Unsupported_row _) | Error _ -> fail "invalid manifest"
+;;
+
+let test_pre_dispatch cut () =
+  let module M = Keeper_runtime_manifest in
+  with_workspace @@ fun config ->
+  let trace_id = "trace-pre-dispatch" and keeper_turn_id = 19 in
+  let meta = match Masc_test_deps.meta_of_json_fixture
+      (`Assoc ["name", `String keeper_name; "trace_id", `String trace_id]) with
+    | Ok meta -> meta
+    | Error error -> fail error in
+  let reason = Keeper_terminal_reason.Supervisor_stop in
+  let cause = Keeper_registry_types.Operator_interrupt in
+  let guard append =
+    if cut <> `Decline then append ();
+    if cut = `Interrupt && Option.is_some (Receipt.latest_json config keeper_name)
+    then raise cause
+  in
+  (match with_append_guard guard (fun () ->
+       Keeper_turn_helpers.record_pre_dispatch_terminal_observation ~config ~meta
+         ~runtime_id:"unused" ~outcome:`Cancelled ~terminal_reason:reason
+         ~trajectory_outcome:(Trajectory.Gated (Keeper_terminal_reason.to_wire reason))
+         ~keeper_turn_id ()) with
+   | () -> check bool "interrupt propagated" false (cut = `Interrupt)
+   | exception exn -> check bool "same interrupt" true (cut = `Interrupt && exn == cause));
+  let rows = In_channel.with_open_text (M.path_for_trace config ~keeper_name ~trace_id)
+      In_channel.input_lines
+    |> List.map (fun line -> match M.decode_persisted_row (Yojson.Safe.from_string line) with
+      | Ok (M.Active_row row) -> row
+      | Ok (M.Unsupported_row _) | Error _ -> fail "invalid pre-dispatch manifest") in
+  let events kind = List.filter (fun row -> row.M.event = kind) rows in
+  check int "notified after lock" (if cut = `Normal then 1 else 0)
+    (List.length (events M.Receipt_appended));
+  let row = match events M.Turn_finished with
+    | [row] -> row
+    | xs -> failf "expected one finish, got %d" (List.length xs) in
+  check (option int) "same turn" (Some keeper_turn_id) row.keeper_turn_id;
+  if cut = `Interrupt then (
+    check string "interrupted" "cancelled" row.status;
+    check (option string) "operator cut"
+      (Some (Keeper_terminal_reason.to_wire Keeper_terminal_reason.External_cancel))
+      (Json_util.assoc_string_opt "terminal_reason_code" row.decision));
+  if cut = `Decline then (
+    check (option string) "no link" None row.links.receipt_path;
+    check_both_readers config "declined" None)
+  else (
+    let path = match row.links.receipt_path with
+      | Some path -> path | None -> fail "missing receipt" in
+    let json = read_one path in
+    check (option string) "original supervisor stop" (Some (Keeper_terminal_reason.to_wire reason))
+      (Json_util.assoc_string_opt "terminal_reason_code" json);
+    let runtime = Yojson.Safe.Util.member "runtime" json in
+    check (option string) "undispatched" (Some (Receipt.runtime_outcome_to_string Receipt.Runtime_not_dispatched))
+      (Json_util.assoc_string_opt "outcome" runtime);
+    check (option int) "no provider attempts" (Some 0) (Json_util.get_int runtime "attempt_count");
+    check (option int) "no candidate dispatched" (Some 0) (Json_util.get_int runtime "lane_attempt_count"))
+;;
+
 let test_outcome_tags () =
   let open Keeper_terminal_reason in
   List.iter
@@ -274,7 +418,16 @@ let () =
   Fact_cell.keep_in_this_process ();
   run
     "keeper_execution_receipt_kept"
-    [ ( "the newest receipt is the store's kept fact"
+    [ "publication",
+        [ test_case "pre-dispatch interrupted" `Quick (test_pre_dispatch `Interrupt)
+        ; test_case "pre-dispatch declined" `Quick (test_pre_dispatch `Decline)
+        ; test_case "pre-dispatch published" `Quick (test_pre_dispatch `Normal)
+        ; test_case "one link per day across midnight" `Quick test_midnight
+        ; test_case "declined guard has no publication" `Quick test_guard_declines
+        ; test_case "manifest failure preserves publication" `Quick test_manifest_failure
+        ; test_case "commit survives interruption before notification" `Quick test_interrupt_committed
+        ]
+    ; ( "the newest receipt is the store's kept fact"
       , [ test_case "outcome tags survive storage and unknown tags fail" `Quick test_outcome_tags
         ; test_case
             "a kept receipt is read without the files"

@@ -74,6 +74,7 @@ let finalize_trajectory_acc
         ("trajectory persistence remains pending: " ^ Trajectory_buffer.outcome_label pending)
   with
   | Eio.Cancel.Cancelled _ as e -> raise e
+  | e when Keeper_owner_signals.is_owner_cancel_reason e -> raise e
   | exn ->
     report_keeper_cycle_side_effect_issue
       ~config
@@ -111,6 +112,7 @@ let record_execution_receipt_gap
       ()
   with
   | Eio.Cancel.Cancelled _ as e -> raise e
+  | e when Keeper_owner_signals.is_owner_cancel_reason e -> raise e
   | exn ->
     Otel_metric_store.inc_counter
       Keeper_metrics.(to_string WriteMetaFailures)
@@ -151,6 +153,8 @@ let record_pre_dispatch_terminal_observation
   in
   let terminal_reason_code = Keeper_terminal_reason.to_wire terminal_reason in
   let trace_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
+  Keeper_turn_finish.with_run ~config ~keeper_name:meta.name ~trace_id ~keeper_turn_id
+  @@ fun finish ->
   let started_at = now_iso () in
   let trajectory_acc = create_trajectory_acc ~config ~meta in
   finalize_trajectory_acc ~config ~keeper_name:meta.name trajectory_acc trajectory_outcome;
@@ -175,9 +179,7 @@ let record_pre_dispatch_terminal_observation
     ; runtime_id
     ; runtime_selected_model = None
     ; runtime_attempt_count = 0
-      (* One candidate is the floor: a turn that ran routed to something. A
-         pre-dispatch receipt that never routed is the caller's to override. *)
-    ; runtime_lane_attempt_count = 1
+    ; runtime_lane_attempt_count = 0
     ; runtime_lane_evidence = None
     ; runtime_fallback_applied = false
     ; runtime_outcome = Keeper_execution_receipt.Runtime_not_dispatched
@@ -196,10 +198,7 @@ let record_pre_dispatch_terminal_observation
     ; agent_core_internal_runtime_allowed = false
     }
   in
-  let receipt_path =
-    Keeper_runtime_manifest.execution_receipt_path_for_today config
-      ~keeper_name:meta.name
-  in
+  let receipt_path = ref None in
   let append_manifest ?status ?decision ~site event =
     let status =
       match status with
@@ -208,7 +207,7 @@ let record_pre_dispatch_terminal_observation
     in
     Keeper_runtime_manifest.make ~ts:ended_at ~keeper_name:meta.name
       ~trace_id ~keeper_turn_id ~event
-      ~runtime_id:runtime_id_string ~status ?decision ~receipt_path ()
+      ~runtime_id:runtime_id_string ~status ?decision ?receipt_path:!receipt_path ()
     |> Keeper_runtime_manifest.append_best_effort ~site config
   in
   append_manifest
@@ -230,10 +229,14 @@ let record_pre_dispatch_terminal_observation
     Keeper_runtime_manifest.Pre_dispatch_blocked;
   let receipt_append_ok =
     try
-      Keeper_execution_receipt.append config receipt;
+      Keeper_execution_receipt.append_notifying_commit config receipt
+        ~on_committed:(fun path ->
+          receipt_path := Some path;
+          Keeper_turn_finish.published finish ~runtime_id ~receipt_path:path);
       true
     with
     | Eio.Cancel.Cancelled _ as e -> raise e
+    | e when Keeper_owner_signals.is_owner_cancel_reason e -> raise e
     | exn ->
       let error = Printexc.to_string exn in
       Otel_metric_store.inc_counter
@@ -255,18 +258,19 @@ let record_pre_dispatch_terminal_observation
     append_manifest
       ~site:"pre_dispatch_receipt_appended"
       Keeper_runtime_manifest.Receipt_appended;
-  append_manifest
-    ~site:"pre_dispatch_turn_finished"
-    ~decision:
-      (`Assoc
-        [
-          ( "outcome",
-            `String (Keeper_execution_receipt.outcome_kind_to_string outcome)
-          );
-          ("terminal_reason_code", `String terminal_reason_code);
-          ("receipt_append_ok", `Bool receipt_append_ok);
-        ])
-    Keeper_runtime_manifest.Turn_finished;
+  Keeper_turn_finish.finish finish (fun () ->
+    append_manifest
+      ~site:"pre_dispatch_turn_finished"
+      ~decision:
+        (`Assoc
+          [
+            ( "outcome",
+              `String (Keeper_execution_receipt.outcome_kind_to_string outcome)
+            );
+            ("terminal_reason_code", `String terminal_reason_code);
+            ("receipt_append_ok", `Bool receipt_append_ok);
+          ])
+      Keeper_runtime_manifest.Turn_finished);
   try
     let event =
       Activity_graph.emit
@@ -292,6 +296,7 @@ let record_pre_dispatch_terminal_observation
       event.seq
   with
   | Eio.Cancel.Cancelled _ as e -> raise e
+  | e when Keeper_owner_signals.is_owner_cancel_reason e -> raise e
   | exn ->
     report_keeper_cycle_side_effect_issue
       ~config

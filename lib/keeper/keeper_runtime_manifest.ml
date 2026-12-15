@@ -256,6 +256,7 @@ let decision_public_allowlist =
     ; "matched_started_status"; "error"; "exception_kind"; "latency_ms"
     ; "dropped_event_count"; "unmatched_tool_completion"
     ; "checkpoint_after_present"; "is_last"
+    ; "pending_tool_count"; "interrupted_stage"; "candidate_runtime_id"; "receipt_append_ok"
     ; "liveness_mode"; "liveness_budget_source"
     ; "routing_action"; "routing_reason"; "degraded_runtime_id"
     ; "runtime_execution_built"
@@ -577,6 +578,7 @@ let append_to_path path manifest =
     Ok ()
   with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | exn when Keeper_owner_signals.is_owner_cancel_reason exn -> raise exn
   | exn ->
     Keeper_fd_pressure.note_exception
       ~site:"keeper_runtime_manifest.append_to_path"
@@ -619,6 +621,7 @@ let append_best_effort ?(site = "runtime_manifest") config manifest =
            ()
        with
        | Eio.Cancel.Cancelled _ as e -> raise e
+       | e when Keeper_owner_signals.is_owner_cancel_reason e -> raise e
        | exn ->
          Log.Keeper.warn ~keeper_name:manifest.keeper_name
            "runtime_manifest coverage-gap append failed site=%s \

@@ -245,6 +245,10 @@ let test_keeper_turns_roundtrip () =
 
 let test_dashboard_gate_roundtrip () =
   with_workspace @@ fun ~base_path ~config ->
+  (match Keeper_approval_queue.install_persistence ~base_path with
+   | Ok _ -> ()
+   | Error err ->
+       Alcotest.fail (Keeper_approval_queue_result.install_error_to_string err));
   let op_id = ok_or_fail "op_id" (Keeper_operation_id.of_string "op-tui-gate-1") in
   let turn_ref =
     match Ids.Turn_ref.of_string "trace-tui#3" with

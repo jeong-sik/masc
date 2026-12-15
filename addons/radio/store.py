@@ -28,7 +28,7 @@ import sqlite3
 import stat
 import time
 
-from reading_clock import ReadingCue, ReadingEnd, ReadingPlay, ReadingRole
+from reading_clock import BlockBody, ReadingCue, ReadingEnd, ReadingPlay, ReadingRole
 from models import (
     APPLE_SONG_RE,
     KEY_RE,
@@ -1710,6 +1710,55 @@ class RadioStore:
             (slug(channel, "channel"), ReadingRole.BODY.value),
         ).fetchall()
         return tuple(self._reading_row(r) for r in rows)
+
+    def reading_block(self, channel: str, programme: str, after: str | None) -> tuple[BlockBody, ...]:
+        """This programme's body plays since its last song and since segment `after`, oldest first.
+
+        Rowids order airing even if the wall clock steps back. Reading newest
+        first stops at the programme's first body, so old nights are not read.
+        """
+        cid = slug(channel, "channel")
+        rows = self.db.execute(
+            """SELECT rp.*, s.duration, s.programme_key, s.rowid AS seq
+                 FROM reading_plays rp JOIN segments s ON s.id = rp.segment_id
+                WHERE rp.channel = ? AND rp.role = ? ORDER BY rp.rowid DESC""",
+            (cid, ReadingRole.BODY.value),
+        )
+        bodies: list[sqlite3.Row] = []
+        for row in rows:
+            if row["programme_key"] != programme:
+                break
+            bodies.append(row)
+        if not bodies:
+            return ()
+        oldest = min(r["seq"] for r in bodies)
+        marks = self.db.execute(
+            """SELECT MAX(rowid) FROM segments
+                WHERE rowid >= ? AND channel = ? AND programme_key = ? AND kind = ? AND started_at IS NOT NULL""",
+            (oldest, cid, programme, SegmentKind.TRACK.value),
+        ).fetchone()[0] or 0
+        if after is not None:
+            row = self.db.execute("SELECT rowid FROM segments WHERE id = ?", (after,)).fetchone()
+            marks = max(marks, row[0] if row else 0)
+        return tuple(BlockBody(self._reading_row(r), float(r["duration"]))
+                     for r in reversed(bodies) if r["seq"] > marks)
+
+    def hosted_tracks(self, channel: str, since: float, now: float) -> list[dict]:
+        """Songs a presenter played to the end on this channel since `since`, least recently aired first.
+
+        Every station fill and Auto DJ song speaks as the station, including old
+        rows that carry no fill mark, so the speaker alone tells a presenter's song.
+        """
+        rows = self.db.execute(
+            """SELECT t.*, MAX(s.started_at) AS last_aired,
+                      MAX(s.status = ? AND COALESCE(s.speaker, 'station') != 'station') AS hosted
+                 FROM segments s JOIN tracks t ON t.id = s.track_id
+                WHERE s.channel = ? AND s.kind = ? AND s.started_at >= ? AND s.started_at <= ?
+                GROUP BY t.id HAVING hosted = 1 AND t.seconds > 0
+                ORDER BY last_aired, t.id""",
+            (SegmentStatus.FINISHED.value, slug(channel, "channel"), SegmentKind.TRACK.value, since, now),
+        ).fetchall()
+        return [dict(r) for r in rows]
 
     def last_aired(self, channel: str, now: float) -> dict | None:
         """The segment that started last. One stamped after `now` is from before the clock stepped back."""

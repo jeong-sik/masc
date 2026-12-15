@@ -1,5 +1,6 @@
 import { isSecretJsonKey, isSecretJsonValue, redactJsonValue } from '../../components/primitives/structured-payload'
 import { asRecord, asString } from '../../lib/json-coerce'
+import { parseUniqueJson } from '../../lib/json-unique'
 import { githubRepository } from './connector-github-identity'
 import { publicToolOutput } from './connector-mcp'
 import {
@@ -16,7 +17,7 @@ const structuredPrefix = 'structuredContent: '
 
 function reference(line: string): Row | null {
   if (!line.startsWith(referencePrefix)) return null
-  const row = asRecord(JSON.parse(line.slice(referencePrefix.length)))
+  const row = asRecord(parseUniqueJson(line.slice(referencePrefix.length)))
   if (!row || !asString(row.uri) || !Object.entries(row).every(([key, value]) =>
     ['uri', 'name', 'mimeType', 'description'].includes(key) && typeof value === 'string')) return null
   return row
@@ -70,10 +71,10 @@ function sharedResult(view: McpView, text: string, name: string, input: unknown)
         content.push({ type: kind, text: part })
         break
       case 'structured': {
-        const value: unknown = JSON.parse(part.startsWith(structuredPrefix) ? part.slice(structuredPrefix.length) : part)
-        if (Object.hasOwn(result, 'structuredContent')
-          && JSON.stringify(value) !== JSON.stringify(result.structuredContent)) return null
-        result.structuredContent = value
+        // The host assigns exactly one span to the structured value. A
+        // second span is ambiguous regardless of object member ordering.
+        if (Object.hasOwn(result, 'structuredContent')) return null
+        result.structuredContent = parseUniqueJson(part.startsWith(structuredPrefix) ? part.slice(structuredPrefix.length) : part)
         break
       }
       case 'resource': {
@@ -102,8 +103,8 @@ function sharedResult(view: McpView, text: string, name: string, input: unknown)
     for (const block of content) {
       if (block.type !== 'resource') continue
       const title = fileResource(asRecord(block.resource)!, input)
-      if (!title && String(asRecord(block.resource)?.uri).startsWith('repo://') && recordedArgs(input)?.path != null) return null
-      if (title) block.name = title
+      if (!title) return null
+      block.name = title
     }
   }
   return result

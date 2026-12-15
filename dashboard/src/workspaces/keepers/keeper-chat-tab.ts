@@ -335,6 +335,12 @@ type KeeperMessagesState = {
  *  if it has a result, else the run left it interrupted. A continuation that
  *  waited for gate approval and was cancelled in the queue ends here too, so
  *  its tool stops offering the approval. */
+function readOnOpen(tool: ChatToolBlock) {
+  // An inline result can omit the original MCP index. Opening a real
+  // execution explicitly should still load its authoritative page.
+  return !tool.inferredName && toolStatusMeta(tool.status).tone !== 'bad'
+}
+
 function settleToolAtRunEnd(tc: ChatToolBlock): ChatToolBlock {
   return tc.status === 'running' || tc.status === 'awaiting_result' || tc.status === 'awaiting_approval'
     ? {
@@ -1386,7 +1392,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
         const opened = explicit ?? (blockPrefsRef.current.tools === 'full')
         const native = canAccessAdmin(authSession.peek())
           && (mayHaveToolImages(tool.result) || (opened && prior && !tool.result))
-        if (native || (!tool.result && connectorTemplate(tool.name))) {
+        if ((explicit === true && readOnOpen(tool)) || native || (!tool.result && connectorTemplate(tool.name))) {
           void requestToolResult(id, 'settled')
         }
       })
@@ -1671,7 +1677,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
           && blockPrefsRef.current.tools !== 'hidden'
           && expandedCardKeysRef.current[`turn-tools:${assistantId}`] !== false
           && isCardOpen
-          && !matchedBlock?.result
+          && (!matchedBlock?.result || (explicitOpen === true && readOnOpen(matchedBlock)))
         ) {
           void requestToolResult(executionId)
         }
@@ -3129,9 +3135,10 @@ function KeeperChatView(props: KeeperChatTabProps) {
       parentOpen: boolean,
     ) => {
       const eid = tb.executionId?.trim()
-      if (!parentOpen || !eid || !needsOriginal(tb)) return
+      if (!parentOpen || !eid) return
       const cardKey = `${keyPrefix}:tool:${tb.streamKey ?? idx}`
       const explicit = expandedCardKeys[cardKey] ?? expandedCardKeys[`exec:${eid}`]
+      if (!needsOriginal(tb) && !(explicit === true && readOnOpen(tb))) return
       if (explicit === true) {
         explicitExpandedExecIds.push(eid)
       } else if (blockPrefs.tools === 'full' && explicit !== false) {
@@ -3576,7 +3583,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
         el.open
         && canAccessKeeperPrivateContent(keeper.ownership, authSession.peek())
         && tb.executionId
-        && needsOriginal(tb)
+        && (needsOriginal(tb) || readOnOpen(tb))
         && (!cachedRes || cachedRes.status === 'pending' || cachedRes.status === 'error')
       ) {
         void requestToolResult(tb.executionId, 'explicit')

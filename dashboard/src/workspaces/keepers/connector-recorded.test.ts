@@ -79,6 +79,11 @@ describe('host-indexed MCP results', () => {
     expect(result([['text', typed]], { schema_check: 'undeclared' }).read()).toBeUndefined()
     expect(result([['omitted', typed]], { schema_check: 'undeclared' }).read()).toBeUndefined()
     expect(result([['structured', table], ['structured', '0']]).read()).toBeUndefined()
+    expect(result([['structured', '{"items":[],"items":[{"title":"wrong"}]}']]).read()).toBeUndefined()
+    expect(result([['text', 'structuredContent: {"issues":[]}']], { parts: [], omitted: true, schema_check: 'undeclared' })
+      .read('github_search_issues')).toBeUndefined()
+    expect(result([['structured', '{"a":1,"b":2}'], ['text', '{"b":2,"a":1}']]).read()?.result)
+      .toMatchObject({ kind: 'sheet', columns: ['a', 'b'], rows: [[1, 2]] })
     // A malformed index must not fall back to the permissive log preview.
     expect(result([['structured', '{"issues":[]}']], { version: 0 }).read('github_search_issues')).toBeUndefined()
   })
@@ -117,6 +122,8 @@ describe('host-indexed MCP results', () => {
     expect(read(code)?.result).toMatchObject({ kind: 'document', title: 'cards.ts', pages: [{ text: code, format: 'code' }] })
     expect(read('other')).toBeUndefined()
     expect(result([['resource', body]]).read('github_get_file_contents', { ...args, owner: 'other' })).toBeUndefined()
+    const other = resource({ ...meta, uri: 'https://github.com/other/repo/blob/main/wrong.ts' }) + '\n' + code
+    expect(result([['resource', other]]).read('github_get_file_contents', args)).toBeUndefined()
     const frame = '<frame id="1:2" name="Opening" x="0" y="0" width="390" height="840" />'
     expect(result([['text', frame]]).read('figma_get_metadata', { nodeId: '1:2' })?.result).toMatchObject({ kind: 'list' })
     const diff = 'diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-old\n+new\n'

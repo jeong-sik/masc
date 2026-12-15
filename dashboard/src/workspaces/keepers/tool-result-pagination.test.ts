@@ -436,12 +436,16 @@ describe('Private native images in the original tool result', () => {
   }
   const fetchImage = () => new Response(Uint8Array.from(atob(base64), c => c.charCodeAt(0)))
   function server(response: unknown, bytes: (signal?: AbortSignal | null) => Response | Promise<Response> = fetchImage,
-    group?: 'turn' | 'activity') {
+    group?: 'turn' | 'activity' | 'inline') {
     const calls: string[] = []
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url.includes('/chat/history/page')) return jsonResponse({
-        messages: group === 'activity' ? [
+        messages: group === 'inline' ? [
+          { id: 'frame', role: 'assistant', ts: 1, content: 'Done', tool_calls: [
+            { name: tool, execution_id: executionId, result: 'inline preview' },
+          ] },
+        ] : group === 'activity' ? [
           { id: 'frame', role: 'tool', ts: 1, tool_call_name: tool, execution_id: executionId, content: '{}' },
           { id: 'other', role: 'tool', ts: 2, tool_call_name: 'Read', content: '{}' },
         ] : [{ id: 'frame', role: 'assistant', ts: 1, content: 'Captured', blocks: [
@@ -512,17 +516,19 @@ describe('Private native images in the original tool result', () => {
     expect(calls).toEqual(['original', 'original'])
   })
 
-  it.each(['inspector', 'chat'])('renders a schema-bound table without opening its MCP app in %s', async surface => {
+  it.each(['inspector', 'chat', 'inline'])('renders a schema-bound table without opening its MCP app in %s', async surface => {
     const body = JSON.stringify({ items: [{ project: '여름', items: 3 }] })
     const total = new TextEncoder().encode(body).length
     const calls = server({ ...page, mcp_images: undefined, recorded_bytes: total,
       mcp_view: { version: 1, schema_check: 'validated', app_resource: 'ui://team/season',
         content_digest: page.body_sha256, parts: [['structured', 0, total]] },
-      page: { ...page.page, total_bytes: total, next_offset: total, content: body } })
+      page: { ...page.page, total_bytes: total, next_offset: total, content: body } },
+    fetchImage, surface === 'inline' ? 'inline' : undefined)
     const view = surface === 'inspector' ? inspector()
       : render(html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
-    if (surface === 'chat') {
+    if (surface !== 'inspector') {
       const card = await view.findByTestId('chat-tool-card') as HTMLDetailsElement
+      expect(calls).toEqual([])
       card.open = true
       fireEvent(card, new Event('toggle'))
     }
@@ -864,6 +870,7 @@ describe('Streaming <details> Stability & Tools: full Bounded Auto-Hydration', (
         const frames = [
           { type: 'TOOL_CALL_START', toolCallName: image ? 'example_capture' : 'github_search_issues', metadata: { masc } },
           { type: 'CUSTOM', name: 'masc.KEEPER_TOOL_RESULT_READY', value: { ...masc, executionId: 'issues', isError: false } },
+          ...(image ? [{ type: 'TOOL_CALL_RESULT', content: 'inline preview', metadata: { masc } }] : []),
           { type: 'TOOL_CALL_START', toolCallName: 'Read', metadata: { masc: { ...masc, toolCallBlockIndex: 1 } } },
           { type: 'CUSTOM', name: 'masc.KEEPER_TOOL_RESULT_READY', value: { ...masc, toolCallBlockIndex: 1, executionId: 'read' } },
           { type: 'TEXT_MESSAGE_CONTENT', delta: 'Done' },
@@ -1022,6 +1029,8 @@ describe('Streaming <details> Stability & Tools: full Bounded Auto-Hydration', (
       metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } },
     })
     pushFrame({ type: 'TOOL_CALL_END', metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } } })
+    pushFrame({ type: 'TOOL_CALL_RESULT', toolCallId: 'call_late_id', content: 'inline preview',
+      metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } } })
     pushFrame({
       type: 'CUSTOM',
       name: 'masc.KEEPER_TOOL_RESULT_READY',

@@ -26,7 +26,7 @@ let set_temp_base () =
       (Printf.sprintf "masc-test-board-persistence-schema-%06x" (Random.bits ()))
   in
   Fs_compat.mkdir_p dir;
-  Unix.putenv "MASC_BASE_PATH" dir;
+  Masc_test_deps.adopt_workspace dir;
   dir
 ;;
 
@@ -737,7 +737,7 @@ let test_index_rebuilt_on_load () =
   let tr = Ids.Turn_ref.make ~trace_id:"load-trace" ~absolute_turn:3 in
   let origin = make_origin ~fusion_producer:"origin-test" ~turn_ref:tr ~fusion_run_id:"load-run" () in
   let _ = create store1 ~origin ~content:"persisted with origin" in
-  (* Fresh store loads from the same MASC_BASE_PATH persist file. *)
+  (* Fresh store loads from the same workspace's persist file. *)
   let store2 = Masc_board_handlers.Board_core.create_store
       ~base_path:(Env_config_core.base_path ()) () in
   (match Masc_board_handlers.Board_votes_json.load_persisted_posts store2 with

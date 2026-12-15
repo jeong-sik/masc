@@ -54,8 +54,7 @@ let run ~root ~fixtures ~count ~window_seconds =
   Eio.Switch.on_release sw (fun () ->
     match previous_pool with Some p -> Domain_pool_ref.set p
     | None -> Domain_pool_ref.clear_for_tests ());
-  Unix.putenv "MASC_BASE_PATH" root;
-  Config_dir_resolver.reset ();
+  Masc_test_deps.adopt_workspace root;
   let keeper = "vision-measure" in
   let meta = match Masc_test_deps.meta_of_json_fixture
     (`Assoc ["name", `String keeper]) with

@@ -79,8 +79,7 @@ let with_eio_temp_dir_and_clock f =
 (* Notification publishers own a fresh Board for the full test, including
    asynchronous completion. Detach it before the caller removes its workspace. *)
 let with_prepared_board ~base_path f =
-  Masc_test_deps.with_process_env Env_config_core.base_path_env_key (Some base_path)
-  @@ fun () ->
+  Masc_test_deps.with_workspace base_path @@ fun () ->
   Fun.protect
     ~finally:(fun () ->
       Masc.Board_dispatch.reset_for_test ();

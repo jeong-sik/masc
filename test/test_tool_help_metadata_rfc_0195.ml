@@ -11,7 +11,7 @@
      so an alternatives entry can never become a dangling
      reference at the source of truth.
 
-   Same MASC_BASE_PATH setenv pattern as
+   Same workspace setup as
    test_tool_help_registry_shard_coverage_10101.ml — module init
    resolves the runtime base path, which the #9903 prod-guard
    rejects under HOME. *)
@@ -21,7 +21,7 @@ let () =
     Filename.concat (Filename.get_temp_dir_name ())
       (Printf.sprintf "masc-test-tool-help-metadata-rfc0195-%06x" (Random.bits ()))
   in
-  Unix.putenv "MASC_BASE_PATH" dir
+  Masc_test_deps.adopt_workspace dir
 
 module Config = Masc.Config
 module Registry = Tool_help_registry

@@ -6,7 +6,7 @@ open Masc
 (** Temp directory for test isolation — set before any Board.global call *)
 let _test_base_path =
   let dir = Filename.concat (Filename.get_temp_dir_name ()) "masc-test-tool-board" in
-  Unix.putenv "MASC_BASE_PATH" dir;
+  Masc_test_deps.adopt_workspace dir;
   dir
 
 (** Clear all Board global state for test isolation.

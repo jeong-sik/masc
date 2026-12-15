@@ -178,17 +178,6 @@ let test_invalid_redirect_is_workflow_rejection () =
         (Tool_result.failure_class result
         |> Option.map Tool_result.tool_failure_class_to_string))
 
-let with_base_path_env path f =
-  let key = "MASC_BASE_PATH" in
-  let original = Sys.getenv_opt key in
-  Unix.putenv key path;
-  Fun.protect
-    ~finally:(fun () ->
-      match original with
-      | Some value -> Unix.putenv key value
-      | None -> Unix.putenv key "")
-    f
-
 (* Feature contract: past maxChars the text becomes a deterministic
    head/tail window around a [TRUNCATED ...] marker, and the complete
    extraction is offloaded content-addressed into the Tool_blob_store —
@@ -204,7 +193,7 @@ let test_truncation_offloads_full_text () =
   let body =
     String.concat "\n" (List.init 400 line)
   in
-  with_base_path_env tmp_base (fun () ->
+  Masc_test_deps.with_workspace tmp_base (fun () ->
       Masc.Tool_misc_web_fetch.with_http_fetch_for_test
         (fun ~timeout_sec:_ ~headers:_ ~max_response_bytes:_ _url ->
           Ok
@@ -295,7 +284,7 @@ let test_truncation_preserves_utf8_boundaries () =
     String.concat " "
       (List.init 300 (fun index -> Printf.sprintf "한글본문조각%04d" index))
   in
-  with_base_path_env tmp_base (fun () ->
+  Masc_test_deps.with_workspace tmp_base (fun () ->
       Masc.Tool_misc_web_fetch.with_http_fetch_for_test
         (fun ~timeout_sec:_ ~headers:_ ~max_response_bytes:_ _url ->
           Ok
@@ -349,7 +338,7 @@ let test_truncation_outline_maps_headings () =
       (String.concat "\n" (preamble @ List.init 9 (fun i -> section (i + 1))))
     + 1
   in
-  with_base_path_env tmp_base (fun () ->
+  Masc_test_deps.with_workspace tmp_base (fun () ->
       Masc.Tool_misc_web_fetch.with_http_fetch_for_test
         (fun ~timeout_sec:_ ~headers:_ ~max_response_bytes:_ _url ->
           Ok

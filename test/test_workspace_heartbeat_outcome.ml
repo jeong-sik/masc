@@ -39,7 +39,7 @@ let with_workspace f =
   in
   rm dir;
   Unix.mkdir dir 0o755;
-  Unix.putenv "MASC_BASE_PATH" dir;
+  Masc_test_deps.adopt_workspace dir;
   let config = Q.default_config dir in
   let (_ : string) = Q.init config ~agent_name:(Some "claude") in
   Fun.protect

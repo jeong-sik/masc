@@ -654,12 +654,13 @@ let arcade_posts () =
   |> List.sort String.compare
 ;;
 
-(* The board reads its directory from MASC_BASE_PATH and forces its store
-   once per process, so the store is reset to this workspace and the process
-   is left as found: no backend, and no base path, for the tests after. *)
+(* The board reads its directory from the workspace this process has chosen
+   and forces its store once per process, so the store is reset to this
+   workspace and the process is left as found for the tests after: no
+   backend, and the workspace chosen before. *)
 let with_board base_path f =
   Eio_main.run @@ fun _env ->
-  Unix.putenv "MASC_BASE_PATH" base_path;
+  Masc_test_deps.with_workspace base_path @@ fun () ->
   Board.reset_global_for_test ();
   Board_dispatch.reset_for_test ();
   Result.get_ok (Board_dispatch.init_jsonl
@@ -668,8 +669,7 @@ let with_board base_path f =
   Fun.protect
     ~finally:(fun () ->
       Board_dispatch.reset_for_test ();
-      Board.reset_global_for_test ();
-      Unix.putenv "MASC_BASE_PATH" "")
+      Board.reset_global_for_test ())
     f
 ;;
 

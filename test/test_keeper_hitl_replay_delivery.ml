@@ -37,7 +37,7 @@ let with_workspace f =
   ignore
     (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
   Eio.Switch.on_release sw (fun () -> rm_rf dir);
-  Unix.putenv "MASC_BASE_PATH" dir;
+  Masc_test_deps.adopt_workspace dir;
   Board.reset_global_for_test ();
   Board_dispatch.reset_for_test ();
   Result.get_ok (Board_dispatch.init_jsonl

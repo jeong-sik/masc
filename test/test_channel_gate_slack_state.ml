@@ -56,7 +56,7 @@ let with_temp_base f =
          (Unix.getpid ())
          (Random.bits ()))
   in
-  with_env Env_config_core.base_path_env_key base_path f
+  Masc_test_deps.with_workspace base_path f
 ;;
 
 let status_of f =
@@ -758,7 +758,7 @@ let test_connector_credentials_store_0600_redaction_and_precedence () =
             (* The iMessage connector reads its binding file under the global
                base path, which is not this test's base path. *)
             let json_str =
-              with_env Env_config_core.base_path_env_key base_path (fun () ->
+              Masc_test_deps.with_workspace base_path (fun () ->
                 Yojson.Safe.to_string (Channel_gate_imessage_state.connector_json ()))
             in
             let contains_substr ~needle s =

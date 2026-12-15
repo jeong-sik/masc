@@ -66,6 +66,7 @@ export function gatewaySpendLines(payload: KeeperGatewaySpendPayload): readonly 
 }
 
 const USD_DIGITS = 4
+const USD_STEP = 10 ** -USD_DIGITS
 
 const columns: readonly DataTableColumn<GatewaySpendLine>[] = [
   { id: 'keeper', header: 'Keeper', accessor: (line) => line.keeperName, sortable: true },
@@ -82,7 +83,10 @@ const columns: readonly DataTableColumn<GatewaySpendLine>[] = [
     id: 'allowance',
     header: '한도 사용(USD)',
     accessor: (line) => line.allowanceUsd,
-    formatValue: (value) => (typeof value === 'number' ? value.toFixed(USD_DIGITS) : '—'),
+    formatValue: (value) => {
+      if (typeof value !== 'number') return '—'
+      return value > 0 && value < USD_STEP ? `<${USD_STEP.toFixed(USD_DIGITS)}` : value.toFixed(USD_DIGITS)
+    },
     numeric: true,
     sortable: true,
   },

@@ -697,9 +697,11 @@ export function QuotasTab(props: WorkspaceViewProps) {
   const viewTabs = useManualTabs(view)
   // The reads each tab draws from. A member's accounts and run reads are
   // absent and give no time.
+  const showGatewaySpend = overview.accounts.kind === 'ready'
+    && overview.accounts.data.some(({ scope }) => scopeReportsOpencodeGoUsage(scope))
   const tabReads: Readonly<Record<QuotasView, readonly Observed<unknown>[]>> = {
     now: [resolvedObs, accountsObs, laneRunsObs],
-    limits: [accountsObs, resolvedObs],
+    limits: showGatewaySpend ? [accountsObs, resolvedObs, gatewaySpendObs] : [accountsObs, resolvedObs],
     usage: [runtimeMetricsObs, keeperCostsObs, historyObs, accountsObs, resolvedObs],
   }
   const freshness = tabFreshness(tabReads[view])

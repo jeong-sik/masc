@@ -5466,6 +5466,79 @@ describe('workspaces/runtime', () => {
     },
   )
 
+  it('flags a failed refresh of retained gateway spend only while Limits shows it', async () => {
+    let reportsGo = true
+    let spendDown = false
+    let spendReads = 0
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (isRuntimeResolvedGqlUrl(url)) {
+        return jsonResponse(runtimeResolvedGqlBody({
+          config_path: 'runtime.toml', default_route: 'default', default_runtime: null,
+          runtimes: [runtimeRow('acme.coder', 'acme')], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [],
+        }))
+      }
+      if (isRuntimeAccountsGqlUrl(url)) {
+        return jsonResponse(runtimeAccountsGqlBody([account({
+          scope: 'account:1',
+          runtime_ids: ['acme.coder'],
+          providers: [{ id: 'acme', display_name: 'Acme Coding' }],
+          state: 'reported',
+          windows: [{
+            limit_id: null, window: { kind: 'seven_day' }, utilization: { unit: 'percent', value: 20 },
+            resets_at: 1_700_086_400, observed_at: 1_700_000_000,
+            source: reportsGo ? 'opencode_go.usage' : 'muse.usage', role: 'gates_model_calls',
+          }],
+        })]))
+      }
+      if (isGraphqlOp(url, 'QuotasTabKeeperGatewaySpendQuery')) {
+        spendReads++
+        if (spendDown) return jsonResponse({ error: 'gateway ledger restarting' }, 503)
+        return jsonResponse({ data: { keeperGatewaySpend: {
+          firstDay: '2026-12-09', lastDay: '2026-12-15', daysWithRows: 2,
+          rows: [{ keeperName: 'studio-one', billingSource: 'go-plus', requests: 3, requestsWithAllowance: 2, allowanceUsd: 0.25 }],
+        } } })
+      }
+      if (isProviderUsageHistoryGqlUrl(url)) return jsonResponse(providerUsageHistoryUnavailableGqlBody('no history'))
+      if (isGraphqlOp(url, 'SetupInventoryReadQuery')) return emptySetupInventoryGql()
+      if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
+      if (isGraphqlOp(url, 'QuotasTabRuntimeMetricsQuery')) return emptyRuntimeMetricsGql()
+      return jsonResponse({})
+    }) as typeof fetch
+
+    const showTab = (tab: 'now' | 'limits') => render(
+      html`<${RuntimeWorkspace} subroute="quotas" entityTab=${tab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      { container },
+    )
+    const head = () => container.querySelector('[data-testid="quotas-freshness"]')
+    const table = () => container.querySelector('[data-testid="qo-gateway-spend"]')
+    const refresh = async () => {
+      await act(() => container.querySelector<HTMLButtonElement>('.refresh-btn[data-label="새로고침"]')!.click())
+    }
+    showTab('limits')
+    await vi.waitFor(() => {
+      expect(table()?.textContent).toContain('studio-one')
+      expect(head()?.textContent).toContain('읽은 시각')
+    })
+    expect(spendReads).toBe(1)
+    spendDown = true
+    await refresh()
+    await vi.waitFor(() => {
+      expect(spendReads).toBe(2)
+      expect(head()?.textContent).toContain('gateway ledger restarting')
+    })
+    expect(head()?.getAttribute('role')).toBe('alert')
+    expect(table()?.textContent).toContain('studio-one')
+    showTab('now')
+    expect(head()?.textContent).not.toContain('gateway ledger restarting')
+    showTab('limits')
+    reportsGo = false
+    await refresh()
+    await vi.waitFor(() => expect(table()).toBeNull())
+    expect(head()?.textContent).not.toContain('gateway ledger restarting')
+    expect(spendReads).toBe(2)
+  })
+
   it('keeps the last accounts read on Quotas through a passing error and says in each tab head that the refresh failed', async () => {
     let accountsDown = false
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {

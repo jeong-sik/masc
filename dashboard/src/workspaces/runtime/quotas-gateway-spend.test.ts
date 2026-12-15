@@ -140,6 +140,16 @@ describe('the OpenCode Go table on the limits tab', () => {
     expect(lineOf('alpha', 'future-plan')).not.toContain('1.5')
   })
 
+  it('distinguishes one small allowance from an explicit zero', () => {
+    const rows = [0, 3.636e-5, 0.0001].map((allowance_usd, index) => ({
+      keeper_name: `sample-${index}`, billing_source: 'go-plus',
+      requests: 1, requests_with_allowance: 1, allowance_usd,
+    }))
+    const section = draw(OPENCODE_GO_USAGE_SOURCE, { spend: { ...spend, rows }, error: null })
+    const amounts = Array.from(section!.querySelectorAll('tbody tr'), row => row.lastElementChild?.textContent)
+    expect(amounts).toEqual(['0.0001', '<0.0001', '0.0000'])
+  })
+
   it('says how many of the days carried a record', () => {
     const section = draw(OPENCODE_GO_USAGE_SOURCE, { spend, error: null })
     expect(section?.textContent ?? '').toContain(`${DAYS}일 중 ${spend.days_with_rows}일`)

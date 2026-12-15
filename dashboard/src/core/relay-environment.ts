@@ -393,6 +393,23 @@ function abortedError(startEpoch: number): ApiError {
 }
 
 /**
+ * A queue snapshot is consumed directly, never through a Relay store reference.
+ * Let apiGet share these reads: it starts a new flight after a successful
+ * mutation. Relay would otherwise rejoin the older request while any other
+ * view is still listening, even with a network-only fetch policy.
+ */
+export function fetchRelaySnapshot<TQuery extends OperationType>(
+  query: GraphQLTaggedNode,
+  variables: TQuery['variables'],
+  opts: FetchRelayQueryOptions,
+): Promise<Result<TQuery['response'], ApiError>> {
+  return fetchRelayQuery<TQuery>(query, variables, {
+    ...opts,
+    environment: opts.environment ?? createRelayEnvironment(),
+  })
+}
+
+/**
  * Executes a Relay query via `fetchQuery` (`fetchPolicy: 'network-only'`) so
  * HTTP ETag 304 revalidation and `resourceCache`'s `Observed<T>` / `STREAM_GAP`
  * contracts stay authoritative while still populating Relay's normalized store.

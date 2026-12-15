@@ -9,7 +9,7 @@
 
 import { graphql } from 'relay-runtime'
 import type { KeeperToolApprovalsQuery } from '../__generated__/KeeperToolApprovalsQuery.graphql'
-import { fetchRelayQuery, type FetchRelayQueryOptions } from '../core/relay-environment'
+import { fetchRelaySnapshot, type FetchRelayQueryOptions } from '../core/relay-environment'
 import type { ApiError } from '../core/transport'
 import { err, ok, type Result } from '../lib/result'
 
@@ -50,7 +50,7 @@ export interface KeeperToolApprovalRow {
 export async function readKeeperToolApprovals(
   opts: FetchRelayQueryOptions,
 ): Promise<Result<readonly KeeperToolApprovalRow[], ApiError>> {
-  const res = await fetchRelayQuery<KeeperToolApprovalsQuery>(keeperToolApprovalsQuery, {}, opts)
+  const res = await fetchRelaySnapshot<KeeperToolApprovalsQuery>(keeperToolApprovalsQuery, {}, opts)
   if (!res.ok) return res
   // An answer without the list is a broken contract, not an empty list: an
   // operator who sees no waits would take it that nothing needs an answer.

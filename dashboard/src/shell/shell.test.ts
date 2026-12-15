@@ -21,6 +21,7 @@ import {
   stopObserverStream,
   viewProvenance,
 } from '../core/observer'
+import { readKeeperToolApprovals } from '../api/keeper-tool-approvals'
 import { resourceCache } from '../core/resource-cache'
 import { DEFAULT_GET_TIMEOUT_MS } from '../config/constants'
 import { schedulePagePath } from '../workspaces/work/schedule-observation'
@@ -68,6 +69,7 @@ import {
   refreshPendingHitl,
   resetShellStateForTests,
   shellToasts,
+  submitFastToolApproval,
   toggleRail,
   unreadIncidentCount,
   viewportWidth,
@@ -2088,6 +2090,59 @@ describe('Proposal A+ Shell components', () => {
     expect(approvalsCalls).toBe(2)
     expect(hitlSourceStatus.value.approvals.kind).toBe('ok')
     expect(pendingApprovals.value.map((a) => a.approvalId)).toEqual(['apr-trailing'])
+  })
+
+  it.each([false, true])('does not bring a decided approval back after an older read (shared with Inbox: %s)', async shared => {
+    authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
+    const undecided = [{ approvalId: 'apr-1', keeper: 'k1', toolCallId: 'tc-1', tool: 'bash' }]
+    let decided = false
+    let approvalsCalls = 0
+    let releaseOlderRead: () => void = () => {}
+    const olderReadGate = new Promise<void>((resolve) => { releaseOlderRead = resolve })
+    const okJson = (data: unknown) =>
+      new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/api/v1/keepers/tool-approval') && init?.method === 'POST') {
+        decided = true
+        return okJson({ ok: true, settled: true })
+      }
+      if (isKeeperToolApprovalsRead(url)) {
+        approvalsCalls += 1
+        // The server answers from its state when the read arrives, not when the reply lands.
+        const snapshot = decided ? [] : undecided
+        if (approvalsCalls === 2) await olderReadGate
+        return okJson({ data: keeperToolApprovalsData(snapshot) })
+      }
+      return okJson({ ok: true })
+    }) as unknown as typeof fetch
+
+    await refreshPendingHitl(mockFetch, { sources: ['approvals'] })
+    const item = pendingApprovals.value[0]!
+    expect(item.approvalId).toBe('apr-1')
+
+    const olderRead = refreshPendingHitl(mockFetch, { sources: ['approvals'] })
+    await vi.waitFor(() => expect(approvalsCalls).toBe(2))
+    // Inbox or Pulse can keep Relay subscribed after the shell drops its read.
+    const inboxRead = shared ? readKeeperToolApprovals({ fetchImpl: mockFetch }) : undefined
+    expect(approvalsCalls).toBe(2)
+    expect((await submitFastToolApproval(item, 'approve', mockFetch)).ok).toBe(true)
+    expect(pendingApprovals.value).toEqual([])
+
+    const shown: string[][] = []
+    const stop = pendingApprovals.subscribe((rows) => { shown.push(rows.map((row) => row.approvalId)) })
+    try {
+      // The decision's own observer frame asks for the same source while the older read is out.
+      const frameRead = refreshPendingHitl(mockFetch, { sources: ['approvals'] })
+      releaseOlderRead()
+      await Promise.all([olderRead, inboxRead, frameRead])
+      await vi.waitFor(() => expect(hitlLoading.value).toBe(false))
+    } finally {
+      stop()
+    }
+
+    expect(shown.flat()).toEqual([])
+    expect(hitlSourceStatus.value.approvals.kind).toBe('ok')
   })
 
   it('resets hitlLoading to false when sessionEpoch changes mid-flight without starting a new read', async () => {
